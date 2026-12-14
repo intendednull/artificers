@@ -7,6 +7,7 @@
 
 mod combos;
 mod lobby;
+mod map_slots;
 mod pocket;
 pub(super) use lobby::LobbyGuide;
 
@@ -329,7 +330,10 @@ pub fn structure_key(
             k.push(if ultimate(n) { 'g' } else { '-' });
         } else if matches!(
             id.as_str(),
-            "btn.craft.clear_spell" | "btn.hud.touch.pass" | "btn.replay.play_pause"
+            "btn.craft.clear_spell"
+                | "btn.canvas.save"
+                | "btn.hud.touch.pass"
+                | "btn.replay.play_pause"
         ) {
             let _ = write!(k, "={}", n.label);
         } else if id.as_str().starts_with("btn.controls.bind.")
@@ -4943,6 +4947,10 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
         LAYER_MODAL,
     ))
     .with_children(|scrim| {
+        if modal == &ui::ids::MODAL_CANVAS_REPLACE.id() {
+            map_slots::render(scrim, ctx, snap);
+            return;
+        }
         let modal_node = snap.nodes.get(modal);
         let label = modal_node.map_or_else(|| modal.to_string(), |n| n.label.clone());
         let subtitle = modal_node
@@ -5968,6 +5976,7 @@ fn is_danger(s: &str) -> bool {
         "leave",
         "kick",
         "discard.confirm",
+        "canvas.replace.confirm",
         "profile.confirm_replace",
         "profile.confirm_fresh",
         "profile.start_fresh",

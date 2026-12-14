@@ -284,3 +284,65 @@ mod tests {
         }
     }
 }
+
+/// Small copies of the actual saved maps. Keep them alive only while the
+/// player is choosing a replacement. An eight-map gallery uses about 1 MiB.
+#[derive(Default)]
+pub(super) struct Shelf {
+    docs: Vec<LevelDoc>,
+    images: Vec<Handle<Image>>,
+}
+impl Shelf {
+    pub fn get(&self, i: usize) -> Option<&Handle<Image>> {
+        self.images.get(i)
+    }
+    pub fn update(
+        &mut self,
+        model: &ui::UiModel,
+        snap: &ui::UiSnapshot,
+        theme: &Theme,
+        images: &mut Assets<Image>,
+    ) -> bool {
+        if !snap.nodes.contains_key(&ui::ids::MODAL_CANVAS_REPLACE.id()) {
+            self.docs.clear();
+            self.images.clear();
+            return false;
+        }
+        let docs = model.saved_maps();
+        if self.docs == docs {
+            return false;
+        }
+        let palette: Vec<_> = model
+            .catalog()
+            .tables
+            .materials
+            .iter()
+            .map(|m| theme.material(&m.name).to_srgba().to_u8_array())
+            .collect();
+        self.docs.clear();
+        self.images.clear();
+        for doc in docs.iter().take(8) {
+            let mut small = Vec::with_capacity(WIDTH * HEIGHT);
+            if let Some(pixels) = terrain(doc, &palette) {
+                for row in pixels.chunks_exact(WIDTH * 4).step_by(2) {
+                    for color in row.chunks_exact(4).step_by(2) {
+                        small.extend_from_slice(color);
+                    }
+                }
+            } else {
+                small.resize(WIDTH * HEIGHT, 0);
+            }
+            let mut handle = None;
+            super::canvas::put(
+                &mut handle,
+                images,
+                WIDTH as u32 / 2,
+                HEIGHT as u32 / 2,
+                small,
+            );
+            self.docs.push(doc.clone());
+            self.images.push(handle.expect("just assigned"));
+        }
+        true
+    }
+}

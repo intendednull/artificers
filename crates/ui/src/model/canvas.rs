@@ -83,6 +83,9 @@ pub struct CanvasState {
     dirty: bool,
     /// Slot in the saved maps, once saved.
     saved_slot: Option<usize>,
+    /// Hold the exact content the player saw when choosing a replacement.
+    /// A changed target needs a new choice, even if its name is the same.
+    replacement: Option<(usize, LevelDoc)>,
     strokes: u32,
     pub(super) readout: Option<String>,
     active_stroke: Option<ActiveLevelStroke>,
@@ -103,6 +106,7 @@ impl CanvasState {
             expanded: false,
             dirty: false,
             saved_slot: None,
+            replacement: None,
             strokes: 0,
             readout: None,
             active_stroke: None,
@@ -331,6 +335,10 @@ impl UiModel {
     }
 
     fn canvas_save(&mut self) -> Vec<UiEffect> {
+        self.canvas_save_to(self.canvas.saved_slot)
+    }
+
+    fn canvas_save_to(&mut self, destination: Option<usize>) -> Vec<UiEffect> {
         let c = &mut self.canvas;
         let mut doc = c.pre_test.clone().unwrap_or_else(|| c.doc.clone());
         let fails = doc.validate_tables(&self.cat.tables);
@@ -341,7 +349,7 @@ impl UiModel {
             }
             return Vec::new();
         }
-        let slot = match c.saved_slot {
+        let slot = match destination {
             Some(s) if s < self.maps.len() => {
                 if doc.name == "Untitled Map" {
                     doc.name = self.maps[s].name.clone();
@@ -351,7 +359,9 @@ impl UiModel {
             }
             _ => {
                 if self.maps.len() >= 8 {
-                    self.maps.remove(0);
+                    c.replacement = None;
+                    self.open(Modal::CanvasReplace);
+                    return Vec::new();
                 }
                 if doc.name == "Untitled Map" {
                     doc.name = format!("Custom Map {}", self.maps.len() + 1);
@@ -374,6 +384,63 @@ impl UiModel {
         })]
     }
 
+    pub(super) fn view_canvas_replace(&self, v: &mut View) {
+        for (slot, doc) in self.maps.iter().take(8).enumerate() {
+            v.fam(
+                ids::BTN_CANVAS_REPLACE_SLOT,
+                slot,
+                UiNode::new(Role::Button, format!("Map {}", slot + 1))
+                    .val(doc.name.clone())
+                    .sel(
+                        self.canvas
+                            .replacement
+                            .as_ref()
+                            .is_some_and(|(s, d)| *s == slot && d == doc),
+                    ),
+            );
+        }
+        let choice = self
+            .canvas
+            .replacement
+            .as_ref()
+            .filter(|(slot, doc)| self.maps.get(*slot) == Some(doc));
+        let label = choice.map_or_else(
+            || "Replace map".into(),
+            |(slot, _)| format!("Replace map {}", slot + 1),
+        );
+        v.put(
+            ids::BTN_CANVAS_REPLACE_CONFIRM,
+            UiNode::new(Role::Button, label)
+                .on(choice.is_some())
+                .tip("Save the current blueprint over the selected map. This cannot be undone."),
+        );
+        v.put(
+            ids::BTN_CANVAS_REPLACE_CANCEL,
+            UiNode::new(Role::Button, "Keep editing")
+                .tip("Go back without replacing a map. Export to keep a separate copy."),
+        );
+    }
+
+    pub(super) fn canvas_replace_click(&mut self, id: &QaId) -> Vec<UiEffect> {
+        if let Some(n) = id
+            .as_str()
+            .strip_prefix("btn.canvas.replace.slot.")
+            .and_then(|s| s.parse::<usize>().ok())
+        {
+            self.canvas.replacement = self.maps.get(n).map(|doc| (n, doc.clone()));
+        } else if *id == ids::BTN_CANVAS_REPLACE_CANCEL.id() {
+            self.canvas.replacement = None;
+            self.close(Modal::CanvasReplace);
+        } else if *id == ids::BTN_CANVAS_REPLACE_CONFIRM.id()
+            && let Some((n, old)) = self.canvas.replacement.take()
+            && self.maps.get(n) == Some(&old)
+        {
+            self.close(Modal::CanvasReplace);
+            return self.canvas_save_to(Some(n));
+        }
+        Vec::new()
+    }
+
     pub(super) fn canvas_import(&mut self, text: &str) -> bool {
         let doc = docs::parse_share_code(docs::LEVEL_CODE, text)
             .and_then(|b| LevelDoc::from_bytes(&b))
@@ -392,9 +459,12 @@ impl UiModel {
         }
         c.physics = false;
         c.readout = None;
-        c.undo.push(std::mem::replace(&mut c.doc, doc));
-        c.redo.clear();
-        c.dirty = true;
+        // An import is a new map even when the previous document has
+        // already been saved. It has no authority to replace that slot.
+        c.saved_slot = None;
+        c.replacement = None;
+        let before = std::mem::replace(&mut c.doc, doc);
+        self.push_canvas_undo(before);
         true
     }
 
@@ -1083,7 +1153,14 @@ impl UiModel {
             ids::SELECT_CANVAS_WIND,
             UiNode::new(Role::Select, "Wind").val(opt(docs::WINDS, c.doc.wind)),
         );
-        v.put(ids::BTN_CANVAS_SAVE, UiNode::new(Role::Button, "Save"));
+        v.put(
+            ids::BTN_CANVAS_SAVE,
+            UiNode::new(
+                Role::Button,
+                c.saved_slot
+                    .map_or_else(|| "Save".into(), |slot| format!("Save map {}", slot + 1)),
+            ),
+        );
         v.put(ids::BTN_CANVAS_EXPORT, UiNode::new(Role::Button, "Export"));
         v.put(ids::BTN_CANVAS_IMPORT, UiNode::new(Role::Button, "Import"));
         v.put(ids::BTN_CANVAS_EXIT, UiNode::new(Role::Button, "Exit"));
@@ -1549,6 +1626,127 @@ mod tests {
     use crate::docs::LevelDoc;
     use crate::{CanvasOp, UiAction, UiModel, ids};
     use std::sync::Arc;
+
+    fn saved_map_fixture(count: usize) -> crate::shell::HeadlessShell {
+        let mut sh = crate::shell::HeadlessShell::stub();
+        let stone = sh.model.catalog().mat("Stone").unwrap();
+        for i in 0..count {
+            sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+            let mut doc = LevelDoc::starter(stone, (i % 3) as u8);
+            doc.name = format!("Island {}", i + 1);
+            sh.model.canvas.doc = doc;
+            sh.act(UiAction::Click(ids::BTN_CANVAS_SAVE.id()));
+            assert_eq!(sh.model.maps.len(), i + 1);
+            sh.act(UiAction::Click(ids::BTN_CANVAS_EXIT.id()));
+        }
+        sh
+    }
+
+    #[test]
+    fn ninth_map_never_rotates_slots_or_writes_over_the_last_one() {
+        let mut sh = saved_map_fixture(8);
+        let old = sh.model.maps.clone();
+        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        let mut extra = old[3].clone();
+        extra.name = "New island".into();
+        sh.model.canvas.doc = extra;
+        sh.act(UiAction::Click(ids::BTN_CANVAS_SAVE.id()));
+        let before = old.iter().map(|d| d.name.clone()).collect::<Vec<_>>();
+        let now = sh
+            .model
+            .maps
+            .iter()
+            .map(|d| d.name.clone())
+            .collect::<Vec<_>>();
+        let later = sh
+            .reload()
+            .model
+            .maps
+            .iter()
+            .map(|d| d.name.clone())
+            .collect::<Vec<_>>();
+        assert_eq!((&now, &later), (&before, &before));
+    }
+
+    #[test]
+    fn map_destination_requires_one_intentional_choice_and_survives_reload() {
+        let mut sh = saved_map_fixture(8);
+        let mut old = sh.model.maps.clone();
+        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        let mut extra = old[2].clone();
+        extra.name = "New island".into();
+        sh.model.canvas.doc = extra.clone();
+        sh.model.canvas.dirty = true;
+        let yes = ids::BTN_CANVAS_REPLACE_CONFIRM.id();
+        let pick = ids::BTN_CANVAS_REPLACE_SLOT.at(4).unwrap();
+        for cancel in [
+            UiAction::Click(ids::BTN_CANVAS_REPLACE_CANCEL.id()),
+            UiAction::Key("Escape".into()),
+        ] {
+            sh.act(UiAction::Click(ids::BTN_CANVAS_SAVE.id()));
+            assert_eq!(sh.model.modals(), &[Modal::CanvasReplace]);
+            assert!(!sh.snapshot().nodes[&yes].enabled);
+            sh.act(UiAction::Click(yes.clone()));
+            for _ in 0..2 {
+                sh.act(UiAction::Click(pick.clone()));
+            }
+            assert!(sh.snapshot().nodes[&yes].enabled);
+            assert_eq!(sh.reload().model.maps, old);
+            sh.act(cancel);
+            assert!(sh.model.modals().is_empty());
+            assert!(sh.model.canvas.dirty);
+            assert_eq!(sh.model.canvas.doc, extra);
+            assert_eq!(sh.model.maps, old);
+        }
+        sh.act(UiAction::Click(ids::BTN_CANVAS_SAVE.id()));
+        sh.act(UiAction::Click(pick));
+        sh.act(UiAction::Click(yes));
+        old[4] = extra;
+        assert_eq!(sh.model.preferred_map, Some(4));
+        assert_eq!(sh.model.canvas.saved_slot, Some(4));
+        assert_eq!(sh.model.maps, old);
+        assert_eq!(sh.reload().model.maps, old);
+        assert!(sh.model.modals().is_empty());
+        assert!(!sh.model.canvas.dirty);
+    }
+
+    #[test]
+    fn a_changed_map_cannot_be_replaced_on_an_old_confirmation() {
+        let mut sh = saved_map_fixture(8);
+        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        sh.model.canvas.doc = sh.model.maps[3].clone();
+        sh.act(UiAction::Click(ids::BTN_CANVAS_SAVE.id()));
+        sh.act(UiAction::Click(ids::BTN_CANVAS_REPLACE_SLOT.at(0).unwrap()));
+        let yes = ids::BTN_CANVAS_REPLACE_CONFIRM.id();
+        assert!(sh.snapshot().nodes[&yes].enabled);
+        // The label is unchanged but the underlying blueprint has changed.
+        sh.model.maps[0].wind = (sh.model.maps[0].wind + 1) % 3;
+        let latest = sh.model.maps[0].clone();
+        assert!(!sh.snapshot().nodes[&yes].enabled);
+        sh.act(UiAction::Click(yes));
+        assert_eq!(sh.model.maps[0], latest);
+        assert_eq!(sh.model.modals(), &[Modal::CanvasReplace]);
+    }
+
+    #[test]
+    fn imported_map_has_a_fresh_destination() {
+        let mut sh = saved_map_fixture(1);
+        let first = sh.model.maps[0].clone();
+        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        let mut second = first.clone();
+        second.name = "Second island".into();
+        sh.model.canvas.doc = second.clone();
+        sh.act(UiAction::Click(ids::BTN_CANVAS_SAVE.id()));
+        let mut third = first.clone();
+        third.name = "Imported island".into();
+        assert!(
+            sh.model
+                .canvas_import(&docs::share_code(docs::LEVEL_CODE, &third.to_bytes()))
+        );
+        sh.act(UiAction::Click(ids::BTN_CANVAS_SAVE.id()));
+        assert_eq!(sh.model.maps.len(), 3);
+        assert_eq!(sh.reload().model.maps, [first, second, third]);
+    }
 
     #[test]
     fn bresenham_endpoints() {

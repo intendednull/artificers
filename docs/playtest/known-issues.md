@@ -7,6 +7,7 @@ file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units 
 QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **Map capacity** — Eight maps used to rotate in memory on a ninth save, then the eighth map disappeared after reload. A second import inside the same session could overwrite the previous slot. Exercise all eight tiles and cancellation on a disposable profile. Replace slot 3, reload and compare all eight maps. Escape and Cancel keep the draft. The other seven slots must stay byte-identical.
 - **Elevation and power** — Check positive lobs from both sides, then aim down. Match a mouse charge and a phone pull to the cast record. Full charge brightens to gold. The readout disappears on release, cancellation or freehand painting. Treat the lobby tip as a starting angle only.
 - **Lobby preview** — Select Volta, open Spellcraft, switch to another book, then use Back. Volta should still be equipped. Check the name on Ignis slot 2 (Slag Bastion) and Geoclast slot 2 (Bastion Dome) in the editor, HUD and Cast Log. They share a recipe. Switch maps, expand and collapse rules, then check the terrain and spawn markers. A remote map that is unavailable locally should never show the last arena.
 - **Spell links and drafts** — From a page with extra query flags, copy a spell with a material. Expect only the origin and recipe. Compare it against Book 2 slot 7. Tapping B must never change which recipe Use A takes. Back and Escape leave the prior book and selection intact. Paste a painted book then a plain one. The first draft’s icons must not stick to the second.
@@ -52,8 +53,7 @@ QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
 
 ## §2 Known open
 
-- **Player creations live in memory only** (`MemStorage`): custom spellbooks, skins, maps and settings are lost on
-  reload. Fixed by Prof-1 (after the Artificer refactor).
+- **Guest saves** — The browser profile survives reloads. Denied or failed storage falls back to a session with a notice. When the IndexedDB revision entry itself is missing or ill-typed, the raw recovery controls can be unavailable.
 - **Reload catch-up is slow**: 17.8 s after a mid-match reload on the live deploy (wasm download + replay).
 - **P2P on phones**: a backgrounded phone guest is out after 10 s; a backgrounded phone *host* ends the room
   (Fable mobile ruling §2: P2P cannot reconnect). Compact layout will warn on "Host P2P".
@@ -76,7 +76,7 @@ QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
 - **Big burst KOs, runaway chain reactions, seat-1 win skew** in soaks: rule 12 (wildly OP party balance). Report
   only if a match becomes unreadable or unfun (e.g. a player loses before acting at all: see Q4-1).
 - Local and P2P matches do not survive a page reload or a lost WebGL context; only relay matches rejoin.
-- World Canvas and Pixel Wardrobe are desktop-only on phones (Play-First editor gate), by the mobile spec.
+- World Canvas currently has a desktop notice on phones. Wardrobe opens in preview with an explicit Edit action.
 - **Party duplicate-tab guard (`ReplacedByAnotherTab`) is a heuristic:** three non-draining drops in a row within 3 s of `Welcome` end the party session without retry (a very bad network can trip it and require a manual rejoin).
 
 ## §4 Out of scope for current QA

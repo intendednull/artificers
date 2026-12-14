@@ -18,6 +18,7 @@ pub const MODAL_SETTINGS: FixedId = FixedId("modal.settings");
 pub const MODAL_POST_MATCH: FixedId = FixedId("modal.post_match");
 pub const MODAL_SHARE_CODE: FixedId = FixedId("modal.share_code");
 pub const MODAL_IMPORT_CODE: FixedId = FixedId("modal.import_code");
+pub const MODAL_CANVAS_REPLACE: FixedId = FixedId("modal.canvas.replace");
 pub const MODAL_CONFIRM_DISCARD: FixedId = FixedId("modal.confirm_discard");
 pub const MODAL_CONFIRM_FORFEIT: FixedId = FixedId("modal.confirm_forfeit");
 pub const BTN_TITLE_QUICK_DUEL: FixedId = FixedId("btn.title.quick_duel");
@@ -141,6 +142,13 @@ pub const BADGE_CANVAS_VALIDATOR: FixedId = FixedId("badge.canvas.validator");
 pub const SELECT_CANVAS_THEME: FixedId = FixedId("select.canvas.theme");
 pub const SELECT_CANVAS_GRAVITY: FixedId = FixedId("select.canvas.gravity");
 pub const SELECT_CANVAS_WIND: FixedId = FixedId("select.canvas.wind");
+pub const BTN_CANVAS_REPLACE_CONFIRM: FixedId = FixedId("btn.canvas.replace.confirm");
+pub const BTN_CANVAS_REPLACE_CANCEL: FixedId = FixedId("btn.canvas.replace.cancel");
+pub const BTN_CANVAS_REPLACE_SLOT: FamilyId = FamilyId {
+    prefix: "btn.canvas.replace.slot",
+    suffix: "",
+    family: Family::Indexed(0, 8),
+};
 pub const BTN_CANVAS_SAVE: FixedId = FixedId("btn.canvas.save");
 pub const BTN_CANVAS_EXPORT: FixedId = FixedId("btn.canvas.export");
 pub const BTN_CANVAS_IMPORT: FixedId = FixedId("btn.canvas.import");
@@ -570,6 +578,7 @@ pub const FIXED: &[FixedId] = &[
     MODAL_POST_MATCH,
     MODAL_SHARE_CODE,
     MODAL_IMPORT_CODE,
+    MODAL_CANVAS_REPLACE,
     MODAL_CONFIRM_DISCARD,
     MODAL_CONFIRM_FORFEIT,
     BTN_TITLE_QUICK_DUEL,
@@ -691,6 +700,8 @@ pub const FIXED: &[FixedId] = &[
     SELECT_CANVAS_THEME,
     SELECT_CANVAS_GRAVITY,
     SELECT_CANVAS_WIND,
+    BTN_CANVAS_REPLACE_CONFIRM,
+    BTN_CANVAS_REPLACE_CANCEL,
     BTN_CANVAS_SAVE,
     BTN_CANVAS_EXPORT,
     BTN_CANVAS_IMPORT,
@@ -885,6 +896,7 @@ pub const FIXED: &[FixedId] = &[
 
 /// Every id family, for coverage (UI-2) and lookup.
 pub const FAMILIES: &[FamilyId] = &[
+    BTN_CANVAS_REPLACE_SLOT,
     BTN_LOBBY_TEAM,
     SELECT_LOBBY_SPELLBOOK,
     BADGE_LOBBY_READY,

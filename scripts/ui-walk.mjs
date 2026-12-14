@@ -11,6 +11,7 @@
 //   scripts/ui-walk.mjs --runes [--mobile]                 place and remove every real rune via pointer input
 //   scripts/ui-walk.mjs --replay [--mobile] [--replay-dir DIR]              local recording, browser file save, reload, seek and historical playback guard
 //   scripts/ui-walk.mjs --mobile [--size WxH] [--safe-area t,r,b,l]   mobile CompactTouch suites (844x390 & 800x360)
+//   scripts/ui-walk.mjs --map-slots                        ninth map, confirm, preservation after reload
 //   scripts/ui-walk.mjs --spell-links [--mobile]         incoming and copied single-spell links
 //   scripts/ui-walk.mjs --relay                          tests/ui/relay/ suites against the real relay
 //   scripts/ui-walk.mjs --e2e [--shots DIR] [--full]     two browser contexts play a relay match
@@ -69,8 +70,10 @@ const RELAY = process.env.RELAY_ORIGIN ?? 'http://127.0.0.1:18080';
 const external = !!process.env.RELAY_ORIGIN;
 
 const testingLinks = !!opt['spell-links'];
-if (opt.runes || opt.replay || opt.profile || testingLinks) {
-  if (files.length || relay || p2p || [opt.profile, opt.runes, opt.replay, testingLinks].filter(Boolean).length !== 1) throw new Error('Choose one standalone local check');
+const testingMaps = !!opt['map-slots'];
+if (testingMaps && mobile) throw Error('Map slots currently require desktop');
+if (opt.runes || opt.replay || opt.profile || testingLinks || testingMaps) {
+  if (files.length || relay || p2p || [opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean).length !== 1) throw new Error('Choose one standalone local check');
 } else if (files.length === 0 && mobile) {
   for (const f of (await readdir(join(repo, 'tests/ui/mobile'))).sort())
     if (/^suite_.*\.json$/.test(f)) files.push(join(repo, 'tests/ui/mobile', f));
@@ -2223,6 +2226,25 @@ if (opt.replay || files.some(f => basename(f) === 'suite_f_real_match.json' || b
       const { data } = await send('Page.captureScreenshot', {format:'png'});
       await writeFile(join(shotDir, 'FAIL-replay.png'), Buffer.from(data, 'base64'));
     }
+  }
+}
+if (testingMaps) {
+  const { mapSlots } = await import('./map-slots-e2e.mjs');
+  const checkpoint=async label=>{
+    if(!shotDir)return;
+    await mkdir(shotDir,{recursive:true});
+    const {data}=await send('Page.captureScreenshot',{format:'png'});
+    await writeFile(join(shotDir,'maps-'+label+'.png'),Buffer.from(data,'base64'));
+  };
+  try {
+    await mapSlots({pageUrl,send,evaluate,ui,synced,runStep,checkLayout,sleep,checkpoint});
+    console.log('pass Eight maps + one, cancel, explicit replacement and reload all eight thumbnails');
+    results.push({suite:'map_slots',pass:true});
+  } catch (e) {
+    failed++;
+    console.log('FAIL map slots: '+e.message);
+    results.push({suite:'map_slots',pass:false,failure:e.message});
+    await checkpoint('failed');
   }
 }
 if (testingLinks) {
