@@ -964,8 +964,14 @@ fn rank8_walk_passes_through_ropes_chains_posts_and_debris() {
         "artificer must walk cleanly through 2 px Wood rope, 2 px Metal chain, and 3 px debris, stopped at x={}",
         w.pos.x
     );
-    assert!(w.grounded, "artificer must remain grounded after passing ropes");
-    assert_eq!(w.pos.y, y0, "passing ropes must not bump or unstick artificer");
+    assert!(
+        w.grounded,
+        "artificer must remain grounded after passing ropes"
+    );
+    assert_eq!(
+        w.pos.y, y0,
+        "passing ropes must not bump or unstick artificer"
+    );
     lab.sim
         .check_actors()
         .expect("INV-6 must stay clean while passing thin solids");
@@ -983,7 +989,9 @@ fn rank8_walk_passes_through_ropes_chains_posts_and_debris() {
         w.pos,
         w.grounded
     );
-    lab.sim.check_actors().expect("INV-6 clean on apothecary upper");
+    lab.sim
+        .check_actors()
+        .expect("INV-6 clean on apothecary upper");
 
     // 2b. Standing directly on the lower shelf (y = 128) at x = 96 overlapping rope x = 94..96
     // stays grounded with zero unstick and walks left past the rope.
@@ -1000,7 +1008,9 @@ fn rank8_walk_passes_through_ropes_chains_posts_and_debris() {
         "artificer on Drowned Apothecary lower shelf must walk cleanly past rope x=94..96, got x={}",
         w.pos.x
     );
-    lab.sim.check_actors().expect("INV-6 clean on apothecary lower");
+    lab.sim
+        .check_actors()
+        .expect("INV-6 clean on apothecary lower");
 
     // 3. Gallows Bridges: central gallows post at x = 238..240 (central spire deck y = 118).
     let gallows = shipped_level_with_spawns("gallows_bridges", vec![(247, 117)]);
@@ -1064,7 +1074,10 @@ fn rank8_rope_climb_uses_zero_hover_fuel_and_never_snags() {
     lab_air.ticks(60);
     let wr = lab_rope.sim.artificers()[0];
     let wa = lab_air.sim.artificers()[0];
-    assert!(wr.grounded, "falling past a rope must land freely on the floor");
+    assert!(
+        wr.grounded,
+        "falling past a rope must land freely on the floor"
+    );
     assert_eq!(
         wr.pos, wa.pos,
         "falling past a vertical rope without HOVER must match free-air fall: rope={:?}, air={:?}",

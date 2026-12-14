@@ -207,14 +207,22 @@ impl Sim {
     }
 
     /// Thin non-blocking solid rule (TF-Sim-Polish Rank 8 / Q5-6): returns `true` when `(x, y)`
-    /// is `Phase::Solid` and its contiguous horizontal run of `Phase::Solid` cells on row `y` has
-    /// width `<= 3` px (such as 2 px ropes, chains, posts, decorative braces, and 1–3 px floating
-    /// blast debris). Walkable sloping/sagging 3-px-thick bridges whose 3-px row continues
-    /// diagonally across `y - 1` and `y + 1` stay solid so Artificers never slip through bridges.
+    /// is a destructible `Phase::Solid` cell (`hardness < u8::MAX`, so indestructible Bedrock
+    /// boundaries never become pass-through) and its contiguous horizontal run of `Phase::Solid`
+    /// cells on row `y` has width `<= 3` px (such as 2 px ropes, chains, posts, decorative
+    /// braces, and 1–3 px floating blast debris). Two structural shapes stay solid:
+    /// - 1-px vessel/dam walls separating `Liquid`/`Powder` on one side from open space on the
+    ///   other (sealed Crystal flasks and Wood Gunpowder kegs).
+    /// - Walkable sloping/sagging 3-px-thick bridges whose 3-px row continues diagonally across
+    ///   `y - 1` and `y + 1`, so Artificers never slip through bridges.
     ///
-    /// Bounded O(1): at most 6 horizontal reads plus at most 4 diagonal reads when width is 3.
+    /// Bounded O(1): at most 6 horizontal reads plus at most 4 neighbor reads.
     fn is_thin_nonblocking_solid(&self, x: i32, y: i32) -> bool {
-        if !self.is_solid(x, y) {
+        let Some(m) = self.cell_mat(x, y) else {
+            return false;
+        };
+        let info = self.info(m);
+        if info.phase != Phase::Solid || info.hardness == u8::MAX {
             return false;
         }
         let mut left = 0;
@@ -229,9 +237,21 @@ impl Sim {
         if width > 3 {
             return false;
         }
-        if width == 3 {
+        let dense = |cx: i32, cy: i32| {
+            self.cell_mat(cx, cy)
+                .is_some_and(|m| matches!(self.info(m).phase, Phase::Liquid | Phase::Powder))
+        };
+        if width == 1 {
+            if dense(x - 1, y) != dense(x + 1, y) {
+                return false;
+            }
+        } else if width == 3 {
             let xl = x - left;
             let xr = x + right;
+            // Keep sealed flask caps (3-px cap directly over an enclosed fluid/powder neck) solid.
+            if dense(xl + 1, y + 1) || dense(xl + 1, y + 2) {
+                return false;
+            }
             let slopes_up_right = self.is_solid(xl - 1, y + 1) && self.is_solid(xr + 1, y - 1);
             let slopes_down_right = self.is_solid(xl - 1, y - 1) && self.is_solid(xr + 1, y + 1);
             if slopes_up_right || slopes_down_right {
