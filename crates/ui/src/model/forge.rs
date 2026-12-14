@@ -8,7 +8,7 @@ use sim::tables::ModuleKind;
 use sim::{ModuleRef, SLOTS, SPELL_MAX_MODULES, Spellbook, SpellbookError};
 
 use super::{DocKind, Modal, NodeExt, Screen, UiModel, View, slug};
-use crate::docs::{self, BookCodeError};
+use crate::docs::BookCodeError;
 use crate::ids::{self, QaId};
 use crate::{CanvasOp, Role, TestboxOp, UiEffect, UiNode};
 
@@ -37,6 +37,9 @@ pub struct ForgeState {
     slot: Option<u8>,
     pub(super) testbox_readout: Option<String>,
     work: Option<[Spellbook; 3]>,
+    /// Artwork arriving with an imported or copied book belongs to the
+    /// draft until Save. A discarded draft never changes the stored icons.
+    pub(super) staged_looks: [Option<content::ItemLooks>; 3],
     dirty: [bool; 3],
     last_custom: u8,
 }
@@ -53,6 +56,7 @@ impl Default for ForgeState {
             slot: None,
             testbox_readout: None,
             work: None,
+            staged_looks: Default::default(),
             dirty: [false; 3],
             last_custom: 0,
         }
@@ -66,16 +70,46 @@ struct ClearSnapshot {
     custom: u8,
     spell: u8,
     book: Spellbook,
+    art: Option<content::ItemLooks>,
     dirty: bool,
     combo: bool,
 }
 
 impl ForgeState {
+    pub(super) fn item_changed(&mut self) {
+        self.undo_clear = None;
+    }
+
     fn can_undo_clear(&self) -> bool {
         self.undo_clear.as_ref().is_some_and(|undo| {
             self.sel == BookSel::Custom(undo.custom) && self.spell == undo.spell
         })
     }
+}
+
+/// Only painted pixels select palette entries. A colour typed into a
+/// swatch and then erased stays on the originating device.
+fn public_looks(looks: &content::ItemLooks) -> content::ItemLooks {
+    let mut copy = looks.clone();
+    let mut used = [false; content::CUSTOM_SLOTS];
+    for ink in copy
+        .items
+        .iter()
+        .filter_map(|i| i.pixels.as_deref())
+        .flatten()
+    {
+        if let Some(place) = ink.checked_sub(content::CUSTOM_SLOT_START)
+            && let Some(bit) = used.get_mut(usize::from(place))
+        {
+            *bit = true;
+        }
+    }
+    for (color, keep) in copy.custom.iter_mut().zip(used) {
+        if !keep {
+            *color = [0; 3];
+        }
+    }
+    copy
 }
 
 fn spell_label(slot: u8) -> String {
@@ -270,6 +304,7 @@ impl UiModel {
         self.return_to = back;
         self.forge.trial = None;
         self.forge.work = Some(self.books.clone());
+        self.forge.staged_looks = Default::default();
         self.forge.dirty = [false; 3];
         self.forge.slot = None;
         self.forge.undo_clear = None;
@@ -303,7 +338,7 @@ impl UiModel {
     /// The book to edit, auto-cloning a preset into the last custom slot (UA §3.5).
     fn edit_book(&mut self) -> &mut Spellbook {
         self.forge.undo_clear = None;
-        if let BookSel::Preset(_) = self.forge.sel {
+        if let BookSel::Preset(preset) = self.forge.sel {
             let mut b = self.active_book();
             b.name = format!("{} (Custom)", b.name)
                 .chars()
@@ -317,6 +352,13 @@ impl UiModel {
                 .and_then(|w| w.get_mut(usize::from(i)))
             {
                 *w = b;
+            }
+            if let Some(art) = self
+                .preset_looks
+                .get(usize::from(preset))
+                .filter(|x| !x.is_default())
+            {
+                self.forge.staged_looks[usize::from(i)] = Some(art.clone());
             }
             self.forge.sel = BookSel::Custom(i);
         }
@@ -450,6 +492,7 @@ impl UiModel {
             if let Some(undo) = self.forge.undo_clear.take() {
                 *self.edit_book() = undo.book;
                 self.forge.dirty[usize::from(undo.custom)] = undo.dirty;
+                self.forge.staged_looks[usize::from(undo.custom)] = undo.art;
                 self.forge.sel = undo.selection;
             }
             return;
@@ -469,6 +512,7 @@ impl UiModel {
             spell: self.forge.spell,
             book: book.clone(),
             dirty: self.forge.dirty[i],
+            art: self.forge.staged_looks[i].clone(),
             combo: false,
         };
         if let Some((spell, _)) = self.edit_book().slot_mut(undo.spell) {
@@ -535,8 +579,20 @@ impl UiModel {
                     return vec![UiEffect::Testbox(TestboxOp::Reset)];
                 }
                 "btn.craft.export" => {
-                    let code = docs::book_code(&self.active_book());
-                    self.open_share(code);
+                    let mut book = self.active_book();
+                    if book.name.trim().is_empty() {
+                        book.name = format!("Codex {}", self.forge.last_custom + 1);
+                    }
+                    let looks = self.looks_for_book(self.forge.sel);
+                    let doc = content::SpellbookDoc::with_looks(book, public_looks(looks));
+                    if let Ok(code) = content::encode_spellbook_doc_code(&doc) {
+                        self.open_share(code);
+                    } else {
+                        self.toast(
+                            ids::TOAST_PROFILE_NOTICE,
+                            "Could not export this book. Check its name and icons.",
+                        );
+                    }
                 }
                 "btn.craft.import" => self.open_import(DocKind::Spellbook),
                 "btn.craft.duel" if self.return_to == Screen::Title && self.room.is_none() => {
@@ -596,11 +652,22 @@ impl UiModel {
     }
 
     pub(super) fn forge_import(&mut self, text: &str) -> Result<(), BookCodeError> {
-        let b = docs::parse_book_code_result(text)?;
-        if sim::validate_spellbook(&self.cat.tables, &b).is_err() {
-            return Err(BookCodeError::Invalid);
+        let report = content::decode_spellbook_doc_code_lenient(text, &self.cat.tables).map_err(
+            |e| match e {
+                content::ItemCodecError::OldCode => BookCodeError::OldFormat,
+                _ => BookCodeError::Invalid,
+            },
+        )?;
+        *self.edit_book() = report.doc.book;
+        if let Some(looks) = report.doc.looks {
+            self.forge.staged_looks[usize::from(self.forge.last_custom)] = Some(looks);
         }
-        *self.edit_book() = b;
+        if report.dropped_looks.is_some() {
+            self.toast(
+                ids::TOAST_PROFILE_NOTICE,
+                "Imported the spells. Invalid icons were skipped.",
+            );
+        }
         self.forge.slot = None;
         Ok(())
     }
@@ -608,6 +675,7 @@ impl UiModel {
     pub(super) fn forge_discard(&mut self) {
         self.forge.trial = None;
         self.forge.work = None;
+        self.forge.staged_looks = Default::default();
         self.forge.dirty = [false; 3];
         self.forge.undo_clear = None;
     }
@@ -647,6 +715,22 @@ impl UiModel {
                     key: format!("{}{i}", super::keys::BOOK_PREFIX),
                     bytes: proto::encode(book),
                 }));
+                if let Some(looks) = self.forge.staged_looks[i].take()
+                    && let Ok(bytes) = looks.to_blob()
+                {
+                    for (slot, look) in looks.items.iter().enumerate() {
+                        if *look
+                            != content::ItemLook::template(content::ItemKind::SLOT_DEFAULTS[slot])
+                        {
+                            self.newer_art[i] &= !(1 << slot);
+                        }
+                    }
+                    self.item_looks[i] = looks;
+                    out.push(UiEffect::Storage(crate::StorageOp::Save {
+                        key: format!("{}{i}", super::keys::LOOKS_PREFIX),
+                        bytes,
+                    }));
+                }
             }
         }
         self.books = work;
@@ -1245,6 +1329,117 @@ mod tests {
         let view = m.view();
         assert_eq!(view.nodes[&weight].value.as_deref(), Some("8"));
         assert!(!has_ultimate_chip(&view.nodes[&tab]));
+    }
+
+    #[test]
+    fn painted_codes_keep_visible_inks_stage_reversibly_and_restore_from_storage() {
+        use crate::shell::{HeadlessShell, Storage};
+        let mut source = HeadlessShell::stub();
+        let mut looks = content::ItemLooks::default_templates();
+        looks.custom[1] = [0x46, 0xfb, 0xce];
+        looks.custom[4] = [0xf3, 0x47, 0x70];
+        looks.items[6] = content::ItemLook::from_pixels(
+            content::ItemKind::Mask,
+            vec![content::CUSTOM_SLOT_START + 1; 256],
+        )
+        .unwrap();
+        source.act(UiAction::Loaded {
+            key: "looks.0".into(),
+            bytes: Some(looks.to_blob().unwrap()),
+        });
+        source.act(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        source.act(UiAction::Click(ids::BTN_CRAFT_EXPORT.id()));
+        let snap = source.snapshot();
+        let code = snap.nodes[&ids::READOUT_SHARE_CODE.id()]
+            .value
+            .as_deref()
+            .unwrap();
+        assert!(code.starts_with("rbb3."));
+        assert!(
+            snap.nodes[&ids::READOUT_SHARE_CODE.id()]
+                .label
+                .contains("artwork")
+        );
+        let decoded =
+            content::decode_spellbook_doc_code(code, &source.model.catalog().tables).unwrap();
+        let painted = decoded.effective_looks();
+        assert_eq!(painted.custom[1], looks.custom[1]);
+        assert_eq!(painted.custom[4], [0; 3]);
+        assert_eq!(source.model.custom_item_looks()[0], looks);
+
+        let mut sh = HeadlessShell::stub();
+        let previous = sh.model.custom_books()[1].clone();
+        sh.act(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        sh.act(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(1).unwrap()));
+        sh.model.forge_import(code).unwrap();
+        assert_eq!(sh.model.visible_item_art(), Some(&painted));
+        assert!(sh.storage.load("looks.1").is_none());
+        sh.model.forge_discard();
+        assert_eq!(sh.model.custom_books()[1], previous);
+        assert!(sh.model.custom_item_looks()[1].is_default());
+        sh.model.open_forge(Screen::Title);
+        sh.model.forge_import(code).unwrap();
+        sh.act(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
+        let stored = sh.storage.load("looks.1").unwrap();
+        assert_eq!(content::decode_looks_blob(&stored).unwrap(), painted);
+        assert_eq!(sh.model.custom_books()[1], decoded.book);
+        let mut reloaded = HeadlessShell::stub();
+        reloaded.storage = sh.storage.clone();
+        reloaded.boot();
+        assert_eq!(reloaded.model.custom_books()[1], decoded.book);
+        assert_eq!(reloaded.model.custom_item_looks()[1], painted);
+    }
+
+    #[test]
+    fn copying_a_painted_preset_keeps_its_art_and_undo_restores_the_previous_draft() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 42);
+        m.open_forge(Screen::Title);
+        let mut original = content::ItemLooks::default_templates();
+        original.items[0] = content::ItemLook::template(content::ItemKind::Lantern);
+        m.item_looks[0] = original.clone();
+        m.update(UiAction::Click(ids::TAB_CRAFT_PRESET.at(1).unwrap()));
+        m.update(UiAction::Click(ids::BTN_CRAFT_PAINT_ITEM.id()));
+        assert!(
+            m.view().nodes[&ids::MODAL_ANVIL.id()]
+                .label
+                .contains("Export")
+        );
+        m.update(UiAction::Select {
+            id: ids::SELECT_ANVIL_TEMPLATE.id(),
+            option: "Mask".into(),
+        });
+        m.update(UiAction::Click(ids::BTN_ANVIL_SAVE.id()));
+        let painted = m.visible_item_art().unwrap().clone();
+        assert_eq!(painted.items[0].item_kind(), Some(content::ItemKind::Mask));
+        m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
+        assert_eq!(m.visible_item_art(), Some(&painted));
+        m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
+        m.update(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(0).unwrap()));
+        assert_eq!(m.visible_item_art(), Some(&original));
+    }
+
+    #[test]
+    fn unknown_share_template_reports_ignored_art_but_imports_valid_spells() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 11);
+        m.update(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        let mut book = m.active_book();
+        book.name = "Thunderhead".into();
+        let mut art = content::ItemLooks::default_templates();
+        art.items[0].kind = 253;
+        let raw = content::profile::encode_stored_book(&content::SpellbookDoc::with_looks(
+            book.clone(),
+            art,
+        ))
+        .unwrap();
+        let code = crate::docs::share_code("rbb3", &raw);
+        m.forge_import(&code).unwrap();
+        assert_eq!(m.active_book(), book);
+        assert!(m.visible_item_art().is_none());
+        assert!(m.view().nodes.contains_key(&ids::TOAST_PROFILE_NOTICE.id()));
+        for bad in ["rbb3.03ff", "rbb3.020000", "rbb2.0300", &"0".repeat(20_000)] {
+            assert!(m.forge_import(bad).is_err());
+            assert_eq!(m.active_book(), book);
+        }
     }
 
     #[test]

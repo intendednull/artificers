@@ -182,6 +182,7 @@ impl UiModel {
             spell: f.spell,
             book: book.clone(),
             dirty: f.dirty[i],
+            art: f.staged_looks[i].clone(),
             combo: true,
         };
         let Some((selected, _)) = book.slot_mut(f.spell) else {

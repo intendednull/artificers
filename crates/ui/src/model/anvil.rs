@@ -900,9 +900,47 @@ impl UiModel {
     /// Active [`ItemLooks`] for `sel` (custom or preset preview looks).
     pub fn looks_for_book(&self, sel: BookSel) -> &ItemLooks {
         match sel {
-            BookSel::Custom(i) => &self.item_looks[usize::from(i).min(2)],
+            BookSel::Custom(i) => {
+                let i = usize::from(i).min(2);
+                self.forge.staged_looks[i]
+                    .as_ref()
+                    .unwrap_or(&self.item_looks[i])
+            }
             BookSel::Preset(i) => &self.preset_looks[usize::from(i).min(5)],
         }
+    }
+
+    /// Cosmetics stay local to this editor or the book actually equipped by
+    /// the owner. Matching names alone never associate art with a foreign book.
+    pub fn visible_item_art(&self) -> Option<&ItemLooks> {
+        let active = self.forge.sel;
+        let sel = match self.screen() {
+            super::Screen::Spellcraft if self.combo().is_none() => active,
+            super::Screen::Match { sandbox: true } => active,
+            super::Screen::Match { sandbox: false } => {
+                let room = self.room.as_ref()?;
+                let seat = room.seat?;
+                if self.hud_seat() != Some(seat) {
+                    return None;
+                }
+                let book = room
+                    .lobby
+                    .seats
+                    .get(usize::from(seat.0))?
+                    .spellbook
+                    .as_ref()?;
+                if book == self.forge_preview().0 {
+                    active
+                } else if let Some(i) = self.books.iter().position(|b| b == book) {
+                    BookSel::Custom(i as u8)
+                } else {
+                    BookSel::Preset(self.cat.presets.iter().position(|b| b == book)? as u8)
+                }
+            }
+            _ => return None,
+        };
+        let looks = self.looks_for_book(sel);
+        (!looks.is_default()).then_some(looks)
     }
 
     pub(super) fn newer_icon(&self, sel: BookSel, slot: u8) -> bool {
@@ -1147,9 +1185,16 @@ impl UiModel {
             }
         };
         let mut effects = Vec::new();
+        self.forge.item_changed();
         match self.anvil.book_sel {
             BookSel::Custom(i) => {
                 let idx = usize::from(i).min(2);
+                if let Some(draft) = &mut self.forge.staged_looks[idx] {
+                    draft.custom = self.anvil.custom;
+                    draft.items[slot] = look;
+                    self.close(Modal::Anvil);
+                    return effects;
+                }
                 self.item_looks[idx].custom = self.anvil.custom;
                 if look != ItemLook::template(ItemKind::SLOT_DEFAULTS[slot]) {
                     self.newer_art[idx] &= !(1 << slot);
@@ -1300,7 +1345,15 @@ impl UiModel {
                         "Replace newer art".into()
                     }
                 } else {
-                    format!("Save {} Icon", slot_display_name(a.slot))
+                    match a.book_sel {
+                        BookSel::Preset(_) => "Use on preset".to_owned(),
+                        BookSel::Custom(i)
+                            if self.forge.staged_looks[usize::from(i).min(2)].is_some() =>
+                        {
+                            "Apply to draft".to_owned()
+                        }
+                        _ => format!("Save {} Icon", slot_display_name(a.slot)),
+                    }
                 },
             ),
         );

@@ -1673,6 +1673,9 @@ impl UiModel {
                     Modal::Anvil if self.newer_icon(self.anvil.book_sel, self.anvil.slot) => {
                         "Item Anvil · Newer art hidden. Repainting replaces it."
                     }
+                    Modal::Anvil if matches!(self.anvil.book_sel, forge::BookSel::Preset(_)) => {
+                        "Preset art · Export the book to keep this icon"
+                    }
                     Modal::ImportCode if self.importing_replay() => "Replays",
                     Modal::ShareCode if self.share.starts_with("rbrp1.") => "Export Replay",
                     _ => modal_label(m),
@@ -1973,6 +1976,8 @@ impl UiModel {
                 "Includes player names, builds, artwork and the arena",
                 format!("{excerpt}… ({} characters)", self.share.len()),
             )
+        } else if self.share.starts_with("rbb3.") {
+            ("Spellbook with item artwork", self.share.clone())
         } else {
             ("Share Code", self.share.clone())
         };

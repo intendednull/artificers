@@ -2521,6 +2521,18 @@ fn spawn_forge_left_compact(
     });
 }
 
+fn item_image(parent: &mut ChildSpawnerCommands, icon: &Handle<Image>, size: f32, alpha: f32) {
+    parent.spawn((
+        Node {
+            width: Val::Px(size),
+            height: Val::Px(size),
+            flex_shrink: 0.0,
+            ..default()
+        },
+        ImageNode::new(icon.clone()).with_color(Color::WHITE.with_alpha(alpha)),
+    ));
+}
+
 fn spawn_forge_compact_tab(
     row: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -2597,7 +2609,19 @@ fn spawn_forge_compact_tab(
         }
     }
     e.with_children(|b| {
-        if is_ult {
+        if let Some(icon) = spell_idx.and_then(|i| ctx.anvil_textures.item(i)) {
+            b.spawn(Node {
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(2.),
+                ..default()
+            })
+            .with_children(|row| {
+                item_image(row, icon, 18., 1.);
+                if is_ult {
+                    item_image(row, &t.rune_apex, 9., 1.);
+                }
+            });
+        } else if is_ult {
             b.spawn((
                 Node {
                     width: Val::Px(9.0),
@@ -3333,6 +3357,9 @@ fn spawn_hud_dock(
                             t.body_font_px(12.0),
                             TextColor(ink.with_alpha(b_alpha)),
                         ));
+                    }
+                    if let Some(art) = ctx.anvil_textures.item(spell_idx) {
+                        item_image(hdr, art, if compact { 16. } else { 20. }, b_alpha);
                     }
                     if let Some(Some(icon)) = ctx.spell_icons.get(spell_idx) {
                         let px = if compact && cooling { 16.0 } else { 20.0 };
@@ -6323,7 +6350,21 @@ fn button_like<'a>(
         } else {
             t.body_font(1.0)
         };
-        if show_rune_icon {
+        if let Some(index) = s
+            .strip_prefix("tab.craft.spell.")
+            .and_then(|v| v.parse::<usize>().ok())
+            && let Some(art) = ctx.anvil_textures.item(index)
+        {
+            item_image(b, art, 18., 1.);
+            if star {
+                item_image(b, &t.rune_apex, 9., 1.);
+            }
+            b.spawn((
+                Text::new((index + 1).to_string()),
+                label_font,
+                TextColor(label_color),
+            ));
+        } else if show_rune_icon {
             b.spawn(Node {
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
@@ -6343,6 +6384,11 @@ fn button_like<'a>(
                 ));
             });
         } else {
+            if s == "btn.craft.paint_item"
+                && let Some(art) = ctx.anvil_textures.selected_item()
+            {
+                item_image(b, art, 20., 1.);
+            }
             if s.starts_with("filter.craft.category.") {
                 filter_icon(b, t, id);
             } else if star {
