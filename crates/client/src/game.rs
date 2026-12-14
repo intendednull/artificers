@@ -462,6 +462,15 @@ fn refresh_actors(
     gate: Res<crate::input::InputGate>,
     mut actors: ResMut<Actors>,
 ) {
+    let generation = source.match_generation();
+    let new_match = generation != actors.match_generation;
+    if new_match {
+        actors.body_styles.clear();
+        actors.cast_spell.fill(0);
+        for stages in &mut actors.spawn_stages {
+            stages.clear();
+        }
+    }
     // Track cast spells and body spawn ticks even during render-side hitstop so element styles
     // never miss an event.
     let mut spawn_ticks: BTreeMap<BodyId, u64> = BTreeMap::new();
@@ -484,16 +493,23 @@ fn refresh_actors(
             }
         }
     }
-    if clock.hold > 0.0 && !actors.artificers.is_empty() {
+    if !new_match && clock.hold > 0.0 && !actors.artificers.is_empty() {
         return; // C3 hitstop: hold the views still.
     }
     actors.size = source.size();
     actors.artificers = source.artificers();
     actors.bodies = source.bodies();
     actors.turn = source.turn();
-    actors.books = source.books().to_vec();
+    // Most frames have identical equipment. Avoid reallocating up to
+    // seven nested rune lists per seat. Compare also inside a generation
+    // because Trial Lab lets the player replace the active book.
+    let books = source.books();
+    if actors.books.as_slice() != books {
+        actors.books.clear();
+        actors.books.extend_from_slice(books);
+    }
     actors.local_seat = source.local_seat();
-    actors.match_generation = source.match_generation();
+    actors.match_generation = generation;
     // Resolve and cache styles for newly seen projectiles; prune despawned ones.
     let mut new_bodies: Vec<(u64, BodyView)> = actors
         .bodies
@@ -538,8 +554,17 @@ fn refresh_actors(
         let shape = elements::shape_for_module(&data.tables, module);
         actors.body_styles.insert(b.id, (colors, shape));
     }
-    let live_ids: Vec<BodyId> = actors.bodies.iter().map(|b| b.id).collect();
-    actors.body_styles.retain(|id, _| live_ids.contains(id));
+    // Every live body now has an entry. Only a departure can leave extra
+    // IDs. Stable volleys need no pruning scan or scratch allocation.
+    if actors.bodies.is_empty() {
+        actors.body_styles.clear();
+    } else if actors.body_styles.len() > actors.bodies.len() {
+        let mut ids: Vec<_> = actors.bodies.iter().map(|b| b.id).collect();
+        ids.sort_unstable();
+        actors
+            .body_styles
+            .retain(|id, _| ids.binary_search(id).is_ok());
+    }
 
     actors.stand_in = false;
     if actors.artificers.is_empty() && !source.spawns().is_empty() {
@@ -650,6 +675,70 @@ mod tests {
             app.update();
             assert_eq!(app.world().resource::<CellTexture>().0, image);
         }
+    }
+
+    #[test]
+    fn stable_books_reuse_storage_and_body_styles_do_not_cross_matches() {
+        use crate::scene::MatchView;
+        let data = GameData::load().unwrap();
+        let sim = crate::scene::match_upload::level(&data, 512, 288);
+        let module = |s| data.tables.modules.iter().position(|m| m.id == s).unwrap() as u8;
+        let body = |module| BodyView {
+            id: BodyId(73),
+            kind: BodyKind::Projectile { module },
+            owner: ArtificerId(0),
+            pos: Px { x: 20, y: 20 },
+            vx: 0,
+            vy: 0,
+            burrowing: false,
+        };
+        let bolt = body(module("spark_bolt"));
+        let mine = body(module("rune_mine"));
+        let mut m = MatchView::new(1, &sim, vec![data.tables.default_spellbook.clone()], None);
+        m.bodies = vec![bolt];
+        let mut app = App::new();
+        app.insert_resource(data)
+            .insert_resource(WorldSource::Match(Box::new(m)))
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<crate::input::InputGate>()
+            .init_resource::<Actors>()
+            .init_resource::<SimClock>()
+            .add_systems(Update, refresh_actors);
+        app.update();
+        let first = app.world().resource::<Actors>();
+        assert_eq!(first.body_styles[&bolt.id].1, ProjectileShape::Bolt);
+        let address = first.books[0].spells[0].0.as_ptr();
+        app.update();
+        assert_eq!(
+            app.world().resource::<Actors>().books[0].spells[0]
+                .0
+                .as_ptr(),
+            address
+        );
+        if let WorldSource::Match(view) = &mut *app.world_mut().resource_mut::<WorldSource>() {
+            view.books[0].name = "Second draft".into();
+            view.bodies.clear();
+        }
+        app.update();
+        assert_eq!(
+            app.world().resource::<Actors>().books[0].name,
+            "Second draft"
+        );
+        assert!(app.world().resource::<Actors>().body_styles.is_empty());
+        if let WorldSource::Match(view) = &mut *app.world_mut().resource_mut::<WorldSource>() {
+            view.bodies.push(bolt);
+        }
+        app.update();
+        app.world_mut().resource_mut::<Actors>().cast_spell[0] = 3;
+        app.world_mut().resource_mut::<SimClock>().hold = 0.05;
+        if let WorldSource::Match(view) = &mut *app.world_mut().resource_mut::<WorldSource>() {
+            view.generation = 2;
+            view.bodies[0] = mine;
+        }
+        app.update();
+        let fresh = app.world().resource::<Actors>();
+        assert_eq!(fresh.cast_spell[0], 0);
+        assert_eq!(fresh.body_styles[&mine.id].1, ProjectileShape::Mine);
     }
 
     #[test]
