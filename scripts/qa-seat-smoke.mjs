@@ -199,9 +199,15 @@ async function runScenario({ viewport, relayOrigin, keepDir, verbose }) {
     }
     log(`both seats ready (${expectedLayout}, host png=${hEyes0.pngBytes}B, guest png=${gEyes0.pngBytes}B)`);
 
-    // 1. Host creates room via real input.
+    // 1. Host creates room via real input (first verify punctuation `.` / `#` / `-` survive typeChar intact).
     await host.send({ op: 'click', id: 'btn.title.create_room' });
     await host.send({ op: 'wait', until: { modal: 'modal.lobby_create' }, timeout_ms: 10_000 });
+    await host.send({ op: 'type', id: 'input.create.player_name', text: 'Dr.Pyra#1-A' });
+    const punctUi = await host.readUi();
+    const typedPunct = punctUi.nodes['input.create.player_name']?.value ?? '';
+    if (typedPunct !== 'Dr.Pyra#1-A') {
+      throw new Error(`punctuation typing corrupted input (expected "Dr.Pyra#1-A", got ${JSON.stringify(typedPunct)})`);
+    }
     await host.send({ op: 'type', id: 'input.create.player_name', text: 'Morgana' });
     await host.send({ op: 'click', id: 'btn.create.confirm' });
     await host.send({ op: 'wait', until: { screen: 'screen.lobby_room', node: 'badge.lobby.room_code' }, timeout_ms: 25_000 });

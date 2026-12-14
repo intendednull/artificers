@@ -368,6 +368,9 @@ pub fn value_text(id: &QaId, n: &UiNode) -> String {
         s if s.starts_with("tab.craft.spell.") && v == "Swap here" => "Swap".to_owned(),
         "badge.lobby.transport" => compact_transport(&v),
         s if s.starts_with("select.lobby.spellbook.") => compact_spellbook(&v),
+        "select.sandbox.paint_mat" | "select.craft.mat_param" => {
+            ui::keywords::material_display(&v).to_owned()
+        }
         "badge.title.profile_preview" => compact_profile(&v),
         "hud.timer.turn" => compact_timer(&v),
         "hud.round.counter" => compact_round(&v),
@@ -5149,6 +5152,11 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
                 let on = label == current;
                 let display = if sel.as_str().starts_with("select.lobby.spellbook.") {
                     compact_spellbook(&label)
+                } else if matches!(
+                    sel.as_str(),
+                    "select.sandbox.paint_mat" | "select.craft.mat_param"
+                ) {
+                    ui::keywords::material_display(&label).to_owned()
                 } else {
                     label.clone()
                 };
@@ -5216,6 +5224,11 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
             let on = label == current;
             let display = if sel.as_str().starts_with("select.lobby.spellbook.") {
                 compact_spellbook(&label)
+            } else if matches!(
+                sel.as_str(),
+                "select.sandbox.paint_mat" | "select.craft.mat_param"
+            ) {
+                ui::keywords::material_display(&label).to_owned()
             } else {
                 label.clone()
             };

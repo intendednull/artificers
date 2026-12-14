@@ -511,8 +511,10 @@ impl UiModel {
         let n = self.cat.material_count().min(28);
         for m in 1..n {
             let props = self.cat.tables.mat(sim::MatId(m));
-            let name = props.map_or(String::new(), |p| p.name.clone());
-            let mut swatch = UiNode::new(Role::Swatch, name.clone()).sel(c.mat == m);
+            let name = props.map_or(String::new(), |p| {
+                crate::keywords::material_display(&p.name).to_owned()
+            });
+            let mut swatch = UiNode::new(Role::Swatch, name).sel(c.mat == m);
             if let Some(p) = props {
                 swatch.tooltip = Some(material_tooltip(p));
             }
@@ -754,7 +756,10 @@ fn stamp_shape(i: u8) -> Vec<(i32, i32, &'static str)> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::line;
+    use crate::{Catalog, UiAction, UiModel, ids};
 
     #[test]
     fn bresenham_endpoints() {
@@ -763,5 +768,32 @@ mod tests {
         assert_eq!(l.last(), Some(&(5, 2)));
         assert_eq!(l.len(), 6);
         assert_eq!(line((3, 3), (3, 3)), vec![(3, 3)]);
+    }
+
+    #[test]
+    fn material_swatches_and_stamps_avoid_unspaced_pascal_case() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+        m.update(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        let s = m.view();
+        for (id, n) in &s.nodes {
+            if id.as_str().starts_with("palette.canvas.mat.")
+                || id.as_str().starts_with("stamp.canvas.prefab.")
+            {
+                let has_internal_camel = n
+                    .label
+                    .as_bytes()
+                    .windows(2)
+                    .any(|w| w[0].is_ascii_lowercase() && w[1].is_ascii_uppercase());
+                assert!(
+                    !has_internal_camel,
+                    "unspaced PascalCase label on {id}: {:?}",
+                    n.label
+                );
+            }
+        }
+        assert_eq!(
+            s.nodes[&ids::STAMP_CANVAS_PREFAB.named("shroom_cluster").unwrap()].label,
+            "Shroom Cluster"
+        );
     }
 }

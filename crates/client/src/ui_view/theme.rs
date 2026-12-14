@@ -386,7 +386,7 @@ impl Theme {
     pub fn material(&self, name: &str) -> Color {
         self.materials
             .iter()
-            .find(|(n, _)| n == name)
+            .find(|(n, _)| n == name || ui::keywords::material_display(n) == name)
             .map_or(self.ash, |(_, c)| *c)
     }
 
@@ -487,6 +487,19 @@ mod tests {
         assert_eq!(t.player_color(0), Color::srgb_u8(0x3E, 0xEA, 0xD8));
         assert_eq!(t.player_color(1), Color::srgb_u8(0xF5, 0xAD, 0x3B));
         assert!(t.materials.iter().any(|(n, _)| n == "Stone"));
+        for (raw, spaced) in [
+            ("BouncyShroom", "Bouncy Shroom"),
+            ("ArcaneFlux", "Arcane Flux"),
+            ("HexOoze", "Hex Ooze"),
+            ("ToxicGas", "Toxic Gas"),
+            ("OilVapor", "Oil Vapor"),
+        ] {
+            assert_eq!(
+                t.material(spaced),
+                t.material(raw),
+                "spaced display name {spaced:?} must resolve to same swatch color as {raw:?}"
+            );
+        }
         assert_eq!(t.body_px, 16.0);
         assert_eq!(t.header_font(96.0).font_size, 48.0.into());
         assert_eq!(t.header_font(33.0).font_size, 36.0.into());
