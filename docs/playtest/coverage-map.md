@@ -20,6 +20,8 @@ Owner: PM; every QA unit updates it in its report commit. State as of main `34a8
 | SIM 18 replay on newer builds | harness replay_compat | Historical RBRP bytes, old-version notice and summary, highlights and builds available without executing the log |
 | Shipped Spellcraft library | ui-walk --runes and --runes --mobile | Activate each real card with the pointer, check slot and material, remove it and verify the recipe, weight and wait return unchanged |
 | SIM 19 seven equal shortcuts | content starter_roles, live1_lab1, UI C/F/G, agent OBS 6, client glyph tests | Active weight, all-heavy opener, idle Apex, Clear and Undo, seven keys, art for 54 runes and legal material bindings |
+| Six-seat lobby and HUD | six_seat_phone_tags_keep_the_identity_when_names_collide, hot_seat_passes_control_between_local_humans | Skyforge Aqueducts on 844×390 and Acid Catacombs on 1280×720 with three shared human seats, two easy bots and a tactical bot |
+| Seven custom colours | Suite E, custom_inks_preserve_earlier_layers, custom_ink_hole, painted_skin_roundtrip_only_shares_pigments_still_in_use | Cross-layer colour reuse, explicit replacement and undo, canonical and legacy codes, private discarded swatches |
 | Wardrobe visibility and paint | Suite E, UI wardrobe_coverage, wardrobe_guides, wardrobe_custom_holes and skin_presets, client wardrobe_grid, wardrobe_repair and painted_skin_relay_peers | All 97 core counts, overlapping layers, alpha, custom mask bit order, preset silhouettes, undo and redo, repair dots on editable cells only, desktop profile to phone preview transition and Back without saving |
 | Wardrobe in matches | client painted_skin tests, three-seat browser recording | Local, Trial Lab, relay peers, posed body and focus, invalid fallback and no epitaph on automatic upload |
 | Mixed spells in clients | client elements, paint, library priority and starter slot four tests, agent bot_terrain | Inactive links, mixed colours, usable standard cards first, S4 breach guidance on exact recipes |
@@ -50,8 +52,8 @@ Owner: PM; every QA unit updates it in its report commit. State as of main `34a8
 - **Rendered visual playtests (remaining archetypes)**: QA5 completed the Visual, Mobile Touch, and Creative-UI audit (`1280×720` + `844×390`, `docs/playtest/qa-report-5.md`); a **firewalled Naive First-Timer** seat (no specs / no known-issues) and `800×360` live playtest remain for QA6+.
 - **Real-device mobile smoke checks**: emulated 844×390 and 800×360 touch are covered by `ui-walk.mjs --mobile`
   and `qa-seat.mjs` (live-playtested at 844×390 in QA5); physical iOS Safari / Android Chrome smoke checks remain uncovered.
-- **Player counts** above 4 in live play (4-player Relay FFA covered in QA5; 5–6 player rooms and 2v2 teams not yet live-played).
-- **Map sizes** S/M/L and custom sizes (Map-0); only the two starter maps (plus a custom map saved in World Canvas in QA5, not yet played in a match).
+- **Player counts** above four over the network and 2v2 teams. Six-seat local matches with three human seats and three bots were recorded in the browser on desktop and phone.
+- **Map sizes** in live multiplayer. Small, medium, large and a compact custom arena are covered in replay tests. Real multiplayer on a medium or large arena remains to be exercised.
 - **Custom spellbooks across multiplayer transports.** Local Trial Lab covers the seven equal shortcuts. Recheck the same mixed delivery in relay and P2P play.
 - **Firefox and Safari** for P2P and the client; only Chromium is exercised.
 - **Long sessions**: rematches, many rooms per Machine, relay memory over hours.

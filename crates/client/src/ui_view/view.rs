@@ -300,8 +300,11 @@ pub fn structure_key(
         ) || matches!(id.as_str(), "hud.banner.turn" | "hud.toast.callout")
             || (!catching_up && id.as_str() == "hud.phase")
             || id.as_str().starts_with("hud.artificer.") && id.as_str().ends_with(".stain")
+            || id.as_str().starts_with("btn.lobby.team.")
         {
             let _ = write!(k, "={:?}{}", n.value, n.label);
+        } else if id.as_str().starts_with("hud.artificer.") && id.as_str().ends_with(".hp") {
+            k.push_str(&n.label);
         } else if id.as_str() == "hud.net.transport" {
             let _ = write!(k, "=loc:{}", u8::from(n.value.as_deref() == Some("Local")));
         } else if id.as_str().starts_with("btn.hud.spell.") || id.as_str() == "btn.hud.utility" {
@@ -319,6 +322,8 @@ pub fn structure_key(
             let _ = write!(k, "={}", n.label);
         } else if id.as_str().starts_with("btn.controls.bind.")
             || id.as_str().starts_with("palette.anvil.custom.")
+            || id.as_str().starts_with("palette.wardrobe.custom.")
+            || id.as_str() == "readout.wardrobe.inks"
             || id.as_str() == "btn.anvil.undo"
             || id.as_str() == "btn.anvil.redo"
             || matches!(id.as_str(), "panel.post.cast_log" | "panel.replay.cast_log")
@@ -1760,6 +1765,21 @@ fn spawn_lobby_players_compact(
                             ..default()
                         })
                         .with_children(|top| {
+                            if let Some((_, team)) = row_items
+                                .iter()
+                                .find(|(id, _)| id.as_str().starts_with("btn.lobby.team."))
+                            {
+                                let header = seat_tag(&team.label, usize::from(seat_idx), 19);
+                                top.spawn((
+                                    Text::new(header),
+                                    t.body_font_px(11.0),
+                                    TextColor(pc),
+                                    Node {
+                                        flex_grow: 1.0,
+                                        ..default()
+                                    },
+                                ));
+                            }
                             for (id, n) in meta {
                                 let txt = if id.as_str().starts_with("readout.lobby.llm_token.") {
                                     truncate_chars(n.value.as_deref().unwrap_or(""), 10)
@@ -1858,6 +1878,28 @@ fn spawn_lobby_players_compact(
     }
 }
 
+/// The same seat number stays visible in both phone rosters. Keep the
+/// full name on the handoff banner, where there is room for a long suffix.
+fn seat_tag(raw: &str, seat: usize, limit: usize) -> String {
+    let id = format!("P{}", seat + 1);
+    let name = raw.strip_suffix(" (You)").unwrap_or(raw);
+    let owned = name != raw;
+    let generated = name.strip_prefix("Artificer-").is_some_and(|tail| {
+        !tail.is_empty() && tail.chars().all(|c| c == ' ' || c.is_ascii_digit())
+    });
+    let display = match name {
+        "Easy Bot" => "Easy",
+        "Tactical Bot" if limit < 10 => "Tact",
+        "Tactical Bot" => "Tactical",
+        "LLM Harness Slot" => "LLM",
+        _ if owned && (name == "Artificer" || generated) => "You",
+        _ if generated && limit <= 10 => return id,
+        _ if owned && raw.chars().count() + 3 <= limit => raw,
+        _ => name,
+    };
+    truncate_chars(&format!("{id} {display}"), limit)
+}
+
 fn spawn_lobby_seat_control_compact(
     row: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -1869,8 +1911,16 @@ fn spawn_lobby_seat_control_compact(
     let t = ctx.theme;
     let s = id.as_str();
     if s.starts_with("btn.lobby.team.") {
-        let short = n.label.strip_prefix("Team ").unwrap_or(&n.label);
-        let display = truncate_chars(short, if two_col { 4 } else { 15 });
+        let seat = s
+            .rsplit('.')
+            .next()
+            .and_then(|i| i.parse::<usize>().ok())
+            .unwrap_or_default();
+        let display = if two_col {
+            n.value.clone().unwrap_or_else(|| format!("P{}", seat + 1))
+        } else {
+            seat_tag(&n.label, seat, 16)
+        };
         let team_val = n.value.as_deref().filter(|v| !two_col && !v.is_empty());
         let mut e = row.spawn((
             Node {
@@ -4416,7 +4466,11 @@ fn spawn_artificer_row(
         .map(|(_, n)| n.label.clone())
         .unwrap_or_else(|| format!("Artificer {}", wid + 1));
     let name = if compact {
-        truncate_chars(&raw_name, if ultra_slim { 7 } else { 10 })
+        if wz.is_some_and(|w| w.seat.is_some()) {
+            seat_tag(&raw_name, seat_idx, if ultra_slim { 7 } else { 13 })
+        } else {
+            truncate_chars(&raw_name, if ultra_slim { 7 } else { 10 })
+        }
     } else {
         raw_name
     };
@@ -4487,6 +4541,9 @@ fn spawn_artificer_row(
         // Line 1: [▸] Real Name [(You)]
         row.spawn(Node {
             flex_direction: FlexDirection::Row,
+            // Align every HP bar even when P3 sits between two longer bot labels.
+            width: if ultra_slim { Val::Px(54.0) } else { Val::Auto },
+            flex_shrink: 0.0,
             align_items: AlignItems::Center,
             column_gap: Val::Px(if compact { 3.0 } else { 5.0 }),
             ..default()
@@ -6166,6 +6223,11 @@ fn swatch<'a>(
         .and_then(|i| i.parse::<usize>().ok())
     {
         t.wardrobe_palette().get(i).copied().unwrap_or(t.ash)
+    } else if s.starts_with("palette.wardrobe.custom.") {
+        n.value
+            .as_deref()
+            .and_then(super::theme::hex)
+            .unwrap_or(t.slate_bg)
     } else {
         t.material(&n.label)
     };
@@ -7108,8 +7170,10 @@ fn readout<'a>(
     } else {
         t.parchment
     };
-    let long = matches!(s, "readout.craft.spell_stats" | "readout.replay.status")
-        || n.value.as_ref().is_some_and(|v| v.len() > 48);
+    let long = matches!(
+        s,
+        "readout.craft.spell_stats" | "readout.replay.status" | "readout.wardrobe.inks"
+    ) || n.value.as_ref().is_some_and(|v| v.len() > 48);
     let border_px = if is_your_turn_callout || is_sudden_death_callout {
         2.0
     } else if badge {
@@ -7152,6 +7216,11 @@ fn readout<'a>(
                 UiRect::axes(Val::Px(2.0), Val::Px(1.0))
             },
             border: UiRect::all(Val::Px(border_px)),
+            width: if s == "readout.wardrobe.inks" {
+                Val::Percent(100.0)
+            } else {
+                Val::Auto
+            },
             max_width: Val::Percent(100.0),
             max_height: if is_share_code {
                 Val::Px(if ctx.compact() { 100.0 } else { 140.0 })
@@ -7488,6 +7557,26 @@ mod tests {
         assert_eq!(compact_rune_name("material_trail", 9), "Material\nTrail");
         assert_eq!(compact_rune_name("spark_bolt", 9), "Spark\nBolt");
         assert_eq!(compact_rune_name("earth_pillar", 13), "Earth Pillar");
+    }
+
+    #[test]
+    fn six_seat_phone_tags_keep_the_identity_when_names_collide() {
+        let labels = [
+            "Artificer-1234 (You)",
+            "Easy Bot",
+            "Artificer-123 3",
+            "Easy Bot",
+            "Tactical Bot",
+            "Artificer-123 6 (You)",
+        ];
+        let expected = ["P1 You", "P2 Easy", "P3", "P4 Easy", "P5 Tact", "P6 You"];
+        for (i, name) in labels.into_iter().enumerate() {
+            assert_eq!(seat_tag(name, i, 7), expected[i]);
+            assert!(seat_tag(name, i, 19).starts_with(&format!("P{}", i + 1)));
+        }
+        assert_eq!(seat_tag("Ada (You)", 0, 13), "P1 Ada (You)");
+        assert_eq!(seat_tag("Ana María", 5, 7).chars().count(), 7);
+        assert_eq!(seat_tag("LLM Harness Slot", 4, 19), "P5 LLM");
     }
 
     #[test]

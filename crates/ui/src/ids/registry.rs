@@ -136,6 +136,7 @@ pub const BTN_CANVAS_EXIT: FixedId = FixedId("btn.canvas.exit");
 pub const CANVAS_CANVAS_LEVEL: FixedId = FixedId("canvas.canvas.level");
 pub const CANVAS_WARDROBE_GRID: FixedId = FixedId("canvas.wardrobe.grid");
 pub const CANVAS_WARDROBE_PREVIEW: FixedId = FixedId("canvas.wardrobe.preview");
+pub const READOUT_WARDROBE_INKS: FixedId = FixedId("readout.wardrobe.inks");
 pub const INPUT_WARDROBE_HEX: FixedId = FixedId("input.wardrobe.hex");
 pub const INPUT_WARDROBE_EPITAPH: FixedId = FixedId("input.wardrobe.epitaph");
 pub const TOGGLE_WARDROBE_PREVIEW_BG: FixedId = FixedId("toggle.wardrobe.preview_bg");
@@ -433,6 +434,12 @@ pub const PALETTE_WARDROBE_COLOR: FamilyId = FamilyId {
     suffix: "",
     family: Family::Indexed(0, 24),
 };
+/// Custom RGB inks. Only slots in use, or armed for the next stroke, are selectable.
+pub const PALETTE_WARDROBE_CUSTOM: FamilyId = FamilyId {
+    prefix: "palette.wardrobe.custom",
+    suffix: "",
+    family: Family::Indexed(0, 7),
+};
 /// Seven spell dock cards.
 pub const BTN_HUD_SPELL: FamilyId = FamilyId {
     prefix: "btn.hud.spell",
@@ -640,6 +647,7 @@ pub const FIXED: &[FixedId] = &[
     CANVAS_CANVAS_LEVEL,
     CANVAS_WARDROBE_GRID,
     CANVAS_WARDROBE_PREVIEW,
+    READOUT_WARDROBE_INKS,
     INPUT_WARDROBE_HEX,
     INPUT_WARDROBE_EPITAPH,
     TOGGLE_WARDROBE_PREVIEW_BG,
@@ -818,6 +826,7 @@ pub const FAMILIES: &[FamilyId] = &[
     TAB_WARDROBE_SLOT,
     LIST_WARDROBE_PRESET,
     PALETTE_WARDROBE_COLOR,
+    PALETTE_WARDROBE_CUSTOM,
     BTN_HUD_SPELL,
     HUD_ARTIFICER_HP,
     HUD_ARTIFICER_STAIN,
