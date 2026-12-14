@@ -241,7 +241,7 @@ fn pose_spec(pose: Pose) -> PoseSpec {
 
 #[derive(Resource)]
 struct SpriteArt {
-    /// Pre-baked `[seat_slot][pose]` artificer frames (18×22 with 1 px player rim).
+    /// Pre-baked `[seat_slot][pose]` artificer frames (`18×22` at 1 px rim, `20×24` at 2 px rim).
     artificers: Vec<[Handle<Image>; POSE_COUNT]>,
     staff: Handle<Image>,
     tip: Handle<Image>,
@@ -252,6 +252,10 @@ struct SpriteArt {
     /// 15×15 soft radial arcane glow aura behind flying projectiles (Juice-1).
     proj_glow: Handle<Image>,
     player_colors: Vec<Color>,
+    /// Currently baked outline width (`1` or `2` px).
+    outline_width: u8,
+    /// Currently baked color-blind mode (`0..=3`).
+    colorblind: u8,
     /// Cached tiny projectile textures keyed by `(shape, element_colors, anim_frame)`.
     projectiles: BTreeMap<(ProjectileShape, ElementColors, u8), Handle<Image>>,
 }
@@ -708,6 +712,60 @@ fn artificer_pixels(arch: Archetype, pose: Pose, rim: [u8; 4]) -> Vec<u8> {
     px
 }
 
+/// Builds an artificer sprite image with `outline_width` (`1` or `2` px) rim thickness.
+/// At 1 px the image stays `18×22`; at 2 px it expands by 1 px per edge (`20×24`, centred on
+/// the same pixel grid) with an extra 4-neighbour rim pass so the silhouette never clips.
+fn artificer_image(arch: Archetype, pose: Pose, rim: [u8; 4], outline_width: u8) -> Image {
+    let base = artificer_pixels(arch, pose, rim);
+    if outline_width <= 1 {
+        return image(WIZ_W, WIZ_H, base);
+    }
+    let nw = WIZ_W + 2;
+    let nh = WIZ_H + 2;
+    let mut padded = vec![0u8; (nw * nh * 4) as usize];
+    for y in 0..WIZ_H {
+        for x in 0..WIZ_W {
+            let src = ((y * WIZ_W + x) * 4) as usize;
+            let dst = (((y + 1) * nw + (x + 1)) * 4) as usize;
+            padded[dst..dst + 4].copy_from_slice(&base[src..src + 4]);
+        }
+    }
+    let snapshot = padded.clone();
+    let (wi, hi) = (nw as i32, nh as i32);
+    let opaque = |x: i32, y: i32| {
+        x >= 0 && y >= 0 && x < wi && y < hi && snapshot[((y * wi + x) * 4 + 3) as usize] == 255
+    };
+    for y in 0..hi {
+        for x in 0..wi {
+            if !opaque(x, y)
+                && [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                    .iter()
+                    .any(|(dx, dy)| opaque(x + dx, y + dy))
+            {
+                let i = ((y * wi + x) * 4) as usize;
+                padded[i..i + 4].copy_from_slice(&rim);
+            }
+        }
+    }
+    image(nw, nh, padded)
+}
+
+fn bake_artificers(
+    hexes: &[String],
+    outline_width: u8,
+    images: &mut Assets<Image>,
+) -> Vec<[Handle<Image>; POSE_COUNT]> {
+    hexes
+        .iter()
+        .enumerate()
+        .map(|(seat, c)| {
+            let rim = rgba(c);
+            let arch = Archetype::from_seat(seat);
+            ALL_POSES.map(|pose| images.add(artificer_image(arch, pose, rim, outline_width)))
+        })
+        .collect()
+}
+
 /// Builds the `10×1` staff texture: gloved hand at pivot, wood shaft, tarnished brass ferrule.
 fn staff_image() -> Image {
     let hand = rgba("#262A38");
@@ -923,17 +981,17 @@ fn projectile_image(shape: ProjectileShape, el: ElementColors, frame: u8) -> Ima
     }
 }
 
-fn make_art(mut commands: Commands, data: Res<GameData>, mut images: ResMut<Assets<Image>>) {
-    let colors = &data.present.render.player_colors;
-    let artificers = colors
-        .iter()
-        .enumerate()
-        .map(|(seat, c)| {
-            let rim = rgba(c);
-            let arch = Archetype::from_seat(seat);
-            ALL_POSES.map(|pose| images.add(image(WIZ_W, WIZ_H, artificer_pixels(arch, pose, rim))))
-        })
-        .collect();
+fn make_art(
+    mut commands: Commands,
+    cfg: Res<crate::config::Config>,
+    data: Res<GameData>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let outline_width = cfg.fx.outline_width.clamp(1, 2);
+    let colorblind = cfg.fx.colorblind.min(3);
+    let hexes =
+        crate::palette::colorblind_player_hexes(&data.present.render.player_colors, colorblind);
+    let artificers = bake_artificers(&hexes, outline_width, &mut images);
     commands.insert_resource(SpriteArt {
         artificers,
         staff: images.add(staff_image()),
@@ -942,12 +1000,21 @@ fn make_art(mut commands: Commands, data: Res<GameData>, mut images: ResMut<Asse
         eye_pair: images.add(eye_pair_image()),
         footlight: images.add(footlight_image()),
         proj_glow: images.add(projectile_glow_image()),
-        player_colors: colors
-            .iter()
-            .map(|c| crate::palette::hex_color(c))
-            .collect(),
+        player_colors: hexes.iter().map(|c| crate::palette::hex_color(c)).collect(),
+        outline_width,
+        colorblind,
         projectiles: BTreeMap::new(),
     });
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+struct ArtSyncRes<'w> {
+    cfg: Res<'w, crate::config::Config>,
+    data: Res<'w, GameData>,
+    clock: Res<'w, SimClock>,
+    time_scale: Option<Res<'w, crate::juice::PresentationTimeScale>>,
+    art: Option<ResMut<'w, SpriteArt>>,
+    images: ResMut<'w, Assets<Image>>,
 }
 
 /// Returns `true` only when the active Artificer belongs to a locally controlled human seat in
@@ -1032,10 +1099,7 @@ fn angle_to_world_dir(aim: sim::Angle) -> Vec2 {
 fn sync_artificers(
     mut commands: Commands,
     time: Res<Time<Real>>,
-    data: Res<GameData>,
-    clock: Res<SimClock>,
-    time_scale: Option<Res<crate::juice::PresentationTimeScale>>,
-    art: Option<Res<SpriteArt>>,
+    mut res: ArtSyncRes,
     actors: Res<Actors>,
     input: Res<LocalInput>,
     mut artificers: Query<(
@@ -1070,11 +1134,12 @@ fn sync_artificers(
         ),
     >,
     mut pips: Query<
-        &mut Transform,
+        (&mut Transform, &mut Sprite),
         (
             With<TeamPip>,
             Without<ArtificerSprite>,
             Without<StaffPivot>,
+            Without<StaffTip>,
             Without<EyeOverlay>,
             Without<Footlight>,
         ),
@@ -1105,11 +1170,26 @@ fn sync_artificers(
     // Reads `crate::play`'s thread-local turn ownership & publishes rendered wand snapshots.
     _main: bevy::ecs::system::NonSendMarker,
 ) {
-    let Some(art) = art else {
+    let Some(art) = res.art.as_deref_mut() else {
         return;
     };
+    let cfg = &res.cfg;
+    let data = &res.data;
+    let clock = &res.clock;
+    let time_scale = res.time_scale.as_deref();
+    let images = &mut res.images;
+    let want_outline = cfg.fx.outline_width.clamp(1, 2);
+    let want_cb = cfg.fx.colorblind.min(3);
+    if art.outline_width != want_outline || art.colorblind != want_cb {
+        let hexes =
+            crate::palette::colorblind_player_hexes(&data.present.render.player_colors, want_cb);
+        art.artificers = bake_artificers(&hexes, want_outline, images);
+        art.player_colors = hexes.iter().map(|c| crate::palette::hex_color(c)).collect();
+        art.outline_width = want_outline;
+        art.colorblind = want_cb;
+    }
     let frozen = clock.hold > 0.0;
-    let slow = time_scale.as_deref().map_or(1.0, |ts| ts.scale);
+    let slow = time_scale.map_or(1.0, |ts| ts.scale);
     let dt = if frozen {
         0.0
     } else {
@@ -1405,7 +1485,8 @@ fn sync_artificers(
                 }
                 continue;
             }
-            if let Ok(mut pip_tf) = pips.get_mut(kid) {
+            if let Ok((mut pip_tf, mut pip_spr)) = pips.get_mut(kid) {
+                pip_spr.color = color(usize::from(w.team.0));
                 let bob = if is_active && !anim.tumble.active {
                     (anim.clock * 5.0).sin().round()
                 } else {
@@ -1722,6 +1803,24 @@ mod tests {
         tumble.step(false, true, -200, -100, false, 0.05);
         assert!(!tumble.active);
         assert_eq!(tumble.angle, 0.0);
+    }
+
+    #[test]
+    fn outline_width_two_expands_silhouette_rim_without_clipping() {
+        let rim = rgba("#3EEAD8");
+        let img1 = artificer_image(Archetype::Lamplighter, Pose::Idle0, rim, 1);
+        let img2 = artificer_image(Archetype::Lamplighter, Pose::Idle0, rim, 2);
+        assert_eq!(img1.size(), UVec2::new(WIZ_W, WIZ_H));
+        assert_eq!(img2.size(), UVec2::new(WIZ_W + 2, WIZ_H + 2));
+        let count_rim = |img: &Image| {
+            img.data
+                .as_ref()
+                .unwrap()
+                .chunks_exact(4)
+                .filter(|px| *px == rim)
+                .count()
+        };
+        assert!(count_rim(&img2) > count_rim(&img1));
     }
 
     #[test]

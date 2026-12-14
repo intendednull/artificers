@@ -77,6 +77,24 @@ pub struct PostImpact {
     pub exposure_boost: f32,
 }
 
+/// Applies the `reduced_flash` safety cap right before post-pass uniform upload:
+/// strictly zeros out full-screen bright white flash and caps dynamic bloom/exposure spikes.
+pub fn sanitize_post_impact(imp: PostImpact, reduced_flash: bool) -> PostImpact {
+    if reduced_flash {
+        PostImpact {
+            flash_rgb: Vec3::ZERO,
+            bloom_boost: imp.bloom_boost.clamp(0.0, 0.15),
+            exposure_boost: imp.exposure_boost.clamp(0.0, 0.05),
+        }
+    } else {
+        PostImpact {
+            flash_rgb: imp.flash_rgb.max(Vec3::ZERO),
+            bloom_boost: imp.bloom_boost.max(0.0),
+            exposure_boost: imp.exposure_boost.max(0.0),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, ShaderType)]
 pub struct EmitParams {
     /// xy cell of light texel (0, 0)'s top-left corner, z downsample, w light count.
@@ -233,6 +251,7 @@ struct Post {
     /// The composited cell-res picture C2's blit shows, and its size.
     out: Handle<Image>,
     out_size: UVec2,
+    out_int_scale: bool,
     frame: u32,
 }
 
@@ -247,7 +266,8 @@ impl Plugin for PostPlugin {
         embedded_asset!(app, "blur.wesl");
         embedded_asset!(app, "post.wesl");
         app.init_resource::<Lights>().init_resource::<PostImpact>();
-        if !app.world().resource::<Config>().fx.post() {
+        let cfg = app.world().resource::<Config>();
+        if cfg.fx_override && !cfg.fx.post() {
             return;
         }
         app.add_plugins((
@@ -266,17 +286,28 @@ fn light_target(images: &mut Assets<Image>, size: UVec2) -> Handle<Image> {
     images.add(img)
 }
 
-fn cell_target(images: &mut Assets<Image>, size: UVec2) -> Handle<Image> {
+fn cell_target(images: &mut Assets<Image>, size: UVec2, int_scale: bool) -> Handle<Image> {
     let mut img = Image::new_target_texture(size.x, size.y, TextureFormat::Rgba8UnormSrgb, None);
-    img.sampler = ImageSampler::nearest();
+    img.sampler = if int_scale {
+        ImageSampler::nearest()
+    } else {
+        ImageSampler::linear()
+    };
     images.add(img)
 }
 
-fn quad_camera(commands: &mut Commands, order: isize, layer: usize, target: Handle<Image>) {
+fn quad_camera(
+    commands: &mut Commands,
+    order: isize,
+    layer: usize,
+    target: Handle<Image>,
+    is_active: bool,
+) {
     commands.spawn((
         Camera2d,
         Camera {
             order,
+            is_active,
             clear_color: ClearColorConfig::Custom(Color::BLACK),
             ..default()
         },
@@ -431,30 +462,30 @@ fn setup(
 
     let quad = meshes.add(Rectangle::new(1.0, 1.0));
     let light_out = c.clone();
-    if fx.light {
-        quad_camera(&mut commands, -6, EMIT_LAYER, a);
-        quad_camera(&mut commands, -5, BLUR_H_LAYER, b);
-        quad_camera(&mut commands, -4, BLUR_V_LAYER, c);
-        commands.spawn((
-            Mesh2d(quad.clone()),
-            MeshMaterial2d(emit.clone()),
-            RenderLayers::layer(EMIT_LAYER),
-        ));
-        commands.spawn((
-            Mesh2d(quad.clone()),
-            MeshMaterial2d(blur_h.clone()),
-            RenderLayers::layer(BLUR_H_LAYER),
-        ));
-        commands.spawn((
-            Mesh2d(quad.clone()),
-            MeshMaterial2d(blur_v.clone()),
-            RenderLayers::layer(BLUR_V_LAYER),
-        ));
-    }
+    // Always spawn the 3 light cameras (respecting initial `fx.light` via `is_active`) so
+    // toggling Emissive Glow on at runtime works even if persisted off at boot.
+    quad_camera(&mut commands, -6, EMIT_LAYER, a, fx.light);
+    quad_camera(&mut commands, -5, BLUR_H_LAYER, b, fx.light);
+    quad_camera(&mut commands, -4, BLUR_V_LAYER, c, fx.light);
+    commands.spawn((
+        Mesh2d(quad.clone()),
+        MeshMaterial2d(emit.clone()),
+        RenderLayers::layer(EMIT_LAYER),
+    ));
+    commands.spawn((
+        Mesh2d(quad.clone()),
+        MeshMaterial2d(blur_h.clone()),
+        RenderLayers::layer(BLUR_H_LAYER),
+    ));
+    commands.spawn((
+        Mesh2d(quad.clone()),
+        MeshMaterial2d(blur_v.clone()),
+        RenderLayers::layer(BLUR_V_LAYER),
+    ));
     // After the world camera (−2, camera.rs); C2's blit then shows `out` instead of the raw
     // world target.
-    let out = cell_target(&mut images, UVec2::splat(2));
-    quad_camera(&mut commands, -1, COMPOSITE_LAYER, out.clone());
+    let out = cell_target(&mut images, UVec2::splat(2), cfg.int_scale);
+    quad_camera(&mut commands, -1, COMPOSITE_LAYER, out.clone(), true);
     commands.spawn((
         Mesh2d(quad),
         MeshMaterial2d(post.clone()),
@@ -473,6 +504,7 @@ fn setup(
         world_rt: None,
         out,
         out_size: UVec2::splat(2),
+        out_int_scale: cfg.int_scale,
         frame: 0,
     });
 }
@@ -507,14 +539,24 @@ fn update(
         return;
     };
     let (gw, gh) = actors.size;
-    // The composite output tracks the world target's size; the blit selects `?show=`.
+    // The composite output tracks the world target's size and Pixel Scale sampler mode.
     if size != post.out_size {
         post.out_size = size;
-        post.out = cell_target(&mut images, size);
+        post.out_int_scale = cfg.int_scale;
+        post.out = cell_target(&mut images, size, cfg.int_scale);
         for (pc, mut target, _) in &mut pass_cams {
             if pc.0 == COMPOSITE_LAYER {
                 *target = RenderTarget::Image(post.out.clone().into());
             }
+        }
+    } else if post.out_int_scale != cfg.int_scale {
+        post.out_int_scale = cfg.int_scale;
+        if let Some(mut img) = images.get_mut(&post.out) {
+            img.sampler = if cfg.int_scale {
+                ImageSampler::nearest()
+            } else {
+                ImageSampler::linear()
+            };
         }
     }
     // Toggle the three offscreen light cameras at runtime (auto quality tier may switch `light=0`).
@@ -646,19 +688,18 @@ fn update(
             }
         }
         m.params.grid.z = feats as f32;
+        m.params.grid.w = f32::from(cfg.fx.colorblind.min(3));
         m.params.target = Vec4::new(size.x as f32, size.y as f32, origin.x, origin.y);
         m.params.light.z = lsize.x as f32;
         m.params.light.w = lsize.y as f32;
-        // Dynamic bloom & full-screen impact flash spike from juice.
-        let imp = impact.as_deref().copied().unwrap_or_default();
+        // Dynamic bloom & full-screen impact flash spike from juice (strictly capped under reduced_flash).
+        let raw_imp = impact.as_deref().copied().unwrap_or_default();
+        let imp = sanitize_post_impact(raw_imp, cfg.fx.reduced_flash);
         let r = &data.present.render;
         let base_gain = lighting(r).gain;
-        m.params.shade.x = base_gain + imp.exposure_boost.max(0.0) * 1.4;
-        m.params.shade.y = r.bloom_strength + imp.bloom_boost.max(0.0);
-        m.params.impact_flash = imp
-            .flash_rgb
-            .max(Vec3::ZERO)
-            .extend(imp.exposure_boost.max(0.0));
+        m.params.shade.x = base_gain + imp.exposure_boost * 1.4;
+        m.params.shade.y = r.bloom_strength + imp.bloom_boost;
+        m.params.impact_flash = imp.flash_rgb.extend(imp.exposure_boost);
         // Wind leans the rain up to ±wind_deg.
         let rain = &r.rain;
         let wind = f32::from(actors.turn.map_or(0, |t| t.wind)) / 100.0;
@@ -700,5 +741,22 @@ mod lighting_tests {
         let mut r = data.present.render.clone();
         let shipped = r.lighting.take().unwrap();
         assert_eq!(lighting(&r), shipped);
+    }
+
+    #[test]
+    fn reduced_flash_suppresses_screen_flash_and_caps_bloom_spike() {
+        let spike = PostImpact {
+            flash_rgb: Vec3::new(0.24, 0.22, 0.18),
+            bloom_boost: 1.9,
+            exposure_boost: 0.75,
+        };
+        let normal = sanitize_post_impact(spike, false);
+        assert_eq!(normal.flash_rgb, spike.flash_rgb);
+        assert_eq!(normal.bloom_boost, 1.9);
+
+        let reduced = sanitize_post_impact(spike, true);
+        assert_eq!(reduced.flash_rgb, Vec3::ZERO);
+        assert!(reduced.bloom_boost <= 0.15);
+        assert!(reduced.exposure_boost <= 0.05);
     }
 }
