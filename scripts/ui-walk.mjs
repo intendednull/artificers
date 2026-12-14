@@ -1271,6 +1271,30 @@ if (mobile) {
       throw new Error('#runebreak-kb-bar did not close on Done');
     }
 
+    // 2b. P1-2 regression: rapid 220-char P2P invite burst coalesces in shell.js with zero truncation.
+    await touchTap(center((await node('btn.join.p2p_join')).bounds));
+    await touchTap(center((await node('input.p2p.invite_code')).bounds));
+    const longInvite = `#p2p=rbp1-invite-${'A1b2C3d4E5'.repeat(20)}XYZ`;
+    await evaluate(`(() => {
+      const inp = document.getElementById('runebreak-kb-input');
+      const done = document.getElementById('runebreak-kb-done');
+      const full = ${JSON.stringify(longInvite)};
+      inp.value = '';
+      for (let i = 1; i <= full.length; i++) {
+        inp.value = full.slice(0, i);
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      done.click();
+    })()`);
+    await synced();
+    const p2pVal = (await ui('snapshot')).nodes['input.p2p.invite_code']?.value;
+    if (p2pVal !== longInvite) {
+      throw new Error(`#runebreak-kb-bar truncated 220-char P2P invite (got ${p2pVal?.length ?? 0} chars)`);
+    }
+    if (await evaluate(`document.getElementById('runebreak-kb-bar')?.dataset.open === '1'`)) {
+      throw new Error('#runebreak-kb-bar did not close on Done after 220-char burst');
+    }
+
     // 3. Real multi-touch gameplay on the live lockstep sim (Quick Duel vs Easy Bot):
     //    default floating virtual joystick (diagonal move + hover simultaneously), clean release,
     //    Settings toggle Joystick <-> Buttons (+ localStorage persistence & classic hold pad),

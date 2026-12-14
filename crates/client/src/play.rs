@@ -2814,7 +2814,7 @@ impl RoomService for ClientRooms {
             return self.stub.lobby(op);
         }
         if let Some(r) = &mut self.online {
-            if r.phase == OnlinePhase::InRoom {
+            if !r.over && r.phase == OnlinePhase::InRoom {
                 with_net(|n| n.op(op));
                 r.waiting_since = Some(wall_ms());
             }
@@ -3175,8 +3175,8 @@ impl SimService for ClientSim {
                     out.push(UiAction::MatchOver(Box::new(p)));
                 }
                 // Local rooms rebuild on rematch; online rooms stay finished (`Phase::Over`) and
-                // spin up a fresh room on `btn.post.rematch` ("New Room") rather than faking a
-                // zombie unstarted lobby (QM-3).
+                // spin up a fresh room on `btn.post.rematch` ("New Room") for Relay (QM-3) or keep
+                // rematch disabled for P2P rather than faking a zombie unstarted lobby.
                 if !n.is_remote()
                     && let Some(l) = n.lobby_for_model()
                 {
@@ -3677,6 +3677,13 @@ mod tests {
             Some("P2P GUEST")
         );
         assert!(
+            !c.shell
+                .snapshot()
+                .nodes
+                .contains_key(&QaId::parse("btn.lobby.copy_link").unwrap()),
+            "P2P guest lobby must omit permanently disabled Copy Link"
+        );
+        assert!(
             val(&c, "badge.lobby.transport").is_some_and(|v| v.contains("P2P Fallback")),
             "{:?}",
             val(&c, "badge.lobby.transport")
@@ -4034,9 +4041,17 @@ mod tests {
         // the active seat must NEVER stamp those cooldowns or `USED` onto the non-active local
         // seat's HUD dock, while the local seat's own cooldowns must remain visible during the
         // opponent's turn.
+        let mut seed_counter: u64 = 42;
+        let det_entropy: Box<dyn FnMut() -> [u8; 16]> = Box::new(move || {
+            seed_counter = seed_counter.wrapping_add(1);
+            let mut out = [0u8; 16];
+            out[..8].copy_from_slice(&seed_counter.to_le_bytes());
+            out[8..].copy_from_slice(&seed_counter.rotate_left(17).to_le_bytes());
+            out
+        });
         let mut room_host = RoomHost::new(
             RoomConfig::new(RoomCode("QM2CDS".into()), RoomKind::Relay),
-            entropy(),
+            det_entropy,
         );
         let mut seat0 = connect_relay_peer(&mut room_host, "QM2CDS", "Morgana");
         let mut seat1 = connect_relay_peer(&mut room_host, "QM2CDS", "Hecate");
@@ -4057,12 +4072,14 @@ mod tests {
 
         let mut h0 = HumanFrame::default();
         let mut h1 = HumanFrame::default();
-        let step_both = |host: &mut RoomHost<Loopback>,
-                         a: &mut Net,
-                         b: &mut Net,
-                         ha: &mut HumanFrame,
-                         hb: &mut HumanFrame| {
-            host.pump(wall_ms());
+        let mut sim_now_ms = wall_ms();
+        let mut step_both = |host: &mut RoomHost<Loopback>,
+                             a: &mut Net,
+                             b: &mut Net,
+                             ha: &mut HumanFrame,
+                             hb: &mut HumanFrame| {
+            sim_now_ms += 16;
+            host.pump(sim_now_ms);
             a.step(16, ha);
             b.step(16, hb);
         };

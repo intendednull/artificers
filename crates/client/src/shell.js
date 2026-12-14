@@ -31,6 +31,18 @@ const queue = [];
 const MAX_QUEUE = 64;
 
 function pushEvent(ev) {
+  // Coalesce consecutive `type` updates for the same input so long code bursts
+  // (e.g. 200+ char P2P invite/answer codes) never overflow MAX_QUEUE and truncate.
+  if (
+    ev &&
+    ev.kind === 'type' &&
+    queue.length > 0 &&
+    queue[queue.length - 1].kind === 'type' &&
+    queue[queue.length - 1].id === ev.id
+  ) {
+    queue[queue.length - 1] = ev;
+    return;
+  }
   if (queue.length < MAX_QUEUE) queue.push(ev);
 }
 
@@ -144,7 +156,13 @@ function openKbBar(target) {
 
 function closeKbBar(emitBlur) {
   const { bar, input } = kbElements();
-  const wasOpen = activeInputId !== null || (bar && bar.dataset.open === '1');
+  const closingId = activeInputId;
+  const wasOpen = closingId !== null || (bar && bar.dataset.open === '1');
+  if (emitBlur && closingId && input) {
+    const clean = sanitiseSingleLine(input.value);
+    if (clean !== input.value) input.value = clean;
+    pushEvent({ kind: 'type', id: closingId, text: clean });
+  }
   activeInputId = null;
   if (bar) delete bar.dataset.open;
   if (input && document.activeElement === input) {

@@ -410,10 +410,15 @@ impl UiModel {
                     return Vec::new();
                 }
                 self.set_pending(Pending::P2pAnswer);
-                vec![UiEffect::P2p(P2pOp::GenerateAnswer {
-                    invite,
-                    name: self.profile_name.clone(),
-                })]
+                let name = {
+                    let typed = self.lobby.join_name.trim();
+                    if typed.is_empty() {
+                        self.profile_name.clone()
+                    } else {
+                        typed.to_owned()
+                    }
+                };
+                vec![UiEffect::P2p(P2pOp::GenerateAnswer { invite, name })]
             }
             "btn.p2p.copy_answer" => {
                 let text = self.lobby.answer_out.clone().unwrap_or_default();
@@ -631,6 +636,28 @@ impl UiModel {
         let Some(room) = &mut self.room else {
             return Vec::new();
         };
+        let prev_humans = room
+            .lobby
+            .seats
+            .iter()
+            .filter(|s| s.kind == SeatKind::Human)
+            .count();
+        let new_humans = lobby
+            .seats
+            .iter()
+            .filter(|s| s.kind == SeatKind::Human)
+            .count();
+        let guest_joined = room.kind == RoomKind::P2pHost && new_humans > prev_humans;
+        let joined_name = if guest_joined {
+            lobby
+                .seats
+                .iter()
+                .rev()
+                .find(|s| s.kind == SeatKind::Human)
+                .map(|s| s.name.clone())
+        } else {
+            None
+        };
         // Follow our seat by its owner: a kick or a leave earlier in the list shifts indices
         // (relay rooms). A seat with no owner (we are reconnecting) keeps its index.
         let me = room.my_seat().and_then(|s| s.owner);
@@ -655,10 +682,10 @@ impl UiModel {
                 None if !admin => self.set_map_name("Custom Map".into()),
                 None => {}
             }
-            return self.lobby_changed_tail();
+            return self.lobby_changed_tail(guest_joined, joined_name);
         }
         room.lobby = lobby;
-        self.lobby_changed_tail()
+        self.lobby_changed_tail(guest_joined, joined_name)
     }
 
     fn set_map_name(&mut self, name: String) {
@@ -708,11 +735,29 @@ impl UiModel {
         }
     }
 
-    fn lobby_changed_tail(&mut self) -> Vec<UiEffect> {
-        if matches!(self.pending(), Some(Pending::P2pAccept)) {
-            self.pending = None;
+    fn lobby_changed_tail(
+        &mut self,
+        guest_joined: bool,
+        joined_name: Option<String>,
+    ) -> Vec<UiEffect> {
+        let accepted_p2p = matches!(self.pending(), Some(Pending::P2pAccept));
+        if accepted_p2p || guest_joined {
+            if accepted_p2p {
+                self.pending = None;
+            }
             self.lobby.answer_in.clear();
             self.lobby.invite_out = None;
+        }
+        if guest_joined {
+            if self.modals.contains(&Modal::P2pHost) {
+                self.close(Modal::P2pHost);
+                self.clear_errs("err.p2p.");
+            }
+            let msg = match joined_name.as_deref().map(str::trim) {
+                Some(name) if !name.is_empty() => format!("{name} connected!"),
+                _ => "Guest connected!".to_owned(),
+            };
+            self.toast(ids::TOAST_P2P_GUEST_CONNECTED, &msg);
         }
         self.maybe_started()
     }
@@ -859,18 +904,20 @@ impl UiModel {
                 .val(code)
                 .tip("Share this 6-character code so friends can join your room"),
         );
-        v.put(
-            ids::BTN_LOBBY_COPY_LINK,
-            UiNode::new(
-                Role::Button,
-                if r.kind == RoomKind::P2pHost {
-                    "Invite Guest"
-                } else {
-                    "Copy Link"
-                },
-            )
-            .on(matches!(r.kind, RoomKind::Relay | RoomKind::P2pHost)),
-        );
+        if r.kind != RoomKind::P2pGuest {
+            v.put(
+                ids::BTN_LOBBY_COPY_LINK,
+                UiNode::new(
+                    Role::Button,
+                    if r.kind == RoomKind::P2pHost {
+                        "Invite Guest"
+                    } else {
+                        "Copy Link"
+                    },
+                )
+                .on(matches!(r.kind, RoomKind::Relay | RoomKind::P2pHost)),
+            );
+        }
         let transport = match (r.net, r.kind) {
             (Some(TransportState::Reconnecting), _) => "Reconnecting...".to_owned(),
             (Some(TransportState::Relay { rtt_ms }), _) if rtt_ms == u16::MAX => {
@@ -1509,6 +1556,118 @@ mod tests {
         assert!(
             s.nodes
                 .contains_key(&crate::ids::SELECT_LOBBY_SD_ROUND.id())
+        );
+    }
+
+    #[test]
+    fn p2p_guest_preserves_join_name_and_hides_copy_link() {
+        // 1. Custom display name typed in modal.lobby_join is forwarded to P2pOp::GenerateAnswer
+        //    and reaches the P2P Guest lobby, where Copy Link is omitted.
+        let mut sh = HeadlessShell::stub();
+        sh.act(UiAction::Click(ids::BTN_TITLE_JOIN_ROOM.id()));
+        sh.act(UiAction::Type {
+            id: ids::INPUT_JOIN_PLAYER_NAME.id(),
+            text: "Hecate".into(),
+        });
+        sh.act(UiAction::Click(ids::BTN_JOIN_P2P_JOIN.id()));
+        sh.act(UiAction::Type {
+            id: ids::INPUT_P2P_INVITE_CODE.id(),
+            text: "rbp1-invite-9".into(),
+        });
+        sh.effects.clear();
+        sh.act(UiAction::Click(ids::BTN_P2P_GENERATE_ANSWER.id()));
+        assert!(
+            sh.effects.iter().any(|e| matches!(
+                e,
+                crate::UiEffect::P2p(crate::P2pOp::GenerateAnswer { invite, name })
+                    if invite == "rbp1-invite-9" && name == "Hecate"
+            )),
+            "expected GenerateAnswer with name=\"Hecate\", got {:?}",
+            sh.effects
+        );
+        // Wait for stub handshake ticks to land in P2P Guest lobby.
+        for _ in 0..5 {
+            sh.tick(16);
+        }
+        let s = sh.snapshot();
+        assert_eq!(s.active_screen, ids::SCREEN_LOBBY_ROOM.id());
+        assert_eq!(
+            s.nodes[&ids::BADGE_LOBBY_ROOM_CODE.id()].value.as_deref(),
+            Some("P2P GUEST")
+        );
+        assert_eq!(
+            s.nodes[&ids::BTN_LOBBY_TEAM.at(1).unwrap()].label,
+            "Hecate (You)"
+        );
+        assert!(
+            !s.nodes.contains_key(&ids::BTN_LOBBY_COPY_LINK.id()),
+            "P2P Guest lobby must omit permanently disabled Copy Link button"
+        );
+
+        // 2. Empty / whitespace join_name falls back cleanly to profile_name (Artificer-XXXX).
+        let mut fallback = UiModel::new(std::sync::Arc::new(Catalog::stub()), 4321);
+        fallback.update(UiAction::Click(ids::BTN_TITLE_JOIN_ROOM.id()));
+        fallback.update(UiAction::Type {
+            id: ids::INPUT_JOIN_PLAYER_NAME.id(),
+            text: "   ".into(),
+        });
+        fallback.update(UiAction::Click(ids::BTN_JOIN_P2P_JOIN.id()));
+        fallback.update(UiAction::Type {
+            id: ids::INPUT_P2P_INVITE_CODE.id(),
+            text: "rbp1-invite-1".into(),
+        });
+        let eff = fallback.update(UiAction::Click(ids::BTN_P2P_GENERATE_ANSWER.id()));
+        assert_eq!(
+            eff,
+            vec![crate::UiEffect::P2p(crate::P2pOp::GenerateAnswer {
+                invite: "rbp1-invite-1".into(),
+                name: "Artificer-4321".into(),
+            })]
+        );
+    }
+
+    #[test]
+    fn p2p_host_modal_auto_closes_with_toast_when_guest_joins() {
+        let mut sh = HeadlessShell::stub();
+        sh.act(UiAction::Click(ids::BTN_TITLE_CREATE_ROOM.id()));
+        sh.act(UiAction::Type {
+            id: ids::INPUT_CREATE_PLAYER_NAME.id(),
+            text: "Morgana".into(),
+        });
+        sh.act(UiAction::Click(ids::BTN_CREATE_P2P_HOST.id()));
+        assert_eq!(sh.snapshot().open_modals, vec![ids::MODAL_P2P_HOST.id()]);
+
+        sh.act(UiAction::Click(ids::BTN_P2P_GENERATE_INVITE.id()));
+        sh.act(UiAction::Type {
+            id: ids::INPUT_P2P_ANSWER_CODE.id(),
+            text: "rbp1-answer-7".into(),
+        });
+        sh.act(UiAction::Click(ids::BTN_P2P_ACCEPT_ANSWER.id()));
+
+        let s = sh.snapshot();
+        assert!(
+            s.open_modals.is_empty(),
+            "modal.p2p_host must auto-close once guest connects: {:?}",
+            s.open_modals
+        );
+        let toast = s
+            .nodes
+            .get(&ids::TOAST_P2P_GUEST_CONNECTED.id())
+            .expect("toast.p2p.guest_connected must appear on guest join");
+        assert!(
+            toast.label.contains("connected!"),
+            "unexpected guest-connected toast: {}",
+            toast.label
+        );
+        assert_eq!(
+            s.nodes[&ids::LIST_LOBBY_PLAYERS.id()].value.as_deref(),
+            Some("2/6")
+        );
+        // Host can still reopen modal.p2p_host via Invite Guest (`btn.lobby.copy_link`).
+        assert!(s.nodes[&ids::BTN_LOBBY_COPY_LINK.id()].enabled);
+        assert_eq!(
+            s.nodes[&ids::BTN_LOBBY_COPY_LINK.id()].label,
+            "Invite Guest"
         );
     }
 
