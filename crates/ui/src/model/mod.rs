@@ -594,6 +594,10 @@ impl UiModel {
                 self.replay_facts_updated(*facts);
                 Vec::new()
             }
+            UiAction::ReplayDownloadStarted => {
+                self.toast(ids::TOAST_REPLAY_NOTICE, "Replay download requested");
+                Vec::new()
+            }
             UiAction::ReplayExported(code) => {
                 self.replay_exported(code);
                 Vec::new()
@@ -928,6 +932,14 @@ impl UiModel {
     fn type_text(&mut self, id: &QaId, text: String) {
         match id.as_str() {
             "input.import.code" => {
+                if self.import.0 == DocKind::Replay && text.len() > crate::MAX_REPLAY_CODE_BYTES {
+                    self.import.1.clear();
+                    self.reject(
+                        ids::ERR_IMPORT_INVALID_REPLAY,
+                        "This replay exceeds the 4 MiB limit.",
+                    );
+                    return;
+                }
                 self.import.1 = text;
                 self.clear_errs("err.import.");
                 self.errs.remove(&ids::ERR_CANVAS_IMPORT_FAILED.id());
@@ -1410,8 +1422,14 @@ impl UiModel {
         self.open(Modal::ImportCode);
     }
 
+    /// Only the active replay import dialog may receive an asynchronous picker result.
+    pub fn importing_replay(&self) -> bool {
+        self.modals.last() == Some(&Modal::ImportCode) && self.import.0 == DocKind::Replay
+    }
+
     fn share_click(&mut self, id: &QaId) -> Vec<UiEffect> {
         match id.as_str() {
+            "btn.share.replay_file" => vec![UiEffect::Replay(crate::ReplayOp::DownloadFile)],
             "btn.share.copy" => {
                 let code = self.share.clone();
                 self.copy_effect(ids::TOAST_SHARE_COPIED, "Share code copied", code)
@@ -1428,7 +1446,10 @@ impl UiModel {
     fn import_click(&mut self, id: &QaId) -> Vec<UiEffect> {
         match id.as_str() {
             "btn.import.paste" => self.paste_effect(ids::INPUT_IMPORT_CODE),
+            "btn.import.replay_file" => vec![UiEffect::Replay(crate::ReplayOp::ChooseFile)],
+            "btn.import.last_replay" => vec![UiEffect::Replay(crate::ReplayOp::OpenLatest)],
             "btn.import.cancel" => {
+                self.import.1.clear();
                 self.close(Modal::ImportCode);
                 self.clear_import_errs();
                 Vec::new()
@@ -1589,7 +1610,12 @@ impl UiModel {
                 self.view_party_follow(&mut v);
             }
             Some(m) => {
-                let mut modal_node = UiNode::new(Role::Modal, modal_label(m));
+                let label = match m {
+                    Modal::ImportCode if self.importing_replay() => "Replays",
+                    Modal::ShareCode if self.share.starts_with("rbrp1.") => "Export Replay",
+                    _ => modal_label(m),
+                };
+                let mut modal_node = UiNode::new(Role::Modal, label);
                 if let Some(sub) = modal_subtitle(m) {
                     modal_node = modal_node.val(sub);
                 }
@@ -1711,7 +1737,7 @@ impl UiModel {
             (ids::BTN_TITLE_WORLD_CANVAS, "World Canvas"),
             (ids::BTN_TITLE_WARDROBE, "Pixel Wardrobe"),
             (ids::BTN_TITLE_SANDBOX, "Trial Lab"),
-            (ids::BTN_TITLE_REPLAY_IMPORT, "Import Replay"),
+            (ids::BTN_TITLE_REPLAY_IMPORT, "Replays"),
             (ids::BTN_TITLE_SETTINGS, "Settings"),
         ] {
             v.put(id, UiNode::new(Role::Button, label));
@@ -1862,23 +1888,72 @@ impl UiModel {
     }
 
     fn view_share(&self, v: &mut View) {
+        let replay = self.share.starts_with("rbrp1.");
+        let (label, code) = if replay {
+            if self.replay.allow_files {
+                v.put(
+                    ids::BTN_SHARE_REPLAY_FILE,
+                    UiNode::new(Role::Button, "Save .rbreplay"),
+                );
+            }
+            // A full replay can be several MiB. Only the copy action needs the
+            // entire code. Leave the snapshot and line layout small.
+            let excerpt: String = self.share.chars().take(40).collect();
+            (
+                "Includes player names, builds, artwork and the arena",
+                format!("{excerpt}… ({} characters)", self.share.len()),
+            )
+        } else {
+            ("Share Code", self.share.clone())
+        };
         v.put(
             ids::READOUT_SHARE_CODE,
-            UiNode::new(Role::Readout, "Share Code").val(self.share.clone()),
+            UiNode::new(Role::Readout, label).val(code),
         );
-        v.put(ids::BTN_SHARE_COPY, UiNode::new(Role::Button, "Copy"));
+        v.put(
+            ids::BTN_SHARE_COPY,
+            UiNode::new(Role::Button, if replay { "Copy code" } else { "Copy" }),
+        );
         v.put(ids::BTN_SHARE_CLOSE, UiNode::new(Role::Button, "Close"));
     }
 
     fn view_import(&self, v: &mut View) {
+        let replay = self.import.0 == DocKind::Replay;
+        if replay {
+            if self.replay.has_local_recording {
+                v.put(
+                    ids::BTN_IMPORT_LAST_REPLAY,
+                    UiNode::new(Role::Button, "Watch last match"),
+                );
+            }
+            if self.replay.allow_files {
+                v.put(
+                    ids::BTN_IMPORT_REPLAY_FILE,
+                    UiNode::new(Role::Button, "Open .rbreplay")
+                        .tip("Choose a local file up to 4 MiB. It stays on this device."),
+                );
+            }
+        }
         v.put(
             ids::INPUT_IMPORT_CODE,
-            UiNode::new(Role::TextInput, "Paste a share code").val(self.import.1.clone()),
+            UiNode::new(
+                Role::TextInput,
+                if replay {
+                    "Paste a replay code"
+                } else {
+                    "Paste a share code"
+                },
+            )
+            .val(self.import.1.clone()),
         );
         v.put(ids::BTN_IMPORT_PASTE, UiNode::new(Role::Button, "Paste"));
         v.put(
             ids::BTN_IMPORT_CONFIRM,
-            UiNode::new(Role::Button, "Import").on(!self.import.1.trim().is_empty()),
+            UiNode::new(Role::Button, if replay { "Watch" } else { "Import" }).on(!self
+                .import
+                .1
+                .trim()
+                .is_empty()),
         );
         v.put(ids::BTN_IMPORT_CANCEL, UiNode::new(Role::Button, "Cancel"));
     }

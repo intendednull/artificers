@@ -859,6 +859,17 @@ impl<S: ReplaySim> ReplayPlayer<S> {
     /// `SimEvent`s, and checks settled [`TurnHash`]es against `file.replay.turn_hashes` without
     /// panicking on mismatch.
     pub fn step_index(&mut self, budget_ticks: u32) -> IndexProgress {
+        self.step_index_observing(budget_ticks, |_, _| {})
+    }
+
+    /// Run the same bounded pass as [Self::step_index]. Give the caller a read-only
+    /// view of the simulation and its events once after each indexed tick. This lets
+    /// a viewer derive turn markers and cast details without a second indexing sim.
+    pub fn step_index_observing(
+        &mut self,
+        budget_ticks: u32,
+        mut observe: impl FnMut(&S, &[SimEvent]),
+    ) -> IndexProgress {
         if !self.indexed && budget_ticks > 0 {
             let mut remaining = budget_ticks;
             while remaining > 0 && !self.indexed {
@@ -893,6 +904,7 @@ impl<S: ReplaySim> ReplayPlayer<S> {
                     let tick = self.indexer.sim.tick_count();
                     self.moments
                         .observe(tick, &self.indexer.sim, &self.index_events);
+                    observe(&self.indexer.sim, &self.index_events);
                     if tick >= self.next_keyframe_tick {
                         self.record_keyframe(tick);
                     }
@@ -946,6 +958,29 @@ impl<S: ReplaySim> ReplayPlayer<S> {
         ran
     }
 
+    /// Restore the best available starting point for a scrub without running any
+    /// simulation ticks. A caller with a frame budget can advance the index to the
+    /// target first, then silently call [Self::step_playback] in small batches.
+    pub fn restore_for_seek(&mut self, target: u32) -> u32 {
+        let target = target.min(MAX_REPLAY_TICKS);
+        let at = self.current_tick();
+        if at != target {
+            let index_tick = self.indexed_ticks();
+            if index_tick == target && index_tick != 0 {
+                self.playback = self.indexer.clone();
+            } else {
+                let k = self
+                    .keyframes
+                    .partition_point(|f| f.tick <= target)
+                    .saturating_sub(1);
+                if at > target || at < self.keyframes[k].tick {
+                    self.playback = self.keyframes[k].driver.clone();
+                }
+            }
+        }
+        self.current_tick()
+    }
+
     /// Seeks playback deterministically to `target_tick` (§7).
     ///
     /// If `target_tick` lies ahead of the background indexing pass, indexing advances to reach
@@ -973,18 +1008,7 @@ impl<S: ReplaySim> ReplayPlayer<S> {
             return Ok(cur);
         }
 
-        // Find the last keyframe with `kf.tick <= effective_target`.
-        let kf_idx = self
-            .keyframes
-            .partition_point(|kf| kf.tick <= effective_target)
-            .saturating_sub(1);
-        let kf_tick = self.keyframes[kf_idx].tick;
-
-        // If playback is already between `kf_tick` and `effective_target`, step forward directly;
-        // otherwise restore the keyframe snapshot first.
-        if cur < kf_tick || cur > effective_target {
-            self.playback = self.keyframes[kf_idx].driver.clone();
-        }
+        self.restore_for_seek(effective_target);
 
         let delta = effective_target.saturating_sub(self.playback.sim.tick_count());
         if delta > 0 {

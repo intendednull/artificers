@@ -1297,21 +1297,27 @@ fn sync_artificers(
     let want_outline = cfg.fx.outline_width.clamp(1, 2);
     let want_cb = cfg.fx.colorblind.min(3);
     let settings_changed = art.outline_width != want_outline || art.colorblind != want_cb;
-    if settings_changed || art.match_generation != actors.match_generation {
+    let changed_world = art.match_generation != actors.match_generation;
+    if settings_changed || changed_world {
         let hexes =
             crate::palette::colorblind_player_hexes(&data.present.render.player_colors, want_cb);
         if settings_changed {
             art.artificers = bake_artificers(&hexes, want_outline, images);
         }
         art.match_generation = actors.match_generation;
-        art.painted = crate::play::with_net(|n| {
-            if n.generation == actors.match_generation && n.generation != 0 {
-                bake_painted(&n.skins, &hexes, want_outline, images)
-            } else {
-                Vec::new()
-            }
-        })
-        .unwrap_or_default();
+        let baked =
+            |skins: &[Option<content::Skin>]| bake_painted(skins, &hexes, want_outline, images);
+        art.painted = crate::replay::with_skins(actors.match_generation, baked)
+            .or_else(|| {
+                crate::play::with_net(|n| {
+                    if n.generation == actors.match_generation && n.generation != 0 {
+                        bake_painted(&n.skins, &hexes, want_outline, images)
+                    } else {
+                        Vec::new()
+                    }
+                })
+            })
+            .unwrap_or_default();
         art.player_colors = hexes.iter().map(|c| crate::palette::hex_color(c)).collect();
         art.outline_width = want_outline;
         art.colorblind = want_cb;
@@ -1452,6 +1458,15 @@ fn sync_artificers(
         }
         let is_active = active == Some(w.id);
         let is_local_active = is_active && local_human_turn;
+
+        if changed_world {
+            anim.clock = f32::from(w.id.0) * 0.37;
+            anim.tumble = TumbleState::default();
+            anim.cast_t = 0.0;
+            anim.cast_dir = Vec2::X;
+            anim.cast_ultimate = false;
+            anim.hurt_t = 0.0;
+        }
 
         // Update animation timers.
         anim.clock += dt;

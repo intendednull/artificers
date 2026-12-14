@@ -8,6 +8,7 @@
 //   scripts/ui-walk.mjs --size 1920x1080 tests/ui/suite_a_title_settings.json
 //   scripts/ui-walk.mjs --shots tests/out/ui             screenshot every new screen/modal/error state
 //   scripts/ui-walk.mjs --runes [--mobile]                 place and remove every real rune via pointer input
+//   scripts/ui-walk.mjs --replay [--mobile]              local recording, browser file save, reload, seek and historical playback guard
 //   scripts/ui-walk.mjs --mobile [--size WxH] [--safe-area t,r,b,l]   mobile CompactTouch suites (844x390 & 800x360)
 //   scripts/ui-walk.mjs --relay                          tests/ui/relay/ suites against the real relay
 //   scripts/ui-walk.mjs --e2e [--shots DIR] [--full]     two browser contexts play a relay match
@@ -65,8 +66,8 @@ const safeArea = opt['safe-area']
 const RELAY = process.env.RELAY_ORIGIN ?? 'http://127.0.0.1:18080';
 const external = !!process.env.RELAY_ORIGIN;
 
-if (opt.runes) {
-  if (files.length || relay || p2p) throw new Error('--runes is a standalone local check');
+if (opt.runes || opt.replay) {
+  if (files.length || relay || p2p || (opt.replay && opt.runes)) throw new Error('Choose one standalone local check');
 } else if (files.length === 0 && mobile) {
   for (const f of (await readdir(join(repo, 'tests/ui/mobile'))).sort())
     if (/^suite_.*\.json$/.test(f)) files.push(join(repo, 'tests/ui/mobile', f));
@@ -1120,7 +1121,7 @@ async function walkRuneLibrary() {
   return ids.length;
 }
 
-if (opt.runes || (!relay && (mobile || files.some((f) => basename(f) === 'suite_c_spellforge.json')))) {
+if (opt.runes || (!relay && !opt.replay && (mobile || files.some((f) => basename(f) === 'suite_c_spellforge.json')))) {
   const t0 = Date.now();
   let wheelFailure = null;
   let count = 0;
@@ -1627,7 +1628,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_d_world_canvas.json')) {
   }
   results.push({ suite: 'live_drag_paint_before_release', pass: !dragFailure, failure: dragFailure });
 }
-if (mobile && !opt.runes) {
+if (mobile && !opt.runes && !opt.replay) {
   const t0 = Date.now();
   let mobFailure = null;
   try {
@@ -2185,6 +2186,24 @@ if (mobile && !opt.runes) {
     console.log(`pass Mobile DOM & Multi-Touch Real Checks (portrait gate, #runebreak-kb-bar, floating joystick diag move+hover, Settings Joystick<->Buttons, slingshot cancel/cast, 2-finger pinch, ${secs}s)`);
   }
   results.push({ suite: 'mobile_real_dom_touch', pass: !mobFailure, failure: mobFailure });
+}
+if (opt.replay || files.some(f => basename(f) === 'suite_f_real_match.json' || basename(f) === 'suite_g_phone_play.json')) {
+  const started = Date.now();
+  const { replayRoundTrip } = await import('./replay-e2e.mjs');
+  try {
+    await replayRoundTrip({ send, ui, synced, runStep, checkLayout, sleep, mobile, repo });
+    console.log('pass Real replay download, file round trip, seek and old summary (' + ((Date.now()-started)/1000).toFixed(1) + 's)');
+    results.push({ suite: 'replay_e2e', pass: true });
+  } catch (e) {
+    failed++;
+    console.log('FAIL replay round trip: ' + e.message);
+    results.push({ suite: 'replay_e2e', pass: false, failure: e.message });
+    if (shotDir) {
+      await mkdir(shotDir, {recursive:true});
+      const { data } = await send('Page.captureScreenshot', {format:'png'});
+      await writeFile(join(shotDir, 'FAIL-replay.png'), Buffer.from(data, 'base64'));
+    }
+  }
 }
 const cov = await ui('coverage');
 console.log(`UI-2 coverage (browser, real input): ${cov.summary}`);

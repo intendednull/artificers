@@ -353,6 +353,7 @@ pub enum UiAction {
     ReplayFacts(Box<ReplayFacts>),
     /// Exported shareable replay code (`rbrp1.<base64url>`).
     ReplayExported(String),
+    ReplayDownloadStarted,
     /// Importing a replay share code failed validation (`err.import.invalid_replay`).
     ReplayImportFailed(String),
     /// Global persistent party session events (`Party-2`, hub-spec §4).
@@ -714,7 +715,7 @@ impl CastLogEntry {
             tags.push(format!("{} dmg", self.damage));
         }
         if self.chain >= 3 {
-            tags.push(format!("{}x chain", self.chain));
+            tags.push(format!("{} blasts", self.chain));
         }
         if self.knockouts > 0 {
             tags.push(format!("{} KO", self.knockouts));
@@ -730,8 +731,8 @@ impl CastLogEntry {
             format!(" — {}", tags.join(" · "))
         };
         format!(
-            "Rd {} · {}: {}{}{}",
-            self.round.max(1),
+            "{} · {} · {}{}{}",
+            crate::model::format_tick_mmss(self.tick),
             self.caster,
             self.spell_name,
             chain_part,
@@ -778,12 +779,13 @@ impl CastLogFilter {
     }
 }
 
-/// Replay playback speed presets (`0.5× / 1× / 2× / 4×`).
+/// Replay playback speed presets (`0.25× / 0.5× / 1× / 2× / 4×`).
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum ReplaySpeed {
+    Quarter,
     Half,
     #[default]
     Normal,
@@ -792,7 +794,8 @@ pub enum ReplaySpeed {
 }
 
 impl ReplaySpeed {
-    pub const ALL: [ReplaySpeed; 4] = [
+    pub const ALL: [ReplaySpeed; 5] = [
+        ReplaySpeed::Quarter,
         ReplaySpeed::Half,
         ReplaySpeed::Normal,
         ReplaySpeed::Double,
@@ -800,20 +803,16 @@ impl ReplaySpeed {
     ];
 
     pub const fn from_index(idx: u8) -> Self {
-        match idx % 4 {
-            0 => ReplaySpeed::Half,
-            1 => ReplaySpeed::Normal,
-            2 => ReplaySpeed::Double,
-            _ => ReplaySpeed::Quad,
-        }
+        Self::ALL[idx as usize % Self::ALL.len()]
     }
 
     pub const fn index(self) -> u8 {
         match self {
-            ReplaySpeed::Half => 0,
-            ReplaySpeed::Normal => 1,
-            ReplaySpeed::Double => 2,
-            ReplaySpeed::Quad => 3,
+            ReplaySpeed::Quarter => 0,
+            ReplaySpeed::Half => 1,
+            ReplaySpeed::Normal => 2,
+            ReplaySpeed::Double => 3,
+            ReplaySpeed::Quad => 4,
         }
     }
 
@@ -823,6 +822,7 @@ impl ReplaySpeed {
 
     pub const fn label(self) -> &'static str {
         match self {
+            ReplaySpeed::Quarter => "0.25×",
             ReplaySpeed::Half => "0.5×",
             ReplaySpeed::Normal => "1×",
             ReplaySpeed::Double => "2×",
@@ -830,6 +830,9 @@ impl ReplaySpeed {
         }
     }
 }
+
+/// A 4 MiB RBRP file as unpadded base64url, with room for a prefix and line endings.
+pub const MAX_REPLAY_CODE_BYTES: usize = (4_usize * 1024 * 1024 * 4).div_ceil(3) + 32;
 
 /// Live telemetry pushed from the replay player to [`UiModel`] (`screen.replay`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -846,6 +849,17 @@ pub struct ReplayFacts {
     pub hash_mismatch: Option<String>,
     pub incompatible_reason: Option<String>,
     pub moment_ticks: Vec<u32>,
+    /// A nonblocking jump is in progress. The renderer holds its previous frame.
+    #[serde(default)]
+    pub seeking: Option<u32>,
+    /// Number of actual ticks scanned so far, independent of the supplied estimate.
+    #[serde(default)]
+    pub indexed_ticks: u32,
+    /// Sent once when opening a match, retained by the UI while it is open.
+    #[serde(default)]
+    pub builds: String,
+    #[serde(default)]
+    pub local_only: bool,
     pub cast_log: Vec<CastLogEntry>,
 }
 
@@ -858,6 +872,9 @@ pub enum ReplayOp {
     ImportCode(String),
     /// Export the active or most recent replay as a share code.
     ExportLatest,
+    /// Browser file operations run only in response to the matching explicit buttons.
+    ChooseFile,
+    DownloadFile,
     /// Set playback paused state.
     SetPaused(bool),
     /// Set playback speed.
@@ -866,6 +883,8 @@ pub enum ReplayOp {
     SeekTick(u32),
     /// Step forward (`+1`) or backward (`-1`) by one turn boundary.
     StepTurn(i8),
+    /// Jump to the lead-in of the next recorded highlight.
+    NextMoment,
     /// Restart playback from tick 0.
     Restart,
     /// Exit the replay viewer, silencing audio and tearing down the replay sim.

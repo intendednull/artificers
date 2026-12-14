@@ -7,6 +7,7 @@ file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units 
 QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **Replay timing and scorecard** — in the first Powder Mill viewer trial the post-match count was 80 blasts and the replay count was 152 after an early concession. Recheck a surrender during a chain and a rejected cast. Ensure the viewer clock advances on open, pauses for export, and resumes cleanly on exit. Check that the Party pill stays out of the arena on small screens.
 - **Delayed blasts** — Ignis S3 can land under the caster. Check that the wick remains readable through the glow, shrinks through the wait, disappears at detonation and survives a mid-flight restore. Its payload should fit in the touch caption.
 - **Companion paths** — on v27 the HUD drew only the lead even when the simulator supplied companion paths. Watch on touch with a short lob next to a long bolt. The shorter paths must not turn into a cluster of dots at the caster's feet.
 - **Idle prefix** — in a one-shot recipe with an unpaired trigger before the shot, the dock used the trigger description. The dock must describe the active shot and keep its cooldown.

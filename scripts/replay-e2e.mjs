@@ -1,0 +1,117 @@
+// Real user gestures, file picker and downloaded RBRP bytes. Never talk to
+// a relay. Only our local simulated duel and the archived fixture are used.
+import { mkdtemp, readFile, readdir, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+
+export async function replayRoundTrip({ send, ui, synced, runStep, checkLayout, sleep, mobile, repo }) {
+  const dir = await mkdtemp(join(tmpdir(), 'match-review-'));
+  const assert = (condition, detail) => { if (!condition) throw new Error(detail); };
+  const snap = async () => {
+    await synced();
+    const s = await ui('snapshot');
+    checkLayout(s);
+    return s;
+  };
+  const click = async id => {
+    await runStep({ do: 'click', id });
+    return snap();
+  };
+  const wait = async (predicate, reason, clock = 50) => {
+    for (let tries = 0; tries < 150; tries++) {
+      await ui('cmd', { advance: clock });
+      const s = await ui('snapshot');
+      if (predicate(s)) return snap();
+      await sleep(10);
+    }
+    throw new Error(reason);
+  };
+  const choose = async path => {
+    await click('btn.import.replay_file');
+    const { result } = await send('Runtime.evaluate', {
+      expression: 'document.querySelector(\'input[type=file][accept=".rbreplay"]\')',
+    });
+    assert(result.objectId, 'Choose file did not open the local replay picker');
+    await send('DOM.setFileInputFiles', { objectId: result.objectId, files: [path] });
+    await send('Runtime.releaseObject', { objectId: result.objectId });
+  };
+  const viewer = s => s.active_screen === 'screen.replay';
+  try {
+    await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dir }, null);
+    await send('Page.setInterceptFileChooserDialog', { enabled: true });
+    await ui('cmd', { reset: { real: true, relay_down: false, layout: mobile ? 'compact_touch' : 'desktop' } });
+    await ui('cmd', { manual_clock: true });
+    await synced();
+    await click('btn.title.quick_duel');
+    await wait(s => s.active_screen === 'screen.lobby_room', 'Local duel did not open');
+    await click('btn.lobby.toggle_ready');
+    await click('btn.lobby.start_match');
+    await wait(s => s.nodes['hud.phase']?.value === 'action' && s.nodes['hud.banner.turn']?.value === 'Your Turn',
+               'Did not get a human action phase', 120);
+    // Include a real cast and an unconfirmed retreat interval before conceding.
+    if (mobile) {
+      await runStep({ do: 'canvas', id: 'canvas.hud.world', op: 'drag_path',
+                      path: [[330, 130], [290, 145], [253, 150]] });
+    } else {
+      await runStep({ do: 'canvas', id: 'canvas.hud.world', op: 'click_at', x: 305, y: 104 });
+    }
+    await ui('cmd', { advance: 750 });
+    const after = await snap();
+    if (!after.nodes['btn.post.export_replay']) {
+      await click('btn.hud.pause');
+      await click('btn.pause.forfeit');
+      await click('btn.forfeit.confirm');
+    }
+    const post = await wait(s => !!s.nodes['btn.post.watch_replay'], 'No completed match to export');
+    const log = post.nodes['panel.post.cast_log'].value;
+    assert(log.includes('Ember Dart'), 'The local cast was not recorded');
+    const modal = await click('btn.post.export_replay');
+    assert(modal.nodes['readout.share.code']?.label.includes('names'), 'Export omitted the player-data notice');
+    await click('btn.share.replay_file');
+    let saved;
+    for (let tries = 0; tries < 80 && !saved; tries++) {
+      saved = (await readdir(dir)).find(name => name.endsWith('.rbreplay'));
+      if (!saved) await sleep(30);
+    }
+    assert(saved, 'Missing .rbreplay download');
+    const path = join(dir, saved);
+    const bytes = await readFile(path);
+    assert(bytes.subarray(0,4).toString('ascii') === 'RBRP', 'Replay file lacks the RBRP header');
+    await click('btn.share.close');
+    await click('btn.post.main_menu');
+    await click('btn.title.replay_import');
+    assert(viewer(await click('btn.import.last_replay')), 'Last match did not reopen');
+    await click('btn.replay.exit');
+    await click('btn.title.replay_import');
+    // A truncated file must leave the dialog usable for another selection.
+    const broken = join(dir, 'incomplete.rbreplay');
+    await writeFile(broken, bytes.subarray(0, 9));
+    await choose(broken);
+    await wait(s => !!s.nodes['err.import.invalid_replay'], 'Missing invalid file feedback');
+    await choose(path);
+    const opened = await wait(viewer, 'A downloaded replay did not reopen');
+    const status = s => s.nodes['readout.replay.status']?.value;
+    await ui('cmd', { advance: 1200 });
+    assert(status(await snap()) !== status(opened), 'Replay opened but the clock did not move');
+    await click('btn.replay.play_pause');
+    await runStep({do:'select', id:'slider.replay.timeline', option:'100%'});
+    await wait(s => /Finished|Verified/.test(status(s)), 'Replay never reached the end');
+    const ended = await click('btn.replay.toggle_log');
+    assert(ended.nodes['panel.replay.cast_log']?.value === log, 'Scorecard and replay disagree on casts');
+    await click('btn.replay.exit');
+    await click('btn.title.replay_import');
+    await choose(join(repo,'tests','replays','legacy','sim18-apothecary.rbreplay'));
+    const old = await wait(viewer, 'Historical replay summary did not open');
+    assert(!old.nodes['btn.replay.play_pause'].enabled && status(old).includes('18'),
+           'The SIM 18 fixture must stay summary only');
+    const inspected = await click('btn.replay.builds');
+    assert(inspected.nodes['panel.replay.cast_log']?.value.includes('Ignis'), 'The archived spellbooks are missing');
+    const title = await click('btn.replay.exit');
+    assert(title.active_screen === 'screen.title', 'Replay left the viewer active');
+  } finally {
+    await send('Page.setInterceptFileChooserDialog', { enabled: false });
+    await send('Browser.setDownloadBehavior', { behavior: 'default' }, null);
+    for (const name of await readdir(dir)) await unlink(join(dir, name));
+    await rmdir(dir);
+  }
+}

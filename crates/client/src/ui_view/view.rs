@@ -312,7 +312,10 @@ pub fn structure_key(
             }
         } else if id.as_str().starts_with("tab.craft.spell.") {
             k.push(if ultimate(n) { 'g' } else { '-' });
-        } else if matches!(id.as_str(), "btn.craft.clear_spell" | "btn.hud.touch.pass") {
+        } else if matches!(
+            id.as_str(),
+            "btn.craft.clear_spell" | "btn.hud.touch.pass" | "btn.replay.play_pause"
+        ) {
             let _ = write!(k, "={}", n.label);
         } else if id.as_str().starts_with("btn.controls.bind.")
             || id.as_str().starts_with("palette.anvil.custom.")
@@ -7079,7 +7082,8 @@ fn readout<'a>(
     } else {
         t.parchment
     };
-    let long = s == "readout.craft.spell_stats" || n.value.as_ref().is_some_and(|v| v.len() > 48);
+    let long = matches!(s, "readout.craft.spell_stats" | "readout.replay.status")
+        || n.value.as_ref().is_some_and(|v| v.len() > 48);
     let border_px = if is_your_turn_callout || is_sudden_death_callout {
         2.0
     } else if badge {

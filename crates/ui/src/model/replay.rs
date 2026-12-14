@@ -29,6 +29,8 @@ pub struct ReplayState {
     pub active: bool,
     /// Whether the shell holds a recorded match replay available for Watch / Export.
     pub has_latest_replay: bool,
+    pub has_local_recording: bool,
+    pub(super) allow_files: bool,
     /// Cast Log recorded during the most recent match (survives into `Modal::PostMatch`; cleared
     /// when a new match starts, §2).
     pub post_cast_log: Vec<CastLogEntry>,
@@ -36,6 +38,7 @@ pub struct ReplayState {
     pub facts: ReplayFacts,
     /// Whether the non-modal Cast Log overlay is open in `Screen::Replay`.
     pub show_cast_log: bool,
+    pub show_builds: bool,
     /// Active Cast Log filter (`All | Highlights | Me`, §2).
     pub log_filter: CastLogFilter,
 }
@@ -45,9 +48,12 @@ impl Default for ReplayState {
         Self {
             active: false,
             has_latest_replay: false,
+            has_local_recording: false,
+            allow_files: true,
             post_cast_log: Vec::new(),
             facts: ReplayFacts::default(),
-            show_cast_log: true,
+            show_cast_log: false,
+            show_builds: false,
             log_filter: CastLogFilter::All,
         }
     }
@@ -122,6 +128,11 @@ pub fn format_cast_log_panel(
 }
 
 impl UiModel {
+    /// Platforms without a native file chooser retain code import and export.
+    pub fn set_replay_file_support(&mut self, supported: bool) {
+        self.replay.allow_files = supported;
+    }
+
     /// Read access to the replay state (for Bevy view styling and tests).
     pub fn replay_state(&self) -> &ReplayState {
         &self.replay
@@ -134,6 +145,7 @@ impl UiModel {
             push_bounded_cast_log(&mut self.replay.post_cast_log, entry.clone());
         }
         self.replay.has_latest_replay = facts.has_replay;
+        self.replay.has_local_recording = facts.has_replay;
     }
 
     /// Clears the previous match's Cast Log when a fresh match begins (§2).
@@ -143,12 +155,20 @@ impl UiModel {
     }
 
     /// Receives live replay playback facts from the shell.
-    pub(super) fn replay_facts_updated(&mut self, facts: ReplayFacts) {
+    pub(super) fn replay_facts_updated(&mut self, mut facts: ReplayFacts) {
+        if !self.replay.active {
+            self.replay.show_cast_log = facts.incompatible_reason.is_some();
+            self.replay.show_builds = false;
+            self.replay.log_filter = CastLogFilter::All;
+        } else if facts.builds.is_empty() {
+            facts.builds = std::mem::take(&mut self.replay.facts.builds);
+        }
         self.replay.facts = facts;
         self.replay.active = true;
         self.replay.has_latest_replay = true;
         if self.modals.last() == Some(&Modal::ImportCode) {
             self.close(Modal::ImportCode);
+            self.import.1.clear();
             self.clear_import_errs();
         }
         self.screen = Screen::Replay;
@@ -161,8 +181,12 @@ impl UiModel {
 
     /// Surfaces a replay import validation failure on `err.import.invalid_replay` (UI-3).
     pub(super) fn replay_import_failed(&mut self, msg: String) {
-        self.clear_import_errs();
-        self.reject(ids::ERR_IMPORT_INVALID_REPLAY, msg);
+        if self.modals.last() == Some(&Modal::ImportCode) {
+            self.clear_import_errs();
+            self.reject(ids::ERR_IMPORT_INVALID_REPLAY, msg);
+        } else {
+            self.toast(ids::TOAST_REPLAY_NOTICE, &msg);
+        }
     }
 
     /// Adds the Post-Match Cast Log panel and Watch / Export Replay buttons to `Modal::PostMatch`.
@@ -173,19 +197,19 @@ impl UiModel {
             ids::PANEL_POST_CAST_LOG,
             UiNode::new(Role::Panel, format!("Cast Log ({count})"))
                 .val(log_text)
-                .tip("Full turn-by-turn spell cast log from this match"),
+                .tip("Recent casts, direct damage and explosions seen on that turn."),
         );
         v.put(
             ids::BTN_POST_WATCH_REPLAY,
             UiNode::new(Role::Button, "Watch Replay")
                 .on(self.replay.has_latest_replay)
-                .tip("Replay this match deterministically with scrubbing & Cast Log"),
+                .tip("Watch this match again and jump between turns."),
         );
         v.put(
             ids::BTN_POST_EXPORT_REPLAY,
             UiNode::new(Role::Button, "Export Replay")
-                .on(self.replay.has_latest_replay)
-                .tip("Copy a shareable RBRP replay code to share with friends"),
+                .on(self.replay.has_latest_replay && self.room.as_ref().is_none_or(|r| r.lobby.config.phase_ticks.action.is_some()))
+                .tip("Export includes names, builds, artwork and the arena. Unlimited matches stay local."),
         );
     }
 
@@ -194,16 +218,14 @@ impl UiModel {
     pub(super) fn post_match_replay_click(&mut self, id: &QaId) -> Option<Vec<UiEffect>> {
         match id.as_str() {
             "btn.post.watch_replay" => {
-                let mut out = Vec::new();
-                if self.room.take().is_some() || self.hud.active {
-                    out.push(UiEffect::LeaveRoom);
-                }
+                let mut out = self.go_title();
                 self.modals.clear();
                 self.errs.clear();
                 self.pending = None;
                 self.hud = super::HudState::default();
                 self.replay.active = true;
-                self.replay.show_cast_log = true;
+                self.replay.show_cast_log = false;
+                self.replay.show_builds = false;
                 self.replay.log_filter = CastLogFilter::All;
                 self.replay.facts = ReplayFacts {
                     cast_log: self.replay.post_cast_log.clone(),
@@ -228,34 +250,69 @@ impl UiModel {
             f.map_title.as_str()
         };
         let status = if let Some(reason) = &f.incompatible_reason {
-            format!("{title} · Incompatible — {reason}")
+            reason.clone()
         } else {
             let hash_tag = if let Some(mismatch) = &f.hash_mismatch {
-                format!(" · HASH MISMATCH ({mismatch})")
+                format!(" · {mismatch}")
+            } else if let Some(target) = f.seeking {
+                format!(" · Seeking {}", format_tick_mmss(target))
             } else if f.finished {
-                " · Finished".to_owned()
+                if f.hash_verified {
+                    " · Verified".to_owned()
+                } else {
+                    " · Finished".to_owned()
+                }
             } else if f.paused {
                 " · Paused".to_owned()
             } else {
                 String::new()
             };
             format!(
-                "{title} · Rd {} · Turn {} · {} / {} · {}{}",
-                f.current_round.max(1),
-                f.current_turn,
+                "{} / {} · {}{}",
                 format_tick_mmss(f.current_tick),
                 format_tick_mmss(f.total_ticks),
                 f.speed.label(),
                 hash_tag
             )
         };
+        let title = if !playable {
+            format!("{} · {} rounds", title, f.current_round)
+        } else if let Some(last) = f
+            .cast_log
+            .last()
+            .filter(|e| e.turn == f.current_turn && e.tick <= f.current_tick)
+        {
+            format!("{} · {}", last.caster, last.spell_name)
+        } else {
+            format!("{} · Turn {}", title, f.current_turn.saturating_add(1))
+        };
+        let heading = if title.chars().count() > 44 {
+            format!("{}…", title.chars().take(43).collect::<String>())
+        } else {
+            title
+        };
         v.put(
             ids::READOUT_REPLAY_STATUS,
-            UiNode::new(Role::Readout, "Replay").val(status),
+            UiNode::new(Role::Readout, heading).val(status),
+        );
+        v.put(ids::BTN_REPLAY_MOMENT, UiNode::new(Role::Button, "Highlight")
+            .on(playable)
+            .tip("Replay the next knockout, chain reaction or Ultimate from two seconds earlier (H)."));
+        v.put(
+            ids::BTN_REPLAY_BUILDS,
+            UiNode::new(Role::Toggle, "Builds")
+                .sel(self.replay.show_builds)
+                .tip("Inspect each player's seven recipes (B)."),
         );
 
         // Transport controls.
-        let play_label = if f.paused { "Play" } else { "Pause" };
+        let play_label = if f.finished {
+            "Replay"
+        } else if f.paused {
+            "Play"
+        } else {
+            "Pause"
+        };
         v.put(
             ids::BTN_REPLAY_PLAY_PAUSE,
             UiNode::new(Role::Button, play_label)
@@ -268,7 +325,7 @@ impl UiModel {
             UiNode::new(Role::Button, "Speed")
                 .val(f.speed.label())
                 .on(playable)
-                .tip("Cycle playback speed: 0.5× / 1× / 2× / 4× (F)"),
+                .tip("Change speed from 0.25× to 4× (F)"),
         );
         v.put(
             ids::BTN_REPLAY_PREV_TURN,
@@ -287,7 +344,7 @@ impl UiModel {
             UiNode::new(Role::Slider, "Timeline")
                 .val(timeline_bucket_label(f.current_tick, f.total_ticks))
                 .on(playable)
-                .tip("Scrub replay timeline using RAM-budgeted keyframes"),
+                .tip("Jump to a point in the match"),
         );
         v.put(
             ids::BTN_REPLAY_RESTART,
@@ -303,39 +360,40 @@ impl UiModel {
                 .sel(self.replay.show_cast_log)
                 .tip("Show or hide the non-modal Cast Log panel (L)"),
         );
-        if self.replay.show_cast_log {
+        if self.replay.show_builds {
+            v.put(
+                ids::PANEL_REPLAY_CAST_LOG,
+                UiNode::new(Role::Panel, "Spellbooks").val(f.builds.clone()),
+            );
+        } else if self.replay.show_cast_log {
             v.put(
                 ids::BTN_REPLAY_LOG_FILTER,
                 UiNode::new(Role::Button, "Filter")
                     .val(self.replay.log_filter.label())
                     .tip("Filter Cast Log: All / Highlights / Me"),
             );
-            let visible_entries: Vec<CastLogEntry> = f
-                .cast_log
-                .iter()
-                .filter(|e| !playable || e.tick <= f.current_tick || f.finished)
-                .cloned()
-                .collect();
-            let text = format_cast_log_panel(&visible_entries, self.replay.log_filter, 24);
+            let end = if !playable || f.finished {
+                f.cast_log.len()
+            } else {
+                f.cast_log.partition_point(|e| e.tick <= f.current_tick)
+            };
+            let visible_entries = &f.cast_log[..end];
+            let text = if playable && !f.finished && visible_entries.is_empty() {
+                "Waiting for the first cast".to_owned()
+            } else {
+                format_cast_log_panel(visible_entries, self.replay.log_filter, 24)
+            };
             v.put(
                 ids::PANEL_REPLAY_CAST_LOG,
-                UiNode::new(
-                    Role::Panel,
-                    format!(
-                        "Cast Log ({} · {})",
-                        visible_entries.len(),
-                        self.replay.log_filter.label()
-                    ),
-                )
-                .val(text),
+                UiNode::new(Role::Panel, "Recent casts").val(text),
             );
         }
 
         v.put(
             ids::BTN_REPLAY_EXPORT,
             UiNode::new(Role::Button, "Export")
-                .on(self.replay.has_latest_replay)
-                .tip("Copy shareable RBRP replay code"),
+                .on(self.replay.has_latest_replay && !f.local_only && f.hash_mismatch.is_none())
+                .tip("Export includes names, builds, artwork and the arena. Unlimited matches stay local."),
         );
         v.put(
             ids::BTN_REPLAY_EXIT,
@@ -347,6 +405,9 @@ impl UiModel {
     pub(super) fn replay_click(&mut self, id: &QaId) -> Vec<UiEffect> {
         match id.as_str() {
             "btn.replay.play_pause" => {
+                if self.replay.facts.finished {
+                    return vec![UiEffect::Replay(ReplayOp::Restart)];
+                }
                 let next_paused = !self.replay.facts.paused;
                 self.replay.facts.paused = next_paused;
                 vec![UiEffect::Replay(ReplayOp::SetPaused(next_paused))]
@@ -363,7 +424,14 @@ impl UiModel {
                 self.replay.facts.finished = false;
                 vec![UiEffect::Replay(ReplayOp::Restart)]
             }
+            "btn.replay.moment" => vec![UiEffect::Replay(ReplayOp::NextMoment)],
+            "btn.replay.builds" => {
+                self.replay.show_cast_log = false;
+                self.replay.show_builds = !self.replay.show_builds;
+                Vec::new()
+            }
             "btn.replay.toggle_log" => {
+                self.replay.show_builds = false;
                 self.replay.show_cast_log = !self.replay.show_cast_log;
                 Vec::new()
             }
@@ -414,6 +482,8 @@ impl UiModel {
             "ArrowLeft" => ids::BTN_REPLAY_PREV_TURN,
             "ArrowRight" => ids::BTN_REPLAY_NEXT_TURN,
             "KeyL" => ids::BTN_REPLAY_TOGGLE_LOG,
+            "KeyB" => ids::BTN_REPLAY_BUILDS,
+            "KeyH" => ids::BTN_REPLAY_MOMENT,
             _ => return None,
         };
         Some(id.id())
@@ -486,7 +556,7 @@ mod tests {
         assert_eq!(hl.lines().count(), 1);
         assert!(hl.contains("Cataclysm"));
         assert!(hl.contains("ULT"));
-        assert!(hl.contains("4x chain"));
+        assert!(hl.contains("4 blasts"));
         assert!(hl.contains("1 KO"));
         let me = format_cast_log_panel(&entries, CastLogFilter::Me, 10);
         assert_eq!(me.lines().count(), 1);
@@ -508,6 +578,10 @@ mod tests {
             hash_verified: true,
             hash_mismatch: None,
             incompatible_reason: None,
+            seeking: None,
+            indexed_ticks: 0,
+            local_only: false,
+            builds: "Codex 1".into(),
             moment_ticks: vec![600],
             cast_log: vec![sample_entry(60, 0, false, 0, 1)],
         };
@@ -524,10 +598,11 @@ mod tests {
         let eff = m.update(UiAction::Click(ids::BTN_REPLAY_PLAY_PAUSE.id()));
         assert_eq!(eff, vec![UiEffect::Replay(ReplayOp::SetPaused(false))]);
 
-        // Speed cycle: 1× -> 2× -> 4× -> 0.5× -> 1×.
+        // Cycle every available speed, including slow motion.
         for expected in [
             ReplaySpeed::Double,
             ReplaySpeed::Quad,
+            ReplaySpeed::Quarter,
             ReplaySpeed::Half,
             ReplaySpeed::Normal,
         ] {
@@ -560,7 +635,14 @@ mod tests {
             vec![UiEffect::Replay(ReplayOp::Restart)]
         );
 
-        // Toggle Cast Log and filter.
+        // By default the log leaves the opponent visible.
+        assert!(
+            !m.view()
+                .nodes
+                .contains_key(&ids::PANEL_REPLAY_CAST_LOG.id())
+        );
+        assert!(!m.view().nodes.contains_key(&ids::BTN_PARTY_OPEN.id()));
+        let _ = m.update(UiAction::Click(ids::BTN_REPLAY_TOGGLE_LOG.id()));
         let _ = m.update(UiAction::Click(ids::BTN_REPLAY_LOG_FILTER.id()));
         assert_eq!(
             m.view().nodes[&ids::BTN_REPLAY_LOG_FILTER.id()]

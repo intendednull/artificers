@@ -1,4 +1,34 @@
-# Replay-2: Match Replay Recorder, Deterministic Playback Viewer & Cast Log
+# Match replay and cast log
+
+## SIM 19 integration
+
+From the match summary, Watch Replay replays the recorded inputs in the arena. The first view keeps the opponent unobstructed. Use Log to see recent casts, Builds to inspect each player's recipes and Highlight to jump to two seconds before a knockout, reaction or Ultimate. Use the timeline for longer jumps. Replay speed cycles from normal through double, quadruple, quarter and half speed.
+
+The Replays button on the title opens the last local recording, a file or a pasted code. This viewer retains the last played match in memory for the current session. An import does not replace that recording. Use Save .rbreplay or Copy code to keep a match past reload. The browser handles file selection and downloads locally. Native development builds can use codes. The persistent library and hosted links are separate work.
+
+### Playback and accounting
+
+- One bounded indexing pass derives turn boundaries, the cast log, highlights and hash checks. Opening a viewer performs zero simulation ticks. The background budget is 48 ticks or about 5 ms per frame, whichever comes first. A single expensive tick may overrun it. A seek can span frames and discards its intermediate sound and visual effects.
+- The room driver snapshots the scorecard and cast history with speculative local turns. Rollback and reconnection replace the affected totals as well as the world. The game hash and network protocol contain no reporting fields. Completed cast rows use shared storage until an actual append.
+- Damage on a cast line requires a matching source seat. The explosion and knockout counts describe events during that part of the turn. Overlapping chains and environmental events have no individual cast IDs in SIM 19. Watch the scene to see which parts of a large burst came from the spell or from the terrain.
+- A matching recording runs on the same simulation as live play. A different version gets a summary, highlights and builds. When the catalog itself differs, raw rune indices preserve what is known. The client never executes incompatible inputs. The archived SIM 18 fixture covers this route.
+- The file validator excludes unlimited action timers. Preserve the exact timer for local playback and disable export for that match. Do not fabricate a finite action phase.
+
+### Sharing and privacy
+
+An export includes display names, the map or a reference to a shipped arena, teams, recipes and character artwork, the input log and turn hashes. It omits seat tokens and connection metadata. Network skin payloads are validated and re-encoded without epitaphs before being put into the recording. An unusable cosmetic falls back to stock art. Replay files and codes use the same bounded decoder. Files are capped at 4 MiB before reading and checked again in Rust. The browser cancels stale picker results when the modal closes.
+
+### Checks
+
+- Run the UI, client, proto, net and agent tests. The viewer exercises old versions, earned gold in the first slot, local human attribution, bounded silent jumps, painted art and rejected speculative input.
+- In a built client, run the standalone browser walk with `node scripts/ui-walk.mjs --replay` on desktop and with `--mobile --size 800x360` on touch. The walk downloads a recording, rejects a truncated file, imports the saved bytes, checks playback against the scorecard and opens the SIM 18 archive. Use the full walks for integrated navigation.
+
+---
+
+## Archived pre-integration implementation notes
+
+The evidence below belongs to the earlier viewer branch. The integration details above supersede its UI, timing and compatibility descriptions.
+
 
 **Branch:** `replay2-viewer`
 **Specs:** `docs/handoff/replays-and-inspect-spec.md`, `docs/handoff/replay1-core.md`

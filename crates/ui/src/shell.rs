@@ -713,6 +713,8 @@ pub struct ScriptedSim {
     cast_log: Vec<CastLogEntry>,
     saved_replay: Option<ReplayFacts>,
     replay_active: Option<ReplayFacts>,
+    replay_quarters: u32,
+    replay_file: Option<ReplayFacts>,
 }
 
 fn phase_len(p: TurnPhase) -> Option<u32> {
@@ -965,6 +967,10 @@ impl SimService for ScriptedSim {
             hash_verified: true,
             hash_mismatch: None,
             incompatible_reason: None,
+            seeking: None,
+            indexed_ticks: 0,
+            builds: "Artificer · Codex 1\n1  Spark Bolt".into(),
+            local_only: false,
             moment_ticks: cast_log.iter().map(|c| c.tick).collect(),
             cast_log: cast_log.clone(),
         });
@@ -1038,12 +1044,17 @@ impl SimService for ScriptedSim {
             && !r.finished
             && ticks > 0
         {
-            let step = match r.speed {
-                ReplaySpeed::Half => (ticks / 2).max(1),
-                ReplaySpeed::Normal => ticks,
-                ReplaySpeed::Double => ticks.saturating_mul(2),
-                ReplaySpeed::Quad => ticks.saturating_mul(4),
-            };
+            let quarter_ticks = self.replay_quarters
+                + ticks
+                    * match r.speed {
+                        ReplaySpeed::Quarter => 1,
+                        ReplaySpeed::Half => 2,
+                        ReplaySpeed::Normal => 4,
+                        ReplaySpeed::Double => 8,
+                        ReplaySpeed::Quad => 16,
+                    };
+            let step = quarter_ticks / 4;
+            self.replay_quarters = quarter_ticks % 4;
             r.current_tick = r.current_tick.saturating_add(step).min(r.total_ticks);
             r.current_turn = r.current_tick / 180;
             r.current_round = ((r.current_turn / 2) + 1).min(u32::from(u16::MAX)) as u16;
@@ -1068,6 +1079,10 @@ impl SimService for ScriptedSim {
                     hash_verified: true,
                     hash_mismatch: None,
                     incompatible_reason: None,
+                    seeking: None,
+                    indexed_ticks: 0,
+                    builds: "Artificer · Codex 1\n1  Spark Bolt".into(),
+                    local_only: false,
                     moment_ticks: vec![60, 300],
                     cast_log: Vec::new(),
                 });
@@ -1089,6 +1104,10 @@ impl SimService for ScriptedSim {
                         hash_verified: true,
                         hash_mismatch: None,
                         incompatible_reason: None,
+                        seeking: None,
+                        indexed_ticks: 0,
+                        builds: "Artificer · Codex 1\n1  Spark Bolt".into(),
+                        local_only: false,
                         moment_ticks: vec![60, 300],
                         cast_log: Vec::new(),
                     });
@@ -1099,6 +1118,23 @@ impl SimService for ScriptedSim {
                         "Not a valid replay code (expected rbrp1.… container)".into(),
                     )]
                 }
+            }
+            ReplayOp::ChooseFile => {
+                if let Some(record) = self.replay_file.clone() {
+                    self.replay_active = Some(record.clone());
+                    vec![UiAction::ReplayFacts(Box::new(record))]
+                } else {
+                    vec![UiAction::ReplayImportFailed(
+                        "No local replay selected.".into(),
+                    )]
+                }
+            }
+            ReplayOp::DownloadFile => {
+                self.replay_file = self
+                    .saved_replay
+                    .clone()
+                    .or_else(|| self.replay_active.clone());
+                vec![UiAction::ReplayDownloadStarted]
             }
             ReplayOp::ExportLatest => vec![UiAction::ReplayExported("rbrp1.stub".into())],
             ReplayOp::SetPaused(p) => {
@@ -1136,6 +1172,22 @@ impl SimService for ScriptedSim {
                     r.current_turn = r.current_tick / 180;
                     r.current_round = ((r.current_turn / 2) + 1).min(u32::from(u16::MAX)) as u16;
                     r.finished = r.total_ticks > 0 && r.current_tick >= r.total_ticks;
+                    return vec![UiAction::ReplayFacts(Box::new(r.clone()))];
+                }
+                Vec::new()
+            }
+            ReplayOp::NextMoment => {
+                if let Some(r) = &mut self.replay_active {
+                    let t = r
+                        .moment_ticks
+                        .iter()
+                        .find(|&&t| t > r.current_tick)
+                        .or_else(|| r.moment_ticks.first())
+                        .copied()
+                        .unwrap_or(r.total_ticks);
+                    r.current_tick = t.saturating_sub(120);
+                    r.finished = false;
+                    r.paused = false;
                     return vec![UiAction::ReplayFacts(Box::new(r.clone()))];
                 }
                 Vec::new()
@@ -1292,7 +1344,11 @@ impl<R: RoomService, S: Storage, M: SimService, P: PartyService> HeadlessShell<R
     }
 
     fn run(&mut self, e: UiEffect, q: &mut VecDeque<UiAction>) {
-        self.effects.push(e.clone());
+        // Replay imports may be several MiB and contain player artwork.
+        // The service consumes them immediately. No copy belongs in effect history.
+        if !matches!(e, UiEffect::Replay(ReplayOp::ImportCode(_))) {
+            self.effects.push(e.clone());
+        }
         match e {
             UiEffect::CreateRoom {
                 name,

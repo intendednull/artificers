@@ -222,6 +222,8 @@ pub const BTN_REPLAY_PREV_TURN: FixedId = FixedId("btn.replay.prev_turn");
 pub const BTN_REPLAY_NEXT_TURN: FixedId = FixedId("btn.replay.next_turn");
 pub const SLIDER_REPLAY_TIMELINE: FixedId = FixedId("slider.replay.timeline");
 pub const BTN_REPLAY_RESTART: FixedId = FixedId("btn.replay.restart");
+pub const BTN_REPLAY_MOMENT: FixedId = FixedId("btn.replay.moment");
+pub const BTN_REPLAY_BUILDS: FixedId = FixedId("btn.replay.builds");
 pub const BTN_REPLAY_TOGGLE_LOG: FixedId = FixedId("btn.replay.toggle_log");
 pub const BTN_REPLAY_LOG_FILTER: FixedId = FixedId("btn.replay.log_filter");
 pub const PANEL_REPLAY_CAST_LOG: FixedId = FixedId("panel.replay.cast_log");
@@ -230,8 +232,12 @@ pub const BTN_REPLAY_EXIT: FixedId = FixedId("btn.replay.exit");
 
 // --- Not in UA Part III (D1): controls of modal.share_code, modal.import_code and
 // modal.confirm_discard, and the cast-grammar error (`SpellbookError::Grammar`).
+pub const BTN_IMPORT_LAST_REPLAY: FixedId = FixedId("btn.import.last_replay");
+pub const BTN_IMPORT_REPLAY_FILE: FixedId = FixedId("btn.import.replay_file");
+pub const BTN_SHARE_REPLAY_FILE: FixedId = FixedId("btn.share.replay_file");
 pub const BTN_SHARE_COPY: FixedId = FixedId("btn.share.copy");
 pub const READOUT_SHARE_CODE: FixedId = FixedId("readout.share.code");
+pub const TOAST_REPLAY_NOTICE: FixedId = FixedId("toast.replay.notice");
 pub const TOAST_SHARE_COPIED: FixedId = FixedId("toast.share.copied");
 pub const BTN_SHARE_CLOSE: FixedId = FixedId("btn.share.close");
 pub const INPUT_IMPORT_CODE: FixedId = FixedId("input.import.code");
@@ -718,13 +724,19 @@ pub const FIXED: &[FixedId] = &[
     BTN_REPLAY_NEXT_TURN,
     SLIDER_REPLAY_TIMELINE,
     BTN_REPLAY_RESTART,
+    BTN_REPLAY_MOMENT,
+    BTN_REPLAY_BUILDS,
     BTN_REPLAY_TOGGLE_LOG,
     BTN_REPLAY_LOG_FILTER,
     PANEL_REPLAY_CAST_LOG,
     BTN_REPLAY_EXPORT,
     BTN_REPLAY_EXIT,
+    BTN_IMPORT_LAST_REPLAY,
+    BTN_IMPORT_REPLAY_FILE,
+    BTN_SHARE_REPLAY_FILE,
     BTN_SHARE_COPY,
     READOUT_SHARE_CODE,
+    TOAST_REPLAY_NOTICE,
     TOAST_SHARE_COPIED,
     BTN_SHARE_CLOSE,
     INPUT_IMPORT_CODE,

@@ -103,7 +103,7 @@ impl Plugin for AudioPlugin {
         #[cfg(target_arch = "wasm32")]
         let audio_backend = {
             backend::init(&data.present.audio, &tones);
-            backend::Backend::default()
+            backend::Backend
         };
 
         #[cfg(not(target_arch = "wasm32"))]

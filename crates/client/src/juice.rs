@@ -446,6 +446,40 @@ struct Juice {
 }
 
 impl Juice {
+    /// Do not let effects from a later tick survive a rewind or a match
+    /// change. Keep the pools' capacity, fonts, input widgets and settings.
+    fn clear_world_effects(&mut self, mut remove: impl FnMut(Entity)) {
+        for f in self.floaters.drain(..) {
+            remove(f.root);
+        }
+        if let Some(f) = self.retreat.take() {
+            remove(f.root);
+        }
+        for marker in self.you_markers.drain(..) {
+            remove(marker.root);
+        }
+        self.parts.clear();
+        self.next = 0;
+        self.trail.clear();
+        self.rings.clear();
+        self.core_flashes.clear();
+        self.scorches.clear();
+        self.scorch_next = 0;
+        self.flashes.clear();
+        self.turn = TurnStats::default();
+        self.spell_of.fill(0);
+        self.last.clear();
+        self.floor_watch.clear();
+        self.trauma = 0.0;
+        self.dir = Vec2::ZERO;
+        self.impact_flash_rgb = Vec3::ZERO;
+        self.impact_exposure = 0.0;
+        self.impact_bloom = 0.0;
+        self.hitstop_cooldown = 0.0;
+        self.chain_timer = 0.0;
+        self.chain_blasts = 0;
+    }
+
     fn rand(&mut self) -> f32 {
         // xorshift32: presentation-only noise.
         let mut x = self.rng;
@@ -1163,16 +1197,14 @@ fn events(
         }
     }
     // Tick-0 match start concentric ring pulse on the local artificer (even if opponent moves first).
-    if actors.match_generation == 0 {
-        j.last_match_gen = 0;
-        j.scorches.clear();
-        j.scorch_next = 0;
-    } else if actors.match_generation != j.last_match_gen {
+    if actors.match_generation != j.last_match_gen {
         j.last_match_gen = actors.match_generation;
-        j.scorches.clear();
-        j.scorch_next = 0;
-        j.chain_blasts = 0;
-        j.chain_timer = 0.0;
+        j.clear_world_effects(|root| {
+            commands.entity(root).despawn();
+        });
+        *time_scale = PresentationTimeScale::default();
+        *cam_kick = CameraKick::default();
+        clock.hold = 0.0;
         if fx.juice
             && let Some(local_seat) = actors.local_seat
         {
@@ -4025,6 +4057,28 @@ mod tests {
         j.kick(0.7, Some(Vec2::new(10.0, 0.0)), Vec2::ZERO);
         assert_eq!(j.trauma, 1.0);
         assert_eq!(j.dir, Vec2::new(-1.0, 0.0));
+
+        // A seek into an earlier scene during a burst used to leave future
+        // sparks, exposure and knockback over the newly restored arena.
+        j.impact_bloom = 0.9;
+        j.impact_exposure = 0.7;
+        j.chain_blasts = 156;
+        j.hitstop_cooldown = 0.5;
+        j.trail.push((sim::BodyId(9), Vec2::ONE));
+        let cap = j.parts.capacity();
+        j.clear_world_effects(|_| panic!("no text entities"));
+        assert!(j.parts.is_empty() && j.trail.is_empty());
+        assert_eq!(j.parts.capacity(), cap);
+        assert_eq!((j.next, j.chain_blasts), (0, 0));
+        assert_eq!(
+            (
+                j.trauma,
+                j.impact_bloom,
+                j.impact_exposure,
+                j.hitstop_cooldown
+            ),
+            (0., 0., 0., 0.)
+        );
     }
 
     #[test]

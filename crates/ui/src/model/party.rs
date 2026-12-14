@@ -392,6 +392,11 @@ impl UiModel {
     }
 
     pub(super) fn party_tick(&mut self, dt_ms: u32) -> Vec<UiEffect> {
+        // Keep the invitation until the viewer returns. A hidden countdown
+        // must never pull the player out of a recording.
+        if self.screen == Screen::Replay {
+            return Vec::new();
+        }
         if matches!(self.screen, Screen::Match { sandbox: false }) {
             self.party.follow = None;
             return Vec::new();
@@ -656,7 +661,7 @@ impl UiModel {
 
     /// Persistent Party Pill & Banner shown across Title, Lobby, and Creative screens.
     pub(super) fn view_party_banner(&self, v: &mut View) {
-        if matches!(self.screen, Screen::Match { .. }) {
+        if matches!(self.screen, Screen::Match { .. } | Screen::Replay) {
             return;
         }
         match &self.party.state {
@@ -709,7 +714,10 @@ impl UiModel {
 
     /// 3-2-1 Match-Launch Auto-Follow Banner (shown when a party member announces a match room).
     pub(super) fn view_party_follow(&self, v: &mut View) {
-        if matches!(self.screen, Screen::Match { sandbox: false }) {
+        if matches!(
+            self.screen,
+            Screen::Match { sandbox: false } | Screen::Replay
+        ) {
             return;
         }
         let Some(f) = &self.party.follow else {

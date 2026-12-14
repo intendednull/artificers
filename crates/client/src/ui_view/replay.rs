@@ -45,7 +45,9 @@ pub const REPLAY_DESKTOP: ScreenLayout = ScreenLayout {
     ],
     rules: &[
         p("readout.replay.status", "top"),
+        p("btn.replay.moment", "top"),
         p("btn.replay.toggle_log", "top"),
+        p("btn.replay.builds", "top"),
         p("btn.replay.export", "top"),
         p("btn.replay.exit", "top"),
         p("btn.replay.log_filter", "log"),
@@ -204,9 +206,9 @@ pub fn spawn_cast_log_panel<'a>(
         t.body_font(0.85)
     };
     let line_font = if compact {
-        t.body_font_px(10.0)
+        t.body_font_px(12.0)
     } else {
-        t.body_font(0.78)
+        t.body_font_px(14.0)
     };
     let body = n.value.as_deref().unwrap_or("No casts recorded.");
     e.with_children(|col| {
@@ -220,7 +222,7 @@ pub fn spawn_cast_log_panel<'a>(
                 t.crimson
             } else if line.contains("ULT") {
                 t.amber
-            } else if line.contains("x chain") {
+            } else if line.contains(" blasts") {
                 t.cyan
             } else if line.starts_with("No casts") {
                 t.ash
