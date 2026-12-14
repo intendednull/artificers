@@ -369,7 +369,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
-- **Skins follow-ups (Fable review of astra-skins, 2026-12-14; no BLOCK):** F1 a hostile peer can still put up to
+- **Skins follow-ups (Fable review of astra-skins, 2026-12-14; no BLOCK; F1-F3 addressed by astra-wardrobe-notice
+  bf0e1d7, F4-F5 open):** F1 a hostile peer can still put up to
   32 chars of epitaph text in its own skin blob (kept in memory and in replay files; nothing displays it): clear the
   epitaph in `decode_skin`. F2 the disclosure says room members see the artwork, but skins are also embedded in every
   participant's replay (`MatchStart.seats[].skin`): reword or strip skins from exported replays. F3 the disclosure is
