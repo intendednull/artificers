@@ -349,6 +349,8 @@ pub struct LoopbackRooms {
     ack_wait: u8,
     /// Ticks until a P2P guest's handshake completes.
     guest_wait: u8,
+    /// Display name passed to `P2pOp::GenerateAnswer`.
+    guest_name: Option<String>,
     invites: u32,
 }
 
@@ -362,6 +364,7 @@ impl LoopbackRooms {
             hosting_p2p: false,
             ack_wait: 0,
             guest_wait: 0,
+            guest_name: None,
             invites: 0,
         }
     }
@@ -575,6 +578,7 @@ impl RoomService for LoopbackRooms {
         self.hosting_p2p = false;
         self.ack_wait = 0;
         self.guest_wait = 0;
+        self.guest_name = None;
     }
 
     fn p2p(&mut self, op: &P2pOp) -> Vec<UiAction> {
@@ -613,15 +617,18 @@ impl RoomService for LoopbackRooms {
                 }
                 self.changed()
             }
-            P2pOp::GenerateAnswer { invite, .. } => {
+            P2pOp::GenerateAnswer { invite, name } => {
                 if !invite.starts_with("rbp1-invite-") {
                     return fail(P2pError::InvalidInvite);
                 }
                 self.guest_wait = 3;
+                let trimmed = name.trim();
+                self.guest_name = (!trimmed.is_empty()).then(|| trimmed.to_owned());
                 vec![UiAction::P2p(P2pEvent::Answer("rbp1-answer-1".into()))]
             }
             P2pOp::Abort => {
                 self.guest_wait = 0;
+                self.guest_name = None;
                 Vec::new()
             }
         }
@@ -647,8 +654,9 @@ impl RoomService for LoopbackRooms {
                 let mut host = Self::seat("P2P Host", SeatKind::Human, 0, Some(ConnId(0)));
                 host.ready = true;
                 l.seats.push(host);
+                let guest_name = self.guest_name.take().unwrap_or_else(|| "Guest".to_owned());
                 l.seats
-                    .push(Self::seat("Guest", SeatKind::Human, 1, Some(self.me)));
+                    .push(Self::seat(&guest_name, SeatKind::Human, 1, Some(self.me)));
                 self.room = Some(l.clone());
                 out.push(UiAction::RoomJoined {
                     lobby: Box::new(l),
