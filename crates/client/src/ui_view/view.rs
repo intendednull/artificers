@@ -3794,7 +3794,18 @@ fn spawn_hud_top_pill(
                         if local_turn {
                             c.spawn((
                                 Text::new(value_text(banner_id, banner_node)),
-                                hdr_font.clone(),
+                                // Keep the distinguishing number at the end of a long
+                                // hot-seat name alongside the clock on narrow phones.
+                                if compact
+                                    && banner_node
+                                        .value
+                                        .as_deref()
+                                        .is_some_and(|v| v.chars().count() > 16)
+                                {
+                                    t.header_font_px(16.0)
+                                } else {
+                                    hdr_font.clone()
+                                },
                                 TextColor(local_color),
                                 TextShadow {
                                     offset: Vec2::splat(2.0),
@@ -7056,8 +7067,11 @@ fn readout<'a>(
     let local_color = ctx
         .local_seat
         .map_or(t.cyan, |seat| t.player_color(usize::from(seat.0)));
-    let is_your_turn_callout = callout && n.label.eq_ignore_ascii_case("Your Turn!");
-    let is_sudden_death_callout = callout && n.label.to_ascii_lowercase().contains("sudden death");
+    // Style the original event. The displayed text can contain any player name,
+    // including "Sudden Death".
+    let event = ctx.hud.callout.as_deref().unwrap_or_default();
+    let is_your_turn_callout = callout && event.eq_ignore_ascii_case("Your Turn!");
+    let is_sudden_death_callout = callout && event.to_ascii_lowercase().contains("sudden death");
     let is_sandbox_banner = banner && n.value.as_deref() == Some("Trial Lab");
     let is_your_turn_banner = banner && ctx.my_turn && !is_sandbox_banner;
     let is_profile = s == "badge.title.profile_preview";
@@ -7146,7 +7160,11 @@ fn readout<'a>(
             // Neon: Jacquard 12 at 36 px, 2 px noir.void shadow, over a subtle scrim.
             c.spawn((
                 Text::new(value_text(id, n)),
-                t.header_font(36.0),
+                if is_your_turn_callout && ctx.compact() && n.label.chars().count() > 16 {
+                    t.header_font_px(24.0)
+                } else {
+                    t.header_font(36.0)
+                },
                 TextColor(if is_sudden_death_callout {
                     t.amber
                 } else if is_your_turn_callout {
