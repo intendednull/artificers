@@ -16,6 +16,26 @@ fn load_content() -> (Arc<sim::Tables>, Vec<Spellbook>) {
     (tables, books)
 }
 
+#[test]
+fn only_a_live_link_on_the_first_shot_counts_as_its_payload() {
+    let (tables, _) = load_content();
+    let rune = |id: &str| sim::ModuleRef {
+        module: tables.modules.iter().position(|m| m.id == id).unwrap() as u8,
+        material: None,
+    };
+    let bolt = rune("spark_bolt");
+    let link = rune("on_impact");
+    let has_link = |rail: &[sim::ModuleRef]| {
+        agent::aim::ShotParams::of_spell(&tables, rail)
+            .unwrap()
+            .has_trigger
+    };
+    assert!(!has_link(&[link, bolt]));
+    assert!(!has_link(&[bolt, link]));
+    assert!(!has_link(&[bolt, bolt, link, bolt]));
+    assert!(has_link(&[bolt, link, bolt]));
+}
+
 fn mat_id(t: &sim::Tables, name: &str) -> MatId {
     let idx = t
         .materials

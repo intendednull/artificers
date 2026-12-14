@@ -7,6 +7,7 @@ file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units 
 State as of main `5c21a63` (2026-12-12).
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **SIM 18 presentation** — verify that an idle trigger before Runic Painter preserves drawing, a trailing Cryo leaves Spark Bolt unchanged and a forked bomb keeps its own colour. For simultaneous flasks the renderer uses the live body's material binding. Recheck the oil and water colours together.
 - **SIM 18 recheck** — drag Bouncy past the last delivery and verify Idle with a playable preview. Move Twin Fork across Spark Bolt in a two-delivery spell and verify the volley changes from two shots to three.
 - **Spellcraft, v22** — tapping Bouncy after Spark Bolt invalidated the spell. Watch the automatic insertion point, especially after a trigger. Explicit drag order remains literal.
 
