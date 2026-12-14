@@ -407,6 +407,7 @@ struct SandboxRuntime {
     respawn_ms: Option<u32>,
     cooldown_reset_ms: Option<u32>,
     dummy_seq: u32,
+    paint_ops: u64,
 }
 
 /// Session events kept for [`ClientRooms`] between ticks (bounded).
@@ -793,14 +794,14 @@ impl Net {
         let mut net = Net::new(
             Link::Sandbox,
             "SANDBOX",
-            "Trial Lab",
+            "Artificer",
             TransportKind::Local,
             dummy_connect,
         );
         net.generation = next_generation();
         net.m = Some(Match {
             info: MatchInfo::from_init(&init),
-            names: vec!["Trial Lab".into()],
+            names: vec!["Artificer".into()],
             kinds: vec![SeatKind::Human],
             local: vec![SeatId(0)],
             ctls: vec![Controller::new(SeatId(0))],
@@ -826,6 +827,7 @@ impl Net {
             respawn_ms: None,
             cooldown_reset_ms: None,
             dummy_seq: 0,
+            paint_ops: 0,
         });
         Ok(net)
     }
@@ -931,8 +933,11 @@ impl Net {
             return;
         }
         let (w, h) = sb.sim.size();
-        let stride = (cells.len() / 8).max(1);
-        for c in cells.iter().step_by(stride).take(8) {
+        // `hud.rs::world_paint` expands each painted point into a 5x5 block (25 cells).
+        // For a single click (<= 25 cells), queue one crisp brush stamp at the center so it lands
+        // on the very next tick; for a drag path, spatially subsample stamps >= 4 px apart.
+        if cells.len() <= 25 {
+            let c = cells[cells.len() / 2];
             if c.x < w && c.y < h {
                 sb.queue.push_back(Act::Sandbox(sim::SandboxOp::Paint {
                     x: c.x,
@@ -940,6 +945,32 @@ impl Net {
                     mat: sb.paint_mat,
                     radius: 4,
                 }));
+            }
+            return;
+        }
+        let mut last: Option<(u16, u16)> = None;
+        let mut pushed = 0usize;
+        for c in cells {
+            if c.x >= w || c.y >= h {
+                continue;
+            }
+            if let Some((lx, ly)) = last {
+                let dx = i32::from(c.x) - i32::from(lx);
+                let dy = i32::from(c.y) - i32::from(ly);
+                if dx * dx + dy * dy < 16 {
+                    continue;
+                }
+            }
+            sb.queue.push_back(Act::Sandbox(sim::SandboxOp::Paint {
+                x: c.x,
+                y: c.y,
+                mat: sb.paint_mat,
+                radius: 4,
+            }));
+            last = Some((c.x, c.y));
+            pushed += 1;
+            if pushed >= 16 {
+                break;
             }
         }
     }
@@ -1672,6 +1703,11 @@ impl Net {
                 .as_mut()
                 .and_then(|sb| sb.queue.pop_front())
                 .or_else(|| self.m.as_mut().and_then(|m| m.pending.take()));
+            if act.is_none()
+                && let Some((slot, stroke)) = human.stroke.take()
+            {
+                act = Some(Act::CastStroke { slot, stroke });
+            }
             if let (Some(Act::Cast { power, .. }), Some(p)) = (&mut act, human.power.take()) {
                 *power = p;
             }
@@ -1686,6 +1722,9 @@ impl Net {
                 let Some(sb) = &mut self.sandbox else {
                     break;
                 };
+                if matches!(input.act, Some(Act::Sandbox(sim::SandboxOp::Paint { .. }))) {
+                    sb.paint_ops = sb.paint_ops.saturating_add(1);
+                }
                 sb.sim.tick(input, &mut ev);
                 (*sb.sim.stats(), sb.sim.tick_count())
             };
@@ -2089,6 +2128,10 @@ impl Net {
             "running": true,
             "sandbox": self.sandbox.is_some(),
             "no_cooldowns": self.sandbox.as_ref().map(|s| s.no_cooldowns),
+            "paint_ops": self.sandbox.as_ref().map(|s| s.paint_ops),
+            "paint_mat_cells": self.sandbox.as_ref().map(|s| {
+                s.sim.cells().iter().filter(|c| c.mat == s.paint_mat).count()
+            }),
             "player_alive": player_alive,
             "tick": sim.tick_count(),
             "phase": format!("{:?}", t.phase),
@@ -4583,6 +4626,11 @@ mod tests {
         assert_eq!(screen(&c), "screen.match_hud");
         assert!(match_running(), "Trial Lab must run a real Sim");
         assert_eq!(val(&c, "hud.phase").as_deref(), Some("sandbox"));
+        assert_eq!(
+            c.shell.snapshot().nodes[&QaId::parse("hud.artificer.0.hp").unwrap()].label,
+            "Artificer (You)",
+            "Trial Lab roster card must display Artificer (You), never Trial Lab (You)"
+        );
         assert!(
             c.shell.snapshot().nodes[&QaId::parse("toggle.sandbox.no_cooldowns").unwrap()].selected,
             "No Cooldowns must default ON"
@@ -5361,5 +5409,84 @@ mod tests {
         })
         .expect("live net");
         assert_eq!(rematch_keg, gunpowder);
+    }
+
+    #[test]
+    fn trial_lab_freehand_cast_stroke_commits_in_sandbox() {
+        let mut c = Core::with_mode(Mode::Real);
+        // Equip Geoclast (preset 3; Slot 0 = Runic Painter freehand Stone paint spell).
+        click(&mut c, "btn.title.spellcraft");
+        click(&mut c, "tab.craft.preset.3");
+        click(&mut c, "btn.craft.save_back");
+        assert_eq!(screen(&c), "screen.title");
+
+        // Enter Trial Lab (`Link::Sandbox`).
+        click(&mut c, "btn.title.sandbox");
+        c.tick(32);
+        assert_eq!(screen(&c), "screen.match_hud");
+        assert!(match_running(), "Trial Lab must run a real Sim");
+        assert_eq!(state()["sandbox"], true);
+
+        let stone = real_catalog().mat("Stone").expect("Stone material");
+        let (x0, y0, x1, y1, stone_before) = with_net(|n| {
+            let sim = n.sim().expect("sandbox sim");
+            let (w, h) = sim.size();
+            let me = sim.artificers()[0].pos;
+            let x0 = (me.x + 24).clamp(16, i32::from(w) - 16) as u16;
+            let y0 = (me.y - 24).clamp(16, i32::from(h) - 16) as u16;
+            let x1 = (me.x + 76).clamp(16, i32::from(w) - 16) as u16;
+            let y1 = (me.y - 24).clamp(16, i32::from(h) - 16) as u16;
+            let count = sim.cells().iter().filter(|cell| cell.mat == stone).count();
+            (x0, y0, x1, y1, count)
+        })
+        .expect("live sandbox net");
+        let casts_before = state()["cast_seq"].as_u64().unwrap_or(0);
+
+        // Queue a freehand `human.stroke` on Slot 0 — the exact path used by desktop and mobile
+        // `paint_input` -> `pump_real` -> `Net::step_sandbox`.
+        let stroke = sim::Stroke::from_slice(&[(x0, y0), (x1, y1)]).expect("valid stroke");
+        set_human(|h| {
+            h.stroke = Some((0, stroke));
+        });
+        c.tick(32);
+
+        let stroke_remaining = HUMAN.with(|h| h.borrow().stroke.is_some());
+        assert!(
+            !stroke_remaining,
+            "Net::step_sandbox must consume human.stroke into Act::CastStroke"
+        );
+        let st = state();
+        let casts_after = st["cast_seq"].as_u64().unwrap_or(0);
+        assert!(
+            casts_after > casts_before,
+            "Trial Lab freehand CastStroke must emit SimEvent::Cast ({casts_before} -> {casts_after}, state={st})"
+        );
+        let casts = st["recent_casts"].as_array().expect("recent_casts array");
+        assert!(
+            casts
+                .iter()
+                .any(|r| r["kind"] == "cast" && r["slot"].as_u64() == Some(0)),
+            "expected slot 0 Cast event for Runic Painter in Trial Lab: {casts:?}"
+        );
+        let stone_after = with_net(|n| {
+            n.sim()
+                .expect("sandbox sim")
+                .cells()
+                .iter()
+                .filter(|cell| cell.mat == stone)
+                .count()
+        })
+        .expect("live sandbox net");
+        assert!(
+            stone_after > stone_before,
+            "Runic Painter CastStroke must place Stone cells in Trial Lab ({stone_before} -> {stone_after})"
+        );
+
+        // Clean up Trial Lab thread-local state.
+        click(&mut c, "btn.hud.pause");
+        click(&mut c, "btn.pause.forfeit");
+        click(&mut c, "btn.forfeit.confirm");
+        c.tick(32);
+        assert!(!match_running());
     }
 }

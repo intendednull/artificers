@@ -240,6 +240,9 @@ impl UiModel {
                 let raw = extract_room_code_input(text.trim());
                 f.join_code = raw.chars().take(12).collect::<String>().to_uppercase();
                 self.errs.remove(&ids::ERR_JOIN_INVALID_FORMAT.id());
+                self.errs.remove(&ids::ERR_JOIN_NOT_FOUND.id());
+                self.errs.remove(&ids::ERR_JOIN_ROOM_FULL.id());
+                self.errs.remove(&ids::ERR_JOIN_IN_PROGRESS.id());
             }
             "input.join.player_name" => {
                 f.join_name = text.chars().take(NAME_MAX).collect();
@@ -341,6 +344,7 @@ impl UiModel {
                 Vec::new()
             }
             "btn.join.confirm" => {
+                self.clear_errs("err.join.");
                 let code = normalise_room_code(&self.lobby.join_code);
                 let name = self.lobby.join_name.trim().to_owned();
                 if name.is_empty() {
@@ -355,7 +359,6 @@ impl UiModel {
                 match code {
                     Some(code) if !name.is_empty() => {
                         self.lobby.join_code = code.clone();
-                        self.clear_errs("err.join.");
                         self.set_pending(Pending::Join);
                         vec![UiEffect::JoinRoom {
                             code: proto::RoomCode(code),
@@ -475,6 +478,7 @@ impl UiModel {
         let was_starting = matches!(self.pending(), Some(Pending::Start));
         self.pending = None;
         if was_joining || self.modals.last() == Some(&Modal::LobbyJoin) {
+            self.clear_errs("err.join.");
             let (err, msg) = match code {
                 E::RoomFull => (ids::ERR_JOIN_ROOM_FULL, "That room is full"),
                 E::InProgress => (ids::ERR_JOIN_IN_PROGRESS, "That match already started"),
@@ -1557,6 +1561,68 @@ mod tests {
             s.nodes
                 .contains_key(&crate::ids::SELECT_LOBBY_SD_ROUND.id())
         );
+    }
+
+    #[test]
+    fn join_modal_clears_stale_not_found_on_edit_and_invalid_submit() {
+        let cat = std::sync::Arc::new(Catalog::stub());
+        let mut m = UiModel::new(cat, 1);
+        m.update(UiAction::Click(crate::ids::BTN_TITLE_JOIN_ROOM.id()));
+        m.update(UiAction::Type {
+            id: crate::ids::INPUT_JOIN_PLAYER_NAME.id(),
+            text: "Morgana".into(),
+        });
+        m.update(UiAction::Type {
+            id: crate::ids::INPUT_JOIN_ROOM_CODE.id(),
+            text: "ZZZZZZ".into(),
+        });
+        m.update(UiAction::Click(crate::ids::BTN_JOIN_CONFIRM.id()));
+        m.update(UiAction::JoinFailed(proto::ErrorCode::RoomNotFound));
+        assert!(
+            m.view()
+                .nodes
+                .contains_key(&crate::ids::ERR_JOIN_NOT_FOUND.id())
+        );
+
+        // Editing the room code clears stale err.join.not_found immediately.
+        m.update(UiAction::Type {
+            id: crate::ids::INPUT_JOIN_ROOM_CODE.id(),
+            text: "<script>alert(1)</script>".into(),
+        });
+        assert!(
+            !m.view()
+                .nodes
+                .contains_key(&crate::ids::ERR_JOIN_NOT_FOUND.id()),
+            "editing room code must clear stale err.join.not_found"
+        );
+
+        // Submitting invalid format shows ONLY err.join.invalid_format (never stacked with not_found).
+        m.update(UiAction::Click(crate::ids::BTN_JOIN_CONFIRM.id()));
+        let errs: Vec<String> = m
+            .view()
+            .nodes
+            .keys()
+            .filter(|id| id.as_str().starts_with("err.join."))
+            .map(|id| id.as_str().to_owned())
+            .collect();
+        assert_eq!(errs, vec!["err.join.invalid_format"]);
+
+        // Even if JoinFailed arrived without a subsequent edit, re-submitting invalid code still clears it.
+        m.update(UiAction::JoinFailed(proto::ErrorCode::RoomNotFound));
+        assert!(
+            m.view()
+                .nodes
+                .contains_key(&crate::ids::ERR_JOIN_NOT_FOUND.id())
+        );
+        m.update(UiAction::Click(crate::ids::BTN_JOIN_CONFIRM.id()));
+        let errs: Vec<String> = m
+            .view()
+            .nodes
+            .keys()
+            .filter(|id| id.as_str().starts_with("err.join."))
+            .map(|id| id.as_str().to_owned())
+            .collect();
+        assert_eq!(errs, vec!["err.join.invalid_format"]);
     }
 
     #[test]

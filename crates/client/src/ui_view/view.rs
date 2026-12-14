@@ -450,6 +450,9 @@ pub fn value_text(id: &QaId, n: &UiNode) -> String {
         "badge.lobby.transport" => compact_transport(&v),
         "select.lobby.sudden_death" => display_sudden_death(&v),
         s if s.starts_with("select.lobby.spellbook.") => compact_spellbook(&v),
+        "select.sandbox.paint_mat" | "select.craft.mat_param" => {
+            ui::keywords::material_display(&v).to_owned()
+        }
         "badge.title.profile_preview" => compact_profile(&v),
         "hud.timer.turn" => compact_timer(&v),
         "hud.round.counter" => compact_round(&v),
@@ -5359,6 +5362,11 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
                     sel.as_str() == "select.lobby.sudden_death" && is_coming_soon_calamity(&label);
                 let display = if sel.as_str().starts_with("select.lobby.spellbook.") {
                     compact_spellbook(&label)
+                } else if matches!(
+                    sel.as_str(),
+                    "select.sandbox.paint_mat" | "select.craft.mat_param"
+                ) {
+                    ui::keywords::material_display(&label).to_owned()
                 } else if sel.as_str() == "select.lobby.sudden_death" {
                     display_sudden_death(&label)
                 } else {
@@ -5437,6 +5445,11 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
             sel.as_str() == "select.lobby.sudden_death" && is_coming_soon_calamity(&label);
         let display = if sel.as_str().starts_with("select.lobby.spellbook.") {
             compact_spellbook(&label)
+        } else if matches!(
+            sel.as_str(),
+            "select.sandbox.paint_mat" | "select.craft.mat_param"
+        ) {
+            ui::keywords::material_display(&label).to_owned()
         } else if sel.as_str() == "select.lobby.sudden_death" {
             display_sudden_death(&label)
         } else {

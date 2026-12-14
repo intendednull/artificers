@@ -166,7 +166,6 @@ impl CameraRig {
     }
 
     /// Screen position → sim cell, for the HUD world canvas (D2). `None` outside the arena.
-    #[allow(dead_code)] // consumed by the D2 world canvas at integration
     pub fn screen_to_cell(&self, screen: Vec2, size: (u16, u16)) -> Option<IVec2> {
         let c = world_to_cell(self.screen_to_world(screen), size).floor();
         let inside = c.x >= 0.0 && c.y >= 0.0 && c.x < f32::from(size.0) && c.y < f32::from(size.1);
