@@ -637,10 +637,21 @@ impl Juice {
 
 pub struct JuicePlugin;
 
+/// How busy the effect layers are, for the playtest perf inspector (`lifecycle.rs`): live
+/// particles + shockwave-ring pixels, and blasts/Ultimate blasts seen so far (monotonic counters,
+/// so a reader takes deltas).
+#[derive(Resource, Default, Clone, Copy, Debug)]
+pub struct FxLoad {
+    pub particles: u32,
+    pub blasts: u32,
+    pub ultimate_blasts: u32,
+}
+
 impl Plugin for JuicePlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<Callout>()
-            .init_resource::<PresentationTimeScale>();
+            .init_resource::<PresentationTimeScale>()
+            .init_resource::<FxLoad>();
         let fx = app.world().resource::<Config>().fx;
         if !(fx.juice || fx.shake > 0.0 || fx.hitstop || fx.light) {
             return;
@@ -1109,6 +1120,7 @@ fn events(
     mut juice: ResMut<Juice>,
     mut texts: TextQuery,
     mut out: MessageWriter<Callout>,
+    mut load: ResMut<FxLoad>,
 ) {
     let fx = cfg.fx;
     let raw_dt = time.delta_secs().min(0.05);
@@ -1658,6 +1670,10 @@ fn events(
                     fx.reduced_flash,
                 );
                 // Nonlinear blast-scaled screen shake & directional camera kick.
+                load.blasts = load.blasts.wrapping_add(1);
+                if is_ult {
+                    load.ultimate_blasts = load.ultimate_blasts.wrapping_add(1);
+                }
                 let trauma_kick = blast_trauma(radius, chain_n, is_ult);
                 j.kick(trauma_kick, Some(at), center_cell);
                 let recoil = {
@@ -2877,6 +2893,7 @@ struct SimFx<'w> {
     lights: ResMut<'w, Lights>,
     batches: ResMut<'w, FxBatches>,
     meshes: ResMut<'w, Assets<Mesh>>,
+    load: ResMut<'w, FxLoad>,
 }
 
 /// One mesh per effect layer (`quad_batch.rs`): particles + shockwave rings, core flashes,
@@ -3059,6 +3076,7 @@ fn simulate(
         batches.parts.push(quad(pos), Vec2::splat(sz), 0.0, color);
     }
     batches.parts.commit(meshes);
+    sim_fx.load.particles = u32::try_from(j.parts.len() + ring_px.len()).unwrap_or(u32::MAX);
 
     // Core fireball / muzzle flash burst sprites.
     j.core_flashes.retain_mut(|cf| {
