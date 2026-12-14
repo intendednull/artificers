@@ -65,6 +65,14 @@ enum ActiveLevelStroke {
     OneShot,
 }
 
+/// An import starts a distinct document. Keep the boundary on the
+/// transition in *both* directions, even if one side is saved later.
+#[derive(Clone, Debug)]
+struct HistoryStep {
+    doc: LevelDoc,
+    changes_document: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct CanvasState {
     pub doc: LevelDoc,
@@ -73,8 +81,8 @@ pub struct CanvasState {
     pub mat: u8,
     pub brush: u8,
     pub mirror: bool,
-    undo: Vec<LevelDoc>,
-    redo: Vec<LevelDoc>,
+    undo: Vec<HistoryStep>,
+    redo: Vec<HistoryStep>,
     pub physics: bool,
     /// The authored blueprint from before the physics test, while one ran.
     pub(super) pre_test: Option<LevelDoc>,
@@ -92,6 +100,17 @@ pub struct CanvasState {
 }
 
 impl CanvasState {
+    fn restore_step(&mut self, mut step: HistoryStep) -> HistoryStep {
+        std::mem::swap(&mut self.doc, &mut step.doc);
+        if step.changes_document {
+            self.saved_slot = None;
+            self.replacement = None;
+        }
+        self.readout = None;
+        self.dirty = true;
+        step
+    }
+
     pub fn new() -> CanvasState {
         CanvasState {
             doc: LevelDoc::empty(),
@@ -258,15 +277,15 @@ impl UiModel {
             "btn.canvas.undo" => {
                 c.active_stroke = None;
                 if let Some(prev) = c.undo.pop() {
-                    c.redo.push(std::mem::replace(&mut c.doc, prev));
-                    c.dirty = true;
+                    let inverse = c.restore_step(prev);
+                    c.redo.push(inverse);
                 }
             }
             "btn.canvas.redo" => {
                 c.active_stroke = None;
                 if let Some(next) = c.redo.pop() {
-                    c.undo.push(std::mem::replace(&mut c.doc, next));
-                    c.dirty = true;
+                    let inverse = c.restore_step(next);
+                    c.undo.push(inverse);
                 }
             }
             "btn.canvas.test_physics" => {
@@ -464,7 +483,10 @@ impl UiModel {
         c.saved_slot = None;
         c.replacement = None;
         let before = std::mem::replace(&mut c.doc, doc);
-        self.push_canvas_undo(before);
+        self.remember_step(HistoryStep {
+            doc: before,
+            changes_document: true,
+        });
         true
     }
 
@@ -528,8 +550,15 @@ impl UiModel {
     }
 
     fn push_canvas_undo(&mut self, before: LevelDoc) {
+        self.remember_step(HistoryStep {
+            doc: before,
+            changes_document: false,
+        });
+    }
+
+    fn remember_step(&mut self, step: HistoryStep) {
         let c = &mut self.canvas;
-        c.undo.push(before);
+        c.undo.push(step);
         if c.undo.len() > HISTORY {
             c.undo.remove(0);
         }
@@ -1726,6 +1755,60 @@ mod tests {
         sh.act(UiAction::Click(yes));
         assert_eq!(sh.model.maps[0], latest);
         assert_eq!(sh.model.modals(), &[Modal::CanvasReplace]);
+    }
+
+    #[test]
+    fn saves_after_crossing_an_import_never_reuse_the_other_documents_slot() {
+        for initial in [1, 7] {
+            let mut sh = saved_map_fixture(initial);
+            let click = |sh: &mut crate::shell::HeadlessShell, id: ids::FixedId| {
+                sh.act(UiAction::Click(id.id()))
+            };
+            click(&mut sh, ids::BTN_TITLE_WORLD_CANVAS);
+            let mut x = sh.model.maps[0].clone();
+            x.name = "X island".into();
+            sh.model.canvas.doc = x.clone();
+            click(&mut sh, ids::BTN_CANVAS_SAVE);
+            let mut y = x.clone();
+            y.name = "Y island".into();
+            y.wind = (x.wind + 1) % 3;
+            assert!(
+                sh.model
+                    .canvas_import(&docs::share_code(docs::LEVEL_CODE, &y.to_bytes()))
+            );
+            click(&mut sh, ids::BTN_CANVAS_SAVE);
+            let saved = 2;
+            if initial == 7 {
+                sh.act(UiAction::Click(ids::BTN_CANVAS_REPLACE_SLOT.at(2).unwrap()));
+                click(&mut sh, ids::BTN_CANVAS_REPLACE_CONFIRM);
+            }
+            assert_eq!(sh.model.maps[saved], y);
+            assert_eq!(sh.model.canvas.saved_slot, Some(saved));
+            click(&mut sh, ids::BTN_CANVAS_UNDO);
+            assert_eq!(sh.model.level_doc(), &x);
+            click(&mut sh, ids::BTN_CANVAS_SAVE);
+            assert_eq!(
+                sh.reload().model.maps[saved].name,
+                y.name,
+                "Undo then Save overwrote imported map Y"
+            );
+            if initial == 7 {
+                assert_eq!(sh.model.modals(), &[Modal::CanvasReplace]);
+                click(&mut sh, ids::BTN_CANVAS_REPLACE_CANCEL);
+            } else {
+                assert_eq!(sh.model.maps[3], x);
+            }
+            click(&mut sh, ids::BTN_CANVAS_REDO);
+            assert_eq!(sh.model.level_doc(), &y);
+            assert_eq!(sh.model.canvas.saved_slot, None);
+            click(&mut sh, ids::BTN_CANVAS_SAVE);
+            if initial == 7 {
+                assert_eq!(sh.model.modals(), &[Modal::CanvasReplace]);
+            } else {
+                assert_eq!(sh.model.maps[3], x);
+                assert_eq!(sh.model.maps[4], y);
+            }
+        }
     }
 
     #[test]

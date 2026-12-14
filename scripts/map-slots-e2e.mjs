@@ -63,10 +63,16 @@ export async function mapSlots({pageUrl,send,evaluate,ui,synced,runStep,checkLay
     }
     return pixels;
   };
+  let firstCode;
   for(let i=0;i<8;i++){
     await make(i);
     const after=await press(save);
     require(after[save]?.label==='Save map '+(i+1),'Wrong slot on save '+(i+1));
+    if(i===0){
+      firstCode=(await press('btn.canvas.export'))['readout.share.code']?.value;
+      require(firstCode?.startsWith('bsl1.'),'Could not export the original island');
+      await press('btn.share.close');
+    }
     await press('btn.canvas.exit');
   }
   await sleep(600);
@@ -98,6 +104,22 @@ export async function mapSlots({pageUrl,send,evaluate,ui,synced,runStep,checkLay
   for(let i=0;i<8;i++) require((after[i]===before[i])===(i!==2),'Unexpected change at slot '+(i+1));
   await checkpoint('restored');
   await press(cancel);
+  // Import the first island over an unsaved draft, save that to slot 6
+  // and cross the import boundary both ways. Neither Save may silently
+  // reuse slot 6, even though the repeated import now has a valid target.
+  await press('btn.canvas.import');
+  await ui('act',{Type:{id:'input.import.code',text:firstCode}});
+  await press('btn.import.confirm');
+  await press(save);
+  await press(slots+5);
+  await press(confirm);
+  for(const action of ['btn.canvas.undo','btn.canvas.redo']){
+    const draft=await press(action);
+    require(draft[save]?.label==='Save','A stale save slot survived '+action);
+    const dialog=await press(save);
+    require(dialog[confirm]?.enabled===false,'Save skipped choice after '+action);
+    await press(cancel);
+  }
   await press('btn.canvas.exit');
   await press('btn.discard.confirm');
   require((await state()).active_screen==='screen.title','Draft failed to close');
