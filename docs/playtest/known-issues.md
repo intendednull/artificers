@@ -7,6 +7,8 @@ file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units 
 QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **Six-seat phone roster** — three humans appeared as “Art…” in the two-column lobby. Keep each seat number alongside the name and check that the matching roster row is identifiable during a shared turn. Verify team switches still change the team button immediately.
+- **W1-1** — changing a hex colour once recoloured every previously painted custom pixel. Paint two separate colours, then check them after save and export. At seven colours, typing an eighth changes nothing until a swatch is explicitly chosen. Undo must restore the old swatch.
 - **Map size changes** — verify a custom file smaller than the title board, then Medium's partial bottom row and Large. The arena image, actors and lighting must align. A replay restart must clear old embers and damage numbers. Check the first frame after a same-tick correction for ghost terrain.
 - **Replay timing and scorecard** — in the first Powder Mill viewer trial the post-match count was 80 blasts and the replay count was 152 after an early concession. Recheck a surrender during a chain and a rejected cast. A zero-tick final pump must publish a turn hash settled during the concession. Ensure the viewer clock advances on open, pauses for export, and resumes cleanly on exit. Check that the Party pill stays out of the arena on small screens.
 - **Delayed blasts** — Ignis S3 can land under the caster. Check that the wick remains readable through the glow, shrinks through the wait, disappears at detonation and survives a mid-flight restore. Its payload should fit in the touch caption.

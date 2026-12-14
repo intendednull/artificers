@@ -346,7 +346,6 @@ fn render(
     facing_left: bool,
 ) -> Vec<u8> {
     let (w, h) = (usize::from(PREVIEW_W), usize::from(PREVIEW_H));
-    let pal = theme.wardrobe_palette();
     // Validate at rest. While repairing an outfit, keep the target stationary
     // and show the exact area whose opacity counts in a match.
     let repair = !doc.is_valid();
@@ -371,12 +370,8 @@ fn render(
             PREVIEW_SPARK_CORE => rgba(theme.parchment),
             PREVIEW_SPARK_GLOW => mix(under, rgba(theme.cyan), 0.85),
             v if opaque(v) => {
-                if v == ui::docs::CUSTOM_COLOUR {
-                    let [r, g, b, _] = doc.custom;
-                    [r, g, b, 255]
-                } else {
-                    rgba(pal[usize::from(v - 1) % pal.len()])
-                }
+                let [r, g, b] = content::resolve_pixel(v, &doc.custom).unwrap_or_default();
+                [r, g, b, 255]
             }
             _ if [(-1, 0), (1, 0), (0, -1), (0, 1)]
                 .iter()
@@ -481,7 +476,7 @@ mod tests {
         }
         assert_eq!(doc, backup);
         doc.layers[1].fill(ui::docs::CUSTOM_COLOUR);
-        doc.custom = [10, 55, 99, 1];
+        doc.custom[0] = [10, 55, 99];
         let fixed = render(&theme, &bg, &doc, PreviewFrame::Idle0, false);
         assert!(!fixed.chunks_exact(4).any(|p| p == [255, 208, 89, 255]));
         assert_eq!(

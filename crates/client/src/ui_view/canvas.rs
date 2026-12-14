@@ -190,11 +190,8 @@ fn wardrobe_grid(doc: &SkinDoc, layer: usize) -> (u32, u32, Vec<u8>) {
             } else {
                 [31, 38, 49, 255]
             }
-        } else if index == ui::docs::CUSTOM_COLOUR {
-            let [r, g, b, _] = doc.custom;
-            [r, g, b, 255]
         } else {
-            let [r, g, b] = content::CURATED_PALETTE[usize::from(index - 1)];
+            let [r, g, b] = content::resolve_pixel(index, &doc.custom).unwrap_or_default();
             [r, g, b, 255]
         };
         for row in 0..CELL_TEXELS {
