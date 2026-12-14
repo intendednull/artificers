@@ -1048,15 +1048,26 @@ if (!mobile && !relay && files.some((f) => basename(f) === 'suite_c_spellforge.j
     const p = center(visCard[1].bounds);
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y });
     await synced();
-    for (let i = 0; i < 10; i++) {
-      await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: p.x, y: p.y, deltaX: 0, deltaY: 180 });
+    // All lists standard cards first, then locked Apex cards. Check the two
+    // usable forks in transit as well as both entries on the final row.
+    const pendingForks = new Set(['card.craft.rune.triple_cast', 'card.craft.rune.twin_fork']);
+    const visible = (snap, id) => {
+      const b = snap.nodes[id]?.bounds;
+      return b && b.y >= visCard[1].bounds.y - 1 && b.y + b.h <= H && b.h >= visCard[1].bounds.h - 1;
+    };
+    for (let i = 0; i < 12; i++) {
+      await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: p.x, y: p.y, deltaX: 0, deltaY: 120 });
       await synced();
+      const step = await ui('snapshot');
+      for (const id of pendingForks) {
+        if (step.nodes[id]?.enabled && visible(step, id)) pendingForks.delete(id);
+      }
     }
+    if (pendingForks.size) throw new Error('desktop wheel skipped usable cards: ' + [...pendingForks].join(', '));
     const afterAll = await ui('snapshot');
-    for (const rid of ['card.craft.rune.triple_cast', 'card.craft.rune.twin_fork']) {
-      const b = afterAll.nodes[rid]?.bounds;
-      if (!b || b.y < 0 || b.y + b.h > H) {
-        throw new Error(`desktop MouseWheel did not reveal ${rid} in All tab: ${JSON.stringify(b)}`);
+    for (const rid of ['card.craft.rune.world_brush', 'card.craft.rune.worldforge_monolith']) {
+      if (!visible(afterAll, rid) || afterAll.nodes[rid].enabled) {
+        throw new Error('desktop wheel did not reach locked Apex card ' + rid + ' in All');
       }
     }
     if (shotDir) {
@@ -1091,7 +1102,7 @@ if (!mobile && !relay && files.some((f) => basename(f) === 'suite_c_spellforge.j
     failed++;
     console.log(`FAIL Desktop MouseWheel ScrollView (${secs}s): ${wheelFailure}`);
   } else {
-    console.log(`pass Desktop MouseWheel ScrollView (Spellcraft All & Mod reveal triple_cast/twin_fork, ${secs}s)`);
+    console.log(`pass Desktop MouseWheel ScrollView (Spellcraft All & Mod reveal triple_cast/twin_fork, All reaches locked Apex row, ${secs}s)`);
   }
   results.push({ suite: 'desktop_wheel_scroll', pass: !wheelFailure, failure: wheelFailure });
 }
