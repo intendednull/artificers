@@ -47,7 +47,7 @@ A profile is a set of **items** (creations), a few **fields** (single values), *
 
 | Part | Content | Cap |
 | :--- | :--- | :--- |
-| Items: spellbooks | `content::spellbook_bytes(book)`: `[SPELLBOOK_FORMAT = 2] ++ postcard(sim::Spellbook)`, the 5+2 form of `docs/handoff/artificer-spec.md` §4 | 128 live, 4 KiB each |
+| Items: spellbooks | `content::spellbook_bytes(book)`: `[SPELLBOOK_FORMAT = 2] ++ postcard(sim::Spellbook)`, the 5+2 form of `docs/handoff/artificer-spec.md` §4. A book with painted or non-default items is `[3] ++ postcard(SpellbookDoc { book, looks })` (`content::items`, `docs/handoff/items-spec.md` §2); the writer uses the lowest format that holds the book. **Item looks are stored here, in the book's own item, never in a field**: they then follow the book through merge, conflict copies, slots, deletion and sharing (Fable, 2026-12-14). A `looks` that fails validation is dropped and the book is kept | 128 live, 4 KiB each |
 | Items: skins | the skin document bytes (see "Item byte forms" below) | 64 live, 16 KiB each |
 | Items: maps | the level document bytes (see "Item byte forms" below) | 64 live, 1 MiB each |
 | Fields | display name, synced settings, selections (§2.3) | 32 fields, 4 KiB each |
@@ -248,7 +248,11 @@ Order of checks, each before the next allocates anything:
    with a wrong clock must not win every merge forever).
 5. Per live item, its `content` validator: `spellbook_from_bytes` (which runs
    `validate_spellbook`), and the skin and level decoders of §1 "Item byte forms". Known fields are
-   parsed with their own validators.
+   parsed with their own validators. A spellbook item may be format 2 or format 3 (§1), under the
+   same 4 KiB cap and with the same verdict on its `book`. A kept format 3 book whose `looks` fail
+   validation, or are absent or default, is rewritten to its canonical format 2 bytes; dropped
+   looks are listed in `ImportReport::cleared_looks`. Every copy of the item therefore converges
+   on the same bytes, and the rewrite counts as a local change in a merge (§4).
 
 Failure handling: steps 1–3 reject the whole input with a `ProfileError`. A failure in step 4 or 5
 drops **that entry only** and records it in `ImportReport { kept, skipped: Vec<(kind, name, reason)> }`,
