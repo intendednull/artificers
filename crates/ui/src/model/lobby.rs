@@ -567,7 +567,7 @@ impl UiModel {
         let pending = self.pending();
         self.pending = None;
         let kind = match (pending, self.lobby.creating.take()) {
-            (Some(Pending::QuickDuel), _) => RoomKind::Local,
+            (Some(Pending::QuickDuel | Pending::CraftDuel), _) => RoomKind::Local,
             (_, Some(RoomTransport::P2pHost)) => RoomKind::P2pHost,
             (_, Some(RoomTransport::Local)) => RoomKind::Local,
             (_, Some(RoomTransport::Relay)) => RoomKind::Relay,
@@ -575,8 +575,16 @@ impl UiModel {
             _ if self.modals.contains(&Modal::P2pJoin) => RoomKind::P2pGuest,
             _ => RoomKind::Relay,
         };
-        let quick = pending == Some(Pending::QuickDuel);
+        let quick = matches!(pending, Some(Pending::QuickDuel | Pending::CraftDuel));
         let mut out = Vec::new();
+        // Consume this launch intent just once. Regular Quick Duel and
+        // subsequent relay joins keep their ordinary loadout selection.
+        if pending == Some(Pending::CraftDuel) && !lobby.started && seat == Some(lobby.admin) {
+            out.push(UiEffect::Lobby(LobbyOp::SetSpellbook {
+                seat: lobby.admin,
+                spellbook: self.active_book(),
+            }));
+        }
         if quick && lobby.seats.len() < 2 {
             out.push(UiEffect::Lobby(LobbyOp::AddBot(BotKind::Easy)));
         }

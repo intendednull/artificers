@@ -186,6 +186,7 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     await reload();
     const fallback=await open();
     assert(fallback[state].label.includes('Session only'),'Missing storage-denied warning');
+    assert(!fallback['btn.profile.recovery'], 'Denied storage cannot offer a fresh start');
     await picture('temporary');
     await change('Temp');
     await close();
@@ -198,6 +199,90 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     await reload();
     const finalState = await open();
     assert(finalState[name].value==='Aster' && finalState[state].value.includes('1 book'),'Read failure overwrote the good copy');
+
+    phase = 'unreadable save recovery';
+    // Only this process's isolated loopback origin ever receives these data.
+    // Simulate corruption without changing the revision, including a second
+    // write between the two confirmation clicks.
+    const record = (bytes, write) => evaluate(`(async () => {
+      if (location.origin !== ${JSON.stringify(new URL(pageUrl).origin)}) throw Error('unexpected origin');
+      const expected = new Uint8Array(${JSON.stringify(Array.from(bytes))});
+      return new Promise((resolve,reject) => {
+        const open=indexedDB.open('artificer-workshop',1);
+        open.onerror=()=>reject(Error('test store inaccessible'));
+        open.onsuccess=()=>{
+          const db=open.result;
+          const tx=db.transaction('kv', ${write?'"readwrite"':'"readonly"'});
+          const store=tx.objectStore('kv');
+          if (${write}) store.put(expected,'profile.v1');
+          const get=store.get('profile.v1');
+          tx.onabort=()=>{db.close();reject(Error('fixture transaction failed'));};
+          tx.oncomplete=()=>{
+            db.close();
+            const stored=get.result;
+            resolve(stored.length===expected.length && stored.every((v,i)=>v===expected[i]));
+          };
+        };
+      });
+    })()`);
+    const future=Buffer.from(data);
+    // The format check precedes the checksum and body parser. Do not ask a
+    // stale build to understand the future payload just to protect it.
+    future.writeUInt16LE(65534,4);
+    assert(await record(future,true),'Could not prepare a newer header');
+    await reload();
+    const protectedSave=await open();
+    assert(protectedSave[state].label.includes('Reload to update'), 'Newer record lacks an update prompt');
+    const readOnly=await click('btn.profile.recovery');
+    assert(!readOnly['btn.profile.start_fresh'] && readOnly['btn.profile.download_original']?.enabled &&
+      readOnly[state].value.includes('still here'), 'A stale tab must only offer the raw download');
+    await picture('protected');
+    await click('btn.profile.cancel');
+    await change('Too old');
+    await sleep(650);
+    assert(await record(future,false),'A stale tab overwrote the newer record');
+    console.log('profile • newer version protected without losing raw download');
+    assert(await record(data,true),'Could not prepare damaged record');
+    await reload();
+    const unreadable=await open();
+    assert(unreadable[state].label.includes('unreadable'), 'Missing original save warning');
+    await click('btn.profile.recovery');
+    await click('btn.profile.download_original');
+    let original;
+    for(let i=0;i<60&&!original;i++){
+      original=(await readdir(folder)).find(f=>f.startsWith('Workshop-original-') && f.endsWith('.bin'));
+      if(!original)await sleep(100);
+    }
+    assert(original && data.equals(await readFile(join(folder,original))),'Raw recovery bytes changed');
+    await picture('damaged');
+    const repair = async () => {
+      const start=(await nodes())['btn.profile.start_fresh'].bounds;
+      const confirm=(await click('btn.profile.start_fresh'))['btn.profile.confirm_fresh'].bounds;
+      assert(confirm.x >= start.x + start.w + 44, 'Double-tap could replace an unreadable save');
+    };
+    await repair();
+    await picture('fresh');
+    await click('btn.profile.cancel');
+    assert(await record(data,false),'Cancel changed the damaged record');
+    await click('btn.profile.recovery');
+    await repair();
+    const updated=Buffer.from(data);
+    updated[updated.length-1]^=2;
+    assert(await record(updated,true),'Could not simulate a second tab');
+    await click('btn.profile.confirm_fresh');
+    await waitFor(s=>s[state]?.label.includes('reload before retrying'),'Recovery raced a changed record');
+    assert(await record(updated,false),'Another tab’s update was lost during recovery');
+    await reload();
+    await open();
+    await change('Clover');
+    await click('btn.profile.recovery');
+    await repair();
+    await click('btn.profile.confirm_fresh');
+    await saved();
+    await reload();
+    const fresh=await open();
+    assert(fresh[name].value==='Clover' && !fresh['btn.profile.recovery'], 'New session did not persist');
+    console.log('profile • byte-exact recovery, guarded reset and changed-record refusal passed');
   } catch (error) {
     throw Error(phase + ' • ' + error.message);
   } finally {

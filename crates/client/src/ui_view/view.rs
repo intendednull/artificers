@@ -5,6 +5,9 @@
 //! selected / error state, focus, open dropdown) and updated in place otherwise (labels, values,
 //! meter fills), so HUD timers do not respawn the tree every frame.
 
+mod combos;
+mod pocket;
+
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
@@ -94,6 +97,7 @@ impl BaseBorder {
 /// Everything the builder needs besides the snapshot.
 pub struct BuildCtx<'a> {
     pub theme: &'a Theme,
+    pub combo: Option<&'a ui::model::Combo>,
     pub layout: LayoutMode,
     pub focus: Option<&'a QaId>,
     pub open_select: Option<&'a QaId>,
@@ -300,6 +304,7 @@ pub fn structure_key(
         ) || matches!(id.as_str(), "hud.banner.turn" | "hud.toast.callout")
             || (!catching_up && id.as_str() == "hud.phase")
             || id.as_str().starts_with("hud.artificer.") && id.as_str().ends_with(".stain")
+            || id.as_str() == "readout.combo.rule"
             || id.as_str().starts_with("btn.lobby.team.")
         {
             let _ = write!(k, "={:?}{}", n.value, n.label);
@@ -324,6 +329,8 @@ pub fn structure_key(
             || id.as_str().starts_with("palette.anvil.custom.")
             || id.as_str().starts_with("palette.wardrobe.custom.")
             || id.as_str() == "readout.wardrobe.inks"
+            || id.as_str() == "badge.wardrobe.validator"
+            || id.as_str() == "toggle.wardrobe.preview_bg"
             || id.as_str() == "btn.anvil.undo"
             || id.as_str() == "btn.anvil.redo"
             || matches!(id.as_str(), "panel.post.cast_log" | "panel.replay.cast_log")
@@ -782,11 +789,28 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
         let pl = layout::place_screen(sl, id);
         buckets.entry(pl.region).or_default().push((pl, id, n));
     }
+    let forks = snap
+        .nodes
+        .get(&ui::ids::FILTER_CRAFT_CATEGORY.named("fork").unwrap())
+        .is_some_and(|n| n.selected);
     // Stable library order keeps the same rune under the pointer across spell changes.
     for v in buckets.values_mut() {
         v.sort_by(|a, b| {
             a.0.order
                 .cmp(&b.0.order)
+                .then_with(|| {
+                    if forks && a.2.role == Role::Card && b.2.role == Role::Card {
+                        let key = |n: &UiNode| {
+                            n.value
+                                .as_deref()
+                                .and_then(|s| s.split_whitespace().next()?.parse::<u16>().ok())
+                                .unwrap_or_default()
+                        };
+                        key(a.2).cmp(&key(b.2))
+                    } else {
+                        std::cmp::Ordering::Equal
+                    }
+                })
                 .then_with(|| layout::id_order(a.1.as_str(), b.1.as_str()))
         });
     }
@@ -822,7 +846,18 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
         if is_match && live {
             spawn_simulator_aperture(s, t);
         }
+        let comparing = is_forge && snap.nodes.contains_key(&ui::ids::READOUT_COMBO_RULE.id());
+        if comparing && let Some(pair) = ctx.combo {
+            combos::render(s, ctx, snap, pair, lay);
+        }
+        let touch_paint = compact && snap.nodes.contains_key(&ui::ids::BTN_WARDROBE_CANCEL.id());
+        if touch_paint {
+            pocket::editor(s, ctx, snap, lay);
+        }
         for r in regions {
+            if (comparing || touch_paint) && r.name != "party_follow" {
+                continue;
+            }
             let items = buckets.remove(r.name).unwrap_or_default();
             let is_header = sl.header.is_some_and(|(h, _)| h == r.name);
             if items.is_empty() && !is_header {
@@ -938,6 +973,15 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                             },
                         ));
                     }
+                }
+                if is_forge && !compact && r.name == "books" && ctx.party.state.is_some() {
+                    for (_, id, n) in &items {
+                        if id.as_str().starts_with("tab.craft.") {
+                            widget(rg, ctx, id, n, lay);
+                        }
+                    }
+                    spawn_book_party(rg, ctx, snap, lay);
+                    return;
                 }
                 if r.name == "party" {
                     super::party::spawn_party_banner(rg, ctx, &items, lay);
@@ -1590,6 +1634,10 @@ fn spawn_editor_gate(
                 TextColor(t.parchment),
                 TextLayout::justify(Justify::Center),
             ));
+            if preview_item.is_some() {
+                pocket::entry(c, ctx, items, live);
+                return;
+            }
             c.spawn((
             Text::new(
                 "Your saved custom maps and Artificer looks stay selectable in Lobby and Title.",
@@ -2169,15 +2217,21 @@ fn spawn_forge_top_compact(
                 .to_owned(),
             ),
             "btn.craft.testbox_reset" => Some("Reset".to_owned()),
+            "btn.craft.combos" => Some("Combos".to_owned()),
             "btn.craft.export" => Some("Export".to_owned()),
             "btn.craft.import" => Some("Import".to_owned()),
             "btn.party.open" => Some("Party".to_owned()),
+            "btn.craft.duel" => Some("Save + Duel".to_owned()),
             "btn.craft.save_back" => Some("Save".to_owned()),
             _ => None,
         };
         if let Some(lbl) = short {
             let s = id.as_str();
-            let is_save = s == "btn.craft.save_back";
+            let is_save = s == "btn.craft.duel"
+                || (s == "btn.craft.save_back"
+                    && !items
+                        .iter()
+                        .any(|(_, id, _)| id.as_str() == "btn.craft.duel"));
             let (fill, border) = frame_colors(t, id, n);
             let mut e = rg.spawn((
                 Node {
@@ -2487,6 +2541,110 @@ fn spawn_forge_left_compact(
     });
 }
 
+// A fixed-width roster lives below the editor's books. Its longest
+// possible code or teammate name never affects the width of Save or Duel.
+fn spawn_book_party(
+    col: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    snap: &UiSnapshot,
+    live: Option<Layer>,
+) {
+    let t = ctx.theme;
+    let Some(party) = ctx.party.state else { return };
+    if let Some(code) = snap.nodes.get(&ui::ids::BADGE_PARTY_CODE.id()) {
+        let mut tag = col.spawn((
+            Text::new(code.value.as_deref().unwrap_or("")),
+            t.mono_font(13.),
+            TextColor(t.brass_bright),
+            TextLayout::justify(Justify::Center),
+            Node {
+                margin: UiRect::top(Val::Px(8.)),
+                max_width: Val::Percent(100.),
+                ..default()
+            },
+            Bind {
+                id: ui::ids::BADGE_PARTY_CODE.id(),
+                part: Part::Value,
+            },
+        ));
+        if let Some(layer) = live {
+            tag.insert((QaTag(ui::ids::BADGE_PARTY_CODE.id()), layer));
+        }
+    }
+    let copy = ui::ids::BTN_PARTY_COPY_LINK.id();
+    if let Some(n) = snap.nodes.get(&copy) {
+        widget(col, ctx, &copy, n, live);
+    }
+    let list = ui::ids::LIST_PARTY_MEMBERS.id();
+    if !snap.nodes.contains_key(&list) {
+        return;
+    }
+    let mut stack = col.spawn(Node {
+        flex_direction: FlexDirection::Column,
+        row_gap: Val::Px(3.),
+        width: Val::Percent(100.),
+        ..default()
+    });
+    if let Some(layer) = live {
+        stack.insert((QaTag(list), layer));
+    }
+    stack.with_children(|rows| {
+        for member in &party.members {
+            let name = if Some(member.id) == ctx.party.me {
+                "You".to_owned()
+            } else {
+                truncate_chars(&member.name, 11)
+            };
+            let state = ui::model::party::presence_label(member.presence, member.online);
+            let color = super::party::presence_color(t, member.presence, member.online);
+            rows.spawn(Node {
+                width: Val::Percent(100.),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::SpaceBetween,
+                height: Val::Px(16.),
+                column_gap: Val::Px(3.),
+                overflow: Overflow::clip(),
+                ..default()
+            })
+            .with_children(|row| {
+                row.spawn((
+                    Text::new(name),
+                    t.body_font_px(12.),
+                    TextColor(t.parchment),
+                    TextLayout::no_wrap(),
+                    Node {
+                        min_width: Val::Px(0.),
+                        overflow: Overflow::clip(),
+                        ..default()
+                    },
+                ));
+                row.spawn((
+                    Text::new(state),
+                    t.body_font_px(11.),
+                    TextColor(color),
+                    TextLayout::no_wrap(),
+                    Node {
+                        flex_shrink: 0.,
+                        ..default()
+                    },
+                ));
+            });
+        }
+    });
+}
+
+fn item_image(parent: &mut ChildSpawnerCommands, icon: &Handle<Image>, size: f32, alpha: f32) {
+    parent.spawn((
+        Node {
+            width: Val::Px(size),
+            height: Val::Px(size),
+            flex_shrink: 0.0,
+            ..default()
+        },
+        ImageNode::new(icon.clone()).with_color(Color::WHITE.with_alpha(alpha)),
+    ));
+}
+
 fn spawn_forge_compact_tab(
     row: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -2563,7 +2721,19 @@ fn spawn_forge_compact_tab(
         }
     }
     e.with_children(|b| {
-        if is_ult {
+        if let Some(icon) = spell_idx.and_then(|i| ctx.anvil_textures.item(i)) {
+            b.spawn(Node {
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(2.),
+                ..default()
+            })
+            .with_children(|row| {
+                item_image(row, icon, 18., 1.);
+                if is_ult {
+                    item_image(row, &t.rune_apex, 9., 1.);
+                }
+            });
+        } else if is_ult {
             b.spawn((
                 Node {
                     width: Val::Px(9.0),
@@ -2795,6 +2965,7 @@ fn spawn_forge_right_compact(
                     "delivery" => "Shot",
                     "trigger" => "Trig",
                     "modifier" => "Mod",
+                    "fork" => "Fork",
                     "ultimate" => "Apex",
                     _ => "All",
                 };
@@ -3298,6 +3469,9 @@ fn spawn_hud_dock(
                             t.body_font_px(12.0),
                             TextColor(ink.with_alpha(b_alpha)),
                         ));
+                    }
+                    if let Some(art) = ctx.anvil_textures.item(spell_idx) {
+                        item_image(hdr, art, if compact { 16. } else { 20. }, b_alpha);
                     }
                     if let Some(Some(icon)) = ctx.spell_icons.get(spell_idx) {
                         let px = if compact && cooling { 16.0 } else { 20.0 };
@@ -4171,6 +4345,7 @@ fn filter_icon(parent: &mut ChildSpawnerCommands, t: &Theme, id: &QaId) {
     let (icon, tint) = match id.as_str() {
         "filter.craft.category.delivery" => (&t.rune_delivery, t.cyan),
         "filter.craft.category.modifier" => (&t.rune_modifier, t.brass_bright),
+        "filter.craft.category.fork" => (&t.rune_fork, t.amber),
         "filter.craft.category.trigger" => (&t.rune_trigger, t.amber),
         "filter.craft.category.ultimate" => (&t.rune_apex, t.brass_bright),
         _ => return,
@@ -4187,6 +4362,9 @@ fn filter_icon(parent: &mut ChildSpawnerCommands, t: &Theme, id: &QaId) {
 }
 
 fn rune_details(n: &UiNode, compact: bool) -> String {
+    if let Some(fan) = n.value.as_deref().filter(|v| v.contains(" rays · ")) {
+        return fan.to_owned();
+    }
     let role = match rune_role(n) {
         "TRIGGER" => "Trigger",
         "DELIVERY" => "Shot",
@@ -5200,7 +5378,8 @@ fn spawn_profile_body(p: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSna
         ));
         // Do not put the destructive second tap under the first. A quick
         // double tap on Replace must never commit an import by accident.
-        let confirming = snap.nodes.contains_key(&BTN_PROFILE_CONFIRM_REPLACE.id());
+        let confirming = snap.nodes.contains_key(&BTN_PROFILE_CONFIRM_REPLACE.id())
+            || snap.nodes.contains_key(&BTN_PROFILE_CONFIRM_FRESH.id());
         body.spawn(Node {
             width: Val::Percent(100.0),
             column_gap: Val::Px(gap),
@@ -5218,6 +5397,9 @@ fn spawn_profile_body(p: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSna
                 BTN_PROFILE_EXPORT,
                 BTN_PROFILE_IMPORT,
                 BTN_PROFILE_LIBRARY,
+                BTN_PROFILE_RECOVERY,
+                BTN_PROFILE_DOWNLOAD_ORIGINAL,
+                BTN_PROFILE_START_FRESH,
                 BTN_PROFILE_MERGE,
                 BTN_PROFILE_REPLACE,
                 BTN_PROFILE_PREV,
@@ -5225,6 +5407,7 @@ fn spawn_profile_body(p: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSna
                 BTN_PROFILE_RESTORE,
                 BTN_PROFILE_CANCEL,
                 BTN_PROFILE_CONFIRM_REPLACE,
+                BTN_PROFILE_CONFIRM_FRESH,
             ] {
                 if let Some(n) = snap.nodes.get(&key.id()) {
                     widget(row, ctx, &key.id(), n, Some(LAYER_MODAL));
@@ -5756,6 +5939,8 @@ fn is_danger(s: &str) -> bool {
         "kick",
         "discard.confirm",
         "profile.confirm_replace",
+        "profile.confirm_fresh",
+        "profile.start_fresh",
         "profile.replace",
         "exit",
     ]
@@ -5770,6 +5955,9 @@ pub(super) fn frame_colors(t: &Theme, id: &QaId, n: &UiNode) -> (Color, Color) {
     let primary = matches!(
         s,
         "btn.title.quick_duel"
+            | "btn.craft.duel"
+            | "btn.craft.combos"
+            | "btn.combo.use"
             | "btn.lobby.start_match"
             | "btn.create.confirm"
             | "btn.join.confirm"
@@ -6274,7 +6462,21 @@ fn button_like<'a>(
         } else {
             t.body_font(1.0)
         };
-        if show_rune_icon {
+        if let Some(index) = s
+            .strip_prefix("tab.craft.spell.")
+            .and_then(|v| v.parse::<usize>().ok())
+            && let Some(art) = ctx.anvil_textures.item(index)
+        {
+            item_image(b, art, 18., 1.);
+            if star {
+                item_image(b, &t.rune_apex, 9., 1.);
+            }
+            b.spawn((
+                Text::new((index + 1).to_string()),
+                label_font,
+                TextColor(label_color),
+            ));
+        } else if show_rune_icon {
             b.spawn(Node {
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
@@ -6283,6 +6485,20 @@ fn button_like<'a>(
             })
             .with_children(|hdr| {
                 rune_icon(hdr, t, n, 20.0);
+                if n.role == Role::Slot {
+                    // Slot labels are structural. Split long names on word
+                    // boundaries instead of crossing the connector into the next rune.
+                    hdr.spawn((
+                        Text::new(compact_rune_name(&n.label, 10)),
+                        t.body_font_px(11.5),
+                        TextColor(label_color),
+                        Node {
+                            max_width: Val::Px(74.),
+                            ..default()
+                        },
+                    ));
+                    return;
+                }
                 hdr.spawn((
                     Text::new(shown_label),
                     label_font,
@@ -6294,6 +6510,11 @@ fn button_like<'a>(
                 ));
             });
         } else {
+            if s == "btn.craft.paint_item"
+                && let Some(art) = ctx.anvil_textures.selected_item()
+            {
+                item_image(b, art, 20., 1.);
+            }
             if s.starts_with("filter.craft.category.") {
                 filter_icon(b, t, id);
             } else if star {

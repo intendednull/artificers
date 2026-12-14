@@ -205,15 +205,17 @@ const FORGE: ScreenLayout = ScreenLayout {
     ],
     rules: &[
         p("input.craft.book_name", "top"),
+        p("btn.craft.combos", "top"),
         p("btn.craft.export", "top"),
         p("btn.craft.import", "top"),
         p("btn.party.open", "top"),
-        p("badge.party.code", "top"),
-        p("btn.party.copy_link", "top"),
-        p("list.party.members", "top"),
+        p("btn.craft.duel", "top"),
         p("btn.craft.save_back", "top"),
         p("tab.craft.preset.", "books"),
         p("tab.craft.custom.", "books"),
+        p("badge.party.code", "books"),
+        p("btn.party.copy_link", "books"),
+        p("list.party.members", "books"),
         p("tab.craft.spell.", "spells"),
         p("tab.craft.utility", "spells"),
         p("slot.craft.rune.", "rail"),
@@ -307,12 +309,13 @@ const WARDROBE: ScreenLayout = ScreenLayout {
         p("btn.wardrobe.export", "top"),
         p("btn.wardrobe.import", "top"),
         p("btn.party.open", "top"),
-        p("badge.party.code", "top"),
-        p("btn.party.copy_link", "top"),
-        p("list.party.members", "top"),
+        p("btn.wardrobe.cancel", "top"),
         p("btn.wardrobe.save_back", "top"),
         p("tab.wardrobe.slot.", "slots"),
         p("list.wardrobe.preset.", "slots"),
+        p("badge.party.code", "slots"),
+        p("btn.party.copy_link", "slots"),
+        p("list.party.members", "slots"),
         p("canvas.wardrobe.grid", "grid"),
         p("canvas.wardrobe.preview", "preview"),
         p("err.wardrobe.", "errors"),
@@ -500,9 +503,11 @@ const FORGE_COMPACT: ScreenLayout = ScreenLayout {
         p("tab.craft.utility", "top"),
         p("btn.craft.clear_spell", "top"),
         p("btn.craft.testbox_reset", "top"),
+        p("btn.craft.combos", "top"),
         p("btn.craft.export", "top"),
         p("btn.craft.import", "top"),
         p("btn.party.open", "top"),
+        p("btn.craft.duel", "top"),
         p("btn.craft.save_back", "top"),
         p("tab.craft.spell.", "left"),
         p("slot.craft.rune.", "left"),
@@ -540,6 +545,7 @@ const EDITOR_GATE_COMPACT: ScreenLayout = ScreenLayout {
         p("canvas.wardrobe.preview", "gate"),
         p("btn.party.open", "gate"),
         p("btn.canvas.exit", "gate"),
+        p("btn.wardrobe.edit", "gate"),
         p("btn.wardrobe.save_back", "gate"),
         p("panel.party.follow", "party_follow"),
         p("btn.party.follow_now", "party_follow"),
@@ -879,6 +885,36 @@ mod tests {
                 unplaced.is_empty(),
                 "{mode:?}: nodes with no region: {unplaced:?}"
             );
+        }
+    }
+
+    #[test]
+    fn editor_party_controls_cannot_push_save_out_of_the_header() {
+        for name in [
+            "badge.party.code",
+            "btn.party.copy_link",
+            "list.party.members",
+        ] {
+            let id = QaId::parse(name).unwrap();
+            assert_eq!(place_screen(&FORGE, &id).region, "books", "{name}");
+            assert_eq!(place_screen(&WARDROBE, &id).region, "slots", "{name}");
+        }
+        for name in [
+            "btn.wardrobe.cancel",
+            "btn.wardrobe.save_back",
+            "btn.party.open",
+        ] {
+            let id = QaId::parse(name).unwrap();
+            assert_eq!(place_screen(&WARDROBE, &id).region, "top", "{name}");
+        }
+        for name in [
+            "btn.craft.save_back",
+            "btn.craft.combos",
+            "btn.craft.duel",
+            "btn.party.open",
+        ] {
+            let id = QaId::parse(name).unwrap();
+            assert_eq!(place_screen(&FORGE, &id).region, "top", "{name}");
         }
     }
 

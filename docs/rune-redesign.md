@@ -27,6 +27,69 @@ Large dots track the lead shot. Small cyan dashes show companions. White corners
 
 A timed shot carries a wick in both the cavern and the arena. Its orange length and ivory tip follow the ticks remaining. The wick keeps burning after landing, stops while paused and disappears on release. Proximity mines have no fixed countdown.
 
+## Try the same runes in two orders
+
+**Try combos** opens a practice page inside Spellcraft. Select A or B to fire
+on fresh ground. Both rows use the same ingredients, angle and power. The
+regular practice cavern handles the flight, trigger and terrain changes.
+Tap inside it to choose another aim point. Reduced Flash waits for an
+explicit cast. Back or Escape leaves the original draft untouched.
+
+| Pair | What to watch |
+| --- | --- |
+| Split the shot | Triple Cast before Bolt and Bomb gives two bolts and one bomb. Moving it after Bolt gives one bolt and three bombs. |
+| Move the fork | Before the carrier, the fork makes three bolts that each carry a bomb. After On Impact, one bolt carries the three bombs. |
+| Raise the ruins | Earth Pillar can launch a bomb from the top of rising crystal, or grow from a bomb crater. |
+| Light the fuse | Move Brimstone Wake across a short fuse to paint lava with the canister or the delayed bomb. |
+
+**Use** names the destination book and spell. Taking a recipe from an
+example changes only that shortcut in the editable book. It preserves the
+other six spells and the Swift choice, even if a preset was selected.
+**Undo combo** restores the prior draft. **Save** commits the edit.
+
+The **Fork** tab groups all multi-shot fans by ray count and shows the spread angle. The ordinary modifier tab
+uses the open-corner mark. A fork shows three prongs.
+
+### Try a spell from your own book
+
+Choose **Combos → My spell**. Row A holds the selected spell, including
+edits you have not saved. Row B offers the same runes in another order.
+Use Previous or Next to cycle B. A five-rune spell has at most 119 other
+orders. Equal runes with the same material count once. Changing a material
+makes them distinct.
+
+Active arrangements come first, with changes in the number or timing of
+shots preferred. A dim glyph marked Idle shows which rune lost its partner.
+The cast count for a trigger applies each time that trigger fires. Try aiming
+inside the cavern once, then tap either row to replay that aim from fresh
+ground. A mixed drill pair keeps its target in the same place.
+
+**Examples** returns to the lesson you left. **Back** restores your draft.
+**Use** changes one shortcut in the named custom book. You can still undo
+that choice before your next edit.
+
+### Inside the practice cavern
+
+The Artificer wears the saved Wardrobe layers. The Focus tracks the same
+upward angle as the flight. A dark observation window sits behind the caster,
+separate from the simulation. The bright stone and crystal edges follow the
+actual cells, including newly exposed surfaces. Bolts, canisters, bombs,
+flasks, constructs and saws have distinct silhouettes. Only one impact
+lights the surroundings at a time. Reduced Flash suppresses that light,
+the impact rings and the target flash.
+
+The cavern artwork in `crates/client/src/ui_view/testbox/stage.rs` is
+original work by GPT-6.3 Astra under MIT OR Apache-2.0.
+
+### Comparing a frame
+
+Set `SPELL_PAIR_FRAMES` to an empty directory and run
+`cargo test -p client pair_courses_fire_the_same_ingredients_in_two_distinct_orders`.
+The test writes eight files named `pair-N-S.rgba`, where N is the zero-based
+pair number and S is 0 for A or 1 for B. Each contains 141 frames of 160 × 120
+RGBA8 pixels. Frame 0 is the launch tick. Subsequent frames are one simulation
+tick apart. Existing files are never overwritten.
+
 ## What it costs
 
 No book budget. No per-spell budget. No mandatory cheap spell. No locked rune palette, promotion, demotion or stripping. Adding a rune changes only this spell. Show the actual wait next to the result, with the arithmetic available on inspection.
@@ -42,6 +105,21 @@ Heavy spells warm up for one turn. If all seven would start locked, the lightest
 ## Release and review
 
 Keep the existing five-plus-two serialized arrays as storage for indices 0–6. Slot numbers carry no power rules. Keep the existing hotkeys and starter ordering so S4 still teaches breaching. Reassess all 28 starter casts. Verify any-slot Apex, idle costs, full heavy loadouts, preview and actual grouped shots, an old-tab refusal, and native/WASM replay parity. Update version gates when semantics change. No migration requirement.
+
+## Painted items
+
+A player can paint an icon for any shortcut at the Anvil. The local editor
+shows that item beside its number. In the match dock the item and the lead
+rune both remain visible. Returning to the editor or handing off the keyboard
+changes the visible set. This pass never sends item artwork to a room.
+
+Export from Spellcraft for a complete book. Unpainted defaults use `rbb2`.
+Painted or non-default items use `rbb3`. These explicit codes carry only
+palette colours referenced by painted item pixels. The import is a draft
+until saved. A damaged item design can be skipped while the valid spells
+still open. Plain recipe imports leave existing artwork in place. Starter
+art edits live for the session and travel with an explicit export or a copy
+of that preset into a custom book.
 
 ## Reading a glyph
 

@@ -36,7 +36,7 @@ pub use anvil::{
     AnvilState, AnvilTool, ItemArt, ItemArtCodeError, decode_item_art_code, encode_item_art_code,
 };
 pub use canvas::{CanvasState, CanvasTool, LevelLinePreview};
-pub use forge::ForgeState;
+pub use forge::{Combo, ForgeState, Ingredient};
 pub use hud::HudState;
 pub use lobby::RoomState;
 pub use party::{FollowPrompt, PartyUiState};
@@ -63,6 +63,8 @@ pub mod keys {
     pub const BOOK_PREFIX: &str = "book.";
     /// `looks.0` … `looks.2`: custom crafted-item looks blobs (`items-spec.md` §4).
     pub const LOOKS_PREFIX: &str = "looks.";
+    /// A local display mask derived from validated books, never a profile field.
+    pub const NEWER_ART: &str = "newer_art";
     /// `map.0` …: saved World Canvas maps.
     pub const MAP_PREFIX: &str = "map.";
     pub const SKIN: &str = "skin";
@@ -161,6 +163,7 @@ impl Modal {
 pub enum Pending {
     Create,
     QuickDuel,
+    CraftDuel,
     Join,
     P2pInvite,
     P2pAnswer,
@@ -230,6 +233,7 @@ pub struct UiModel {
     books: [sim::Spellbook; 3],
     /// Custom crafted-item looks per custom spellbook slot (persisted via `looks.0..2`).
     item_looks: [content::items::ItemLooks; 3],
+    newer_art: [u8; 3],
     /// Per-preset session item looks preview (not persisted).
     preset_looks: [content::items::ItemLooks; 6],
     /// Saved World Canvas maps (persisted).
@@ -290,6 +294,7 @@ impl UiModel {
             import: (DocKind::Spellbook, String::new()),
             return_to: Screen::Title,
             books,
+            newer_art: [0; 3],
             item_looks: core::array::from_fn(|_| content::items::ItemLooks::default_templates()),
             preset_looks: core::array::from_fn(|_| content::items::ItemLooks::default_templates()),
             maps: Vec::new(),
@@ -313,6 +318,7 @@ impl UiModel {
             keys::KEYBINDS.to_owned(),
             keys::SKIN.to_owned(),
             keys::PORTABLE_SETTINGS.to_owned(),
+            keys::NEWER_ART.to_owned(),
         ];
         keys.extend((0..3).map(|i| format!("{}{i}", keys::BOOK_PREFIX)));
         keys.extend((0..3).map(|i| format!("{}{i}", keys::LOOKS_PREFIX)));
@@ -379,6 +385,11 @@ impl UiModel {
     pub fn level_physics_running(&self) -> bool {
         self.canvas.physics
     }
+    /// Committed artwork for a local preview, independent of any unsaved draft.
+    pub fn saved_skin_doc(&self) -> &SkinDoc {
+        &self.skin
+    }
+
     pub fn skin_doc(&self) -> &SkinDoc {
         &self.wardrobe.doc
     }
@@ -677,7 +688,7 @@ impl UiModel {
     fn pending_timed_out(&mut self, p: Pending) -> Vec<UiEffect> {
         self.pending = None;
         match p {
-            Pending::Create | Pending::QuickDuel => self.create_failed(),
+            Pending::Create | Pending::QuickDuel | Pending::CraftDuel => self.create_failed(),
             Pending::Join => self.join_failed(proto::ErrorCode::RoomNotFound),
             Pending::P2pInvite | Pending::P2pAnswer | Pending::P2pAccept => {
                 self.p2p_event(crate::P2pEvent::Failed(crate::P2pError::IceFailed))
@@ -883,6 +894,15 @@ impl UiModel {
         }
     }
 
+    fn local_duel(&mut self, pending: Pending) -> Vec<UiEffect> {
+        self.set_pending(pending);
+        vec![UiEffect::CreateRoom {
+            name: self.profile_name.clone(),
+            mode: sim::MatchMode::Duel,
+            transport: crate::RoomTransport::Local,
+        }]
+    }
+
     fn title_click(&mut self, s: &str) -> Vec<UiEffect> {
         match s {
             "btn.title.quick_duel" => {
@@ -894,12 +914,7 @@ impl UiModel {
                         transport: crate::RoomTransport::Relay,
                     }]
                 } else {
-                    self.set_pending(Pending::QuickDuel);
-                    vec![UiEffect::CreateRoom {
-                        name: self.profile_name.clone(),
-                        mode: sim::MatchMode::Duel,
-                        transport: crate::RoomTransport::Local,
-                    }]
+                    self.local_duel(Pending::QuickDuel)
                 }
             }
             "btn.title.create_room" => {
@@ -1085,8 +1100,15 @@ impl UiModel {
                     None => match self.screen {
                         Screen::Title => return None,
                         Screen::LobbyRoom => ids::BTN_LOBBY_LEAVE,
+                        Screen::Spellcraft if self.combo().is_some() => ids::BTN_COMBO_BACK,
                         Screen::Spellcraft => ids::BTN_CRAFT_SAVE_BACK,
                         Screen::WorldCanvas => ids::BTN_CANVAS_EXIT,
+                        Screen::PixelWardrobe
+                            if self.layout == crate::LayoutMode::Desktop
+                                || self.editing_wardrobe_on_touch() =>
+                        {
+                            ids::BTN_WARDROBE_CANCEL
+                        }
                         Screen::PixelWardrobe => ids::BTN_WARDROBE_SAVE_BACK,
                         Screen::Match { .. } => ids::BTN_HUD_PAUSE,
                         Screen::Replay => ids::BTN_REPLAY_EXIT,
@@ -1127,6 +1149,7 @@ impl UiModel {
             }
             .map(FixedId::id),
             Screen::LobbyRoom => (key == "KeyR").then(|| ids::BTN_LOBBY_TOGGLE_READY.id()),
+            Screen::Spellcraft if self.combo().is_some() => None,
             Screen::Spellcraft => self.forge_key(key),
             Screen::WorldCanvas => self.canvas_key(key),
             Screen::PixelWardrobe => None,
@@ -1136,7 +1159,7 @@ impl UiModel {
     }
 
     fn drag(&mut self, from: &QaId, to: &QaId) -> Vec<UiEffect> {
-        if self.screen == Screen::Spellcraft && self.modals.is_empty() {
+        if self.screen == Screen::Spellcraft && self.modals.is_empty() && self.combo().is_none() {
             self.forge_drag(from, to)
         } else {
             Vec::new()
@@ -1157,7 +1180,9 @@ impl UiModel {
 
     fn loaded(&mut self, key: &str, bytes: Option<&[u8]>) {
         let Some(bytes) = bytes else { return };
-        if key == keys::PORTABLE_SETTINGS {
+        if key == keys::NEWER_ART {
+            self.newer_art = bytes.try_into().unwrap_or_default();
+        } else if key == keys::PORTABLE_SETTINGS {
             if let Some(s) = content::profile::SyncedSettings::from_bytes(bytes) {
                 // Only the seven declared settings can ever come from an imported file.
                 self.settings.master = s.master;
@@ -1636,6 +1661,7 @@ impl UiModel {
                 match self.screen {
                     Screen::Title => self.view_title(&mut v),
                     Screen::LobbyRoom => self.view_lobby(&mut v),
+                    Screen::Spellcraft if self.combo().is_some() => self.view_combos(&mut v),
                     Screen::Spellcraft => {
                         self.view_forge(&mut v);
                         self.view_anvil_entry(&mut v);
@@ -1650,6 +1676,12 @@ impl UiModel {
             }
             Some(m) => {
                 let label = match m {
+                    Modal::Anvil if self.newer_icon(self.anvil.book_sel, self.anvil.slot) => {
+                        "Item Anvil · Newer art hidden. Repainting replaces it."
+                    }
+                    Modal::Anvil if matches!(self.anvil.book_sel, forge::BookSel::Preset(_)) => {
+                        "Preset art · Export the book to keep this icon"
+                    }
                     Modal::ImportCode if self.importing_replay() => "Replays",
                     Modal::ShareCode if self.share.starts_with("rbrp1.") => "Export Replay",
                     _ => modal_label(m),
@@ -1950,6 +1982,8 @@ impl UiModel {
                 "Includes player names, builds, artwork and the arena",
                 format!("{excerpt}… ({} characters)", self.share.len()),
             )
+        } else if self.share.starts_with("rbb3.") {
+            ("Spellbook with item artwork", self.share.clone())
         } else {
             ("Share Code", self.share.clone())
         };

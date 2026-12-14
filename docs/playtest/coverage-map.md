@@ -9,6 +9,15 @@ Owner: PM; every QA unit updates it in its report commit. State as of main `34a8
 
 | Area | Covered by | Notes |
 | :--- | :--- | :--- |
+| Compare your own spell | Suites C and G, UI combo tests and client custom pair test | All 119 alternatives for five distinct runes, repeated materials, idle markers, wrapping at either end, a real three-shot versus four-shot first volley, identical state after re-aim and return, Undo and Back. |
+| Touch Wardrobe | Mobile suites W and G, desktop E and H, and UI model tests | Explicit entry, colour and seven custom swatches, four layers, pose, history, rejection and repair, export, stored skin and discard. Check on physical phones separately. |
+| Damaged profiles and newer art | Profile tests, A/E/G, Anvil tests and `ui-walk.mjs --profile` | Denied reads never enable recovery. Original bytes must round-trip. R1 covers newer headers, both differing stamp fields and same-build corruption. Recheck a late tab write between recovery taps and the per-slot notice for unsupported artwork. |
+| Practice art | client testbox stage and live image tests | Saved costume changes the image without another cast or hash change. Positive and negative vertical aim point the Focus correctly. Six shape masks stay distinct when colour is removed. |
+| Spellcraft with a Party | H, client layout tests, UI-8 | Keep Save & Back and Save + Duel accessible at 1280 × 720. Copy Invite remains accessible while a draft is open. |
+| Anvil art and codes | K, UI forge tests and client Anvil texture tests | Painted code round trip, unused-ink stripping, invalid art, preset cloning and undo, handle reuse, exact equipped book and spell glyphs. Match sharing remains separate. |
+| Save + Duel | C and G, client local duel tests, UI draft validation | Custom and preset launches, selected recipe in the real match and rematch, no carry into ordinary Quick Duel, invalid drafts, Trial Lab and existing rooms. |
+| Powder Mill chain | client post-match highlight regression | Preserve the largest explosion count from the confirmed log on a damage-free round. Damage and self-harm still take priority. |
+| Rune pairs and practice aim | UI forge combo tests, client testbox tests, C/G and `--runes` | Partial drafts and preset undo, matching ingredients, actual opening counts, differing pixels, material output and tap direction. All four forks directly reachable. |
 | Local saves and backup files | Client profile_store tests, A/E/G and `ui-walk.mjs --profile` | Full reload, two tabs, backup preview, merge and confirmed replacement, device data isolation and unavailable storage. [Details](guest-saves-2026-12-14.md). Hardware file picker checks remain. |
 | Determinism, native vs wasm (INV-2) | `ci.sh` seeds 1/7/42 hash trails; golden corpus `tests/replays/*.json` (3 matches: 2× duel, 1× 3-player) | Corpus re-recorded once per SIM_VERSION bump |
 | Sim invariants under bots | `harness` bot matches; C4 100-match soak (`cargo test -p harness --test c4_soak -- --ignored`) | Soak is manual, not in CI |

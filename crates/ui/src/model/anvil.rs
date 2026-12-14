@@ -900,9 +900,58 @@ impl UiModel {
     /// Active [`ItemLooks`] for `sel` (custom or preset preview looks).
     pub fn looks_for_book(&self, sel: BookSel) -> &ItemLooks {
         match sel {
-            BookSel::Custom(i) => &self.item_looks[usize::from(i).min(2)],
+            BookSel::Custom(i) => {
+                let i = usize::from(i).min(2);
+                self.forge.staged_looks[i]
+                    .as_ref()
+                    .unwrap_or(&self.item_looks[i])
+            }
             BookSel::Preset(i) => &self.preset_looks[usize::from(i).min(5)],
         }
+    }
+
+    /// Cosmetics stay local to this editor or the book actually equipped by
+    /// the owner. Matching names alone never associate art with a foreign book.
+    pub fn visible_item_art(&self) -> Option<&ItemLooks> {
+        let active = self.forge.sel;
+        let sel = match self.screen() {
+            super::Screen::Spellcraft if self.combo().is_none() => active,
+            super::Screen::Match { sandbox: true } => active,
+            super::Screen::Match { sandbox: false } => {
+                let room = self.room.as_ref()?;
+                let seat = room.seat?;
+                if self.hud_seat() != Some(seat) {
+                    return None;
+                }
+                let book = room
+                    .lobby
+                    .seats
+                    .get(usize::from(seat.0))?
+                    .spellbook
+                    .as_ref()?;
+                if book == self.forge_preview().0 {
+                    active
+                } else if let Some(i) = self.books.iter().position(|b| b == book) {
+                    BookSel::Custom(i as u8)
+                } else {
+                    BookSel::Preset(self.cat.presets.iter().position(|b| b == book)? as u8)
+                }
+            }
+            _ => return None,
+        };
+        let looks = self.looks_for_book(sel);
+        (!looks.is_default()).then_some(looks)
+    }
+
+    pub(super) fn newer_icon(&self, sel: BookSel, slot: u8) -> bool {
+        let BookSel::Custom(i) = sel else {
+            return false;
+        };
+        slot < sim::SLOTS as u8
+            && self
+                .newer_art
+                .get(usize::from(i))
+                .is_some_and(|mask| mask & (1 << slot) != 0)
     }
 
     /// Entry button on Desktop `screen.spellcraft` (`btn.craft.paint_item`).
@@ -918,7 +967,9 @@ impl UiModel {
         v.put(
             ids::BTN_CRAFT_PAINT_ITEM,
             UiNode::new(Role::Button, "Paint Icon")
-                .val(if painted {
+                .val(if self.newer_icon(self.forge.sel,slot) {
+                    "Newer art hidden".to_string()
+                } else if painted {
                     format!("{kind_name} (Custom)")
                 } else {
                     kind_name.to_owned()
@@ -1134,10 +1185,20 @@ impl UiModel {
             }
         };
         let mut effects = Vec::new();
+        self.forge.item_changed();
         match self.anvil.book_sel {
             BookSel::Custom(i) => {
                 let idx = usize::from(i).min(2);
+                if let Some(draft) = &mut self.forge.staged_looks[idx] {
+                    draft.custom = self.anvil.custom;
+                    draft.items[slot] = look;
+                    self.close(Modal::Anvil);
+                    return effects;
+                }
                 self.item_looks[idx].custom = self.anvil.custom;
+                if look != ItemLook::template(ItemKind::SLOT_DEFAULTS[slot]) {
+                    self.newer_art[idx] &= !(1 << slot);
+                }
                 self.item_looks[idx].items[slot] = look;
                 if let Ok(bytes) = self.item_looks[idx].to_blob() {
                     effects.push(UiEffect::Storage(crate::StorageOp::Save {
@@ -1275,7 +1336,25 @@ impl UiModel {
             ids::BTN_ANVIL_SAVE,
             UiNode::new(
                 Role::Button,
-                format!("Save {} Icon", slot_display_name(a.slot)),
+                if self.newer_icon(a.book_sel, a.slot) {
+                    if a.kind == ItemKind::SLOT_DEFAULTS[usize::from(a.slot)]
+                        && a.pixels == *a.kind.template_pixels()
+                    {
+                        "Keep newer art".into()
+                    } else {
+                        "Replace newer art".into()
+                    }
+                } else {
+                    match a.book_sel {
+                        BookSel::Preset(_) => "Use on preset".to_owned(),
+                        BookSel::Custom(i)
+                            if self.forge.staged_looks[usize::from(i).min(2)].is_some() =>
+                        {
+                            "Apply to draft".to_owned()
+                        }
+                        _ => format!("Save {} Icon", slot_display_name(a.slot)),
+                    }
+                },
             ),
         );
     }
@@ -1466,6 +1545,48 @@ mod tests {
             encode_item_art_code(&bad_kind),
             Err(ItemArtCodeError::InvalidArt)
         );
+    }
+
+    #[test]
+    fn newer_template_is_marked_only_on_its_slot_until_repainted() {
+        let mut sh = HeadlessShell::stub();
+        sh.act(UiAction::Loaded {
+            key: crate::model::keys::NEWER_ART.into(),
+            bytes: Some(vec![2, 0, 0]),
+        });
+        sh.act(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        assert!(!sh.model.newer_icon(BookSel::Custom(0), 0));
+        assert!(!sh.model.newer_icon(BookSel::Preset(0), 1));
+        sh.act(UiAction::Click(ids::TAB_CRAFT_SPELL.at(1).unwrap()));
+        assert_eq!(
+            sh.snapshot().nodes[&ids::BTN_CRAFT_PAINT_ITEM.id()]
+                .value
+                .as_deref(),
+            Some("Newer art hidden")
+        );
+        sh.act(UiAction::Click(ids::BTN_CRAFT_PAINT_ITEM.id()));
+        assert!(
+            sh.snapshot().nodes[&ids::MODAL_ANVIL.id()]
+                .label
+                .contains("Newer art hidden")
+        );
+        assert_eq!(
+            sh.snapshot().nodes[&ids::BTN_ANVIL_SAVE.id()].label,
+            "Keep newer art"
+        );
+        sh.act(UiAction::Click(ids::BTN_ANVIL_SAVE.id()));
+        assert!(sh.model.newer_icon(BookSel::Custom(0), 1));
+        sh.act(UiAction::Click(ids::BTN_CRAFT_PAINT_ITEM.id()));
+        sh.act(UiAction::Select {
+            id: ids::SELECT_ANVIL_TEMPLATE.id(),
+            option: ItemKind::Brooch.display_name().to_owned(),
+        });
+        assert_eq!(
+            sh.snapshot().nodes[&ids::BTN_ANVIL_SAVE.id()].label,
+            "Replace newer art"
+        );
+        sh.act(UiAction::Click(ids::BTN_ANVIL_SAVE.id()));
+        assert!(!sh.model.newer_icon(BookSel::Custom(0), 1));
     }
 
     #[test]

@@ -285,9 +285,9 @@ fn build_catalog() -> Result<Catalog, String> {
     Ok(c)
 }
 
-/// The post-match highlight line: the heaviest hand; else whoever hurt themselves most (≥ 20);
-/// else cold feet.
-fn highlight(rows: &[PostMatchRow]) -> String {
+/// Give real damage and self-owns priority. Even a miss can light the
+/// arena, so use the rollback-corrected cast log before declaring a quiet round.
+fn highlight(rows: &[PostMatchRow], casts: &[ui::CastLogEntry]) -> String {
     let landed = |r: &PostMatchRow| r.damage_dealt + r.env_damage;
     if let Some(r) = rows
         .iter()
@@ -296,18 +296,26 @@ fn highlight(rows: &[PostMatchRow]) -> String {
     {
         return format!("Heaviest Hand: {} · {} damage", r.name, landed(r));
     }
-    rows.iter()
+    if let Some(r) = rows
+        .iter()
         .max_by_key(|r| r.self_damage)
         .filter(|r| r.self_damage >= 20)
-        .map_or_else(
-            || "Cold Feet: nobody landed a blow".into(),
-            |r| {
-                format!(
-                    "Own Worst Enemy: {} — {} self-damage",
-                    r.name, r.self_damage
-                )
-            },
-        )
+    {
+        return format!(
+            "Own Worst Enemy: {} — {} self-damage",
+            r.name, r.self_damage
+        );
+    }
+    // The recorder counts explosions following a cast. Other material
+    // reactions can contribute, so this describes timing without assigning KOs.
+    if let Some(cast) = casts
+        .iter()
+        .max_by_key(|c| c.chain)
+        .filter(|c| c.chain >= 3)
+    {
+        return format!("{} blasts after {}", cast.chain, cast.spell_name);
+    }
+    "Cold Feet: nobody landed a blow".into()
 }
 
 /// Maximum cached custom level blobs kept per client session for lobby upload & rematch.
@@ -2266,7 +2274,7 @@ impl Net {
             })
             .collect();
         let has_replay = self.recorded_start.borrow().is_some();
-        let highlight = Some(highlight(&rows));
+        let highlight = Some(highlight(&rows, &cast_log));
         Some(PostMatchFacts {
             outcome,
             rows,
@@ -4125,7 +4133,7 @@ mod tests {
             self_damage,
             kos: 0,
         };
-        let h = |rows: &[PostMatchRow]| highlight(rows);
+        let h = |rows: &[PostMatchRow]| highlight(rows, &[]);
         assert_eq!(
             h(&[row("Ash", 30, 50), row("Bo", 0, 0)]),
             "Heaviest Hand: Ash · 30 damage"
@@ -4138,6 +4146,45 @@ mod tests {
             h(&[row("Ash", 0, 19), row("Bo", 0, 0)]),
             "Cold Feet: nobody landed a blow"
         );
+    }
+
+    #[test]
+    fn the_powder_mill_highlight_respects_a_damage_free_chain() {
+        let mut rows = [PostMatchRow {
+            name: "Ash".into(),
+            team: sim::TeamId(0),
+            survived_ticks: 800,
+            damage_dealt: 0,
+            env_damage: 0,
+            self_damage: 0,
+            kos: 0,
+        }];
+        let cast = |chain, name: &str| ui::CastLogEntry {
+            tick: 487,
+            round: 1,
+            turn: 2,
+            seat: sim::SeatId(0),
+            caster: "Ash".into(),
+            slot: 0,
+            spell_name: name.to_owned(),
+            rune_chain: "".into(),
+            damage: 0,
+            chain,
+            knockouts: 0,
+            is_ultimate: false,
+            is_local: true,
+        };
+        assert!(highlight(&rows, &[cast(2, "Spark Bolt")]).starts_with("Cold Feet"));
+        let log = [
+            cast(3, "First spark"),
+            cast(164, "Ember Dart"),
+            cast(42, "Last spark"),
+        ];
+        assert_eq!(highlight(&rows, &log), "164 blasts after Ember Dart");
+        rows[0].self_damage = 40;
+        assert!(highlight(&rows, &log).contains("40 self-damage"));
+        rows[0].damage_dealt = 60;
+        assert!(highlight(&rows, &log).contains("60 damage"));
     }
 
     #[test]
@@ -5144,6 +5191,99 @@ mod tests {
     }
 
     #[test]
+    fn spellcraft_duel_equips_the_saved_order_for_the_local_human_only() {
+        let mut c = Core::with_mode(Mode::Real);
+        for id in [
+            "btn.title.spellcraft",
+            "tab.craft.custom.1",
+            "btn.craft.combos",
+            "btn.combo.b",
+            "btn.combo.use",
+        ] {
+            click(&mut c, id);
+        }
+        c.act(UiAction::Type {
+            id: QaId::parse("input.craft.book_name").unwrap(),
+            text: "Nightbird".into(),
+        });
+        let wanted = c.shell.model.forge_preview().0.clone();
+        assert_eq!(wanted.name, "Nightbird");
+        assert_eq!(wanted.spells[0].0.len(), 3);
+        click(&mut c, "btn.craft.duel");
+        c.tick(16);
+        assert_eq!(screen(&c), "screen.lobby_room");
+        let room = c.shell.model.room().unwrap();
+        assert!(room.quick && !room.lobby.started);
+        assert_eq!(room.lobby.seats[1].kind, SeatKind::Bot(BotKind::Easy));
+        assert_eq!(room.lobby.seats[0].spellbook.as_ref(), Some(&wanted));
+        assert!(!room.lobby.seats[0].ready);
+        assert_eq!(c.shell.model.custom_books()[1], wanted);
+        assert!(c.shell.effects.iter().any(|effect| matches!(
+            effect,
+            ui::UiEffect::CreateRoom {
+                transport: ui::RoomTransport::Local,
+                ..
+            }
+        )));
+        assert!(!c.shell.effects.iter().any(|effect| matches!(
+            effect,
+            ui::UiEffect::CreateRoom {
+                transport: ui::RoomTransport::Relay,
+                ..
+            }
+        )));
+        click(&mut c, "btn.lobby.toggle_ready");
+        click(&mut c, "btn.lobby.start_match");
+        c.tick(16);
+        assert!(match_running());
+        let books = with_net(|n| n.books()).unwrap();
+        assert_eq!(books[0], wanted);
+        assert_ne!(books[1], wanted);
+        click(&mut c, "btn.hud.pause");
+        click(&mut c, "btn.pause.forfeit");
+        click(&mut c, "btn.forfeit.confirm");
+        c.tick(16);
+        click(&mut c, "btn.post.rematch");
+        c.tick(16);
+        assert!(match_running());
+        assert_eq!(with_net(|n| n.books()).unwrap()[0], wanted);
+    }
+
+    #[test]
+    fn ordinary_duel_is_unaffected_when_a_preset_duel_closes() {
+        let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "btn.title.spellcraft");
+        click(&mut c, "tab.craft.preset.1");
+        let preset = c.shell.model.forge_preview().0.clone();
+        click(&mut c, "btn.craft.duel");
+        c.tick(16);
+        assert_eq!(
+            c.shell.model.room().unwrap().lobby.seats[0]
+                .spellbook
+                .as_ref(),
+            Some(&preset)
+        );
+        click(&mut c, "btn.lobby.open_craft");
+        assert!(
+            !c.shell
+                .snapshot()
+                .nodes
+                .contains_key(&ui::ids::BTN_CRAFT_DUEL.id())
+        );
+        click(&mut c, "btn.craft.save_back");
+        click(&mut c, "btn.lobby.leave");
+        c.tick(16);
+        click(&mut c, "btn.title.quick_duel");
+        c.tick(16);
+        assert_ne!(
+            c.shell.model.room().unwrap().lobby.seats[0]
+                .spellbook
+                .as_ref(),
+            Some(&preset)
+        );
+    }
+
+    #[test]
     fn local_quick_duel_rematch_starts_fresh_match_in_one_click() {
         // MF-P1-3 regression: Quick Duel with custom rules (Unlimited timer) & non-default map
         // (Gallows Bridges) -> forfeit -> 1 click on btn.post.rematch immediately launches a fresh
@@ -5715,7 +5855,7 @@ mod tests {
         assert_eq!(m.stats[1].env, 120);
         assert_eq!(m.stats[1].kos, 1);
         assert_eq!(m.stats[0].out_at, Some(240));
-        let hl = highlight(&rows_of(&m, 240));
+        let hl = highlight(&rows_of(&m, 240), &[]);
         assert!(
             !hl.contains("Cold Feet") && hl.contains("Easy Bot") && hl.contains("120"),
             "chain-blast KO must celebrate the killer, got: {hl}"
@@ -5759,7 +5899,7 @@ mod tests {
         assert_eq!(m.stats[0].dealt, 35);
         assert_eq!(m.stats[0].env, 85);
         assert_eq!(m.stats[0].kos, 1);
-        let hl = highlight(&rows_of(&m, 600));
+        let hl = highlight(&rows_of(&m, 600), &[]);
         assert_eq!(hl, "Heaviest Hand: Player · 120 damage");
 
         // (c) Self-plunge into Rising Lava Tide with zero prior opponent hits -> self_dmg (not Cold Feet).
@@ -5785,7 +5925,7 @@ mod tests {
         apply_match_events(&mut m, &ev, &seat_map, Some(0), 700);
         assert_eq!(m.stats[0].self_dmg, 120);
         assert_eq!(m.stats[1].kos, 0);
-        let hl = highlight(&rows_of(&m, 700));
+        let hl = highlight(&rows_of(&m, 700), &[]);
         assert!(
             !hl.contains("Cold Feet") && hl.contains("120 self-damage"),
             "lava self-plunge must not report Cold Feet, got: {hl}"
@@ -5807,7 +5947,7 @@ mod tests {
         assert_eq!(m.stats[0].env, 120);
         assert_eq!(m.stats[0].kos, 1);
         assert_eq!(
-            highlight(&rows_of(&m, 300)),
+            highlight(&rows_of(&m, 300), &[]),
             "Heaviest Hand: Player · 120 damage"
         );
     }

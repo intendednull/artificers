@@ -10,6 +10,8 @@ enum Page {
     Home,
     Preview(String),
     Confirm,
+    Recovery,
+    ConfirmFresh,
     Library {
         entry: String,
         action: String,
@@ -25,6 +27,8 @@ pub(super) struct Panel {
     counts: String,
     message: String,
     spare: bool,
+    recoverable: bool,
+    allow_fresh: bool,
     files: bool,
 }
 
@@ -85,6 +89,19 @@ impl UiModel {
             }
             "btn.profile.export" => Op::Export,
             "btn.profile.import" => Op::Pick,
+            "btn.profile.recovery" => {
+                p.page = Page::Recovery;
+                return vec![];
+            }
+            "btn.profile.download_original" => Op::DownloadOriginal,
+            "btn.profile.start_fresh" if p.allow_fresh => {
+                p.page = Page::ConfirmFresh;
+                return vec![];
+            }
+            "btn.profile.confirm_fresh" if p.allow_fresh => {
+                p.page = Page::Home;
+                Op::Recover
+            }
             "btn.profile.library" => Op::Browse(0),
             "btn.profile.prev" => Op::Browse(-1),
             "btn.profile.next" => Op::Browse(1),
@@ -119,11 +136,22 @@ impl UiModel {
                 state,
                 counts,
                 spare,
+                recoverable,
+                allow_fresh,
                 files,
             } => {
                 self.profile.state = state;
                 self.profile.counts = counts;
                 self.profile.spare = spare;
+                self.profile.recoverable = recoverable;
+                self.profile.allow_fresh = allow_fresh;
+                if !allow_fresh && matches!(self.profile.page, Page::ConfirmFresh) {
+                    self.profile.page = Page::Recovery;
+                }
+                if !recoverable && matches!(self.profile.page, Page::Recovery | Page::ConfirmFresh)
+                {
+                    self.profile.page = Page::Home;
+                }
                 self.profile.files = files;
             }
             Event::Notice(text) => {
@@ -146,6 +174,7 @@ impl UiModel {
                 self.wardrobe = defaults.wardrobe;
                 self.books = defaults.books;
                 self.item_looks = defaults.item_looks;
+                self.newer_art = defaults.newer_art;
                 self.forge = defaults.forge;
                 self.anvil = defaults.anvil;
                 self.maps.clear();
@@ -178,6 +207,9 @@ impl UiModel {
                     v.put(ids::BTN_PROFILE_EXPORT, button("Save backup"));
                     v.put(ids::BTN_PROFILE_IMPORT, button("Open backup"));
                 }
+                if p.recoverable {
+                    v.put(ids::BTN_PROFILE_RECOVERY, button("Recovery"));
+                }
                 if p.spare {
                     v.put(ids::BTN_PROFILE_LIBRARY, button("Extra copies"));
                 }
@@ -185,6 +217,36 @@ impl UiModel {
                     p.state.as_str(),
                     p.counts.as_str(),
                     "Backups include your name, art and epitaph. Keep them private.",
+                )
+            }
+            Page::Recovery => {
+                v.put(
+                    ids::BTN_PROFILE_DOWNLOAD_ORIGINAL,
+                    button("Download original").sel(true),
+                );
+                v.put(ids::BTN_PROFILE_CANCEL, button("Cancel"));
+                if p.allow_fresh {
+                    v.put(ids::BTN_PROFILE_START_FRESH, button("Start fresh…"));
+                    (
+                        "Unreadable save",
+                        "The original is still here.",
+                        "You can keep a private copy before starting fresh.",
+                    )
+                } else {
+                    (
+                        "Reload to update",
+                        "Your save is still here.",
+                        "Another version wrote this save. This tab can download a private copy.",
+                    )
+                }
+            }
+            Page::ConfirmFresh => {
+                v.put(ids::BTN_PROFILE_CONFIRM_FRESH, button("Replace original"));
+                v.put(ids::BTN_PROFILE_CANCEL, button("Cancel").sel(true));
+                (
+                    "Replace the unreadable save?",
+                    p.counts.as_str(),
+                    "Only this session will remain on this device. This cannot be undone.",
                 )
             }
             Page::Preview(report) => {

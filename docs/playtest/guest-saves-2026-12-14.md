@@ -27,6 +27,31 @@ creations and lets you set your default player name for new rooms.
 - **Session only** means a reload can lose changes. Download a backup before
   leaving. Browser data can be cleared or evicted, even after a successful save.
 
+## If an existing save is unreadable
+
+**Recovery** appears only after the browser successfully reads a bounded
+record that cannot be opened without loss. Use **Download original** for
+a private, byte-for-byte copy. This uses a direct binary download. If the file
+came from a newer version, keep it for that version. A backup from earlier
+can be opened into the temporary session before starting fresh.
+
+A save that validates in full stays editable after a build update. The next
+write records the current build stamp and preserves the original items.
+A newer file format, or a partial read from a different build, shows
+**Reload to update** and offers only the original download. A partial read with
+this build's exact stamp, a failed checksum, a truncated file or other
+unrecognizable data can still be recovered.
+
+**Start fresh** shows the current session counts and a separate confirmation
+across the panel. Confirming replaces the unreadable record with the current
+session. It compares both the original bytes and the revision inside one
+transaction. If either changed, the other tab keeps its save. A failed or
+timed-out database read never enables this action.
+
+The Anvil marks a newer item design before showing its default substitute.
+An unchanged save retains the newer pixels. The button explicitly says
+**Replace newer art** once a different design is ready.
+
 ## Storage and review scope
 
 The browser adapter uses IndexedDB database `artificer-workshop`, store `kv`.
@@ -36,6 +61,7 @@ leaves the stored bytes alone. The write timer waits 500 ms after a change and
 also flushes on hide or exit. Abrupt termination can still interrupt a write.
 
 Each write compares revisions inside a single read-write transaction.
+The optional persistence request runs only during a creation gesture.
 A mismatch pauses the writer. Rust validates both copies and uses the last
 successful revision as the base for a three-way merge. The write retries
 against the newer revision. A tab never replaces a live editor draft in place.
@@ -70,4 +96,5 @@ before claiming device coverage.
 - `node scripts/ui-walk.mjs --profile` runs against a temporary browser profile
   on a local origin. Also run with `--mobile --size 800x360`. The test uses a real
   browser reload, two documents, an actual download and file picker, oversized
-  and damaged input and a boot with storage denied. It never uses a live room.
+  and damaged input, storage denial, original-byte recovery, an intervening
+  edit with an unchanged revision and a confirmed fresh start. It never uses a live room.

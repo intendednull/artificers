@@ -1,0 +1,650 @@
+//! A reversible comparison of two casts. Each pair is one bag of runes
+//! and two orders. The actual spellbook and its edit history stay untouched
+//! while the player auditions the examples.
+use super::*;
+use sim::SpellRef;
+
+#[derive(Clone, Copy, Debug)]
+struct ExampleRune {
+    id: &'static str,
+    material: Option<&'static str>,
+}
+
+const fn rune(id: &'static str) -> ExampleRune {
+    ExampleRune { id, material: None }
+}
+
+const BOLT: ExampleRune = rune("spark_bolt");
+const BOMB: ExampleRune = rune("lobbed_bomb");
+const FAN: ExampleRune = rune("triple_cast");
+const HIT: ExampleRune = rune("on_impact");
+const FUSE: ExampleRune = rune("short_fuse");
+const VESSEL: ExampleRune = rune("canister");
+const WALL: ExampleRune = ExampleRune {
+    id: "earth_pillar",
+    material: Some("Crystal"),
+};
+const LAVA: ExampleRune = ExampleRune {
+    id: "brimstone_wake",
+    material: Some("Lava"),
+};
+
+#[derive(Clone, Copy, Debug)]
+struct Example {
+    title: &'static str,
+    rule: &'static str,
+    /// Elevation in degrees and power in percent. Both casts in a pair
+    /// start at this exact setting, including when the first shot changes.
+    launch: (u8, u8),
+    result: [&'static str; 2],
+    recipes: [&'static [ExampleRune]; 2],
+}
+
+const PAIRS: &[Example] = &[
+    Example {
+        title: "Split the shot",
+        launch: (4, 92),
+        rule: "Triple Cast repeats the shots on its right to fill the fan.",
+        result: [
+            "Two bolts and a bomb share the fan.",
+            "One bolt flies beside three bombs.",
+        ],
+        recipes: [&[FAN, BOLT, BOMB], &[BOLT, FAN, BOMB]],
+    },
+    Example {
+        title: "Move the fork",
+        launch: (1, 92),
+        rule: "Each carrier releases its payload where it hits.",
+        result: [
+            "Three bolts each carry a bomb.",
+            "One bolt carries a three-bomb fan.",
+        ],
+        recipes: [&[FAN, BOLT, HIT, BOMB], &[BOLT, HIT, FAN, BOMB]],
+    },
+    Example {
+        title: "Raise the ruins",
+        launch: (1, 90),
+        rule: "Earth Pillar raises a wall of crystal. Try it first or last.",
+        result: [
+            "Grow crystal, then launch a bomb.",
+            "Blast a crater, then grow crystal.",
+        ],
+        recipes: [&[WALL, HIT, BOMB], &[BOMB, HIT, WALL]],
+    },
+    Example {
+        title: "Light the fuse",
+        launch: (49, 88),
+        rule: "Brimstone Wake coats the next shot in lava. The fuse lasts 0.5s.",
+        result: [
+            "Trail lava with the canister.",
+            "Trail lava with the delayed bomb.",
+        ],
+        recipes: [&[LAVA, VESSEL, FUSE, BOMB], &[VESSEL, FUSE, LAVA, BOMB]],
+    },
+];
+
+impl Example {
+    fn resolve(&self, t: &sim::Tables, choice: usize) -> Option<SpellRef> {
+        self.recipes
+            .get(choice)?
+            .iter()
+            .map(|r| {
+                let (index, m) = t.modules.iter().enumerate().find(|(_, m)| m.id == r.id)?;
+                let material = match r.material {
+                    Some(name) => Some(
+                        m.materials
+                            .iter()
+                            .copied()
+                            .find(|&mat| t.mat(mat).is_some_and(|p| p.name == name))?,
+                    ),
+                    None => None,
+                };
+                Some(ModuleRef {
+                    module: u8::try_from(index).ok()?,
+                    material,
+                })
+            })
+            .collect::<Option<Vec<_>>>()
+            .map(SpellRef)
+    }
+}
+
+/// Immutable display built once when a row changes, from the very spells
+/// installed in the testbox. The editor never runs simulated casts to rank orders.
+#[derive(Clone, Debug)]
+pub struct Ingredient {
+    pub id: String,
+    pub material: Option<String>,
+    pub label: String,
+    pub idle: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Combo {
+    pub title: String,
+    pub rule: String,
+    pub launch: (u8, u8),
+    pub recipes: [Vec<Ingredient>; 2],
+    pub personal: bool,
+    result: [String; 2],
+}
+
+fn glyphs(t: &sim::Tables, spell: &SpellRef) -> Vec<Ingredient> {
+    let targets = sim::rune_targets(t, &spell.0);
+    spell
+        .0
+        .iter()
+        .zip(targets)
+        .filter_map(|(r, target)| {
+            let m = t.modules.get(usize::from(r.module))?;
+            Some(Ingredient {
+                id: m.id.clone(),
+                material: r.material.and_then(|id| t.mat(id)).map(|m| m.name.clone()),
+                label: crate::human_id(&m.id),
+                idle: target.is_none(),
+            })
+        })
+        .collect()
+}
+
+fn can_compare(t: &sim::Tables, spell: &SpellRef) -> bool {
+    (2..=SPELL_MAX_MODULES).contains(&spell.0.len())
+        && spell.0.windows(2).any(|pair| pair[0] != pair[1])
+        && spell.0.iter().any(|r| {
+            t.modules
+                .get(usize::from(r.module))
+                .is_some_and(|m| matches!(m.kind, ModuleKind::Delivery(_)))
+        })
+}
+
+/// At most 5! - 1 = 119 alternatives. Skip equal runes on each recursion
+/// level, but keep two copies carrying different materials distinct.
+fn variations(t: &sim::Tables, source: &SpellRef) -> Vec<SpellRef> {
+    if !can_compare(t, source) {
+        return Vec::new();
+    }
+    fn visit(i: usize, rail: &mut [ModuleRef], out: &mut Vec<SpellRef>) {
+        if i == rail.len() {
+            out.push(SpellRef(rail.to_vec()));
+            return;
+        }
+        for j in i..rail.len() {
+            if rail[i..j].contains(&rail[j]) {
+                continue;
+            }
+            rail.swap(i, j);
+            visit(i + 1, rail, out);
+            rail.swap(i, j);
+        }
+    }
+    let mut orders = Vec::new();
+    visit(0, &mut source.0.clone(), &mut orders);
+    orders.retain(|s| s != source);
+    // Put an active, visibly different cast near the original first. Every
+    // arrangement remains accessible, including the interesting idle cases.
+    let first = cadence(t, source);
+    orders.sort_by_cached_key(|s| {
+        let idle = sim::rune_targets(t, &s.0)
+            .iter()
+            .take(s.0.len())
+            .filter(|target| target.is_none())
+            .count();
+        let moved = source.0.iter().zip(&s.0).filter(|(a, b)| a != b).count();
+        (idle, cadence(t, s) == first, moved)
+    });
+    orders
+}
+
+/// Use the same group boundaries and per-activation counts as the spell
+/// interpreter. These are potential releases, never promises of impacts.
+fn cadence(t: &sim::Tables, spell: &SpellRef) -> String {
+    use sim::tables::TriggerKind;
+    let targets = sim::rune_targets(t, &spell.0);
+    let counts = sim::spell_shot_counts(t, &spell.0);
+    let mut stages = vec![("now", 0_u16)];
+    let mut idle = 0;
+    for (i, r) in spell.0.iter().enumerate().take(SPELL_MAX_MODULES) {
+        if targets[i].is_none() {
+            idle += 1;
+            continue;
+        }
+        let Some(m) = t.modules.get(usize::from(r.module)) else {
+            continue;
+        };
+        if let ModuleKind::Trigger(kind) = m.kind {
+            let when = match kind {
+                TriggerKind::OnImpact => "per impact",
+                TriggerKind::OnBounce => "per bounce",
+                TriggerKind::Apex => "at peak",
+                TriggerKind::Timer { ticks: 30 } => "after 0.5s",
+                TriggerKind::Timer { ticks: 90 } => "after 1.5s",
+                TriggerKind::Timer { .. } => "on timer",
+            };
+            stages.push((when, 0));
+        } else if let Some((_, count)) = stages.last_mut() {
+            *count += u16::from(counts[i]);
+        }
+    }
+    let mut parts: Vec<_> = stages
+        .iter()
+        .map(|(when, n)| format!("{n} {when}"))
+        .collect();
+    if idle > 0 {
+        parts.push(format!("{idle} idle"));
+    }
+    parts.join(" · ")
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Trial {
+    pair: usize,
+    pick: usize,
+    spells: [SpellRef; 2],
+    book: Spellbook,
+    display: Combo,
+    // Only allocated when the player asks to compare their current spell.
+    personal: Option<Orders>,
+}
+
+#[derive(Clone, Debug)]
+struct Orders {
+    variants: Vec<SpellRef>,
+    cursor: usize,
+}
+
+impl Trial {
+    fn build(t: &sim::Tables, slot: u8, pair: usize) -> Option<Self> {
+        let demo = PAIRS.get(pair)?;
+        let spells = [demo.resolve(t, 0)?, demo.resolve(t, 1)?];
+        let mut book = t.default_spellbook.clone();
+        // Reject stale examples instead of guessing at renamed ingredients.
+        for spell in spells.iter().rev() {
+            *book.slot_mut(slot)?.0 = spell.clone();
+            sim::validate_spellbook(t, &book).ok()?;
+        }
+        let display = Combo {
+            title: demo.title.into(),
+            rule: demo.rule.into(),
+            launch: demo.launch,
+            recipes: spells.each_ref().map(|s| glyphs(t, s)),
+            result: demo.result.map(str::to_owned),
+            personal: false,
+        };
+        Some(Self {
+            pair,
+            pick: 0,
+            spells,
+            book,
+            display,
+            personal: None,
+        })
+    }
+
+    fn compare(&mut self, t: &sim::Tables, slot: u8, original: &SpellRef) {
+        let variants = variations(t, original);
+        if variants.is_empty() {
+            return;
+        }
+        self.spells[0] = original.clone();
+        self.display.recipes[0] = glyphs(t, original);
+        self.display.result[0] = cadence(t, original);
+        self.display.personal = true;
+        self.display.rule = "A keeps your spell. Flip through orders for B.".into();
+        self.display.launch = (4, 90);
+        self.personal = Some(Orders {
+            variants,
+            cursor: 0,
+        });
+        self.change_order(t, slot, 0);
+    }
+
+    fn change_order(&mut self, t: &sim::Tables, slot: u8, by: isize) {
+        let Some(orders) = self.personal.as_mut() else {
+            return;
+        };
+        let n = orders.variants.len();
+        orders.cursor = (orders.cursor as isize + by).rem_euclid(n as isize) as usize;
+        let b = &orders.variants[orders.cursor];
+        self.spells[1] = b.clone();
+        self.display.recipes[1] = glyphs(t, b);
+        self.display.result[1] = cadence(t, b);
+        self.display.title = format!("Spell {} · {} / {n}", slot + 1, orders.cursor + 1);
+        self.pick = 1;
+        if let Some((spell, _)) = self.book.slot_mut(slot) {
+            *spell = b.clone();
+        }
+    }
+
+    pub(super) fn book(&self) -> &Spellbook {
+        &self.book
+    }
+}
+
+impl UiModel {
+    pub fn combo(&self) -> Option<&Combo> {
+        self.forge.trial.as_ref().map(|t| &t.display)
+    }
+
+    fn toggle_mine(&mut self) {
+        let Some(trial) = &self.forge.trial else {
+            return;
+        };
+        let slot = self.forge.spell;
+        if trial.personal.is_some() {
+            self.forge.trial = Trial::build(&self.cat.tables, slot, trial.pair);
+        } else if let Some((original, _)) = self.book_on_rail().slot(slot) {
+            let original = original.clone();
+            if let Some(t) = self.forge.trial.as_mut() {
+                t.compare(&self.cat.tables, slot, &original);
+            }
+        }
+        self.forge.testbox_readout = None;
+    }
+
+    fn next_combo(&mut self, dir: isize) {
+        if let Some(t) = self.forge.trial.as_mut()
+            && t.personal.is_some()
+        {
+            t.change_order(&self.cat.tables, self.forge.spell, dir);
+            self.forge.testbox_readout = None;
+            return;
+        }
+        let start = self.forge.trial.as_ref().map_or(-1, |x| x.pair as isize);
+        for k in 1..=PAIRS.len() {
+            let index = (start + dir * k as isize).rem_euclid(PAIRS.len() as isize) as usize;
+            if let Some(trial) = Trial::build(&self.cat.tables, self.forge.spell, index) {
+                self.forge.trial = Some(trial);
+                self.forge.testbox_readout = None;
+                return;
+            }
+        }
+    }
+
+    fn use_combo(&mut self) {
+        let Some(trial) = self.forge.trial.take() else {
+            return;
+        };
+        let f = &mut self.forge;
+        let custom = f.last_custom;
+        let i = usize::from(custom);
+        let Some(book) = f.work.as_mut().and_then(|work| work.get_mut(i)) else {
+            return;
+        };
+        // A preset may be open. Only change the chosen custom shortcut, never
+        // copy the other six preset spells over a player's draft.
+        let old = ClearSnapshot {
+            selection: f.sel,
+            custom,
+            spell: f.spell,
+            book: book.clone(),
+            dirty: f.dirty[i],
+            art: f.staged_looks[i].clone(),
+            combo: true,
+        };
+        let Some((selected, _)) = book.slot_mut(f.spell) else {
+            return;
+        };
+        *selected = trial.spells[trial.pick].clone();
+        f.slot = None;
+        f.sel = BookSel::Custom(custom);
+        f.dirty[i] = true;
+        f.util_open = false;
+        f.undo_clear = Some(old);
+        f.testbox_readout = None;
+    }
+
+    pub(super) fn combo_click(&mut self, id: &str) -> Vec<UiEffect> {
+        match id {
+            "btn.craft.combos" | "btn.combo.next" => self.next_combo(1),
+            "btn.combo.prev" => self.next_combo(-1),
+            "btn.combo.mine" => self.toggle_mine(),
+            "btn.combo.back" | "btn.combo.use" => {
+                if id == "btn.combo.use" {
+                    self.use_combo();
+                }
+                self.forge.trial = None;
+                self.forge.testbox_readout = None;
+                let op = if id == "btn.combo.use" {
+                    TestboxOp::Adopt
+                } else {
+                    TestboxOp::Reset
+                };
+                return vec![UiEffect::Testbox(op)];
+            }
+            "btn.combo.a" | "btn.combo.b" => {
+                let f = &mut self.forge;
+                if let Some(t) = &mut f.trial {
+                    t.pick = usize::from(id == "btn.combo.b");
+                    if let Some((s, _)) = t.book.slot_mut(f.spell) {
+                        *s = t.spells[t.pick].clone();
+                    }
+                    f.testbox_readout = None;
+                    // An explicit tap always fires, including the active row.
+                    return vec![UiEffect::Testbox(TestboxOp::Retry)];
+                }
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    pub(in crate::model) fn view_combos(&self, v: &mut View) {
+        let Some(t) = &self.forge.trial else { return };
+        let pair = &t.display;
+        let button = |label: &str| UiNode::new(Role::Button, label);
+        v.put(ids::BTN_COMBO_BACK, button("Back"));
+        let available = self
+            .book_on_rail()
+            .slot(self.forge.spell)
+            .is_some_and(|(s, _)| can_compare(&self.cat.tables, s));
+        let mode = if pair.personal {
+            "Examples"
+        } else if available {
+            "My spell"
+        } else {
+            "Need 2 runes"
+        };
+        v.put(
+            ids::BTN_COMBO_MINE,
+            button(mode)
+                .on(available || pair.personal)
+                .tip("Include a shot and a different rune to try new orders for your spell."),
+        );
+        let can_step = t.personal.as_ref().is_none_or(|o| o.variants.len() > 1);
+        v.put(
+            ids::BTN_COMBO_PREV,
+            button(if pair.personal { "Prev" } else { "Previous" }).on(can_step),
+        );
+        v.put(ids::BTN_COMBO_NEXT, button("Next").on(can_step));
+        let use_label = format!(
+            "Use {} in Book {} · Spell {}",
+            if t.pick == 0 { "A" } else { "B" },
+            self.forge.last_custom + 1,
+            self.forge.spell + 1
+        );
+        v.put(
+            ids::BTN_COMBO_USE,
+            button(&use_label)
+                .tip("Replace just this shortcut. Undo in Spellcraft, or save to keep it."),
+        );
+        v.put(
+            ids::READOUT_COMBO_RULE,
+            UiNode::new(Role::Readout, pair.title.clone()).val(&pair.rule),
+        );
+        for (i, id) in [ids::BTN_COMBO_A, ids::BTN_COMBO_B].into_iter().enumerate() {
+            let rail = &t.spells[i].0;
+            let weight = sim::spell_weight(&self.cat.tables, rail);
+            let wait = wait_label(weight);
+            v.put(
+                id,
+                button(&pair.result[i])
+                    .tip(cast_summary(
+                        &self.cat.tables,
+                        rail,
+                        &sim::rune_targets(&self.cat.tables, rail),
+                    ))
+                    .sel(t.pick == i)
+                    .val(format!(
+                        "{}Weight {weight} · {wait}",
+                        if sim::is_ultimate(weight) {
+                            "Ultimate · "
+                        } else {
+                            ""
+                        }
+                    )),
+            );
+        }
+        v.put(
+            ids::CANVAS_CRAFT_TESTBOX,
+            UiNode::new(Role::Canvas, "Practice").val(
+                self.forge
+                    .testbox_readout
+                    .as_deref()
+                    .unwrap_or("Aim anywhere"),
+            ),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Catalog, UiAction};
+    use std::sync::Arc;
+    fn create() -> UiModel {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 0);
+        m.update(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        m
+    }
+
+    #[test]
+    fn alternatives_preserve_materials_deduplicate_and_are_bounded() {
+        let m = create();
+        let t = &m.cat.tables;
+        let original = PAIRS[0].resolve(t, 0).unwrap();
+        let mut full = original.clone();
+        let flask = m.module_by_slug("alchemical_flask").unwrap();
+        for &mat in &t.modules[usize::from(flask)].materials[..2] {
+            full.0.push(ModuleRef {
+                module: flask,
+                material: Some(mat),
+            });
+        }
+        let bag = |s: &SpellRef| {
+            let mut ids: Vec<_> =
+                s.0.iter()
+                    .map(|r| (r.module, r.material.map(|m| m.0)))
+                    .collect();
+            ids.sort();
+            ids
+        };
+        let variants = variations(t, &full);
+        assert_eq!(variants.len(), 119);
+        assert!(variants.iter().all(|s| s != &full && bag(s) == bag(&full)));
+        assert!(
+            variants
+                .iter()
+                .enumerate()
+                .all(|(i, s)| !variants[..i].contains(s))
+        );
+        let repeated = SpellRef(vec![full.0[1], full.0[1], full.0[2]]);
+        assert_eq!(variations(t, &repeated).len(), 2);
+        for count in [0, 1, 2, 5, 6] {
+            assert!(variations(t, &SpellRef(vec![full.0[1]; count])).is_empty());
+        }
+        assert!(!can_compare(t, &SpellRef(vec![full.0[0], full.0[0]])));
+        assert_eq!(cadence(t, &original), "3 now");
+        let others = variations(t, &original);
+        assert_eq!(others.len(), 5);
+        assert_eq!(cadence(t, &others[0]), "4 now");
+        assert!(cadence(t, others.last().unwrap()).contains("idle"));
+    }
+
+    #[test]
+    fn my_spell_wraps_carries_dormant_markers_and_undo_restores_the_draft() {
+        let mut m = create();
+        let book = m.active_book();
+        let spell = PAIRS[0].resolve(&m.cat.tables, 0).unwrap();
+        *m.edit_book().slot_mut(0).unwrap().0 = spell.clone();
+        let edited = m.active_book();
+        for id in [
+            ids::BTN_CRAFT_COMBOS,
+            ids::BTN_COMBO_NEXT,
+            ids::BTN_COMBO_MINE,
+        ] {
+            m.update(UiAction::Click(id.id()));
+        }
+        assert!(m.combo().unwrap().personal);
+        assert_eq!(m.view().nodes[&ids::BTN_COMBO_B.id()].label, "4 now");
+        let b = m.active_book();
+        m.update(UiAction::Click(ids::BTN_COMBO_PREV.id()));
+        let last = m.combo().unwrap();
+        assert!(last.title.ends_with("5 / 5"));
+        assert!(last.recipes[1].iter().any(|r| r.idle));
+        m.update(UiAction::Click(ids::BTN_COMBO_A.id()));
+        assert_eq!(m.active_book().slot(0).unwrap().0, &spell);
+        m.update(UiAction::Click(ids::BTN_COMBO_NEXT.id()));
+        assert_eq!(m.active_book(), b);
+        m.update(UiAction::Click(ids::BTN_COMBO_MINE.id()));
+        assert_eq!(m.combo().unwrap().title, PAIRS[1].title);
+        m.update(UiAction::Click(ids::BTN_COMBO_MINE.id()));
+        let effects = m.update(UiAction::Click(ids::BTN_COMBO_USE.id()));
+        assert!(effects.iter().all(|e| matches!(e, UiEffect::Testbox(_))));
+        assert!(m.combo().is_none());
+        let mut want = edited.clone();
+        *want.slot_mut(0).unwrap().0 = b.slot(0).unwrap().0.clone();
+        assert_eq!(m.active_book(), want);
+        m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
+        assert_eq!(m.active_book(), edited);
+        assert_eq!(m.books[0], book);
+    }
+
+    #[test]
+    fn escape_preserves_a_partial_draft_and_its_undo() {
+        let mut m = create();
+        let old = m.active_book();
+        m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
+        let partial = m.active_book();
+        m.update(UiAction::Click(ids::BTN_CRAFT_COMBOS.id()));
+        assert!(m.combo().is_some());
+        assert_eq!(m.key_target("Escape"), Some(ids::BTN_COMBO_BACK.id()));
+        assert!(m.key_target("Digit2").is_none());
+        let effect = m.update(UiAction::Click(ids::BTN_COMBO_B.id()));
+        assert!(effect.contains(&UiEffect::Testbox(TestboxOp::Retry)));
+        m.update(UiAction::Key("Escape".to_owned()));
+        assert!(m.combo().is_none());
+        assert_eq!(m.active_book(), partial);
+        m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
+        assert_eq!(m.active_book(), old);
+    }
+
+    #[test]
+    fn keeping_from_preset_changes_one_custom_spell_until_undo() {
+        let mut m = create();
+        m.update(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(2).unwrap()));
+        m.forge_rename("Rain".into());
+        let draft = m.active_book();
+        m.update(UiAction::Click(ids::TAB_CRAFT_PRESET.at(1).unwrap()));
+        m.update(UiAction::Click(ids::TAB_CRAFT_SPELL.at(6).unwrap()));
+        let preset = m.active_book();
+        m.update(UiAction::Click(ids::BTN_CRAFT_COMBOS.id()));
+        m.update(UiAction::Click(ids::BTN_COMBO_NEXT.id()));
+        m.update(UiAction::Click(ids::BTN_COMBO_B.id()));
+        let mut want = draft.clone();
+        *want.slot_mut(6).unwrap().0 = m.active_book().slot(6).unwrap().0.clone();
+        assert_ne!(want, draft);
+        let effects = m.update(UiAction::Click(ids::BTN_COMBO_USE.id()));
+        assert!(
+            !effects
+                .iter()
+                .any(|eff| matches!(eff, UiEffect::Storage(_)))
+        );
+        assert_eq!(m.active_book(), want);
+        assert_eq!(m.forge.sel, BookSel::Custom(2));
+        m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
+        assert_eq!(m.active_book(), preset);
+        m.update(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(2).unwrap()));
+        assert_eq!(m.active_book(), draft);
+        assert!(m.forge.dirty[2]);
+    }
+}

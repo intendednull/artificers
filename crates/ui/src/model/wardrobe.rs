@@ -29,8 +29,18 @@ fn hex_label([r, g, b]: [u8; 3]) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shelf {
+    Palette,
+    Inks,
+    Outfits,
+}
+
 #[derive(Clone, Debug)]
 pub struct WardrobeState {
+    // Touch starts in a view-only portrait. Only the explicit edit action
+    // exposes the grid, including for players entering from a room.
+    shelf: Option<Shelf>,
     pub doc: SkinDoc,
     /// Index into [`docs::SKIN_LAYERS`].
     pub layer: u8,
@@ -51,6 +61,7 @@ pub struct WardrobeState {
 impl WardrobeState {
     pub fn new(doc: SkinDoc) -> WardrobeState {
         WardrobeState {
+            shelf: None,
             doc,
             layer: 1,
             colour: 1,
@@ -196,6 +207,10 @@ impl UiModel {
             w.colour = docs::CUSTOM_COLOUR + i as u8;
         } else {
             match s {
+                "btn.wardrobe.edit" | "tab.wardrobe.palette" => w.shelf = Some(Shelf::Palette),
+                "tab.wardrobe.inks" => w.shelf = Some(Shelf::Inks),
+                "tab.wardrobe.outfits" => w.shelf = Some(Shelf::Outfits),
+                "btn.wardrobe.cancel" => return self.cancel_wardrobe(),
                 "toggle.wardrobe.preview_bg" => {
                     w.preview_bg = (w.preview_bg + 1) % PREVIEW_BGS.len() as u8
                 }
@@ -222,16 +237,24 @@ impl UiModel {
         Vec::new()
     }
 
-    fn wardrobe_save_back(&mut self) -> Vec<UiEffect> {
-        // Visiting a read-only preview must not create a saved outfit or opt
-        // the player into automatically sharing art on their next room join.
-        if self.layout == crate::LayoutMode::CompactTouch && self.wardrobe.doc == self.skin {
-            return self.leave_editor();
+    pub(super) fn editing_wardrobe_on_touch(&self) -> bool {
+        self.layout == crate::LayoutMode::CompactTouch && self.wardrobe.shelf.is_some()
+    }
+
+    fn cancel_wardrobe(&mut self) -> Vec<UiEffect> {
+        self.wardrobe.active_stroke = None;
+        if self.wardrobe.doc != self.skin {
+            self.open(super::Modal::ConfirmDiscard);
+            return vec![];
         }
-        if self.layout == crate::LayoutMode::CompactTouch && !self.wardrobe.doc.is_valid() {
-            // Editor gate: never strand the user if layout switched mid-edit on an invalid skin.
-            self.wardrobe.doc = self.skin.clone();
-            return self.leave_editor();
+        self.leave_editor()
+    }
+
+    fn wardrobe_save_back(&mut self) -> Vec<UiEffect> {
+        // The preview button says Back. Even after a layout change it
+        // must never implicitly save, share, or discard a pending edit.
+        if self.layout == crate::LayoutMode::CompactTouch && self.wardrobe.shelf.is_none() {
+            return self.cancel_wardrobe();
         }
         if !self.wardrobe.doc.is_valid() {
             self.reject_derived(ids::ERR_WARDROBE_TOO_TRANSPARENT.id());
@@ -498,11 +521,15 @@ impl UiModel {
     }
 
     pub(super) fn view_wardrobe(&self, v: &mut View) {
-        if self.layout == crate::LayoutMode::CompactTouch {
+        if self.layout == crate::LayoutMode::CompactTouch && self.wardrobe.shelf.is_none() {
+            v.put(
+                ids::BTN_WARDROBE_EDIT,
+                UiNode::new(Role::Button, "Edit outfit"),
+            );
             v.put(
                 ids::PANEL_MOBILE_EDITOR_GATE,
                 UiNode::new(Role::Panel, "Pixel Wardrobe")
-                    .val("Edit on desktop or tablet. Saved art is shared when you join a room and may appear in players’ replays."),
+                    .val("Pick a look or paint your own. Saved art is visible to room players and in their replays."),
             );
             self.view_wardrobe_preview(v);
             v.put(
@@ -659,10 +686,48 @@ impl UiModel {
             UiNode::new(Role::Button, "Import"),
         );
         v.put(
-            ids::BTN_WARDROBE_SAVE_BACK,
-            UiNode::new(Role::Button, "Save & Back")
-                .tip("Joining a room shares saved art with its players and their replays. Your epitaph stays local unless you export it."),
+            ids::BTN_WARDROBE_CANCEL,
+            UiNode::new(Role::Button, "Cancel").tip("Leave without saving or sharing changes. Esc"),
         );
+        let save_label = if self.editing_wardrobe_on_touch() {
+            "Save"
+        } else {
+            "Save & Back"
+        };
+        v.put(
+            ids::BTN_WARDROBE_SAVE_BACK,
+            UiNode::new(Role::Button, save_label).tip(
+                "Joining a room shares saved art with its players and their replays. Your epitaph stays local unless you export it.",
+            ),
+        );
+        if self.layout == crate::LayoutMode::CompactTouch
+            && let Some(page) = w.shelf
+        {
+            for (key, label, tab) in [
+                (ids::TAB_WARDROBE_PALETTE, "Colours", Shelf::Palette),
+                (ids::TAB_WARDROBE_INKS, "Custom", Shelf::Inks),
+                (ids::TAB_WARDROBE_OUTFITS, "Outfits", Shelf::Outfits),
+            ] {
+                v.put(key, UiNode::new(Role::Tab, label).sel(page == tab));
+            }
+            v.nodes.retain(|id, _| {
+                let s = id.as_str();
+                if s.starts_with("palette.wardrobe.color.") {
+                    return page == Shelf::Palette;
+                }
+                if s.starts_with("palette.wardrobe.custom.")
+                    || matches!(s, "input.wardrobe.hex" | "readout.wardrobe.inks")
+                {
+                    return page == Shelf::Inks;
+                }
+                if s.starts_with("list.wardrobe.preset.")
+                    || matches!(s, "input.wardrobe.epitaph" | "toggle.wardrobe.preview_bg")
+                {
+                    return page == Shelf::Outfits;
+                }
+                true
+            });
+        }
     }
 }
 
@@ -756,9 +821,88 @@ mod tests {
     }
 
     #[test]
+    fn escape_or_back_never_equips_an_outfit_even_after_switching_layout() {
+        use crate::UiEffect;
+        for (initial, exit) in [
+            (LayoutMode::Desktop, LayoutMode::Desktop),
+            (LayoutMode::Desktop, LayoutMode::CompactTouch),
+            (LayoutMode::CompactTouch, LayoutMode::Desktop),
+            (LayoutMode::CompactTouch, LayoutMode::CompactTouch),
+        ] {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 42);
+            let original = m.saved_skin_doc().clone();
+            m.set_layout(initial);
+            m.update(UiAction::Click(ids::BTN_TITLE_WARDROBE.id()));
+            // An unchanged visit must not turn into an opt-in either.
+            let effects = m.update(UiAction::Key("Escape".into()));
+            assert_eq!(m.view().active_screen, ids::SCREEN_TITLE.id());
+            assert!(
+                effects
+                    .iter()
+                    .all(|e| !matches!(e, UiEffect::Storage(_) | UiEffect::Lobby(_)))
+            );
+            m.update(UiAction::Click(ids::BTN_TITLE_WARDROBE.id()));
+            if initial == LayoutMode::CompactTouch {
+                m.update(UiAction::Click(ids::BTN_WARDROBE_EDIT.id()));
+            }
+            m.wardrobe.doc.epitaph = "Still a draft".into();
+            m.set_layout(exit);
+            let effects = m.update(UiAction::Key("Escape".into()));
+            assert_eq!(m.modals(), &[crate::model::Modal::ConfirmDiscard]);
+            assert!(
+                effects
+                    .iter()
+                    .all(|e| !matches!(e, UiEffect::Storage(_) | UiEffect::Lobby(_)))
+            );
+            assert_eq!(m.saved_skin_doc(), &original);
+            m.update(UiAction::Click(ids::BTN_DISCARD_CANCEL.id()));
+            assert_eq!(m.skin_doc().epitaph, "Still a draft");
+            m.update(UiAction::Key("Escape".into()));
+            let effects = m.update(UiAction::Click(ids::BTN_DISCARD_CONFIRM.id()));
+            assert_eq!(m.saved_skin_doc(), &original);
+            assert_eq!(m.view().active_screen, ids::SCREEN_TITLE.id());
+            assert!(
+                effects
+                    .iter()
+                    .all(|e| !matches!(e, UiEffect::Storage(_) | UiEffect::Lobby(_)))
+            );
+        }
+    }
+
+    #[test]
+    fn touch_edits_require_explicit_save_and_invalid_drafts_stay_open() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 42);
+        m.set_layout(LayoutMode::CompactTouch);
+        m.update(UiAction::Click(ids::BTN_TITLE_WARDROBE.id()));
+        assert!(!m.view().nodes.contains_key(&ids::CANVAS_WARDROBE_GRID.id()));
+        m.update(UiAction::Click(ids::BTN_WARDROBE_EDIT.id()));
+        assert!(m.view().nodes.contains_key(&ids::CANVAS_WARDROBE_GRID.id()));
+        let saved = m.saved_skin_doc().clone();
+        m.wardrobe.doc.layers[0].fill(0);
+        m.wardrobe.doc.layers[1].fill(0);
+        let save = m.update(UiAction::Click(ids::BTN_WARDROBE_SAVE_BACK.id()));
+        assert!(
+            save.iter()
+                .all(|e| !matches!(e, crate::UiEffect::Storage(_) | crate::UiEffect::Lobby(_)))
+        );
+        assert!(!m.skin_doc().is_valid());
+        assert!(
+            m.view()
+                .nodes
+                .contains_key(&ids::ERR_WARDROBE_TOO_TRANSPARENT.id())
+        );
+        assert_eq!(m.saved_skin_doc(), &saved);
+        m.update(UiAction::Key("Escape".to_owned()));
+        assert_eq!(m.modals(), &[crate::model::Modal::ConfirmDiscard]);
+        m.update(UiAction::Click(ids::BTN_DISCARD_CONFIRM.id()));
+        assert_eq!(m.saved_skin_doc(), &saved);
+        assert_eq!(m.view().active_screen, ids::SCREEN_TITLE.id());
+    }
+
+    #[test]
     fn preview_id_is_owed_on_both_layouts() {
         assert_eq!(ids::CANVAS_WARDROBE_PREVIEW.scope(), crate::Scope::Both);
-        assert_eq!(ids::CANVAS_WARDROBE_GRID.scope(), crate::Scope::Desktop);
+        assert_eq!(ids::CANVAS_WARDROBE_GRID.scope(), crate::Scope::Both);
     }
 
     #[test]
