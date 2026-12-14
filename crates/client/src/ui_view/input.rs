@@ -273,7 +273,7 @@ pub struct InputLocals {
 #[allow(clippy::too_many_arguments)]
 pub fn pointer_and_keys(
     window: Single<&Window, With<PrimaryWindow>>,
-    time: Res<Time<Real>>,
+    time: Option<Res<Time<Real>>>,
     mouse: Res<ButtonInput<MouseButton>>,
     touches: Res<Touches>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -298,7 +298,7 @@ pub fn pointer_and_keys(
     } = &mut *locals;
     pointer.begin_frame();
     pointer.sync_mouse(window.cursor_position(), &mouse);
-    let now_secs = time.elapsed_secs_f64();
+    let now_secs = time.as_deref().map_or(0.0, Time::elapsed_secs_f64);
     let rig_ref = rig.as_deref();
     let actors_ref = actors.as_deref();
 
