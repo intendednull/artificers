@@ -16,6 +16,7 @@ pub mod core;
 pub mod input;
 pub mod joystick;
 pub mod layout;
+pub mod party;
 pub mod theme;
 pub mod tooltip;
 pub mod view;
@@ -302,6 +303,11 @@ fn sync(
             crate::elements::spell_element(&model.catalog().tables, &hud_book, i as u8).tip
         });
         let spell_colors: [Color; sim::SLOTS] = spell_tips.map(|[r, g, b]| Color::srgb_u8(r, g, b));
+        let party_view = party::PartyViewData {
+            state: model.party(),
+            me: model.party_member_id(),
+            follow_remaining_ms: model.party_follow_remaining_ms(),
+        };
         let key = view::structure_key(
             &snap,
             behind.as_ref(),
@@ -316,6 +322,7 @@ fn sync(
             viewport,
             c.safe_area,
             c.inspected_module.as_ref(),
+            party_view,
             match_over,
             sudden_death,
         );
@@ -360,6 +367,7 @@ fn sync(
             viewport,
             safe_area: c.safe_area,
             inspected_module: c.inspected_module.as_ref(),
+            party: party_view,
             match_over,
             sudden_death,
         };

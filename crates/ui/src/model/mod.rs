@@ -16,6 +16,7 @@ mod canvas;
 mod forge;
 mod hud;
 mod lobby;
+pub mod party;
 mod wardrobe;
 
 use std::collections::BTreeMap;
@@ -36,6 +37,7 @@ pub use canvas::{CanvasState, CanvasTool};
 pub use forge::ForgeState;
 pub use hud::HudState;
 pub use lobby::RoomState;
+pub use party::{FollowPrompt, PartyUiState};
 pub use wardrobe::WardrobeState;
 
 /// Storage keys (tech §10.1 persistence).
@@ -99,6 +101,7 @@ pub enum Modal {
     ImportCode,
     ConfirmDiscard,
     ConfirmForfeit,
+    Party,
     Anvil,
 }
 
@@ -116,6 +119,7 @@ impl Modal {
             Modal::ImportCode => ids::MODAL_IMPORT_CODE,
             Modal::ConfirmDiscard => ids::MODAL_CONFIRM_DISCARD,
             Modal::ConfirmForfeit => ids::MODAL_CONFIRM_FORFEIT,
+            Modal::Party => ids::MODAL_PARTY,
             Modal::Anvil => ids::MODAL_ANVIL,
         }
     }
@@ -134,6 +138,7 @@ impl Modal {
             Modal::ImportCode => ids::BTN_IMPORT_CANCEL,
             Modal::ConfirmDiscard => ids::BTN_DISCARD_CANCEL,
             Modal::ConfirmForfeit => ids::BTN_FORFEIT_CANCEL,
+            Modal::Party => ids::BTN_PARTY_CLOSE,
             Modal::Anvil => ids::BTN_ANVIL_CANCEL,
         }
     }
@@ -150,6 +155,8 @@ pub enum Pending {
     P2pAccept,
     Concede,
     Start,
+    PartyCreate,
+    PartyJoin,
 }
 
 /// Which editor a share/import/discard modal belongs to.
@@ -221,6 +228,8 @@ pub struct UiModel {
     skin: SkinDoc,
     /// Last clipboard operation, for honest `ClipboardFailed` feedback.
     last_clipboard: Option<ClipboardOp>,
+    /// Global persistent party layer (`Party-2`, hub-spec §4).
+    party: PartyUiState,
 }
 
 impl UiModel {
@@ -271,6 +280,7 @@ impl UiModel {
             remote_level_names: BTreeMap::new(),
             skin,
             last_clipboard: None,
+            party: PartyUiState::default(),
             cat,
         }
     }
@@ -506,7 +516,11 @@ impl UiModel {
                 }
             }
             UiAction::Tick { dt_ms } => self.tick(dt_ms),
-            UiAction::RoomJoined { lobby, seat } => self.room_joined(*lobby, seat),
+            UiAction::RoomJoined { lobby, seat } => {
+                let mut out = self.room_joined(*lobby, seat);
+                out.extend(self.party_on_room_joined());
+                out
+            }
             UiAction::LobbyChanged(lobby) => self.lobby_changed(*lobby),
             UiAction::JoinFailed(code) => self.join_failed(code),
             UiAction::CreateFailed => self.create_failed(),
@@ -553,7 +567,12 @@ impl UiModel {
                 }
                 Vec::new()
             }
+            UiAction::Party(ev) => self.party_event(ev),
         };
+        let mut out = out;
+        if self.screen != screen_before {
+            out.extend(self.party_on_screen_changed());
+        }
         // Holds release on screen change, modal open, layout change, Joystick mode, or when the pad is disabled.
         if self.screen != screen_before
             || self.layout != crate::LayoutMode::CompactTouch
@@ -581,12 +600,12 @@ impl UiModel {
         }
         self.toasts.retain(|t| t.2 > 0);
         self.hud_tick(dt);
-        let mut out = Vec::new();
+        let mut out = self.party_tick(dt);
         if let Some((p, waited)) = self.pending {
             let waited = waited.saturating_add(dt);
             self.pending = Some((p, waited));
             if waited >= PENDING_TIMEOUT_MS {
-                out = self.pending_timed_out(p);
+                out.extend(self.pending_timed_out(p));
             }
         }
         out
@@ -611,6 +630,9 @@ impl UiModel {
                 // No answer: leave locally rather than strand the player.
                 self.go_title()
             }
+            Pending::PartyCreate | Pending::PartyJoin => self.party_event(
+                crate::PartyUiEvent::Failed("Party relay timed out — try again".into()),
+            ),
         }
     }
 
@@ -678,6 +700,9 @@ impl UiModel {
                     };
                     self.reject(err, PASTE_ERR);
                 }
+                (Some(Modal::Party), ids::INPUT_PARTY_CODE) => {
+                    self.reject(ids::ERR_PARTY_INVALID_CODE, PASTE_ERR);
+                }
                 _ => {}
             },
             None => match (self.modals.last(), self.screen) {
@@ -700,13 +725,15 @@ impl UiModel {
         self.modals.retain(|&x| x != m);
     }
 
-    /// Back to the title with everything closed (UI-6).
+    /// Back to the title with everything closed (UI-6). The global persistent party stays intact.
     fn go_title(&mut self) -> Vec<UiEffect> {
         let mut out = Vec::new();
+        let old_room = self.room.as_ref().map(|r| (r.kind, r.lobby.room.clone()));
         // Leaving also ends a local session with no room (the Alchemy Lab).
         if self.room.take().is_some() || self.hud.active {
             out.push(UiEffect::LeaveRoom);
         }
+        out.extend(self.party_on_room_left(old_room));
         if self.canvas.physics {
             self.canvas.physics = false;
             out.push(UiEffect::LevelPhysics { running: false });
@@ -743,6 +770,7 @@ impl UiModel {
             Some(Modal::ShareCode) => return self.share_click(id),
             Some(Modal::ImportCode) => return self.import_click(id),
             Some(Modal::ConfirmDiscard) => return self.discard_click(id),
+            Some(Modal::Party) => return self.party_click(id),
             Some(Modal::LobbyCreate | Modal::LobbyJoin | Modal::P2pHost | Modal::P2pJoin) => {
                 return self.lobby_modal_click(id);
             }
@@ -751,6 +779,9 @@ impl UiModel {
             }
             Some(Modal::Anvil) => return self.anvil_click(id),
             None => {}
+        }
+        if s.starts_with("btn.party.") || s.starts_with("toggle.party.") {
+            return self.party_click(id);
         }
         match self.screen {
             Screen::Title => self.title_click(s),
@@ -771,12 +802,21 @@ impl UiModel {
     fn title_click(&mut self, s: &str) -> Vec<UiEffect> {
         match s {
             "btn.title.quick_duel" => {
-                self.set_pending(Pending::QuickDuel);
-                vec![UiEffect::CreateRoom {
-                    name: self.profile_name.clone(),
-                    mode: sim::MatchMode::Duel,
-                    transport: crate::RoomTransport::Local,
-                }]
+                if self.party_should_launch_relay() {
+                    self.set_pending(Pending::Create);
+                    vec![UiEffect::CreateRoom {
+                        name: self.profile_name.clone(),
+                        mode: sim::MatchMode::Duel,
+                        transport: crate::RoomTransport::Relay,
+                    }]
+                } else {
+                    self.set_pending(Pending::QuickDuel);
+                    vec![UiEffect::CreateRoom {
+                        name: self.profile_name.clone(),
+                        mode: sim::MatchMode::Duel,
+                        transport: crate::RoomTransport::Local,
+                    }]
+                }
             }
             "btn.title.create_room" => {
                 self.lobby.create_name = self.profile_name.clone();
@@ -826,6 +866,7 @@ impl UiModel {
             }
             "input.craft.book_name" => self.forge_rename(text),
             "input.wardrobe.hex" | "input.wardrobe.epitaph" => self.wardrobe_type(id, text),
+            s if s.starts_with("input.party.") => self.party_type(id, text),
             "input.anvil.hex" => self.anvil_type(id, text),
             _ => {}
         }
@@ -927,6 +968,13 @@ impl UiModel {
             return match (self.modals.last(), key) {
                 (Some(Modal::LobbyJoin), "Enter") => Some(ids::BTN_JOIN_CONFIRM.id()),
                 (Some(Modal::LobbyCreate), "Enter") => Some(ids::BTN_CREATE_CONFIRM.id()),
+                (Some(Modal::Party), "Enter") if self.party.state.is_none() => {
+                    if !self.party.code_input.trim().is_empty() {
+                        Some(ids::BTN_PARTY_JOIN.id())
+                    } else {
+                        Some(ids::BTN_PARTY_CREATE.id())
+                    }
+                }
                 (Some(Modal::Anvil), k) => self.anvil_key(k),
                 _ => None,
             };
@@ -1353,17 +1401,21 @@ impl UiModel {
         }
         v.put(self.screen.id(), screen_node);
         match modal {
-            None => match self.screen {
-                Screen::Title => self.view_title(&mut v),
-                Screen::LobbyRoom => self.view_lobby(&mut v),
-                Screen::Spellcraft => {
-                    self.view_forge(&mut v);
-                    self.view_anvil_entry(&mut v);
+            None => {
+                match self.screen {
+                    Screen::Title => self.view_title(&mut v),
+                    Screen::LobbyRoom => self.view_lobby(&mut v),
+                    Screen::Spellcraft => {
+                        self.view_forge(&mut v);
+                        self.view_anvil_entry(&mut v);
+                    }
+                    Screen::WorldCanvas => self.view_canvas(&mut v),
+                    Screen::PixelWardrobe => self.view_wardrobe(&mut v),
+                    Screen::Match { sandbox } => self.view_hud(&mut v, sandbox),
                 }
-                Screen::WorldCanvas => self.view_canvas(&mut v),
-                Screen::PixelWardrobe => self.view_wardrobe(&mut v),
-                Screen::Match { sandbox } => self.view_hud(&mut v, sandbox),
-            },
+                self.view_party_banner(&mut v);
+                self.view_party_follow(&mut v);
+            }
             Some(m) => {
                 let mut modal_node = UiNode::new(Role::Modal, modal_label(m));
                 if let Some(sub) = modal_subtitle(m) {
@@ -1381,6 +1433,7 @@ impl UiModel {
                     Modal::ShareCode => self.view_share(&mut v),
                     Modal::ImportCode => self.view_import(&mut v),
                     Modal::ConfirmDiscard => self.view_discard(&mut v),
+                    Modal::Party => self.view_party_modal(&mut v),
                     Modal::Anvil => self.view_anvil(&mut v),
                 }
             }
@@ -1459,6 +1512,7 @@ impl UiModel {
             "anvil" if id.as_str() == "err.anvil.import_failed" => ids::MODAL_IMPORT_CODE,
             "anvil" => ids::MODAL_ANVIL,
             "craft" => ids::SCREEN_SPELLCRAFT,
+            "party" => ids::MODAL_PARTY,
             "controls" => {
                 return self.settings_tab == 3
                     && self.layout == crate::LayoutMode::Desktop
@@ -1706,6 +1760,7 @@ fn modal_label(m: Modal) -> &'static str {
         Modal::ImportCode => "Import Code",
         Modal::ConfirmDiscard => "Discard Changes?",
         Modal::ConfirmForfeit => "Forfeit the Match?",
+        Modal::Party => "Party",
         Modal::Anvil => "Item Anvil — 16×16 Painter",
     }
 }
