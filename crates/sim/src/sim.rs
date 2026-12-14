@@ -574,6 +574,17 @@ impl Sim {
             .collect()
     }
 
+    /// Resolve a replay marker from its actual recipe, independent of key number.
+    pub fn ultimate_at(&self, seat: SeatId, slot: u8) -> bool {
+        self.state
+            .books
+            .get(usize::from(seat.0))
+            .and_then(|book| book.slot(slot))
+            .is_some_and(|(spell, _)| {
+                crate::is_ultimate(crate::spell_weight(&self.tables, &spell.0))
+            })
+    }
+
     /// Renderer-only material bindings, in the same ascending id order as bodies().
     /// Two simultaneous flasks can use the same delivery module with different materials.
     pub fn body_materials(&self) -> impl Iterator<Item = (BodyId, crate::MatId)> + '_ {

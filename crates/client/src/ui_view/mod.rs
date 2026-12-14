@@ -13,6 +13,7 @@
 pub mod anvil;
 pub mod canvas;
 pub mod core;
+mod glyph;
 pub mod input;
 pub mod joystick;
 pub mod layout;
@@ -392,6 +393,9 @@ fn sync(
             my_turn,
             local_seat,
             spell_colors,
+            spell_icons: std::array::from_fn(|i| {
+                theme.spell_icon(&model.catalog().tables, &hud_book, i as u8)
+            }),
             viewport,
             safe_area: c.safe_area,
             inspected_module: c.inspected_module.as_ref(),

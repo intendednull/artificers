@@ -7,6 +7,9 @@ file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units 
 State as of main `5c21a63` (2026-12-12).
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **SIM 19** — saving a trigger-only rail once pointed to a different error than the editor displayed. Both crawlers now exercise the shared visible error resolver. Watch long spell names, idle ingredients and glyph stamps at 800×360.
+- **Frozen previews** — compare the Geoclast sand fan with early sand deposition, the Vial stream with its aim ray and the Ignis delayed fuse with the landing point. A trajectory does not predict future terrain.
+- **Wardrobe** — saved sparse robes can still fall back to stock art when they fail the network core coverage rule. Nonzero alpha becomes opaque in the RGB room format. Check other players’ artwork after reconnect.
 - **SIM 18 presentation** — verify that an idle trigger before Runic Painter preserves drawing, a trailing Cryo leaves Spark Bolt unchanged and a forked bomb keeps its own colour. For simultaneous flasks the renderer uses the live body's material binding. Recheck the oil and water colours together.
 - **SIM 18 recheck** — drag Bouncy past the last delivery and verify Idle with a playable preview. Move Twin Fork across Spark Bolt in a two-delivery spell and verify the volley changes from two shots to three.
 - **Spellcraft, v22** — tapping Bouncy after Spark Bolt invalidated the spell. Watch the automatic insertion point, especially after a trigger. Explicit drag order remains literal.

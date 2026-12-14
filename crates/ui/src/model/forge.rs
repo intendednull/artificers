@@ -544,7 +544,7 @@ impl UiModel {
             }
             if let Err(errs) = sim::validate_spellbook(&self.cat.tables, book) {
                 self.forge.sel = BookSel::Custom(i as u8);
-                let first = errs.iter().find_map(err_for);
+                let first = errs.iter().find_map(|e| self.visible_error(book, e));
                 if let Some((w, id, _)) = first {
                     if let Some(w) = w {
                         self.forge.spell = w;
@@ -607,27 +607,38 @@ impl UiModel {
         })]
     }
 
+    /// Validation and Save must point to the same visible error, even when
+    /// the invalid book or spell was not selected before Save.
+    fn visible_error(
+        &self,
+        book: &Spellbook,
+        e: &SpellbookError,
+    ) -> Option<(Option<u8>, ids::FixedId, String)> {
+        let (w, mut id, mut msg) = err_for(e)?;
+        if let SpellbookError::MissingDelivery { slot } = *e
+            && let Some((spell, _)) = book.slot(slot)
+            && spell.0.iter().any(|r| {
+                self.cat
+                    .tables
+                    .modules
+                    .get(usize::from(r.module))
+                    .is_some_and(|m| matches!(m.kind, ModuleKind::Trigger(_)))
+            })
+        {
+            id = ids::ERR_CRAFT_BAD_ORDER;
+            msg = "Add a shot. A trigger connects two shots.".into();
+        }
+        Some((w, id, msg))
+    }
+
     /// `err.craft.*` nodes for the active book and spell.
     pub(super) fn forge_errors(&self, v: &mut View) {
         let book = self.active_book();
         if let Err(errs) = sim::validate_spellbook(&self.cat.tables, &book) {
             for e in &errs {
-                let Some((w, mut id, mut msg)) = err_for(e) else {
+                let Some((w, id, msg)) = self.visible_error(&book, e) else {
                     continue;
                 };
-                if let SpellbookError::MissingDelivery { slot } = *e
-                    && let Some((spell, _)) = book.slot(slot)
-                    && spell.0.iter().any(|r| {
-                        self.cat
-                            .tables
-                            .modules
-                            .get(usize::from(r.module))
-                            .is_some_and(|m| matches!(m.kind, ModuleKind::Trigger(_)))
-                    })
-                {
-                    id = ids::ERR_CRAFT_BAD_ORDER;
-                    msg = "Add a shot. A trigger connects two shots.".into();
-                }
                 if (w.is_none() || w == Some(self.forge.spell)) && !v.nodes.contains_key(&id.id()) {
                     v.error(id, &msg);
                 }

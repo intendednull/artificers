@@ -2,11 +2,13 @@
 //! `theme.ron` colour tokens and frames resolved to Bevy colours, the embedded OFL fonts,
 //! cached 1-bit pixel icons & carved rune glyphs, and type sizes.
 
+use super::glyph;
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::text::{FontFeatureTag, FontFeatures, FontSmoothing, FontSource};
+use std::collections::BTreeMap;
 
 /// Disables OpenType ligatures (`liga`, `clig`, `dlig`, `calt`) so `PixelifySans` never
 /// collapses `fi`/`ff`/`fl` into broken glyphs (e.g. `Artificer`, `Confirm`, `Effects`).
@@ -77,6 +79,7 @@ pub struct Theme {
     pub rune_modifier: Handle<Image>,
     /// Carved 7×7 Apex / Ultimate rune glyph (crown starburst, tinted `#FFD059`).
     pub rune_apex: Handle<Image>,
+    rune_icons: BTreeMap<&'static str, BTreeMap<&'static str, Handle<Image>>>,
 }
 
 /// Builds a crisp nearest-sampled white 1-bit pixel icon image, tinted via `ImageNode::with_color`.
@@ -279,6 +282,38 @@ pub fn hex(s: &str) -> Option<Color> {
 }
 
 impl Theme {
+    pub fn rune_icon(&self, id: &str, material: Option<&str>) -> Handle<Image> {
+        self.rune_icons
+            .get(id)
+            .and_then(|variants| {
+                variants
+                    .get(material.unwrap_or(""))
+                    .or_else(|| variants.get(""))
+            })
+            .unwrap_or(&self.rune_delivery)
+            .clone()
+    }
+
+    pub fn spell_icon(
+        &self,
+        tables: &sim::Tables,
+        book: &sim::Spellbook,
+        slot: u8,
+    ) -> Option<Handle<Image>> {
+        let (spell, _) = book.slot(slot)?;
+        for r in &spell.0 {
+            let m = tables.modules.get(usize::from(r.module))?;
+            if matches!(m.kind, sim::tables::ModuleKind::Delivery(_)) {
+                let mat = r
+                    .material
+                    .and_then(|id| tables.mat(id))
+                    .map(|p| p.name.as_str());
+                return Some(self.rune_icon(&m.id, mat));
+            }
+        }
+        None
+    }
+
     pub fn load(fonts: &crate::fonts::Fonts, images: &mut Assets<Image>) -> Theme {
         let files = content::builtin::files();
         let set = content::load(&files).ok();
@@ -327,6 +362,37 @@ impl Theme {
                     .collect()
             });
         let size = t.map_or(8, |t| t.fonts.size);
+        // Bake only legal bindings once. A material stamp never changes the saved recipe.
+        let cat = crate::play::real_catalog();
+        let mut rune_icons = BTreeMap::new();
+        for &(id, role, path) in glyph::SIGNS {
+            let Some(module) = cat.tables.modules.iter().find(|m| m.id == id) else {
+                continue;
+            };
+            let mut variants = BTreeMap::new();
+            for mat in std::iter::once("").chain(glyph::STAMPS.iter().map(|s| s.0).filter(|name| {
+                module
+                    .materials
+                    .iter()
+                    .any(|m| cat.tables.mat(*m).is_some_and(|p| p.name == *name))
+            })) {
+                let px = glyph::pixels(role, path, Some(mat));
+                let mut image = Image::new(
+                    Extent3d {
+                        width: 16,
+                        height: 16,
+                        depth_or_array_layers: 1,
+                    },
+                    TextureDimension::D2,
+                    px,
+                    TextureFormat::Rgba8UnormSrgb,
+                    RenderAssetUsages::RENDER_WORLD,
+                );
+                image.sampler = ImageSampler::nearest();
+                variants.insert(mat, images.add(image));
+            }
+            rune_icons.insert(id, variants);
+        }
         Theme {
             void: tok("noir.void", "#090A0F"),
             slate_bg: tok("noir.slate_bg", "#14181F"),
@@ -353,6 +419,7 @@ impl Theme {
             touch_left: images.add(touch_left_image()),
             touch_right: images.add(touch_right_image()),
             touch_up: images.add(touch_up_image()),
+            rune_icons,
             rune_delivery: images.add(rune_delivery_image()),
             rune_trigger: images.add(rune_trigger_image()),
             rune_modifier: images.add(rune_modifier_image()),

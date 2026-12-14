@@ -304,9 +304,16 @@ pub trait ReplaySim: LockstepSim {
     fn grid_size(&self) -> (u16, u16);
     /// The seat that owns `artificer`, if any (used to attribute moments and cast highlights).
     fn artificer_seat(&self, artificer: ArtificerId) -> Option<SeatId>;
+    fn ultimate_at(&self, _seat: SeatId, _slot: u8) -> bool {
+        false
+    }
 }
 
 impl ReplaySim for sim::Sim {
+    fn ultimate_at(&self, seat: SeatId, slot: u8) -> bool {
+        sim::Sim::ultimate_at(self, seat, slot)
+    }
+
     fn grid_size(&self) -> (u16, u16) {
         sim::Sim::size(self)
     }
@@ -593,6 +600,7 @@ impl<S: ReplaySim> ReplayDriver<S> {
 
 #[derive(Clone, Debug)]
 struct ActiveCast {
+    ultimate: bool,
     tick: u32,
     round: u16,
     seat: SeatId,
@@ -634,8 +642,10 @@ impl MomentRecorder {
                 } => {
                     self.flush_active_cast();
                     let seat = sim.artificer_seat(artificer).or(self.active_seat);
+                    let ultimate = seat.is_some_and(|s| sim.ultimate_at(s, slot));
                     if let Some(s) = seat {
                         self.active_cast = Some(ActiveCast {
+                            ultimate,
                             tick,
                             round: self.current_round,
                             seat: s,
@@ -645,7 +655,7 @@ impl MomentRecorder {
                             knockouts: 0,
                         });
                     }
-                    if usize::from(slot) >= sim::STANDARD_SLOTS {
+                    if ultimate {
                         self.push_moment(ReplayMoment {
                             tick,
                             kind: MomentKind::UltimateCast,
@@ -730,8 +740,7 @@ impl MomentRecorder {
         let Some(c) = self.active_cast.take() else {
             return;
         };
-        let is_highlight =
-            usize::from(c.slot) >= sim::STANDARD_SLOTS || c.knockouts > 0 || c.chain >= 3;
+        let is_highlight = c.ultimate || c.knockouts > 0 || c.chain >= 3;
         if !is_highlight || self.cast_highlights.len() >= MAX_SUMMARY_CAST_HIGHLIGHTS {
             return;
         }
@@ -1188,7 +1197,7 @@ mod tests {
         tables.modules.push(ModuleProps {
             id: "bomb".into(),
             kind: ModuleKind::Delivery(DeliveryKind::Lob),
-            pts: 4,
+            pts: 9,
             stats: ModuleStats {
                 damage: 40,
                 speed: 6 * sim::FX_ONE,

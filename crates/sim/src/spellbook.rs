@@ -10,11 +10,11 @@ use crate::{ModuleRef, SLOTS, Spellbook, Tables};
 
 /// At most this many modules per spell (and at least one).
 pub const SPELL_MAX_MODULES: usize = 5;
-/// Complexity points per standard spell (`slot 0..=4`).
+/// Legacy pre-19 budget reference for generators. No active limit per standard spell (`slot 0..=4`).
 pub const SPELL_MAX_PTS: u16 = 10;
-/// Complexity points per Ultimate spell (`slot 5..=6`).
+/// Legacy pre-19 budget reference for generators. No active limit per Ultimate spell (`slot 5..=6`).
 pub const ULTIMATE_MAX_PTS: u16 = 20;
-/// Shared complexity points across the five standard spells (Ultimates are not counted).
+/// Historical generator reference. No shared budget is enforced.
 pub const BOOK_MAX_PTS: u16 = 35;
 /// Maximum cooldown in turns across standard and Ultimate spells (INV-5).
 pub const MAX_COOLDOWN: u8 = 5;
@@ -121,7 +121,7 @@ pub enum SpellbookError {
 
 /// Target delivery index for each rune. The compiler and editor share this read order.
 /// A modifier looks right. The first trigger between two shots links the shot on its
-/// left to the next group. Unpaired runes are dormant and still cost points.
+/// left to the next group. Unpaired runes are dormant and carry no weight.
 pub fn rune_targets(tables: &Tables, rail: &[ModuleRef]) -> [Option<u8>; SPELL_MAX_MODULES] {
     let mut targets = [None; SPELL_MAX_MODULES];
     let mut previous = None;

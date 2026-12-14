@@ -18,14 +18,14 @@ The title makes Quick Duel obvious. The lobby immediately flags the new player r
 
 ## Starter audit
 
-I checked the four shipped RON books. All have two or more zero-cooldown standards. This is a role audit. Only the opening casts above got live coverage.
+I checked the four shipped RON books. All have two or more zero-cooldown standards. See the [follow-up range trials](playtest/starter-review-2026-12-14.md) for measured results. This is a role audit. Only the opening casts above got live coverage.
 
 | Book | Create / remove | Fight and next experiment |
 | --- | --- | --- |
 | Ignis, 25/35 | Stone dome and brimstone drop / Magma Lance | Best opener. Fire plus oil makes a delayed trap. Show the line cut by the lance. |
 | Volta, 29/35 | Crystal bridge and ice pillar / Thunder Cleaver | Excellent mobility. Teach wet conduction by showing the water payload before the arc. |
 | Vial, 27/35 | Shroom dome / acid geyser and Mole Acid | The ring is legible. Demonstrate corrosion over time so the first hit doesn't undersell it. |
-| Geoclast, 28/35 | Stone painter and dome / Mole Shatter and Forge Lance | Strongest builder. First two slots are construction. Try moving a clear attack earlier and demonstrate how the lance reseals a cut. |
+| Geoclast, 28/35 | Stone painter and dome / Mole Shatter and Forge Lance | Strongest builder. First two slots are construction. Try moving a clear attack earlier and show how the lance bores the near wall and converts a far wall to Metal. It cannot fill air. |
 
 Keep large material volumes, durable fortresses, chain KOs and ridiculous self-hits. Compare time to first useful shot, whether a wall changes a route, and whether players can explain a collapse. Recheck all four books for build, breach, direct attack and recovery after every rune pass.
 
