@@ -2908,18 +2908,9 @@ fn spawn_forge_right_compact(
         }
     });
 
-    // Pinned bottom tap-to-inspect bar (mobile spec §2.5).
-    let inspect_text = ctx
-        .inspected_module
-        .and_then(|id| snap.nodes.get(id))
-        .map(|n| {
-            format!(
-                "{} · {} — tap rune to add, tap slot twice to clear",
-                pretty(&n.label),
-                n.value.as_deref().unwrap_or("")
-            )
-        })
-        .unwrap_or_else(|| "Tap a rune to add · Tap the cavern to fire".to_owned());
+    // The current spell and any idle rune stay readable without a long press.
+    let summary_id = ui::ids::READOUT_CRAFT_SPELL_STATS.id();
+    let inspect_text = snap.nodes.get(&summary_id).map_or("", |n| n.label.as_str());
     rg.spawn((
         Node {
             width: Val::Percent(100.0),
@@ -2936,6 +2927,10 @@ fn spawn_forge_right_compact(
     .with_children(|bar| {
         bar.spawn((
             Text::new(inspect_text),
+            Bind {
+                id: summary_id,
+                part: Part::Label,
+            },
             t.body_font_px(11.0),
             TextColor(t.ash),
         ));
