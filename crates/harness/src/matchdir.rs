@@ -969,7 +969,12 @@ impl Live {
                 .modules
                 .get(usize::from(module))
                 .is_some_and(|m| {
-                    m.kind == sim::tables::ModuleKind::Delivery(sim::tables::DeliveryKind::Brush)
+                    matches!(
+                        m.kind,
+                        sim::tables::ModuleKind::Delivery(
+                            sim::tables::DeliveryKind::Brush | sim::tables::DeliveryKind::Paint
+                        )
+                    )
                 })
             {
                 continue;

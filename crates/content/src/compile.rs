@@ -55,7 +55,7 @@ pub fn compile(set: &ContentSet) -> Result<Tables, Vec<ContentError>> {
     let blasts = c.blasts(set, &materials);
     let reactions = c.reactions(set, &materials);
     let statuses = c.statuses(set);
-    let modules = c.modules(set);
+    let modules = c.modules(set, &materials);
     let utilities = c.utilities(set);
     let calamities = c.calamities(set);
     let flags = c.flags(set);
@@ -442,8 +442,20 @@ impl Ctx {
                 rubble,
                 burn,
                 collapses: m.collapses,
+                keep_out: m.keep_out,
                 obs_priority: m.obs.priority,
             });
+        }
+        // Spec §3.1: `rubble` must resolve to a Powder material (checked at load time).
+        for i in 0..out.len() {
+            if let Some(r) = out[i].rubble
+                && out
+                    .get(usize::from(r.0))
+                    .is_some_and(|rp| rp.phase != Phase::Powder)
+            {
+                let item = out[i].name.clone();
+                self.invalid(F, item, "rubble material must have phase Powder");
+            }
         }
         out
     }
@@ -496,6 +508,7 @@ impl Ctx {
                 .unwrap_or(MatId::AIR),
             charge_ticks: f.charge_ticks,
             chain_blast,
+            graded_band: f.graded_band,
         }
     }
 
@@ -560,6 +573,7 @@ impl Ctx {
                 debris,
                 ignite_pct: b.ignite_pct,
                 halo_spawn,
+                shatter: b.shatter,
             });
         }
         out
@@ -704,7 +718,7 @@ impl Ctx {
 
     // -- modules.ron, utilities.ron -----------------------------------------------------------
 
-    fn modules(&mut self, set: &ContentSet) -> Vec<ModuleProps> {
+    fn modules(&mut self, set: &ContentSet, mats: &[MatProps]) -> Vec<ModuleProps> {
         const F: &str = "modules.ron";
         if set.modules.len() > 256 {
             self.invalid(F, "modules", "at most 256 modules");
@@ -727,6 +741,23 @@ impl Ctx {
             let speed = fx(s.speed).unwrap_or_else(|| {
                 self.invalid(F, item, "speed out of range");
                 0
+            });
+            let impulse = fx(s.impulse).unwrap_or_else(|| {
+                self.invalid(F, item, "impulse out of range");
+                0
+            });
+            let edge_spawn = s.edge_spawn.as_ref().and_then(|(n, one_in)| {
+                if *one_in == 0 {
+                    self.invalid(F, item, "edge_spawn one_in must be >= 1");
+                }
+                let mat_id = self.mat(F, item, n)?;
+                if mats[usize::from(mat_id.0)]
+                    .tags
+                    .contains(MatTags::EXPLOSIVE)
+                {
+                    self.invalid(F, item, "edge_spawn material must not be Explosive");
+                }
+                (*one_in >= 1).then_some((mat_id, *one_in))
             });
             let mut mods = Vec::new();
             for md in &m.mods {
@@ -763,38 +794,43 @@ impl Ctx {
                     Behaviour::Vortex { radius, strength } => {
                         sim::tables::Behaviour::Vortex { radius, strength }
                     }
+                    Behaviour::Burrow {
+                        distance,
+                        width,
+                        power,
+                    } => sim::tables::Behaviour::Burrow {
+                        distance,
+                        width,
+                        power,
+                    },
                 })
                 .collect();
             use sim::tables::DeliveryKind as D;
             let needs_material = matches!(
                 m.kind,
-                ModuleKind::Delivery(D::Flask | D::Brush | D::Transmute)
+                ModuleKind::Delivery(
+                    D::Flask | D::Brush | D::Transmute | D::Construct(_) | D::Paint
+                )
             ) || behaviours.contains(&sim::tables::Behaviour::Trail);
             if needs_material && materials.is_empty() {
                 self.invalid(
                     F,
                     item,
-                    "Flask, Brush, Transmute and Trail modules need a Material([...]) param",
+                    "Flask, Brush, Transmute, Construct, Paint and Trail modules need a Material([...]) param",
                 );
             }
             if !needs_material && m.param.is_some() {
                 self.invalid(
                     F,
                     item,
-                    "only Flask, Brush, Transmute and Trail modules take a material",
+                    "only Flask, Brush, Transmute, Construct, Paint and Trail modules take a material",
                 );
             }
             if !matches!(m.kind, ModuleKind::Delivery(_)) && m.stats.is_some() {
                 self.invalid(F, item, "only deliveries have stats");
             }
-            if matches!(m.kind, ModuleKind::Delivery(_))
-                && (!mods.is_empty() || !behaviours.is_empty())
-            {
-                self.invalid(
-                    F,
-                    item,
-                    "deliveries take no mods/behaviours (use a modifier)",
-                );
+            if matches!(m.kind, ModuleKind::Delivery(_)) && !mods.is_empty() {
+                self.invalid(F, item, "deliveries take no mods (use a modifier)");
             }
             out.push(ModuleProps {
                 id: m.id.clone(),
@@ -809,6 +845,10 @@ impl Ctx {
                     bounces: s.bounces,
                     cells: s.cells,
                     range: s.range,
+                    width: s.width,
+                    power: s.power,
+                    impulse,
+                    edge_spawn,
                 },
                 mods,
                 behaviours,

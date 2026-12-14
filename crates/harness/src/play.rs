@@ -41,7 +41,7 @@ pub struct MatchSpec {
     pub map: String,
     pub seed: u64,
     pub seats: Vec<SeatKind>,
-    /// Spellbook per seat by name (`Ignis`, `Vial`, `Volta`); `None` = the default book.
+    /// Spellbook per seat by name (`Geoclast`, `Ignis`, `Vial`, `Volta`); `None` = the default book.
     pub books: Vec<Option<String>>,
     pub config: MatchConfig,
     /// Hard stop, in ticks: reaching it is a softlock.
@@ -183,7 +183,7 @@ pub fn run(
             let input = ctls[i].input(&s, &info);
             if let Some(a) = input.act {
                 match a {
-                    sim::Act::Cast { .. } => stats[i].casts += 1,
+                    sim::Act::Cast { .. } | sim::Act::CastStroke { .. } => stats[i].casts += 1,
                     sim::Act::EndTurn if s.turn().phase == sim::TurnPhase::Action => {
                         stats[i].passes += 1;
                     }

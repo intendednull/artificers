@@ -5,6 +5,7 @@
 use super::Sim;
 use super::actors::{NO_SEAT, clamp_speed};
 use super::ca::{cell_rng, tick_key};
+use super::stamp::{StampRule, StampShape};
 use super::status;
 use crate::tables::{StatusKind, UtilityKind, UtilityProps};
 use crate::trig::{Q14, cos, sin};
@@ -24,8 +25,8 @@ const GUST_PUSHES: u32 = 600;
 const GUST_SHOVE: i32 = 3;
 /// Vine Grapple reel-in cap, ticks.
 const REEL_TICKS: u8 = 60;
-/// Painter's Bridge thickness, px (CD: 38 × 5).
-const BRIDGE_THICK: i32 = 5;
+/// Painter's Bridge thickness, px (TF-Sim-v15: 56 × 7).
+const BRIDGE_THICK: i32 = 7;
 /// Cleanse Splash leaves this much Wet ("briefly").
 const CLEANSE_WET: u8 = 60;
 const SALT_SWIFT: u64 = 0x5357_4946_5400_0000;
@@ -89,7 +90,7 @@ impl Sim {
         let dir = (cos(aim), -sin(aim));
         match u.kind {
             UtilityKind::Blink => self.blink(wi, dir, u.range, power),
-            UtilityKind::Bridge => self.bridge(wi, dir, &u),
+            UtilityKind::Bridge => self.bridge(wi, dir, &u, out),
             UtilityKind::Grapple => self.grapple(wi, dir, u.range),
             UtilityKind::Gust => self.gust(wi, dir, u.range),
             UtilityKind::Cleanse => self.cleanse(wi, u.range, out),
@@ -99,7 +100,7 @@ impl Sim {
 
     /// Blink Step: warp the hitbox centre up to `range × power %` px along `dir`, if the line
     /// there is open and the hitbox fits (backing off up to 8 px); otherwise fizzle.
-    fn blink(&mut self, wi: usize, dir: (i32, i32), range: u16, power: u8) {
+    pub(super) fn blink(&mut self, wi: usize, dir: (i32, i32), range: u16, power: u8) {
         let w = self.state.artificers[wi];
         let c = w.centre();
         let dist = (i32::from(range) * i32::from(power) / 100).max(8);
@@ -125,30 +126,43 @@ impl Sim {
         }
     }
 
-    /// Painter's Bridge: a `range × 5` plank of the utility's material along `dir`, starting
-    /// just past the hitbox. Fills open cells only, never inside a artificer.
-    fn bridge(&mut self, wi: usize, dir: (i32, i32), u: &UtilityProps) {
+    /// Painter's Bridge: a hole-free `range × 5` plank of the utility's material along `dir`,
+    /// starting just past the hitbox (`terrain-flux-spec.md` §2). Uses the unified `Fill` stamp
+    /// helper (INV-6 2 px guard + `keep_out`).
+    pub(super) fn bridge(
+        &mut self,
+        wi: usize,
+        dir: (i32, i32),
+        u: &UtilityProps,
+        out: &mut Vec<SimEvent>,
+    ) {
         let Some(mat) = u.material.filter(|m| self.tables.mat(*m).is_some()) else {
             return;
         };
-        let c = self.state.artificers[wi].centre();
+        let w = self.state.artificers[wi];
+        let c = w.centre();
         let key = tick_key(self.state.seed, self.state.tick, SALT_SWIFT);
         let start = 6;
-        for t in 0..i32::from(u.range) {
-            for s in -(BRIDGE_THICK / 2)..=(BRIDGE_THICK / 2) {
-                let d = start + t;
-                let x = c.x + (dir.0 * d - dir.1 * s) / Q14;
-                let y = c.y + (dir.1 * d + dir.0 * s) / Q14;
-                if self.open_for(mat, x, y, true) {
-                    let cell = self.new_cell(mat, cell_rng(key, x as u16, y as u16));
-                    self.put(x as u16, y as u16, cell); // on the grid (open_for)
-                }
-            }
-        }
+        let ox = c.x + dir.0 * start / Q14;
+        let oy = c.y + dir.1 * start / Q14;
+        let shape = StampShape::Corridor {
+            ox,
+            oy,
+            dx: dir.0,
+            dy: dir.1,
+            len: u.range,
+            width: BRIDGE_THICK as u16,
+        };
+        let rule = StampRule::Fill {
+            mat,
+            caster_team: Some(w.team),
+        };
+        self.stamp(shape, rule, key);
+        self.emit_stamp_event(shape, rule, out);
     }
 
     /// Vine Grapple: a line up to `range` px; on terrain, reel straight in (v1, CD §3.3).
-    fn grapple(&mut self, wi: usize, dir: (i32, i32), range: u16) {
+    pub(super) fn grapple(&mut self, wi: usize, dir: (i32, i32), range: u16) {
         let c = self.state.artificers[wi].centre();
         let (gw, gh) = (i32::from(self.state.w), i32::from(self.state.h));
         let mut last = (c.x, c.y);
@@ -186,7 +200,7 @@ impl Sim {
 
     /// Gust Wave: a 60° cone of `range` px that shoves artificers and bodies, clears gases, fans
     /// flames downwind and pushes liquid along (CD §3.3).
-    fn gust(&mut self, wi: usize, dir: (i32, i32), range: u16) {
+    pub(super) fn gust(&mut self, wi: usize, dir: (i32, i32), range: u16) {
         let me = self.state.artificers[wi];
         let c = me.centre();
         let c = (c.x, c.y);
@@ -272,7 +286,7 @@ impl Sim {
 
     /// Cleanse Splash: `cells` Water (the material that stains Wet) over the caster, which
     /// washes off Burning, Oiled, Corroding and Slimed and leaves it briefly Wet (CD §3.3).
-    fn cleanse(&mut self, wi: usize, cells: u16, out: &mut Vec<SimEvent>) {
+    pub(super) fn cleanse(&mut self, wi: usize, cells: u16, out: &mut Vec<SimEvent>) {
         let t = self.tables.clone();
         let water = t
             .materials
@@ -297,16 +311,7 @@ impl Sim {
         if let Some(water) = water {
             let c = w.centre();
             let key = tick_key(self.state.seed, self.state.tick, SALT_SWIFT ^ 2);
-            for i in 0..cells {
-                let r = cell_rng(key, i, 0);
-                self.place_near(
-                    water,
-                    c.x - W / 2 + i32::from(i % 8),
-                    c.y - H / 2 - 2,
-                    false,
-                    r,
-                );
-            }
+            self.release(water, c.x, c.y - H / 2 - 2, cells, key);
         }
     }
 }

@@ -369,6 +369,11 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Party-1-Hardening follow-ups (Fable, 2026-12-13, PASS on `3f91aad`):** L2 the concurrent-socket table fails closed
+  at 4,096 addresses (a ~/48 IPv6 holder at ~500 sockets/s could fill it; the 300-party cap is the cheaper attack);
+  L3 adopted parties carry no slot, so after a drain handoff the creator's count restarts and caps are per Machine.
+  Still open: how Fly treats a client-sent `Fly-Client-IP` (the rightmost-header choice depends on it), the room half of
+  R2, and the shared secret for `/internal/*`.
 - **Party: never auto-announce a room joined from outside** (Fable Party-2 review low; lead ruling 2026-12-13). Today
   joining any relay room while holding launch rights announces it to the party, so a third party's room code is shared
   without asking. Auto-announce only rooms the launcher created through the party flow.
