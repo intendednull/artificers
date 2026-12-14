@@ -494,12 +494,12 @@ impl Live {
         let mut live = Live {
             dir: dir.to_path_buf(),
             info: MatchInfo::from_init(&init),
+            events: EventLog::for_match(&tables, &init),
             file,
             meta,
             tables,
             sim0,
             ls,
-            events: EventLog::new(),
             last_reports: Vec::new(),
             action_from: None,
             damage: Vec::new(),

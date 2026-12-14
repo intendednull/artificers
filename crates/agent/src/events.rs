@@ -109,6 +109,8 @@ pub fn utility_effect(tables: &Tables, u: &sim::tables::UtilityProps) -> String 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EventLog {
     entries: Vec<Entry>,
+    /// Indexed by artificer ID, then by zero-based spell slot.
+    ultimates: Vec<[bool; sim::SLOTS]>,
     /// Turn the last events belonged to (the sim's 0-based turn counter).
     turn: u32,
     /// Round of the last `round … begins` line.
@@ -116,8 +118,22 @@ pub struct EventLog {
 }
 
 impl EventLog {
+    /// Without match context, casts omit the optional Ultimate annotation.
     pub fn new() -> EventLog {
         EventLog::default()
+    }
+
+    /// Precompute earned power from the resolved books. As in `Sim::new`, artificer IDs
+    /// are assigned in seat order, with every artificer on a seat sharing its spellbook.
+    pub fn for_match(tables: &Tables, init: &sim::MatchInit) -> EventLog {
+        let mut log = Self::new();
+        for seat in &init.seats {
+            let power =
+                std::array::from_fn(|i| crate::aim::is_ultimate(tables, &seat.spellbook, i as u8));
+            log.ultimates
+                .extend(std::iter::repeat_n(power, usize::from(seat.artificers)));
+        }
+        log
     }
 
     /// Number of lines so far; a cursor for [`EventLog::since`].
@@ -255,7 +271,13 @@ impl EventLog {
                 aim,
                 power,
             } => {
-                let ult = if usize::from(slot) >= sim::STANDARD_SLOTS {
+                let ult = if self
+                    .ultimates
+                    .get(usize::from(artificer.0))
+                    .and_then(|slots| slots.get(usize::from(slot)))
+                    .copied()
+                    .unwrap_or(false)
+                {
                     " (Ultimate)"
                 } else {
                     ""

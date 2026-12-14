@@ -219,41 +219,20 @@ Artificers physically absorb stains (`0–100%` gauge) from touching liquids, ga
 
 > **Terminology Note:** **`Rune`** is the player-facing word for a spell building block across UI copy and `UiQaId`s (`card.craft.rune.*`, `slot.craft.rune.*`). Rust types, `content/modules.ron`, and `content/frozen_ids.ron` keep the internal name **`Module`**.
 
-### 3.1 `5+2` Loadout Architecture
-Every Artificer brings a **Spellbook** of **7 Spells + 1 Swift Utility** into the Runic Simulator:
-- **5 Standard Spells** (slots `1–5`, hotkeys `1`–`5`) — each built from **1 to 5 Runes** read from left to right in any order with at least one delivery.
-- **2 Ultimate Spells** (slots `6–7`, hotkeys `6`/`E` and `7`/`R`) — amplified slots (`≤ 20` pts each) that unlock forbidden **Apex Runes** (`ultimate_only: true`) with bigger multipliers and exclusive apocalyptic deliveries.
-- **1 Swift Utility** (hotkey `Q`) — usable *once per turn without ending your turn* (governed solely by its own cooldown).
+### 3.1 Seven equal spells
 
-New players pick one of the locked **5+2 Starter Spellbooks** (`Ignis`, `Volta`, `Vial`, `Geoclast`) and dive right in. Tinkerers open **Spellcraft** to assemble custom Rune chains, test-fire live inside the mini-sandbox preview box, hammer custom **Crafted Items** on the anvil, and share books via `rbb2.<hex>` codes.
+SIM 19 follows the [seven-spell workshop](rune-redesign.md). This supersedes older budget, order and slot restrictions. The first five and last two spell arrays now exist only in storage. Number keys 1–7 select recipes. E and R remain aliases for 6 and 7. Q is a separate Swift action.
 
-#### Free-order casting (SIM 18)
+Shots fire together. Modifiers look right. Forks share their rays between upcoming shots. Triggers carry the next group to a new origin. An unpaired rune is Idle and free. The four starter books each have a repeatable way to build terrain, a breach spell on key 4 and several attack options.
 
-Try **Twin Fork · Spark Bolt · Lobbed Bomb**. One cast sends a dart and a bomb down different arms of the V. Move Twin Fork one place right and you get a dart plus two bombs. Put **Canister · Short Fuse** before the original three runes and the split happens from the canister after half a second.
+### 3.2 Weight and recovery
 
-- Shots in a group fire together, in rail order. The first aims straight. Later shots alternate just above and below it. Each ordinary modifier affects the next shot.
-- A fan takes as many following shots as it has rays, stopping at a new fan or group boundary. It cycles through those shots to fill any spare rays. With one shot it makes copies. Modifier stats apply to their own delivery. Every ray observes the fan's split direct-hit cap.
-- The first trigger between two shots attaches to the shot on its left. The next group fires when that shot triggers. A modifier on either side of the link still travels forward.
-- Unpaired modifiers and triggers show **Idle**. They cost points but leave the remaining spell usable. Dragging gives precise order. Tapping a modifier fits it before the last shot if the rail ends in a delivery. Tapping a trigger connects adjacent shots when possible.
-- The practice cavern uses a fixed seed. A change of spell fires once unless Reduced Flash is enabled. Tap the cavern to aim and fire again, or reset for a clean shot. After six seconds the cavern pauses until the next shot.
+| Active weight | 1–4 | 5–6 | 7–8 | 9–10 | 11–15 | 16+ |
+| --- | --- | --- | --- | --- | --- | --- |
+| Turns to wait | 0 | 1 | 2 | 3 | 4 | 5 |
+| Live recovery ticks | 72 | 240 | 420 | 900 | 1200 | 1500 |
 
-### 3.2 Pure-Cooldown Economy & Wildly OP Guardrails (No Mana, No Overcast)
-Per `artificer-spec.md` §2 and Rule 12, **Runebreak uses pure complexity-derived cooldowns** — zero mana pool, zero Overcast, zero deck-wrapping/recharge fiddliness, and zero hidden scaling:
-
-| Rule | Standard Slot (`0..=4`) | Ultimate Slot (`5..=6`) |
-| :--- | :--- | :--- |
-| **Runes per spell** | `1–5` | `1–5` |
-| **Grammar** | At least one delivery, up to two active links | Same |
-| **Points per spell** | `≤ 10` | `≤ 20` |
-| **Shared pool budget** | All 5 standard spells total `≤ 35` pts (`BOOK_MAX_PTS`) | Not counted (max whole book: `35 + 2×20 = 75` pts) |
-| **`ultimate_only` Apex Runes** | Rejected (`err.craft.ultimate_only`) | Allowed (not required) |
-| **Cooldown (turns)** | **`1–4 → 0`**, **`5–6 → 1`**, **`7–8 → 2`**, **`9–10 → 3`** | **`1–10 → 3`**, **`11–15 → 4`**, **`16–20 → 5`** |
-| **Direct damage cap / cast** | **`45`** (split across copies) | **`65`** (split across copies) |
-
-- **Zero-Cooldown Guarantee (`INV-12`):** Every valid Spellbook must include at least one *Standard* spell with `0`-turn cooldown (`≤ 4` pts), ensuring an Artificer always has a ready cast (`err.craft.no_zero_cd` otherwise). Ultimates never reach `0` cooldown.
-- **Opening Lockout:** Outside `Trial Lab` (Sandbox), every spell whose base cooldown is **`≥ 3`** (all Ultimates and `9–10`-pt standard spells) starts the match on **`cd: 1`**, becoming ready on that Artificer's second turn.
-- **Copies & Uncapped Physics Chaos:** The `Copies` clamp is **`5`** (a later `Copies` rune replaces an earlier one; direct damage cap splits evenly across copies so a 5-copy Ultimate deals at most `13` direct damage per copy while **environmental chain reactions have NO damage cap** — blasts, oil infernos, acid collapses, and gunpowder chains carry the spectacle!).
-- **Rejected Mechanics (Permanent):** Mana, Overcast, cast delay/recharge shuffling, unbounded recursion, and hidden per-slot stat multipliers (Ultimates are transparent data via `ultimate_only` Apex Runes).
+Apex ingredients set a minimum active weight of nine. At nine, any recipe turns gold, with a direct-hit ceiling of 65 instead of 45. Copies divide that ceiling. Environmental chain reactions remain uncapped by direct-hit limits. Gold recipes warm up for one turn or 900 Live ticks. The lightest opens ready even in an all-heavy book. If a turn ends with everything cooling, the spell closest to ready refreshes.
 
 ### 3.3 Modular Rune Catalogue (`content/modules.ron`)
 All indices are append-only and frozen once shipped (`content/frozen_ids.ron`).

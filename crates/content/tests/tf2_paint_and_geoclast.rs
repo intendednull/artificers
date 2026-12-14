@@ -252,7 +252,7 @@ fn tf2_runes_52_53_and_geoclast_validation() {
         "world_brush must allow Metal"
     );
 
-    // Explicit spellbook rejections for runic_painter[Metal] and standard-slot world_brush.
+    // Material restrictions still apply. World Brush can paint Metal in the first slot.
     let bad_metal_book = Spellbook {
         name: "BadMetal".into(),
         spells: [
@@ -271,23 +271,11 @@ fn tf2_runes_52_53_and_geoclast_validation() {
         "expected BadMaterial for runic_painter[Metal], got {errs:?}"
     );
 
-    let bad_ult_book = Spellbook {
-        name: "BadUlt".into(),
-        spells: [
-            spell(&t, &[("world_brush", Some("Stone"))]),
-            bolt(&t),
-            bolt(&t),
-            bolt(&t),
-            bolt(&t),
-        ],
-        ultimates: [bolt(&t), bolt(&t)],
-        swift: UtilityId(0),
-    };
-    let errs = validate_spellbook(&t, &bad_ult_book).unwrap_err();
-    assert!(
-        errs.contains(&SpellbookError::UltimateOnlyInStandardSlot { slot: 0, pos: 0 }),
-        "expected UltimateOnlyInStandardSlot for world_brush in slot 0, got {errs:?}"
-    );
+    let mut brush_book = bad_metal_book;
+    brush_book.spells[0] = spell(&t, &[("world_brush", Some("Metal"))]);
+    let costs = validate_spellbook(&t, &brush_book).unwrap();
+    assert_eq!(costs[0].pts, 9);
+    assert_eq!(costs[5].pts, 1);
 
     // All 4 shipped starter books validate, including Geoclast!
     let set = content::load(&content::builtin::files()).expect("content loads");
@@ -301,20 +289,10 @@ fn tf2_runes_52_53_and_geoclast_validation() {
         .find(|b| b.name == "Geoclast")
         .expect("Geoclast");
     let costs = validate_spellbook(&t, geo).unwrap();
-    let std_pts: u16 = costs[..sim::STANDARD_SLOTS].iter().map(|c| c.pts).sum();
-    assert_eq!(std_pts, 28, "Geoclast standard total must be 28/35");
-    assert_eq!(costs[5].pts, 9, "Worldforge Citadel Ultimate must be 9 pts");
+    assert_eq!(costs.map(|c| c.pts), [3, 3, 6, 7, 9, 9, 12]);
     assert_eq!(
-        costs[6].pts, 12,
-        "Tectonic Obliteration Ultimate must be 12 pts"
-    );
-    assert_eq!(
-        costs[..sim::STANDARD_SLOTS]
-            .iter()
-            .filter(|c| sim::spell_cooldown(c.pts, false) == 0)
-            .count(),
-        2,
-        "Geoclast must have 2 zero-CD standard spells"
+        costs.map(|c| sim::spell_cooldown(c.pts)),
+        [0, 0, 1, 2, 3, 3, 4]
     );
 }
 

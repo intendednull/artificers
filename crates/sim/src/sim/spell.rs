@@ -642,7 +642,8 @@ impl Sim {
 
     /// A stage is a bounded volley. Child stages are recompiled from the same book.
     pub(super) fn cast_group(&self, book: u8, slot: u8, stage: u8) -> Option<Vec<(Node, i32)>> {
-        let (spell, ultimate) = self.book(book)?.slot(slot)?;
+        let (spell, _) = self.book(book)?.slot(slot)?;
+        let ultimate = crate::is_ultimate(crate::spell_weight(&self.tables, &spell.0));
         let shots = volley(&compile(&self.tables, &spell.0, ultimate)?, stage, ultimate);
         (!shots.is_empty()).then_some(shots)
     }

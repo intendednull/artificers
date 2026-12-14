@@ -1003,8 +1003,9 @@ class QaSeat {
     if (until.not_phase !== undefined && phase === until.not_phase) return false;
 
     const banner = nodes['hud.banner.turn']?.value ?? null;
-    if (until.my_turn === true && banner !== 'Your Turn') return false;
-    if (until.my_turn === false && banner === 'Your Turn') return false;
+    // Named local handoffs share the same semantic marker. Keep older clients usable.
+    const mine = nodes['hud.banner.turn']?.selected === true || banner === 'Your Turn';
+    if (until.my_turn !== undefined && until.my_turn !== mine) return false;
     if (until.banner !== undefined && banner !== until.banner) return false;
 
     if (until.node !== undefined && !nodes[until.node]?.bounds) return false;

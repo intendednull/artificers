@@ -1232,7 +1232,7 @@ fn events(
                 aim,
                 ..
             } => {
-                let is_ult = slot >= 5;
+                let is_ult = actors.ultimate_cast(artificer, slot, &data.tables);
                 j.turn.caster = Some(artificer);
                 j.turn.last_cast_ultimate = is_ult;
                 j.spell_of[usize::from(artificer.0 % 64)] = slot;

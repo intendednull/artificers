@@ -313,7 +313,7 @@ pub fn update(
     };
 
     let compact = layout == LayoutMode::CompactTouch;
-    let key = (id, tip.clone(), layout);
+    let key = (id.clone(), tip.clone(), layout);
     let content_changed = state.shown_key.as_ref() != Some(&key);
     if content_changed {
         state.shown_key = Some(key);
@@ -335,7 +335,26 @@ pub fn update(
         node.row_gap = Val::Px(if compact { 3.0 } else { 5.0 });
         commands.entity(root_entity).despawn_children();
         commands.entity(root_entity).with_children(|card| {
-            build_tooltip_contents(card, &theme, &tip, compact);
+            let icon = core::with(|c| {
+                let key = id.as_str();
+                if let Some(slot) = key
+                    .strip_prefix("btn.hud.spell.")
+                    .and_then(|s| s.parse::<u8>().ok())
+                {
+                    return theme.spell_icon(
+                        &c.shell.model.catalog().tables,
+                        &c.shell.model.hud_book(),
+                        slot,
+                    );
+                }
+                if key.starts_with("slot.craft.rune.") || key.starts_with("card.craft.rune.") {
+                    let snap = c.shell.snapshot();
+                    let node = snap.nodes.get(&id)?;
+                    return Some(theme.rune_icon(&node.label, node.value.as_deref()));
+                }
+                None
+            });
+            build_tooltip_contents(card, &theme, &tip, compact, icon);
         });
     }
 
@@ -453,19 +472,38 @@ fn build_tooltip_contents(
     t: &Theme,
     tip: &Tooltip,
     compact: bool,
+    icon: Option<Handle<Image>>,
 ) {
-    // Tier 1: Title + 1-line plain-English summary.
     card.spawn((
         Node {
             width: Val::Percent(100.0),
             flex_shrink: 0.0,
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(6.0),
             ..default()
         },
-        Text::new(tip.title.clone()),
-        t.body_font_px(if compact { 13.0 } else { 14.0 }),
-        TextColor(t.brass_bright),
         Pickable::IGNORE,
-    ));
+    ))
+    .with_children(|row| {
+        if let Some(handle) = icon {
+            row.spawn((
+                Node {
+                    width: Val::Px(24.0),
+                    height: Val::Px(24.0),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                ImageNode::new(handle),
+                Pickable::IGNORE,
+            ));
+        }
+        row.spawn((
+            Text::new(tip.title.clone()),
+            t.body_font_px(if compact { 13.0 } else { 14.0 }),
+            TextColor(t.brass_bright),
+            Pickable::IGNORE,
+        ));
+    });
     if !tip.summary.is_empty() {
         card.spawn((
             Node {

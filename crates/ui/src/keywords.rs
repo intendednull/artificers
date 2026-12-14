@@ -61,7 +61,7 @@ pub const GLOSSARY: &[KeywordEntry] = &[
     // Rune roles & spellbook rules
     KeywordEntry {
         key: "Apex",
-        summary: "High-power rune exclusive to Ultimate slots (U1/U2).",
+        summary: "An active Apex rune gives any spell a minimum weight of 9.",
     },
     KeywordEntry {
         key: "Delivery",
@@ -81,7 +81,7 @@ pub const GLOSSARY: &[KeywordEntry] = &[
     },
     KeywordEntry {
         key: "Legendary",
-        summary: "Ultimate spell slot (U1/U2) with a 20 pt cap and Apex rune access.",
+        summary: "A spell with weight 9 or more. Greater direct impact, longer recovery.",
     },
     // Terrain-Flux core verbs & durability
     KeywordEntry {
@@ -312,7 +312,7 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             "Gently curves the projectile toward nearby artificers within 85 px.",
             &["Modifier"],
         ),
-        // Apex Runes (Ultimate-only)
+        // Apex runes (weight floor 9)
         "cluster_nova" | "apex_nova" => (
             "Fans the next shots across 5 rays in a 36-degree barrage.",
             &["Apex", "Modifier", "Legendary"],

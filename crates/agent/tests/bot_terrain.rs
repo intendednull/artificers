@@ -1046,7 +1046,7 @@ fn run_bot_match(
 }
 
 /// 40-match SIM 16 4-book arena soak (20 Tactical-vs-Easy + 20 Tactical-vs-Tactical) across both
-/// launch maps (*The Drowned Apothecary* & *Gallows Bridges*) and all four 5+2 starter books
+/// launch maps (*The Drowned Apothecary* & *Gallows Bridges*) and all four starter books
 /// (`Ignis`, `Vial`, `Volta`, `Geoclast`).
 /// Run explicitly with `cargo nextest run -p agent --test bot_terrain --run-ignored only --no-capture`.
 #[test]
@@ -1061,6 +1061,15 @@ fn bot_terrain1_sim16_40_match_soak() {
     let maps = ["drowned_apothecary", "gallows_bridges"];
 
     // Part A: 20 Tactical vs Easy matches (rotating all 4 books, alternating seats 0/1).
+    let mut ults = 0u32;
+    let count_ults = |book: &Spellbook, counts: &[u32; sim::SLOTS]| {
+        counts
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| agent::aim::is_ultimate(&tables, book, *i as u8))
+            .map(|(_, count)| *count)
+            .sum::<u32>()
+    };
     let mut tac_wins = 0u32;
     let mut easy_wins = 0u32;
     let mut tve_draws = 0u32;
@@ -1090,6 +1099,7 @@ fn bot_terrain1_sim16_40_match_soak() {
         for (dst, &src) in tve_slots.iter_mut().zip(&r.slot_casts[tac_idx]) {
             *dst += src;
         }
+        ults += count_ults(if tac_is_seat0 { &b0 } else { &b1 }, &r.slot_casts[tac_idx]);
         tve_strokes += r.stroke_casts[tac_idx];
         tve_swifts += r.swift_casts[tac_idx];
         if tac_book == 3 {
@@ -1133,7 +1143,8 @@ fn bot_terrain1_sim16_40_match_soak() {
             &b1,
         );
         tvt_turns += r.turns;
-        for seat in 0..2 {
+        for (seat, book) in [&b0, &b1].into_iter().enumerate() {
+            ults += count_ults(book, &r.slot_casts[seat]);
             for (dst, &src) in tvt_slots.iter_mut().zip(&r.slot_casts[seat]) {
                 *dst += src;
             }
@@ -1151,7 +1162,6 @@ fn bot_terrain1_sim16_40_match_soak() {
     }
 
     let total_slots: [u32; sim::SLOTS] = core::array::from_fn(|s| tve_slots[s] + tvt_slots[s]);
-    let ults = total_slots[5] + total_slots[6];
     let active_slots = total_slots.iter().filter(|&&c| c > 0).count();
     let total_strokes = tve_strokes + tvt_strokes;
     eprintln!(
@@ -1179,6 +1189,6 @@ fn bot_terrain1_sim16_40_match_soak() {
     );
     assert!(
         active_slots >= 6 && ults >= 4,
-        "Tactical should exercise rich 5+2 slot diversity including Ultimates: {total_slots:?}"
+        "Tactical should exercise diverse spells including Ultimates: {total_slots:?}"
     );
 }

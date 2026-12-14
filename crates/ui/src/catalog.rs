@@ -174,9 +174,7 @@ impl Catalog {
                 vec![],
                 false,
             ),
-            // Synthetic Apex (`ultimate_only`) runes so headless & browser suites cover the
-            // Ultimate filter, `err.craft.ultimate_only`, Make Legendary, and Strip Apex Runes
-            // regardless of whether SB-1's full rune table has merged yet.
+            // Test both a dormant Apex modifier and a shot below the weight floor.
             module("apex_nova", ModuleKind::Modifier, 4, vec![], true),
             module(
                 "apex_meteor",
@@ -199,8 +197,7 @@ impl Catalog {
             util("grapple_hook", UtilityKind::Grapple, 2),
             util("cleanse_splash", UtilityKind::Cleanse, 3),
         ]);
-        // Slot 4 defaults to a 5-pt (1-CD) spell in the stub catalog so 4-tab Spellforge suites
-        // (Suites C & G) can still trigger `err.forge.no_zero_cd` before SB-3 adds tabs 4..6.
+        // Mix an opening cooldown with ready spells in the stub catalog.
         t.default_spellbook.spells[4] = SpellRef(vec![
             ModuleRef {
                 module: 6, // triple_cast (4 pts)

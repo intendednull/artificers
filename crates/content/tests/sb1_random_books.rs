@@ -1,5 +1,5 @@
 //! SB-1 required stress test (`artificer-spec.md` §5):
-//! 10 000 seeded random legal 5+2 spellbooks, every slot cast in the flood scene.
+//! 10 000 seeded random seven-spell books, every slot cast in the flood scene.
 //! Verifies no panic, no integer overflow (all stacked `*Pct` arithmetic saturates), every
 //! invariant holds (INV-4/5/6/8), and reports worst tick time and peak body count against
 //! `MAX_BODIES` (256).
@@ -218,7 +218,7 @@ fn make_mref(t: &Tables, module: u8, r: &mut Rng64) -> ModuleRef {
     ModuleRef { module, material }
 }
 
-/// All legal grammar templates of length 1..=5: 0 = Modifier, 1 = Delivery, 2 = Trigger.
+/// Sample spell templates of length 1..=5: 0 = Modifier, 1 = Delivery, 2 = Trigger.
 const TEMPLATES: &[&[u8]] = &[
     &[1],
     &[0, 1],
@@ -232,78 +232,50 @@ const TEMPLATES: &[&[u8]] = &[
     &[0, 1, 2, 0, 1],
     &[1, 2, 0, 0, 1],
     &[1, 2, 1, 2, 1],
+    &[0, 1, 1],
+    &[1, 0, 1],
+    &[1, 2, 0, 1, 1],
+    &[2, 1, 2, 1, 0],
 ];
 
-fn random_spell(t: &Tables, p: &Pools, ultimate: bool, max_pts: u16, r: &mut Rng64) -> SpellRef {
-    for _ in 0..32 {
-        let tmpl = r.pick(TEMPLATES);
-        let mut refs = Vec::with_capacity(tmpl.len());
-        let mut pts = 0u16;
-        for &kind in tmpl {
-            let id = match kind {
-                0 => {
-                    if ultimate && !p.apex_mods.is_empty() && r.next() % 100 < 65 {
-                        r.pick(&p.apex_mods)
-                    } else if ultimate {
-                        r.pick(&p.ult_mods)
-                    } else {
-                        r.pick(&p.std_mods)
-                    }
+fn random_spell(t: &Tables, p: &Pools, r: &mut Rng64) -> SpellRef {
+    // Bias some recipes toward Apex combinations independently of the storage index.
+    let favor_apex = r.next() % 7 < 2;
+    let tmpl = r.pick(TEMPLATES);
+    let mut refs = Vec::with_capacity(tmpl.len());
+
+    for &kind in tmpl {
+        let id = match kind {
+            0 => {
+                if favor_apex && !p.apex_mods.is_empty() && r.next() % 100 < 65 {
+                    r.pick(&p.apex_mods)
+                } else if favor_apex {
+                    r.pick(&p.ult_mods)
+                } else {
+                    r.pick(&p.std_mods)
                 }
-                1 => {
-                    if ultimate && !p.apex_dels.is_empty() && r.next() % 100 < 55 {
-                        r.pick(&p.apex_dels)
-                    } else if ultimate {
-                        r.pick(&p.ult_dels)
-                    } else {
-                        r.pick(&p.std_dels)
-                    }
+            }
+            1 => {
+                if favor_apex && !p.apex_dels.is_empty() && r.next() % 100 < 55 {
+                    r.pick(&p.apex_dels)
+                } else if favor_apex {
+                    r.pick(&p.ult_dels)
+                } else {
+                    r.pick(&p.std_dels)
                 }
-                _ => r.pick(&p.std_trigs),
-            };
-            pts = pts.saturating_add(u16::from(t.modules[usize::from(id)].pts));
-            refs.push(make_mref(t, id, r));
-        }
-        if pts <= max_pts {
-            return SpellRef(refs);
-        }
+            }
+            _ => r.pick(&p.std_trigs),
+        };
+
+        refs.push(make_mref(t, id, r));
     }
-    SpellRef(vec![make_mref(t, 0, r)])
+    SpellRef(refs)
 }
 
 fn random_legal_book(t: &Tables, p: &Pools, seed: u64) -> Spellbook {
     let mut r = Rng64(seed.wrapping_mul(0xD1B5_4A32_D192_ED03) ^ 0x5B10_0001);
-    let mut spells: [SpellRef; sim::STANDARD_SLOTS] =
-        core::array::from_fn(|_| SpellRef(Vec::new()));
-    let zero_slot = (r.next() as usize) % sim::STANDARD_SLOTS;
-    let mut rem = sim::BOOK_MAX_PTS;
-    let z = random_spell(t, p, false, 4, &mut r);
-    let z_pts: u16 =
-        z.0.iter()
-            .map(|m| u16::from(t.modules[usize::from(m.module)].pts))
-            .sum();
-    rem -= z_pts;
-    spells[zero_slot] = z;
-
-    let mut left_slots = (sim::STANDARD_SLOTS - 1) as u16;
-    for (i, slot) in spells.iter_mut().enumerate() {
-        if i == zero_slot {
-            continue;
-        }
-        left_slots -= 1;
-        let cap = sim::SPELL_MAX_PTS.min(rem.saturating_sub(left_slots));
-        let s = random_spell(t, p, false, cap.max(1), &mut r);
-        let pts: u16 =
-            s.0.iter()
-                .map(|m| u16::from(t.modules[usize::from(m.module)].pts))
-                .sum();
-        rem = rem.saturating_sub(pts);
-        *slot = s;
-    }
-    let ultimates = [
-        random_spell(t, p, true, sim::ULTIMATE_MAX_PTS, &mut r),
-        random_spell(t, p, true, sim::ULTIMATE_MAX_PTS, &mut r),
-    ];
+    let spells = core::array::from_fn(|_| random_spell(t, p, &mut r));
+    let ultimates = core::array::from_fn(|_| random_spell(t, p, &mut r));
     let swift = UtilityId((r.next() as usize % t.utilities.len()) as u8);
     let book = Spellbook {
         name: format!("Rnd{seed}"),
@@ -651,7 +623,7 @@ fn ten_thousand_random_legal_books_cast_in_flood_scene_hold_invariants() {
         true,
     ));
 
-    // Also run the 3 shipped starter books in full 512×288 flood.
+    // Also run all shipped starter books in full 512×288 flood.
     let set = content::load(&content::builtin::files()).expect("content loads");
     let shipped_books = content::spellbooks(&set, &t).expect("shipped books");
     full_metrics.merge(run_batch(

@@ -27,7 +27,10 @@ use crate::{MatchInfo, artificer_label, team_label};
 /// - v4: `PaintObs` metadata on `DeliveryKind::Paint` spell slots.
 /// - v5: `arena: [w, h]`, `skyline_step`, and dynamic scale selection (`map_scales`) for
 ///   arbitrary valid `W×H` maps (`Map-0`).
-pub const OBS_VERSION: u32 = 5;
+/// - v6: same JSON layout as v5. Any slot can earn `ult` at active weight 9 or above.
+///   An active Apex rune raises weight to at least 9. Idle runes remain in `modules` but
+///   contribute no weight. `cooldown` is the base wait, `cd` the actual remaining wait.
+pub const OBS_VERSION: u32 = 6;
 
 /// Coarse map cell budget (`64 × 36 = 2 304`, matching Small `512×288` at scale 8).
 pub const COARSE_MAP_CELL_BUDGET: u32 = 64 * 36;
@@ -254,11 +257,11 @@ pub struct Los {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpellObs {
     pub slot: u8,
-    /// True for Ultimate slots (`6..=7` in 1-based JSON; `5..=6` in 0-based sim).
+    /// True for spells with effective weight ≥ 9, regardless of slot.
     pub ult: bool,
     pub modules: Vec<String>,
     pub delivery: String,
-    /// Turns this spell rests after a cast (derived from complexity points).
+    /// Turns this spell rests after a cast (derived from active weight).
     pub cooldown: u8,
     /// Turns of cooldown left now (`0` = ready).
     pub cd: u8,
@@ -871,7 +874,7 @@ fn loadout(
     let costs = validate_spellbook(t, book).ok();
     let mut spells = Vec::new();
     for i in 0..sim::SLOTS {
-        let Some((w, ultimate)) = book.slot(i as u8) else {
+        let Some((w, _)) = book.slot(i as u8) else {
             continue;
         };
         let modules: Vec<String> =
@@ -899,18 +902,18 @@ fn loadout(
             })
         });
         let flies = shot.filter(|_| instant.is_none());
-        let cooldown = costs.map_or(0, |c| sim::spell_cooldown(c[i].pts, ultimate));
+        let weight = costs.as_ref().map_or(0, |c| c[i].pts);
         let cd = me.cooldowns[i];
         let castable = costs.is_some() && shot.is_some() && cd == 0;
         spells.push(SpellObs {
             slot: (i + 1) as u8, // 1..=7
-            ult: ultimate,
+            ult: sim::is_ultimate(weight),
             delivery: shot
                 .and_then(|s| t.modules.get(usize::from(s.module)))
                 .map_or("none".into(), |m| m.id.clone()),
             modules,
             instant,
-            cooldown,
+            cooldown: sim::spell_cooldown(weight),
             cd,
             ready: castable,
             speed: flies.map(|s| f64::from(s.speed) / 256.0),

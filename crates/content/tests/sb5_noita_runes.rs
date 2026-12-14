@@ -15,8 +15,8 @@ use sim::rng::rng;
 use sim::tables::{Behaviour, DeliveryKind, ModuleKind, TriggerKind};
 use sim::{
     Act, ArtificerId, Level, MatId, MatchConfig, MatchInit, MatchMode, ModuleRef, Needs,
-    PreviewHit, Px, SandboxOp, SeatInit, ShotPreview, Sim, SimEvent, SpellRef, Spellbook,
-    SpellbookError, Tables, TeamId, TickInput, TombstoneMask, UtilityId, validate_spellbook,
+    PreviewHit, Px, SandboxOp, SeatInit, ShotPreview, Sim, SimEvent, SpellRef, Spellbook, Tables,
+    TeamId, TickInput, TombstoneMask, UtilityId, validate_spellbook,
 };
 
 const W: u16 = 512;
@@ -254,24 +254,22 @@ fn tier2_indices_definitions_and_ultimate_rules_match_spec() {
     assert!(t.modules[37].ultimate_only);
     assert_eq!(t.modules[37].behaviours, vec![Behaviour::ShedEcho]);
 
-    // ultimate_only enforcement on transmute_orb, vortex_core, shed_echo.
-    let bad_spells = [
+    // An active Apex rune gives even a short spell weight nine.
+    let apex_spells = [
         spell(&t, &[("transmute_orb", Some("Gunpowder"))]),
         spell(&t, &[("vortex_core", None), ("spark_bolt", None)]),
         spell(&t, &[("shed_echo", None), ("spark_bolt", None)]),
     ];
-    for bad in bad_spells {
+    for apex in apex_spells {
         let book = Spellbook {
-            name: "Bad".into(),
-            spells: [bad, bolt(&t), bolt(&t), bolt(&t), bolt(&t)],
+            name: "Apex".into(),
+            spells: [apex, bolt(&t), bolt(&t), bolt(&t), bolt(&t)],
             ultimates: [bolt(&t), bolt(&t)],
             swift: UtilityId(0),
         };
-        let errs = validate_spellbook(&t, &book).expect_err("must reject apex in standard slot");
-        assert!(
-            errs.contains(&SpellbookError::UltimateOnlyInStandardSlot { slot: 0, pos: 0 }),
-            "expected UltimateOnlyInStandardSlot, got {errs:?}"
-        );
+        let costs = validate_spellbook(&t, &book).unwrap();
+        assert_eq!(costs[0].pts, 9);
+        assert_eq!(costs[6].pts, 1);
     }
 }
 
@@ -1261,6 +1259,10 @@ fn two_thousand_random_noita_combo_books_flood_stress_holds_invariants() {
         &[0, 1, 2, 0, 1],
         &[1, 2, 0, 0, 1],
         &[1, 2, 1, 2, 1],
+        &[0, 1, 1],
+        &[1, 0, 1],
+        &[1, 2, 0, 1, 1],
+        &[2, 1, 2, 1, 0],
     ];
     let std_mods: Vec<u8> = (0..t.modules.len() as u8)
         .filter(|&i| {
@@ -1319,84 +1321,54 @@ fn two_thousand_random_noita_combo_books_flood_stress_holds_invariants() {
             },
         }
     };
-    let make_spell = |ultimate: bool, max_pts: u16, r: &mut Rng64| -> SpellRef {
-        for _ in 0..32 {
-            let tmpl = r.pick(templates);
-            let mut refs = Vec::with_capacity(tmpl.len());
-            let mut pts = 0u16;
-            for &k in tmpl {
-                let id = match k {
-                    0 => {
-                        if ultimate && r.next() % 100 < 75 {
-                            r.pick(&noita_ult_mods)
-                        } else if ultimate {
-                            r.pick(&ult_mods)
-                        } else if r.next() % 100 < 70 {
-                            r.pick(&noita_std_mods)
-                        } else {
-                            r.pick(&std_mods)
-                        }
+    let make_spell = |r: &mut Rng64| -> SpellRef {
+        // Bias some recipes toward Apex combinations independently of the storage index.
+        let favor_apex = r.next() % 7 < 2;
+        let tmpl = r.pick(templates);
+        let mut refs = Vec::with_capacity(tmpl.len());
+
+        for &k in tmpl {
+            let id = match k {
+                0 => {
+                    if favor_apex && r.next() % 100 < 75 {
+                        r.pick(&noita_ult_mods)
+                    } else if favor_apex {
+                        r.pick(&ult_mods)
+                    } else if r.next() % 100 < 70 {
+                        r.pick(&noita_std_mods)
+                    } else {
+                        r.pick(&std_mods)
                     }
-                    1 => {
-                        if ultimate && r.next() % 100 < 65 {
-                            r.pick(&noita_ult_dels)
-                        } else if ultimate {
-                            r.pick(&ult_dels)
-                        } else {
-                            r.pick(&std_dels)
-                        }
+                }
+                1 => {
+                    if favor_apex && r.next() % 100 < 65 {
+                        r.pick(&noita_ult_dels)
+                    } else if favor_apex {
+                        r.pick(&ult_dels)
+                    } else {
+                        r.pick(&std_dels)
                     }
-                    _ => {
-                        if r.next() % 100 < 65 {
-                            r.pick(&noita_trigs)
-                        } else {
-                            r.pick(&trigs)
-                        }
+                }
+                _ => {
+                    if r.next() % 100 < 65 {
+                        r.pick(&noita_trigs)
+                    } else {
+                        r.pick(&trigs)
                     }
-                };
-                pts = pts.saturating_add(u16::from(t.modules[usize::from(id)].pts));
-                refs.push(make_mref(id, r));
-            }
-            if pts <= max_pts {
-                return SpellRef(refs);
-            }
+                }
+            };
+
+            refs.push(make_mref(id, r));
         }
-        bolt(&t)
+        SpellRef(refs)
     };
 
     const BOOK_COUNT: usize = 2_000;
     let mut r = Rng64(0x5B05_0000_2000);
     let mut books = Vec::with_capacity(BOOK_COUNT);
     for seed in 0..BOOK_COUNT {
-        let mut spells: [SpellRef; 5] = core::array::from_fn(|_| SpellRef(Vec::new()));
-        let zero_slot = (r.next() as usize) % 5;
-        let mut rem = sim::BOOK_MAX_PTS;
-        let z = make_spell(false, 4, &mut r);
-        let z_pts: u16 =
-            z.0.iter()
-                .map(|m| u16::from(t.modules[usize::from(m.module)].pts))
-                .sum();
-        rem -= z_pts;
-        spells[zero_slot] = z;
-        let mut left = 4u16;
-        for (i, slot) in spells.iter_mut().enumerate() {
-            if i == zero_slot {
-                continue;
-            }
-            left -= 1;
-            let cap = sim::SPELL_MAX_PTS.min(rem.saturating_sub(left)).max(1);
-            let s = make_spell(false, cap, &mut r);
-            let pts: u16 =
-                s.0.iter()
-                    .map(|m| u16::from(t.modules[usize::from(m.module)].pts))
-                    .sum();
-            rem = rem.saturating_sub(pts);
-            *slot = s;
-        }
-        let ultimates = [
-            make_spell(true, sim::ULTIMATE_MAX_PTS, &mut r),
-            make_spell(true, sim::ULTIMATE_MAX_PTS, &mut r),
-        ];
+        let spells = core::array::from_fn(|_| make_spell(&mut r));
+        let ultimates = core::array::from_fn(|_| make_spell(&mut r));
         let b = Spellbook {
             name: format!("Noita{seed}"),
             spells,

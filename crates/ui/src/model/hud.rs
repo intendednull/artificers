@@ -175,7 +175,9 @@ impl UiModel {
     fn spell_tooltip(&self, w: u8, name: &str, cd: u8, is_ult: bool) -> crate::Tooltip {
         let book = self.hud_book();
         let mods = &self.cat.tables.modules;
-        let mut pts = 0u16;
+        let pts = book.slot(w).map_or(0, |(spell, _)| {
+            sim::spell_weight(&self.cat.tables, &spell.0)
+        });
         let mut has_apex = false;
         let mut chain_parts: Vec<String> = Vec::new();
         let mut kws: Vec<String> = Vec::new();
@@ -188,11 +190,17 @@ impl UiModel {
             push_kw("Legendary");
         }
         if let Some((spell, _)) = book.slot(w) {
-            for r in &spell.0 {
+            for (r, target) in spell
+                .0
+                .iter()
+                .zip(sim::rune_targets(&self.cat.tables, &spell.0))
+            {
+                if target.is_none() {
+                    continue;
+                }
                 let Some(m) = mods.get(usize::from(r.module)) else {
                     continue;
                 };
-                pts = pts.saturating_add(u16::from(m.pts));
                 if m.ultimate_only {
                     has_apex = true;
                 }
@@ -230,7 +238,7 @@ impl UiModel {
         if has_apex {
             push_kw("Apex");
         }
-        let base_cd = sim::spell_cooldown(pts, is_ult);
+        let base_cd = sim::spell_cooldown(pts);
         let round1_locked = cd > 0 && self.hud.facts.round <= 1 && base_cd >= 3;
         let breach = book
             .slot(w)
@@ -264,9 +272,9 @@ impl UiModel {
         };
         let mut chips = Vec::new();
         chips.push(if is_ult {
-            format!("Legendary · {}", crate::fmt_pts(pts))
+            format!("Ultimate · Weight {pts}")
         } else {
-            format!("Standard · {}", crate::fmt_pts(pts))
+            format!("Weight {pts}")
         });
         if breach.is_some() {
             chips.push("Break terrain".to_owned());
@@ -284,7 +292,7 @@ impl UiModel {
             chips.push(format!("{base_cd}-turn CD · Ready"));
         }
         let title = if is_ult {
-            format!("Ult {} · {name}", usize::from(w) - sim::STANDARD_SLOTS + 1)
+            format!("Ultimate · {name}")
         } else {
             name.to_owned()
         };
@@ -443,11 +451,7 @@ impl UiModel {
     }
 
     fn warn_spell_cooldown(&mut self, w: u8, cd: u8) {
-        let name = if usize::from(w) >= sim::STANDARD_SLOTS {
-            format!("Ultimate {}", usize::from(w) - sim::STANDARD_SLOTS + 1)
-        } else {
-            format!("Spell {}", w + 1)
-        };
+        let name = format!("Spell {}", w + 1);
         self.hud.warn = Some(format!(
             "{name} is on cooldown for {cd} turn{}",
             if cd == 1 { "" } else { "s" }
@@ -762,7 +766,9 @@ impl UiModel {
         }
         v.put(
             ids::HUD_BANNER_TURN,
-            UiNode::new(Role::Hud, "Turn").val(banner),
+            UiNode::new(Role::Hud, "Turn")
+                .val(banner)
+                .sel(mine && !sandbox),
         );
         let unlimited_turn = self
             .room
@@ -827,23 +833,22 @@ impl UiModel {
         v.put(ids::HUD_DOCK_SPELLS, UiNode::new(Role::Panel, "Spells"));
         let act = self.can_act();
         let hover = self.active_hover();
+        let book = self.hud_book();
         for w in 0..sim::SLOTS as u8 {
             let cd = if h.no_cooldowns {
                 0
             } else {
                 f.spell_cooldowns[usize::from(w)]
             };
-            let is_ult = usize::from(w) >= sim::STANDARD_SLOTS;
+            let is_ult = book.slot(w).is_some_and(|(spell, _)| {
+                sim::is_ultimate(sim::spell_weight(&self.cat.tables, &spell.0))
+            });
             let hint = KeyAction::for_spell_slot(w)
                 .map(|a| self.keybinds.hint(a))
                 .unwrap_or_else(|| (w + 1).to_string());
-            let name = self.spell_name(w).unwrap_or_else(|| {
-                if is_ult {
-                    format!("Ult {}", usize::from(w) - sim::STANDARD_SLOTS + 1)
-                } else {
-                    format!("Spell {}", w + 1)
-                }
-            });
+            let name = self
+                .spell_name(w)
+                .unwrap_or_else(|| format!("Spell {}", w + 1));
             // Keep HUD Ultimate labels free of raw `★` (which triggers glyph fallback in
             // PixelifySans); the view renders a dedicated pixel star icon + gold trim instead.
             let label = format!("[{hint}] {name}");
@@ -1098,7 +1103,7 @@ impl UiModel {
                         }
                     } else {
                         format!(
-                            "{}/{} walk · {} hover · {}-{} spells · {} & {} Ultimates · {} swift · {} center · Esc pause",
+                            "{}/{} walk · {} hover · {}-{} spells · {} & {} shortcuts · {} swift · {} center · Esc pause",
                             self.keybinds.hint(KeyAction::MoveLeft),
                             self.keybinds.hint(KeyAction::MoveRight),
                             self.keybinds.hint(KeyAction::Hover),
@@ -1298,6 +1303,7 @@ mod tests {
                     action.nodes[&ids::HUD_BANNER_TURN.id()].value,
                     Some(format!("{name}'s Turn"))
                 );
+                assert!(action.nodes[&ids::HUD_BANNER_TURN.id()].selected);
                 assert_eq!(
                     action.nodes[&ids::HUD_TOAST_CALLOUT.id()].label,
                     "SUDDEN DEATH!"
@@ -1788,13 +1794,16 @@ mod tests {
         let cat = Arc::new(Catalog::stub());
         let mut m = UiModel::new(cat, 1);
 
-        // Edit Spellcraft: swap Spell 1 (slot 0) with ★ Ult 1 (slot 5), save, and start Trial Lab.
+        // A high-energy ingredient can be equipped on the first shortcut.
         m.update(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
         m.update(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(1).unwrap()));
         let before_slot0 = m.hud_book().spells[0].clone();
         let before_ult0 = m.hud_book().ultimates[0].clone();
-        m.update(UiAction::Click(ids::BTN_CRAFT_TOGGLE_LEGENDARY.id()));
-        m.update(UiAction::Click(ids::TAB_CRAFT_SPELL.at(5).unwrap()));
+        m.update(UiAction::Click(
+            ids::CARD_CRAFT_RUNE.named("apex_nova").unwrap(),
+        ));
+        let edited = m.hud_book().spells[0].clone();
+        assert_ne!(before_slot0, edited);
         m.update(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
         assert_eq!(m.view().active_screen, ids::SCREEN_TITLE.id());
 
@@ -1805,8 +1814,8 @@ mod tests {
         });
         let start = start.expect("StartLocal effect");
         assert_eq!(start.config.mode, sim::MatchMode::Sandbox);
-        assert_eq!(start.seats[0].spellbook.spells[0], before_ult0);
-        assert_eq!(start.seats[0].spellbook.ultimates[0], before_slot0);
+        assert_eq!(start.seats[0].spellbook.spells[0], edited);
+        assert_eq!(start.seats[0].spellbook.ultimates[0], before_ult0);
         assert!(
             effects.iter().any(|e| matches!(
                 e,
@@ -1830,11 +1839,12 @@ mod tests {
         );
         assert!(!m.view().nodes[&ids::TOGGLE_SANDBOX_NO_COOLDOWNS.id()].selected);
 
-        // Open Spellcraft from Trial Lab, swap back, and Save & Back refreshes Trial Lab book.
+        // Remove the added modifier and refresh the active practice book.
         m.update(UiAction::Click(ids::BTN_SANDBOX_CRAFT.id()));
         m.update(UiAction::Click(ids::TAB_CRAFT_SPELL.at(0).unwrap()));
-        m.update(UiAction::Click(ids::BTN_CRAFT_TOGGLE_LEGENDARY.id()));
-        m.update(UiAction::Click(ids::TAB_CRAFT_SPELL.at(5).unwrap()));
+        for _ in 0..2 {
+            m.update(UiAction::Click(ids::SLOT_CRAFT_RUNE.at(0).unwrap()));
+        }
         let back_effects = m.update(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
         assert_eq!(m.view().active_screen, ids::SCREEN_MATCH_HUD.id());
         let refreshed = back_effects.iter().find_map(|e| match e {

@@ -1411,7 +1411,11 @@ fn sync_artificers(
                 aim,
                 ..
             } => {
-                cast_ids.push((artificer, slot >= 5, Some(angle_to_world_dir(aim))));
+                cast_ids.push((
+                    artificer,
+                    actors.ultimate_cast(artificer, slot, &data.tables),
+                    Some(angle_to_world_dir(aim)),
+                ));
             }
             SimEvent::SwiftCast { artificer, .. } => {
                 cast_ids.push((artificer, false, None));

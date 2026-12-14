@@ -667,7 +667,7 @@ fn danger_flags_hot_terrain_within_eight_px() {
 #[test]
 fn spell_blast_radius_matches_sim_explosion_radius() {
     let (mut sim, info) = duel("drowned_apothecary", 7, sim::WindPreset::Calm);
-    // Q4-1: advance one round so the 3-CD Brimstone Mortar (Ignis 5+2 slot 5) is off cooldown.
+    // Q4-1: advance one round so the 3-CD Brimstone Mortar (Ignis slot 5) is off cooldown.
     for _ in 0..2 {
         run_plan(
             &mut sim,
@@ -834,15 +834,69 @@ fn move_to_honours_vertical_tolerance_and_returns_partial_on_roof() {
     }
 }
 
-/// SB-2: Observation v3 wire JSON uses `artificers`, `spells`, 7 flat 1-based slots (`1..=7`),
-/// `"ult": true` on Ultimate slots `6..=7`, and elides not-ready spells at `Detail::Brief` to
-/// `{slot, delivery, cd}` only (`artificer-spec.md` §6).
 #[test]
-fn observation_v3_schema_and_brief_elision() {
+fn earned_power_follows_active_runes_in_observations_and_cast_lines() {
+    let t = tables();
+    let mut init = sim::MatchInit::duel(7, &t);
+    let plain = |id: &str| sim::ModuleRef {
+        module: t.modules.iter().position(|m| m.id == id).unwrap() as u8,
+        material: None,
+    };
+    init.config.mode = sim::MatchMode::Squad;
+    init.level.spawns.extend([(64, 286), (448, 286)]);
+    for seat in &mut init.seats {
+        seat.artificers = 2;
+    }
+    // Seven tied Apex spells. Only the leftmost opens ready.
+    let heavy = &mut init.seats[0].spellbook;
+    for spell in heavy.spells.iter_mut().chain(&mut heavy.ultimates) {
+        *spell = sim::SpellRef(vec![plain("cataclysm_charge"), plain("spark_bolt")]);
+    }
+    init.seats[1].spellbook.spells[1] = sim::SpellRef(vec![plain("meteor_orb"); 5]);
+    // Reverse the runes. The trailing Apex is idle even in the last storage slot.
+    init.seats[1].spellbook.ultimates[1] =
+        sim::SpellRef(vec![plain("spark_bolt"), plain("cataclysm_charge")]);
+
+    let sim = Sim::new(t.clone(), &init).unwrap();
+    let info = MatchInfo::from_init(&init);
+    let heavy = observe(&sim, &info, SeatId(0), Detail::Standard, &[]);
+    for (i, spell) in heavy.spells.iter().enumerate() {
+        assert!(spell.ult);
+        assert_eq!(spell.cooldown, 3);
+        assert_eq!(spell.ready, i == 0);
+        assert_eq!(spell.cd, u8::from(i != 0));
+    }
+    let light = observe(&sim, &info, SeatId(1), Detail::Brief, &[]);
+    assert!(light.spells[1].ult);
+    assert_eq!(light.spells[1].cooldown, 5);
+    let last = &light.spells[6];
+    assert!(last.ready && !last.ult);
+    assert_eq!(last.cooldown, 0);
+    assert_eq!(last.modules, ["spark_bolt", "cataclysm_charge"]);
+    let json: serde_json::Value = serde_json::from_str(&light.to_json()).unwrap();
+    assert!(json["spells"][6].get("ult").is_none());
+
+    // In a squad, both artificers from the first seat use its book.
+    let mut log = agent::EventLog::for_match(&t, &init);
+    let cast = |id, slot| sim::SimEvent::Cast {
+        artificer: sim::ArtificerId(id),
+        slot,
+        aim: 0,
+        power: 100,
+    };
+    log.push(&t, 0, &[cast(1, 0), cast(2, 6)]);
+    let lines = log.since(0);
+    assert!(lines[0].contains("W2 cast spell 1 (Ultimate)"));
+    assert!(lines[1].contains("W3 cast spell 7 at"));
+}
+
+/// Observation v6 keeps the seven flat slots and elides unavailable spells in brief JSON.
+#[test]
+fn observation_v6_schema_and_brief_elision() {
     let (mut sim, info) = duel("drowned_apothecary", 7, sim::WindPreset::Calm);
     let seat = sim.turn().active_seat.expect("seat");
 
-    // Turn 1: 3-CD standard spells and both Ultimates (slots 6 & 7) open on cd = 1.
+    let costs = sim::validate_spellbook(sim.tables(), info.book(seat).unwrap()).unwrap();
     let std_json: serde_json::Value =
         serde_json::from_str(&observe(&sim, &info, seat, Detail::Standard, &[]).to_json())
             .expect("json");
@@ -857,7 +911,7 @@ fn observation_v3_schema_and_brief_elision() {
     for (i, row) in std_spells.iter().enumerate() {
         assert_eq!(row["slot"], (i + 1) as u64);
         assert!(row.get("modules").is_some(), "standard keeps full row");
-        if i >= sim::STANDARD_SLOTS {
+        if sim::is_ultimate(costs[i].pts) {
             assert_eq!(
                 row.get("ult"),
                 Some(&serde_json::json!(true)),
@@ -865,11 +919,7 @@ fn observation_v3_schema_and_brief_elision() {
                 i + 1
             );
         } else {
-            assert!(
-                row.get("ult").is_none(),
-                "standard slot {} omits ult",
-                i + 1
-            );
+            assert!(row.get("ult").is_none(), "light spell {} omits ult", i + 1);
         }
     }
 
@@ -900,14 +950,13 @@ fn observation_v3_schema_and_brief_elision() {
             assert!(obj.contains_key("modules") && obj.contains_key("ready"));
         }
     }
-    assert!(
-        saw_elided >= 2,
-        "turn 1 has at least 2 Ultimates on opening lockout"
+    assert_eq!(
+        saw_elided,
+        costs.iter().filter(|c| sim::is_ultimate(c.pts)).count()
     );
-    assert!(saw_full >= 1, "at least one 0-CD spell is ready");
+    assert!(saw_full >= 1, "at least one spell is ready");
 
-    // Advance one round so all 7 slots (including Ultimates 6 & 7) are ready: brief emits full
-    // rows including `"ult": true` on slots 6 and 7.
+    // After one round every spell is ready and brief emits full rows.
     for _ in 0..2 {
         run_plan(
             &mut sim,
@@ -926,7 +975,7 @@ fn observation_v3_schema_and_brief_elision() {
         assert_eq!(row["cd"], 0, "round 2 all slots ready");
         assert_eq!(row["ready"], true);
         assert!(row.get("modules").is_some());
-        if i >= sim::STANDARD_SLOTS {
+        if sim::is_ultimate(costs[i].pts) {
             assert_eq!(row.get("ult"), Some(&serde_json::json!(true)));
         } else {
             assert!(row.get("ult").is_none());
@@ -938,15 +987,15 @@ fn observation_v3_schema_and_brief_elision() {
 /// 1. Duels stay at level 0 (byte-identical to uncompacted brief: all Artificers full, all 12
 ///    events and all hazards preserved) and <= 800 tokens with all 7 spells ready.
 /// 2. Worst case (`artificer-spec.md` §6): 6 living Artificers with blocked LOS, 12 events,
-///    5 hazards, and a synthetic heavy 5+2 book (all 7 ready, up to 5 modules per slot) stays
+///    5 hazards, and a synthetic heavy book (all 7 ready, up to 5 modules per slot) stays
 ///    <= 800 tokens via the levels 1..=5 compaction cascade.
 #[test]
-fn brief_observation_budget_on_5_plus_2_and_worst_case() {
+fn brief_observation_budget_on_starters_and_worst_case() {
     let events: Vec<String> = (1..=12)
         .map(|k| format!("T{k} W1 cast spell 1 at 45.0° power 70%"))
         .collect();
 
-    // 1. 5+2 duel on both shipped maps after round 1 (all 7 spells ready), 12 events:
+    // 1. duel on both shipped maps after round 1 (all 7 spells ready), 12 events:
     //    must stay at level 0 (no compaction) and <= 800 tokens.
     for map in ["drowned_apothecary", "gallows_bridges"] {
         let (mut sim, info) = duel(map, 7, sim::WindPreset::Gusty);
@@ -977,18 +1026,18 @@ fn brief_observation_budget_on_5_plus_2_and_worst_case() {
         }
         let tokens = obs.approx_tokens();
         eprintln!(
-            "brief 5+2 duel {map} (level 0, 7 ready, 12 events, {} hazards): {tokens} tokens",
+            "brief duel {map} (level 0, 7 ready, 12 events, {} hazards): {tokens} tokens",
             obs.hazards.len()
         );
         assert!(
             tokens <= Detail::Brief.token_target(),
-            "{map} 5+2 duel brief: {tokens} tokens > {}",
+            "{map} duel brief: {tokens} tokens > {}",
             Detail::Brief.token_target()
         );
     }
 
     // 2. Worst case (`artificer-spec.md` §6): 6 Artificers with blocked LOS, 12 events, 5 hazards,
-    //    and a synthetic legal 5+2 book with maximal module chains (all 7 spells ready).
+    //    and a synthetic legal book with maximal module chains (all 7 spells ready).
     let t = tables();
     let mod_id = |name: &str| {
         t.modules
@@ -1012,10 +1061,9 @@ fn brief_observation_budget_on_5_plus_2_and_worst_case() {
         module: mod_id(name),
         material: Some(mat_id(mat)),
     };
-    // Legal under both SB-0 (BOOK_MAX_PTS = 28) and SB-1 (35): 4-module 0-CD slot + six 5-module
-    // long-named slots (28 standard pts; 12 + 11 Ultimate pts).
+    // Long module names stress the brief serialization limit.
     let heavy_book = sim::Spellbook {
-        name: "Heavy5Plus2".into(),
+        name: "Heavy".into(),
         spells: [
             sim::SpellRef(vec![
                 plain("canister"),
@@ -1070,7 +1118,7 @@ fn brief_observation_budget_on_5_plus_2_and_worst_case() {
         ],
         swift: t.default_spellbook.swift,
     };
-    sim::validate_spellbook(&t, &heavy_book).expect("synthetic heavy 5+2 book validates");
+    sim::validate_spellbook(&t, &heavy_book).expect("synthetic heavy book validates");
 
     let stone = mat_id("Stone");
     let lava = mat_id("Lava");
@@ -1150,7 +1198,7 @@ fn brief_observation_budget_on_5_plus_2_and_worst_case() {
     let tokens = obs.approx_tokens();
     let json = obs.to_json();
     eprintln!(
-        "brief worst case (6 artificers blocked LOS, heavy 5+2 7 ready spells, events={}, hazards={}): \
+        "brief worst case (6 artificers blocked LOS, heavy 7 ready spells, events={}, hazards={}): \
          {tokens} tokens ({} bytes)",
         obs.events.len(),
         obs.hazards.len(),
@@ -1201,7 +1249,7 @@ fn brief_observation_budget_on_5_plus_2_and_worst_case() {
         "`you` must always keep its full row"
     );
     eprintln!(
-        "brief cascade stress (12 long events, 6 artificers, heavy 5+2 7 ready): \
+        "brief cascade stress (12 long events, 6 artificers, heavy 7 ready): \
          {stress_tokens} tokens, compact_artificers={compact_count}, events={}, hazards={}",
         stress.events.len(),
         stress.hazards.len()

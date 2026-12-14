@@ -11,6 +11,12 @@ use sim::{
     Tables,
 };
 
+/// Whether this spell earns Ultimate power, independent of its storage position.
+pub fn is_ultimate(t: &Tables, book: &sim::Spellbook, slot: u8) -> bool {
+    book.slot(slot)
+        .is_some_and(|(spell, _)| sim::is_ultimate(sim::spell_weight(t, &spell.0)))
+}
+
 /// The HUD arc: 0.6 s at 60 Hz (CD §5.2).
 pub const HUD_TICKS: u16 = 36;
 
@@ -88,7 +94,10 @@ impl ShotParams {
                     .get(usize::from(r.module))
                     .is_some_and(|m| matches!(m.kind, ModuleKind::Trigger(_)))
         });
-        for mref in spell {
+        for (mref, target) in spell.iter().zip(targets) {
+            if target != Some(root as u8) {
+                continue;
+            }
             let m = t.modules.get(usize::from(mref.module))?;
             for md in &m.mods {
                 match *md {

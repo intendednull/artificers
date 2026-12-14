@@ -1,17 +1,17 @@
 {
-  "name": "Suite F — Match HUD 5-Phase Walk, 5+2 Dock, Pause, Forfeit, Post-Match & Trial Lab",
-  "description": "UA §3.10 F + SB-3 against the scripted sim (headless): 5+2 spell dock (1-5 + 6/E + 7/R + Q), 5-phase turn flow, pause, forfeit, post-match, Trial Lab sandbox bar.",
+  "name": "Suite F — Match HUD 5-Phase Walk, Seven-Spell Dock, Pause, Forfeit, Post-Match & Trial Lab",
+  "description": "The scripted sim covers the seven-spell dock (1-5 + 6/E + 7/R + Q), 5-phase turn flow, pause, forfeit, post-match, Trial Lab sandbox bar.",
   "steps": [
-    {"note": "A 10-point Spell 4 (cooldown 3) in custom slot 1."},
+    {"note": "Build Spell 4 at weight 10 in custom book 1."},
     {"do": "click", "id": "btn.title.spellcraft"},
     {"do": "click", "id": "tab.craft.custom.0"},
     {"do": "key", "key": "Digit4"},
-    {"do": "click", "id": "slot.craft.rune.0"},
-    {"do": "click", "id": "slot.craft.rune.0"},
+    {"do": "click", "id": "btn.craft.clear_spell"},
     {"do": "click", "id": "card.craft.rune.triple_cast"},
     {"do": "click", "id": "card.craft.rune.heavy_payload"},
     {"do": "click", "id": "card.craft.rune.arc_lightning"},
-    {"expect": {"node": "readout.craft.spell_stats", "value_contains": "cooldown 3 · trigger depth 0"}},
+    {"expect": {"node": "meter.craft.spell_budget", "value": "10"}},
+    {"expect": {"node": "readout.craft.spell_stats", "value": "Wait 3 turns"}},
     {"do": "click", "id": "btn.craft.save_back"},
     {"expect": {"screen": "screen.title"}},
 
@@ -39,7 +39,7 @@
     {"do": "hover", "id": "btn.hud.spell.3"},
     {"expect": {"absent": ["badge.hud.cast_warn"]}},
 
-    {"note": "Swift utility does not end the turn; test 5+2 spell hotkeys (2, 5, 6/E, 7/R) and clicks."},
+    {"note": "Swift utility does not end the turn; test seven-spell hotkeys (2, 5, 6/E, 7/R) and clicks."},
     {"do": "key", "key": "KeyQ"},
     {"expect": {"node": "btn.hud.utility", "value": "USED", "enabled": false}},
     {"expect": {"node": "hud.phase", "value": "action"}},

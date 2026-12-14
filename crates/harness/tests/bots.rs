@@ -223,8 +223,7 @@ fn matches_are_reproducible() {
 }
 
 /// SB-2 / TF-Sim-v15: Tactical vs Tactical across all 4 starter books completes cleanly with 0
-/// invariant violations, 0 rejected inputs, matching replay trails, and exercises Ultimate slots
-/// (`5..=6` / 1-based `6..=7`) across all four starter books.
+/// invariant violations, 0 rejected inputs, matching replay trails, and exercises earned Ultimates.
 #[test]
 fn tactical_plays_all_7_slots_and_uses_ultimates() {
     let pairs = [
@@ -241,10 +240,12 @@ fn tactical_plays_all_7_slots_and_uses_ultimates() {
         "Geoclast" => 3,
         _ => unreachable!(),
     };
+    let (tables, books) = harness::play::content().unwrap();
     for (b1, b2) in pairs {
+        let pair = [b1, b2].map(|name| books.iter().find(|b| b.name == name).unwrap());
         let mut pair_ults = [0u32; 2];
         // Use 240 HP across even & odd seeds so both books get Turn-1 starts and matches reach
-        // Round 2+ where Ultimate slots unlock (Rule 12).
+        // Round 2+ where heavy spells unlock (Rule 12).
         for (map, seed) in [
             ("gallows_bridges", 2u64),
             ("gallows_bridges", 4),
@@ -270,8 +271,9 @@ fn tactical_plays_all_7_slots_and_uses_ultimates() {
                         if s < sim::SLOTS {
                             slot_casts[s] += 1;
                         }
-                        if s >= sim::STANDARD_SLOTS {
-                            ult_casts[usize::from(artificer.0).min(1)] += 1;
+                        let seat = usize::from(artificer.0); // One artificer per seat in this duel.
+                        if agent::aim::is_ultimate(&tables, pair[seat], slot) {
+                            ult_casts[seat] += 1;
                         }
                     }
                 }
@@ -298,7 +300,7 @@ fn tactical_plays_all_7_slots_and_uses_ultimates() {
             book_ults[book_idx(b1)] += ult_casts[0];
             book_ults[book_idx(b2)] += ult_casts[1];
             eprintln!(
-                "SB-2 5+2 {b1} vs {b2} seed {seed}: outcome {:?}, turns {}, slot_casts {:?}, ult_casts {:?}",
+                "{b1} vs {b2} seed {seed}: outcome {:?}, turns {}, slot_casts {:?}, ult_casts {:?}",
                 r.outcome, r.turns, slot_casts, ult_casts
             );
         }
@@ -307,7 +309,7 @@ fn tactical_plays_all_7_slots_and_uses_ultimates() {
             "{b1} vs {b2}: expected Ultimate casts across seeds (got {pair_ults:?})"
         );
     }
-    eprintln!("SB-2 5+2 book Ultimate totals [Ignis, Volta, Vial, Geoclast] = {book_ults:?}");
+    eprintln!("book Ultimate totals [Ignis, Volta, Vial, Geoclast] = {book_ults:?}");
     for (i, name) in ["Ignis", "Volta", "Vial", "Geoclast"].iter().enumerate() {
         assert!(
             book_ults[i] >= 1,

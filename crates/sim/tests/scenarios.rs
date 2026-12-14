@@ -373,10 +373,10 @@ fn timer_expiry_resolves_and_cooldowns_tick() {
     run(&mut sim, 1, |_| cast(2, 100, 0x2000), |_, _| true);
     assert_eq!(
         wiz(&sim, 0).cooldowns,
-        [0, 0, 2, 0, 0, 1, 1],
-        "7 pts: 2-turn cooldown; Ultimates open on 1"
+        [0, 0, 2, 0, 0, 0, 0],
+        "Weight 7 waits two turns. Light recipes on 6 and 7 start ready."
     );
-    // Seat 1 times out; seat 0's Action on round 2 still has spell 2 on cooldown 2 (Ultimates ticked 1 -> 0).
+    // Seat 1 times out; seat 0's Action on round 2 still has spell 2 on cooldown 2.
     run(
         &mut sim,
         3000,
@@ -1416,8 +1416,7 @@ fn q4_1_heavy_spells_start_on_cd_1_in_matches_and_0_in_sandbox() {
         "sandbox keeps 0"
     );
 
-    // 2. Duel: both seats start with cd 1 on slot 3 (3-CD spell) and slots 5..=6 (Ultimates),
-    // and 0 on slots 0..=2 and 4.
+    // Only the 9-weight recipe warms up. Keys 6 and 7 carry light spells.
     let duel_init = MatchInit {
         seed: SEED,
         config: config(120, 600),
@@ -1427,12 +1426,12 @@ fn q4_1_heavy_spells_start_on_cd_1_in_matches_and_0_in_sandbox() {
     let mut sim = Sim::new(t, &duel_init).expect("duel init");
     assert_eq!(
         wiz(&sim, 0).cooldowns,
-        [0, 0, 0, 1, 0, 1, 1],
+        [0, 0, 0, 1, 0, 0, 0],
         "seat 0 turn 1"
     );
     assert_eq!(
         wiz(&sim, 1).cooldowns,
-        [0, 0, 0, 1, 0, 1, 1],
+        [0, 0, 0, 1, 0, 0, 0],
         "seat 1 turn 1"
     );
 
@@ -1446,7 +1445,7 @@ fn q4_1_heavy_spells_start_on_cd_1_in_matches_and_0_in_sandbox() {
     }));
     run(&mut sim, 1, |_| act(Act::EndTurn, 0), |_, _| true);
 
-    // Seat 1's first turn: still cd 1 on slot 3 and Ultimates; passing ticks them 1 -> 0.
+    // Seat 1's first turn: still cd 1 on slot 3; passing ticks them 1 -> 0.
     run(
         &mut sim,
         2000,
@@ -1455,7 +1454,7 @@ fn q4_1_heavy_spells_start_on_cd_1_in_matches_and_0_in_sandbox() {
     );
     assert_eq!(
         wiz(&sim, 1).cooldowns,
-        [0, 0, 0, 1, 0, 1, 1],
+        [0, 0, 0, 1, 0, 0, 0],
         "seat 1 still cd 1"
     );
     let ev = run(&mut sim, 1, |_| cast(3, 100, 0x6000), |_, _| true);
@@ -1465,7 +1464,7 @@ fn q4_1_heavy_spells_start_on_cd_1_in_matches_and_0_in_sandbox() {
     }));
     run(&mut sim, 1, |_| act(Act::EndTurn, 0), |_, _| true);
 
-    // Round 2: both seats now have slot 3 and Ultimates ready (cd 0).
+    // Round 2: both seats now have slot 3 ready (cd 0).
     run(
         &mut sim,
         2000,

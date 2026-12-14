@@ -69,8 +69,8 @@ pub use share::{
 pub use sim::tables::{self, Tables};
 pub use sim::{
     BOOK_MAX_PTS, MAX_COOLDOWN, MAX_TRIGGERS, SLOTS, SPELL_MAX_MODULES, SPELL_MAX_PTS,
-    STANDARD_SLOTS, SpellCost, SpellbookError, ULTIMATE_MAX_PTS, ULTIMATE_SLOTS, spell_cooldown,
-    validate_spellbook,
+    STANDARD_SLOTS, SpellCost, SpellbookError, ULTIMATE_MAX_PTS, ULTIMATE_SLOTS, is_ultimate,
+    spell_cooldown, spell_weight, validate_spellbook,
 };
 pub use skin::Skin;
 

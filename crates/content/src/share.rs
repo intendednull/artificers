@@ -69,7 +69,7 @@ pub enum SpellbookCodeError {
     /// Wrong prefix, bad hex, over size cap, unknown format byte, bad postcard, trailing bytes,
     /// or invalid name (not 1–20 chars).
     Malformed,
-    /// Decodes, but breaks the spellbook budget, grammar, or slot rules (`artificer-spec.md` §2).
+    /// Decodes, but fails spellbook validation (e.g. a slot without a shot).
     Invalid(Vec<SpellbookError>),
 }
 

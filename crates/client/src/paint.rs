@@ -129,7 +129,7 @@ pub fn paint_slot_spec(tables: &Tables, book: &Spellbook, slot: u8) -> Option<Pa
                     ink: eff_ink,
                     brush_radius: eff_radius,
                     mat,
-                    ultimate: usize::from(slot) >= sim::STANDARD_SLOTS,
+                    ultimate: sim::is_ultimate(sim::spell_weight(tables, &spell.0)),
                 });
             }
             ModuleKind::Delivery(_) => return None,

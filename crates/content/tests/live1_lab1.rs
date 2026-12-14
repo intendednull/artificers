@@ -1,6 +1,6 @@
 //! Live-1 + Lab-1 integration, security/fuzzing, benchmark, and INV-2 determinism suite:
 //! - Live-1: `tick_multi` rotating seat order, `Needs::All`, `MatchMode::Live`, §2.2 tick rules
-//!   (36t recovery, 72/240/420/660 std CD + 360 open, 900/1200/1500 ult CD + 900 open, 300/480
+//!   (36t recovery, 72/240/420 light CD, 900/1200/1500 heavy CD + 900 open, 300/480
 //!   swift CD, hover recharge after 24t at 65/s grounded / 20/s airborne, 120t status DoT +
 //!   20-HP contact cap window, S/M/L sudden death 90/120/150s + 30t warning + 8/12/16px every
 //!   180t, immediate death & win checks), deterministic `LIVE_CELL_BUDGET` rotating chunk scan,
@@ -95,99 +95,31 @@ fn seat_start(team: u8, book: Spellbook) -> SeatStart {
     }
 }
 
-/// Builds a valid spellbook with standard slots covering turn-CDs 0, 1, 2, 3 and Ultimates
-/// covering turn-CDs 3 and 5 (or 4).
+/// Exercise every Live timer, deliberately crossing the old storage boundary both ways.
 fn cd_test_book(t: &Tables, swift_id: &str) -> Spellbook {
-    // spark_bolt = 1 pt (CD 0)
-    let cd0 = spell(t, &[("spark_bolt", None)]);
-    // heavy_orb + power_boost -> let's find exact pts dynamically from tables!
-    let make_pts = |target_min: u16, target_max: u16, ult: bool| -> SpellRef {
-        let del = t
-            .modules
-            .iter()
-            .enumerate()
-            .find(|(_, m)| {
-                matches!(
-                    m.kind,
-                    sim::tables::ModuleKind::Delivery(sim::tables::DeliveryKind::Bolt)
-                ) && m.materials.is_empty()
-                    && !m.ultimate_only
-            })
-            .expect("bolt delivery");
-        let mods: Vec<(u8, u16)> = t
-            .modules
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| {
-                matches!(m.kind, sim::tables::ModuleKind::Modifier)
-                    && m.materials.is_empty()
-                    && (ult || !m.ultimate_only)
-            })
-            .map(|(i, m)| (i as u8, u16::from(m.pts)))
-            .collect();
-        // Greedy search up to 4 modifiers + delivery.
-        let mut best: Option<Vec<u8>> = None;
-        let del_pts = u16::from(del.1.pts);
-        for &a in &mods {
-            let p1 = del_pts + a.1;
-            if (target_min..=target_max).contains(&p1) {
-                best = Some(vec![a.0, del.0 as u8]);
-                break;
-            }
-            for &b in &mods {
-                let p2 = p1 + b.1;
-                if (target_min..=target_max).contains(&p2) {
-                    best = Some(vec![a.0, b.0, del.0 as u8]);
-                    break;
-                }
-                for &c in &mods {
-                    let p3 = p2 + c.1;
-                    if (target_min..=target_max).contains(&p3) {
-                        best = Some(vec![a.0, b.0, c.0, del.0 as u8]);
-                        break;
-                    }
-                    for &d in &mods {
-                        let p4 = p3 + d.1;
-                        if (target_min..=target_max).contains(&p4) {
-                            best = Some(vec![a.0, b.0, c.0, d.0, del.0 as u8]);
-                            break;
-                        }
-                    }
-                    if best.is_some() {
-                        break;
-                    }
-                }
-                if best.is_some() {
-                    break;
-                }
-            }
-            if best.is_some() {
-                break;
-            }
-        }
-        let ids = best.expect("found spell matching target pts");
-        SpellRef(
-            ids.into_iter()
-                .map(|m| ModuleRef {
-                    module: m,
-                    material: None,
-                })
-                .collect(),
-        )
-    };
-    let cd1 = make_pts(5, 6, false);
-    let cd2 = make_pts(7, 8, false);
-    let cd3 = make_pts(9, 10, false);
-    let ult3 = make_pts(1, 10, true);
-    let ult4 = make_pts(11, 15, true);
-    let b = Spellbook {
+    let bolt = ("spark_bolt", None);
+    let lens = ("rail_lens", None);
+    let charge = ("cataclysm_charge", None);
+    let light = spell(t, &[bolt]);
+    let book = Spellbook {
         name: "LiveCD".into(),
-        spells: [cd0.clone(), cd1, cd2, cd3, cd0],
-        ultimates: [ult3, ult4],
+        spells: [
+            light.clone(),
+            spell(t, &[lens, lens, bolt]),
+            spell(t, &[("bouncy", None), lens, lens, lens, bolt]),
+            spell(t, &[lens, lens, lens, lens, bolt]),
+            spell(t, &[charge, charge, charge, bolt]),
+        ],
+        ultimates: [light, spell(t, &[charge, charge, charge, charge, bolt])],
         swift: utility(t, swift_id),
     };
-    validate_spellbook(t, &b).expect("cd_test_book valid");
-    b
+    let costs = validate_spellbook(t, &book).unwrap();
+    assert_eq!(costs.map(|c| c.pts), [1, 5, 8, 9, 13, 1, 17]);
+    assert_eq!(
+        costs.map(|c| sim::spell_cooldown(c.pts)),
+        [0, 1, 2, 3, 4, 0, 5]
+    );
+    book
 }
 
 fn shipped_books(t: &Tables) -> Vec<Spellbook> {
@@ -338,48 +270,7 @@ fn live1_cooldowns_global_recovery_and_openings() {
         .id
         .clone();
     let book0 = cd_test_book(&t, &u1_id);
-    let mut book1 = cd_test_book(&t, &u2_id);
-    // Give book1 a 16+ pt Ultimate (turn-CD 5 -> 1500 ticks) in slot 6.
-    let ult_mod = t
-        .modules
-        .iter()
-        .enumerate()
-        .filter(|(_, m)| {
-            matches!(m.kind, sim::tables::ModuleKind::Modifier) && m.materials.is_empty()
-        })
-        .max_by_key(|(_, m)| m.pts)
-        .expect("heavy mod")
-        .0 as u8;
-    let bolt_mod = module(&t, "spark_bolt");
-    book1.ultimates[1] = SpellRef(vec![
-        ModuleRef {
-            module: ult_mod,
-            material: None,
-        },
-        ModuleRef {
-            module: ult_mod,
-            material: None,
-        },
-        ModuleRef {
-            module: ult_mod,
-            material: None,
-        },
-        ModuleRef {
-            module: ult_mod,
-            material: None,
-        },
-        ModuleRef {
-            module: bolt_mod,
-            material: None,
-        },
-    ]);
-    // Adjust if over 20 pts.
-    while validate_spellbook(&t, &book1).is_err() && book1.ultimates[1].0.len() > 2 {
-        book1.ultimates[1].0.remove(0);
-    }
-    let costs1 = validate_spellbook(&t, &book1).expect("book1 valid");
-    let ult6_turn_cd = sim::spell_cooldown(costs1[6].pts, true);
-
+    let book1 = cd_test_book(&t, &u2_id);
     let lv = flat_arena(&t, 512, 288, vec![(100, 250), (400, 250)]);
     let init = MatchInit {
         seed: 11,
@@ -396,12 +287,7 @@ fn live1_cooldowns_global_recovery_and_openings() {
 
     // Check opening cooldowns at tick 0.
     let (cds0, sw0, rec0) = sim.live_cooldowns(ArtificerId(0)).expect("live cds");
-    assert_eq!(cds0[0], 0, "std CD0 opens ready");
-    assert_eq!(cds0[1], 0, "std CD1 opens ready");
-    assert_eq!(cds0[2], 0, "std CD2 opens ready");
-    assert_eq!(cds0[3], 360, "std CD3 opens at 360 ticks");
-    assert_eq!(cds0[5], 900, "ult 5 opens at 900 ticks");
-    assert_eq!(cds0[6], 900, "ult 6 opens at 900 ticks");
+    assert_eq!(cds0, [0, 0, 0, 900, 900, 0, 900]);
     assert_eq!(sw0, 0);
     assert_eq!(rec0, 0);
 
@@ -499,52 +385,82 @@ fn live1_cooldowns_global_recovery_and_openings() {
     assert_eq!(sim.live_cooldowns(ArtificerId(0)).unwrap().1, 299);
     assert_eq!(sim.live_cooldowns(ArtificerId(1)).unwrap().1, 479);
 
-    // Advance to tick 360 -> slot 3 (turn-CD 3) opens and sets 660t.
+    // Light in slot 5 fires while a weight-nine shot in slot 3 is still warming up.
     while sim.tick_count() < 360 {
         sim.tick_multi(&[TickInput::default(), TickInput::default()], &mut ev);
     }
-    sim.tick_multi(
-        &[
-            TickInput {
-                aim: UP_RIGHT,
-                act: Some(Act::Cast { slot: 3, power: 50 }),
-                ..TickInput::default()
-            },
-            TickInput::default(),
-        ],
-        &mut ev,
-    );
-    assert_eq!(sim.live_cooldowns(ArtificerId(0)).unwrap().0[3], 659);
+    let cast = |slot| TickInput {
+        aim: UP_RIGHT,
+        act: Some(Act::Cast { slot, power: 50 }),
+        ..TickInput::default()
+    };
+    ev.clear();
+    sim.tick_multi(&[cast(5), cast(3)], &mut ev);
+    assert_eq!(sim.live_cooldowns(ArtificerId(0)).unwrap().0[5], 71);
+    assert_eq!(sim.live_cooldowns(ArtificerId(1)).unwrap().0[3], 539);
+    assert!(ev.iter().any(|e| matches!(
+        e,
+        SimEvent::InputRejected {
+            seat: SeatId(1),
+            reason: RejectReason::OnCooldown { turns: 9 }
+        }
+    )));
 
-    // Advance to tick 900 -> Ultimates open; cast slot 5 (900t) on seat 0, slot 6 (1200/1500t) on seat 1.
     while sim.tick_count() < 900 {
         sim.tick_multi(&[TickInput::default(), TickInput::default()], &mut ev);
     }
-    sim.tick_multi(
+    sim.tick_multi(&[cast(3), cast(6)], &mut ev);
+    assert_eq!(sim.live_cooldowns(ArtificerId(0)).unwrap().0[3], 899);
+    assert_eq!(sim.live_cooldowns(ArtificerId(1)).unwrap().0[6], 1499);
+    while sim.tick_count() < 936 {
+        sim.tick_multi(&[TickInput::default(), TickInput::default()], &mut ev);
+    }
+    sim.tick_multi(&[cast(4), TickInput::default()], &mut ev);
+    assert_eq!(sim.live_cooldowns(ArtificerId(0)).unwrap().0[4], 1199);
+}
+
+#[test]
+fn heavy_books_open_the_leftmost_lightest_spell_in_duel_and_live() {
+    let t = tables();
+    let mut book = t.default_spellbook.clone();
+    // Weight 10 and weight 9 have the same cooldown. Resolve ties by weight, then position.
+    book.spells.fill(spell(
+        &t,
+        &[
+            ("cataclysm_charge", None),
+            ("cataclysm_charge", None),
+            ("bouncy", None),
+            ("spark_bolt", None),
+        ],
+    ));
+    book.ultimates.fill(spell(&t, &[("meteor_orb", None)]));
+    let costs = validate_spellbook(&t, &book).unwrap();
+    assert_eq!(costs.map(|c| c.pts), [10, 10, 10, 10, 10, 9, 9]);
+    let mut init = MatchInit::duel(42, &t);
+    init.seats[0].spellbook = book;
+    let duel = Sim::new(t.clone(), &init).unwrap();
+    assert_eq!(duel.artificers()[0].cooldowns, [1, 1, 1, 1, 1, 0, 1]);
+    init.config.mode = MatchMode::Live;
+    let mut live = Sim::new(t, &init).unwrap();
+    let cds = live.live_cooldowns(ArtificerId(0)).unwrap().0;
+    assert_eq!(cds, [900, 900, 900, 900, 900, 0, 900]);
+    let mut ev = Vec::new();
+    live.tick_multi(
         &[
             TickInput {
                 aim: UP_RIGHT,
                 act: Some(Act::Cast { slot: 5, power: 50 }),
                 ..TickInput::default()
             },
-            TickInput {
-                aim: UP_RIGHT,
-                act: Some(Act::Cast { slot: 6, power: 50 }),
-                ..TickInput::default()
-            },
+            TickInput::default(),
         ],
         &mut ev,
     );
-    assert_eq!(sim.live_cooldowns(ArtificerId(0)).unwrap().0[5], 899);
-    let expected_ult6 = match ult6_turn_cd {
-        3 => 899,
-        4 => 1199,
-        _ => 1499,
-    };
-    assert_eq!(
-        sim.live_cooldowns(ArtificerId(1)).unwrap().0[6],
-        expected_ult6
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, SimEvent::Cast { slot: 5, .. }))
     );
+    assert_eq!(live.live_cooldowns(ArtificerId(0)).unwrap().0, [899; 7]);
 }
 
 #[test]
@@ -912,10 +828,6 @@ fn live1_per_seat_projectile_share_body_cap() {
     let mut book = t.default_spellbook.clone();
     // Put a 5-copy mine / lob spell in slot 0 so bodies stay alive cleanly.
     book.spells[0] = spell(&t, &[("starburst_ring", None), ("rune_mine", None)]);
-    // Fallback if starburst_ring is ultimate_only: use triple_cast + rune_mine.
-    if validate_spellbook(&t, &book).is_err() {
-        book.spells[0] = spell(&t, &[("triple_cast", None), ("rune_mine", None)]);
-    }
     validate_spellbook(&t, &book).expect("mine book valid");
 
     let spawns = vec![
@@ -1161,6 +1073,55 @@ fn lab1_dynamic_seats_add_remove_slot_reuse_and_body_cleanup() {
         restored.tick_multi(&[TickInput::default(); 6], &mut Vec::new());
     }
     assert_eq!(sim.state_hash(), restored.state_hash());
+}
+
+#[test]
+fn lab1_stroke_timers_and_respawn_follow_weight_across_storage_arrays() {
+    let t = tables();
+    let mut book = t.default_spellbook.clone();
+    book.spells[0] = spell(&t, &[("world_brush", Some("Metal"))]);
+    book.ultimates[1] = spell(&t, &[("runic_painter", Some("Stone"))]);
+    let mut init = MatchInit::duel(19, &t);
+    init.config.mode = MatchMode::Sandbox;
+    init.seats[1].spellbook = book;
+    init.level = flat_arena(&t, 512, 288, vec![(100, 250), (420, 250)]);
+    for row in init.level.cells.chunks_mut(512).skip(258) {
+        row[380..460].fill(MatId::AIR);
+    }
+
+    // Paint away from the hole so the caster falls through it before either timer expires.
+    for (slot, ticks) in [(0, 900), (6, 72)] {
+        let mut sim = Sim::new(t.clone(), &init).unwrap();
+        let mut ev = Vec::new();
+        let cast = TickInput {
+            act: Some(Act::CastStroke {
+                slot,
+                stroke: Stroke::from_slice(&[(330, 180), (350, 190)]).unwrap(),
+            }),
+            ..TickInput::default()
+        };
+        let actor = ArtificerId(1);
+        sim.tick_multi(&[TickInput::default(), cast], &mut ev);
+        let timer = |sim: &Sim| sim.live_cooldowns(actor).unwrap().0[usize::from(slot)];
+        assert_eq!(timer(&sim), ticks - 1);
+        let respawned = (1..71).any(|_| {
+            ev.clear();
+            sim.tick_multi(&[TickInput::default(); 2], &mut ev);
+            ev.iter()
+                .any(|e| matches!(e, SimEvent::Respawned { artificer, .. } if *artificer == actor))
+        });
+        assert!(respawned, "expected early respawn in slot {slot}");
+        let remaining = if slot == 0 {
+            ticks - sim.tick_count() as u16
+        } else {
+            0
+        };
+        assert_eq!(timer(&sim), remaining);
+        assert_eq!(
+            sim.artificers()[1].cooldowns[usize::from(slot)],
+            if slot == 0 { 3 } else { 0 }
+        );
+    }
 }
 
 #[test]
@@ -2122,11 +2083,11 @@ fn lab1_all_modules_random_custom_spellbooks_roundtrip() {
     let mut covered = vec![false; t.modules.len()];
     let mut rng = FuzzRng(0xA11_B00C_2026_1213);
 
-    let std_deliveries: Vec<u8> = t
+    let deliveries: Vec<u8> = t
         .modules
         .iter()
         .enumerate()
-        .filter(|(_, m)| matches!(m.kind, ModuleKind::Delivery(_)) && !m.ultimate_only)
+        .filter(|(_, m)| matches!(m.kind, ModuleKind::Delivery(_)))
         .map(|(i, _)| i as u8)
         .collect();
     let modifiers: Vec<u8> = t
@@ -2158,123 +2119,38 @@ fn lab1_all_modules_random_custom_spellbooks_roundtrip() {
         }
     };
 
-    // Build a list of valid single-spell candidates (spell, needs_ultimate_slot) guaranteeing
-    // 100% coverage of every module in `t.modules` (deliveries, modifiers stacked 1-3x, triggers).
-    let mut spells_to_cast: Vec<(SpellRef, bool)> = Vec::new();
-    let dummy_book_check = |sp: &SpellRef, ult: bool| -> bool {
-        let mut b = t.default_spellbook.clone();
-        if ult {
-            b.ultimates[0] = sp.clone();
-        } else {
-            b.spells[0] = sp.clone();
-        }
-        validate_spellbook(&t, &b).is_ok()
-    };
-
+    // Every rune gets a cast. Pair it with other runes from the entire catalogue.
+    let mut spells_to_cast = Vec::new();
     for (i, m) in t.modules.iter().enumerate() {
-        let idx = i as u8;
-        let cand: Option<(SpellRef, bool)> = match m.kind {
+        let rune = mod_ref(i as u8, &mut rng);
+        let sp = match m.kind {
             ModuleKind::Delivery(_) => {
-                // Pair with 1-2 random modifiers when budget allows, else standalone.
-                let del = mod_ref(idx, &mut rng);
                 let m1 = modifiers[rng.range(modifiers.len())];
                 let m2 = modifiers[rng.range(modifiers.len())];
-                let with_two = SpellRef(vec![mod_ref(m1, &mut rng), mod_ref(m2, &mut rng), del]);
-                let with_one = SpellRef(vec![mod_ref(m1, &mut rng), del]);
-                let alone = SpellRef(vec![del]);
-                if !m.ultimate_only && dummy_book_check(&with_two, false) {
-                    Some((with_two, false))
-                } else if !m.ultimate_only && dummy_book_check(&with_one, false) {
-                    Some((with_one, false))
-                } else if !m.ultimate_only && dummy_book_check(&alone, false) {
-                    Some((alone, false))
-                } else if dummy_book_check(&with_two, true) {
-                    Some((with_two, true))
-                } else if dummy_book_check(&with_one, true) {
-                    Some((with_one, true))
-                } else if dummy_book_check(&alone, true) {
-                    Some((alone, true))
-                } else {
-                    None
-                }
+                SpellRef(vec![mod_ref(m1, &mut rng), mod_ref(m2, &mut rng), rune])
             }
             ModuleKind::Modifier => {
-                // Stack modifier 2x on a compatible standard delivery (fall back to 1x / Ultimate).
-                let mut picked = None;
-                for &d in std_deliveries
-                    .iter()
-                    .cycle()
-                    .skip(rng.range(std_deliveries.len()))
-                    .take(std_deliveries.len())
-                {
-                    let two = SpellRef(vec![
-                        mod_ref(idx, &mut rng),
-                        mod_ref(idx, &mut rng),
-                        mod_ref(d, &mut rng),
-                    ]);
-                    if !m.ultimate_only && dummy_book_check(&two, false) {
-                        picked = Some((two, false));
-                        break;
-                    }
-                    let one = SpellRef(vec![mod_ref(idx, &mut rng), mod_ref(d, &mut rng)]);
-                    if !m.ultimate_only && dummy_book_check(&one, false) {
-                        picked = Some((one, false));
-                        break;
-                    }
-                    if dummy_book_check(&two, true) {
-                        picked = Some((two, true));
-                        break;
-                    }
-                    if dummy_book_check(&one, true) {
-                        picked = Some((one, true));
-                        break;
-                    }
-                }
-                picked
+                let d = deliveries[rng.range(deliveries.len())];
+                SpellRef(vec![rune, mod_ref(i as u8, &mut rng), mod_ref(d, &mut rng)])
             }
             ModuleKind::Trigger(_) => {
-                // Delivery -> Trigger -> follow-up Delivery (prefer bouncing/lobbed delivery for
-                // OnBounce / Apex, and bridge/bolt for Timer / OnImpact).
-                let mut picked = None;
-                for &d in std_deliveries
-                    .iter()
-                    .cycle()
-                    .skip(rng.range(std_deliveries.len()))
-                    .take(std_deliveries.len())
-                {
-                    let sp = SpellRef(vec![
-                        mod_ref(d, &mut rng),
-                        mod_ref(idx, &mut rng),
-                        mod_ref(spark_id, &mut rng),
-                    ]);
-                    if !m.ultimate_only && dummy_book_check(&sp, false) {
-                        picked = Some((sp, false));
-                        break;
-                    }
-                    if dummy_book_check(&sp, true) {
-                        picked = Some((sp, true));
-                        break;
-                    }
-                }
-                picked
+                let d = deliveries[rng.range(deliveries.len())];
+                SpellRef(vec![
+                    mod_ref(d, &mut rng),
+                    rune,
+                    mod_ref(spark_id, &mut rng),
+                ])
             }
         };
-        let (sp, ult) = cand.unwrap_or_else(|| {
-            panic!(
-                "could not construct valid spell containing module `{}`",
-                m.id
-            )
-        });
         for mr in &sp.0 {
             covered[usize::from(mr.module)] = true;
         }
-        spells_to_cast.push((sp, ult));
+        spells_to_cast.push(sp);
     }
 
     // Add 24 extra random multi-module combinations (modifiers + triggers + stacked mods).
     for _ in 0..24 {
-        let ult = rng.range(3) == 0;
-        let d1 = std_deliveries[rng.range(std_deliveries.len())];
+        let d1 = deliveries[rng.range(deliveries.len())];
         let mut seq = Vec::new();
         let n_mods = rng.range(3);
         for _ in 0..n_mods {
@@ -2283,13 +2159,10 @@ fn lab1_all_modules_random_custom_spellbooks_roundtrip() {
         seq.push(mod_ref(d1, &mut rng));
         if seq.len() <= 3 && rng.range(2) == 0 {
             seq.push(mod_ref(triggers[rng.range(triggers.len())], &mut rng));
-            let d2 = std_deliveries[rng.range(std_deliveries.len())];
+            let d2 = deliveries[rng.range(deliveries.len())];
             seq.push(mod_ref(d2, &mut rng));
         }
-        let sp = SpellRef(seq);
-        if dummy_book_check(&sp, ult) {
-            spells_to_cast.push((sp, ult));
-        }
+        spells_to_cast.push(SpellRef(seq));
     }
 
     assert!(
@@ -2326,27 +2199,26 @@ fn lab1_all_modules_random_custom_spellbooks_roundtrip() {
     sim.tick_multi(&[nc, nc], &mut ev);
 
     let mut total_restores = 0usize;
-    for (idx, (sp, ult)) in spells_to_cast.iter().enumerate() {
+    for (idx, sp) in spells_to_cast.iter().enumerate() {
         let mut book = t.default_spellbook.clone();
-        let slot: u8 = if *ult {
-            book.ultimates[0] = sp.clone();
-            5
-        } else {
-            book.spells[0] = sp.clone();
-            0
-        };
+        let slot = (idx % sim::SLOTS) as u8;
+        *book.slot_mut(slot).unwrap().0 = sp.clone();
         validate_spellbook(&t, &book).expect("custom spellbook validates");
 
-        // Swap seat 0's book via `remove_seat` + `add_seat` (`hub-spec.md` §5.3), leaving any
-        // prior mid-flight projectiles in the world so hot-swap tolerance is also exercised!
+        // Swap seat 0's book via `remove_seat` + `add_seat` (`hub-spec.md` §5.3).
         sim.remove_seat(SeatId(0));
         sim.add_seat(SeatId(0), seat_start(0, book), Some((80, 129)), &mut ev)
             .expect("re-add seat 0");
         sim.tick_multi(&[nc, TickInput::default()], &mut ev);
 
-        let is_paint = sp.0.iter().any(|mr| {
-            t.modules[usize::from(mr.module)].kind == ModuleKind::Delivery(DeliveryKind::Paint)
-        });
+        // Only the lead shot can accept a freehand stroke.
+        let is_paint =
+            sp.0.iter()
+                .find_map(|mr| match t.modules[usize::from(mr.module)].kind {
+                    ModuleKind::Delivery(kind) => Some(kind),
+                    _ => None,
+                })
+                == Some(DeliveryKind::Paint);
         let act = if is_paint {
             Act::CastStroke {
                 slot,
@@ -2368,7 +2240,13 @@ fn lab1_all_modules_random_custom_spellbooks_roundtrip() {
             act: Some(act),
             ..TickInput::default()
         };
+        ev.clear();
         sim.tick_multi(&[cast_in, TickInput::default()], &mut ev);
+        assert!(
+            ev.iter()
+                .any(|e| matches!(e, SimEvent::Cast {slot: s, ..} if *s == slot)),
+            "custom spell #{idx} failed to cast: {ev:?}"
+        );
 
         for sub in 0..8u32 {
             if sub % 4 == 0 {
@@ -3067,7 +2945,7 @@ fn live1_lab1_inv2_determinism_trail() {
 
     let a = run_all();
     let b = run_all();
-    assert_eq!(SIM_VERSION, 18);
+    assert_eq!(SIM_VERSION, 19);
     assert_eq!(a, b, "INV-1: repeat runs must match");
     let line: Vec<String> = a.iter().map(|(k, h)| format!("{k}={h:016x}")).collect();
     eprintln!("INV2_TRAIL: sim_version={SIM_VERSION} {}", line.join(" "));

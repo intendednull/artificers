@@ -3,7 +3,7 @@
 //! the one input path (tech §5.1). Deterministic given the match seed: all noise comes from
 //! `sim::rng::rng(seed, turn, artificer, ..)`.
 //!
-//! - **Easy:** a random ready spell across all 5+2 slots, the angle/power whose previewed impact
+//! - **Easy:** a random ready spell across all seven slots, the angle/power whose previewed impact
 //!   (`Sim::preview_shot`) lands closest to the nearest enemy but not within 40 px of itself, then
 //!   ±6° and ±12 % of noise. Flees after casting.
 //! - **Tactical (`Bot-Terrain-1`):** terrain-first, chain-reaction-aware planner:
@@ -16,8 +16,8 @@
 //!     power, while ballistic slots blend the symmetric arc grid with downward/undercut/reactive
 //!     bearings) by direct/blast damage PLUS undercut carving/burning/acid, elemental ignition,
 //!     conductive shock, knockback hazard-dunk, and setup/combo bonuses.
-//!   - Replays up to six shortlisted shots (always keeping every ready Ultimate's best shot, then
-//!     top standard slots) on a cloned sim through the end of the turn, scoring real HP loss, KOs,
+//!   - Replays up to six shortlisted shots (prioritizing the best shot per ready Ultimate,
+//!     then other spells) on a cloned sim through the end of the turn, scoring real HP loss, KOs,
 //!     terrain drops, newly applied statuses/hazards, and caster self-preservation.
 //!   - Uses Swift utilities (`cleanse_splash`, `gust_wave`, `blink_step`, `vine_grapple`,
 //!     `bridge_wood`/`bridge_ice`) and proactive escape/repositioning when in danger (burning wood,
@@ -30,7 +30,7 @@ use sim::{
 };
 
 use crate::action::{Dir, Retreat, Step, TurnPlan, check_cast, check_cast_stroke, check_swift};
-use crate::aim::ShotParams;
+use crate::aim::{ShotParams, is_ultimate};
 use crate::terrain::{
     BookCapabilities, MaterialRoles, SpellProfile, TacticalIntel, analyze_footing, angle_diff,
     angles_for_slot, build_intel, candidate_terrain_bonus, lava_tide_y, nearby_liquid_hazard,
@@ -969,10 +969,10 @@ fn verify_plan_with_sim(
     }
 
     // Rule 12 party-game spectacle tie-breaker: when a ready Ultimate deals real damage or big
-    // terrain disruption, nudge it ahead of a similar-value standard chip shot so all 5+2 slots
+    // terrain disruption, nudge it ahead of a similar-value chip shot so all seven slots
     // shine in matches.
     if let Some(slot) = cast_slot
-        && usize::from(slot) >= sim::STANDARD_SLOTS
+        && is_ultimate(sim.tables(), book, slot)
         && (dealt > 0 || tactical_gain >= MIN_SETUP_GAIN)
     {
         score += 55;
@@ -1453,7 +1453,7 @@ fn tactical_paint_or_defense(
     };
 
     let can_ko = best_dealt >= i32::from(foe.hp);
-    let best_is_ult = best_slot.is_some_and(|s| usize::from(s) >= sim::STANDARD_SLOTS);
+    let best_is_ult = best_slot.is_some_and(|s| is_ultimate(sim.tables(), book, s));
     let low_hp_defense = open_los && me.hp <= 55 && !can_ko;
     let is_builder_book = std_paint.is_some() || ult_paint.is_some();
     let std_thresh = if is_builder_book { 22 } else { 14 };
@@ -2061,9 +2061,9 @@ fn reposition(
 }
 
 /// Selects up to [`SHORTLIST_MAX`] candidates to replay (`artificer-spec.md` §6):
-/// every ready Ultimate's best shot is always kept, then the highest-scoring ready standard slots'
-/// best shots, then the next best distinct shots overall.
-fn shortlist_candidates(cands: &[Candidate]) -> Vec<Candidate> {
+/// rank the best shot per Ultimate first (all seven can qualify), then the best shot per
+/// remaining spell, then the next best distinct shots overall.
+fn shortlist_candidates(cands: &[Candidate], earned: impl Fn(u8) -> bool) -> Vec<Candidate> {
     let mut ult_best: Vec<Candidate> = Vec::new();
     let mut std_best: Vec<Candidate> = Vec::new();
     for slot in 0..sim::SLOTS as u8 {
@@ -2071,7 +2071,7 @@ fn shortlist_candidates(cands: &[Candidate]) -> Vec<Candidate> {
             .iter()
             .find(|c| c.slot == slot && c.score > i32::MIN / 4)
         {
-            if usize::from(slot) >= sim::STANDARD_SLOTS {
+            if earned(slot) {
                 ult_best.push(*c);
             } else {
                 std_best.push(*c);
@@ -2130,7 +2130,8 @@ fn tactical(
     me: &ArtificerView,
     cands: &[Candidate],
 ) -> (Option<(Candidate, Retreat, VerifyOutcome)>, VerifyOutcome) {
-    let shortlist = shortlist_candidates(cands);
+    let book = info.book(seat).unwrap_or(&sim.tables().default_spellbook);
+    let shortlist = shortlist_candidates(cands, |slot| is_ultimate(sim.tables(), book, slot));
     let baseline = verify_plan(sim, info, seat, roles, &[Step::EndTurn], None);
     let mut best: Option<(Candidate, Retreat, VerifyOutcome)> = None;
     for c in shortlist {
@@ -2204,68 +2205,31 @@ mod tests {
     }
 
     #[test]
-    fn shortlist_always_keeps_ready_ultimates_and_ranks_standard_slots_by_score() {
-        // All 7 slots ready; standard slots outscore both Ultimates on the single-copy heuristic.
-        let mut cands = vec![
-            Candidate {
-                slot: 0,
+    fn shortlist_prioritizes_earned_ultimates_within_the_replay_limit() {
+        let cands: Vec<_> = (0..sim::SLOTS as u8)
+            .rev()
+            .map(|slot| Candidate {
+                slot,
                 aim: 200,
                 power: 80,
-                score: 500,
-            },
-            Candidate {
-                slot: 1,
-                aim: 200,
-                power: 80,
-                score: 400,
-            },
-            Candidate {
-                slot: 2,
-                aim: 200,
-                power: 80,
-                score: 100,
-            }, // lowest standard -> dropped
-            Candidate {
-                slot: 3,
-                aim: 200,
-                power: 80,
-                score: 300,
-            },
-            Candidate {
-                slot: 4,
-                aim: 200,
-                power: 80,
-                score: 200,
-            },
-            Candidate {
-                slot: 5,
-                aim: 200,
-                power: 80,
-                score: 50,
-            }, // U1: kept despite low score
-            Candidate {
-                slot: 6,
-                aim: 200,
-                power: 80,
-                score: 10,
-            }, // U2: kept despite low score
-        ];
-        cands.sort_by(|a, b| b.score.cmp(&a.score).then(a.slot.cmp(&b.slot)));
-        let list = shortlist_candidates(&cands);
-        assert_eq!(list.len(), SHORTLIST_MAX);
-        let slots: Vec<u8> = list.iter().map(|c| c.slot).collect();
-        assert!(slots.contains(&5), "U1 must be shortlisted: {slots:?}");
-        assert!(slots.contains(&6), "U2 must be shortlisted: {slots:?}");
-        assert!(
-            !slots.contains(&2),
-            "lowest-scoring standard slot 2 should be the one dropped: {slots:?}"
-        );
+                score: i32::from(slot) * 10,
+            })
+            .collect();
+        let slots = |list: Vec<Candidate>| list.into_iter().map(|c| c.slot).collect::<Vec<_>>();
+
+        // The lowest scores earn priority even when stored in the first two slots.
+        let mixed = shortlist_candidates(&cands, |slot| slot < 2);
+        assert_eq!(slots(mixed), [6, 5, 4, 3, 1, 0]);
+        // With seven Ultimates, only the six highest scores fit.
+        let heavy = shortlist_candidates(&cands, |_| true);
+        assert_eq!(heavy.len(), SHORTLIST_MAX);
+        assert_eq!(slots(heavy), [6, 5, 4, 3, 2, 1]);
     }
 
     /// SB-2 (`artificer-spec.md` §6):
     /// 1. Slot-count scaling (apples-to-apples spell complexity, 4 ready slots vs 7 ready slots):
     ///    angle thinning + 6-shot shortlist keeps 7-slot `plan()` within the 4-slot baseline.
-    /// 2. Shipped 5+2 books (Ignis, Volta, Vial): preview-grid search (`candidates`) stays within
+    /// 2. Shipped seven-spell books (Ignis, Volta, Vial): preview-grid search (`candidates`) stays within
     ///    budget across all 7 slots, and full `plan()` latency with real Ultimates is reported.
     #[test]
     fn tactical_seven_slot_plan_time_stays_within_four_slot_baseline() {
@@ -2380,7 +2344,7 @@ mod tests {
              ({parity_7_us} us vs {parity_4_us} us)"
         );
 
-        // 2. Real shipped 5+2 books: preview-grid budget stays flat across all 7 slots; report
+        // 2. Real shipped seven-spell books: preview-grid budget stays flat across all 7 slots; report
         //    full plan latency (including 240-cell / 5-copy Ultimate CA replays).
         let mut cand_4_us = 0u128;
         let mut cand_7_us = 0u128;
@@ -2428,7 +2392,7 @@ mod tests {
         }
         let cand_ratio = cand_7_us as f64 / cand_4_us.max(1) as f64;
         eprintln!(
-            "Tactical shipped 5+2 books ({shipped_n} states): preview grid 4-slot {:.1} ms vs \
+            "Tactical shipped seven-spell books ({shipped_n} states): preview grid 4-slot {:.1} ms vs \
              7-slot {:.1} ms (ratio {:.3}x); full 7-slot plan mean {:.1} ms",
             cand_4_us as f64 / f64::from(shipped_n) / 1000.0,
             cand_7_us as f64 / f64::from(shipped_n) / 1000.0,
@@ -2437,7 +2401,7 @@ mod tests {
         );
         assert!(
             cand_ratio <= 1.25,
-            "shipped 5+2 preview-grid time grew too much: {cand_ratio:.3}x"
+            "shipped seven-spell preview-grid time grew too much: {cand_ratio:.3}x"
         );
     }
 }

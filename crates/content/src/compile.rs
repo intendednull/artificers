@@ -170,7 +170,7 @@ fn book(def: &SpellbookDef, tables: &Tables) -> Result<Spellbook, Vec<ContentErr
         errors.push(invalid(
             def.name.clone(),
             format!(
-                "needs {} standard spells and {} ultimates, has {} + {}",
+                "needs {} entries in spells and {} in ultimates, has {} + {}",
                 sim::STANDARD_SLOTS,
                 sim::ULTIMATE_SLOTS,
                 def.spells.len(),
@@ -194,11 +194,14 @@ fn book(def: &SpellbookDef, tables: &Tables) -> Result<Spellbook, Vec<ContentErr
     let Ok(spells) = <[SpellRef; sim::STANDARD_SLOTS]>::try_from(spells) else {
         return Err(vec![invalid(
             def.name.clone(),
-            "needs 5 standard spells".into(),
+            "needs 5 entries in spells".into(),
         )]);
     };
     let Ok(ultimates) = <[SpellRef; sim::ULTIMATE_SLOTS]>::try_from(ultimates) else {
-        return Err(vec![invalid(def.name.clone(), "needs 2 ultimates".into())]);
+        return Err(vec![invalid(
+            def.name.clone(),
+            "needs 2 entries in ultimates".into(),
+        )]);
     };
     let book = Spellbook {
         name: def.name.clone(),

@@ -883,11 +883,7 @@ pub const STARTER_PRESETS: [StarterPreset; 5] = [
 // ---------------------------------------------------------------------------- UiModel integration
 
 fn slot_display_name(slot: u8) -> String {
-    if usize::from(slot) >= sim::STANDARD_SLOTS {
-        format!("Ultimate {}", usize::from(slot) - sim::STANDARD_SLOTS + 1)
-    } else {
-        format!("Spell {}", slot + 1)
-    }
+    format!("Spell {}", slot + 1)
 }
 
 impl UiModel {

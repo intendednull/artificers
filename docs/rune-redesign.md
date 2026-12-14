@@ -1,0 +1,51 @@
+# Spellcraft · the seven-spell workshop
+
+Design direction for SIM 19, following the SIM 18 phone, desktop and starter trials.
+
+**Put any rune anywhere. Read the result from left to right. Fire it immediately.** Keep seven shortcuts, five physical spaces per spell and one Swift action. Remove the distinction between standard and Ultimate slots. A spell earns its power from its contents. The physical limit keeps the entire expression visible at 800×360 and caps the number of triggered groups at three.
+
+## What you build
+
+- A **shot** does something in the world. Adjacent shots fire together. Every equipped spell needs at least one shot.
+- A **modifier** changes the next shot. A **fork** takes the next shots into its fan, stopping at a trigger or another fan. One shot fills every ray. Two shots in a three-ray fan give A, B, A.
+- A **trigger** on a shot carries the next group to the impact, bounce, fuse or apex. The first link between shots wins. Unpaired runes stay visible as Idle, cost nothing and never block a cast that has a shot.
+- Tap for the usual placement. Drag for exact order. The practice cavern and the match execute the same compiler. Keep automatic firing optional through Reduced Flash. Reset for a clean, repeatable shot.
+
+| Rune order | Result |
+| --- | --- |
+| Twin Fork · Spark Bolt · Bomb | A bolt and a bomb share a V. |
+| Spark Bolt · Twin Fork · Bomb | A straight bolt plus two bombs. |
+| Canister · Short Fuse · Twin Fork · Oil Flask · Spark Bolt | One carrier releases oil and ignition together after half a second. |
+| Twin Fork · Canister · Short Fuse · Oil Flask · Spark Bolt | Two carriers each release a pair. |
+| Bouncy · Spark Bolt · On Impact · Bomb | The bolt bounces. Move Bouncy to the right of On Impact to bounce the bomb instead. |
+
+## What it costs
+
+No book budget. No per-spell budget. No mandatory cheap spell. No locked rune palette, promotion, demotion or stripping. Adding a rune changes only this spell. Show the actual wait next to the result, with the arithmetic available on inspection.
+
+| Active weight | 1–4 | 5–6 | 7–8 | 9–10 | 11–15 | 16+ |
+| --- | --- | --- | --- | --- | --- | --- |
+| Turns to wait | 0 | 1 | 2 | 3 | 4 | 5 |
+
+Apex runes are high-energy ingredients anyone can use. An active Apex rune raises the spell's weight to at least nine. Weight nine or higher earns the gold Ultimate presentation and larger direct-hit ceiling wherever the spell sits. Terrain, environmental damage and chain reactions stay spectacular.
+
+Heavy spells warm up for one turn. If all seven would start locked, the lightest opens ready, with ties going left. At the end of a turn, if every spell would be cooling, the one nearest ready returns immediately, again breaking ties left. Live play keeps real-time recovery and starts with at least one available spell. Trial Lab stays free to experiment.
+
+## Release and review
+
+Keep the existing five-plus-two serialized arrays as storage for indices 0–6. Slot numbers carry no power rules. Keep the existing hotkeys and starter ordering so S4 still teaches breaching. Reassess all 28 starter casts. Verify any-slot Apex, idle costs, full heavy loadouts, preview and actual grouped shots, an old-tab refusal, and native/WASM replay parity. Update version gates when semantics change. No migration requirement.
+
+## Reading a glyph
+
+Each original 16×16 sign has three layers. A frame tells you how to read the rune. An ivory drawing tells you what it does. A five-pixel stamp identifies the material, including distinct marks for oil, water, lava, acid, crystal and stone. The frame and stamp remain different in monochrome.
+
+| Role | Frame | Example |
+| --- | --- | --- |
+| Shot | Pointed right edge | A Flask has a neck and a liquid line. A Bomb has a fuse. |
+| Modifier | Four open corners | Bouncy traces a rebound. Cryo draws a snowflake. |
+| Fork | Two open prongs and a shared foot | Twin Fork splits in two. Triple Cast adds a centre ray. |
+| Trigger | Hourglass waist | On Impact hits a wall. Timed Fuse shows an hourglass. |
+
+The same drawings appear on cards, the recipe strip, spell shortcuts and the inspection panel. The shortcut takes the first shot as its silhouette. A gold treatment belongs to the whole recipe and does not replace the action drawing. Share codes stay plain text so the clipboard remains portable.
+
+Artwork and rasterizer in `crates/client/src/ui_view/glyph.rs` are original work by GPT-6.3 Astra under MIT OR Apache-2.0. No external art or font glyphs are used.

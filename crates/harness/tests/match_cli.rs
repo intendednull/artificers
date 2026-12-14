@@ -129,7 +129,7 @@ fn observations_stay_within_token_targets() {
     let d = dir.to_str().unwrap();
     assert_eq!(sp(&["match", "new", d, "--seed", "2"]).0, 0);
     play_scripted(&dir, None, 3);
-    // 5+2 spellbooks list 7 slots instead of 4 (~820 tokens at brief).
+    // Spellbooks list seven slots (~820 tokens at brief).
     for (detail, target) in [("brief", 950), ("standard", 3_500), ("full", 8_000)] {
         let (code, out) = sp(&["match", "observe", d, "--detail", detail]);
         assert_eq!(code, 0, "{out}");
@@ -261,6 +261,7 @@ fn usage_errors_exit_2() {
     let (code, rules) = sp(&["match", "rules"]);
     assert_eq!(code, 0);
     assert!(rules.contains("Plan JSON"));
+    assert!(rules.contains(&format!("OBS v{}", agent::obs::OBS_VERSION)));
 }
 
 /// `preview` rehearses a plan's moves and can look past 0.6 s; `act` reports each step's
@@ -288,10 +289,10 @@ fn preview_and_act_report_where_you_really_end_up() {
     assert!(pv.contains("your moves (rehearsed on a copy"), "{pv}");
     assert!(pv.contains("1. hover"), "{pv}");
     let (code, pv_ult) = sp(&[
-        "match", "preview", d, "--slot", "6", "--aim", "30", "--power", "0.8",
+        "match", "preview", d, "--slot", "5", "--aim", "30", "--power", "0.8",
     ]);
     assert_eq!(code, 0, "{pv_ult}");
-    assert!(pv_ult.contains("preview slot 6 [ULT]"), "{pv_ult}");
+    assert!(pv_ult.contains("preview slot 5 [ULT]"), "{pv_ult}");
     let (code, pv) = sp(&[
         "match", "preview", d, "--slot", "1", "--aim", "30", "--power", "0.8", "--ticks", "181",
     ]);
@@ -863,8 +864,10 @@ fn q4_4_brief_options_cooldown_unambiguous_and_within_budget() {
         "turn-1 heavy spell should print unambiguous cooldown:\n{opts1}"
     );
     assert!(
-        opts1.contains("slot 6 [ULT]") && opts1.contains("slot 7 [ULT]"),
-        "brief options should tag Ultimate slots:\n{opts1}"
+        opts1.contains("slot 5 [ULT]")
+            && opts1.contains("slot 6 [ULT]")
+            && opts1.contains("slot 7 [ULT]"),
+        "brief options should tag all three earned Ultimates:\n{opts1}"
     );
     assert!(
         !opts1.contains(", cd "),

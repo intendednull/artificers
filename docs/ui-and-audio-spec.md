@@ -163,7 +163,7 @@ All rendering runs on WebGL2 / WebGPU in Bevy WASM and Vulkan/Metal/DX12 on Desk
 ### 3.1 Automated UI-Walking QA Architecture & `runebreak.*` Identifiers
 Every interactive screen, tab, modal, button, input, hold pad, and HUD state exposes a deterministic **UI QA Contract** with **zero aliases** (Pass B rename per `artificer-spec.md` §7 & §12):
 
-1. **Semantic Component IDs (`UiQaId`):** Exact dot-delimited IDs (`screen.spellcraft`, `btn.hud.spell.0..6`, `card.craft.rune.*`, `slot.craft.rune.*`, `hud.artificer.<idx>.*`, `btn.craft.toggle_legendary`). No legacy `wand`, `wizard`, or `forge` IDs remain in the Pass B registry.
+1. **Semantic Component IDs (`UiQaId`):** Exact dot-delimited IDs (`screen.spellcraft`, `btn.hud.spell.0..6`, `card.craft.rune.*`, `slot.craft.rune.*`, `hud.artificer.<idx>.*`, `btn.craft.clear_spell`). No legacy `wand`, `wizard`, or `forge` IDs remain in the Pass B registry.
 2. **Bridge, DOM & Storage Names (`artificer-spec.md` §12):**
    - QA bridge: **`window.__runebreak_ui`** (WASM) / `UiSnapshot` struct (headless Rust) carrying `active_screen`, `open_modals`, `layout` (`desktop` | `compact_touch`), and `visible_nodes`.
    - DOM shell elements (outside `UiQaId` registry; asserted by DOM selector): **`canvas#runebreak`**, **`#runebreak-portrait-gate`**, **`#runebreak-kb-bar`**, and `data-qa="overlay.shell.context_lost"`.
@@ -181,7 +181,7 @@ flowchart TD
     CREATE["modal.lobby_create<br/>(Create Room)"]
     JOIN["modal.lobby_join<br/>(Join Room)"]
     LOBBY["screen.lobby_room<br/>(Match Setup & Ready Room)"]
-    CRAFT["screen.spellcraft<br/>(5+2 Spellbook, Runes & Items)"]
+    CRAFT["screen.spellcraft<br/>(Seven Spells, Runes & Items)"]
     CANVAS["screen.world_canvas<br/>(World Canvas Level Painter)"]
     WARDROBE["screen.pixel_wardrobe<br/>(Artificer & Focus Wardrobe)"]
     SANDBOX["screen.match_hud<br/>(Trial Lab Sandbox)"]
@@ -284,26 +284,25 @@ Carries amber privacy subtitle (`"Share P2P codes only with people you trust —
 
 ---
 
-### 3.5 Screen 3 — `screen.spellcraft` (`5+2` Spellbook, Runes & Crafted Items)
-**Visual Layout:** Left column: Starter Preset & Custom Spellbook slots. Top center: **7 Spell Tabs (`S1–S5` Standard + `U1–U2` Ultimate/Legendary + `Q` Swift)**, the **5-Slot Horizontal Runic Cast-Chain Rail** (with glowing `2 px` circuit connector), and **★ Make Legendary** / **Paint Item** controls. Bottom center: Filterable **Rune Library** (`All`, `Delivery`, `Trigger`, `Modifier`, **`Ultimate`**). Right column: **Live Mini-Sandbox Test Box** (`160×120`) sharing the pane with the **`128×96` Anvil & Magic Hammer crafting scene** (or `16×16` Item Painter when toggled) + pure-cooldown & complexity readouts. *(On `CompactTouch`: 2-pane landscape layout with on-demand Test toggle and bottom tap-to-inspect bar.)*
+### 3.5 Screen 3 — `screen.spellcraft` (Seven Spells, Runes & Crafted Items)
+The [seven-spell workshop](rune-redesign.md) puts starter and custom books on the left. The center holds seven equal spell tabs, Swift, the five-rune rail, Clear spell, Paint Item and the filterable rune library. The right pane shows the live `160×120` practice cavern or item painter. Show the cast and wait together. On `CompactTouch`, use two panes with tap-to-inspect.
 
 | Semantic ID (Pass B) | Role | Shortcut | Action / Transition | Edge / Error State |
 | :--- | :--- | :---: | :--- | :--- |
-| `tab.craft.preset.<0..N>` | Tab | — | Loads read-only starter Spellbooks (*Ignis*, *Volta*, *Vial*) with 1-click **"Clone to Custom"** | Editing prompts auto-clone |
+| `tab.craft.preset.<0..N>` | Tab | — | Selects a read-only starter spellbook | Editing copies the preset into the last selected custom book |
 | `tab.craft.custom.<0..2>` | Tab | — | Selects editable custom Spellbook slot | — |
 | `input.craft.book_name` | TextInput | — | Renames active custom Spellbook (`1–20` chars) | — |
-| `tab.craft.spell.<0..6>` | Tab | `1–5`, `6/E`, `7/R` | Selects **Standard Spell `1–5`** (`0..=4`) or **Ultimate / Legendary Spell `U1`/`U2`** (`5..=6`, gold crown badge) | Red exclamation pip if slot has validation errors |
+| `tab.craft.spell.<0..6>` | Tab | `1–7` | Selects **Spell 1** through **Spell 7**. The tooltip shows weight and wait, with an **Ultimate** chip and gold presentation at weight 9 or higher | Marks a spell with validation errors |
 | `tab.craft.utility` | Tab | `Q` | Opens the 5-option **Swift Utility** selector (`btn.craft.util.<name>`) | — |
-| `btn.craft.toggle_legendary` | Button | — | **"★ Make Legendary"** (`items-spec.md` §3): swaps selected Regular item (template, custom pixels & Runes) into chosen Legendary slot `5` or `6` | If demoted item holds `ultimate_only` Runes or `> 10` pts, shows normal validation errors + 1-tap `btn.craft.strip_apex` ("Strip Apex Runes") |
-| `btn.craft.strip_apex` | Button | — | 1-tap helper removing `ultimate_only` Runes / trimming a demoted slot back to legal Standard budget | Visible when relevant |
+| `btn.craft.clear_spell` | Button | — | **Clear spell** removes every rune on the current rail. **Undo clear** restores the cleared spell and any custom book overwritten by a preset copy | Undo stays available on that tab until the next edit or exit. Disabled on an empty rail without undo |
 | `btn.craft.paint_item` | Toggle | — | Switches right pane to the `16×16` Crafted Item Painter (`items-spec.md` §5; reuses Wardrobe tools & `Codec-1` `0..=31` palette) | — |
-| `slot.craft.rune.<0..4>` | Drag/Click Slot | — | Displays socketed Rune (with `7×7` or `9×9` pixel Rune glyph & English label); click to select/remove, drag to reorder | Dashed outline when empty; vermilion outline if invalid |
-| `filter.craft.category.<cat>` | Filter Tabs | — | `all` / `delivery` / `trigger` / `modifier` / **`ultimate`** | — |
-| `card.craft.rune.<id>` | Draggable/Click | — | Appends Rune to next open slot (or drags into `slot.craft.rune.<n>`); `ultimate_only` Apex Runes carry a gold border & `ULT` badge | Dimmed with `"Ultimate slots (U1/U2) only"` while a standard slot (`0..=4`) is selected, or if adding exceeds budget |
+| `slot.craft.rune.<0..4>` | Drag/Click Slot | — | Click to select, click again to remove, drag to reorder. Shows the rune glyph and name with any bound material | Unpaired runes show **Idle** and add zero weight |
+| `filter.craft.category.<cat>` | Filter Tabs | — | `all` / `delivery` / `trigger` / `modifier` / `ultimate` | The `ultimate` filter is labeled **Apex** and shows only Apex runes |
+| `card.craft.rune.<id>` | Draggable/Click | — | Tap for automatic placement or drag to an exact position. Active Apex runes raise the spell’s weight to at least 9 in any tab | Cards are disabled only when all five spaces are full |
 | `select.craft.mat_param` | Sub-Picker | — | Selects bound material for parameterized Runes (`flask`, `material_brush`, `material_trail`, `brimstone_wake`, `alchemical_deluge`, `transmute`) | — |
-| `meter.craft.spell_budget` | Gauge | — | Displays `X / 10` pts (Standard) or `X / 20` pts (Ultimate) | Turns vermilion & sets `err.craft.spell_over_budget` if exceeded |
-| `meter.craft.book_budget` | Gauge | — | Displays `Y / 35` pts across the 5 Standard spells (Ultimates excluded) | Turns vermilion & sets `err.craft.book_over_budget` if `> 35` |
-| `readout.craft.spell_stats` | Readout | — | Live pure **Cooldown** (`0–3` std; `3–5` Ult; notes opening `cd: 1` for base `≥ 3`), direct-damage cap (`45` / `65`), and **Trigger Depth** (`0–2`) | Flags `err.craft.missing_delivery`, `err.craft.bad_order`, `err.craft.no_zero_cd`, `err.craft.ultimate_only` |
+| `meter.craft.spell_budget` | Meter | — | **Weight** shows effective weight as a number. Inspect for rune contributions and the Apex minimum | No weight limit |
+| `meter.craft.book_budget` | Meter | — | **Slots** shows occupied spaces on this rail as `n / 5` | Idle runes still occupy space |
+| `readout.craft.spell_stats` | Readout | — | Label summarizes the cast. Value reads **Ready every turn**, **Wait 1 turn** or **Wait N turns** | A spell needs a shot. Show `err.craft.missing_delivery` or `err.craft.bad_order` for invalid rails |
 | `canvas.craft.testbox` | Interactive Sim | Click to fire | Live `160 × 120` micro-sandbox (plus `128 × 96` Artificer Anvil & Magic Hammer reaction scene) | Disabled when active spell has validation errors |
 | `btn.craft.testbox_reset` | Button | — | Resets the testbox arena cleanly | — |
 | `btn.craft.export` | Button | — | Opens `modal.share_code` with `rbb2.<hex>` (or `rbb3.<hex>` once painted items land) | Blocked if Spellbook invalid |
@@ -379,7 +378,7 @@ Designed for phone landscape (`844×390` iOS, `800×360` Android) without touchi
 - **Audio (`tab.settings.audio`):** `slider.settings.master`, `slider.settings.music`, `slider.settings.sfx`, `slider.settings.ambience`, `slider.settings.ui`, `toggle.settings.mute`, plus Native-only **`toggle.settings.mute_unfocused`** (default off). Device-local audio volumes & mute persist to `runebreak.audio.v1`.
 - **Video (`tab.settings.video`):** `toggle.settings.bloom`, `toggle.settings.rain` (Ruins Mist), `toggle.settings.screen_shake`, `toggle.settings.film_grain`, `select.settings.scale`, plus Native-only **`select.settings.window_mode`** (`Windowed` 1280×720 default / `Borderless Fullscreen`; `F11` & `Alt+Enter` toggle) and **`toggle.settings.vsync`** (default on).
 - **Accessibility (`tab.settings.a11y`):** `select.settings.colorblind`, `slider.settings.outline_width`, `toggle.settings.reduced_flash`.
-- **Controls (`tab.settings.controls`, `seats-and-keys-spec.md` §2):** Device-local keybind overrides (`runebreak.keys.v1`; never synced). Defaults: `A/D` (`←/→`) move, `W/Space` hover, `S/↓` down, **`1–5`** Standard spells, **`6/E` & `7/R`** Ultimates, **`Q`** Swift, Left-Click cast/drop, Right-Click cancel/pan, `Enter` pass, `F` center camera, `M/Tab` overview, `L/I` cast log / pin inspect. Reserved non-bindable: `Escape`, `Ctrl`/`Alt`/`Meta`, `F1–F12`. IDs: `btn.controls.bind.<action>.<0|1>`, `btn.controls.reset_defaults`, `err.controls.conflict`.
+- **Controls (`tab.settings.controls`, `seats-and-keys-spec.md` §2):** Device-local keybind overrides (`runebreak.keys.v1`; never synced). Defaults: `A/D` (`←/→`) move, `W/Space` hover, `S/↓` down, **`1–7`** spells (`E` and `R` also select spells 6 and 7), **`Q`** Swift, Left-Click cast/drop, Right-Click cancel/pan, `Enter` pass, `F` center camera, `M/Tab` overview, `L/I` cast log / pin inspect. Reserved non-bindable: `Escape`, `Ctrl`/`Alt`/`Meta`, `F1–F12`. IDs: `btn.controls.bind.<action>.<0|1>`, `btn.controls.reset_defaults`, `err.controls.conflict`.
 - **Profile (`tab.settings.profile`, `profiles-spec.md` §6):** `input.profile.display_name`, `select.profile.title` (earned **Runic Feats** titles: `the Initiate`, `Chain Artificer`, `Rune-Igniter`, `Storm-Bound`, `Alkahest Scribe`, `the Unquenched`, `Tide-Walker`, `Codex Author`), `readout.profile.summary`, `list.profile.feats`, `btn.profile.export` / `import` (`.runebreak` `RBPF` → `modal.profile_import` Merge / Replace All), Native-only **`btn.profile.open_data_folder`**, and optional Phase C **`panel.profile.sync_card`** (anonymous `rbk1-` Cloud Sync, QR/link `modal.profile_sync_link`, `modal.profile_sign_out`, `modal.profile_delete_cloud`, `modal.profile_sync_conflict`).
 - `btn.settings.close` (`Esc`).
 
@@ -401,7 +400,7 @@ Run headless and in browser-WASM (`scripts/ui-walk.mjs`, zero console errors `UI
 
 1. **Suite A — Main Menu & Settings Round-Trip:** Boot `screen.title` → verify Play-First & Workshop buttons → toggle `btn.global.mute` → open `modal.settings` → walk tabs (`audio`, `video`, `a11y`, `controls`, `profile`) → persist changes → close (`Esc`).
 2. **Suite B — Lobby, Fly Relay / P2P Badges, Rules & Error Recovery:** Validate `modal.lobby_join` (`err.join.invalid_format`), `modal.p2p_join` (`err.p2p.invalid_invite`), `modal.lobby_create`, `badge.lobby.transport`, `btn.lobby.toggle_rules`, `btn.lobby.add_bot`, Ready & Start gating.
-3. **Suite C — `screen.spellcraft` 5+2 Assembly, Apex Validation & Testbox:** Walk starter presets (`tab.craft.preset.*`) → switch to `tab.craft.custom.0` → test `tab.craft.spell.0..6` (`S1–S5` + `U1–U2`) → verify `err.craft.spell_over_budget`, `err.craft.ultimate_only` (Apex Rune in standard slot), `err.craft.no_zero_cd`, and `btn.craft.toggle_legendary` → fire in `canvas.craft.testbox` → reset → export `rbb2.` → reject malformed & legacy `bsb1.` (`err.import.old_spellbook`) → import valid `rbb2.` → save & return.
+3. **Suite C — `screen.spellcraft` assembly and testbox.** Walk presets and seven spell tabs, fill a heavy rail, clear and undo, verify idle weight and Apex on any tab, fire in `canvas.craft.testbox`, reset, export and import `rbb2.`, reject malformed and legacy `bsb1.` codes, save a heavy book and discard an invalid edit.
 4. **Suite D — `screen.world_canvas` Painter & Map Validator:** Verify validator failure on empty map → paint mirrored terrain (`toggle.canvas.mirror_x`) → place 2 spawns → test live physics (`Space`) → `btn.canvas.reset_blueprint` → save & export `rbl1.`.
 5. **Suite E — `screen.pixel_wardrobe` Artificer & Focus Check:** Walk all 4 slots (`hat`, `robe`, `focus`, `tombstone`) → erase robe to trigger `err.wardrobe.too_transparent` → apply *Scribe* preset → enter epitaph → toggle `toggle.wardrobe.preview_bg` → save.
 6. **Suite F — Full `screen.match_hud` 5+2 Turn Loop & Post-Match:** Launch Quick Duel → verify `TURN_INTRO` → `ACTION_PHASE` (`hud.wind.vane`, `hud.bar.hover`, `btn.hud.spell.0..6`, `btn.hud.utility`, Ultimates at `cd: 1` on Turn 1) → cast Swift (`Q`) → cast Standard Spell `1` → verify `RETREAT_PHASE` (`hud.bar.retreat`) → `CHAOS_RESOLUTION` → `TURN_RESOLVE` → `modal.pause` → forfeit → `modal.post_match` → `btn.post.rematch`.

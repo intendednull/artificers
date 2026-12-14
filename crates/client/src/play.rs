@@ -126,8 +126,11 @@ fn saved_skin(bytes: &[u8]) -> Option<content::Skin> {
 }
 
 fn decode_skin(bytes: &[u8]) -> Option<content::Skin> {
-    let skin = content::Skin::from_canonical(bytes).ok()?;
+    let mut skin = content::Skin::from_canonical(bytes).ok()?;
     skin.validate().ok()?;
+    // The match renderer consumes art only. Leave the canonical blob untouched
+    // so references held by the room and replay still match their content hash.
+    skin.epitaph.clear();
     Some(skin)
 }
 
@@ -887,7 +890,7 @@ impl Net {
             bots: vec![None],
             llm: vec![None],
             pending: None,
-            log: EventLog::new(),
+            log: EventLog::for_match(&tables, &init),
             cursors: vec![0],
             stats: vec![RowStats::default()],
             turn_seat: Some(0),
@@ -1570,7 +1573,7 @@ impl Net {
             bots,
             llm: vec![None; n],
             pending: None,
-            log: EventLog::new(),
+            log: EventLog::for_match(&self.tables, &init),
             cursors: vec![0; n],
             stats: vec![RowStats::default(); n],
             turn_seat,
@@ -4237,6 +4240,17 @@ mod tests {
     }
 
     #[test]
+    fn painted_skin_display_discards_peer_text_without_mutating_the_blob() {
+        let mut skin = saved_skin(&ui::docs::SkinDoc::preset(2).to_bytes()).unwrap();
+        skin.epitaph = "peer text".to_owned();
+        let bytes = skin.to_canonical().unwrap();
+        let displayed = decode_skin(&bytes).unwrap();
+        assert_eq!(content::Skin::from_canonical(&bytes).unwrap(), skin);
+        skin.epitaph.clear();
+        assert_eq!(displayed, skin);
+    }
+
+    #[test]
     fn painted_skin_rejects_transparent_custom_core() {
         let mut doc = ui::docs::SkinDoc::preset(0);
         doc.layers[0].fill(0);
@@ -4641,9 +4655,8 @@ mod tests {
                 else {
                     return false;
                 };
-                let is_ult = usize::from(slot) >= sim::STANDARD_SLOTS;
                 art.cooldowns[usize::from(slot)] == 0
-                    && sim::spell_cooldown(costs[usize::from(slot)].pts, is_ult) > 0
+                    && sim::spell_cooldown(costs[usize::from(slot)].pts) > 0
             })
             .expect("starter preset has a Round-1 ready spell with cooldown > 0");
 
@@ -4869,22 +4882,15 @@ mod tests {
     fn trial_lab_realtime_7_slots_swift_respawn_reset_pause_and_exit() {
         let mut c = Core::with_mode(Mode::Real);
 
-        // Swap Spell 1 (slot 0) with ★ Ult 2 (slot 6) in Spellcraft + strip Apex rune so the
-        // demoted spell is valid, then save before entering Trial Lab.
+        // Put a powerful recipe first, and a simple dart on the last key.
         click(&mut c, "btn.title.spellcraft");
         let before_slot0 = c.shell.model.hud_book().spells[0].clone();
         let before_ult1 = c.shell.model.hud_book().ultimates[1].clone();
-        click(&mut c, "btn.craft.toggle_legendary");
+        click(&mut c, "btn.craft.clear_spell");
+        click(&mut c, "card.craft.rune.meteor_orb");
         click(&mut c, "tab.craft.spell.6");
-        click(&mut c, "tab.craft.spell.0");
-        click(&mut c, "btn.craft.strip_apex");
-        // TF-Sim-v15's Ignis Ultimates deliver only through Ultimate-only runes (worldforge_monolith,
-        // meteor_orb), so stripping leaves a trigger with no delivery; lead with a standard
-        // delivery so the demoted spell is valid (spark_bolt, timed_fuse, lobbed_bomb).
-        c.act(UiAction::Drag {
-            from: QaId::parse("card.craft.rune.spark_bolt").unwrap(),
-            to: QaId::parse("slot.craft.rune.0").unwrap(),
-        });
+        click(&mut c, "btn.craft.clear_spell");
+        click(&mut c, "card.craft.rune.spark_bolt");
         click(&mut c, "btn.craft.save_back");
         assert_eq!(screen(&c), "screen.title");
 
@@ -4905,7 +4911,7 @@ mod tests {
         );
         let books = with_net(|n| n.books()).unwrap();
         assert_ne!(books[0].spells[0], before_slot0);
-        assert_eq!(books[0].ultimates[1], before_slot0);
+        assert_eq!(books[0].ultimates[1].0.len(), 1);
         assert_ne!(books[0].ultimates[1], before_ult1);
 
         // Cast all 7 spell slots (0..=6) + Swift in exact order and assert exact SimEvent slots.

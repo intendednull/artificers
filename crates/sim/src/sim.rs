@@ -574,6 +574,17 @@ impl Sim {
             .collect()
     }
 
+    /// Resolve a replay marker from its actual recipe, independent of key number.
+    pub fn ultimate_at(&self, seat: SeatId, slot: u8) -> bool {
+        self.state
+            .books
+            .get(usize::from(seat.0))
+            .and_then(|book| book.slot(slot))
+            .is_some_and(|(spell, _)| {
+                crate::is_ultimate(crate::spell_weight(&self.tables, &spell.0))
+            })
+    }
+
     /// Renderer-only material bindings, in the same ascending id order as bodies().
     /// Two simultaneous flasks can use the same delivery module with different materials.
     pub fn body_materials(&self) -> impl Iterator<Item = (BodyId, crate::MatId)> + '_ {
@@ -694,9 +705,9 @@ impl Sim {
                 .iter()
                 .find(|w| w.id == self.state.turn.active_artificer && w.standing())
             && !status::active(&self.tables, w, crate::tables::StatusKind::Polymorphed)
-            && !w.cooldowns[..crate::STANDARD_SLOTS].contains(&0)
+            && !w.cooldowns.contains(&0)
         {
-            return Err("INV-12: active artificer in Action has no 0-cooldown standard spell");
+            return Err("INV-12: active artificer in Action has no ready spell");
         }
         Ok(())
     }

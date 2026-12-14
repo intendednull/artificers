@@ -109,6 +109,8 @@ pub struct BuildCtx<'a> {
     pub local_seat: Option<sim::SeatId>,
     /// V1 element accent colours for Spells 1–7 (`btn.hud.spell.0..6`).
     pub spell_colors: [Color; sim::SLOTS],
+    /// Lead shot artwork for each spell, including its bound material.
+    pub spell_icons: [Option<Handle<Image>>; sim::SLOTS],
     /// Window viewport in CSS px.
     pub viewport: Vec2,
     /// Active safe-area insets in CSS px (applied on `UiRoot` in `CompactTouch`).
@@ -301,8 +303,14 @@ pub fn structure_key(
         } else if id.as_str() == "hud.net.transport" {
             let _ = write!(k, "=loc:{}", u8::from(n.value.as_deref() == Some("Local")));
         } else if id.as_str().starts_with("btn.hud.spell.") || id.as_str() == "btn.hud.utility" {
-            let _ = write!(k, "=rdy:{}", u8::from(n.value.as_deref() == Some("ready")));
-        } else if id.as_str() == "btn.hud.touch.pass" {
+            // Dock glyphs and the selected spell caption are built with the button.
+            let _ = write!(k, "={:?}:{}:{}", n.value, n.label, ultimate(n));
+            if let Some(tip) = &n.tooltip {
+                k.push_str(&tip.summary);
+            }
+        } else if id.as_str().starts_with("tab.craft.spell.") {
+            k.push(if ultimate(n) { 'g' } else { '-' });
+        } else if matches!(id.as_str(), "btn.craft.clear_spell" | "btn.hud.touch.pass") {
             let _ = write!(k, "={}", n.label);
         } else if id.as_str().starts_with("btn.controls.bind.")
             || id.as_str().starts_with("palette.anvil.custom.")
@@ -446,7 +454,7 @@ pub fn value_text(id: &QaId, n: &UiNode) -> String {
     let v = n.value.clone().unwrap_or_default();
     match id.as_str() {
         s if s.starts_with("btn.hud.spell.") || s == "btn.hud.utility" => compact_spell_value(&v),
-        s if s.starts_with("tab.craft.spell.") && v == "Swap here" => "Swap".to_owned(),
+        s if s.starts_with("card.craft.rune.") => rune_details(n, false),
         "badge.lobby.transport" => compact_transport(&v),
         "select.lobby.sudden_death" => display_sudden_death(&v),
         s if s.starts_with("select.lobby.spellbook.") => compact_spellbook(&v),
@@ -537,16 +545,8 @@ fn display_button_label(id: &QaId, n: &UiNode, compact: bool) -> String {
         if let Some(cl) = short {
             return cl.to_owned();
         }
-    } else if let Some(i) = s
-        .strip_prefix("tab.craft.spell.")
-        .and_then(|i| i.parse::<usize>().ok())
-    {
-        return match i {
-            0..=4 => format!("S{}", i + 1),
-            5 => "Ult 1".to_owned(),
-            6 => "Ult 2".to_owned(),
-            _ => pretty(&n.label),
-        };
+    } else if s == "filter.craft.category.delivery" {
+        return "Shot".to_owned();
     } else if s == "tab.craft.utility" {
         return "Swift:".to_owned();
     } else if s.starts_with("btn.hud.spell.") || s == "btn.hud.utility" {
@@ -555,7 +555,7 @@ fn display_button_label(id: &QaId, n: &UiNode, compact: bool) -> String {
     pretty(&n.label)
 }
 
-/// Parses `"a / b"`, `"a/b"` or `"a/b (…)"` into a fill fraction and an over-budget flag.
+/// Parses `"a / b"`, `"a/b"` or `"a/b (…)"` into a fill fraction and an overflow flag.
 pub fn meter_fraction(value: &str) -> Option<(f32, bool)> {
     let head = value.split_whitespace().collect::<Vec<_>>().join("");
     let head = head.split('(').next()?;
@@ -727,17 +727,17 @@ pub fn build(
         });
 }
 
-/// In the full library put the cards that fit this slot first. Keep filter
-/// buttons and other controls in their layout order, including on touch.
-fn rune_rank(id: &QaId, n: &UiNode, ultimate: bool) -> u8 {
-    if !id.as_str().starts_with("card.craft.rune.") {
-        return 0;
-    }
-    let apex = n
-        .tooltip
+/// The model marks earned power on editor tabs and match buttons alike.
+fn ultimate(n: &UiNode) -> bool {
+    n.tooltip
         .as_ref()
-        .is_some_and(|tip| tip.chips.iter().any(|c| c == "APEX"));
-    u8::from(apex != ultimate)
+        .is_some_and(|tip| tip.chips.iter().any(|c| c.starts_with("Ultimate")))
+}
+
+fn apex(n: &UiNode) -> bool {
+    n.tooltip
+        .as_ref()
+        .is_some_and(|tip| tip.chips.iter().any(|c| c == "Apex"))
 }
 
 /// The screen's regions. `live = false` draws a non-interactive copy (behind a modal).
@@ -760,26 +760,11 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
         let pl = layout::place_screen(sl, id);
         buckets.entry(pl.region).or_default().push((pl, id, n));
     }
-    let all_runes = snap.active_screen.as_str() == "screen.spellcraft"
-        && snap
-            .nodes
-            .iter()
-            .any(|(id, n)| id.as_str() == "filter.craft.category.all" && n.selected);
-    let ultimate = all_runes
-        && snap.nodes.iter().any(|(id, n)| {
-            n.selected && matches!(id.as_str(), "tab.craft.spell.5" | "tab.craft.spell.6")
-        });
+    // Stable library order keeps the same rune under the pointer across spell changes.
     for v in buckets.values_mut() {
         v.sort_by(|a, b| {
             a.0.order
                 .cmp(&b.0.order)
-                .then_with(|| {
-                    if all_runes {
-                        rune_rank(a.1, a.2, ultimate).cmp(&rune_rank(b.1, b.2, ultimate))
-                    } else {
-                        std::cmp::Ordering::Equal
-                    }
-                })
                 .then_with(|| layout::id_order(a.1.as_str(), b.1.as_str()))
         });
     }
@@ -923,6 +908,20 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                     super::party::spawn_party_follow(rg, ctx, &items, lay);
                     return;
                 }
+                if is_match && r.name == "dock" {
+                    spawn_hud_dock(rg, ctx, &items, dock_dim, lay);
+                    return;
+                }
+                if is_match
+                    && r.name == "bars"
+                    && ctx.my_turn
+                    && let Some((_, spell)) = snap
+                        .nodes
+                        .iter()
+                        .find(|(id, n)| id.as_str().starts_with("btn.hud.spell.") && n.selected)
+                {
+                    spawn_spell_caption(rg, ctx, spell);
+                }
                 if compact {
                     if is_title && r.name == "rail" {
                         spawn_title_rail_compact(rg, ctx, snap, &items, lay);
@@ -972,10 +971,6 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                         spawn_hud_touch_pad(rg, ctx, &items, local_color, lay);
                         return;
                     }
-                    if is_match && r.name == "dock" {
-                        spawn_hud_dock_compact(rg, ctx, &items, dock_dim, lay);
-                        return;
-                    }
                     if is_match && r.name == "actions" {
                         spawn_hud_actions_compact(rg, ctx, &items, local_color, lay);
                         return;
@@ -999,10 +994,6 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                     }
                     if is_match && r.name == "pause" {
                         spawn_hud_pause(rg, ctx, &items, lay);
-                        return;
-                    }
-                    if is_match && r.name == "dock" {
-                        spawn_hud_dock(rg, ctx, &items, dock_dim, lay);
                         return;
                     }
                     if is_forge && r.name == "rail" {
@@ -2071,7 +2062,7 @@ fn spawn_lobby_bottom_compact(
     });
 }
 
-/// Compact Spellcraft top bar: book name input + Swift (`Q`) + `★Leg` + `Strip` + Reset + Export + Import + Save.
+/// Compact Spellcraft toolbar.
 fn spawn_forge_top_compact(
     rg: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -2082,14 +2073,14 @@ fn spawn_forge_top_compact(
     for (_, id, n) in items {
         let short: Option<String> = match id.as_str() {
             "tab.craft.utility" => Some("Swift".to_owned()),
-            "btn.craft.toggle_legendary" => Some(if n.selected {
-                "Pick U1/U2".to_owned()
-            } else if n.label.starts_with("Move") {
-                "Standard".to_owned()
-            } else {
-                "Ultimate".to_owned()
-            }),
-            "btn.craft.strip_apex" => Some("Strip".to_owned()),
+            "btn.craft.clear_spell" => Some(
+                if n.label.starts_with("Undo") {
+                    "Undo"
+                } else {
+                    "Clear"
+                }
+                .to_owned(),
+            ),
             "btn.craft.testbox_reset" => Some("Reset".to_owned()),
             "btn.craft.export" => Some("Export".to_owned()),
             "btn.craft.import" => Some("Import".to_owned()),
@@ -2100,22 +2091,7 @@ fn spawn_forge_top_compact(
         if let Some(lbl) = short {
             let s = id.as_str();
             let is_save = s == "btn.craft.save_back";
-            let is_leg = s == "btn.craft.toggle_legendary";
-            let is_strip = s == "btn.craft.strip_apex";
-            let (fill, border) = if is_leg {
-                (
-                    if n.selected {
-                        t.slate_panel.mix(&t.brass, 0.28)
-                    } else {
-                        t.slate_panel.mix(&t.brass, 0.14)
-                    },
-                    if n.selected { t.brass_bright } else { t.brass },
-                )
-            } else if is_strip {
-                (t.slate_panel.mix(&t.crimson, 0.18), t.crimson)
-            } else {
-                frame_colors(t, id, n)
-            };
+            let (fill, border) = frame_colors(t, id, n);
             let mut e = rg.spawn((
                 Node {
                     margin: if is_save {
@@ -2130,11 +2106,7 @@ fn spawn_forge_top_compact(
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
                     padding: UiRect::axes(Val::Px(7.0), Val::Px(4.0)),
-                    border: UiRect::all(Val::Px(if is_save || (is_leg && n.selected) {
-                        2.0
-                    } else {
-                        1.0
-                    })),
+                    border: UiRect::all(Val::Px(if is_save { 2.0 } else { 1.0 })),
                     flex_shrink: 0.0,
                     ..default()
                 },
@@ -2151,24 +2123,11 @@ fn spawn_forge_top_compact(
                 }
             }
             e.with_children(|b| {
-                if is_leg {
-                    b.spawn((
-                        Node {
-                            width: Val::Px(9.0),
-                            height: Val::Px(9.0),
-                            flex_shrink: 0.0,
-                            ..default()
-                        },
-                        ImageNode::new(t.rune_apex.clone()).with_color(t.brass_bright),
-                    ));
-                }
                 b.spawn((
                     Text::new(lbl),
                     t.body_font_px(12.0),
-                    TextColor(if is_save || is_leg {
+                    TextColor(if is_save {
                         t.brass_bright
-                    } else if is_strip {
-                        t.crimson
                     } else {
                         text_color(t, n)
                     }),
@@ -2193,11 +2152,7 @@ fn cavern_width(available: Vec2, material: bool, crowded: bool) -> f32 {
         .floor()
 }
 
-/// Compact Spellcraft left pane (mobile spec §2.5 + SB-3 5+2):
-/// Row 1: Single-row 5+2 spell tabs (`S1`–`S5`, `★U1`, `★U2`, `≥ 44×44` each).
-/// Row 2: 5-slot cast-chain rail (plus utility picker when `Q` is open).
-/// Row 3: Compact budget/stats readout + inline validation errors.
-/// Row 4: Bottom 2-column split (book switcher + 4:3 Testbox & mat_param).
+/// Seven spells, five rune slots and a live practice cavern.
 fn spawn_forge_left_compact(
     rg: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -2205,7 +2160,6 @@ fn spawn_forge_left_compact(
     live: Option<Layer>,
 ) {
     let t = ctx.theme;
-    // Row 1: All 7 spell tabs (`S1`–`S5`, `★U1`, `★U2`, `≥ 44×44` each) in one row (`320 px` min).
     let spell_tabs: Vec<_> = items
         .iter()
         .filter(|(_, id, _)| id.as_str().starts_with("tab.craft.spell."))
@@ -2225,7 +2179,7 @@ fn spawn_forge_left_compact(
         });
     }
 
-    // Row 3: 5-slot cast-chain rail (`≥ 44×44` each).
+    // Five-slot cast-chain rail (`≥ 44×44` each).
     let slots: Vec<_> = items
         .iter()
         .filter(|(_, id, _)| id.as_str().starts_with("slot.craft.rune."))
@@ -2335,18 +2289,12 @@ fn spawn_forge_left_compact(
         .with_children(|row| {
             for (_, id, n) in metrics {
                 let is_err = n.error_text.is_some();
-                let short = match id.as_str() {
-                    "meter.craft.spell_budget" => {
-                        let tag = if n.label.starts_with("Ult") { "U" } else { "S" };
-                        format!(
-                            "{tag} {}",
-                            n.value.as_deref().unwrap_or("").replace(" / ", "/")
-                        )
-                    }
-                    "meter.craft.book_budget" => {
-                        format!("B {}", n.value.as_deref().unwrap_or("").replace(" / ", "/"))
-                    }
-                    _ => truncate_chars(n.value.as_deref().unwrap_or(""), 14),
+                let meter = n.role == Role::Meter;
+                let value = n.value.as_deref().unwrap_or_default();
+                let short = if meter {
+                    format!("{}: {value}", n.label)
+                } else {
+                    value.to_owned()
                 };
                 let mut e = row.spawn((
                     Node {
@@ -2363,11 +2311,17 @@ fn spawn_forge_left_compact(
                 e.with_children(|c| {
                     c.spawn((
                         Text::new(short),
-                        t.body_font_px(10.0),
-                        TextColor(if is_err { t.crimson } else { t.parchment }),
+                        t.body_font_px(12.0),
+                        TextColor(if is_err {
+                            t.crimson
+                        } else if meter {
+                            t.parchment
+                        } else {
+                            t.cyan
+                        }),
                         Bind {
                             id: (*id).clone(),
-                            part: Part::Value,
+                            part: if meter { Part::LabelValue } else { Part::Value },
                         },
                     ));
                 });
@@ -2375,10 +2329,10 @@ fn spawn_forge_left_compact(
         });
     }
 
-    // Inline validation errors + 1-click Strip Apex Runes helper, if any.
-    for (_, id, n) in items.iter().filter(|(_, id, _)| {
-        id.as_str().starts_with("err.") || id.as_str() == "btn.craft.strip_apex"
-    }) {
+    for (_, id, n) in items
+        .iter()
+        .filter(|(_, id, _)| id.as_str().starts_with("err."))
+    {
         widget(rg, ctx, id, n, live);
     }
 
@@ -2458,41 +2412,25 @@ fn spawn_forge_compact_tab(
     let spell_idx = s
         .strip_prefix("tab.craft.spell.")
         .and_then(|i| i.parse::<usize>().ok());
-    let is_ult = spell_idx.is_some_and(|i| i >= sim::STANDARD_SLOTS);
-    let is_toggle_leg = s == "btn.craft.toggle_legendary";
-    let short = match spell_idx {
-        Some(i) if i >= sim::STANDARD_SLOTS => format!("U{}", i - sim::STANDARD_SLOTS + 1),
-        Some(i) => format!("S{}", i + 1),
-        None if is_toggle_leg => {
-            if n.selected {
-                "Pick U".to_owned()
-            } else if n.label.starts_with("Move") {
-                "Std".to_owned()
-            } else {
-                "Leg".to_owned()
-            }
-        }
-        None => "Q".to_owned(),
-    };
-    let stripe = if is_ult || is_toggle_leg {
+    let is_ult = ultimate(n);
+    let stripe = if is_ult {
         t.brass_bright
     } else {
         spell_idx
             .and_then(|i| ctx.spell_colors.get(i).copied())
             .unwrap_or(t.brass)
     };
-    let swap_target = is_ult && n.value.as_deref() == Some("Swap here");
     let border = if n.error_text.is_some() {
         t.crimson
-    } else if n.selected || swap_target {
+    } else if n.selected {
         t.brass_bright
-    } else if is_ult || is_toggle_leg {
+    } else if is_ult {
         t.brass
     } else {
         t.ink_border
     };
     let bg = if n.selected {
-        if is_ult || is_toggle_leg {
+        if is_ult {
             t.slate_panel.mix(&t.brass, 0.24)
         } else {
             t.ink_border
@@ -2508,15 +2446,14 @@ fn spawn_forge_compact_tab(
             flex_basis: Val::Px(0.0),
             min_width: Val::Px(44.0),
             height: Val::Px(44.0),
-            flex_direction: FlexDirection::Row,
-            column_gap: Val::Px(3.0),
+            flex_direction: FlexDirection::Column,
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
             border: UiRect {
                 left: Val::Px(3.0),
-                top: Val::Px(if n.selected || swap_target { 2.0 } else { 1.0 }),
-                right: Val::Px(if n.selected || swap_target { 2.0 } else { 1.0 }),
-                bottom: Val::Px(if n.selected || swap_target { 2.0 } else { 1.0 }),
+                top: Val::Px(if n.selected { 2.0 } else { 1.0 }),
+                right: Val::Px(if n.selected { 2.0 } else { 1.0 }),
+                bottom: Val::Px(if n.selected { 2.0 } else { 1.0 }),
             },
             ..default()
         },
@@ -2539,7 +2476,7 @@ fn spawn_forge_compact_tab(
         }
     }
     e.with_children(|b| {
-        if is_ult || is_toggle_leg {
+        if is_ult {
             b.spawn((
                 Node {
                     width: Val::Px(9.0),
@@ -2551,9 +2488,9 @@ fn spawn_forge_compact_tab(
             ));
         }
         b.spawn((
-            Text::new(short),
-            t.body_font_px(12.0),
-            TextColor(if n.selected || is_ult || is_toggle_leg {
+            Text::new(n.label.clone()),
+            t.body_font_px(11.0),
+            TextColor(if n.selected || is_ult {
                 t.brass_bright
             } else {
                 t.parchment
@@ -2613,10 +2550,27 @@ fn spawn_forge_compact_slot(
         }
     }
     e.with_children(|b| {
+        if !empty {
+            b.spawn(Node {
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(2.0),
+                ..default()
+            })
+            .with_children(|line| {
+                rune_icon(line, t, n, 16.0);
+                if let Some(mat) = n.value.as_deref().filter(|v| !v.is_empty()) {
+                    line.spawn((
+                        Text::new(truncate_chars(mat, 7)),
+                        t.body_font_px(10.0),
+                        TextColor(if mat == "Idle" { t.amber } else { t.cyan }),
+                    ));
+                }
+            });
+        }
         b.spawn((
             Text::new(display),
             TextLayout::justify(Justify::Center),
-            t.body_font_px(11.0),
+            t.body_font_px(10.0),
             TextColor(if empty {
                 t.ash.with_alpha(0.55)
             } else if n.selected {
@@ -2625,13 +2579,6 @@ fn spawn_forge_compact_slot(
                 t.parchment
             }),
         ));
-        if let Some(mat) = n.value.as_deref().filter(|v| !v.is_empty()) {
-            b.spawn((
-                Text::new(truncate_chars(mat, 6)),
-                t.body_font_px(11.0),
-                TextColor(t.cyan),
-            ));
-        }
     });
 }
 
@@ -2650,12 +2597,17 @@ fn spawn_forge_compact_book_tab(
     {
         format!("C{}", i + 1)
     } else {
-        truncate_chars(&n.label, 5)
+        truncate_chars(&n.label, 8)
     };
     let border = if n.selected {
         t.brass_bright
     } else {
         t.ink_border
+    };
+    let label_px = if short.chars().count() > 6 {
+        10.0
+    } else {
+        12.0
     };
     let mut e = grid.spawn((
         Node {
@@ -2684,7 +2636,7 @@ fn spawn_forge_compact_book_tab(
     e.with_children(|b| {
         b.spawn((
             Text::new(short),
-            t.body_font_px(12.0),
+            t.body_font_px(label_px),
             TextColor(if n.selected {
                 t.brass_bright
             } else {
@@ -2753,10 +2705,10 @@ fn spawn_forge_right_compact(
             for (_, id, n) in filters {
                 let kind = id.as_str().rsplit('.').next().unwrap_or("");
                 let short = match kind {
-                    "delivery" => "Deliv",
+                    "delivery" => "Shot",
                     "trigger" => "Trig",
                     "modifier" => "Mod",
-                    "ultimate" => "Ult",
+                    "ultimate" => "Apex",
                     _ => "All",
                 };
                 let is_ult = kind == "ultimate";
@@ -2797,17 +2749,7 @@ fn spawn_forge_right_compact(
                     }
                 }
                 e.with_children(|b| {
-                    if is_ult {
-                        b.spawn((
-                            Node {
-                                width: Val::Px(9.0),
-                                height: Val::Px(9.0),
-                                flex_shrink: 0.0,
-                                ..default()
-                            },
-                            ImageNode::new(t.rune_apex.clone()).with_color(t.brass_bright),
-                        ));
-                    }
+                    filter_icon(b, t, id);
                     b.spawn((
                         Text::new(short),
                         t.body_font_px(11.0),
@@ -2849,9 +2791,7 @@ fn spawn_forge_right_compact(
     }
     grid_e.with_children(|grid| {
         for (_, id, n) in &cards {
-            let val = n.value.as_deref().unwrap_or("");
-            let over = val.contains("over");
-            let is_apex = val.contains("ULT");
+            let is_apex = apex(n);
             let inspected = ctx.inspected_module == Some(*id);
             let border = if inspected {
                 t.brass_bright
@@ -2866,23 +2806,6 @@ fn spawn_forge_right_compact(
             } else {
                 t.brass.with_alpha(0.65)
             };
-            let pts_short = val
-                .split_whitespace()
-                .next()
-                .map(|p| {
-                    if is_apex {
-                        format!("{p}p · Ultimate")
-                    } else {
-                        let role = match rune_role(n) {
-                            "TRIGGER" => "Trigger",
-                            "DELIVERY" => "Shot",
-                            _ => "Modifier",
-                        };
-                        format!("{p}p · {role}")
-                    }
-                })
-                .unwrap_or_default();
-            let (glyph, glyph_tint) = rune_glyph(t, n, is_apex);
             let mut e = grid.spawn((
                 Node {
                     width: Val::Percent(31.5),
@@ -2903,8 +2826,6 @@ fn spawn_forge_right_compact(
                     t.slate_bg
                 } else if is_apex {
                     t.slate_panel.mix(&t.brass, 0.14)
-                } else if over {
-                    t.slate_panel.with_alpha(0.65)
                 } else {
                     t.slate_panel
                 }),
@@ -2927,17 +2848,9 @@ fn spawn_forge_right_compact(
                     ..default()
                 })
                 .with_children(|hdr| {
+                    rune_icon(hdr, t, n, 16.0);
                     hdr.spawn((
-                        Node {
-                            width: Val::Px(9.0),
-                            height: Val::Px(9.0),
-                            flex_shrink: 0.0,
-                            ..default()
-                        },
-                        ImageNode::new(glyph).with_color(glyph_tint),
-                    ));
-                    hdr.spawn((
-                        Text::new(compact_rune_name(&n.label, 13)),
+                        Text::new(compact_rune_name(&n.label, 12)),
                         t.body_font_px(11.0),
                         TextColor(if !n.enabled {
                             t.ash.with_alpha(0.55)
@@ -2949,19 +2862,9 @@ fn spawn_forge_right_compact(
                     ));
                 });
                 b.spawn((
-                    Text::new(pts_short),
+                    Text::new(rune_details(n, true)),
                     t.body_font_px(10.0),
-                    TextColor(if over {
-                        t.amber
-                    } else if is_apex {
-                        if n.enabled {
-                            t.amber
-                        } else {
-                            t.ash.with_alpha(0.55)
-                        }
-                    } else {
-                        t.brass
-                    }),
+                    TextColor(if is_apex { t.amber } else { t.brass }),
                 ));
             });
         }
@@ -3123,11 +3026,47 @@ fn spawn_hud_touch_pad(
     });
 }
 
-/// CompactTouch bottom-center spell/spell tap strip (mobile spec §3.5):
-/// data-driven equal-width buttons (`height: 46 px`, `4 px` gap) sized from the model's slot
-/// count (4 slots now; scales cleanly to 5+2 slots later), `3 px` left element stripe, hotkey
-/// prefix stripped, `40%` opacity off-turn.
-fn spawn_hud_dock_compact(
+/// Keep the selected name legible even when the narrow dock has to abbreviate it.
+fn spawn_spell_caption(rg: &mut ChildSpawnerCommands, ctx: &BuildCtx, spell: &UiNode) {
+    let t = ctx.theme;
+    let name = strip_key_prefix(&spell.label);
+    let limit = if ctx.compact() { 45 } else { 68 };
+    let caption = if let Some(tip) = &spell.tooltip {
+        // A single shot's tooltip may already start with its name.
+        let effect = tip
+            .summary
+            .strip_prefix(name)
+            .and_then(|s| s.strip_prefix(" — "))
+            .unwrap_or(&tip.summary);
+        truncate_chars(&format!("{name}  ·  {effect}"), limit)
+    } else {
+        name.to_owned()
+    };
+    rg.spawn((
+        Node {
+            padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
+            max_width: Val::Percent(60.0),
+            overflow: Overflow::clip(),
+            ..default()
+        },
+        BackgroundColor(t.slate_bg.with_alpha(0.88)),
+    ))
+    .with_children(|row| {
+        row.spawn((
+            Text::new(caption),
+            TextLayout::no_wrap(),
+            t.body_font_px(if ctx.compact() { 11.0 } else { 13.0 }),
+            TextColor(if ultimate(spell) {
+                t.brass_bright
+            } else {
+                t.parchment
+            }),
+        ));
+    });
+}
+
+/// Seven equal spell buttons. Swift sits beside them on desktop and beside Pass on touch.
+fn spawn_hud_dock(
     rg: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
     items: &[(Placement, &QaId, &UiNode)],
@@ -3137,21 +3076,15 @@ fn spawn_hud_dock_compact(
     let t = ctx.theme;
     let bg = t.slate_bg.with_alpha(if dock_dim { 0.36 } else { 0.88 });
     let border = t.ink_border.with_alpha(if dock_dim { 0.40 } else { 1.0 });
-    let count = items.len().max(1);
-    let slot_min_w = if count <= 4 {
-        72.0
-    } else {
-        ui::MIN_TOUCH_TARGET as f32
-    };
-    let name_chars: usize = if count <= 4 { 11 } else { 6 };
-    let dock_max_w = if count <= 4 { 484.0 } else { 580.0 };
+    let compact = ctx.compact();
+    let dock_max_w = if compact { 580.0 } else { 1220.0 };
     rg.spawn((
         Node {
             width: Val::Percent(100.0),
             max_width: Val::Px(dock_max_w),
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
-            column_gap: Val::Px(if count <= 4 { 4.0 } else { 2.0 }),
+            column_gap: Val::Px(if compact { 2.0 } else { 4.0 }),
             padding: UiRect::all(Val::Px(3.0)),
             border: UiRect::all(Val::Px(1.0)),
             ..default()
@@ -3160,14 +3093,16 @@ fn spawn_hud_dock_compact(
         BorderColor::all(border),
     ))
     .with_children(|dock| {
-        for (slot_ord, (_, id, n)) in items.iter().enumerate() {
-            let spell_idx = id
+        for (_, id, n) in items {
+            let Some(spell_idx) = id
                 .as_str()
-                .rsplit('.')
-                .next()
+                .strip_prefix("btn.hud.spell.")
                 .and_then(|i| i.parse::<usize>().ok())
-                .unwrap_or(slot_ord);
-            let is_ult = spell_idx >= sim::STANDARD_SLOTS;
+            else {
+                widget_styled(dock, ctx, id, n, live, dock_dim);
+                continue;
+            };
+            let is_ult = ultimate(n);
             let mut stripe = if is_ult {
                 t.brass_bright
             } else {
@@ -3209,15 +3144,12 @@ fn spawn_hud_dock_compact(
                 Node {
                     flex_grow: 1.0,
                     flex_basis: Val::Px(0.0),
-                    min_width: Val::Px(slot_min_w),
+                    min_width: Val::Px(ui::MIN_TOUCH_TARGET as f32),
                     height: Val::Px(46.0),
                     flex_direction: FlexDirection::Column,
                     justify_content: JustifyContent::Center,
-                    align_items: AlignItems::FlexStart,
-                    padding: UiRect::axes(
-                        Val::Px(if count <= 4 { 6.0 } else { 4.0 }),
-                        Val::Px(2.0),
-                    ),
+                    align_items: AlignItems::Center,
+                    padding: UiRect::all(Val::Px(1.0)),
                     border: UiRect {
                         left: Val::Px(3.0),
                         top: Val::Px(bw),
@@ -3246,24 +3178,40 @@ fn spawn_hud_dock_compact(
                     e.insert(Hit::Blocker);
                 }
             }
-            let raw_name = strip_key_prefix(&n.label);
-            let name = truncate_chars(
-                raw_name,
-                if is_ult {
-                    name_chars.saturating_sub(1)
-                } else {
-                    name_chars
-                },
-            );
+            let name = strip_key_prefix(&n.label);
+            let ink = if n.selected || is_ult {
+                t.brass_bright
+            } else {
+                t.parchment
+            };
             e.with_children(|b| {
-                if is_ult {
-                    b.spawn(Node {
-                        flex_direction: FlexDirection::Row,
-                        align_items: AlignItems::Center,
-                        column_gap: Val::Px(3.0),
-                        ..default()
-                    })
-                    .with_children(|hdr| {
+                b.spawn(Node {
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(if compact { 2.0 } else { 5.0 }),
+                    ..default()
+                })
+                .with_children(|hdr| {
+                    if !compact && let Some((hint, _)) = n.label.split_once("] ") {
+                        hdr.spawn((
+                            Text::new(format!("{hint}]")),
+                            t.body_font_px(12.0),
+                            TextColor(ink.with_alpha(b_alpha)),
+                        ));
+                    }
+                    if let Some(Some(icon)) = ctx.spell_icons.get(spell_idx) {
+                        let px = if compact && cooling { 16.0 } else { 20.0 };
+                        hdr.spawn((
+                            Node {
+                                width: Val::Px(px),
+                                height: Val::Px(px),
+                                flex_shrink: 0.0,
+                                ..default()
+                            },
+                            ImageNode::new(icon.clone())
+                                .with_color(Color::WHITE.with_alpha(b_alpha)),
+                        ));
+                    }
+                    if is_ult {
                         hdr.spawn((
                             Node {
                                 width: Val::Px(9.0),
@@ -3274,33 +3222,21 @@ fn spawn_hud_dock_compact(
                             ImageNode::new(t.rune_apex.clone())
                                 .with_color(t.brass_bright.with_alpha(b_alpha)),
                         ));
+                    }
+                    if let Some(cd) = n.value.as_deref().and_then(|v| v.strip_prefix("CD: ")) {
                         hdr.spawn((
-                            Text::new(name),
-                            t.body_font_px(11.0),
-                            TextColor(t.brass_bright.with_alpha(b_alpha)),
+                            Text::new(format!("CD {cd}")),
+                            t.body_font_px(if compact { 10.0 } else { 12.0 }),
+                            TextColor(t.amber.with_alpha(if dock_dim { 0.45 } else { 1.0 })),
                         ));
-                    });
-                } else {
-                    b.spawn((
-                        Text::new(name),
-                        t.body_font_px(11.0),
-                        TextColor(
-                            if n.selected {
-                                t.brass_bright
-                            } else {
-                                t.parchment
-                            }
-                            .with_alpha(b_alpha),
-                        ),
-                    ));
-                }
-                if let Some(cd) = n.value.as_deref().and_then(|v| v.strip_prefix("CD: ")) {
-                    b.spawn((
-                        Text::new(format!("CD {cd}")),
-                        t.body_font_px(10.0),
-                        TextColor(t.amber.with_alpha(if dock_dim { 0.45 } else { 1.0 })),
-                    ));
-                }
+                    }
+                });
+                b.spawn((
+                    Text::new(truncate_chars(name, if compact { 7 } else { 16 })),
+                    TextLayout::no_wrap(),
+                    t.body_font_px(if compact { 11.0 } else { 13.0 }),
+                    TextColor(ink.with_alpha(b_alpha)),
+                ));
             });
         }
     });
@@ -4129,16 +4065,54 @@ fn rune_role(n: &UiNode) -> &str {
         .map_or("", String::as_str)
 }
 
-fn rune_glyph(t: &Theme, n: &UiNode, is_apex: bool) -> (Handle<Image>, Color) {
-    let alpha = if n.enabled { 1.0 } else { 0.45 };
-    if is_apex {
-        return (t.rune_apex.clone(), t.brass_bright.with_alpha(alpha));
-    }
-    match rune_role(n) {
-        "TRIGGER" => (t.rune_trigger.clone(), t.amber.with_alpha(alpha)),
-        "DELIVERY" => (t.rune_delivery.clone(), t.cyan.with_alpha(alpha)),
-        _ => (t.rune_modifier.clone(), t.brass_bright.with_alpha(alpha)),
-    }
+/// Keep the category key separate from the full-colour ingredient artwork.
+fn filter_icon(parent: &mut ChildSpawnerCommands, t: &Theme, id: &QaId) {
+    let (icon, tint) = match id.as_str() {
+        "filter.craft.category.delivery" => (&t.rune_delivery, t.cyan),
+        "filter.craft.category.modifier" => (&t.rune_modifier, t.brass_bright),
+        "filter.craft.category.trigger" => (&t.rune_trigger, t.amber),
+        "filter.craft.category.ultimate" => (&t.rune_apex, t.brass_bright),
+        _ => return,
+    };
+    parent.spawn((
+        Node {
+            width: Val::Px(9.0),
+            height: Val::Px(9.0),
+            flex_shrink: 0.0,
+            ..default()
+        },
+        ImageNode::new(icon.clone()).with_color(tint),
+    ));
+}
+
+fn rune_details(n: &UiNode, compact: bool) -> String {
+    let role = match rune_role(n) {
+        "TRIGGER" => "Trigger",
+        "DELIVERY" => "Shot",
+        _ if compact => "Mod",
+        _ => "Modifier",
+    };
+    let prefix = if apex(n) { "Apex " } else { "" };
+    format!(
+        "{prefix}{role} · Weight {}",
+        n.value.as_deref().unwrap_or_default()
+    )
+}
+
+fn rune_icon(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode, px: f32) {
+    let material = n
+        .value
+        .as_deref()
+        .filter(|v| n.role == Role::Slot && *v != "Idle");
+    parent.spawn((
+        Node {
+            width: Val::Px(px),
+            height: Val::Px(px),
+            flex_shrink: 0.0,
+            ..default()
+        },
+        ImageNode::new(t.rune_icon(&n.label, material)),
+    ));
 }
 
 /// Subtle non-interactive Runic Simulator corner aperture brackets (`world-direction.md` §1.2).
@@ -4187,7 +4161,7 @@ fn spawn_simulator_aperture(parent: &mut ChildSpawnerCommands, t: &Theme) {
 }
 
 /// Desktop Spellcraft cast-chain rail (`world-direction.md` §3.2): draws glowing 2 px runic
-/// circuit connectors (`#3EEAD8` standard, `#F2D086` Ultimate) between consecutive occupied slots.
+/// circuit connectors (`#3EEAD8` default, `#F2D086` Ultimate) between consecutive occupied slots.
 fn spawn_forge_rail_desktop(
     rg: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -4196,12 +4170,10 @@ fn spawn_forge_rail_desktop(
     live: Option<Layer>,
 ) {
     let t = ctx.theme;
-    let is_ult = [5u16, 6].into_iter().any(|i| {
-        ui::ids::TAB_CRAFT_SPELL
-            .at(i)
-            .and_then(|id| snap.nodes.get(&id))
-            .is_some_and(|n| n.selected)
-    });
+    let is_ult = snap
+        .nodes
+        .iter()
+        .any(|(id, n)| id.as_str().starts_with("tab.craft.spell.") && n.selected && ultimate(n));
     let circuit = if is_ult { t.brass_bright } else { t.cyan };
     let slots: Vec<_> = items
         .iter()
@@ -4290,74 +4262,6 @@ fn spawn_forge_rail_desktop(
             }
         });
     }
-}
-
-/// Bottom Match HUD 5+2 spell dock (U2 §3 + SB-3): fit-content centered slate frame around the
-/// 5 standard spells + bronze divider + 2 solar-gold Legendary Ultimates + hairline + `[Q]` Swift,
-/// dimmed to 40% opacity off-turn.
-fn spawn_hud_dock(
-    rg: &mut ChildSpawnerCommands,
-    ctx: &BuildCtx,
-    items: &[(Placement, &QaId, &UiNode)],
-    dock_dim: bool,
-    live: Option<Layer>,
-) {
-    let t = ctx.theme;
-    let bg = if dock_dim {
-        t.slate_bg.with_alpha(0.92 * 0.40)
-    } else {
-        t.slate_bg.with_alpha(0.92)
-    };
-    let border = if dock_dim {
-        t.ink_border.with_alpha(0.40)
-    } else {
-        t.ink_border
-    };
-    let ult_div = if dock_dim {
-        t.brass.with_alpha(0.40)
-    } else {
-        t.brass
-    };
-    rg.spawn((
-        Node {
-            flex_direction: FlexDirection::Row,
-            align_items: AlignItems::Center,
-            column_gap: Val::Px(4.0),
-            padding: UiRect::axes(Val::Px(6.0), Val::Px(5.0)),
-            border: UiRect::all(Val::Px(1.0)),
-            ..default()
-        },
-        BackgroundColor(bg),
-        BorderColor::all(border),
-    ))
-    .with_children(|dock| {
-        for (_, id, n) in items {
-            if id.as_str() == "btn.hud.spell.5" {
-                dock.spawn((
-                    Node {
-                        width: Val::Px(2.0),
-                        height: Val::Px(24.0),
-                        margin: UiRect::horizontal(Val::Px(2.0)),
-                        flex_shrink: 0.0,
-                        ..default()
-                    },
-                    BackgroundColor(ult_div),
-                ));
-            } else if id.as_str() == "btn.hud.utility" {
-                dock.spawn((
-                    Node {
-                        width: Val::Px(1.0),
-                        height: Val::Px(22.0),
-                        margin: UiRect::horizontal(Val::Px(2.0)),
-                        flex_shrink: 0.0,
-                        ..default()
-                    },
-                    BackgroundColor(border),
-                ));
-            }
-            widget_styled(dock, ctx, id, n, live, dock_dim);
-        }
-    });
 }
 
 fn spawn_rows(
@@ -5618,23 +5522,15 @@ pub(super) fn frame_colors(t: &Theme, id: &QaId, n: &UiNode) -> (Color, Color) {
             | "btn.post.rematch"
     );
     let is_apex_card =
-        s.starts_with("card.craft.rune.") && n.value.as_deref().is_some_and(|v| v.contains("ULT"));
-    let is_ult_slot = matches!(
-        s,
-        "btn.hud.spell.5"
-            | "btn.hud.spell.6"
-            | "tab.craft.spell.5"
-            | "tab.craft.spell.6"
-            | "btn.craft.toggle_legendary"
-            | "filter.craft.category.ultimate"
-    );
+        (s.starts_with("card.craft.rune.") || s.starts_with("slot.craft.rune.")) && apex(n);
+    let gold = is_apex_card
+        || (s.starts_with("tab.craft.spell.") && ultimate(n))
+        || s == "filter.craft.category.ultimate";
     let fill = if !n.enabled {
         t.slate_bg
     } else if s == "btn.lobby.start_match" {
         t.slate_panel.mix(&t.brass, 0.16)
-    } else if s == "btn.craft.strip_apex" {
-        t.slate_panel.mix(&t.amber, 0.22)
-    } else if is_apex_card || is_ult_slot {
+    } else if gold {
         if n.selected {
             t.slate_panel.mix(&t.brass, 0.28)
         } else {
@@ -5658,9 +5554,7 @@ pub(super) fn frame_colors(t: &Theme, id: &QaId, n: &UiNode) -> (Color, Color) {
         }
     } else if s == "btn.lobby.start_match" {
         t.brass_bright
-    } else if s == "btn.craft.strip_apex" {
-        t.amber
-    } else if is_apex_card || is_ult_slot {
+    } else if gold {
         if n.selected || is_apex_card {
             t.brass_bright
         } else {
@@ -5919,21 +5813,8 @@ fn button_like<'a>(
         .strip_prefix("btn.lobby.team.")
         .and_then(|i| i.parse::<usize>().ok())
         .map(|i| t.player_color(i));
-    let is_hud_spell = s.starts_with("btn.hud.spell.");
-    let is_hud_dock_btn = is_hud_spell || s == "btn.hud.utility";
-    let hud_spell_idx = s
-        .strip_prefix("btn.hud.spell.")
-        .and_then(|i| i.parse::<usize>().ok());
-    let is_hud_ult = hud_spell_idx.is_some_and(|i| i >= sim::STANDARD_SLOTS);
-    let spell_stripe = hud_spell_idx
-        .map(|i| {
-            if i >= sim::STANDARD_SLOTS {
-                t.brass_bright
-            } else {
-                ctx.spell_colors.get(i).copied().unwrap_or(t.brass)
-            }
-        })
-        .or_else(|| (s == "btn.hud.utility").then_some(t.brass));
+    let is_hud_dock_btn = s == "btn.hud.utility";
+    let spell_stripe = is_hud_dock_btn.then_some(t.brass);
     let left_accent = seat_color.or_else(|| {
         spell_stripe.map(|c| {
             if dim {
@@ -6009,6 +5890,12 @@ fn button_like<'a>(
     if card {
         node.width = Val::Px(if n.role == Role::Slot { 118.0 } else { 158.0 });
         node.min_height = Val::Px(52.0);
+        node.padding = UiRect::axes(Val::Px(6.0), Val::Px(3.0));
+    }
+    if s.starts_with("tab.craft.spell.") {
+        node.flex_basis = Val::Px(0.0);
+        node.flex_grow = 1.0;
+        node.justify_content = JustifyContent::Center;
     }
     if wide {
         node.align_self = AlignSelf::Stretch;
@@ -6074,21 +5961,12 @@ fn button_like<'a>(
                 }),
             ));
         }
-        let is_apex_card = s.starts_with("card.craft.rune.")
-            && n.value.as_deref().is_some_and(|v| v.contains("ULT"));
+        let star = (s.starts_with("tab.craft.spell.") && ultimate(n))
+            || s == "filter.craft.category.ultimate";
         let mut label_color = if empty_slot {
             t.ash
-        } else if (hero_lobby && n.enabled)
-            || is_hud_ult
-            || s == "tab.craft.spell.5"
-            || s == "tab.craft.spell.6"
-            || s == "btn.craft.toggle_legendary"
-            || s == "filter.craft.category.ultimate"
-            || (is_apex_card && n.enabled)
-        {
+        } else if star || (n.enabled && (hero_lobby || (card && apex(n)))) {
             t.brass_bright
-        } else if s == "btn.craft.strip_apex" {
-            t.amber
         } else if s == "btn.lobby.leave" {
             t.ash
         } else if let Some(pc) = seat_color {
@@ -6108,17 +5986,7 @@ fn button_like<'a>(
         let show_rune_icon = !compact
             && (s.starts_with("card.craft.rune.")
                 || (s.starts_with("slot.craft.rune.") && !empty_slot));
-        let show_star_icon = !compact
-            && matches!(
-                s,
-                "btn.hud.spell.5"
-                    | "btn.hud.spell.6"
-                    | "tab.craft.spell.5"
-                    | "tab.craft.spell.6"
-                    | "btn.craft.toggle_legendary"
-                    | "filter.craft.category.ultimate"
-            );
-        let label_font = if show_rune_icon && shown_label.chars().count() > 11 {
+        let label_font = if show_rune_icon || is_craft_spell_tab {
             t.body_font_px(12.0)
         } else if compact || is_hud_dock_btn || is_craft_util_btn {
             t.body_font_px(13.0)
@@ -6126,7 +5994,6 @@ fn button_like<'a>(
             t.body_font(1.0)
         };
         if show_rune_icon {
-            let (glyph, glyph_tint) = rune_glyph(t, n, is_apex_card);
             b.spawn(Node {
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
@@ -6134,15 +6001,7 @@ fn button_like<'a>(
                 ..default()
             })
             .with_children(|hdr| {
-                hdr.spawn((
-                    Node {
-                        width: Val::Px(11.0),
-                        height: Val::Px(11.0),
-                        flex_shrink: 0.0,
-                        ..default()
-                    },
-                    ImageNode::new(glyph).with_color(glyph_tint),
-                ));
+                rune_icon(hdr, t, n, 20.0);
                 hdr.spawn((
                     Text::new(shown_label),
                     label_font,
@@ -6154,7 +6013,9 @@ fn button_like<'a>(
                 ));
             });
         } else {
-            if show_star_icon {
+            if s.starts_with("filter.craft.category.") {
+                filter_icon(b, t, id);
+            } else if star {
                 let star_tint = if dim {
                     dim_alpha(t.brass_bright, 0.40)
                 } else {
@@ -6185,6 +6046,8 @@ fn button_like<'a>(
             if !shown_val.is_empty() {
                 let mut val_color = if ready_lobby {
                     if n.selected { t.acid } else { t.parchment }
+                } else if s.starts_with("slot.craft.rune.") && shown_val == "Idle" {
+                    t.amber
                 } else if s == "btn.settings.touch_controls" {
                     if n.selected { t.cyan } else { t.brass_bright }
                 } else {
@@ -6796,6 +6659,18 @@ fn meter<'a>(
 ) -> EntityCommands<'a> {
     let t = ctx.theme;
     let value = n.value.clone().unwrap_or_default();
+    if id.as_str() == "meter.craft.spell_budget" {
+        // Weight has no maximum. Only physical space gets a fill bar.
+        return p.spawn((
+            Text::new(format!("{}: {value}", n.label)),
+            t.body_font_px(15.0),
+            TextColor(t.brass_bright),
+            Bind {
+                id: id.clone(),
+                part: Part::LabelValue,
+            },
+        ));
+    }
     let (frac, over) = meter_fraction(&value).unwrap_or((0.0, false));
     // Sleek centered Hover bar (U2 §3 / mobile spec §3.5): `160 × 6 px` desktop, `120 × 5 px` compact.
     if id.as_str() == "hud.bar.hover" {
@@ -7142,7 +7017,9 @@ fn readout<'a>(
     let is_your_turn_banner = banner && ctx.my_turn && !is_sandbox_banner;
     let is_profile = s == "badge.title.profile_preview";
     let is_transport = s == "badge.lobby.transport";
-    let color = if n.role == Role::Badge {
+    let color = if s == "readout.craft.spell_stats" {
+        t.cyan
+    } else if n.role == Role::Badge {
         status_color(t, id, n)
     } else if is_profile {
         t.ash
@@ -7435,25 +7312,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn library_prioritizes_usable_runes_on_standard_and_apex_on_ultimate() {
+    fn every_spell_tab_can_earn_and_lose_gold() {
         let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
         shell.act(ui::UiAction::Click(ui::ids::BTN_TITLE_SPELLCRAFT.id()));
+        shell.act(ui::UiAction::Click(
+            ui::ids::TAB_CRAFT_CUSTOM.at(0).unwrap(),
+        ));
         let bolt = ui::ids::CARD_CRAFT_RUNE.named("spark_bolt").unwrap();
-        let apex = ui::ids::CARD_CRAFT_RUNE.named("abyssal_drill").unwrap();
-        for (slot, ultimate) in [(0, false), (5, true)] {
-            shell.act(ui::UiAction::Click(
-                ui::ids::TAB_CRAFT_SPELL.at(slot).unwrap(),
-            ));
-            let nodes = shell.snapshot().nodes;
-            assert_eq!(
-                rune_rank(&bolt, &nodes[&bolt], ultimate),
-                u8::from(ultimate)
-            );
-            assert_eq!(
-                rune_rank(&apex, &nodes[&apex], ultimate),
-                u8::from(!ultimate)
-            );
+        let drill = ui::ids::CARD_CRAFT_RUNE.named("abyssal_drill").unwrap();
+        for i in 0..sim::SLOTS as u16 {
+            let id = ui::ids::TAB_CRAFT_SPELL.at(i).unwrap();
+            shell.act(ui::UiAction::Click(id.clone()));
+            for (rune, gold) in [(&drill, true), (&bolt, false)] {
+                shell.act(ui::UiAction::Click(ui::ids::BTN_CRAFT_CLEAR_SPELL.id()));
+                let nodes = shell.snapshot().nodes;
+                assert!(nodes[&drill].enabled && nodes[&bolt].enabled);
+                assert!(apex(&nodes[&drill]));
+                assert_eq!(value_text(&drill, &nodes[&drill]), "Apex Shot · Weight 4");
+                shell.act(ui::UiAction::Click(rune.clone()));
+                let nodes = shell.snapshot().nodes;
+                assert_eq!(ultimate(&nodes[&id]), gold);
+                assert_eq!(
+                    display_button_label(&id, &nodes[&id], false),
+                    format!("Spell {}", i + 1)
+                );
+            }
         }
+    }
+
+    #[test]
+    fn gold_accepts_hud_weight_suffix_without_matching_apex_ingredients() {
+        let marked = |chip: &str| {
+            UiNode::new(Role::Button, "[1] Drill").tip_full(
+                "Drill",
+                "Cast",
+                [chip],
+                Vec::<String>::new(),
+            )
+        };
+        assert!(ultimate(&marked("Ultimate · Weight 9")));
+        assert!(!ultimate(&marked("Apex")));
+        assert!(!ultimate(&marked("Weight 8")));
     }
 
     #[test]
@@ -7473,7 +7372,9 @@ mod tests {
         shell.act(ui::UiAction::Click(
             ui::ids::CARD_CRAFT_RUNE.named("bouncy").unwrap(),
         ));
-        assert!(shell.snapshot().nodes[&fourth].tooltip.is_none());
+        let nodes = shell.snapshot().nodes;
+        let tip = nodes[&fourth].tooltip.as_ref().unwrap();
+        assert!(!tip.chips.iter().any(|c| c == "Break terrain"));
     }
 
     #[test]
@@ -7616,7 +7517,7 @@ mod tests {
     fn controls_swap_notice_uses_gold_info_not_error() {
         assert!(is_controls_info_notice(
             "err.controls.conflict",
-            "Swapped E (Swift Utility) with Q (Ultimate 1)"
+            "Swapped E (Swift Utility) with Q (Spell 6)"
         ));
         assert!(is_controls_info_notice(
             "err.controls.conflict",
