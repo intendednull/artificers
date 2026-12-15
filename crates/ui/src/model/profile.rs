@@ -22,6 +22,7 @@ enum Page {
 pub(super) struct Panel {
     seed: u32,
     pub(super) session_only: bool,
+    pub(super) needs_update: bool,
     page: Page,
     name: String,
     state: String,
@@ -54,8 +55,9 @@ impl Panel {
 impl UiModel {
     /// Host capability, never serialized. The browser can lose or regain
     /// write access while a workshop is already open.
-    pub fn set_session_only(&mut self, temporary: bool) {
+    pub fn set_save_notice(&mut self, temporary: bool, needs_update: bool) {
         self.profile.session_only = temporary;
+        self.profile.needs_update = temporary && needs_update;
     }
 
     pub(super) fn set_name(&mut self, name: &str) {
@@ -319,7 +321,12 @@ mod warning_tests {
             ] {
                 let mut shell = HeadlessShell::stub();
                 shell.model.set_layout(layout);
-                shell.model.set_session_only(true);
+                shell.model.set_save_notice(true, true);
+                let locked = shell.snapshot();
+                let badge = &locked.nodes[&ids::BADGE_TITLE_PROFILE_PREVIEW.id()];
+                assert_eq!(badge.label, "Reload to update");
+                assert!(badge.value.as_deref().unwrap().contains("Reload to update"));
+                shell.model.set_save_notice(true, false);
                 let badge = ids::BADGE_TITLE_PROFILE_PREVIEW.id();
                 let title = shell.snapshot();
                 assert!(
@@ -329,9 +336,9 @@ mod warning_tests {
                         .unwrap()
                         .contains("Session only")
                 );
-                shell.model.set_session_only(false);
+                shell.model.set_save_notice(false, false);
                 assert!(!shell.snapshot().nodes[&badge].selected);
-                shell.model.set_session_only(true);
+                shell.model.set_save_notice(true, false);
                 let effects = shell.model.update(UiAction::Click(open.id()));
                 assert!(
                     !effects

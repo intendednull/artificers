@@ -49,7 +49,9 @@ impl Pane {
 impl UiModel {
     pub(super) fn view_canvas_entry(&self, v: &mut View) {
         let draft = self.canvas.dirty || self.canvas.saved_slot.is_some() || self.canvas.physics;
-        let message = if self.profile.session_only {
+        let message = if self.profile.needs_update {
+            "Reload to update. Your save is safe. Export any new edits first."
+        } else if self.profile.session_only {
             "Session only. Use Export to keep your map before closing or reloading."
         } else if draft {
             "Continue your map, or open another one. Undo restores the previous draft."

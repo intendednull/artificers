@@ -103,8 +103,11 @@ impl ClientStorage {
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub(crate) fn session_only(&self) -> bool {
-        self.workshop.as_ref().is_some_and(|doc| doc.session_only())
+    pub(crate) fn sync_save_notice(&self, model: &mut ui::UiModel) {
+        model.set_save_notice(
+            self.workshop.as_ref().is_some_and(|doc| doc.session_only()),
+            self.workshop.as_ref().is_some_and(|doc| doc.needs_update()),
+        );
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -330,15 +333,39 @@ fn level_doc(l: &content::LevelData) -> LevelDoc {
     LevelDoc::from_level_data(l)
 }
 
-fn cache_custom_level(cache: &mut Vec<(BlobHash, Vec<u8>)>, doc_hash: BlobHash, blob: Vec<u8>) {
-    if let Some((_, existing)) = cache.iter_mut().find(|(h, _)| *h == doc_hash) {
-        *existing = blob;
+/// The model hashes the editor document, while the room hashes its encoded
+/// level. Compute both once and share immutable bytes between rematches.
+#[derive(Clone, Debug)]
+struct CustomLevel {
+    doc: BlobHash,
+    wire: BlobHash,
+    blob: Arc<[u8]>,
+}
+
+fn cache_custom_level(cache: &mut Vec<CustomLevel>, incoming: CustomLevel) {
+    if let Some(existing) = cache.iter_mut().find(|l| l.doc == incoming.doc) {
+        *existing = incoming;
         return;
     }
     if cache.len() >= MAX_CUSTOM_LEVELS {
         cache.remove(0);
     }
-    cache.push((doc_hash, blob));
+    cache.push(incoming);
+}
+
+/// A remote custom selection used to rehash every built-in blob twice per
+/// poll. These identifiers never change during a client's lifetime.
+fn starter_doc_hash(wire: BlobHash) -> Option<BlobHash> {
+    static IDS: OnceLock<Vec<(BlobHash, BlobHash)>> = OnceLock::new();
+    IDS.get_or_init(|| {
+        level_table()
+            .iter()
+            .map(|(doc, blob)| (BlobHash::of(blob), *doc))
+            .collect()
+    })
+    .iter()
+    .find(|(raw, _)| *raw == wire)
+    .map(|(_, doc)| *doc)
 }
 
 /// `(doc hash the UI model knows, content level blob the room needs)` per starter arena.
@@ -744,7 +771,7 @@ pub struct Net {
     /// Peak single-tick sim duration (ns) observed since `take_max_tick_ns` was last drained.
     max_tick_ns: u64,
     /// Custom levels registered by the UI model: `(LevelDoc hash, canonical LevelBlob)`.
-    custom_levels: Vec<(BlobHash, Vec<u8>)>,
+    custom_levels: Vec<CustomLevel>,
 }
 
 /// Drivers of a running (or just finished) match.
@@ -1605,34 +1632,43 @@ impl Net {
         }
     }
 
-    fn register_level(&mut self, doc_hash: BlobHash, blob: Vec<u8>) {
-        cache_custom_level(&mut self.custom_levels, doc_hash, blob);
-    }
-
     fn level_blob(&self, doc_hash: BlobHash) -> Option<&[u8]> {
         level_table()
             .iter()
             .find(|(d, _)| *d == doc_hash)
-            .or_else(|| self.custom_levels.iter().find(|(d, _)| *d == doc_hash))
             .map(|(_, b)| b.as_slice())
+            .or_else(|| {
+                self.custom_levels
+                    .iter()
+                    .find(|l| l.doc == doc_hash)
+                    .map(|l| l.blob.as_ref())
+            })
     }
 
-    /// Translates a wire `LevelBlob` hash back to the `LevelDoc` hash the local UI model knows,
-    /// or preserves the wire hash for remote custom maps the local model did not author.
-    fn model_level_hash(&self, blob_hash: BlobHash) -> BlobHash {
-        level_table()
-            .iter()
-            .chain(self.custom_levels.iter())
-            .find(|(_, b)| BlobHash::of(b) == blob_hash)
-            .map_or(blob_hash, |(d, _)| *d)
+    /// A host's announcement is a hash of a blob, never a direct index
+    /// into the guest's private map documents. Treat it as pending until
+    /// known locally by its wire hash or matched by a verified upload.
+    fn model_level_hash(&self, wire: BlobHash) -> Option<BlobHash> {
+        starter_doc_hash(wire).or_else(|| {
+            self.custom_levels
+                .iter()
+                .find(|l| l.wire == wire)
+                .map(|l| l.doc)
+        })
     }
 
-    /// The lobby as the model knows it: the level as its doc hash when known locally.
-    fn lobby_for_model(&self) -> Option<LobbyState> {
+    fn lobby_for_model(
+        &self,
+        received: Option<&(BlobHash, BlobHash, LevelDoc)>,
+    ) -> Option<LobbyState> {
         let mut l = self.session.lobby()?.clone();
-        if let Some(h) = l.level {
-            l.level = Some(self.model_level_hash(h));
-        }
+        l.level = l.level.and_then(|wire| {
+            self.model_level_hash(wire).or_else(|| {
+                received
+                    .filter(|(raw, ..)| *raw == wire)
+                    .map(|(_, doc, _)| *doc)
+            })
+        });
         Some(l)
     }
 
@@ -2624,10 +2660,13 @@ pub struct ClientRooms {
     preserve_storage: bool,
     name: String,
     /// Cached custom levels (`doc_hash` → canonical `LevelBlob`) for uploads and local rematches.
-    custom_levels: Vec<(BlobHash, Vec<u8>)>,
+    custom_levels: Vec<CustomLevel>,
     /// The current custom level already received for this lobby. Kept
     /// locally for the guest preview only, never added to the player's maps.
     received_level: Option<(BlobHash, BlobHash, LevelDoc)>,
+    /// Failed checks on complete, immutable blobs in this room. Missing
+    /// bytes are never cached since the upload can finish on a later poll.
+    rejected_levels: VecDeque<BlobHash>,
 }
 
 /// Which online transport backs an [`OnlineRoom`].
@@ -2711,10 +2750,17 @@ impl ClientRooms {
             name: String::new(),
             custom_levels: Vec::new(),
             received_level: None,
+            rejected_levels: VecDeque::new(),
         }
     }
 
-    fn install_net(&self, mut net: Net) {
+    fn clear_received_levels(&mut self) {
+        self.received_level = None;
+        self.rejected_levels.clear();
+    }
+
+    fn install_net(&mut self, mut net: Net) {
+        self.clear_received_levels();
         net.custom_levels = self.custom_levels.clone();
         net.saved_skin = self.saved_skin.clone();
         // Local and P2P hosts have already received Welcome.
@@ -2730,30 +2776,45 @@ impl ClientRooms {
             .map(|(_, ui_hash, doc)| (*ui_hash, doc))
     }
 
-    /// Decode once on receipt, not on every subsequent lobby poll.
     fn level_name_action(&mut self) -> Option<UiAction> {
-        let (raw, hash, doc) = with_net(|n| {
-            let raw = n.session.lobby()?.level?;
+        with_net(|n| {
+            let selected = n.session.lobby().and_then(|lobby| lobby.level);
             if self
                 .received_level
                 .as_ref()
-                .is_some_and(|(known, ..)| *known == raw)
-                || level_table().iter().any(|(_, b)| BlobHash::of(b) == raw)
+                .is_some_and(|(raw, ..)| Some(*raw) != selected)
+            {
+                // Drop the old picture even if the next blob hasn't arrived.
+                self.received_level = None;
+            }
+            let raw = selected?;
+            if self.received_level.is_some()
+                || self.rejected_levels.contains(&raw)
+                || starter_doc_hash(raw).is_some()
             {
                 return None;
             }
             let bytes = n.session.blobs().get(raw)?;
-            let doc = verified_level_doc(raw, bytes, &n.tables)?;
-            Some((raw, n.model_level_hash(raw), doc))
+            let Some(doc) = verified_level_doc(raw, bytes, &n.tables) else {
+                if self.rejected_levels.len() >= MAX_CUSTOM_LEVELS {
+                    self.rejected_levels.pop_front();
+                }
+                self.rejected_levels.push_back(raw);
+                return None;
+            };
+            let hash = n
+                .model_level_hash(raw)
+                .unwrap_or_else(|| BlobHash::of(&doc.to_bytes()));
+            let name = doc.name.clone();
+            self.received_level = Some((raw, hash, doc));
+            Some(UiAction::LevelName { hash, name })
         })
-        .flatten()?;
-        let name = doc.name.clone();
-        self.received_level = Some((raw, hash, doc));
-        Some(UiAction::LevelName { hash, name })
+        .flatten()
     }
 
     fn changed(&mut self) -> Vec<UiAction> {
-        let now = with_net(|n| n.lobby_for_model()).flatten();
+        let announced = self.level_name_action();
+        let now = with_net(|n| n.lobby_for_model(self.received_level.as_ref())).flatten();
         let mut out = Vec::new();
         if now != self.lobby {
             if let Some(l) = &now {
@@ -2761,7 +2822,7 @@ impl ClientRooms {
             }
             self.lobby = now;
         }
-        if let Some(a) = self.level_name_action() {
+        if let Some(a) = announced {
             out.push(a);
         }
         out
@@ -2850,7 +2911,7 @@ impl ClientRooms {
         self.online = None;
         self.lobby = None;
         self.rematch = None;
-        self.received_level = None;
+        self.clear_received_levels();
     }
 
     /// Rejoins a relay room using a stored seat token (reloaded tab). Never opens a modal on
@@ -3012,7 +3073,9 @@ impl ClientRooms {
                         with_net(Net::equip_saved_skin);
                     }
                     r.phase = OnlinePhase::InRoom;
-                    self.lobby = with_net(|n| n.lobby_for_model()).flatten();
+                    let announced = self.level_name_action();
+                    self.lobby =
+                        with_net(|n| n.lobby_for_model(self.received_level.as_ref())).flatten();
                     let Some(l) = self.lobby.clone() else {
                         if r.kind == OnlineKind::P2pGuest {
                             self.close_room();
@@ -3034,7 +3097,7 @@ impl ClientRooms {
                         lobby: Box::new(l),
                         seat,
                     });
-                    if let Some(a) = self.level_name_action() {
+                    if let Some(a) = announced {
                         out.push(a);
                     }
                     let ts = transport_state(r.kind, rtt);
@@ -3184,7 +3247,7 @@ impl RoomService for ClientRooms {
                 let seat = net.session.owned_seats().first().copied();
                 self.install_net(net);
                 self.local = true;
-                self.lobby = with_net(|n| n.lobby_for_model()).flatten();
+                self.lobby = with_net(|n| n.lobby_for_model(None)).flatten();
                 return match self.lobby.clone() {
                     Some(l) => {
                         let ts = TransportState::P2p { rtt_ms: u16::MAX };
@@ -3220,7 +3283,7 @@ impl RoomService for ClientRooms {
         let seat = net.session.owned_seats().first().copied();
         self.install_net(net);
         self.local = true;
-        self.lobby = with_net(|n| n.lobby_for_model()).flatten();
+        self.lobby = with_net(|n| n.lobby_for_model(None)).flatten();
         match &self.lobby {
             Some(l) => vec![
                 UiAction::RoomJoined {
@@ -3286,8 +3349,13 @@ impl RoomService for ClientRooms {
     }
 
     fn register_level(&mut self, doc_hash: BlobHash, blob: Vec<u8>) {
-        cache_custom_level(&mut self.custom_levels, doc_hash, blob.clone());
-        with_net(|n| n.register_level(doc_hash, blob));
+        let entry = CustomLevel {
+            doc: doc_hash,
+            wire: BlobHash::of(&blob),
+            blob: Arc::from(blob),
+        };
+        cache_custom_level(&mut self.custom_levels, entry.clone());
+        with_net(|n| cache_custom_level(&mut n.custom_levels, entry));
     }
 
     fn leave(&mut self) {
@@ -3837,7 +3905,7 @@ impl SimService for ClientSim {
                 // spin up a fresh room on `btn.post.rematch` ("New Room") for Relay (QM-3) or keep
                 // rematch disabled for P2P rather than faking a zombie unstarted lobby.
                 if !n.is_remote()
-                    && let Some(l) = n.lobby_for_model()
+                    && let Some(l) = n.lobby_for_model(None)
                 {
                     out.push(UiAction::LobbyChanged(Box::new(rematch_lobby(l))));
                 }
@@ -5195,7 +5263,7 @@ mod tests {
         // Verify UiModel stamps the local cooldown onto btn.hud.spell.<cd_slot> while disabling it.
         let mut model = ui::UiModel::new(real_catalog(), 1);
         model.update(UiAction::RoomJoined {
-            lobby: Box::new(first.lobby_for_model().unwrap()),
+            lobby: Box::new(first.lobby_for_model(None).unwrap()),
             seat: Some(opener),
         });
         model.update(UiAction::HudFacts(Box::new(f_first_during_opp)));
@@ -6059,6 +6127,161 @@ mod tests {
             !hl.contains("Cold Feet"),
             "KO match must never claim Cold Feet, got: {hl}"
         );
+    }
+
+    #[test]
+    fn lobby_preview_accepts_late_uploads_and_forgets_rejections_on_room_change() {
+        let mut room = RoomHost::new(
+            RoomConfig::new(RoomCode("LEVEL1".into()), RoomKind::Relay),
+            entropy(),
+        );
+        let mut host = connect_relay_peer(&mut room, "LEVEL1", "Host");
+        let mut guest = connect_relay_peer(&mut room, "LEVEL1", "Guest");
+        pump_relay(&mut room, &mut [&mut host, &mut guest], 12);
+        let mut service = ClientRooms::new(Mode::Real, level_table()[0].0);
+        service.install_net(guest);
+        service.local = true;
+        let pump = |room: &mut RoomHost<Loopback>, host: &mut Net| {
+            with_net(|guest| pump_relay(room, &mut [host, guest], 16)).unwrap();
+        };
+        let mut first = real_catalog().arenas[0].1.clone();
+        first.name = "Blue chamber".into();
+        let hash = host
+            .session
+            .set_level(first.to_level_blob().unwrap())
+            .unwrap();
+        pump(&mut room, &mut host);
+        let changes = service.changed();
+        let doc_id = BlobHash::of(&first.to_bytes());
+        assert!(changes.iter().any(|action| matches!(action,
+            UiAction::LevelName{hash: h, name} if *h==doc_id && *name==first.name)));
+        assert_eq!(service.received_level(), Some((doc_id, &first)));
+        assert!(service.level_name_action().is_none());
+
+        // A room announcement that equals a document id MUST NOT resolve
+        // to a local starter, a private map, its title or its opening advice.
+        let private_id = BlobHash(197);
+        service.register_level(
+            private_id,
+            real_catalog().arenas[2].1.to_level_blob().unwrap(),
+        );
+        for alias in [level_table()[0].0, private_id] {
+            host.session.lobby_op(LobbyOp::SetLevel(alias)).unwrap();
+            pump(&mut room, &mut host);
+            let updates = service.changed();
+            assert!(
+                updates
+                    .iter()
+                    .all(|a| !matches!(a, UiAction::LevelName { .. }))
+            );
+            assert_eq!(service.lobby.as_ref().unwrap().level, None);
+            assert!(service.received_level().is_none());
+        }
+        // A fresh hash with the same title is pending until the bytes arrive.
+        let mut next = real_catalog().arenas[1].1.clone();
+        next.name = first.name.clone();
+        let bytes = next.to_level_blob().unwrap();
+        let pending = BlobHash::of(&bytes);
+        host.session.lobby_op(LobbyOp::SetLevel(pending)).unwrap();
+        pump(&mut room, &mut host);
+        service.changed();
+        assert_eq!(service.lobby.as_ref().unwrap().level, None);
+        let mut view = ui::shell::HeadlessShell::with_catalog(real_catalog());
+        view.act(UiAction::RoomJoined {
+            lobby: Box::new(service.lobby.clone().unwrap()),
+            seat: Some(SeatId(1)),
+        });
+        let pending_ui = view.snapshot();
+        assert!(
+            pending_ui
+                .nodes
+                .contains_key(&ui::ids::BADGE_LOBBY_MAP_SYNCING.id())
+        );
+        assert!(
+            !pending_ui
+                .nodes
+                .contains_key(&ui::ids::PANEL_LOBBY_ARENA.id())
+        );
+        assert!(service.received_level().is_none());
+        assert!(service.rejected_levels.is_empty());
+        assert_eq!(host.session.upload_blob(bytes).unwrap(), pending);
+        pump(&mut room, &mut host);
+        service.changed();
+        assert_eq!(
+            service.received_level(),
+            Some((BlobHash::of(&next.to_bytes()), &next))
+        );
+
+        // A complete but unplayable map must not keep being decoded on
+        // successive frame polls, or after alternating between two bad maps.
+        next.spawns.clear();
+        let broken = host
+            .session
+            .set_level(next.to_level_blob().unwrap())
+            .unwrap();
+        pump(&mut room, &mut host);
+        service.changed();
+        assert!(service.received_level().is_none());
+        let other = host.session.set_level(vec![1, 2, 3]).unwrap();
+        pump(&mut room, &mut host);
+        service.changed();
+        host.session.lobby_op(LobbyOp::SetLevel(broken)).unwrap();
+        pump(&mut room, &mut host);
+        for _ in 0..120 {
+            assert!(service.level_name_action().is_none());
+        }
+        assert_eq!(service.rejected_levels, [broken, other]);
+        host.session.lobby_op(LobbyOp::SetLevel(hash)).unwrap();
+        pump(&mut room, &mut host);
+        service.changed();
+        assert_eq!(service.received_level(), Some((doc_id, &first)));
+
+        // A direct switch, including rejoin, does not have to call Leave first.
+        service.install_net(Net::open("Second", MatchMode::Duel));
+        assert!(service.received_level().is_none());
+        assert!(service.rejected_levels.is_empty());
+        assert!(service.level_name_action().is_none());
+        service.leave();
+    }
+
+    #[test]
+    fn lobby_preview_uses_precomputed_starter_and_custom_hashes() {
+        let mut net = Net::open("Aster", MatchMode::Duel);
+        for (doc, blob) in level_table() {
+            assert_eq!(net.model_level_hash(BlobHash::of(blob)), Some(*doc));
+            assert_eq!(net.level_blob(*doc), Some(blob.as_slice()));
+        }
+        for n in 0..=MAX_CUSTOM_LEVELS {
+            let doc = BlobHash(n as u128);
+            let bytes = vec![n as u8, 42];
+            let wire = BlobHash::of(&bytes);
+            cache_custom_level(
+                &mut net.custom_levels,
+                CustomLevel {
+                    doc,
+                    wire,
+                    blob: Arc::from(bytes.clone()),
+                },
+            );
+            assert_eq!(net.model_level_hash(wire), Some(doc));
+            assert_eq!(net.level_blob(doc), Some(bytes.as_slice()));
+        }
+        assert_eq!(net.custom_levels.len(), MAX_CUSTOM_LEVELS);
+        assert!(net.level_blob(BlobHash(0)).is_none());
+        let wire = BlobHash::of(&[1, 42]);
+        assert_eq!(net.model_level_hash(wire), Some(BlobHash(1)));
+        let blob = vec![197; 4];
+        let changed = BlobHash::of(&blob);
+        cache_custom_level(
+            &mut net.custom_levels,
+            CustomLevel {
+                doc: BlobHash(1),
+                wire: changed,
+                blob: Arc::from(blob),
+            },
+        );
+        assert_eq!(net.model_level_hash(wire), None);
+        assert_eq!(net.model_level_hash(changed), Some(BlobHash(1)));
     }
 
     #[test]

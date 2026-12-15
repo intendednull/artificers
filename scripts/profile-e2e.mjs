@@ -250,6 +250,7 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     future.writeUInt16LE(65534,4);
     assert(await record(future,true),'Could not prepare a newer header');
     await reload();
+    assert((await nodes())[badge]?.value?.includes('Reload to update'), 'Title does not distinguish a protected save from refused storage');
     const protectedSave=await open();
     assert(protectedSave[state].label.includes('Reload to update'), 'Newer record lacks an update prompt');
     const readOnly=await click('btn.profile.recovery');

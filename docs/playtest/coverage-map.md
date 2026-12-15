@@ -9,6 +9,8 @@ Owner: PM; every QA unit updates it in its report commit. State as of main `34a8
 
 | Area | Covered by | Notes |
 | :--- | :--- | :--- |
+| Guest map changes | Native two-peer `lobby_preview_accepts_late_uploads_and_forgets_rejections_on_room_change`, `lobby_preview_releases_terrain_and_title_when_leaving` | Same title, new layout, local document identifiers sent as pending map hashes, delayed bytes, two invalid maps over 120 polls, valid reselect, direct room switch, texture and title disposal. |
+| Protected save badge | Profile warning tests and `--profile` | A newer container prompts a reload from the title. A denied read still shows the backup reminder. A late successful write cannot clear a more recent encoding failure. |
 | Phone rune labels | Client `every_touch_rune_name_and_weight_fits_at_the_minimum_safe_width` | Shapes all 54 rune names and role/weight captions, plus four fan descriptions, with Pixelify Sans through Bevy. Checks both axes at 800×360 with 44-pixel left and right insets. |
 | Anvil on a phone | Suite Z, touch shelf and grid layout tests | With both four and six starter books. 24 curated colours, seven book inks, five presets, template select, hex editing, mirrored strokes, edge cells, Undo and Redo, sharing, staging, saving and Cancel. Switch layouts without changing the draft. |
 | Anvil ink isolation | `every_pair_of_usage_masks_preserves_exact_colours_or_refuses_overflow`, `importing_an_icon_keeps_other_inks_including_black_after_reload`, future-art and full-palette tests | All 16,384 pairs of palette masks. Hidden artwork keeps its indices and RGB. Item codes include only the inks their pixels use. |

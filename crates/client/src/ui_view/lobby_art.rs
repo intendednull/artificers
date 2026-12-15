@@ -26,7 +26,10 @@ impl Preview {
         images: &mut Assets<Image>,
     ) -> bool {
         if model.screen() != ui::model::Screen::LobbyRoom {
-            return false;
+            // Release the room's image handle on the first non-lobby draw.
+            let changed = self.key.is_some();
+            *self = Self::default();
+            return changed;
         }
         let hash = model.room().and_then(|r| r.lobby.level);
         let matching = received.filter(|(h, _)| Some(*h) == hash).map(|(_, d)| d);
@@ -300,6 +303,46 @@ mod tests {
             &theme,
             &mut images
         ));
+    }
+
+    #[test]
+    fn lobby_preview_releases_terrain_and_title_when_leaving() {
+        use ui::{UiAction, ids, shell::HeadlessShell};
+        let cat = crate::play::real_catalog();
+        let mut sh = HeadlessShell::with_catalog(cat.clone());
+        sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
+        let mut lobby = sh.model.room().unwrap().lobby.clone();
+        let hash = sim::BlobHash(746);
+        lobby.level = Some(hash);
+        sh.act(UiAction::LobbyChanged(Box::new(lobby.clone())));
+        sh.act(UiAction::LevelName {
+            hash,
+            name: "Signal Hill".into(),
+        });
+        assert_eq!(sh.model.room().unwrap().map_name, "Signal Hill");
+        let mut preview = Preview::default();
+        let mut images = Assets::<Image>::default();
+        let mut fonts = Assets::<Font>::default();
+        let theme = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
+        let received = Some((hash, &cat.arenas[1].1));
+        assert!(preview.update(&sh.model, received, &theme, &mut images));
+        assert!(preview.image.is_some() && preview.size.is_some() && preview.spawns > 0);
+        sh.act(UiAction::Click(ids::BTN_LOBBY_LEAVE.id()));
+        assert!(preview.update(&sh.model, None, &theme, &mut images));
+        assert!(preview.image.is_none() && preview.key.is_none() && preview.size.is_none());
+        assert_eq!(preview.spawns, 0);
+        assert!(!preview.update(&sh.model, None, &theme, &mut images));
+        sh.act(UiAction::LevelName {
+            hash,
+            name: "Late title".into(),
+        });
+        sh.act(UiAction::RoomJoined {
+            lobby: Box::new(lobby),
+            seat: None,
+        });
+        assert_eq!(sh.model.room().unwrap().map_name, "Custom Map");
+        assert!(preview.update(&sh.model, None, &theme, &mut images));
+        assert!(preview.image.is_none());
     }
 
     #[test]

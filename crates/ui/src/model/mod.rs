@@ -257,8 +257,6 @@ pub struct UiModel {
     /// Index into `self.maps` of the most recently saved/selected custom map, auto-equipped when
     /// creating a new room.
     preferred_map: Option<usize>,
-    /// Decoded titles of remote custom levels received over the wire (guest lobby display).
-    remote_level_names: BTreeMap<sim::BlobHash, String>,
     /// The saved skin (persisted).
     skin: SkinDoc,
     /// Last clipboard operation, for honest `ClipboardFailed` feedback.
@@ -317,7 +315,6 @@ impl UiModel {
             preset_looks: core::array::from_fn(|_| content::items::ItemLooks::default_templates()),
             maps: Vec::new(),
             preferred_map: None,
-            remote_level_names: BTreeMap::new(),
             skin,
             last_clipboard: None,
             party: PartyUiState::default(),
@@ -680,7 +677,11 @@ impl UiModel {
             {
                 self.toast(
                     ids::TOAST_PROFILE_NOTICE,
-                    "Session only · Back up in Settings / Profile",
+                    if self.profile.needs_update {
+                        "Reload to update · edits stay in this tab"
+                    } else {
+                        "Session only · Back up in Settings / Profile"
+                    },
                 );
             }
             out.extend(self.party_on_screen_changed());
@@ -1885,7 +1886,12 @@ impl UiModel {
             v.put(id, UiNode::new(Role::Button, label));
         }
         v.put(ids::BTN_GLOBAL_MUTE, self.mute_node());
-        let badge = if self.profile.session_only {
+        let badge = if self.profile.needs_update {
+            UiNode::new(Role::Readout, "Reload to update")
+                .val("Reload to update · Save protected")
+                .tip("A different version wrote this save. Export any new edits before reloading.")
+                .sel(true)
+        } else if self.profile.session_only {
             UiNode::new(Role::Readout, "Session only")
                 .val("Session only · Settings / Profile")
                 .tip("Changes stay in this tab. Download a backup before closing or reloading.")
