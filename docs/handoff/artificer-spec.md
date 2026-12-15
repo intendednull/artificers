@@ -348,8 +348,8 @@ replays (`.sprp`), the handoff header (`SPHO`) and the skin PNG chunk (`spSk`).
     map. A `bsl1.` run of length 0, or two runs in a row of one material, is refused. The play
     rules (spawn count, clearance, footing, density) are not checked at import, because a draft
     may be unfinished; Save checks them.
-  - A code whose name is empty, longer than 32 characters or holds a control character is
-    refused, the same rule as a profile item name. Names the live game wrote always pass.
+  - The imported name is cleaned like a typed one, never a reason to refuse: control characters
+    are removed, the first 32 characters are kept, and an empty result becomes "Untitled Map".
   - A map that World Canvas reports as saved is one the profile store can encode. Save refuses,
     with a message, a draft that `LevelData::to_blob` rejects.
 - **The origin changes with the title.** Browser storage belongs to the origin, so `Prof-1` ships
