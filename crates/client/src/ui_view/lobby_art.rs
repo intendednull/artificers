@@ -303,6 +303,75 @@ mod tests {
     }
 
     #[test]
+    fn duel_angles_require_the_shipped_layout_and_its_physics() {
+        use ui::{UiAction, ids, shell::HeadlessShell};
+        let cat = crate::play::real_catalog();
+        let mut sh = HeadlessShell::with_catalog(cat);
+        sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
+        for (map, book, expected) in [
+            ("The Drowned Apothecary", "Ignis", "Try 45° · 100%"),
+            ("Gallows Bridges", "Ignis", "Try 60° · 100%"),
+            ("The Belltower Foundry", "Ignis", "Try 25° · 100%"),
+            ("The Belltower Foundry", "Volta", "Try 5° · 100%"),
+            ("Skyforge Aqueducts", "Vial", "Step in · 45° full"),
+            ("Skyforge Aqueducts", "Geoclast", "Step in · 25° full"),
+            ("Frozen Reliquary", "Geoclast", "Try 30° · 100%"),
+        ] {
+            sh.act(UiAction::Select {
+                id: ids::SELECT_LOBBY_MAP.id(),
+                option: map.into(),
+            });
+            sh.act(UiAction::Select {
+                id: ids::SELECT_LOBBY_SPELLBOOK.at(0).unwrap(),
+                option: format!("Preset: {book}"),
+            });
+            let tips = sh.model.lobby_openers().unwrap();
+            assert_eq!(tips[0].tip, expected, "{map} {book}");
+            assert!(
+                sh.snapshot().nodes[&ids::READOUT_LOBBY_OPENING.id()]
+                    .label
+                    .contains(expected)
+            );
+        }
+        let room = sh.model.room().unwrap().lobby.clone();
+        let mut alternate = room.clone();
+        alternate.config.gravity = sim::GravityPreset::Heavy;
+        sh.act(UiAction::LobbyChanged(Box::new(alternate)));
+        assert!(
+            sh.model
+                .lobby_openers()
+                .unwrap()
+                .iter()
+                .all(|hint| !hint.tip.contains('°'))
+        );
+        let mut other = room.clone();
+        other.config.mode = sim::MatchMode::Squad;
+        sh.act(UiAction::LobbyChanged(Box::new(other)));
+        assert!(
+            sh.model
+                .lobby_openers()
+                .unwrap()
+                .iter()
+                .all(|hint| !hint.tip.contains('°'))
+        );
+        let mut remote = room;
+        let hash = sim::BlobHash(749);
+        remote.level = Some(hash);
+        sh.act(UiAction::LobbyChanged(Box::new(remote)));
+        sh.act(UiAction::LevelName {
+            hash,
+            name: "Frozen Reliquary".into(),
+        });
+        assert!(
+            sh.model
+                .lobby_openers()
+                .unwrap()
+                .iter()
+                .all(|hint| !hint.tip.contains('°'))
+        );
+    }
+
+    #[test]
     fn starter_hints_all_refer_to_ready_real_shortcuts() {
         use ui::{UiAction, ids, shell::HeadlessShell};
         let cat = crate::play::real_catalog();

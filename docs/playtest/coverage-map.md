@@ -10,6 +10,7 @@ Owner: PM; every QA unit updates it in its report commit. State as of main `34a8
 | Area | Covered by | Notes |
 | :--- | :--- | :--- |
 | Browser session warning | Profile model tests and `--profile` | A refused store advertises temporary mode before the first edit. Title and all three workshop entry points are checked. On a successful reload the badge clears and the last good copy is intact. |
+| Arena-specific first shot | [Guide audit](opening-guides.md), `opening_study --lobby`, `opening_tips` and `duel_angles_require_the_shipped_layout_and_its_physics` | Eleven maps × four real books, altered gravity, non-duel, look-alike map and independent test seeds. |
 | Belltower Foundry | [Arena report](belltower-foundry.md), `content/tests/belltower.rs`, Foundry replay test, D and Y | Six safe starting positions, molten spill from both sides, 11th tile on both layouts, built-in replay hash and old arena order. |
 | World Canvas viewport | `viewport` model tests and suites D and Y, real gallery passes | Zoom to pointer, 1×–16× on all shapes including 768×432, drag Pan without paint or history changes, screen pixel sample and code before, after and after one Undo. Mirroring uses the whole map. |
 | Guest map storage | `custom_canvas_sizes_survive_profile_save_and_reload` | Six different map shapes, including both aspect extremes, reloaded byte-for-byte after profile encoding. A temporary browser session must be tested separately. |

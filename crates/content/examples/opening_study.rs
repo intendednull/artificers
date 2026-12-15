@@ -3,7 +3,9 @@
 //! Add `-- --sweep` for a range of charges and elevations with the default
 //! Duel wind setting, or `-- --confirm` for suggested shots on twenty
 //! held-out seeds. The optional `--arena <id>` restricts any pass to one
-//! level. Output is CSV. No player data or network access.
+//! level. `--lobby` runs the third shortcut with each selected arena's
+//! actual lobby gravity and wind. The old comparisons keep their original
+//! duel settings. Output is CSV. No player data or network access.
 
 use std::sync::Arc;
 
@@ -17,6 +19,7 @@ fn opening(
     book: &sim::Spellbook,
     seed: u64,
     wind: WindPreset,
+    gravity: sim::GravityPreset,
 ) -> Sim {
     let seats = [0, 1].map(|team| content::LocalSeat {
         team: TeamId(team),
@@ -25,6 +28,7 @@ fn opening(
     });
     let cfg = MatchConfig {
         wind,
+        gravity,
         ..MatchConfig::duel()
     };
     let (start, blobs) = content::local_start(seed, cfg, level, &seats).unwrap();
@@ -113,15 +117,22 @@ fn confirm_shot(name: &str, slot: u8, angle: i32, power: u8) -> bool {
 }
 
 fn main() {
-    let arg = std::env::args().nth(1);
-    let confirm = arg.as_deref() == Some("--confirm");
-    let (angles, powers, wind): (&[i32], &[u8], _) = if confirm {
+    let option = |flag: &str| std::env::args().any(|v| v == flag);
+    let lobby = option("--lobby");
+    let confirm = option("--confirm") && !lobby;
+    let (angles, powers, wind): (&[i32], &[u8], _) = if lobby {
+        (
+            &[0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 70],
+            &[55, 70, 80, 90, 95, 100],
+            MatchConfig::duel().wind,
+        )
+    } else if confirm {
         (
             &[5, 10, 15, 25, 35, 40, 45],
             &[55, 80, 100],
             MatchConfig::duel().wind,
         )
-    } else if arg.as_deref() == Some("--sweep") {
+    } else if option("--sweep") {
         (
             &[0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 70],
             &[55, 80, 100],
@@ -143,20 +154,39 @@ fn main() {
         assert!(!maps.is_empty(), "unknown arena: {id}");
     }
     eprintln!(
-        "SIM {}. {} maps, {} books. {wind:?} wind, {powers:?} percent, {} ticks.",
+        "SIM {}. {} maps, {} books. {}, {powers:?} percent, {} ticks.",
         sim::SIM_VERSION,
         maps.len(),
         books.len(),
+        if lobby {
+            String::from("selected map gravity and wind")
+        } else {
+            format!("duel gravity and {wind:?} wind")
+        },
         HORIZON
     );
     println!(
         "arena,book,seed,from_x,to_x,slot,angle,power,foe_damage,self_damage,first_hit,blasts,changed,added,removed"
     );
     for (id, level) in &maps {
-        let seeds = if confirm { 100..120 } else { 42..44 };
+        let (gravity, wind) = if lobby {
+            (
+                level.meta.gravity().expect("authored gravity"),
+                level.meta.wind(),
+            )
+        } else {
+            (MatchConfig::duel().gravity, wind)
+        };
+        let seeds = if lobby {
+            400..402
+        } else if confirm {
+            100..120
+        } else {
+            42..44
+        };
         for seed in seeds {
             for book in &books {
-                let sim = opening(&t, level, book, seed, wind);
+                let sim = opening(&t, level, book, seed, wind, gravity);
                 let me = sim.turn().active_artificer.unwrap();
                 let players = sim.artificers();
                 let from = players.iter().find(|p| p.id == me).unwrap();
@@ -167,7 +197,7 @@ fn main() {
                     "{id} opponent took spontaneous damage"
                 );
                 assert_eq!(baseline.self_hp, 0, "{id} caster took spontaneous damage");
-                for slot in 0..4u8 {
+                for slot in if lobby { 2..3u8 } else { 0..4u8 } {
                     assert_eq!(from.cooldowns[usize::from(slot)], 0);
                     for &degrees in angles {
                         let rise = degrees * 65536 / 360;
