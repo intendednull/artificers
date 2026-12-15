@@ -80,7 +80,6 @@ struct Link {
     config: HubConfig,
     world: Option<Box<HubSession>>,
     crafting: bool,
-    casts: u64,
     snapshots: u32,
     full: bool,
     generation: u64,
@@ -100,7 +99,6 @@ impl Link {
             route: Route::Following,
             world: None,
             crafting: false,
-            casts: 0,
             snapshots: 0,
             full: false,
             generation: crate::play::next_generation(),
@@ -155,7 +153,6 @@ impl Link {
         }
         self.world = Some(Box::new(world));
         self.generation = crate::play::next_generation();
-        self.casts = 0;
         self.snapshots = 0;
         self.full = false;
         self.route = if host {
@@ -429,15 +426,7 @@ impl Workshop {
         let Some(world) = &mut l.world else {
             return Vec::new();
         };
-        let records = world.drain_records();
-        for (_, ev) in &records {
-            l.casts = l.casts.saturating_add(
-                ev.iter()
-                    .filter(|e| matches!(e, SimEvent::Cast { .. }))
-                    .count() as u64,
-            );
-        }
-        records
+        world.drain_records()
     }
 
     /// Visible to QA, with no codes, names, positions of other parties,
@@ -466,7 +455,7 @@ impl Workshop {
             "epoch": session.map_or(0,HubSession::epoch),
             "peers": actors.iter().filter(|a|a.seat.is_some()).count(),
             "dummy_count": actors.iter().filter(|a|a.seat.is_none() && a.alive).count(),
-            "casts":l.casts, "hashes":hashes, "snapshot_joins":l.snapshots
+            "casts":session.map_or(0,HubSession::observed_casts), "hashes":hashes, "snapshot_joins":l.snapshots
         }))
     }
 }

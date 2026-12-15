@@ -207,6 +207,7 @@ pub struct HubSession {
     skins: Vec<Option<Skin>>,
     names: Vec<String>,
     events: VecDeque<HubEvent>,
+    observed_casts: u64,
     records: Vec<(TickStats, Vec<SimEvent>)>,
 }
 
@@ -324,6 +325,7 @@ impl HubSession {
             skins: Vec::new(),
             names: Vec::new(),
             events: VecDeque::new(),
+            observed_casts: 0,
             records: Vec::new(),
         })
     }
@@ -382,6 +384,12 @@ impl HubSession {
 
     pub fn names(&self) -> &[String] {
         &self.names
+    }
+
+    /// Count committed casts independently of the rendering and audio
+    /// budget. A slow display may drain more than eight ticks in a frame.
+    pub fn observed_casts(&self) -> u64 {
+        self.observed_casts
     }
 
     pub fn drain_records(&mut self) -> Vec<(TickStats, Vec<SimEvent>)> {
@@ -1002,8 +1010,21 @@ impl HubSession {
                 break;
             }
             ran += 1;
-            if !self.hidden && !catch_up && self.records.len() < MAX_RECORDS {
-                self.records.push((*ls.sim().stats(), events));
+            if self.ready {
+                self.observed_casts = self.observed_casts.saturating_add(
+                    events
+                        .iter()
+                        .filter(|ev| matches!(ev, SimEvent::Cast { .. }))
+                        .count() as u64,
+                );
+                // Skip the old effects, but present the freshest eight ticks
+                // even at low frame rates. Never burst-play an entire backlog.
+                if !self.hidden
+                    && buffered.saturating_sub(ran) < 8
+                    && self.records.len() < MAX_RECORDS
+                {
+                    self.records.push((*ls.sim().stats(), events));
+                }
             }
             if catch_up && start.elapsed().as_millis() >= CATCHUP_SLICE_MS {
                 break;
@@ -1318,6 +1339,22 @@ mod tests {
                 );
             }
             assert!(self.host.borrow().room().desyncs().is_empty());
+        }
+    }
+
+    #[test]
+    fn slow_displays_still_observe_each_committed_cast_once() {
+        let mut room = Room::new();
+        room.add(60, config());
+        room.run(120);
+        room.add(30, config());
+        room.run(240);
+        room.periods[0] = 24;
+        room.periods[1] = 30;
+        assert!(room.peers[1].queue_act(Act::Cast { slot: 0, power: 72 }));
+        room.run(360);
+        for peer in &room.peers {
+            assert_eq!(peer.observed_casts(), 1);
         }
     }
 
