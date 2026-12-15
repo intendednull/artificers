@@ -9,6 +9,7 @@ Owner: PM; every QA unit updates it in its report commit. State as of main `34a8
 
 | Area | Covered by | Notes |
 | :--- | :--- | :--- |
+| Anvil ink isolation | `every_pair_of_usage_masks_preserves_exact_colours_or_refuses_overflow`, `importing_an_icon_keeps_other_inks_including_black_after_reload`, future-art and full-palette tests | All 16,384 pairs of palette masks. Hidden artwork keeps its indices and RGB. Item codes include only the inks their pixels use. |
 | Browser session warning | Profile model tests and `--profile` | A refused store advertises temporary mode before the first edit. Title and all three workshop entry points are checked. On a successful reload the badge clears and the last good copy is intact. |
 | Arena-specific first shot | [Guide audit](opening-guides.md), `opening_study --lobby`, `opening_tips` and `duel_angles_require_the_shipped_layout_and_its_physics` | Eleven maps × four real books, altered gravity, non-duel, look-alike map and independent test seeds. |
 | Belltower Foundry | [Arena report](belltower-foundry.md), `content/tests/belltower.rs`, Foundry replay test, D and Y | Six safe starting positions, molten spill from both sides, 11th tile on both layouts, built-in replay hash and old arena order. |

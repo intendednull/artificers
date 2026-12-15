@@ -316,6 +316,9 @@ pub fn structure_key(
                 id.as_str(),
                 "readout.combo.rule"
                     | "panel.lobby.arena"
+                    | "btn.craft.paint_item"
+                    | "btn.anvil.save"
+                    | "select.anvil.template"
                     | "readout.lobby.opening"
                     | "badge.canvas.validator"
                     | "readout.canvas.dimensions"

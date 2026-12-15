@@ -297,7 +297,8 @@ The [seven-spell workshop](rune-redesign.md) puts starter and custom books on th
 | `tab.craft.spell.<0..6>` | Tab | `1–7` | Selects **Spell 1** through **Spell 7**. The tooltip shows weight and wait, with an **Ultimate** chip and gold presentation at weight 9 or higher | Marks a spell with validation errors |
 | `tab.craft.utility` | Tab | `Q` | Opens the 5-option **Swift Utility** selector (`btn.craft.util.<name>`) | — |
 | `btn.craft.clear_spell` | Button | — | **Clear spell** removes every rune on the current rail. **Undo clear** restores the cleared spell and any custom book overwritten by a preset copy | Undo stays available on that tab until the next edit or exit. Disabled on an empty rail without undo |
-| `btn.craft.paint_item` | Toggle | — | Switches right pane to the `16×16` Crafted Item Painter (`items-spec.md` §5; reuses Wardrobe tools & `Codec-1` `0..=31` palette) | — |
+| `btn.craft.paint_item` | Button | — | Opens the selected spell’s 16×16 icon in the Anvil | A book has seven custom inks. Saving remaps an ink if another icon needs its original colour. |
+| `btn.anvil.export` | Button | — | Copies one icon through the share panel | Its `rbi1.` code includes only the custom colours used on this icon. Export remains available if all seven book inks are taken. |
 | `slot.craft.rune.<0..4>` | Drag/Click Slot | — | Click to select, click again to remove, drag to reorder. Shows the rune glyph and name with any bound material | Unpaired runes show **Idle** and add zero weight |
 | `filter.craft.category.<cat>` | Filter Tabs | — | `all` / `delivery` / `modifier` / `fork` / `trigger` / `ultimate` | Fork groups every fan. Apex includes high-energy runes of every role. |
 | `btn.share.spell` | Button | — | Link spell N | Copies only the selected recipe. A link opens practice. The local player chooses a destination, then Use, then Save. |

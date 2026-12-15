@@ -25,6 +25,10 @@ use content::pixel::{
 };
 use serde::{Deserialize, Serialize};
 
+mod inks;
+pub use inks::used_inks;
+pub(super) use inks::used_palette;
+
 use super::forge::BookSel;
 use super::{DocKind, Modal, NodeExt, UiModel, View};
 use crate::ids::{self, QaId};
@@ -216,7 +220,10 @@ impl AnvilState {
         {
             pixels.copy_from_slice(px);
         }
-        let custom = if looks.custom == [[0; 3]; CUSTOM_SLOTS] {
+        // Black is a valid ink, even when it is the only one used.
+        let custom = if looks.custom == [[0; 3]; CUSTOM_SLOTS]
+            && !looks.items.iter().any(|look| inks::item_inks(look) != 0)
+        {
             DEFAULT_CUSTOM_PALETTE
         } else {
             looks.custom
@@ -424,7 +431,7 @@ impl AnvilState {
     pub fn to_item_art(&self) -> ItemArt {
         ItemArt {
             kind: self.kind.as_u8(),
-            custom: self.custom,
+            custom: used_palette(self.custom, used_inks(&self.pixels)),
             pixels: self.pixels.to_vec(),
         }
     }
@@ -610,7 +617,12 @@ impl AnvilState {
         }
         self.push_undo();
         self.kind = kind;
-        self.custom = art.custom;
+        let used = used_inks(&art.pixels);
+        for (i, color) in art.custom.into_iter().enumerate() {
+            if used & (1 << i) != 0 {
+                self.custom[i] = color;
+            }
+        }
         self.pixels.copy_from_slice(&art.pixels);
         self.hex = fmt_hex(self.custom[usize::from(self.custom_slot).min(CUSTOM_SLOTS - 1)]);
         self.preset = None;
@@ -1173,7 +1185,14 @@ impl UiModel {
         let slot = usize::from(self.anvil.slot).min(sim::SLOTS - 1);
         let kind = self.anvil.kind;
         let is_exact_template = self.anvil.pixels == *kind.template_pixels();
-        let look = if is_exact_template {
+        let Some(plan) = self.anvil_plan() else {
+            self.toast(
+                ids::TOAST_PROFILE_NOTICE,
+                "Seven inks per book. Use a palette color or export this icon.",
+            );
+            return Vec::new();
+        };
+        let mut look = if is_exact_template {
             ItemLook::template(kind)
         } else {
             match ItemLook::from_pixels(kind, self.anvil.pixels.to_vec()) {
@@ -1184,18 +1203,19 @@ impl UiModel {
                 }
             }
         };
+        plan.apply(&mut look);
         let mut effects = Vec::new();
         self.forge.item_changed();
         match self.anvil.book_sel {
             BookSel::Custom(i) => {
                 let idx = usize::from(i).min(2);
                 if let Some(draft) = &mut self.forge.staged_looks[idx] {
-                    draft.custom = self.anvil.custom;
+                    draft.custom = plan.palette;
                     draft.items[slot] = look;
                     self.close(Modal::Anvil);
                     return effects;
                 }
-                self.item_looks[idx].custom = self.anvil.custom;
+                self.item_looks[idx].custom = plan.palette;
                 if look != ItemLook::template(ItemKind::SLOT_DEFAULTS[slot]) {
                     self.newer_art[idx] &= !(1 << slot);
                 }
@@ -1209,7 +1229,7 @@ impl UiModel {
             }
             BookSel::Preset(i) => {
                 let idx = usize::from(i).min(5);
-                self.preset_looks[idx].custom = self.anvil.custom;
+                self.preset_looks[idx].custom = plan.palette;
                 self.preset_looks[idx].items[slot] = look;
             }
         }
@@ -1221,6 +1241,7 @@ impl UiModel {
         let a = &self.anvil;
         let opaque = a.opaque_count();
         let valid = opaque >= ITEM_MIN_OPAQUE;
+        let full = valid && self.anvil_plan().is_none();
 
         v.put(
             ids::CANVAS_ANVIL_GRID,
@@ -1310,13 +1331,26 @@ impl UiModel {
         );
         v.put(
             ids::BADGE_ANVIL_VALIDATOR,
-            UiNode::new(Role::Badge, "Icon Check")
-                .val(if valid {
-                    format!("pass · {opaque}/256 px")
+            UiNode::new(
+                Role::Badge,
+                if full {
+                    "7 inks per book"
                 } else {
-                    format!("fail: {opaque}/{ITEM_MIN_OPAQUE} px")
-                })
-                .err((!valid).then(|| "too transparent".to_owned())),
+                    "Icon Check"
+                },
+            )
+            .val(if full {
+                "Use a palette color".to_owned()
+            } else if valid {
+                format!("pass · {opaque}/256 px")
+            } else {
+                format!("fail: {opaque}/{ITEM_MIN_OPAQUE} px")
+            })
+            .err(if full {
+                Some("Use a palette color".to_owned())
+            } else {
+                (!valid).then(|| "too transparent".to_owned())
+            }),
         );
         if !valid {
             v.error(
@@ -1545,6 +1579,119 @@ mod tests {
             encode_item_art_code(&bad_kind),
             Err(ItemArtCodeError::InvalidArt)
         );
+    }
+
+    fn painted_ink(rgb: [u8; 3]) -> ItemArt {
+        let mut custom = [[21, 15, 97]; CUSTOM_SLOTS];
+        custom[0] = rgb;
+        ItemArt {
+            kind: 4,
+            pixels: vec![25; ITEM_PIXEL_COUNT],
+            custom,
+        }
+    }
+
+    #[test]
+    fn importing_an_icon_keeps_other_inks_including_black_after_reload() {
+        let mut sh = HeadlessShell::stub();
+        sh.act(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        let blue = [41, 79, 196];
+        for (slot, color) in [[0; 3], blue].into_iter().enumerate() {
+            sh.act(UiAction::Click(
+                ids::TAB_CRAFT_SPELL.at(slot as u16).unwrap(),
+            ));
+            sh.act(UiAction::Click(ids::BTN_CRAFT_PAINT_ITEM.id()));
+            let code = encode_item_art_code(&painted_ink(color)).unwrap();
+            let before = sh.model.anvil.clone();
+            sh.model.anvil_import(&code).unwrap();
+            assert_eq!(sh.model.anvil.custom[1..], before.custom[1..]);
+            let exposed = sh.model.anvil.to_item_art();
+            assert_eq!(exposed.custom[0], color);
+            assert!(exposed.custom[1..].iter().all(|c| *c == [0; 3]));
+            sh.act(UiAction::Click(ids::BTN_ANVIL_SAVE.id()));
+        }
+        let mut again = HeadlessShell::stub();
+        again.storage = sh.storage;
+        again.boot();
+        let looks = &again.model.custom_item_looks()[0];
+        assert_eq!(looks.resolve_pixel(0, 3, 6), Some([0; 3]));
+        assert_eq!(looks.resolve_pixel(1, 3, 6), Some(blue));
+        let mut black = looks.clone();
+        black.custom = [[0; 3]; CUSTOM_SLOTS];
+        let paint = AnvilState::from_slot(BookSel::Custom(0), 0, &black);
+        assert_eq!(paint.custom[0], [0; 3]);
+    }
+
+    #[test]
+    fn no_free_ink_keeps_the_draft_exportable_with_no_write() {
+        let mut sh = HeadlessShell::stub();
+        sh.act(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        let looks = &mut sh.model.item_looks[0];
+        looks.custom = DEFAULT_CUSTOM_PALETTE;
+        looks.items[1].pixels = Some((0..256).map(|i| 25 + (i % 7) as u8).collect());
+        let old = looks.clone();
+        sh.act(UiAction::Click(ids::BTN_CRAFT_PAINT_ITEM.id()));
+        sh.model
+            .anvil
+            .apply_imported(painted_ink([15, 190, 68]))
+            .unwrap();
+        let snap = sh.snapshot();
+        assert!(
+            snap.nodes[&ids::BADGE_ANVIL_VALIDATOR.id()]
+                .error_text
+                .is_some()
+        );
+        assert!(snap.nodes[&ids::BTN_ANVIL_EXPORT.id()].enabled);
+        sh.act(UiAction::Click(ids::BTN_ANVIL_SAVE.id()));
+        assert_eq!(sh.snapshot().open_modals, [ids::MODAL_ANVIL.id()]);
+        assert_eq!(sh.model.item_looks[0], old);
+        assert!(!sh.storage.0.contains_key("looks.0"));
+        sh.act(UiAction::Click(ids::BTN_ANVIL_UNDO.id()));
+        assert!(
+            sh.snapshot().nodes[&ids::BADGE_ANVIL_VALIDATOR.id()]
+                .error_text
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn hidden_ink_survives_a_repaint_and_a_whole_book_paste() {
+        let mut sh = HeadlessShell::stub();
+        let original = [123, 18, 245];
+        let changed = [12, 77, 129];
+        sh.model.item_looks[0].custom[0] = original;
+        sh.model.newer_art[0] = 1 << 6;
+        let mut pins = vec![0; 3 * sim::SLOTS];
+        pins[6] = 1;
+        sh.act(UiAction::Loaded {
+            key: super::super::keys::NEWER_INKS.into(),
+            bytes: Some(pins),
+        });
+        sh.act(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        sh.act(UiAction::Click(ids::BTN_CRAFT_PAINT_ITEM.id()));
+        sh.act(UiAction::Type {
+            id: ids::INPUT_ANVIL_HEX.id(),
+            text: fmt_hex(changed),
+        });
+        sh.act(UiAction::Canvas {
+            id: ids::CANVAS_ANVIL_GRID.id(),
+            op: CanvasOp::ClickAt { x: 1, y: 1 },
+        });
+        sh.act(UiAction::Click(ids::BTN_ANVIL_SAVE.id()));
+        let saved = &sh.model.custom_item_looks()[0];
+        assert_eq!(saved.custom[0], original);
+        assert_eq!(saved.resolve_pixel(0, 1, 1), Some(changed));
+        let mut looks = ItemLooks::default_templates();
+        looks.custom[0] = changed;
+        looks.items[3].pixels = Some(vec![25; ITEM_PIXEL_COUNT]);
+        let doc = SpellbookDoc::with_looks(sh.model.custom_books()[0].clone(), looks);
+        let code = encode_spellbook_doc_code(&doc).unwrap();
+        sh.model.forge_import(&code).unwrap();
+        sh.act(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
+        let saved = &sh.model.custom_item_looks()[0];
+        assert_eq!(saved.custom[0], original);
+        assert_eq!(saved.resolve_pixel(3, 1, 1), Some(changed));
+        assert!(sh.model.newer_icon(BookSel::Custom(0), 6));
     }
 
     #[test]
