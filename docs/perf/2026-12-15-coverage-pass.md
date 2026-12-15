@@ -35,8 +35,10 @@ Measurement quality additions:
   `apply_shatter_cell` read material fields directly from the fixed 256-entry table instead of
   copying `MatInfo` several times per cell; Fill checks the current phase only when the target
   is not Air; `stamp` shapes call `stamp_cell`, which skips Fill calls when the cell already has
-  the fill material (a no-op in `apply_stamp_cell`). Heavily overlapping paint/pen discs avoid
-  most per-cell work.
+  the same **non-Air** fill material (a no-op in `apply_stamp_cell`). Heavily overlapping
+  paint/pen discs avoid most per-cell work. The UI walk P0B Trial Lab caught that skipping
+  `Fill(Air)` on Air changes cell rewrites (`new_cell`/`put`); `stamp_cell` now never skips Air
+  and a regression test compares a `Fill(Air)` disc against direct `apply_stamp_cell` calls.
   - Callgrind paint S (20+80 ticks): apply_stamp_cell 233.5M→37.3M Ir, stamp 123.3M→64.6M Ir,
     total 887M→765M Ir (−13.7%).
   - Final Machine matrix: native paint median **−14.1% / −19.4% / −19.9%** (S/M/L), p95
@@ -152,7 +154,16 @@ before/after numbers vs original main (`8c62c86`) remain in the phase-1 report: 
 
 ## Validation
 
-- Full `scripts/ci.sh` + `node scripts/ui-walk.mjs` on a fresh 16 GB/140 GB Fly Sprite:
-  `=== ci: all green` and UI walk all suites passed (details in PR / CI log; see progress file).
-- `snapshot_ref_bytes_match_owned_snapshot` unit test; all scenario invariant/determinism test
-  covers all 13 scenarios; golden replays and INV-2 unchanged; no version bumps.
+- Full `scripts/ci.sh` + `node scripts/ui-walk.mjs` on a fresh 16 GB/140 GB Fly Sprite after the
+  Air fix: `=== ci: all green` (fmt, deps, license audit, workspace + wasm32 clippy, 853/853
+  headless nextest, doctests, net wss, harness join_e2e, 289/289 native client tests, trunk wasm
+  build, P2P proof, INV-2 seeds 1/7/42 and all 3 golden replays identical native vs wasm); UI
+  walk all suites passed, P0B passed, UI-2 655/655 visible and 516/516 actionable, UI-8 0
+  findings, UI-10 0 console errors.
+- `snapshot_ref_bytes_match_owned_snapshot` and `fill_air_on_air_matches_apply_stamp_cell` unit
+  tests; all-scenario invariant/determinism test covers all 13 scenarios; golden replays and
+  INV-2 unchanged; no version bumps.
+- Same-host comparison note: the phase-2 baseline/candidate matrix above was run back-to-back on
+  one Machine (`perf-final2`). A later rebuild on a different Machine showed ~20% uniform host
+  speed difference across all scenarios (including untouched churn/flood), which is why final
+  comparisons must always run baseline and candidate on the same host.

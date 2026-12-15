@@ -31,10 +31,12 @@ Branch: `perf/deepseek-sim` (PR #2, not merged). Last updated 2026-12-15.
    `docs/perf/2026-12-15-coverage-pass.md`; 19 real improvements, 2 small wasm noise/regression
    classifications (dig L +2.5% with p95 −3.1%, live S +3.7%; no tick code path changed for live),
    all final hashes identical baseline vs candidate and native vs wasm.
-5. Full CI (`scripts/ci.sh`) on fresh 120G gate Sprite: all green; UI walk running.
-6. Next: finish UI walk result, commit docs/progress, update PR #2 body with coverage matrix +
-   phase 2 table, gitleaks, push, tear down `perf-bench2`/`perf-gate2` and any template, final
-   report to concierge.
+5. Full CI (`scripts/ci.sh`) + UI walk on fresh 120G gate Sprite after the Air fix: all green
+   (P0B passed, UI-2 655/655 visible, 516/516 actionable, 0 layout/console findings).
+   The first UI walk caught a real bug in the Fill(Air) fast-path skip; fixed in `c02ce34` with
+   regression test, all 13 benchmark hashes still match baseline.
+6. Done: docs committed, PR #2 updated with coverage matrix + phase 2 table, branch pushed,
+   Fly resources torn down, final report sent.
 
 ## Current tooling notes / gotchas
 - Fly: `--json` must come before `--` on `compute exec`; long shell loops work via `compute exec`
