@@ -76,6 +76,14 @@ pub struct RuleFailure {
     pub message: String,
 }
 
+/// The title field and imported drafts follow the same character rules.
+pub(crate) fn map_title(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !c.is_control())
+        .take(content::level::TITLE_MAX)
+        .collect()
+}
+
 impl LevelDoc {
     pub fn revision(&self) -> LevelRevision {
         LevelRevision {
@@ -456,13 +464,13 @@ impl LevelDoc {
             && self.cells.iter().all(|&m| tables.mat(MatId(m)).is_some())
     }
 
-    /// The editor shipped bsl1 through v32. Read those maps here only.
+    /// Earlier builds exported bsl1. Read those maps here only.
     /// The canonical level decoder and the network protocol stay strict.
     pub(crate) fn from_map_code(text: &str, tables: &sim::Tables) -> Option<Self> {
         if text.len() > MAX_LEVEL_CODE_BYTES {
             return None;
         }
-        let doc = match content::LevelData::from_share_code(text) {
+        let mut doc = match content::LevelData::from_share_code(text) {
             Ok(level) => Self::from_level_data(&level),
             Err(content::LevelCodecError::OldCode) => {
                 let bytes = content::pixel::decode_hex_share_code(
@@ -475,6 +483,10 @@ impl LevelDoc {
             }
             Err(_) => return None,
         };
+        doc.name = map_title(&doc.name);
+        if doc.name.trim().is_empty() {
+            doc.name = "Untitled Map".into();
+        }
         doc.editable(tables).then_some(doc)
     }
 
@@ -1524,16 +1536,41 @@ mod tests {
                 spawns: Vec::new(),
                 meta: [0, 0, 0],
             };
-            assert!(LevelDoc::from_bytes(&proto::encode(&wire)).is_none());
+            let raw = proto::encode(&wire);
+            assert!(LevelDoc::from_bytes(&raw).is_none());
+            assert!(
+                LevelDoc::from_map_code(&share_code(LEGACY_LEVEL_CODE, &raw), &cat.tables)
+                    .is_none()
+            );
         }
+    }
+
+    #[test]
+    fn map_titles_follow_the_input_rule_on_both_import_paths() {
+        let cat = crate::catalog::Catalog::stub();
         let mut map = LevelDoc::empty();
         map.name = "two\nlines".into();
         for text in [
             share_code(LEGACY_LEVEL_CODE, &map.to_bytes()),
             map.to_level_data().to_share_code().unwrap(),
         ] {
-            assert!(LevelDoc::from_map_code(&text, &cat.tables).is_none());
+            assert_eq!(
+                LevelDoc::from_map_code(&text, &cat.tables).unwrap().name,
+                "twolines"
+            );
         }
+        map.name = "月".repeat(500);
+        let text = share_code(LEGACY_LEVEL_CODE, &map.to_bytes());
+        assert_eq!(
+            LevelDoc::from_map_code(&text, &cat.tables).unwrap().name,
+            "月".repeat(32)
+        );
+        map.name = "\t\n".into();
+        let text = share_code(LEGACY_LEVEL_CODE, &map.to_bytes());
+        assert_eq!(
+            LevelDoc::from_map_code(&text, &cat.tables).unwrap().name,
+            "Untitled Map"
+        );
     }
 
     #[test]

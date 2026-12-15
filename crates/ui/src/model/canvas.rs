@@ -2012,13 +2012,11 @@ mod tests {
         unknown.set(0, 0, sh.model.catalog().material_count());
         let mut bad_spawn = original.clone();
         bad_spawn.spawns[0].0 = bad_spawn.w;
-        let mut long = original.clone();
-        long.name = ".".repeat(200);
-        for doc in [short, unknown, bad_spawn, long] {
+        let mut extended = original.clone();
+        extended.spawns.resize(7, (0, 0));
+        for doc in [short, unknown, bad_spawn, extended] {
             let mut codes = vec![docs::share_code("bsl1", &doc.to_bytes())];
-            if let Ok(code) = doc.to_level_data().to_share_code()
-                && doc.name.len() <= 32
-            {
+            if let Ok(code) = doc.to_level_data().to_share_code() {
                 codes.push(code);
             }
             for code in codes {
@@ -2032,6 +2030,49 @@ mod tests {
                 assert_eq!(sh.model.level_doc(), &original);
                 assert_eq!(sh.model.canvas.saved_slot, Some(0));
                 assert_eq!(sh.model.canvas_undo_len(), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn save_cannot_claim_an_unencodable_or_unknown_map_was_stored() {
+        let mut sh = saved_map_fixture(2);
+        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        let old = sh.model.maps.clone();
+        let mut odd = LevelDoc::empty();
+        odd.w = 300;
+        odd.h = 200;
+        odd.cells = Arc::new(
+            (0..60_000)
+                .map(|i| if i >= 45_000 { 2 } else { 0 })
+                .collect(),
+        );
+        odd.spawns = vec![(60, 149), (240, 149)];
+        let mut alien = old[1].clone();
+        alien.set(0, 0, 255);
+        let mut missing = old[1].clone();
+        missing.set(0, 0, sh.model.catalog().material_count());
+        for draft in [odd, alien, missing] {
+            assert!(draft.validate_tables(&sh.model.catalog().tables).is_empty());
+            assert!(
+                !sh.model
+                    .canvas_import(&docs::share_code("bsl1", &draft.to_bytes()))
+            );
+            for slot in [None, Some(1)] {
+                sh.model.canvas.doc = draft.clone();
+                sh.model.canvas.saved_slot = slot;
+                sh.model.canvas.dirty = true;
+                let effects = sh.model.update(UiAction::Click(ids::BTN_CANVAS_SAVE.id()));
+                assert!(!effects.iter().any(|e| matches!(e, UiEffect::Storage(_))));
+                assert_eq!(sh.model.canvas.saved_slot, slot);
+                assert!(sh.model.canvas.dirty);
+                assert_eq!(sh.model.canvas.doc, draft);
+                assert_eq!(sh.model.maps, old);
+                assert!(
+                    sh.snapshot().nodes[&ids::TOAST_PROFILE_NOTICE.id()]
+                        .label
+                        .contains("No saved map")
+                );
             }
         }
     }

@@ -10,19 +10,12 @@ pub(super) struct Selection {
     pick: Option<(usize, LevelDoc)>,
 }
 
-fn display_name(raw: &str) -> String {
-    raw.chars()
-        .filter(|c| !c.is_control())
-        .take(content::level::TITLE_MAX)
-        .collect()
-}
-
 impl UiModel {
     pub(in crate::model) fn rename_canvas(&mut self, text: String) {
         if self.canvas.physics {
             return;
         }
-        let next = display_name(&text);
+        let next = docs::map_title(&text);
         if self.canvas.doc.name != next {
             self.canvas.doc.name = next;
             self.canvas.dirty = true;
@@ -78,7 +71,7 @@ impl UiModel {
                     Role::Button,
                     format!("{} × {} · {} spawns", doc.w, doc.h, doc.spawns.len()),
                 )
-                .val(display_name(&doc.name))
+                .val(docs::map_title(&doc.name))
                 .sel(picked),
             );
         }
@@ -161,7 +154,7 @@ impl UiModel {
             let target = if *id == BTN_CANVAS_LIBRARY_EDIT.id() && self.canvas.library.saved {
                 Some(index)
             } else {
-                doc.name = display_name(&format!("Copy of {}", doc.name));
+                doc.name = docs::map_title(&format!("Copy of {}", doc.name));
                 None
             };
             return self.take_blueprint(doc, target);
