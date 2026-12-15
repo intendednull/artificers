@@ -369,10 +369,30 @@ mod tests {
             .collect();
         let rects = [
             DirtyRect { x: 0, y: 0, w, h },
-            DirtyRect { x: 5, y: 7, w: 32, h: 32 },
-            DirtyRect { x: 64, y: 0, w: 32, h: 64 },
-            DirtyRect { x: 0, y: 40, w: w, h: 24 },
-            DirtyRect { x: 90, y: 60, w: 6, h: 4 },
+            DirtyRect {
+                x: 5,
+                y: 7,
+                w: 32,
+                h: 32,
+            },
+            DirtyRect {
+                x: 64,
+                y: 0,
+                w: 32,
+                h: 64,
+            },
+            DirtyRect {
+                x: 0,
+                y: 40,
+                w: w,
+                h: 24,
+            },
+            DirtyRect {
+                x: 90,
+                y: 60,
+                w: 6,
+                h: 4,
+            },
         ];
         for r in rects {
             let mut packed = Vec::new();

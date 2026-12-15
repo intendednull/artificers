@@ -125,12 +125,7 @@ fn ca_bench_sim(w: u16, h: u16, seed: u64, scene: arena::Scene) -> Result<Sim, S
 /// Builds the six-seat open-Sandbox load used by the `spells` and `volley` scenarios: shipped
 /// content, six distinct spellbooks, open Sandbox so the match never ends early (dead seats
 /// respawn) and all six seats cast concurrently.
-fn spell_bench_sim(
-    w: u16,
-    h: u16,
-    seed: u64,
-    scene: arena::Scene,
-) -> Result<Sim, String> {
+fn spell_bench_sim(w: u16, h: u16, seed: u64, scene: arena::Scene) -> Result<Sim, String> {
     let (tables, books) = play::content()?;
     let level = arena::level_data_sized(&tables, w, h, seed, scene)
         .map_err(|e| format!("arena {w}x{h}: {e:?}"))?;
@@ -167,12 +162,7 @@ fn spell_bench_sim(
 
 /// Deterministic scripted inputs for the live spell scenarios. Fills `inputs` with one entry
 /// per seat (six seats).
-fn bench_inputs(
-    scene: arena::Scene,
-    seed: u64,
-    tick: u32,
-    inputs: &mut Vec<TickInput>,
-) {
+fn bench_inputs(scene: arena::Scene, seed: u64, tick: u32, inputs: &mut Vec<TickInput>) {
     inputs.clear();
     inputs.resize(6, TickInput::default());
     match scene {
@@ -438,6 +428,55 @@ mod tests {
         assert_eq!(a.len(), 5);
         assert_eq!(a, super::hash_trail(1, 300, 60));
         assert_ne!(a, super::hash_trail(2, 300, 60));
+    }
+
+    /// Every benchmark scenario builds, runs cleanly, and is deterministic in its seed; spell
+    /// scenarios actually exercise scripted casts and bodies.
+    #[test]
+    fn bench_scenarios_run_cleanly_and_deterministically() {
+        use super::arena::Scene;
+        let scenes = [
+            Scene::Churn,
+            Scene::Flood,
+            Scene::Liquids,
+            Scene::Fire,
+            Scene::Blast,
+            Scene::Spells,
+            Scene::Volley,
+        ];
+        for scene in scenes {
+            let run = || {
+                let mut sim = if scene.is_spell_scene() {
+                    super::spell_bench_sim(512, 288, 1, scene).expect("spell sim")
+                } else {
+                    super::ca_bench_sim(512, 288, 1, scene).expect("ca sim")
+                };
+                let mut out = Vec::new();
+                let mut inputs = Vec::new();
+                let mut bodies = 0u32;
+                for t in 0..30u32 {
+                    if scene.is_spell_scene() {
+                        super::bench_inputs(scene, 1, t, &mut inputs);
+                        sim.tick_multi(&inputs, &mut out);
+                    } else {
+                        sim.tick(sim::TickInput::default(), &mut out);
+                    }
+                    out.clear();
+                    sim.check_cells()
+                        .unwrap_or_else(|v| panic!("{scene:?} tick {t}: INV-4 {v:?}"));
+                    sim.check_actors()
+                        .unwrap_or_else(|v| panic!("{scene:?} tick {t}: INV-5/6/8 {v}"));
+                    bodies = bodies.max(sim.bodies().len() as u32);
+                }
+                (sim.state_hash(), bodies)
+            };
+            let (h1, bodies1) = run();
+            let (h2, _) = run();
+            assert_eq!(h1, h2, "{scene:?} is not deterministic");
+            if scene.is_spell_scene() {
+                assert!(bodies1 > 0, "{scene:?} spawned no bodies");
+            }
+        }
     }
 
     /// INV-4 on every tick and INV-3 (plus incremental = from-scratch hash, via restore) every

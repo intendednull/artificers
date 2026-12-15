@@ -542,14 +542,7 @@ impl Sim {
     /// the MOVED bit for the cell moved to the target position; the current scan cell never
     /// gets MOVED (`ahead` is strict).
     #[inline(always)]
-    fn swap_write(
-        &mut self,
-        i: usize,
-        j: usize,
-        ci0: usize,
-        ci1: usize,
-        moved_target: bool,
-    ) {
+    fn swap_write(&mut self, i: usize, j: usize, ci0: usize, ci1: usize, moved_target: bool) {
         let a = self.state.cells[i];
         let b = self.state.cells[j];
         let mut ca = a;
@@ -753,15 +746,7 @@ impl Sim {
         self.scan = None;
     }
 
-    fn update(
-        &mut self,
-        t: &Tables,
-        m: &[MatInfo; 256],
-        key: u64,
-        x: u16,
-        y: u16,
-        i: usize,
-    ) {
+    fn update(&mut self, t: &Tables, m: &[MatInfo; 256], key: u64, x: u16, y: u16, i: usize) {
         let c = self.state.cells[i];
         if c.flags.contains(CellFlags::MOVED) {
             self.state.cells[i].flags.remove(CellFlags::MOVED);
@@ -844,9 +829,7 @@ impl Sim {
             Phase::Powder => self.fall(m, info, i, x, y, r, false),
             Phase::Liquid => self.fall(m, info, i, x, y, r, true),
             Phase::Gas => self.rise(info, i, x, y, r),
-            Phase::Energy => {
-                info.density > 0 && (r >> 51) & 3 == 0 && self.rise(info, i, x, y, r)
-            }
+            Phase::Energy => info.density > 0 && (r >> 51) & 3 == 0 && self.rise(info, i, x, y, r),
         };
 
         // 4. Keep-awake.
@@ -1129,8 +1112,7 @@ impl Sim {
             return true;
         }
         let ti = &m[usize::from(tc.mat.0)];
-        matches!(ti.phase, Phase::Liquid | Phase::Gas | Phase::Energy)
-            && ti.density < mover_density
+        matches!(ti.phase, Phase::Liquid | Phase::Gas | Phase::Energy) && ti.density < mover_density
     }
 
     fn delete(&mut self, x: u16, y: u16, r: u64) {
@@ -1245,8 +1227,8 @@ impl Sim {
                         self.delete(x, y, r);
                         return true;
                     }
-                    let ni =
-                        (i as isize + ddx as isize - if ddy < 0 { wu as isize } else { 0 }) as usize;
+                    let ni = (i as isize + ddx as isize - if ddy < 0 { wu as isize } else { 0 })
+                        as usize;
                     if self.state.cells[ni].mat == MatId::AIR {
                         if ddx == 0 {
                             if ddy < 0 {
