@@ -82,6 +82,13 @@ QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
 
 ## §2 Known open
 
+- <a id="lab-parallax"></a>**Lab movement and parallax** — A player reported odd background
+  clipping while moving in the Lab. Recheck on the `da46aa8` release. In the workshop footage,
+  follow the walk from the portal to the anvil at 12–14 s on desktop or 9–11 s on the phone.
+  Repeat in both directions and watch the skyline against the window arches and outer edges.
+  In `crates/client/src/hub.rs`, `present` translates a 512 × 288 sky by up to five whole
+  cells while the window frame stays fixed. Check the crop and rounding separately. The cause
+  is unconfirmed. This report concerns movement in the Lab only.
 - **Guest saves** — The browser profile survives reloads. Denied or failed storage falls back to a session with a notice. When the IndexedDB revision entry itself is missing or ill-typed, the raw recovery controls can be unavailable.
 - **Reload catch-up is slow**: 17.8 s after a mid-match reload on the live deploy (wasm download + replay).
 - **P2P on phones**: a backgrounded phone guest is out after 10 s; a backgrounded phone *host* ends the room

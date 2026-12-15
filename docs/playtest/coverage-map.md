@@ -90,6 +90,11 @@ with SIM_VERSION 19 and PROTO_VERSION 6.
 
 ## 3. Uncovered (widen next)
 
+- **[Lab parallax during movement](known-issues.md#lab-parallax)** — The Lab walks check
+  navigation. Add a frame-by-frame visual check while crossing the room in both directions,
+  including reversals and the largest offsets, at 1280×720, 844×390 and 800×360 with insets.
+  Verify that the moving layer covers the windows, stays inside the Lab and leaves stationary
+  scene edges aligned. Compare with the idle frame and exclude animated station pixels.
 - **Rendered visual playtests (remaining archetypes)**: QA5 completed the Visual, Mobile Touch, and Creative-UI audit (`1280×720` + `844×390`, `docs/playtest/qa-report-5.md`); a **firewalled Naive First-Timer** seat (no specs / no known-issues) and `800×360` live playtest remain for QA6+.
 - **Real-device mobile smoke checks**: emulated 844×390 and 800×360 touch are covered by `ui-walk.mjs --mobile`
   and `qa-seat.mjs` (live-playtested at 844×390 in QA5); physical iOS Safari / Android Chrome smoke checks remain uncovered.

@@ -373,6 +373,12 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- <a id="lab-parallax"></a>**Lab parallax clips during movement** (open, reported 2026-12-15 on
+  the walkable Lab). Walk from the central Simulator toward the anvil, then back past the
+  portal toward the globe. Watch the distant ruins through the arches and along the room edges.
+  Compare a slow walk, a direction change and a stop. Check keyboard and touch. The distant
+  scene should move continuously behind the fixed stonework without popping, gaps or spill.
+  See the [visual check](playtest/known-issues.md#lab-parallax) for the reference sequence.
 - **Map sizing follow-ups (Fable, astra-map-sizing review, 2026-12-14):** L1 a guest re-decodes and re-validates a
   failing level blob on every lobby poll while the host keeps it selected (a hostile host can slow a guest lobby;
   remember failing hashes too). L2 the received map is dropped on leave but not on a direct switch to another room,
