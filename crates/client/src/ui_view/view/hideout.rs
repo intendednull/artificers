@@ -212,6 +212,10 @@ fn party(
 ) {
     let t = ctx.theme;
     let compact = ctx.compact();
+    // Keep invite text out of translucent dialog backdrops.
+    if live.is_none() {
+        return;
+    }
     let badge = BADGE_PARTY_CODE.id();
     let Some(code) = snap.nodes.get(&badge) else {
         return;

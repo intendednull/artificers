@@ -128,7 +128,10 @@ fn sandbox(
             tombstone: TombstoneMask::SOLID,
         }],
     };
-    let mut sim = Sim::new(data.tables.clone(), &init).map_err(|e| format!("Workshop: {e:?}"))?;
+    // The open Sandbox rules handle instant local respawns and reclaim
+    // knocked-out dummies, even before a second player arrives.
+    let mut sim = Sim::new_open_sandbox(data.tables.clone(), &init)
+        .map_err(|e| format!("Workshop: {e:?}"))?;
     let mut records = Vec::new();
     for op in [
         SandboxOp::NoCooldowns(true),
@@ -261,7 +264,9 @@ impl Lab {
                 }
             }
         });
-        if self.frozen {
+        // Outside the Lab this resource must not consume input owned by
+        // Practice or a duel. A desktop charge can span many frames.
+        if self.frozen() {
             input.buttons = 0;
             input.charging = None;
             input.slingshot_power = None;
@@ -448,6 +453,77 @@ fn present(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_solo_fall_respawns_and_repeated_dummy_kos_reclaim_their_slot() {
+        let data = GameData::load().unwrap();
+        let mut room = map(&data);
+        // Open two temporary holes under the real starting positions.
+        for row in room.cells.chunks_exact_mut(art::W) {
+            for x in [SPAWN, DUMMY.0] {
+                let x = usize::from(x);
+                row[x - 16..=x + 16].fill(sim::MatId::AIR);
+            }
+        }
+        let WorldSource::Sim { mut sim, .. } =
+            sandbox(&data, &room, data.tables.default_spellbook.clone()).unwrap()
+        else {
+            unreachable!()
+        };
+        assert!(sim.is_open_sandbox());
+        assert_eq!(sim.needs(), sim::Needs::All);
+        let mut events = Vec::new();
+        for cycle in 0..18 {
+            if cycle > 0 {
+                sim.tick(
+                    TickInput {
+                        act: Some(Act::Sandbox(SandboxOp::SpawnDummy {
+                            x: DUMMY.0,
+                            y: DUMMY.1,
+                        })),
+                        ..default()
+                    },
+                    &mut events,
+                );
+            }
+            assert_eq!(sim.artificers().len(), 2);
+            for _ in 0..90 {
+                sim.tick(TickInput::default(), &mut events);
+                if sim.artificers().len() == 1 {
+                    break;
+                }
+            }
+            assert_eq!(sim.artificers().len(), 1);
+        }
+        assert!(events.iter().any(|e| matches!(
+            e,
+            sim::SimEvent::RingOut {
+                artificer: sim::ArtificerId(0),
+                ..
+            }
+        )));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            sim::SimEvent::Respawned {
+                artificer: sim::ArtificerId(0),
+                ..
+            }
+        )));
+        let me = sim.artificers()[0];
+        assert!(me.alive && me.hp > 0 && me.seat == Some(SeatId(0)));
+        sim.tick(
+            TickInput {
+                act: Some(Act::Cast { slot: 0, power: 60 }),
+                ..default()
+            },
+            &mut events,
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, sim::SimEvent::Cast { .. }))
+        );
+    }
+
     #[test]
     fn floor_and_six_spawns_are_valid_in_a_shared_epoch() {
         let data = GameData::load().unwrap();

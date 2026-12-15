@@ -334,6 +334,14 @@ fn tick_world(
             {
                 let mut tick_input = match sim.needs() {
                     Needs::Input(_) if cfg.local_input => input.take_tick_input(),
+                    // A local open Lab still samples seat zero. Sim::tick
+                    // forwards that input to the multi-seat tick path.
+                    Needs::All
+                        if cfg.local_input
+                            && lab.as_deref().is_some_and(crate::hub::Lab::active) =>
+                    {
+                        input.take_tick_input()
+                    }
                     Needs::Finished(_) => break,
                     _ => default(),
                 };

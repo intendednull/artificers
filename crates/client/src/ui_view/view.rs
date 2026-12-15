@@ -2349,7 +2349,9 @@ fn spawn_book_party(
 ) {
     let t = ctx.theme;
     let Some(party) = ctx.party.state else { return };
-    if let Some(code) = snap.nodes.get(&ui::ids::BADGE_PARTY_CODE.id()) {
+    if live.is_some()
+        && let Some(code) = snap.nodes.get(&ui::ids::BADGE_PARTY_CODE.id())
+    {
         let mut tag = col.spawn((
             Text::new(code.value.as_deref().unwrap_or("")),
             t.mono_font(13.),

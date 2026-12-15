@@ -924,14 +924,10 @@ fn pump_party_into_ui(
             #[cfg(target_arch = "wasm32")]
             {
                 let (is_real, default_name) = crate::ui_view::core::with(|c| {
-                    let name = c
-                        .shell
-                        .snapshot()
-                        .nodes
-                        .get(&ui::ids::BADGE_TITLE_PROFILE_PREVIEW.id())
-                        .map(|n| n.label.clone())
-                        .unwrap_or_else(|| "Artificer".to_owned());
-                    (c.mode == Mode::Real, name)
+                    (
+                        c.mode == Mode::Real,
+                        c.shell.model.profile_name().to_owned(),
+                    )
                 });
                 if is_real {
                     boot_auto_join(&default_name);

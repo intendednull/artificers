@@ -40,7 +40,7 @@ const STATIONS = [
 ];
 
 export async function runHubWalk({
-  ui, evaluate, synced, click, center, keyEvent, press, touchDispatch, nextFinger, sleep,
+  ui, evaluate, synced, click, mouse, center, keyEvent, press, touchDispatch, nextFinger, sleep,
   mobile, W, H, checkpoint, network, safeArea, enterFallback,
 }) {
   const view = () => ui('view');
@@ -112,6 +112,30 @@ export async function runHubWalk({
       await touchDispatch('touchEnd', [{ id, ...to }]);
     }
     await synced();
+  }
+
+  // A click within a single render frame can miss a charge being dropped
+  // by the Lab on a later frame. Require a real held mouse cast and verify
+  // both the release timing and the actor that actually cast the spell.
+  async function chargeAndRelease(where, before) {
+    const point = { x: W * 0.61, y: H * 0.36 };
+    await mouse('mouseMoved', point, { buttons: 0 });
+    await synced();
+    await mouse('mousePressed', point);
+    try {
+      const start = (await synced()).frame;
+      await until(view, v => v.frame >= start + 5, where + ' held for five frames');
+      await until(game, g => g?.tick >= before.tick + 15, where + ' held through simulation ticks');
+      assert.equal((await game()).cast_seq, before.cast_seq, where + ' cast before release');
+    } finally {
+      await mouse('mouseReleased', point);
+    }
+    const after = await until(game, g => g?.cast_seq > before.cast_seq, where + ' release cast');
+    const shot = after.recent_casts.at(-1);
+    assert.equal(shot.kind, 'cast');
+    assert.equal(shot.artificer, before.active_wizard);
+    assert(shot.power > 1, where + ' charge did not build');
+    console.log('hub: held desktop cast in ' + where + ' at power ' + shot.power);
   }
 
   const boot = await until(view, v => ready(v) && v.hub.dummy_alive, 'Lab and live dummy on boot');
@@ -204,12 +228,30 @@ export async function runHubWalk({
   assert(!(await view()).hub.active, 'Lab input still active during Practice');
   const soundtrack = () => evaluate("JSON.parse(window.__brimstroke_audio.snapshot()).musicSlot");
   await until(soundtrack, slot => slot === 'exploration', 'Practice music');
+  if (!mobile) await chargeAndRelease('Practice', await game());
   await hit('btn.hud.pause');
   await screen('screen.match_hud', 'modal.pause');
   await hit('btn.pause.forfeit');
   await home();
   await until(game, g => g?.running === false, 'Practice to stop');
   await until(soundtrack, slot => slot === 'menu', 'Lab music');
+  if (!mobile) {
+    await hit('btn.title.quick_duel');
+    await until(() => ui('snapshot'), s => s.nodes['btn.lobby.toggle_ready']?.enabled, 'local lobby');
+    await hit('btn.lobby.toggle_ready');
+    await until(() => ui('snapshot'), s => s.nodes['btn.lobby.start_match']?.enabled, 'local ready');
+    await hit('btn.lobby.start_match');
+    const turn = await until(game, g => g?.driver === 'human' && g.phase === 'Action' && g.player_alive,
+      'human action in Quick Duel', 60000);
+    await screen('screen.match_hud');
+    await chargeAndRelease('Quick Duel', turn);
+    await hit('btn.hud.pause');
+    await hit('btn.pause.forfeit');
+    await hit('btn.forfeit.confirm');
+    await until(() => ui('snapshot'), s => s.nodes['btn.post.main_menu']?.enabled, 'duel summary');
+    await hit('btn.post.main_menu');
+    await home();
+  }
   await enterFallback();
   await until(view, v => v.synced && v.hub?.active && !v.hub.lab_loaded, 'UI fallback', 30000);
   await screen(HOME);

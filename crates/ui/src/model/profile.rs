@@ -60,6 +60,12 @@ impl UiModel {
         self.profile.needs_update = temporary && needs_update;
     }
 
+    /// Name used by explicit party joins and invite links. Title badges can
+    /// show storage status and are never a source of identity.
+    pub fn profile_name(&self) -> &str {
+        &self.profile_name
+    }
+
     pub(super) fn set_name(&mut self, name: &str) {
         self.profile_name = name.to_owned();
         self.lobby.create_name = name.to_owned();
@@ -321,12 +327,15 @@ mod warning_tests {
             ] {
                 let mut shell = HeadlessShell::stub();
                 shell.model.set_layout(layout);
+                shell.model.set_name("Mica");
                 shell.model.set_save_notice(true, true);
+                assert_eq!(shell.model.profile_name(), "Mica");
                 let locked = shell.snapshot();
                 let badge = &locked.nodes[&ids::BADGE_TITLE_PROFILE_PREVIEW.id()];
                 assert_eq!(badge.label, "Reload to update");
                 assert!(badge.value.as_deref().unwrap().contains("Reload to update"));
                 shell.model.set_save_notice(true, false);
+                assert_eq!(shell.model.profile_name(), "Mica");
                 let badge = ids::BADGE_TITLE_PROFILE_PREVIEW.id();
                 let title = shell.snapshot();
                 assert!(

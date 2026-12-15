@@ -684,7 +684,7 @@ if (hub) {
     const first = await synced();
     if (mobile && first.safe_area) reportedSafeArea = first.safe_area;
     await hub.runHubWalk({
-      ui, evaluate, synced, click, center, keyEvent, press, touchDispatch, sleep, mobile, W, H,
+      ui, evaluate, synced, click, mouse, center, keyEvent, press, touchDispatch, sleep, mobile, W, H,
       nextFinger: () => nextTouchId++, checkpoint: maybeShot, network: hubNetwork, safeArea,
       async enterFallback() {
         const url = new URL(pageUrl);
