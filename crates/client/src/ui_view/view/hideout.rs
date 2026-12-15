@@ -271,7 +271,27 @@ fn party(
             }
             plate(p, ctx, snap, BTN_PARTY_COPY_LINK, live, "Copy invite");
         });
-    let status = ctx.hub.connection.label();
+    let status = if ctx.hub.connection == crate::workshop::State::Seated
+        && let Some(party) = ctx.party.state
+    {
+        let elsewhere = |where_to| {
+            party
+                .members
+                .iter()
+                .filter(|m| m.online && m.presence == where_to)
+                .count()
+        };
+        let practice = elsewhere(proto::Presence::InPractice);
+        let playing = elsewhere(proto::Presence::InMatch);
+        match (practice, playing) {
+            (0, 0) => "In the Lab".to_owned(),
+            (0, n) => format!("{n} in a match"),
+            (n, 0) => format!("{n} in Practice"),
+            (a, b) => format!("{a} in Practice · {b} in a match"),
+        }
+    } else {
+        ctx.hub.connection.label().to_owned()
+    };
     if !status.is_empty() {
         stage.spawn((
             Node {

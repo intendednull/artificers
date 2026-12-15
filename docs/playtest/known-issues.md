@@ -7,6 +7,7 @@ file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units 
 QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **A tab asleep during a kick** — Check that an expired follow banner never joins a room after removal. Rejoining a valid party uses the newest membership and a single connection.
 - **Shared room boundaries** — Confirm the party keeps the original book while one player previews another. A hidden tab must keep its seat through the heartbeat grace period, then release it after 30 seconds. A kick must rotate the invitation and move both hangouts to fresh rooms. Confirm the departing player can cast only in the local Lab.
 - **Shared casts on slow browsers** — Catch-up can skip old sounds and particles. Every delivered cast must still increment the shared count once on every participant. Recheck with three tabs rendering in software.
 - **First visit** — Verify a guest name on a fresh page and a 16-character name on a phone. The choice survives a reload if the profile is writable. A stale seat must return to the choice. A failed replacement write cannot leave an old party sign-in behind.

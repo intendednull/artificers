@@ -484,9 +484,23 @@ impl PartyRuntime {
     }
 
     fn push_event(&mut self, ev: PartyUiEvent) {
-        if self.pending_events.len() < MAX_PENDING_EVENTS {
-            self.pending_events.push(ev);
+        use PartyUiEvent::*;
+        // A background worker can receive a whole sequence of roster snapshots
+        // between render frames. Only the latest of each kind is relevant.
+        // Never let that backlog hide a revocation or a rotated invitation.
+        match &ev {
+            Welcome { .. } | Kicked | Left | Failed(_) => self.pending_events.clear(),
+            Reconnecting | Reconnected | IdleDisconnected => {
+                self.pending_events.retain(|pending| {
+                    !matches!(pending, Reconnecting | Reconnected | IdleDisconnected)
+                })
+            }
+            State(_) | CodeRotated { .. } | Error(_) => self
+                .pending_events
+                .retain(|pending| std::mem::discriminant(pending) != std::mem::discriminant(&ev)),
         }
+        debug_assert!(self.pending_events.len() < MAX_PENDING_EVENTS);
+        self.pending_events.push(ev);
     }
 
     fn sync_telemetry(&self) {
@@ -902,6 +916,21 @@ impl PartyRuntime {
             }
         }
         if drop_session {
+            // A refused reconnect must not leave a previous party in the
+            // UI after its authenticated session has already disappeared.
+            if self
+                .pending_events
+                .iter()
+                .any(|v| matches!(v, PartyUiEvent::Error(_)))
+                && !self
+                    .pending_events
+                    .iter()
+                    .any(|v| matches!(v, PartyUiEvent::Kicked | PartyUiEvent::Failed(_)))
+            {
+                self.pending_events
+                    .retain(|e| matches!(e, PartyUiEvent::Error(_)));
+                self.pending_events.insert(0, PartyUiEvent::Left);
+            }
             self.switch_from = None;
             self.session = None;
             web::set_worker_active(false);
@@ -1311,6 +1340,33 @@ mod tests {
     use proto::{PartyConfig, derive_party_code};
 
     use super::*;
+
+    #[test]
+    fn frozen_ui_keeps_the_last_roster_deadline_rotation_and_revocation() {
+        let mut rt = PartyRuntime::new();
+        let state =
+            proto::PartyCore::new(proto::PartyConfig::from_secret(PartySecret([12; 16]))).state();
+        let rotated = derive_party_code(&PartySecret([15; 16]));
+        for _ in 0..4 * MAX_PENDING_EVENTS {
+            rt.push_event(PartyUiEvent::State(Box::new(state.clone())));
+            rt.push_event(PartyUiEvent::Reconnected);
+        }
+        rt.push_event(PartyUiEvent::CodeRotated {
+            code: rotated.clone(),
+        });
+        let mut latest = state;
+        latest.code = rotated;
+        rt.push_event(PartyUiEvent::State(Box::new(latest.clone())));
+        rt.push_event(PartyUiEvent::IdleDisconnected);
+        assert!(matches!(&rt.pending_events[..],
+            [PartyUiEvent::CodeRotated{..},PartyUiEvent::State(s),PartyUiEvent::IdleDisconnected] if s.as_ref()==&latest));
+        rt.push_event(PartyUiEvent::Kicked);
+        assert!(matches!(
+            &rt.drain_ui_events()[..],
+            [UiAction::Party(PartyUiEvent::Kicked)]
+        ));
+        assert!(rt.pending_events.is_empty());
+    }
 
     #[test]
     fn credential_storage_round_trips_and_enforces_origin_secret_and_ttl() {

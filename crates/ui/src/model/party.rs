@@ -458,6 +458,18 @@ impl UiModel {
         let Some(code) = normalize_activity_room_code(&f.room.0) else {
             return Vec::new();
         };
+        let current = self
+            .party
+            .state
+            .as_ref()
+            .and_then(|p| p.game.as_ref())
+            .and_then(|room| normalize_activity_room_code(&room.0));
+        if self.party.conn != PartyConnStatus::Connected
+            || current.as_ref() != Some(&code)
+            || self.party.dismissed_game.as_ref() == Some(&code)
+        {
+            return Vec::new();
+        }
         self.party.dismissed_game = Some(code.clone());
         // Already in the announced room: nothing to do.
         if self.room.as_ref().is_some_and(|r| r.lobby.room == code) {
@@ -503,7 +515,11 @@ impl UiModel {
                 Vec::new()
             }
             PartyUiEvent::CodeRotated { code } => {
+                self.party.follow = None;
+                self.party.launch = None;
                 if let Some(p) = &mut self.party.state {
+                    p.lab = None;
+                    p.practice = None;
                     p.code = code;
                 }
                 self.toast(ids::TOAST_PARTY_NOTICE, "Party code rotated for security");
@@ -522,25 +538,24 @@ impl UiModel {
                 self.party.last_sent_presence = None;
                 self.party_on_screen_changed()
             }
-            PartyUiEvent::Kicked => {
+            ended @ (PartyUiEvent::Kicked | PartyUiEvent::Left) => {
+                if matches!(
+                    self.pending(),
+                    Some(Pending::PartyJoin | Pending::PartyCreate)
+                ) {
+                    self.pending = None;
+                }
                 self.party.conn = PartyConnStatus::Disconnected;
                 self.party.me = None;
                 self.party.state = None;
                 self.party.follow = None;
+                self.party.launch = None;
                 self.party.dismissed_game = None;
                 self.party.follow_opted_out = false;
                 self.party.last_sent_presence = None;
-                self.toast(ids::TOAST_PARTY_NOTICE, "You were removed from the party");
-                Vec::new()
-            }
-            PartyUiEvent::Left => {
-                self.party.conn = PartyConnStatus::Disconnected;
-                self.party.me = None;
-                self.party.state = None;
-                self.party.follow = None;
-                self.party.dismissed_game = None;
-                self.party.follow_opted_out = false;
-                self.party.last_sent_presence = None;
+                if matches!(ended, PartyUiEvent::Kicked) {
+                    self.toast(ids::TOAST_PARTY_NOTICE, "You were removed from the party");
+                }
                 Vec::new()
             }
             PartyUiEvent::Error(code) => {
@@ -602,9 +617,7 @@ impl UiModel {
         let in_same_room = self.room.as_ref().is_some_and(|r| r.lobby.room == game);
         let in_live_match = matches!(self.screen, Screen::Match { sandbox: false });
         if in_same_room || in_live_match || self.party.dismissed_game.as_ref() == Some(&game) {
-            if in_same_room || in_live_match {
-                self.party.follow = None;
-            }
+            self.party.follow = None;
             return;
         }
         let leader_name = p
@@ -1154,6 +1167,24 @@ mod tests {
     }
 
     #[test]
+    fn removed_before_first_render_clears_the_pending_join_or_create() {
+        for pending in [Pending::PartyJoin, Pending::PartyCreate] {
+            let mut sh = HeadlessShell::stub();
+            sh.model.set_pending(pending);
+            sh.act(UiAction::Party(PartyUiEvent::Kicked));
+            assert!(sh.model.pending().is_none());
+            assert!(sh.model.party().is_none());
+            assert!(
+                sh.snapshot()
+                    .nodes
+                    .contains_key(&ids::TOAST_PARTY_NOTICE.id())
+            );
+            sh.tick(super::super::TOAST_MS + 1);
+            assert!(sh.settled());
+        }
+    }
+
+    #[test]
     fn follow_banner_counts_down_3_2_1_and_auto_joins_leaving_party_intact() {
         let mut sh = HeadlessShell::stub();
         let code = derive_party_code(&PartySecret([0x33; 16]));
@@ -1184,6 +1215,54 @@ mod tests {
             member_id: MemberId(2),
             state: Box::new(state),
         }));
+        // The server can replace a newer invitation with one we already
+        // dismissed. The intermediate room must not stay actionable.
+        let mut changed = sh.model.clone();
+        let mut incoming = changed.party().unwrap().clone();
+        changed.update(UiAction::Click(ids::BTN_PARTY_FOLLOW_CANCEL.id()));
+        let dismissed = incoming.clone();
+        incoming.game = Some(RoomCode("345678".into()));
+        changed.update(UiAction::Party(PartyUiEvent::State(Box::new(incoming))));
+        assert!(changed.party.follow.is_some());
+        changed.update(UiAction::Party(PartyUiEvent::State(Box::new(dismissed))));
+        assert!(changed.party.follow.is_none());
+        assert!(changed.accept_party_follow().is_empty());
+        let mut delayed = sh.model.clone();
+        delayed.update(UiAction::Party(PartyUiEvent::Reconnecting));
+        assert!(delayed.accept_party_follow().is_empty());
+
+        // Model a worker that revoked the membership while the renderer
+        // was frozen longer than the pending follow countdown.
+        struct Revoked;
+        impl crate::shell::PartyService for Revoked {
+            fn op(&mut self, _: &PartyOp) -> Vec<UiAction> {
+                Vec::new()
+            }
+            fn tick(&mut self) -> Vec<UiAction> {
+                vec![UiAction::Party(PartyUiEvent::Kicked)]
+            }
+            fn busy(&self) -> bool {
+                false
+            }
+        }
+        let mut thaw = HeadlessShell {
+            model: sh.model.clone(),
+            rooms: sh.rooms.clone(),
+            storage: sh.storage.clone(),
+            sim: sh.sim.clone(),
+            party: Revoked,
+            effects: Vec::new(),
+            clipboard: None,
+            external_clipboard: false,
+        };
+        thaw.tick(10_000);
+        assert!(thaw.model.party().is_none());
+        assert!(
+            !thaw
+                .effects
+                .iter()
+                .any(|e| matches!(e, UiEffect::JoinRoom { .. }))
+        );
         // A countdown the player cannot see must not discard a recipe,
         // dismiss a modal or interrupt a practice cast.
         for screen in [

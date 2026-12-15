@@ -370,6 +370,7 @@ export async function runSharedLab({
     const alone = await stepOut();
     await hit(editor, 'tab.craft.custom.0');
     await renameBook(editor, 'starfall');
+    await shot(peer, 'crafting-spot');
     await hit(peer, 'btn.hud.spell.0');
     await chargedShot(peer);
     await until('peer cast received with the editor open', async () => {

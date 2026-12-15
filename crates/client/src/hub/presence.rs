@@ -136,7 +136,7 @@ fn portal_positions(party: &PartyState, me: Option<MemberId>) -> [Option<Project
             (_, Presence::InMatch) => Color::srgba(1., 0.69, 0.34, 0.9),
             _ => continue,
         };
-        let offset = if k.is_multiple_of(2) { -1. } else { 1. } * (24. + 18. * (k / 2) as f32);
+        let offset = if k.is_multiple_of(2) { -1. } else { 1. } * (47. + 17. * (k / 2) as f32);
         let pos = Vec2::new(256. + offset, 196. - ((k / 2) % 2) as f32 * 9.);
         projections[k] = Some(Projection { pos, color });
         k += 1;

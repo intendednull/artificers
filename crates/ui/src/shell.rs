@@ -1339,9 +1339,11 @@ impl<R: RoomService, S: Storage, M: SimService, P: PartyService> HeadlessShell<R
     /// Time passes: model timers and service progress.
     pub fn tick(&mut self, dt_ms: u32) {
         let mut q = VecDeque::new();
+        // Process party changes before evaluating a follow countdown.
+        // A frozen tab may have been kicked while its UI was asleep.
+        q.extend(self.party.tick());
         q.push_back(UiAction::Tick { dt_ms });
         q.extend(self.rooms.tick());
-        q.extend(self.party.tick());
         q.extend(self.sim.tick(dt_ms));
         self.drain(q);
     }
