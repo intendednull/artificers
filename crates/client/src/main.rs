@@ -15,6 +15,8 @@ mod elements;
 mod fonts;
 mod fuse;
 mod game;
+mod hub_net;
+pub mod hub_session;
 mod input;
 mod juice;
 mod lifecycle;

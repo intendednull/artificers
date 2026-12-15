@@ -34,6 +34,7 @@ mod resolve;
 pub mod schema;
 pub mod share;
 pub mod skin;
+pub mod snapshot;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -61,7 +62,9 @@ pub use pixel::{
     CURATED_PALETTE, CURATED_PALETTE_LEN, CUSTOM_SLOT_START, CUSTOM_SLOTS, CustomPalette,
     MAX_PIXEL_INDEX, PALETTE_TOTAL, PixelError, PixelGrid, TRANSPARENT, resolve_pixel,
 };
-pub use resolve::{Blobs, LocalSeat, LocalStartError, ResolveError, local_start, resolve};
+pub use resolve::{
+    Blobs, LocalSeat, LocalStartError, ResolveError, local_start, resolve, resolve_open_sandbox,
+};
 pub use share::{
     SPELLBOOK_FORMAT, SPELLBOOK_PREFIX, SpellbookCodeError, decode_spellbook_code, spellbook_bytes,
     spellbook_code, spellbook_from_bytes,

@@ -10,8 +10,8 @@
 //! 3. Seat 2 leaves (`LeaveSeat` -> `Ctl::SeatLeft`) and re-joins (`EnterSeat` -> `Ctl::SeatJoined`)
 //!    with a different shipped spellbook, casts from the new book, and all 4 `Sim` instances stay
 //!    bit-for-bit identical!
-//! 4. Malicious Donor 1 injects a real `miniz_oxide` deflate zip-bomb (8 MiB of zeros deflated to
-//!    ~8 KiB, passing the 1 MiB wire cap!) -> joiner's bounded `decode_inflate` rejects it cleanly
+//! 4. Malicious Donor 1 injects a real `miniz_oxide` zlib zip-bomb (8 MiB of zeros deflated to
+//!    ~8 KiB, passing the 1 MiB wire cap!) -> joiner's bounded `restore_open` rejects it cleanly
 //!    with zero OOM, sends `SnapshotReject`, relay fails over to honest Donor 2, and Seat 4
 //!    converges bit-for-bit!
 //! 5. Real `MatchMode::Live` 2-player Live Trial match with `Sim::tick_multi` and 120-tick
@@ -20,7 +20,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use content::pixel::{decode_inflate, encode_deflate};
+use content::snapshot::{self, SnapshotError};
 use proto::{
     BlobHash, ClientMsg, ConnId, LobbyOp, Lockstep, LogEntry, MAX_SNAPSHOT_COMPRESSED_BYTES,
     MAX_SNAPSHOT_RAW_BYTES, Out, PROTO_VERSION, Role, RoomCode, RoomConfig, RoomCore, RoomKind,
@@ -39,6 +39,7 @@ fn sandbox_cfg() -> MatchConfig {
 
 struct RealPeer {
     conn: ConnId,
+    level: BlobHash,
     tables: Arc<Tables>,
     blobs: BTreeMap<BlobHash, Vec<u8>>,
     ls: Option<Lockstep<Sim>>,
@@ -61,8 +62,10 @@ struct IncomingSnap {
 
 impl RealPeer {
     fn new(conn: ConnId, tables: Arc<Tables>, blobs: BTreeMap<BlobHash, Vec<u8>>) -> Self {
+        let level = *blobs.keys().next().expect("fixture provides the arena");
         Self {
             conn,
+            level,
             tables,
             blobs,
             ls: None,
@@ -159,15 +162,18 @@ impl RealPeer {
                 if BlobHash::of(&snap.buf) != snap.expected_hash {
                     return reject(self, out);
                 }
-                let Ok(raw) = decode_inflate(
+                let mut sim = match snapshot::restore_open(
+                    Arc::clone(&self.tables),
                     &snap.buf,
-                    MAX_SNAPSHOT_COMPRESSED_BYTES,
-                    MAX_SNAPSHOT_RAW_BYTES,
-                ) else {
-                    return reject(self, out);
-                };
-                let Ok(mut sim) = Sim::restore(Arc::clone(&self.tables), &raw) else {
-                    return reject(self, out);
+                    self.level,
+                    content::MAP_SIZE_SMALL,
+                ) {
+                    Ok(world) => world,
+                    Err(err) => {
+                        // A broken header would miss the actual inflation limit.
+                        assert_eq!(err, SnapshotError::RawSize);
+                        return reject(self, out);
+                    }
                 };
                 if sim.tick_count() != snap.tick {
                     return reject(self, out);
@@ -184,10 +190,10 @@ impl RealPeer {
             }
             ServerMsg::Log { seq, entry } => {
                 if let LogEntry::OpenStart { start, .. } = entry {
-                    let init = content::resolve(&start, &self.blobs, &self.tables)
+                    let init = content::resolve_open_sandbox(&start, &self.blobs, &self.tables)
                         .expect("resolve open start");
-                    let mut sim = Sim::new(Arc::clone(&self.tables), &init).expect("Sim::new");
-                    sim.enable_open_sandbox().expect("enable open sandbox");
+                    let sim = Sim::new_open_sandbox(Arc::clone(&self.tables), &init)
+                        .expect("open sandbox");
                     self.ls = Some(Lockstep::new(sim, seq, Vec::new()));
                     self.awaiting_snapshot = false;
                     return;
@@ -220,7 +226,12 @@ impl RealPeer {
             let compressed = if self.malicious_zip_bomb {
                 // Real miniz_oxide deflate zip-bomb: 8 MiB of zeros -> ~8 KiB compressed!
                 let bomb_raw = vec![0u8; 8 * 1024 * 1024];
-                let z = encode_deflate(&bomb_raw);
+                // Wrap the raw deflate fixture in zlib. Adler-32 of N zeros has
+                // low half 1 and high half N modulo 65521.
+                let mut z = vec![0x78, 0xda];
+                z.extend(content::pixel::encode_deflate(&bomb_raw));
+                let checksum = ((bomb_raw.len() as u32 % 65521) << 16) | 1;
+                z.extend_from_slice(&checksum.to_be_bytes());
                 assert!(
                     z.len() < 32 * 1024,
                     "zip-bomb should easily fit under 1 MiB wire cap (got {} B)",
@@ -228,8 +239,7 @@ impl RealPeer {
                 );
                 z
             } else {
-                let raw = sim_clone.snapshot();
-                let z = encode_deflate(&raw);
+                let z = snapshot::encode_open(&sim_clone, self.level).expect("encode donor");
                 assert!(
                     z.len() <= MAX_SNAPSHOT_COMPRESSED_BYTES,
                     "compressed S-map snapshot {} B must fit <= 1 MiB",
@@ -295,6 +305,11 @@ fn deliver_all(room: &mut RoomCore, peers: &mut [RealPeer], now: u64, initial: V
 
 #[test]
 fn real_sim_open_session_donor_snapshot_zip_bomb_failover_and_book_swap_converge_bit_for_bit() {
+    assert_eq!(
+        snapshot::MAX_COMPRESSED_BYTES,
+        MAX_SNAPSHOT_COMPRESSED_BYTES
+    );
+    assert_eq!(snapshot::MAX_RAW_BYTES, MAX_SNAPSHOT_RAW_BYTES);
     let (tables, books) = harness::play::content().expect("builtin content");
     assert!(books.len() >= 2, "need at least 2 shipped spellbooks");
     let levels = content::builtin::levels().expect("builtin levels");
