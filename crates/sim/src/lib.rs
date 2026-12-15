@@ -50,6 +50,8 @@ pub use input::{
     Act, MAX_LIVE_STROKES, STROKE_MAX_INK, STROKE_MAX_PTS, STROKE_MAX_RADIUS, SandboxOp, Stroke,
     TickInput, buttons,
 };
+#[cfg(feature = "profile")]
+pub use sim::PROFILE_PHASES;
 pub use sim::{
     CellViolation, DirtyRect, LIVE_CELL_BUDGET, PlannedStroke, RespawnSpot, Sim, fixture,
     plan_stroke, spell_blast_radius, spell_shot_counts,

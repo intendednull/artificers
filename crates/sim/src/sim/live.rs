@@ -484,6 +484,8 @@ impl Sim {
         }
 
         self.stats = crate::TickStats::default();
+        #[cfg(feature = "profile")]
+        self.prof_start();
         self.announce_live(out);
 
         let kind = self
@@ -524,13 +526,23 @@ impl Sim {
             }
         }
 
+        #[cfg(feature = "profile")]
+        self.prof_mark(0);
         // 2. Step artificers simultaneously + live hover recharge.
         self.step_artificers_multi(&intents, out);
+        #[cfg(feature = "profile")]
+        self.prof_mark(1);
         self.step_live_hover();
+        #[cfg(feature = "profile")]
+        self.prof_mark(7);
 
         // 3. Step bodies; 4. Run effects; 5. Budgeted CA; 6. Contact.
         self.step_bodies(out);
+        #[cfg(feature = "profile")]
+        self.prof_mark(2);
         self.run_effects(out);
+        #[cfg(feature = "profile")]
+        self.prof_mark(3);
         let (cursor, budget) = self
             .state
             .live
@@ -540,7 +552,11 @@ impl Sim {
         if let Some(live) = &mut self.state.live {
             live.ca_cursor = next_cursor;
         }
+        #[cfg(feature = "profile")]
+        self.prof_mark(4);
         self.contact_artificers(out);
+        #[cfg(feature = "profile")]
+        self.prof_mark(5);
 
         // 7. Timers, 120-tick status DoT / contact cap reset, immediate deaths / respawns, SD, win.
         self.step_live_timers(out);
@@ -555,9 +571,13 @@ impl Sim {
                 self.step_open_sandbox_respawns(out);
             }
         }
+        #[cfg(feature = "profile")]
+        self.prof_mark(6);
 
         self.state.turn.ticks_in_phase = self.state.turn.ticks_in_phase.saturating_add(1);
         self.state.tick = self.state.tick.wrapping_add(1);
+        #[cfg(feature = "profile")]
+        self.prof_end();
     }
 
     fn announce_live(&mut self, out: &mut Vec<SimEvent>) {

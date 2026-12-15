@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::Sim;
 use super::ca::cell_rng;
 use crate::rng::mix64;
-use crate::trig::Q14;
+use crate::trig::{Q14, isqrt};
 use crate::{ARTIFICER_H, ARTIFICER_W, MatId, Phase, Px, SimEvent, StampKind};
 
 /// Minimum INV-6 guard margin around any living Artificer's hitbox for Solid `Fill` / `Transmute`.
@@ -319,11 +319,13 @@ impl Sim {
                 let (y0, y1) = ((cy - rad).max(0), (cy + rad).min(gh - 1));
                 for y in y0..=y1 {
                     let dy = i64::from(y - cy);
-                    for x in x0..=x1 {
-                        let dx = i64::from(x - cx);
-                        if dx * dx + dy * dy <= r2 {
-                            self.stamp_cell(x as u16, y as u16, rule, 0, key);
-                        }
+                    let rem = r2 - dy * dy;
+                    if rem < 0 {
+                        continue;
+                    }
+                    let lim = isqrt(rem as u64) as i32;
+                    for x in (cx - lim).max(x0)..=(cx + lim).min(x1) {
+                        self.stamp_cell(x as u16, y as u16, rule, 0, key);
                     }
                 }
             }
@@ -335,9 +337,14 @@ impl Sim {
                 let (y0, y1) = ((cy - rad).max(0), (cy + rad).min(gh - 1));
                 for y in y0..=y1 {
                     let ry = i64::from(y - cy);
-                    for x in x0..=x1 {
+                    let rem = r2 - ry * ry;
+                    if rem < 0 {
+                        continue;
+                    }
+                    let lim = isqrt(rem as u64) as i32;
+                    for x in (cx - lim).max(x0)..=(cx + lim).min(x1) {
                         let rx = i64::from(x - cx);
-                        if rx * rx + ry * ry <= r2 && rx * ux + ry * uy <= 0 {
+                        if rx * ux + ry * uy <= 0 {
                             self.stamp_cell(x as u16, y as u16, rule, 0, key);
                         }
                     }
@@ -357,10 +364,18 @@ impl Sim {
                 let (y0, y1) = ((cy - ro).max(0), (cy + ro).min(gh - 1));
                 for y in y0..=y1 {
                     let dy = i64::from(y - cy);
-                    for x in x0..=x1 {
+                    let rem = ro2 - dy * dy;
+                    if rem < 0 {
+                        continue;
+                    }
+                    let lim = isqrt(rem as u64) as i32;
+                    for x in (cx - lim).max(x0)..=(cx + lim).min(x1) {
+                        if ri == 0 {
+                            self.stamp_cell(x as u16, y as u16, rule, 0, key);
+                            continue;
+                        }
                         let dx = i64::from(x - cx);
-                        let d2 = dx * dx + dy * dy;
-                        if d2 <= ro2 && (ri == 0 || d2 > ri2) {
+                        if dx * dx + dy * dy > ri2 {
                             self.stamp_cell(x as u16, y as u16, rule, 0, key);
                         }
                     }

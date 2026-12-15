@@ -122,9 +122,10 @@ benchmarks (correctness is covered by CA fixtures and golden replays).
 2. **Chaos browser runs / real-device mobile** — `scripts/perf-render.mjs` automates the client
    BENCH scenes in native headless and browser SwiftShader; `scripts/perf-chaos.mjs` (Ultimates,
    draw counts, F9 report) and real-device mobile F9 reports remain manual by design.
-3. **Exact per-system breakdown inside a tick** — callgrind gives deterministic function-level
-   `Ir`; per-phase wall-clock timers inside `sim` are deliberately not added (integer-only,
-   no clocks in `sim`). Harness could time phases only via a profiling hook if needed.
+3. **Per-system tick breakdown** — now measured natively and in wasm via the non-default
+   `profile` feature (`docs/perf/breakdown.md`); `sim` stays integer-only with a harness clock
+   callback, compiled out unless enabled. Fine-grained reaction/movement timing inside CA still
+   relies on callgrind function/line attribution.
 4. **`DECAL` / tombstone rendering** — correctness covered, not a perf scenario.
 5. **Browser matrix on real GPUs** — SwiftShader deltas only; `--gpu`/real-device runs remain
    operator-driven.

@@ -54,6 +54,18 @@ Branch: `perf/deepseek-sim` (PR #2, not merged). Last updated 2026-12-15.
    all hashes identical), full CI + ui-walk green on final code, docs updated, PR #2 updated,
    Fly resources torn down, final report sent.
 
+## Phase 4 — in progress (structural pass)
+1. Per-system tick breakdown: added non-default `profile` feature on `sim`/`harness` (harness
+   clock callback, `Sim` phase totals; compiled out by default) and measured native + wasm for
+   all 14 scenarios S in `docs/perf/breakdown.md`. CA 62–99% everywhere; effects up to 16%
+   (alchemy/volley/runes), bodies/pen up to 37% paint / 21% runes / 15% alchemy.
+2. Structural attempt: `stamp` Disc/HalfDisc/Ring row clipping with `isqrt` (exact same cell
+   order) — callgrind paint total Ir 724.4M→673.1M (−7.1%), stamp 140.4M→89.1M (−36.5%);
+   Sprite ab vs phase-2 baseline: paint −13.6%, dig −5.3%, runes −2.1% (6 runs/side).
+   Rejected: ca_scan incremental-index loops (+10.7% flood Ir), update Air-first reorder (+0.1%),
+   conduct rewrite (neutral).
+3. Next: full CI + ui-walk on final code, commit/push/update PR #2, tear down Fly, final report.
+
 ## Current tooling notes / gotchas
 - Fly: `--json` must come before `--` on `compute exec`; long shell loops work via `compute exec`
   or a pushed script, not raw `compute run` commands.

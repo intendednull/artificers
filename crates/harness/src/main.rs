@@ -119,6 +119,37 @@ fn main() -> ExitCode {
                         let dims = size.unwrap_or((harness::arena::W, harness::arena::H));
                         if json {
                             let min_us = r.samples_us.iter().copied().min().unwrap_or(0);
+                            let profile = match r.profile_totals_ns {
+                                Some(totals) => {
+                                    let names = [
+                                        "input",
+                                        "artificers",
+                                        "bodies",
+                                        "effects",
+                                        "ca",
+                                        "contact",
+                                        "turn",
+                                        "other",
+                                    ];
+                                    let n = r.profile_ticks.max(1) as f64;
+                                    let mut totals_ns = serde_json::Map::new();
+                                    let mut mean_us = serde_json::Map::new();
+                                    for (name, ns) in names.iter().zip(totals.iter()) {
+                                        totals_ns.insert((*name).into(), serde_json::json!(ns));
+                                        let us = *ns as f64 / n / 1000.0;
+                                        mean_us.insert(
+                                            (*name).into(),
+                                            serde_json::json!((us * 100.0).round() / 100.0),
+                                        );
+                                    }
+                                    serde_json::json!({
+                                        "ticks": r.profile_ticks,
+                                        "totals_ns": totals_ns,
+                                        "mean_us": mean_us,
+                                    })
+                                }
+                                None => serde_json::Value::Null,
+                            };
                             let out = serde_json::json!({
                                 "schema": "artificers.bench.v1",
                                 "scene": scene.name(),
@@ -147,6 +178,7 @@ fn main() -> ExitCode {
                                 "bodies": { "mean": r.mean_bodies, "max": r.max_bodies },
                                 "effects_queued": { "mean": r.mean_effects, "max": r.max_effects },
                                 "final_hash": format!("{:016x}", r.final_hash),
+                                "profile": profile,
                             });
                             println!("{out}");
                         } else {

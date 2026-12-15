@@ -84,6 +84,18 @@ cargo build -p harness --bin artificers-cli --locked
 ./target/debug/artificers-cli bench --scene volley --size L --seed 1 --warmup 60 --ticks 300 --json
 ```
 
+Per-system tick breakdown (input, artificers, bodies, effects, ca, contact, turn, other) is
+available in the JSON `profile` field when built with the non-default `profile` feature:
+
+```sh
+cargo build -p harness --bin artificers-cli --features profile --locked
+./target/debug/artificers-cli bench --scene flood --size S --seed 1 --warmup 60 --ticks 300 --json
+# same with --target wasm32-wasip1 under wasmtime; see docs/perf/breakdown.md
+```
+
+The profiler uses a harness-supplied clock callback; `sim` remains integer-only and has no
+`std::time`. Without the feature the JSON `profile` field is null and there is no overhead.
+
 WASM (`wasm32-wasip1` under `wasmtime`) uses the same CLI and scenarios:
 
 ```sh

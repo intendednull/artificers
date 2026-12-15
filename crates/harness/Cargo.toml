@@ -13,6 +13,8 @@ path = "src/main.rs"
 
 [features]
 default = []
+# Enables sim tick phase timing (perf breakdown; uses a harness clock callback).
+profile = ["sim/profile"]
 # Headless lockstep client in a live relay room (`artificers-cli join`).
 online = ["dep:net", "net/wss"]
 # OpenAI-compatible chat-completions seat adapter.

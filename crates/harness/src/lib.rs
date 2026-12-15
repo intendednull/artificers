@@ -88,6 +88,17 @@ pub struct BenchReport {
     pub final_hash: u64,
     /// `Tables::content_hash` of the tables the scenario ran on.
     pub content_hash: u64,
+    /// Per-phase tick timing totals (nanoseconds) when built with `--features profile`.
+    pub profile_totals_ns: Option<[u64; 8]>,
+    pub profile_ticks: u32,
+}
+
+#[cfg(feature = "profile")]
+fn profile_clock() -> u64 {
+    use std::sync::OnceLock;
+    use std::time::Instant;
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_nanos() as u64
 }
 
 /// Runs `warmup` untimed ticks, then times `ticks` ticks of the 512×288 arena `scene` using the
@@ -620,6 +631,10 @@ pub fn bench_sized(
     let (mut effect_sum, mut effect_max) = (0u64, 0u32);
     let total = warmup.saturating_add(ticks.max(1));
     for t in 0..total {
+        #[cfg(feature = "profile")]
+        if t == warmup {
+            sim.set_profiler(Some(profile_clock));
+        }
         if spell {
             bench_inputs(scene, seed, t, w, h, &mut inputs);
         }
@@ -644,6 +659,10 @@ pub fn bench_sized(
             effect_max = effect_max.max(e);
         }
     }
+    #[cfg(feature = "profile")]
+    let (profile_totals_ns, profile_ticks) = (Some(sim.profile_totals()), sim.profile_ticks());
+    #[cfg(not(feature = "profile"))]
+    let (profile_totals_ns, profile_ticks) = (None, 0);
     let final_hash = sim.state_hash();
     let content_hash = sim.tables().content_hash;
     let n = times.len() as u64;
@@ -668,6 +687,8 @@ pub fn bench_sized(
         max_effects: effect_max,
         final_hash,
         content_hash,
+        profile_totals_ns,
+        profile_ticks,
     })
 }
 
