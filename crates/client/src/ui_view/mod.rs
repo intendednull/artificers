@@ -125,6 +125,7 @@ fn setup(
         // (UA §3.4 C, handoff i2b §Phase 2); otherwise auto-rejoin a stored relay seat if present.
         if let Some(invite) = crate::p2p_link::url_p2p_invite() {
             core::with(|c| {
+                c.act(UiAction::Click(ui::ids::BTN_HUB_SIMULATOR.id()));
                 c.act(UiAction::Click(ui::ids::BTN_TITLE_JOIN_ROOM.id()));
                 c.act(UiAction::Click(ui::ids::BTN_JOIN_P2P_JOIN.id()));
                 c.act(UiAction::Type {
@@ -346,7 +347,7 @@ fn sync(
             me: model.party_member_id(),
             follow_remaining_ms: model.party_follow_remaining_ms(),
         };
-        let key = view::structure_key(
+        let mut key = view::structure_key(
             &snap,
             behind.as_ref(),
             c.focus.as_ref(),
@@ -364,6 +365,23 @@ fn sync(
             match_over,
             sudden_death,
         );
+        if snap.active_screen.as_str() == "screen.title" {
+            use std::fmt::Write;
+            key.push(if c.hub.active && !c.hub.lab_loaded {
+                'f'
+            } else {
+                'v'
+            });
+            let _ = write!(
+                key,
+                "|lab:{:?}:{}:{}x{}:{}",
+                c.hub.nearest,
+                c.hub.moved,
+                window.width(),
+                window.height(),
+                scale.0
+            );
+        }
         if key == synced.key && !new_image && !roots.is_empty() {
             for mut image in &mut blueprints {
                 if image.rect != canvases.level_region {
@@ -393,6 +411,8 @@ fn sync(
         }
         let options = |id: &QaId| model.options(id);
         let ctx = BuildCtx {
+            hub: c.hub,
+            scale: scale.0,
             theme: &theme,
             combo: model.combo(),
             opening: view::LobbyGuide::load(model, &theme),

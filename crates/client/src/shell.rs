@@ -424,6 +424,7 @@ mod web {
             crate::ui_view::core::with(|c| {
                 let snap = c.shell.snapshot();
                 if snap.active_screen.as_str() == "screen.title" && snap.open_modals.is_empty() {
+                    c.act(UiAction::Click(ui::ids::BTN_HUB_SIMULATOR.id()));
                     c.act(UiAction::Click(ui::ids::BTN_TITLE_JOIN_ROOM.id()));
                     c.act(UiAction::Type {
                         id: ui::ids::INPUT_JOIN_ROOM_CODE.id(),

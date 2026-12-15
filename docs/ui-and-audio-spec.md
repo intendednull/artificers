@@ -176,7 +176,7 @@ Every interactive screen, tab, modal, button, input, hold pad, and HUD state exp
 ### 3.2 Global Navigation & Modal State Machine
 ```mermaid
 flowchart TD
-    TITLE["screen.title<br/>(Runebreak Main Menu)"]
+    TITLE["screen.title<br/>(Artificer Lab)"]
     QUICK["screen.lobby_room<br/>(Quick Duel / Auto-Match)"]
     CREATE["modal.lobby_create<br/>(Create Room)"]
     JOIN["modal.lobby_join<br/>(Join Room)"]
@@ -218,18 +218,33 @@ flowchart TD
 
 ---
 
-### 3.3 Screen 1 — `screen.title` (Main Menu — Entering the Simulator)
-**Visual Layout:** Live ambient twilight-ruins simulation backdrop (drifting cyan rune motes, distant monoliths, soft mist). Left-aligned Play-First navigation rail: **Tier 1 (Play)** (`Quick Duel`, `Create Room`, `Join Room`) above a hairline divider and **Tier 2 (Workshop)** (`Spellcraft`, `World Canvas`, `Wardrobe`, `Trial Lab`), tagline **`ancient runes · chaotic trials`**. Top-right Settings + Mute; bottom-right Artificer profile pill.
+### 3.3 Screen 1 — Artificer Lab (`screen.title`)
+
+The walkable workshop takes the place of the old home menu. The QA bridge
+keeps the original screen and launch IDs. The player starts beside the
+Simulator. A and D move, W hovers, and E uses a station within 32 cells.
+A tap or click anywhere on the station also opens it. Hold and release to
+cast into the sand pit. The bottom dock and the Escape shortcuts work
+independently of the world renderer. Use `?lab=ui` to exercise that fallback.
+
+The room uses [original pixel art](../crates/client/src/hub/art.rs) and
+the bundled menu music. Practice uses the exploration playlist. Editing
+a spell or outfit never equips an unsaved draft.
 
 | Semantic ID (`UiQaId`) | Role | Shortcut | Action / Transition | Edge / Error State |
 | :--- | :--- | :---: | :--- | :--- |
+| `station.hub.simulator`, `btn.hub.simulator` | Buttons | E at portal | `modal.hub_simulator` offers Quick Duel, Practice, Create Room and Join Room | `readout.sim.loadout` identifies the practice book |
+| `station.hub.crafting`, `station.hub.customize`, `station.hub.worlds` | Buttons | E nearby | Runic Anvil, Arcane Mirror and World Table open the three editors | Direct tap also works at a distance |
+| `dock.hub.quick` | Panel | — | Jump directly to Quick Duel, the Simulator or an editor | Visible without terrain |
+| `btn.hub.menu` | Button | Esc | `modal.hub_menu` repeats the shortcuts and offers `btn.hub.reset_lab` | Refreshes the workshop without changing saved data |
+| `btn.hub.back` | Button | Esc | Returns from either panel | No room created |
 | `btn.title.quick_duel` | Button (Primary) | `Enter` | Launches **Local 1v1 Quick Duel** (`vs Bot`) | Always available offline |
 | `btn.title.create_room` | Button | `C` | Opens `modal.lobby_create` (Fly Relay primary; browser P2P fallback) | On Native: checks `<origin>/version.json` first (`modal.version_mismatch` on skew) |
 | `btn.title.join_room` | Button | `J` | Opens `modal.lobby_join` (6-char room code or `?room=` link; browser P2P fallback) | Same Native version check |
 | `btn.title.spellcraft` | Button | `F` | Navigates to `screen.spellcraft` | Always available offline |
-| `btn.title.world_canvas` | Button | `W` | Navigates to `screen.world_canvas` (`panel.mobile.editor_gate` on `CompactTouch`) | Always available offline |
+| `btn.title.world_canvas` | Button | `B` | Navigates to `screen.world_canvas` (`panel.mobile.editor_gate` on `CompactTouch`) | Always available offline |
 | `btn.title.wardrobe` | Button | `P` | Navigates to `screen.pixel_wardrobe` (`panel.mobile.editor_gate` on `CompactTouch`) | Always available offline |
-| `btn.title.sandbox` | Button | `L` | Launches `screen.match_hud` in **Trial Lab** (Sandbox) | Always available offline |
+| `btn.title.sandbox` | Button | `L` | Enters real-time **Practice** from the Simulator | Always available offline |
 | `btn.title.settings` | Button | `,` | Opens `modal.settings` | — |
 | `btn.title.quit` | Button (Native only) | — | Flushes pending writes and exits desktop app (`native-spec.md` §6; absent on Web) | — |
 | `btn.global.mute` | Toggle | `M` | Toggles global audio mute across all screens | Updates `muted` / `unmuted` |
@@ -237,7 +252,7 @@ flowchart TD
 
 ---
 
-### 3.4 Screen 2 — Multiplayer Modals & `screen.lobby_room`
+### 3.4 Screen 2 — Multiplayer and Match Setup (`screen.lobby_room`)
 
 #### A. `modal.lobby_create` & `modal.lobby_join`
 | Modal | Semantic ID | Role | Action / Transition | Edge / Error State |

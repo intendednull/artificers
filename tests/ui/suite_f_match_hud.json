@@ -208,7 +208,7 @@
     {"do": "key", "key": "Escape"},
     {"expect": {"screen": "screen.match_hud"}},
     {"do": "key", "key": "Escape"},
-    {"expect": {"node": "btn.pause.forfeit", "label_contains": "Exit"}},
+    {"expect": {"node": "btn.pause.forfeit", "label_contains": "Back to Lab"}},
     {"do": "click", "id": "btn.pause.forfeit"},
     {"expect": {"screen": "screen.title", "modals": [], "no_leaks": true}}
   ]

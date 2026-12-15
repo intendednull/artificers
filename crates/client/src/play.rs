@@ -4507,10 +4507,12 @@ mod tests {
         const PRIVACY: &str = "Share P2P codes only with people you trust — codes and direct play reveal your IP address.";
         // Stub mode: verify modal.p2p_join, modal.p2p_host privacy copy and host-tab visibility hint.
         let mut c = Core::with_mode(Mode::Stub);
+        click(&mut c, "btn.hub.simulator");
         click(&mut c, "btn.title.join_room");
         click(&mut c, "btn.join.p2p_join");
         assert_eq!(val(&c, "modal.p2p_join").as_deref(), Some(PRIVACY));
         click(&mut c, "btn.p2p.cancel");
+        click(&mut c, "btn.hub.simulator");
         click(&mut c, "btn.title.create_room");
         click(&mut c, "btn.create.p2p_host");
         assert_eq!(val(&c, "modal.p2p_host").as_deref(), Some(PRIVACY));
@@ -4524,6 +4526,7 @@ mod tests {
         // Real mode: a P2P guest session whose host closes the link fails with Failure::HostLeft
         // and lands on screen.title with toast.lobby.host_left.
         let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "btn.hub.simulator");
         click(&mut c, "btn.title.join_room");
         click(&mut c, "btn.join.p2p_join");
         let mut host = RoomHost::new(
@@ -4654,6 +4657,7 @@ mod tests {
     fn painted_skin_reaches_trial_lab() {
         let mut c = Core::with_mode(Mode::Real);
         paint_robe(&mut c, "btn.title.wardrobe");
+        click(&mut c, "btn.hub.simulator");
         click(&mut c, "btn.title.sandbox");
         c.tick(32);
         with_net(|n| {
@@ -4997,7 +5001,7 @@ mod tests {
             "unexpected post-match highlight: {hl:?}"
         );
         // QM-8: "Forfeited — match continues without you" disables Rematch and labels Main Menu
-        // "Return to Title", so clicking Rematch never drops Host into a dead zombie lobby.
+        // "Return to Lab", so clicking Rematch never drops Host into a dead zombie lobby.
         {
             let snap = c.shell.snapshot();
             let rematch_btn = &snap.nodes[&QaId::parse("btn.post.rematch").unwrap()];
@@ -5006,7 +5010,7 @@ mod tests {
                 "Rematch must be disabled after continuing-match forfeit: {rematch_btn:?}"
             );
             let menu_btn = &snap.nodes[&QaId::parse("btn.post.main_menu").unwrap()];
-            assert_eq!(menu_btn.label, "Return to Title");
+            assert_eq!(menu_btn.label, "Return to Lab");
         }
         click(&mut c, "btn.post.rematch");
         c.tick(16);
@@ -5488,6 +5492,7 @@ mod tests {
         assert_eq!(screen(&c), "screen.title");
 
         // Enter Trial Lab: starts real-time (`TurnPhase::Sandbox`), no_cooldowns = true, active book.
+        click(&mut c, "btn.hub.simulator");
         click(&mut c, "btn.title.sandbox");
         c.tick(32);
         assert_eq!(screen(&c), "screen.match_hud");
@@ -5596,6 +5601,7 @@ mod tests {
     #[test]
     fn trial_lab_cooldown_preview_auto_refreshes_and_respawns_on_death() {
         let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "btn.hub.simulator");
         click(&mut c, "btn.title.sandbox");
         c.tick(32);
         assert!(match_running());
@@ -6442,6 +6448,7 @@ mod tests {
         assert_eq!(screen(&c), "screen.title");
 
         // Enter Trial Lab (`Link::Sandbox`).
+        click(&mut c, "btn.hub.simulator");
         click(&mut c, "btn.title.sandbox");
         c.tick(32);
         assert_eq!(screen(&c), "screen.match_hud");

@@ -268,6 +268,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let feat = u32(params.misc.z);
     let cam = vec2(view.world_position.x, -view.world_position.y);
 
+    let c = textureLoad(cells, p, 0);
+    let m = c.r;
+    // A workshop has real layers behind the terrain. Other maps have
+    // their procedural sky baked into the cell material as before.
+    if m == 0u && params.misc.w > 0.5 { discard; }
     var back = params.zenith.rgb;
     if (feat & FEAT_BACKDROP) != 0u {
         back = backdrop(q, cam, sizef, t);
@@ -275,8 +280,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         back = mix(params.zenith.rgb, params.horizon.rgb, q.y / sizef.y);
     }
 
-    let c = textureLoad(cells, p, 0);
-    let m = c.r;
     if m == 0u {
         return vec4(back, 1.0);
     }

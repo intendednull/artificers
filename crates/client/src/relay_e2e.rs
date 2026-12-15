@@ -212,6 +212,7 @@ fn client(conns: &Sender<Chan>) -> (Core, Arc<Mutex<Option<Arc<AtomicBool>>>>) {
 }
 
 fn create_room(c: &mut Core, name: &str) {
+    click(c, "btn.hub.simulator");
     click(c, "btn.title.create_room");
     typ(c, "input.create.player_name", name);
     click(c, "btn.create.confirm");
@@ -231,6 +232,7 @@ fn create_room(c: &mut Core, name: &str) {
 }
 
 fn join_room(c: &mut Core, name: &str) {
+    click(c, "btn.hub.simulator");
     click(c, "btn.title.join_room");
     typ(c, "input.join.player_name", name);
     typ(c, "input.join.room_code", CODE);
@@ -464,6 +466,7 @@ fn relay_join_errors_kick_and_llm_slot() {
     let guest = thread::spawn(move || {
         let (mut c, _) = client(&guest_conns);
         // A code the relay does not have.
+        click(&mut c, "btn.hub.simulator");
         click(&mut c, "btn.title.join_room");
         typ(&mut c, "input.join.player_name", "Hecate");
         typ(&mut c, "input.join.room_code", "ZZZZZZ");
@@ -716,6 +719,7 @@ fn relay_rematch_opens_fresh_joinable_room_not_zombie_lobby() {
             created: None,
         }));
         let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "btn.hub.simulator");
         click(&mut c, "btn.title.create_room");
         typ(&mut c, "input.create.player_name", "Morgana");
         click(&mut c, "btn.create.confirm");
@@ -792,6 +796,7 @@ fn relay_rematch_opens_fresh_joinable_room_not_zombie_lobby() {
         }));
         let mut c = Core::with_mode(Mode::Real);
         thread::sleep(Duration::from_millis(150));
+        click(&mut c, "btn.hub.simulator");
         click(&mut c, "btn.title.join_room");
         typ(&mut c, "input.join.player_name", "Hecate");
         typ(&mut c, "input.join.room_code", "RMCH01");
@@ -820,6 +825,7 @@ fn relay_rematch_opens_fresh_joinable_room_not_zombie_lobby() {
         c.tick(16);
         assert_eq!(screen(&c), "screen.title");
         let new_code = r2_open_rx.recv_timeout(Duration::from_secs(15)).unwrap();
+        click(&mut c, "btn.hub.simulator");
         click(&mut c, "btn.title.join_room");
         typ(&mut c, "input.join.player_name", "Hecate");
         typ(&mut c, "input.join.room_code", &new_code);
@@ -913,6 +919,7 @@ fn two_clients_load_and_play_custom_world_canvas_map_over_relay() {
         assert_eq!(screen(&c), "screen.title");
 
         // Create Relay room: newly saved Custom Map 1 auto-equips and uploads to the room.
+        click(&mut c, "btn.hub.simulator");
         click(&mut c, "btn.title.create_room");
         typ(&mut c, "input.create.player_name", "Alice");
         click(&mut c, "btn.create.confirm");

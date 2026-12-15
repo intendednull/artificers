@@ -253,6 +253,7 @@ struct SpriteArt {
     artificers: Vec<[Handle<Image>; POSE_COUNT]>,
     staff: Handle<Image>,
     match_generation: u64,
+    lab_generation: u64,
     painted: Vec<Option<PaintedArt>>,
     tip: Handle<Image>,
     pip: Handle<Image>,
@@ -1120,6 +1121,7 @@ fn make_art(
         artificers,
         staff: images.add(staff_image()),
         match_generation: 0,
+        lab_generation: 0,
         painted: Vec::new(),
         tip: images.add(image(2, 2, [255u8; 4].repeat(4))),
         pip: images.add(pip_image()),
@@ -1135,6 +1137,7 @@ fn make_art(
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct ArtSyncRes<'w> {
+    lab: Option<Res<'w, crate::hub::Lab>>,
     cfg: Res<'w, crate::config::Config>,
     data: Res<'w, GameData>,
     clock: Res<'w, SimClock>,
@@ -1307,7 +1310,10 @@ fn sync_artificers(
     let want_outline = cfg.fx.outline_width.clamp(1, 2);
     let want_cb = cfg.fx.colorblind.min(3);
     let settings_changed = art.outline_width != want_outline || art.colorblind != want_cb;
-    let changed_world = art.match_generation != actors.match_generation;
+    let lab = res.lab.as_deref().filter(|l| l.active());
+    let lab_generation = lab.map_or(0, |l| l.state.resets);
+    let changed_world =
+        art.match_generation != actors.match_generation || art.lab_generation != lab_generation;
     if settings_changed || changed_world {
         let hexes =
             crate::palette::colorblind_player_hexes(&data.present.render.player_colors, want_cb);
@@ -1315,19 +1321,24 @@ fn sync_artificers(
             art.artificers = bake_artificers(&hexes, want_outline, images);
         }
         art.match_generation = actors.match_generation;
-        let baked =
+        let mut baked =
             |skins: &[Option<content::Skin>]| bake_painted(skins, &hexes, want_outline, images);
-        art.painted = crate::replay::with_skins(actors.match_generation, baked)
-            .or_else(|| {
-                crate::play::with_net(|n| {
-                    if n.generation == actors.match_generation && n.generation != 0 {
-                        bake_painted(&n.skins, &hexes, want_outline, images)
-                    } else {
-                        Vec::new()
-                    }
+        art.lab_generation = lab_generation;
+        art.painted = if let Some(lab) = lab {
+            baked(std::slice::from_ref(&lab.skin))
+        } else {
+            crate::replay::with_skins(actors.match_generation, baked)
+                .or_else(|| {
+                    crate::play::with_net(|n| {
+                        if n.generation == actors.match_generation && n.generation != 0 {
+                            bake_painted(&n.skins, &hexes, want_outline, images)
+                        } else {
+                            Vec::new()
+                        }
+                    })
                 })
-            })
-            .unwrap_or_default();
+                .unwrap_or_default()
+        };
         art.player_colors = hexes.iter().map(|c| crate::palette::hex_color(c)).collect();
         art.outline_width = want_outline;
         art.colorblind = want_cb;
@@ -2024,6 +2035,7 @@ mod tests {
             ui::model::keys::SKIN,
             &ui::docs::SkinDoc::preset(1).to_bytes(),
         );
+        shell.act(ui::UiAction::Click(ui::ids::BTN_HUB_SIMULATOR.id()));
         shell.act(ui::UiAction::Click(
             ui::QaId::parse("btn.title.sandbox").unwrap(),
         ));

@@ -79,6 +79,25 @@ let manifest = null;
 let manifestState = 'loading'; // 'loading' | 'ready' | 'failed'
 let streamFallback = false;
 let desiredSlot = null;
+let sceneSlot = null;
+let inPractice = false;
+function selectSlot() {
+  const next = inPractice ? 'exploration' : sceneSlot;
+  if (next === desiredSlot) return false;
+  desiredSlot = next;
+  dbg.musicSlot = next;
+  if (manifestState === 'ready' && streamFallback) {
+    streamFallback = false;
+    dbg.musicFallback = false;
+    suppressProceduralBedsAndScore();
+  }
+  return true;
+}
+
+export function audio_practice(active) {
+  inPractice = active;
+  if (selectSlot()) syncMusic();
+}
 let activeDeck = null;   // { slot, track, source, gain, advanceTimer, cleanupTimer }
 let outgoingDeck = null; // { source, gain, cleanupTimer } — at most 1 outgoing during fade
 let preloaded = null;    // { slot, track, buffer } — pre-decoded while suspended / before frame 1
@@ -334,19 +353,10 @@ function apply(c) {
     if (ctx) setBus(c.BusLevel.bus);
   } else if (c.Music) {
     dbg.music = c.Music.state + (c.Music.transpose ? '+' + c.Music.transpose : '');
-    const slot = Object.prototype.hasOwnProperty.call(SLOT_BY_STATE, c.Music.state)
+    sceneSlot = Object.prototype.hasOwnProperty.call(SLOT_BY_STATE, c.Music.state)
       ? SLOT_BY_STATE[c.Music.state]
       : null;
-    if (slot !== desiredSlot) {
-      desiredSlot = slot;
-      dbg.musicSlot = desiredSlot;
-      if (manifestState === 'ready' && streamFallback) {
-        streamFallback = false;
-        dbg.musicFallback = false;
-        suppressProceduralBedsAndScore();
-      }
-      return true;
-    }
+    return selectSlot();
   }
   return false;
 }

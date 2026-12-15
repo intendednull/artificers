@@ -115,6 +115,8 @@ pub struct Config {
     pub int_scale: bool,
     pub zoom: f32,
     pub local_input: bool,
+    /// Exercise the UI fallback with the workshop simulation and artwork disabled.
+    pub lab_ui_only: bool,
     pub bench: bool,
     pub secs: f32,
     pub headless: bool,
@@ -205,6 +207,7 @@ impl Config {
             int_scale: true,
             zoom: 1.0,
             local_input: true,
+            lab_ui_only: false,
             bench: false,
             secs: 3.0,
             headless: false,
@@ -231,6 +234,7 @@ impl Config {
         let on = |v: &str| v != "0";
         for (k, v) in options() {
             match k.as_str() {
+                "lab" => c.lab_ui_only = v == "ui",
                 "scene" => c.scene = Scene::parse(&v).unwrap_or(c.scene),
                 "seed" => c.seed = v.parse().unwrap_or(c.seed),
                 "upload" => c.upload = UploadMode::parse(&v).unwrap_or(c.upload),

@@ -15,6 +15,7 @@ mod elements;
 mod fonts;
 mod fuse;
 mod game;
+mod hub;
 mod input;
 mod juice;
 mod lifecycle;
@@ -62,6 +63,7 @@ fn main() {
     app.add_plugins((
         anvil::AnvilPlugin,
         game::GamePlugin,
+        hub::LabPlugin,
         audio::AudioPlugin,
         play::PlayPlugin,
         party::PartyPlugin,

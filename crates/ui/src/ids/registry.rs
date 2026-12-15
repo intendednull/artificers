@@ -2,6 +2,18 @@
 
 use super::{Family, FamilyId, FixedId};
 
+pub const MODAL_HUB_SIMULATOR: FixedId = FixedId("modal.hub_simulator");
+pub const MODAL_HUB_MENU: FixedId = FixedId("modal.hub_menu");
+pub const STATION_HUB_SIMULATOR: FixedId = FixedId("station.hub.simulator");
+pub const STATION_HUB_CRAFTING: FixedId = FixedId("station.hub.crafting");
+pub const STATION_HUB_CUSTOMIZE: FixedId = FixedId("station.hub.customize");
+pub const STATION_HUB_WORLDS: FixedId = FixedId("station.hub.worlds");
+pub const DOCK_HUB_QUICK: FixedId = FixedId("dock.hub.quick");
+pub const BTN_HUB_SIMULATOR: FixedId = FixedId("btn.hub.simulator");
+pub const BTN_HUB_MENU: FixedId = FixedId("btn.hub.menu");
+pub const BTN_HUB_RESET_LAB: FixedId = FixedId("btn.hub.reset_lab");
+pub const BTN_HUB_BACK: FixedId = FixedId("btn.hub.back");
+pub const READOUT_SIM_LOADOUT: FixedId = FixedId("readout.sim.loadout");
 pub const SCREEN_TITLE: FixedId = FixedId("screen.title");
 pub const SCREEN_LOBBY_ROOM: FixedId = FixedId("screen.lobby_room");
 pub const SCREEN_SPELLCRAFT: FixedId = FixedId("screen.spellcraft");
@@ -600,6 +612,18 @@ pub const LIST_ANVIL_PRESET: FamilyId = FamilyId {
 
 /// Every fixed id, for coverage (UI-2) and lookup.
 pub const FIXED: &[FixedId] = &[
+    MODAL_HUB_SIMULATOR,
+    MODAL_HUB_MENU,
+    STATION_HUB_SIMULATOR,
+    STATION_HUB_CRAFTING,
+    STATION_HUB_CUSTOMIZE,
+    STATION_HUB_WORLDS,
+    DOCK_HUB_QUICK,
+    BTN_HUB_SIMULATOR,
+    BTN_HUB_MENU,
+    BTN_HUB_RESET_LAB,
+    BTN_HUB_BACK,
+    READOUT_SIM_LOADOUT,
     SCREEN_TITLE,
     SCREEN_LOBBY_ROOM,
     SCREEN_SPELLCRAFT,

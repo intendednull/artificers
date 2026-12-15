@@ -74,19 +74,16 @@ Define `LayoutMode::{Desktop, CompactTouch}` (evaluated on startup and `WindowRe
   - Width: `min(580.0, viewport_w - safe_h - 32.0)` CSS px.
   - Max height: `viewport_h - safe_v - 20.0` CSS px, with scrollable body (`Overflow::scroll_y()`) and pinned header + `44 px` footer row so `modal.settings`, `modal.p2p_host`, `modal.p2p_join`, `modal.lobby_join`, and `modal.post_match` never clip on `360 px` height.
 
-### 2.2 Title (`screen.title`)
-- Live occult-noir attract arena stays visible on the right with a subtle left gradient scrim.
-- **Left rail (`width: 344 px`, vertically centered, `safe_left + 12 px`):**
-  - Compact `Brimstroke` wordmark (`32 px`) + `occult noir alchemy duels` (`11 px`) directly above rail.
-  - **Tier 1 (Play):**
-    - Hero brass `Quick Duel` (`vs Bot` right-aligned sublabel, `height: 48 px`, full width).
-    - Side-by-side `Create Room` | `Join Room` (`height: 44 px`, `6 px` gap).
-  - `1 px` `#2B3042` hairline divider.
-  - **Tier 2 (Workshop, 2×2 grid, `height: 44 px` each, `6 px` gap):**
-    - Row 1: `Spellforge` | `Alchemy Lab`
-    - Row 2: `World Canvas` | `Wardrobe` (see §2.6 for map availability and the Wardrobe preview).
-- **Top-right (`safe_right + 12 px`, `top: 8 px`):** `Settings` (`height: 44 px`) + Mute toggle (`44×44 px`, `6 px` gap).
-- **Bottom-right (`safe_right + 12 px`, `bottom: 8 px`):** slim profile badge (`Occultist-1234 · Grimoire 1`, `11 px`, non-interactive).
+### 2.2 Walkable Lab (`screen.title`)
+
+The 512×288 room fits in one view. The four stations sit above a fixed
+44-pixel dock and have at least 56×56 CSS pixels of tap area. Walk by
+dragging on open ground or sky at the left and cast with a pull gesture
+on the right. Touching a station or another UI control takes precedence.
+A tap across the room needs no travel. Quick Duel remains a single tap.
+The Simulator also offers Practice and the create and join flows. More
+opens the same fallback shortcuts as Escape. Party, Replays, Settings,
+sound and guest storage status remain visible.
 
 ### 2.3 Lobby (`screen.lobby_room`) + `?room=CODE` Deep-Link & Web Share API
 - **Top bar (`height: 46 px`, single horizontal row, `6 px` gaps):**

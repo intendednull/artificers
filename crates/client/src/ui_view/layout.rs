@@ -74,7 +74,7 @@ const fn g(pattern: &'static str, region: &'static str) -> Rule {
 /// How a screen's root is painted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backdrop {
-    /// Let the world render show through, under a vignette (title, match).
+    /// The walkable Lab uses the whole world pass.
     World,
     /// Opaque midnight slate (editors, lobby).
     Slate,
@@ -109,6 +109,9 @@ const TITLE: ScreenLayout = ScreenLayout {
         ),
     ],
     rules: &[
+        p("station.hub.", "rail"),
+        p("btn.hub.", "rail"),
+        p("dock.hub.quick", "rail"),
         p("btn.title.quick_duel", "rail"),
         p("btn.title.create_room", "rail"),
         p("btn.title.join_room", "rail"),
@@ -422,6 +425,9 @@ const TITLE_COMPACT: ScreenLayout = ScreenLayout {
         r("corner", [56.0, 88.0, 42.5, -1.0], Flow::Row, false),
     ],
     rules: &[
+        p("station.hub.", "rail"),
+        p("btn.hub.", "rail"),
+        p("dock.hub.quick", "rail"),
         p("btn.title.quick_duel", "rail"),
         p("btn.title.create_room", "rail"),
         p("btn.title.join_room", "rail"),

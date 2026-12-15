@@ -321,6 +321,7 @@ pub(crate) fn read_input(
     rig: Res<CameraRig>,
     actors: Res<Actors>,
     has_ui: Option<Res<crate::ui_view::input::HitList>>,
+    lab: Option<Res<crate::hub::Lab>>,
     paint: Option<Res<crate::paint::PaintState>>,
     mut pointer: ResMut<Pointer>,
     mut input: ResMut<LocalInput>,
@@ -337,9 +338,13 @@ pub(crate) fn read_input(
 
     let mut b = 0;
     let ui_present = has_ui.is_some();
+    let in_lab = lab.as_deref().is_some_and(crate::hub::Lab::active);
     // Keep `input.wand` synced with the HUD dock's selected spell BEFORE reading any cast/slingshot
     // release on this frame so `hud.selected_spell` and `input.wand` are one single source of truth.
-    if ui_present && let Some(w) = crate::ui_view::selected_spell() {
+    if ui_present
+        && !in_lab
+        && let Some(w) = crate::ui_view::selected_spell()
+    {
         input.wand = w;
     }
     let live_human_turn = if actors.match_generation > 0 {
@@ -371,7 +376,7 @@ pub(crate) fn read_input(
             // When `UiViewPlugin` is present, `ui_view::input` already routes spell selection and
             // Swift keys through `UiModel::hud_key` / `hud_mouse` in `PreUpdate`; avoid double-firing
             // Swift or overriding a disabled cooling slot here.
-            if !ui_present {
+            if !ui_present || in_lab {
                 for i in 0..sim::SLOTS as u8 {
                     if let Some(act) = KeyAction::for_spell_slot(i)
                         && action_just_pressed(binds, act, &keys, &mouse)
@@ -383,7 +388,7 @@ pub(crate) fn read_input(
                     input.pending = Some(Act::Swift { power: 100 });
                 }
             }
-            if action_just_pressed(binds, KeyAction::PassTurn, &keys, &mouse) {
+            if !in_lab && action_just_pressed(binds, KeyAction::PassTurn, &keys, &mouse) {
                 input.pending = Some(Act::EndTurn);
             }
             action_just_pressed(binds, KeyAction::CancelOrPan, &keys, &mouse)

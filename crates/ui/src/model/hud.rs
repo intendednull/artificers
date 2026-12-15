@@ -359,7 +359,7 @@ impl UiModel {
 
     fn turn_banner(&self, phase: Option<TurnPhase>, mine: bool) -> String {
         if phase == Some(TurnPhase::Sandbox) {
-            return "Trial Lab".into();
+            return "Practice".into();
         }
         if self.hud.facts.catching_up {
             return "Catching up...".into();
@@ -1026,7 +1026,7 @@ impl UiModel {
         if sandbox {
             v.put(
                 ids::HUD_SANDBOX_TOOLBAR,
-                UiNode::new(Role::Panel, "Trial Lab"),
+                UiNode::new(Role::Panel, "Practice"),
             );
             v.put(
                 ids::TOGGLE_SANDBOX_NO_COOLDOWNS,
@@ -1116,11 +1116,7 @@ impl UiModel {
                     ids::BTN_PAUSE_FORFEIT,
                     UiNode::new(
                         Role::Button,
-                        if h.sandbox {
-                            "Exit Trial Lab"
-                        } else {
-                            "Forfeit"
-                        },
+                        if h.sandbox { "Back to Lab" } else { "Forfeit" },
                     ),
                 );
             }
@@ -1202,9 +1198,9 @@ impl UiModel {
                     UiNode::new(
                         Role::Button,
                         if forfeited_continuing {
-                            "Return to Title"
+                            "Return to Lab"
                         } else {
-                            "Main Menu"
+                            "Back to Lab"
                         },
                     ),
                 );
@@ -1747,13 +1743,14 @@ mod tests {
     fn exit_trial_lab_returns_directly_without_forfeit_modal() {
         let cat = Arc::new(Catalog::stub());
         let mut m = UiModel::new(cat, 1);
+        m.update(UiAction::Click(ids::BTN_HUB_SIMULATOR.id()));
         m.update(UiAction::Click(ids::BTN_TITLE_SANDBOX.id()));
         assert_eq!(m.view().active_screen, ids::SCREEN_MATCH_HUD.id());
 
         m.update(UiAction::Click(ids::BTN_HUD_PAUSE.id()));
         assert_eq!(m.view().open_modals, vec![ids::MODAL_PAUSE.id()]);
 
-        // Clicking "Exit Trial Lab" exits straight to Title without ConfirmForfeit.
+        // Clicking "Back to Lab" exits straight to Title without ConfirmForfeit.
         let eff = m.update(UiAction::Click(ids::BTN_PAUSE_FORFEIT.id()));
         assert!(eff.contains(&crate::UiEffect::LeaveRoom));
         let snap = m.view();
@@ -1766,6 +1763,7 @@ mod tests {
         let cat = Arc::new(Catalog::stub());
         let mut m = UiModel::new(cat, 1);
         m.set_layout(crate::LayoutMode::CompactTouch);
+        m.update(UiAction::Click(ids::BTN_HUB_SIMULATOR.id()));
         m.update(UiAction::Click(ids::BTN_TITLE_JOIN_ROOM.id()));
         m.update(UiAction::Click(ids::BTN_JOIN_PASTE_CODE.id()));
         m.update(UiAction::ClipboardFailed);
@@ -1848,7 +1846,7 @@ mod tests {
         );
 
         // 3. Continuing-match Forfeit (outcome == None): Rematch is disabled and Main Menu reads
-        //    "Return to Title" (QM-8).
+        //    "Return to Lab" (QM-8).
         let mut m = UiModel::new(cat.clone(), 1);
         m.update(UiAction::RoomJoined {
             lobby: Box::new(two_player_lobby()),
@@ -1862,7 +1860,7 @@ mod tests {
         assert!(!snap.nodes[&ids::BTN_POST_REMATCH.id()].enabled);
         assert_eq!(
             snap.nodes[&ids::BTN_POST_MAIN_MENU.id()].label,
-            "Return to Title"
+            "Return to Lab"
         );
         // Clicking the disabled Rematch button does nothing (stays on modal.post_match).
         let eff = m.update(UiAction::Click(ids::BTN_POST_REMATCH.id()));
@@ -1871,6 +1869,7 @@ mod tests {
 
         // 4. P2P Guest completed: Rematch is disabled so guest never lands in a zombie lobby.
         let mut m = UiModel::new(cat, 1);
+        m.update(UiAction::Click(ids::BTN_HUB_SIMULATOR.id()));
         m.update(UiAction::Click(ids::BTN_TITLE_JOIN_ROOM.id()));
         m.update(UiAction::Click(ids::BTN_JOIN_P2P_JOIN.id()));
         m.update(UiAction::RoomJoined {
@@ -1902,6 +1901,7 @@ mod tests {
         m.update(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
         assert_eq!(m.view().active_screen, ids::SCREEN_TITLE.id());
 
+        m.update(UiAction::Click(ids::BTN_HUB_SIMULATOR.id()));
         let effects = m.update(UiAction::Click(ids::BTN_TITLE_SANDBOX.id()));
         let start = effects.iter().find_map(|e| match e {
             crate::UiEffect::StartLocal { start, .. } => Some(start),
@@ -1961,6 +1961,7 @@ mod tests {
     fn trial_lab_roster_normalizes_trial_lab_name_and_material_display_spaces_pascal_case() {
         let cat = Arc::new(Catalog::stub());
         let mut m = UiModel::new(cat, 1);
+        m.update(UiAction::Click(ids::BTN_HUB_SIMULATOR.id()));
         m.update(UiAction::Click(ids::BTN_TITLE_SANDBOX.id()));
         m.update(UiAction::HudFacts(Box::new(HudFacts {
             phase: Some(TurnPhase::Sandbox),
@@ -2105,6 +2106,7 @@ mod tests {
 
         // 1. P2P Host: rematch disabled with clear P2P tooltip, clicking is ignored, Main Menu works.
         let mut host = UiModel::new(cat.clone(), 1);
+        host.update(UiAction::Click(ids::BTN_HUB_SIMULATOR.id()));
         host.update(UiAction::Click(ids::BTN_TITLE_CREATE_ROOM.id()));
         host.update(UiAction::Click(ids::BTN_CREATE_P2P_HOST.id()));
         host.update(UiAction::RoomJoined {
@@ -2133,6 +2135,7 @@ mod tests {
 
         // 2. P2P Guest: rematch disabled with clear P2P tooltip, Main Menu works.
         let mut guest = UiModel::new(cat.clone(), 2);
+        guest.update(UiAction::Click(ids::BTN_HUB_SIMULATOR.id()));
         guest.update(UiAction::Click(ids::BTN_TITLE_JOIN_ROOM.id()));
         guest.update(UiAction::Click(ids::BTN_JOIN_P2P_JOIN.id()));
         guest.update(UiAction::RoomJoined {

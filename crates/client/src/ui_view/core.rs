@@ -125,6 +125,7 @@ impl Default for RuntimeVisuals {
 }
 
 pub struct Core {
+    pub hub: crate::hub::Status,
     pub shell: Shell,
     /// Real services or the stubs (walker `cmd({reset: {real}})`).
     pub mode: Mode,
@@ -200,6 +201,7 @@ impl Core {
         let mut coverage = Coverage::default();
         coverage.observe(&shell.snapshot());
         Core {
+            hub: Default::default(),
             shell,
             mode,
             coverage,
@@ -640,6 +642,7 @@ impl Core {
             .capturing()
             .map(|(act, slot)| json!({ "action": act.id(), "slot": slot }));
         json!({
+            "hub": self.hub.report(),
             "frame": self.frame,
             "synced": self.synced,
             "settled": self.shell.settled(),
@@ -796,9 +799,14 @@ mod tests {
         assert_eq!(c.cues, vec![CUE_PAGE]);
         c.act(UiAction::Click(ui::ids::BTN_CRAFT_SAVE_BACK.id()));
         c.cues.clear();
+        c.act(UiAction::Click(ui::ids::BTN_HUB_SIMULATOR.id()));
         c.act(UiAction::Click(ui::ids::BTN_TITLE_JOIN_ROOM.id()));
         c.act(UiAction::Click(ui::ids::BTN_JOIN_CONFIRM.id()));
-        assert_eq!(c.cues, vec![CUE_CLICK, CUE_ERROR], "empty code is rejected");
+        assert_eq!(
+            c.cues,
+            vec![CUE_CLICK, CUE_CLICK, CUE_ERROR],
+            "Simulator and Join each click, then an empty code is rejected"
+        );
     }
 
     #[test]

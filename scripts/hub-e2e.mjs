@@ -41,7 +41,7 @@ const STATIONS = [
 
 export async function runHubWalk({
   ui, evaluate, synced, click, center, keyEvent, press, touchDispatch, nextFinger, sleep,
-  mobile, W, H, checkpoint, network, safeArea,
+  mobile, W, H, checkpoint, network, safeArea, enterFallback,
 }) {
   const view = () => ui('view');
   const game = () => evaluate('window.__runebreak_game?.state()');
@@ -202,10 +202,27 @@ export async function runHubWalk({
   const practice = await screen('screen.match_hud');
   assert(practice.nodes['toggle.sandbox.no_cooldowns']?.selected, 'Practice cooldowns started enabled');
   assert(!(await view()).hub.active, 'Lab input still active during Practice');
+  const soundtrack = () => evaluate("JSON.parse(window.__brimstroke_audio.snapshot()).musicSlot");
+  await until(soundtrack, slot => slot === 'exploration', 'Practice music');
   await hit('btn.hud.pause');
   await screen('screen.match_hud', 'modal.pause');
   await hit('btn.pause.forfeit');
   await home();
   await until(game, g => g?.running === false, 'Practice to stop');
+  await until(soundtrack, slot => slot === 'menu', 'Lab music');
+  await enterFallback();
+  await until(view, v => v.synced && v.hub?.active && !v.hub.lab_loaded, 'UI fallback', 30000);
+  await screen(HOME);
+  await press('Escape');
+  await screen(HOME, MENU);
+  await hit('btn.title.spellcraft');
+  await screen('screen.spellcraft');
+  await hit('btn.craft.cancel');
+  await screen(HOME);
+  await hit('btn.title.quick_duel');
+  await until(() => ui('snapshot'), s => s.active_screen === 'screen.lobby_room', 'fallback Quick Duel');
+  await hit('btn.lobby.leave');
+  await screen(HOME);
+  console.log('hub: dock and Escape panel work with Lab drawing disabled');
   network.check();
 }

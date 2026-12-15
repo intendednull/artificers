@@ -298,6 +298,7 @@ fn tick_world(
     data: Res<GameData>,
     mut clock: ResMut<SimClock>,
     mut source: ResMut<WorldSource>,
+    mut lab: Option<ResMut<crate::hub::Lab>>,
     mut input: ResMut<LocalInput>,
     mut feed: ResMut<CellFeed>,
     mut cues: MessageWriter<crate::audio::AudioCue>,
@@ -311,7 +312,14 @@ fn tick_world(
     let dt = time.delta_secs();
     clock.hold = (clock.hold - dt).max(0.0);
     clock.frame_ticks.clear();
-    if follow_match(&cfg, &data, clock, &mut source, &mut cues) {
+    if let Some(lab) = lab.as_deref_mut() {
+        lab.prepare(&data, &mut source, &mut input);
+    }
+    if follow_match(&cfg, &data, clock, &mut source, &mut cues)
+        || lab.as_deref().is_some_and(crate::hub::Lab::frozen)
+        || (lab.as_deref().is_some_and(|l| !l.active())
+            && matches!(&*source, WorldSource::Sim { .. }))
+    {
         source.drain_render_dirty(&mut feed.dirty);
         feed.hold = clock.hold > 0.0;
         clock.sim_ns_last_frame = t0.elapsed().as_nanos() as u64;
@@ -324,11 +332,14 @@ fn tick_world(
                 && clock.ticks_last_frame < MAX_TICKS_PER_FRAME
                 && t0.elapsed().as_millis() < TICK_SLICE_MS
             {
-                let tick_input = match sim.needs() {
+                let mut tick_input = match sim.needs() {
                     Needs::Input(_) if cfg.local_input => input.take_tick_input(),
                     Needs::Finished(_) => break,
                     _ => default(),
                 };
+                if let Some(lab) = lab.as_deref_mut().filter(|l| l.active()) {
+                    lab.tick(&mut tick_input);
+                }
                 clock.events.clear();
                 sim.tick(tick_input, &mut clock.events);
                 for e in &clock.events {

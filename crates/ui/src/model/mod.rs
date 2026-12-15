@@ -14,6 +14,7 @@
 pub mod anvil;
 mod canvas;
 mod forge;
+mod hub;
 mod hud;
 mod lobby;
 pub mod party;
@@ -123,6 +124,8 @@ pub enum Modal {
     CanvasReplace,
     CanvasLibrary,
     CanvasSize,
+    HubSimulator,
+    HubMenu,
 }
 
 impl Modal {
@@ -144,6 +147,8 @@ impl Modal {
             Modal::CanvasReplace => ids::MODAL_CANVAS_REPLACE,
             Modal::CanvasLibrary => ids::MODAL_CANVAS_LIBRARY,
             Modal::CanvasSize => ids::MODAL_CANVAS_SIZE,
+            Modal::HubSimulator => ids::MODAL_HUB_SIMULATOR,
+            Modal::HubMenu => ids::MODAL_HUB_MENU,
         }
     }
 
@@ -166,6 +171,7 @@ impl Modal {
             Modal::CanvasReplace => ids::BTN_CANVAS_REPLACE_CANCEL,
             Modal::CanvasLibrary => ids::BTN_CANVAS_LIBRARY_CANCEL,
             Modal::CanvasSize => ids::BTN_CANVAS_SIZE_CANCEL,
+            Modal::HubSimulator | Modal::HubMenu => ids::BTN_HUB_BACK,
         }
     }
 }
@@ -248,6 +254,7 @@ pub struct UiModel {
     books: [sim::Spellbook; 3],
     /// Custom crafted-item looks per custom spellbook slot (persisted via `looks.0..2`).
     item_looks: [content::items::ItemLooks; 3],
+    lab_reset: u64,
     newer_art: [u8; 3],
     newer_inks: [u8; 3 * sim::SLOTS],
     /// Per-preset session item looks preview (not persisted).
@@ -309,6 +316,7 @@ impl UiModel {
             import: (DocKind::Spellbook, String::new()),
             return_to: Screen::Title,
             books,
+            lab_reset: 0,
             newer_art: [0; 3],
             newer_inks: [u8::MAX; 3 * sim::SLOTS],
             item_looks: core::array::from_fn(|_| content::items::ItemLooks::default_templates()),
@@ -920,13 +928,14 @@ impl UiModel {
             Some(Modal::CanvasReplace) => return self.canvas_replace_click(id),
             Some(Modal::CanvasLibrary) => return self.canvas_library_click(id),
             Some(Modal::CanvasSize) => return self.canvas_size_click(id),
+            Some(Modal::HubSimulator | Modal::HubMenu) => return self.lab_action(id),
             None => {}
         }
         if s.starts_with("btn.party.") || s.starts_with("toggle.party.") {
             return self.party_click(id);
         }
         match self.screen {
-            Screen::Title => self.title_click(s),
+            Screen::Title => self.lab_action(id),
             Screen::LobbyRoom => self.lobby_click(id),
             Screen::Spellcraft => {
                 if *id == ids::BTN_CRAFT_PAINT_ITEM.id() {
@@ -1139,6 +1148,15 @@ impl UiModel {
                 _ => {}
             }
         }
+        // Preserve direct keyboard routes while the on-screen controls
+        // live inside the Simulator panel.
+        if self.screen == Screen::Title
+            && self.modals.is_empty()
+            && matches!(key, "KeyJ" | "KeyC" | "KeyL")
+            && let Some(id) = self.key_target(key)
+        {
+            return self.lab_action(&id);
+        }
         match self.key_target(key) {
             Some(id) if self.actionable(&id) => self.click(&id),
             Some(id) => {
@@ -1161,7 +1179,7 @@ impl UiModel {
                 match self.modals.last() {
                     Some(m) => m.escape(),
                     None => match self.screen {
-                        Screen::Title => return None,
+                        Screen::Title => ids::BTN_HUB_MENU,
                         Screen::LobbyRoom => ids::BTN_LOBBY_LEAVE,
                         Screen::Spellcraft if self.combo().is_some() => ids::BTN_COMBO_BACK,
                         Screen::Spellcraft => ids::BTN_CRAFT_CANCEL,
@@ -1204,7 +1222,7 @@ impl UiModel {
                 "KeyC" => Some(ids::BTN_TITLE_CREATE_ROOM),
                 "KeyJ" => Some(ids::BTN_TITLE_JOIN_ROOM),
                 "KeyF" => Some(ids::BTN_TITLE_SPELLCRAFT),
-                "KeyW" => Some(ids::BTN_TITLE_WORLD_CANVAS),
+                "KeyB" => Some(ids::BTN_TITLE_WORLD_CANVAS),
                 "KeyP" => Some(ids::BTN_TITLE_WARDROBE),
                 "KeyL" => Some(ids::BTN_TITLE_SANDBOX),
                 "Comma" => Some(ids::BTN_TITLE_SETTINGS),
@@ -1778,6 +1796,7 @@ impl UiModel {
                     Modal::CanvasReplace => self.view_canvas_replace(&mut v),
                     Modal::CanvasLibrary => self.view_canvas_library(&mut v),
                     Modal::CanvasSize => self.view_canvas_size(&mut v),
+                    Modal::HubSimulator | Modal::HubMenu => self.view_lab_panel(&mut v, m),
                 }
             }
         }
@@ -1872,14 +1891,12 @@ impl UiModel {
     }
 
     fn view_title(&self, v: &mut View) {
+        self.lab_stations(v);
         for (id, label) in [
             (ids::BTN_TITLE_QUICK_DUEL, "Quick Duel"),
-            (ids::BTN_TITLE_CREATE_ROOM, "Create Room"),
-            (ids::BTN_TITLE_JOIN_ROOM, "Join Room"),
             (ids::BTN_TITLE_SPELLCRAFT, "Spellcraft"),
             (ids::BTN_TITLE_WORLD_CANVAS, "World Canvas"),
             (ids::BTN_TITLE_WARDROBE, "Pixel Wardrobe"),
-            (ids::BTN_TITLE_SANDBOX, "Trial Lab"),
             (ids::BTN_TITLE_REPLAY_IMPORT, "Replays"),
             (ids::BTN_TITLE_SETTINGS, "Settings"),
         ] {
@@ -2181,11 +2198,11 @@ fn hold_bit(id: &QaId) -> Option<u8> {
 fn screen_label(s: Screen) -> &'static str {
     match s {
         Screen::Title => "Runebreak",
-        Screen::LobbyRoom => "Lobby",
+        Screen::LobbyRoom => "Match Setup",
         Screen::Spellcraft => "Spellcraft",
         Screen::WorldCanvas => "World Canvas",
         Screen::PixelWardrobe => "Pixel Wardrobe",
-        Screen::Match { sandbox: true } => "Trial Lab",
+        Screen::Match { sandbox: true } => "Practice",
         Screen::Match { sandbox: false } => "Match",
         Screen::Replay => "Replay Viewer",
     }
@@ -2209,6 +2226,8 @@ fn modal_label(m: Modal) -> &'static str {
         Modal::CanvasReplace => "All eight map slots are full",
         Modal::CanvasLibrary => "Maps",
         Modal::CanvasSize => "Map size",
+        Modal::HubSimulator => "Runic Simulator",
+        Modal::HubMenu => "Lab shortcuts",
     }
 }
 
@@ -2682,6 +2701,7 @@ mod tests {
         m.update(UiAction::Click(ids::BTN_WARDROBE_SAVE_BACK.id()));
 
         // 6. Match HUD (Trial Lab sandbox + stain + danger): tooltips & "Artificer (You)".
+        m.update(UiAction::Click(ids::BTN_HUB_SIMULATOR.id()));
         m.update(UiAction::Click(ids::BTN_TITLE_SANDBOX.id()));
         m.update(UiAction::HudFacts(Box::new(crate::HudFacts {
             phase: Some(sim::TurnPhase::Sandbox),

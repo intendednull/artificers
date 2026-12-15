@@ -6,6 +6,7 @@
 //! meter fills), so HUD timers do not respawn the tree every frame.
 
 mod combos;
+mod hideout;
 mod lobby;
 mod map_size;
 mod map_slots;
@@ -104,6 +105,8 @@ impl BaseBorder {
 
 /// Everything the builder needs besides the snapshot.
 pub struct BuildCtx<'a> {
+    pub hub: crate::hub::Status,
+    pub scale: f32,
     pub theme: &'a Theme,
     pub combo: Option<&'a ui::model::Combo>,
     pub(super) opening: Option<LobbyGuide>,
@@ -381,7 +384,7 @@ pub fn phase_text(raw: &str) -> String {
         "retreat" => "Retreat!",
         "chaos_resolution" => "Resolving...",
         "turn_resolve" => "Turn End",
-        "sandbox" => "Trial Lab",
+        "sandbox" => "Practice",
         "waiting" => "Waiting",
         other => return other.to_owned(),
     }
@@ -714,7 +717,8 @@ pub fn build(
             t.slate_bg
         }
         Backdrop::Slate => t.slate_bg,
-        Backdrop::World => t.void.with_alpha(0.35),
+        Backdrop::World if ctx.hub.active && !ctx.hub.lab_loaded => t.slate_bg,
+        Backdrop::World => Color::NONE,
         Backdrop::Clear => Color::NONE,
     };
     let modal = snap.open_modals.last().cloned();
@@ -865,7 +869,10 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
     screen.with_children(|s| {
         let regions = sl.regions.iter().chain([&layout::MISC]);
         let screen_str = snap.active_screen.as_str();
-        let is_title = screen_str == "screen.title";
+        if screen_str == "screen.title" {
+            hideout::home(s, ctx, snap, lay);
+            return;
+        }
         let is_lobby = screen_str == "screen.lobby_room";
         let is_forge = screen_str == "screen.spellcraft";
         let is_match = screen_str == "screen.match_hud";
@@ -908,12 +915,9 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
             let mut rnode = region_node(r);
             let mut scrollable = false;
             if compact {
-                scrollable =
-                    configure_compact_region(screen_str, r.name, &mut rnode, ctx.usable_viewport());
+                scrollable = configure_compact_region(screen_str, r.name, &mut rnode);
             } else {
-                if (is_title && matches!(r.name, "topright" | "corner"))
-                    || (is_match && r.name == "pause")
-                {
+                if is_match && r.name == "pause" {
                     rnode.justify_content = JustifyContent::FlexEnd;
                 }
                 if is_lobby && r.name == "top" {
@@ -1058,10 +1062,6 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                     spawn_spell_caption(rg, ctx, spell);
                 }
                 if compact {
-                    if is_title && r.name == "rail" {
-                        spawn_title_rail_compact(rg, ctx, snap, &items, lay);
-                        return;
-                    }
                     if is_editor_gate && r.name == "gate" {
                         spawn_editor_gate(rg, ctx, &items, lay);
                         return;
@@ -1115,10 +1115,6 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                         return;
                     }
                 } else {
-                    if is_title && r.name == "rail" {
-                        spawn_title_rail(rg, ctx, &items, lay);
-                        return;
-                    }
                     if is_lobby && r.name == "bottom" {
                         spawn_lobby_bottom(rg, ctx, &items, lay);
                         return;
@@ -1184,51 +1180,9 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
 
 /// Refines region geometry to exact CSS-px anchors for `CompactTouch` (at `UiScale(1.0)`).
 /// Returns `true` when the region uses `Overflow::scroll_y()` and should receive [`ScrollClip`].
-fn configure_compact_region(screen: &str, region: &str, rnode: &mut Node, usable: Vec2) -> bool {
+fn configure_compact_region(screen: &str, region: &str, rnode: &mut Node) -> bool {
     let mut scroll = false;
     match (screen, region) {
-        ("screen.title", "rail") => {
-            rnode.left = Val::Px(12.0);
-            rnode.top = Val::Px(0.0);
-            rnode.bottom = Val::Px(0.0);
-            rnode.width = Val::Px(344.0_f32.min(usable.x - 190.0).max(280.0));
-            rnode.height = Val::Auto;
-            rnode.justify_content = JustifyContent::Center;
-            rnode.align_items = AlignItems::Stretch;
-            rnode.row_gap = Val::Px(4.0);
-        }
-        ("screen.title", "topright") => {
-            rnode.left = Val::Auto;
-            rnode.right = Val::Px(12.0);
-            rnode.top = Val::Px(8.0);
-            rnode.width = Val::Auto;
-            rnode.height = Val::Auto;
-            rnode.justify_content = JustifyContent::FlexEnd;
-            rnode.column_gap = Val::Px(6.0);
-        }
-        ("screen.title", "party") => {
-            rnode.left = Val::Auto;
-            rnode.right = Val::Px(12.0);
-            rnode.top = Val::Px(60.0);
-            rnode.width = Val::Px((usable.x - 376.0).clamp(240.0, 440.0));
-            rnode.height = Val::Auto;
-        }
-        ("screen.title", "party_follow") => {
-            rnode.left = Val::Auto;
-            rnode.right = Val::Px(12.0);
-            rnode.top = Val::Px(188.0);
-            rnode.width = Val::Px((usable.x - 376.0).clamp(240.0, 440.0));
-            rnode.height = Val::Auto;
-        }
-        ("screen.title", "corner") => {
-            rnode.left = Val::Auto;
-            rnode.right = Val::Px(12.0);
-            rnode.top = Val::Auto;
-            rnode.bottom = Val::Px(8.0);
-            rnode.width = Val::Auto;
-            rnode.height = Val::Auto;
-            rnode.justify_content = JustifyContent::FlexEnd;
-        }
         ("screen.lobby_room", "top") => {
             rnode.left = Val::Px(6.0);
             rnode.right = Val::Px(6.0);
@@ -1398,223 +1352,6 @@ fn configure_compact_region(screen: &str, region: &str, rnode: &mut Node, usable
         _ => {}
     }
     scroll
-}
-
-/// CompactTouch Title rail (mobile spec §2.2):
-/// Compact `Runebreak` wordmark (`32 px`) + tagline (`11 px`) directly above a `344 px` left rail
-/// holding `Quick Duel` (`48 px`), `Create Room | Join Room` (`44 px`), hairline, and a 2×2
-/// `44 px` Workshop grid (`Spellcraft | Trial Lab`, `World Canvas | Wardrobe`).
-fn spawn_title_rail_compact(
-    rg: &mut ChildSpawnerCommands,
-    ctx: &BuildCtx,
-    snap: &UiSnapshot,
-    items: &[(Placement, &QaId, &UiNode)],
-    live: Option<Layer>,
-) {
-    let t = ctx.theme;
-    let find = |wanted: &str| {
-        items
-            .iter()
-            .find(|(_, id, _)| id.as_str() == wanted)
-            .map(|(_, id, n)| (*id, *n))
-    };
-    // Brand header directly above rail.
-    let title = snap
-        .nodes
-        .get(&snap.active_screen)
-        .map_or("Runebreak", |n| n.label.as_str());
-    rg.spawn(Node {
-        flex_direction: FlexDirection::Column,
-        row_gap: Val::Px(1.0),
-        margin: UiRect::bottom(Val::Px(2.0)),
-        ..default()
-    })
-    .with_children(|hdr| {
-        hdr.spawn((
-            Text::new(title),
-            t.header_font_px(32.0),
-            TextColor(t.brass_bright),
-            TextShadow {
-                offset: Vec2::splat(2.0),
-                color: t.void,
-            },
-        ));
-        hdr.spawn((
-            Text::new("ancient runes · chaotic trials"),
-            t.body_font_px(11.0),
-            TextColor(t.ash),
-        ));
-    });
-
-    rg.spawn((
-        Node {
-            width: Val::Percent(100.0),
-            flex_direction: FlexDirection::Column,
-            align_items: AlignItems::Stretch,
-            row_gap: Val::Px(6.0),
-            padding: UiRect::all(Val::Px(8.0)),
-            border: UiRect::all(Val::Px(1.0)),
-            ..default()
-        },
-        BackgroundColor(t.slate_bg.with_alpha(0.92)),
-        BorderColor::all(t.ink_border),
-    ))
-    .with_children(|card| {
-        if let Some((id, n)) = find("btn.title.quick_duel") {
-            let fill = t.slate_panel.mix(&t.brass, 0.16);
-            let border = t.brass_bright;
-            let mut e = card.spawn((
-                Node {
-                    width: Val::Percent(100.0),
-                    min_height: Val::Px(48.0),
-                    flex_direction: FlexDirection::Row,
-                    justify_content: JustifyContent::SpaceBetween,
-                    align_items: AlignItems::Center,
-                    padding: UiRect::axes(Val::Px(14.0), Val::Px(6.0)),
-                    border: UiRect::all(Val::Px(2.0)),
-                    ..default()
-                },
-                BackgroundColor(fill),
-                BorderColor::all(border),
-                BaseBorder::all(border),
-            ));
-            if let Some(layer) = live {
-                e.insert((QaTag(id.clone()), layer));
-                if n.enabled {
-                    e.insert(Hit::Node(id.clone()));
-                }
-            }
-            e.with_children(|b| {
-                b.spawn((
-                    Text::new(n.label.clone()),
-                    t.body_font_px(18.0),
-                    TextColor(t.brass_bright),
-                    Bind {
-                        id: id.clone(),
-                        part: Part::Label,
-                    },
-                ));
-                b.spawn((Text::new("vs Bot"), t.body_font_px(11.0), TextColor(t.ash)));
-            });
-        }
-
-        let online = [find("btn.title.create_room"), find("btn.title.join_room")];
-        if online.iter().any(Option::is_some) {
-            card.spawn(Node {
-                width: Val::Percent(100.0),
-                flex_direction: FlexDirection::Row,
-                column_gap: Val::Px(6.0),
-                ..default()
-            })
-            .with_children(|row| {
-                for (id, n) in online.into_iter().flatten() {
-                    let border = t.brass;
-                    let mut e = row.spawn((
-                        Node {
-                            flex_grow: 1.0,
-                            flex_basis: Val::Px(0.0),
-                            min_width: Val::Px(44.0),
-                            min_height: Val::Px(44.0),
-                            justify_content: JustifyContent::Center,
-                            align_items: AlignItems::Center,
-                            padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
-                            border: UiRect::all(Val::Px(1.0)),
-                            ..default()
-                        },
-                        BackgroundColor(t.slate_panel),
-                        BorderColor::all(border),
-                        BaseBorder::all(border),
-                    ));
-                    if let Some(layer) = live {
-                        e.insert((QaTag(id.clone()), layer));
-                        if n.enabled {
-                            e.insert(Hit::Node(id.clone()));
-                        }
-                    }
-                    e.with_children(|b| {
-                        b.spawn((
-                            Text::new(n.label.clone()),
-                            t.body_font_px(14.0),
-                            TextColor(t.parchment),
-                            Bind {
-                                id: id.clone(),
-                                part: Part::Label,
-                            },
-                        ));
-                    });
-                }
-            });
-        }
-
-        // Hairline divider separating Play from Workshop.
-        card.spawn((
-            Node {
-                width: Val::Percent(100.0),
-                height: Val::Px(1.0),
-                margin: UiRect::vertical(Val::Px(1.0)),
-                ..default()
-            },
-            BackgroundColor(t.ink_border),
-        ));
-
-        // Tier 2: 2×2 Workshop grid (mobile spec §2.2 order: Spellcraft | Trial Lab, World Canvas | Wardrobe).
-        let grid = [
-            [
-                ("btn.title.spellcraft", "Spellcraft"),
-                ("btn.title.sandbox", "Trial Lab"),
-            ],
-            [
-                ("btn.title.world_canvas", "World Canvas"),
-                ("btn.title.wardrobe", "Wardrobe"),
-            ],
-        ];
-        for pair in grid {
-            card.spawn(Node {
-                width: Val::Percent(100.0),
-                flex_direction: FlexDirection::Row,
-                column_gap: Val::Px(6.0),
-                ..default()
-            })
-            .with_children(|row| {
-                for (wanted, display) in pair {
-                    let Some((id, n)) = find(wanted) else {
-                        continue;
-                    };
-                    let fill = t.slate_bg.mix(&t.slate_panel, 0.65);
-                    let border = t.ink_border;
-                    let mut e = row.spawn((
-                        Node {
-                            flex_grow: 1.0,
-                            flex_basis: Val::Px(0.0),
-                            min_width: Val::Px(44.0),
-                            min_height: Val::Px(44.0),
-                            justify_content: JustifyContent::Center,
-                            align_items: AlignItems::Center,
-                            padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
-                            border: UiRect::all(Val::Px(1.0)),
-                            ..default()
-                        },
-                        BackgroundColor(fill),
-                        BorderColor::all(border),
-                        BaseBorder::all(border),
-                    ));
-                    if let Some(layer) = live {
-                        e.insert((QaTag(id.clone()), layer));
-                        if n.enabled {
-                            e.insert(Hit::Node(id.clone()));
-                        }
-                    }
-                    e.with_children(|b| {
-                        b.spawn((
-                            Text::new(display),
-                            t.body_font_px(13.0),
-                            TextColor(t.parchment.with_alpha(0.92)),
-                        ));
-                    });
-                }
-            });
-        }
-    });
 }
 
 /// Play-First Editor Gate card (mobile spec §2.6) for World Canvas & Pixel Wardrobe in `CompactTouch`.
@@ -3753,178 +3490,6 @@ fn spawn_hud_sandbox_compact(
     }
 }
 
-/// 2-tier Play-first title rail (U2 §1):
-/// Tier 1: full-width hero `Quick Duel` CTA + side-by-side `Create Room` / `Join Room`.
-/// Hairline divider (`1 px #2B3042`).
-/// Tier 2: compact 2×2 Workshop grid (`Spellforge`, `World Canvas`, `Wardrobe`, `Alchemy Lab`).
-fn spawn_title_rail(
-    rg: &mut ChildSpawnerCommands,
-    ctx: &BuildCtx,
-    items: &[(Placement, &QaId, &UiNode)],
-    live: Option<Layer>,
-) {
-    let t = ctx.theme;
-    let find = |wanted: &str| {
-        items
-            .iter()
-            .find(|(_, id, _)| id.as_str() == wanted)
-            .map(|(_, id, n)| (*id, *n))
-    };
-
-    if let Some((id, n)) = find("btn.title.quick_duel") {
-        let fill = t.slate_panel.mix(&t.brass, 0.14);
-        let border = t.brass_bright;
-        let mut e = rg.spawn((
-            Node {
-                width: Val::Percent(100.0),
-                flex_direction: FlexDirection::Row,
-                justify_content: JustifyContent::SpaceBetween,
-                align_items: AlignItems::Center,
-                padding: UiRect::axes(Val::Px(16.0), Val::Px(12.0)),
-                border: UiRect::all(Val::Px(2.0)),
-                ..default()
-            },
-            BackgroundColor(fill),
-            BorderColor::all(border),
-            BaseBorder::all(border),
-        ));
-        if let Some(layer) = live {
-            e.insert((QaTag(id.clone()), layer));
-            if n.enabled {
-                e.insert(Hit::Node(id.clone()));
-            }
-        }
-        e.with_children(|b| {
-            b.spawn((
-                Text::new(n.label.clone()),
-                t.body_font_px(20.0),
-                TextColor(t.brass_bright),
-                Bind {
-                    id: id.clone(),
-                    part: Part::Label,
-                },
-            ));
-            b.spawn((Text::new("vs Bot"), t.body_font(0.75), TextColor(t.ash)));
-        });
-    }
-
-    // Online pairing directly under Quick Duel.
-    let online = [find("btn.title.create_room"), find("btn.title.join_room")];
-    if online.iter().any(Option::is_some) {
-        rg.spawn(Node {
-            width: Val::Percent(100.0),
-            flex_direction: FlexDirection::Row,
-            column_gap: Val::Px(8.0),
-            margin: UiRect::top(Val::Px(2.0)),
-            ..default()
-        })
-        .with_children(|row| {
-            for entry in online.into_iter().flatten() {
-                let (id, n) = entry;
-                let border = t.brass;
-                let mut e = row.spawn((
-                    Node {
-                        flex_grow: 1.0,
-                        flex_basis: Val::Px(0.0),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        padding: UiRect::axes(Val::Px(10.0), Val::Px(8.0)),
-                        border: UiRect::all(Val::Px(1.0)),
-                        ..default()
-                    },
-                    BackgroundColor(t.slate_panel),
-                    BorderColor::all(border),
-                    BaseBorder::all(border),
-                ));
-                if let Some(layer) = live {
-                    e.insert((QaTag(id.clone()), layer));
-                    if n.enabled {
-                        e.insert(Hit::Node(id.clone()));
-                    }
-                }
-                e.with_children(|b| {
-                    b.spawn((
-                        Text::new(n.label.clone()),
-                        t.body_font(1.0),
-                        TextColor(t.parchment),
-                        Bind {
-                            id: id.clone(),
-                            part: Part::Label,
-                        },
-                    ));
-                });
-            }
-        });
-    }
-
-    // Hairline divider separating Play from Workshop.
-    rg.spawn((
-        Node {
-            width: Val::Percent(100.0),
-            height: Val::Px(1.0),
-            margin: UiRect::vertical(Val::Px(6.0)),
-            ..default()
-        },
-        BackgroundColor(t.ink_border),
-    ));
-
-    // Tier 2: compact 2×2 Workshop grid.
-    let grid = [
-        [
-            ("btn.title.spellcraft", "Spellcraft"),
-            ("btn.title.world_canvas", "World Canvas"),
-        ],
-        [
-            ("btn.title.wardrobe", "Wardrobe"),
-            ("btn.title.sandbox", "Trial Lab"),
-        ],
-    ];
-    for pair in grid {
-        rg.spawn(Node {
-            width: Val::Percent(100.0),
-            flex_direction: FlexDirection::Row,
-            column_gap: Val::Px(8.0),
-            ..default()
-        })
-        .with_children(|row| {
-            for (wanted, display) in pair {
-                let Some((id, n)) = find(wanted) else {
-                    continue;
-                };
-                let fill = t.slate_bg.mix(&t.slate_panel, 0.65);
-                let border = t.ink_border;
-                let mut e = row.spawn((
-                    Node {
-                        flex_grow: 1.0,
-                        flex_basis: Val::Px(0.0),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        padding: UiRect::axes(Val::Px(8.0), Val::Px(6.0)),
-                        border: UiRect::all(Val::Px(1.0)),
-                        ..default()
-                    },
-                    BackgroundColor(fill),
-                    BorderColor::all(border),
-                    BaseBorder::all(border),
-                ));
-                if let Some(layer) = live {
-                    e.insert((QaTag(id.clone()), layer));
-                    if n.enabled {
-                        e.insert(Hit::Node(id.clone()));
-                    }
-                }
-                e.with_children(|b| {
-                    b.spawn((
-                        Text::new(display),
-                        t.body_font(1.0),
-                        TextColor(t.parchment.with_alpha(0.92)),
-                    ));
-                });
-            }
-        });
-    }
-}
-
 /// Lobby bottom action bar (U2 §2):
 /// Left: subtle secondary editors (`Edit Spellbook`, `Edit Artificer`).
 /// Right (`margin-left: auto`): prominent `Ready` toggle → hero brass `Start Match` → muted `Leave`.
@@ -4995,6 +4560,10 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
         LAYER_MODAL,
     ))
     .with_children(|scrim| {
+        if matches!(modal.as_str(), "modal.hub_simulator" | "modal.hub_menu") {
+            hideout::console(scrim, ctx, snap, modal);
+            return;
+        }
         if compact && modal == &ui::ids::MODAL_ANVIL.id() {
             touch_anvil::render(scrim, ctx, snap);
             return;
@@ -7650,7 +7219,7 @@ fn readout<'a>(
     let event = ctx.hud.callout.as_deref().unwrap_or_default();
     let is_your_turn_callout = callout && event.eq_ignore_ascii_case("Your Turn!");
     let is_sudden_death_callout = callout && event.to_ascii_lowercase().contains("sudden death");
-    let is_sandbox_banner = banner && n.value.as_deref() == Some("Trial Lab");
+    let is_sandbox_banner = banner && n.value.as_deref() == Some("Practice");
     let is_your_turn_banner = banner && ctx.my_turn && !is_sandbox_banner;
     let is_profile = s == "badge.title.profile_preview";
     let is_transport = s == "badge.lobby.transport";

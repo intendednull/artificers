@@ -686,6 +686,18 @@ if (hub) {
     await hub.runHubWalk({
       ui, evaluate, synced, click, center, keyEvent, press, touchDispatch, sleep, mobile, W, H,
       nextFinger: () => nextTouchId++, checkpoint: maybeShot, network: hubNetwork, safeArea,
+      async enterFallback() {
+        const url = new URL(pageUrl);
+        url.searchParams.set('lab', 'ui');
+        await send('Page.navigate', { url: url.href });
+        const started = Date.now();
+        while (Date.now() - started < 45000) {
+          const ready = await evaluate('location.search.includes("lab=ui") && typeof window.__runebreak_ui?.view==="function"').catch(()=>false);
+          if (ready) return;
+          await sleep(75);
+        }
+        throw Error('Fallback did not load');
+      },
     });
     if (layoutIssues.size || consoleErrors.length) throw Error('Lab layout or console errors, see report below');
     console.log(`pass Local Lab, movement, stations, shortcuts, Reset Lab and Practice (${((Date.now()-started)/1000).toFixed(1)}s)`);
