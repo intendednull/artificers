@@ -27,9 +27,14 @@ Branch: `perf/deepseek-sim` (PR #2, not merged). Last updated 2026-12-15.
      −9.2% median (−7.2% p95); callgrind paint 872M→765M Ir; all hashes identical.
    - `Sim::snapshot` borrowed `SnapshotRef` (no state clone): net snapshot ~1.51ms→~1.24ms
      (590,684 bytes, same bytes; unit test compares with owned Snapshot).
-4. Next: final Machine matrix for all 13 scenarios (baseline = `33eb4cf` binary `base2` on
-   Sprite, candidate = final), full CI + UI walk on fresh 120G Sprite, update PR body/docs with
-   phase 2 coverage + before/after table, tear down Fly resources, final report.
+4. Final Machine matrix (all 13 scenarios, S/M/L, native+wasm, 5 runs) complete: results in
+   `docs/perf/2026-12-15-coverage-pass.md`; 19 real improvements, 2 small wasm noise/regression
+   classifications (dig L +2.5% with p95 −3.1%, live S +3.7%; no tick code path changed for live),
+   all final hashes identical baseline vs candidate and native vs wasm.
+5. Full CI (`scripts/ci.sh`) on fresh 120G gate Sprite: all green; UI walk running.
+6. Next: finish UI walk result, commit docs/progress, update PR #2 body with coverage matrix +
+   phase 2 table, gitleaks, push, tear down `perf-bench2`/`perf-gate2` and any template, final
+   report to concierge.
 
 ## Current tooling notes / gotchas
 - Fly: `--json` must come before `--` on `compute exec`; long shell loops work via `compute exec`
