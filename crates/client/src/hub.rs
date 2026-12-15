@@ -244,7 +244,8 @@ impl Lab {
             if self.ui_only {
                 return;
             }
-            self.frozen = !model.modals().is_empty() || model.pending().is_some();
+            self.frozen =
+                model.feedback_active() || !model.modals().is_empty() || model.pending().is_some();
             let skin = model.saved_skin_doc();
             let book = model.lab_book();
             let reset = model.lab_reset_generation();

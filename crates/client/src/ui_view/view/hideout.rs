@@ -354,6 +354,29 @@ pub(super) fn home(
     party(stage, ctx, snap, live, area.x);
 }
 
+pub(super) fn feedback_button(row: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapshot) {
+    if !snap.nodes.contains_key(&BTN_FEEDBACK_OPEN.id()) {
+        return;
+    }
+    let compact = ctx.compact();
+    row.spawn(Node {
+        width: Val::Px(if compact { 100. } else { 144. }),
+        margin: UiRect::left(Val::Auto),
+        flex_shrink: 0.,
+        ..default()
+    })
+    .with_children(|controls| {
+        plate(
+            controls,
+            ctx,
+            snap,
+            BTN_FEEDBACK_OPEN,
+            Some(LAYER_MODAL),
+            if compact { "Feedback" } else { "Feedback  F8" },
+        );
+    });
+}
+
 pub(super) fn console(
     scrim: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -409,6 +432,8 @@ pub(super) fn console(
                             "Lab options",
                         )
                     });
+                } else {
+                    feedback_button(h, ctx, snap);
                 }
                 h.spawn(Node {
                     width: Val::Px(90.),

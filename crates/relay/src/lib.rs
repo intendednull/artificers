@@ -36,6 +36,7 @@ use tokio::net::TcpListener;
 
 pub mod chan;
 pub mod devproxy;
+mod feedback;
 pub mod parties;
 pub mod rooms;
 pub mod siblings;
@@ -119,6 +120,7 @@ struct App {
     party_owners: Arc<PartyOwners>,
     party_limiter: Arc<PartyLimiter>,
     trust_fly_client_ip: AtomicBool,
+    feedback: feedback::Service,
     static_dir: PathBuf,
     machine_id: String,
     max_rooms: usize,
@@ -164,12 +166,14 @@ impl Relay {
             party_owners,
             party_limiter: Arc::clone(&party_limiter),
             trust_fly_client_ip: AtomicBool::new(trust_fly_client_ip),
+            feedback: feedback::Service::from_env(),
             static_dir: cfg.static_dir.clone(),
             machine_id: cfg.machine_id.clone(),
             max_rooms: cfg.max_rooms,
         });
         let public = Router::new()
             .route("/healthz", get(healthz))
+            .route("/api/feedback", post(feedback::submit))
             .route("/api/rooms", post(create_room))
             .route("/api/parties", post(create_party))
             .route(

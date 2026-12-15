@@ -70,7 +70,7 @@ layer 4   harness        client
 | `audio` | `sim` (event and stats types), `content` (synth patch definitions, `native-spec` §3.2), `serde`, `ron` (its `audio.ron` section) | Bevy, `web-sys`, clocks, randomness, feeding back into the sim |
 | `ui` | `sim`, `content`, `proto` (lobby types), `agent`, `serde` | Bevy, sockets, storage, clocks |
 | `harness` | `sim`, `content`, `proto`, `agent`, `ui`, `audio`, `serde_json` (UI suite files, JSON-RPC); `net` behind the `online` feature; `tokio`, `reqwest` behind the `llm` feature | Bevy |
-| `relay` | `proto`, `net` (`Transport`, `RoomHost`; without `wss`, since Fly's proxy terminates TLS), `tokio`, `axum` | `sim` logic, `content`, Bevy, any TLS crate |
+| `relay` | `proto`, `net` without `wss`, `tokio`, `axum`. Private feedback only uses `serde`, `serde_json`, `reqwest`, `rustls`, `webpki-roots` and `aws-lc-rs` for outbound storage writes. | `sim` logic, `content`, Bevy, inbound TLS |
 | `client` | everything except `harness`, `relay`; `bevy` with a minimal 2D feature set; `serde_json` (`window.__artificers_ui` bridge JSON, §5.6) | — |
 
 Why this shape:
@@ -437,6 +437,12 @@ One binary frame per message: `[tag: u8][postcard body]`. `Hello` carries `proto
 - `Ephemeral` (emotes, chat, cursor) is fanned out but not logged and cannot affect the sim.
 
 ### 4.5 Fly.io relay
+
+The private playtest inbox accepts one explicit, bounded JSON submission at
+`POST /api/feedback`. The only outbound TLS exception in §1 is the HTTPS writer
+to a dedicated private Tigris bucket. It receives a key limited to creating
+feedback objects. The owner reads them separately. There is no public read route.
+Fly still terminates incoming TLS. See [feedback](handoff/feedback.md).
 
 One static Rust binary, **one Fly app** (relay and static client together), N identical Machines, region `sjc`, domain `<app>.fly.dev`. This section follows [`deploy-conventions.md`](deploy-conventions.md).
 

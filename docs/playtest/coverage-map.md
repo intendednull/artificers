@@ -9,6 +9,7 @@ with SIM_VERSION 19 and PROTO_VERSION 6.
 
 | Area | Covered by | Notes |
 | :--- | :--- | :--- |
+| Private feedback | `--feedback`, `relay::feedback`, `scripts/test-feedback-inbox.py` | Real taps and F8, discard, private text, optional details, failed send and receipt. Reader fixtures test HTML escaping, pagination and file permissions. |
 | Gold threads | `gold_threads_keep_an_open_sky_and_connect_to_the_moving_portal`, 8-frame station tests and both Lab walks | The two fungal patches and their lit joints stay outside the central opening. The moving portal always covers the end of the bronze pipe. |
 | Casting bar and Spellcraft | `narrow_names_keep_the_part_that_distinguishes_two_spells`, `focus_meter_tracks_actual_charge_and_bindings`, `walking_into_spellcraft_or_selecting_a_spell_requires_a_fresh_hover`, all 54 card metrics, C/F/G/H/K/Z | Distinct short spell names, charge and hover, untouched pointer after station entry, correct book glyphs and local icons, recipe order and safe-area targets |
 | Workshop artwork | `atlas_indices_and_interior_slices_are_stable`, `bench_is_opaque_and_highlights_stay_in_the_two_open_corners` | Center seams remain flat on stretched controls. The two illustrated corners remain outside the recipe and library. |

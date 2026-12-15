@@ -546,6 +546,10 @@ fn paint_input(
     mut paint: ResMut<PaintState>,
     _main: bevy::ecs::system::NonSendMarker,
 ) {
+    if gate.feedback_captured {
+        paint.cancel();
+        return;
+    }
     // Keep selected slot synced with the match HUD dock when UI is active.
     if has_ui.is_some()
         && let Some(sel) = crate::ui_view::selected_spell()

@@ -12,6 +12,8 @@ mod churn;
 mod clipboard;
 mod config;
 mod elements;
+#[cfg(target_arch = "wasm32")]
+mod feedback;
 mod fonts;
 mod fuse;
 mod game;

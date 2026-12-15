@@ -261,6 +261,7 @@ pub struct UiModel {
     /// Custom crafted-item looks per custom spellbook slot (persisted via `looks.0..2`).
     item_looks: [content::items::ItemLooks; 3],
     lab_reset: u64,
+    feedback_active: bool,
     newer_art: [u8; 3],
     newer_inks: [u8; 3 * sim::SLOTS],
     /// Per-preset session item looks preview (not persisted).
@@ -324,6 +325,7 @@ impl UiModel {
             return_to: Screen::Title,
             books,
             lab_reset: 0,
+            feedback_active: false,
             newer_art: [0; 3],
             newer_inks: [u8::MAX; 3 * sim::SLOTS],
             item_looks: core::array::from_fn(|_| content::items::ItemLooks::default_templates()),
@@ -360,6 +362,19 @@ impl UiModel {
     }
 
     // --- Read access for shells and walkers.
+
+    /// Only this flag crosses the feedback overlay boundary. No draft,
+    /// submission status or entered text belongs in a game snapshot.
+    pub fn set_feedback_active(&mut self, active: bool) {
+        if active && !self.feedback_active {
+            self.holds = 0;
+        }
+        self.feedback_active = active;
+    }
+
+    pub fn feedback_active(&self) -> bool {
+        self.feedback_active
+    }
 
     pub fn catalog(&self) -> &Catalog {
         &self.cat
@@ -900,6 +915,9 @@ impl UiModel {
     fn click(&mut self, id: &QaId) -> Vec<UiEffect> {
         let s = id.as_str();
         // Global.
+        if *id == ids::BTN_FEEDBACK_OPEN.id() {
+            return self.ask_feedback();
+        }
         if *id == ids::BTN_GLOBAL_MUTE.id() {
             self.settings.muted = !self.settings.muted;
             return vec![
@@ -1134,9 +1152,36 @@ impl UiModel {
         out
     }
 
+    fn ask_feedback(&mut self) -> Vec<UiEffect> {
+        if self.feedback_active
+            || self.pending.is_some()
+            || self.capturing.is_some()
+            || !matches!(
+                self.modals.last(),
+                None | Some(Modal::HubMenu | Modal::Pause | Modal::PostMatch)
+            )
+        {
+            return Vec::new();
+        }
+        if cfg!(target_arch = "wasm32") {
+            vec![UiEffect::OpenFeedback]
+        } else {
+            // The native client has no browser text surface. Give it the same
+            // form without putting any game data in the clipboard or URL.
+            self.copy_effect(
+                ids::TOAST_SHARE_COPIED,
+                "Feedback form · artificers.fly.dev/feedback/index.html",
+                "https://artificers.fly.dev/feedback/index.html".to_owned(),
+            )
+        }
+    }
+
     fn key(&mut self, key: &str) -> Vec<UiEffect> {
         if self.capturing.is_some() {
             return self.capture_input(format!("key:{key}"));
+        }
+        if key == "F8" {
+            return self.ask_feedback();
         }
         if self.modals.is_empty()
             && self.screen == Screen::WorldCanvas
@@ -1791,6 +1836,13 @@ impl UiModel {
                     modal_node = modal_node.val(sub);
                 }
                 v.put(m.id(), modal_node);
+                if matches!(m, Modal::HubMenu | Modal::Pause | Modal::PostMatch) {
+                    v.put(
+                        ids::BTN_FEEDBACK_OPEN,
+                        UiNode::new(Role::Button, "Feedback")
+                            .tip("Send a private playtest note (F8)"),
+                    );
+                }
                 match m {
                     Modal::LobbyCreate | Modal::LobbyJoin | Modal::P2pHost | Modal::P2pJoin => {
                         self.view_lobby_modal(&mut v, m)

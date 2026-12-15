@@ -220,6 +220,8 @@ pub fn action_just_pressed(
 /// is open; a text field has focus or a modal is open.
 #[derive(Resource, Default, Clone, Copy, Debug)]
 pub struct InputGate {
+    /// Prevent a captured key or touch release from firing a pending cast.
+    pub feedback_captured: bool,
     pub pointer_captured: bool,
     pub keys_captured: bool,
 }
@@ -259,6 +261,13 @@ impl Default for LocalInput {
 }
 
 impl LocalInput {
+    fn cancel_for_feedback(&mut self) {
+        self.charging = None;
+        self.slingshot_power = None;
+        self.buttons = 0;
+        self.pending = None;
+    }
+
     /// The input for one interactive tick; the pending act goes to exactly one tick.
     pub fn take_tick_input(&mut self) -> TickInput {
         TickInput {
@@ -328,6 +337,10 @@ pub(crate) fn read_input(
     // Reads `crate::play`'s thread-local turn ownership.
     _main: bevy::ecs::system::NonSendMarker,
 ) {
+    if gate.feedback_captured {
+        input.cancel_for_feedback();
+        return;
+    }
     // When running without `UiViewPlugin` (`--headless` / `--bench`), keep `Pointer::mouse` synced.
     if has_ui.is_none() {
         pointer.sync_mouse(
@@ -563,6 +576,23 @@ fn scripted_cast(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn feedback_drops_held_cast_and_queued_input_but_preserves_selection() {
+        let mut input = LocalInput {
+            buttons: buttons::CHARGE | buttons::LEFT,
+            wand: 2,
+            aim: 145,
+            charging: Some(0.9),
+            slingshot_power: Some(0.5),
+            pending: Some(Act::Cast { slot: 2, power: 90 }),
+            ..Default::default()
+        };
+        input.cancel_for_feedback();
+        assert_eq!((input.buttons, input.wand, input.aim), (0, 2, 145));
+        assert_eq!((input.charging, input.slingshot_power), (None, None));
+        assert!(input.pending_take().is_none());
+    }
 
     #[test]
     fn binary_angles() {

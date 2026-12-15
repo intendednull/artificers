@@ -7,6 +7,7 @@
 //   scripts/ui-walk.mjs                                  all suites, 1280x720
 //   scripts/ui-walk.mjs --size 1920x1080 tests/ui/suite_a_title_settings.json
 //   scripts/ui-walk.mjs --shots tests/out/ui             screenshot every new screen/modal/error state
+//   scripts/ui-walk.mjs --feedback [--mobile]          private note, discarded draft and simulated failure + retry (loopback only)
 //   scripts/ui-walk.mjs --hub [--mobile]                walk the local Lab and enter live Practice from a fresh launch
 //   scripts/ui-walk.mjs --welcome [--mobile]            first visit, saved name, invitation and temporary guest
 //   scripts/ui-walk.mjs --profile [--mobile]               local save, multi-tab merge, real backup and denied storage
@@ -90,7 +91,7 @@ if (sharedLab) {
 
 const testingLinks = !!opt['spell-links'];
 const testingMaps = !!opt['map-slots'];
-const localChecks = [opt.welcome, opt.hub, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
+const localChecks = [opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
 const checkWelcome = !!opt.welcome || (!files.length && !relay && !p2p && !localChecks.length && !opt.probe);
 if (testingMaps && mobile) throw Error('Map slots currently require desktop');
 if (localChecks.length) {
@@ -119,10 +120,17 @@ const mime = {
   '.json': 'application/json',
   '.m4a': 'audio/mp4',
   '.opus': 'audio/ogg',
+  '.ttf': 'font/ttf',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
 };
+const feedbackTest = opt.feedback || checkWelcome
+  ? await import('./feedback-e2e.mjs') : null;
 const server = createServer(async (req, res) => {
+  if (feedbackTest && req.url === '/api/feedback') {
+    await feedbackTest.acceptFixture(req, res);
+    return;
+  }
   const path = join(root, decodeURIComponent(new URL(req.url, 'http://x').pathname));
   try {
     const file = path.endsWith('/') ? join(path, 'index.html') : path;
@@ -859,6 +867,11 @@ try {
   await finishWalk();
 }
 if (opt.welcome) await finishWalk();
+if (opt.feedback) {
+  if (opt['safe-area']) await ui('cmd', {safe_area: safeArea});
+  await checkFeedback(true);
+  await finishWalk();
+}
 await ui('cmd', { manual_clock: true });
 if (mobile) {
   await ui('cmd', { layout: 'compact_touch' });
@@ -872,6 +885,19 @@ if (!mobile) {
   await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 1, y: 1, button: 'left', clickCount: 1 });
   await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 1, y: 1, button: 'left', clickCount: 1 });
 }
+async function checkFeedback(full) {
+  try {
+    await feedbackTest.walk({ui, send, evaluate, mobile, sleep, click, press, center, synced, checkLayout, shotDir, full});
+    if (layoutIssues.size || consoleErrors.length) throw Error('Layout or console error in feedback');
+    console.log(full ? 'pass Private feedback: cancellation, privacy, failure, retry and receipt' : 'pass Feedback opens in Lab options and cancels without sending');
+    results.push({suite:'feedback', pass:true});
+  } catch (e) {
+    failed++;
+    results.push({suite:'feedback', pass:false, failure:e.message});
+    console.log('FAIL feedback: '+e.message);
+  }
+}
+if (checkWelcome && !opt.welcome) await checkFeedback(false);
 async function sampleAudio(snap, isReal) {
   const cred = snap.nodes['readout.settings.credits'];
   if (cred && (cred.value ?? '').includes('ACE Music (acemusic.ai)') && cred.bounds && cred.bounds.w > 0 && cred.bounds.h > 0) {

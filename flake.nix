@@ -21,12 +21,16 @@
           # Must equal the `wasm-bindgen = "=…"` pin in crates/client/Cargo.toml;
           # scripts/check-wasm-bindgen.sh fails on a mismatch.
           wasmBindgenCli = pkgs.wasm-bindgen-cli_0_2_126;
+          # cc-rs needs the target headers for the static relay's AWS-LC
+          # dependency. The host compiler would emit glibc-specific references.
+          relayCC = "${pkgs.pkgsCross.musl64.stdenv.cc}/bin/x86_64-unknown-linux-musl-gcc";
           common = [ rust ] ++ (with pkgs; [ pkg-config clang mold cargo-nextest wasmtime jq ]);
           bevyLibs = with pkgs; [ alsa-lib udev vulkan-loader wayland libxkbcommon
                                   libx11 libxcursor libxi libxrandr ];
         in {
           # Full shell: native windowed client, web build, deploy, browser UI walker (tech §10).
           default = pkgs.mkShell {
+            CC_x86_64_unknown_linux_musl = relayCC;
             packages = common ++ [ wasmBindgenCli ] ++ (with pkgs; [
               trunk binaryen brotli flyctl nodejs playwright-driver.browsers
             ]);
@@ -40,6 +44,7 @@
           };
           # Lean shell: sim, content, proto, agent, ui, harness, relay, CI. No graphics or audio.
           headless = pkgs.mkShell {
+            CC_x86_64_unknown_linux_musl = relayCC;
             packages = common;
             ARTIFICERS_NO_AUDIO = "1";
           };

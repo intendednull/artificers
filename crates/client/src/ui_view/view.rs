@@ -4503,7 +4503,11 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
         let mut buckets: BTreeMap<&'static str, Vec<(usize, &QaId, &UiNode)>> = BTreeMap::new();
         for (id, n) in &snap.nodes {
             let s = id.as_str();
-            if s.starts_with("screen.") || s.starts_with("modal.") || s.starts_with("toast.") {
+            if s.starts_with("screen.")
+                || s.starts_with("modal.")
+                || s.starts_with("toast.")
+                || *id == ui::ids::BTN_FEEDBACK_OPEN.id()
+            {
                 continue;
             }
             let pl = layout::place_modal(id);
@@ -4587,6 +4591,7 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                             },
                             TextColor(t.brass_bright),
                         ));
+                        hideout::feedback_button(h, ctx, snap);
                     });
                 if let Some(sub) = subtitle {
                     panel.spawn((

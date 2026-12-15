@@ -159,6 +159,34 @@ mod tests {
     }
 
     #[test]
+    fn feedback_is_a_deliberate_action_and_not_a_floor_button() {
+        for layout in [LayoutMode::Desktop, LayoutMode::CompactTouch] {
+            let mut sh = HeadlessShell::stub();
+            sh.set_layout(layout);
+            let id = BTN_FEEDBACK_OPEN.id();
+            assert!(!sh.snapshot().nodes.contains_key(&id));
+            assert!(sh.model.update(UiAction::Click(id.clone())).is_empty());
+            sh.act(UiAction::Key("Escape".into()));
+            assert!(sh.snapshot().nodes[&id].enabled);
+            let effect = sh.model.update(UiAction::Click(id));
+            assert!(matches!(
+                effect.as_slice(),
+                [UiEffect::OpenFeedback] | [UiEffect::CopyToClipboard(_)]
+            ));
+            assert_eq!(sh.snapshot().open_modals, [MODAL_HUB_MENU.id()]);
+            sh.model.set_feedback_active(true);
+            assert!(sh.model.update(UiAction::Key("F8".into())).is_empty());
+            sh.model.set_feedback_active(false);
+            sh.act(UiAction::Click(BTN_HUB_BACK.id()));
+            sh.act(UiAction::Click(STATION_HUB_CRAFTING.id()));
+            let before = sh.model.lab_book().clone();
+            assert_eq!(sh.model.update(UiAction::Key("F8".into())), effect);
+            assert_eq!(sh.model.lab_book(), &before);
+            assert_eq!(sh.model.screen(), Screen::Spellcraft);
+        }
+    }
+
+    #[test]
     fn joining_while_browsing_preserves_the_equipped_slot_until_save() {
         let mut sh = HeadlessShell::stub();
         sh.model.books[0].name = "Public".into();

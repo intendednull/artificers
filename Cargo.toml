@@ -13,6 +13,7 @@ publish = false
 # Crates opt in with `dep.workspace = true`; which crate may use what is tech §1's table,
 # enforced by scripts/check-deps.sh.
 [workspace.dependencies]
+aws-lc-rs = { version = "1.19", default-features = false, features = ["non-fips"] }
 sim = { path = "crates/sim" }
 content = { path = "crates/content" }
 proto = { path = "crates/proto" }
