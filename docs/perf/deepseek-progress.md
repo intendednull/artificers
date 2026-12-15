@@ -38,6 +38,18 @@ Branch: `perf/deepseek-sim` (PR #2, not merged). Last updated 2026-12-15.
 6. Done: docs committed, PR #2 updated with coverage matrix + phase 2 table, branch pushed,
    Fly resources torn down, final report sent.
 
+## Phase 3 — in progress (operator: keep squeezing, automate remaining gaps)
+1. Close automatable gaps:
+   - `tide` scenario: turn-based sudden-death LavaTide active in default warmup/ticks (short phase ticks,
+     sudden_death start_round=1, scripted EndTurn/pass to advance rounds quickly).
+   - lockstep rollback/resimulation timing in `time_net_paths` (real proto::Lockstep speculation
+     mismatch → rollback replay).
+   - `scripts/perf-render.mjs`: repeatable rendered frame timing using native headless client
+     `--headless --bench` and browser `web-bench.mjs --query bench=1` (SwiftShader) / perf-chaos.
+2. Fresh profiles on newly covered paths + revisit phase-1 hot paths; optimize measured wins,
+   especially WASM and client frame (sim+upload+render submit).
+3. Keep PR #2/docs/progress updated; full CI + ui-walk; tear down Fly resources; final report.
+
 ## Current tooling notes / gotchas
 - Fly: `--json` must come before `--` on `compute exec`; long shell loops work via `compute exec`
   or a pushed script, not raw `compute run` commands.

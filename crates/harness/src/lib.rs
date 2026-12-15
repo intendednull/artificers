@@ -211,6 +211,55 @@ fn runes_books(tables: &Tables) -> Result<Vec<sim::Spellbook>, String> {
     Ok(books)
 }
 
+/// Builds the turn-based sudden-death scenario: short phases and high HP keep the turn machine
+/// and Rising Lava Tide active across a default 300-tick run.
+fn tide_bench_sim(w: u16, h: u16, seed: u64) -> Result<Sim, String> {
+    let (tables, books) = play::content()?;
+    let level = arena::level_data_sized(&tables, w, h, seed, arena::Scene::Tide)
+        .map_err(|e| format!("arena {w}x{h}: {e:?}"))?;
+    let report = level.validate(&tables);
+    if !report.ok() {
+        return Err(format!("arena {w}x{h} invalid: {:?}", report.failures));
+    }
+    let find_book = |name: &str| {
+        books
+            .iter()
+            .find(|b| b.name == name)
+            .cloned()
+            .unwrap_or_else(|| tables.default_spellbook.clone())
+    };
+    let seats = vec![
+        content::LocalSeat {
+            team: sim::TeamId(0),
+            spellbook: find_book("Ignis"),
+            skin: None,
+        },
+        content::LocalSeat {
+            team: sim::TeamId(1),
+            spellbook: find_book("Geoclast"),
+            skin: None,
+        },
+    ];
+    let mut config = sim::MatchConfig::duel();
+    config.hp = 60_000;
+    config.phase_ticks = sim::PhaseTicks {
+        intro: 2,
+        action: Some(4),
+        retreat: 2,
+        chaos_min: 2,
+        chaos_cap: 4,
+        resolve: 2,
+    };
+    config.sudden_death = sim::SuddenDeath {
+        calamity: Some(sim::Calamity::LavaTide),
+        start_round: 1,
+    };
+    let (start, blobs) = content::local_start(seed, config, &level, &seats)
+        .map_err(|e| format!("local_start: {e:?}"))?;
+    let init = content::resolve(&start, &blobs, &tables).map_err(|e| format!("resolve: {e:?}"))?;
+    Sim::new(tables, &init).map_err(|e| format!("Sim::new: {e:?}"))
+}
+
 /// Builds the six-seat scripted load for every spell scenario: shipped content, scene-specific
 /// spellbooks, open Sandbox (or Live Trial for `live`) so matches do not end early.
 fn spell_bench_sim(w: u16, h: u16, seed: u64, scene: arena::Scene) -> Result<Sim, String> {
@@ -555,7 +604,9 @@ pub fn bench_sized(
     warmup: u32,
     ticks: u32,
 ) -> Result<BenchReport, String> {
-    let mut sim = if scene.is_spell_scene() {
+    let mut sim = if scene == arena::Scene::Tide {
+        tide_bench_sim(w, h, seed)?
+    } else if scene.is_spell_scene() {
         spell_bench_sim(w, h, seed, scene)?
     } else {
         ca_bench_sim(w, h, seed, scene)?
@@ -714,6 +765,7 @@ mod tests {
             Scene::Runes,
             Scene::Live,
             Scene::Alchemy,
+            Scene::Tide,
         ];
         for scene in scenes {
             let run = || {
@@ -832,6 +884,32 @@ mod tests {
             snapshot_bytes
         );
         println!("net restore median {} ns", median(restore_ns));
+
+        // Lockstep rollback/resimulation: speculate one local tick, then deliver a canonical
+        // Forfeit that does not echo it, forcing the turn-start snapshot restore + log replay.
+        let mut rollback_ns = Vec::new();
+        for _ in 0..21 {
+            let base = sim::Sim::new(tables.clone(), &init).expect("sim");
+            let mut ls = proto::Lockstep::new(base, 0, vec![sim::SeatId(0), sim::SeatId(1)]);
+            let mut ev = Vec::new();
+            let mut guard = 0u32;
+            while ls.local_turn().is_none() && guard < 2_000 {
+                ls.advance(1, &mut ev);
+                ev.clear();
+                guard += 1;
+            }
+            assert!(ls.push_local(sim::TickInput::default(), &mut ev));
+            let seq = ls.next_seq();
+            let t = Instant::now();
+            ls.on_log(
+                seq,
+                proto::LogEntry::Ctl(proto::Ctl::Forfeit(sim::SeatId(0))),
+            )
+            .expect("on_log");
+            rollback_ns.push(t.elapsed().as_nanos() as u64);
+            assert_eq!(ls.rollbacks(), 1);
+        }
+        println!("net rollback median {} ns", median(rollback_ns));
     }
 
     /// INV-4 on every tick and INV-3 (plus incremental = from-scratch hash, via restore) every

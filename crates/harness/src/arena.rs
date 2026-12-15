@@ -46,6 +46,9 @@ pub enum Scene {
     /// Six-seat open Sandbox using the Alchemy Lab ops: painted material discs (all 28
     /// materials, including hazards on artificers), spawned training dummies, and casts.
     Alchemy,
+    /// Turn-based duel with short phases and sudden death starting round 1: Rising Lava Tide
+    /// writes rows every round while the turn machine cycles and high-HP artificers stay alive.
+    Tide,
 }
 
 impl Scene {
@@ -64,6 +67,7 @@ impl Scene {
             "runes" => Some(Scene::Runes),
             "live" => Some(Scene::Live),
             "alchemy" => Some(Scene::Alchemy),
+            "tide" => Some(Scene::Tide),
             _ => None,
         }
     }
@@ -83,6 +87,7 @@ impl Scene {
             Scene::Runes => "runes",
             Scene::Live => "live",
             Scene::Alchemy => "alchemy",
+            Scene::Tide => "tide",
         }
     }
 
@@ -331,7 +336,8 @@ fn scene_air(scene: Scene, sm: &SceneMats, x: u16, y: u16, w: u16, h: u16, r: u3
         | Scene::Dig
         | Scene::Runes
         | Scene::Live
-        | Scene::Alchemy => MatId::AIR,
+        | Scene::Alchemy
+        | Scene::Tide => MatId::AIR,
     }
 }
 
@@ -422,6 +428,7 @@ pub fn level(t: &Tables, seed: u64, scene: Scene) -> Level {
                     | Scene::Runes
                     | Scene::Live
                     | Scene::Alchemy
+                    | Scene::Tide
                         if (20..100).contains(&y) && r % 100 < 12 =>
                     {
                         pick(r >> 8)
@@ -556,6 +563,7 @@ pub fn level_data_sized(
                     | Scene::Runes
                     | Scene::Live
                     | Scene::Alchemy
+                    | Scene::Tide
                         if (churn_y0..churn_y1).contains(&y) && r % 100 < 10 =>
                     {
                         pick(r >> 8)

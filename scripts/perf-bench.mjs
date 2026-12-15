@@ -39,6 +39,7 @@ const ALL_SCENES = [
   'runes',
   'live',
   'alchemy',
+  'tide',
 ];
 const ALL_SIZES = ['S', 'M', 'L'];
 
