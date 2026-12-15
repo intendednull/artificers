@@ -2,6 +2,10 @@
 
 All four books have a useful first action, a repeatable build, a turn-one breach and at least two ways to attack. **Teach S4 as the common breach slot.** The clearest opportunities are showing how to aim Vial's Mole Acid and making Geoclast's first attack easier to find. Keep the large payloads and chain reactions.
 
+The [arena-specific lobby guides](opening-guides.md) use each selected
+map’s own wind and gravity, including the new Belltower Foundry. The
+following original ten-arena comparison keeps the environment fixed.
+
 ## First-turn range study
 
 The lobby now puts the attack on **3**, the construction move on **1 or

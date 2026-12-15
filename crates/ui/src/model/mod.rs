@@ -210,6 +210,9 @@ pub struct UiModel {
     /// `sim::buttons` bits currently held via `Role::Hold` touch pads (`CompactTouch` `Buttons` mode).
     holds: u8,
     cat: Arc<Catalog>,
+    // Immutable for the catalog's lifetime. Lookup must not re-encode each
+    // material grid every time a lobby hint is drawn.
+    arena_hashes: Arc<std::sync::OnceLock<Vec<sim::BlobHash>>>,
     screen: Screen,
     modals: Vec<Modal>,
     settings: Settings,
@@ -276,6 +279,7 @@ impl UiModel {
             .map(|(_, s)| s.clone())
             .unwrap_or_else(|| SkinDoc::preset(0));
         UiModel {
+            arena_hashes: Default::default(),
             layout: crate::LayoutMode::Desktop,
             touch_controls: crate::TouchControlMode::default(),
             holds: 0,
@@ -409,14 +413,24 @@ impl UiModel {
     pub fn saved_maps(&self) -> &[docs::LevelDoc] {
         &self.maps
     }
+    fn starter_arena(&self, hash: sim::BlobHash) -> Option<&(String, docs::LevelDoc)> {
+        let keys = self.arena_hashes.get_or_init(|| {
+            self.cat
+                .arenas
+                .iter()
+                .map(|(_, d)| sim::BlobHash::of(&d.to_bytes()))
+                .collect()
+        });
+        self.cat.arenas.get(keys.iter().position(|h| *h == hash)?)
+    }
+
     /// Looks up a starter arena or saved custom map by its `LevelDoc::to_bytes()` hash.
     pub fn level_doc_by_hash(&self, hash: sim::BlobHash) -> Option<&docs::LevelDoc> {
-        self.cat
-            .arenas
-            .iter()
-            .map(|(_, d)| d)
-            .chain(self.maps.iter())
-            .find(|d| sim::BlobHash::of(&d.to_bytes()) == hash)
+        self.starter_arena(hash).map(|(_, d)| d).or_else(|| {
+            self.maps
+                .iter()
+                .find(|d| sim::BlobHash::of(&d.to_bytes()) == hash)
+        })
     }
     pub fn pending(&self) -> Option<Pending> {
         self.pending.map(|p| p.0)

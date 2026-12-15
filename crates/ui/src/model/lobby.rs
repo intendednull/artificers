@@ -16,11 +16,47 @@ pub struct OpeningMove {
     pub tip: &'static str,
 }
 
-fn first_moves(name: &str) -> Option<[OpeningMove; 3]> {
-    let attack = |slot, tip| OpeningMove {
-        slot,
+// These are starting points for a player who has not moved. Keyed by
+// the trusted arena in the catalog, never a title received from the room.
+// See docs/playtest/opening-guides.md for the measurements.
+fn attack_tip(book: &str, arena: Option<&str>) -> &'static str {
+    let Some(arena) = arena else {
+        return match book {
+            "Volta" => "Bank off a wall",
+            "Vial" => "Lob past cover",
+            "Geoclast" => "Bury a route",
+            _ => "Aim at a ledge",
+        };
+    };
+    match (arena, book) {
+        ("Gallows Bridges", "Volta") => "Try 15° · 80%",
+        ("Gallows Bridges", "Geoclast") => "Try 50° · 100%",
+        ("Gallows Bridges", _) => "Try 60° · 100%",
+        (
+            "Crystal Conduit" | "Frozen Reliquary" | "Obsidian Spire" | "The Belltower Foundry",
+            "Volta",
+        ) => "Try 5° · 100%",
+        ("Alchemist's Cistern", "Volta") => "Try 20° · 55%",
+        ("Volcanic Forge", "Volta") => "Try 10° · 80%",
+        (_, "Volta") => "Try 25° · 55%",
+        ("The Powder Mill" | "Alchemist's Cistern", "Geoclast") => "Try 40° · 100%",
+        ("Volcanic Forge" | "Crystal Conduit", "Geoclast") => "Try 25° · 100%",
+        ("Frozen Reliquary", "Geoclast") => "Try 30° · 100%",
+        ("The Belltower Foundry", "Geoclast") => "Try 20° · 100%",
+        ("Obsidian Spire", "Geoclast") => "Try 25° · 90%",
+        ("Skyforge Aqueducts", "Vial") => "Step in · 45° full",
+        ("Skyforge Aqueducts", "Geoclast") => "Step in · 25° full",
+        ("Crystal Conduit", _) | ("Frozen Reliquary", "Vial") => "Try 20° · 100%",
+        ("Frozen Reliquary" | "Obsidian Spire" | "The Belltower Foundry", _) => "Try 25° · 100%",
+        _ => "Try 45° · 100%",
+    }
+}
+
+fn first_moves(name: &str, arena: Option<&str>) -> Option<[OpeningMove; 3]> {
+    let attack = OpeningMove {
+        slot: 2,
         role: "Attack",
-        tip,
+        tip: attack_tip(name, arena),
     };
     let build = |slot, tip| OpeningMove {
         slot,
@@ -34,24 +70,24 @@ fn first_moves(name: &str) -> Option<[OpeningMove; 3]> {
     };
     Some(match name {
         "Ignis" => [
-            attack(2, "Try 45° · 100%"),
+            attack,
             build(1, "Raise stone cover"),
             breach("Cut through rock"),
         ],
-        "Volta" => [
-            attack(2, "Try 25° · 55%"),
-            build(0, "Bridge a gap"),
-            breach("Split a shelf"),
-        ],
+        "Volta" => [attack, build(0, "Bridge a gap"), breach("Split a shelf")],
         "Vial" => [
-            attack(2, "Try 45° · 100%"),
+            attack,
             build(0, "Bounce off cover"),
             breach("Aim a little high"),
         ],
         "Geoclast" => [
-            attack(2, "Try 45° · 100%"),
+            attack,
             build(0, "Draw a wall"),
-            breach("Try 40° · 100%"),
+            breach(if arena.is_some() {
+                "Try 40° · 100%"
+            } else {
+                "Crack a ledge"
+            }),
         ],
         _ => return None,
     })
@@ -759,12 +795,7 @@ impl UiModel {
     /// The starter arena, saved custom map, or announced remote custom map with this hash.
     fn arena_name(&self, level: Option<sim::BlobHash>) -> Option<String> {
         let level = level?;
-        if let Some((n, _)) = self
-            .cat
-            .arenas
-            .iter()
-            .find(|(_, d)| sim::BlobHash::of(&d.to_bytes()) == level)
-        {
+        if let Some((n, _)) = self.starter_arena(level) {
             return Some(n.clone());
         }
         if let Some((i, m)) = self
@@ -870,11 +901,24 @@ impl UiModel {
     /// book named "Ignis" must never get tips for spells it doesn't have.
     pub fn lobby_openers(&self) -> Option<[OpeningMove; 3]> {
         let book = self.lobby_book()?;
+        let room = &self.room.as_ref()?.lobby;
+        let arena = room
+            .level
+            .and_then(|hash| self.starter_arena(hash))
+            .filter(|(title, doc)| {
+                let simple = room.seats.len() <= 2 && room.config.mode == sim::MatchMode::Duel;
+                let quick_default =
+                    title == "The Drowned Apothecary" && room.config.wind == sim::WindPreset::Gusty;
+                simple
+                    && doc.gravity_preset() == room.config.gravity
+                    && (doc.wind_preset() == room.config.wind || quick_default)
+            })
+            .map(|(title, _)| title.as_str());
         self.cat
             .presets
             .iter()
             .find(|p| p.spells[..4] == book.spells[..4])
-            .and_then(|p| first_moves(&p.name))
+            .and_then(|p| first_moves(&p.name, arena))
     }
 
     pub(super) fn lobby_click(&mut self, id: &QaId) -> Vec<UiEffect> {

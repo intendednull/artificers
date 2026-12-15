@@ -1,0 +1,78 @@
+# First-turn lobby guides
+
+The Attack card suggests a manual cast with shortcut 3 when the lobby
+recognises the first four recipes of a starter and the selected duel
+arena. It reads the arena by the level document hash. Renaming the book
+is harmless. Naming a custom map after a starter arena cannot supply a
+match. Other modes, custom terrain, changed physics or a third player
+get general advice. The starting Apothecary has also been checked with
+the initial Quick Duel wind. None of this changes aim, casts or AI.
+
+| Selected arena | Ignis | Volta | Vial | Geoclast |
+| --- | --- | --- | --- | --- |
+| The Drowned Apothecary | 45° / 100% | 25° / 55% | 45° / 100% | 45° / 100% |
+| Gallows Bridges | 60° / 100% | 15° / 80% | 60° / 100% | 50° / 100% |
+| The Powder Mill | 45° / 100% | 25° / 55% | 45° / 100% | 40° / 100% |
+| Crystal Conduit | 20° / 100% | 5° / 100% | 20° / 100% | 25° / 100% |
+| Alchemist's Cistern | 45° / 100% | 20° / 55% | 45° / 100% | 40° / 100% |
+| Volcanic Forge | 45° / 100% | 10° / 80% | 45° / 100% | 25° / 100% |
+| Frozen Reliquary | 25° / 100% | 5° / 100% | 20° / 100% | 30° / 100% |
+| The Acid Catacombs | 45° / 100% | 25° / 55% | 45° / 100% | 45° / 100% |
+| Skyforge Aqueducts | 45° / 100% | 25° / 55% | Step, 45° / 100% | Step, 25° / 100% |
+| Obsidian Spire | 25° / 100% | 5° / 100% | 25° / 100% | 25° / 90% |
+| The Belltower Foundry | 25° / 100% | 5° / 100% | 25° / 100% | 20° / 100% |
+
+**Step** means walk a little toward the middle and stop before the box.
+The test holds the matching direction for 20 ticks and rests for six.
+Walking all the way into the obstacle failed in the Skyforge check.
+
+## Method
+
+Reproduce on SIM 19 with the pinned flake. These results used
+rustc 1.97.1 (8bab26f4f 2026-07-14).
+
+```sh
+cargo run --locked -p content --example opening_study -- --lobby
+cargo run --locked -p ui --example opening_tips
+cargo run --locked -p ui --example opening_tips -- --nearby
+```
+
+The earlier [range study](starter-review-2026-12-14.md) fixed gravity
+and wind across maps to compare recipes. Selecting an arena in the lobby
+also sets its own gravity and wind. This pass uses those actual settings.
+
+1. Scan 14 angles and six power levels on seeds 400–401, facing both
+   directions, for each of the 44 map and book combinations. That is
+   7,392 casts. Of these settings, 419 damaged the opponent from both
+   sides without hurting the caster. Check those candidates with angles
+   one degree either way and two points more or less power (bounded at
+   100%), including combinations, on seeds 502–503. Prefer repeatable
+   hits, then the familiar angle and full charge. Two Skyforge cases
+   needed a separate movement trial on seeds 506–507.
+2. Lock the suggestions. Select the actual map and book in a headless
+   lobby, read the card, and fire both that shot and the original
+   book-wide suggestion on each of 20 fresh seeds (620–639). Each pair
+   shares the same opening. Count damage to the other player in the
+   first 180 ticks after release, including terrain and statuses.
+3. Also compare small aiming errors on seeds 500–501. Pair only trials
+   with identical error offsets. Exclude positive offsets beyond full
+   power when either setting is already at full power.
+
+## Results
+
+| Trial | Original tips | Arena tips |
+| --- | ---: | ---: |
+| All selected maps and books | 439 / 880 | 872 / 880 |
+| Both casts stationary | 436 / 840 | 834 / 840 |
+| Skyforge pairs using the step hint | 3 / 40 | 38 / 40 |
+| Caster took damage on the exact opening | 41 / 880 | 0 / 880 |
+| Paired single-axis offsets, including exact aim | 174 / 366 | 349 / 366 |
+
+All eight misses in the new exact shots occurred on the Powder Mill
+or Skyforge Aqueducts. The target stands still. A prior cast, real
+pointer error, a moving player, different terrain and later turns can
+all change the outcome. The game does not aim for the player.
+
+On the Foundry a high shot is still worth trying. Ignis at 45° can
+release the bell over the central pit even when the opponent is untouched.
+See the [Foundry test](belltower-foundry.md).
