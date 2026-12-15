@@ -43,6 +43,9 @@ pub enum Scene {
     /// Six-seat Live Trial (MatchMode::Live) with scripted casts, movement/hover and swift use:
     /// live timers, statuses, death/respawn and win checks.
     Live,
+    /// Six-seat open Sandbox using the Alchemy Lab ops: painted material discs (all 28
+    /// materials, including hazards on artificers), spawned training dummies, and casts.
+    Alchemy,
 }
 
 impl Scene {
@@ -60,6 +63,7 @@ impl Scene {
             "dig" => Some(Scene::Dig),
             "runes" => Some(Scene::Runes),
             "live" => Some(Scene::Live),
+            "alchemy" => Some(Scene::Alchemy),
             _ => None,
         }
     }
@@ -78,6 +82,7 @@ impl Scene {
             Scene::Dig => "dig",
             Scene::Runes => "runes",
             Scene::Live => "live",
+            Scene::Alchemy => "alchemy",
         }
     }
 
@@ -85,7 +90,13 @@ impl Scene {
     pub fn is_spell_scene(self) -> bool {
         matches!(
             self,
-            Scene::Spells | Scene::Volley | Scene::Paint | Scene::Dig | Scene::Runes | Scene::Live
+            Scene::Spells
+                | Scene::Volley
+                | Scene::Paint
+                | Scene::Dig
+                | Scene::Runes
+                | Scene::Live
+                | Scene::Alchemy
         )
     }
 }
@@ -319,7 +330,8 @@ fn scene_air(scene: Scene, sm: &SceneMats, x: u16, y: u16, w: u16, h: u16, r: u3
         | Scene::Paint
         | Scene::Dig
         | Scene::Runes
-        | Scene::Live => MatId::AIR,
+        | Scene::Live
+        | Scene::Alchemy => MatId::AIR,
     }
 }
 
@@ -409,6 +421,7 @@ pub fn level(t: &Tables, seed: u64, scene: Scene) -> Level {
                     | Scene::Dig
                     | Scene::Runes
                     | Scene::Live
+                    | Scene::Alchemy
                         if (20..100).contains(&y) && r % 100 < 12 =>
                     {
                         pick(r >> 8)
@@ -542,6 +555,7 @@ pub fn level_data_sized(
                     | Scene::Dig
                     | Scene::Runes
                     | Scene::Live
+                    | Scene::Alchemy
                         if (churn_y0..churn_y1).contains(&y) && r % 100 < 10 =>
                     {
                         pick(r >> 8)

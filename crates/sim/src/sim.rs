@@ -126,6 +126,15 @@ struct Snapshot {
     state: State,
 }
 
+/// Borrowed serialisation envelope: identical postcard bytes to [`Snapshot`] without cloning
+/// the grid and non-grid state just to serialize it.
+#[derive(Serialize)]
+struct SnapshotRef<'a> {
+    sim_version: u32,
+    content_hash: u64,
+    state: &'a State,
+}
+
 impl Sim {
     /// Most artificers in one match (all seats together).
     pub const MAX_ARTIFICERS: u16 = 6;
@@ -494,12 +503,12 @@ impl Sim {
 
     /// Canonical `postcard` snapshot (tech §2.2 rule 8). Tables are identified by hash only.
     pub fn snapshot(&self) -> Vec<u8> {
-        let snap = Snapshot {
+        let snap = SnapshotRef {
             sim_version: SIM_VERSION,
             content_hash: self.tables.content_hash,
-            state: self.state.clone(),
+            state: &self.state,
         };
-        // Serialising plain owned data into a Vec cannot fail.
+        // Serialising plain borrowed data into a Vec cannot fail.
         postcard::to_allocvec(&snap).unwrap_or_default()
     }
 
@@ -889,6 +898,21 @@ mod tests {
     }
 
     /// INV-3: `restore(snapshot(s))` hashes equal to `s`, and continues identically.
+    #[test]
+    fn snapshot_ref_bytes_match_owned_snapshot() {
+        let tables = Arc::new(Tables::phase1_stub());
+        let init = MatchInit::duel(1, &tables);
+        let sim = Sim::new(tables, &init).unwrap();
+        let borrowed = sim.snapshot();
+        let owned = postcard::to_allocvec(&Snapshot {
+            sim_version: SIM_VERSION,
+            content_hash: sim.tables.content_hash,
+            state: sim.state.clone(),
+        })
+        .unwrap();
+        assert_eq!(borrowed, owned);
+    }
+
     #[test]
     fn inv3_snapshot_round_trip() {
         let tables = Arc::new(Tables::minimal());

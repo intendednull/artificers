@@ -57,13 +57,13 @@ const stdev = (a) => {
 };
 
 function runTest(name) {
-  const r = spawnSync(
-    'cargo',
-    ['test', '-p', 'client', '--locked', name, '--', '--ignored', '--nocapture'],
-    { cwd: ROOT, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 },
-  );
+  const net = name === 'time_net_paths';
+  const args = net
+    ? ['test', '-p', 'harness', '--locked', '--lib', name, '--', '--ignored', '--nocapture']
+    : ['test', '-p', 'client', '--locked', name, '--', '--ignored', '--nocapture'];
+  const r = spawnSync('cargo', args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
   if (r.status !== 0) {
-    throw new Error(`cargo test -p client ${name} failed (${r.status}):\n${r.stderr ?? ''}${r.stdout ?? ''}`);
+    throw new Error(`cargo ${args.join(' ')} failed (${r.status}):\n${r.stderr ?? ''}${r.stdout ?? ''}`);
   }
   const out = `${r.stdout ?? ''}\n${r.stderr ?? ''}`;
   const rows = [];
@@ -76,6 +76,11 @@ function runTest(name) {
     for (const line of out.split('\n')) {
       const m = /^sync (\d+)x(\d+) edited=(true|false) median (\d+) ns/.exec(line.trim());
       if (m) rows.push({ w: Number(m[1]), h: Number(m[2]), metric: `sync-${m[3] === 'true' ? 'edit' : 'idle'}`, ns: Number(m[4]) });
+    }
+  } else if (name === 'time_net_paths') {
+    for (const line of out.split('\n')) {
+      const m = /^net (\S+) median (\d+) ns(?: bytes (\d+))?/.exec(line.trim());
+      if (m) rows.push({ w: 512, h: 288, metric: `net-${m[1]}`, ns: Number(m[2]), bytes: m[3] ? Number(m[3]) : undefined });
     }
   }
   if (!rows.length) throw new Error(`no benchmark lines found in ${name} output:\n${out.slice(-2000)}`);
@@ -96,7 +101,14 @@ function main() {
   const collected = new Map();
   for (let run = 0; run < runs; run++) {
     for (const t of tests) {
-      const testName = t === 'pack' ? 'time_cell_pack' : t === 'sync' ? 'time_match_sync' : t;
+      const testName =
+        t === 'pack'
+          ? 'time_cell_pack'
+          : t === 'sync'
+            ? 'time_match_sync'
+            : t === 'net'
+              ? 'time_net_paths'
+              : t;
       const rows = runTest(testName);
       for (const row of rows) {
         const size = `${row.w}x${row.h}`;

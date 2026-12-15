@@ -38,6 +38,7 @@ const ALL_SCENES = [
   'dig',
   'runes',
   'live',
+  'alchemy',
 ];
 const ALL_SIZES = ['S', 'M', 'L'];
 

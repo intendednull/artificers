@@ -408,6 +408,45 @@ fn bench_inputs(
                 };
             }
         }
+        arena::Scene::Alchemy => {
+            if tick == 0 {
+                for input in inputs.iter_mut() {
+                    input.act = Some(Act::Sandbox(sim::SandboxOp::NoCooldowns(true)));
+                }
+            } else {
+                let s = ((tick - 1) as usize) % 6;
+                let round = (tick - 1) / 6;
+                let r = sim::rng::rng(seed ^ 0x414C_4348_454D, tick, s as u16, 0, 13);
+                let act = if round.is_multiple_of(8) {
+                    let k = round / 8;
+                    let xs = [18u32, 30, 42, 58, 70, 82];
+                    let x = ((u32::from(w) * xs[((k as usize) + s) % 6] / 100) as u16).min(w - 1);
+                    let y = ((u32::from(h) * 58 / 100) as u16).min(h - 1);
+                    Some(Act::Sandbox(sim::SandboxOp::Paint {
+                        x,
+                        y,
+                        mat: sim::MatId((k % 28) as u8),
+                        radius: (5 + (k % 4)) as u8,
+                    }))
+                } else if round % 8 == 4 {
+                    let x =
+                        ((u32::from(w) / 4 + (round * 37) % (u32::from(w) / 2)) as u16).min(w - 1);
+                    let y =
+                        ((u32::from(h) / 2 + (round * 13) % (u32::from(h) / 3)) as u16).min(h - 1);
+                    Some(Act::Sandbox(sim::SandboxOp::SpawnDummy { x, y }))
+                } else {
+                    Some(Act::Cast {
+                        slot: (round % sim::SLOTS as u32) as u8,
+                        power: ((r >> 8) % 41 + 60) as u8,
+                    })
+                };
+                inputs[s] = TickInput {
+                    buttons: 0,
+                    aim: (r >> 16) as u16,
+                    act,
+                };
+            }
+        }
         arena::Scene::Live => {
             for s in 0..6u32 {
                 let r = sim::rng::rng(seed ^ 0x4C49_5645, tick, s as u16, 0, 12);
@@ -674,6 +713,7 @@ mod tests {
             Scene::Dig,
             Scene::Runes,
             Scene::Live,
+            Scene::Alchemy,
         ];
         for scene in scenes {
             let run = || {
@@ -708,6 +748,90 @@ mod tests {
                 assert!(bodies1 > 0, "{scene:?} spawned no bodies");
             }
         }
+    }
+
+    /// Lockstep/networking hot operations on a golden replay: per-tick sim step, periodic state
+    /// hash (turn/snapshot checkpoints), snapshot serialization and restore validation.
+    /// Median ns over the measured operations; run with --ignored --nocapture.
+    #[test]
+    #[ignore = "manual native lockstep/net benchmark"]
+    fn time_net_paths() {
+        use std::time::Instant;
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/replays/ignis_v_volta_apothecary.json"
+        );
+        let file: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).expect("golden replay"))
+                .expect("json");
+        let start: sim::MatchStart =
+            serde_json::from_str(file["start"].as_str().expect("start")).expect("start");
+        let blobs: Vec<Vec<u8>> = serde_json::from_value(file["blobs"].clone()).expect("blobs");
+        let inputs: Vec<(u32, sim::TickInput)> =
+            serde_json::from_value(file["inputs"].clone()).expect("inputs");
+        let tables = crate::replay::shipped_tables().expect("tables");
+        let blobs: content::Blobs = blobs
+            .into_iter()
+            .map(|b| (sim::BlobHash::of(&b), b))
+            .collect();
+        let init = content::resolve(&start, &blobs, &tables).expect("resolve");
+        let mut sim = sim::Sim::new(tables.clone(), &init).expect("sim");
+        let ticks = file["ticks"].as_u64().unwrap_or(600).min(600) as u32;
+        let mut next = inputs.iter().peekable();
+        let mut out = Vec::new();
+        let mut tick_ns = Vec::new();
+        let mut hash_ns = Vec::new();
+        let mut snapshot_ns = Vec::new();
+        let mut restore_ns = Vec::new();
+        let mut snapshot_bytes = 0usize;
+        for k in 0..ticks {
+            let tick = sim.tick_count();
+            while next.peek().is_some_and(|(t, _)| *t < tick) {
+                next.next();
+            }
+            let input = match sim.needs() {
+                sim::Needs::Input(_) => match next.peek() {
+                    Some((t, i)) if *t == tick => *i,
+                    _ => sim::TickInput::default(),
+                },
+                sim::Needs::Nothing | sim::Needs::All => sim::TickInput::default(),
+                sim::Needs::Finished(_) => break,
+            };
+            let t0 = Instant::now();
+            sim.tick(input, &mut out);
+            tick_ns.push(t0.elapsed().as_nanos() as u64);
+            out.clear();
+            if (k + 1).is_multiple_of(60) {
+                let t = Instant::now();
+                let _ = sim.state_hash();
+                hash_ns.push(t.elapsed().as_nanos() as u64);
+            }
+            if (k + 1) == ticks / 2 || (k + 1) == ticks {
+                let snap = {
+                    let t = Instant::now();
+                    let s = sim.snapshot();
+                    snapshot_ns.push(t.elapsed().as_nanos() as u64);
+                    s
+                };
+                snapshot_bytes = snap.len();
+                let t = Instant::now();
+                let restored = sim::Sim::restore(tables.clone(), &snap).expect("restore");
+                restore_ns.push(t.elapsed().as_nanos() as u64);
+                assert_eq!(restored.tick_count(), sim.tick_count());
+            }
+        }
+        let median = |mut v: Vec<u64>| -> u64 {
+            v.sort_unstable();
+            v.get(v.len() / 2).copied().unwrap_or(0)
+        };
+        println!("net tick median {} ns ticks {}", median(tick_ns), ticks);
+        println!("net hash median {} ns", median(hash_ns));
+        println!(
+            "net snapshot median {} ns bytes {}",
+            median(snapshot_ns),
+            snapshot_bytes
+        );
+        println!("net restore median {} ns", median(restore_ns));
     }
 
     /// INV-4 on every tick and INV-3 (plus incremental = from-scratch hash, via restore) every
