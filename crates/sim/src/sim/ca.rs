@@ -641,8 +641,10 @@ impl Sim {
         let (h, cw) = (self.state.h, self.cw);
         let ltr = self.state.tick & 1 == 0;
         let key = tick_key(self.state.seed, self.state.tick, SALT_TICK);
+        let wu = usize::from(self.state.w);
         for y in (0..h).rev() {
             let (cy, ly) = (y / CHUNK, (y % CHUNK) as u8);
+            let row_base = usize::from(y) * wu;
             for k in 0..cw {
                 let cx = if ltr { k } else { cw - 1 - k };
                 let sp = self.cur[usize::from(cy) * usize::from(cw) + usize::from(cx)];
@@ -654,15 +656,22 @@ impl Sim {
                     let lx = if ltr { sp.x0 + j } else { sp.x1 - j };
                     let x = bx + u16::from(lx);
                     self.scan = Some(ScanPos { x, y, ltr });
-                    self.update(t, m, key, x, y);
+                    self.update(t, m, key, x, y, row_base + usize::from(x));
                 }
             }
         }
         self.scan = None;
     }
 
-    fn update(&mut self, t: &Tables, m: &[MatInfo; 256], key: u64, x: u16, y: u16) {
-        let i = self.idx(x, y);
+    fn update(
+        &mut self,
+        t: &Tables,
+        m: &[MatInfo; 256],
+        key: u64,
+        x: u16,
+        y: u16,
+        i: usize,
+    ) {
         let c = self.state.cells[i];
         if c.flags.contains(CellFlags::MOVED) {
             self.state.cells[i].flags.remove(CellFlags::MOVED);
@@ -676,6 +685,7 @@ impl Sim {
         }
         let r = cell_rng(key, x, y);
         let mut timer = false;
+        let mut c = c;
 
         // 1. Timers.
         match info.aux {
@@ -685,15 +695,8 @@ impl Sim {
                     self.put(x, y, fresh);
                     return;
                 }
-                self.set_here(
-                    i,
-                    x,
-                    y,
-                    Cell {
-                        aux: c.aux - 1,
-                        ..c
-                    },
-                );
+                c.aux -= 1;
+                self.set_here(i, x, y, c);
                 timer = true;
             }
             AuxRole::Decay { p, on_expire } => {
@@ -706,7 +709,6 @@ impl Sim {
             }
             AuxRole::None | AuxRole::Budget(_) => {}
         }
-        let mut c = self.state.cells[i];
         if c.flags.contains(CellFlags::BURNING) {
             match info.burn {
                 Some(b) => {
@@ -726,7 +728,6 @@ impl Sim {
                 }
             }
         }
-        let mut c = self.state.cells[i];
         if c.flags.contains(CellFlags::CHARGED) {
             if c.aux <= 1 || !info.conductive {
                 c.flags.remove(CellFlags::CHARGED);
@@ -738,13 +739,16 @@ impl Sim {
             timer = true;
         }
 
-        // 2. Reaction.
-        if (info.row != 0 || flagged) && self.react(t, m, x, y, r, info.row, i) {
-            return;
+        // 2. Reaction. 0 = untouched, 1 = cell rewritten, 2 = material changed.
+        if info.row != 0 || flagged {
+            match self.react(t, m, x, y, r, info.row, i) {
+                2 => return,
+                1 => c = self.state.cells[i],
+                _ => {}
+            }
         }
 
         // 3. Movement.
-        let c = self.state.cells[i];
         let moved = match info.phase {
             Phase::Solid => false,
             Phase::Powder => self.fall(m, info, i, x, y, r, false),
@@ -829,8 +833,9 @@ impl Sim {
         false
     }
 
-    /// Samples one neighbour and applies its reaction. Returns whether the cell's material
-    /// changed (then the update stops).
+    /// Samples one neighbour and applies its reaction. Returns 0 when the current cell was
+    /// untouched, 1 when it was rewritten with the same material, 2 when its material changed
+    /// (then the update stops).
     fn react(
         &mut self,
         t: &Tables,
@@ -840,31 +845,31 @@ impl Sim {
         r: u64,
         row_a: u64,
         i: usize,
-    ) -> bool {
+    ) -> u8 {
         let (w, h) = (self.state.w, self.state.h);
         let wu = usize::from(w);
         let (nx, ny, ni) = match r & 3 {
             0 => {
                 if y == 0 {
-                    return false;
+                    return 0;
                 }
                 (x, y - 1, i - wu)
             }
             1 => {
                 if x + 1 >= w {
-                    return false;
+                    return 0;
                 }
                 (x + 1, y, i + 1)
             }
             2 => {
                 if y + 1 >= h {
-                    return false;
+                    return 0;
                 }
                 (x, y + 1, i + wu)
             }
             _ => {
                 if x == 0 {
-                    return false;
+                    return 0;
                 }
                 (x - 1, y, i - 1)
             }
@@ -883,13 +888,13 @@ impl Sim {
             0
         };
         if (row_a | sa) & (bit(b.mat) | sb) == 0 {
-            return false;
+            return 0;
         }
         let Some((rule, av, bv)) = lookup(t, a, b) else {
-            return false;
+            return 0;
         };
         if !roll(rule.p, r >> 2) {
-            return false;
+            return 0;
         }
         let ra = mix64(r ^ 0xA);
         let rb = mix64(r ^ 0xB);
@@ -949,7 +954,13 @@ impl Sim {
         if let Some(class) = rule.sfx {
             self.stats.record(class, x);
         }
-        na.mat != a.mat
+        if na.mat != a.mat {
+            2
+        } else if na != a {
+            1
+        } else {
+            0
+        }
     }
 
     /// One side of a fired reaction: the cell it leaves behind.
@@ -1130,34 +1141,42 @@ impl Sim {
             0 => [-1, 0, 1][((r >> 52) % 3) as usize],
             d => d,
         };
-        let mut tries: [(i32, i32); 4] = [(dx, -1), (0, -1), (dx, 0), (0, 0)];
-        if dx == 0 {
-            tries[1] = (side, -1);
-            tries[2] = (side, 0);
-            tries[3] = (-side, 0);
-        } else {
-            tries[3] = (-dx, 0);
-        }
         // Flames only lick upward; gases also spread along ceilings.
         let n = if info.phase == Phase::Energy { 2 } else { 4 };
         let wi = i32::from(w);
-        for &(ddx, ddy) in &tries[..n] {
-            if ddx == 0 && ddy == 0 {
-                continue;
+        macro_rules! try_dir {
+            ($ddx:expr, $ddy:expr) => {{
+                let ddx = $ddx;
+                let ddy = $ddy;
+                let nx = i32::from(x) + ddx;
+                let ny = i32::from(y) + ddy;
+                if ny >= 0 {
+                    if nx < 0 || nx >= wi {
+                        self.delete(x, y, r);
+                        return true;
+                    }
+                    let ni =
+                        (i as isize + ddx as isize - if ddy < 0 { wu as isize } else { 0 }) as usize;
+                    if self.state.cells[ni].mat == MatId::AIR {
+                        self.swap(x, y, nx as u16, ny as u16);
+                        return true;
+                    }
+                }
+            }};
+        }
+        if dx == 0 {
+            try_dir!(0, -1);
+            try_dir!(side, -1);
+            if n == 4 {
+                try_dir!(side, 0);
+                try_dir!(-side, 0);
             }
-            let nx = i32::from(x) + ddx;
-            let ny = i32::from(y) + ddy;
-            if ny < 0 {
-                continue;
-            }
-            if nx < 0 || nx >= wi {
-                self.delete(x, y, r);
-                return true;
-            }
-            let ni = (i as isize + ddx as isize - if ddy < 0 { wu as isize } else { 0 }) as usize;
-            if self.state.cells[ni].mat == MatId::AIR {
-                self.swap(x, y, nx as u16, ny as u16);
-                return true;
+        } else {
+            try_dir!(dx, -1);
+            try_dir!(0, -1);
+            if n == 4 {
+                try_dir!(dx, 0);
+                try_dir!(-dx, 0);
             }
         }
         false
