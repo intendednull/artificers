@@ -617,7 +617,7 @@ fn practice_fit(view: Vec2, safe: crate::shell::SafeAreaInsets) -> (Vec2, f32) {
     let fit = ((right - left) / crate::hub::WIDTH)
         .min((bottom - safe.top) / h)
         .max(0.25);
-    let scale = if fit >= 1.0 && fit < 1.10 { 1.0 } else { fit };
+    let scale = if (1.0..1.10).contains(&fit) { 1.0 } else { fit };
     let centre_x = (left + right) * 0.5;
     let top = safe.top + (bottom - safe.top - h * scale) * 0.5;
     let shift = Vec2::new(
