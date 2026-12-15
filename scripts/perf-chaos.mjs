@@ -10,6 +10,7 @@
 //   TARGET_ORIGIN=http://127.0.0.1:8201 LABEL=main REPS=2 OUT_DIR=tests/out/perf node scripts/perf-chaos.mjs
 //   QUERIES='?perf=1,?perf=1&juice=0'   one run per query;  UI=1 adds the desktop UI transition check
 //
+//   VOLLEYS=1 adds a fixed-tick Trial Lab comparison. VOLLEYS=only skips the free-running pass.
 // Compare builds on the same host, back to back: SwiftShader frame times are only good as deltas.
 
 import { spawn } from 'node:child_process';
@@ -110,6 +111,7 @@ const INIT_SCRIPT = `
       const gap = lastEnd ? +(t0 - lastEnd).toFixed(1) : 0;
       const p0 = P.wasmMem ? (P.wasmMem.buffer.byteLength >>> 16) : 0;
       const b0 = P.gl.bufData144;
+      const creates = P.gl.createBuf;
       const d0 = P.gl.draws;
       const ts0 = P.gl.texSubCalls;
       const dec0 = P.audio.activeDecodes;
@@ -130,6 +132,7 @@ const INIT_SCRIPT = `
           dpg: p1 - p0,
           mib: +(p1 / 16).toFixed(2),
           b144: P.gl.bufData144 - b0,
+          creates: P.gl.createBuf - creates,
           draws: P.gl.draws - d0,
           texSub: P.gl.texSubCalls - ts0,
           decActive: dec0 || P.audio.activeDecodes,
@@ -518,6 +521,71 @@ class Page {
   }
 }
 
+// Evaluate the renderer with real spells held at repeatable checkpoints.
+// Only the simulation is paused. Glow animation, cameras, UI and rendering
+// keep running. Count frames with actual draws, excluding unrelated rAFs.
+async function measureProjectiles(cdp, name) {
+  const page = new Page(cdp, 960, 540);
+  await page.open();
+  try {
+    await page.goto(ORIGIN + '/?perf=1');
+    await page.eval('location.hash="#spell=1.cluster_nova.bouncy.rune_mine"');
+    await page.waitFor('snap.nodes?.["btn.combo.use"]?.enabled');
+    await page.click('btn.combo.use');
+    await page.click('btn.craft.save_back');
+    await page.waitFor('snap.active_screen === "screen.title"');
+    await page.eval('window.' + UI_BRIDGE + '.cmd({manual_clock:true})');
+    await page.click('btn.title.sandbox');
+    await page.eval('window.' + UI_BRIDGE + '.cmd({advance:100})');
+    await page.waitFor('snap.nodes?.["hud.phase"]?.value === "sandbox"');
+    await page.click('btn.hud.spell.0');
+    const current = (await page.snapshot()).nodes['btn.hud.spell.0'];
+    if (!JSON.stringify(current).toLowerCase().includes('mine')) throw Error('Trial did not equip the five-shot recipe');
+    await page.cdp.send('Input.dispatchMouseEvent', {
+      type:'mouseMoved', x:535, y:150, button:'none', buttons:0,
+    },page.sid);
+    await page.synced(3);
+    const out = [];
+    const idleTick = await page.eval('window.' + GAME_BRIDGE + '.state().tick');
+    let fired = 0;
+    for (const count of [0,1,4,16]) {
+      for (; fired < count; fired++) {
+        // A single real UI cast followed by just over one tick, then
+        // present the new positions before adding another volley.
+        await page.eval('(()=>{const u=window.' + UI_BRIDGE +
+          ';u.act({Canvas:{id:"canvas.hud.world",op:{ClickAt:{x:320,y:100}}}});u.cmd({advance:17})})()');
+        await page.synced(2);
+      }
+      const state = await page.eval('window.'+GAME_BRIDGE+'.state()');
+      if (state.cast_seq !== count || !state.player_alive) throw Error('Expected '+count+' casts, saw '+state.cast_seq);
+      if (state.tick !== idleTick + count) throw Error('Trial clock mismatch at volley '+count);
+      const n = out.length;
+      const phase = 'volley-'+count;
+      await page.setPhase('settle');
+      await page.synced(5);
+      await page.setPhase(phase);
+      await page.synced(30);
+      await page.setPhase('rest');
+      const frames = await page.eval('window.__P2.raf.filter(f=>f.phase==='+JSON.stringify(phase)+' && f.draws>0)');
+      if (frames.length < 20) throw Error('Not enough rendered frames in '+phase+' ('+frames.length+')');
+      const stats = (key) => {
+        const values = frames.map(f=>f[key]).sort((a,b)=>a-b);
+        return {median:values[Math.floor(values.length/2)], p95:values[Math.floor(values.length*0.95)],
+                mean: +(values.reduce((x,y)=>x+y,0)/values.length).toFixed(2)};
+      };
+      const sample = {count, frames:frames.length, tick:state.tick, draws:stats('draws'), uniforms:stats('b144'),
+                      bufferCreates:stats('creates'), cpuMs:stats('cb'), mib:stats('mib')};
+      out.push(sample);
+      log(name+' '+phase+' '+JSON.stringify(sample));
+      if (n===3) {
+        const shot = await page.cdp.send('Page.captureScreenshot',{ format:'png' },page.sid);
+        await writeFile(join(OUT_DIR,name+'-volleys.png'), Buffer.from(shot.data,'base64'));
+      }
+    }
+    return out;
+  } finally { await page.close(); }
+}
+
 async function runMemoryAblation(cdp, name, query) {
   log(`ablation start: ${name} (${query})`);
   const page = new Page(cdp, 1280, 720);
@@ -672,7 +740,13 @@ try {
   const out = { timestamp: new Date().toISOString(), origin: ORIGIN, label: process.env.LABEL || '', runs: [] };
   const queries = (process.env.QUERIES || '?perf=1').split(',');
   const reps = Number(process.env.REPS || 1);
+  if (process.env.VOLLEYS) out.volleys = [];
   for (let k = 0; k < reps; k++) {
+    if (process.env.VOLLEYS) {
+      out.volleys.push(await measureProjectiles(cdp, (process.env.LABEL || 'run') + '-' + k));
+      await writeFile(OUT_PATH,JSON.stringify(out,null,2));
+      if (process.env.VOLLEYS === 'only') continue;
+    }
     for (const q of queries) {
       out.runs.push(await runMemoryAblation(cdp, `${process.env.LABEL || 'run'}-${k}-${q.replace(/[^a-z0-9]+/gi, '_')}`, q));
       await writeFile(OUT_PATH, JSON.stringify(out, null, 2));

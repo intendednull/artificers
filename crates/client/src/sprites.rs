@@ -33,6 +33,7 @@ use crate::elements::{ElementColors, ProjectileShape};
 use crate::game::{Actors, GameSet, SimClock, cell_to_world};
 use crate::input::LocalInput;
 use crate::palette::hex;
+use crate::quad_batch::QuadBatch;
 use crate::scene::GameData;
 
 /// Artificer art incl. the 1 px rim margin on every side.
@@ -40,6 +41,7 @@ const WIZ_W: u32 = 18;
 const WIZ_H: u32 = 22;
 const Z_ARTIFICER: f32 = 10.0;
 const Z_PROJECTILE: f32 = 11.0;
+const HALO_DIAMETER: i32 = 19;
 
 /// Animation timings (seconds), per Neon V1 spec.
 const IDLE_FRAME_S: f32 = 0.55;
@@ -257,7 +259,7 @@ struct SpriteArt {
     eye_pair: Handle<Image>,
     /// 29×29 soft radial lantern glow (`radius 14 px`) beneath the active artificer's boots.
     footlight: Handle<Image>,
-    /// 15×15 soft radial arcane glow aura behind flying projectiles (Juice-1).
+    /// 19×19 soft radial halo drawn through the single projectile layer.
     proj_glow: Handle<Image>,
     player_colors: Vec<Color>,
     /// Currently baked outline width (`1` or `2` px).
@@ -323,11 +325,19 @@ struct StaffPivot;
 #[derive(Component)]
 struct StaffTip;
 #[derive(Component)]
-struct ProjectileGlow;
-#[derive(Component)]
 struct ProjectileSprite {
     id: BodyId,
     age: f32,
+    generation: u64,
+}
+
+/// Scratch vectors retain their capacity, even across a burst of bodies.
+/// No idle mesh is created before there is a visible projectile.
+#[derive(Default)]
+struct ProjectileLayer {
+    batch: Option<QuadBatch>,
+    index: Vec<(BodyId, usize)>,
+    seen: Vec<bool>,
 }
 
 pub struct SpritePlugin;
@@ -945,7 +955,7 @@ fn footlight_image() -> Image {
 
 /// Builds a `19×19` (`radius 9 px`) blazing radial arcane glow halo for flying projectiles.
 fn projectile_glow_image() -> Image {
-    const D: i32 = 19;
+    const D: i32 = HALO_DIAMETER;
     const R: f32 = 9.0;
     let c = (D - 1) as f32 / 2.0;
     let mut px = Vec::with_capacity((D * D * 4) as usize);
@@ -1737,7 +1747,62 @@ fn sync_artificers(
     crate::play::set_rendered_wands(rendered_wands);
 }
 
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+/// Resolve each existing or newly visible projectile exactly once. A new
+/// sprite starts on its actual cell, including its first rendered frame.
+fn projectile_frame(
+    body: &sim::BodyView,
+    size: (u16, u16),
+    shape: ProjectileShape,
+    el: ElementColors,
+    age: f32,
+    batch: &mut QuadBatch,
+) -> (u8, Transform) {
+    let anim = match shape {
+        ProjectileShape::Bomb | ProjectileShape::Canister => ((age * 12.0) as u32 % 2) as u8,
+        ProjectileShape::Mine => ((age * 4.0) as u32 % 2) as u8,
+        _ => 0,
+    };
+    let p = cell_to_world(Vec2::new(body.pos.x as f32, body.pos.y as f32), size);
+    let offset = match shape {
+        ProjectileShape::Bolt | ProjectileShape::Saw | ProjectileShape::Mine => Vec2::splat(0.5),
+        ProjectileShape::Flask => Vec2::new(0.5, 0.),
+        ProjectileShape::Bomb | ProjectileShape::Canister => Vec2::ZERO,
+    };
+    let center = p.round() + offset;
+    let pulse = 0.5 + 0.5 * (age * 26.).sin();
+    let scale = 1.16 + 0.12 * pulse;
+    let rot = if shape == ProjectileShape::Saw {
+        -age * 20.
+    } else {
+        0.
+    };
+    let transform = Transform {
+        translation: center.extend(Z_PROJECTILE),
+        rotation: Quat::from_rotation_z(rot),
+        scale: Vec3::splat(scale),
+    };
+    let halo_scale = match shape {
+        ProjectileShape::Bomb | ProjectileShape::Canister | ProjectileShape::Saw => {
+            1.55 + 0.35 * pulse
+        }
+        _ => 1.30 + 0.28 * pulse,
+    };
+    let color = el
+        .tip_color()
+        .mix(&Color::WHITE, 0.38 * pulse)
+        .with_alpha(0.72 + 0.24 * pulse);
+    // The old child sprite inherited both scale and rotation from its
+    // parent. Preserve those transforms in the mesh's world coordinates.
+    batch.push(
+        center,
+        Vec2::splat(HALO_DIAMETER as f32 * scale * halo_scale),
+        rot,
+        color,
+    );
+    (anim, transform)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn sync_projectiles(
     mut commands: Commands,
     time: Res<Time<Real>>,
@@ -1746,118 +1811,208 @@ fn sync_projectiles(
     time_scale: Option<Res<crate::juice::PresentationTimeScale>>,
     art: Option<ResMut<SpriteArt>>,
     mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
     actors: Res<Actors>,
-    mut sprites: Query<(
-        Entity,
-        &mut ProjectileSprite,
-        &mut Sprite,
-        &mut Transform,
-        &Children,
-    )>,
-    mut glows: Query<
-        (&mut Sprite, &mut Transform),
-        (With<ProjectileGlow>, Without<ProjectileSprite>),
-    >,
+    mut sprites: Query<(Entity, &mut ProjectileSprite, &mut Sprite, &mut Transform)>,
+    mut layer: Local<ProjectileLayer>,
 ) {
-    let Some(mut art) = art else {
+    let Some(mut art) = art else { return };
+    if actors.bodies.is_empty() {
+        if let Some(batch) = layer.batch.as_mut() {
+            batch.clear();
+            batch.commit_small(&mut meshes);
+        }
+        for (entity, ..) in &sprites {
+            commands.entity(entity).despawn();
+        }
         return;
-    };
+    }
+    let ProjectileLayer { batch, index, seen } = &mut *layer;
+    let batch = batch.get_or_insert_with(|| {
+        QuadBatch::spawn(
+            &mut commands,
+            &mut meshes,
+            &mut materials,
+            Some(art.proj_glow.clone()),
+            Z_PROJECTILE - 0.06,
+        )
+    });
+    batch.clear();
+    // Body IDs can be sparse and body order can change during rollback.
+    index.clear();
+    index.extend(actors.bodies.iter().enumerate().map(|(i, b)| (b.id, i)));
+    index.sort_unstable_by_key(|&(id, _)| id);
+    seen.clear();
+    seen.resize(actors.bodies.len(), false);
     let slow = time_scale.as_deref().map_or(1.0, |ts| ts.scale);
     let dt = if clock.hold > 0.0 {
         0.0
     } else {
         time.delta_secs().min(0.05) * slow
     };
-    let glow_img = art.proj_glow.clone();
-    let mut handle_for = |shape: ProjectileShape, el: ElementColors, frame: u8| -> Handle<Image> {
-        let key = (shape, el, frame);
-        if let Some(h) = art.projectiles.get(&key) {
-            return h.clone();
-        }
-        let h = images.add(projectile_image(shape, el, frame));
-        art.projectiles.insert(key, h.clone());
-        h
+    let mut render = |b: &sim::BodyView, age: f32| {
+        let (el, shape) = actors.body_style(b, &data.tables);
+        let (anim, transform) = projectile_frame(b, actors.size, shape, el, age, batch);
+        let image = art
+            .projectiles
+            .entry((shape, el, anim))
+            .or_insert_with(|| images.add(projectile_image(shape, el, anim)));
+        (image.clone(), transform)
     };
-    for b in &actors.bodies {
-        if !sprites.iter().any(|(_, s, ..)| s.id == b.id) {
-            let (el, shape) = actors.body_style(b, &data.tables);
-            let img = handle_for(shape, el, 0);
-            commands
-                .spawn((
-                    ProjectileSprite { id: b.id, age: 0.0 },
-                    Sprite::from_image(img),
-                    Transform::from_xyz(0.0, 0.0, Z_PROJECTILE),
-                ))
-                .with_children(|p| {
-                    p.spawn((
-                        ProjectileGlow,
-                        Sprite {
-                            image: glow_img.clone(),
-                            color: el.tip_color().with_alpha(0.75),
-                            ..default()
-                        },
-                        Transform::from_xyz(0.0, 0.0, -0.05),
-                    ));
-                });
+    for (entity, mut ps, mut sprite, mut transform) in &mut sprites {
+        if ps.generation != actors.match_generation {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        let Ok(found) = index.binary_search_by_key(&ps.id, |&(id, _)| id) else {
+            commands.entity(entity).despawn();
+            continue;
+        };
+        let i = index[found].1;
+        seen[i] = true;
+        ps.age += dt;
+        let (image, next) = render(&actors.bodies[i], ps.age);
+        if sprite.image != image {
+            sprite.image = image;
+        }
+        if *transform != next {
+            *transform = next;
         }
     }
-    for (e, mut ps, mut spr, mut tf, kids) in &mut sprites {
-        match actors.bodies.iter().find(|b| b.id == ps.id) {
-            Some(b) => {
-                ps.age += dt;
-                let (el, shape) = actors.body_style(b, &data.tables);
-                let frame = match shape {
-                    ProjectileShape::Bomb | ProjectileShape::Canister => {
-                        ((ps.age * 12.0) as u32 % 2) as u8
-                    }
-                    ProjectileShape::Mine => ((ps.age * 4.0) as u32 % 2) as u8,
-                    _ => 0,
-                };
-                let next = handle_for(shape, el, frame);
-                if spr.image != next {
-                    spr.image = next;
-                }
-                let p = cell_to_world(Vec2::new(b.pos.x as f32, b.pos.y as f32), actors.size);
-                // Align odd-dimensioned sprites onto integer cell boundaries (cell-res target).
-                let (ox, oy) = match shape {
-                    ProjectileShape::Bolt | ProjectileShape::Saw | ProjectileShape::Mine => {
-                        (0.5, 0.5)
-                    }
-                    ProjectileShape::Flask => (0.5, 0.0),
-                    ProjectileShape::Bomb | ProjectileShape::Canister => (0.0, 0.0),
-                };
-                tf.translation = Vec3::new(p.x.round() + ox, p.y.round() + oy, Z_PROJECTILE);
-                let pulse = 0.5 + 0.5 * (ps.age * 26.0).sin();
-                tf.scale = Vec3::splat(1.16 + 0.12 * pulse);
-                if shape == ProjectileShape::Saw {
-                    tf.rotation = Quat::from_rotation_z(-ps.age * 20.0);
-                } else {
-                    tf.rotation = Quat::IDENTITY;
-                }
-                let glow_scale = match shape {
-                    ProjectileShape::Bomb | ProjectileShape::Canister | ProjectileShape::Saw => {
-                        1.55 + 0.35 * pulse
-                    }
-                    _ => 1.30 + 0.28 * pulse,
-                };
-                for kid in kids.iter() {
-                    if let Ok((mut gspr, mut gtf)) = glows.get_mut(kid) {
-                        gspr.color = el
-                            .tip_color()
-                            .mix(&Color::WHITE, 0.38 * pulse)
-                            .with_alpha(0.72 + 0.24 * pulse);
-                        gtf.scale = Vec3::splat(glow_scale);
-                    }
-                }
-            }
-            None => commands.entity(e).despawn(),
+    for (b, &present) in actors.bodies.iter().zip(seen.iter()) {
+        if present {
+            continue;
         }
+        let (image, transform) = render(b, 0.);
+        commands.spawn((
+            ProjectileSprite {
+                id: b.id,
+                age: 0.,
+                generation: actors.match_generation,
+            },
+            Sprite::from_image(image),
+            transform,
+        ));
     }
+    batch.commit_small(&mut meshes);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn projectile_app() -> App {
+        let mut app = App::new();
+        app.insert_resource(GameData::load().unwrap())
+            .insert_resource(crate::config::Config::defaults())
+            .init_resource::<Actors>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<ColorMaterial>>()
+            .init_resource::<Time<Real>>()
+            .init_resource::<LocalInput>()
+            .init_resource::<SimClock>()
+            .add_plugins(SpritePlugin);
+        app.world_mut().resource_mut::<Actors>().size = (512, 288);
+        app
+    }
+
+    fn sample(id: u32, module: u8) -> sim::BodyView {
+        sim::BodyView {
+            id: BodyId(id),
+            kind: sim::view::BodyKind::Projectile { module },
+            owner: ArtificerId(0),
+            pos: sim::Px {
+                x: 100 + (id % 200) as i32,
+                y: 76,
+            },
+            vx: 0,
+            vy: 0,
+            burrowing: false,
+        }
+    }
+
+    fn projectile_mesh(world: &mut World) -> &Mesh {
+        let mut q = world.query::<&Mesh2d>();
+        let id = q.single(world).unwrap().0.id();
+        world.resource::<Assets<Mesh>>().get(id).unwrap()
+    }
+
+    #[test]
+    fn projectile_halos_use_one_material_and_track_every_visible_body() {
+        use bevy::mesh::VertexAttributeValues;
+        let mut app = projectile_app();
+        app.update();
+        assert!(app.world().resource::<Assets<Mesh>>().is_empty());
+        let bolt = app
+            .world()
+            .resource::<GameData>()
+            .tables
+            .modules
+            .iter()
+            .position(|m| m.id == "spark_bolt")
+            .unwrap() as u8;
+        for count in [1, 5, 64, 256, 65, 3, 0, 0, 1] {
+            let actors = &mut *app.world_mut().resource_mut::<Actors>();
+            actors.bodies = (0..count).rev().map(|i| sample(i * 31 + 3, bolt)).collect();
+            app.update();
+            let world = app.world_mut();
+            let mut q = world.query_filtered::<&Transform, With<ProjectileSprite>>();
+            assert_eq!(q.iter(world).count(), count as usize);
+            assert_eq!(world.resource::<Assets<ColorMaterial>>().len(), 1);
+            assert_eq!(world.resource::<Assets<Mesh>>().len(), 1);
+            let mesh = projectile_mesh(world);
+            let VertexAttributeValues::Float32x4(colors) =
+                mesh.attribute(Mesh::ATTRIBUTE_COLOR).unwrap()
+            else {
+                panic!("missing color")
+            };
+            assert_eq!(
+                colors.iter().filter(|c| c[3] > 0.).count(),
+                count as usize * 4
+            );
+            if count == 1 {
+                assert_eq!(mesh.count_vertices(), 16);
+            }
+        }
+    }
+
+    #[test]
+    fn projectile_first_frame_has_a_position_and_rematch_drops_stale_ages() {
+        use bevy::mesh::VertexAttributeValues;
+        let mut app = projectile_app();
+        let bolt = app
+            .world()
+            .resource::<GameData>()
+            .tables
+            .modules
+            .iter()
+            .position(|m| m.id == "spark_bolt")
+            .unwrap() as u8;
+        app.world_mut().resource_mut::<Actors>().bodies = vec![sample(7, bolt)];
+        app.update();
+        let world = app.world_mut();
+        let mut q = world.query::<(Entity, &mut ProjectileSprite, &Transform)>();
+        let (first, mut sprite, transform) = q.single_mut(world).unwrap();
+        assert_eq!(transform.translation, Vec3::new(-148.5, 68.5, Z_PROJECTILE));
+        sprite.age = 5.;
+        let mesh = projectile_mesh(world);
+        let VertexAttributeValues::Float32x3(pos) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
+        else {
+            panic!("missing position")
+        };
+        let center = (Vec3::from(pos[0]) + Vec3::from(pos[2])) / 2.;
+        assert!(center.distance(Vec3::new(-148.5, 68.5, 0.)) < 0.001);
+        let width = HALO_DIAMETER as f32 * (1.16 + 0.12 * 0.5) * (1.30 + 0.28 * 0.5);
+        assert!((pos[1][0] - pos[0][0] - width).abs() < 0.001);
+        app.world_mut().resource_mut::<Actors>().match_generation += 1;
+        app.update();
+        let (second, sprite, _) = q.single_mut(app.world_mut()).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(sprite.age, 0.);
+    }
 
     #[test]
     fn painted_skin_live_sprites_mirror_and_clear_on_generation_change() {
@@ -1886,6 +2041,8 @@ mod tests {
             .insert_resource(Config::defaults())
             .insert_resource(actors)
             .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<ColorMaterial>>()
             .init_resource::<Time<Real>>()
             .init_resource::<LocalInput>()
             .init_resource::<SimClock>()
