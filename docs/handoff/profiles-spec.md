@@ -83,7 +83,8 @@ gallery and may not depend on `ui`.
 - **Unit `Codec-1`** (PM: after SB-0..SB-3, beside `Prof-1`'s pure half, before its storage half)
   makes the switch. The model saves and loads the `content` forms. Share-code text for skins and
   maps becomes the same `<prefix>.<hex>` wrapper over the canonical bytes that spellbooks use,
-  with a new prefix (`rbs2`, `rbl1`), so an old code is refused with a clear message. The PNG
+  with a new prefix (`rbs2`, `rbl1`), so an old code is refused with a clear message (except
+  `bsl1.` map codes, which are still read and converted: artificer-spec §12). The PNG
   skin cartridge follows the new model (a foreign colour snaps to the nearest palette entry or
   takes a free custom slot). Tech §3.6 is corrected to match. **If the unit changes the bytes of
   any blob that travels in a room (the skin blob does), it bumps `PROTO_VERSION`,** so a stale tab
