@@ -154,6 +154,8 @@
     {"do": "click", "id": "btn.canvas.library.item.7"},
     {"do": "click", "id": "btn.canvas.library.item.8"},
     {"do": "click", "id": "btn.canvas.library.item.9"},
+    {"do": "click", "id": "btn.canvas.library.item.10"},
+    {"expect": {"node": "btn.canvas.library.item.10", "selected": true, "value": "The Belltower Foundry"}},
     {"do": "click", "id": "btn.canvas.library.copy"},
     {"do": "click", "id": "btn.canvas.save"},
     {"expect": {"stored": "map.1"}},

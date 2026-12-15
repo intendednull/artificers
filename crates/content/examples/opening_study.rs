@@ -2,7 +2,8 @@
 //! cargo run --locked -p content --example opening_study
 //! Add `-- --sweep` for a range of charges and elevations with the default
 //! Duel wind setting, or `-- --confirm` for suggested shots on twenty
-//! held-out seeds. Output is CSV. No player data or network access.
+//! held-out seeds. The optional `--arena <id>` restricts any pass to one
+//! level. Output is CSV. No player data or network access.
 
 use std::sync::Arc;
 
@@ -133,7 +134,14 @@ fn main() {
     let set = content::load(&files).unwrap();
     let t = Arc::new(content::compile(&set).unwrap());
     let books = content::spellbooks(&set, &t).unwrap();
-    let maps = content::builtin::levels().unwrap();
+    let mut maps = content::builtin::levels().unwrap();
+    if let Some(pos) = std::env::args().position(|arg| arg == "--arena") {
+        let id = std::env::args()
+            .nth(pos + 1)
+            .expect("expected an id after --arena");
+        maps.retain(|(name, _)| *name == id);
+        assert!(!maps.is_empty(), "unknown arena: {id}");
+    }
     eprintln!(
         "SIM {}. {} maps, {} books. {wind:?} wind, {powers:?} percent, {} ticks.",
         sim::SIM_VERSION,

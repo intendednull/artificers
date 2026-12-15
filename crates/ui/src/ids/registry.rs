@@ -182,7 +182,7 @@ pub const INPUT_CANVAS_NAME: FixedId = FixedId("input.canvas.name");
 pub const BTN_CANVAS_LIBRARY_ITEM: FamilyId = FamilyId {
     prefix: "btn.canvas.library.item",
     suffix: "",
-    family: Family::Indexed(0, 10),
+    family: Family::Indexed(0, content::builtin::LEVELS.len() as u16),
 };
 pub const BTN_CANVAS_SAVE: FixedId = FixedId("btn.canvas.save");
 pub const BTN_CANVAS_EXPORT: FixedId = FixedId("btn.canvas.export");

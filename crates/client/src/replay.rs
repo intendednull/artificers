@@ -63,7 +63,7 @@ impl ReplayContentValidator for ContentReplayValidator<'_> {
 // Built-in starter level blob lookup (§4: built-in maps are referenced by hash, not embedded)
 
 /// Borrow the same starter bytes as the lobby. Do not parse and compress all
-/// ten arenas again at the end of every match.
+/// of the arenas again at the end of every match.
 fn builtin_level(hash: BlobHash) -> Option<(usize, &'static [u8])> {
     crate::play::level_table()
         .iter()
@@ -1549,6 +1549,39 @@ mod tests {
                 std::fs::write(path, bytes).unwrap();
             }
         }
+    }
+
+    #[test]
+    fn foundry_replay_resolves_the_new_arena_by_hash_without_changing_old_entries() {
+        let levels = content::builtin::levels().unwrap();
+        let (_, level) = levels
+            .iter()
+            .find(|(id, _)| *id == "belltower_foundry")
+            .unwrap();
+        for (index, (_, doc)) in levels.iter().enumerate() {
+            let hash = doc.blob_hash().unwrap();
+            assert_eq!(builtin_level(hash).map(|(i, _)| i), Some(index));
+            assert_eq!(builtin_level_title(hash).as_ref(), Some(&doc.meta.title));
+        }
+        let (tables, file, expected, _) = record_on(level);
+        assert!(file.replay.blobs.is_empty());
+        assert_eq!(file.replay.start.level, level.blob_hash().unwrap());
+        let bytes = encode_replay_file(&file).unwrap();
+        let decoded = decode_replay_bytes(&bytes, &tables).unwrap();
+        let opened = open_replay(
+            decoded,
+            tables.content_hash,
+            KeyframeBudget::Desktop,
+            |data| build_sim_for_replay(data, &tables),
+        )
+        .unwrap();
+        let OpenedReplay::Playable(mut player) = opened else {
+            panic!("Foundry was not playable")
+        };
+        assert_eq!(player.sim().size(), content::MAP_SIZE_MEDIUM);
+        assert_eq!(player.index_all().hash_mismatch, None);
+        player.seek(file.summary.total_ticks).unwrap();
+        assert_eq!(player.sim_mut().state_hash(), expected);
     }
 
     #[test]

@@ -16,10 +16,12 @@ pub(super) fn render(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &Ui
     } else {
         (MODAL_CANVAS_REPLACE.id(), BTN_CANVAS_REPLACE_SLOT)
     };
-    let count = (0..10u16)
+    let count = (0..content::builtin::LEVELS.len() as u16)
         .take_while(|&i| tiles.at(i).is_some_and(|id| snap.nodes.contains_key(&id)))
         .count() as u16;
-    let columns: u16 = if count > 8 { 5 } else { 4 };
+    // Keep two rows in landscape, including when the Foundry is the
+    // eleventh starter. The eight saved destinations stay four across.
+    let columns = count.div_ceil(2).max(4);
     let tile_w =
         ((width - 2. * pad - 4. - f32::from(columns - 1) * gap) / f32::from(columns)).floor();
     let image_w = (tile_w - 10.).min(if compact {
@@ -166,7 +168,13 @@ pub(super) fn render(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &Ui
                                     {
                                         truncate_chars(
                                             raw.strip_prefix("The ").unwrap_or(raw),
-                                            if compact && tile_w < 134. { 16 } else { 19 },
+                                            if tile_w < 122. {
+                                                13
+                                            } else if compact || tile_w < 148. {
+                                                16
+                                            } else {
+                                                19
+                                            },
                                         )
                                     } else {
                                         format!(

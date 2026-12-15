@@ -192,7 +192,7 @@ mod tests {
             assert!(unique.insert(sim::BlobHash::of(&image).0));
             assert_eq!(doc.to_bytes(), bytes);
         }
-        assert!(unique.len() >= 10);
+        assert_eq!(unique.len(), content::builtin::LEVELS.len());
     }
 
     #[test]
@@ -358,8 +358,8 @@ mod tests {
     }
 }
 
-/// Thumbnails of the open shelf only. At most ten 240×135 images,
-/// about 1.24 MiB. The full-resolution cells stay shared with the model.
+/// Thumbnails of the open shelf only. Each image is 240×135.
+/// The full-resolution cells stay shared with the model.
 #[derive(Default)]
 pub(super) struct Shelf {
     docs: Vec<LevelDoc>,

@@ -349,6 +349,7 @@ impl Catalog {
             "Crystal Conduit",
             "Powder Mill",
             "Skyforge Aqueducts",
+            "The Belltower Foundry",
         ]
         .iter()
         .enumerate()

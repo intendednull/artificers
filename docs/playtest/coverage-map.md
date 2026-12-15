@@ -10,6 +10,7 @@ Owner: PM; every QA unit updates it in its report commit. State as of main `34a8
 | Area | Covered by | Notes |
 | :--- | :--- | :--- |
 | Browser session warning | Profile model tests and `--profile` | A refused store advertises temporary mode before the first edit. Title and all three workshop entry points are checked. On a successful reload the badge clears and the last good copy is intact. |
+| Belltower Foundry | [Arena report](belltower-foundry.md), `content/tests/belltower.rs`, Foundry replay test, D and Y | Six safe starting positions, molten spill from both sides, 11th tile on both layouts, built-in replay hash and old arena order. |
 | World Canvas viewport | `viewport` model tests and suites D and Y, real gallery passes | Zoom to pointer, 1×–16× on all shapes including 768×432, drag Pan without paint or history changes, screen pixel sample and code before, after and after one Undo. Mirroring uses the whole map. |
 | Guest map storage | `custom_canvas_sizes_survive_profile_save_and_reload` | Six different map shapes, including both aspect extremes, reloaded byte-for-byte after profile encoding. A temporary browser session must be tested separately. |
 | Map dimensions and lobby scale | Content `map_sizes`, UI size tests, D and Y, `lobby_preview_uses_the_validated_map_and_never_a_matching_name` | Presets and custom bounds, clipping, floor, confirmation and Undo, late map arrival, wrong hash, suggested players and phone hints. Browser checks enforce 1:2 and 4:1 display ratios on both layouts. |

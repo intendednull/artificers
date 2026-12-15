@@ -32,7 +32,7 @@ impl UiModel {
                 .arenas
                 .iter()
                 .map(|(_, doc)| doc)
-                .take(10)
+                .take(content::builtin::LEVELS.len())
                 .collect(),
             Some(Modal::CanvasLibrary | Modal::CanvasReplace) => self.maps.iter().take(8).collect(),
             _ => Vec::new(),
