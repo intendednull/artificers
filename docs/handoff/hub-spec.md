@@ -71,11 +71,11 @@ cyan `#3EEAD8`). One screen, floor along the bottom, the Artificer spawns beside
 | World Table | `station.hub.worlds` | `screen.world_canvas`, the library browser, the Community Gallery, replays |
 
 Settings, mute, the Party pill and Quit (native only) are flat UI in the top-right bar and are
-never walked to. On first launch the Simulator shows `▶ Enter Simulator [E]`.
+never walked to. The station names in the diagram are for reference. The scene itself has no floating station labels.
 
 ### 2.2 Three ways to every station
 
-1. **Walk and interact:** within 32 px a station lights up with an `[E] <station>` prompt.
+1. **Walk and interact:** within 32 px the corresponding dock button lights up. Desktop also shows an E key in that button. Animated station art stays unobstructed.
 2. **Click or tap the station** anywhere on screen; no walk.
 3. **The quick-jump dock** (`dock.hub.quick`, targets at least 44 px tall) and **`Esc`**, a flat
    overlay listing every station, Settings and Quit.

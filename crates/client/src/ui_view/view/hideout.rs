@@ -1,8 +1,19 @@
-//! Station labels are real UI targets placed over the walkable scene.
+//! The station art is the target. Keep its name in the accessible UI and
+//! put the interaction hint in the dock, leaving the whole scene clear.
 //! The dock and the Escape panel have no dependency on the world pass.
 use super::*;
 use crate::hub::{self, STATIONS};
 use ui::ids::*;
+
+fn nearby_control(station: Option<&str>) -> Option<FixedId> {
+    match station? {
+        "customize" => Some(BTN_TITLE_WARDROBE),
+        "crafting" => Some(BTN_TITLE_SPELLCRAFT),
+        "simulator" => Some(BTN_HUB_SIMULATOR),
+        "worlds" => Some(BTN_TITLE_WORLD_CANVAS),
+        _ => None,
+    }
+}
 
 fn plate(
     parent: &mut ChildSpawnerCommands,
@@ -17,15 +28,22 @@ fn plate(
     let t = ctx.theme;
     let main = key == BTN_TITLE_QUICK_DUEL || (key == BTN_WELCOME_ENTER && n.enabled);
     let compact = ctx.compact();
+    let nearby = layer.is_some()
+        && ctx.hub.active
+        && ctx.hub.lab_loaded
+        && snap.open_modals.is_empty()
+        && nearby_control(ctx.hub.nearest) == Some(key);
     let stroke = if main {
         t.brass_bright
-    } else if n.selected {
+    } else if n.selected || nearby {
         t.cyan
     } else {
         t.brass.mix(&t.ink_border, 0.54)
     };
     let fill = if main {
         t.brass_bright
+    } else if nearby {
+        t.void.mix(&t.cyan, 0.13)
     } else {
         t.slate_bg.with_alpha(0.96)
     };
@@ -67,6 +85,18 @@ fn plate(
                 },
             ));
         }
+        if nearby && !compact {
+            b.spawn((
+                Text::new("E"),
+                t.mono_font(13.),
+                TextColor(t.void),
+                BackgroundColor(t.cyan),
+                Node {
+                    padding: UiRect::axes(Val::Px(5.), Val::Px(1.)),
+                    ..default()
+                },
+            ));
+        }
         let size = match (compact, main) {
             (true, true) => 15.,
             (true, false) => 13.,
@@ -81,7 +111,7 @@ fn plate(
                 t.ash
             } else if main {
                 t.void
-            } else if n.selected {
+            } else if n.selected || nearby {
                 t.cyan
             } else {
                 t.parchment
@@ -108,7 +138,6 @@ fn stations(
     snap: &UiSnapshot,
     live: Option<Layer>,
 ) {
-    let t = ctx.theme;
     let compact = ctx.compact();
     let dims = ctx.viewport / ctx.scale;
     let usable = if compact { ctx.usable_viewport() } else { dims };
@@ -123,14 +152,9 @@ fn stations(
         (dims.y * 0.5 + 92. * ppc - offset.y).min(usable.y - if compact { 52. } else { 79. });
     for station in STATIONS {
         let id = station.qa.id();
-        let title = &snap.nodes[&id].label;
-        let active = ctx.hub.nearest == Some(station.id);
-        let highlight = match station.id {
-            "customize" => Color::srgb_u8(224, 182, 255),
-            "crafting" => Color::srgb_u8(255, 183, 105),
-            "worlds" => t.brass_bright,
-            _ => t.cyan,
-        };
+        if !snap.nodes.contains_key(&id) {
+            continue;
+        }
         let x = dims.x * 0.5 + (station.x as f32 - hub::WIDTH * 0.5) * ppc - offset.x;
         let tall = (station.art_height as f32 * ppc + if compact { 28. } else { 42. }).max(56.);
         let pos = (x - width * 0.5).clamp(0., (usable.x - width).max(0.));
@@ -151,57 +175,6 @@ fn stations(
         if let Some(layer) = live {
             target.insert((QaTag(id.clone()), layer, Hit::Node(id)));
         }
-        target.with_children(|a| {
-            a.spawn((
-                Node {
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::Center,
-                    padding: UiRect::axes(
-                        Val::Px(if compact { 4. } else { 8. }),
-                        Val::Px(if compact { 3. } else { 6. }),
-                    ),
-                    column_gap: Val::Px(6.),
-                    border: UiRect::bottom(Val::Px(2.)),
-                    ..default()
-                },
-                BackgroundColor(if active {
-                    t.void.mix(&highlight, 0.17)
-                } else {
-                    t.void.with_alpha(0.87)
-                }),
-                BorderColor::all(highlight.with_alpha(if active { 1. } else { 0.62 })),
-            ))
-            .with_children(|label| {
-                if active && !compact {
-                    label.spawn((
-                        Text::new("E"),
-                        t.mono_font(14.),
-                        TextColor(t.void),
-                        BackgroundColor(highlight),
-                        Node {
-                            padding: UiRect::axes(Val::Px(5.), Val::Px(1.)),
-                            ..default()
-                        },
-                    ));
-                }
-                let text = if compact {
-                    match station.id {
-                        "customize" => "Mirror",
-                        "crafting" => "Anvil",
-                        "worlds" => "Worlds",
-                        _ => "Simulator",
-                    }
-                } else {
-                    title.as_str()
-                };
-                label.spawn((
-                    Text::new(text),
-                    TextLayout::no_wrap(),
-                    t.body_font_px(if compact { 12.5 } else { 16. }),
-                    TextColor(if active { highlight } else { t.parchment }),
-                ));
-            });
-        });
     }
 }
 
@@ -773,4 +746,24 @@ pub(super) fn welcome(
                     }
                 });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn proximity_is_a_single_dock_hint_and_walking_away_clears_it() {
+        let expected = [
+            BTN_TITLE_WARDROBE,
+            BTN_TITLE_SPELLCRAFT,
+            BTN_HUB_SIMULATOR,
+            BTN_TITLE_WORLD_CANVAS,
+        ];
+        for (station, control) in STATIONS.iter().zip(expected) {
+            assert_eq!(nearby_control(Some(station.id)), Some(control));
+        }
+        assert_eq!(nearby_control(None), None);
+        assert_eq!(nearby_control(Some("dummy")), None);
+    }
 }
