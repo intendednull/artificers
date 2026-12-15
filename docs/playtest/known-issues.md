@@ -7,6 +7,7 @@ file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units 
 QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **Live restore** — Recheck the open session restore tests after any new motion or stamp type. Malformed fields must fail before any arithmetic that assumes a valid range.
 - **Guest previews** — A failed map used to be decoded on every poll. An announced document id could also show a local map without verified bytes. Match the wire hash before a preview or aim hint. Only completed uploads can be rejected. Check that a late upload still appears and that a new selection immediately clears the old preview. Revisit a same-named map in a second room.
 - **Protected save hint** — A save from another version that cannot be opened safely needs a reload hint. Denied browser access needs the backup reminder. Check both on a clean start.
 - **Phone rune card type** — On 800×360 with screen insets, the last digit of an Apex weight wrapped onto the next card. Check Abyssal Drill, Worldforge Monolith and the Fork spread descriptions. Full names and captions must fit without crossing either border.

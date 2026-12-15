@@ -355,8 +355,8 @@ fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
         } else if px < -64 || px > gw + 64 || py < -64 || py > gh + i32::from(ARTIFICER_H) + 64 {
             return Err(RestoreError::Malformed);
         }
-        if w.vx.abs() > MAX_SPEED
-            || w.vy.abs() > MAX_SPEED
+        if !(-MAX_SPEED..=MAX_SPEED).contains(&w.vx)
+            || !(-MAX_SPEED..=MAX_SPEED).contains(&w.vy)
             || w.fall_top < -64
             || w.fall_top > gh + 64
             || i32::from(w.reel_x) < -64
@@ -472,8 +472,8 @@ fn validate_body(
         || bx > gw + BODY_POS_MARGIN
         || by < -BODY_POS_MARGIN
         || by > gh + BODY_POS_MARGIN
-        || b.vx.abs() > MAX_SPEED
-        || b.vy.abs() > MAX_SPEED
+        || !(-MAX_SPEED..=MAX_SPEED).contains(&b.vx)
+        || !(-MAX_SPEED..=MAX_SPEED).contains(&b.vy)
         || b.bounces > b.node.bounces
         || b.bounce_triggers > ON_BOUNCE_MAX
         || b.shed_left > SHED_ECHO_MAX
@@ -689,8 +689,8 @@ fn validate_effect(
                         || cx > gw + BODY_POS_MARGIN
                         || cy < -BODY_POS_MARGIN
                         || cy > gh + BODY_POS_MARGIN
-                        || dx.abs() > Q14
-                        || dy.abs() > Q14
+                        || !(-Q14..=Q14).contains(&dx)
+                        || !(-Q14..=Q14).contains(&dy)
                     {
                         return Err(RestoreError::Malformed);
                     }
@@ -724,8 +724,8 @@ fn validate_effect(
                         || ox > gw + BODY_POS_MARGIN
                         || oy < -BODY_POS_MARGIN
                         || oy > gh + BODY_POS_MARGIN
-                        || dx.abs() > Q14
-                        || dy.abs() > Q14
+                        || !(-Q14..=Q14).contains(&dx)
+                        || !(-Q14..=Q14).contains(&dy)
                         || len > MAX_CORRIDOR_LEN
                         || width > MAX_CORRIDOR_WIDTH
                     {
@@ -740,8 +740,8 @@ fn validate_effect(
                 } => {
                     if x0 > x1
                         || y_top > y_bot
-                        || x1 - x0 > i32::from(PILLAR_WIDTH_CAP)
-                        || y_bot - y_top > i32::from(PILLAR_HEIGHT_CAP)
+                        || x1.abs_diff(x0) > u32::from(PILLAR_WIDTH_CAP)
+                        || y_bot.abs_diff(y_top) > u32::from(PILLAR_HEIGHT_CAP)
                         || x0 < -BODY_POS_MARGIN
                         || x1 > gw + BODY_POS_MARGIN
                         || y_top < -BODY_POS_MARGIN
@@ -851,6 +851,63 @@ mod tests {
             dy: 0,
             head: 0,
             placed: 0,
+        }
+    }
+
+    #[test]
+    fn restore_rejects_extreme_signed_motion_and_stamp_bounds_without_arithmetic() {
+        let tables = Arc::new(Tables::minimal());
+        let sim = base_live(&tables);
+        for sign in [i32::MIN, i32::MAX] {
+            for horizontal in [false, true] {
+                let (dx, dy) = if horizontal { (sign, 0) } else { (0, sign) };
+                let actor = round_trip_mutated(&tables, &sim, |s| {
+                    s.state.artificers[0].vx = dx;
+                    s.state.artificers[0].vy = dy;
+                });
+                assert_eq!(actor.unwrap_err(), RestoreError::Malformed);
+                let body = round_trip_mutated(&tables, &sim, |s| {
+                    let mut b = valid_body(&sim);
+                    b.vx = dx;
+                    b.vy = dy;
+                    s.state.bodies.push(b);
+                    s.state.next_body = 1;
+                });
+                assert_eq!(body.unwrap_err(), RestoreError::Malformed);
+                let stamps = [
+                    StampShape::HalfDisc {
+                        cx: 100,
+                        cy: 100,
+                        dx,
+                        dy,
+                        r: 4,
+                    },
+                    StampShape::Corridor {
+                        ox: 100,
+                        oy: 100,
+                        dx,
+                        dy,
+                        len: 4,
+                        width: 1,
+                    },
+                    StampShape::Column {
+                        x0: dx.min(50),
+                        x1: dx.max(50),
+                        y_top: dy.min(50),
+                        y_bot: dy.max(50),
+                    },
+                ];
+                for shape in stamps {
+                    let checked = round_trip_mutated(&tables, &sim, |s| {
+                        s.state.effects.push_back(Effect::Stamp {
+                            shape,
+                            rule: StampRule::Erase { power: 50 },
+                            salt: 0,
+                        });
+                    });
+                    assert_eq!(checked.unwrap_err(), RestoreError::Malformed);
+                }
+            }
         }
     }
 
