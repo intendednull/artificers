@@ -85,8 +85,8 @@ export async function runSharedLab({ send, evaluate, pageUrl, shotDir, consoleEr
     await p.send('Runtime.enable');
     await p.send('Page.enable');
     await p.send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
-    await p.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${installAudit})()` });
     await p.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${countWelcomeContacts})()` });
+    await p.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${installAudit})()` });
     if (temporary) {
       // Trigger the guest profile's Session only badge, while leaving the
       // independent party and match storage available to the browser.

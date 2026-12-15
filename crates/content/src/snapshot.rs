@@ -2,7 +2,7 @@
 //! blob hash before handing us bytes and verifies the tick and any agreed state hash after
 //! restore. The relay can forward a donor's malformed data, even with a matching blob hash.
 //!
-//! Version 1 is a single RFC 1950 stream. Its inflated payload is `RBH`, version byte 1,
+//! Version 1 is a single RFC 1950 stream. Its inflated payload is `ARH`, version byte 1,
 //! the initial level's 128-bit BlobHash in little-endian order, then the unchanged
 //! `Sim::snapshot()`. All 20 header bytes count against both payload limits. The level
 //! pin catches a mix-up between same-sized arenas. A lone donor can still lie about state.
@@ -17,7 +17,7 @@ use sim::{BlobHash, RestoreError, Sim, Tables};
 /// Mirrors the wire caps in proto. The harness checks these across crate boundaries.
 pub const MAX_COMPRESSED_BYTES: usize = 1 << 20;
 pub const MAX_RAW_BYTES: usize = 1024 * 576 * 4 + 256 * 1024;
-const PREFIX: &[u8; 4] = b"RBH\x01";
+const PREFIX: &[u8; 4] = b"ARH\x01";
 const HEADER_BYTES: usize = PREFIX.len() + size_of::<u128>();
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -253,7 +253,7 @@ mod tests {
             );
         }
         let mut invalid = payload(LEVEL, &open.snapshot()).unwrap();
-        assert_eq!(&invalid[..4], b"RBH\x01");
+        assert_eq!(&invalid[..4], b"ARH\x01");
         assert_eq!(&invalid[4..HEADER_BYTES], &LEVEL.0.to_le_bytes());
         assert_eq!(&invalid[HEADER_BYTES..], &open.snapshot());
         invalid[3] = 2;
