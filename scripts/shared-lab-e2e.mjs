@@ -6,6 +6,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { acceptWelcome, countWelcomeContacts } from './welcome-e2e.mjs';
 import { installAudit, coverCodes } from './party-e2e.mjs';
+import { assertLabHome } from './hub-e2e.mjs';
 
 const HOME = 'screen.title';
 const HUD = 'screen.match_hud';
@@ -147,6 +148,7 @@ export async function runSharedLab({
       await until(name + ' membership', async () =>
         (await p.snap()).nodes['badge.party.code']?.value === invite && (await p.eval('window.__partyAudit()')).valid);
     }
+    assertLabHome(await p.snap(), !!invite);
     if (touch) {
       const env = await p.eval(`({
         width: innerWidth, height: innerHeight, touches: navigator.maxTouchPoints,
@@ -157,7 +159,7 @@ export async function runSharedLab({
       await frames(p);
       const s = await p.snap();
       inspect(p, s);
-      requireState(s.nodes['btn.party.open']?.selected && s.nodes['list.party.members']?.value?.includes('Moonstone (You)'),
+      requireState(s.nodes['badge.party.code']?.value === invite && s.nodes['list.party.members']?.value?.includes('Moonstone (You)'),
         'Touch guest did not join under the chosen name');
     }
     return p;
@@ -316,6 +318,12 @@ export async function runSharedLab({
     }
   }
 
+  async function openParty(p) {
+    await hit(p, 'station.hub.simulator');
+    await hit(p, 'btn.party.open');
+    requireState((await p.snap()).open_modals.join() === 'modal.party', 'Party did not replace the Simulator');
+  }
+
   async function enterPractice(p) {
     await hit(p, 'station.hub.simulator');
     await hit(p, 'btn.title.sandbox');
@@ -405,6 +413,7 @@ export async function runSharedLab({
   async function playMatch([host, first, second]) {
     const members = [host, first, second];
     const inLobby = s => s.active_screen === 'screen.lobby_room';
+    await hit(host, 'station.hub.simulator');
     await hit(host, 'btn.title.quick_duel');
     // Both pages may already have followed the three-second countdown.
     await Promise.all([first, second].map(p => hit(p, 'btn.party.follow_now', inLobby)));
@@ -446,16 +455,21 @@ export async function runSharedLab({
     await until('everyone at post-match', async () =>
       (await Promise.all(members.map(p => p.snap()))).every(s => s.open_modals.includes(POST)));
     await Promise.all(members.map(p => hit(p, 'btn.post.main_menu')));
-    await until('party intact after the match', async () =>
-      (await Promise.all(members.map(p => p.snap()))).every(s => s.active_screen === HOME
-        && s.nodes['btn.party.open']?.value === '3/8 online'));
+    await connected(members);
+    const homes = await until('party intact after the match', async () => {
+      const snapshots = await Promise.all(members.map(p => p.snap()));
+      return snapshots.every(s => s.active_screen === HOME && !s.open_modals.length
+        && s.nodes['list.party.members']?.value?.match(/\[In Hub\]/g)?.length === members.length)
+        && snapshots;
+    });
+    for (const s of homes) assertLabHome(s, true);
   }
 
   try {
     phase('create party on the local relay');
     const host = await open('host');
     requireState(await host.shared() === null, 'Fresh solo guest already has a shared session');
-    await hit(host, 'btn.party.open');
+    await openParty(host);
     await hit(host, 'btn.party.create');
     const invite = await until('party creation', async () => (await host.snap()).nodes['readout.party.code']?.value);
     requireState(/^[0-9A-Z]{13}$/.test(invite), 'Invalid party invitation');
@@ -467,8 +481,10 @@ export async function runSharedLab({
     const pair = await agree(duo, 'lab');
     requireState((await first.snap()).nodes['badge.title.profile_preview']?.label === 'Session only',
       'Temporary guest did not use the session-only profile');
-    await hit(first, 'btn.title.settings');
-    await hit(first, 'tab.settings.profile');
+    await hit(first, 'station.hub.simulator');
+    await hit(first, 'btn.hub.menu');
+    await hit(first, 'badge.title.profile_preview');
+    requireState((await first.snap()).nodes['tab.settings.profile']?.selected, 'Options did not open Profile');
     const nickname = (await first.snap()).nodes['input.profile.display_name']?.value;
     const roster = (await host.snap()).nodes['list.party.members']?.value;
     requireState(nickname && roster?.includes(nickname + ' [') && !/Session only|Reload to update/.test(roster),
@@ -543,7 +559,7 @@ export async function runSharedLab({
       await leavePractice(host);
     }
     await agree(all, 'lab', waiting);
-    await hit(host, 'btn.hub.simulator');
+    await hit(host, 'station.hub.simulator');
     requireState((await host.snap()).nodes['readout.sim.loadout']?.value === 'starfall',
       'Discarding the draft changed the equipped book');
     await hit(host, 'btn.hub.back');
@@ -551,7 +567,7 @@ export async function runSharedLab({
     if (mobile) {
       phase('phone leaves voluntarily while the other two stay');
       await connected(all);
-      await hit(second, 'btn.party.open');
+      await openParty(second);
       await hit(second, 'btn.party.leave');
       await hit(second, 'btn.party.close');
       await connected(duo);
@@ -568,7 +584,7 @@ export async function runSharedLab({
       await agree(all, 'lab');
 
       phase('remove one guest and verify invite rotation');
-      await hit(host, 'btn.party.open');
+      await openParty(host);
       await hit(host, 'btn.party.kick.2');
       await until('rotated invite', async () => {
         const code = (await host.snap()).nodes['readout.party.code']?.value;

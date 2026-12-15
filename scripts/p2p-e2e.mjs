@@ -192,8 +192,8 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
 
   // Guest opens modal.lobby_join (screenshot of room-code Paste button) then modal.p2p_join:
   // check privacy copy and invalid invite rejection, then reopen clean for the real Ctrl+V paste.
-  await guest.click('btn.hub.simulator');
-  await guest.click('btn.title.join_room');
+  await guest.clickReal('station.hub.simulator');
+  await guest.clickReal('btn.title.join_room');
   await until(guest, 'modal.lobby_join', 10, (s) => s.open_modals.includes('modal.lobby_join') && !!s.nodes['btn.join.paste_code']);
   await guest.shot('00a-join-modal-paste');
   await guest.click('btn.join.p2p_join');
@@ -208,15 +208,15 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
   // Reopen modal.p2p_join with an empty invite field for the real Ctrl+V clipboard test.
   await guest.click('btn.p2p.cancel');
   await until(guest, 'title', 10, (s) => s.active_screen === 'screen.title' && s.open_modals.length === 0);
-  await guest.click('btn.hub.simulator');
-  await guest.click('btn.title.join_room');
+  await guest.clickReal('station.hub.simulator');
+  await guest.clickReal('btn.title.join_room');
   await guest.type('input.join.player_name', 'Hecate');
   await guest.click('btn.join.p2p_join');
   await until(guest, 'clean modal.p2p_join', 10, (s) => s.open_modals.includes('modal.p2p_join') && val(s, 'input.p2p.invite_code') === '');
 
   // Host creates a P2P room: check privacy copy, generate invite, copy with REAL mouse click.
-  await host.click('btn.hub.simulator');
-  await host.click('btn.title.create_room');
+  await host.clickReal('station.hub.simulator');
+  await host.clickReal('btn.title.create_room');
   await host.type('input.create.player_name', 'Morgana');
   await host.click('btn.create.p2p_host');
   let hs = await until(host, 'modal.p2p_host', 15, (s) => s.active_screen === 'screen.lobby_room' && s.open_modals.includes('modal.p2p_host'));
@@ -385,8 +385,8 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
   // Part 2: URL #p2p= auto-fill + host tab close (pagehide) -> guest HostLeft + toast.
   log('part 2: fresh pair for #p2p= auto-fill and host-tab close (HostLeft)');
   const host2 = await openPage('host2');
-  await host2.click('btn.hub.simulator');
-  await host2.click('btn.title.create_room');
+  await host2.clickReal('station.hub.simulator');
+  await host2.clickReal('btn.title.create_room');
   await host2.type('input.create.player_name', 'Morgana');
   await host2.click('btn.create.p2p_host');
   await until(host2, 'host2 modal.p2p_host', 15, (s) => s.open_modals.includes('modal.p2p_host'));
@@ -421,7 +421,7 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
   const fastClose = dtClose < 4000;
   // Capture modal.import_code (with btn.import.paste) for visual review if shotDir is set.
   if (shotDir) {
-    await guest2.click('btn.title.spellcraft');
+    await guest2.clickReal('station.hub.crafting');
     await until(guest2, 'spellcraft', 10, (s) => s.active_screen === 'screen.spellcraft');
     await guest2.click('btn.craft.import');
     await until(guest2, 'modal.import_code', 10, (s) => s.open_modals.includes('modal.import_code') && !!s.nodes['btn.import.paste']);
@@ -452,15 +452,15 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
     },
     '',
   );
-  await denied.click('btn.hub.simulator');
-  await denied.click('btn.title.join_room');
+  await denied.clickReal('station.hub.simulator');
+  await denied.clickReal('btn.title.join_room');
   await until(denied, 'denied modal.lobby_join', 10, (s) => s.open_modals.includes('modal.lobby_join'));
   await denied.clickReal('btn.join.paste_code');
   const dErr = await until(denied, 'paste denied feedback', 5, (s) => /Paste failed/.test(s.nodes['err.join.invalid_format']?.error_text ?? ''));
   log(`part 3a PASS: denied clipboard paste gave honest error (${JSON.stringify(dErr.nodes['err.join.invalid_format']?.error_text)})`);
   await denied.shot('10-clipboard-denied-feedback');
   await denied.click('btn.join.cancel');
-  await denied.click('btn.title.spellcraft');
+  await denied.clickReal('station.hub.crafting');
   await until(denied, 'denied spellcraft', 10, (s) => s.active_screen === 'screen.spellcraft');
   await denied.click('btn.craft.export');
   await until(denied, 'denied share_code', 10, (s) => s.open_modals.includes('modal.share_code'));

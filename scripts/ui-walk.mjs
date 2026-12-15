@@ -658,17 +658,19 @@ function inspectLayout(snap, width, height, insets, issues) {
   const compact = snap.layout === 'compact_touch';
   const sa = compact ? insets : { top: 0, right: 0, bottom: 0, left: 0 };
   const nodes = Object.entries(snap.nodes).filter(([, n]) => n.bounds);
+  const actionable = (id, n) => ACTIONABLE.has(n.role) ||
+    (id === 'badge.title.profile_preview' && n.enabled);
   for (const [id, n] of nodes) {
     const b = n.bounds;
     if (b.x < sa.left - 1 || b.y < sa.top - 1 || b.x + b.w > width - sa.right + 1 || b.y + b.h > height - sa.bottom + 1)
       issues.set(`out:${id}`, `${id} outside ${width}x${height} (safe ${JSON.stringify(sa)}): ${JSON.stringify(b)}`);
-    if (compact && n.enabled && ACTIONABLE.has(n.role) && id !== 'canvas.hud.world') {
+    if (compact && n.enabled && actionable(id, n) && id !== 'canvas.hud.world') {
       const min = id.startsWith('station.hub.') ? 56 : id.startsWith('hold.hud.touch.') ? MIN_PAD_TARGET : MIN_TOUCH_TARGET;
       if (b.w < min - 1 || b.h < min - 1)
         issues.set(`touch:${id}`, `${id} smaller than ${min}x${min} CSS px: ${b.w}x${b.h}`);
     }
   }
-  const act = nodes.filter(([id, n]) => ACTIONABLE.has(n.role) && id !== 'canvas.hud.world');
+  const act = nodes.filter(([id, n]) => actionable(id, n) && id !== 'canvas.hud.world');
   for (let i = 0; i < act.length; i++)
     for (let j = i + 1; j < act.length; j++) {
       const [a, A] = act[i], [b, B] = act[j];
@@ -734,7 +736,7 @@ if (hub) {
       },
     });
     if (layoutIssues.size || consoleErrors.length) throw Error('Lab layout or console errors, see report below');
-    console.log(`pass Local Lab, movement, stations, shortcuts, Reset Lab and Practice (${((Date.now()-started)/1000).toFixed(1)}s)`);
+    console.log(`pass Local Lab, stations, options, Reset Lab, Practice and Simulator-only Quick Duel (${((Date.now()-started)/1000).toFixed(1)}s)`);
     results.push({ suite: 'hub_e2e', pass: true });
   } catch (e) {
     failed++;
@@ -1006,6 +1008,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_a_title_settings.json') 
     await synced();
 
     // 1. Open Settings -> Controls and rebind Swift from Q to V via real mouse + keyboard.
+    await press('Escape');
     await mouseClick(center((await node('btn.title.settings')).bounds));
     await mouseClick(center((await node('tab.settings.controls')).bounds));
     checkLayout(await ui('snapshot'));
@@ -1024,6 +1027,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_a_title_settings.json') 
     // 2. Reload and confirm persistence from artificers.keys.v1.
     await ui('cmd', { reload: true });
     await synced();
+    await press('Escape');
     await mouseClick(center((await node('btn.title.settings')).bounds));
     await mouseClick(center((await node('tab.settings.controls')).bounds));
     const reloadedSwift = await node('btn.controls.bind.match.swift.0');
@@ -1042,6 +1046,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_a_title_settings.json') 
       }
       throw new Error(`timed out waiting for ${msg}`);
     };
+    await mouseClick(center((await node('station.hub.simulator')).bounds));
     await mouseClick(center((await node('btn.title.quick_duel')).bounds));
     await waitLive((s) => s.active_screen === 'screen.lobby_room' && !!s.nodes['btn.lobby.toggle_ready']?.bounds, 'Quick Duel lobby', 10000);
     await mouseClick(center((await node('btn.lobby.toggle_ready')).bounds));
@@ -1090,7 +1095,7 @@ if (!mobile && !relay && files.some((f) => basename(f) === 'suite_d_world_canvas
     await ui('cmd', { reset: { relay_down: false, real: false, layout: 'desktop' } });
     await ui('cmd', { manual_clock: true });
     await synced();
-    await mouseClick(center((await node('btn.title.world_canvas')).bounds));
+    await mouseClick(center((await node('station.hub.worlds')).bounds));
     await mouseClick(center((await node('tool.canvas.spray')).bounds));
     const brushOpts = await ui('options', 'slider.canvas.brush_size');
     const b32 = brushOpts.find((o) => o.label === '32');
@@ -1157,7 +1162,7 @@ if (!relay && files.some(f => ['suite_d_world_canvas.json','suite_y_touch_canvas
       checkLayout(snapshot);
       return snapshot;
     };
-    await hit('btn.title.world_canvas');
+    await hit('station.hub.worlds');
     let gallery = await hit('btn.canvas.library');
     const tiles = Object.keys(gallery.nodes).filter(id => id.startsWith('btn.canvas.library.item.'))
       .sort((a,b) => Number(a.split('.').at(-1))-Number(b.split('.').at(-1)));
@@ -1209,7 +1214,7 @@ if (!relay && files.some(f => ['suite_d_world_canvas.json','suite_y_touch_canvas
     if (home.active_screen !== 'screen.title') throw Error('Could not discard the copy');
     // Full-height and full-width canvases must preserve the input
     // aspect ratio. Exercise the real gallery, including a fresh start.
-    await hit('btn.title.world_canvas');
+    await hit('station.hub.worlds');
     await hit('btn.canvas.library');
     await hit('btn.canvas.library.new');
     const floor = await hit('toggle.canvas.ground');
@@ -1313,7 +1318,7 @@ async function walkRuneLibrary() {
   await ui('cmd', { reset: { relay_down: false, real: true, layout: mobile ? 'compact_touch' : 'desktop' } });
   await ui('cmd', { manual_clock: true });
   await synced();
-  await click(center((await node('btn.title.spellcraft')).bounds));
+  await click(center((await node('station.hub.crafting')).bounds));
   const before = await ui('snapshot');
   const ids = Object.keys(before.nodes).filter(id => id.startsWith('card.craft.rune.'));
   const pending = new Set(ids);
@@ -1510,7 +1515,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
     };
 
     // 1. Real-time Trial Lab: no_cooldowns defaults ON, cast all 7 slots (0..=6) + Swift (Q) in order.
-    await mouseClick(center((await node('btn.hub.simulator')).bounds));
+    await mouseClick(center((await node('station.hub.simulator')).bounds));
     await mouseClick(center((await node('btn.title.sandbox')).bounds));
     const labSnap = await waitLive(
       (s) => s.active_screen === 'screen.match_hud' && s.nodes['hud.phase']?.value === 'sandbox',
@@ -1687,19 +1692,19 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
       throw new Error(`Trial Lab sim kept running after exit: ${JSON.stringify(afterExit)}`);
     }
 
-    // 2b. Double-click bleed-through guard on Title -> World Canvas (QA-Edge-Recovery P2-1):
+    // 2b. Double-click bleed-through guard on World Table -> World Canvas (QA-Edge-Recovery P2-1):
     //     rapid 15ms double-click must NOT paint a stray dot or trigger modal.confirm_discard on Exit.
-    const wcBtnPos = center((await node('btn.title.world_canvas')).bounds);
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: wcBtnPos.x, y: wcBtnPos.y });
+    const table = center((await node('station.hub.worlds')).bounds);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: table.x, y: table.y });
     await synced();
-    await mouse('mousePressed', wcBtnPos);
-    await mouse('mouseReleased', wcBtnPos);
+    await mouse('mousePressed', table);
+    await mouse('mouseReleased', table);
     await sleep(15);
-    await mouse('mousePressed', wcBtnPos);
-    await mouse('mouseReleased', wcBtnPos);
+    await mouse('mousePressed', table);
+    await mouse('mouseReleased', table);
     const wcSnap = await waitLive((s) => s.active_screen === 'screen.world_canvas', 'World Canvas after double-click', 8000);
     if (wcSnap.nodes['btn.canvas.undo']?.enabled) {
-      throw new Error('rapid double-click on btn.title.world_canvas bled onto canvas.canvas.level (Undo enabled)');
+      throw new Error('rapid double-click on station.hub.worlds bled onto canvas.canvas.level (Undo enabled)');
     }
     await mouseClick(center((await node('btn.canvas.exit')).bounds));
     const backTitle = await waitLive((s) => s.active_screen === 'screen.title', 'direct Exit from World Canvas', 8000);
@@ -1709,6 +1714,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
 
     // 3. Quick Duel opponent wand isolation: on Easy Bot's turn, sweeping mouse left <-> right
     //    must NEVER cause the bot's wand/facing to be locally controlled or track the cursor.
+    await mouseClick(center((await node('station.hub.simulator')).bounds));
     await mouseClick(center((await node('btn.title.quick_duel')).bounds));
     await waitLive((s) => s.active_screen === 'screen.lobby_room' && !!s.nodes['btn.lobby.toggle_ready']?.bounds, 'Quick Duel lobby', 10000);
     await mouseClick(center((await node('btn.lobby.toggle_ready')).bounds));
@@ -1768,7 +1774,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_d_world_canvas.json')) {
     await synced();
 
     // 1. World Canvas (canvas.canvas.level): freehand Pencil drag WITHOUT mouseReleased yet.
-    await mouseClick(center((await node('btn.title.world_canvas')).bounds));
+    await mouseClick(center((await node('station.hub.worlds')).bounds));
     await mouseClick(center((await node('tool.canvas.pencil')).bounds));
     await mouseClick(center((await node('palette.canvas.mat.2')).bounds));
     await runStep({ do: 'select', id: 'slider.canvas.brush_size', option: '32' });
@@ -1836,7 +1842,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_d_world_canvas.json')) {
     await ui('cmd', { reset: { relay_down: false, real: true, layout: 'desktop' } });
     await ui('cmd', { manual_clock: true });
     await synced();
-    await mouseClick(center((await node('btn.title.wardrobe')).bounds));
+    await mouseClick(center((await node('station.hub.customize')).bounds));
     await mouseClick(center((await node('tab.wardrobe.slot.hat')).bounds));
     await mouseClick(center((await node('palette.wardrobe.color.12')).bounds));
     const wardBeforeVal = (await node('canvas.wardrobe.grid')).value;
@@ -1874,7 +1880,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_d_world_canvas.json')) {
     await ui('cmd', { reset: { relay_down: false, real: true, layout: 'desktop' } });
     await ui('cmd', { manual_clock: true });
     await synced();
-    await mouseClick(center((await node('btn.title.spellcraft')).bounds));
+    await mouseClick(center((await node('station.hub.crafting')).bounds));
     await mouseClick(center((await node('btn.craft.paint_item')).bounds));
     await mouseClick(center((await node('btn.anvil.clear')).bounds));
     await mouseClick(center((await node('tool.anvil.pencil')).bounds));
@@ -1951,7 +1957,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     // 2. Host-P2P mobile caveat in Create Room + #artificers-kb-bar DOM keyboard proxy on code input.
     await ui('cmd', { reset: { relay_down: false, real: false, layout: 'compact_touch' } });
     await synced();
-    await touchTap(center((await node('btn.hub.simulator')).bounds));
+    await touchTap(center((await node('station.hub.simulator')).bounds));
     await touchTap(center((await node('btn.title.create_room')).bounds));
     checkLayout(await ui('snapshot'));
     if (shotDir) {
@@ -1960,7 +1966,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
       await writeFile(join(shotDir, `13-create-room-p2p-warning-${W}x${H}.png`), Buffer.from(data, 'base64'));
     }
     await touchTap(center((await node('btn.create.cancel')).bounds));
-    await touchTap(center((await node('btn.hub.simulator')).bounds));
+    await touchTap(center((await node('station.hub.simulator')).bounds));
     await touchTap(center((await node('btn.title.join_room')).bounds));
     await touchTap(center((await node('input.join.room_code')).bounds));
     const kbState = await evaluate(`(() => {
@@ -2006,7 +2012,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     await ui('cmd', { reset: { relay_down: false, real: true, layout: 'compact_touch' } });
     await ui('cmd', { manual_clock: true });
     await synced();
-    await touchTap(center((await node('btn.title.spellcraft')).bounds));
+    await touchTap(center((await node('station.hub.crafting')).bounds));
     await touchTap(center((await node('filter.craft.category.modifier')).bounds));
     const craftBefore = await ui('snapshot');
     const rail = snap => JSON.stringify(Array.from({ length: 5 }, (_, i) => {
@@ -2049,7 +2055,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     await touchTap(center((await node('btn.craft.save_back')).bounds));
 
     // Trial Lab 27-material paint dropdown containment at 800x360 / 844x390 + clean exit without Forfeit modal.
-    await touchTap(center((await node('btn.hub.simulator')).bounds));
+    await touchTap(center((await node('station.hub.simulator')).bounds));
     await touchTap(center((await node('btn.title.sandbox')).bounds));
     for (let i = 0; i < 60 && !(await ui('settled')); i++) await ui('cmd', { advance: FRAME_MS });
     await synced();
@@ -2072,6 +2078,8 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     }
 
     // 2c. MF-P1-1: Smooth touchMove scrubbing on Audio slider (0%..100%).
+    await touchTap(center((await node('station.hub.simulator')).bounds));
+    await touchTap(center((await node('btn.hub.menu')).bounds));
     await touchTap(center((await node('btn.title.settings')).bounds));
     const masterOpts = await ui('options', 'slider.settings.master');
     if (masterOpts.length < 11 || !masterOpts[0].rect || !masterOpts[10].rect) {
@@ -2107,13 +2115,18 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     await ui('cmd', { manual_clock: true });
     await synced();
     // At this point the touch viewport intentionally runs the desktop editor.
-    // Exercise its profile shortcut, then shrink the editor to the phone gate.
+    // Exercise its profile shortcut inside Options, then shrink the editor to the phone gate.
+    if ((await ui('snapshot')).nodes['badge.title.profile_preview']?.enabled !== false) {
+      throw new Error('Lab profile must be read-only on desktop');
+    }
+    await touchTap(center((await node('station.hub.simulator')).bounds));
+    await touchTap(center((await node('btn.hub.menu')).bounds));
     const profile = await node('badge.title.profile_preview');
     if (!profile?.enabled || !profile.bounds) throw new Error('missing desktop profile shortcut');
     await touchTap(center(profile.bounds));
     if (!(await node('tab.settings.profile'))?.selected) throw new Error('profile shortcut did not open Profile');
     await touchTap(center((await node('btn.settings.close')).bounds));
-    await touchTap(center((await node('btn.title.wardrobe')).bounds));
+    await touchTap(center((await node('station.hub.customize')).bounds));
     if (!(await node('canvas.wardrobe.grid'))?.bounds) throw new Error('Wardrobe did not open');
     await ui('cmd', { layout: 'compact_touch' });
     await synced();
@@ -2127,12 +2140,12 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     }
     await touchTap(center((await node('btn.wardrobe.save_back')).bounds));
     const back = await ui('snapshot');
-    if (back.active_screen !== 'screen.title' || back.nodes['badge.title.profile_preview']?.enabled) {
+    if (back.active_screen !== 'screen.title' || back.nodes['badge.title.profile_preview']?.enabled !== false) {
       throw new Error('Back did not restore the compact title with its read-only profile');
     }
     await ui('cmd', { layout: 'desktop' });
     await synced();
-    await touchTap(center((await node('btn.title.world_canvas')).bounds));
+    await touchTap(center((await node('station.hub.worlds')).bounds));
     await touchTap(center((await node('tool.canvas.spray')).bounds));
     const mobBrushOpts = await ui('options', 'slider.canvas.brush_size');
     const mobB32 = mobBrushOpts.find((o) => o.label === '32');
@@ -2174,7 +2187,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     // The MF/MM-2 checks above leave the Join screen, so return to it from a fresh title first.
     await ui('cmd', { reset: { relay_down: false, real: false, layout: 'compact_touch' } });
     await synced();
-    await touchTap(center((await node('btn.hub.simulator')).bounds));
+    await touchTap(center((await node('station.hub.simulator')).bounds));
     await touchTap(center((await node('btn.title.join_room')).bounds));
     await touchTap(center((await node('btn.join.p2p_join')).bounds));
     await touchTap(center((await node('input.p2p.invite_code')).bounds));
@@ -2206,6 +2219,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     await ui('cmd', { reset: { relay_down: false, real: true, layout: 'compact_touch' } });
     await ui('cmd', { manual_clock: false });
     await synced();
+    await touchTap(center((await node('station.hub.simulator')).bounds));
     await touchTap(center((await node('btn.title.quick_duel')).bounds));
     const waitLive = async (pred, msg, timeoutMs = 45000) => {
       const start = Date.now();
@@ -2391,6 +2405,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     await ui('cmd', { reset: { relay_down: false, real: true, layout: 'compact_touch' } });
     await ui('cmd', { manual_clock: false });
     await synced();
+    await touchTap(center((await node('station.hub.simulator')).bounds));
     await touchTap(center((await node('btn.title.quick_duel')).bounds));
     await waitLive((s) => s.active_screen === 'screen.lobby_room' && !!s.nodes['btn.lobby.toggle_ready']?.bounds, 'Quick Duel lobby (Pass check)', 10000);
     await touchTap(center((await node('btn.lobby.toggle_ready')).bounds));
@@ -2415,7 +2430,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     await ui('cmd', { reset: { relay_down: false, real: true, layout: 'compact_touch' } });
     await ui('cmd', { manual_clock: false });
     await synced();
-    await touchTap(center((await node('btn.hub.simulator')).bounds));
+    await touchTap(center((await node('station.hub.simulator')).bounds));
     await touchTap(center((await node('btn.title.sandbox')).bounds));
     const mobLabSnap = await waitLive(
       (s) => s.active_screen === 'screen.match_hud' && s.nodes['hud.phase']?.value === 'sandbox',

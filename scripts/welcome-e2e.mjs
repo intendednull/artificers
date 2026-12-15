@@ -1,6 +1,7 @@
 // Real first-visit input for a fresh game document. All callers own an isolated
 // Chromium profile. No profile writes, bridge actions or invite values in diagnostics.
 import { strict as assert } from 'node:assert';
+import { assertLabHome } from './hub-e2e.mjs';
 
 const MODAL = 'modal.welcome';
 const NAME = 'input.welcome.name';
@@ -41,7 +42,7 @@ function tab({ send, evaluate, sid, mobile = false, timeoutMs = 60000 }) {
       if (matches(value)) return value;
       await sleep(25);
     } while (Date.now() - start < timeout);
-    throw Error('Welcome timed out waiting for ' + why);
+    throw Error('Timed out waiting for ' + why);
   }
   async function ready() {
     await wait(() => read('!!window.__artificers_ui && !window.__welcomeOldDocument').catch(() => false),
@@ -122,6 +123,11 @@ function tab({ send, evaluate, sid, mobile = false, timeoutMs = 60000 }) {
     return ready();
   }
   return { cdp, read, ui, wait, ready, synced, hit, key, replace, submit, reload };
+}
+
+/** Real pointer input for walks driving more than one isolated game tab. */
+export function browserClick(options) {
+  return tab(options).hit;
 }
 
 /** Use the guest option unless a test explicitly exercises a chosen name. */
@@ -226,14 +232,23 @@ export async function assertNoWelcome(options) {
 }
 
 async function profileName(p, temporary = false) {
-  await p.hit('btn.title.settings');
-  await p.hit('tab.settings.profile');
+  const badge = 'badge.title.profile_preview';
+  const home = await p.synced();
+  assertLabHome(home);
+  await p.hit('station.hub.simulator');
+  const menu = await p.hit('btn.hub.menu');
+  assert.deepEqual(menu.open_modals, ['modal.hub_menu']);
+  assert(menu.nodes[badge]?.enabled && menu.nodes[badge].value === home.nodes[badge].value,
+    'Options lost the current profile');
+  const profile = await p.hit(badge);
+  assert.deepEqual(profile.open_modals, ['modal.settings']);
+  assert(profile.nodes['tab.settings.profile']?.selected, 'Options did not open Profile');
   const saved = await p.wait(() => p.ui('snapshot'), s => {
     const label = s.nodes['readout.profile.summary']?.label ?? '';
     return temporary ? /Session only/i.test(label) : /Saved in this browser/.test(label);
   }, temporary ? 'temporary storage warning' : 'a completed local save');
   const name = saved.nodes['input.profile.display_name']?.value;
-  await p.hit('btn.settings.close');
+  assertLabHome(await p.hit('btn.settings.close'));
   return name;
 }
 

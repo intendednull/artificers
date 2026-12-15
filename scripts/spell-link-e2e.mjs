@@ -69,7 +69,7 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
   await tap('btn.combo.back');
   // Baseline the shortcut that would be replaced. Probe a fragment
   // arriving over an open draft before testing the boot route.
-  await tap('btn.title.spellcraft');
+  await tap('station.hub.crafting');
   await tap('tab.craft.custom.1');
   await tap('tab.craft.spell.6');
   const before = await book();
@@ -89,7 +89,7 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
   assert(localLink.startsWith(page.origin+'/#spell=1.') && localLink!==page.origin+'/'+recipe,'Link B did not switch to the local spell');
   await tap('btn.combo.back');
   assert((await state()).active_screen === 'screen.title','Back did not return to Title');
-  await tap('btn.title.spellcraft');
+  await tap('station.hub.crafting');
   await tap('tab.craft.custom.1');
   await tap('tab.craft.spell.6');
   assert(await book() === before,'Back replaced a recipe');
@@ -122,7 +122,7 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
   if (confirm.nodes['btn.discard.confirm']) await tap('btn.discard.confirm');
   assert((await state()).active_screen==='screen.title','Could not discard the trial');
   // Verify a pasted URL and explicit save independently of the boot path.
-  await tap('btn.title.spellcraft');
+  await tap('station.hub.crafting');
   await tap('tab.craft.custom.1');
   await tap('tab.craft.spell.6');
   await tap('btn.craft.import');
@@ -137,7 +137,7 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
   await send('Page.reload',{ignoreCache:true});
   await afterNavigation();
   assert((await state()).active_screen==='screen.title','Reload reopened a consumed link');
-  await tap('btn.title.spellcraft');
+  await tap('station.hub.crafting');
   await tap('tab.craft.custom.1');
   await tap('tab.craft.spell.6');
   assert(await copy()===page.origin+'/'+recipe,'Saved order or material changed on reload');

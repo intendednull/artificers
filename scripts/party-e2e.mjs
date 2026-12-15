@@ -8,7 +8,7 @@
 //  3. Seat 2 navigates to `?party_idle_ms=1500&secret=<stray-hex>#p=<13-char-code>` -> verifies
 //     `history.replaceState` IMMEDIATELY strips `#p=` & any stray `secret` from `window.location`
 //     before screenshots (defensive scrub, never accepting secrets from links), and Seat 2
-//     auto-joins Seat 1's party via `#p=<code>`!
+//     joins Seat 1's party via `#p=<code>` only after accepting the invitation.
 //  4. Presence sync: Seat 2 enters Spellcraft -> Seat 1 sees `Crafting`; returns -> `In Hub`.
 //  5. Mandatory hidden-tab idle disconnect (Fable security requirement): Seat 2 dispatches
 //     `visibilitychange -> hidden` while rAF is paused/hidden -> Web Worker heartbeat fires at
@@ -27,7 +27,8 @@
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { acceptWelcome, assertNoWelcome, countWelcomeContacts } from './welcome-e2e.mjs';
+import { acceptWelcome, assertNoWelcome, browserClick, countWelcomeContacts } from './welcome-e2e.mjs';
+import { assertLabHome } from './hub-e2e.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -138,6 +139,7 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
       ui: (m, a) => evaluate(`window.__artificers_ui.${m}(${a === undefined ? '' : JSON.stringify(a)})`, sessionId),
       act: (a) => p.ui('act', a),
       click: (id) => p.act({ Click: id }),
+      clickReal: browserClick({ send, evaluate, sid: sessionId }),
       type: (id, text) => p.act({ Type: { id, text } }),
       snap: () => p.ui('snapshot'),
       audit: () => p.eval('window.__partyAudit()'),
@@ -184,15 +186,33 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     }
   }
 
+  async function openParty(p) {
+    const home = await p.snap();
+    assertLabHome(home, !!home.nodes['badge.party.code']);
+    const simulator = await p.clickReal('station.hub.simulator');
+    if (simulator.open_modals.join() !== 'modal.hub_simulator') throw Error('Expected the Simulator');
+    const panel = await p.clickReal('btn.party.open');
+    if (panel.open_modals.join() !== 'modal.party') throw Error('Party did not replace the Simulator');
+  }
+
+  // The walk gives each seat a distinct name so we can verify who returned.
+  function roster(s, count) {
+    const people = s.nodes['list.party.members']?.value?.split(' · ') ?? [];
+    return people.length === count && people.every(row => row.endsWith('[In Hub]'))
+      && people.some(row => row.includes('Morgana (You)'))
+      && people.some(row => row.includes('Sable ['))
+      && (count === 2 || people.some(row => row.includes('Visitor [')));
+  }
+
   async function visitPrivateRoom(visitor, leader, peer) {
-    await visitor.click('btn.hub.simulator');
-    await visitor.click('btn.title.create_room');
+    await visitor.clickReal('station.hub.simulator');
+    await visitor.clickReal('btn.title.create_room');
     await visitor.click('btn.create.confirm');
     const lobby = await until(visitor, 'private lobby', 15, s => s.active_screen === 'screen.lobby_room');
     const outside = lobby.nodes['badge.lobby.room_code']?.value;
     if (!/^[0-9A-Z]{6}$/.test(outside ?? '')) throw new Error('Private lobby did not open');
-    await leader.click('btn.hub.simulator');
-    await leader.click('btn.title.join_room');
+    await leader.clickReal('station.hub.simulator');
+    await leader.clickReal('btn.title.join_room');
     await leader.type('input.join.room_code', outside);
     await leader.click('btn.join.confirm');
     await until(leader, 'visiting the outside room', 15, s => s.nodes['badge.lobby.room_code']?.value === outside);
@@ -221,13 +241,13 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
       }
     };
     await send('Page.bringToFront', {}, visitor.sid);
-    await visitor.click('btn.party.open');
+    await openParty(visitor);
     await visitor.type('input.party.name', 'Visitor');
     await visitor.type('input.party.code', partyCode);
     await visitor.click('btn.party.join');
     await until(visitor, 'visitor membership', 15, s => s.nodes['readout.party.code']?.value === partyCode);
     await visitor.click('btn.party.close');
-    await until(leader, 'third member online', 10, s => s.nodes['btn.party.open']?.label?.includes('(3)'));
+    await until(leader, 'third member online', 10, s => roster(s, 3));
     if (!(await visitor.audit()).valid) throw new Error('Missing visitor membership record');
     const start = Date.now();
     await localInput();
@@ -237,7 +257,7 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     }
     // The party continues receiving membership traffic and the page renders.
     // Neither should renew the idle timer. A scripted DOM event is not local input.
-    await leader.click('btn.party.open');
+    await openParty(leader);
     await leader.click('toggle.party.open');
     await until(leader, 'temporarily closed invites', 5, s => s.nodes['toggle.party.open']?.selected === false);
     await leader.click('toggle.party.open');
@@ -263,11 +283,11 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
       return !t.afk && t.state === 'connected' && t.rejoins > initial.rejoins;
     });
     if (!(await visitor.audit()).sameToken) throw new Error('Visitor returned as a different member');
-    await until(leader, 'all three online again', 10, s => s.nodes['btn.party.open']?.value === '3/8 online');
-    await visitor.click('btn.party.open');
+    await until(leader, 'all three online again', 10, s => roster(s, 3));
+    await openParty(visitor);
     await visitor.click('btn.party.leave');
     await visitor.click('btn.party.close');
-    await until(leader, 'two party members after explicit leave', 10, s => s.nodes['btn.party.open']?.label?.includes('(2)'));
+    await until(leader, 'two party members after explicit leave', 10, s => roster(s, 2));
     log('visible inactivity suspended the visitor until local input resumed the same membership');
   }
 
@@ -299,10 +319,10 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     await assertNoWelcome(page);
     await until(visitor, 'existing party resumed silently', 15, s => s.nodes['badge.party.code']?.value === partyCode);
     if (!(await visitor.audit()).valid) throw Error('Silent party resume lost the membership');
-    await visitor.click('btn.party.open');
+    await openParty(visitor);
     await visitor.click('btn.party.leave');
     await visitor.click('btn.party.close');
-    await until(leader, 'two members after returning invite test', 10, s => s.nodes['btn.party.open']?.label?.includes('(2)'));
+    await until(leader, 'two members after returning invite test', 10, s => roster(s, 2));
   }
 
   try {
@@ -310,8 +330,7 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     const seat1 = await openPage('seat1', pageUrl, { reset:true });
     log('seat1 ready');
 
-    await seat1.click('btn.party.open');
-    await until(seat1, 'modal.party solo', 10, (s) => s.open_modals.includes('modal.party'));
+    await openParty(seat1);
     await seat1.type('input.party.name', 'Morgana');
 
     await seat1.click('btn.party.create');
@@ -349,26 +368,26 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     if (!cleanUrl) throw new Error('Invite URL was not scrubbed or unrelated parameters were lost');
     log('seat2 invite scrubbed and test timeout preserved');
 
-    // Wait for Seat 2 to auto-join and BOTH seats to see 2/8 members!
-    await until(seat2, 'seat2 auto-joined party', 15, (s) => s.nodes['badge.party.code']?.value === partyCode);
+    // The accepted invitation must be reflected on both read-only Lab rosters.
+    const joined = await until(seat2, 'seat2 joined party', 15, (s) => s.nodes['badge.party.code']?.value === partyCode);
+    assertLabHome(joined, true);
     if (!(await seat2.audit()).valid) throw new Error('Invalid local membership record on seat2');
     const timeouts = await seat2.eval('window.__artificers_party');
     if (timeouts.hidden_idle_ms !== 1500 || timeouts.visible_idle_ms !== 300000) {
       throw new Error('Hidden override changed the visible idle deadline');
     }
-    await until(seat1, 'seat1 sees the chosen name', 15, s =>
-      s.nodes['btn.party.open']?.label?.includes('(2)') && s.nodes['list.party.members']?.value?.includes('Sable [In Hub]'));
+    assertLabHome(await until(seat1, 'seat1 sees the chosen name', 15, s => roster(s, 2)), true);
     log('both seats see each other in the live 2-seat party!');
     await seat1.shot('03-party-banner-2seat');
 
     // 3. Presence badge sync: Seat 2 enters Spellcraft -> Seat 1 sees `[Crafting]`!
-    await seat2.click('btn.title.spellcraft');
+    await seat2.clickReal('station.hub.crafting');
     await until(seat2, 'seat2 in spellcraft', 5, (s) => s.active_screen === 'screen.spellcraft');
     await until(seat1, 'seat1 sees Crafting presence', 10, (s) => (s.nodes['list.party.members']?.value ?? '').includes('[Crafting]'));
     log('presence sync verified: Seat 2 -> Crafting visible on Seat 1');
 
     // Verify the panel offers the leader's controls for the second member.
-    await seat1.click('btn.party.open');
+    await openParty(seat1);
     await until(seat1, 'seat1 2-seat panel', 5, (s) => s.open_modals.includes('modal.party') && !!s.nodes['btn.party.kick.1']);
     await seat1.click('btn.party.close');
 
@@ -430,7 +449,9 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     await namedInvite(visitor, seat1, partyCode);
 
     // 5. Launch Match Together (Quick Duel in a 2-seat party launches Relay room & broadcasts SetRoom)!
-    await seat1.click('btn.title.quick_duel');
+    const choices = await seat1.clickReal('station.hub.simulator');
+    if (choices.open_modals.join() !== 'modal.hub_simulator') throw Error('Quick Duel requires the Simulator');
+    await seat1.clickReal('btn.title.quick_duel');
     const s1Lobby = await until(seat1, 'seat1 relay lobby', 15, (s) => s.active_screen === 'screen.lobby_room');
     const roomCode = s1Lobby.nodes['badge.lobby.room_code']?.value;
     if (!/^[0-9A-Z]{6}$/.test(roomCode ?? '')) {
@@ -439,7 +460,8 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     log(`seat1 launched party Quick Duel`);
 
     // Seat 2 must receive the 3-2-1 Follow Banner for `roomCode`!
-    await until(seat2, 'seat2 3-2-1 follow banner', 10, (s) => (s.nodes['panel.party.follow']?.value ?? '').includes(roomCode));
+    const following = await until(seat2, 'seat2 3-2-1 follow banner', 10, (s) => (s.nodes['panel.party.follow']?.value ?? '').includes(roomCode));
+    assertLabHome(following, true);
     await seat2.shot('05-party-follow-banner');
 
     // Seat 2 clicks Join Now -> lands in the EXACT SAME Relay lobby!
@@ -457,7 +479,7 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     log('both seats returned to Title with party intact');
 
     // 6. Leader kick, rotation and local credential wipe.
-    await seat1.click('btn.party.open');
+    await openParty(seat1);
     await until(seat1, 'seat1 kick button', 5, (s) => !!s.nodes['btn.party.kick.1']);
     await seat1.click('btn.party.kick.1');
     await until(seat1, 'seat1 code rotated', 10, (s) => {
