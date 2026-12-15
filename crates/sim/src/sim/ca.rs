@@ -179,27 +179,26 @@ pub(super) struct MatInfo {
     pub inert: bool,
 }
 
-pub(super) fn mat_infos(t: &Tables) -> std::sync::Arc<[MatInfo]> {
-    let mut v = vec![
-        MatInfo {
-            valid: false,
-            phase: Phase::Solid,
-            density: 255,
-            flow: 0,
-            wind: 0,
-            hardness: 255,
-            conductive: false,
-            explosive: false,
-            aux: AuxRole::None,
-            burn: None,
-            rubble: None,
-            keep_out: 0,
-            row: 0,
-            inert: true,
+pub(super) fn mat_infos(t: &Tables) -> std::sync::Arc<[MatInfo; 256]> {
+    std::sync::Arc::new(core::array::from_fn(|i| {
+        let Some(m) = t.materials.get(i) else {
+            return MatInfo {
+                valid: false,
+                phase: Phase::Solid,
+                density: 255,
+                flow: 0,
+                wind: 0,
+                hardness: 255,
+                conductive: false,
+                explosive: false,
+                aux: AuxRole::None,
+                burn: None,
+                rubble: None,
+                keep_out: 0,
+                row: 0,
+                inert: true,
+            };
         };
-        256
-    ];
-    for (i, m) in t.materials.iter().enumerate().take(256) {
         let a = MatId(i as u8); // i < 256
         let mut row = 0u64;
         for b in 0..t.reactions.n {
@@ -207,7 +206,7 @@ pub(super) fn mat_infos(t: &Tables) -> std::sync::Arc<[MatInfo]> {
                 row |= bit(MatId(b));
             }
         }
-        v[i] = MatInfo {
+        MatInfo {
             valid: true,
             phase: m.phase,
             density: m.density,
@@ -222,9 +221,8 @@ pub(super) fn mat_infos(t: &Tables) -> std::sync::Arc<[MatInfo]> {
             keep_out: m.keep_out,
             row,
             inert: m.phase == Phase::Solid && row == 0 && matches!(m.aux, AuxRole::None),
-        };
-    }
-    v.into()
+        }
+    }))
 }
 
 #[inline]
@@ -581,14 +579,16 @@ impl Sim {
     /// Tech §2.6 step 5.
     pub(super) fn ca_step(&mut self) {
         let tables = self.tables.clone();
+        let mats = self.mats.clone();
         let t = &*tables;
+        let m = &*mats;
         self.cur.clear();
         self.cur.extend_from_slice(&self.state.awake);
         for sp in &mut self.state.awake {
             *sp = Span::EMPTY;
         }
         self.stats.awake_chunks = self.cur.iter().filter(|s| !s.is_empty()).count() as u16;
-        self.ca_scan(t);
+        self.ca_scan(t, m);
     }
 
     /// Budgeted automaton step for Live Trial / open Sandbox (`live-and-wego-spec.md` §2.3):
@@ -597,7 +597,9 @@ impl Sim {
     /// and scans only the selected chunks so `MOVED` is never left set (INV-4).
     pub(super) fn ca_step_budgeted(&mut self, cursor: u16, budget: u32) -> u16 {
         let tables = self.tables.clone();
+        let mats = self.mats.clone();
         let t = &*tables;
+        let m = &*mats;
         let total_chunks = self.state.awake.len();
         if total_chunks == 0 {
             return 0;
@@ -630,12 +632,12 @@ impl Sim {
         self.stats.awake_chunks = selected_chunks;
 
         if selected_chunks > 0 {
-            self.ca_scan(t);
+            self.ca_scan(t, m);
         }
         next_cursor as u16 // total_chunks <= 32 * 18 = 576
     }
 
-    fn ca_scan(&mut self, t: &Tables) {
+    fn ca_scan(&mut self, t: &Tables, m: &[MatInfo; 256]) {
         let (h, cw) = (self.state.h, self.cw);
         let ltr = self.state.tick & 1 == 0;
         let key = tick_key(self.state.seed, self.state.tick, SALT_TICK);
@@ -652,14 +654,14 @@ impl Sim {
                     let lx = if ltr { sp.x0 + j } else { sp.x1 - j };
                     let x = bx + u16::from(lx);
                     self.scan = Some(ScanPos { x, y, ltr });
-                    self.update(t, key, x, y);
+                    self.update(t, m, key, x, y);
                 }
             }
         }
         self.scan = None;
     }
 
-    fn update(&mut self, t: &Tables, key: u64, x: u16, y: u16) {
+    fn update(&mut self, t: &Tables, m: &[MatInfo; 256], key: u64, x: u16, y: u16) {
         let i = self.idx(x, y);
         let c = self.state.cells[i];
         if c.flags.contains(CellFlags::MOVED) {
@@ -667,7 +669,7 @@ impl Sim {
             self.mark_changed(x, y);
             return;
         }
-        let info = self.info(c.mat);
+        let info = &m[usize::from(c.mat.0)];
         let flagged = c.flags.intersects(CellFlags::BURNING | CellFlags::CHARGED);
         if c.mat == MatId::AIR || (info.inert && !flagged) {
             return;
@@ -737,7 +739,7 @@ impl Sim {
         }
 
         // 2. Reaction.
-        if (info.row != 0 || flagged) && self.react(t, x, y, r, info.row, i) {
+        if (info.row != 0 || flagged) && self.react(t, m, x, y, r, info.row, i) {
             return;
         }
 
@@ -745,8 +747,8 @@ impl Sim {
         let c = self.state.cells[i];
         let moved = match info.phase {
             Phase::Solid => false,
-            Phase::Powder => self.fall(info, i, x, y, r, false),
-            Phase::Liquid => self.fall(info, i, x, y, r, true),
+            Phase::Powder => self.fall(m, info, i, x, y, r, false),
+            Phase::Liquid => self.fall(m, info, i, x, y, r, true),
             Phase::Gas => self.rise(info, i, x, y, r),
             Phase::Energy => {
                 info.density > 0 && (r >> 51) & 3 == 0 && self.rise(info, i, x, y, r)
@@ -757,7 +759,7 @@ impl Sim {
         if !moved
             && (timer
                 || ((info.row != 0 || flagged)
-                    && self.reactive_neighbour(t, i, x, y, info.row, c)))
+                    && self.reactive_neighbour(t, m, i, x, y, info.row, c)))
         {
             self.keep_awake(x, y);
         }
@@ -789,9 +791,11 @@ impl Sim {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn reactive_neighbour(
         &self,
         t: &Tables,
+        m: &[MatInfo; 256],
         i: usize,
         x: u16,
         y: u16,
@@ -802,7 +806,7 @@ impl Sim {
         if c.flags.intersects(CellFlags::BURNING | CellFlags::CHARGED)
             && let Some((s, _)) = stand_in(c, t)
         {
-            mask |= self.info(s).row;
+            mask |= m[usize::from(s.0)].row;
         }
         if mask == 0 {
             return false;
@@ -827,7 +831,16 @@ impl Sim {
 
     /// Samples one neighbour and applies its reaction. Returns whether the cell's material
     /// changed (then the update stops).
-    fn react(&mut self, t: &Tables, x: u16, y: u16, r: u64, row_a: u64, i: usize) -> bool {
+    fn react(
+        &mut self,
+        t: &Tables,
+        m: &[MatInfo; 256],
+        x: u16,
+        y: u16,
+        r: u64,
+        row_a: u64,
+        i: usize,
+    ) -> bool {
         let (w, h) = (self.state.w, self.state.h);
         let wu = usize::from(w);
         let (nx, ny, ni) = match r & 3 {
@@ -860,7 +873,7 @@ impl Sim {
         let b = self.state.cells[ni];
         // Fast path: no rule for any combination of the pair and its stand-ins.
         let sa = if a.flags.intersects(CellFlags::BURNING | CellFlags::CHARGED) {
-            stand_in(a, t).map_or(0, |(s, _)| self.info(s).row)
+            stand_in(a, t).map_or(0, |(s, _)| m[usize::from(s.0)].row)
         } else {
             0
         };
@@ -1009,12 +1022,12 @@ impl Sim {
 
     /// Whether a powder or liquid `mover` may swap into the cell at flat index `i`.
     #[inline]
-    fn displaces_at(&self, mover_density: u8, i: usize) -> bool {
+    fn displaces_at(&self, m: &[MatInfo; 256], mover_density: u8, i: usize) -> bool {
         let tc = self.state.cells[i];
         if tc.mat == MatId::AIR {
             return true;
         }
-        let ti = self.info(tc.mat);
+        let ti = &m[usize::from(tc.mat.0)];
         matches!(ti.phase, Phase::Liquid | Phase::Gas | Phase::Energy)
             && ti.density < mover_density
     }
@@ -1025,7 +1038,16 @@ impl Sim {
     }
 
     /// Powders and liquids: down, then diagonally down, then (liquids) sideways.
-    fn fall(&mut self, info: MatInfo, i: usize, x: u16, y: u16, r: u64, liquid: bool) -> bool {
+    fn fall(
+        &mut self,
+        m: &[MatInfo; 256],
+        info: &MatInfo,
+        i: usize,
+        x: u16,
+        y: u16,
+        r: u64,
+        liquid: bool,
+    ) -> bool {
         let (w, h) = (self.state.w, self.state.h);
         if y + 1 == h {
             self.delete(x, y, r);
@@ -1034,7 +1056,7 @@ impl Sim {
         let wu = usize::from(w);
         let wi = i32::from(w);
         let density = info.density;
-        if self.displaces_at(density, i + wu) {
+        if self.displaces_at(m, density, i + wu) {
             self.swap(x, y, x, y + 1);
             return true;
         }
@@ -1047,7 +1069,7 @@ impl Sim {
             let nx = nx as u16;
             let di = (i as isize + wu as isize + s as isize) as usize;
             let si = (i as isize + s as isize) as usize;
-            if self.displaces_at(density, di) && self.displaces_at(density, si) {
+            if self.displaces_at(m, density, di) && self.displaces_at(m, density, si) {
                 self.swap(x, y, nx, y + 1);
                 return true;
             }
@@ -1070,11 +1092,11 @@ impl Sim {
                 }
                 let nx = nx as u16;
                 let ni = (i as isize + (s * k) as isize) as usize;
-                if !self.displaces_at(density, ni) {
+                if !self.displaces_at(m, density, ni) {
                     break;
                 }
                 best = Some(nx);
-                if self.displaces_at(density, ni + wu) {
+                if self.displaces_at(m, density, ni + wu) {
                     break;
                 }
             }
@@ -1087,7 +1109,7 @@ impl Sim {
     }
 
     /// The preferred horizontal direction: wind for materials that feel it, else `fallback`.
-    fn drift(&self, info: MatInfo, fallback: i32, r: u64) -> i32 {
+    fn drift(&self, info: &MatInfo, fallback: i32, r: u64) -> i32 {
         let wind = i32::from(self.state.wind);
         if info.wind > 0 && wind != 0 {
             // |wind| % × wind response / 255, as a 16-bit threshold.
@@ -1100,7 +1122,7 @@ impl Sim {
     }
 
     /// Gases and flames: up (drifting), then sideways; into `Air` only.
-    fn rise(&mut self, info: MatInfo, i: usize, x: u16, y: u16, r: u64) -> bool {
+    fn rise(&mut self, info: &MatInfo, i: usize, x: u16, y: u16, r: u64) -> bool {
         let w = self.state.w;
         let wu = usize::from(w);
         let side: i32 = if (r >> 50) & 1 == 0 { -1 } else { 1 };

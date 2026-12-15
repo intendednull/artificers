@@ -54,7 +54,7 @@ pub struct Sim {
     state: State,
     tables: Arc<Tables>,
     /// Per-material properties decoded for the automaton, 256 entries. Not state.
-    mats: Arc<[MatInfo]>,
+    mats: Arc<[MatInfo; 256]>,
     /// Chunks per row. Not state.
     cw: u16,
     /// Cached per-chunk hashes, row-major over chunks. Not state.
