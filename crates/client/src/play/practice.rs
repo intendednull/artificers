@@ -4,19 +4,9 @@ use super::*;
 use crate::hub_session::{HubConfig, HubLoadout};
 use crate::workshop::{self, State, Workshop};
 
-/// A small shipped level, never a party member's private canvas. Never
-/// substitute a user's selected match map, even during join races.
-fn arena() -> Option<&'static content::LevelData> {
-    static MAP: OnceLock<Option<content::LevelData>> = OnceLock::new();
-    MAP.get_or_init(|| {
-        let (_, png) = content::builtin::LEVELS
-            .iter()
-            .find(|(id, _)| *id == "powder_mill")?;
-        let level = content::LevelData::from_png(png).ok()?;
-        (level.meta.spawns.len() == usize::from(proto::MAX_SEATS) && level.fits_open_session())
-            .then_some(level)
-    })
-    .as_ref()
+/// Practice has a dedicated arena, independent of the last lobby selection.
+fn arena() -> &'static content::LevelData {
+    crate::hub::sluice::level()
 }
 
 #[derive(Default)]
@@ -34,9 +24,8 @@ impl SandboxRuntime {
 
     pub(super) fn spawn(&self, seq: u32) -> Option<(u16, u16)> {
         let pick = |len: usize| 1 + (seq as usize % len.saturating_sub(1).max(1));
-        if self.shared.world.active()
-            && let Some(level) = arena()
-        {
+        if self.shared.world.active() {
+            let level = arena();
             return level
                 .meta
                 .spawns
@@ -108,7 +97,7 @@ impl Net {
         };
         let shared = &mut sb.shared;
         shared.world.follow(proto::ActivityKind::Practice, |name| {
-            let map = arena()?;
+            let map = arena();
             Some(HubConfig {
                 tables: self.tables.clone(),
                 level_blob: map.to_blob().ok()?,
@@ -117,7 +106,7 @@ impl Net {
                     book: sb.init.seats.first()?.spellbook.clone(),
                     skin: self.saved_skin.get(),
                 },
-                spawn_at: None,
+                spawn_at: Some(crate::hub::sluice::ENTRY),
                 dummy_at: map.meta.spawns.get(1).map(|&[x, y]| (x, y)),
                 no_cooldowns: sb.no_cooldowns,
             })
@@ -263,7 +252,7 @@ mod tests {
 
     #[test]
     fn practice_pins_a_shipped_six_seat_map() {
-        let map = arena().expect("Powder Mill");
+        let map = arena();
         let tables = &real_catalog().tables;
         assert!(crate::hub_net::HubMap::new(map.to_blob().unwrap(), tables).is_some());
     }
@@ -275,7 +264,7 @@ mod tests {
             &MatchInit {
                 seed: 3,
                 config: crate::hub_net::sandbox_config(),
-                level: arena().unwrap().to_sim(),
+                level: arena().to_sim(),
                 seats: (0..2)
                     .map(|id| sim::SeatInit {
                         team: sim::TeamId(id),

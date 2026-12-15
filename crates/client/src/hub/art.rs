@@ -144,7 +144,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lab_layers_keep_the_sky_opaque_and_the_live_pit_clear() {
+    fn lab_layers_keep_the_sky_opaque_and_the_east_floor_level() {
         let sky = backdrop();
         let arch = architecture();
         let floor = foundation();
@@ -154,16 +154,16 @@ mod tests {
         assert!(sky.chunks_exact(4).all(|p| p[3] == 255));
         assert_eq!(arch[(76 * W + 258) * 4 + 3], 0, "window over the moon");
         for (i, pixel) in floor.chunks_exact(4).enumerate() {
-            let stone = i / W >= if i % W < 420 { 236 } else { 254 };
+            let stone = i / W >= 236;
             assert_eq!(pixel[3], if stone { 255 } else { 0 });
         }
     }
 
     #[test]
-    fn dummy_jewel_tracks_the_sprite_center_and_the_desk_has_no_printed_target() {
+    fn practice_target_tracks_the_centre_and_lab_door_opens_over_the_sill() {
         let wall = architecture();
-        let old_center = (211 * W + 456) * 4;
-        assert!(wall[old_center] < 140);
+        // The open doorway has a glimpse of sky where the target once stood.
+        assert_eq!(&wall[(211 * W + 468) * 4..][..3], &[0xe2, 0x97, 0x80]);
         for f in 0..8 {
             let (w, h, art) = station("dummy", f);
             assert_eq!((w, h), (28, 28));

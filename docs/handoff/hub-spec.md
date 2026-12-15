@@ -55,9 +55,9 @@ cyan `#3EEAD8`). One screen, floor along the bottom, the Artificer spawns beside
 ```text
  [title and name recede when you walk]
  ┌──────────────────────────────────────────────────────────────────────────────────────────┐
- │  ARCANE MIRROR    RUNIC ANVIL     ╔ RUNIC SIMULATOR ╗    WORLD TABLE      DUMMY CORNER   │
- │  customise        crafting        ║ play · practice ║    maps, library,   target and     │
- │  x ≈ 64           x ≈ 140         ╚═══ x ≈ 256 ═════╝            x ≈ 372  sand basin     │
+ │  ARCANE MIRROR    RUNIC ANVIL     ╔ RUNIC SIMULATOR ╗    WORLD TABLE      EAST ARCH      │
+ │  customise        crafting        ║ play · practice ║    maps, library,   walk into      │
+ │  x ≈ 64           x ≈ 140         ╚═══ x ≈ 256 ═════╝            x ≈ 372  Practice       │
  │ ═══════════════════════════════════ ▲ spawn x ≈ 232 ═══════════════════════════════════ │
  └──────────────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -91,9 +91,9 @@ An old tree has grown around an exposed gear in the left pillar. Amber sap runs
 through the surviving pipe fittings to the Simulator. Keep its center open against
 the sky. One bracket fungus and two small olive buttons grow on the trunk. A pair
 of pale caps grows on the opposite pillar. Fine, dim gold mycelium follows the
-cracks below both patches and the roots of the instruments. Keep the player,
-active objects and target distinct from the architecture. The rooted stations
-animate at their original anchors and the sand remains part of the simulation.
+cracks below both patches and the roots of the instruments. Keep the player and
+active objects distinct from the architecture. The rooted stations animate at
+their original anchors. The right bay has an open arch with brass chevrons.
 The gallery is sheltered from the rain. Arena weather settings still apply in
 Practice and matches.
 
@@ -122,11 +122,9 @@ state machine and its protocol do not change (§4.4).
   when the world renderer is unavailable. The Escape overlay also remains usable.
 - **In a party the Lab is shared** (§5.5): the same map as an open-session room. Members who are
   elsewhere are drawn as holograms at the Simulator portal from party presence (client only).
-- Casting is allowed in the Lab (the dummy corner). `Reset Lab` restarts it.
-- **Friendly fire stays on in the shared Lab** (Neon, rule 12). Three guardrails keep it
-  harmless: an Artificer knocked out in the Lab respawns at once; the floor and the station
-  plinths are indestructible; and an open panel (Spellcraft, Wardrobe, World Table, Match
-  Setup) is never closed or interrupted by anything that happens to the player's Artificer.
+- **Workshop input (15 December 2026).** Only movement and station actions operate in
+  the Lab. Suppress casts and Swift before sending local or shared input. A player
+  walking right through the east arch enters Practice. Reset Lab restores the workshop.
 
 ## 4. The party layer (`Party-1`, `Party-2`)
 
@@ -346,13 +344,19 @@ lands, so there is one engine and no network.
 - Cost: a party with someone in the Lab holds one live room and its party sockets, which keeps
   a Machine running. The hidden-tab rules above bound it.
 
-## 6. Practice (Neon)
+## 6. Practice in the Sleeping Sluice
 
-`btn.sim.practice` warps only the player who pressed it, at once, with no ready check. Real-time
-movement, recharging hover, instant casting, and the Trial Lab toggles: `No Cooldowns`, `Live
-Paint Material`, `Spawn Dummy`, `Reset Arena`. A party member who presses it later drops into
-the same arena through a teleport beam. `btn.practice.return_lab` (or `Esc`) returns to the Lab.
-Leaving never ends or resets Practice for those still inside.
+Walk right through the east arch or select Practice inside the Simulator.
+The player enters the same room through either route. Walk left at the entry landing
+or use the return control to leave. Only that player changes rooms. Party members can
+join independently and continue when the first player leaves.
+
+A dry backdrop supplies the wheel, tree, arches, pipes and masonry. The permanent
+floor follows the illustrated ledges on the 512 × 288 grid. The inlet starts with
+a finite column of Water over the reservoir. Every grain of Sand and drop of Water
+is a simulation cell. The moving dial belongs to the target. A reset restores the
+original materials. Both room types support movement. Practice also supports spells,
+Swift, cooldown controls, painting, spawning targets and resetting the arena.
 
 ## 7. Units, order and tests
 

@@ -212,6 +212,13 @@ pub fn add_platform_plugins(app: &mut App, cfg: &Config) {
             }),
             ..default()
         });
+        // The browser serves finished assets. Probing for sidecar metadata
+        // would add a failing request on every visit to the Lab.
+        #[cfg(target_arch = "wasm32")]
+        let plugins = plugins.set(AssetPlugin {
+            meta_check: bevy::asset::AssetMetaCheck::Never,
+            ..default()
+        });
         // Speaker safety (native-spec §3.1): `DefaultPlugins` must never open an audio device
         // implicitly; `audio::AudioPlugin` adds `bevy::audio::AudioPlugin` only outside silent mode.
         #[cfg(not(target_arch = "wasm32"))]

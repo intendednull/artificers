@@ -1,144 +1,101 @@
-//! The workbench's last bay catches spent spells. Original pixel art by
-//! GPT-6.3 Astra, MIT OR Apache-2.0. The metal lip is on the bedrock, never
-//! in front of the powder or the two breakable stops.
+//! A cut through the east wall leading to the waterworks. Original pixel
+//! art by GPT-6.3 Astra, MIT OR Apache-2.0.
 use super::*;
-
-const INLAY: Rgb = 0x437c79;
-const BLUE: Rgb = 0x222c40;
-const LIP: Rgb = 0xb5794f;
-const SEAM: Rgb = 0x151824;
 const SHADOW: Rgb = 0x382631;
-const REED: Rgb = 0x725341;
-const PATINA: Rgb = 0x224450;
-const HOT: Rgb = 0xf6bc65;
 
-// A shallow, riveted backboard beneath the library window. Keep the empty
-// air above the sand dark so the little target reads against it in motion.
+// A deep, vaulted opening, lit from the other side. The wall carries the
+// same ivy, bronze courses and oblique evening light as the big windows.
 pub(super) fn back(c: &mut Canvas) {
-    for x in 420..510 {
-        let u = (x - 465i32).abs();
-        let top = if u > 34 { 213 } else { 218 + (34 - u).min(5) };
-        c.rect(x, top, 1, 254 - top, INK);
-        c.dot(x, top, 0x8a5950);
-        c.dot(x, top + 1, 0x452a32);
-        c.rect(
-            x,
-            top + 3,
-            1,
-            251 - top,
-            if x % 8 == 0 { SEAM } else { 0x242538 },
-        );
-        c.dot(x, top + 3, 0x413745);
-    }
-    for x in [422, 442, 474, 501] {
-        c.rect(x - 1, 225, 4, 26, INK);
-        c.rect(x, 226, 2, 25, 0x343041);
-        c.dot(x, 227, REED);
-    }
-    // Two sockets on the rear wall support the actual stone and crystal
-    // stops. When a shot breaks a stop the empty socket stays visible.
-    for (x, span) in [(429, 6), (493, 5)] {
-        c.rect(x - span, 222, 2 * span + 1, 25, INK);
-        c.rect(x - span + 1, 223, 2 * span - 1, 22, 0x473545);
-        c.rect(x - span + 2, 224, 2 * span - 3, 21, BLUE);
-        c.rect(x - span, 226, 2 * span + 1, 2, 0x765043);
-        for sign in [-1, 1] {
-            let a = x + sign * (span - 1);
-            c.rect(a, 224, 1, 21, COPPER);
-            c.dot(a, 224, HOT);
-            c.rect(a, 230, 1, 8, INLAY);
-            c.dot(a, 239, GOLD);
+    for y in 151..236 {
+        for x in 426..512 {
+            let h = (194i32 - y).max(0);
+            let d = (((x - 479i32) * (x - 479) + h * h) as u32).isqrt();
+            let tone = match d {
+                0..=29 => mix(0x674c72, 0xe29780, (y - 164).clamp(0, 38), 38),
+                30..=31 => 0x251e34,
+                32 => BRASS,
+                33..=34 => 0x392c38,
+                35..=42 => {
+                    if (x + y / 2) % 12 == 0 && y < 194 || y >= 194 && y % 12 == 1 {
+                        INK
+                    } else {
+                        mix(IRON, STEEL, fleck(x / 8, y / 8, 8), 10)
+                    }
+                }
+                43 => INK,
+                _ => continue,
+            };
+            c.dot(x, y, tone);
         }
-        c.glow(x, 225, 11, 0xe2a868, 28);
     }
-    // Edge of the trough is behind the changing sand line.
-    c.rect(420, 241, 90, 13, 0x442f36);
-    c.rect(420, 241, 90, 1, REED);
-    c.rect(420, 243, 90, 2, SHADOW);
-    for x in (423..510).step_by(11) {
-        c.rect(x, 245, 1, 9, 0x2b232f);
-        c.dot(x + 3, 248, REED);
+    for x in 450..509 {
+        let ridge = 212 + ((x - 451) / 6 * 17 % 8);
+        c.rect(x, ridge, 1, 236 - ridge, 0x52435c);
+        c.rect(x, 224 + fleck(x / 5, 1, 4), 1, 12, 0x262b42);
     }
+    for x in [457, 498] {
+        c.rect(x, 207, 5, 23, 0x42384e);
+        c.rect(x - 2, 205, 9, 3, 0x4a3c53);
+        c.rect(x - 2, 205, 9, 1, 0xbd7769);
+    }
+    // The far railing and a thin glint from the cistern.
+    c.rect(450, 229, 59, 7, INK);
+    c.rect(450, 230, 59, 2, 0x216773);
+    for x in (451..509).step_by(5) {
+        c.rect(x, 230, 3, 1, 0x63c7ae);
+    }
+    for x in [436, 504] {
+        c.rect(x, 190, 12, 46, INK);
+        c.rect(x + 2, 193, 8, 43, IRON);
+        c.rect(x + 8, 193, 2, 43, STEEL);
+        for y in [191, 227, 234] {
+            c.rect(x - 1, y, 14, 3, RUST);
+            c.rect(x - 1, y, 14, 1, BRASS);
+        }
+    }
+    for x in [443, 451, 458, 493, 498] {
+        let start = if x < 454 { 169 } else { 160 };
+        for i in 0..(8 + fleck(x, 5, 14)) {
+            let j = x + i / 4;
+            c.dot(j, start + i, 0x393331);
+            if i % 3 == 0 {
+                let dir = if i % 2 == 0 { 1 } else { -1 };
+                c.oval(j + 2 * dir, start + i, 2, 1, 0x486246);
+                c.dot(j + dir, start + i - 1, 0x989448);
+            }
+        }
+    }
+    c.jewel(479, 157, 7, INK);
+    c.jewel(479, 157, 5, COPPER);
+    c.jewel(479, 157, 3, IRON);
+    c.jewel(479, 157, 2, CYAN);
+    c.glow(479, 157, 12, CYAN, 48);
+    // Chevron inlays in a hanging bronze wayfinder.
+    c.rect(440, 198, 30, 10, INK);
+    c.rect(441, 199, 28, 8, RUST);
+    c.rect(442, 200, 26, 6, SHADOW);
+    for x in [455, 461] {
+        c.path(&[(x, 201), (x + 2, 203), (x, 205)], GOLD);
+    }
+    c.glow(456, 203, 12, GOLD, 34);
 }
 
-/// Continue the original masonry to the far wall. The inset copper rail
-/// descends exactly one course beneath the sand and returns up the jamb.
 pub(super) fn front(c: &mut Canvas) {
-    for x in [411, 502] {
-        let y = if x == 411 { 236 } else { 254 };
-        let w = if x == 411 { 9 } else { 10 };
-        c.rect(x, y, w, 280 - y, INK);
-        c.rect(x + 1, y + 1, w - 2, 277 - y, BLUE);
-        c.rect(x + 1, y + 1, w - 2, 1, STEEL);
-        c.rect(x + 2, y + 3, 2, 273 - y, 0x343d50);
+    for x in (420..512).step_by(15) {
+        c.rect(x, 236, 15, 8, INK);
+        c.rect(x, 236, 14, 6, STEEL);
+        c.rect(x, 236, 14, 1, 0xd99e74);
+        c.rect(x + 2, 239, 11, 2, IRON);
     }
-    // Stagger the lintel seams relative to the wall courses below.
-    c.rect(420, 254, 92, 8, INK);
-    for x in (420..512).step_by(16) {
-        c.rect(x, 254, 15, 6, BLUE);
-        c.rect(x, 254, 15, 1, 0x79707a);
-        c.rect(x + 1, 255, 12, 1, STEEL);
-        c.rect(x + 2, 258, 9, 1, 0x181a27);
+    c.rect(399, 248, 113, 5, INK);
+    c.rect(399, 249, 113, 2, 0x1b5d66);
+    c.rect(399, 249, 113, 1, 0x309a98);
+    for x in [423, 477, 505] {
+        c.rect(x - 2, 245, 5, 11, INK);
+        c.jewel(x, 250, 4, COPPER);
+        c.jewel(x, 250, 2, BRASS);
+        c.dot(x, 250, GOLD);
     }
-    // Bronze cylinder, recessed vent slats and shadow at the top of the
-    // retaining wall, all underneath the lowest destructible cell.
-    c.rect(420, 254, 92, 3, SHADOW);
-    c.rect(420, 254, 92, 1, LIP);
-    c.rect(420, 256, 92, 1, 0x724437);
-    for x in [422, 445, 468, 491] {
-        c.rect(x, 254, 5, 8, INK);
-        c.rect(x + 1, 254, 3, 7, RUST);
-        c.rect(x + 1, 254, 1, 5, COPPER);
-        c.rect(x + 1, 254, 3, 1, HOT);
-        c.dot(x + 2, 258, GOLD);
-    }
-    c.rect(419, 262, 93, 5, INK);
-    c.rect(420, 262, 92, 1, REED);
-    c.rect(422, 263, 90, 2, PATINA);
-    c.rect(422, 263, 90, 1, INLAY);
-    for x in [431, 472] {
-        c.rect(x, 268, 23, 10, INK);
-        c.rect(x + 1, 269, 21, 8, 0x12121f);
-        for j in 0..7 {
-            let a = x + 2 + 3 * j;
-            c.line(a, 269, a - 1, 276, 0x364054);
-            c.dot(a, 269, 0x58424a);
-        }
-        c.rect(x + 1, 277, 21, 1, 0x3b3642);
-    }
-    for x in [423, 462, 504] {
-        c.rect(x - 4, 260, 9, 21, INK);
-        c.rect(x - 3, 262, 7, 16, BLUE);
-        c.rect(x - 2, 262, 1, 14, STEEL);
-        c.rect(x - 3, 277, 7, 1, 0x3b384a);
-        c.jewel(x, 265, 4, INK);
-        c.jewel(x, 265, 3, COPPER);
-        c.jewel(x, 265, 2, RUST);
-        c.jewel(x, 265, 1, if x == 462 { INLAY } else { BRASS });
-        c.dot(x, 264, GOLD);
-    }
-    c.rect(414, 236, 6, 19, INK);
-    c.rect(415, 237, 4, 18, RUST);
-    c.rect(417, 237, 1, 17, LIP);
-    c.rect(411, 236, 9, 1, LIP);
-    c.rect(411, 237, 5, 1, REED);
-    for y in [241, 252] {
-        c.rect(414, y, 6, 3, SHADOW);
-        c.rect(415, y, 4, 1, COPPER);
-        c.dot(416, y, HOT);
-    }
-    for (k, col) in [(0, INK), (1, INLAY), (2, PATINA), (3, INK)] {
-        c.path(
-            &[
-                (406, 248 + k),
-                (411, 248 + k),
-                (411, 255 + k),
-                (419, 262 + k),
-            ],
-            col,
-        );
-    }
-    c.line(418, 254, 425, 254, LIP);
 }
 
 /// 28×28, anchored at the simulated centre. The two enamel rings surround
