@@ -278,9 +278,22 @@ fn pack(
 ) {
     rects.push((r, out.len()));
     let gw = usize::from(grid_w);
-    for y in usize::from(r.y)..usize::from(r.y + r.h) {
-        let row = &cells[y * gw + usize::from(r.x)..y * gw + usize::from(r.x + r.w)];
-        out.extend(row.iter().flat_map(|c| c.to_bytes()));
+    let rw = usize::from(r.w);
+    let row_bytes = rw * 4;
+    let start = out.len();
+    out.reserve(row_bytes * usize::from(r.h));
+    // SAFETY: `Cell` is `#[repr(C)]` with four 1-byte fields in `[mat, aux, flags, shade]`
+    // order and no padding (`Cell::to_bytes` has the same order; the unit test below checks
+    // the packed bytes against `to_bytes` for every rect case). `out` has room for the whole
+    // rect, the source rows are inside `cells`, and `u8` has alignment 1.
+    unsafe {
+        let mut dst = out.as_mut_ptr().add(start);
+        for y in usize::from(r.y)..usize::from(r.y + r.h) {
+            let row = &cells[y * gw + usize::from(r.x)..y * gw + usize::from(r.x) + rw];
+            std::ptr::copy_nonoverlapping(row.as_ptr().cast::<u8>(), dst, row_bytes);
+            dst = dst.add(row_bytes);
+        }
+        out.set_len(start + row_bytes * usize::from(r.h));
     }
 }
 
@@ -342,6 +355,39 @@ mod tests {
     use super::*;
     use std::hint::black_box;
     use std::time::Instant;
+
+    #[test]
+    fn pack_matches_cell_to_bytes_layout() {
+        let (w, h) = (96u16, 64u16);
+        let cells: Vec<Cell> = (0..usize::from(w) * usize::from(h))
+            .map(|i| Cell {
+                mat: sim::MatId((i % 28) as u8),
+                aux: (i * 7 % 251) as u8,
+                flags: sim::CellFlags::from_bits_truncate((i % 16) as u8),
+                shade: (i % 4) as u8,
+            })
+            .collect();
+        let rects = [
+            DirtyRect { x: 0, y: 0, w, h },
+            DirtyRect { x: 5, y: 7, w: 32, h: 32 },
+            DirtyRect { x: 64, y: 0, w: 32, h: 64 },
+            DirtyRect { x: 0, y: 40, w: w, h: 24 },
+            DirtyRect { x: 90, y: 60, w: 6, h: 4 },
+        ];
+        for r in rects {
+            let mut packed = Vec::new();
+            let mut out_rects = Vec::new();
+            pack(&cells, w, r, &mut packed, &mut out_rects);
+            let mut expected = Vec::new();
+            for y in r.y..r.y + r.h {
+                let row = &cells[usize::from(y) * usize::from(w) + usize::from(r.x)
+                    ..usize::from(y) * usize::from(w) + usize::from(r.x + r.w)];
+                expected.extend(row.iter().flat_map(|c| c.to_bytes()));
+            }
+            assert_eq!(packed, expected, "rect {r:?}");
+            assert_eq!(out_rects, vec![(r, 0)]);
+        }
+    }
 
     /// CPU cost of packing cells for the GPU texture upload, without a graphics context.
     /// Median of 7 batches of 200 calls, in nanoseconds per call.
