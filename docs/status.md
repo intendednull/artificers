@@ -4,7 +4,18 @@
 
 PM-maintained. Newest state at the top of each section.
 
-## Now (2026-12-10)
+## Artificers release candidate (2026-12-15 UTC)
+
+The public repository and browser app use **Artificers**. The game opens in the shared
+Lab with a first-visit name choice. Players can practice together, build spells in the
+workshop or go straight to a duel. The [Lab plan](handoff/lab-rollout.md) and
+[coverage map](playtest/coverage-map.md) describe the browser checks.
+
+Browser storage is scoped to the new origin. This release starts a new profile, link
+and replay namespace. Older files and invitations are outside the supported set.
+Simulation version 19, protocol 6 and observations 6 remain unchanged.
+
+## Earlier work (2026-12-10)
 
 - **Operator on phone (2026-12-12): "I like how snappy the game UI feels, good work."** Keep UI snappiness a quality
   bar as Wave 2 adds UI (input-to-response latency, no heavy work on the UI frame).

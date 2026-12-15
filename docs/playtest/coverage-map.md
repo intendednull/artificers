@@ -2,13 +2,15 @@
 
 Living document (AGENTS rule 13). Each QA cycle widens it: move rows from **uncovered** to
 **covered**, and record which playtest findings became permanent automated regression tests.
-Owner: PM; every QA unit updates it in its report commit. State as of main `34a84e4` + QA5
-(2026-12-12), SIM_VERSION 12, PROTO_VERSION 3.
+The PM and QA contributors update this table as they add coverage. The Lab runs
+with SIM_VERSION 19 and PROTO_VERSION 6.
 
 ## 1. Automated suites (run in `scripts/ci.sh` or the walker)
 
 | Area | Covered by | Notes |
 | :--- | :--- | :--- |
+| Casting bar and Spellcraft | `narrow_names_keep_the_part_that_distinguishes_two_spells`, `focus_meter_tracks_actual_charge_and_bindings`, `walking_into_spellcraft_or_selecting_a_spell_requires_a_fresh_hover`, all 54 card metrics, C/F/G/H/K/Z | Distinct short spell names, charge and hover, untouched pointer after station entry, correct book glyphs and local icons, recipe order and safe-area targets |
+| Workshop artwork | `atlas_indices_and_interior_slices_are_stable`, `bench_is_opaque_and_highlights_stay_in_the_two_open_corners` | Center seams remain flat on stretched controls. The two illustrated corners remain outside the recipe and library. |
 | Party wake-up | `frozen_ui_keeps_the_last_roster_deadline_rotation_and_revocation` and follow countdown tests | Roster bursts never hide a kick. Deliver current membership before advancing any pending launch countdown. |
 | Shared Lab and Practice | `--shared-lab`, `--long` and `--mobile`, coordinator tests and open-session simulations | Independent joins, late snapshots, shared changes during an edit, seat recovery and removal, presence, return from a match and a guarded party switch. |
 | First visit | `--welcome` desktop and touch, headless welcome tests, party walk | Name by pointer and Enter, guest fallback, withheld invitations, declined party, storage refusal, reload and the Profile editor. |

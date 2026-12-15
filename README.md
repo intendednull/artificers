@@ -1,11 +1,17 @@
 # Artificers
 
-Artificers is a free, turn-based game of spellcraft and falling sand. Duel a friend, set oil
+[Play Artificers](https://artificers.fly.dev/) in a browser. It’s a free, turn-based game of spellcraft and falling sand. Duel a friend, set oil
 on fire, or tunnel through the floor to escape your own chain reaction.
 
 Choose a display name or keep the guest name, then enter the Artificer Lab. Pick **Quick Duel**
 to face a bot, or open the **Runic Simulator** to practice, create a room or join friends.
-At the **Runic Anvil**, combine runes into a book of seven spells.
+Walk up to the **Runic Anvil** and press **E**, or tap it from across the room. Combine
+runes into a book of seven spells. Try swapping two runes to see what fires first.
+Your custom icons appear on the casting bar, where an hourglass counts turns until a spell is ready.
+
+Guest saves belong to this site on this device. Use **Profile** to download a backup.
+A fresh browser starts with the built-in books and maps. Party members can share a Lab or enter
+Practice independently.
 
 ## Run locally
 
@@ -26,6 +32,8 @@ and [native release guide](docs/handoff/native-spec.md).
 
 ## Credits & Audio
 
+- The Lab, engraved controls and Spellcraft bench use original pixel art drawn in Rust.
+  The source modules record the authors and the dual license.
 - **Soundtrack:** Generated with **[ACE Music](https://acemusic.ai)** (`ACE-Music-V1-Flash`) and
   bundled in `web/music/`. See [`web/music/CREDITS.md`](web/music/CREDITS.md) for per-track
   provenance, prompts, and ACE Music v1 Flash Community License output terms.

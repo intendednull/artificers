@@ -2,7 +2,8 @@
 
 The first frame is a small workshop, with your saved Artificer standing beside the Simulator.
 You can play immediately, walk over to another station, or tap a station across the room.
-The room fits on a phone in landscape. There is no introductory dialog or required walk.
+The room fits on a phone in landscape. A new player can type a display name or keep
+the suggested guest name. Returning players with a name go straight into the Lab.
 
 ## 1. Open the doors
 
@@ -18,8 +19,10 @@ in a sand basin. Local play starts without a network request.
 | Runic Simulator | Quick Duel, Practice, Create Room, Join Room and the existing match setup |
 | World Table | World Canvas, its map shelf and access to replays |
 
-Walk with the movement keys or thumb pad. Press E or tap the nearby prompt. The stations
-also work as direct targets from anywhere, with at least 56 CSS pixels on each axis.
+Walk with the movement keys or thumb pad. Nearby stations light their matching dock
+button. On desktop that button shows the E shortcut. The scene keeps the art free
+of floating labels. Stations also work as direct targets from anywhere, with at least
+56 CSS pixels on each axis.
 A small dock keeps one-tap Quick Duel and shortcuts available. Escape opens a keyboard
 accessible list. These paths work even if the scene fails to draw. Settings, sound and
 the global party remain available. The title recedes once you move.
@@ -64,4 +67,7 @@ snapshot handling and party data before shipping. Every release has a green gate
 a recorded rollback image and desktop and mobile smoke checks against the deployed files.
 
 The [Lab contract](hub-spec.md) sets the rules. The shared Lab and drop-in Practice
-are both part of the first complete version. A local preview alone is an intermediate step.
+are both part of the first complete version. Browser checks now exercise a named late
+arrival, a player leaving Practice while two others stay, and the return from a match.
+The party walk checks the five-minute defaults and uses shorter test deadlines to
+exercise both hidden and foreground idling.

@@ -2,7 +2,7 @@
 
 Authors: Neon (creative lead, `ae3cb452`): research, layout, stations, UX and copy. Fable
 (technical designer, `b08eb958`): party layer, netcode, sim and units. 2026-12-13. Status:
-**Local implementation and party integration in progress.**
+**Shared Lab, Practice and the first visit implemented.**
 See the [rollout and verification plan](lab-rollout.md). The local implementation
 retains `screen.title` as the bridge name for the Lab and keeps the existing
 launch IDs in the Simulator. The four station targets are separate controls.
