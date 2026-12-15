@@ -1,0 +1,211 @@
+// scripts/ui-walk.mjs --hub [--mobile] [--size WxH] [--shots DIR]
+// The walk starts on the real guest's first page load. Use CDP for all actions.
+// Bridge queries only read the rendered UI, coverage and live simulation.
+import { strict as assert } from 'node:assert';
+
+// The walker serves the static distribution from an ephemeral origin. Count attempts,
+// including failed requests, from before navigation through the return from Practice.
+// Retain no request URLs, headers, bodies or WebSocket frames.
+export function monitorHubNetwork(pageUrl) {
+  const origin = new URL(pageUrl).origin;
+  let documentSeen = false, sockets = 0, unexpected = 0;
+  return {
+    observe({ method, params }) {
+      if (method === 'Network.webSocketCreated') sockets++;
+      if (method !== 'Network.requestWillBeSent') return;
+      const req = params.request;
+      const url = new URL(req.url);
+      if (url.protocol === 'data:' || url.protocol === 'blob:') return;
+      if (req.url === pageUrl) documentSeen = true;
+      const asset = /\.(?:html|js|wasm|css|svg|ico|png|woff2?|ttf|m4a|ogg)$/.test(url.pathname)
+        || url.pathname === '/music/manifest.json';
+      if (url.origin !== origin || req.method !== 'GET' || !asset || url.pathname.startsWith('/api/')) unexpected++;
+    },
+    check() {
+      assert(documentSeen, 'Network observation missed the initial page load');
+      assert.equal(sockets, 0, 'Guest opened a WebSocket during local play');
+      assert.equal(unexpected, 0, 'Guest requested a service or external resource during local play');
+    },
+  };
+}
+
+const HOME = 'screen.title';
+const SIMULATOR = 'modal.hub_simulator';
+const MENU = 'modal.hub_menu';
+const STATIONS = [
+  ['customize', 'btn.title.wardrobe', 'screen.pixel_wardrobe', 'btn.wardrobe.cancel'],
+  ['crafting', 'btn.title.spellcraft', 'screen.spellcraft', 'btn.craft.cancel'],
+  ['worlds', 'btn.title.world_canvas', 'screen.world_canvas', 'btn.canvas.exit'],
+  ['simulator', 'btn.hub.simulator', HOME, 'btn.hub.back'],
+];
+
+export async function runHubWalk({
+  ui, evaluate, synced, click, center, keyEvent, press, touchDispatch, nextFinger, sleep,
+  mobile, W, H, checkpoint, network, safeArea,
+}) {
+  const view = () => ui('view');
+  const game = () => evaluate('window.__runebreak_game?.state()');
+  const ready = v => v.synced && v.hub?.active && v.hub.lab_loaded && v.hub.player_pos;
+  async function until(read, test, why, timeout = 15000) {
+    const start = Date.now();
+    for (;;) {
+      const state = await read();
+      if (test(state)) return state;
+      if (Date.now() - start > timeout) {
+        const { hub } = await view();
+        throw Error(`Waiting for ${why}: position=${hub?.player_pos}, nearest=${hub?.nearest_station}`);
+      }
+      await sleep(24);
+    }
+  }
+  async function screen(id, modal) {
+    await synced();
+    const s = await ui('snapshot');
+    assert.equal(s.active_screen, id, 'Wrong screen');
+    assert.deepEqual(s.open_modals, modal ? [modal] : [], 'Unexpected overlay');
+    await checkpoint(s);
+    return s;
+  }
+  async function home() {
+    await until(view, ready, 'live Lab');
+    return screen(HOME);
+  }
+  function bounds(s, id) {
+    const n = s.nodes[id];
+    assert(n?.enabled && n.bounds, `Missing enabled control ${id}`);
+    return n.bounds;
+  }
+  async function hit(id, dx = 0, dy = 0) {
+    const p = center(bounds(await ui('snapshot'), id));
+    await click({ x: p.x + dx, y: p.y + dy });
+  }
+  async function closeStation([name, , target, close]) {
+    const s = await screen(target, name === 'simulator' ? SIMULATOR : undefined);
+    if (mobile && (name === 'customize' || name === 'worlds')) {
+      assert(s.nodes['panel.mobile.editor_gate'], `${name} skipped the phone editor gate`);
+    }
+    if (name === 'simulator') {
+      assert(s.nodes['readout.sim.loadout']?.value, 'Missing Practice book');
+      for (const mode of ['sandbox', 'quick_duel', 'create_room', 'join_room']) bounds(s, 'btn.title.' + mode);
+    }
+    await hit(mobile && name === 'customize' ? 'btn.wardrobe.save_back' : close);
+    await home();
+  }
+  async function hold(code, test, why) {
+    await keyEvent('keyDown', code);
+    try {
+      await until(view, v => ready(v) && test(v.hub), why);
+    } finally {
+      await keyEvent('keyUp', code);
+    }
+    return (await synced()).hub;
+  }
+  async function drag(from, to, during) {
+    const id = nextFinger();
+    await touchDispatch('touchStart', [{ id, ...from }]);
+    try {
+      await synced();
+      await touchDispatch('touchMove', [{ id, ...to }]);
+      await synced();
+      if (during) await during();
+    } finally {
+      await touchDispatch('touchEnd', [{ id, ...to }]);
+    }
+    await synced();
+  }
+
+  const boot = await until(view, v => ready(v) && v.hub.dummy_alive, 'Lab and live dummy on boot');
+  assert.equal(boot.manual_clock, false, 'The guest clock must run unattended');
+  assert.equal(boot.layout, mobile ? 'compact_touch' : 'desktop');
+  if (mobile) assert.deepEqual(boot.safe_area, safeArea, 'Unexpected phone safe area');
+  assert.equal(boot.hub.nearest_station, 'simulator');
+  assert.equal(boot.hub.moved_from_spawn, false);
+  assert.equal(boot.hub.casts, 0);
+  const [spawnX, spawnY] = boot.hub.player_pos;
+  const first = await home();
+  assert.match(first.nodes['badge.title.profile_preview']?.value ?? '', /Artificer-/, 'Expected a fresh guest');
+  assert(first.nodes['dock.hub.quick'], 'The quick dock is missing');
+  for (const mode of ['sandbox', 'create_room', 'join_room']) {
+    assert(!first.nodes['btn.title.' + mode], `${mode} bypassed the Simulator`);
+  }
+  network.check();
+
+  // Exercise both paths at the measured visible bounds. On phones also hit
+  // opposite corners just inside the minimum square to catch clipped receivers.
+  for (const station of STATIONS) {
+    const [name, shortcut] = station;
+    const id = 'station.hub.' + name;
+    const b = bounds(first, id);
+    assert(b.w >= 56 && b.h >= 56, `${id} is only ${b.w}×${b.h} CSS pixels`);
+    for (const d of mobile ? [0, -26, 26] : [0]) {
+      await hit(id, d, d);
+      await closeStation(station);
+    }
+    await hit(shortcut);
+    await closeStation(station);
+  }
+  assert.equal((await view()).hub.casts, 0, 'Opening a station cast into the Lab');
+  console.log('hub: fresh guest, all four monuments and dock routes');
+
+  // Drag in open sky above the instruments, away from buttons. The floating
+  // joystick captures the left 40% of usable width below the top HUD clearance.
+  if (mobile) {
+    const x = safeArea.left + (W - safeArea.left - safeArea.right) * 0.16;
+    const y = safeArea.top + (H - safeArea.top - safeArea.bottom) * 0.4;
+    await drag({ x, y }, { x: x - 40, y }, async () => {
+      await until(view, v => ready(v) && v.hub.moved_from_spawn && v.hub.player_pos[0] < spawnX - 8,
+        'left joystick movement');
+    });
+    assert(!(await view()).joystick, 'Joystick stayed held after touchEnd');
+  } else {
+    // Number keys select Lab spells. W must hover without opening World Canvas.
+    await press('Digit7');
+    await press('Digit1');
+    await hold('KeyW', h => h.player_pos[1] < spawnY - 2, 'upward motion on W');
+    await until(view, v => ready(v) && v.hub.player_pos[1] >= spawnY - 1, 'landing');
+    const atAnvil = await hold('KeyA', h => h.nearest_station === 'crafting', 'walking to the Anvil');
+    assert(atAnvil.moved_from_spawn && atAnvil.player_pos[0] < spawnX - 8, 'A did not move left');
+    assert.equal(atAnvil.nearest_station, 'crafting');
+    await press('KeyE');
+    await closeStation(STATIONS.find(([id]) => id === 'crafting'));
+    const x = (await view()).hub.player_pos[0];
+    await hold('KeyD', h => h.player_pos[0] > x + 12, 'walking right on D');
+  }
+
+  const moved = await view();
+  assert(moved.hub.moved_from_spawn, 'Movement was not recorded');
+  assert.equal(moved.hub.casts, 0, 'Moving or using E leaked a cast');
+  const aim = { x: W * 0.73, y: H * 0.33 };
+  if (mobile) await drag(aim, { x: aim.x - 64, y: aim.y + 24 });
+  else await click(aim);
+  const cast = await until(view, v => ready(v) && v.hub.casts > moved.hub.casts, 'live Lab cast');
+  await press('Escape');
+  await screen(HOME, MENU);
+  await hit('btn.hub.back');
+  await home();
+  await hit('btn.hub.menu');
+  await screen(HOME, MENU);
+  await hit('btn.hub.reset_lab');
+  await until(view, v => ready(v) && v.hub.resets > cast.hub.resets && v.hub.dummy_alive
+    && v.hub.nearest_station === 'simulator' && !v.hub.moved_from_spawn
+    && v.hub.player_pos[0] === spawnX, 'Reset Lab to restore the guest and dummy');
+  await home();
+  console.log('hub: movement, casting and reset');
+
+  await hit('btn.hub.simulator');
+  await screen(HOME, SIMULATOR);
+  await hit('btn.title.sandbox');
+  await until(() => ui('snapshot'), s => s.active_screen === 'screen.match_hud'
+    && s.nodes['hud.phase']?.value === 'sandbox', 'Practice HUD');
+  const match = await until(game, g => g?.running && g.sandbox && g.no_cooldowns && g.player_alive, 'real Practice');
+  await until(game, g => g?.running && g.sandbox && g.tick > match.tick, 'Practice simulation ticks');
+  const practice = await screen('screen.match_hud');
+  assert(practice.nodes['toggle.sandbox.no_cooldowns']?.selected, 'Practice cooldowns started enabled');
+  assert(!(await view()).hub.active, 'Lab input still active during Practice');
+  await hit('btn.hud.pause');
+  await screen('screen.match_hud', 'modal.pause');
+  await hit('btn.pause.forfeit');
+  await home();
+  await until(game, g => g?.running === false, 'Practice to stop');
+  network.check();
+}

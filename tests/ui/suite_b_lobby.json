@@ -7,6 +7,7 @@
     {"do": "key", "key": "KeyJ"},
     {"do": "click", "id": "btn.join.cancel"},
     {"expect": {"modals": []}},
+    {"do": "click", "id": "btn.hub.simulator"},
     {"do": "click", "id": "btn.title.create_room"},
     {"do": "click", "id": "btn.create.cancel"},
     {"expect": {"modals": []}},
@@ -44,6 +45,7 @@
     {"expect": {"screen": "screen.title", "modals": [], "no_leaks": true}},
 
     {"note": "Create: Public is disabled; empty name; the relay is down; fall back to P2P."},
+    {"do": "click", "id": "btn.hub.simulator"},
     {"do": "click", "id": "btn.title.create_room"},
     {"expect": {"node": "modal.lobby_create", "value_contains": "save replays"}},
     {"expect": {"modals": ["modal.lobby_create"], "node": "input.create.player_name", "value_contains": "Artificer-"}},
@@ -184,6 +186,7 @@
     {"expect": {"screen": "screen.title", "no_leaks": true}},
 
     {"note": "Joining a relay room as a guest: host controls are read-only."},
+    {"do": "click", "id": "btn.hub.simulator"},
     {"do": "click", "id": "btn.title.join_room"},
     {"do": "type", "id": "input.join.room_code", "text": "234567"},
     {"do": "click", "id": "btn.join.confirm"},
@@ -205,6 +208,7 @@
     {"expect": {"no_leaks": true}},
 
     {"note": "P2P guest: paste room code on join, then a good invite connects after the host accepts."},
+    {"do": "click", "id": "btn.hub.simulator"},
     {"do": "click", "id": "btn.title.join_room"},
     {"do": "click", "id": "btn.join.paste_code"},
     {"expect": {"node": "input.join.room_code", "value": "234567"}},
@@ -223,6 +227,7 @@
     {"expect": {"screen": "screen.title", "no_leaks": true}},
 
     {"note": "LLM Harness Slot claim tokens at every seat index (admin only)."},
+    {"do": "click", "id": "btn.hub.simulator"},
     {"do": "click", "id": "btn.title.create_room"},
     {"do": "type", "id": "input.create.player_name", "text": "Morgana"},
     {"do": "click", "id": "btn.create.confirm"},
