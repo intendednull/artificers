@@ -321,9 +321,9 @@ mod warning_tests {
     fn unavailable_storage_is_visible_before_editing_without_a_storage_write() {
         for layout in [LayoutMode::Desktop, LayoutMode::CompactTouch] {
             for open in [
-                ids::BTN_TITLE_WORLD_CANVAS,
-                ids::BTN_TITLE_WARDROBE,
-                ids::BTN_TITLE_SPELLCRAFT,
+                ids::STATION_HUB_WORLDS,
+                ids::STATION_HUB_CUSTOMIZE,
+                ids::STATION_HUB_CRAFTING,
             ] {
                 let mut shell = HeadlessShell::stub();
                 shell.model.set_layout(layout);
@@ -360,13 +360,13 @@ mod warning_tests {
                         .label
                         .contains("Settings / Profile")
                 );
-                if layout == LayoutMode::CompactTouch && open != ids::BTN_TITLE_SPELLCRAFT {
+                if layout == LayoutMode::CompactTouch && open != ids::STATION_HUB_CRAFTING {
                     let help = view.nodes[&ids::PANEL_MOBILE_EDITOR_GATE.id()]
                         .value
                         .as_ref()
                         .unwrap();
                     assert!(help.contains("Session only"));
-                    if open == ids::BTN_TITLE_WARDROBE {
+                    if open == ids::STATION_HUB_CUSTOMIZE {
                         assert!(help.contains("replays"));
                     }
                 }

@@ -27,6 +27,7 @@ impl UiModel {
         match id.as_str() {
             "station.hub.simulator" | "btn.hub.simulator" => self.open(Modal::HubSimulator),
             "btn.hub.menu" => self.open(Modal::HubMenu),
+            "btn.party.open" => return self.party_click(id),
             "btn.hub.reset_lab" => self.lab_reset = self.lab_reset.wrapping_add(1),
             "station.hub.customize" => return self.title_click("btn.title.wardrobe"),
             "station.hub.crafting" => return self.title_click("btn.title.spellcraft"),
@@ -43,42 +44,37 @@ impl UiModel {
             (STATION_HUB_CRAFTING, "Runic Anvil"),
             (STATION_HUB_SIMULATOR, "Runic Simulator"),
             (STATION_HUB_WORLDS, "World Table"),
-            (BTN_HUB_MENU, "Shortcuts"),
-            (BTN_HUB_SIMULATOR, "Simulator"),
         ] {
             v.put(id, UiNode::new(Role::Button, name));
         }
-        v.put(
-            DOCK_HUB_QUICK,
-            UiNode::new(Role::Panel, "Workshop shortcuts"),
-        );
     }
 
     pub(super) fn view_lab_panel(&self, v: &mut View, modal: Modal) {
         v.put(BTN_HUB_BACK, UiNode::new(Role::Button, "Back"));
-        v.put(
-            BTN_TITLE_QUICK_DUEL,
-            UiNode::new(Role::Button, "Quick Duel"),
-        );
         if modal == Modal::HubSimulator {
+            self.party_pill(v);
             v.put(
                 READOUT_SIM_LOADOUT,
                 UiNode::new(Role::Readout, "Practice book").val(self.lab_book().name.clone()),
             );
             for (id, label) in [
+                (BTN_TITLE_QUICK_DUEL, "Quick Duel"),
                 (BTN_TITLE_SANDBOX, "Practice"),
+                (BTN_TITLE_REPLAY_IMPORT, "Replays"),
+                (BTN_HUB_MENU, "Lab options"),
                 (BTN_TITLE_CREATE_ROOM, "Create Room"),
                 (BTN_TITLE_JOIN_ROOM, "Join Room"),
             ] {
                 v.put(id, UiNode::new(Role::Button, label));
             }
         } else {
+            v.put(BTN_GLOBAL_MUTE, self.mute_node());
             for (id, label) in [
                 (BTN_HUB_SIMULATOR, "Simulator"),
+                (BADGE_TITLE_PROFILE_PREVIEW, "Profile"),
                 (BTN_TITLE_SPELLCRAFT, "Spellcraft"),
                 (BTN_TITLE_WARDROBE, "Wardrobe"),
                 (BTN_TITLE_WORLD_CANVAS, "World Canvas"),
-                (BTN_TITLE_REPLAY_IMPORT, "Replays"),
                 (BTN_TITLE_SETTINGS, "Settings"),
                 (BTN_HUB_RESET_LAB, "Reset Lab"),
             ] {
@@ -112,7 +108,7 @@ mod tests {
                     Screen::WorldCanvas,
                 ),
             ] {
-                for (button, menu) in [(station, false), (shortcut, false), (shortcut, true)] {
+                for (button, menu) in [(station, false), (shortcut, true)] {
                     let mut sh = HeadlessShell::stub();
                     sh.set_layout(layout);
                     if menu {
@@ -124,6 +120,41 @@ mod tests {
                     assert!(sh.snapshot().open_modals.is_empty());
                 }
             }
+        }
+    }
+
+    #[test]
+    fn an_idle_lab_exposes_only_stations_and_a_duel_requires_the_simulator() {
+        for layout in [LayoutMode::Desktop, LayoutMode::CompactTouch] {
+            let mut sh = HeadlessShell::stub();
+            sh.set_layout(layout);
+            let home = sh.snapshot();
+            let controls: Vec<_> = home
+                .nodes
+                .iter()
+                .filter(|(_, n)| {
+                    n.enabled && matches!(n.role, Role::Button | Role::Toggle | Role::Tab)
+                })
+                .map(|(id, _)| id.as_str())
+                .collect();
+            assert_eq!(
+                controls,
+                [
+                    "station.hub.crafting",
+                    "station.hub.customize",
+                    "station.hub.simulator",
+                    "station.hub.worlds"
+                ]
+            );
+            assert!(!home.nodes[&BADGE_TITLE_PROFILE_PREVIEW.id()].enabled);
+            sh.act(UiAction::Click(BTN_TITLE_QUICK_DUEL.id()));
+            assert_eq!(sh.model.screen(), Screen::Title);
+            sh.act(UiAction::Key("Escape".into()));
+            assert!(!sh.snapshot().nodes.contains_key(&BTN_TITLE_QUICK_DUEL.id()));
+            sh.act(UiAction::Click(BTN_HUB_SIMULATOR.id()));
+            assert_eq!(sh.snapshot().open_modals, [MODAL_HUB_SIMULATOR.id()]);
+            sh.act(UiAction::Key("Enter".into()));
+            assert_eq!(sh.model.screen(), Screen::LobbyRoom);
         }
     }
 
@@ -153,10 +184,12 @@ mod tests {
         assert!(sh.snapshot().nodes.contains_key(&BTN_TITLE_SANDBOX.id()));
         sh.act(UiAction::Key("Escape".into()));
         assert!(sh.snapshot().open_modals.is_empty());
-        sh.act(UiAction::Click(BTN_HUB_MENU.id()));
+        sh.act(UiAction::Key("Escape".into()));
         sh.act(UiAction::Click(BTN_HUB_RESET_LAB.id()));
         assert!(sh.snapshot().open_modals.is_empty());
         assert_eq!(sh.model.lab_reset_generation(), 1);
+        sh.act(UiAction::Key("Enter".into()));
+        assert_eq!(sh.snapshot().open_modals, [MODAL_HUB_SIMULATOR.id()]);
         sh.act(UiAction::Click(BTN_TITLE_QUICK_DUEL.id()));
         assert_eq!(sh.model.screen(), Screen::LobbyRoom);
     }

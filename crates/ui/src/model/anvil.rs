@@ -1628,7 +1628,7 @@ mod tests {
     #[test]
     fn importing_an_icon_keeps_other_inks_including_black_after_reload() {
         let mut sh = HeadlessShell::stub();
-        sh.act(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        sh.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         let blue = [41, 79, 196];
         for (slot, color) in [[0; 3], blue].into_iter().enumerate() {
             sh.act(UiAction::Click(
@@ -1659,7 +1659,7 @@ mod tests {
     #[test]
     fn no_free_ink_keeps_the_draft_exportable_with_no_write() {
         let mut sh = HeadlessShell::stub();
-        sh.act(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        sh.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         let looks = &mut sh.model.item_looks[0];
         looks.custom = DEFAULT_CUSTOM_PALETTE;
         looks.items[1].pixels = Some((0..256).map(|i| 25 + (i % 7) as u8).collect());
@@ -1701,7 +1701,7 @@ mod tests {
             key: super::super::keys::NEWER_INKS.into(),
             bytes: Some(pins),
         });
-        sh.act(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        sh.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         sh.act(UiAction::Click(ids::BTN_CRAFT_PAINT_ITEM.id()));
         sh.act(UiAction::Type {
             id: ids::INPUT_ANVIL_HEX.id(),
@@ -1735,7 +1735,7 @@ mod tests {
             key: crate::model::keys::NEWER_ART.into(),
             bytes: Some(vec![2, 0, 0]),
         });
-        sh.act(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        sh.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         assert!(!sh.model.newer_icon(BookSel::Custom(0), 0));
         assert!(!sh.model.newer_icon(BookSel::Preset(0), 1));
         sh.act(UiAction::Click(ids::TAB_CRAFT_SPELL.at(1).unwrap()));
@@ -1774,7 +1774,7 @@ mod tests {
     fn touch_shelves_and_layout_switch_keep_draft_only_until_save() {
         let mut sh = HeadlessShell::stub();
         sh.set_layout(LayoutMode::CompactTouch);
-        sh.act(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        sh.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         sh.act(UiAction::Click(ids::BTN_CRAFT_PAINT_ITEM.id()));
         sh.act(UiAction::Click(ids::TAB_ANVIL_SHAPES.id()));
         sh.act(UiAction::Click(
@@ -1819,7 +1819,7 @@ mod tests {
         sh.set_layout(LayoutMode::Desktop);
 
         // Open Spellcraft -> open Anvil painter.
-        sh.act(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        sh.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         assert!(
             sh.snapshot()
                 .nodes
@@ -1931,7 +1931,7 @@ mod tests {
     fn live_drag_paint_mutates_anvil_before_release_with_single_undo() {
         let mut sh = HeadlessShell::stub();
         sh.boot();
-        sh.act(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        sh.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         sh.act(UiAction::Click(ids::BTN_CRAFT_PAINT_ITEM.id()));
         sh.act(UiAction::Click(ids::BTN_ANVIL_CLEAR.id()));
         let cleared_pixels = sh.model.anvil_state().pixels;

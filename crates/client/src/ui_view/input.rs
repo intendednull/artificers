@@ -1823,9 +1823,12 @@ mod tests {
     fn tab_and_shift_tab_cycle_focus_deterministically() {
         let mut core = core::Core::with_mode(crate::play::Mode::Stub);
         let snap = core.shell.snapshot();
-        // Title screen: deterministic focus order across visible enabled controls.
+        // Only the four in-world stations participate in Lab tab order.
         let order = focusable_order(&snap, &BTreeMap::new());
-        assert!(order.len() >= 8);
+        assert_eq!(order.len(), crate::hub::STATIONS.len());
+        for station in crate::hub::STATIONS {
+            assert!(order.contains(&station.qa.id()));
+        }
         let mut cur: Option<QaId> = None;
         let mut visited = Vec::new();
         for _ in 0..order.len() {
@@ -1844,7 +1847,7 @@ mod tests {
         );
 
         // Open Settings modal -> focusable_order only includes modal controls (not title buttons).
-        core.act(UiAction::Click(ui::ids::BTN_TITLE_SETTINGS.id()));
+        core.act(UiAction::Key("Comma".into()));
         let modal_snap = core.shell.snapshot();
         let modal_order = focusable_order(&modal_snap, &BTreeMap::new());
         assert!(modal_order.contains(&ui::ids::TAB_SETTINGS_AUDIO.id()));
@@ -1936,7 +1939,7 @@ mod tests {
     #[test]
     fn trial_lab_shift_click_and_drag_paint_cells_without_casting() {
         let mut c = core::Core::with_mode(crate::play::Mode::Real);
-        c.act(UiAction::Click(ui::ids::BTN_HUB_SIMULATOR.id()));
+        c.act(UiAction::Click(ui::ids::STATION_HUB_SIMULATOR.id()));
         c.act(UiAction::Click(ui::ids::BTN_TITLE_SANDBOX.id()));
         c.tick(32);
         assert!(crate::play::match_running());

@@ -1332,7 +1332,7 @@ mod tests {
 
         // Verify Spellcraft material binding works for Terrain-Flux runes (e.g. runic_painter & world_brush).
         let mut forge = UiModel::new(cat.clone(), 42);
-        forge.update(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        forge.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         // Select Geoclast preset (4th tab = preset 3), slot 0 = runic_painter[Stone].
         forge.update(UiAction::Click(ids::TAB_CRAFT_PRESET.at(3).unwrap()));
         forge.update(UiAction::Click(ids::SLOT_CRAFT_RUNE.at(0).unwrap()));

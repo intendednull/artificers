@@ -4200,6 +4200,7 @@ mod tests {
 
     /// From the title: Quick Duel → map `map` → ready → start.
     fn quick_duel(c: &mut Core, map: usize) {
+        click(c, "station.hub.simulator");
         click(c, "btn.title.quick_duel");
         c.tick(16);
         assert_eq!(screen(c), "screen.lobby_room");
@@ -4519,6 +4520,7 @@ mod tests {
     #[test]
     fn hot_seat_passes_control_between_local_humans() {
         let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "station.hub.simulator");
         click(&mut c, "btn.title.quick_duel");
         c.tick(16);
         click(&mut c, "btn.lobby.kick.1");
@@ -4562,12 +4564,12 @@ mod tests {
         const PRIVACY: &str = "Share P2P codes only with people you trust — codes and direct play reveal your IP address.";
         // Stub mode: verify modal.p2p_join, modal.p2p_host privacy copy and host-tab visibility hint.
         let mut c = Core::with_mode(Mode::Stub);
-        click(&mut c, "btn.hub.simulator");
+        click(&mut c, "station.hub.simulator");
         click(&mut c, "btn.title.join_room");
         click(&mut c, "btn.join.p2p_join");
         assert_eq!(val(&c, "modal.p2p_join").as_deref(), Some(PRIVACY));
         click(&mut c, "btn.p2p.cancel");
-        click(&mut c, "btn.hub.simulator");
+        click(&mut c, "station.hub.simulator");
         click(&mut c, "btn.title.create_room");
         click(&mut c, "btn.create.p2p_host");
         assert_eq!(val(&c, "modal.p2p_host").as_deref(), Some(PRIVACY));
@@ -4581,7 +4583,7 @@ mod tests {
         // Real mode: a P2P guest session whose host closes the link fails with Failure::HostLeft
         // and lands on screen.title with toast.lobby.host_left.
         let mut c = Core::with_mode(Mode::Real);
-        click(&mut c, "btn.hub.simulator");
+        click(&mut c, "station.hub.simulator");
         click(&mut c, "btn.title.join_room");
         click(&mut c, "btn.join.p2p_join");
         let mut host = RoomHost::new(
@@ -4685,9 +4687,10 @@ mod tests {
         for from_title in [true, false] {
             let mut c = Core::with_mode(Mode::Real);
             if from_title {
-                paint_robe(&mut c, "btn.title.wardrobe");
+                paint_robe(&mut c, "station.hub.customize");
                 quick_duel(&mut c, 0);
             } else {
+                click(&mut c, "station.hub.simulator");
                 click(&mut c, "btn.title.quick_duel");
                 c.tick(16);
                 paint_robe(&mut c, "btn.lobby.open_wardrobe");
@@ -4711,8 +4714,8 @@ mod tests {
     #[test]
     fn painted_skin_reaches_trial_lab() {
         let mut c = Core::with_mode(Mode::Real);
-        paint_robe(&mut c, "btn.title.wardrobe");
-        click(&mut c, "btn.hub.simulator");
+        paint_robe(&mut c, "station.hub.customize");
+        click(&mut c, "station.hub.simulator");
         click(&mut c, "btn.title.sandbox");
         c.tick(32);
         with_net(|n| {
@@ -5343,7 +5346,7 @@ mod tests {
     fn spellcraft_duel_equips_the_saved_order_for_the_local_human_only() {
         let mut c = Core::with_mode(Mode::Real);
         for id in [
-            "btn.title.spellcraft",
+            "station.hub.crafting",
             "tab.craft.custom.1",
             "btn.craft.combos",
             "btn.combo.b",
@@ -5401,7 +5404,7 @@ mod tests {
     #[test]
     fn ordinary_duel_is_unaffected_when_a_preset_duel_closes() {
         let mut c = Core::with_mode(Mode::Real);
-        click(&mut c, "btn.title.spellcraft");
+        click(&mut c, "station.hub.crafting");
         click(&mut c, "tab.craft.preset.1");
         let preset = c.shell.model.forge_preview().0.clone();
         click(&mut c, "btn.craft.duel");
@@ -5422,6 +5425,7 @@ mod tests {
         click(&mut c, "btn.craft.save_back");
         click(&mut c, "btn.lobby.leave");
         c.tick(16);
+        click(&mut c, "station.hub.simulator");
         click(&mut c, "btn.title.quick_duel");
         c.tick(16);
         assert_ne!(
@@ -5439,6 +5443,7 @@ mod tests {
         // match with 120/120 HP, new seed, preserved Unlimited timer & map, and zero Not-Ready
         // lobby detour or red error.
         let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "station.hub.simulator");
         click(&mut c, "btn.title.quick_duel");
         c.tick(16);
         assert_eq!(screen(&c), "screen.lobby_room");
@@ -5535,7 +5540,7 @@ mod tests {
         let mut c = Core::with_mode(Mode::Real);
 
         // Put a powerful recipe first, and a simple dart on the last key.
-        click(&mut c, "btn.title.spellcraft");
+        click(&mut c, "station.hub.crafting");
         let before_slot0 = c.shell.model.hud_book().spells[0].clone();
         let before_ult1 = c.shell.model.hud_book().ultimates[1].clone();
         click(&mut c, "btn.craft.clear_spell");
@@ -5547,7 +5552,7 @@ mod tests {
         assert_eq!(screen(&c), "screen.title");
 
         // Enter Trial Lab: starts real-time (`TurnPhase::Sandbox`), no_cooldowns = true, active book.
-        click(&mut c, "btn.hub.simulator");
+        click(&mut c, "station.hub.simulator");
         click(&mut c, "btn.title.sandbox");
         c.tick(32);
         assert_eq!(screen(&c), "screen.match_hud");
@@ -5656,7 +5661,7 @@ mod tests {
     #[test]
     fn trial_lab_cooldown_preview_auto_refreshes_and_respawns_on_death() {
         let mut c = Core::with_mode(Mode::Real);
-        click(&mut c, "btn.hub.simulator");
+        click(&mut c, "station.hub.simulator");
         click(&mut c, "btn.title.sandbox");
         c.tick(32);
         assert!(match_running());
@@ -6123,6 +6128,7 @@ mod tests {
     #[test]
     fn unlimited_quick_duel_ko_flushes_zero_hp_and_never_shows_crimson_1s() {
         let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "station.hub.simulator");
         click(&mut c, "btn.title.quick_duel");
         c.tick(16);
         click(&mut c, "btn.lobby.toggle_rules");
@@ -6376,7 +6382,7 @@ mod tests {
         let gunpowder = cat.mat("Gunpowder").expect("Gunpowder");
 
         // Build a distinctive custom arena in World Canvas.
-        click(&mut c, "btn.title.world_canvas");
+        click(&mut c, "station.hub.worlds");
         assert_eq!(screen(&c), "screen.world_canvas");
         click(&mut c, "toggle.canvas.mirror_x");
         click(&mut c, &format!("palette.canvas.mat.{}", stone.0));
@@ -6435,6 +6441,7 @@ mod tests {
         assert_eq!(screen(&c), "screen.title");
 
         // Quick Duel must auto-equip the newly saved custom map and boot Sim with it.
+        click(&mut c, "station.hub.simulator");
         click(&mut c, "btn.title.quick_duel");
         c.tick(16);
         assert_eq!(screen(&c), "screen.lobby_room");
@@ -6497,13 +6504,13 @@ mod tests {
     fn trial_lab_freehand_cast_stroke_commits_in_sandbox() {
         let mut c = Core::with_mode(Mode::Real);
         // Equip Geoclast (preset 3; Slot 0 = Runic Painter freehand Stone paint spell).
-        click(&mut c, "btn.title.spellcraft");
+        click(&mut c, "station.hub.crafting");
         click(&mut c, "tab.craft.preset.3");
         click(&mut c, "btn.craft.save_back");
         assert_eq!(screen(&c), "screen.title");
 
         // Enter Trial Lab (`Link::Sandbox`).
-        click(&mut c, "btn.hub.simulator");
+        click(&mut c, "station.hub.simulator");
         click(&mut c, "btn.title.sandbox");
         c.tick(32);
         assert_eq!(screen(&c), "screen.match_hud");

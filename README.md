@@ -3,13 +3,15 @@
 [Play Artificers](https://artificers.fly.dev/) in a browser. It’s a free, turn-based game of spellcraft and falling sand. Duel a friend, set oil
 on fire, or tunnel through the floor to escape your own chain reaction.
 
-Choose a display name or keep the guest name, then enter the Artificer Lab. Pick **Quick Duel**
-to face a bot, or open the **Runic Simulator** to practice, create a room or join friends.
+Choose a display name or keep the guest name, then enter the Artificer Lab.
+Open the **Runic Simulator** in the center to find **Quick Duel**, practice,
+create a room or join friends. **Lab options** lives inside the Simulator.
+Pressing **Esc** also opens it.
 Walk up to the **Runic Anvil** and press **E**, or tap it from across the room. Combine
 runes into a book of seven spells. Try swapping two runes to see what fires first.
 Your custom icons appear on the casting bar, where an hourglass counts turns until a spell is ready.
 
-Guest saves belong to this site on this device. Use **Profile** to download a backup.
+Guest saves belong to this site on this device. Use **Lab options → Profile** to download a backup.
 A fresh browser starts with the built-in books and maps. Party members can share a Lab or enter
 Practice independently.
 

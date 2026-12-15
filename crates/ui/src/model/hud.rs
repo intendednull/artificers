@@ -1712,7 +1712,7 @@ mod tests {
         m.set_layout(crate::LayoutMode::CompactTouch);
 
         // World Canvas gate.
-        m.update(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_WORLDS.id()));
         let s = m.view();
         assert_eq!(s.active_screen, ids::SCREEN_WORLD_CANVAS.id());
         assert!(s.nodes.contains_key(&ids::PANEL_MOBILE_EDITOR_GATE.id()));
@@ -1727,7 +1727,7 @@ mod tests {
         assert_eq!(m.view().active_screen, ids::SCREEN_TITLE.id());
 
         // Pixel Wardrobe gate.
-        m.update(UiAction::Click(ids::BTN_TITLE_WARDROBE.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_CUSTOMIZE.id()));
         let s = m.view();
         assert_eq!(s.active_screen, ids::SCREEN_PIXEL_WARDROBE.id());
         assert!(s.nodes.contains_key(&ids::PANEL_MOBILE_EDITOR_GATE.id()));
@@ -1765,7 +1765,7 @@ mod tests {
     fn exit_trial_lab_returns_directly_without_forfeit_modal() {
         let cat = Arc::new(Catalog::stub());
         let mut m = UiModel::new(cat, 1);
-        m.update(UiAction::Click(ids::BTN_HUB_SIMULATOR.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         m.update(UiAction::Click(ids::BTN_TITLE_SANDBOX.id()));
         assert_eq!(m.view().active_screen, ids::SCREEN_MATCH_HUD.id());
 
@@ -1785,7 +1785,7 @@ mod tests {
         let cat = Arc::new(Catalog::stub());
         let mut m = UiModel::new(cat, 1);
         m.set_layout(crate::LayoutMode::CompactTouch);
-        m.update(UiAction::Click(ids::BTN_HUB_SIMULATOR.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         m.update(UiAction::Click(ids::BTN_TITLE_JOIN_ROOM.id()));
         m.update(UiAction::Click(ids::BTN_JOIN_PASTE_CODE.id()));
         m.update(UiAction::ClipboardFailed);
@@ -1820,6 +1820,7 @@ mod tests {
         // 1. Local Quick Duel completed: Rematch emits SetReady(true) + Start immediately (MF-P1-3).
         let cat = Arc::new(Catalog::stub());
         let mut m = UiModel::new(cat.clone(), 1);
+        m.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         m.update(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
         m.update(UiAction::RoomJoined {
             lobby: Box::new(two_player_lobby()),
@@ -1891,7 +1892,7 @@ mod tests {
 
         // 4. P2P Guest completed: Rematch is disabled so guest never lands in a zombie lobby.
         let mut m = UiModel::new(cat, 1);
-        m.update(UiAction::Click(ids::BTN_HUB_SIMULATOR.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         m.update(UiAction::Click(ids::BTN_TITLE_JOIN_ROOM.id()));
         m.update(UiAction::Click(ids::BTN_JOIN_P2P_JOIN.id()));
         m.update(UiAction::RoomJoined {
@@ -1911,7 +1912,7 @@ mod tests {
         let mut m = UiModel::new(cat, 1);
 
         // A high-energy ingredient can be equipped on the first shortcut.
-        m.update(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         m.update(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(1).unwrap()));
         let before_slot0 = m.hud_book().spells[0].clone();
         let before_ult0 = m.hud_book().ultimates[0].clone();
@@ -1923,7 +1924,7 @@ mod tests {
         m.update(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
         assert_eq!(m.view().active_screen, ids::SCREEN_TITLE.id());
 
-        m.update(UiAction::Click(ids::BTN_HUB_SIMULATOR.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         let effects = m.update(UiAction::Click(ids::BTN_TITLE_SANDBOX.id()));
         let start = effects.iter().find_map(|e| match e {
             crate::UiEffect::StartLocal { start, .. } => Some(start),
@@ -2024,7 +2025,7 @@ mod tests {
     fn trial_lab_roster_normalizes_trial_lab_name_and_material_display_spaces_pascal_case() {
         let cat = Arc::new(Catalog::stub());
         let mut m = UiModel::new(cat, 1);
-        m.update(UiAction::Click(ids::BTN_HUB_SIMULATOR.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         m.update(UiAction::Click(ids::BTN_TITLE_SANDBOX.id()));
         m.update(UiAction::HudFacts(Box::new(HudFacts {
             phase: Some(TurnPhase::Sandbox),
@@ -2169,7 +2170,7 @@ mod tests {
 
         // 1. P2P Host: rematch disabled with clear P2P tooltip, clicking is ignored, Main Menu works.
         let mut host = UiModel::new(cat.clone(), 1);
-        host.update(UiAction::Click(ids::BTN_HUB_SIMULATOR.id()));
+        host.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         host.update(UiAction::Click(ids::BTN_TITLE_CREATE_ROOM.id()));
         host.update(UiAction::Click(ids::BTN_CREATE_P2P_HOST.id()));
         host.update(UiAction::RoomJoined {
@@ -2198,7 +2199,7 @@ mod tests {
 
         // 2. P2P Guest: rematch disabled with clear P2P tooltip, Main Menu works.
         let mut guest = UiModel::new(cat.clone(), 2);
-        guest.update(UiAction::Click(ids::BTN_HUB_SIMULATOR.id()));
+        guest.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         guest.update(UiAction::Click(ids::BTN_TITLE_JOIN_ROOM.id()));
         guest.update(UiAction::Click(ids::BTN_JOIN_P2P_JOIN.id()));
         guest.update(UiAction::RoomJoined {
@@ -2233,6 +2234,7 @@ mod tests {
 
         // 4. Local room (Quick Duel): rematch stays enabled and returns to LobbyRoom.
         let mut local = UiModel::new(cat, 4);
+        local.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         local.update(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
         local.update(UiAction::RoomJoined {
             lobby: Box::new(two_player_lobby()),

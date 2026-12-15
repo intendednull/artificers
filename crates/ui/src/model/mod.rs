@@ -1162,10 +1162,10 @@ impl UiModel {
         // live inside the Simulator panel.
         if self.screen == Screen::Title
             && self.modals.is_empty()
-            && matches!(key, "KeyJ" | "KeyC" | "KeyL")
+            && matches!(key, "Escape" | "KeyJ" | "KeyC" | "KeyL" | "KeyM" | "Comma")
             && let Some(id) = self.key_target(key)
         {
-            return self.lab_action(&id);
+            return self.click(&id);
         }
         match self.key_target(key) {
             Some(id) if self.actionable(&id) => self.click(&id),
@@ -1213,6 +1213,8 @@ impl UiModel {
         }
         if !self.modals.is_empty() {
             return match (self.modals.last(), key) {
+                (Some(Modal::HubSimulator), "Enter") => Some(ids::BTN_TITLE_QUICK_DUEL.id()),
+                (Some(Modal::HubMenu), "KeyM") => Some(ids::BTN_GLOBAL_MUTE.id()),
                 (Some(Modal::Welcome), "Enter") => Some(ids::BTN_WELCOME_ENTER.id()),
                 (Some(Modal::LobbyJoin), "Enter") => Some(ids::BTN_JOIN_CONFIRM.id()),
                 (Some(Modal::LobbyCreate), "Enter") => Some(ids::BTN_CREATE_CONFIRM.id()),
@@ -1229,12 +1231,12 @@ impl UiModel {
         }
         match self.screen {
             Screen::Title => match key {
-                "Enter" => Some(ids::BTN_TITLE_QUICK_DUEL),
+                "Enter" => Some(ids::STATION_HUB_SIMULATOR),
                 "KeyC" => Some(ids::BTN_TITLE_CREATE_ROOM),
                 "KeyJ" => Some(ids::BTN_TITLE_JOIN_ROOM),
-                "KeyF" => Some(ids::BTN_TITLE_SPELLCRAFT),
-                "KeyB" => Some(ids::BTN_TITLE_WORLD_CANVAS),
-                "KeyP" => Some(ids::BTN_TITLE_WARDROBE),
+                "KeyF" => Some(ids::STATION_HUB_CRAFTING),
+                "KeyB" => Some(ids::STATION_HUB_WORLDS),
+                "KeyP" => Some(ids::STATION_HUB_CUSTOMIZE),
                 "KeyL" => Some(ids::BTN_TITLE_SANDBOX),
                 "Comma" => Some(ids::BTN_TITLE_SETTINGS),
                 _ => None,
@@ -1904,17 +1906,6 @@ impl UiModel {
 
     fn view_title(&self, v: &mut View) {
         self.lab_stations(v);
-        for (id, label) in [
-            (ids::BTN_TITLE_QUICK_DUEL, "Quick Duel"),
-            (ids::BTN_TITLE_SPELLCRAFT, "Spellcraft"),
-            (ids::BTN_TITLE_WORLD_CANVAS, "World Canvas"),
-            (ids::BTN_TITLE_WARDROBE, "Pixel Wardrobe"),
-            (ids::BTN_TITLE_REPLAY_IMPORT, "Replays"),
-            (ids::BTN_TITLE_SETTINGS, "Settings"),
-        ] {
-            v.put(id, UiNode::new(Role::Button, label));
-        }
-        v.put(ids::BTN_GLOBAL_MUTE, self.mute_node());
         let badge = if self.profile.needs_update {
             UiNode::new(Role::Readout, "Reload to update")
                 .val("Reload to update · Save protected")
@@ -1926,19 +1917,14 @@ impl UiModel {
                 .tip("Changes stay in this tab. Download a backup before closing or reloading.")
                 .sel(true)
         } else {
-            UiNode::new(Role::Readout, self.profile_name.clone())
-                .tip("Open Profile to change your name or back up creations.")
-                .val(format!(
-                    "{} · {} · v{}",
-                    self.profile_name,
-                    self.books[0].name,
-                    env!("CARGO_PKG_VERSION")
-                ))
+            UiNode::new(Role::Readout, self.profile_name.clone()).val(format!(
+                "{} · {} · v{}",
+                self.profile_name,
+                self.books[0].name,
+                env!("CARGO_PKG_VERSION")
+            ))
         };
-        v.put(
-            ids::BADGE_TITLE_PROFILE_PREVIEW,
-            badge.on(self.layout == crate::LayoutMode::Desktop),
-        );
+        v.put(ids::BADGE_TITLE_PROFILE_PREVIEW, badge.on(false));
     }
 
     fn mute_node(&self) -> UiNode {
@@ -2239,7 +2225,7 @@ fn modal_label(m: Modal) -> &'static str {
         Modal::CanvasLibrary => "Maps",
         Modal::CanvasSize => "Map size",
         Modal::HubSimulator => "Runic Simulator",
-        Modal::HubMenu => "Lab shortcuts",
+        Modal::HubMenu => "Lab options",
         Modal::Welcome => "Welcome",
     }
 }
@@ -2389,7 +2375,7 @@ mod tests {
         assert_eq!(model.touch_controls(), crate::TouchControlMode::Joystick);
 
         // Open Settings -> Controls tab: toggle is visible and shows "Joystick".
-        model.update(UiAction::Click(ids::BTN_TITLE_SETTINGS.id()));
+        model.update(UiAction::Key("Comma".into()));
         model.update(UiAction::Click(ids::TAB_SETTINGS_CONTROLS.id()));
         let snap = model.view();
         let node = snap
@@ -2428,7 +2414,7 @@ mod tests {
         let cat = Arc::new(Catalog::stub());
         let mut model = UiModel::new(cat, 42);
         // Open Settings -> Controls on Desktop.
-        model.update(UiAction::Click(ids::BTN_TITLE_SETTINGS.id()));
+        model.update(UiAction::Key("Comma".into()));
         model.update(UiAction::Click(ids::TAB_SETTINGS_CONTROLS.id()));
 
         let swift0 = ids::BTN_CONTROLS_BIND_0.named("match.swift").unwrap();
@@ -2633,7 +2619,8 @@ mod tests {
             }
         };
 
-        // 1. Title screen: Sound: On / Sound: Muted + clean copy.
+        // Sound lives in Lab options alongside Settings.
+        m.update(UiAction::Key("Escape".into()));
         let s = m.view();
         assert_clean(&s, "title");
         assert_eq!(
@@ -2664,7 +2651,7 @@ mod tests {
         m.update(UiAction::Click(ids::BTN_SETTINGS_CLOSE.id()));
 
         // 3. Spellcraft: every rune card has a rich 2-tier tooltip, no raw gust_wave or "1 pts".
-        m.update(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         m.update(UiAction::Click(ids::TAB_CRAFT_UTILITY.id()));
         let s = m.view();
         assert_clean(&s, "spellcraft");
@@ -2685,7 +2672,7 @@ mod tests {
         m.update(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
 
         // 4. World Canvas: every material swatch has a tooltip; validator uses plain English.
-        m.update(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_WORLDS.id()));
         let s = m.view();
         assert_clean(&s, "world_canvas");
         let val = s.nodes[&ids::BADGE_CANVAS_VALIDATOR.id()]
@@ -2709,12 +2696,12 @@ mod tests {
         m.update(UiAction::Click(ids::BTN_CANVAS_EXIT.id()));
 
         // 5. Pixel Wardrobe: Color N (US English).
-        m.update(UiAction::Click(ids::BTN_TITLE_WARDROBE.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_CUSTOMIZE.id()));
         assert_clean(&m.view(), "wardrobe");
         m.update(UiAction::Click(ids::BTN_WARDROBE_SAVE_BACK.id()));
 
         // 6. Match HUD (Trial Lab sandbox + stain + danger): tooltips & "Artificer (You)".
-        m.update(UiAction::Click(ids::BTN_HUB_SIMULATOR.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         m.update(UiAction::Click(ids::BTN_TITLE_SANDBOX.id()));
         m.update(UiAction::HudFacts(Box::new(crate::HudFacts {
             phase: Some(sim::TurnPhase::Sandbox),

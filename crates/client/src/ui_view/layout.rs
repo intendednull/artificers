@@ -111,7 +111,6 @@ const TITLE: ScreenLayout = ScreenLayout {
     rules: &[
         p("station.hub.", "rail"),
         p("btn.hub.", "rail"),
-        p("dock.hub.quick", "rail"),
         p("btn.title.quick_duel", "rail"),
         p("btn.title.create_room", "rail"),
         p("btn.title.join_room", "rail"),
@@ -428,7 +427,6 @@ const TITLE_COMPACT: ScreenLayout = ScreenLayout {
     rules: &[
         p("station.hub.", "rail"),
         p("btn.hub.", "rail"),
-        p("dock.hub.quick", "rail"),
         p("btn.title.quick_duel", "rail"),
         p("btn.title.create_room", "rail"),
         p("btn.title.join_room", "rail"),

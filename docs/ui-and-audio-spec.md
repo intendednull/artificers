@@ -190,14 +190,17 @@ flowchart TD
     SETTINGS["modal.settings<br/>(Audio / Video / A11y / Controls / Profile)"]
     POST["modal.post_match<br/>(Summary / Cast Log / Rematch)"]
 
-    TITLE -->|"Quick Duel"| QUICK
-    TITLE -->|"Create Room"| CREATE --> LOBBY
-    TITLE -->|"Join Room"| JOIN --> LOBBY
+    TITLE -->|"Portal"| SIMULATOR["Runic Simulator"]
+    SIMULATOR -->|"Quick Duel"| QUICK
+    SIMULATOR -->|"Create Room"| CREATE --> LOBBY
+    SIMULATOR -->|"Join Room"| JOIN --> LOBBY
     TITLE -->|"Spellcraft"| CRAFT
     TITLE -->|"World Canvas"| CANVAS
     TITLE -->|"Wardrobe"| WARDROBE
-    TITLE -->|"Trial Lab"| SANDBOX
-    TITLE -->|"Settings / Profile Pill"| SETTINGS
+    SIMULATOR -->|"Practice"| SANDBOX
+    SIMULATOR -->|"Lab options"| OPTIONS["Lab options"]
+    TITLE -->|"Escape"| OPTIONS
+    OPTIONS -->|"Settings / Profile"| SETTINGS
 
     LOBBY -->|"Edit Spellbook"| CRAFT
     LOBBY -->|"Edit Artificer"| WARDROBE
@@ -224,8 +227,9 @@ The walkable workshop takes the place of the old home menu. The QA bridge
 keeps the original screen and launch IDs. The player starts beside the
 Simulator. A and D move, W hovers, and E uses a station within 32 cells.
 A tap or click anywhere on the station also opens it. Hold and release to
-cast into the sand pit. The bottom dock and the Escape shortcuts work
-independently of the world renderer. Use `?lab=ui` to exercise that fallback.
+cast into the sand pit. The four physical stations are the only permanent actions on
+the floor. Nothing floats above them. Use `?lab=ui` to exercise the illustrated
+fallback independently of the world renderer.
 
 The room uses [original pixel art](../crates/client/src/hub/art.rs) and
 the bundled menu music. Practice uses the exploration playlist. Editing
@@ -233,12 +237,11 @@ a spell or outfit never equips an unsaved draft.
 
 | Semantic ID (`UiQaId`) | Role | Shortcut | Action / Transition | Edge / Error State |
 | :--- | :--- | :---: | :--- | :--- |
-| `station.hub.simulator`, `btn.hub.simulator` | Buttons | E at portal | `modal.hub_simulator` offers Quick Duel, Practice, Create Room and Join Room | `readout.sim.loadout` identifies the practice book |
+| `station.hub.simulator`, `btn.hub.simulator` | Buttons | E at portal | `modal.hub_simulator` offers Quick Duel, Practice, room creation and joining, Party, Replays and Lab options | `readout.sim.loadout` identifies the practice book |
 | `station.hub.crafting`, `station.hub.customize`, `station.hub.worlds` | Buttons | E nearby | Runic Anvil, Arcane Mirror and World Table open the three editors | Direct tap also works at a distance |
-| `dock.hub.quick` | Panel | — | Jump directly to Quick Duel, the Simulator or an editor | Visible without terrain |
-| `btn.hub.menu` | Button | Esc | `modal.hub_menu` repeats the shortcuts and offers `btn.hub.reset_lab` | Refreshes the workshop without changing saved data |
+| `btn.hub.menu` | Button | Esc | Lab options opens from the Simulator or Escape with sound, station shortcuts, Settings, Profile and `btn.hub.reset_lab` | Refreshes the workshop without changing saved data |
 | `btn.hub.back` | Button | Esc | Returns from either panel | No room created |
-| `btn.title.quick_duel` | Button (Primary) | `Enter` | Launches **Local 1v1 Quick Duel** (`vs Bot`) | Always available offline |
+| `btn.title.quick_duel` | Button (Primary) | `Enter` inside the Simulator | Starts a Quick Duel. A solo player faces a bot. | Always available offline |
 | `btn.title.create_room` | Button | `C` | Opens `modal.lobby_create` (Fly Relay primary; browser P2P fallback) | On Native: checks `<origin>/version.json` first (`modal.version_mismatch` on skew) |
 | `btn.title.join_room` | Button | `J` | Opens `modal.lobby_join` (6-char room code or `?room=` link; browser P2P fallback) | Same Native version check |
 | `btn.title.spellcraft` | Button | `F` | Navigates to `screen.spellcraft` | Always available offline |
@@ -248,7 +251,7 @@ a spell or outfit never equips an unsaved draft.
 | `btn.title.settings` | Button | `,` | Opens `modal.settings` | — |
 | `btn.title.quit` | Button (Native only) | — | Flushes pending writes and exits desktop app (`native-spec.md` §6; absent on Web) | — |
 | `btn.global.mute` | Toggle | `M` | Toggles global audio mute across all screens | Updates `muted` / `unmuted` |
-| `badge.title.profile_preview` | Button / Readout | — | Desktop shows the player name, first custom book and version. Click to open `modal.settings` on `tab.settings.profile`. Use Settings on phones. | — |
+| `badge.title.profile_preview` | Button / Readout | — | The floor shows the name or a save warning. Choose Profile inside Lab options to open `modal.settings` on `tab.settings.profile` on either layout. | — |
 
 ---
 

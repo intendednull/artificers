@@ -14,7 +14,6 @@ pub const STATION_HUB_SIMULATOR: FixedId = FixedId("station.hub.simulator");
 pub const STATION_HUB_CRAFTING: FixedId = FixedId("station.hub.crafting");
 pub const STATION_HUB_CUSTOMIZE: FixedId = FixedId("station.hub.customize");
 pub const STATION_HUB_WORLDS: FixedId = FixedId("station.hub.worlds");
-pub const DOCK_HUB_QUICK: FixedId = FixedId("dock.hub.quick");
 pub const BTN_HUB_SIMULATOR: FixedId = FixedId("btn.hub.simulator");
 pub const BTN_HUB_MENU: FixedId = FixedId("btn.hub.menu");
 pub const BTN_HUB_RESET_LAB: FixedId = FixedId("btn.hub.reset_lab");
@@ -631,7 +630,6 @@ pub const FIXED: &[FixedId] = &[
     STATION_HUB_CRAFTING,
     STATION_HUB_CUSTOMIZE,
     STATION_HUB_WORLDS,
-    DOCK_HUB_QUICK,
     BTN_HUB_SIMULATOR,
     BTN_HUB_MENU,
     BTN_HUB_RESET_LAB,

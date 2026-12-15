@@ -322,11 +322,11 @@ mod tests {
             let mut m = title();
             match busy {
                 0 => {
-                    click(&mut m, ids::BTN_TITLE_SPELLCRAFT);
+                    click(&mut m, ids::STATION_HUB_CRAFTING);
                     m.forge_rename("Candy".into());
                 }
                 1 => {
-                    click(&mut m, ids::BTN_TITLE_SETTINGS);
+                    m.update(UiAction::Key("Comma".into()));
                 }
                 2 => {
                     m.party.conn = PartyConnStatus::Connected;
@@ -428,7 +428,7 @@ mod tests {
     #[test]
     fn pasting_into_an_unsaved_draft_offers_cancel_and_one_step_undo() {
         let mut m = title();
-        click(&mut m, ids::BTN_TITLE_SPELLCRAFT);
+        click(&mut m, ids::STATION_HUB_CRAFTING);
         m.forge_rename("Private name".into());
         let draft = m.active_book();
         let saved = m.books.clone();

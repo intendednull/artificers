@@ -98,7 +98,7 @@ mod tests {
     fn opening_a_copy_activates_paint_but_cancel_returns_to_the_phone_entry() {
         let mut sh = HeadlessShell::stub();
         sh.model.set_layout(LayoutMode::CompactTouch);
-        sh.act(UiAction::Click(BTN_TITLE_WORLD_CANVAS.id()));
+        sh.act(UiAction::Click(STATION_HUB_WORLDS.id()));
         sh.act(UiAction::Click(BTN_CANVAS_LIBRARY.id()));
         sh.act(UiAction::Click(BTN_CANVAS_LIBRARY_ITEM.at(0).unwrap()));
         sh.act(UiAction::Key("Escape".into()));
@@ -125,7 +125,7 @@ mod tests {
     #[test]
     fn hidden_controls_are_inert_and_layout_switches_never_commit_a_draft() {
         let mut sh = HeadlessShell::stub();
-        sh.act(UiAction::Click(BTN_TITLE_WORLD_CANVAS.id()));
+        sh.act(UiAction::Click(STATION_HUB_WORLDS.id()));
         sh.act(UiAction::Type {
             id: INPUT_CANVAS_NAME.id(),
             text: "Bridge".into(),

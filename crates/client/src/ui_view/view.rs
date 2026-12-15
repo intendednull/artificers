@@ -882,6 +882,11 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
         let is_lobby = screen_str == "screen.lobby_room";
         let is_forge = screen_str == "screen.spellcraft";
         let is_match = screen_str == "screen.match_hud";
+        let swift_open = is_forge
+            && snap
+                .nodes
+                .get(&ui::ids::TAB_CRAFT_UTILITY.id())
+                .is_some_and(|n| n.selected);
         let is_editor_gate =
             compact && matches!(screen_str, "screen.world_canvas" | "screen.pixel_wardrobe");
         let is_sandbox = snap
@@ -958,8 +963,13 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                 if is_forge && r.name == "top" {
                     rnode.column_gap = Val::Px(7.);
                 }
+                if is_forge && r.name == "rail" && swift_open {
+                    rnode.padding = UiRect::axes(Val::Px(10.), Val::Px(6.));
+                    rnode.row_gap = Val::Px(0.);
+                }
                 if is_forge && r.name == "forge_extra" {
-                    rnode.top = Val::Percent(36.);
+                    // Leave a full row for all six Swift choices on small desktops.
+                    rnode.top = Val::Percent(if swift_open { 39. } else { 36. });
                 }
                 if is_forge && r.name == "filters" {
                     rnode.column_gap = Val::Px(5.);
@@ -2626,7 +2636,7 @@ fn spawn_forge_compact_slot(
     let display = if empty {
         "—".to_owned()
     } else {
-        compact_rune_name(&n.label, 9)
+        compact_rune_name(&n.label, 10)
     };
     let mut e = row.spawn((
         Node {
@@ -2669,7 +2679,13 @@ fn spawn_forge_compact_slot(
                 rune_icon(line, t, n, 16.0);
                 if let Some(mat) = n.value.as_deref().filter(|v| !v.is_empty()) {
                     line.spawn((
-                        Text::new(truncate_chars(mat, 7)),
+                        Text::new(match mat {
+                            "BouncyShroom" => "Shroom".to_owned(),
+                            "Gunpowder" => "Powder".to_owned(),
+                            "Brimstone" => "Brim".to_owned(),
+                            "ArcaneFlux" => "Flux".to_owned(),
+                            other => truncate_chars(other, 7),
+                        }),
                         t.body_font_px(10.0),
                         TextColor(if mat == "Idle" { t.amber } else { t.cyan }),
                     ));
@@ -2799,6 +2815,7 @@ fn spawn_forge_right_compact(
     live: Option<Layer>,
 ) {
     let t = ctx.theme;
+    let (card_height, card_gap) = touch_rune_pitch(ctx.usable_viewport().y);
     let filters: Vec<_> = items
         .iter()
         .filter(|(_, id, _)| id.as_str().starts_with("filter.craft.category."))
@@ -2891,7 +2908,7 @@ fn spawn_forge_right_compact(
             flex_wrap: FlexWrap::Wrap,
             align_content: AlignContent::FlexStart,
             column_gap: Val::Px(4.0),
-            row_gap: Val::Px(4.0),
+            row_gap: Val::Px(card_gap),
             overflow: Overflow::scroll_y(),
             ..default()
         },
@@ -2922,16 +2939,12 @@ fn spawn_forge_right_compact(
                 Node {
                     width: Val::Percent(TOUCH_RUNE_PERCENT),
                     min_width: Val::Px(48.0),
-                    height: Val::Px(TOUCH_RUNE_HEIGHT),
+                    height: Val::Px(card_height),
                     flex_direction: FlexDirection::Column,
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::FlexStart,
                     padding: UiRect::axes(Val::Px(TOUCH_RUNE_PAD), Val::Px(1.0)),
-                    border: UiRect::all(Val::Px(if inspected || (is_apex && n.enabled) {
-                        2.0
-                    } else {
-                        1.0
-                    })),
+                    border: UiRect::all(Val::Px(1.)),
                     ..default()
                 },
                 BackgroundColor(if !n.enabled {
@@ -3850,7 +3863,16 @@ fn spawn_hud_pause(
 const TOUCH_LIBRARY_PERCENT: f32 = 47.5;
 const TOUCH_LIBRARY_PAD: f32 = 4.;
 const TOUCH_RUNE_PERCENT: f32 = 32.35;
-const TOUCH_RUNE_HEIGHT: f32 = 52.;
+// A short landscape window must fit four rows above the cast description,
+// including when the latter needs a second line.
+const TOUCH_RUNE_MIN_HEIGHT: f32 = 46.;
+fn touch_rune_pitch(available_height: f32) -> (f32, f32) {
+    if available_height < 376. {
+        (TOUCH_RUNE_MIN_HEIGHT, 2.)
+    } else {
+        (52., 4.)
+    }
+}
 const TOUCH_RUNE_PAD: f32 = 4.;
 const TOUCH_RUNE_GAP: f32 = 3.;
 const TOUCH_RUNE_GLYPH: f32 = 16.;
@@ -4044,7 +4066,7 @@ fn spawn_forge_rail_desktop(
         })
         .with_children(|row| {
             for (_, id, n) in others {
-                let (fill, border) = frame_colors(t, id, n);
+                let border = Color::NONE;
                 let mut e = row.spawn((
                     Node {
                         flex_grow: 1.0,
@@ -4056,7 +4078,7 @@ fn spawn_forge_rail_desktop(
                         border: UiRect::all(Val::Px(if n.selected { 2.0 } else { 1.0 })),
                         ..default()
                     },
-                    BackgroundColor(fill),
+                    craft::trim(t, n, false),
                     BorderColor::all(border),
                     BaseBorder::all(border),
                 ));
@@ -4068,7 +4090,7 @@ fn spawn_forge_rail_desktop(
                 }
                 e.with_children(|b| {
                     b.spawn((
-                        Text::new(pretty(&n.label)),
+                        Text::new(n.label.clone()),
                         t.body_font_px(12.0),
                         TextColor(if n.selected {
                             t.brass_bright
@@ -7383,7 +7405,7 @@ mod tests {
     #[test]
     fn every_spell_tab_can_earn_and_lose_gold() {
         let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
-        shell.act(ui::UiAction::Click(ui::ids::BTN_TITLE_SPELLCRAFT.id()));
+        shell.act(ui::UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
         shell.act(ui::UiAction::Click(
             ui::ids::TAB_CRAFT_CUSTOM.at(0).unwrap(),
         ));
@@ -7427,7 +7449,7 @@ mod tests {
     #[test]
     fn starter_slot_four_teaches_the_breach_and_drops_the_hint_on_edit() {
         let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
-        shell.act(ui::UiAction::Click(ui::ids::BTN_TITLE_SPELLCRAFT.id()));
+        shell.act(ui::UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
         let fourth = ui::ids::TAB_CRAFT_SPELL.at(3).unwrap();
         shell.act(ui::UiAction::Click(fourth.clone()));
         for i in 0..4 {
@@ -7457,7 +7479,7 @@ mod tests {
     #[test]
     fn phone_runes_show_real_roles_and_distinguishing_words() {
         let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
-        shell.act(ui::UiAction::Click(ui::ids::BTN_TITLE_SPELLCRAFT.id()));
+        shell.act(ui::UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
         let nodes = shell.snapshot().nodes;
         for (id, role) in [
             ("airburst", "TRIGGER"),
@@ -7527,16 +7549,18 @@ mod tests {
             size
         };
         let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
-        shell.act(ui::UiAction::Click(ui::ids::BTN_TITLE_SPELLCRAFT.id()));
+        shell.act(ui::UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
         // Subtract the library padding and single-pixel outline before
-        // sizing each card. Apex and selected cards have a 2px border.
+        // sizing each card. Reserve another pixel on each side for the rim.
         let grid =
             (window.x * TOUCH_LIBRARY_PERCENT / 100.).floor() - 2. * (TOUCH_LIBRARY_PAD + 1.);
         let w = grid * TOUCH_RUNE_PERCENT / 100.;
         assert_eq!(w.floor(), 106.);
         assert!(3. * w + 8. <= grid);
         let inner = w.floor() - 2. * (2. + TOUCH_RUNE_PAD);
-        let height = TOUCH_RUNE_HEIGHT - 2. * (2. + 1.);
+        let (card_height, gap) = touch_rune_pitch(window.y);
+        let height = card_height - 2. * (1. + 1.);
+        assert!(4. * card_height + 3. * gap <= 190.);
         let mut failures = Vec::new();
         for filter in ["all", "fork"] {
             shell.act(ui::UiAction::Click(

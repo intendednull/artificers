@@ -294,7 +294,7 @@ impl Core {
             return;
         }
         if let Some(invite) = crate::p2p_link::url_p2p_invite() {
-            self.act(UiAction::Click(ui::ids::BTN_HUB_SIMULATOR.id()));
+            self.act(UiAction::Click(ui::ids::STATION_HUB_SIMULATOR.id()));
             self.act(UiAction::Click(ui::ids::BTN_TITLE_JOIN_ROOM.id()));
             self.act(UiAction::Click(ui::ids::BTN_JOIN_P2P_JOIN.id()));
             self.act(UiAction::Type {
@@ -302,7 +302,7 @@ impl Core {
                 text: invite,
             });
         } else if let Some(code) = crate::p2p_link::url_room_code() {
-            self.act(UiAction::Click(ui::ids::BTN_HUB_SIMULATOR.id()));
+            self.act(UiAction::Click(ui::ids::STATION_HUB_SIMULATOR.id()));
             self.act(UiAction::Click(ui::ids::BTN_TITLE_JOIN_ROOM.id()));
             self.act(UiAction::Type {
                 id: ui::ids::INPUT_JOIN_ROOM_CODE.id(),
@@ -887,6 +887,7 @@ mod tests {
         let mut c = Core::new();
         let snap: Value = serde_json::from_str(&c.call("snapshot", "")).unwrap();
         assert_eq!(snap["active_screen"], "screen.title");
+        c.act(UiAction::Key("Escape".into()));
         assert_eq!(c.call("act", r#"{"Click":"btn.title.settings"}"#), "true");
         let ok = c.call("check", r#"{"modals":["modal.settings"]}"#);
         assert!(ok.contains("\"ok\":true"), "{ok}");
@@ -906,11 +907,11 @@ mod tests {
         assert_eq!(c.generation, 1);
         // Clicks, rejections and page changes queue cues for the audio director.
         c.cues.clear();
-        c.act(UiAction::Click(ui::ids::BTN_TITLE_SPELLCRAFT.id()));
+        c.act(UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
         assert_eq!(c.cues, vec![CUE_PAGE]);
         c.act(UiAction::Click(ui::ids::BTN_CRAFT_SAVE_BACK.id()));
         c.cues.clear();
-        c.act(UiAction::Click(ui::ids::BTN_HUB_SIMULATOR.id()));
+        c.act(UiAction::Click(ui::ids::STATION_HUB_SIMULATOR.id()));
         c.act(UiAction::Click(ui::ids::BTN_TITLE_JOIN_ROOM.id()));
         c.act(UiAction::Click(ui::ids::BTN_JOIN_CONFIRM.id()));
         assert_eq!(
@@ -943,7 +944,7 @@ mod tests {
     #[test]
     fn world_canvas_live_physics_moves_sand_water_and_ignites_gunpowder_and_restores_blueprint() {
         let mut c = Core::new();
-        c.act(UiAction::Click(ui::ids::BTN_TITLE_WORLD_CANVAS.id()));
+        c.act(UiAction::Click(ui::ids::STATION_HUB_WORLDS.id()));
 
         let mat_id = |c: &Core, name: &str| {
             c.shell
@@ -1090,7 +1091,7 @@ mod tests {
     #[test]
     fn world_canvas_prefab_stamps_real_materials_scale_and_stability() {
         let mut c = Core::new();
-        c.act(UiAction::Click(ui::ids::BTN_TITLE_WORLD_CANVAS.id()));
+        c.act(UiAction::Click(ui::ids::STATION_HUB_WORLDS.id()));
 
         let mat_id = |c: &Core, name: &str| {
             c.shell
@@ -1176,7 +1177,7 @@ mod tests {
     #[test]
     fn world_canvas_live_drag_feeds_live_physics_sim_before_release() {
         let mut c = Core::new();
-        c.act(UiAction::Click(ui::ids::BTN_TITLE_WORLD_CANVAS.id()));
+        c.act(UiAction::Click(ui::ids::STATION_HUB_WORLDS.id()));
         let sand = c.shell.model.catalog().mat("Sand").unwrap().0;
         c.act(UiAction::Click(
             ui::ids::PALETTE_CANVAS_MAT.at(u16::from(sand)).unwrap(),

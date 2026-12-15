@@ -34,6 +34,7 @@ const FALLBACK_PLAYER_COLORS: [&str; 6] = [
 #[derive(Resource, Clone, Debug)]
 pub struct Theme {
     pub(super) metal: super::metalwork::Metalwork,
+    pub(super) landmarks: [(Handle<Image>, Vec2); crate::hub::STATIONS.len()],
     pub(super) workbench: Handle<Image>,
     pub(super) swift: Handle<Image>,
     pub(super) small_clock: Handle<Image>,
@@ -462,6 +463,7 @@ impl Theme {
         bench.sampler = ImageSampler::nearest();
         Theme {
             metal: super::metalwork::Metalwork::load(images),
+            landmarks: crate::hub::STATIONS.map(|s| crate::hub::printed_station(s, images)),
             workbench: images.add(bench),
             swift: images.add(swift_icon()),
             small_clock: images.add(small_clock_icon()),

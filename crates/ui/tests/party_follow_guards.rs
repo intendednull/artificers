@@ -49,6 +49,7 @@ fn follow_countdown_does_not_pull_player_out_of_live_match() {
 
     // 1 s into the countdown, the player starts their own local Quick Duel match.
     sh.tick(1000);
+    sh.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
     sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
     sh.tick(100);
     for id in [

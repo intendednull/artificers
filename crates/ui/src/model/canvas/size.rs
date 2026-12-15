@@ -394,7 +394,7 @@ mod tests {
         for layout in [LayoutMode::Desktop, LayoutMode::CompactTouch] {
             let mut sh = HeadlessShell::stub();
             sh.model.set_layout(layout);
-            click(&mut sh, BTN_TITLE_WORLD_CANVAS);
+            click(&mut sh, STATION_HUB_WORLDS);
             click(&mut sh, BTN_CANVAS_LIBRARY);
             click(&mut sh, BTN_CANVAS_LIBRARY_NEW);
             click(&mut sh, TOGGLE_CANVAS_GROUND);

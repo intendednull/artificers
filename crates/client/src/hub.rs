@@ -359,6 +359,11 @@ fn texture(w: u32, h: u32, bytes: Vec<u8>, images: &mut Assets<Image>) -> Handle
     images.add(image)
 }
 
+pub(super) fn printed_station(s: Station, images: &mut Assets<Image>) -> (Handle<Image>, Vec2) {
+    let (w, h, pixels) = art::station(s.id, 0);
+    (texture(w, h, pixels, images), Vec2::new(w as f32, h as f32))
+}
+
 fn decorate(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     for (part, z, rgba) in [
         (Part::Sky, -5., art::backdrop()),
@@ -428,6 +433,20 @@ fn present(
         match part {
             Part::Station(frames) => {
                 let index = (time.elapsed_secs() * 7.) as usize % frames.len();
+                // Light the nearby instrument itself, leaving the sky free of signs.
+                let in_range = lab.state.nearest.is_some_and(|id| {
+                    STATIONS.iter().any(|s| {
+                        s.id == id && (tf.translation.x + WIDTH / 2. - s.x as f32).abs() < 0.5
+                    })
+                });
+                let tint = if in_range {
+                    Color::linear_rgb(1.15, 1.15, 1.15)
+                } else {
+                    Color::WHITE
+                };
+                if sprite.color != tint {
+                    sprite.color = tint;
+                }
                 if sprite.image != frames[index] {
                     sprite.image = frames[index].clone();
                 }

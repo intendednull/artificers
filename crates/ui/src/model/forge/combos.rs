@@ -587,7 +587,7 @@ mod tests {
     use std::sync::Arc;
     fn create() -> UiModel {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 0);
-        m.update(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         m
     }
 

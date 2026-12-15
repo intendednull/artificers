@@ -1661,6 +1661,7 @@ mod tests {
         let code = encode_replay_code(&file).unwrap();
         let mut c = crate::ui_view::core::Core::new();
         let click = |id: &str| UiAction::Click(ui::QaId::parse(id).unwrap());
+        c.act(click("station.hub.simulator"));
         c.act(click("btn.title.replay_import"));
         c.act(UiAction::Type {
             id: ui::ids::INPUT_IMPORT_CODE.id(),

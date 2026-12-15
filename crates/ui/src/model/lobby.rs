@@ -1454,7 +1454,7 @@ mod tests {
     fn clipboard_failure_gives_honest_feedback_for_copy_and_paste() {
         let mut sh = HeadlessShell::stub();
         // Copy failure updates the copy toast honestly.
-        sh.act(UiAction::Click(ids::BTN_HUB_SIMULATOR.id()));
+        sh.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         sh.act(UiAction::Click(ids::BTN_TITLE_CREATE_ROOM.id()));
         sh.act(UiAction::Click(ids::BTN_CREATE_P2P_HOST.id()));
         sh.act(UiAction::Click(ids::BTN_P2P_GENERATE_INVITE.id()));
@@ -1496,6 +1496,7 @@ mod tests {
         for layout in [crate::LayoutMode::Desktop, crate::LayoutMode::CompactTouch] {
             let mut sh = HeadlessShell::stub();
             sh.set_layout(layout);
+            sh.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
             sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
             let seat = ids::SELECT_LOBBY_SPELLBOOK.at(0).unwrap();
             for (label, expected) in [
@@ -1528,6 +1529,7 @@ mod tests {
     fn hints_follow_recipes_and_leave_room_for_people_and_rules() {
         let mut sh = HeadlessShell::stub();
         sh.set_layout(crate::LayoutMode::CompactTouch);
+        sh.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
         let mut lobby = sh.model.room().unwrap().lobby.clone();
         let mut book = sh.model.catalog().presets[1].clone();
@@ -1562,6 +1564,7 @@ mod tests {
     #[test]
     fn quick_duel_prompts_ready_but_keeps_map_and_room_errors() {
         let mut sh = HeadlessShell::stub();
+        sh.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
         let s = sh.snapshot();
         let error = ids::ERR_LOBBY_CANNOT_START.id();
@@ -1801,7 +1804,7 @@ mod tests {
     fn join_modal_clears_stale_not_found_on_edit_and_invalid_submit() {
         let cat = std::sync::Arc::new(Catalog::stub());
         let mut m = UiModel::new(cat, 1);
-        m.update(UiAction::Click(crate::ids::BTN_HUB_SIMULATOR.id()));
+        m.update(UiAction::Click(crate::ids::STATION_HUB_SIMULATOR.id()));
         m.update(UiAction::Click(crate::ids::BTN_TITLE_JOIN_ROOM.id()));
         m.update(UiAction::Type {
             id: crate::ids::INPUT_JOIN_PLAYER_NAME.id(),
@@ -1865,7 +1868,7 @@ mod tests {
         // 1. Custom display name typed in modal.lobby_join is forwarded to P2pOp::GenerateAnswer
         //    and reaches the P2P Guest lobby, where Copy Link is omitted.
         let mut sh = HeadlessShell::stub();
-        sh.act(UiAction::Click(ids::BTN_HUB_SIMULATOR.id()));
+        sh.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         sh.act(UiAction::Click(ids::BTN_TITLE_JOIN_ROOM.id()));
         sh.act(UiAction::Type {
             id: ids::INPUT_JOIN_PLAYER_NAME.id(),
@@ -1908,7 +1911,7 @@ mod tests {
 
         // 2. Empty / whitespace join_name falls back cleanly to profile_name (Artificer-XXXX).
         let mut fallback = UiModel::new(std::sync::Arc::new(Catalog::stub()), 4321);
-        fallback.update(UiAction::Click(ids::BTN_HUB_SIMULATOR.id()));
+        fallback.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         fallback.update(UiAction::Click(ids::BTN_TITLE_JOIN_ROOM.id()));
         fallback.update(UiAction::Type {
             id: ids::INPUT_JOIN_PLAYER_NAME.id(),
@@ -1932,7 +1935,7 @@ mod tests {
     #[test]
     fn p2p_host_modal_auto_closes_with_toast_when_guest_joins() {
         let mut sh = HeadlessShell::stub();
-        sh.act(UiAction::Click(ids::BTN_HUB_SIMULATOR.id()));
+        sh.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         sh.act(UiAction::Click(ids::BTN_TITLE_CREATE_ROOM.id()));
         sh.act(UiAction::Type {
             id: ids::INPUT_CREATE_PLAYER_NAME.id(),

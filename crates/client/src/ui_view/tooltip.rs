@@ -704,7 +704,7 @@ mod tests {
         core::with(|c| {
             *c = core::Core::with_mode(crate::play::Mode::Stub);
             c.shell.set_layout(LayoutMode::CompactTouch);
-            c.act(ui::UiAction::Click(ui::ids::BTN_TITLE_SPELLCRAFT.id()));
+            c.act(ui::UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
             let snap = c.shell.snapshot();
             assert!(
                 snap.nodes

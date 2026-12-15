@@ -777,11 +777,8 @@ impl UiModel {
     // -----------------------------------------------------------------------------------------
     // View builders
 
-    /// Persistent Party Pill & Banner shown across Title, Lobby, and Creative screens.
-    pub(super) fn view_party_banner(&self, v: &mut View) {
-        if matches!(self.screen, Screen::Match { .. } | Screen::Replay) {
-            return;
-        }
+    /// The Lab opens this through the Simulator. Editors keep their party control.
+    pub(super) fn party_pill(&self, v: &mut View) {
         match &self.party.state {
             None => {
                 v.put(
@@ -804,31 +801,39 @@ impl UiModel {
                         .val(pill_val)
                         .tip("Open Party panel to manage members, leader & invite link"),
                 );
-                // Show the inline banner card (member presence badges + monospace code + Copy Invite)
-                // on Title and on desktop stations with a dedicated region. The
-                // Canvas toolbar and paired trials keep the Party button and its panel.
-                let show_inline_banner = self.screen == Screen::Title
-                    || (self.layout == LayoutMode::Desktop
-                        && self.screen != Screen::WorldCanvas
-                        && self.combo().is_none());
-                if show_inline_banner {
-                    v.put(
-                        ids::LIST_PARTY_MEMBERS,
-                        UiNode::new(Role::List, "Party Members")
-                            .val(format_members_summary(p, self.party.me)),
-                    );
-                    v.put(
-                        ids::BADGE_PARTY_CODE,
-                        UiNode::new(Role::Badge, "Party Code")
-                            .val(p.code.0.clone())
-                            .tip("13-character party code (monospaced for easy reading)"),
-                    );
-                    v.put(
-                        ids::BTN_PARTY_COPY_LINK,
-                        UiNode::new(Role::Button, "Copy Invite")
-                            .tip("Copy clickable party invite link to clipboard"),
-                    );
-                }
+            }
+        }
+    }
+
+    pub(super) fn view_party_banner(&self, v: &mut View) {
+        if matches!(self.screen, Screen::Match { .. } | Screen::Replay) {
+            return;
+        }
+        let home = self.screen == Screen::Title;
+        if !home {
+            self.party_pill(v);
+        }
+        let Some(p) = &self.party.state else { return };
+        if home
+            || (self.layout == LayoutMode::Desktop
+                && self.screen != Screen::WorldCanvas
+                && self.combo().is_none())
+        {
+            v.put(
+                ids::LIST_PARTY_MEMBERS,
+                UiNode::new(Role::List, "Party Members")
+                    .val(format_members_summary(p, self.party.me)),
+            );
+            v.put(
+                ids::BADGE_PARTY_CODE,
+                UiNode::new(Role::Badge, "Party Code").val(p.code.0.clone()),
+            );
+            if !home {
+                v.put(
+                    ids::BTN_PARTY_COPY_LINK,
+                    UiNode::new(Role::Button, "Copy Invite")
+                        .tip("Copy clickable party invite link to clipboard"),
+                );
             }
         }
     }
@@ -1038,6 +1043,7 @@ mod tests {
     fn leader() -> HeadlessShell {
         let mut sh = HeadlessShell::stub();
         for id in [
+            ids::STATION_HUB_SIMULATOR,
             ids::BTN_PARTY_OPEN,
             ids::BTN_PARTY_CREATE,
             ids::BTN_PARTY_CLOSE,
@@ -1113,6 +1119,7 @@ mod tests {
             .update(UiAction::Party(PartyUiEvent::State(Box::new(
                 state.clone(),
             ))));
+        sh.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         let create = sh
             .model
             .update(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));

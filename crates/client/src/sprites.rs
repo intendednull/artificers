@@ -2041,7 +2041,7 @@ mod tests {
             ui::model::keys::SKIN,
             &ui::docs::SkinDoc::preset(1).to_bytes(),
         );
-        shell.act(ui::UiAction::Click(ui::ids::BTN_HUB_SIMULATOR.id()));
+        shell.act(ui::UiAction::Click(ui::ids::STATION_HUB_SIMULATOR.id()));
         shell.act(ui::UiAction::Click(
             ui::QaId::parse("btn.title.sandbox").unwrap(),
         ));

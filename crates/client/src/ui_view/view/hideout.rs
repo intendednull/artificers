@@ -1,19 +1,8 @@
-//! The station art is the target. Keep its name in the accessible UI and
-//! put the interaction hint in the dock, leaving the whole scene clear.
-//! The dock and the Escape panel have no dependency on the world pass.
+//! The four pieces of station art are the only permanent Lab targets.
+//! A guest can tap them from anywhere or use E at the illuminated plinth.
 use super::*;
 use crate::hub::{self, STATIONS};
 use ui::ids::*;
-
-fn nearby_control(station: Option<&str>) -> Option<FixedId> {
-    match station? {
-        "customize" => Some(BTN_TITLE_WARDROBE),
-        "crafting" => Some(BTN_TITLE_SPELLCRAFT),
-        "simulator" => Some(BTN_HUB_SIMULATOR),
-        "worlds" => Some(BTN_TITLE_WORLD_CANVAS),
-        _ => None,
-    }
-}
 
 fn plate(
     parent: &mut ChildSpawnerCommands,
@@ -28,15 +17,10 @@ fn plate(
     let t = ctx.theme;
     let main = key == BTN_TITLE_QUICK_DUEL || (key == BTN_WELCOME_ENTER && n.enabled);
     let compact = ctx.compact();
-    let nearby = layer.is_some()
-        && ctx.hub.active
-        && ctx.hub.lab_loaded
-        && snap.open_modals.is_empty()
-        && nearby_control(ctx.hub.nearest) == Some(key);
     let stroke = Color::NONE;
     let face = if main {
         Finish::Action
-    } else if nearby || n.selected {
+    } else if n.selected {
         Finish::CardSelected
     } else if n.enabled {
         Finish::Card
@@ -81,18 +65,6 @@ fn plate(
                 },
             ));
         }
-        if nearby && !compact {
-            b.spawn((
-                Text::new("E"),
-                t.mono_font(13.),
-                TextColor(t.void),
-                BackgroundColor(t.cyan),
-                Node {
-                    padding: UiRect::axes(Val::Px(5.), Val::Px(1.)),
-                    ..default()
-                },
-            ));
-        }
         let size = match (compact, main) {
             (true, true) => 15.,
             (true, false) => 13.,
@@ -107,7 +79,7 @@ fn plate(
                 t.ash
             } else if main {
                 t.void
-            } else if n.selected || nearby {
+            } else if n.selected {
                 t.cyan
             } else {
                 t.parchment
@@ -143,16 +115,15 @@ fn stations(
         Vec2::ZERO
     };
     let ppc = hub::fit(dims);
-    let width = (ppc * 70.).clamp(56., if compact { 122. } else { 177. });
-    let foot =
-        (dims.y * 0.5 + 92. * ppc - offset.y).min(usable.y - if compact { 52. } else { 79. });
-    for station in STATIONS {
+    let foot = (dims.y * 0.5 + 92. * ppc - offset.y).min(usable.y);
+    for (i, station) in STATIONS.into_iter().enumerate() {
+        let width = (ppc * if station.id == "simulator" { 86. } else { 70. }).max(56.);
         let id = station.qa.id();
         if !snap.nodes.contains_key(&id) {
             continue;
         }
         let x = dims.x * 0.5 + (station.x as f32 - hub::WIDTH * 0.5) * ppc - offset.x;
-        let tall = (station.art_height as f32 * ppc + if compact { 28. } else { 42. }).max(56.);
+        let tall = (station.art_height as f32 * ppc).max(56.);
         let pos = (x - width * 0.5).clamp(0., (usable.x - width).max(0.));
         let mut target = stage.spawn((
             Node {
@@ -168,6 +139,23 @@ fn stations(
             BorderColor::all(Color::NONE),
             BaseBorder::all(Color::NONE),
         ));
+        if !ctx.hub.lab_loaded {
+            // Even without the world pass, render real station artwork at its
+            // usual coordinates. There are no blank or duplicate hit regions.
+            let (icon, dims) = &ctx.theme.landmarks[i];
+            target.with_children(|station| {
+                station.spawn((
+                    ImageNode::new(icon.clone()),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        bottom: Val::Px(0.),
+                        width: Val::Px(dims.x * ppc),
+                        height: Val::Px(dims.y * ppc),
+                        ..default()
+                    },
+                ));
+            });
+        }
         if let Some(layer) = live {
             target.insert((QaTag(id.clone()), layer, Hit::Node(id)));
         }
@@ -192,13 +180,14 @@ fn party(
         return;
     };
     let follow = snap.nodes.contains_key(&PANEL_PARTY_FOLLOW.id());
-    let w = if compact { 263. } else { 350. };
-    let y = if compact { 55. } else { 78. };
+    let w = if compact { 177. } else { 232. };
+    let y = if compact { 8. } else { 20. };
     stage
         .spawn((
             Node {
                 right: Val::Px(if compact { 6. } else { 26. }),
-                height: Val::Px(if compact { 48. } else { 54. }),
+                height: Val::Px(if compact { 25. } else { 30. }),
+                justify_content: JustifyContent::SpaceAround,
                 padding: UiRect::horizontal(Val::Px(5.)),
                 ..panel(w, y)
             },
@@ -238,7 +227,6 @@ fn party(
                     }
                 });
             }
-            plate(p, ctx, snap, BTN_PARTY_COPY_LINK, live, "Copy invite");
         });
     let status = if ctx.hub.connection == crate::workshop::State::Seated
         && let Some(party) = ctx.party.state
@@ -266,7 +254,7 @@ fn party(
             Node {
                 position_type: PositionType::Absolute,
                 right: Val::Px(if compact { 10. } else { 31. }),
-                top: Val::Px(y + if compact { 49. } else { 58. }),
+                top: Val::Px(y + if compact { 28. } else { 33. }),
                 padding: UiRect::axes(Val::Px(6.), Val::Px(2.)),
                 ..default()
             },
@@ -313,7 +301,6 @@ pub(super) fn home(
     };
     let margin = if compact { 6. } else { 26. };
     stations(stage, ctx, snap, live);
-    let title_w = if compact { 182. } else { 310. };
     let follow = snap.nodes.contains_key(&PANEL_PARTY_FOLLOW.id());
     if !ctx.hub.moved && !follow {
         stage.spawn((
@@ -333,142 +320,36 @@ pub(super) fn home(
         ));
     }
     let badge = BADGE_TITLE_PROFILE_PREVIEW.id();
-    if let Some(n) = snap.nodes.get(&badge) {
-        let value = compact_profile(n.value.as_deref().unwrap_or_default());
-        let y = if ctx.hub.moved || follow {
-            margin
-        } else if compact {
-            47.
+    if let Some(n) = snap.nodes.get(&badge)
+        && (n.selected || (!ctx.hub.moved && !follow))
+    {
+        let message = if n.selected {
+            n.value.as_deref().unwrap_or(&n.label)
         } else {
-            93.
+            &n.label
         };
-        let height = if compact { 44. } else { 39. };
-        let mut b = stage.spawn((
+        let mut signature = stage.spawn((
             Node {
                 position_type: PositionType::Absolute,
-                left: Val::Px(margin),
-                top: Val::Px(y),
-                height: Val::Px(height),
-                width: Val::Px(title_w),
-                border: UiRect::left(Val::Px(3.)),
-                justify_content: JustifyContent::Center,
-                flex_direction: FlexDirection::Column,
-                padding: UiRect::horizontal(Val::Px(9.)),
+                left: Val::Px(margin + 6.),
+                top: Val::Px(if compact { 46. } else { 90. }),
+                padding: UiRect::axes(Val::Px(3.), Val::Px(2.)),
                 ..default()
             },
-            BackgroundColor(t.void.with_alpha(0.87)),
-            BorderColor::all(if n.selected { t.amber } else { t.brass }),
+            Text::new(message),
+            t.body_font_px(if compact { 13. } else { 17. }),
+            TextColor(if n.selected { t.amber } else { t.parchment }),
+            TextShadow {
+                offset: Vec2::new(1., 2.),
+                color: t.void,
+            },
         ));
+        if n.selected {
+            signature.insert(BackgroundColor(t.void.with_alpha(0.94)));
+        }
         if let Some(layer) = live {
-            b.insert((
-                QaTag(badge.clone()),
-                layer,
-                if n.enabled {
-                    Hit::Node(badge)
-                } else {
-                    Hit::Blocker
-                },
-            ));
+            signature.insert((QaTag(badge), layer));
         }
-        b.with_children(|p| {
-            let label = if n.selected {
-                value
-            } else {
-                truncate_chars(&value, if compact { 24 } else { 36 })
-            };
-            p.spawn((
-                Text::new(label),
-                t.body_font_px(if compact { 12. } else { 15. }),
-                TextColor(if n.selected { t.amber } else { t.parchment }),
-            ));
-        });
-    }
-    let group_w = if compact { 334. } else { 450. };
-    stage
-        .spawn(Node {
-            right: Val::Px(margin),
-            ..panel(group_w, if compact { 5. } else { 20. })
-        })
-        .with_children(|row| {
-            for key in [
-                BTN_PARTY_OPEN,
-                BTN_TITLE_REPLAY_IMPORT,
-                BTN_TITLE_SETTINGS,
-                BTN_GLOBAL_MUTE,
-            ] {
-                let Some(n) = snap.nodes.get(&key.id()) else {
-                    continue;
-                };
-                let label = if key == BTN_GLOBAL_MUTE {
-                    if n.selected { "Muted" } else { "Sound on" }
-                } else {
-                    &n.label
-                };
-                plate(row, ctx, snap, key, live, label);
-            }
-        });
-    let dock_w = if compact {
-        (area.x - 156.).clamp(466., 650.)
-    } else {
-        805.
-    };
-    let dock_h = if compact { 44. } else { 49. };
-    let bottom = if compact { 4. } else { 20. };
-    let mut dock = stage.spawn(Node {
-        left: Val::Px((area.x - dock_w) * 0.5),
-        height: Val::Px(dock_h),
-        ..panel(dock_w, area.y - dock_h - bottom)
-    });
-    if let Some(layer) = live {
-        dock.insert((QaTag(DOCK_HUB_QUICK.id()), layer));
-    }
-    dock.with_children(|row| {
-        for (key, name) in [
-            (BTN_TITLE_WARDROBE, "Wardrobe"),
-            (BTN_TITLE_SPELLCRAFT, "Spellcraft"),
-            (BTN_TITLE_QUICK_DUEL, "Quick Duel"),
-            (BTN_HUB_SIMULATOR, "Simulator"),
-            (
-                BTN_TITLE_WORLD_CANVAS,
-                if compact { "Worlds" } else { "World Canvas" },
-            ),
-            (BTN_HUB_MENU, if compact { "More" } else { "Shortcuts" }),
-        ] {
-            plate(row, ctx, snap, key, live, name);
-        }
-    });
-    for (right, text) in [
-        (
-            false,
-            if compact {
-                "Move"
-            } else {
-                "A / D  Walk    W  Hover"
-            },
-        ),
-        (
-            true,
-            if compact {
-                "Cast"
-            } else {
-                "1–7  Spell    Hold to cast"
-            },
-        ),
-    ] {
-        stage.spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: if right { Val::Auto } else { Val::Px(margin) },
-                right: if right { Val::Px(margin) } else { Val::Auto },
-                bottom: Val::Px(bottom + if compact { 10. } else { 13. }),
-                padding: UiRect::axes(Val::Px(6.), Val::Px(4.)),
-                ..default()
-            },
-            BackgroundColor(t.void.with_alpha(0.85)),
-            Text::new(text),
-            TextColor(t.ash),
-            t.body_font_px(if compact { 12. } else { 14. }),
-        ));
     }
     party(stage, ctx, snap, live, area.x);
 }
@@ -509,9 +390,26 @@ pub(super) fn console(
             .with_children(|h| {
                 h.spawn((
                     Text::new(snap.nodes[modal].label.clone()),
-                    t.header_font_px(if compact { 36. } else { 48. }),
+                    t.header_font_px(if compact { 31. } else { 44. }),
                     TextColor(t.brass_bright),
                 ));
+                if simulator {
+                    h.spawn(Node {
+                        width: Val::Px(if compact { 110. } else { 127. }),
+                        margin: UiRect::left(Val::Auto),
+                        ..default()
+                    })
+                    .with_children(|controls| {
+                        plate(
+                            controls,
+                            ctx,
+                            snap,
+                            BTN_HUB_MENU,
+                            Some(LAYER_MODAL),
+                            "Lab options",
+                        )
+                    });
+                }
                 h.spawn(Node {
                     width: Val::Px(90.),
                     ..default()
@@ -540,17 +438,19 @@ pub(super) fn console(
                     BTN_TITLE_SANDBOX,
                     BTN_TITLE_CREATE_ROOM,
                     BTN_TITLE_JOIN_ROOM,
+                    BTN_PARTY_OPEN,
+                    BTN_TITLE_REPLAY_IMPORT,
                 ]
             } else {
                 &[
-                    BTN_TITLE_QUICK_DUEL,
+                    BADGE_TITLE_PROFILE_PREVIEW,
+                    BTN_TITLE_SETTINGS,
+                    BTN_GLOBAL_MUTE,
+                    BTN_HUB_RESET_LAB,
                     BTN_HUB_SIMULATOR,
                     BTN_TITLE_SPELLCRAFT,
                     BTN_TITLE_WARDROBE,
                     BTN_TITLE_WORLD_CANVAS,
-                    BTN_TITLE_REPLAY_IMPORT,
-                    BTN_TITLE_SETTINGS,
-                    BTN_HUB_RESET_LAB,
                 ]
             };
             for pair in buttons.chunks(2) {
@@ -562,7 +462,15 @@ pub(super) fn console(
                             snap,
                             key,
                             Some(LAYER_MODAL),
-                            &snap.nodes[&key.id()].label,
+                            if key == BTN_GLOBAL_MUTE {
+                                if snap.nodes[&key.id()].selected {
+                                    "Sound off"
+                                } else {
+                                    "Sound on"
+                                }
+                            } else {
+                                &snap.nodes[&key.id()].label
+                            },
                         );
                     }
                 });
@@ -742,24 +650,4 @@ pub(super) fn welcome(
                     }
                 });
         });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn proximity_is_a_single_dock_hint_and_walking_away_clears_it() {
-        let expected = [
-            BTN_TITLE_WARDROBE,
-            BTN_TITLE_SPELLCRAFT,
-            BTN_HUB_SIMULATOR,
-            BTN_TITLE_WORLD_CANVAS,
-        ];
-        for (station, control) in STATIONS.iter().zip(expected) {
-            assert_eq!(nearby_control(Some(station.id)), Some(control));
-        }
-        assert_eq!(nearby_control(None), None);
-        assert_eq!(nearby_control(Some("dummy")), None);
-    }
 }

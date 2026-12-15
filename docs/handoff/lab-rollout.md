@@ -14,18 +14,16 @@ in a sand basin. Local play starts without a network request.
 
 | Where | What opens |
 | --- | --- |
-| Arcane Mirror | Wardrobe and the path to Profile |
+| Arcane Mirror | Wardrobe |
 | Runic Anvil | Spellcraft, including icon painting and comparing recipes |
-| Runic Simulator | Quick Duel, Practice, Create Room, Join Room and the existing match setup |
-| World Table | World Canvas, its map shelf and access to replays |
+| Runic Simulator | Quick Duel, Practice, rooms, Party, Replays and Lab options |
+| World Table | World Canvas and its map shelf |
 
-Walk with the movement keys or thumb pad. Nearby stations light their matching dock
-button. On desktop that button shows the E shortcut. The scene keeps the art free
-of floating labels. Stations also work as direct targets from anywhere, with at least
-56 CSS pixels on each axis.
-A small dock keeps one-tap Quick Duel and shortcuts available. Escape opens a keyboard
-accessible list. These paths work even if the scene fails to draw. Settings, sound and
-the global party remain available. The title recedes once you move.
+Walk up to a station and press E, or tap the artwork from anywhere in the room.
+The Lab itself is free of buttons and floating station names. Only the Simulator
+offers Quick Duel. Open Lab options from the Simulator or press Escape to find
+Profile, Settings, sound, Reset Lab and keyboard shortcuts. If the world cannot
+draw, the four illustrations remain available as targets.
 
 Test the desktop and both phone layouts, safe areas, every station by all three routes,
 returning from editors and matches, saved guest data, invites and independent practice

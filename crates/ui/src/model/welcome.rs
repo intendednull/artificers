@@ -95,9 +95,9 @@ impl UiModel {
         if first {
             v.put(
                 INPUT_WELCOME_NAME,
-                UiNode::new(Role::TextInput, "Player name")
-                    .val(&self.visit.name)
-                    .tip("Use 1 to 16 visible characters."),
+                // The field already shows its limit inline. A floating hint would
+                // cover the question while a player types their name.
+                UiNode::new(Role::TextInput, "Player name").val(&self.visit.name),
             );
             v.put(
                 BTN_WELCOME_GUEST,
@@ -154,6 +154,11 @@ mod tests {
                 let fallback = s.model.profile_name().to_owned();
                 s.model.begin_visit(false, false);
                 assert!(s.model.waiting_for_name());
+                assert!(
+                    s.snapshot().nodes[&INPUT_WELCOME_NAME.id()]
+                        .tooltip
+                        .is_none()
+                );
                 s.act(UiAction::Click(BTN_TITLE_QUICK_DUEL.id()));
                 assert!(s.model.waiting_for_name());
                 for bad in ["", "   ", "\u{200b}", "bad\u{202e}text"] {
@@ -186,7 +191,7 @@ mod tests {
                 );
                 s.model.begin_visit(true, false);
                 assert!(!s.model.waiting_for_name());
-                s.act(UiAction::Click(BTN_HUB_SIMULATOR.id()));
+                s.act(UiAction::Click(STATION_HUB_SIMULATOR.id()));
                 s.act(UiAction::Click(BTN_TITLE_JOIN_ROOM.id()));
                 assert!(
                     s.snapshot()
