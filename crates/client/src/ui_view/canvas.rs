@@ -17,9 +17,10 @@ pub struct CanvasImages {
     level: Option<Handle<Image>>,
     skin: Option<Handle<Image>>,
     pub(super) testbox: super::testbox::LiveTestbox,
-    /// Fingerprints of what each image shows:
-    /// `(live_physics, cells_ptr, hash_or_gen, spawns, live_line_preview)`.
-    level_key: Option<(bool, usize, u64, usize, Option<ui::model::LevelLinePreview>)>,
+    /// A document identity for blueprint edits, a tick for the live
+    /// simulator and an independent key for rubber-band line previews.
+    level_key: Option<ui::docs::LevelRevision>,
+    physics_key: Option<(u64, Option<ui::model::LevelLinePreview>)>,
     spawn_hints: Vec<(u16, u16)>,
     skin_key: Option<(usize, SkinDoc)>,
     /// The assembled-Artificer preview frames (`canvas.wardrobe.preview`).
@@ -57,28 +58,16 @@ impl CanvasImages {
         let has = |id: &str| snap.nodes.keys().any(|k| k.as_str() == id);
         if has("canvas.canvas.level") {
             let doc = model.level_doc();
-            let spawns_key = doc.spawns.len() * 65536
-                + doc
-                    .spawns
-                    .iter()
-                    .map(|s| usize::from(s.0) + usize::from(s.1) * 512)
-                    .sum::<usize>();
-            let live_gen = sim.with_level_physics(|generation, _, _| generation);
-            let line_preview = model.level_line_preview();
-            let key = match live_gen {
-                Some(generation) => (true, 0, generation, spawns_key, line_preview),
-                None => (
-                    false,
-                    std::sync::Arc::as_ptr(&doc.cells) as usize,
-                    fnv(&doc.cells),
-                    spawns_key,
-                    None,
-                ),
-            };
+            let physics =
+                sim.with_level_physics(|generation, _, _| (generation, model.level_line_preview()));
             let hints = model.level_spawn_hints();
-            if self.level_key != Some(key) || self.spawn_hints != hints {
+            let edited = !self.level_key.as_ref().is_some_and(|key| key.matches(doc));
+            if edited || self.physics_key != physics || self.spawn_hints != hints {
                 self.spawn_hints = hints;
-                self.level_key = Some(key);
+                if edited {
+                    self.level_key = Some(doc.revision());
+                }
+                self.physics_key = physics;
                 let names: Vec<String> = model
                     .catalog()
                     .tables
@@ -292,10 +281,4 @@ fn rgba(c: Color, alpha: f32) -> [u8; 4] {
     let mut s = c.to_srgba();
     s.alpha *= alpha;
     s.to_u8_array()
-}
-
-fn fnv(b: &[u8]) -> u64 {
-    b.iter().fold(0xcbf2_9ce4_8422_2325, |h, &x| {
-        (h ^ u64::from(x)).wrapping_mul(0x0100_0000_01b3)
-    })
 }

@@ -18,6 +18,7 @@ pub const MODAL_SETTINGS: FixedId = FixedId("modal.settings");
 pub const MODAL_POST_MATCH: FixedId = FixedId("modal.post_match");
 pub const MODAL_SHARE_CODE: FixedId = FixedId("modal.share_code");
 pub const MODAL_IMPORT_CODE: FixedId = FixedId("modal.import_code");
+pub const MODAL_CANVAS_LIBRARY: FixedId = FixedId("modal.canvas.library");
 pub const MODAL_CANVAS_REPLACE: FixedId = FixedId("modal.canvas.replace");
 pub const MODAL_CONFIRM_DISCARD: FixedId = FixedId("modal.confirm_discard");
 pub const MODAL_CONFIRM_FORFEIT: FixedId = FixedId("modal.confirm_forfeit");
@@ -148,6 +149,24 @@ pub const BTN_CANVAS_REPLACE_SLOT: FamilyId = FamilyId {
     prefix: "btn.canvas.replace.slot",
     suffix: "",
     family: Family::Indexed(0, 8),
+};
+pub const BTN_CANVAS_EDIT: FixedId = FixedId("btn.canvas.edit");
+pub const TAB_CANVAS_TOOLS: FixedId = FixedId("tab.canvas.tools");
+pub const TAB_CANVAS_MATTER: FixedId = FixedId("tab.canvas.matter");
+pub const TAB_CANVAS_STAMPS: FixedId = FixedId("tab.canvas.stamps");
+pub const TAB_CANVAS_WORLD: FixedId = FixedId("tab.canvas.world");
+pub const BTN_CANVAS_LIBRARY: FixedId = FixedId("btn.canvas.library");
+pub const TAB_CANVAS_ARENAS: FixedId = FixedId("tab.canvas.arenas");
+pub const TAB_CANVAS_SAVED: FixedId = FixedId("tab.canvas.saved");
+pub const BTN_CANVAS_LIBRARY_NEW: FixedId = FixedId("btn.canvas.library.new");
+pub const BTN_CANVAS_LIBRARY_CANCEL: FixedId = FixedId("btn.canvas.library.cancel");
+pub const BTN_CANVAS_LIBRARY_EDIT: FixedId = FixedId("btn.canvas.library.edit");
+pub const BTN_CANVAS_LIBRARY_COPY: FixedId = FixedId("btn.canvas.library.copy");
+pub const INPUT_CANVAS_NAME: FixedId = FixedId("input.canvas.name");
+pub const BTN_CANVAS_LIBRARY_ITEM: FamilyId = FamilyId {
+    prefix: "btn.canvas.library.item",
+    suffix: "",
+    family: Family::Indexed(0, 10),
 };
 pub const BTN_CANVAS_SAVE: FixedId = FixedId("btn.canvas.save");
 pub const BTN_CANVAS_EXPORT: FixedId = FixedId("btn.canvas.export");
@@ -578,6 +597,7 @@ pub const FIXED: &[FixedId] = &[
     MODAL_POST_MATCH,
     MODAL_SHARE_CODE,
     MODAL_IMPORT_CODE,
+    MODAL_CANVAS_LIBRARY,
     MODAL_CANVAS_REPLACE,
     MODAL_CONFIRM_DISCARD,
     MODAL_CONFIRM_FORFEIT,
@@ -702,6 +722,19 @@ pub const FIXED: &[FixedId] = &[
     SELECT_CANVAS_WIND,
     BTN_CANVAS_REPLACE_CONFIRM,
     BTN_CANVAS_REPLACE_CANCEL,
+    BTN_CANVAS_EDIT,
+    TAB_CANVAS_TOOLS,
+    TAB_CANVAS_MATTER,
+    TAB_CANVAS_STAMPS,
+    TAB_CANVAS_WORLD,
+    BTN_CANVAS_LIBRARY,
+    TAB_CANVAS_ARENAS,
+    TAB_CANVAS_SAVED,
+    BTN_CANVAS_LIBRARY_NEW,
+    BTN_CANVAS_LIBRARY_CANCEL,
+    BTN_CANVAS_LIBRARY_EDIT,
+    BTN_CANVAS_LIBRARY_COPY,
+    INPUT_CANVAS_NAME,
     BTN_CANVAS_SAVE,
     BTN_CANVAS_EXPORT,
     BTN_CANVAS_IMPORT,
@@ -897,6 +930,7 @@ pub const FIXED: &[FixedId] = &[
 /// Every id family, for coverage (UI-2) and lookup.
 pub const FAMILIES: &[FamilyId] = &[
     BTN_CANVAS_REPLACE_SLOT,
+    BTN_CANVAS_LIBRARY_ITEM,
     BTN_LOBBY_TEAM,
     SELECT_LOBBY_SPELLBOOK,
     BADGE_LOBBY_READY,
@@ -932,7 +966,7 @@ pub const FAMILIES: &[FamilyId] = &[
 
 /// Layout scope of a registered QA id (mobile spec §7.1):
 /// - `CompactTouch`: touch HUD holds/buttons, the Play-First editor gate panel, and touch controls toggle.
-/// - `Desktop`: interior controls of World Canvas (the map preview and exit are shared), keyboard/mouse
+/// - `Desktop`: keyboard/mouse
 ///   rebinding rows (`btn.controls.*`, `err.controls.conflict`; touch controls are not rebindable),
 ///   and the 16×16 Anvil pixel painter (`btn.craft.paint_item`, `modal.anvil`, `*.anvil.*`).
 /// - `Both`: everything else, including Spellcraft and `tab.settings.controls`.
@@ -945,6 +979,11 @@ pub fn scope(id: &str) -> crate::Scope {
             | "btn.hud.touch.pass"
             | "btn.hud.touch.cancel_cast"
             | "panel.mobile.editor_gate"
+            | "btn.canvas.edit"
+            | "tab.canvas.tools"
+            | "tab.canvas.matter"
+            | "tab.canvas.stamps"
+            | "tab.canvas.world"
             | "btn.wardrobe.edit"
             | "tab.wardrobe.palette"
             | "tab.wardrobe.inks"
@@ -953,8 +992,7 @@ pub fn scope(id: &str) -> crate::Scope {
     ) {
         return crate::Scope::CompactTouch;
     }
-    if (id.contains(".canvas.") && id != "btn.canvas.exit")
-        || id.starts_with("btn.controls.")
+    if id.starts_with("btn.controls.")
         || id == "err.controls.conflict"
         || id == "btn.craft.paint_item"
         || id == "modal.anvil"

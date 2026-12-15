@@ -994,7 +994,7 @@ if (!mobile && !relay && files.some((f) => basename(f) === 'suite_d_world_canvas
     const brushOpts = await ui('options', 'slider.canvas.brush_size');
     const b32 = brushOpts.find((o) => o.label === '32');
     if (b32?.rect) await mouseClick(center(b32.rect));
-    // Paint multi-material high-entropy Spray strokes to produce a multi-kilobyte `bsl1.` map code (MM-2).
+    // Paint multi-material high-entropy Spray strokes to produce a multi-kilobyte `rbl1.` map code (MM-2).
     const mats = ['palette.canvas.mat.9', 'palette.canvas.mat.10', 'palette.canvas.mat.15', 'palette.canvas.mat.16'];
     for (let row = 0; row < 4; row++) {
       await mouseClick(center((await node(mats[row])).bounds));
@@ -1006,8 +1006,8 @@ if (!mobile && !relay && files.some((f) => basename(f) === 'suite_d_world_canvas
     await mouseClick(center((await node('btn.canvas.export')).bounds));
     const shareSnap = await ui('snapshot');
     const fullCode = shareSnap.nodes['readout.share.code']?.value ?? '';
-    if (!fullCode.startsWith('bsl1.') || fullCode.length < 4000) {
-      throw new Error(`expected >= 4000-char bsl1. map code for MM-2 regression, got len=${fullCode.length}`);
+    if (!fullCode.startsWith('rbl1.') || fullCode.length < 4000) {
+      throw new Error(`expected >= 4000-char rbl1. map code for MM-2 regression, got len=${fullCode.length}`);
     }
     for (const id of ['modal.share_code', 'readout.share.code', 'btn.share.copy', 'btn.share.close']) {
       const b = shareSnap.nodes[id]?.bounds;
@@ -1041,6 +1041,78 @@ if (!mobile && !relay && files.some((f) => basename(f) === 'suite_d_world_canvas
   }
   results.push({ suite: 'mm2_long_share_modal', pass: !mm2Failure, failure: mm2Failure });
 }
+// The stub catalog has placeholder terrain. Confirm all starter tiles
+// using the shipped maps and actual pointer input as well.
+if (!relay && files.some(f => ['suite_d_world_canvas.json','suite_y_touch_canvas.json'].includes(basename(f)))) {
+  const started = Date.now();
+  let failure = null;
+  try {
+    await ui('cmd', {reset:{relay_down:false, real:true, layout: mobile ? 'compact_touch' : 'desktop'}});
+    await ui('cmd', {manual_clock:true});
+    await synced();
+    const hit = async id => {
+      await runStep({do:'click',id});
+      const snapshot = await ui('snapshot');
+      checkLayout(snapshot);
+      return snapshot;
+    };
+    await hit('btn.title.world_canvas');
+    let gallery = await hit('btn.canvas.library');
+    const tiles = Object.keys(gallery.nodes).filter(id => id.startsWith('btn.canvas.library.item.'));
+    if (tiles.length !== 10) throw Error('Expected ten starter arenas, saw '+tiles.length);
+    for (const id of tiles) {
+      gallery = await hit(id);
+      if (!gallery.nodes[id]?.selected || !gallery.nodes['btn.canvas.library.copy']?.enabled ||
+          gallery.nodes['btn.canvas.library.edit']) throw Error('Starter selection was not copy-only at '+id);
+    }
+    if (shotDir) {
+      const {data} = await send('Page.captureScreenshot',{format:'png'});
+      await mkdir(shotDir,{recursive:true});
+      await writeFile(join(shotDir, 'canvas-library-'+W+'x'+H+'.png'), Buffer.from(data,'base64'));
+    }
+    const title = gallery.nodes[tiles.at(-1)].value;
+    const copy = await hit('btn.canvas.library.copy');
+    const named = mobile ? await hit('tab.canvas.world') : copy;
+    if (named.nodes['input.canvas.name']?.value !== ('Copy of '+title).slice(0,32)
+        || copy.nodes['btn.canvas.save']?.label !== 'Save') throw Error('Wrong source or destination on the last arena');
+    // A long map title used to grow a child past the drawer even though
+    // the outer input hitbox still fit. Check the value and its neighbours.
+    const longest='W'.repeat(32);
+    await runStep({do:'type',id:'input.canvas.name',text:longest});
+    const full=await ui('snapshot');
+    checkLayout(full);
+    const name=full.nodes['input.canvas.name'];
+    const next=full.nodes[mobile ? 'select.canvas.theme' : 'stamp.canvas.prefab.acid_vat'];
+    if (name?.value!==longest || !name.bounds || !next?.bounds ||
+        name.bounds.y+name.bounds.h>next.bounds.y+1) throw Error('Long map title did not fit the drawer');
+    if (shotDir) {
+      const {data} = await send('Page.captureScreenshot',{format:'png'});
+      await writeFile(join(shotDir, 'canvas-name-'+W+'x'+H+'.png'), Buffer.from(data,'base64'));
+    }
+    if (mobile) await hit('tab.canvas.matter');
+    const palette = Object.keys((await ui('snapshot')).nodes).filter(id => id.startsWith('palette.canvas.mat.'));
+    if (palette.length !== 27) throw Error('Expected 27 materials, saw '+palette.length);
+    // The stub already exercises the first 16 materials. The rest of
+    // the grid only exists with the real tables.
+    for (let i = 17; i <= 27; i++) {
+      const id = 'palette.canvas.mat.'+i;
+      const selected = await hit(id);
+      if (!selected.nodes[id]?.selected) throw Error('Could not use '+id);
+    }
+    await hit('btn.canvas.exit');
+    const home = await hit('btn.discard.confirm');
+    if (home.active_screen !== 'screen.title') throw Error('Could not discard the copy');
+    const missed=(await ui('coverage')).unactivated.filter(id=>tiles.includes(id));
+    if (missed.length) throw Error('Unactivated map tiles '+missed.join(', '));
+    console.log('pass World Canvas library (10 starter thumbnails, final 11 materials, explicit copy and discard, '+((Date.now()-started)/1000).toFixed(1)+'s)');
+  } catch (e) {
+    failed++;
+    failure=e.message;
+    console.log('FAIL World Canvas library: '+failure);
+  }
+  results.push({suite:'world_canvas_library', pass: !failure, failure});
+}
+
 // UI-2 in the shipped catalog. A card entering the viewport is not an
 // activation. Place it, check the selected slot, then remove it with one tap.
 // This also catches mismatches between the rendered grid and scroll hitboxes.
@@ -1826,7 +1898,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     }
     await touchTap(center((await node('btn.settings.close')).bounds));
 
-    // 2d. MM-2 on CompactTouch viewport (844x390 / 800x360): long bsl1. map code modal fits strictly inside viewport.
+    // 2d. MM-2 on CompactTouch viewport (844x390 / 800x360): long rbl1. map code modal fits strictly inside viewport.
     await ui('cmd', { reset: { relay_down: false, real: false, layout: 'desktop' } });
     await ui('cmd', { manual_clock: true });
     await synced();
@@ -1873,8 +1945,8 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     await synced();
     const mobShareSnap = await ui('snapshot');
     const mobCode = mobShareSnap.nodes['readout.share.code']?.value ?? '';
-    if (!mobCode.startsWith('bsl1.') || mobCode.length < 3000) {
-      throw new Error(`MM-2 mobile expected long bsl1. share code, got len=${mobCode.length}`);
+    if (!mobCode.startsWith('rbl1.') || mobCode.length < 3000) {
+      throw new Error(`MM-2 mobile expected long rbl1. share code, got len=${mobCode.length}`);
     }
     for (const id of ['modal.share_code', 'readout.share.code', 'btn.share.copy', 'btn.share.close']) {
       const b = mobShareSnap.nodes[id]?.bounds;

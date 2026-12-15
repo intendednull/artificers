@@ -1,10 +1,21 @@
 //! `screen.world_canvas` (UA §3.6): the level painter. Tools edit the model's blueprint and
 //! every stroke leaves as a `UiEffect::Painted`; the validator runs on the blueprint.
 
+mod library;
+mod touch;
+
 use super::{DocKind, Modal, NodeExt, UiModel, View, opt};
 use crate::docs::{self, LevelDoc};
 use crate::ids::{self, QaId};
 use crate::{CanvasOp, PaintedCell, Role, UiEffect, UiNode};
+
+#[derive(Clone, Debug)]
+struct Assessment {
+    from: docs::LevelRevision,
+    tables: std::sync::Weak<sim::Tables>,
+    failures: Vec<docs::RuleFailure>,
+    density: u32,
+}
 
 const HISTORY: usize = 30;
 const BRUSH_MAX: u8 = 32;
@@ -76,6 +87,9 @@ struct HistoryStep {
 #[derive(Clone, Debug)]
 pub struct CanvasState {
     pub doc: LevelDoc,
+    /// A read-only snapshot can be requested several times in a frame.
+    /// The cache is for presentation only. Saving always validates anew.
+    checked: std::cell::RefCell<Option<std::sync::Arc<Assessment>>>,
     pub tool: CanvasTool,
     /// Active material id.
     pub mat: u8,
@@ -94,6 +108,8 @@ pub struct CanvasState {
     /// Hold the exact content the player saw when choosing a replacement.
     /// A changed target needs a new choice, even if its name is the same.
     replacement: Option<(usize, LevelDoc)>,
+    library: library::Selection,
+    pane: Option<touch::Pane>,
     strokes: u32,
     pub(super) readout: Option<String>,
     active_stroke: Option<ActiveLevelStroke>,
@@ -114,6 +130,7 @@ impl CanvasState {
     pub fn new() -> CanvasState {
         CanvasState {
             doc: LevelDoc::empty(),
+            checked: Default::default(),
             tool: CanvasTool::Pencil,
             mat: 2,
             brush: 4,
@@ -126,6 +143,8 @@ impl CanvasState {
             dirty: false,
             saved_slot: None,
             replacement: None,
+            library: Default::default(),
+            pane: None,
             strokes: 0,
             readout: None,
             active_stroke: None,
@@ -229,6 +248,12 @@ impl UiModel {
     pub(super) fn canvas_click(&mut self, id: &QaId) -> Vec<UiEffect> {
         let s = id.as_str();
         let c = &mut self.canvas;
+        if let Some(pane) = touch::Pane::for_id(s) {
+            c.pane = Some(pane);
+            c.expanded = false;
+            c.active_stroke = None;
+            return Vec::new();
+        }
         if let Some(m) = s
             .strip_prefix("palette.canvas.mat.")
             .and_then(|m| m.parse::<u8>().ok())
@@ -317,11 +342,21 @@ impl UiModel {
                 return out;
             }
             "badge.canvas.validator" => c.expanded = !c.expanded,
+            "btn.canvas.library" => {
+                c.library = Default::default();
+                self.open(Modal::CanvasLibrary);
+            }
             "btn.canvas.save" => return self.canvas_save(),
             "btn.canvas.export" => {
                 let doc = c.pre_test.as_ref().unwrap_or(&c.doc);
-                let code = docs::share_code(docs::LEVEL_CODE, &doc.to_bytes());
-                self.open_share(code);
+                if let Ok(code) = doc.to_level_data().to_share_code() {
+                    self.open_share(code);
+                } else {
+                    self.toast(
+                        ids::TOAST_PROFILE_NOTICE,
+                        "This map cannot be exported. Your draft is unchanged.",
+                    );
+                }
             }
             "btn.canvas.import" => self.open_import(DocKind::Level),
             "btn.canvas.exit" => {
@@ -360,6 +395,20 @@ impl UiModel {
     fn canvas_save_to(&mut self, destination: Option<usize>) -> Vec<UiEffect> {
         let c = &mut self.canvas;
         let mut doc = c.pre_test.clone().unwrap_or_else(|| c.doc.clone());
+        doc.name = if doc.name.trim().is_empty() {
+            "Untitled Map".into()
+        } else {
+            doc.name.trim().to_owned()
+        };
+        // Do this before binding a slot. A map which only passes the
+        // terrain/spawn rules can still fail to enter the profile.
+        if !doc.editable(&self.cat.tables) || doc.to_level_blob().is_none() {
+            self.toast(
+                ids::TOAST_PROFILE_NOTICE,
+                "Unsupported map. No saved map was changed.",
+            );
+            return Vec::new();
+        }
         let fails = doc.validate_tables(&self.cat.tables);
         if let Some(first) = fails.first() {
             c.expanded = true;
@@ -461,14 +510,7 @@ impl UiModel {
     }
 
     pub(super) fn canvas_import(&mut self, text: &str) -> bool {
-        let doc = docs::parse_share_code(docs::LEVEL_CODE, text)
-            .and_then(|b| LevelDoc::from_bytes(&b))
-            .or_else(|| {
-                content::LevelData::from_share_code(text)
-                    .ok()
-                    .map(|l| LevelDoc::from_level_data(&l))
-            });
-        let Some(doc) = doc else {
+        let Some(doc) = LevelDoc::from_map_code(text, &self.cat.tables) else {
             return false;
         };
         let c = &mut self.canvas;
@@ -1014,9 +1056,28 @@ impl UiModel {
         }
     }
 
-    pub(super) fn canvas_errors(&self, v: &mut View) {
+    fn canvas_assessment(&self) -> std::sync::Arc<Assessment> {
+        use std::sync::Arc;
         let doc = self.canvas.pre_test.as_ref().unwrap_or(&self.canvas.doc);
-        for f in doc.validate_tables(&self.cat.tables) {
+        let tables = &self.cat.tables;
+        if let Some(cached) = self.canvas.checked.borrow().as_ref()
+            && cached.tables.as_ptr() == Arc::as_ptr(tables)
+            && cached.from.matches(doc)
+        {
+            return Arc::clone(cached);
+        }
+        let result = Arc::new(Assessment {
+            from: doc.revision(),
+            tables: Arc::downgrade(tables),
+            failures: doc.validate_tables(tables),
+            density: doc.density_pct_tables(tables),
+        });
+        self.canvas.checked.replace(Some(Arc::clone(&result)));
+        result
+    }
+
+    pub(super) fn canvas_errors(&self, v: &mut View) {
+        for f in &self.canvas_assessment().failures {
             if let Some(id) = ids::ERR_CANVAS_RULE.named(f.rule) {
                 v.error(id, &f.message);
             }
@@ -1024,16 +1085,23 @@ impl UiModel {
     }
 
     pub(super) fn view_canvas(&self, v: &mut View) {
-        if self.layout == crate::LayoutMode::CompactTouch {
-            v.put(
-                ids::PANEL_MOBILE_EDITOR_GATE,
-                UiNode::new(Role::Panel, "World Canvas")
-                    .val("Editors work best on desktop or tablet."),
-            );
-            v.put(ids::BTN_CANVAS_EXIT, UiNode::new(Role::Button, "Back"));
+        let c = &self.canvas;
+        if self.layout == crate::LayoutMode::CompactTouch && c.pane.is_none() {
+            self.view_canvas_entry(v);
             return;
         }
-        let c = &self.canvas;
+        v.put(
+            ids::BTN_CANVAS_LIBRARY,
+            UiNode::new(Role::Button, "Maps")
+                .tip("Open a saved map, or try a copy of a starter arena."),
+        );
+        v.put(
+            ids::INPUT_CANVAS_NAME,
+            UiNode::new(Role::TextInput, "Map name")
+                .val(c.doc.name.clone())
+                .on(!c.physics)
+                .tip("Map names travel with exports and are visible when hosting."),
+        );
         let tools = [
             (
                 ids::TOOL_CANVAS_PENCIL,
@@ -1158,9 +1226,9 @@ impl UiModel {
             ids::BTN_CANVAS_RESET_BLUEPRINT,
             UiNode::new(Role::Button, "Reset Blueprint").on(c.pre_test.is_some()),
         );
-        let doc = c.pre_test.as_ref().unwrap_or(&c.doc);
-        let fails = doc.validate_tables(&self.cat.tables);
-        let status = validator_status(&fails);
+        let report = self.canvas_assessment();
+        let fails = &report.failures;
+        let status = validator_status(fails);
         v.put(
             ids::BADGE_CANVAS_VALIDATOR,
             UiNode::new(Role::Badge, "Validator")
@@ -1196,7 +1264,7 @@ impl UiModel {
         let readout = c.readout.clone().unwrap_or_else(|| {
             format!(
                 "density {}% · spawns {}",
-                c.doc.density_pct_tables(&self.cat.tables),
+                report.density,
                 c.doc.spawns.len()
             )
         });
@@ -1205,6 +1273,11 @@ impl UiModel {
             UiNode::new(Role::Canvas, format!("Level {}×{}", c.doc.w, c.doc.h))
                 .val(format!("{active} · {readout}")),
         );
+        if self.layout == crate::LayoutMode::CompactTouch
+            && let Some(pane) = c.pane
+        {
+            self.view_canvas_touch(v, pane);
+        }
     }
 
     /// Suggest the first pair of pedestals without touching the blueprint. Probe a few
@@ -1672,6 +1745,115 @@ mod tests {
     }
 
     #[test]
+    fn opening_a_starter_never_inherits_a_saved_slot_even_with_a_full_shelf() {
+        for count in [0, 3, 8] {
+            let mut sh = saved_map_fixture(count);
+            let old = sh.model.maps.clone();
+            sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+            if count > 0 {
+                sh.act(UiAction::Click(ids::BTN_CANVAS_LIBRARY.id()));
+                sh.act(UiAction::Click(ids::TAB_CANVAS_SAVED.id()));
+                sh.act(UiAction::Click(ids::BTN_CANVAS_LIBRARY_ITEM.at(0).unwrap()));
+                sh.act(UiAction::Click(ids::BTN_CANVAS_LIBRARY_EDIT.id()));
+                assert_eq!(sh.model.canvas.saved_slot, Some(0));
+            }
+            let prior = sh.model.canvas.doc.clone();
+            sh.act(UiAction::Click(ids::BTN_CANVAS_LIBRARY.id()));
+            assert!(
+                !sh.snapshot()
+                    .nodes
+                    .contains_key(&ids::BTN_CANVAS_LIBRARY_EDIT.id())
+            );
+            let arena = sh.model.canvas_shelf()[1].clone();
+            sh.act(UiAction::Click(ids::BTN_CANVAS_LIBRARY_ITEM.at(1).unwrap()));
+            sh.act(UiAction::Click(ids::BTN_CANVAS_LIBRARY_COPY.id()));
+            assert_eq!(sh.model.canvas.doc.cells, arena.cells);
+            assert_eq!(sh.model.canvas.doc.spawns, arena.spawns);
+            assert_eq!(sh.model.canvas.saved_slot, None);
+            assert!(sh.model.canvas.dirty);
+            assert_eq!(sh.reload().model.maps, old);
+            sh.act(UiAction::Click(ids::BTN_CANVAS_UNDO.id()));
+            assert_eq!(sh.model.canvas.doc, prior);
+            assert_eq!(sh.model.canvas.saved_slot, None);
+            sh.act(UiAction::Click(ids::BTN_CANVAS_REDO.id()));
+            sh.act(UiAction::Click(ids::BTN_CANVAS_SAVE.id()));
+            if count == 8 {
+                assert_eq!(sh.model.modals(), &[Modal::CanvasReplace]);
+                assert_eq!(sh.reload().model.maps, old);
+            } else {
+                assert_eq!(sh.model.canvas.saved_slot, Some(count));
+                assert_eq!(sh.reload().model.maps[..count], old);
+            }
+            assert_eq!(sh.model.catalog().arenas[1].1, arena);
+        }
+    }
+
+    #[test]
+    fn saved_map_edit_is_explicit_and_a_copy_is_independent() {
+        let mut sh = saved_map_fixture(4);
+        let mut old = sh.model.maps.clone();
+        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        for (op, expected) in [
+            (ids::BTN_CANVAS_LIBRARY_EDIT, 2),
+            (ids::BTN_CANVAS_LIBRARY_COPY, 4),
+        ] {
+            sh.act(UiAction::Click(ids::BTN_CANVAS_LIBRARY.id()));
+            sh.act(UiAction::Click(ids::TAB_CANVAS_SAVED.id()));
+            assert!(!sh.snapshot().nodes[&op.id()].enabled);
+            sh.act(UiAction::Click(ids::BTN_CANVAS_LIBRARY_ITEM.at(2).unwrap()));
+            sh.act(UiAction::Click(op.id()));
+            let title = format!("Dawn\n{expected}{}", "月".repeat(36));
+            sh.act(UiAction::Type {
+                id: ids::INPUT_CANVAS_NAME.id(),
+                text: title,
+            });
+            assert_eq!(
+                sh.model.canvas.doc.name,
+                format!("Dawn{expected}{}", "月".repeat(27))
+            );
+            assert_eq!(sh.reload().model.maps, old);
+            sh.act(UiAction::Click(ids::BTN_CANVAS_SAVE.id()));
+            assert_eq!(sh.model.canvas.saved_slot, Some(expected));
+            if expected == old.len() {
+                old.push(sh.model.canvas.doc.clone());
+            } else {
+                old[expected] = sh.model.canvas.doc.clone();
+            }
+            assert_eq!(sh.reload().model.maps, old);
+        }
+    }
+
+    #[test]
+    fn library_cancellation_and_a_changed_source_leave_the_live_draft_intact() {
+        let mut sh = saved_map_fixture(1);
+        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        sh.act(UiAction::Type {
+            id: ids::INPUT_CANVAS_NAME.id(),
+            text: "Unfinished bridge".into(),
+        });
+        let draft = sh.model.canvas.doc.clone();
+        sh.act(UiAction::Click(ids::BTN_CANVAS_TEST_PHYSICS.id()));
+        sh.act(UiAction::Click(ids::BTN_CANVAS_LIBRARY.id()));
+        sh.act(UiAction::Click(ids::TAB_CANVAS_SAVED.id()));
+        sh.act(UiAction::Click(ids::BTN_CANVAS_LIBRARY_ITEM.at(0).unwrap()));
+        sh.model.maps[0].gravity = 1;
+        for key in [ids::BTN_CANVAS_LIBRARY_EDIT, ids::BTN_CANVAS_LIBRARY_COPY] {
+            assert!(!sh.snapshot().nodes[&key.id()].enabled);
+            sh.act(UiAction::Click(key.id()));
+        }
+        sh.act(UiAction::Key("Escape".into()));
+        assert_eq!(sh.model.canvas.pre_test.as_ref(), Some(&draft));
+        assert!(sh.model.canvas.physics && sh.model.canvas.dirty);
+        sh.act(UiAction::Click(ids::BTN_CANVAS_LIBRARY.id()));
+        sh.act(UiAction::Click(ids::BTN_CANVAS_LIBRARY_NEW.id()));
+        assert_eq!(sh.model.canvas.doc, LevelDoc::empty());
+        assert!(!sh.model.canvas.physics);
+        assert!(sh.model.canvas.dirty);
+        sh.act(UiAction::Click(ids::BTN_CANVAS_UNDO.id()));
+        assert_eq!(sh.model.canvas.doc, draft);
+    }
+
+    #[test]
     fn ninth_map_never_rotates_slots_or_writes_over_the_last_one() {
         let mut sh = saved_map_fixture(8);
         let old = sh.model.maps.clone();
@@ -1774,7 +1956,7 @@ mod tests {
             y.wind = (x.wind + 1) % 3;
             assert!(
                 sh.model
-                    .canvas_import(&docs::share_code(docs::LEVEL_CODE, &y.to_bytes()))
+                    .canvas_import(&docs::share_code(docs::LEGACY_LEVEL_CODE, &y.to_bytes()))
             );
             click(&mut sh, ids::BTN_CANVAS_SAVE);
             let saved = 2;
@@ -1812,6 +1994,151 @@ mod tests {
     }
 
     #[test]
+    fn map_code_never_replaces_the_draft_with_an_unstorable_grid() {
+        let mut sh = saved_map_fixture(1);
+        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        let original = sh.model.maps[0].clone();
+        sh.model.canvas.doc = original.clone();
+        sh.model.canvas.saved_slot = Some(0);
+        let mut short = original.clone();
+        short.h -= 1;
+        std::sync::Arc::make_mut(&mut short.cells)
+            .truncate(usize::from(short.w) * usize::from(short.h));
+        // All four play rules pass: losing one bottom row is invisible
+        // to them. The profile and room codecs also require alignment.
+        assert!(short.validate_tables(&sh.model.catalog().tables).is_empty());
+        assert!(short.to_level_blob().is_none());
+        let mut unknown = original.clone();
+        unknown.set(0, 0, sh.model.catalog().material_count());
+        let mut bad_spawn = original.clone();
+        bad_spawn.spawns[0].0 = bad_spawn.w;
+        let mut extended = original.clone();
+        extended.spawns.resize(7, (0, 0));
+        for doc in [short, unknown, bad_spawn, extended] {
+            let mut codes = vec![docs::share_code("bsl1", &doc.to_bytes())];
+            if let Ok(code) = doc.to_level_data().to_share_code() {
+                codes.push(code);
+            }
+            for code in codes {
+                assert!(
+                    !sh.model.canvas_import(&code),
+                    "accepted {} for {}×{}",
+                    &code[..4],
+                    doc.w,
+                    doc.h
+                );
+                assert_eq!(sh.model.level_doc(), &original);
+                assert_eq!(sh.model.canvas.saved_slot, Some(0));
+                assert_eq!(sh.model.canvas_undo_len(), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn save_cannot_claim_an_unencodable_or_unknown_map_was_stored() {
+        let mut sh = saved_map_fixture(2);
+        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        let old = sh.model.maps.clone();
+        let mut odd = LevelDoc::empty();
+        odd.w = 300;
+        odd.h = 200;
+        odd.cells = Arc::new(
+            (0..60_000)
+                .map(|i| if i >= 45_000 { 2 } else { 0 })
+                .collect(),
+        );
+        odd.spawns = vec![(60, 149), (240, 149)];
+        let mut alien = old[1].clone();
+        alien.set(0, 0, 255);
+        let mut missing = old[1].clone();
+        missing.set(0, 0, sh.model.catalog().material_count());
+        for draft in [odd, alien, missing] {
+            assert!(draft.validate_tables(&sh.model.catalog().tables).is_empty());
+            assert!(
+                !sh.model
+                    .canvas_import(&docs::share_code("bsl1", &draft.to_bytes()))
+            );
+            for slot in [None, Some(1)] {
+                sh.model.canvas.doc = draft.clone();
+                sh.model.canvas.saved_slot = slot;
+                sh.model.canvas.dirty = true;
+                let effects = sh.model.update(UiAction::Click(ids::BTN_CANVAS_SAVE.id()));
+                assert!(!effects.iter().any(|e| matches!(e, UiEffect::Storage(_))));
+                assert_eq!(sh.model.canvas.saved_slot, slot);
+                assert!(sh.model.canvas.dirty);
+                assert_eq!(sh.model.canvas.doc, draft);
+                assert_eq!(sh.model.maps, old);
+                assert!(
+                    sh.snapshot().nodes[&ids::TOAST_PROFILE_NOTICE.id()]
+                        .label
+                        .contains("No saved map")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn map_code_rejection_preserves_the_running_preview_and_clears_stale_paste() {
+        let mut sh = saved_map_fixture(1);
+        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        let original = sh.model.maps[0].clone();
+        sh.model.canvas.doc = original.clone();
+        sh.act(UiAction::Click(ids::BTN_CANVAS_TEST_PHYSICS.id()));
+        sh.act(UiAction::Click(ids::BTN_CANVAS_IMPORT.id()));
+        let input = ids::INPUT_IMPORT_CODE.id();
+        sh.act(UiAction::Type {
+            id: input.clone(),
+            text: original.to_level_data().to_share_code().unwrap(),
+        });
+        sh.act(UiAction::Type {
+            id: input.clone(),
+            text: " ".repeat(docs::MAX_LEVEL_CODE_BYTES + 1),
+        });
+        let s = sh.snapshot();
+        assert_eq!(s.nodes[&input].value.as_deref(), Some(""));
+        assert!(!s.nodes[&ids::BTN_IMPORT_CONFIRM.id()].enabled);
+        assert!(s.nodes.contains_key(&ids::ERR_CANVAS_IMPORT_FAILED.id()));
+        sh.act(UiAction::Type {
+            id: input,
+            text: "rbl1.0123".into(),
+        });
+        sh.act(UiAction::Click(ids::BTN_IMPORT_CONFIRM.id()));
+        assert_eq!(sh.model.modals(), &[Modal::ImportCode]);
+        assert!(sh.model.canvas.physics);
+        assert_eq!(sh.model.canvas.pre_test.as_ref(), Some(&original));
+        assert_eq!(sh.model.canvas_undo_len(), 0);
+        assert_eq!(sh.reload().model.maps, [original]);
+    }
+
+    #[test]
+    fn map_code_round_trips_live_legacy_and_current_exports_even_during_preview() {
+        let mut sh = saved_map_fixture(1);
+        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        let original = sh.model.maps[0].clone();
+        let legacy = docs::share_code("bsl1", &original.to_bytes());
+        assert!(sh.model.canvas_import(&legacy));
+        sh.act(UiAction::Click(ids::BTN_CANVAS_TEST_PHYSICS.id()));
+        sh.model.canvas.doc.set(0, 0, 1);
+        sh.act(UiAction::Click(ids::BTN_CANVAS_EXPORT.id()));
+        let code = sh.model.share.clone();
+        assert!(code.starts_with("rbl1."));
+        assert_eq!(code, original.to_level_data().to_share_code().unwrap());
+        assert!(sh.model.canvas_import(&code));
+        assert_eq!(sh.model.level_doc(), &original);
+        assert!(!sh.model.canvas.physics);
+        assert!(sh.model.canvas.saved_slot.is_none());
+        assert_eq!(sh.reload().model.maps, [original]);
+        // Exchanging a partial workshop draft is allowed. Only saving
+        // for play needs all spawn and terrain rules to pass.
+        let blank = LevelDoc::empty();
+        assert!(
+            sh.model
+                .canvas_import(&blank.to_level_data().to_share_code().unwrap())
+        );
+        assert_eq!(sh.model.level_doc(), &blank);
+    }
+
+    #[test]
     fn imported_map_has_a_fresh_destination() {
         let mut sh = saved_map_fixture(1);
         let first = sh.model.maps[0].clone();
@@ -1822,13 +2149,91 @@ mod tests {
         sh.act(UiAction::Click(ids::BTN_CANVAS_SAVE.id()));
         let mut third = first.clone();
         third.name = "Imported island".into();
-        assert!(
-            sh.model
-                .canvas_import(&docs::share_code(docs::LEVEL_CODE, &third.to_bytes()))
-        );
+        assert!(sh.model.canvas_import(&docs::share_code(
+            docs::LEGACY_LEVEL_CODE,
+            &third.to_bytes()
+        )));
         sh.act(UiAction::Click(ids::BTN_CANVAS_SAVE.id()));
         assert_eq!(sh.model.maps.len(), 3);
         assert_eq!(sh.reload().model.maps, [first, second, third]);
+    }
+
+    #[test]
+    fn canvas_cache_follows_edits_spawns_history_and_preview_without_copying_the_grid() {
+        let mut sh = saved_map_fixture(1);
+        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        let m = &mut sh.model;
+        m.canvas.doc = m.maps[0].clone();
+        let home = m.canvas_assessment();
+        assert!(home.failures.is_empty());
+        assert_eq!(home.density, m.canvas.doc.density_pct_tables(&m.cat.tables));
+        assert!(Arc::ptr_eq(&home, &m.canvas_assessment()));
+        let shared = Arc::strong_count(&m.canvas.doc.cells);
+        m.view();
+        assert_eq!(Arc::strong_count(&m.canvas.doc.cells), shared);
+        let before = m.canvas.doc.clone();
+        // Equal sums of spawn positions must never disguise a change.
+        m.canvas.doc.spawns[0].1 -= 7;
+        m.canvas.doc.spawns[1].1 += 7;
+        assert!(!home.from.matches(&m.canvas.doc));
+        let shifted = m.canvas_assessment();
+        assert!(!shifted.failures.is_empty());
+        assert_eq!(
+            shifted.failures,
+            m.canvas.doc.validate_tables(&m.cat.tables)
+        );
+        m.push_canvas_undo(before);
+        m.update(UiAction::Click(ids::BTN_CANVAS_UNDO.id()));
+        assert!(m.canvas_assessment().failures.is_empty());
+        m.update(UiAction::Click(ids::BTN_CANVAS_REDO.id()));
+        assert_eq!(m.canvas_assessment().failures, shifted.failures);
+        m.update(UiAction::Click(ids::BTN_CANVAS_UNDO.id()));
+        let fixed = m.canvas_assessment();
+        let (x, y) = m.canvas.doc.spawns[0];
+        let stone = m.cat.mat("Stone").unwrap().0;
+        m.update(UiAction::Click(ids::BTN_CANVAS_TEST_PHYSICS.id()));
+        m.canvas.doc.set(x, y, stone);
+        assert!(Arc::ptr_eq(&m.canvas_assessment(), &fixed));
+        m.update(UiAction::Click(ids::BTN_CANVAS_RESET_BLUEPRINT.id()));
+        assert!(m.canvas_assessment().failures.is_empty());
+        m.canvas.doc.set(x, y, stone);
+        let blocked = m.canvas_assessment();
+        assert!(!blocked.failures.is_empty());
+        assert_eq!(
+            blocked.failures,
+            m.canvas.doc.validate_tables(&m.cat.tables)
+        );
+        let fx = m.update(UiAction::Click(ids::BTN_CANVAS_SAVE.id()));
+        assert!(!fx.iter().any(|e| matches!(e, UiEffect::Storage(_))));
+    }
+
+    #[test]
+    fn canvas_key_changes_on_single_owner_edits_metadata_and_resizes() {
+        let mut d = LevelDoc::empty();
+        let original = d.revision();
+        let inner = d.cells.as_ptr();
+        d.set(11, 17, 2);
+        assert!(!original.matches(&d));
+        assert_eq!(
+            d.cells.as_ptr(),
+            inner,
+            "the pixel buffer can be moved, not copied"
+        );
+        let revision = d.revision();
+        let mut copy = d.clone();
+        assert!(revision.matches(&copy));
+        copy.gravity = 1;
+        assert!(!revision.matches(&copy));
+        copy = d.clone();
+        copy.name.push('2');
+        assert!(!revision.matches(&copy));
+        copy = d.clone();
+        copy.w /= 2;
+        assert!(!revision.matches(&copy));
+        copy = d.clone();
+        copy.set(13, 13, 3);
+        assert!(revision.matches(&d));
+        assert!(!revision.matches(&copy));
     }
 
     #[test]

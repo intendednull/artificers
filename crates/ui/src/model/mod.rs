@@ -119,6 +119,7 @@ pub enum Modal {
     Party,
     Anvil,
     CanvasReplace,
+    CanvasLibrary,
 }
 
 impl Modal {
@@ -138,6 +139,7 @@ impl Modal {
             Modal::Party => ids::MODAL_PARTY,
             Modal::Anvil => ids::MODAL_ANVIL,
             Modal::CanvasReplace => ids::MODAL_CANVAS_REPLACE,
+            Modal::CanvasLibrary => ids::MODAL_CANVAS_LIBRARY,
         }
     }
 
@@ -158,6 +160,7 @@ impl Modal {
             Modal::Party => ids::BTN_PARTY_CLOSE,
             Modal::Anvil => ids::BTN_ANVIL_CANCEL,
             Modal::CanvasReplace => ids::BTN_CANVAS_REPLACE_CANCEL,
+            Modal::CanvasLibrary => ids::BTN_CANVAS_LIBRARY_CANCEL,
         }
     }
 }
@@ -881,6 +884,7 @@ impl UiModel {
             }
             Some(Modal::Anvil) => return self.anvil_click(id),
             Some(Modal::CanvasReplace) => return self.canvas_replace_click(id),
+            Some(Modal::CanvasLibrary) => return self.canvas_library_click(id),
             None => {}
         }
         if s.starts_with("btn.party.") || s.starts_with("toggle.party.") {
@@ -974,6 +978,11 @@ impl UiModel {
                     );
                     return;
                 }
+                if self.import.0 == DocKind::Level && text.len() > docs::MAX_LEVEL_CODE_BYTES {
+                    self.import.1.clear();
+                    self.reject(ids::ERR_CANVAS_IMPORT_FAILED, "This map code is too long.");
+                    return;
+                }
                 if self.import.0 == DocKind::Replay && text.len() > crate::MAX_REPLAY_CODE_BYTES {
                     self.import.1.clear();
                     self.reject(
@@ -996,6 +1005,7 @@ impl UiModel {
             }
             "input.profile.display_name" => self.profile.edit(text),
             "input.craft.book_name" => self.forge_rename(text),
+            "input.canvas.name" => self.rename_canvas(text),
             "input.wardrobe.hex" | "input.wardrobe.epitaph" => self.wardrobe_type(id, text),
             s if s.starts_with("input.party.") => self.party_type(id, text),
             "input.anvil.hex" => self.anvil_type(id, text),
@@ -1563,7 +1573,7 @@ impl UiModel {
                     }),
                     DocKind::Level => self.canvas_import(&text).then_some(()).ok_or((
                         ids::ERR_CANVAS_IMPORT_FAILED,
-                        "Not a valid map code (corrupt payload)",
+                        "Invalid map. Check the code, map size and materials.",
                     )),
                     DocKind::Skin => self.wardrobe_import(&text).then_some(()).ok_or((
                         ids::ERR_WARDROBE_IMPORT_FAILED,
@@ -1725,6 +1735,7 @@ impl UiModel {
                     Modal::Party => self.view_party_modal(&mut v),
                     Modal::Anvil => self.view_anvil(&mut v),
                     Modal::CanvasReplace => self.view_canvas_replace(&mut v),
+                    Modal::CanvasLibrary => self.view_canvas_library(&mut v),
                 }
             }
         }
@@ -2001,6 +2012,11 @@ impl UiModel {
                 "Includes player names, builds, artwork and the arena",
                 format!("{excerpt}… ({} characters)", self.share.len()),
             )
+        } else if self.share.starts_with("rbl1.") {
+            (
+                "Includes the map name, terrain, spawns and settings",
+                self.share.clone(),
+            )
         } else if self.share.starts_with("rbb3.") {
             ("Spellbook with item artwork", self.share.clone())
         } else {
@@ -2059,6 +2075,8 @@ impl UiModel {
                     "Paste a replay code"
                 } else if self.import.0 == DocKind::Spellbook {
                     "Paste a book code or spell link"
+                } else if self.import.0 == DocKind::Level {
+                    "Paste a map code"
                 } else {
                     "Paste a share code"
                 },
@@ -2133,6 +2151,7 @@ fn modal_label(m: Modal) -> &'static str {
         Modal::Party => "Party",
         Modal::Anvil => "Item Anvil — 16×16 Painter",
         Modal::CanvasReplace => "All eight map slots are full",
+        Modal::CanvasLibrary => "Maps",
     }
 }
 

@@ -9,6 +9,10 @@ Owner: PM; every QA unit updates it in its report commit. State as of main `34a8
 
 | Area | Covered by | Notes |
 | :--- | :--- | :--- |
+| Map code round trips | Canvas and LevelDoc tests plus D, Y, MM-2, `--map-slots` | Read earlier exports, write the current level format, maximum-size grid, misplaced and missing cells, unknown material, oversize paste, placeholder spawns, invalid grid alignment and no draft change on rejection. |
+| World Canvas on a phone | Suite Y, G, real gallery, touch model tests | Opt-in editing, validation, tools, materials, stamps, environment, test and reset, slot selection and undo across opened maps. |
+| Map gallery | Suites D and H, real gallery and `--map-slots`, `every_real_arena_has_a_valid_editable_copy_with_a_fresh_destination` | All ten real arenas validate and keep their pixels and spawns across save and reload. Eight saved slots, rename, copy without overwrite, blank, cancelled selection, stale tile and Undo across documents. |
+| World Canvas revision | [Native snapshot check](../perf/2026-12-14-canvas.md), canvas cache tests and D | Weak grid identity, metadata, spawn ordering, history and independent save validation. |
 | Eighth and ninth map | Canvas model tests, D, `ui-walk.mjs --map-slots` | All eight choices, repeated taps, cancel, fresh destination on import, changed target and reload. Model compares documents. Chromium compares all eight preview images. |
 | Projectile halos | [Controlled browser comparison](../perf/2026-12-14-projectiles.md), sprite + actor tests | 1–256 live bodies, first frame, glow bounds, no empty-frame churn, sparse IDs and rematch generation. |
 | Starter openings | `content` example `opening_study` and [the results](starter-review-2026-12-14.md), juice elevation tests | 16,800 sampled casts, ten authored arenas, both directions and idle controls. All 200 held-out trials for each candidate count opponent and self damage separately. |
