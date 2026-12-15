@@ -60,6 +60,18 @@
     {"do": "click", "id": "btn.craft.save_back"},
     {"expect": {"screen": "screen.title"}},
 
+    {"note": "A party stays accessible from World Canvas while the Maps toolbar stays on screen."},
+    {"do": "click", "id": "btn.title.world_canvas"},
+    {"expect": {"nodes": ["btn.party.open", "btn.canvas.library", "btn.canvas.exit"]}},
+    {"do": "click", "id": "btn.canvas.library"},
+    {"do": "click", "id": "btn.canvas.library.cancel"},
+    {"do": "click", "id": "btn.party.open"},
+    {"expect": {"nodes": ["list.party.members", "btn.party.copy_link"]}},
+    {"do": "click", "id": "btn.party.copy_link"},
+    {"do": "click", "id": "btn.party.close"},
+    {"do": "click", "id": "btn.canvas.exit"},
+    {"expect": {"screen": "screen.title", "modals": []}},
+
     {"note": "An open Party must leave both Wardrobe exits visible."},
     {"do": "click", "id": "btn.title.wardrobe"},
     {"expect": {"nodes": ["btn.party.open", "badge.party.code", "btn.party.copy_link", "list.party.members", "btn.wardrobe.cancel", "btn.wardrobe.save_back"]}},

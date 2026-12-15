@@ -18,6 +18,7 @@ pub const MODAL_SETTINGS: FixedId = FixedId("modal.settings");
 pub const MODAL_POST_MATCH: FixedId = FixedId("modal.post_match");
 pub const MODAL_SHARE_CODE: FixedId = FixedId("modal.share_code");
 pub const MODAL_IMPORT_CODE: FixedId = FixedId("modal.import_code");
+pub const MODAL_CANVAS_LIBRARY: FixedId = FixedId("modal.canvas.library");
 pub const MODAL_CANVAS_REPLACE: FixedId = FixedId("modal.canvas.replace");
 pub const MODAL_CONFIRM_DISCARD: FixedId = FixedId("modal.confirm_discard");
 pub const MODAL_CONFIRM_FORFEIT: FixedId = FixedId("modal.confirm_forfeit");
@@ -148,6 +149,19 @@ pub const BTN_CANVAS_REPLACE_SLOT: FamilyId = FamilyId {
     prefix: "btn.canvas.replace.slot",
     suffix: "",
     family: Family::Indexed(0, 8),
+};
+pub const BTN_CANVAS_LIBRARY: FixedId = FixedId("btn.canvas.library");
+pub const TAB_CANVAS_ARENAS: FixedId = FixedId("tab.canvas.arenas");
+pub const TAB_CANVAS_SAVED: FixedId = FixedId("tab.canvas.saved");
+pub const BTN_CANVAS_LIBRARY_NEW: FixedId = FixedId("btn.canvas.library.new");
+pub const BTN_CANVAS_LIBRARY_CANCEL: FixedId = FixedId("btn.canvas.library.cancel");
+pub const BTN_CANVAS_LIBRARY_EDIT: FixedId = FixedId("btn.canvas.library.edit");
+pub const BTN_CANVAS_LIBRARY_COPY: FixedId = FixedId("btn.canvas.library.copy");
+pub const INPUT_CANVAS_NAME: FixedId = FixedId("input.canvas.name");
+pub const BTN_CANVAS_LIBRARY_ITEM: FamilyId = FamilyId {
+    prefix: "btn.canvas.library.item",
+    suffix: "",
+    family: Family::Indexed(0, 10),
 };
 pub const BTN_CANVAS_SAVE: FixedId = FixedId("btn.canvas.save");
 pub const BTN_CANVAS_EXPORT: FixedId = FixedId("btn.canvas.export");
@@ -578,6 +592,7 @@ pub const FIXED: &[FixedId] = &[
     MODAL_POST_MATCH,
     MODAL_SHARE_CODE,
     MODAL_IMPORT_CODE,
+    MODAL_CANVAS_LIBRARY,
     MODAL_CANVAS_REPLACE,
     MODAL_CONFIRM_DISCARD,
     MODAL_CONFIRM_FORFEIT,
@@ -702,6 +717,14 @@ pub const FIXED: &[FixedId] = &[
     SELECT_CANVAS_WIND,
     BTN_CANVAS_REPLACE_CONFIRM,
     BTN_CANVAS_REPLACE_CANCEL,
+    BTN_CANVAS_LIBRARY,
+    TAB_CANVAS_ARENAS,
+    TAB_CANVAS_SAVED,
+    BTN_CANVAS_LIBRARY_NEW,
+    BTN_CANVAS_LIBRARY_CANCEL,
+    BTN_CANVAS_LIBRARY_EDIT,
+    BTN_CANVAS_LIBRARY_COPY,
+    INPUT_CANVAS_NAME,
     BTN_CANVAS_SAVE,
     BTN_CANVAS_EXPORT,
     BTN_CANVAS_IMPORT,
@@ -897,6 +920,7 @@ pub const FIXED: &[FixedId] = &[
 /// Every id family, for coverage (UI-2) and lookup.
 pub const FAMILIES: &[FamilyId] = &[
     BTN_CANVAS_REPLACE_SLOT,
+    BTN_CANVAS_LIBRARY_ITEM,
     BTN_LOBBY_TEAM,
     SELECT_LOBBY_SPELLBOOK,
     BADGE_LOBBY_READY,

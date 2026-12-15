@@ -258,6 +258,7 @@ const CANVAS: ScreenLayout = ScreenLayout {
         ),
     ],
     rules: &[
+        p("btn.canvas.library", "top"),
         p("btn.canvas.undo", "top"),
         p("btn.canvas.redo", "top"),
         p("toggle.canvas.mirror_x", "top"),
@@ -273,6 +274,7 @@ const CANVAS: ScreenLayout = ScreenLayout {
         p("palette.canvas.mat.", "palette"),
         p("canvas.canvas.level", "canvas"),
         p("err.canvas.", "errors"),
+        p("input.canvas.name", "drawer"),
         p("stamp.canvas.prefab.", "drawer"),
         p("select.canvas.", "drawer"),
         p("btn.canvas.save", "drawer"),

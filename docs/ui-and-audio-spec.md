@@ -325,6 +325,17 @@ The [seven-spell workshop](rune-redesign.md) puts starter and custom books on th
 ### 3.6 Screen 4 — `screen.world_canvas` (World Canvas Level Painter)
 **Visual Layout (`Scope::Desktop` interior controls):** Central editable pixel canvas (`S 512×288`, `M 768×432`, `L 1024×576`, or custom sizes with live suggested-player readout) with pan/zoom. Left rail: Brush tools (`tool.canvas.pencil`, `line`, `fill`, `spray`, `eraser`, `spawn`, `slider.canvas.brush_size`, `toggle.canvas.mirror_x`) + Material Palette (`palette.canvas.mat.<1..27>`). Top bar: Undo/Redo (`btn.canvas.undo`/`redo`), **Live Physics (`btn.canvas.test_physics`, `Space`)**, **Reset Blueprint (`btn.canvas.reset_blueprint`, `Shift+R`)**, `badge.canvas.validator` (`Spawns 2–6`, `16×22` clearance, safe footing, `12–72%` density). Right drawer: Prefab Stamps (`stamp.canvas.prefab.<name>`), Theme/Gravity/Wind (`select.canvas.theme/gravity/wind`), `btn.canvas.save`, `btn.canvas.export` (`rbl1.<hex>` or PNG Map Cartridge), `btn.canvas.import` (`err.canvas.import_failed`), `btn.canvas.exit` (`Esc`).
 
+`btn.canvas.library` opens `modal.canvas.library`. Choose `tab.canvas.arenas` or
+`tab.canvas.saved`. Select a thumbnail (`btn.canvas.library.item.<idx>`) to see
+its full name, dimensions and spawn count. `btn.canvas.library.copy` opens a
+new draft without a slot. Only saved maps have `btn.canvas.library.edit`,
+which preserves the selected slot for the next explicit save.
+`btn.canvas.library.new` starts blank. Escape or `btn.canvas.library.cancel`
+keeps the current draft. Undo across a document boundary restores the
+blueprint without a save destination. `input.canvas.name` edits the title
+(up to 32 characters) used for exports and hosted maps. The Party button
+opens the full roster and invite panel from the Canvas toolbar.
+
 On touch devices `panel.mobile.editor_gate` shows the desktop notice for World Canvas and a view-only, turnable portrait for Wardrobe. From the portrait, `btn.wardrobe.edit` opens a dedicated touch grid. Back from the preview has no save or equip side effects.
 
 ---

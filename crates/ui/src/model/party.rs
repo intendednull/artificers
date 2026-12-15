@@ -687,9 +687,12 @@ impl UiModel {
                         .tip("Open Party panel to manage members, leader & invite link"),
                 );
                 // Show the inline banner card (member presence badges + monospace code + Copy Invite)
-                // on Title (Desktop & CompactTouch) and on Lobby / Creative screens (Desktop).
+                // on Title and on desktop stations with a dedicated region. The
+                // Canvas toolbar and paired trials keep the Party button and its panel.
                 let show_inline_banner = self.screen == Screen::Title
-                    || (self.layout == LayoutMode::Desktop && self.combo().is_none());
+                    || (self.layout == LayoutMode::Desktop
+                        && self.screen != Screen::WorldCanvas
+                        && self.combo().is_none());
                 if show_inline_banner {
                     v.put(
                         ids::LIST_PARTY_MEMBERS,

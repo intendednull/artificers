@@ -190,6 +190,47 @@ mod tests {
     }
 
     #[test]
+    fn every_real_arena_has_a_valid_editable_copy_with_a_fresh_destination() {
+        use ui::{UiAction, ids, shell::HeadlessShell};
+        let cat = crate::play::real_catalog();
+        let mut sh = HeadlessShell::with_catalog(cat.clone());
+        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        sh.act(UiAction::Click(ids::BTN_CANVAS_LIBRARY.id()));
+        let mut shelf = Shelf::default();
+        let mut images = Assets::<Image>::default();
+        let mut fonts = Assets::<Font>::default();
+        let theme = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
+        assert!(shelf.update(&sh.model, &sh.snapshot(), &theme, &mut images));
+        assert!(!shelf.update(&sh.model, &sh.snapshot(), &theme, &mut images));
+        assert_eq!(sh.model.canvas_shelf().len(), cat.arenas.len());
+        for (i, (name, doc)) in cat.arenas.iter().enumerate() {
+            assert!(shelf.get(i).is_some());
+            let mut sh = HeadlessShell::with_catalog(cat.clone());
+            sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+            sh.act(UiAction::Click(ids::BTN_CANVAS_LIBRARY.id()));
+            sh.act(UiAction::Click(
+                ids::BTN_CANVAS_LIBRARY_ITEM.at(i as u16).unwrap(),
+            ));
+            sh.act(UiAction::Click(ids::BTN_CANVAS_LIBRARY_COPY.id()));
+            sh.act(UiAction::Click(ids::BTN_CANVAS_SAVE.id()));
+            let maps = sh.model.saved_maps();
+            assert_eq!(
+                maps.len(),
+                1,
+                "{name} {:?}",
+                doc.validate_tables(&cat.tables)
+            );
+            assert_eq!(maps[0].cells, doc.cells);
+            assert_eq!(maps[0].spawns, doc.spawns);
+            assert!(maps[0].name.starts_with("Copy of "));
+            assert_eq!(sh.reload().model.saved_maps(), maps);
+        }
+        sh.act(UiAction::Click(ids::BTN_CANVAS_LIBRARY_CANCEL.id()));
+        shelf.update(&sh.model, &sh.snapshot(), &theme, &mut images);
+        assert!(shelf.get(0).is_none());
+    }
+
+    #[test]
     fn a_map_switch_repaints_once_and_unknown_maps_clear_the_preview() {
         use ui::{UiAction, ids, shell::HeadlessShell};
         let cat = crate::play::real_catalog();
@@ -285,8 +326,8 @@ mod tests {
     }
 }
 
-/// Small copies of the actual saved maps. Keep them alive only while the
-/// player is choosing a replacement. An eight-map gallery uses about 1 MiB.
+/// Thumbnails of the open shelf only. At most ten 240×135 images,
+/// about 1.24 MiB. The full-resolution cells stay shared with the model.
 #[derive(Default)]
 pub(super) struct Shelf {
     docs: Vec<LevelDoc>,
@@ -303,13 +344,15 @@ impl Shelf {
         theme: &Theme,
         images: &mut Assets<Image>,
     ) -> bool {
-        if !snap.nodes.contains_key(&ui::ids::MODAL_CANVAS_REPLACE.id()) {
+        if !snap.nodes.contains_key(&ui::ids::MODAL_CANVAS_REPLACE.id())
+            && !snap.nodes.contains_key(&ui::ids::MODAL_CANVAS_LIBRARY.id())
+        {
             self.docs.clear();
             self.images.clear();
             return false;
         }
-        let docs = model.saved_maps();
-        if self.docs == docs {
+        let docs = model.canvas_shelf();
+        if self.docs.iter().eq(docs.iter().copied()) {
             return false;
         }
         let palette: Vec<_> = model
@@ -321,7 +364,7 @@ impl Shelf {
             .collect();
         self.docs.clear();
         self.images.clear();
-        for doc in docs.iter().take(8) {
+        for doc in docs {
             let mut small = Vec::with_capacity(WIDTH * HEIGHT);
             if let Some(pixels) = terrain(doc, &palette) {
                 for row in pixels.chunks_exact(WIDTH * 4).step_by(2) {

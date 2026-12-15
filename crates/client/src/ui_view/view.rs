@@ -312,6 +312,8 @@ pub fn structure_key(
                 id.as_str(),
                 "readout.combo.rule" | "panel.lobby.arena" | "readout.lobby.opening"
             )
+            || id.as_str().starts_with("btn.canvas.library.")
+            || id.as_str().starts_with("btn.canvas.replace.slot.")
             || id.as_str().starts_with("select.lobby.spellbook.")
             || id.as_str().starts_with("btn.lobby.team.")
         {
@@ -4947,7 +4949,9 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
         LAYER_MODAL,
     ))
     .with_children(|scrim| {
-        if modal == &ui::ids::MODAL_CANVAS_REPLACE.id() {
+        if modal == &ui::ids::MODAL_CANVAS_REPLACE.id()
+            || modal == &ui::ids::MODAL_CANVAS_LIBRARY.id()
+        {
             map_slots::render(scrim, ctx, snap);
             return;
         }

@@ -1041,6 +1041,53 @@ if (!mobile && !relay && files.some((f) => basename(f) === 'suite_d_world_canvas
   }
   results.push({ suite: 'mm2_long_share_modal', pass: !mm2Failure, failure: mm2Failure });
 }
+// The stub catalog has placeholder terrain. Confirm all starter tiles
+// using the shipped maps and actual pointer input as well.
+if (!relay && files.some(f => basename(f) === 'suite_d_world_canvas.json')) {
+  const started = Date.now();
+  let failure = null;
+  try {
+    await ui('cmd', {reset:{relay_down:false, real:true, layout: mobile ? 'compact_touch' : 'desktop'}});
+    await ui('cmd', {manual_clock:true});
+    await synced();
+    const hit = async id => {
+      await runStep({do:'click',id});
+      const snapshot = await ui('snapshot');
+      checkLayout(snapshot);
+      return snapshot;
+    };
+    await hit('btn.title.world_canvas');
+    let gallery = await hit('btn.canvas.library');
+    const tiles = Object.keys(gallery.nodes).filter(id => id.startsWith('btn.canvas.library.item.'));
+    if (tiles.length !== 10) throw Error('Expected ten starter arenas, saw '+tiles.length);
+    for (const id of tiles) {
+      gallery = await hit(id);
+      if (!gallery.nodes[id]?.selected || !gallery.nodes['btn.canvas.library.copy']?.enabled ||
+          gallery.nodes['btn.canvas.library.edit']) throw Error('Starter selection was not copy-only at '+id);
+    }
+    if (shotDir) {
+      const {data} = await send('Page.captureScreenshot',{format:'png'});
+      await mkdir(shotDir,{recursive:true});
+      await writeFile(join(shotDir, 'canvas-library-'+W+'x'+H+'.png'), Buffer.from(data,'base64'));
+    }
+    const title = gallery.nodes[tiles.at(-1)].value;
+    const copy = await hit('btn.canvas.library.copy');
+    if (copy.nodes['input.canvas.name']?.value !== ('Copy of '+title).slice(0,32)
+        || copy.nodes['btn.canvas.save']?.label !== 'Save') throw Error('Wrong source or destination on the last arena');
+    await hit('btn.canvas.exit');
+    const home = await hit('btn.discard.confirm');
+    if (home.active_screen !== 'screen.title') throw Error('Could not discard the copy');
+    const missed=(await ui('coverage')).unactivated.filter(id=>tiles.includes(id));
+    if (missed.length) throw Error('Unactivated map tiles '+missed.join(', '));
+    console.log('pass World Canvas library (10 starter thumbnails, explicit copy and discard, '+((Date.now()-started)/1000).toFixed(1)+'s)');
+  } catch (e) {
+    failed++;
+    failure=e.message;
+    console.log('FAIL World Canvas library: '+failure);
+  }
+  results.push({suite:'world_canvas_library', pass: !failure, failure});
+}
+
 // UI-2 in the shipped catalog. A card entering the viewport is not an
 // activation. Place it, check the selected slot, then remove it with one tap.
 // This also catches mismatches between the rendered grid and scroll hitboxes.

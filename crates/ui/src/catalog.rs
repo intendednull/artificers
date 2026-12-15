@@ -345,10 +345,18 @@ impl Catalog {
             "Gallows Bridges",
             "Frozen Caldera",
             "Gaslamp Spires",
+            "Acid Catacombs",
+            "Crystal Conduit",
+            "Powder Mill",
+            "Skyforge Aqueducts",
         ]
         .iter()
         .enumerate()
-        .map(|(i, n)| ((*n).to_owned(), LevelDoc::starter(stone, i as u8)))
+        .map(|(i, n)| {
+            let mut doc = LevelDoc::starter(stone, i as u8);
+            doc.name = (*n).to_owned();
+            (doc.name.clone(), doc)
+        })
         .collect();
         let skins = crate::docs::SKIN_PRESETS
             .iter()

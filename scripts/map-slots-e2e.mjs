@@ -123,4 +123,47 @@ export async function mapSlots({pageUrl,send,evaluate,ui,synced,runStep,checkLay
   await press('btn.canvas.exit');
   await press('btn.discard.confirm');
   require((await state()).active_screen==='screen.title','Draft failed to close');
+
+  // Reopen one of the eight saved maps by its thumbnail. Give it a new
+  // title, reload, then check that a copy and a starter each ask for a
+  // destination. Opening or cancelling either must never change the shelf.
+  const maps='btn.canvas.library', tile=maps+'.item.', title='input.canvas.name';
+  const openShelf=async()=>{
+    await press(maps);
+    return press('tab.canvas.saved');
+  };
+  const savedNames=nodes=>Array.from({length:8},(_,i)=>nodes[tile+i]?.value);
+  await press('btn.title.world_canvas');
+  const names=savedNames(await openShelf());
+  require(names.length===8 && names.every(Boolean),'Missing saved thumbnail');
+  await press(tile+6);
+  await checkpoint('library');
+  let opened=await press(maps+'.edit');
+  require(opened[save]?.label==='Save map 7' && opened[title]?.value===names[6], 'Edit lost map 7');
+  names[6]='Northlight Observatory';
+  await runStep({do:'type',id:title,text:names[6]});
+  await press(save);
+  await press('btn.canvas.exit');
+  await sleep(600);
+  await reload();
+  await press('btn.title.world_canvas');
+  require(JSON.stringify(savedNames(await openShelf()))===JSON.stringify(names),'Rename changed other maps');
+  await press(tile+6);
+  opened=await press(maps+'.copy');
+  require(opened[save]?.label==='Save' && opened[title]?.value==='Copy of '+names[6], 'Copy still bound to map 7');
+  require((await press(save))[confirm]?.enabled===false,'Saved copy skipped destination choice');
+  await press(cancel);
+  await press(maps);
+  const picked=await press(tile+9);
+  require(picked[tile+9]?.selected && !picked[maps+'.edit'],'Starter can be edited directly');
+  await checkpoint('starter');
+  opened=await press(maps+'.copy');
+  require(opened[title]?.value==='Copy of '+picked[tile+9].value,'Copied the wrong starter');
+  require((await press(save))[confirm]?.enabled===false,'Starter overwrote a stored map');
+  await press(cancel);
+  require(JSON.stringify(savedNames(await openShelf()))===JSON.stringify(names),'Opening a copy changed a saved entry');
+  await press(maps+'.cancel');
+  await press('btn.canvas.exit');
+  await press('btn.discard.confirm');
+  require((await state()).active_screen==='screen.title','Edited map failed to close');
 }
