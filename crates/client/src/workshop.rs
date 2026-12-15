@@ -3,7 +3,11 @@
 //! the server publishes it in the current membership's authoritative State.
 use crate::hub_session::{HubConfig, HubEvent, HubLoadout, HubSession};
 use crate::party::{self, WorkshopTicket};
-use crate::relay_link::{Endpoint, HttpEndpoint};
+use crate::relay_link::Endpoint;
+#[cfg(any(not(test), target_arch = "wasm32"))]
+use crate::relay_link::HttpEndpoint;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use coordinator_tests::Allocator as HttpEndpoint;
 use net::Failure;
 use proto::{ActivityKind, ErrorCode, RoomCode};
 use sim::{SeatId, Sim, SimEvent, TickInput, TurnView};
@@ -471,6 +475,9 @@ pub(crate) fn local_turn(t: &mut TurnView, actors: &[sim::ArtificerView], seat: 
             .map(|a| a.id)
     });
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod coordinator_tests;
 
 #[cfg(test)]
 mod tests {
