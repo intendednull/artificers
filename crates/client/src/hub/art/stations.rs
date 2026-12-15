@@ -1,3 +1,5 @@
+//! Living brass for the Artificers' Lab. Original first-party pixel art by
+//! GPT-6 Codex over GPT-6.3 Astra's station sprites, MIT OR Apache-2.0.
 use super::*;
 
 /// Frames loop every eight steps. Align the bottom center to the station's foot.
@@ -19,6 +21,43 @@ pub fn station(id: &str, frame: u8) -> (u32, u32, Vec<u8>) {
 
 const BOB: [i32; 8] = [0, 1, 1, 1, 0, -1, -1, -1];
 const PULSE: [i32; 8] = [0, 1, 3, 5, 6, 5, 3, 1];
+
+// A knot-to-tip brush for the cast roots. Each knot gives the distance from
+// the tool's axis, the row and a radius. Lay the whole silhouette down before
+// its inner faces so the grain can run continuously through a bend.
+fn bough(c: &mut Canvas, axis: i32, dir: i32, knots: &[(i32, i32, i32)]) {
+    for (dx, dy, dr, col) in [
+        (0, 0, 1, INK),
+        (0, 0, 0, 0x392535),
+        (0, -1, -1, 0x815044),
+        (-1, 0, -1, 0x573543),
+        (-1, -1, -2, 0xad6946),
+    ] {
+        for pair in knots.windows(2) {
+            let (x, y, r) = pair[0];
+            let (u, v, s) = pair[1];
+            let n = (u - x).abs().max((v - y).abs()).max(1);
+            for k in 0..=n {
+                let at = |a, b| (a * (n - k) + b * k + n / 2) / n;
+                let a = axis + dir * (at(x, u) + dx);
+                let b = at(y, v) + dy;
+                let width = at(r, s) + dr;
+                if width > 0 {
+                    c.oval(a, b, width, width, col);
+                } else if width == 0 {
+                    c.dot(a, b, col);
+                }
+            }
+        }
+    }
+}
+
+fn vein(c: &mut Canvas, axis: i32, dir: i32, points: &[(i32, i32)], col: Rgb) {
+    for pair in points.windows(2) {
+        let [(x, y), (u, v)] = [pair[0], pair[1]];
+        c.line(axis + dir * x, y, axis + dir * u, v, col);
+    }
+}
 
 /// A two-tone bevel, with a single glint on the upper left of the setting.
 fn bezel(c: &mut Canvas, x: i32, y: i32, r: i32, stone: Rgb) {
@@ -56,7 +95,7 @@ fn simulator(c: &mut Canvas, f: usize) {
     let heart = mix(CYAN, ICE, PULSE[f], 8);
     let (x, y) = (46, 42);
     c.glow(x, y, 45, 0x27dabd, 90);
-    // A nested bronze armature and a vortex of three coiling streams.
+    // A hammered rim and three slow streams behind the suspended crystal.
     for v in -36..=36 {
         for u in -36..=36 {
             let r2: i32 = u * u + v * v;
@@ -73,7 +112,7 @@ fn simulator(c: &mut Canvas, f: usize) {
                         32..=80 => 0x138088,
                         _ => mist,
                     };
-                    mix(mist, wave, r, 52)
+                    mix(mist, wave, r, 78)
                 }
                 48..=49 => 0x009ca9,
                 50..=51 => CYAN,
@@ -82,17 +121,12 @@ fn simulator(c: &mut Canvas, f: usize) {
                 56..=57 => 0x125567,
                 58..=59 => 0x132038,
                 60..=61 => face,
-                62..=66 if a % 16 < 2 => INK,
-                62..=66 if a % 16 == 3 => 0x949183,
-                62..=66 => mix(IRON, STEEL, 36 - v, 76),
-                67..=68 => face,
-                69..=70 => {
-                    if a % 64 < 20 {
-                        GOLD
-                    } else {
-                        COPPER
-                    }
-                }
+                62..=64 if a % 32 < 2 => 0x724037,
+                62..=64 => mix(0x242133, 0x395154, 36 - v, 82),
+                65 => INK,
+                66..=68 => mix(RUST, 0x946044, 36 - v, 65),
+                69..=70 if a % 32 < 2 => RUST,
+                69..=70 => mix(face, GOLD, (-v - 12).max(0), 34),
                 71..=73 => INK,
                 _ => continue,
             };
@@ -108,48 +142,42 @@ fn simulator(c: &mut Canvas, f: usize) {
         }
     }
     for dir in [-1, 1] {
-        let col = x + dir * 34;
-        // Braced blackstone uprights, inset bronze faces, slender current bars.
-        for j in 0..48 {
-            let w = match j {
-                0..=9 => j / 2,
-                10..=36 => 4,
-                _ => 5,
-            };
-            let dx = col + dir * (6 - j / 4).max(0);
-            c.rect(dx - w, 27 + j, 2 * w + 1, 1, INK);
-            if w > 1 {
-                c.rect(dx - w + 1, 27 + j, 2 * w - 1, 1, IRON);
-                c.dot(
-                    dx - dir * (w - 1),
-                    27 + j,
-                    if j < 17 { GOLD } else { COPPER },
-                );
-                c.dot(dx + dir * (w - 1), 27 + j, STEEL);
-            }
-        }
-        c.rect(col - 1, 52, 3, 13, 0x104452);
-        c.rect(col, 52, 1, 13, CYAN);
-        c.rect(col, 63 - phase, 1, 2, ICE);
-        c.rect(col - 5, 66, 11, 4, INK);
-        c.rect(col - 4, 66, 9, 1, BRASS);
-        c.rect(col - 4, 67, 9, 2, RUST);
-        bezel(c, col, 46, 6, heart);
-        bezel(c, x + dir * 22, 19, 5, CYAN);
-        c.path(
+        // Small antler above the rim and a longer buttress behind the stairs.
+        bough(
+            c,
+            x,
+            dir,
             &[
-                (x + dir * 24, 14),
-                (x + dir * 28, 11),
-                (x + dir * 29, 17),
-                (x + dir * 26, 22),
+                (31, 27, 2),
+                (29, 22, 2),
+                (30, 17, 1),
+                (29, 14, 1),
+                (25, 11, 0),
+                (24, 8, 0),
             ],
-            BRASS,
         );
-        c.glow(col, 46, 9, CYAN, 62);
-        c.glow(x + dir * 22, 19, 8, CYAN, 55);
-        // Threshold brackets.
-        step(c, col, 71, 7, BRASS);
-        step(c, col, 75, 9, STEEL);
+        vein(c, x, dir, &[(29, 18), (29, 15), (25, 11), (24, 8)], BRASS);
+        bough(
+            c,
+            x,
+            dir,
+            &[
+                (33, 50, 3),
+                (31, 60, 4),
+                (32, 69, 3),
+                (36, 73, 3),
+                (39, 79, 2),
+                (45, 84, 0),
+            ],
+        );
+        vein(
+            c,
+            x,
+            dir,
+            &[(30, 63), (31, 68), (35, 73), (36, 76)],
+            0x855436,
+        );
+        vein(c, x, dir, &[(34, 75), (38, 80), (44, 84)], 0x77503e);
     }
     // Crown, luminous keystone and suspended cut crystal inside the portal.
     c.rect(x - 7, 7, 15, 6, INK);
@@ -174,54 +202,120 @@ fn simulator(c: &mut Canvas, f: usize) {
         c.rect(x - w, 63 + i * 3, w * 2 + 1, 3, 0x13334b);
         c.rect(x - w, 63 + i * 3, w * 2 + 1, 1, 0x42cfc8);
     }
-    step(c, x, 74, 24, CYAN);
-    step(c, x, 78, 40, BRASS);
-    step(c, x, 82, 44, 0x848194);
-    c.rect(x - 22, 78, 45, 1, 0x58e8de);
-    c.rect(x - 25, 82, 51, 1, 0x369b9e);
+    step(c, x, 74, 25, 0x499696);
+    step(c, x, 78, 32, 0x6c777b);
+    step(c, x, 82, 38, 0x828099);
+    c.rect(x - 20, 78, 41, 1, 0x58e8de);
+    c.rect(x - 23, 82, 47, 1, 0x369b9e);
     c.glow(x, 73, 12, CYAN, 68);
+    // Paired shoots catch the rim like fingers, with a narrow seam of
+    // reflected amber light where they meet over the plinth.
+    for d in [-1, 1] {
+        bough(
+            c,
+            x,
+            d,
+            &[
+                (21, 66, 2),
+                (21, 61, 2),
+                (18, 56, 1),
+                (18, 53, 1),
+                (20, 51, 0),
+            ],
+        );
+        vein(c, x, d, &[(17, 56), (17, 53), (20, 51)], 0xdca965);
+        bough(
+            c,
+            x,
+            d,
+            &[
+                (0, 84, 3),
+                (2, 77, 3),
+                (7, 73, 3),
+                (16, 70, 3),
+                (22, 65, 3),
+                (26, 60, 3),
+                (33, 56, 3),
+                (36, 50, 3),
+                (35, 44, 2),
+                (37, 40, 2),
+                (41, 37, 2),
+                (42, 33, 1),
+                (40, 29, 0),
+                (38, 28, 0),
+            ],
+        );
+        vein(
+            c,
+            x,
+            d,
+            &[(35, 46), (35, 42), (38, 39), (41, 37), (42, 34)],
+            0x9c6143,
+        );
+        vein(c, x, d, &[(36, 41), (39, 38), (41, 37)], 0xe0a05a);
+        vein(c, x, d, &[(42, 33), (40, 29), (38, 28)], 0xdfac6a);
+        vein(
+            c,
+            x,
+            d,
+            &[(22, 64), (26, 59), (31, 56), (34, 52), (34, 48)],
+            0x8e5944,
+        );
+        vein(c, x, d, &[(24, 61), (26, 59), (29, 57)], 0xdd9b55);
+        vein(c, x, d, &[(33, 53), (34, 50), (34, 47)], 0x669188);
+        bough(c, x, d, &[(1, 82, 2), (7, 82, 2), (13, 85, 0), (19, 85, 0)]);
+    }
+    for d in [-1, 1] {
+        vein(
+            c,
+            x,
+            d,
+            &[(0, 83), (0, 78), (4, 73), (10, 70), (15, 69), (19, 66)],
+            0xc67532,
+        );
+        vein(
+            c,
+            x,
+            d,
+            &[(0, 84), (1, 78), (5, 74), (10, 72), (13, 71)],
+            0xffc35a,
+        );
+        vein(c, x, d, &[(0, 83), (4, 81), (8, 82), (11, 84)], 0x9c5b3e);
+    }
+    c.glow(x, 80, 11, 0xf99129, 99);
+    c.rect(x, 78, 1, 5, GOLD);
+    c.dot(x, 79, 0xfff5bd);
 }
-
 fn mirror(c: &mut Canvas, f: usize) {
     let lilac = mix(0xc28bff, 0xffedfe, PULSE[f], 10);
     let (x, y) = (28, 31);
     c.glow(x, y, 28, 0x9a59ff, 119);
-    // The mirror tilts on a pair of ornate pivot screws.
-    for dir in [-1, 1] {
-        let u = x + dir * 20;
-        for j in 0..31 {
-            let dx = u - dir * (j.min(30 - j) / 3);
-            c.rect(dx - 2, y + j, 5, 1, INK);
-            c.rect(dx - 1, y + j, 3, 1, COPPER);
-            c.dot(
-                dx - dir,
-                y + j,
-                if (11..18).contains(&j) { BRASS } else { GOLD },
-            );
-        }
-        c.rect(u - 4, 59, 9, 4, INK);
-        c.rect(u - 3, 59, 7, 1, BRASS);
-        c.rect(u - 2, 60, 5, 2, RUST);
-        c.rect(u - 1, 22, 3, 10, COPPER);
-        c.jewel(u, 21, 3, INK);
-        c.jewel(u, 21, 2, lilac);
-        c.path(
+    // Two fine shoots, tipped in gold, rise behind the pivot stones.
+    for d in [-1, 1] {
+        bough(
+            c,
+            x,
+            d,
             &[
-                (u, 37),
-                (u + dir * 5, 43),
-                (u + dir * 4, 48),
-                (u + dir * 2, 48),
+                (19, 35, 2),
+                (22, 29, 1),
+                (21, 25, 1),
+                (22, 21, 0),
+                (20, 16, 0),
             ],
-            BRASS,
         );
-        c.path(&[(x, 13), (x + dir * 14, 6), (x + dir * 12, 14)], BRASS);
+        vein(c, x, d, &[(22, 28), (21, 25), (22, 21), (20, 16)], 0xc38352);
+        vein(c, x, d, &[(15, 19), (13, 13), (14, 9), (13, 7)], INK);
+        vein(c, x, d, &[(15, 18), (14, 13), (15, 9), (14, 7)], 0xbb7447);
     }
-    c.rect(24, 50, 9, 12, INK);
-    c.rect(26, 51, 5, 12, COPPER);
-    c.rect(27, 52, 2, 11, GOLD);
-    for v in -25..=25 {
-        for u in -18..=18 {
-            let radius: i32 = u * u * 4 + v * v * 2;
+    step(c, x, 63, 21, BRASS);
+    c.rect(x - 10, 63, 21, 1, lilac);
+    c.rect(x - 8, 61, 17, 2, 0x513665);
+    c.glow(x, 60, 12, 0xb376ff, 87);
+    for v in -25_i32..=25 {
+        for u in -18_i32..=18 {
+            // Longer lower point where the glass is cradled by the roots.
+            let radius: i32 = u * u * 4 + v * v * 3 / 2 + u.abs() * (v - 9).max(0) * 3;
             let r = radius.isqrt();
             let angle = turn(u * 3, v * 2);
             let col = match r {
@@ -237,29 +331,69 @@ fn mirror(c: &mut Canvas, f: usize) {
                 27..=28 => lilac,
                 29 => 0x4f305e,
                 30..=31 => COPPER,
-                32..=33 if angle % 16 == 0 => GOLD,
+                32..=33 if angle % 32 == 0 => BRASS,
                 32..=33 => mix(RUST, BRASS, 20 - u - v, 41),
-                34 => GOLD,
+                34 => mix(COPPER, GOLD, 22 - v, 38),
                 35..=36 => INK,
                 _ => continue,
             };
             c.dot(x + u, y + v, col);
         }
     }
-    for dir in [-1, 1] {
-        bezel(c, x + dir * 19, y, 5, lilac);
-        c.path(
+    for d in [-1, 1] {
+        // A spreading foot behind each shoulder, a hook inside the glass.
+        bough(
+            c,
+            x,
+            d,
             &[
-                (x + dir * 8, 51),
-                (x + dir * 12, 55),
-                (x + dir * 10, 58),
-                (x + dir * 8, 57),
+                (14, 48, 2),
+                (15, 55, 3),
+                (19, 59, 3),
+                (22, 63, 2),
+                (27, 66, 0),
             ],
-            BRASS,
         );
+        vein(c, x, d, &[(16, 54), (18, 57), (21, 60), (22, 62)], 0x97583e);
+        bough(c, x, d, &[(7, 55, 2), (9, 50, 1), (10, 46, 1), (9, 43, 0)]);
+        vein(c, x, d, &[(8, 51), (10, 46), (9, 43)], 0xca874c);
+        bough(
+            c,
+            x,
+            d,
+            &[
+                (16, 66, 0),
+                (14, 63, 2),
+                (8, 60, 2),
+                (7, 56, 3),
+                (10, 52, 3),
+                (18, 48, 3),
+                (22, 45, 2),
+                (23, 41, 1),
+                (20, 36, 1),
+                (19, 32, 1),
+            ],
+        );
+        vein(
+            c,
+            x,
+            d,
+            &[(6, 55), (9, 51), (16, 48), (20, 45), (21, 42)],
+            0xb86c42,
+        );
+        vein(c, x, d, &[(9, 59), (13, 62), (16, 63)], 0xab6748);
+        vein(c, x, d, &[(7, 54), (10, 51), (12, 50)], 0xf0ad5b);
+        vein(c, x, d, &[(22, 44), (23, 41), (21, 38)], 0xbb764f);
+        vein(c, x, d, &[(10, 57), (14, 60), (17, 60)], 0x3c2632);
+        bezel(c, x + d * 19, y, 4, lilac);
     }
+    // A thread on the shadowed foot and two hairline offshoots.
+    c.path(&[(1, 65), (5, 62), (7, 59), (10, 58), (12, 55)], 0xab7239);
+    c.path(&[(6, 61), (5, 58), (6, 56)], 0x82552e);
+    c.path(&[(8, 59), (12, 58), (14, 56)], 0x835736);
+    c.dot(5, 61, 0xc49049);
     bezel(c, x, 8, 8, lilac);
-    bezel(c, x, 55, 5, lilac);
+    bezel(c, x, 56, 5, lilac);
     c.glow(x, y, 13, 0xe7b7ff, 73);
     c.glint(x + 5, y - 7, 2, 0xfff4ff);
     c.glint(x - 6, y + 8, 1, 0xffdcfc);
@@ -274,22 +408,22 @@ fn mirror(c: &mut Canvas, f: usize) {
         (9, -7),
     ][f];
     c.glint(x + sparkle.0, y + sparkle.1, 1, ICE);
-    step(c, x, 63, 24, BRASS);
-    c.rect(x - 9, 63, 19, 1, lilac);
 }
 
 fn anvil(c: &mut Canvas, f: usize) {
     let hot = mix(0xff902c, 0xffec9c, PULSE[f], 7);
     c.glow(31, 26, 31, 0xff5625, 90);
-    step(c, 32, 54, 25, BRASS);
-    // Bank of coals under the iron feet.
-    c.rect(11, 41, 43, 13, INK);
-    c.rect(12, 42, 41, 10, RUST);
-    c.rect(13, 42, 39, 1, COPPER);
+    step(c, 32, 54, 21, 0xb47747);
+    // A cast iron firebox encased in two heavy pieces of reclaimed timber.
+    c.rect(11, 41, 43, 14, INK);
+    c.rect(12, 42, 41, 11, 0x4c2531);
+    c.rect(13, 42, 39, 1, 0x8c4835);
+    c.rect(14, 52, 37, 1, 0x774036);
+    c.rect(18, 53, 29, 1, 0xc0713a);
     for j in 0..13 {
         let x = 14 + j * 3;
         c.rect(x, 45, 2, 6, 0x391728);
-        let n = 2 + fleck(j, f as i32, 4);
+        let n = 3 + fleck(j, f as i32, 4);
         c.rect(x, 51 - n, 2, n, 0xf0431e);
         c.rect(x, 52 - n, 1, n - 1, hot);
     }
@@ -331,6 +465,39 @@ fn anvil(c: &mut Canvas, f: usize) {
         c.rect(left, y, right - left + 1, 1, shade);
         c.rect(left, y, 2, 1, if j < 5 { GOLD } else { 0x77829a });
         c.dot(right, y, if j < 5 { BRASS } else { 0x714348 });
+    }
+    for d in [-1, 1] {
+        bough(
+            c,
+            32,
+            d,
+            &[
+                (29, 57, 0),
+                (25, 55, 1),
+                (23, 51, 2),
+                (22, 46, 2),
+                (20, 42, 2),
+                (14, 38, 2),
+                (12, 35, 1),
+                (14, 32, 0),
+            ],
+        );
+        bough(
+            c,
+            32,
+            d,
+            &[(25, 56, 0), (22, 53, 1), (18, 52, 1), (16, 54, 0)],
+        );
+        vein(
+            c,
+            32,
+            d,
+            &[(23, 50), (21, 43), (18, 40), (14, 38), (12, 35)],
+            0xba6841,
+        );
+        vein(c, 32, d, &[(20, 41), (17, 39), (15, 38)], 0xf4ab5b);
+        vein(c, 32, d, &[(25, 55), (22, 52), (19, 52)], 0xb77847);
+        c.dot(32 + d * 22, 45, 0xe69a4e);
     }
     c.rect(18, 24, 35, 1, hot);
     c.rect(23, 28, 22, 1, COPPER);
@@ -395,42 +562,38 @@ fn anvil(c: &mut Canvas, f: usize) {
 }
 
 fn table(c: &mut Canvas, f: usize) {
-    // A folding oak map table with a parchment draped over the near edge.
-    c.rect(11, 57, 41, 4, INK);
-    c.rect(12, 57, 40, 1, COPPER);
-    for x in [11, 51] {
-        c.rect(x - 4, 47, 9, 18, INK);
-        c.rect(x - 2, 47, 5, 16, RUST);
-        c.rect(x - 2, 47, 2, 16, COPPER);
-        c.rect(x - 3, 54, 7, 1, BRASS);
-        c.rect(x - 5, 62, 11, 4, INK);
-        c.rect(x - 4, 62, 9, 2, COPPER);
+    // The reclaimed oak chart case has chased brass corners and an open
+    // lower shelf. Leave a clean silhouette around the orbital glint.
+    c.rect(9, 59, 46, 4, INK);
+    c.rect(10, 59, 44, 1, 0xbe7947);
+    c.rect(10, 60, 44, 2, RUST);
+    for x in [11, 53] {
+        c.rect(x - 4, 47, 9, 17, INK);
+        c.rect(x - 2, 48, 5, 15, 0x52323b);
+        c.rect(x - 2, 48, 1, 15, 0x996043);
+        c.rect(x + 1, 50, 1, 6, 0x73423a);
+        c.rect(x - 3, 56, 7, 1, 0xac6440);
+        c.rect(x - 5, 61, 11, 5, INK);
+        c.rect(x - 4, 61, 9, 1, BRASS);
+        c.rect(x - 3, 62, 7, 2, 0x784039);
     }
-    step(c, 31, 45, 29, BRASS);
-    c.rect(5, 47, 53, 3, RUST);
-    c.rect(5, 47, 53, 1, COPPER);
-    c.rect(14, 44, 28, 8, 0xb4774a);
-    c.rect(14, 44, 28, 3, GOLD);
-    c.rect(17, 47, 22, 4, 0xe1a663);
-    c.path(
-        &[(20, 48), (22, 48), (23, 49), (26, 49), (28, 48), (35, 48)],
-        0x885642,
-    );
-    for j in 0..3 {
-        let x = 44 + j % 2 * 2;
-        c.rect(
-            x,
-            42 - j * 3,
-            13,
-            3,
-            [0x603642, 0x2c686b, 0x934037][j as usize],
-        );
-        c.rect(x + 1, 43 - j * 3, 8, 1, 0xdeb983);
+    step(c, 32, 42, 28, BRASS);
+    c.rect(6, 44, 53, 5, RUST);
+    c.rect(6, 44, 53, 1, COPPER);
+    c.rect(14, 45, 37, 9, INK);
+    c.rect(15, 45, 35, 8, 0x9c5940);
+    c.rect(16, 46, 33, 6, 0x452e39);
+    for x in [20, 25, 39, 44] {
+        c.rect(x, 46, 1, 6, 0x8f5543);
     }
+    c.jewel(32, 49, 3, 0xb87442);
+    c.jewel(32, 49, 2, 0x422937);
+    c.dot(32, 49, BRASS);
+    c.rect(15, 45, 35, 1, 0xe3a159);
+    c.rect(21, 41, 18, 2, BRASS);
     // Brass meridian and polar spindle.
     c.glow(30, 24, 30, 0xe49934, 61);
-    c.rect(26, 37, 9, 7, COPPER);
-    c.rect(22, 42, 16, 2, BRASS);
+    c.rect(26, 37, 9, 5, COPPER);
     c.line(21, 41, 40, 4, BRASS);
     for v in -19..=19 {
         for u in -19..=19 {
@@ -480,13 +643,72 @@ fn table(c: &mut Canvas, f: usize) {
                 }
                 209..=232 => 0xa6f9df,
                 233..=257 => INK,
-                316..=355 if u * 2 + v > 0 => mix(BRASS, GOLD, 18 - v, 34),
+                316..=355 if u * 2 + v > 0 => mix(COPPER, GOLD, 18 - v, 42),
                 356..=389 if u * 2 + v > 0 => RUST,
                 _ => continue,
             };
             c.dot(30 + u, 23 + v, col);
         }
     }
+    // A copper fork grows out of the map chest and catches the meridian.
+    bough(
+        c,
+        0,
+        1,
+        &[
+            (23, 42, 1),
+            (29, 40, 2),
+            (36, 39, 2),
+            (42, 34, 2),
+            (50, 29, 2),
+            (53, 23, 2),
+            (53, 17, 2),
+            (51, 12, 2),
+            (47, 8, 1),
+            (40, 5, 1),
+        ],
+    );
+    bough(
+        c,
+        0,
+        1,
+        &[
+            (35, 42, 1),
+            (38, 37, 2),
+            (41, 34, 2),
+            (47, 31, 2),
+            (53, 31, 1),
+            (57, 29, 1),
+            (59, 26, 0),
+        ],
+    );
+    c.path(
+        &[(34, 41), (38, 36), (41, 33), (45, 31), (50, 30), (53, 27)],
+        0xb36c3e,
+    );
+    c.path(&[(41, 33), (45, 31), (48, 31)], 0xe6954a);
+    c.path(
+        &[
+            (49, 30),
+            (52, 26),
+            (53, 22),
+            (53, 17),
+            (50, 12),
+            (46, 8),
+            (41, 6),
+        ],
+        0xb37143,
+    );
+    c.path(&[(48, 9), (45, 7), (41, 6)], 0xe5aa67);
+    c.path(&[(23, 41), (29, 40), (33, 38)], 0xc87739);
+    // A tiny, unlit branching vein on the outside fork.
+    c.path(
+        &[(46, 33), (51, 32), (54, 30), (57, 29), (59, 26)],
+        0x986136,
+    );
+    c.path(&[(53, 31), (56, 31), (58, 30)], 0x815332);
+    c.path(&[(56, 29), (56, 27), (57, 26)], 0xa06533);
+    c.dot(54, 30, 0xb68142);
     // Tilted orbit. The rear half disappears behind the globe.
     for u in -24..=24 {
         let h = (576i32 - u * u).isqrt() / 4;
@@ -497,7 +719,7 @@ fn table(c: &mut Canvas, f: usize) {
             }
         }
     }
-    bezel(c, 40, 5, 4, GOLD);
+    bezel(c, 40, 5, 4, CYAN);
     let (x, y) = [
         (6, 32),
         (13, 33),
