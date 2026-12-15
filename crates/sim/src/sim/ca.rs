@@ -538,6 +538,49 @@ impl Sim {
         }
     }
 
+    /// Writes the two cells of a swap and marks the affected chunks dirty. `moved_target` is
+    /// the MOVED bit for the cell moved to the target position; the current scan cell never
+    /// gets MOVED (`ahead` is strict).
+    #[inline(always)]
+    fn swap_write(
+        &mut self,
+        i: usize,
+        j: usize,
+        ci0: usize,
+        ci1: usize,
+        moved_target: bool,
+    ) {
+        let a = self.state.cells[i];
+        let b = self.state.cells[j];
+        let mut ca = a;
+        ca.flags.set(CellFlags::MOVED, moved_target);
+        let mut cb = b;
+        cb.flags.set(CellFlags::MOVED, false);
+        let changed_j = self.state.cells[j] != ca;
+        if changed_j {
+            self.state.cells[j] = ca;
+        }
+        let changed_i = self.state.cells[i] != cb;
+        if changed_i {
+            self.state.cells[i] = cb;
+        }
+        if changed_i || changed_j {
+            if ci0 == ci1 {
+                self.chunk_dirty[ci0] = true;
+                self.render_dirty[ci0] = true;
+            } else {
+                if changed_i {
+                    self.chunk_dirty[ci0] = true;
+                    self.render_dirty[ci0] = true;
+                }
+                if changed_j {
+                    self.chunk_dirty[ci1] = true;
+                    self.render_dirty[ci1] = true;
+                }
+            }
+        }
+    }
+
     /// Exchanges two cells at most `flow` apart in a row, or neighbours; wakes the union of
     /// their neighbourhoods once.
     #[inline(always)]
@@ -545,32 +588,79 @@ impl Sim {
         let wu = usize::from(self.state.w);
         let i = usize::from(y) * wu + usize::from(x);
         let j = usize::from(ny) * wu + usize::from(nx);
-        let a = self.state.cells[i];
-        let b = self.state.cells[j];
-        // The scan is at (x, y): writing back into the current position never sets MOVED
-        // (`ahead` is strict), while the target may still be ahead of the scan.
-        let mut ca = a;
-        ca.flags.set(CellFlags::MOVED, self.ahead(nx, ny));
-        if self.state.cells[j] != ca {
-            self.state.cells[j] = ca;
-            let ci = self.chunk_of(nx, ny);
-            self.chunk_dirty[ci] = true;
-            self.render_dirty[ci] = true;
-        }
-        let mut cb = b;
-        cb.flags.set(CellFlags::MOVED, false);
-        if self.state.cells[i] != cb {
-            self.state.cells[i] = cb;
-            let ci = self.chunk_of(x, y);
-            self.chunk_dirty[ci] = true;
-            self.render_dirty[ci] = true;
-        }
+        let ci0 = self.chunk_of(x, y);
+        let ci1 = self.chunk_of(nx, ny);
+        let moved = self.ahead(nx, ny);
+        self.swap_write(i, j, ci0, ci1, moved);
         let (w, h) = (self.state.w, self.state.h);
         self.wake_rect(
             x.min(nx).saturating_sub(1),
             y.min(ny).saturating_sub(1),
             (x.max(nx) + 1).min(w - 1),
             (y.max(ny) + 1).min(h - 1),
+        );
+    }
+
+    /// Vertical fall by one cell: both cells are behind the bottom-to-top scan (no MOVED).
+    #[inline(always)]
+    fn swap_down(&mut self, x: u16, y: u16) {
+        let wu = usize::from(self.state.w);
+        let i = usize::from(y) * wu + usize::from(x);
+        let j = i + wu;
+        let ci0 = self.chunk_of(x, y);
+        let ci1 = if y % CHUNK == CHUNK - 1 {
+            ci0 + usize::from(self.cw)
+        } else {
+            ci0
+        };
+        self.swap_write(i, j, ci0, ci1, false);
+        let (w, h) = (self.state.w, self.state.h);
+        self.wake_rect(
+            x.saturating_sub(1),
+            y.saturating_sub(1),
+            (x + 1).min(w - 1),
+            (y + 2).min(h - 1),
+        );
+    }
+
+    /// Vertical rise by one cell: the target row is still ahead of the scan.
+    #[inline(always)]
+    fn swap_up(&mut self, x: u16, y: u16) {
+        let wu = usize::from(self.state.w);
+        let i = usize::from(y) * wu + usize::from(x);
+        let j = i - wu;
+        let ci0 = self.chunk_of(x, y);
+        let ci1 = if y % CHUNK == 0 {
+            ci0 - usize::from(self.cw)
+        } else {
+            ci0
+        };
+        let moved = self.ahead(x, y - 1);
+        self.swap_write(i, j, ci0, ci1, moved);
+        let (w, h) = (self.state.w, self.state.h);
+        self.wake_rect(
+            x.saturating_sub(1),
+            y.saturating_sub(2),
+            (x + 1).min(w - 1),
+            (y + 1).min(h - 1),
+        );
+    }
+
+    /// Diagonal fall by one cell: both cells are behind the bottom-to-top scan.
+    #[inline(always)]
+    fn swap_diag_down(&mut self, x: u16, y: u16, nx: u16) {
+        let wu = usize::from(self.state.w);
+        let i = usize::from(y) * wu + usize::from(x);
+        let j = usize::from(y + 1) * wu + usize::from(nx);
+        let ci0 = self.chunk_of(x, y);
+        let ci1 = self.chunk_of(nx, y + 1);
+        self.swap_write(i, j, ci0, ci1, false);
+        let (w, h) = (self.state.w, self.state.h);
+        self.wake_rect(
+            x.min(nx).saturating_sub(1),
+            y.saturating_sub(1),
+            (x.max(nx) + 1).min(w - 1),
+            (y + 2).min(h - 1),
         );
     }
 
@@ -1068,7 +1158,7 @@ impl Sim {
         let wi = i32::from(w);
         let density = info.density;
         if self.displaces_at(m, density, i + wu) {
-            self.swap(x, y, x, y + 1);
+            self.swap_down(x, y);
             return true;
         }
         let first: i32 = if (r >> 50) & 1 == 0 { -1 } else { 1 };
@@ -1081,7 +1171,7 @@ impl Sim {
             let di = (i as isize + wu as isize + s as isize) as usize;
             let si = (i as isize + s as isize) as usize;
             if self.displaces_at(m, density, di) && self.displaces_at(m, density, si) {
-                self.swap(x, y, nx, y + 1);
+                self.swap_diag_down(x, y, nx);
                 return true;
             }
         }
@@ -1158,7 +1248,15 @@ impl Sim {
                     let ni =
                         (i as isize + ddx as isize - if ddy < 0 { wu as isize } else { 0 }) as usize;
                     if self.state.cells[ni].mat == MatId::AIR {
-                        self.swap(x, y, nx as u16, ny as u16);
+                        if ddx == 0 {
+                            if ddy < 0 {
+                                self.swap_up(x, y);
+                            } else {
+                                self.swap(x, y, x, ny as u16);
+                            }
+                        } else {
+                            self.swap(x, y, nx as u16, ny as u16);
+                        }
                         return true;
                     }
                 }
