@@ -2,6 +2,14 @@
 //! same snapshot as the hit targets, including idle ingredients and errors.
 use super::*;
 
+/// A custom icon wins. Unpainted slots use the lead glyph of the displayed
+/// draft, including its material, so the same motif follows a spell into play.
+pub(super) fn book_icon<'a>(ctx: &'a BuildCtx, slot: usize) -> Option<&'a Handle<Image>> {
+    ctx.anvil_textures
+        .item(slot)
+        .or_else(|| ctx.spell_icons.get(slot)?.as_ref())
+}
+
 pub(super) fn desk(s: &mut ChildSpawnerCommands, t: &Theme, compact: bool) {
     s.spawn((
         Node {
@@ -95,7 +103,6 @@ pub(super) fn details(n: &UiNode) -> String {
 pub(super) fn ingredient<'a>(
     parent: &'a mut ChildSpawnerCommands,
     ctx: &BuildCtx,
-    id: &QaId,
     n: &UiNode,
 ) -> EntityCommands<'a> {
     let t = ctx.theme;
@@ -112,7 +119,7 @@ pub(super) fn ingredient<'a>(
             border: UiRect::all(Val::Px(1.)),
             ..default()
         },
-        trim(t, n, ctx.inspected_module == Some(id)),
+        trim(t, n, false),
         BaseBorder::all(edge),
         BorderColor::all(edge),
     ));
@@ -158,19 +165,6 @@ pub(super) fn ingredient<'a>(
                 },
             ));
         });
-        if ctx.inspected_module == Some(id) {
-            b.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(6.),
-                    bottom: Val::Px(3.),
-                    width: Val::Px(32.),
-                    height: Val::Px(1.),
-                    ..default()
-                },
-                BackgroundColor(accent),
-            ));
-        }
     });
     card
 }

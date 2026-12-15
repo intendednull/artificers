@@ -33,19 +33,15 @@ fn plate(
         && ctx.hub.lab_loaded
         && snap.open_modals.is_empty()
         && nearby_control(ctx.hub.nearest) == Some(key);
-    let stroke = if main {
-        t.brass_bright
-    } else if n.selected || nearby {
-        t.cyan
+    let stroke = Color::NONE;
+    let face = if main {
+        Finish::Action
+    } else if nearby || n.selected {
+        Finish::CardSelected
+    } else if n.enabled {
+        Finish::Card
     } else {
-        t.brass.mix(&t.ink_border, 0.54)
-    };
-    let fill = if main {
-        t.brass_bright
-    } else if nearby {
-        t.void.mix(&t.cyan, 0.13)
-    } else {
-        t.slate_bg.with_alpha(0.96)
+        Finish::Inset
     };
     let mut tile = parent.spawn((
         Node {
@@ -61,7 +57,7 @@ fn plate(
         },
         BorderColor::all(stroke),
         BaseBorder::all(stroke),
-        BackgroundColor(fill),
+        t.metal.plate(face),
     ));
     if let Some(layer) = layer {
         tile.insert((
@@ -498,8 +494,8 @@ pub(super) fn console(
                 border: UiRect::all(Val::Px(2.)),
                 ..default()
             },
-            BackgroundColor(t.slate_bg),
-            BorderColor::all(t.brass),
+            t.metal.plate(Finish::Panel),
+            BorderColor::all(Color::NONE),
             Hit::Blocker,
             LAYER_MODAL,
             QaTag(modal.clone()),
@@ -609,8 +605,8 @@ pub(super) fn welcome(
                 border: UiRect::all(Val::Px(2.)),
                 ..default()
             },
-            BackgroundColor(t.slate_bg),
-            BorderColor::all(t.brass),
+            t.metal.plate(Finish::Panel),
+            BorderColor::all(Color::NONE),
             Hit::Blocker,
             LAYER_MODAL,
             QaTag(modal.clone()),

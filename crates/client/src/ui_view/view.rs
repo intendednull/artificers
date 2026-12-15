@@ -112,6 +112,7 @@ pub struct BuildCtx<'a> {
     pub hub: crate::hub::Status,
     pub scale: f32,
     pub theme: &'a Theme,
+    pub forge: bool,
     pub combo: Option<&'a ui::model::Combo>,
     pub(super) opening: Option<LobbyGuide>,
     pub layout: LayoutMode,
@@ -2571,7 +2572,7 @@ fn spawn_forge_compact_tab(
         }
     }
     e.with_children(|b| {
-        if let Some(icon) = spell_idx.and_then(|i| ctx.anvil_textures.item(i)) {
+        if let Some(icon) = spell_idx.and_then(|i| craft::book_icon(ctx, i)) {
             b.spawn(Node {
                 align_items: AlignItems::Center,
                 column_gap: Val::Px(2.),
@@ -3307,7 +3308,11 @@ fn spawn_hud_actions_compact(
                 e.insert(Hit::Blocker);
             }
         }
-        let short = truncate_chars(strip_key_prefix(&n.label), 9);
+        let short = match strip_key_prefix(&n.label) {
+            "Vine Grapple" => "Grapple",
+            "Cleanse Splash" => "Cleanse",
+            other => other,
+        };
         e.with_children(|b| {
             if ready {
                 b.spawn((
@@ -3321,7 +3326,8 @@ fn spawn_hud_actions_compact(
             }
             b.spawn((
                 Text::new(short),
-                t.body_font_px(13.0),
+                TextLayout::no_wrap(),
+                t.body_font_px(if short.len() >= 10 { 11.5 } else { 13. }),
                 TextColor(if ready {
                     t.parchment
                 } else {
@@ -4534,6 +4540,9 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                 BorderColor::all(t.brass),
                 LAYER_MODAL,
             ))
+            .insert_if(t.metal.plate(Finish::Panel), || {
+                modal.as_str() == "modal.anvil"
+            })
             .with_children(|panel| {
                 panel
                     .spawn(Node {
@@ -5688,7 +5697,7 @@ fn button_like<'a>(
         || s.starts_with("btn.combo.")
         || s == "btn.share.spell"
         || s.starts_with("btn.anvil.")
-        || (s == "btn.party.open" && ctx.combo.is_some());
+        || (s == "btn.party.open" && ctx.forge);
     let gilded = n.enabled
         && matches!(
             s,
@@ -5696,7 +5705,7 @@ fn button_like<'a>(
         );
     if !compact {
         if s.starts_with("card.craft.rune.") {
-            return craft::ingredient(p, ctx, id, n);
+            return craft::ingredient(p, ctx, n);
         }
         if s.starts_with("slot.craft.rune.") {
             return craft::socket(p, ctx, id, n);
@@ -5836,19 +5845,6 @@ fn button_like<'a>(
         .strip_prefix("btn.lobby.team.")
         .and_then(|i| i.parse::<usize>().ok())
         .map(|i| t.player_color(i));
-    let is_hud_dock_btn = s == "btn.hud.utility";
-    let spell_stripe = is_hud_dock_btn.then_some(t.brass);
-    let left_accent = seat_color.or_else(|| {
-        spell_stripe.map(|c| {
-            if dim {
-                dim_alpha(c, 0.40)
-            } else if !n.enabled {
-                dim_alpha(c, 0.45)
-            } else {
-                c
-            }
-        })
-    });
     let wide = (!compact && s.starts_with("btn.pause."))
         || s.starts_with("tab.craft.preset.")
         || s.starts_with("tab.craft.custom.")
@@ -5883,7 +5879,7 @@ fn button_like<'a>(
         } else {
             JustifyContent::FlexStart
         },
-        column_gap: Val::Px(if compact || is_hud_dock_btn || is_craft_spell_tab {
+        column_gap: Val::Px(if compact || is_craft_spell_tab {
             5.0
         } else {
             8.0
@@ -5896,7 +5892,7 @@ fn button_like<'a>(
             } else {
                 UiRect::axes(Val::Px(8.0), Val::Px(4.0))
             }
-        } else if is_hud_dock_btn || is_craft_spell_tab || is_craft_util_btn {
+        } else if is_craft_spell_tab || is_craft_util_btn {
             UiRect::axes(Val::Px(6.0), Val::Px(4.0))
         } else if hero_lobby {
             UiRect::axes(Val::Px(16.0), Val::Px(8.0))
@@ -5940,7 +5936,7 @@ fn button_like<'a>(
             bottom: Val::Px(if n.selected { 0.0 } else { 1.0 }),
         };
     }
-    if left_accent.is_some() {
+    if seat_color.is_some() {
         node.border = UiRect {
             left: Val::Px(3.0),
             top: Val::Px(border_w),
@@ -5971,7 +5967,7 @@ fn button_like<'a>(
         fill = dim_alpha(fill, 0.40);
         border = dim_alpha(border, 0.40);
     }
-    let border_color = match left_accent {
+    let border_color = match seat_color {
         Some(ac) => BorderColor {
             left: ac,
             top: border,
@@ -5986,7 +5982,7 @@ fn button_like<'a>(
         border_color,
         BaseBorder {
             all: border,
-            left: left_accent,
+            left: seat_color,
         },
     ));
     if on_bench {
@@ -6061,12 +6057,9 @@ fn button_like<'a>(
             label_color = dim_alpha(label_color, 0.40);
         }
         let shown_label = display_button_label(id, n, compact);
-        let show_rune_icon = !compact
-            && (s.starts_with("card.craft.rune.")
-                || (s.starts_with("slot.craft.rune.") && !empty_slot));
-        let label_font = if show_rune_icon || is_craft_spell_tab {
+        let label_font = if is_craft_spell_tab {
             t.body_font_px(12.0)
-        } else if compact || is_hud_dock_btn || is_craft_util_btn {
+        } else if compact || is_craft_util_btn {
             t.body_font_px(13.0)
         } else {
             t.body_font(1.0)
@@ -6074,7 +6067,7 @@ fn button_like<'a>(
         if let Some(index) = s
             .strip_prefix("tab.craft.spell.")
             .and_then(|v| v.parse::<usize>().ok())
-            && let Some(art) = ctx.anvil_textures.item(index)
+            && let Some(art) = craft::book_icon(ctx, index)
         {
             item_image(b, art, 18., 1.);
             if star {
@@ -6082,42 +6075,9 @@ fn button_like<'a>(
             }
             b.spawn((
                 Text::new((index + 1).to_string()),
-                label_font,
+                t.body_font_px(15.),
                 TextColor(label_color),
             ));
-        } else if show_rune_icon {
-            b.spawn(Node {
-                flex_direction: FlexDirection::Row,
-                align_items: AlignItems::Center,
-                column_gap: Val::Px(5.0),
-                ..default()
-            })
-            .with_children(|hdr| {
-                rune_icon(hdr, t, n, 20.0);
-                if n.role == Role::Slot {
-                    // Slot labels are structural. Split long names on word
-                    // boundaries instead of crossing the connector into the next rune.
-                    hdr.spawn((
-                        Text::new(compact_rune_name(&n.label, 10)),
-                        t.body_font_px(11.5),
-                        TextColor(label_color),
-                        Node {
-                            max_width: Val::Px(74.),
-                            ..default()
-                        },
-                    ));
-                    return;
-                }
-                hdr.spawn((
-                    Text::new(shown_label),
-                    label_font,
-                    TextColor(label_color),
-                    Bind {
-                        id: id.clone(),
-                        part: Part::Label,
-                    },
-                ));
-            });
         } else {
             if s == "btn.craft.paint_item"
                 && let Some(art) = ctx.anvil_textures.selected_item()
@@ -6821,62 +6781,6 @@ fn meter<'a>(
         ));
     }
     let (frac, over) = meter_fraction(&value).unwrap_or((0.0, false));
-    // Sleek centered Hover bar (U2 §3 / mobile spec §3.5): `160 × 6 px` desktop, `120 × 5 px` compact.
-    if id.as_str() == "hud.bar.hover" {
-        let compact = ctx.compact();
-        let mut outer = p.spawn((
-            Node {
-                flex_direction: FlexDirection::Row,
-                align_items: AlignItems::Center,
-                column_gap: Val::Px(if compact { 5.0 } else { 8.0 }),
-                padding: if compact {
-                    UiRect::axes(Val::Px(6.0), Val::Px(2.0))
-                } else {
-                    UiRect::axes(Val::Px(8.0), Val::Px(3.0))
-                },
-                border: UiRect::all(Val::Px(1.0)),
-                ..default()
-            },
-            BackgroundColor(t.slate_bg.with_alpha(0.84)),
-            BorderColor::all(t.ink_border),
-        ));
-        outer.with_children(|c| {
-            c.spawn((
-                Text::new("Hover"),
-                if compact {
-                    t.body_font_px(11.0)
-                } else {
-                    t.body_font(0.75)
-                },
-                TextColor(t.ash),
-            ));
-            c.spawn((
-                Node {
-                    width: Val::Px(if compact { 120.0 } else { 160.0 }),
-                    height: Val::Px(if compact { 5.0 } else { 6.0 }),
-                    border: UiRect::all(Val::Px(1.0)),
-                    ..default()
-                },
-                BackgroundColor(t.void),
-                BorderColor::all(t.ink_border),
-            ))
-            .with_children(|bar| {
-                bar.spawn((
-                    Node {
-                        width: Val::Percent(frac * 100.0),
-                        height: Val::Percent(100.0),
-                        ..default()
-                    },
-                    BackgroundColor(t.brass_bright),
-                    Bind {
-                        id: id.clone(),
-                        part: Part::MeterFill,
-                    },
-                ));
-            });
-        });
-        return outer;
-    }
     let fill = if over {
         t.crimson
     } else if id.as_str().contains("retreat") {

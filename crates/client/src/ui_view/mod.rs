@@ -327,9 +327,15 @@ fn sync(
             .room()
             .map_or(180, |r| r.lobby.config.phase_ticks.retreat)
             .max(1);
-        let hud_book = model.hud_book_ref();
+        // A work in progress can differ from the book equipped for a duel.
+        let forge = snap.active_screen.as_str() == "screen.spellcraft";
+        let visible_book = if forge {
+            model.forge_preview().0
+        } else {
+            model.hud_book_ref()
+        };
         let spell_tips: [[u8; 3]; sim::SLOTS] = std::array::from_fn(|i| {
-            crate::elements::spell_element(&model.catalog().tables, hud_book, i as u8).tip
+            crate::elements::spell_element(&model.catalog().tables, visible_book, i as u8).tip
         });
         let spell_colors: [Color; sim::SLOTS] = spell_tips.map(|[r, g, b]| Color::srgb_u8(r, g, b));
         let party_view = party::PartyViewData {
@@ -405,6 +411,7 @@ fn sync(
             hub: c.hub,
             scale: scale.0,
             theme: &theme,
+            forge,
             combo: model.combo(),
             opening: view::LobbyGuide::load(model, &theme),
             layout: snap.layout,
@@ -426,7 +433,7 @@ fn sync(
                 None
             },
             spell_icons: std::array::from_fn(|i| {
-                theme.spell_icon(&model.catalog().tables, hud_book, i as u8)
+                theme.spell_icon(&model.catalog().tables, visible_book, i as u8)
             }),
             viewport,
             safe_area: c.safe_area,
