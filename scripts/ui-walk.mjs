@@ -1043,7 +1043,7 @@ if (!mobile && !relay && files.some((f) => basename(f) === 'suite_d_world_canvas
 }
 // The stub catalog has placeholder terrain. Confirm all starter tiles
 // using the shipped maps and actual pointer input as well.
-if (!relay && files.some(f => basename(f) === 'suite_d_world_canvas.json')) {
+if (!relay && files.some(f => ['suite_d_world_canvas.json','suite_y_touch_canvas.json'].includes(basename(f)))) {
   const started = Date.now();
   let failure = null;
   try {
@@ -1072,14 +1072,39 @@ if (!relay && files.some(f => basename(f) === 'suite_d_world_canvas.json')) {
     }
     const title = gallery.nodes[tiles.at(-1)].value;
     const copy = await hit('btn.canvas.library.copy');
-    if (copy.nodes['input.canvas.name']?.value !== ('Copy of '+title).slice(0,32)
+    const named = mobile ? await hit('tab.canvas.world') : copy;
+    if (named.nodes['input.canvas.name']?.value !== ('Copy of '+title).slice(0,32)
         || copy.nodes['btn.canvas.save']?.label !== 'Save') throw Error('Wrong source or destination on the last arena');
+    // A long map title used to grow a child past the drawer even though
+    // the outer input hitbox still fit. Check the value and its neighbours.
+    const longest='W'.repeat(32);
+    await runStep({do:'type',id:'input.canvas.name',text:longest});
+    const full=await ui('snapshot');
+    checkLayout(full);
+    const name=full.nodes['input.canvas.name'];
+    const next=full.nodes[mobile ? 'select.canvas.theme' : 'stamp.canvas.prefab.acid_vat'];
+    if (name?.value!==longest || !name.bounds || !next?.bounds ||
+        name.bounds.y+name.bounds.h>next.bounds.y+1) throw Error('Long map title did not fit the drawer');
+    if (shotDir) {
+      const {data} = await send('Page.captureScreenshot',{format:'png'});
+      await writeFile(join(shotDir, 'canvas-name-'+W+'x'+H+'.png'), Buffer.from(data,'base64'));
+    }
+    if (mobile) await hit('tab.canvas.matter');
+    const palette = Object.keys((await ui('snapshot')).nodes).filter(id => id.startsWith('palette.canvas.mat.'));
+    if (palette.length !== 27) throw Error('Expected 27 materials, saw '+palette.length);
+    // The stub already exercises the first 16 materials. The rest of
+    // the grid only exists with the real tables.
+    for (let i = 17; i <= 27; i++) {
+      const id = 'palette.canvas.mat.'+i;
+      const selected = await hit(id);
+      if (!selected.nodes[id]?.selected) throw Error('Could not use '+id);
+    }
     await hit('btn.canvas.exit');
     const home = await hit('btn.discard.confirm');
     if (home.active_screen !== 'screen.title') throw Error('Could not discard the copy');
     const missed=(await ui('coverage')).unactivated.filter(id=>tiles.includes(id));
     if (missed.length) throw Error('Unactivated map tiles '+missed.join(', '));
-    console.log('pass World Canvas library (10 starter thumbnails, explicit copy and discard, '+((Date.now()-started)/1000).toFixed(1)+'s)');
+    console.log('pass World Canvas library (10 starter thumbnails, final 11 materials, explicit copy and discard, '+((Date.now()-started)/1000).toFixed(1)+'s)');
   } catch (e) {
     failed++;
     failure=e.message;

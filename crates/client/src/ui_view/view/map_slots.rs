@@ -153,16 +153,25 @@ pub(super) fn render(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &Ui
                                             },
                                         ));
                                     }
-                                    let title = truncate_chars(
-                                        n.value.as_deref().unwrap_or("Map"),
-                                        if compact {
-                                            if columns == 5 { 12 } else { 14 }
-                                        } else {
-                                            17
-                                        },
-                                    );
+                                    let raw = n.value.as_deref().unwrap_or("Map");
+                                    // A shipped arena has a visual identity, not a slot
+                                    // number. Reserve the number for player-owned maps.
+                                    let label = if library
+                                        && snap.nodes[&TAB_CANVAS_ARENAS.id()].selected
+                                    {
+                                        truncate_chars(
+                                            raw.strip_prefix("The ").unwrap_or(raw),
+                                            if compact && tile_w < 134. { 16 } else { 19 },
+                                        )
+                                    } else {
+                                        format!(
+                                            "{} · {}",
+                                            index + 1,
+                                            truncate_chars(raw, if compact { 15 } else { 18 })
+                                        )
+                                    };
                                     cell.spawn((
-                                        Text::new(format!("{} · {title}", index + 1)),
+                                        Text::new(label),
                                         t.body_font_px(if compact { 12. } else { 14. }),
                                         TextColor(if n.selected {
                                             t.brass_bright

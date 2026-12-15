@@ -553,6 +553,8 @@ const EDITOR_GATE_COMPACT: ScreenLayout = ScreenLayout {
         p("canvas.wardrobe.preview", "gate"),
         p("btn.party.open", "gate"),
         p("btn.canvas.exit", "gate"),
+        p("btn.canvas.edit", "gate"),
+        p("btn.canvas.library", "gate"),
         p("btn.wardrobe.edit", "gate"),
         p("btn.wardrobe.save_back", "gate"),
         p("panel.party.follow", "party_follow"),

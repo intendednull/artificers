@@ -10,7 +10,7 @@
 
 1. **Landscape-Only, Play-First Scope (Mobile Phase 1):**
    - Full mobile support for **Title**, **Quick Duel**, **Relay/P2P Lobby**, **Match HUD**, **Spellforge**, **Settings**, and **Post-Match** on phone landscape viewports (`~844×390` iOS, `~800×360` Android).
-   - **Editors** open with a preview. World Canvas remains a desktop editor. The second phone pass adds optional painting in Pixel Wardrobe after an explicit tap on Edit outfit.
+   - **Editors** open with a preview. World Canvas and Wardrobe both wait for an explicit choice before painting.
 2. **Depth stays intuitive and optional (zero features cut):**
    - Built directly on merged `U2` (Play-first Title, collapsed `Match Rules ▸`, minimal HUD pill, pure-cooldown wand dock with zero mana/overcast).
    - Every deep feature (Spellforge, Alchemy Lab, `Match Rules ▸`, LLM slots, P2P) stays reachable; **tap-to-inspect replaces hover** everywhere.
@@ -140,13 +140,21 @@ A changed draft requires explicit discard. An invalid save leaves the draft
 open with its correction dots. A valid save makes the appearance available
 in rooms and replays, as stated on both preview and edit screens.
 
-**World Canvas.** On entry to `screen.world_canvas`, the map editor stays behind
-the desktop notice in `CompactTouch`.
-- Render a centered occult-noir gate card (`panel.mobile.editor_gate`, `#0D0E14` fill, `2 px #C9A45C` border, `width: 380 px`) over the `#12151F` slate backdrop instead of the cramped desktop pixel-editor grid:
-  - Heading: **`World Canvas`** (`24 px` Jacquard 12)
-  - Body: **`Editors work best on desktop or tablet.`** (`14 px` `#E6E2D8`)
-  - Subcopy: **`Your saved custom maps and Artificer looks stay selectable in Lobby and Title.`** (`12 px` `#9CA3B8`)
-  - Primary CTA (`height: 48 px`, `min_width: 140 px`, brass border): **`Back`** on `btn.canvas.exit`.
+**World Canvas.** Entry to `screen.world_canvas` shows a centred card
+(`panel.mobile.editor_gate`) with Back, Maps and Paint. When a draft
+exists, Continue returns to it. Back never saves a draft. Maps offers
+a blank canvas, a copy of any starter or saved map and explicit editing
+of a saved slot. Cancelling the picker returns to the previous view.
+
+The landscape editor uses the same model as desktop. The top bar holds
+Exit, Maps, history, physics test and reset, Party, import, export and
+Save. The full arena fits on the left at its real aspect ratio. Input
+targets its pixel rectangle. The right side has four tabs, with controls
+at least 44 CSS pixels wide and tall. Tools holds the six paint tools,
+brush size and mirror. Matter has the 27 labelled swatches and Erase.
+Stamps places prefabs. World holds the title, theme, gravity and wind.
+A blocked save opens the map checks beside the arena. Choosing a tab
+returns to editing. Reset after a live test restores the blueprint.
 
 ---
 
@@ -316,7 +324,8 @@ pub struct Setup { /* … */ #[serde(default)] pub layout: LayoutMode, #[serde(d
 | `hold.hud.touch.left`, `hold.hud.touch.right`, `hold.hud.touch.hover` | `Hold` | `CompactTouch` |
 | `btn.hud.touch.pass`, `btn.hud.touch.cancel_cast` | `Button` | `CompactTouch` |
 | `panel.mobile.editor_gate` | panel | `CompactTouch` |
-| Controls inside World Canvas | as today | `Desktop` |
+| World Canvas painting, gallery, file controls and validation | as on desktop | `Both` |
+| `btn.canvas.edit`, `tab.canvas.tools`, `tab.canvas.matter`, `tab.canvas.stamps`, `tab.canvas.world` | Button and tabs | `CompactTouch` |
 | Wardrobe painting, layers, presets, colour, history, `btn.wardrobe.cancel` and file controls | as today | `Both` |
 | `btn.wardrobe.edit`, `tab.wardrobe.palette`, `tab.wardrobe.inks`, `tab.wardrobe.outfits` | Buttons and tabs | `CompactTouch` |
 | everything else, including Spellforge | as today | `Both` |

@@ -4,7 +4,7 @@
 use super::*;
 use ui::ids::*;
 
-fn button(
+pub(super) fn button(
     parent: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
     id: &QaId,
@@ -14,8 +14,10 @@ fn button(
     icon: Option<&Handle<Image>>,
 ) {
     let t = ctx.theme;
-    let primary =
-        matches!(id.as_str(), "btn.wardrobe.edit" | "btn.wardrobe.save_back") && text != "Back";
+    let primary = matches!(
+        id.as_str(),
+        "btn.wardrobe.edit" | "btn.wardrobe.save_back" | "btn.canvas.edit" | "btn.canvas.save"
+    ) && text != "Back";
     let (bg, stroke) = frame_colors(t, id, n);
     let edge = if primary { t.brass_bright } else { stroke };
     let mut e = parent.spawn((
@@ -66,7 +68,7 @@ fn button(
     });
 }
 
-fn line() -> Node {
+pub(super) fn line() -> Node {
     Node {
         width: Val::Percent(100.),
         flex_direction: FlexDirection::Row,

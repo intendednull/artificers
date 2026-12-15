@@ -9,6 +9,7 @@ mod combos;
 mod lobby;
 mod map_slots;
 mod pocket;
+mod touch_canvas;
 pub(super) use lobby::LobbyGuide;
 
 use std::collections::BTreeMap;
@@ -310,7 +311,10 @@ pub fn structure_key(
             || id.as_str().starts_with("hud.artificer.") && id.as_str().ends_with(".stain")
             || matches!(
                 id.as_str(),
-                "readout.combo.rule" | "panel.lobby.arena" | "readout.lobby.opening"
+                "readout.combo.rule"
+                    | "panel.lobby.arena"
+                    | "readout.lobby.opening"
+                    | "badge.canvas.validator"
             )
             || id.as_str().starts_with("btn.canvas.library.")
             || id.as_str().starts_with("btn.canvas.replace.slot.")
@@ -863,12 +867,16 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
         if comparing && let Some(pair) = ctx.combo {
             combos::render(s, ctx, snap, pair, lay);
         }
+        let touch_map = compact && snap.nodes.contains_key(&ui::ids::CANVAS_CANVAS_LEVEL.id());
+        if touch_map {
+            touch_canvas::editor(s, ctx, snap, lay);
+        }
         let touch_paint = compact && snap.nodes.contains_key(&ui::ids::BTN_WARDROBE_CANCEL.id());
         if touch_paint {
             pocket::editor(s, ctx, snap, lay);
         }
         for r in regions {
-            if (comparing || touch_paint) && r.name != "party_follow" {
+            if (comparing || touch_paint || touch_map) && r.name != "party_follow" {
                 continue;
             }
             let items = buckets.remove(r.name).unwrap_or_default();
@@ -893,6 +901,10 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                 }
                 if is_lobby && r.name == "bottom" {
                     rnode.padding = UiRect::axes(Val::Px(12.0), Val::Px(8.0));
+                }
+                if screen_str == "screen.world_canvas" && r.name == "drawer" {
+                    // Allow a 32-character title to wrap while leaving Exit reachable.
+                    rnode.row_gap = Val::Px(3.);
                 }
                 if is_forge && r.name == "spells" {
                     rnode.column_gap = Val::Px(4.0);
@@ -1589,9 +1601,6 @@ fn spawn_editor_gate(
     let gate_item = items
         .iter()
         .find(|(_, id, _)| id.as_str() == "panel.mobile.editor_gate");
-    let back_item = items
-        .iter()
-        .find(|(_, id, _)| matches!(id.as_str(), "btn.canvas.exit" | "btn.wardrobe.save_back"));
     let heading = gate_item.map_or("Editor", |(_, _, n)| n.label.as_str());
     let body = gate_item
         .and_then(|(_, _, n)| n.value.as_deref())
@@ -1657,48 +1666,7 @@ fn spawn_editor_gate(
                 pocket::entry(c, ctx, items, live);
                 return;
             }
-            c.spawn((
-            Text::new(
-                "Your saved custom maps and Artificer looks stay selectable in Lobby and Title.",
-            ),
-            t.body_font_px(12.0),
-            TextColor(t.ash),
-            TextLayout::justify(Justify::Center),
-        ));
-            if let Some((_, bid, bn)) = back_item {
-                let mut btn = c.spawn((
-                    Node {
-                        min_width: Val::Px(140.0),
-                        min_height: Val::Px(48.0),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        padding: UiRect::axes(Val::Px(20.0), Val::Px(8.0)),
-                        margin: UiRect::top(Val::Px(4.0)),
-                        border: UiRect::all(Val::Px(2.0)),
-                        ..default()
-                    },
-                    BackgroundColor(t.slate_panel.mix(&t.brass, 0.14)),
-                    BorderColor::all(t.brass_bright),
-                    BaseBorder::all(t.brass_bright),
-                ));
-                if let Some(layer) = live {
-                    btn.insert((QaTag((*bid).clone()), layer));
-                    if bn.enabled {
-                        btn.insert(Hit::Node((*bid).clone()));
-                    }
-                }
-                btn.with_children(|b| {
-                    b.spawn((
-                        Text::new(bn.label.clone()),
-                        t.body_font_px(14.0),
-                        TextColor(t.brass_bright),
-                        Bind {
-                            id: (*bid).clone(),
-                            part: Part::Label,
-                        },
-                    ));
-                });
-            }
+            touch_canvas::entry(c, ctx, items, live);
         });
     });
 }
@@ -6769,11 +6737,17 @@ fn text_input<'a>(
         outer.insert(BaseBorder::all(border));
         return outer;
     }
+    let map_name = id.as_str() == "input.canvas.name";
     let mut outer = labelled(p, ctx, n);
     outer.with_children(|c| {
         c.spawn((
             Node {
-                min_width: Val::Px(220.0),
+                min_width: Val::Px(if map_name { 0. } else { 220.0 }),
+                max_width: if map_name {
+                    Val::Percent(100.)
+                } else {
+                    Val::Auto
+                },
                 min_height: Val::Px(30.0),
                 padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
                 border: UiRect::all(Val::Px(if focused { 2.0 } else { 1.0 })),
@@ -6788,8 +6762,23 @@ fn text_input<'a>(
                 Text::new(shown),
                 if code_font {
                     t.mono_font(15.0)
+                } else if map_name {
+                    t.body_font_px(13.)
                 } else {
                     t.body_font(1.0)
+                },
+                Node {
+                    max_width: if map_name {
+                        Val::Percent(100.)
+                    } else {
+                        Val::Auto
+                    },
+                    ..default()
+                },
+                if map_name {
+                    TextLayout::linebreak(bevy::text::LineBreak::AnyCharacter)
+                } else {
+                    TextLayout::default()
                 },
                 TextColor(if n.enabled { t.parchment } else { t.ash }),
                 Bind {

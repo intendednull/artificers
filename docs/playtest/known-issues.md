@@ -79,7 +79,7 @@ QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
 - **Big burst KOs, runaway chain reactions, seat-1 win skew** in soaks: rule 12 (wildly OP party balance). Report
   only if a match becomes unreadable or unfun (e.g. a player loses before acting at all: see Q4-1).
 - Local and P2P matches do not survive a page reload or a lost WebGL context; only relay matches rejoin.
-- World Canvas currently has a desktop notice on phones. Wardrobe opens in preview with an explicit Edit action.
+- World Canvas and Wardrobe open on phones only after an explicit choice. Check that Back and cancelling Maps preserve unsaved work and leave no active paint stroke.
 - **Party duplicate-tab guard (`ReplacedByAnotherTab`) is a heuristic:** three non-draining drops in a row within 3 s of `Welcome` end the party session without retry (a very bad network can trip it and require a manual rejoin).
 
 ## §4 Out of scope for current QA

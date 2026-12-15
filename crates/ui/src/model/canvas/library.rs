@@ -112,6 +112,9 @@ impl UiModel {
         c.replacement = None;
         c.saved_slot = slot;
         c.library = Default::default();
+        if self.layout == crate::LayoutMode::CompactTouch {
+            c.pane = Some(touch::Pane::Tools);
+        }
         let old = std::mem::replace(&mut c.doc, doc);
         let before = c.pre_test.take().unwrap_or(old);
         self.remember_step(HistoryStep {

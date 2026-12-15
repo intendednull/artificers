@@ -2,6 +2,7 @@
 //! every stroke leaves as a `UiEffect::Painted`; the validator runs on the blueprint.
 
 mod library;
+mod touch;
 
 use super::{DocKind, Modal, NodeExt, UiModel, View, opt};
 use crate::docs::{self, LevelDoc};
@@ -108,6 +109,7 @@ pub struct CanvasState {
     /// A changed target needs a new choice, even if its name is the same.
     replacement: Option<(usize, LevelDoc)>,
     library: library::Selection,
+    pane: Option<touch::Pane>,
     strokes: u32,
     pub(super) readout: Option<String>,
     active_stroke: Option<ActiveLevelStroke>,
@@ -142,6 +144,7 @@ impl CanvasState {
             saved_slot: None,
             replacement: None,
             library: Default::default(),
+            pane: None,
             strokes: 0,
             readout: None,
             active_stroke: None,
@@ -245,6 +248,12 @@ impl UiModel {
     pub(super) fn canvas_click(&mut self, id: &QaId) -> Vec<UiEffect> {
         let s = id.as_str();
         let c = &mut self.canvas;
+        if let Some(pane) = touch::Pane::for_id(s) {
+            c.pane = Some(pane);
+            c.expanded = false;
+            c.active_stroke = None;
+            return Vec::new();
+        }
         if let Some(m) = s
             .strip_prefix("palette.canvas.mat.")
             .and_then(|m| m.parse::<u8>().ok())
@@ -1068,16 +1077,11 @@ impl UiModel {
     }
 
     pub(super) fn view_canvas(&self, v: &mut View) {
-        if self.layout == crate::LayoutMode::CompactTouch {
-            v.put(
-                ids::PANEL_MOBILE_EDITOR_GATE,
-                UiNode::new(Role::Panel, "World Canvas")
-                    .val("Editors work best on desktop or tablet."),
-            );
-            v.put(ids::BTN_CANVAS_EXIT, UiNode::new(Role::Button, "Back"));
+        let c = &self.canvas;
+        if self.layout == crate::LayoutMode::CompactTouch && c.pane.is_none() {
+            self.view_canvas_entry(v);
             return;
         }
-        let c = &self.canvas;
         v.put(
             ids::BTN_CANVAS_LIBRARY,
             UiNode::new(Role::Button, "Maps")
@@ -1261,6 +1265,11 @@ impl UiModel {
             UiNode::new(Role::Canvas, format!("Level {}×{}", c.doc.w, c.doc.h))
                 .val(format!("{active} · {readout}")),
         );
+        if self.layout == crate::LayoutMode::CompactTouch
+            && let Some(pane) = c.pane
+        {
+            self.view_canvas_touch(v, pane);
+        }
     }
 
     /// Suggest the first pair of pedestals without touching the blueprint. Probe a few

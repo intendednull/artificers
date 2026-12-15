@@ -150,6 +150,11 @@ pub const BTN_CANVAS_REPLACE_SLOT: FamilyId = FamilyId {
     suffix: "",
     family: Family::Indexed(0, 8),
 };
+pub const BTN_CANVAS_EDIT: FixedId = FixedId("btn.canvas.edit");
+pub const TAB_CANVAS_TOOLS: FixedId = FixedId("tab.canvas.tools");
+pub const TAB_CANVAS_MATTER: FixedId = FixedId("tab.canvas.matter");
+pub const TAB_CANVAS_STAMPS: FixedId = FixedId("tab.canvas.stamps");
+pub const TAB_CANVAS_WORLD: FixedId = FixedId("tab.canvas.world");
 pub const BTN_CANVAS_LIBRARY: FixedId = FixedId("btn.canvas.library");
 pub const TAB_CANVAS_ARENAS: FixedId = FixedId("tab.canvas.arenas");
 pub const TAB_CANVAS_SAVED: FixedId = FixedId("tab.canvas.saved");
@@ -717,6 +722,11 @@ pub const FIXED: &[FixedId] = &[
     SELECT_CANVAS_WIND,
     BTN_CANVAS_REPLACE_CONFIRM,
     BTN_CANVAS_REPLACE_CANCEL,
+    BTN_CANVAS_EDIT,
+    TAB_CANVAS_TOOLS,
+    TAB_CANVAS_MATTER,
+    TAB_CANVAS_STAMPS,
+    TAB_CANVAS_WORLD,
     BTN_CANVAS_LIBRARY,
     TAB_CANVAS_ARENAS,
     TAB_CANVAS_SAVED,
@@ -956,7 +966,7 @@ pub const FAMILIES: &[FamilyId] = &[
 
 /// Layout scope of a registered QA id (mobile spec §7.1):
 /// - `CompactTouch`: touch HUD holds/buttons, the Play-First editor gate panel, and touch controls toggle.
-/// - `Desktop`: interior controls of World Canvas (the map preview and exit are shared), keyboard/mouse
+/// - `Desktop`: keyboard/mouse
 ///   rebinding rows (`btn.controls.*`, `err.controls.conflict`; touch controls are not rebindable),
 ///   and the 16×16 Anvil pixel painter (`btn.craft.paint_item`, `modal.anvil`, `*.anvil.*`).
 /// - `Both`: everything else, including Spellcraft and `tab.settings.controls`.
@@ -969,6 +979,11 @@ pub fn scope(id: &str) -> crate::Scope {
             | "btn.hud.touch.pass"
             | "btn.hud.touch.cancel_cast"
             | "panel.mobile.editor_gate"
+            | "btn.canvas.edit"
+            | "tab.canvas.tools"
+            | "tab.canvas.matter"
+            | "tab.canvas.stamps"
+            | "tab.canvas.world"
             | "btn.wardrobe.edit"
             | "tab.wardrobe.palette"
             | "tab.wardrobe.inks"
@@ -977,8 +992,7 @@ pub fn scope(id: &str) -> crate::Scope {
     ) {
         return crate::Scope::CompactTouch;
     }
-    if (id.contains(".canvas.") && id != "btn.canvas.exit")
-        || id.starts_with("btn.controls.")
+    if id.starts_with("btn.controls.")
         || id == "err.controls.conflict"
         || id == "btn.craft.paint_item"
         || id == "modal.anvil"
