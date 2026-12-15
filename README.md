@@ -36,9 +36,12 @@ and [native release guide](docs/handoff/native-spec.md).
 
 - The Lab, engraved controls and Spellcraft bench use original pixel art drawn in Rust.
   The source modules record the authors and the dual license.
-- **Soundtrack:** Generated with **[ACE Music](https://acemusic.ai)** (`ACE-Music-V1-Flash`) and
-  bundled in `web/music/`. See [`web/music/CREDITS.md`](web/music/CREDITS.md) for per-track
-  provenance, prompts, and ACE Music v1 Flash Community License output terms.
+- A co-developer composed five original pieces for Artificers. The Lab plays
+  *Moonlit Tower*, the editors play *Spellcraft Workshop*, and rooms play
+  *Match Lobby Tension*. *Ancient Ruin Triumph* plays once on victory,
+  and *Hollow Brass Dusk* plays once on a loss or draw.
+- Other web tracks use [ACE Music](https://acemusic.ai) (`ACE-Music-V1-Flash`).
+  See the [soundtrack credits](web/music/CREDITS.md) for track origins and terms.
 - **Sound effects:** Combat, alchemy, and UI sound effects (as well as offline fallback audio) are
   synthesised procedurally at runtime via WebAudio.
 
@@ -55,11 +58,13 @@ Unless you explicitly state otherwise, any contribution intentionally submitted 
 the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any
 additional terms or conditions.
 
-### Third-party assets
+### Asset credits
 
 - [Jacquard 12 and Pixelify Sans](content/fonts/README.md) and the embedded Fira Mono
   subset use the SIL Open Font License 1.1.
-- `web/music/`: Streamed `.m4a` soundtrack tracks generated with **[ACE Music](https://acemusic.ai)**
+- The co-developer who composed the five Ogg Opus tracks authorized their use in
+  Artificers and distribution with the game and its public repository.
+- The remaining `.m4a` tracks were generated with **[ACE Music](https://acemusic.ai)**
   (`ACE-Music-V1-Flash`). These bundled audio tracks are subject to the ACE Music v1 Flash
   Community License output terms (not the MIT / Apache-2.0 code license above); see
   [`web/music/CREDITS.md`](web/music/CREDITS.md) for full details.

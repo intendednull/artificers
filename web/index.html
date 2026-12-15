@@ -106,12 +106,13 @@
           data-wasm-opt-params="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-reference-types --enable-multivalue --enable-mutable-globals" />
     <link data-trunk rel="copy-dir" href="music" />
     <script>
-      // Prefetch music/manifest.json and the first menu track in parallel with WASM download
+      // Keep the five-minute manifest cache separate from the retired twelve tracks.
+      // Prefetch the soundtrack and first Lab loop in parallel with the WASM download
       // so menu music starts immediately on boot without waiting on a post-WASM fetch
       // (Audio-Polish).
       (function () {
         try {
-          var manifestUrl = new URL('music/manifest.json', document.baseURI);
+          var manifestUrl = new URL('music/manifest.json?score=2', document.baseURI);
           var manifestP = fetch(manifestUrl.href)
             .then(function (r) { return r.ok ? r.json() : null; })
             .catch(function () { return null; });
@@ -121,7 +122,7 @@
             var keepers = tracks.filter(function (t) { return !!t.saved; });
             var pool = keepers.length > 0 ? keepers : tracks;
             // Cached-first / deterministic boot pick so warm reloads hit the immutable HTTP cache
-            // instead of fetching a different 2+ MiB .m4a on every reload (QA-Perf-Wasm P1-3).
+            // instead of fetching a different track on every reload (QA-Perf-Wasm P1-3).
             var BOOT_KEY = 'artificers.boot_menu_track.v1';
             var track = null;
             try {
