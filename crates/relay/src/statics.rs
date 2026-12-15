@@ -32,7 +32,7 @@ fn content_type(p: &Path) -> &'static str {
         "svg" => "image/svg+xml",
         "ico" => "image/x-icon",
         "m4a" => "audio/mp4",
-        "ogg" => "audio/ogg",
+        "ogg" | "opus" => "audio/ogg",
         "wav" => "audio/wav",
         "txt" | "ron" => "text/plain; charset=utf-8",
         "woff2" => "font/woff2",
@@ -71,8 +71,11 @@ fn is_hashed(rel: &Path) -> bool {
 fn cache_control(root: &Path, path: &Path) -> &'static str {
     let rel = path.strip_prefix(root).unwrap_or(path);
     let file_name = rel.file_name().and_then(|n| n.to_str());
-    let is_music_audio =
-        rel.starts_with("music") && rel.extension().and_then(|e| e.to_str()) == Some("m4a");
+    let is_music_audio = rel.starts_with("music")
+        && matches!(
+            rel.extension().and_then(|e| e.to_str()),
+            Some("m4a" | "opus")
+        );
     if matches!(file_name, Some("index.html" | "version.json")) {
         "no-cache"
     } else if matches!(file_name, Some("manifest.json")) {
@@ -251,6 +254,9 @@ mod tests {
         tokio::fs::write(music.join("track.m4a"), b"m4a-bytes")
             .await
             .unwrap();
+        tokio::fs::write(music.join("loop.opus"), b"OggS")
+            .await
+            .unwrap();
         tokio::fs::write(dir.join("favicon.ico"), b"\0\0\x01\0")
             .await
             .unwrap();
@@ -286,6 +292,11 @@ mod tests {
             (
                 "/music/track.m4a",
                 "audio/mp4",
+                "public, max-age=31536000, immutable",
+            ),
+            (
+                "/music/loop.opus",
+                "audio/ogg",
                 "public, max-age=31536000, immutable",
             ),
             ("/favicon.ico", "image/x-icon", "public, max-age=86400"),

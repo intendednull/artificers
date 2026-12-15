@@ -438,30 +438,45 @@ fn sync(
     });
 }
 
+/// Room setup is a modal on the title screen. Keep the same cue when the room opens.
+fn screen_music(screen: ui::model::Screen, modals: &[ui::model::Modal]) -> Option<::audio::Cue> {
+    use ::audio::Cue;
+    use ui::model::{Modal, Screen};
+
+    match screen {
+        Screen::Title => {
+            let room_setup = modals.iter().any(|m| {
+                matches!(
+                    m,
+                    Modal::LobbyCreate | Modal::LobbyJoin | Modal::P2pHost | Modal::P2pJoin
+                )
+            });
+            Some(if room_setup { Cue::Lobby } else { Cue::Menu })
+        }
+        Screen::LobbyRoom => Some(Cue::Lobby),
+        Screen::Spellcraft | Screen::WorldCanvas | Screen::PixelWardrobe => Some(Cue::Crafting),
+        // Gameplay owns match start, sudden death and results.
+        Screen::Match { .. } | Screen::Replay => None,
+    }
+}
+
 /// UI cues and settings to G2's audio director (`docs/handoff/g2-webaudio.md`).
 fn audio_out(
     mut cues: MessageWriter<crate::audio::AudioCue>,
     mut settings: ResMut<crate::audio::AudioSettings>,
-    mut last_screen: Local<Option<QaId>>,
+    mut last_music: Local<Option<::audio::Cue>>,
 ) {
     use ::audio::{Cue, Settings};
     core::with(|c| {
         for name in c.cues.drain(..) {
             cues.write(crate::audio::AudioCue(Cue::Ui(name.to_owned())));
         }
-        let snap_screen = c.shell.model.screen().id().id();
-        if last_screen.as_ref() != Some(&snap_screen) {
-            // Menu / crafting music outside a match; the match start cue comes from the game plugin.
-            match snap_screen.as_str() {
-                "screen.match_hud" | "screen.replay" => {}
-                "screen.spellcraft" | "screen.world_canvas" | "screen.pixel_wardrobe" => {
-                    cues.write(crate::audio::AudioCue(Cue::Crafting));
-                }
-                _ => {
-                    cues.write(crate::audio::AudioCue(Cue::Menu));
-                }
+        let music = screen_music(c.shell.model.screen(), c.shell.model.modals());
+        if *last_music != music {
+            if let Some(cue) = music.as_ref() {
+                cues.write(crate::audio::AudioCue(cue.clone()));
             }
-            *last_screen = Some(snap_screen);
+            *last_music = music;
         }
         let s = c.shell.model.settings();
         let want = Settings {
@@ -847,6 +862,28 @@ export function install(name, call) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lobby_music_covers_room_setup_and_waiting_but_not_title_or_gameplay() {
+        use ::audio::Cue;
+        use ui::model::{Modal, Screen};
+
+        assert_eq!(screen_music(Screen::Title, &[]), Some(Cue::Menu));
+        assert_eq!(
+            screen_music(Screen::Title, &[Modal::Settings]),
+            Some(Cue::Menu)
+        );
+        for setup in [Modal::LobbyCreate, Modal::LobbyJoin, Modal::P2pJoin] {
+            assert_eq!(screen_music(Screen::Title, &[setup]), Some(Cue::Lobby));
+        }
+        assert_eq!(screen_music(Screen::LobbyRoom, &[]), Some(Cue::Lobby));
+        assert_eq!(
+            screen_music(Screen::LobbyRoom, &[Modal::P2pHost]),
+            Some(Cue::Lobby)
+        );
+        assert_eq!(screen_music(Screen::Spellcraft, &[]), Some(Cue::Crafting));
+        assert_eq!(screen_music(Screen::Match { sandbox: false }, &[]), None);
+    }
 
     #[test]
     fn visual_settings_sync_all_eight_controls_into_config() {

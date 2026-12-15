@@ -97,6 +97,7 @@ const mime = {
   '.css': 'text/css',
   '.json': 'application/json',
   '.m4a': 'audio/mp4',
+  '.opus': 'audio/ogg',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
 };
@@ -850,7 +851,7 @@ if (checkAudioPolish) {
   }
   if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
     if (musicObs.title !== 'menu') errs.push(`title slot=${musicObs.title} (want menu)`);
-    if (musicObs.lobby !== 'menu') errs.push(`lobby slot=${musicObs.lobby} (want menu)`);
+    if (musicObs.lobby !== 'lobby') errs.push(`lobby slot=${musicObs.lobby} (want lobby)`);
     if (files.some((f) => /suite_[bcde]_/.test(basename(f))) && musicObs.crafting !== 'crafting') {
       errs.push(`crafting slot=${musicObs.crafting} (want crafting)`);
     }

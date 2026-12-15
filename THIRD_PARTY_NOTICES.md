@@ -5,7 +5,7 @@
 
 ## 1. Project License
 
-Runebreak source code and first-party content are dual-licensed under either of:
+Runebreak source code and the first-party assets listed in Section 2.3 are dual-licensed under either of:
 
 - **MIT License** ([`LICENSE-MIT`](LICENSE-MIT))
 - **Apache License, Version 2.0** ([`LICENSE-APACHE`](LICENSE-APACHE))
@@ -30,9 +30,10 @@ not the project code license above.
 
 ### 2.2 Streamed Soundtrack (`web/music/`)
 
-- **Source model:** **ACE-Music-V1-Flash** (`ace_music_v1_flash`, Q8_0 GGUF) by [ACE Music](https://acemusic.ai) (TimeDomain, Inc.); curated 2026-12-12 (19 tracks mastered to AAC-LC `.m4a`, ~-18 LUFS).
+- **Original Runebreak score:** A Runebreak co-developer composed the five Ogg Opus tracks listed below and authorized their use in the game and distribution with Runebreak, including its public source repository.
+- **Source model for the remaining tracks:** **ACE-Music-V1-Flash** (`ace_music_v1_flash`, Q8_0 GGUF) by [ACE Music](https://acemusic.ai) (TimeDomain, Inc.); curated 2026-12-12 (7 tracks mastered to AAC-LC `.m4a`, ~-18 LUFS).
 - **Model license:** **ACE Music v1 Flash Community License Agreement**, Copyright © 2026 TimeDomain, Inc. All Rights Reserved (`https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE`).
-- **Distribution scope:** This repository distributes only pre-rendered audio `Outputs` (no model weights / `Licensed Works`).
+- **ACE distribution scope:** Only pre-rendered audio `Outputs` (no model weights / `Licensed Works`).
 - **Output terms (Sections 1.5, 5.1, 5.3, 6.2 & Exhibit A):**
   - Per Section 1.5, `Outputs` are not Model Derivatives.
   - Per Section 6.2, TimeDomain, Inc. claims no rights in `Outputs`.
@@ -40,27 +41,20 @@ not the project code license above.
   - Per Section 5.1 and Exhibit A, use of these Outputs remains subject to the ACE Music v1 Flash Acceptable Use Policy.
 - **Full per-track provenance & prompts:** See [`web/music/CREDITS.md`](web/music/CREDITS.md) and [`web/music/manifest.json`](web/music/manifest.json).
 
-| Slot | File | Duration (s) | Seed | Source Model |
+| Slot | File | Duration (s) | Seed | Source |
 | :--- | :--- | ---: | ---: | :--- |
-| `crafting` | `web/music/b07__02_artificers_workbench_craft_s702.m4a` | 124.08 | 702 | ACE-Music-V1-Flash |
-| `crafting` | `web/music/b09__02_sunken_kiln_craft_2m_s902.m4a` | 124.32 | 902 | ACE-Music-V1-Flash |
-| `defeat` | `web/music/b11__03_cooling_embers_defeat_2m_s1103.m4a` | 124.08 | 1103 | ACE-Music-V1-Flash |
-| `defeat` | `web/music/b11__04_second_attempt_defeat_2m_s1104.m4a` | 124.8 | 1104 | ACE-Music-V1-Flash |
-| `defeat` | `web/music/b13__01_ash_moss_reset_defeat_100s_s1301.m4a` | 99.08 | 1301 | ACE-Music-V1-Flash |
-| `defeat` | `web/music/b13__02_quiet_forge_cooldown_defeat_130s_s1302.m4a` | 129.08 | 1302 | ACE-Music-V1-Flash |
+| `crafting` | `web/music/MUS_02_Spellcraft_Workshop_Loop.opus` | 55.384625 | - | Original Runebreak score |
+| `defeat` | `web/music/STG_05_Defeat_Hollow_Brass_Dusk-acb89752d0.opus` | 20 | - | Original Runebreak score |
 | `exploration` | `web/music/b07__01_forgotten_aqueducts_exp_s701.m4a` | 124.2 | 701 | ACE-Music-V1-Flash |
 | `exploration` | `web/music/b09__01_mist_aqueducts_exp_2m_s901.m4a` | 124.96 | 901 | ACE-Music-V1-Flash |
+| `lobby` | `web/music/MUS_03_Match_Lobby_Tension_Loop-dc68b3922f.opus` | 160 | - | Original Runebreak score |
 | `match` | `web/music/b04__02_moss_circuitry_duel_2m_s322.m4a` | 119.12 | 322 | ACE-Music-V1-Flash |
 | `match` | `web/music/b09__03_runeforge_crossfire_combat_2m_s903.m4a` | 124.96 | 903 | ACE-Music-V1-Flash |
 | `match` | `web/music/b12__04_clockwork_ravine_combat_150s_s1204.m4a` | 149.92 | 1204 | ACE-Music-V1-Flash |
-| `menu` | `web/music/b04__01_overgrown_rune_pulse_2m_s311.m4a` | 119.92 | 311 | ACE-Music-V1-Flash |
-| `menu` | `web/music/b05__01_stone_sanctuary_signal_2m_s501.m4a` | 119.32 | 501 | ACE-Music-V1-Flash |
-| `menu` | `web/music/b10__04_dusk_spire_lounge_menus_2m_s1004.m4a` | 124.32 | 1004 | ACE-Music-V1-Flash |
-| `menu` | `web/music/b12__03_obsidian_astrolabe_menus_165s_s1203.m4a` | 164.24 | 1203 | ACE-Music-V1-Flash |
+| `menu` | `web/music/MUS_01_Main_Menu_Moonlit_Tower_Loop.opus` | 101.052625 | - | Original Runebreak score |
 | `sudden_death` | `web/music/b05__03_magma_conduit_overload_2m_s503.m4a` | 119.64 | 503 | ACE-Music-V1-Flash |
 | `sudden_death` | `web/music/b08__04_shattered_leyline_sd_2m_s804.m4a` | 124.36 | 804 | ACE-Music-V1-Flash |
-| `victory` | `web/music/b11__01_radiant_citadel_victory_2m_s1101.m4a` | 124.04 | 1101 | ACE-Music-V1-Flash |
-| `victory` | `web/music/b12__02_starlight_telemetry_victory_140s_s1202.m4a` | 139.2 | 1202 | ACE-Music-V1-Flash |
+| `victory` | `web/music/STG_04_Victory_Ancient_Ruin_Triumph-7c5553ea93.opus` | 20 | - | Original Runebreak score |
 
 ### 2.3 First-Party Assets (Project License: `MIT OR Apache-2.0`)
 

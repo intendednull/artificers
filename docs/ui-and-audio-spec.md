@@ -145,16 +145,25 @@ All rendering runs on WebGL2 / WebGPU in Bevy WASM and Vulkan/Metal/DX12 on Desk
 - **Musical Direction:** **Warm synth-acoustic, playful-mysterious Post-Civilization Runic Artifice** — analog synth pads, hammered dulcimer/marimba/kalimba resonance, sparkling runic arpeggios, and energetic combat percussion (retiring 1930s noir jazz completely).
 - **Mastering & Licensing:** All tracks are strictly **instrumental**, loudness-normalized to **`-18 LUFS`** (leaving generous dynamic headroom for explosions and elemental SFX), delivered as lazy-fetched `.m4a` on Web and embedded `.ogg` Vorbis on Native, with source model (`ACE Music V1 Flash`) and license recorded per `AGENTS.md` Rule 10.
 
-#### The 7 Locked Soundtrack Slots
+#### Soundtrack slots
+
+Web score update (2026-12-15): the original Runebreak Opus loops in `menu`, `crafting`
+and `lobby` and one-shots in `victory` and `defeat` supersede the placeholder tracks
+and model choice above for these slots.
+The lobby cue starts on room setup or direct room entry, continues through the ready
+room, and yields to the match cue on start. Cancelling or leaving restores the title cue.
+Result stingers play once, then stay silent until the player leaves the results screen.
+
 | # | Slot ID | Form | Where It Plays | Musical Vibe |
 | :-: | :--- | :---: | :--- | :--- |
-| 1 | **`menu`** | Seamless loop (~60 s) | Title & Lobby Room | Curious, mysterious, warm ancient wonder before entering the Simulator |
+| 1 | **`menu`** | Loop (~101 s) | Title | Moonlit Tower |
 | 2 | **`match`** | Seamless loop (~75 s) | Active PvP & Bot Matches | Playful, mischievous, energetic & kinetic runic experimentation |
 | 3 | **`sudden_death`** | Seamless loop (~45 s) | Sudden Death Climax | Urgent, exhilarating runaway Simulator overload as Lava Tide rises |
-| 4 | **`victory`** | One-shot sting (~5 s) | Post-Match Victory | Triumphant, bright, wonder-filled ancient flourish |
-| 5 | **`defeat`** | One-shot sting (~4 s) | Post-Match Defeat | Wry, playful, bittersweet Simulator power-down cadence |
+| 4 | **`victory`** | One-shot (20 s) | Post-match victory | Ancient Ruin Triumph |
+| 5 | **`defeat`** | One-shot (20 s) | Post-match defeat or draw | Hollow Brass Dusk |
 | 6 | **`crafting`** | Seamless loop (~60 s) | Spellcraft, Item Anvil, World Canvas & Wardrobe | Focused, warm, playful-mysterious workshop tinkering groove |
 | 7 | **`exploration`** | Seamless loop (~60 s) | Trial Lab (Sandbox), Replay Viewer & Community Gallery | Expansive, wistful, atmospheric post-civilization ruins curiosity |
+| 8 | **`lobby`** | Loop (160 s) | Quick Duel, Create/Join Room, P2P setup and waiting rooms | Match Lobby Tension |
 
 ---
 

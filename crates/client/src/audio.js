@@ -2,7 +2,7 @@
 // Every decision (which sound, caps, stealing, ducking, panning, attenuation, music state) is
 // the Rust director's; this file plays `audio::AudioCommand`s (JSON) by synthesising the
 // `content/audio.ron` patches and streaming `music/manifest.json` tracks via fetch +
-// decodeAudioData + AudioBufferSourceNode through `musicGain` -> Ambience -> Master -> limiter.
+// decodeAudioData + AudioBufferSourceNode through deck gain -> musicGain -> Music -> Master -> limiter.
 //
 // The AudioContext is created at app startup so returning players with autoplay permission hear
 // menu music immediately and first-time players have the initial menu track fetched and decoded
@@ -46,6 +46,7 @@ const SUPPRESSED_WITH_MUSIC_PATCHES = new Set([
 const SLOT_BY_STATE = {
   Silent: null,
   Menu: 'menu',
+  Lobby: 'lobby',
   Crafting: 'crafting',
   Match: 'match',
   SuddenDeath: 'sudden_death',
@@ -79,6 +80,7 @@ let manifest = null;
 let manifestState = 'loading'; // 'loading' | 'ready' | 'failed'
 let streamFallback = false;
 let desiredSlot = null;
+let oneShotFinished = false; // Stay quiet on the results screen, even after context resume.
 let activeDeck = null;   // { slot, track, source, gain, advanceTimer, cleanupTimer }
 let outgoingDeck = null; // { source, gain, cleanupTimer } — at most 1 outgoing during fade
 let preloaded = null;    // { slot, track, buffer } — pre-decoded while suspended / before frame 1
@@ -339,6 +341,7 @@ function apply(c) {
       : null;
     if (slot !== desiredSlot) {
       desiredSlot = slot;
+      oneShotFinished = false;
       dbg.musicSlot = desiredSlot;
       if (manifestState === 'ready' && streamFallback) {
         streamFallback = false;
@@ -378,7 +381,7 @@ function ensureContext() {
   verb.connect(master);
   bus.Master = { gain: master };
   // Dedicated SFX bus limiter (P0A Audio-Voice-Limit): guarantees stacked blasts/reactions
-  // never clip, overwhelm the player, or pump the streamed ACE Music on the Music bus.
+  // never clip, overwhelm the player, or pump the streamed soundtrack on the Music bus.
   const sfxLimiter = ctx.createDynamicsCompressor();
   sfxLimiter.threshold.value = -10;
   sfxLimiter.knee.value = 6;
@@ -395,7 +398,7 @@ function ensureContext() {
   }
   musicGain = ctx.createGain();
   musicGain.gain.value = MUSIC_GAIN_LEVEL;
-  // Route streamed ACE Music strictly through Bus::Music -> Master (NEVER Bus::Ambience).
+  // Route streamed music strictly through Bus::Music -> Master (NEVER Bus::Ambience).
   musicGain.connect(bus.Music.gain);
   for (const b of ['Master', 'Music', 'Ambience', 'Sfx', 'Ui']) setBus(b);
   noise = { White: noiseBuffer('White'), Pink: noiseBuffer('Pink'), Brown: noiseBuffer('Brown') };
@@ -736,7 +739,7 @@ function nextTrack(slot) {
 
 function crossfadeFor(slot, isAdvance) {
   if (isAdvance) return 1.2;
-  if (slot === 'sudden_death' || slot === 'victory' || slot === 'defeat') return 0.8;
+  if (slot === 'sudden_death') return 0.8;
   return 1.2;
 }
 
@@ -807,7 +810,7 @@ function cancelPendingFetch() {
 }
 
 function syncMusic() {
-  if (manifestState !== 'ready' || streamFallback) return;
+  if (manifestState !== 'ready' || streamFallback || oneShotFinished) return;
   if (desiredSlot === null) {
     preloaded = null;
     cancelPendingFetch();
@@ -826,7 +829,9 @@ function syncMusic() {
     playSlot(desiredSlot, { isAdvance: false, preloadOnly: true });
     return;
   }
-  if (activeDeck && activeDeck.slot === desiredSlot && !pendingAbort) {
+  if (activeDeck && activeDeck.slot === desiredSlot) {
+    // Cancelling room setup before the lobby track loads must not restart the menu.
+    if (pendingAbort && pendingSlot !== desiredSlot) cancelPendingFetch();
     return;
   }
   // Zero-delay start from pre-decoded buffer!
@@ -955,19 +960,28 @@ function triggerStreamFallback(slot) {
 }
 
 function startDeck(slot, track, audioBuffer, fadeSecs) {
+  const oneShot = track.one_shot === true;
   const hadActive = !!activeDeck;
-  if (hadActive) fadeOutActive(fadeSecs);
+  // Clear the match music quickly without fading away the first hit of a stinger.
+  if (hadActive) fadeOutActive(oneShot ? 0.08 : fadeSecs);
 
   const t = ctx.currentTime;
   const source = ctx.createBufferSource();
   source.buffer = audioBuffer;
+  // Authored loops repeat on the audio clock, not the playlist's early crossfade timer.
+  source.loop = !oneShot && track.loop === true;
+  if (source.loop && track.duration_s > 0) {
+    source.loopEnd = Math.min(track.duration_s, audioBuffer.duration);
+  }
+  // Optional linear track trim, independent of the player's Music and Master sliders.
+  const volume = Number.isFinite(track.volume) ? Math.max(0, Math.min(1, track.volume)) : 1;
   const gain = ctx.createGain();
-  if (hadActive && fadeSecs > 0) {
+  if (!oneShot && hadActive && fadeSecs > 0) {
     gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(1, t + fadeSecs);
+    gain.gain.linearRampToValueAtTime(volume, t + fadeSecs);
   } else {
-    // Immediate start on boot or first gesture unlock: zero delay and zero fade-from-zero.
-    gain.gain.setValueAtTime(1, t);
+    // Boot, first gesture unlock, or the attack of a one-shot.
+    gain.gain.setValueAtTime(volume, t);
     dbg.immediateStarts++;
   }
   source.connect(gain);
@@ -985,6 +999,19 @@ function startDeck(slot, track, audioBuffer, fadeSecs) {
   activeDeck = deck;
   dbg.musicSlot = slot;
   dbg.musicTrack = track.clip_id;
+
+  // Slot changes still stop this source via fadeOutActive.
+  if (source.loop) return;
+  if (oneShot) {
+    source.onended = () => {
+      if (activeDeck !== deck) return;
+      activeDeck = null;
+      destroyDeck(deck);
+      dbg.musicTrack = null;
+      oneShotFinished = desiredSlot === slot;
+    };
+    return; // Never schedule a playlist advance for a stinger.
+  }
 
   const endS = track.trim_end_s != null
     ? Math.min(track.trim_end_s, audioBuffer.duration)

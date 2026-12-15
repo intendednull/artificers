@@ -114,7 +114,7 @@
             var keepers = tracks.filter(function (t) { return !!t.saved; });
             var pool = keepers.length > 0 ? keepers : tracks;
             // Cached-first / deterministic boot pick so warm reloads hit the immutable HTTP cache
-            // instead of fetching a different 2+ MiB .m4a on every reload (QA-Perf-Wasm P1-3).
+            // instead of fetching a different track on every reload (QA-Perf-Wasm P1-3).
             var BOOT_KEY = 'runebreak.boot_menu_track.v1';
             var track = null;
             try {

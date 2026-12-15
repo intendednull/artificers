@@ -20,9 +20,13 @@ Design and architecture live in `docs/` (start with `docs/tech-architecture.md` 
 
 ## Credits & Audio
 
-- **Soundtrack:** Generated with **[ACE Music](https://acemusic.ai)** (`ACE-Music-V1-Flash`) and
-  bundled in `web/music/`. See [`web/music/CREDITS.md`](web/music/CREDITS.md) for per-track
-  provenance, prompts, and ACE Music v1 Flash Community License output terms.
+- **Soundtrack:** A Runebreak co-developer composed the five original Opus tracks.
+  The web menu loops *Moonlit Tower*, crafting screens loop
+  *Spellcraft Workshop*, and room setup and lobbies loop *Match Lobby Tension*
+  (Ogg Opus). *Ancient Ruin Triumph* and *Hollow Brass Dusk* play once for
+  victory and defeat respectively. Other slots use
+  **[ACE Music](https://acemusic.ai)** (`ACE-Music-V1-Flash`). See
+  [`web/music/CREDITS.md`](web/music/CREDITS.md) for per-track provenance and terms.
 - **Sound effects:** Combat, alchemy, and UI sound effects (as well as offline fallback audio) are
   synthesised procedurally at runtime via WebAudio.
 
