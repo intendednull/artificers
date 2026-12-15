@@ -32,12 +32,13 @@ function parseArgs(argv) {
   const [cmd, ...rest] = argv;
   const opts = {};
   const positional = [];
+  const booleans = new Set(['json', 'quiet', 'verbose', 'fail-on-regression']);
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (a.startsWith('--')) {
       const key = a.slice(2);
       const next = rest[i + 1];
-      if (next === undefined || next.startsWith('--')) opts[key] = '1';
+      if (booleans.has(key) || next === undefined || next.startsWith('--')) opts[key] = '1';
       else {
         opts[key] = next;
         i++;
