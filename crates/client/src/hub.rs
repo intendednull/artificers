@@ -194,6 +194,7 @@ impl Status {
 pub struct Lab {
     pub state: Status,
     pub(super) practice_target: [Handle<Image>; 8],
+    sand: sim::MatId,
     level: content::LevelData,
     last_request: u64,
     pub skin: Option<content::Skin>,
@@ -324,6 +325,7 @@ impl Plugin for LabPlugin {
             level,
             state: default(),
             practice_target: default(),
+            sand: data.mat("Sand"),
             skin: None,
             shared: false,
             shared_skins: Vec::new(),
@@ -420,7 +422,7 @@ fn present(
         && (m.params.misc.w > 0.) != on
         && let Some(mut m) = materials.get_mut(&handle.0)
     {
-        m.params.misc.w = if on { 1. } else { 0. };
+        m.params.misc.w = if on { f32::from(lab.sand.0) } else { 0. };
     }
     for (part, mut visibility, mut sprite, mut tf) in &mut parts {
         if !on {

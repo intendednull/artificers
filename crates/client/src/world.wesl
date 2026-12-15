@@ -12,7 +12,7 @@ import bevy_sprite_render::mesh2d::{vertex_output::VertexOutput, view_bindings::
 
 struct WorldParams {
     edges: vec4<f32>,       // x cool rim, y under-shadow 1, z under-shadow 2, w wet sheen
-    misc: vec4<f32>,        // x warm rim, y warm tint mix, z feature bits
+    misc: vec4<f32>,        // x warm rim, y warm tint mix, z feature bits, w Lab sand id or zero
     occl_depth: vec4<f32>,  // step depths in px, ascending (255 = unused)
     occl_pct: vec4<f32>,
     warm_tint: vec4<f32>,
@@ -290,6 +290,18 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let up = mat_at(p + vec2(0, -1), size);
     let tone = pattern_tone(m, c, p, size, up, t);
     var col = tone_color(m, tone);
+    // Only the Lab sets misc.w. Darken the cross-section under the bronze
+    // lip, with a lit surface that follows each actual grain as it falls.
+    // The normal cell flags, reflections and material shading still apply.
+    if m == u32(params.misc.w) {
+        let depth = smoothstep(0.0, 12.0, f32(p.y - (size.y - 46)));
+        let grain = hash2(p.x, p.y * 7 + 3);
+        let amber = mix(vec3(0.295, 0.111, 0.052), vec3(0.077, 0.038, 0.043), depth);
+        col = mix(amber * (0.82 + grain * 0.29), col, 0.17);
+        if up != m {
+            col = mix(col, vec3(0.545, 0.225, 0.081), 0.50 + 0.3 * grain);
+        }
+    }
     // Neon C3 carry-over: below the top 3 px, ripple highlights soften 25 % toward mid so deep
     // water reads calm, not streaky.
     if tone == 2u && bits(lut_row(m, 5).r) == PAT_RIPPLE && up == m
