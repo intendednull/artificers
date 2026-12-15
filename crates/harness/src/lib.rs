@@ -170,11 +170,11 @@ fn bench_inputs(scene: arena::Scene, seed: u64, tick: u32, inputs: &mut Vec<Tick
             // Normal live cooldowns: each seat tries to cast every 36 ticks (staggered), cycling
             // the five standard slots and firing an Ultimate periodically.
             for s in 0..6u32 {
-                if (tick + s * 6) % 36 != 0 {
+                if !(tick + s * 6).is_multiple_of(36) {
                     continue;
                 }
-                let r = sim::rng::rng(seed ^ 0x5350_454C_4C, tick, s as u16, 0, 7);
-                let slot = if (tick / 360 + s) % 4 == 0 && (tick + s) % 3 == 0 {
+                let r = sim::rng::rng(seed ^ 0x0053_5045_4C4C, tick, s as u16, 0, 7);
+                let slot = if (tick / 360 + s).is_multiple_of(4) && (tick + s).is_multiple_of(3) {
                     5 + (s as u8 % 2)
                 } else {
                     ((tick / 36 + s) % 5) as u8

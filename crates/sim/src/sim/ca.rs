@@ -430,6 +430,7 @@ impl Sim {
     }
 
     #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
     fn wake_rect_multi(
         &mut self,
         x0: u16,
@@ -623,7 +624,7 @@ impl Sim {
         let i = usize::from(y) * wu + usize::from(x);
         let j = i - wu;
         let ci0 = self.chunk_of(x, y);
-        let ci1 = if y % CHUNK == 0 {
+        let ci1 = if y.is_multiple_of(CHUNK) {
             ci0 - usize::from(self.cw)
         } else {
             ci0
@@ -909,6 +910,7 @@ impl Sim {
     /// Samples one neighbour and applies its reaction. Returns 0 when the current cell was
     /// untouched, 1 when it was rewritten with the same material, 2 when its material changed
     /// (then the update stops).
+    #[allow(clippy::too_many_arguments)]
     fn react(
         &mut self,
         t: &Tables,
@@ -1121,6 +1123,7 @@ impl Sim {
     }
 
     /// Powders and liquids: down, then diagonally down, then (liquids) sideways.
+    #[allow(clippy::too_many_arguments)]
     fn fall(
         &mut self,
         m: &[MatInfo; 256],
