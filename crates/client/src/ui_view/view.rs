@@ -191,7 +191,7 @@ impl BuildCtx<'_> {
     }
 
     /// Usable inner viewport dimensions (CSS px minus safe-area insets in `CompactTouch`).
-    fn usable_viewport(&self) -> Vec2 {
+    pub(super) fn usable_viewport(&self) -> Vec2 {
         if self.compact() {
             Vec2::new(
                 (self.viewport.x - self.safe_area.left - self.safe_area.right).max(320.0),
