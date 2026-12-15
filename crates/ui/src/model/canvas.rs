@@ -4,6 +4,7 @@
 mod library;
 mod size;
 mod touch;
+mod viewport;
 
 use super::{DocKind, Modal, NodeExt, UiModel, View, opt};
 use crate::docs::{self, LevelDoc};
@@ -112,6 +113,7 @@ pub struct CanvasState {
     library: library::Selection,
     sizing: Option<size::Draft>,
     pane: Option<touch::Pane>,
+    viewport: viewport::ViewBox,
     strokes: u32,
     pub(super) readout: Option<String>,
     active_stroke: Option<ActiveLevelStroke>,
@@ -121,6 +123,7 @@ impl CanvasState {
     fn restore_step(&mut self, mut step: HistoryStep) -> HistoryStep {
         std::mem::swap(&mut self.doc, &mut step.doc);
         if step.changes_document {
+            self.viewport = Default::default();
             self.saved_slot = None;
             self.replacement = None;
         }
@@ -148,6 +151,7 @@ impl CanvasState {
             library: Default::default(),
             sizing: None,
             pane: None,
+            viewport: Default::default(),
             strokes: 0,
             readout: None,
             active_stroke: None,
@@ -220,6 +224,10 @@ impl UiModel {
     pub(super) fn canvas_key(&self, key: &str) -> Option<QaId> {
         Some(
             match key {
+                "Equal" | "NumpadAdd" => ids::BTN_CANVAS_ZOOM_IN,
+                "Minus" | "NumpadSubtract" => ids::BTN_CANVAS_ZOOM_OUT,
+                "Digit0" => ids::BTN_CANVAS_ZOOM_FIT,
+                "KeyH" => ids::TOOL_CANVAS_PAN,
                 "KeyB" => ids::TOOL_CANVAS_PENCIL,
                 "KeyL" => ids::TOOL_CANVAS_LINE,
                 "KeyG" => ids::TOOL_CANVAS_FILL,
@@ -251,6 +259,15 @@ impl UiModel {
     pub(super) fn canvas_click(&mut self, id: &QaId) -> Vec<UiEffect> {
         let s = id.as_str();
         let c = &mut self.canvas;
+        if c.view_control(id) {
+            return Vec::new();
+        }
+        if s.starts_with("tool.canvas.")
+            || s.starts_with("palette.canvas.mat.")
+            || s.starts_with("stamp.canvas.prefab.")
+        {
+            c.viewport.resume_paint();
+        }
         if let Some(pane) = touch::Pane::for_id(s) {
             c.pane = Some(pane);
             c.expanded = false;
@@ -523,6 +540,7 @@ impl UiModel {
         }
         c.physics = false;
         c.readout = None;
+        c.viewport = Default::default();
         // An import is a new map even when the previous document has
         // already been saved. It has no authority to replace that slot.
         c.saved_slot = None;
@@ -613,6 +631,9 @@ impl UiModel {
     }
 
     pub(super) fn level_op(&mut self, op: CanvasOp) -> Vec<UiEffect> {
+        let Some(op) = self.canvas.viewport.project(op, &self.canvas.doc) else {
+            return Vec::new();
+        };
         match op {
             CanvasOp::StrokeStart { x, y } => return self.level_stroke_start(x, y),
             CanvasOp::StrokeMove { x, y } => return self.level_stroke_move(x, y),
@@ -1163,7 +1184,12 @@ impl UiModel {
                     }
                 };
             }
-            v.put(id, UiNode::new(Role::Tool, label).sel(c.tool == t).tip(tip));
+            v.put(
+                id,
+                UiNode::new(Role::Tool, label)
+                    .sel(c.tool == t && !c.viewport.pan)
+                    .tip(tip),
+            );
         }
         v.put(
             ids::SLIDER_CANVAS_BRUSH_SIZE,
@@ -1206,7 +1232,7 @@ impl UiModel {
                 ids::STAMP_CANVAS_PREFAB,
                 name,
                 UiNode::new(Role::Tool, title)
-                    .sel(c.tool == CanvasTool::Stamp(i as u8))
+                    .sel(c.tool == CanvasTool::Stamp(i as u8) && !c.viewport.pan)
                     .tip(tip),
             );
         }
@@ -1264,6 +1290,7 @@ impl UiModel {
         v.put(ids::BTN_CANVAS_EXPORT, UiNode::new(Role::Button, "Export"));
         v.put(ids::BTN_CANVAS_IMPORT, UiNode::new(Role::Button, "Import"));
         v.put(ids::BTN_CANVAS_EXIT, UiNode::new(Role::Button, "Exit"));
+        c.view_controls(v, &mut active);
         let readout = c.readout.clone().unwrap_or_else(|| {
             format!(
                 "density {}% · spawns {}",
@@ -1289,7 +1316,8 @@ impl UiModel {
     pub fn level_spawn_hints(&self) -> Vec<(u16, u16)> {
         let c = &self.canvas;
         let doc = &c.doc;
-        if c.tool != CanvasTool::Spawn
+        if c.viewport.pan
+            || c.tool != CanvasTool::Spawn
             || c.physics
             || doc.spawns.len() >= 2
             || (c.mirror && !doc.spawns.is_empty())

@@ -30,6 +30,7 @@ impl Pane {
 
     fn owner(id: &str) -> Option<Self> {
         if id.starts_with("tool.canvas.")
+            || id.starts_with("btn.canvas.zoom.")
             || matches!(id, "toggle.canvas.mirror_x" | "slider.canvas.brush_size")
         {
             Some(Self::Tools)

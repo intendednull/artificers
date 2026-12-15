@@ -22,14 +22,16 @@ pub(super) fn button(
             | "btn.canvas.save"
             | "btn.canvas.size.accept"
     ) && text != "Back";
+    let desktop_camera = !ctx.compact()
+        && (id.as_str().starts_with("btn.canvas.zoom.") || id.as_str() == "tool.canvas.pan");
     let (bg, stroke) = frame_colors(t, id, n);
     let edge = if primary { t.brass_bright } else { stroke };
     let mut e = parent.spawn((
         Node {
             flex_grow: 1.,
             flex_basis: Val::Px(0.),
-            min_width: Val::Px(44.),
-            height: Val::Px(44.),
+            min_width: Val::Px(if desktop_camera { 32. } else { 44. }),
+            height: Val::Px(if desktop_camera { 34. } else { 44. }),
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
             column_gap: Val::Px(5.),

@@ -32,7 +32,7 @@ impl UiModel {
                 .arenas
                 .iter()
                 .map(|(_, doc)| doc)
-                .take(10)
+                .take(content::builtin::LEVELS.len())
                 .collect(),
             Some(Modal::CanvasLibrary | Modal::CanvasReplace) => self.maps.iter().take(8).collect(),
             _ => Vec::new(),
@@ -118,6 +118,7 @@ impl UiModel {
         c.expanded = false;
         c.replacement = None;
         c.saved_slot = slot;
+        c.viewport = Default::default();
         c.library = Default::default();
         if self.layout == crate::LayoutMode::CompactTouch {
             c.pane = Some(touch::Pane::Tools);

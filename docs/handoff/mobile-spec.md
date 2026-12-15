@@ -154,7 +154,8 @@ Exit, Maps, history, physics test and reset, Party, import, export and
 Save. The full arena fits on the left at its real aspect ratio. Input
 targets its pixel rectangle. The right side has four tabs, with controls
 at least 44 CSS pixels wide and tall. Tools holds the six paint tools,
-brush size and mirror. Matter has the 27 labelled swatches and Erase.
+brush size, mirror and the map viewport controls. Tap + or − to zoom,
+Pan to drag without painting and Fit to see the whole blueprint. Matter has the 27 labelled swatches and Erase.
 Stamps places prefabs. World holds the title, theme, gravity and wind.
 A blocked save opens the map checks beside the arena. Choosing a tab
 returns to editing. Reset after a live test restores the blueprint.

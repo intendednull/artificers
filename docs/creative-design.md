@@ -391,6 +391,11 @@ Before a custom map saves or shares for PvP, the client-side validator checks:
 5. ***Frozen Caldera*** — A thick `Ice` crust sealing a glowing `Lava` reservoir directly underneath — every blast threatens to turn the floor into a steamy pit!
 6. ***Gaslamp Spires*** — Narrow weathered `Stone` obelisk towers, `Snow` caps, howling `Wind`, and high-altitude knockback / grapple comedy!
 
+**Medium arena expansion.** [The Belltower Foundry](playtest/belltower-foundry.md)
+adds six spawn points under a clock, with a molten bell above the central
+shaft. The side galleries hold breakable cooling tanks. A low shot reaches
+the other ledge. A higher arc can break the clapper and empty the bell.
+
 ### 4.4 Pixel Wardrobe (Artificer Skins & Focus Cosmetics)
 Players pick from 4 **Post-Civilization Runic Artifice** starter archetypes (**Wayfarer**, **Scribe**, **Forger**, **Seer**) or paint their own `16 × 20 px` Artificer across 4 modular layers (`Codec-1` `rbs2.` encoding: `0` transparent, `1..=24` frozen curated palette, `25..=31` seven custom RGB colors):
 1. **Hat / Headgear (`16 × 10`):** Wide-brimmed nomad hoods, ceramic dust-masks, bronze-trimmed cowls, salvaged rune circlets.

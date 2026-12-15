@@ -1058,8 +1058,12 @@ if (!relay && files.some(f => ['suite_d_world_canvas.json','suite_y_touch_canvas
     };
     await hit('btn.title.world_canvas');
     let gallery = await hit('btn.canvas.library');
-    const tiles = Object.keys(gallery.nodes).filter(id => id.startsWith('btn.canvas.library.item.'));
-    if (tiles.length !== 10) throw Error('Expected ten starter arenas, saw '+tiles.length);
+    const tiles = Object.keys(gallery.nodes).filter(id => id.startsWith('btn.canvas.library.item.'))
+      .sort((a,b) => Number(a.split('.').at(-1))-Number(b.split('.').at(-1)));
+    if (tiles.length !== 11) throw Error('Expected eleven starter arenas, saw '+tiles.length);
+    const foundry=gallery.nodes[tiles[10]];
+    if(foundry.value!=='The Belltower Foundry'||!foundry.label.includes('768 × 432'))
+      throw Error('Missing Medium Foundry tile');
     for (const id of tiles) {
       gallery = await hit(id);
       if (!gallery.nodes[id]?.selected || !gallery.nodes['btn.canvas.library.copy']?.enabled ||
@@ -1132,6 +1136,51 @@ if (!relay && files.some(f => ['suite_d_world_canvas.json','suite_y_touch_canvas
         const {data}=await send('Page.captureScreenshot',{format:'png'});
         await writeFile(join(shotDir,'canvas-'+w+'x'+h+'-'+W+'x'+H+'.png'),Buffer.from(data,'base64'));
       }
+      if (w === 256) {
+        const zoom = id => hit('btn.canvas.zoom.'+id);
+        const caption = async () => (await node('canvas.canvas.level')).value;
+        const point = (x,y) => ({x:Math.floor(box.x+x*box.w),y:Math.floor(box.y+y*box.h)});
+        const sample = async p => {
+          const clip = {x:p.x-5,y:p.y-5,width:10,height:10,scale:1};
+          return (await send('Page.captureScreenshot',{format:'png',clip})).data;
+        };
+        const exportMap = async () => {
+          const code=(await hit('btn.canvas.export')).nodes['readout.share.code'].value;
+          await hit('btn.share.close');
+          return code;
+        };
+        const original=await exportMap();
+        if (!mobile) {
+          const p=point(0.25,0.25);
+          await send('Input.dispatchMouseEvent',{type:'mouseMoved',...p});
+          await send('Input.dispatchMouseEvent',{type:'mouseWheel',...p,deltaX:0,deltaY:-120});
+          await sleep(180);
+          await synced();
+          if (!(await caption()).includes('2×')) throw Error('Wheel missed the map');
+          await hit('tool.canvas.pan');
+          const m=(await caption()).match(/Pan · 2× · (\d+), (\d+)/);
+          if (!m || Math.abs(+m[1]-32)>2 || Math.abs(+m[2]-64)>2) throw Error('Wheel zoom lost the pointer');
+          await zoom('fit');
+        }
+        await zoom('in');
+        await zoom('in');
+        await hit('tool.canvas.pan');
+        const previous=await caption();
+        await path([point(.25,.25),point(.41,.37),point(.66,.58)]);
+        if (!(await caption()).includes('Pan · 4×') || previous===await caption()) throw Error('Pan did not move the map');
+        if (await exportMap()!==original) throw Error('Pan changed the saved terrain');
+        await hit('tool.canvas.pencil');
+        const aim=point(.40,.36);
+        const clean=await sample(aim);
+        await click(aim);
+        await synced();
+        const marked=await sample(aim);
+        if (marked===clean || await exportMap()===original) throw Error('Zoomed brush missed the pointer');
+        await hit('btn.canvas.undo');
+        if (await exportMap()!==original || await sample(aim)!==clean) throw Error('Zoomed stroke survived Undo');
+        await zoom('fit');
+        if ((await node('btn.canvas.zoom.out',{enabled:false})).enabled) throw Error('Fit did not restore the entire map');
+      }
     }
     const prior=await hit('btn.canvas.undo');
     if(prior.nodes['canvas.canvas.level']?.label!=='Level 256×512') throw Error('Undo lost map dimensions');
@@ -1139,7 +1188,7 @@ if (!relay && files.some(f => ['suite_d_world_canvas.json','suite_y_touch_canvas
     if((await hit('btn.discard.confirm')).active_screen!=='screen.title') throw Error('Map size leaked a modal');
     const missed=(await ui('coverage')).unactivated.filter(id=>tiles.includes(id));
     if (missed.length) throw Error('Unactivated map tiles '+missed.join(', '));
-    console.log('pass World Canvas library (10 starter thumbnails, final 11 materials, copies, tall and wide maps, '+((Date.now()-started)/1000).toFixed(1)+'s)');
+    console.log('pass World Canvas library (11 starter thumbnails, final 11 materials, copies, tall and wide maps, anchored zoom and Undo, '+((Date.now()-started)/1000).toFixed(1)+'s)');
   } catch (e) {
     failed++;
     failure=e.message;

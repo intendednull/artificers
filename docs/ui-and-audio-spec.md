@@ -331,6 +331,13 @@ available. A temporary session cannot overwrite an unreadable library.
 ### 3.6 Screen 4 — `screen.world_canvas` (World Canvas Level Painter)
 **Desktop layout.** Central editable pixel canvas (`S 512×288`, `M 768×432`, `L 1024×576`, or custom sizes with live suggested-player readout) with pan/zoom. Left rail: Brush tools (`tool.canvas.pencil`, `line`, `fill`, `spray`, `eraser`, `spawn`, `slider.canvas.brush_size`, `toggle.canvas.mirror_x`) + Material Palette (`palette.canvas.mat.<1..27>`). Top bar: Undo/Redo (`btn.canvas.undo`/`redo`), **Live Physics (`btn.canvas.test_physics`, `Space`)**, **Reset Blueprint (`btn.canvas.reset_blueprint`, `Shift+R`)**, `badge.canvas.validator` (`Spawns 2–6`, `16×22` clearance, safe footing, `12–72%` density). Right drawer: Prefab Stamps (`stamp.canvas.prefab.<name>`), Theme/Gravity/Wind (`select.canvas.theme/gravity/wind`), `btn.canvas.save`, `btn.canvas.export` (`rbl1.<hex>` or PNG Map Cartridge), `btn.canvas.import` (`err.canvas.import_failed`), `btn.canvas.exit` (`Esc`).
 
+The view controls `btn.canvas.zoom.in`, `btn.canvas.zoom.out` and
+`btn.canvas.zoom.fit` magnify the same map up to 16×. `tool.canvas.pan`
+moves the view without painting. Choose any brush to resume. On desktop,
+wheel zoom follows the pointer. The keyboard shortcuts are +, −, 0 and H.
+Changing documents always restores the full view. Mirror still reflects
+across the whole arena, even if the other half is off screen.
+
 `btn.canvas.library` opens `modal.canvas.library`. Choose `tab.canvas.arenas` or
 `tab.canvas.saved`. Select a thumbnail (`btn.canvas.library.item.<idx>`) to see
 its full name, dimensions and spawn count. `btn.canvas.library.copy` opens a

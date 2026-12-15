@@ -477,6 +477,7 @@ pub struct InputLocals {
     touch_presses: BTreeMap<u64, Press>,
     hovered: Option<QaId>,
     editor_guard: EditorCanvasGuard,
+    map_wheel: f32,
 }
 
 /// Optional world/time/scroll context bundled for [`pointer_and_keys`] to stay well under Bevy's
@@ -521,6 +522,7 @@ pub fn pointer_and_keys(
         touch_presses,
         hovered,
         editor_guard,
+        map_wheel,
     } = &mut *locals;
     pointer.begin_frame();
     pointer.sync_mouse(window.cursor_position(), &mouse);
@@ -1050,8 +1052,41 @@ pub fn pointer_and_keys(
                 }
             }
 
-            // Mouse wheel scrolling on any `ScrollClip` container under cursor.
+            // Zoom around the pointed cell only when the board owns the
+            // pointer. A menu or an unfinished stroke takes precedence.
+            let map_anchor = match (&under, cursor) {
+                (Some((rect, Hit::Node(id))), Some(point))
+                    if id.as_str() == "canvas.canvas.level"
+                        && !modal
+                        && c.open_select.is_none()
+                        && !mod_cmd
+                        && !press.live_stroke =>
+                {
+                    c.canvas_sizes
+                        .get(id)
+                        .map(|&size| canvas_px(rect, size, point))
+                }
+                _ => None,
+            };
+            if map_anchor.is_none() {
+                *map_wheel = 0.;
+            }
             for ev in wheel.read() {
+                if let Some((x, y)) = map_anchor {
+                    let amount = match ev.unit {
+                        MouseScrollUnit::Line => ev.y,
+                        MouseScrollUnit::Pixel => ev.y / 80.,
+                    };
+                    if map_wheel.signum() != amount.signum() {
+                        *map_wheel = 0.;
+                    }
+                    *map_wheel += amount;
+                    if map_wheel.abs() >= 1. {
+                        c.shell.model.zoom_canvas_at(x, y, *map_wheel > 0.);
+                        *map_wheel = 0.;
+                    }
+                    continue;
+                }
                 if let Some(p) = cursor {
                     let min_layer = hits
                         .at_with_layer(p)
