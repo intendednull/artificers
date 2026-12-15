@@ -384,7 +384,7 @@ mod tests {
             DirtyRect {
                 x: 0,
                 y: 40,
-                w: w,
+                w,
                 h: 24,
             },
             DirtyRect {
