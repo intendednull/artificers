@@ -2,7 +2,7 @@
   "name": "Suite K — 16×16 Anvil Item Painter & ari1 Share Code",
   "description": "Items-2: open 16×16 Anvil painter from Spellcraft, test Clear + too-transparent rejection, all 5 starter presets, built-in template select, 24 curated + 7 custom palette swatches + custom hex, Pencil/Eraser/Fill/Mirror X/Undo/Redo, ari1 export + legacy/corrupt rejection + import round-trip, save persistence and cancel.",
   "steps": [
-    {"do": "click", "id": "btn.title.spellcraft"},
+    {"do": "click", "id": "station.hub.crafting"},
     {"expect": {"screen": "screen.spellcraft", "modals": []}},
     {"expect": {"node": "btn.craft.paint_item", "enabled": true}},
     {"do": "click", "id": "btn.craft.paint_item"},

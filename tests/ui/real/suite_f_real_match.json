@@ -2,6 +2,7 @@
   "name": "Suite F (real) — Quick Duel vs Easy Bot on the real lockstep sim",
   "description": "UA §3.10 F in the browser on the real services: RoomCore over Loopback, net::Session + Lockstep, the real Sim, an agent::Bot seat. Browser only (scripts/ui-walk.mjs resets to real services for files under tests/ui/real/). The cast is a real mouse click on the world (C2 aim + charge → the model's world click).",
   "steps": [
+    {"do": "click", "id": "station.hub.simulator"},
     {"do": "click", "id": "btn.title.quick_duel"},
     {"wait": {"settled": true}},
     {"expect": {"screen": "screen.lobby_room", "node": "badge.lobby.room_code", "value": "LOCAL"}},

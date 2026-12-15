@@ -2,7 +2,7 @@
   "name": "Suite D — World Canvas Painter & Map Validator",
   "description": "UA §3.10 D: a blank canvas fails Save on spawns and density; paint a mirrored Stone platform, place two pedestals, run live physics, reset the blueprint, the validator passes, save and export. Also walks every tool, stamp, metadata select, undo/redo and a failed import.",
   "steps": [
-    {"do": "click", "id": "btn.title.world_canvas"},
+    {"do": "click", "id": "station.hub.worlds"},
     {"expect": {"screen": "screen.world_canvas"}},
     {"expect": {"node": "canvas.canvas.level", "value_contains": "density 0%"}},
     {"do": "click", "id": "btn.canvas.save"},
@@ -201,7 +201,7 @@
     {"expect": {"no_leaks": true}},
 
     {"note": "Starting from a shipped arena is a copy even after editing a saved slot."},
-    {"do": "click", "id": "btn.title.world_canvas"},
+    {"do": "click", "id": "station.hub.worlds"},
     {"do": "click", "id": "btn.canvas.library"},
     {"expect": {"modals": ["modal.canvas.library"], "node": "btn.canvas.library.copy", "enabled": false}},
     {"do": "click", "id": "tab.canvas.saved"},
@@ -273,6 +273,7 @@
     {"expect": {"no_leaks": true}},
 
     {"note": "The saved map is offered in a lobby."},
+    {"do": "click", "id": "station.hub.simulator"},
     {"do": "click", "id": "btn.title.quick_duel"},
     {"wait": {"settled": true}},
     {"expect": {"screen": "screen.lobby_room"}},

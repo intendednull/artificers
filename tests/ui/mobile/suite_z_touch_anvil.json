@@ -3,7 +3,7 @@
   "description": "Paint and check the edge of the icon, change shelves, try all inks and shapes, export and import, save and cancel.",
   "setup": {"layout": "compact_touch"},
   "steps": [
-    {"do": "click", "id": "btn.title.spellcraft"},
+    {"do": "click", "id": "station.hub.crafting"},
     {"expect": {"screen": "screen.spellcraft", "modals": []}},
     {"expect": {"node": "btn.craft.paint_item", "enabled": true}},
     {"do": "click", "id": "btn.craft.paint_item"},
