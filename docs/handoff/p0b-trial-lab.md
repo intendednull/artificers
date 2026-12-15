@@ -47,15 +47,15 @@ Untouched (zero collision with parallel tracks): `Cargo.toml`, `Cargo.lock`, `cr
 
 ## 4. Verification Evidence
 
-1. **Full CI gate (`rustc 1.97.1 (8bab26f4f 2026-07-14)`, `RUNEBREAK_NO_AUDIO=1`):**
+1. **Full CI gate (`rustc 1.97.1 (8bab26f4f 2026-07-14)`, `ARTIFICERS_NO_AUDIO=1`):**
    ```bash
-   CI_JOBS=2 NEXTEST_TEST_THREADS=2 RUNEBREAK_NO_AUDIO=1 nice -n 15 nix develop --command bash -c 'scripts/ci.sh'
+   CI_JOBS=2 NEXTEST_TEST_THREADS=2 ARTIFICERS_NO_AUDIO=1 nice -n 15 nix develop --command bash -c 'scripts/ci.sh'
    ```
    Result: **`=== ci: all green`** (fmt, dependency table, wasm-bindgen pin, workspace + `--all-features` + `wasm32 net` clippy `-D warnings`, headless nextest + doctests, `net --features wss`, `harness join_e2e`, native `client` nextest including all new P0B tests, `trunk build`, `p2p-proof: all green`, and `INV-2` native vs `wasm32-wasip1` identical hashes across seeds 1/7/42 and 3 golden replays).
 
 2. **Full Desktop Browser Walk (`1280×720`, `--mute-audio`, ephemeral remote runner):**
    ```bash
-   RUNEBREAK_NO_AUDIO=1 node scripts/ui-walk.mjs
+   ARTIFICERS_NO_AUDIO=1 node scripts/ui-walk.mjs
    ```
    Result (exit 0):
    - `pass Suite A — Main Menu & Settings Round-Trip (129 steps, 82.6s)`
@@ -72,11 +72,11 @@ Untouched (zero collision with parallel tracks): `Cargo.toml`, `Cargo.lock`, `cr
 
 3. **Full Mobile Browser Walk (`844×390`, `--mute-audio`, ephemeral remote runner):**
    ```bash
-   RUNEBREAK_NO_AUDIO=1 node scripts/ui-walk.mjs --mobile tests/ui/mobile/suite_g_phone_play.json
+   ARTIFICERS_NO_AUDIO=1 node scripts/ui-walk.mjs --mobile tests/ui/mobile/suite_g_phone_play.json
    ```
    Result (exit 0):
    - `pass Suite G — Phone Landscape Play-First (CompactTouch) (451 steps, 271.3s)`
    - `pass Music-1 / Audio-Polish soundtrack`
-   - `pass Mobile DOM & Multi-Touch Real Checks (portrait gate, #runebreak-kb-bar, floating joystick diag move+hover, Settings Joystick<->Buttons, slingshot cancel/cast, 2-finger pinch, Pass 2-tap no-aim-leak, mobile Trial Lab slingshot + Swift, 25.6s)`
+   - `pass Mobile DOM & Multi-Touch Real Checks (portrait gate, #artificers-kb-bar, floating joystick diag move+hover, Settings Joystick<->Buttons, slingshot cancel/cast, 2-finger pinch, Pass 2-tap no-aim-leak, mobile Trial Lab slingshot + Swift, 25.6s)`
    - `UI-2 coverage (browser, real input): visible 270/270 registered ids (100%), activated 172/172 actionable (100%), 19 exempt`
    - `UI-8 layout findings at 844x390: 0`, `UI-10 console errors: 0`

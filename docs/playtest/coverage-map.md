@@ -48,7 +48,7 @@ Owner: PM; every QA unit updates it in its report commit. State as of main `34a8
 | Replay viewer | client replay_core_advances, replay_seek_is_bounded, replay_and_scorecard_discard_a_cast, replay_archived_sim18, suites F/G, scripts/replay-e2e.mjs | Canonical rollback, bounded seek, five speeds, player recipes, historical summary, local download and import |
 | Timed payloads | content ignis_fuse_keeps_counting_after_landing_and_restores_mid_wait, client wick_shrinks_without_flicker_or_leaving_the_arena | Mid-fuse snapshot, contact, release at tick 90, clipping and both timer lengths |
 | Cast guide and aim paths | sim fan_counts and every_short_rail, content complete_volley_preview, UI cast_text_counts and dock_shows_the_emitted_recipe, client aim_marks and exit_chevrons | Trigger groups, all 3,905 short orders over five test runes, live flight of 1/3/5-ray fans, edge and contact markers |
-| SIM 18 replay on newer builds | harness replay_compat | Historical RBRP bytes, old-version notice and summary, highlights and builds available without executing the log |
+| SIM 18 replay on newer builds | harness replay_compat | Historical ARRP bytes, old-version notice and summary, highlights and builds available without executing the log |
 | Shipped Spellcraft library | ui-walk --runes and --runes --mobile | Activate each real card with the pointer, check slot and material, remove it and verify the recipe, weight and wait return unchanged |
 | SIM 19 seven equal shortcuts | content starter_roles, live1_lab1, UI C/F/G, agent OBS 6, client glyph tests | Active weight, all-heavy opener, idle Apex, Clear and Undo, seven keys, art for 54 runes and legal material bindings |
 | Six-seat lobby and HUD | six_seat_phone_tags_keep_the_identity_when_names_collide, hot_seat_passes_control_between_local_humans | Skyforge Aqueducts on 844×390 and Acid Catacombs on 1280×720 with three shared human seats, two easy bots and a tactical bot |
@@ -63,19 +63,19 @@ Owner: PM; every QA unit updates it in its report commit. State as of main `34a8
 | UI model (headless) | `crates/ui` walk: suites A–F headless, UI-2 coverage, random crawler (UI-3/4/5) | |
 | Browser UI, desktop | `scripts/ui-walk.mjs` suites A–F at 1280×720 (also run at 1920×1080 for U2); real-sim Suite F | UI-2 100%, UI-8 layout, UI-10 console errors |
 | Relay rooms (browser) | `ui-walk.mjs --relay` (Suite B real relay); `--e2e` two pages: WS drop + reconnect, **page reload rejoin from localStorage** | Also run against the live Fly app after each deploy |
-| Mobile landscape (browser) | `ui-walk.mjs --mobile` at 844×390 and 800×360 (touch emulation, portrait gate, `#brimstroke-kb-bar`, hold pads, slingshot + cancel, pinch-zoom) | CompactTouch layout landed in Mob-1/2/3 |
+| Mobile landscape (browser) | `ui-walk.mjs --mobile` at 844×390 and 800×360 (touch emulation, portrait gate, `#artificers-kb-bar`, hold pads, slingshot + cancel, pinch-zoom) | CompactTouch layout landed in Mob-1/2/3 |
 | Browser QA-Driver (eyes & hands) | `scripts/qa-seat.mjs` + `scripts/qa-seat-smoke.mjs` (`--smoke`): two relay seats play end-to-end via `commands.jsonl` only (real hit-tested mouse/key/touch input, `--turn-timer Unlimited` via real clicks, `screen.png` + raw `ui.md`), desktop 1280×720 + touch 844×390 | Ready for live LLM browser playtests (QA5+, runbook `docs/playtest/qa-seat.md`) |
 | P2P (browser) | `scripts/p2p-proof.sh` (CI); `ui-walk.mjs --p2p`: **real Copy / Ctrl+V / Paste**, `#p2p=`, HostLeft, denied clipboard | Chromium only |
-| Native online | `harness --features online` `join_e2e` (`sp host` / `sp join`) | |
+| Native online | `harness --features online` `join_e2e` (`artificers-cli host` / `artificers-cli join`) | |
 | Relay deploy image | `scripts/stage-deploy.sh --smoke` (local Docker) | Before every deploy |
 
 ## 2. Live agent playtests
 
 | Round | Method | Coverage |
 | :--- | :--- | :--- |
-| QA1–QA2 | `sp match` CLI, LLM seats (Haiku, Sonnet, Neon) vs bots | Both starter maps, 1v1 |
-| QA3 | `sp match` CLI, Neon vs tactical bot; one online relay match | Both maps; relay host = joiner byte-identical |
-| QA4 | `sp match` CLI, Neon vs tactical bot (incl. seat 2); one online match **on the live deploy** | Pure cooldowns, chain reactions, Volta order |
+| QA1–QA2 | `artificers-cli match` CLI, LLM seats (Haiku, Sonnet, Neon) vs bots | Both starter maps, 1v1 |
+| QA3 | `artificers-cli match` CLI, Neon vs tactical bot; one online relay match | Both maps; relay host = joiner byte-identical |
+| QA4 | `artificers-cli match` CLI, Neon vs tactical bot (incl. seat 2); one online match **on the live deploy** | Pure cooldowns, chain reactions, Volta order |
 | QA5 | `scripts/qa-seat.mjs` live rendered Chromium (`--mute-audio`), real CDP mouse/key/touch + `screen.png` vision (`docs/playtest/qa-report-5.md`) | Desktop `1280×720` (**4-player** Relay FFA on `Gallows Bridges` with custom Spellforge book `ChaosPyre`, to Round 18 Rising Lava Tide); Mobile `844×390` touch Relay duel on `Drowned Apothecary`; Spellforge (desktop + mobile), World Canvas (desktop + mobile gate), Pixel Wardrobe (desktop + mobile gate); `Mesh2d` default world blit verified; 0 console errors |
 
 ## 3. Uncovered (widen next)

@@ -38,5 +38,5 @@ Author: B2 implementer (Opus), transcribed by the PM from its final report.
 - Lava Tide "Acid on Ice/Metal maps": fits `spLv` (`tide: lava|acid`), but the sim needs a field
   (`sim::Level.tide: MatId` or `MatchConfig`): A3 contract change.
 - D1/D2: wire canvas and wardrobe validators to these APIs (`failures[].spawn` drives the red outline).
-- Neon: review both maps (previews in `<concierge>/artifacts/spellpaint/`).
+- Neon: review both maps (previews in `<concierge>/artifacts/artificers/`).
 - Markers 240–255 and prefab stamps (255 = leave untouched) not implemented; decoders refuse them.

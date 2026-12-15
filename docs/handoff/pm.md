@@ -1,5 +1,7 @@
 # PM handoff (Opus PM `a9608c84-a1f1-4d9a-87c8-5d72e97a30c1`), written 2026-12-10 before Integration 1
 
+> Historical record. Preview hostnames use reserved example domains.
+
 For a successor PM. Read `AGENTS.md`, `docs/status.md` (roster + backlog, the live board) and the
 unit handoffs in `docs/handoff/` first. Lead: `86bb9575-e011-456a-8a42-4cf90b4e4c74` (since 2026-12-14; `caa75341` was pruned) (Gemini 4 Neon, Antigravity —
 check it is not `running` before messaging; see `docs/lead-handoff.md`). Creative lead Neon: `ae3cb452-e112-4151-b63d-c40389ae5252` (Antigravity;
@@ -7,7 +9,7 @@ its sessions have closed twice — if `closed`, ask the lead to revive it). Fabl
 `b08eb958-bded-49d2-ae13-568da6902fff`.
 
 ## How the work runs
-- One worktree + branch per unit (`../spellpaint-<unit>`), Opus 5.5 at medium effort, briefed with the
+- One worktree + branch per unit (`../artificers-<unit>`), Opus 5.5 at medium effort, briefed with the
   common rules block (see any create_agent prompt in this session's units: worktree, read-first,
   contract procedure, shared machine, hold scope, report format, handoff doc).
 - **Contract changes** (public types in sim/content/proto/ui, deps, Cargo.lock): implementer makes a
@@ -37,7 +39,7 @@ if Claude runs out. Never `claude-api`. Antigravity sessions: check `idle` befor
 **Confirmed 2026-12-10:** an Antigravity implementer could not run any shell command ("connecting to
 sandbox server: read unix @->@: recvmsg: connection reset by peer"), so shell-heavy implementers go to
 Codex. Codex's sandbox is the agent's workspace cwd: register the worktree as a Paseo workspace first
-(`create_workspace {isolation: local, path: ../spellpaint-<unit>}`) and pass its `workspaceId`.
+(`create_workspace {isolation: local, path: ../artificers-<unit>}`) and pass its `workspaceId`.
 **But Codex returned `401 Unauthorized` (not logged in; `codex-sub-usage` also fails)**, so Integration 1
 runs on `claude/claude-opus-5-5` medium. Until Antigravity's sandbox or Codex login is fixed, Claude is the
 only working implementer provider.
@@ -61,20 +63,20 @@ resets 2026-12-14 00:46 UTC). In-flight Claude sessions (I2a, I2b, I2c) finish t
 ## State at handoff (refreshed 2026-12-10, after Integration 1)
 Merged on `main`: every Wave 1/2 unit plus A4 (SIM_VERSION 5, mirrored duel spawns) and **Integration 1
 (41a70dc): the game is playable locally.** Release build served at http://127.0.0.1:8090/ from
-`../spellpaint-play` by the Paseo terminal `brimstroke-play-server`
+`../artificers-play` by the Paseo terminal `artificers-play-server`
 (`b58ab021-71eb-4cd3-ae4e-4694689858ba`); keep it up (the lead shared the URL with the operator as a
 pre-QA preview). Rebuild: see "Preview build" below.
 In flight (Claude Opus medium; the only working implementer provider):
-- **E2** `766ed9df-36af-4c83-8796-395fbfb346e9` (`../spellpaint-e2`): `sp match` turn-file CLI for LLM
+- **E2** `766ed9df-36af-4c83-8796-395fbfb346e9` (`../artificers-e2`): `sp match` turn-file CLI for LLM
   playtesters, rules primer, runbook, transcripts, `sp match summarize`.
-- **T1** `10e3bead-32b7-44e0-949e-6ce865ee65ef` (`../spellpaint-t1`): musl static relay, wss in WsNative,
+- **T1** `10e3bead-32b7-44e0-949e-6ce865ee65ef` (`../artificers-t1`): musl static relay, wss in WsNative,
   deploy package verified with local Docker, `docs/deploy/gate-request.md` for the Concierge. No Fly commands.
-- **Neon** reviewing Integration 1 screenshots (`<concierge>/artifacts/spellpaint/int1/`).
+- **Neon** reviewing Integration 1 screenshots (`<concierge>/artifacts/artificers/int1/`).
 
 ## Update (later 2026-12-10)
 E2, P1 (Ember Dart self-burn, SIM_VERSION 6) and QA1 merged. QA1 gate PASS on stability; 18 findings →
-P2a (agent/CLI feedback, `24387a51-…`, `../spellpaint-p2a`) and P2b (sim: boxed-in softlock F1 — the one
-blocker — damage attribution, `bf21dfac-…`, `../spellpaint-p2b`) running in parallel; Neon asked for a fun
+P2a (agent/CLI feedback, `24387a51-…`, `../artificers-p2a`) and P2b (sim: boxed-in softlock F1 — the one
+blocker — damage attribution, `bf21dfac-…`, `../artificers-p2b`) running in parallel; Neon asked for a fun
 review, a map redesign spec for F5 (enemy unreachable from spawn on both maps) and a side-edge ring-out
 ruling (F4; forward it to P2b, which made it a one-line flag). T1 (`10e3bead-…`) still running. When P2a+P2b
 + map fix land: QA2 re-run (same coordinator pattern, `docs/playtest/llm-playtest.md`), then report
@@ -83,12 +85,12 @@ ruling (F4; forward it to P2b, which made it a one-line flag). T1 (`10e3bead-…
 ## Update (evening 2026-12-10)
 Merged since: P2a, P2b (SIM_VERSION 8: maps redesigned, bottom-only ring-out, longer lobs, damage
 attribution), T1 (musl/wss/deploy package + `docs/deploy/gate-request.md`), QA2 (gate PASS again; 12 new
-findings N1–N12). Running: **P3a** (`11c96cf4-…`, `../spellpaint-p3a`: controller/CLI/bot). Waiting on
+findings N1–N12). Running: **P3a** (`11c96cf4-…`, `../artificers-p3a`: controller/CLI/bot). Waiting on
 Neon (d782bc32) for three calls (fire damage numbers, Apothecary mortar lane, Gallows edge pocket) → then
 spawn **P3b** (sim N2 death-check timing + those content/map edits; re-record corpus once). After P3a+P3b:
 optional QA3 round, then Integration 2 (online: client rooms via relay/WsWeb, P2P fallback, `sp join` LLM
 seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is current as of 109ad2c; rebuild in
-`../spellpaint-p1` after client-visible merges.
+`../artificers-p1` after client-visible merges.
 
 ## Next
 1. **QA gate (before telling the lead "verified playable"):** LLM playtests via `sp match`:
@@ -106,44 +108,44 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
 
 ## Update (2026-12-11, after the Claude weekly-limit pause)
 - Merged since: P3a, P3b, P3c (SIM_VERSION 10). Lead is now `caa75341-bce0-4e83-ab93-03ac2d818ccd`.
-- **Integration 2 running:** I2a `a595fcd5-…` (`../spellpaint-p1`, `i2a-relay-rooms`), I2b `4999779f-…`
-  (`../spellpaint-i2b`, `i2b-p2p-webrtc`; web-sys contract on main 62543f5), I2c `37b0365c-…`
-  (`../spellpaint-i2c`, `i2c-sp-join`; proto claim-token contract to cherry-pick + route to Fable).
+- **Integration 2 running:** I2a `a595fcd5-…` (`../artificers-p1`, `i2a-relay-rooms`), I2b `4999779f-…`
+  (`../artificers-i2b`, `i2b-p2p-webrtc`; web-sys contract on main 62543f5), I2c `37b0365c-…`
+  (`../artificers-i2c`, `i2c-sp-join`; proto claim-token contract to cherry-pick + route to Fable).
   All three hit the Claude weekly limit on 2026-12-10 and were resumed on 2026-12-11.
 - **Disk (2026-12-11): `/storage` hit 99 %; `/home` has ~377 GB free.** Put heavy build output on /home:
-  `CARGO_TARGET_DIR=~/.cache/spellpaint-target/<purpose>` (stage-deploy.sh honours it). Don't create worktrees
+  `CARGO_TARGET_DIR=~/.cache/artificers-target/<purpose>` (stage-deploy.sh honours it). Don't create worktrees
   with cold Bevy targets on /storage. Prune `target/*/incremental` in idle worktrees.
-- **Preview build (:8090):** build in a detached worktree with `CARGO_TARGET_DIR=~/.cache/spellpaint-target/play`
-  (the old `../spellpaint-play-build` was removed for disk). `git worktree add --detach <dir> main`, then
+- **Preview build (:8090):** build in a detached worktree with `CARGO_TARGET_DIR=~/.cache/artificers-target/play`
+  (the old `../artificers-play-build` was removed for disk). `git worktree add --detach <dir> main`, then
   `nice -n 10 nix develop -c trunk build --release --cargo-profile web` there (**`--cargo-profile web` is
   the shipped profile**; plain `--release` gives a 45 MB wasm instead of ~27 MB), then
-  `rsync -a --delete ../spellpaint-play-build/dist/ ../spellpaint-play/`. Server: Paseo
-  terminal `brimstroke-play-server` running `python3 -m http.server 8090 --bind 127.0.0.1` in
-  `../spellpaint-play` (re-create it after a reboot).
+  `rsync -a --delete ../artificers-play-build/dist/ ../artificers-play/`. Server: Paseo
+  terminal `artificers-play-server` running `python3 -m http.server 8090 --bind 127.0.0.1` in
+  `../artificers-play` (re-create it after a reboot).
 - Claude usage: three parallel Opus-medium implementers burned through the weekly limit in one evening;
   keep parallelism ≤ 3 and expect to pause again.
 
 ## Update (2026-12-12, after deploys #1–#2)
-- **Live:** https://brimstroke.fly.dev (app `brimstroke`, org `<org>`, sjc, 2 Machines, scale to zero). Deploy
+- **Live:** https://preview-one.example (app `<original-app>`, org `<org>`, sjc, 2 Machines, scale to zero). Deploy
   #1: Integration 2 + P5, at 5509e66. Deploy #2: F1 + V1, at a980de9. Evidence is in
   `docs/deploy/fly-spike-results.md` and `docs/status.md`.
 - **Deploy procedure:**
-  1. Merge; run full CI, the walker A–F and `--relay` (Suite B) in the warm `../spellpaint-p1`.
-  2. `CARGO_TARGET_DIR=~/.cache/spellpaint-target/deploy scripts/stage-deploy.sh --smoke`.
+  1. Merge; run full CI, the walker A–F and `--relay` (Suite B) in the warm `../artificers-p1`.
+  2. `CARGO_TARGET_DIR=~/.cache/artificers-target/deploy scripts/stage-deploy.sh --smoke`.
   3. Confirm **0 live rooms**: `flyctl machines list` shows all stopped. Other people play here, so wait for
      autostop; don't deploy over a live room.
-  4. `CARGO_TARGET_DIR=… STAGE_REUSE_WEB=1 deploy/deploy.sh --org <org> --app brimstroke --token-path
+  4. `CARGO_TARGET_DIR=… STAGE_REUSE_WEB=1 deploy/deploy.sh --org <org> --app <original-app> --token-path
      $TOKEN_PATH --i-have-the-gate`. It builds the image
      locally (the app-pinned token can't use Depot) and now starts every Machine first, so a drain can hand rooms
      off (Concierge-approved).
   5. Smoke the live site; refresh :8090 with `rsync -a --delete --exclude '*.br' deploy/stage/dist/
-     ../spellpaint-play/`.
+     ../artificers-play/`.
   6. Report to the lead for the Concierge.
-- **Every flyctl call:** `FLY_API_TOKEN="$(cat "$TP")" flyctl … --app brimstroke`. Never the user-wide login. Never
+- **Every flyctl call:** `FLY_API_TOKEN="$(cat "$TP")" flyctl … --app <original-app>`. Never the user-wide login. Never
   another app.
 - **Live testing tools:**
-  - `RELAY_ORIGIN=https://brimstroke.fly.dev node scripts/ui-walk.mjs --e2e` (two browsers on Fly);
-  - native `sp host https://brimstroke.fly.dev --dir D --bot tactical` + `sp join wss://brimstroke.fly.dev
+  - `RELAY_ORIGIN=https://preview-one.example node scripts/ui-walk.mjs --e2e` (two browsers on Fly);
+  - native `sp host https://preview-one.example --dir D --bot tactical` + `sp join wss://preview-one.example
     --room R --token T --dir D2 --bot easy`, with sp built `--features online`;
   - relay logs: `relay: join machine=… outcome=…`.
 - **Merged since deploy #2:** H1, the room handoff on drain plus the find_for_join warming fix. **Deploy #3
@@ -151,7 +153,7 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   rolling deploy during it; expect a handoff log, both clients finishing with the same hash, and autostop
   back to 0 afterwards.
 - **Queued:** music integration, waiting on the operator's model pick (demos under
-  `<concierge>/artifacts/brimstroke-music-demos/`).
+  `<concierge>/artifacts/artificers-music-demos/`).
 - **Backlog worth doing next:** a QA4 LLM playtest on SIM 10 plus the online path; Neon's content tuning pass;
   a Bevy feature audit (26 MB wasm); rematch for relay/P2P; reload keeping the seat (localStorage); a `?room=`
   deep link; Firefox P2P interop.
@@ -161,8 +163,8 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   `Act::Cast.overcast`, renaming ui ids) compiled but broke 4 tests on main; it was reverted (22873fe) and M1 merges
   whole. Behaviour-changing contracts are better merged with their unit than picked early.
 - Repro tests that replay recorded playtest logs (`playtests/r3-*`) break on every SIM_VERSION bump; ignore and
-  re-derive them at the bump (patch at `~/.cache/spellpaint-pm/sim11-ignore-r3-tests.patch`, also described in status).
-- The repo is public at github.com/intendednull/brimstroke (MIT OR Apache-2.0). **Push procedure (operator,
+  re-derive them at the bump (patch at `~/.cache/artificers-pm/sim11-ignore-r3-tests.patch`, also described in status).
+- The project was published under MIT OR Apache-2.0. **Push procedure (operator,
   2026-12-12):** the PM pushes **only `main`** to `origin` after each merged batch. Never force-push; branches and
   worktrees stay local. Before each push:
   `nix shell nixpkgs#gitleaks -c gitleaks git --log-opts=<last-pushed>..main --redact`, plus
@@ -203,12 +205,12 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
 - **In flight:** SIM 19 reserved for Astra's `astra-runes` (rune redesign: 7 equal slots, weight -> cooldown/gold,
   OBS 6, PROTO 6): `int-b4a` = 9d090ef gating on a Sprite (ci + walks + --e2e + --p2p); `int-b4b` = bf0e1d7
   (wardrobe notice, Fable skins F1-F3) gating. Deploy b4a (or b4b if both green) with the version-mismatch check
-  (`~/.cache/spellpaint-pm/version-mismatch-check.mjs <origin> <trigger> <outdir>`: phase 1 loads + SIGSTOPs an old
+  (`~/.cache/artificers-pm/version-mismatch-check.mjs <origin> <trigger> <outdir>`: phase 1 loads + SIGSTOPs an old
   tab before the deploy; touch the trigger after the deploy is verified; expects "That room runs a different version").
   Lives-1 stays parked behind SIM 19.
-- **Gates:** Fly Sprites, `~/.cache/spellpaint-pm/fly-gate-slim4.sh <worktree> <branch> <label>` (slim push,
+- **Gates:** Fly Sprites, `~/.cache/artificers-pm/fly-gate-slim4.sh <worktree> <branch> <label>` (slim push,
   debug=0, tree-hash check, E2E=1 / P2P=1 / PARTY via slim2 / WALKS_ONLY=1, auto teardown). Post-deploy E2E locally
-  (`RELAY_ORIGIN=https://runebreak.fly.dev node scripts/ui-walk.mjs --e2e [--mobile]`) or `fly-postdeploy.sh` in
+  (`RELAY_ORIGIN=https://preview-two.example node scripts/ui-walk.mjs --e2e [--mobile]`) or `fly-postdeploy.sh` in
   gaming mode. Local release builds only at load < 10 (ISS-013 host DRAM fault: rustc SIGSEGV/ICE on unchanged
   crates = host, rerun). Held headless Chrome tabs burn ~10 cores: freeze them (SIGSTOP the process group).
 - **Rules learned today:** keep-both test conflicts must restore the shared `}` + `#[test]` boundary; a failing walk

@@ -150,7 +150,7 @@ Merged `main` (`SB-1+SB-2` + `Docs-Align` + `SB-3` + `Mob-Joystick`) cleanly int
 5. `harness::match_cli::q4_7_crater_gunpowder_secondaries_group_consistently` (`crates/harness/tests/match_cli.rs`): updated primary mortar blast check `r14 → r25` and ungrouped secondary checks `r6/r7 → r10/r12`; all 9 crater secondaries group cleanly into `9 chain explosions r10-12`.
 6. `harness::match_cli::r2_causal_status_damage_and_pre_landing_moved_on_m1_log` (`crates/harness/tests/match_cli.rs`): aimed `Powder Brush` at `aim_deg: 60, power: 0.3` (from `15°, 1.0`, which blasted through the wood deck and dropped W1 into water, extinguishing Burning before round 2) so W1 catches Burning on solid footing and strictly asserts `settled_before < round2 < burn_idx < act_idx` with `W1 took 10 Burn (Burning status)`.
 
-### Full `./scripts/ci.sh` Gate (`rustc 1.97.1 (8bab26f4f 2026-07-14)`, `RUNEBREAK_NO_AUDIO=1`, `CI_JOBS=2`)
+### Full `./scripts/ci.sh` Gate (`rustc 1.97.1 (8bab26f4f 2026-07-14)`, `ARTIFICERS_NO_AUDIO=1`, `CI_JOBS=2`)
 
 - `fmt` (`cargo fmt --all --check`): **pass**
 - `dependency table (tech §1)` (`scripts/check-deps.sh`): **pass** (10 crates)

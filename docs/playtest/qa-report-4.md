@@ -1,8 +1,10 @@
 # QA4 LLM playtest report
 
-Date 2026-12-11. Binary `$HOME/.cache/spellpaint-target/qa4/release/sp` (`--features online --release`) from branch `qa4-playtest` (`main` at `a774d75`, `SIM_VERSION 11`, `PROTO_VERSION 3`), `rustc 1.97.1 (8bab26f4f 2026-07-14)`.
+> Historical record. Preview hostnames use reserved example domains.
+
+Date 2026-12-11. Binary `$HOME/.cache/artificers-target/qa4/release/sp` (`--features online --release`) from branch `qa4-playtest` (`main` at `a774d75`, `SIM_VERSION 11`, `PROTO_VERSION 3`), `rustc 1.97.1 (8bab26f4f 2026-07-14)`.
 Player: Gemini 4 Neon (playing LLM seats directly via `sp match observe|preview|act|status` with `--detail brief`, using `--detail standard` once per map for layout).
-Evidence: `playtests/r4-m1-neon-vs-tactical-apothecary/`, `playtests/r4-m2-tactical-vs-neon-gallows/`, `playtests/r4-m3-neon-online-vs-easy/` (`match.json`, `start.json`, `log.jsonl`, `trail.jsonl`, `meta.json`, `transcript.md`, plus `join.json` and `blobs/` for the online match). Targeted probes for cooldown rejections, `sp match rules`, `sp host --help`, Gallows central keg rig, Vial spellbook (`0/1/1/0`), and Ignis `Napalm Brush` were run in `$HOME/.cache/spellpaint-target/qa4/playtest/probes/` (`p1-cd`, `p2-vial-keg`, `p3-vial`, `p4-napalm`).
+Evidence: `playtests/r4-m1-neon-vs-tactical-apothecary/`, `playtests/r4-m2-tactical-vs-neon-gallows/`, `playtests/r4-m3-neon-online-vs-easy/` (`match.json`, `start.json`, `log.jsonl`, `trail.jsonl`, `meta.json`, `transcript.md`, plus `join.json` and `blobs/` for the online match). Targeted probes for cooldown rejections, `sp match rules`, `sp host --help`, Gallows central keg rig, Vial spellbook (`0/1/1/0`), and Ignis `Napalm Brush` were run in `$HOME/.cache/artificers-target/qa4/playtest/probes/` (`p1-cd`, `p2-vial-keg`, `p3-vial`, `p4-napalm`).
 
 ## Gate result
 
@@ -16,7 +18,7 @@ Evidence: `playtests/r4-m1-neon-vs-tactical-apothecary/`, `playtests/r4-m2-tacti
 
 ## Matches
 
-Output of `$HOME/.cache/spellpaint-target/qa4/release/sp match summarize playtests/r4-m1-neon-vs-tactical-apothecary playtests/r4-m2-tactical-vs-neon-gallows playtests/r4-m3-neon-online-vs-easy`:
+Output of `$HOME/.cache/artificers-target/qa4/release/sp match summarize playtests/r4-m1-neon-vs-tactical-apothecary playtests/r4-m2-tactical-vs-neon-gallows playtests/r4-m3-neon-online-vs-easy`:
 
 | match | map seed | seats | result | turns | plans | rejected | failed steps | violations | errors | replay |
 | :--- | :--- | :--- | :--- | ---: | :--- | :--- | :--- | ---: | ---: | :--- |
@@ -27,7 +29,7 @@ Output of `$HOME/.cache/spellpaint-target/qa4/release/sp match summarize playtes
 Spellbooks played:
 - `r4-m1`: `ignis` (seat 1 LLM) vs `ignis` (seat 2 `bot:tactical`) on `drowned_apothecary` (seed 41).
 - `r4-m2`: `ignis` (seat 1 `bot:tactical`) vs `volta` (seat 2 LLM) on `gallows_bridges` (seed 42).
-- `r4-m3`: default `ignis` (seat 1 `bot:easy` host) vs `ignis` (seat 2 LLM joiner) on `gallows_bridges` over live `https://brimstroke.fly.dev`.
+- `r4-m3`: default `ignis` (seat 1 `bot:easy` host) vs `ignis` (seat 2 LLM joiner) on `gallows_bridges` over live `https://preview-one.example`.
 
 Damage taken, by source (`sp match summarize`):
 - `playtests/r4-m1-neon-vs-tactical-apothecary`: W1 134 (50 Burning status, 41 touching Fire, 24 inferno, 12 seat 2 (hit), 7 seat 2 (blast)); W2 63 (36 seat 1 (hit), 11 touching Fire, 10 seat 1 (blast), 5 blast, 1 touching Ember)
@@ -39,41 +41,41 @@ Replay checks (`rustc 1.97.1 (8bab26f4f 2026-07-14)`):
 - `playtests/r4-m2-tactical-vs-neon-gallows`: `replay-check ok: the log (311 entries) replays to the same 5 turn hashes`
 - `playtests/r4-m3-neon-online-vs-easy`: `replay-check ok: the log (328 entries) replays to the same 6 turn hashes`
 
-### Online match commands (live deploy `https://brimstroke.fly.dev`)
+### Online match commands (live deploy `https://preview-one.example`)
 
 Exact commands executed for `r4-m3-neon-online-vs-easy` (seat claim token redacted as `<token>`):
 
 ```bash
 # 1. Build sp once with --features online --release
-nix develop .#headless -c env CARGO_TARGET_DIR=$HOME/.cache/spellpaint-target/qa4 \
+nix develop .#headless -c env CARGO_TARGET_DIR=$HOME/.cache/artificers-target/qa4 \
   nice -n 10 cargo build -j 4 -p harness --features online --release
 
 # 2. Host room on live Fly deploy with easy bot + 1 LLM Harness Slot
-SP=$HOME/.cache/spellpaint-target/qa4/release/sp
-$SP host https://brimstroke.fly.dev --dir $HOME/.cache/spellpaint-target/qa4/playtest/r4-m3-host \
+SP=$HOME/.cache/artificers-target/qa4/release/sp
+$SP host https://preview-one.example --dir $HOME/.cache/artificers-target/qa4/playtest/r4-m3-host \
   --bot easy --map gallows_bridges --llm-think 300 --name EasyHost
-# Printed: ROOM A7PD2Y / URL wss://brimstroke.fly.dev/ws?room=A7PD2Y / TOKEN seat 2 <token>
+# Printed: ROOM A7PD2Y / URL wss://preview-one.example/ws?room=A7PD2Y / TOKEN seat 2 <token>
 
 # 3. Join LLM seat over wss://
-$SP join wss://brimstroke.fly.dev --room A7PD2Y --token <token> \
-  --dir $HOME/.cache/spellpaint-target/qa4/playtest/r4-m3-neon-online-vs-easy --name Neon
+$SP join wss://preview-one.example --room A7PD2Y --token <token> \
+  --dir $HOME/.cache/artificers-target/qa4/playtest/r4-m3-neon-online-vs-easy --name Neon
 
 # 4. Play turn loop (identical to offline, plus --wait 300 while remote acts)
-$SP match observe $HOME/.cache/spellpaint-target/qa4/playtest/r4-m3-neon-online-vs-easy --detail brief
-$SP match preview $HOME/.cache/spellpaint-target/qa4/playtest/r4-m3-neon-online-vs-easy --ticks 120 --plan '<json>'
-$SP match act $HOME/.cache/spellpaint-target/qa4/playtest/r4-m3-neon-online-vs-easy --plan '<json>'
-$SP match status $HOME/.cache/spellpaint-target/qa4/playtest/r4-m3-neon-online-vs-easy --wait 300
+$SP match observe $HOME/.cache/artificers-target/qa4/playtest/r4-m3-neon-online-vs-easy --detail brief
+$SP match preview $HOME/.cache/artificers-target/qa4/playtest/r4-m3-neon-online-vs-easy --ticks 120 --plan '<json>'
+$SP match act $HOME/.cache/artificers-target/qa4/playtest/r4-m3-neon-online-vs-easy --plan '<json>'
+$SP match status $HOME/.cache/artificers-target/qa4/playtest/r4-m3-neon-online-vs-easy --wait 300
 
 # 5. Confirm host and joiner logs are byte-identical
-diff -s $HOME/.cache/spellpaint-target/qa4/playtest/r4-m3-host/log.jsonl \
-        $HOME/.cache/spellpaint-target/qa4/playtest/r4-m3-neon-online-vs-easy/log.jsonl
-diff -s $HOME/.cache/spellpaint-target/qa4/playtest/r4-m3-host/trail.jsonl \
-        $HOME/.cache/spellpaint-target/qa4/playtest/r4-m3-neon-online-vs-easy/trail.jsonl
-diff -s $HOME/.cache/spellpaint-target/qa4/playtest/r4-m3-host/start.json \
-        $HOME/.cache/spellpaint-target/qa4/playtest/r4-m3-neon-online-vs-easy/start.json
+diff -s $HOME/.cache/artificers-target/qa4/playtest/r4-m3-host/log.jsonl \
+        $HOME/.cache/artificers-target/qa4/playtest/r4-m3-neon-online-vs-easy/log.jsonl
+diff -s $HOME/.cache/artificers-target/qa4/playtest/r4-m3-host/trail.jsonl \
+        $HOME/.cache/artificers-target/qa4/playtest/r4-m3-neon-online-vs-easy/trail.jsonl
+diff -s $HOME/.cache/artificers-target/qa4/playtest/r4-m3-host/start.json \
+        $HOME/.cache/artificers-target/qa4/playtest/r4-m3-neon-online-vs-easy/start.json
 ```
 
-Online verdict: `sp host https://brimstroke.fly.dev` and `sp join wss://brimstroke.fly.dev` connected on the first attempt (20 ms RTT, 0 reconnects), both processes exited 0 with `6 turn hashes, final 5a27dbb1d97d2938`, and `diff -s` confirmed byte-identical `log.jsonl`, `trail.jsonl`, and `start.json`.
+Online verdict: `sp host https://preview-one.example` and `sp join wss://preview-one.example` connected on the first attempt (20 ms RTT, 0 reconnects), both processes exited 0 with `6 turn hashes, final 5a27dbb1d97d2938`, and `diff -s` confirmed byte-identical `log.jsonl`, `trail.jsonl`, and `start.json`.
 
 ## Verification of M1, C4 and QA3 fixes
 
@@ -97,9 +99,9 @@ Online verdict: `sp host https://brimstroke.fly.dev` and `sp join wss://brimstro
 | **Q4-2** | **minor** | bug / confusing | `playtests/r4-m2-tactical-vs-neon-gallows` T2 (previews and `act`) | agent | **`blink_step` reports pre-teleport coordinates and `moved [+0, +0]` in both `preview --plan` and `act`, hiding the destination and bypassing airborne warnings.** In `r4-m2` T2, `2. swift ok: blink_step at 140.0° power 100% (ended at [372, 117], moved [+0, +0])` is immediately followed by `3. cast ok (ended at [315, 69], moved [+0, +0])` — a 74-px teleport mid-air over the gallows roof that neither `swift`'s step report nor `preview`'s airborne/fall check reflects. Earlier from `[508, 127]`, `blink_step` reported `(ends at [508, 127])`, making it look like a no-op. |
 | **Q4-3** | **minor** | bug / confusing | `playtests/r4-m2-tactical-vs-neon-gallows` T2 (previews of `wand 4`) | agent | **`sp match preview` misreports `airburst` triggers (`Thunderhead`) as `no impact within 120 ticks (2.0 s); the shot flies on from the last point`.** Previewing Volta's `wand 4` (`spark_bolt + airburst + flask[Water] + on_impact + lightning_arc`) at `172.0° power 75%` or `175.0° power 45%` ended at the apex (`[141, 57]` in ~28 ticks / `[279, 67]` in ~10 ticks) when `airburst` consumed the projectile, yet printed `no impact within 120 ticks (2.0 s); the shot flies on from the last point`. Should report `airburst after N ticks at [x, y]`. |
 | **Q4-4** | **minor** | confusing | All 3 matches (`r4-m1` T2/T4/T6, `r4-m2` T4, `r4-m3` T2/T4/T6); probe `p1-cd` T4 | agent / CLI | **`--detail brief` `YOUR OPTIONS` uses `cd <base>` for base cooldown, colliding with JSON `"cd"` (turns left) and producing `swift: blink_step, cd 2, cd 2 left` and `wand 3: ..., cd 3, on cooldown 2 more turn(s)`.** In JSON, `"cooldown"` is base cooldown and `"cd"` is remaining turns (`"cooldown":3,"cd":2`). `--detail standard` prints `cooldown 3, READY`, matching JSON, whereas `--detail brief` abbreviates base cooldown to `cd`, producing jarring lines like `swift: gust_wave, cd 1, READY` and `swift: blink_step, cd 2, cd 2 left`. |
-| **Q4-5** | **minor** | unfun / balance | `$HOME/.cache/spellpaint-target/qa4/playtest/probes/p4-napalm` T1–T3 | content / sim | **Ignis Wand 4 (`Napalm Brush`, 0 CD) self-Oils the caster and triggers a 54-HP self-Inferno even with immediate retreat.** Casting `wand 4` forward at `15.0° power 100%` with `retreat: "left"` immediately applied `T1 W1 is now Oiled` to the caster; 1.5 s later its `timed_fuse + spark_bolt` ignited the stream and dealt `24 Burn (Inferno)` + `20 Burn (touching Fire)` + `10 Burn (Burning)` = **54 self-damage** while burning out W1's own floor. With `Ember Dart` and `Oil Pitcher` both at 0 CD and full-map range under M1, `Napalm Brush` is currently never worth casting. |
+| **Q4-5** | **minor** | unfun / balance | `$HOME/.cache/artificers-target/qa4/playtest/probes/p4-napalm` T1–T3 | content / sim | **Ignis Wand 4 (`Napalm Brush`, 0 CD) self-Oils the caster and triggers a 54-HP self-Inferno even with immediate retreat.** Casting `wand 4` forward at `15.0° power 100%` with `retreat: "left"` immediately applied `T1 W1 is now Oiled` to the caster; 1.5 s later its `timed_fuse + spark_bolt` ignited the stream and dealt `24 Burn (Inferno)` + `20 Burn (touching Fire)` + `10 Burn (Burning)` = **54 self-damage** while burning out W1's own floor. With `Ember Dart` and `Oil Pitcher` both at 0 CD and full-map range under M1, `Napalm Brush` is currently never worth casting. |
 | **Q4-6** | **minor** | bug / confusing | `playtests/r4-m1-neon-vs-tactical-apothecary` T7 | sim | **Fatal Intro/early-Action CA damage to a *non-active* wizard does not end the turn/match until `Chaos`/`Resolve`.** At T7 start (W2's turn), spreading fire hit 30-HP Oiled W1 for `24 Burn (Inferno)` + `20 Burn (touching Fire)` (0 HP) *before* W2 acted, yet W2 still spent a full action (`T7 W2 cast wand 1 at 0.0° power 35%` into Ash `[354, 268]`, retreated) before `T7 chaos resolves` → `T7 W1 knocked out at [223, 163]` → `match over`. QA3 N2 fixed active-wizard turn-start burn KO; non-active lethal CA damage before Action still plays out a dead turn. |
-| **Q4-7** | **polish** | confusing | `$HOME/.cache/spellpaint-target/qa4/playtest/probes/p1-cd` T2; `playtests/r4-m1-neon-vs-tactical-apothecary` T2; `playtests/r4-m2-tactical-vs-neon-gallows` T1 | agent | **Direct crater gunpowder secondaries (`by = Some(seat)`) emit ungrouped `explosion r6 at [x, y]` lines, while fire-ignited chain blasts omit `by seat N`.** In `p1-cd` T2, a direct mortar hit on the Apothecary keg printed 4 separate `T2 explosion r6 at [330, 124..126]` lines before collapsing the 7 CA-ignited blasts into `T2 7 chain explosions r7 ...`; on a larger keg burst this can crowd out `--detail brief`'s 12-line `events` window. Meanwhile CA-ignited chain blast damage (`5 Blast` in `r4-m1` T2, `17 Blast` in `r4-m2` T1, `24 Blast` in `p3-vial` T2) is unattributed (`blast` in `summarize`), which is consistent with stateless CA cells but visibly splits attribution from direct crater secondaries. |
+| **Q4-7** | **polish** | confusing | `$HOME/.cache/artificers-target/qa4/playtest/probes/p1-cd` T2; `playtests/r4-m1-neon-vs-tactical-apothecary` T2; `playtests/r4-m2-tactical-vs-neon-gallows` T1 | agent | **Direct crater gunpowder secondaries (`by = Some(seat)`) emit ungrouped `explosion r6 at [x, y]` lines, while fire-ignited chain blasts omit `by seat N`.** In `p1-cd` T2, a direct mortar hit on the Apothecary keg printed 4 separate `T2 explosion r6 at [330, 124..126]` lines before collapsing the 7 CA-ignited blasts into `T2 7 chain explosions r7 ...`; on a larger keg burst this can crowd out `--detail brief`'s 12-line `events` window. Meanwhile CA-ignited chain blast damage (`5 Blast` in `r4-m1` T2, `17 Blast` in `r4-m2` T1, `24 Blast` in `p3-vial` T2) is unattributed (`blast` in `summarize`), which is consistent with stateless CA cells but visibly splits attribution from direct crater secondaries. |
 | **Q4-8** | **polish** | confusing | `playtests/r4-m1-neon-vs-tactical-apothecary` T1 → T2 | sim / agent | **Silent upward shift + Intro Fire damage between `T1 settled` and T2 Action with no `still falling` note.** `T1 settled` reported `W1 at [100, 109] hp 98` (no `still falling`), then T2 logged `T2 W1 took 10 Burn (Burning status)`, `T2 W1 to act`, `T2 W1 took 6 Burn (touching Fire)`, and W1 began Action airborne (`grounded: false`) at `[100, 94]` — 15 px higher than `settled`, with no event explaining the movement or why Fire damage landed during the 1 s Intro. |
 
 ## Feel: pure cooldowns, chain reactions, and Seat 2

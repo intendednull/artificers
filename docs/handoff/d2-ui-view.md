@@ -6,7 +6,7 @@ Author: D2 implementer (Opus).
 
 ```
 real pointer / keys ──► ui_view::input (hit-test own rects) ──► UiAction ──┐
-window.__brimstroke_ui.act/cmd ──────────────────────────────────────────┤
+window.__artificers_ui.act/cmd ──────────────────────────────────────────┤
                                                                          ▼
                          ui_view::core::Core { HeadlessShell (stub services), coverage, bounds }
                                                                          │ snapshot()
@@ -50,7 +50,7 @@ window.__brimstroke_ui.act/cmd ────────────────�
   `Cue::Menu` when entering a non-match screen, and keeps `AudioSettings` equal to the model's
   settings.
 
-## Bridge: `window.__brimstroke_ui` (tech §5.6, installed by wasm-bindgen `inline_js`)
+## Bridge: `window.__artificers_ui` (tech §5.6, installed by wasm-bindgen `inline_js`)
 
 | Call | Returns |
 | :--- | :--- |

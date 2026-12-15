@@ -29,16 +29,16 @@ Update `web/index.html`:
   - `<meta name="theme-color" content="#0A0C12" />`
 - **Root & canvas styles (kill iOS pull-to-refresh, double-tap zoom, rubber-band bounce, callout selection):**
   - `html, body`: `margin: 0; width: 100vw; height: 100dvh; background: #0A0C12; overflow: hidden; overscroll-behavior: none; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;`
-  - `canvas#brimstroke`: `display: block; width: 100%; height: 100%; touch-action: none; outline: none;`
+  - `canvas#artificers`: `display: block; width: 100%; height: 100%; touch-action: none; outline: none;`
 - **Safe-area insets (`env(safe-area-inset-*)`):**
   - Expose `--sat: env(safe-area-inset-top, 0px); --sar: env(safe-area-inset-right, 0px); --sab: env(safe-area-inset-bottom, 0px); --sal: env(safe-area-inset-left, 0px);` on `:root`.
   - Read computed pixel values on wasm startup and `resize` / `orientationchange` into a Bevy `SafeAreaInsets { top, right, bottom, left }` resource (each clamped to `0.0..=64.0` CSS px), applied as inner padding on `UiRoot` when in `CompactTouch` so notches, Dynamic Islands, and home indicators never occlude interactive controls.
-- **Portrait Orientation Gate (pure HTML/CSS overlay — `#brimstroke-portrait-gate`):**
+- **Portrait Orientation Gate (pure HTML/CSS overlay — `#artificers-portrait-gate`):**
   - Shown via `@media (orientation: portrait) and (pointer: coarse)` (and also when `document.documentElement.dataset.forcePortrait === "1"` for automated QA).
   - Full-viewport `#0A0C12F2` backdrop (`z-index: 9999; pointer-events: auto`), centered occult-noir card (`#0D0E14` fill, `2 px solid #C9A45C`, `max-width: 320px`, `padding: 24px`):
     - Minimal inline CSS/SVG phone-rotate glyph in `#C9A45C`
     - Heading: **`Rotate to Landscape`** (`#E6E2D8`)
-    - Subcopy: **`Brimstroke plays in landscape so you have room to aim and cast.`** (`#9CA3B8`)
+    - Subcopy: **`Turn your device sideways to aim and cast in Artificers.`** (`#9CA3B8`)
   - Does **not** tear down WASM, WebGL, or live Relay/P2P sockets — rotating back to landscape hides the overlay instantaneously.
 
 ### 1.2 iOS Safari Audio Unlock (`crates/client/src/audio.js`)
@@ -46,7 +46,7 @@ Update `web/index.html`:
 - Also attempt an idempotent `ctx.resume()` on `visibilitychange` when returning to `document.visibilityState === 'visible'` after an app switch.
 
 ### 1.3 Exact `compact_touch` Trigger Rule & `UiScale` Fix
-Define `LayoutMode::{Desktop, CompactTouch}` (evaluated on startup and `WindowResized`, exposed on `window.__brimstroke_ui` snapshot/debug):
+Define `LayoutMode::{Desktop, CompactTouch}` (evaluated on startup and `WindowResized`, exposed on `window.__artificers_ui` snapshot/debug):
 1. **Explicit override wins:**
    - `?mobile=1` (URL query or CLI `--mobile=1`) or bridge `cmd({ layout_mode: "compact_touch" })` → **`CompactTouch`** (enables deterministic desktop Chromium Playwright testing).
    - `?mobile=0` or bridge `cmd({ layout_mode: "desktop" })` → **`Desktop`**.
@@ -90,7 +90,7 @@ sound and guest storage status remain visible.
   - `Lobby` (`24 px`) | `Room ABCDEF` | **`Share Link`** (on `btn.lobby.copy_link` when `navigator.share` exists, else `Copy Link`, `height: 44 px`) | transport badge (`Local` / cyan `Relay 24ms`).
 - **Share & Deep-Link Flow (`p2p_link.rs`, `clipboard.rs`, `ui_view/mod.rs`):**
   - **`Copy Link` / `Share Link` URL format for Relay rooms:** `{origin}/?room={CODE}`.
-  - **Web Share API:** On `CompactTouch` (wasm32), clicking `btn.lobby.copy_link` calls `navigator.share({ title: 'Brimstroke Duel', text: 'Join room ' + code, url })` when available; if unsupported or dismissed without sharing, falls back cleanly to `navigator.clipboard.writeText(url)` + `toast.lobby.copied` (`"Link copied"`).
+  - **Web Share API:** On `CompactTouch` (wasm32), clicking `btn.lobby.copy_link` calls `navigator.share({ title: 'Artificers Duel', text: 'Join room ' + code, url })` when available; if unsupported or dismissed without sharing, falls back cleanly to `navigator.clipboard.writeText(url)` + `toast.lobby.copied` (`"Link copied"`).
   - **Auto-fill `?room=CODE` on page boot:** Extend `ui_view::setup` alongside `url_p2p_invite()` to read `?room=<CODE>` (and `#room=<CODE>`), auto-open `modal.lobby_join`, and prefill `input.join.code` so a friend clicking a chat link joins in **1 tap** with zero typing.
 - **Middle 2-column split (`top: 56 px`, `bottom: 60 px` — `~244–274 px` vertical space, both columns `Overflow::scroll_y()`):**
   - **Left column (`58%` width):** Player seat rows (`min_height: 44 px` each: `3 px` seat-colour left bar + `<Name> (You)`, book select `height: 44 px`, Ready pill, Kick `44×44 px`) + `Add Local Player` / `Add Bot` (`height: 44 px`).
@@ -239,16 +239,16 @@ Works for **100% of combat spells** (including `material_brush` directional stre
 
 ### 4.1 DOM `<input>` Proxy (`crates/client/src/mobile_input.rs` + `web/index.html`)
 Because `crates/client/src/ui_view/input.rs` reads Bevy `KeyboardInput` on `<canvas>`, mobile browsers never open the software keyboard when tapping a `bevy_ui` `TextInput`.
-- **Overlay element (`#brimstroke-kb-bar` in `web/index.html`, hidden by default):**
+- **Overlay element (`#artificers-kb-bar` in `web/index.html`, hidden by default):**
   - Styled to match occult-noir theme (`#0D0E14`, `2 px solid #C9A45C`, `height: 52px`, `padding: 6px 10px`, `z-index: 9000`).
-  - Contains: short field label (`#9CA3B8`) + real `<input id="brimstroke-kb-input" type="text">` (**`font-size: 16px` mandatory** to prevent iOS Safari viewport auto-zoom!) + inline `Paste` button (shown for code fields) + brass `Done` button (`44 px` tall).
+  - Contains: short field label (`#9CA3B8`) + real `<input id="artificers-kb-input" type="text">` (**`font-size: 16px` mandatory** to prevent iOS Safari viewport auto-zoom!) + inline `Paste` button (shown for code fields) + brass `Done` button (`44 px` tall).
   - For code fields (`input.join.code`, `input.p2p.*`, `input.import.code`): set `autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" enterkeyhint="done"`.
 - **Lifecycle:**
-  1. When a touch tap focuses any `Role::TextInput` in `CompactTouch`, **synchronously inside the `touchend` / `pointerup` browser gesture** show `#brimstroke-kb-bar`, copy the current field value into `<input>`, and call `.focus()` (required by iOS Safari to raise the virtual keyboard).
+  1. When a touch tap focuses any `Role::TextInput` in `CompactTouch`, **synchronously inside the `touchend` / `pointerup` browser gesture** show `#artificers-kb-bar`, copy the current field value into `<input>`, and call `.focus()` (required by iOS Safari to raise the virtual keyboard).
   2. Live `input` / `paste` events queue `UiAction::Type { id, text }` on the next frame (reusing `clipboard::sanitise_single_line`).
-  3. `Enter` key, `Done` button, or blur hides `#brimstroke-kb-bar` and clears `core.focus`.
-  4. Listen to `window.visualViewport` (`resize` / `scroll`) to keep `#brimstroke-kb-bar` pinned at `top: visualViewport.offsetTop + 6px`, guaranteeing the virtual keyboard never buries the active field on `360 px` height screens.
-- **Desktop unaffected:** On `LayoutMode::Desktop` with mouse/keyboard, `#brimstroke-kb-bar` remains `display: none` and existing `CLIP` + Bevy `KeyboardInput` handling runs unchanged.
+  3. `Enter` key, `Done` button, or blur hides `#artificers-kb-bar` and clears `core.focus`.
+  4. Listen to `window.visualViewport` (`resize` / `scroll`) to keep `#artificers-kb-bar` pinned at `top: visualViewport.offsetTop + 6px`, guaranteeing the virtual keyboard never buries the active field on `360 px` height screens.
+- **Desktop unaffected:** On `LayoutMode::Desktop` with mouse/keyboard, `#artificers-kb-bar` remains `display: none` and existing `CLIP` + Bevy `KeyboardInput` handling runs unchanged.
 
 ### 4.2 Mobile Multiplayer & P2P UX
 - **Relay + Share Link is the hero mobile online flow:** `Create Room` defaults to Relay; `Share Link` invokes `navigator.share` with `/?room={CODE}` so friends join in 1 tap.
@@ -261,7 +261,7 @@ Because `crates/client/src/ui_view/input.rs` reads Bevy `KeyboardInput` on `<can
 
 ### 5.1 Playwright / CDP Mobile Suite (`scripts/ui-walk.mjs --mobile`)
 Add `--mobile` flag to `scripts/ui-walk.mjs` (loads `?mobile=1`, supports CDP `Input.dispatchTouchEvent`, runs at **both `844×390` and `800×360`**):
-1. **Portrait Gate (`390×844`):** `#brimstroke-portrait-gate` is visible and covers the viewport; resizing to `844×390` hides it immediately with zero console errors.
+1. **Portrait Gate (`390×844`):** `#artificers-portrait-gate` is visible and covers the viewport; resizing to `844×390` hides it immediately with zero console errors.
 2. **Layout (`UI-8`) & Touch-Target Audit (`≥ 44×44 CSS px`):** Across Title, Lobby (collapsed & expanded `Match Rules`), Join Room / P2P modals, Match HUD (active turn, slingshot pull, retreat, enemy turn), Spellforge, Settings, Post-Match, and World Canvas notice, Wardrobe preview and all three Wardrobe tabs at both `844×390` and `800×360` (plus simulated `44 px` horizontal safe-area insets):
    - **0** off-screen / clipped nodes, **0** overlapping actionable nodes, **0** console errors (`UI-10`).
    - **100%** of visible actionable controls satisfy `bounds.w >= 44 && bounds.h >= 44` CSS px (combat touch pads `>= 48`).
@@ -273,7 +273,7 @@ Add `--mobile` flag to `scripts/ui-walk.mjs` (loads `?mobile=1`, supports CDP `I
    - 2-finger pinch on `canvas.hud.world` → verify `CameraRig::zoom` changes with **zero** accidental cast.
 4. **Deep-Link & DOM Keyboard Proxy E2E:**
    - Open `/?room=TEST99&mobile=1` → `modal.lobby_join` opens with `input.join.code == "TEST99"`.
-   - Tap `input.join.name` → `#brimstroke-kb-bar` visible (`font-size >= 16px`), typing updates `UiSnapshot`, `Done` dismisses cleanly.
+   - Tap `input.join.name` → `#artificers-kb-bar` visible (`font-size >= 16px`), typing updates `UiSnapshot`, `Done` dismisses cleanly.
 5. **Desktop Regression Zero:** Standard `1280×720` and `1920×1080` Suites A–F, `--relay`, `--p2p`, and `scripts/ci.sh` remain 100% green and visually unchanged.
 
 ### 5.2 Visual Review Artifacts (Required for Neon GO)
@@ -292,7 +292,7 @@ Capture under `tests/out/mobile/`:
 ## 6. Recommended Track Split
 
 - **Mob-1 (Foundation — Viewport, Multi-Touch, Slingshot, Pinch-Zoom, DOM Keyboard & Share Proxy):**
-  - `web/index.html` (viewport, safe areas, portrait gate, `#brimstroke-kb-bar`), `crates/client/src/audio.js` (`touchend` + `visibilitychange` resume), `p2p_link.rs` (`?room=` deep-link), `mobile_input.rs` (DOM `<input>` proxy + `navigator.share`), `input.rs` (`Touches` multi-touch + slingshot aim/power), `camera.rs` (2-finger pinch-zoom/pan), `juice.rs` (forward dotted trajectory arc + deadzone ring + power readout).
+  - `web/index.html` (viewport, safe areas, portrait gate, `#artificers-kb-bar`), `crates/client/src/audio.js` (`touchend` + `visibilitychange` resume), `p2p_link.rs` (`?room=` deep-link), `mobile_input.rs` (DOM `<input>` proxy + `navigator.share`), `input.rs` (`Touches` multi-touch + slingshot aim/power), `camera.rs` (2-finger pinch-zoom/pan), `juice.rs` (forward dotted trajectory arc + deadzone ring + power readout).
 - **Mob-2 (`compact_touch` Layout Tier, Touch HUD & Play-First Editor Gate):**
   - `crates/client/src/ui_view/{mod,layout,view,theme,input}.rs` (`LayoutMode`, `SafeAreaInsets`, `UiScale(1.0)` in `CompactTouch`, Title / Lobby / Match HUD / Spellforge / Modals / Editor Gate layouts, touch-pad rendering, 2-tap `Pass?`, tap-to-inspect), plus any `crates/ui` IDs approved by Fable.
 - **Mob-3 (Mobile Playwright Suite, Touch-Target Audit & Visual/Perf Gate):**
@@ -379,9 +379,9 @@ pub struct Setup { /* … */ #[serde(default)] pub layout: LayoutMode, #[serde(d
 
 ### 7.3 Context loss, wake lock, audio
 
-- **Context loss.** Listen for `webglcontextlost` on `#brimstroke`. Show a DOM overlay
+- **Context loss.** Listen for `webglcontextlost` on `#artificers`. Show a DOM overlay
   (`data-qa="overlay.shell.context_lost"`) with one button that calls `location.reload()`; CLIP's
-  `brimstroke.seat.v1` path rejoins. If the page becomes visible with the context already lost,
+  `artificers.seat.v1` path rejoins. If the page becomes visible with the context already lost,
   reload automatically, at most once per 30 s (timestamp in `sessionStorage`). Nothing is saved at
   loss time: the token is stored at `Welcome`. Local and P2P matches do not survive a reload, and
   the overlay says so when not on relay.
@@ -394,7 +394,7 @@ pub struct Setup { /* … */ #[serde(default)] pub layout: LayoutMode, #[serde(d
 
 ### 7.4 Keyboard bar (§4.1)
 
-§4.1's visible `#brimstroke-kb-bar` is the design. Technical requirements on top of it:
+§4.1's visible `#artificers-kb-bar` is the design. Technical requirements on top of it:
 
 - The view publishes the rectangles of visible `Role::TextInput` nodes each layout. A capture-phase
   `pointerup` listener hit-tests them **in JS** and focuses the `<input>` inside the gesture. Bevy

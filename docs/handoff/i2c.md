@@ -68,11 +68,11 @@ Author: I2c implementer (Claude Opus 5.5), 2026-12-11.
   busy loops with 4 parallel runs: **old 2/40 failures** at e2e.rs:306 `(1,1)`, **new 0/40**.
 - **Local Docker relay:** Docker 29.6.1 rootless was available (no install). I built the static
   musl relay, used the **unchanged** `deploy/Dockerfile` with a temporary context (relay + a
-  placeholder `dist/`, so no Bevy/trunk build), tagged `brimstroke-relay:i2c`, and ran it with
+  placeholder `dist/`, so no Bevy/trunk build), tagged `artificers-relay:i2c`, and ran it with
   `--memory 256m --cpus 1`. One `sp host --bot tactical` vs `sp join --bot easy` match ran
   through it; the relay logged `proto 2`; logs and trails were identical and replay-check was ok
   on both; 1.3 MiB, 0.05 % CPU. **No deploy files changed.** The gate request's evidence predates
-  PROTO_VERSION 2 (its `brimstroke-relay:local` image is stale; `scripts/stage-deploy.sh --smoke`
+  PROTO_VERSION 2 (its `artificers-relay:local` image is stale; `scripts/stage-deploy.sh --smoke`
   rebuilds it).
 
 ## Follow-ups

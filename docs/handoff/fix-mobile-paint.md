@@ -61,10 +61,10 @@
 
 ## 3. Verification Gate Results
 
-Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)` (from `flake.nix`, `CI_JOBS=4`, `RUNEBREAK_NO_AUDIO=1`).
+Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)` (from `flake.nix`, `CI_JOBS=4`, `ARTIFICERS_NO_AUDIO=1`).
 
 1. **Full CI gate (`scripts/ci.sh`):**
-   - Command: `CARGO_TARGET_DIR=$TARGET CI_JOBS=4 RUNEBREAK_NO_AUDIO=1 nice -n 10 nix develop -c scripts/ci.sh`
+   - Command: `CARGO_TARGET_DIR=$TARGET CI_JOBS=4 ARTIFICERS_NO_AUDIO=1 nice -n 10 nix develop -c scripts/ci.sh`
    - Result: **`=== ci: all green`**
    - Details: `fmt`, `check-deps` (10 crates), `license-audit` (643/643 crates, 0 drift, hygiene ok), `check-wasm-bindgen` (`0.2.126`), workspace + `harness`/`net --all-features` + `net wasm32` clippy `-D warnings`, headless nextest + doc-tests, native `client` nextest (`114/114 passed`, including `17/17` in `paint::tests` + `pointer::tests`), `trunk build` (`dist/client-b713819a06449bc6_bg.wasm`), `p2p-proof: all green`, INV-2 native vs `wasm32-wasip1` (seeds 1/7/42 + 3 golden replays identical).
 2. **Desktop UI walk (`1280×720`):**

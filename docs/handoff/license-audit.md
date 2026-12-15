@@ -1,5 +1,7 @@
 # Handoff: License Audit & Rule 10 Publishability Inventory (`License-Audit-1`)
 
+> Historical record. Preview hostnames use reserved example domains.
+
 Author: License-Audit-1 (Gemini 4 Neon).  
 Branch: `license-audit1` · Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)` · Scope: `AGENTS.md` Rule 10 & `docs/handoff/native-spec.md` §3.3, §7.
 
@@ -11,8 +13,8 @@ Branch: `license-audit1` · Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)` · 
   - **0** weak-copyleft (`MPL-2.0`) crates (matching `native-spec.md` §3.3).
   - **2** disjunctive permissive-OR-copyleft crates (`r-efi 5.3.0` and `r-efi 7.2.0`: `MIT OR Apache-2.0 OR LGPL-2.1-or-later`), where we elect `MIT OR Apache-2.0` — and `r-efi` is UEFI-target-only (not compiled into web `wasm32`, Linux, macOS, or Windows builds).
 - **Bundled assets:** All 3 fonts (2 repo-bundled + 1 Bevy-embedded `FiraMono-subset.ttf`, all `OFL-1.1`), all 19 streamed `.m4a` music tracks (`ACE-Music-V1-Flash`, ACE Music v1 Flash Community License output terms), and all first-party maps/shaders/procedural assets are verified and documented in [`THIRD_PARTY_NOTICES.md`](../../THIRD_PARTY_NOTICES.md).
-- **Rule 10 strict repo hygiene:** **PASS** — `0` tracked `/home/`, `/storage/`, or `/Users/` local paths; `0` tracked PNGs outside the 2 intentional first-party starter maps in `content/levels/`; `0` private LAN / Tailscale CGNAT IPs; `0` committed tokens/secrets; `0` legacy `brimstroke.fly.dev` strings in `content/`, `web/`, `deploy/`, `.github/`, or `scripts/`.
-- **Rule 10 legacy advisories logged for PM cleanup:** `33` pre-existing `brimstroke.fly.dev` references (`4` in `crates/net/src/http_native.rs` unit tests + `29` in historical docs) and `4` non-RFC-5737 IPv4 literals in historical docs / a comment (exact file + line numbers in §5).
+- **Rule 10 strict repo hygiene:** **PASS** — `0` tracked `/home/`, `/storage/`, or `/Users/` local paths; `0` tracked PNGs outside the 2 intentional first-party starter maps in `content/levels/`; `0` private LAN / Tailscale CGNAT IPs; `0` committed tokens/secrets; `0` legacy `preview-one.example` strings in `content/`, `web/`, `deploy/`, `.github/`, or `scripts/`.
+- **Rule 10 legacy advisories logged for PM cleanup:** `33` pre-existing `preview-one.example` references (`4` in `crates/net/src/http_native.rs` unit tests + `29` in historical docs) and `4` non-RFC-5737 IPv4 literals in historical docs / a comment (exact file + line numbers in §5).
 
 ## 2. Deliverables
 
@@ -100,7 +102,7 @@ Running `cargo metadata --format-version 1 --locked` **without `--all-features`*
    - Source model: `ACE-Music-V1-Flash` (`ace_music_v1_flash`, Q8_0 GGUF, TimeDomain, Inc.). Only pre-rendered audio `Outputs` are distributed (no weights). Output terms under the ACE Music v1 Flash Community License Agreement (Sections 1.5, 5.1, 5.3 anti-AI-training/distillation restriction, 6.2 & Exhibit A AUP) are explicitly carried into `THIRD_PARTY_NOTICES.md` §2.2.
 3. **First-party binary / media assets (0 third-party images/icons/SFX):**
    - `content/levels/drowned_apothecary.png` and `content/levels/gallows_bridges.png` (first-party starter arena maps, `MIT OR Apache-2.0`).
-   - All UI icons, wizard/artificer sprites, audio SFX patches (`content/audio.ron`), and shaders (`crates/client/src/*.wesl`) are first-party Runebreak works.
+   - All UI icons, wizard/artificer sprites, audio SFX patches (`content/audio.ron`), and shaders (`crates/client/src/*.wesl`) are first-party Artificers works.
 
 ## 5. Rule 10 Repo Hygiene Scan Summary
 
@@ -111,16 +113,16 @@ Running `cargo metadata --format-version 1 --locked` **without `--all-features`*
 | Absolute local paths (`/home/<user>`, `/storage/<path>`, `/Users/<user>`) | **0 hits (PASS)** |
 | Tracked `*.png` outside intentional starter maps (`content/levels/*.png`) | **0 hits (PASS)** |
 | Private LAN / Tailscale CGNAT IPs (`10/8`, `172.16/12`, `192.168/16`, `100.64/10`) | **0 hits (PASS)** |
-| Stale `brimstroke.fly.dev` in `content/`, `web/`, `deploy/`, `.github/`, `scripts/` | **0 hits (PASS)** |
+| Stale `preview-one.example` in `content/`, `web/`, `deploy/`, `.github/`, `scripts/` | **0 hits (PASS)** |
 | Hardcoded Fly/GitHub/API tokens | **0 hits (PASS)** (all `FLY_API_TOKEN` uses read from `$TOKEN_PATH` / `$token_path`) |
 
 ### 5.2 Pre-Existing Advisory Findings (For PM Cleanup)
 
 These pre-existing items are reported as non-fatal advisories in `--check` and itemized by `--hygiene-report`:
 
-1. **Legacy `brimstroke.fly.dev` in Rust test fixture (4 lines — easy cleanup in `SB-3`):**
-   - `crates/net/src/http_native.rs:248, 252, 254, 267` (unit tests still use `https://brimstroke.fly.dev/api/rooms`; `crates/harness/src/join.rs` was already migrated in `SB-2`).
-2. **Legacy `brimstroke.fly.dev` in historical docs (29 lines across 9 files):**
+1. **Legacy `preview-one.example` in Rust test fixture (4 lines — easy cleanup in `SB-3`):**
+   - `crates/net/src/http_native.rs:248, 252, 254, 267` (unit tests still use `https://preview-one.example/api/rooms`; `crates/harness/src/join.rs` was already migrated in `SB-2`).
+2. **Legacy `preview-one.example` in historical docs (29 lines across 9 files):**
    - `docs/deploy/fly-spike-results.md:3, 33, 34, 41`
    - `docs/handoff/f1.md:37, 116`
    - `docs/handoff/playtest-iter-1.md:4`
@@ -131,7 +133,7 @@ These pre-existing items are reported as non-fatal advisories in `--check` and i
    - `docs/playtest/qa-report-4.md:30, 42, 53, 55, 58, 76`
    - `docs/status.md:98, 190, 226, 235, 238, 262, 290`
 3. **Non-RFC-5737 IPv4 literals in historical docs & comment (4 lines across 3 files):**
-   - `docs/deploy/fly-spike-results.md:24, 33` (shared Fly IPv4 `66.241.124.17` and IPv6 `2a09:8280:1::24e:b15:0` from initial `brimstroke` deploy spike)
+   - `docs/deploy/fly-spike-results.md:24, 33` (shared Fly IPv4 `66.241.124.17` and IPv6 `2a09:8280:1::24e:b15:0` from initial preview deploy spike)
    - `docs/status.md:230` (same shared Fly IPv4 `66.241.124.17`)
    - `scripts/ui-walk.mjs:62` (comment example `"MAP <app>.fly.dev 1.2.3.4"` — can switch to RFC 5737 `203.0.113.1`)
 
@@ -151,7 +153,7 @@ license-audit: INFO: permissive option elected over copyleft alternative: r-efi 
 license-audit: crates ok (643/643 Cargo.lock crates: 641 permissive, 2 permissive-OR-copyleft, 0 weak-copyleft MPL-2.0 warnings, 0 missing, 0 forbidden)
 license-audit: assets ok (2 repo fonts + 1 embedded Bevy FiraMono, 19 music tracks verified against manifest.json & CREDITS.md)
 license-audit: THIRD_PARTY_NOTICES.md ok (0 drift)
-license-audit: NOTE (Rule 10 advisory): 33 legacy brimstroke.fly.dev reference(s) in crates/ & historical docs/ (run --hygiene-report for details)
+license-audit: NOTE (Rule 10 advisory): 33 legacy preview-one.example reference(s) in crates/ & historical docs/ (run --hygiene-report for details)
 license-audit: NOTE (Rule 10 advisory): 4 non-RFC-5737 IPv4 literal(s) in historical docs/comments (run --hygiene-report for details)
 license-audit: hygiene ok (0 local paths, 0 unexpected PNGs, 0 private IPs, 0 runtime stale domains)
 license-audit: ALL CHECKS PASSED
@@ -164,4 +166,4 @@ SPDX Boolean parser negative/edge-case verification (`jq` test harness against `
 
 1. **Wire into `scripts/ci.sh`:** Add `scripts/license-audit.sh --check` as a fast (~1 s, zero-compile) gate in `scripts/ci.sh` once merged to `main` so future `Cargo.lock` or asset additions cannot drift `THIRD_PARTY_NOTICES.md` or introduce copyleft/unknown licenses.
 2. **Release archive notices (`Nat-4` / `.github/workflows/native.yml`):** Replace or back `scripts/third-party-notices.sh` with `THIRD_PARTY_NOTICES.md` (or `scripts/license-audit.sh --generate`) so native release archives include all 643 locked crates (`--all-features`) plus the `OFL-1.1` font and `ACE-Music-V1-Flash` audio notices.
-3. **Optional `SB-3` cleanup:** Update the 4 test fixture URLs in `crates/net/src/http_native.rs:248-267` to `runebreak.fly.dev`, switch `scripts/ui-walk.mjs:62`'s example IP to `203.0.113.1`, and link `THIRD_PARTY_NOTICES.md` + `FiraMono-subset.ttf` in `README.md`.
+3. **Optional `SB-3` cleanup:** Update the 4 test fixture URLs in `crates/net/src/http_native.rs:248-267` to `preview-two.example`, switch `scripts/ui-walk.mjs:62`'s example IP to `203.0.113.1`, and link `THIRD_PARTY_NOTICES.md` + `FiraMono-subset.ttf` in `README.md`.

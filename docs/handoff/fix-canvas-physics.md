@@ -70,7 +70,7 @@
 
 ## Post-Merge Verification Evidence
 
-All builds, tests, and browser walks were executed on a Fly Sprite compute host (`CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0`, `CI_JOBS=4`, `RUNEBREAK_NO_AUDIO=1`, `rustc 1.97.1 (8bab26f4f 2026-07-14)`):
+All builds, tests, and browser walks were executed on a Fly Sprite compute host (`CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0`, `CI_JOBS=4`, `ARTIFICERS_NO_AUDIO=1`, `rustc 1.97.1 (8bab26f4f 2026-07-14)`):
 
 - **Full CI (`nix develop --command scripts/ci.sh`):** **`=== ci: all green`**
   - `cargo fmt --all --check`: pass

@@ -66,7 +66,7 @@ Replay-2 wires end-to-end deterministic match replay recording, shareable `rbrp1
 
 **Toolchain:** `rustc 1.97.1 (8bab26f4f 2026-07-14)` (Nix flake default shell on Fly Sprite)
 
-### Full CI (`scripts/ci.sh`, `RUNEBREAK_NO_AUDIO=1`)
+### Full CI (`scripts/ci.sh`, `ARTIFICERS_NO_AUDIO=1`)
 - `cargo fmt --all --check`: **PASS**
 - `scripts/check-deps.sh`: **PASS** (`check-deps: ok (10 crates)`)
 - `scripts/check-wasm-bindgen.sh`: **PASS** (`check-wasm-bindgen: ok`)

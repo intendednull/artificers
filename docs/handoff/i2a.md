@@ -5,7 +5,7 @@ Author: I2a implementer (Claude Opus 5.5), 2026-12-11.
 ## Play it
 
 ```fish
-bash -c 'cd ../spellpaint-p1 && nix develop --command trunk build && scripts/relay-local.sh'
+bash -c 'cd ../artificers-p1 && nix develop --command trunk build && scripts/relay-local.sh'
 ```
 
 Open <http://127.0.0.1:18080/> in two browser profiles (or one normal and one private window).
@@ -28,7 +28,7 @@ on Fly. A build served by `trunk serve` on another port has no relay: Create Roo
 - **Endpoint** (`relay_link::Endpoint`, one per thread):
   - Browser: `POST {location.origin}/api/rooms` through inline-JS `fetch` (8 s abort), then
     `WsWeb` to `ws(s)://{host}/ws?room=CODE`. No web-sys features were added to the client.
-  - Native: `$BRIMSTROKE_RELAY` (default `http://127.0.0.1:18080`), a blocking `POST`, then
+  - Native: `$ARTIFICERS_RELAY` (default `http://127.0.0.1:18080`), a blocking `POST`, then
     `WsNative`. This is for dev only.
   - Tests install their own with `set_endpoint`.
 - **Nothing blocks on the network.**
@@ -131,7 +131,7 @@ Nothing to change:
   - no CORS, no new env vars, no new routes.
 - The relay must keep serving the client from the same origin, which the gate request already
   says.
-- `BRIMSTROKE_RELAY` is a native dev variable only.
+- `ARTIFICERS_RELAY` is a native dev variable only.
 
 ## Follow-ups (not done)
 

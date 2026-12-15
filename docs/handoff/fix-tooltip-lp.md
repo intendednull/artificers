@@ -79,7 +79,7 @@ Merged `main` (`0d1d065`) into `fix-tooltip-lp` (`cf290aa`), resolving the `crat
 All post-merge CI and browser walk gates ran on a dedicated Fly Sprite (`tooltip-lp-gate`, torn down and verified absent):
 
 - **Toolchain:** `rustc 1.97.1 (8bab26f4f 2026-07-14)`
-- **Full CI (`scripts/ci.sh`, `CI_JOBS=4`, `RUNEBREAK_NO_AUDIO=1`):** `=== ci: all green`
+- **Full CI (`scripts/ci.sh`, `CI_JOBS=4`, `ARTIFICERS_NO_AUDIO=1`):** `=== ci: all green`
   - `cargo fmt --all --check`, `scripts/check-deps.sh` (`10 crates`), `scripts/license-audit.sh` (`643/643` crates, `0` drift, hygiene ok), `scripts/check-wasm-bindgen.sh`
   - `cargo clippy --workspace --all-targets -- -D warnings`, `cargo clippy -p harness -p net --all-features --all-targets -- -D warnings`, `cargo clippy -p net --target wasm32-unknown-unknown --all-targets -- -D warnings`
   - Headless `nextest`: `605/605` passed (`6` skipped) + doctests (`2` passed) + `net --features wss` (`40/40` passed, `1` skipped) + `harness::join_e2e` (`3/3` passed)

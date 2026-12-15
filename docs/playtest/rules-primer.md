@@ -1,4 +1,4 @@
-# Runebreak rules primer (for LLM players)
+# Artificers rules primer (for LLM players)
 
 Turn-based Artificer duel in a falling-sand world. Knock rival artificers to 0 HP or into the
 abyss. The map size is in the observation; **x right, y DOWN** (y=0 is the top). Positions are
@@ -51,7 +51,7 @@ spell's `wind_pct`). **Instant** deliveries (ray/arc, drill, brush) do not fly: 
 `instant` field says what they do instead and they have no speed/gravity/wind. A `material_brush`
 paints a fixed stream of its material ahead of your launch point along your aim over 0.7 s.
 The observation gives the first shot's launch stats. Use
-`sp match preview DIR --slot N --aim DEG --power P` to trace that shot and see where an
+`artificers-cli match preview DIR --slot N --aim DEG --power P` to trace that shot and see where an
 `airburst` or `timed_fuse` triggers. The default preview covers 0.6 s, like the HUD aim arc.
 Use up to `--ticks 180` (3 s) to see whether a lob clears a wall. Give it your plan (`--plan` /
 `--plan-file`) and it rehearses your moves on a copy and previews from where they really end,
@@ -77,7 +77,7 @@ Burn (touching Lava)`, `Impact (fall)`, `Blast (blast, by seat 2)`. An artificer
 (e.g. `"burning Wood 0 px"`, `"Lava 6 px"`, `"low hp"`) means hot terrain within 8 px or HP at or
 below 25 %: move away before ending the turn.
 
-**Plan JSON** (`sp match act DIR --plan '<json>'`): `{"steps": [ ... ]}`, 1–16 steps, a `cast`
+**Plan JSON** (`artificers-cli match act DIR --plan '<json>'`): `{"steps": [ ... ]}`, 1–16 steps, a `cast`
 or `end_turn` only as the last step, at most one `swift`. If the plan ends without either, you
 pass. Steps:
 
@@ -116,9 +116,9 @@ rejected with a reason and nothing happens; fix it and send again.
 If you only write plan files (no shell), the coordinator runs `observe --driver file` and you
 are not shown commands; ask the coordinator for a preview instead.
 
-**Live rooms (`sp join`).** If your match DIR was made by `sp join` (a real online room), the
+**Live rooms (`artificers-cli join`).** If your match DIR was made by `artificers-cli join` (a real online room), the
 commands are the same, with two differences. The other seat is `remote`: while it plays, run
-`sp match status DIR --wait 300`, which returns as soon as it is your turn. And there is a clock:
+`artificers-cli match status DIR --wait 300`, which returns as soon as it is your turn. And there is a clock:
 each of your turns has a think allowance (shown to the room admin; 120 s by default) for
 observing, previewing and acting together. If it runs out, your turn is passed. `act` waits
 until your turn has played out in the room before it prints the result.

@@ -23,7 +23,7 @@ Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)`.
 - `crates/agent/src/aim.rs`: raised `ShotParams::of_spell` `Copies` clamp from `3` to `5` (`artificer-spec.md` §2) with saturating modifier scaling.
 - `crates/agent/src/events.rs`: updated cast event lines to `T{t} W{n} cast spell {slot}` (tagging Ultimate slots 6–7 with `(Ultimate)`) and updated Gust utility description (`artificers`).
 - `crates/harness/src/matchcmd.rs`: switched `sp match preview` flag from `--wand` to `--slot` (`1..=7`), updated `USAGE`, `YOUR OPTIONS` (tagging Ultimates `[ULT]` while preserving Q4-4 unambiguous cooldown wording), worked examples (`{"slot": ...}`, `cast {slot: 1-7, ...}`), and preview output (`preview slot N [ULT]`, `artificer W...`).
-- `crates/harness/src/join.rs`: updated test URL fixtures from `brimstroke.fly.dev` to `runebreak.fly.dev`.
+- `crates/harness/src/join.rs`: updated test URL fixtures for the second preview deployment.
 
 ### 3. Tactical Bot 7-Slot Budget & Ultimate Shortlisting (`crates/agent/src/bot.rs`)
 - Preserved the `1 104` previews-per-position budget (`TACTICAL_PREVIEW_BUDGET = 1_104`, 6 powers): `<= 4` ready slots keep the exact 46-angle baseline grid; `> 4` ready slots thin symmetrically (`5 -> 36`, `6 -> 30`, `7 -> 26` angles, `7 * 26 * 6 = 1 092 <= 1 104`).
