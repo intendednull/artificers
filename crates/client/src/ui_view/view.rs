@@ -1298,9 +1298,9 @@ fn configure_compact_region(screen: &str, region: &str, rnode: &mut Node, usable
             rnode.right = Val::Px(6.0);
             rnode.top = Val::Px(54.0);
             rnode.bottom = Val::Px(4.0);
-            rnode.width = Val::Percent(47.5);
+            rnode.width = Val::Percent(TOUCH_LIBRARY_PERCENT);
             rnode.height = Val::Auto;
-            rnode.padding = UiRect::all(Val::Px(4.0));
+            rnode.padding = UiRect::all(Val::Px(TOUCH_LIBRARY_PAD));
             rnode.row_gap = Val::Px(3.0);
         }
         ("screen.world_canvas" | "screen.pixel_wardrobe", "gate") => {
@@ -2562,7 +2562,15 @@ fn spawn_forge_left_compact(
                 } else {
                     "Paint icon"
                 };
-                grid.spawn(pocket::line()).with_children(|row| {
+                // Fill the remaining space beside the last book when there
+                // are six starters. A separate fourth row clips on short phones.
+                grid.spawn(Node {
+                    width: Val::Auto,
+                    flex_basis: Val::Px(120.),
+                    flex_grow: 1.,
+                    ..pocket::line()
+                })
+                .with_children(|row| {
                     pocket::button(
                         row,
                         ctx,
@@ -3075,7 +3083,7 @@ fn spawn_forge_right_compact(
         });
     }
 
-    // Scrollable rune card grid (`31.5%` width ≈ 3 columns, `44 px` height).
+    // Three cards across. Each has room for two name lines and one detail line.
     let cards: Vec<_> = items
         .iter()
         .filter(|(_, id, _)| id.as_str().starts_with("card.craft.rune."))
@@ -3119,13 +3127,13 @@ fn spawn_forge_right_compact(
             };
             let mut e = grid.spawn((
                 Node {
-                    width: Val::Percent(31.5),
+                    width: Val::Percent(TOUCH_RUNE_PERCENT),
                     min_width: Val::Px(48.0),
-                    height: Val::Px(44.0),
+                    height: Val::Px(TOUCH_RUNE_HEIGHT),
                     flex_direction: FlexDirection::Column,
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::FlexStart,
-                    padding: UiRect::axes(Val::Px(5.0), Val::Px(2.0)),
+                    padding: UiRect::axes(Val::Px(TOUCH_RUNE_PAD), Val::Px(1.0)),
                     border: UiRect::all(Val::Px(if inspected || (is_apex && n.enabled) {
                         2.0
                     } else {
@@ -3155,14 +3163,15 @@ fn spawn_forge_right_compact(
                 b.spawn(Node {
                     flex_direction: FlexDirection::Row,
                     align_items: AlignItems::Center,
-                    column_gap: Val::Px(3.0),
+                    column_gap: Val::Px(TOUCH_RUNE_GAP),
                     ..default()
                 })
                 .with_children(|hdr| {
-                    rune_icon(hdr, t, n, 16.0);
+                    rune_icon(hdr, t, n, TOUCH_RUNE_GLYPH);
                     hdr.spawn((
-                        Text::new(compact_rune_name(&n.label, 12)),
-                        t.body_font_px(11.0),
+                        Text::new(touch_card_name(&n.label)),
+                        TextLayout::no_wrap(),
+                        t.body_font_px(TOUCH_RUNE_TITLE),
                         TextColor(if !n.enabled {
                             t.ash.with_alpha(0.55)
                         } else if is_apex {
@@ -3174,7 +3183,8 @@ fn spawn_forge_right_compact(
                 });
                 b.spawn((
                     Text::new(rune_details(n, true)),
-                    t.body_font_px(10.0),
+                    TextLayout::no_wrap(),
+                    t.body_font_px(TOUCH_RUNE_DETAIL),
                     TextColor(if is_apex { t.amber } else { t.brass }),
                 ));
             });
@@ -4365,6 +4375,25 @@ fn spawn_hud_pause(
             continue;
         }
         widget(rg, ctx, id, n, live);
+    }
+}
+
+const TOUCH_LIBRARY_PERCENT: f32 = 47.5;
+const TOUCH_LIBRARY_PAD: f32 = 4.;
+const TOUCH_RUNE_PERCENT: f32 = 32.35;
+const TOUCH_RUNE_HEIGHT: f32 = 52.;
+const TOUCH_RUNE_PAD: f32 = 2.;
+const TOUCH_RUNE_GAP: f32 = 3.;
+const TOUCH_RUNE_GLYPH: f32 = 16.;
+const TOUCH_RUNE_TITLE: f32 = 12.;
+const TOUCH_RUNE_DETAIL: f32 = 10.;
+
+fn touch_card_name(id: &str) -> String {
+    let name = pretty(id);
+    if name.chars().count() > 10 {
+        name.replacen(' ', "\n", 1)
+    } else {
+        name
     }
 }
 
@@ -8026,6 +8055,100 @@ mod tests {
         assert_eq!(compact_rune_name("material_trail", 9), "Material\nTrail");
         assert_eq!(compact_rune_name("spark_bolt", 9), "Spark\nBolt");
         assert_eq!(compact_rune_name("earth_pillar", 13), "Earth Pillar");
+    }
+
+    /// Test the actual Bevy font metrics. Node bounds alone cannot detect
+    /// the last line of a rune caption spilling through its card border.
+    #[test]
+    fn every_touch_rune_name_and_weight_fits_at_the_minimum_safe_width() {
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::text::{
+            ComputedTextBlock, FontCx, LayoutCx, TextElement, TextPipeline,
+            load_font_assets_into_font_collection,
+        };
+        let mut world = World::new();
+        let mut fonts = Assets::<Font>::default();
+        let font_handles = crate::fonts::Fonts::add(&mut fonts);
+        let theme = Theme::load(&font_handles, &mut Assets::default());
+        world.insert_resource(fonts);
+        world.init_resource::<FontCx>();
+        world
+            .run_system_once(load_font_assets_into_font_collection)
+            .unwrap();
+        let fonts = world.remove_resource::<Assets<Font>>().unwrap();
+        let mut font_cx = world.remove_resource::<FontCx>().unwrap();
+        let mut layout_cx = LayoutCx::default();
+        let mut pipeline = TextPipeline::default();
+        let window = Vec2::new(800. - 2. * 44., 360. - 16.);
+        let mut measure = |text: &str, px: f32| {
+            let font = theme.body_font_px(px);
+            let item = TextElement::Text {
+                text,
+                font: &font,
+                color: Color::WHITE,
+                line_height: default(),
+                letter_spacing: default(),
+            };
+            let size = pipeline
+                .create_text_measure(
+                    Entity::PLACEHOLDER,
+                    &fonts,
+                    std::iter::once((Entity::PLACEHOLDER, 0, item)),
+                    1.,
+                    &TextLayout::no_wrap(),
+                    &mut ComputedTextBlock::default(),
+                    &mut font_cx,
+                    &mut layout_cx,
+                    window,
+                    default(),
+                )
+                .unwrap()
+                .max;
+            assert!(size.x > 0. && size.y > 0., "missing font for {text}");
+            size
+        };
+        let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
+        shell.act(ui::UiAction::Click(ui::ids::BTN_TITLE_SPELLCRAFT.id()));
+        // Subtract the library padding and single-pixel outline before
+        // sizing each card. Apex and selected cards have a 2px border.
+        let grid =
+            (window.x * TOUCH_LIBRARY_PERCENT / 100.).floor() - 2. * (TOUCH_LIBRARY_PAD + 1.);
+        let w = grid * TOUCH_RUNE_PERCENT / 100.;
+        assert_eq!(w.floor(), 106.);
+        assert!(3. * w + 8. <= grid);
+        let inner = w.floor() - 2. * (2. + TOUCH_RUNE_PAD);
+        let height = TOUCH_RUNE_HEIGHT - 2. * (2. + 1.);
+        let mut failures = Vec::new();
+        for filter in ["all", "fork"] {
+            shell.act(ui::UiAction::Click(
+                ui::ids::FILTER_CRAFT_CATEGORY.named(filter).unwrap(),
+            ));
+            let mut count = 0;
+            for (id, n) in shell.snapshot().nodes {
+                if !id.as_str().starts_with("card.craft.rune.") {
+                    continue;
+                }
+                count += 1;
+                let name = touch_card_name(&n.label);
+                assert_eq!(name.replace('\n', " "), pretty(&n.label));
+                let caption = rune_details(&n, true);
+                let title = measure(&name, TOUCH_RUNE_TITLE);
+                let detail = measure(&caption, TOUCH_RUNE_DETAIL);
+                let width = (title.x + TOUCH_RUNE_GAP + TOUCH_RUNE_GLYPH).max(detail.x);
+                let total = title.y.max(TOUCH_RUNE_GLYPH) + detail.y;
+                if width > inner || total > height {
+                    failures.push(format!(
+                        "{name:?} / {caption:?} needs {width}×{total}, fits {inner}×{height}"
+                    ));
+                }
+            }
+            if filter == "all" {
+                assert_eq!(count, 54);
+            } else {
+                assert!(count >= 2);
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     #[test]
