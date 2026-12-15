@@ -9,7 +9,7 @@
 //!   `sessionStorage` (`runebreak.party.v1`) with origin check, constant-time `verify_party_secret`,
 //!   and 12-hour TTL; cleared on explicit Leave, Kick, or fatal auth refusal. Never logs tokens or
 //!   secrets.
-//! - Enforces the mandatory 5-minute hidden-tab idle disconnect + silent auto-rejoin via
+//! - Enforces five-minute visible inactivity and hidden-tab disconnects with silent rejoin via
 //!   `party.js` (`visibilitychange` + wall-clock `Date.now()` + inline Blob Web Worker heartbeat),
 //!   so hidden tabs reliably close their socket even when browsers freeze Bevy `Update` / rAF.
 
@@ -31,6 +31,16 @@ use ui::{PartyOp, PartyUiEvent, UiAction};
 
 use crate::play::Mode;
 use crate::relay_link::AnyTransport;
+
+/// Browser lifecycle signals for the party and its shared Lab and Practice sessions.
+/// The ordinary match transport has an independent lifetime.
+pub(crate) fn is_hidden() -> bool {
+    web::party_is_hidden()
+}
+
+pub(crate) fn is_suspended() -> bool {
+    web::party_is_suspended()
+}
 
 /// Maximum age of stored party credentials before automatic eviction (12 hours; hub-spec §0:
 /// no storage of parties across days).
@@ -603,6 +613,12 @@ impl PartyRuntime {
     /// Returns `true` when any hidden-tab heartbeat worker can safely stop (idle-disconnected or
     /// no active session).
     fn pump(&mut self, raw_now: u64) -> bool {
+        let afk =
+            self.session.is_some() && self.hidden_since.is_none() && is_suspended() && !is_hidden();
+        self.pump_session(raw_now, afk)
+    }
+
+    fn pump_session(&mut self, raw_now: u64, afk: bool) -> bool {
         let now = self.monotonic_now(raw_now);
 
         if self.creating_name.is_some()
@@ -626,6 +642,12 @@ impl PartyRuntime {
         self.pump_pending_leave(now);
 
         if let Some(s) = &mut self.session {
+            // The visible deadline has already elapsed. Use the same one-shot
+            // idle transition as a frozen tab, preserving the membership token.
+            // Only the browser's trusted input / visibility callback resumes it.
+            if afk {
+                s.on_hidden(now.saturating_sub(self.hidden_idle_ms));
+            }
             s.pump(now);
             self.collect_session_events(now);
         }
@@ -987,7 +1009,8 @@ mod web {
         );
         fn party_now_ms() -> f64;
         fn party_idle_ms() -> f64;
-        fn party_is_hidden() -> bool;
+        pub(super) fn party_is_hidden() -> bool;
+        pub(super) fn party_is_suspended() -> bool;
         fn party_origin() -> String;
         fn party_take_url_invite() -> String;
         fn party_storage_save(raw: &str);
@@ -1123,6 +1146,14 @@ mod web {
     use proto::PartyCode;
 
     pub fn init() {}
+
+    pub(super) fn party_is_hidden() -> bool {
+        false
+    }
+
+    pub(super) fn party_is_suspended() -> bool {
+        false
+    }
 
     pub fn now_ms() -> u64 {
         SystemTime::now()
@@ -1374,6 +1405,26 @@ mod tests {
         );
         assert_eq!(rt.session.as_ref().unwrap().member_id(), Some(orig_id));
         assert_eq!(rt.rejoins, 2);
+        assert_eq!(host.borrow().welcomed_connections(), 1);
+
+        // A visible AFK timeout disconnects only the party. Pumping background
+        // events must never reconnect a suspended session or erase its token.
+        let t_afk = t_thaw + 2_000;
+        assert!(rt.pump_session(t_afk, true));
+        host.borrow_mut().pump(t_afk);
+        assert_eq!(host.borrow().welcomed_connections(), 0);
+        assert!(rt.session.as_ref().unwrap().credentials().is_some());
+        assert!(rt.pump_session(t_afk + 500, true));
+        assert!(rt.pump(t_afk + 1_000));
+        assert_eq!(rt.idle_disconnects, 3);
+        assert_eq!(rt.rejoins, 2);
+        rt.on_visible(t_afk + 1_500);
+        for ts in (t_afk + 1_500..=t_afk + 1_600).step_by(20) {
+            rt.pump(ts);
+            host.borrow_mut().pump(ts);
+        }
+        assert_eq!(rt.session.as_ref().unwrap().member_id(), Some(orig_id));
+        assert_eq!(rt.rejoins, 3);
         assert_eq!(host.borrow().welcomed_connections(), 1);
     }
 

@@ -710,6 +710,7 @@ impl UiModel {
         {
             self.holds = 0;
         }
+        self.party_track_launch(&out);
         out
     }
 

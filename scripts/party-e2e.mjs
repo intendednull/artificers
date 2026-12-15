@@ -1,4 +1,4 @@
-// Two-seat real-relay Party-2 E2E check (`scripts/ui-walk.mjs --party [--shots DIR]`):
+// Real-relay party check (`scripts/ui-walk.mjs --party [--shots DIR]`).
 //
 // Proves every Party-2 functional & security requirement end to end in headless Chromium against
 // the real Fly-compatible relay (`scripts/relay-local.sh` on :18080):
@@ -22,6 +22,8 @@
 //  7. Leader Kick + Code Rotation: Seat 1 kicks Seat 2 -> Seat 1's party code rotates cleanly,
 //     Seat 2 receives Kicked notice and its `sessionStorage['runebreak.party.v1']` is wiped!
 //  8. Zero tokens or secrets anywhere in console logs, URL bar, or `window.__runebreak_party`!
+//  9. Joining a third player's unrelated room never shares it with the party.
+// 10. A visible idle player disconnects and reclaims their membership with local input.
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -29,22 +31,70 @@ import { join } from 'node:path';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function diag(s) {
-  const errs = Object.entries(s.nodes ?? {})
-    .filter(([k]) => k.startsWith('err.'))
-    .map(([k, n]) => `${k}=${JSON.stringify(n.error_text ?? n.label ?? '')}`);
-  const toasts = Object.entries(s.nodes ?? {})
-    .filter(([k]) => k.startsWith('toast.'))
-    .map(([k, n]) => `${k}=${JSON.stringify(n.label ?? '')}`);
-  const parts = [
-    `screen=${s.active_screen}`,
-    `modals=${JSON.stringify(s.open_modals)}`,
-    `party_btn=${JSON.stringify(s.nodes?.['btn.party.open']?.label ?? null)}`,
-    `party_val=${JSON.stringify(s.nodes?.['btn.party.open']?.value ?? null)}`,
-    `members=${JSON.stringify(s.nodes?.['list.party.members']?.value ?? null)}`,
-  ];
-  if (errs.length) parts.push(`errs=[${errs.join(', ')}]`);
-  if (toasts.length) parts.push(`toasts=[${toasts.join(', ')}]`);
-  return parts.join(' ');
+  const notices = Object.keys(s.nodes ?? {}).filter(k => /^(err|toast)\./.test(k));
+  return `screen=${s.active_screen} overlays=${s.open_modals.join(',')} notices=${notices.join(',')}`;
+}
+
+// Run inside each isolated browser context. Keep credential comparisons in the
+// tab and return only booleans. Suppress invite and credential values even in
+// verbose CDP output. Keep no transcript of original console arguments.
+function installAudit() {
+  let leaked = false;
+  const credential = /(?:^|[^\da-f])[\da-f]{32}(?![\da-f])/i;
+  const codes = /\b(?:[0-9A-HJKMNP-TV-Z]{6}|[0-9A-HJKMNP-TV-Z]{13})\b/g;
+  for (const method of ['log', 'info', 'warn', 'error', 'debug']) {
+    const original = console[method];
+    console[method] = function (...args) {
+      const safe = args.map(arg => {
+        let text;
+        try { text = typeof arg === 'string' ? arg : JSON.stringify(arg); } catch { return '[object]'; }
+        if (credential.test(text)) {
+          leaked = true;
+          return '[redacted]';
+        }
+        return text?.replace(codes, '[code]');
+      });
+      return original.apply(console, safe);
+    };
+  }
+  const read = () => JSON.parse(sessionStorage.getItem('runebreak.party.v1'));
+  let initialToken;
+  window.__partyAudit = () => {
+    const record = read();
+    const { nodes } = window.__runebreak_ui.snapshot();
+    const valid = record && record.origin === location.origin &&
+      /^[0-9a-f]{32}$/.test(record.token) && /^[0-9a-f]{32}$/.test(record.secret) &&
+      record.code === (nodes['badge.party.code']?.value ?? nodes['readout.party.code']?.value);
+    if (valid && !initialToken) initialToken = record.token;
+    const telemetry = JSON.stringify(window.__runebreak_party ?? {});
+    return {
+      valid: !!valid,
+      sameToken: !!record && initialToken === record.token,
+      empty: record === null,
+      clean: !leaked && !credential.test(telemetry) && !credential.test(location.href),
+    };
+  };
+}
+
+// Cover the on-screen invite and lobby codes before taking any optional screenshot.
+function coverCodes() {
+  const ui = window.__runebreak_ui.snapshot();
+  // The active modal omits the underlying screen's bounds. A translucent
+  // backdrop can still show its invite, so never capture a modal.
+  if (ui.open_modals.length) return false;
+  for (const id of ['badge.party.code', 'readout.party.code', 'badge.lobby.room_code', 'panel.party.follow']) {
+    if (!ui.nodes[id]) continue;
+    const b = ui.nodes[id].bounds;
+    if (!b) return false;
+    const mask = document.createElement('div');
+    mask.className = 'party-qa-mask';
+    Object.assign(mask.style, {
+      position: 'fixed', pointerEvents: 'none', background: '#14181f', zIndex: '2147483647',
+      left: b.x - 2 + 'px', top: b.y - 2 + 'px', width: b.w + 4 + 'px', height: b.h + 4 + 'px',
+    });
+    document.body.append(mask);
+  }
+  return true;
 }
 
 export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H }) {
@@ -53,7 +103,6 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
   const deadline = t0 + overallSecs * 1000;
   const log = (m) => console.log(`[party-e2e ${((Date.now() - t0) / 1000).toFixed(1)}s] ${m}`);
   const contexts = [];
-  const allConsoleText = [];
 
   function checkDeadline(phase) {
     if (Date.now() >= deadline) {
@@ -70,23 +119,7 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     await send('Runtime.enable', {}, sessionId);
     await send('Page.enable', {}, sessionId);
     await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false }, sessionId);
-    // Capture every console call on this tab so we can assert ZERO secrets/tokens ever hit console!
-    await send(
-      'Page.addScriptToEvaluateOnNewDocument',
-      {
-        source: `(() => {
-          window.__console_lines = [];
-          for (const m of ['log', 'info', 'warn', 'error', 'debug']) {
-            const orig = console[m];
-            console[m] = function (...args) {
-              try { window.__console_lines.push(args.map((a) => typeof a === 'string' ? a : JSON.stringify(a)).join(' ')); } catch {}
-              return orig.apply(console, args);
-            };
-          }
-        })();`,
-      },
-      sessionId,
-    );
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${installAudit})()` }, sessionId);
     await send('Page.navigate', { url: navUrl }, sessionId);
 
     const p = {
@@ -98,12 +131,18 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
       click: (id) => p.act({ Click: id }),
       type: (id, text) => p.act({ Type: { id, text } }),
       snap: () => p.ui('snapshot'),
+      audit: () => p.eval('window.__partyAudit()'),
       shot: async (tag) => {
         if (!shotDir) return;
         await sleep(180);
-        const { data } = await send('Page.captureScreenshot', { format: 'png' }, sessionId);
-        await mkdir(shotDir, { recursive: true });
-        await writeFile(join(shotDir, `${tag}.png`), Buffer.from(data, 'base64'));
+        try {
+          if (!await p.eval(`(${coverCodes})()`)) return;
+          const { data } = await send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          await mkdir(shotDir, { recursive: true });
+          await writeFile(join(shotDir, `${tag}.png`), Buffer.from(data, 'base64'));
+        } finally {
+          await p.eval("document.querySelectorAll('.party-qa-mask').forEach(m => m.remove())");
+        }
       },
     };
     const w0 = Date.now();
@@ -131,6 +170,93 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     }
   }
 
+  async function visitPrivateRoom(visitor, leader, peer) {
+    await visitor.click('btn.hub.simulator');
+    await visitor.click('btn.title.create_room');
+    await visitor.click('btn.create.confirm');
+    const lobby = await until(visitor, 'private lobby', 15, s => s.active_screen === 'screen.lobby_room');
+    const outside = lobby.nodes['badge.lobby.room_code']?.value;
+    if (!/^[0-9A-Z]{6}$/.test(outside ?? '')) throw new Error('Private lobby did not open');
+    await leader.click('btn.hub.simulator');
+    await leader.click('btn.title.join_room');
+    await leader.type('input.join.room_code', outside);
+    await leader.click('btn.join.confirm');
+    await until(leader, 'visiting the outside room', 15, s => s.nodes['badge.lobby.room_code']?.value === outside);
+    // SetPresence follows the room-join effects on the same party socket.
+    // Wait for that positive signal before asserting the absence of an invite.
+    await until(peer, 'leader visiting the lobby privately', 10, s => {
+      if (s.nodes['panel.party.follow'] || s.active_screen !== 'screen.title'
+          || JSON.stringify(s).includes(outside)) {
+        throw new Error('Joining by code exposed the outside lobby to another party member');
+      }
+      return s.nodes['list.party.members']?.value?.includes('[In Lobby]');
+    });
+    await leader.click('btn.lobby.leave');
+    await visitor.click('btn.lobby.leave');
+    await until(visitor, 'private lobby exit', 10, s => s.active_screen === 'screen.title');
+    await until(leader, 'leader leaves the outside lobby', 10, s => s.active_screen === 'screen.title');
+    await until(peer, 'leader back in Lab', 10, s => s.nodes['list.party.members']?.value?.includes('Morgana [In Hub]'));
+    log('outside lobby stayed private');
+  }
+
+  async function visibleIdle(visitor, leader, partyCode) {
+    const localInput = async () => {
+      // A real browser key event, with no bound game action.
+      for (const type of ['keyDown', 'keyUp']) {
+        await send('Input.dispatchKeyEvent', { type, key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16 }, visitor.sid);
+      }
+    };
+    await send('Page.bringToFront', {}, visitor.sid);
+    await visitor.click('btn.party.open');
+    await visitor.type('input.party.name', 'Visitor');
+    await visitor.type('input.party.code', partyCode);
+    await visitor.click('btn.party.join');
+    await until(visitor, 'visitor membership', 15, s => s.nodes['readout.party.code']?.value === partyCode);
+    await visitor.click('btn.party.close');
+    await until(leader, 'third member online', 10, s => s.nodes['btn.party.open']?.label?.includes('(3)'));
+    if (!(await visitor.audit()).valid) throw new Error('Missing visitor membership record');
+    const start = Date.now();
+    await localInput();
+    const initial = await visitor.eval('window.__runebreak_party');
+    if (initial.visibility !== 'visible' || initial.visible_idle_ms !== 4000 || initial.hidden_idle_ms !== 300000) {
+      throw new Error('Visible test timer setup failed or affected the hidden timer');
+    }
+    // The party continues receiving membership traffic and the page renders.
+    // Neither should renew the idle timer. A scripted DOM event is not local input.
+    await leader.click('btn.party.open');
+    await leader.click('toggle.party.open');
+    await until(leader, 'temporarily closed invites', 5, s => s.nodes['toggle.party.open']?.selected === false);
+    await leader.click('toggle.party.open');
+    await until(leader, 'reopened invites', 5, s => s.nodes['toggle.party.open']?.selected === true);
+    await leader.click('btn.party.close');
+    await until(visitor, 'visible AFK disconnect', 14, async () => {
+      const t = await visitor.eval(`(() => {
+        window.dispatchEvent(new Event('input'));
+        return window.__runebreak_party;
+      })()`);
+      return t.visibility === 'visible' && t.afk && t.state === 'idle_hidden'
+        && t.idle_disconnects > initial.idle_disconnects;
+    });
+    if (Date.now() - start < initial.visible_idle_ms) throw new Error('Party suspended before the visible idle deadline');
+    await until(leader, 'visitor away', 15, s => s.nodes['list.party.members']?.value?.includes('Visitor [Away]'));
+    const asleep = await visitor.eval('window.__runebreak_party');
+    if (asleep.state !== 'idle_hidden' || !(await visitor.audit()).sameToken) {
+      throw new Error('Background activity resumed the party or lost membership');
+    }
+    await localInput();
+    await until(visitor, 'local input resumes visitor', 15, async () => {
+      const t = await visitor.eval('window.__runebreak_party');
+      return !t.afk && t.state === 'connected' && t.rejoins > initial.rejoins;
+    });
+    if (!(await visitor.audit()).sameToken) throw new Error('Visitor returned as a different member');
+    await until(leader, 'all three online again', 10, s => s.nodes['btn.party.open']?.value === '3/8 online');
+    await visitor.click('btn.party.open');
+    await visitor.click('btn.party.leave');
+    await visitor.click('btn.party.close');
+    await until(leader, 'two party members after explicit leave', 10, s => s.nodes['btn.party.open']?.label?.includes('(2)'));
+    log('visible inactivity suspended the visitor until local input resumed the same membership');
+  }
+
   try {
     // 1. Seat 1 opens, opens Party Panel, creates a party.
     const seat1 = await openPage('seat1', pageUrl, true);
@@ -139,37 +265,21 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     await seat1.click('btn.party.open');
     await until(seat1, 'modal.party solo', 10, (s) => s.open_modals.includes('modal.party'));
     await seat1.type('input.party.name', 'Morgana');
-    await seat1.shot('01-party-panel-solo');
 
     await seat1.click('btn.party.create');
     const s1Party = await until(seat1, 'seat1 party created', 15, (s) => !!s.nodes['readout.party.code']);
     const partyCode = s1Party.nodes['readout.party.code'].value;
     if (!/^[0-9A-Z]{13}$/.test(partyCode ?? '')) {
-      throw new Error(`seat1: expected 13-char party code, got ${JSON.stringify(partyCode)}`);
+      throw new Error('Unexpected party code format');
     }
-    log(`seat1 created party ${partyCode}`);
+    log('seat1 created party');
 
     // Copy invite link and verify toast + clipboard format.
     await seat1.click('btn.party.copy_link');
     await until(seat1, 'copy toast', 5, (s) => !!s.nodes['toast.party.copied']);
-    await seat1.shot('02-party-panel-invite');
 
-    // Read Seat 1's stored credentials from sessionStorage strictly inside the test harness to
-    // verify storage hygiene AND assert zero leakage into URL/console/telemetry later.
-    const stored1 = await seat1.eval(`(() => {
-      const raw = window.sessionStorage.getItem('runebreak.party.v1');
-      if (!raw) return null;
-      return JSON.parse(raw);
-    })()`);
-    if (!stored1 || stored1.code !== partyCode || !/^[0-9a-f]{32}$/.test(stored1.token) || !/^[0-9a-f]{32}$/.test(stored1.secret)) {
-      throw new Error(`seat1: invalid sessionStorage party record`);
-    }
-    if (stored1.origin !== new URL(pageUrl).origin) {
-      throw new Error(`seat1: wrong stored origin ${stored1.origin}`);
-    }
-    const secretHex = stored1.secret;
-    const token1Hex = stored1.token;
-    log('seat1: sessionStorage runebreak.party.v1 verified (code, 32-hex token, 32-hex secret, origin)');
+    if (!(await seat1.audit()).valid) throw new Error('Invalid local membership record on seat1');
+    log('seat1 membership stored for this origin');
 
     // Close modal on Seat 1 so the persistent Party Banner is visible on Title.
     await seat1.click('btn.party.close');
@@ -183,25 +293,21 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     log('seat2 loaded via #p=<code> invite link (with stray ?secret= for defensive scrub check)');
 
     // Verify URL-bar scrubbing via history.replaceState (both `#p=` and stray `secret`)!
-    const loc2 = await seat2.eval('({ href: window.location.href, search: window.location.search, hash: window.location.hash })');
-    if (
-      loc2.href.includes(straySecret) ||
-      loc2.search.includes('secret') ||
-      loc2.search.includes('party=') ||
-      loc2.hash.includes('p=')
-    ) {
-      throw new Error(`SECURITY FAILURE: party invite/secret lingered in URL bar: ${loc2.href}`);
-    }
-    if (!loc2.search.includes('party_idle_ms=1500')) {
-      throw new Error(`URL scrubber dropped unrelated query param: ${loc2.search}`);
-    }
-    log(`seat2: URL invite & stray secret scrubbed cleanly via history.replaceState (${loc2.search})`);
+    const cleanUrl = await seat2.eval(`(() => {
+      const params = new URLSearchParams(location.search);
+      return !location.hash && !params.has('secret') && !params.has('party') && !params.has('p')
+        && params.get('party_idle_ms') === '1500';
+    })()`);
+    if (!cleanUrl) throw new Error('Invite URL was not scrubbed or unrelated parameters were lost');
+    log('seat2 invite scrubbed and test timeout preserved');
 
     // Wait for Seat 2 to auto-join and BOTH seats to see 2/8 members!
     await until(seat2, 'seat2 auto-joined party', 15, (s) => s.nodes['badge.party.code']?.value === partyCode);
-    const tel1 = await seat1.eval('window.__runebreak_party');
-    const tel2 = await seat2.eval('window.__runebreak_party');
-    log(`post-join telemetry: seat1=${JSON.stringify(tel1)} seat2=${JSON.stringify(tel2)}`);
+    if (!(await seat2.audit()).valid) throw new Error('Invalid local membership record on seat2');
+    const timeouts = await seat2.eval('window.__runebreak_party');
+    if (timeouts.hidden_idle_ms !== 1500 || timeouts.visible_idle_ms !== 300000) {
+      throw new Error('Hidden override changed the visible idle deadline');
+    }
     await until(seat1, 'seat1 sees 2 members', 15, (s) => (s.nodes['btn.party.open']?.label ?? '').includes('(2)'));
     log('both seats see each other in the live 2-seat party!');
     await seat1.shot('03-party-banner-2seat');
@@ -212,10 +318,9 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     await until(seat1, 'seat1 sees Crafting presence', 10, (s) => (s.nodes['list.party.members']?.value ?? '').includes('[Crafting]'));
     log('presence sync verified: Seat 2 -> Crafting visible on Seat 1');
 
-    // Screenshot Seat 1's Party Panel showing 2-seat roster, leader crown, Crafting badge, Promote/Kick!
+    // Verify the panel offers the leader's controls for the second member.
     await seat1.click('btn.party.open');
     await until(seat1, 'seat1 2-seat panel', 5, (s) => s.open_modals.includes('modal.party') && !!s.nodes['btn.party.kick.1']);
-    await seat1.shot('04-party-panel-2seat');
     await seat1.click('btn.party.close');
 
     // Return Seat 2 to Title (wait >500 ms so the 3rd presence update does not exceed the server's
@@ -238,14 +343,14 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
       const tel = await seat2.eval('window.__runebreak_party');
       if (tel && tel.state === 'idle_hidden' && tel.idle_disconnects >= 1) break;
       if (Date.now() - w0Hidden > 10_000) {
-        throw new Error(`seat2 did not enter idle_hidden after 1500 ms: ${JSON.stringify(tel)}`);
+        throw new Error(`seat2 did not suspend after the hidden deadline`);
       }
       await sleep(100);
     }
     // Verify Web Worker stopped itself cleanly once idle_hidden and Seat 1 sees Seat 2 as `[Away]`!
     const telHidden = await seat2.eval('window.__runebreak_party');
     if (telHidden.worker_active) {
-      throw new Error(`seat2 hidden worker still active after idle_hidden: ${JSON.stringify(telHidden)}`);
+      throw new Error(`seat2 hidden worker still active after idle_hidden`);
     }
     await until(seat1, 'seat1 sees seat2 Away', 10, (s) => (s.nodes['list.party.members']?.value ?? '').includes('[Away]'));
     log('hidden-tab idle disconnect verified (worker closed socket & stopped; Seat 1 sees Away)');
@@ -261,21 +366,27 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
       const tel = await seat2.eval('window.__runebreak_party');
       if (tel && tel.state === 'connected' && tel.rejoins >= 1) break;
       if (Date.now() - w0Vis > 15_000) {
-        throw new Error(`seat2 did not silently auto-rejoin on visible: ${JSON.stringify(tel)}`);
+        throw new Error(`seat2 did not silently auto-rejoin on visible`);
       }
       await sleep(100);
     }
     await until(seat1, 'seat1 sees seat2 online again', 10, (s) => !(s.nodes['list.party.members']?.value ?? '').includes('[Away]'));
     log('silent auto-rejoin on tab return verified (Seat 2 reconnected; Seat 1 sees In Hub)');
 
+    const url = new URL(pageUrl);
+    url.searchParams.set('party_visible_idle_ms', '4000');
+    const visitor = await openPage('visitor', url.href);
+    await visitPrivateRoom(visitor, seat1, seat2);
+    await visibleIdle(visitor, seat1, partyCode);
+
     // 5. Launch Match Together (Quick Duel in a 2-seat party launches Relay room & broadcasts SetRoom)!
     await seat1.click('btn.title.quick_duel');
     const s1Lobby = await until(seat1, 'seat1 relay lobby', 15, (s) => s.active_screen === 'screen.lobby_room');
     const roomCode = s1Lobby.nodes['badge.lobby.room_code']?.value;
     if (!/^[0-9A-Z]{6}$/.test(roomCode ?? '')) {
-      throw new Error(`seat1: expected 6-char Relay room code for party Quick Duel, got ${JSON.stringify(roomCode)}`);
+      throw new Error(`Unexpected Quick Duel relay room code format`);
     }
-    log(`seat1 launched party Quick Duel -> Relay room ${roomCode}`);
+    log(`seat1 launched party Quick Duel`);
 
     // Seat 2 must receive the 3-2-1 Follow Banner for `roomCode`!
     await until(seat2, 'seat2 3-2-1 follow banner', 10, (s) => (s.nodes['panel.party.follow']?.value ?? '').includes(roomCode));
@@ -286,7 +397,7 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     await until(seat2, 'seat2 joined party room', 15, (s) => s.active_screen === 'screen.lobby_room' && s.nodes['badge.lobby.room_code']?.value === roomCode);
     await until(seat1, 'seat1 sees seat2 in lobby', 15, (s) => !!s.nodes['btn.lobby.team.1']);
     await seat1.shot('06-party-lobby-together');
-    log(`both seats joined Relay room ${roomCode} together via Party Follow!`);
+    log(`both seats joined the same relay room via Party Follow`);
 
     // Both leave lobby -> return to Title with Party 100% intact!
     await seat2.click('btn.lobby.leave');
@@ -295,51 +406,31 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     await until(seat2, 'seat2 title party intact', 10, (s) => s.active_screen === 'screen.title' && s.nodes['badge.party.code']?.value === partyCode);
     log('both seats returned to Title with party intact');
 
-    // 6. Leader Kick + Code Rotation + Kicked Credential Wipe!
-    const token2Hex = await seat2.eval(`(() => {
-      const raw = window.sessionStorage.getItem('runebreak.party.v1');
-      return raw ? JSON.parse(raw).token : '';
-    })()`);
+    // 6. Leader kick, rotation and local credential wipe.
     await seat1.click('btn.party.open');
     await until(seat1, 'seat1 kick button', 5, (s) => !!s.nodes['btn.party.kick.1']);
     await seat1.click('btn.party.kick.1');
-    const s1Rotated = await until(seat1, 'seat1 code rotated', 10, (s) => {
+    await until(seat1, 'seat1 code rotated', 10, (s) => {
       const c = s.nodes['readout.party.code']?.value;
       return c && c !== partyCode;
     });
-    const newCode = s1Rotated.nodes['readout.party.code'].value;
-    await seat1.shot('07-party-after-kick-rotated');
 
     // Seat 2 must be disconnected and its sessionStorage credentials wiped cleanly!
     await until(seat2, 'seat2 kicked back to solo', 10, (s) => !s.nodes['badge.party.code']);
-    const s2StorageAfterKick = await seat2.eval(`window.sessionStorage.getItem('runebreak.party.v1')`);
-    if (s2StorageAfterKick !== null) {
-      throw new Error(`SECURITY FAILURE: kicked member still has sessionStorage credentials!`);
-    }
-    log(`kick + code rotation verified (${partyCode} -> ${newCode}; kicked creds wiped)`);
+    if (!(await seat2.audit()).empty) throw new Error('Removed member retained party credentials');
+    log('kick and invite rotation verified');
 
-    // 7. Security hygiene audit: verify ZERO tokens/secrets ever appeared in console or telemetry!
-    for (const p of [seat1, seat2]) {
-      const lines = await p.eval('window.__console_lines || []');
-      allConsoleText.push(...lines);
-      const telStr = JSON.stringify(await p.eval('window.__runebreak_party || {}'));
-      for (const secret of [secretHex, token1Hex, token2Hex].filter(Boolean)) {
-        if (telStr.includes(secret)) {
-          throw new Error(`SECURITY FAILURE: credential leaked into window.__runebreak_party on ${p.name}`);
-        }
-        if (lines.some((l) => l.includes(secret))) {
-          throw new Error(`SECURITY FAILURE: credential leaked into console on ${p.name}`);
-        }
-      }
+    for (const p of [seat1, seat2, visitor]) {
+      if (!(await p.audit()).clean) throw new Error('Party credential exposure on ' + p.name);
     }
-    if (consoleErrors.length > 0) {
-      throw new Error(`console errors during party-e2e: ${consoleErrors.join('; ')}`);
-    }
-    log('security hygiene audit PASSED (zero tokens/secrets in URL, console, or telemetry)');
-    log('PASS: all Party-2 E2E checks green!');
+    if (consoleErrors.length > 0) throw new Error('Console errors during party walk: ' + consoleErrors.length);
+    log('pass: party privacy, inactivity, presence, launch, follow and removal');
     return 0;
   } catch (err) {
-    console.error(`party-e2e FAILED: ${err?.stack ?? err}`);
+    const message = String(err?.message ?? 'failed')
+      .replace(/https?:\/\/[^\s]+/g, '[url]')
+      .replace(/\b(?:[0-9a-fA-F]{32}|[0-9A-HJKMNP-TV-Z]{6}|[0-9A-HJKMNP-TV-Z]{13})\b/g, '[redacted]');
+    console.error('party-e2e FAILED: ' + message);
     return 1;
   } finally {
     for (const browserContextId of contexts) {

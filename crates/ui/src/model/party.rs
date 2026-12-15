@@ -30,6 +30,24 @@ pub struct FollowPrompt {
     pub auto_join: bool,
 }
 
+/// Only a local request to host a new relay game can publish a room.
+/// Keep the recipient and the slot we saw at the time of the request.
+#[derive(Clone, Debug)]
+struct GameLaunch {
+    party: PartyCode,
+    member: MemberId,
+    stage: LaunchStage,
+}
+
+#[derive(Clone, Debug)]
+enum LaunchStage {
+    Creating {
+        replacing: Option<RoomCode>,
+        from_dialog: bool,
+    },
+    Announced(RoomCode),
+}
+
 /// Pure UI state for the global persistent party layer.
 #[derive(Clone, Debug, Default)]
 pub struct PartyUiState {
@@ -46,6 +64,7 @@ pub struct PartyUiState {
     /// until the player manually clicks `Join Now` or leaves/rejoins the party.
     follow_opted_out: bool,
     last_sent_presence: Option<Presence>,
+    launch: Option<GameLaunch>,
 }
 
 impl PartyUiState {
@@ -57,6 +76,11 @@ impl PartyUiState {
         self.state
             .as_ref()
             .is_some_and(|s| self.is_leader() || s.members_can_launch)
+    }
+
+    fn same_membership(&self, launch: &GameLaunch) -> bool {
+        self.me == Some(launch.member)
+            && self.state.as_ref().is_some_and(|p| p.code == launch.party)
     }
 }
 
@@ -394,7 +418,7 @@ impl UiModel {
     pub(super) fn party_tick(&mut self, dt_ms: u32) -> Vec<UiEffect> {
         // Keep the invitation until the viewer returns. A hidden countdown
         // must never pull the player out of a recording.
-        if self.screen == Screen::Replay {
+        if self.screen == Screen::Replay || self.party.conn != PartyConnStatus::Connected {
             return Vec::new();
         }
         if matches!(self.screen, Screen::Match { sandbox: false }) {
@@ -598,28 +622,100 @@ impl UiModel {
         });
     }
 
-    /// Called right after `room_joined`: clears any matching follow prompt and announces our new
-    /// Relay room to the party when we are allowed to launch matches.
+    /// Record intent when the UI emits the request. By the time RoomJoined
+    /// arrives a party may have changed and the room may already have an admin.
+    pub(super) fn party_track_launch(&mut self, effects: &[UiEffect]) {
+        // Following another player, changing rooms and ordinary rematches
+        // (LeaveRoom + CreateRoom) are not requests to launch a party game.
+        if effects
+            .iter()
+            .any(|e| matches!(e, UiEffect::LeaveRoom | UiEffect::JoinRoom { .. }))
+        {
+            self.party.launch = None;
+            return;
+        }
+        if let Some(UiEffect::CreateRoom { transport, .. }) = effects
+            .iter()
+            .find(|e| matches!(e, UiEffect::CreateRoom { .. }))
+        {
+            self.party.launch = None;
+            if *transport == crate::RoomTransport::Relay
+                && self.pending() == Some(Pending::Create)
+                && self.party.conn == PartyConnStatus::Connected
+                && self.party.can_launch()
+                && let (Some(p), Some(member)) = (&self.party.state, self.party.me)
+            {
+                self.party.launch = Some(GameLaunch {
+                    party: p.code.clone(),
+                    member,
+                    stage: LaunchStage::Creating {
+                        replacing: p.game.clone(),
+                        from_dialog: self.modals.contains(&Modal::LobbyCreate),
+                    },
+                });
+            }
+            return;
+        }
+        let Some(launch) = &self.party.launch else {
+            return;
+        };
+        let current = self.party.same_membership(launch)
+            && match &launch.stage {
+                LaunchStage::Creating {
+                    replacing,
+                    from_dialog,
+                } => {
+                    self.pending() == Some(Pending::Create)
+                        && self.party.conn == PartyConnStatus::Connected
+                        && self.party.can_launch()
+                        && self.party().and_then(|p| p.game.as_ref()) == replacing.as_ref()
+                        && (!from_dialog || self.modals.contains(&Modal::LobbyCreate))
+                }
+                LaunchStage::Announced(code) => self
+                    .room
+                    .as_ref()
+                    .is_some_and(|r| r.kind == RoomKind::Relay && r.lobby.room == *code),
+            };
+        if !current {
+            self.party.launch = None;
+        }
+    }
+
+    /// A guest, spectator or reconnect can receive exactly the same RoomJoined
+    /// as a host. Never infer permission to share a code from that event alone.
     pub(super) fn party_on_room_joined(&mut self) -> Vec<UiEffect> {
         let Some(room) = &self.room else {
             return Vec::new();
         };
         let code = room.lobby.room.clone();
-        let is_relay =
-            room.kind == RoomKind::Relay && proto::normalize_activity_room_code(&code.0).is_some();
         if self.party.follow.as_ref().is_some_and(|f| f.room == code) {
             self.party.follow = None;
         }
-        if !is_relay || self.party.conn != PartyConnStatus::Connected || !self.party.can_launch() {
+        let Some(launch) = &self.party.launch else {
+            return Vec::new();
+        };
+        let LaunchStage::Creating { replacing, .. } = &launch.stage else {
+            return Vec::new();
+        };
+        if room.kind != RoomKind::Relay
+            || !room.is_admin()
+            || room.lobby.started
+            || normalize_activity_room_code(&code.0).as_ref() != Some(&code)
+            || self.party.conn != PartyConnStatus::Connected
+            || !self.party.can_launch()
+            || !self.party.same_membership(launch)
+            || self.party().and_then(|p| p.game.as_ref()) != replacing.as_ref()
+            || replacing.as_ref() == Some(&code)
+        {
             return Vec::new();
         }
-        let existing = self.party.state.as_ref().and_then(|p| p.game.clone());
-        if existing.as_ref() == Some(&code) {
-            return Vec::new();
+        let replacing = replacing.clone();
+        if let Some(launch) = &mut self.party.launch {
+            launch.stage = LaunchStage::Announced(code.clone());
         }
         vec![UiEffect::Party(PartyOp::AnnounceGame {
             room: code,
-            replacing: existing,
+            replacing,
         })]
     }
 
@@ -630,7 +726,11 @@ impl UiModel {
         old: Option<(RoomKind, RoomCode)>,
     ) -> Vec<UiEffect> {
         let mut out = Vec::new();
-        if let Some((RoomKind::Relay, code)) = old
+        if let Some(launch) = self.party.launch.take()
+            && self.party.same_membership(&launch)
+            && let LaunchStage::Announced(hosted) = launch.stage
+            && let Some((RoomKind::Relay, code)) = old
+            && hosted == code
             && self.party.conn == PartyConnStatus::Connected
             && self.party.can_launch()
             && self.party.state.as_ref().and_then(|p| p.game.as_ref()) == Some(&code)
@@ -884,8 +984,8 @@ pub fn normalize_code_for_join(raw: &str) -> Option<PartyCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shell::HeadlessShell;
-    use crate::{UiAction, ids};
+    use crate::shell::{HeadlessShell, RoomService};
+    use crate::{RoomTransport, UiAction, ids};
     use proto::{PartyMember, PartySecret, derive_party_code};
 
     #[test]
@@ -918,6 +1018,137 @@ mod tests {
         assert_eq!(presence_label(Presence::InMatch, true), "In Match");
         assert_eq!(presence_label(Presence::InLab, false), "Away");
         assert_eq!(presence_label(Presence::Away, true), "Away");
+    }
+
+    fn leader() -> HeadlessShell {
+        let mut sh = HeadlessShell::stub();
+        for id in [
+            ids::BTN_PARTY_OPEN,
+            ids::BTN_PARTY_CREATE,
+            ids::BTN_PARTY_CLOSE,
+        ] {
+            sh.act(UiAction::Click(id.id()));
+        }
+        assert!(sh.model.party.is_leader());
+        sh
+    }
+
+    fn publishes(effect: &UiEffect) -> bool {
+        matches!(
+            effect,
+            UiEffect::Party(PartyOp::AnnounceGame { .. } | PartyOp::ClearGame { .. })
+        )
+    }
+
+    #[test]
+    fn entering_an_outside_code_or_restoring_an_admin_seat_never_shares_the_room() {
+        let mut sh = leader();
+        sh.act(UiAction::Key("KeyJ".into()));
+        sh.act(UiAction::Type {
+            id: ids::INPUT_JOIN_ROOM_CODE.id(),
+            text: "234567".into(),
+        });
+        sh.act(UiAction::Click(ids::BTN_JOIN_CONFIRM.id()));
+        assert_eq!(sh.model.screen(), Screen::LobbyRoom);
+        assert!(sh.model.party().unwrap().game.is_none());
+        sh.act(UiAction::Click(ids::BTN_LOBBY_LEAVE.id()));
+        let restored = sh
+            .rooms
+            .create("Host", sim::MatchMode::Duel, RoomTransport::Relay);
+        for action in restored {
+            sh.act(action);
+        }
+        assert!(sh.model.room.as_ref().unwrap().is_admin());
+        sh.act(UiAction::Click(ids::BTN_LOBBY_LEAVE.id()));
+        assert!(!sh.effects.iter().any(publishes));
+    }
+
+    #[test]
+    fn a_host_can_announce_and_clear_only_the_room_created_for_this_party() {
+        let mut sh = leader();
+        sh.act(UiAction::Key("KeyC".into()));
+        sh.act(UiAction::Click(ids::BTN_CREATE_CONFIRM.id()));
+        let code = sh.model.room.as_ref().unwrap().lobby.room.clone();
+        assert_eq!(sh.model.party().unwrap().game.as_ref(), Some(&code));
+        let mut changed = sh.model.clone();
+        let mut state = changed.party().unwrap().clone();
+        state.game = Some(RoomCode("345678".into()));
+        changed.update(UiAction::Party(PartyUiEvent::State(Box::new(state))));
+        let leave = changed.update(UiAction::Click(ids::BTN_LOBBY_LEAVE.id()));
+        assert!(
+            !leave.iter().any(publishes),
+            "another member replaced the slot"
+        );
+        sh.act(UiAction::Click(ids::BTN_LOBBY_LEAVE.id()));
+        assert!(sh.model.party().unwrap().game.is_none());
+        assert_eq!(sh.effects.iter().filter(|e| publishes(e)).count(), 2);
+    }
+
+    #[test]
+    fn delayed_creation_requires_the_same_party_permission_and_host_seat() {
+        let mut sh = leader();
+        let mut state = sh.model.party().unwrap().clone();
+        state.members.push(PartyMember {
+            id: MemberId(9),
+            name: "Guest".into(),
+            presence: Presence::InLab,
+            online: true,
+        });
+        sh.model
+            .update(UiAction::Party(PartyUiEvent::State(Box::new(
+                state.clone(),
+            ))));
+        let create = sh
+            .model
+            .update(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
+        assert!(create.iter().any(|e| matches!(
+            e,
+            UiEffect::CreateRoom {
+                transport: RoomTransport::Relay,
+                ..
+            }
+        )));
+        let joined = sh
+            .rooms
+            .create("Host", sim::MatchMode::Duel, RoomTransport::Relay)
+            .remove(0);
+        let mut host = sh.model.clone();
+        assert!(host.update(joined.clone()).iter().any(publishes));
+        assert!(
+            !host.update(joined.clone()).iter().any(publishes),
+            "duplicate Welcome"
+        );
+        let mut other_party = state.clone();
+        other_party.code = derive_party_code(&PartySecret([0x44; 16]));
+        let mut revoked = state.clone();
+        revoked.leader = MemberId(9);
+        revoked.members_can_launch = false;
+        state.game = Some(RoomCode("345678".into()));
+        for change in [
+            UiAction::Party(PartyUiEvent::Welcome {
+                member_id: other_party.leader,
+                state: Box::new(other_party),
+            }),
+            UiAction::Party(PartyUiEvent::State(Box::new(revoked))),
+            UiAction::Party(PartyUiEvent::State(Box::new(state))),
+            UiAction::Party(PartyUiEvent::Kicked),
+            UiAction::CreateFailed,
+        ] {
+            let mut model = sh.model.clone();
+            model.update(change);
+            assert!(!model.update(joined.clone()).iter().any(publishes));
+        }
+        let UiAction::RoomJoined { lobby, .. } = joined else {
+            panic!("expected RoomJoined")
+        };
+        for seat in [None, Some(sim::SeatId(1))] {
+            let mut model = sh.model.clone();
+            let out = model.update(UiAction::RoomJoined {
+                lobby: lobby.clone(),
+                seat,
+            });
+            assert!(!out.iter().any(publishes));
+        }
     }
 
     #[test]
@@ -983,6 +1214,10 @@ mod tests {
 
         // Leaving the lobby returns to Title with the party intact!
         sh.act(UiAction::Click(ids::BTN_LOBBY_LEAVE.id()));
+        assert!(
+            !sh.effects.iter().any(publishes),
+            "a follower does not own the game slot"
+        );
         assert_eq!(sh.snapshot().active_screen, ids::SCREEN_TITLE.id());
         assert!(
             sh.model.party().is_some(),
