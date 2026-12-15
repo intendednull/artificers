@@ -21,7 +21,7 @@ Settled between Fable, Neon and the PM:
 
 - Neon's numbers (§2) are final. Cooldowns and costs are tuned for AGENTS rule 12.
 - Old `bsb1.` share codes, and every other `bs*` code, are refused with a message. There is no
-  converter (lead).
+  converter (lead). One exception, `bsl1.` map codes, is read but never written (§12).
 - `UiQaId`s are renamed with no aliases, and the `forge` namespace becomes `craft` (PM).
 
 What has to be frozen before `Prof-1` is only the **shape**: 5+2 slots, one versioned spellbook
@@ -336,7 +336,22 @@ replays (`.sprp`), the handoff header (`SPHO`) and the skin PNG chunk (`spSk`).
 | Test bridge and DOM ids | `window.__runebreak_ui`, `#runebreak-kb-bar` | Pass B (not player data) |
 
 - **The prefix family** is `rb` + a kind letter + the codec's format number. Every `bs*` code
-  (`bsb1.`, `bss1.`, `bsl1.`, `bsp1-`) is refused with the old-code message; none is converted.
+  (`bsb1.`, `bss1.`, `bsp1-`) is refused with the old-code message; none is converted.
+- **`bsl1.` map codes are the one exception: read, never written** (Fable, 2026-12-14). The live
+  game exported `bsl1.` until World Canvas moved to `rbl1.`, so players hold codes that a refusal
+  would turn away. A `bsl1.` payload holds the same things as a level (name, grid, spawns, theme,
+  gravity, wind), so it converts without loss, which a `bsb1.` spellbook cannot. Rules:
+  - Every export writes `rbl1.`. No build writes `bsl1.` again.
+  - An import accepts either prefix. Both must pass the same check **before the draft changes**:
+    the text is within a length cap, the map size is one the game loads (`validate_map_dimensions`),
+    every material exists in this build's tables, and there are at most 6 spawns, all inside the
+    map. A `bsl1.` run of length 0, or two runs in a row of one material, is refused. The play
+    rules (spawn count, clearance, footing, density) are not checked at import, because a draft
+    may be unfinished; Save checks them.
+  - The imported name is cleaned like a typed one, never a reason to refuse: control characters
+    are removed, the first 32 characters are kept, and an empty result becomes "Untitled Map".
+  - A map that World Canvas reports as saved is one the profile store can encode. Save refuses,
+    with a message, a draft that `LevelData::to_blob` rejects.
 - **The origin changes with the title.** Browser storage belongs to the origin, so `Prof-1` ships
   only on `runebreak.fly.dev`, after the old origin redirects (profiles-spec §0, decision 3). The
   only thing lost at the switch is a stored seat for rejoining a match in progress.

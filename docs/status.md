@@ -369,6 +369,16 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Map sizing follow-ups (Fable, astra-map-sizing review, 2026-12-14):** L1 a guest re-decodes and re-validates a
+  failing level blob on every lobby poll while the host keeps it selected (a hostile host can slow a guest lobby;
+  remember failing hashes too). L2 the received map is dropped on leave but not on a direct switch to another room,
+  and the last thumbnail texture lingers until the next lobby draw (always bound by hash). Coverage idea: a native
+  two-client loopback test (host sets a custom map, guest received_level() matches, host switches, no picture until
+  the new blob verifies). Save-notice wording (Fable): when the stored copy is from a newer build the badge says
+  "Session only"; show "Reload to update" for that cause.
+- **Map `author` and `sudden_death` are reset by Edit then Save** (Fable, astra-blueprints review, 2026-12-14):
+  no build writes or reads either field today. Carry both through the World Canvas edit path before either gets a
+  UI. Condition: never fill `author` from the display name without a disclosure.
 - **GATE for any unit that adds an item template beyond `kind` 11** (Fable, items-spec §2, 2026-12-14): before the
   first new template ships, the Anvil must visibly mark an item made in a newer version (unknown `kind`, kept raw by
   `content::profile::decode_stored_book`), so a player on a stale tab does not repaint over art they cannot see.
