@@ -2,7 +2,7 @@
 
 **Owner:** Creative Lead (Neon)
 **Supersedes:** "Occult Noir *Noita*" world framing across `AGENTS.md`, `docs/creative-design.md`, and `docs/ui-and-audio-spec.md`
-**Status:** Operator-approved creative lock — official title **`Runebreak`** and soundtrack model **`ACE Music V1 Flash`** locked (2026-12-12)
+**Artificers** uses the post-civilization runic artifice setting and the **ACE Music V1 Flash** soundtrack model.
 
 ---
 
@@ -94,7 +94,7 @@ Make the **Language of the Ancients** visually tactile without sacrificing insta
 ## 4. Audio & Soundtrack Direction *(LOCKED — ACE Music V1 Flash, operator 2026-12-12)*
 
 ### 4.1 Locked Soundtrack Model & Musical Identity
-- **Locked Soundtrack Model (operator, 2026-12-12):** **`ACE Music V1 Flash`** is Runebreak's official soundtrack model for all in-game music tracks.
+- **Locked Soundtrack Model (operator, 2026-12-12):** **`ACE Music V1 Flash`** is Artificers’ official soundtrack model for all in-game music tracks.
 - **Retired for In-Game Tracks:** **ACE-Step** (1.5 XL Turbo), **MiniMax-Music3**, and **Fable-composed / procedural-only music** are retired for in-game soundtrack cues. Procedural WebAudio (`audio.js`) and native synth (`audio::synth`) remain active for all in-game SFX, ambient atmosphere, and offline/unfetched fallback.
 - **Retire Aesthetic:** 1930s occult-noir jazz, smoky lounge clubs, upright walking bass, brushed jazz drums, noir sax/detective tropes.
 - **Adopt Aesthetic:** **Playful-Mysterious Post-Civilization Runic Artifice & Chaotic Simulator** (*Hyper Light Drifter* × *Risk of Rain* × *Noita* × *Tunic* × *Sable*):
@@ -104,22 +104,22 @@ Make the **Language of the Ancients** visually tactile without sacrificing insta
 
 ### 4.2 The 7 Locked Soundtrack Slots (All Instrumental — ACE Music V1 Flash)
 
-**Prompting rule (operator guidance, 2026-12-12):** Keep prompts loose and evocative — paint the **Runebreak** world and what each cue is *for*, then let **ACE Music V1 Flash** exercise real musical creativity. Keep `instrumental` / `no vocals`; do **not** prescribe exact BPMs, exact keys, rigid instrument checklists, or studio production specs.
+**Prompting rule (operator guidance, 2026-12-12):** Keep prompts loose and evocative — paint the **Artificers** world and what each cue is *for*, then let **ACE Music V1 Flash** exercise real musical creativity. Keep `instrumental` / `no vocals`; do **not** prescribe exact BPMs, exact keys, rigid instrument checklists, or studio production specs.
 
 1. **`menu` (Seamless loop, ~60 s — Title & Lobby):**
-   > `"Instrumental video game menu theme for Runebreak: travelers on a quiet post-civilization planet uncovering glowing ancient ruins and forgotten runic magic. Curious, mysterious, warm, and inviting — the calm sense of wonder before stepping into an ancient simulator to experiment. Seamless loop, no vocals."`
+   > `"Instrumental video game menu theme for Artificers: travelers on a quiet post-civilization planet uncovering glowing ancient ruins and forgotten runic magic. Curious, mysterious, warm, and inviting — the calm sense of wonder before stepping into an ancient simulator to experiment. Seamless loop, no vocals."`
 2. **`match` (Seamless loop, ~75 s — Live Artificer Duels):**
-   > `"Instrumental video game battle theme for Runebreak: rival artificers testing wildly chaotic runic spells inside an ancient simulator. Playful, mischievous, energetic, and kinetic — clever experimentation meeting absurd chain-reaction mayhem, with space for explosions and spell effects to breathe. Seamless loop, no vocals."`
+   > `"Instrumental video game battle theme for Artificers: rival artificers testing wildly chaotic runic spells inside an ancient simulator. Playful, mischievous, energetic, and kinetic — clever experimentation meeting absurd chain-reaction mayhem, with space for explosions and spell effects to breathe. Seamless loop, no vocals."`
 3. **`sudden_death` (Seamless loop, ~45 s — Rising Hazard Climax):**
-   > `"Instrumental video game climax theme for Runebreak: the ancient runic simulator is overloading as rising lava consumes the arena. Urgent, exhilarating, runaway magical chaos and high-stakes spectacle as artificers scramble for survival. Seamless loop, no vocals."`
+   > `"Instrumental video game climax theme for Artificers: the ancient runic simulator is overloading as rising lava consumes the arena. Urgent, exhilarating, runaway magical chaos and high-stakes spectacle as artificers scramble for survival. Seamless loop, no vocals."`
 4. **`victory` (Short one-shot sting, ~5 s — Match Won):**
-   > `"Instrumental short video game victory fanfare for Runebreak: triumphant ancient magic resolving in a bright, celebratory, wonder-filled flourish after winning a chaotic runic trial. No vocals."`
+   > `"Instrumental short video game victory fanfare for Artificers: triumphant ancient magic resolving in a bright, celebratory, wonder-filled flourish after winning a chaotic runic trial. No vocals."`
 5. **`defeat` (Short one-shot sting, ~4 s — Match Lost):**
-   > `"Instrumental short video game defeat sting for Runebreak: wry, playful, bittersweet power-down moment as an ancient runic simulator resets after a wild experiment backfires. No vocals."`
+   > `"Instrumental short video game defeat sting for Artificers: wry, playful, bittersweet power-down moment as an ancient runic simulator resets after a wild experiment backfires. No vocals."`
 6. **`crafting` (Seamless loop, ~60 s — Spellcraft, Item Anvil, World Canvas & Pixel Wardrobe):**
-   > `"Instrumental video game workshop theme for Runebreak: artificers hammering salvaged bronze charms on an ancient anvil, painting arenas, and chaining glowing runes together. Playful, mysterious, warm, and focused — cozy synth-acoustic tinkering curiosity with subtle rhythmic momentum. Seamless loop, no vocals."`
+   > `"Instrumental video game workshop theme for Artificers: artificers hammering salvaged bronze charms on an ancient anvil, painting arenas, and chaining glowing runes together. Playful, mysterious, warm, and focused — cozy synth-acoustic tinkering curiosity with subtle rhythmic momentum. Seamless loop, no vocals."`
 7. **`exploration` (Seamless loop, ~60 s — Trial Lab, Replay Viewer & Community Gallery):**
-   > `"Instrumental video game exploration theme for Runebreak: wandering through sunlit weathered ruins, studying archived simulator replays, and testing strange elemental reactions in a quiet ancient lab. Expansive, wistful, mysterious, and warmly atmospheric. Seamless loop, no vocals."`
+   > `"Instrumental video game exploration theme for Artificers: wandering through sunlit weathered ruins, studying archived simulator replays, and testing strange elemental reactions in a quiet ancient lab. Expansive, wistful, mysterious, and warmly atmospheric. Seamless loop, no vocals."`
 
 ### 4.3 Procedural SFX Preserved Alongside Soundtrack (`content/audio.ron`)
 - Keep all elemental chaos SFX (blasts, fire, acid, lightning, hover, footsteps) procedural and responsive to sim telemetry.
@@ -127,13 +127,13 @@ Make the **Language of the Ancients** visually tactile without sacrificing insta
 
 ---
 
-## 5. Official Game Title — **Runebreak** *(LOCKED, operator 2026-12-12)*
+## 5. Game title
 
-**Locked Title:** **`Runebreak`** *(permanently locked by operator 2026-12-12 — no longer provisional; replaces legacy `"Brimstroke"` across UI, docs, and branding; live at `runebreak.fly.dev`; crate and folder names stay title-neutral `spellpaint`).*
-- Captures both halves of the backstory in one electric, two-syllable word: **ancient Runes** + **breaking the limits of power** inside the Simulator (shattering arenas, breaking physics, wildly OP chain reactions).
+**Artificers** takes its name from the travelers who built the Runic Simulator. One Artificer
+can design a spellbook in the Lab. A party of Artificers can test those books together.
 
 ---
 
 ## 6. Alignment Status (Applied Across Canonical Specs)
 
-- `docs/creative-design.md`, `docs/ui-and-audio-spec.md`, `docs/playtest/rules-primer.md`, and `docs/tech-architecture.md` §3.6 are aligned to **Runebreak**, **Post-Civilization Runic Artifice & The Simulator**, **Artificer**, **5+2 Spellcraft** (`5 Standard + 2 Ultimate`), **Rune** (player-facing), **Trial Lab**, **Focus**, **Artificer-1234**, and the locked **ACE Music V1 Flash** 7-slot soundtrack.
+- `docs/creative-design.md`, `docs/ui-and-audio-spec.md`, `docs/playtest/rules-primer.md`, and `docs/tech-architecture.md` §3.6 are aligned to **Artificers**, **Post-Civilization Runic Artifice & The Simulator**, **Artificer**, **5+2 Spellcraft** (`5 Standard + 2 Ultimate`), **Rune** (player-facing), **Trial Lab**, **Focus**, **Artificer-1234**, and the locked **ACE Music V1 Flash** 7-slot soundtrack.

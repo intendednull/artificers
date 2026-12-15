@@ -37,7 +37,7 @@
 ### 2.2 Storage-Free Party Code Derivation (`blake3` + `subtle`)
 - **Code derivation (M3: 13 Crockford chars = 65 uniform bits):**
   ```text
-  digest = blake3::derive_key("runebreak party code v1", secret[0..16])
+  digest = blake3::derive_key("artificers party code v1", secret[0..16])
   code[i] = CROCKFORD[digest[i] & 0x1F]   for i in 0..13
   ```
   - Produces 13 Crockford base32 characters = **65 uniform bits** (zero modulo bias because `256` is a multiple of `32`).
@@ -67,7 +67,7 @@
 | Boundary | Enforcement |
 | :--- | :--- |
 | **No PII** | Parties store only ephemeral display names (`1..=16` chars), presence enums, and 6-char room codes in RAM. Zero persistence across Machine stops. |
-| **Secret, Token & Code Redaction (L2)** | `PartySecret` and `MemberToken` implement custom `Debug` outputting `[REDACTED]`. `POST /api/parties` sets `Cache-Control: no-store`. Relay logs NEVER print secrets, tokens, player names, or clear invite codes — party logs print only `party_code_log_id(code)` (8-hex non-reversible `blake3::derive_key("runebreak party log id v1", code)`). |
+| **Secret, Token & Code Redaction (L2)** | `PartySecret` and `MemberToken` implement custom `Debug` outputting `[REDACTED]`. `POST /api/parties` sets `Cache-Control: no-store`. Relay logs NEVER print secrets, tokens, player names, or clear invite codes — party logs print only `party_code_log_id(code)` (8-hex non-reversible `blake3::derive_key("artificers party log id v1", code)`). |
 | **Private 6PN Handoff** | `/internal/owns?party=` and `/internal/adopt?party=` are mounted **only** on the private `fly-local-6pn:8081` listener (`MAX_PARTY_ADOPT_BODY = 64 KiB`). Exported handoff bytes (tokens, secret, retired codes) are never logged or exposed publicly. `PartyCore::import` validates magic (`SPPH`), versions, constant-time `verify_party_secret`, retired codes (≤ 8, valid 13-char Crockford, unique, ≠ current), member cap, distinct non-zero `MemberId`s, valid names, valid leader, and valid room codes. |
 | **Untrusted Client Frames** | `decode_party_client` enforces `PARTY_MAX_MSG = 4 KiB` before deserialization; Axum caps WS upgrade frame/message size to `16 KiB` so `PartyCore` returns `TooLarge` cleanly on slightly oversized frames while rejecting huge frames pre-allocation. `unsafe_code = "forbid"` in `proto` and `relay`. |
 | **Un-welcomed Socket Hardening (H3, R1)** | Both `PartySocketEnds` (`parties.rs`) and `SocketEnds` (`chan.rs`) set `heard = true` ONLY on WebSocket Binary/Text data frames (never Ping/Pong), closing idle sockets at the 10 s hello deadline. `PartyHost` independently enforces a 10 s un-welcomed timeout and a cap of `MAX_UNWELCOMED_CONNS = 16` simultaneous un-welcomed connections per party, evicting/closing the oldest un-welcomed socket on arrival so squatters cannot block real members. |
@@ -87,7 +87,7 @@
 - **Targeted `Party-1` suites:**
   - `cargo nextest run -p proto -p net -p relay` → **136/136 passed** (1 skipped: pre-existing ignored network test), including all `proto::party` unit/fuzz/regression tests, `net::party` loopback tests, all `relay::e2e` room tests, and all 9 real-socket `relay::party_e2e` tests (incl. H1 retired-code alias, H2 unjoined TTL + WS revival create budget, H3 Ping-only hello deadline + 16 un-welcomed cap, and L3 shared-NAT zero-oracle auth throttle).
   - `cargo test -p net --features wss` → **40/40 passed** (1 ignored).
-- **Headless CI gate (`CI_HEADLESS=1 RUNEBREAK_NO_AUDIO=1 scripts/ci.sh`):**
+- **Headless CI gate (`CI_HEADLESS=1 ARTIFICERS_NO_AUDIO=1 scripts/ci.sh`):**
   - Headless tests: **497/497 passed** (2 skipped).
   - `net --features wss`: **40/40 passed** (1 skipped).
   - `harness --features online -E 'binary(join_e2e)'`: **3/3 passed**.

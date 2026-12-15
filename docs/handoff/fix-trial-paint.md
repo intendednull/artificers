@@ -12,7 +12,7 @@
 - **Root Cause:** `ui_view/input.rs` previously returned `None` for all `canvas.hud.world` pointer events whenever `crate::play::match_running()` was `true` (which includes real Trial Lab `Link::Sandbox`), causing `Shift+Click` and `Shift+Drag` to fall through to C2 cast input and fire the equipped spell instead of painting material cells.
 - **Fix:**
   - In Trial Lab (`Screen::Match { sandbox: true }` / `TurnPhase::Sandbox`), when `Shift` is held on `canvas.hud.world`, `ui_view/input.rs` sets `gate.pointer_captured = true` (preventing C2 spell aim/charge/cast in `crates/client/src/input.rs`), maps the cursor to the exact visible sim cell via `CameraRig::screen_to_cell` (falling back to `canvas_px` in stub/headless mode), streams live `CanvasOp::Paint` on `Shift+Click` and `Shift+Drag` strokes (`>= 4` cell spacing), and allows `release_action` to emit `CanvasOp::Paint` / `CanvasOp::DragPath` without dropping them.
-  - Optimized `Net::paint_world` in `crates/client/src/play.rs` to queue one centered `SandboxOp::Paint { radius: 4 }` stamp per single click and spatially subsampled stamps (`>= 4 px` apart) per drag stroke, and exposed `paint_ops` and `paint_mat_cells` in `window.__runebreak_game.state()`.
+  - Optimized `Net::paint_world` in `crates/client/src/play.rs` to queue one centered `SandboxOp::Paint { radius: 4 }` stamp per single click and spatially subsampled stamps (`>= 4 px` apart) per drag stroke, and exposed `paint_ops` and `paint_mat_cells` in `window.__artificers_game.state()`.
   - Added a discoverable tooltip on `select.sandbox.paint_mat` documenting `Shift+Click / Shift+Drag`.
 - **Tests:**
   - Unit test: `crates/client/src/ui_view/input.rs::trial_lab_shift_click_and_drag_paint_cells_without_casting`
@@ -20,12 +20,12 @@
 
 ### 2. `ME-P1-2` — `scripts/qa-seat.mjs` Punctuation VK Mapping & Legacy `hud.wizard` Regex
 - **Files:** `scripts/qa-seat.mjs`, `scripts/qa-seat-smoke.mjs`
-- **Root Cause:** `typeChar` passed `ch.toUpperCase().charCodeAt(0)` as `windowsVirtualKeyCode` for punctuation, turning `.` (ASCII 46) into `VK_DELETE` and `#` (ASCII 35) into `VK_END` inside `#runebreak-kb-bar`, corrupting `rbb2.`/`bss1.`/`#ff55aa` input. Line 475 also still matched `/^hud\.wizard\.\d+\.hp$/` instead of `hud.artificer.<n>.hp`.
+- **Root Cause:** `typeChar` passed `ch.toUpperCase().charCodeAt(0)` as `windowsVirtualKeyCode` for punctuation, turning `.` (ASCII 46) into `VK_DELETE` and `#` (ASCII 35) into `VK_END` inside `#artificers-kb-bar`, corrupting `rbb2.`/`bss1.`/`#ff55aa` input. Line 475 also still matched `/^hud\.wizard\.\d+\.hp$/` instead of `hud.artificer.<n>.hp`.
 - **Fix:**
   - Added explicit `CHAR_KEYS` / `charKeyInfo` mapping US keyboard punctuation to proper DOM codes and OEM virtual keycodes (e.g. `.` → `Period/190`, `#` → `Digit3/51`, `-` → `Minus/189`; unmapped/Unicode → `vk: 0`), ensuring punctuation never emits navigation/deletion keys.
   - Updated event-log HP diff regex from `hud.wizard.\d+.hp` to `hud.artificer.\d+.hp`.
 - **Tests:**
-  - Live CDP smoke test (`scripts/qa-seat-smoke.mjs`): verifies typing `"Dr.Pyra#1-A"` into `input.create.player_name` preserves `.`, `#`, and `-` verbatim on both desktop (`1280×720`) and mobile touch `#runebreak-kb-bar` (`844×390`), supports default CompactTouch floating-joystick movement alongside classic hold pads, and waits for turn resolve to settle before forfeiting.
+  - Live CDP smoke test (`scripts/qa-seat-smoke.mjs`): verifies typing `"Dr.Pyra#1-A"` into `input.create.player_name` preserves `.`, `#`, and `-` verbatim on both desktop (`1280×720`) and mobile touch `#artificers-kb-bar` (`844×390`), supports default CompactTouch floating-joystick movement alongside classic hold pads, and waits for turn resolve to settle before forfeiting.
 
 ### 3. `ME-P1-3` — Trial Lab Roster Name
 - **Files:** `crates/client/src/play.rs`, `crates/ui/src/model/hud.rs`
@@ -70,7 +70,7 @@
 
 ## Verification Gate Results (Post-Merge `2c21b15`)
 
-Verified on a Fly Sprite (`CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CI_JOBS=4 RUNEBREAK_NO_AUDIO=1`) with **`rustc 1.97.1 (8bab26f4f 2026-07-14)`** and local `scripts/license-audit.sh --check`:
+Verified on a Fly Sprite (`CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CI_JOBS=4 ARTIFICERS_NO_AUDIO=1`) with **`rustc 1.97.1 (8bab26f4f 2026-07-14)`** and local `scripts/license-audit.sh --check`:
 
 1. **`nix develop --command scripts/ci.sh`:** `=== ci: all green`
    - `fmt`, `dep-check`, `license-audit.sh --check` (`ALL CHECKS PASSED`), `wasm-bindgen` pin, `clippy -D warnings` (workspace native + wasm32 `net`)

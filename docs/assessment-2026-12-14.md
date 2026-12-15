@@ -1,4 +1,4 @@
-# Runebreak play assessment · 14 December 2026
+# Artificers play assessment · 14 December 2026
 
 **Keep the dangerous scenery. Make building a spell feel as immediate as drawing a wall.** My favourite moment was a miss. An Ember Dart lit a shelf overhead. The opponent built a crystal bridge, caught fire, then got pitched down into the water as the shelf went up. Both players had reasons to care about where the next shot would land. That delayed punchline is the game I want to build around.
 

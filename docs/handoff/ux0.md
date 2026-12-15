@@ -13,14 +13,14 @@
   - Added optional `#[serde(default, skip_serializing_if = "Option::is_none")] pub tooltip: Option<Tooltip>` on `UiNode` (backward-compatible JSON serialization; omitted when `None`).
   - Added ergonomic builders `UiNode::tip(summary)` and `UiNode::tip_full(title, summary, chips, keywords)` plus `fmt_pts(u16)` (`"1 pt"` / `"3 pts"`) and `human_id(&str)` (`"gust_wave"` → `"Gust Wave"`, `"painters_bridge"` → `"Painter's Bridge"`).
 - **`crates/ui/src/keywords.rs` (NEW):**
-  - Canonical glossary (`GLOSSARY` + case-insensitive `lookup(&str)`) covering all core Runebreak keywords: `Wet`, `Oiled`, `Burning`, `Frozen`, `Acid`, `Shocked`, `Apex`, `Delivery`, `Modifier`, `Trigger`, `Swift`, `Lava Tide`, `Legendary`, `Solid`, `Powder`, `Liquid`, `Gas` (plus `Corroding`, `Chilled`, `Slimed`, `Choking`, `Polymorphed`, `Energy`).
+  - Canonical glossary (`GLOSSARY` + case-insensitive `lookup(&str)`) covering all core Artificers keywords: `Wet`, `Oiled`, `Burning`, `Frozen`, `Acid`, `Shocked`, `Apex`, `Delivery`, `Modifier`, `Trigger`, `Swift`, `Lava Tide`, `Legendary`, `Solid`, `Powder`, `Liquid`, `Gas` (plus `Corroding`, `Chilled`, `Slimed`, `Choking`, `Polymorphed`, `Energy`).
   - Plain-English helper summaries for all 27 materials (`material_summary`, `material_title`), all Spellcraft runes (`module_summary`), all Swift utilities (`utility_summary`), and artificer stains (`stain_summary`).
 - **`crates/client/src/ui_view/tooltip.rs` (NEW) + `mod.rs` + `core.rs`:**
   - Persistent single `TooltipRoot` entity (`GlobalZIndex(25)`, `Pickable::IGNORE`, outside `UiRoot`) updated in-place with **zero UI tree rebuilds on hover**.
   - `TooltipTargets` measured in `PostUpdate::measure()` in paint order across all visible `QaTag` nodes carrying `tooltip: Some(...)`, including disabled buttons/cards and `Role::Hud` pills (stains, danger pips, locked spells/Apex runes).
   - **Desktop (`LayoutMode::Desktop`):** opens after `55 ms` hover (`<= 60 ms`), instant while warm-scrubbing (`180 ms` grace), viewport-clamped (`clamp_desktop_pos`, `UI-8` safe), ASCII-safe `FiraMono` separator sanitization (`mono_ascii`).
   - **Mobile (`LayoutMode::CompactTouch`):** long-press (`>= 350 ms` within `14 px` slop) opens a compact non-blocking top/bottom inspect strip respecting `SafeAreaInsets` (`clamp_mobile_strip_pos`), auto-dismissing on the next tap or after `4 s`.
-  - Active tooltip mirrored in `window.__runebreak_ui.view().tooltip` for inspection/testing.
+  - Active tooltip mirrored in `window.__artificers_ui.view().tooltip` for inspection/testing.
 - **Baseline 2-tier tooltips wired live across screens:**
   - **Match HUD (`crates/ui/src/model/hud.rs`):** all 7 spell buttons (`btn.hud.spell.0..6` — full name, rune chain summary, point cost, cooldown / `"Locked Round 1 — heavy spell"`), Swift button (`btn.hud.utility`), stain pills (`hud.artificer.<id>.stain`), and `!` danger pip (`hud.artificer.<id>.danger`).
   - **World Canvas (`crates/ui/src/model/canvas.rs`):** all 27 material swatches (`palette.canvas.mat.1..27` — name, phase, tags, 1-line reaction/property summary), plus canvas tools, prefab stamps, and validator badge.

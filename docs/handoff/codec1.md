@@ -20,7 +20,7 @@ Scope: `crates/content` pure half only (zero edits outside `crates/content` and 
    - Preserves 40% core opacity validation (`CORE = (4, 6, 8, 12)`, `CORE_MIN_OPAQUE = 39` of 96 px), MSB-first `tombstone_mask()`, and strict epitaph validation (`<= 32` Unicode chars, no control characters; plus `sanitize_epitaph`).
    - Share code updated to `rbs2.<lowercase hex>` (`SKIN_CODE_PREFIX = "rbs2"`). Refuses legacy `bs*` codes (`bss1.`, `bss2.`, `bsl1.`, `bsb1.`, `bsp1-`) with `SkinCodecError::OldCode` and unprefixed/wrong-prefix codes with `SkinCodecError::Malformed`.
    - Thin API aliases added (`to_bytes`/`from_bytes`, `to_code`/`from_code`) alongside `to_canonical`/`from_canonical` and `to_share_code`/`from_share_code`.
-   - 32×32 indexed PNG cartridge updated to `spSk` format 2 with 32-entry palette: lossless round-trip for Runebreak exports, and custom-slot allocation + nearest-RGB snapping for external PNGs (`profiles-spec.md` §1).
+   - 32×32 indexed PNG cartridge updated to `spSk` format 2 with 32-entry palette: lossless round-trip for Artificers exports, and custom-slot allocation + nearest-RGB snapping for external PNGs (`profiles-spec.md` §1).
 
 3. **Level share codes (`crates/content/src/level.rs`):**
    - `to_share_code` / `from_share_code` updated to `rbl1.<lowercase hex of LevelData::to_blob()>` (`LEVEL_CODE_PREFIX = "rbl1"`).

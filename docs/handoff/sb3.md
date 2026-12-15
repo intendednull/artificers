@@ -1,4 +1,4 @@
-# SB-3 Handoff: 5+2 UI & Client, Pass B Runebreak Rename, Runic Artifice Theme & Keys-0
+# SB-3 Handoff: 5+2 UI & Client, Pass B UI Rename, Runic Artifice Theme & Keys-0
 
 **Branch:** `sb3-ui-client` (branched from `sb0-contract`, merged `main` through `4b44f32` including `SB-0`, P0 `sprite_fix.rs` + `Mesh2d` blit, `QA-Driver`, `Nat-0`, `Nat-2`, `Codec-1`, `Prof-1-pure`, `Music-1`, `Q5-1`, `Items-1-codec`, `Replay-1-core`, and `Audio-Polish`)
 **Status:** Complete & verified post-merge (full `scripts/ci.sh` including all crates, `p2p-proof.sh`, and `INV-2`, plus Desktop `1280×720` Suites A–F + real + Music-1, and Mobile `844×390` & `800×360` Suite G + real multi-touch checks).
@@ -23,22 +23,22 @@
 - Implemented Bevy-free `KeyAction`, `KeyContext`, `ACTION_REGISTRY`, `KeyBinds`, `StoredBinds` (JSON override serialization/parsing, conflict resolution, reserved-key enforcement) in `crates/ui/src/keys.rs` per `seats-and-keys-spec.md` §2.
 - Routed `crates/client/src/input.rs`, `crates/client/src/camera.rs`, and `crates/ui/src/model/hud.rs` through `KeyBinds` (zero per-frame allocations via `with_keybinds`). Default keys: `A`/`D` & `←`/`→`, `W`/`Space`, `S`/`↓`, `1`–`5`, `6`/`E`, `7`/`R`, `Q`, `Enter`, `F`, `M`/`Tab`, `L`/`I`, left/right mouse (`Keys-1` Settings → Controls UI comes in a follow-up unit).
 
-### 1.4 Pass B `Runebreak` Rename & Runic Artifice Theme
-- Player-facing copy & branding updated across `crates/ui`, `crates/client`, and `web/index.html`: `Runebreak`, `Artificer`, `Spell`, `Spellcraft`, `Trial Lab`, `Rune`, `Codex`, `Focus` (Wardrobe layer), `Artificer-XXXX`.
+### 1.4 Pass B UI Rename & Runic Artifice Theme
+- Player-facing copy & branding updated across `crates/ui`, `crates/client`, and `web/index.html`: `Artificers`, `Artificer`, `Spell`, `Spellcraft`, `Trial Lab`, `Rune`, `Codex`, `Focus` (Wardrobe layer), `Artificer-XXXX`.
 - DOM / bridge / storage / P2P prefixes updated in lockstep across `web/index.html`, `crates/client/src/{ui_view/core.rs,play.rs,camera.rs,clipboard.rs,seat_storage.rs,shell.rs,shell.js,lifecycle.rs,lifecycle.js,p2p_link.rs,relay_link.rs}`, `crates/net/src/signal.rs`, `scripts/{ui-walk.mjs,relay-e2e.mjs,p2p-e2e.mjs}`, and `tests/ui/**`:
-  - `window.__runebreak_ui`, `window.__runebreak_game`, `window.__runebreak_perf`, `window.__runebreak_lifecycle`
-  - `#runebreak`, `#runebreak-kb-bar`, `#runebreak-kb-label`, `#runebreak-kb-input`, `#runebreak-kb-paste`, `#runebreak-kb-done`, `#runebreak-portrait-gate`
-  - `runebreak.seat.v1`, `runebreak.quality.v1`, `runebreak.ctx_reload_at.v1`
+  - `window.__artificers_ui`, `window.__artificers_game`, `window.__artificers_perf`, `window.__artificers_lifecycle`
+  - `#artificers`, `#artificers-kb-bar`, `#artificers-kb-label`, `#artificers-kb-input`, `#artificers-kb-paste`, `#artificers-kb-done`, `#artificers-portrait-gate`
+  - `artificers.seat.v1`, `artificers.quality.v1`, `artificers.ctx_reload_at.v1`
   - `rbp1-invite-` / `rbp1-answer-`
-  - `RUNEBREAK_RELAY` (with `BRIMSTROKE_RELAY` fallback for native dev scripts)
+  - `ARTIFICERS_RELAY` (the earlier release also accepted a legacy environment variable)
 - Applied the post-civilization **Runic Artifice** palette (`docs/handoff/world-direction.md`) to presentation-only `content/theme.ron`, `content/render.ron`, `crates/client/src/{ui_view/theme.rs,juice.rs,lifecycle.js}`, and `web/index.html` (Weathered Obsidian `#121114`, Carved Slate `#1D1B20`, Smoothed Basalt `#28252C`, Salvaged Bronze `#C89B54`, Glowing Cyan `#44D7D0`, Solar Amber `#F0A643`).
 
 ## 2. File Ownership & Parallel Merge Notes
 - **Untouched (strict ownership respected):** `crates/sim/**`, `crates/agent/**`, `crates/harness/**`, `content/{modules,blasts,spellbooks/*}.ron`, `crates/content/**`, `web/audio.js`, `crates/client/src/audio.*`, `crates/relay/**`, `crates/client/src/sprites.rs`, `crates/client/src/world_render.rs`, `crates/client/src/sprite_fix.rs`, `Cargo.toml`, `Cargo.lock`.
-- **Clean `main` merges (`1dd9e82`, `6ed2f34`, `4b44f32`):** Preserved P0 `sprite_fix.rs` and `Mesh2d` default blit untouched, kept `?debug=gpu` early capture, `<link data-trunk rel="copy-dir" href="music" />`, and `Audio-Polish` (`readout.settings.credits` in Settings modal + `web/index.html` boot music prefetch + `audio.js`/`audio.rs`/`audio.ron` untouched) alongside Pass B `#runebreak*`/`__runebreak_*`/`<title>Runebreak</title>` ids, updated `crates/client/src/ui_view/mod.rs` and `scripts/ui-walk.mjs` Workshop music screen check to `"screen.spellcraft"`, synced `scripts/qa-seat.mjs` and `scripts/p2p-proof.mjs` to Pass B ids (`__runebreak_ui`, `#runebreak`, `rbp1-invite-`/`rbp1-answer-`), retained `noir.void: "#090A0F"` in `content/theme.ron` + `arc_color: "#E4C07A"` in `content/render.ron`/`crates/client/src/juice.rs` so `crates/content/src/tests.rs` passes without editing `crates/content/**`, and resolved the single `scripts/ui-walk.mjs` hunk to preserve Audio-Polish's pre-gesture boot audio check.
+- **Clean `main` merges (`1dd9e82`, `6ed2f34`, `4b44f32`):** Preserved P0 `sprite_fix.rs` and `Mesh2d` default blit untouched, kept `?debug=gpu` early capture, `<link data-trunk rel="copy-dir" href="music" />`, and `Audio-Polish` (`readout.settings.credits` in Settings modal + `web/index.html` boot music prefetch + `audio.js`/`audio.rs`/`audio.ron` untouched) alongside Pass B `#artificers*`/`__artificers_*`/`<title>Artificers</title>` ids, updated `crates/client/src/ui_view/mod.rs` and `scripts/ui-walk.mjs` Workshop music screen check to `"screen.spellcraft"`, synced `scripts/qa-seat.mjs` and `scripts/p2p-proof.mjs` to Pass B ids (`__artificers_ui`, `#artificers`, `rbp1-invite-`/`rbp1-answer-`), retained `noir.void: "#090A0F"` in `content/theme.ron` + `arc_color: "#E4C07A"` in `content/render.ron`/`crates/client/src/juice.rs` so `crates/content/src/tests.rs` passes without editing `crates/content/**`, and resolved the single `scripts/ui-walk.mjs` hunk to preserve Audio-Polish's pre-gesture boot audio check.
 - `LocalInput::wand` Rust field name was intentionally retained in `crates/client/src/input.rs` so `sprites.rs` compiles untouched.
 - `scripts/ui-walk.mjs` reads `(obs?.artificers ?? obs?.wizards)` so it remains compatible both before and after SB-2 renames the observation JSON field.
-- `crates/client/src/audio.js` (`__brimstroke_audio`) was left untouched for Music-1.
+- `crates/client/src/audio.js` (`__artificers_audio`) was left untouched for Music-1.
 
 ## 3. Verification (Post-Merge on `sb3-ui-client`)
 
@@ -46,7 +46,7 @@
 
 | Check | Command | Result |
 | :--- | :--- | :--- |
-| Full Local CI | `CI_JOBS=3 RUNEBREAK_NO_AUDIO=1 nice -n 15 scripts/ci.sh` | **`ci: all green`** — `fmt` PASS, `check-deps` ok (10 crates), `check-wasm-bindgen` ok (`0.2.126` / `wasm-opt 129`), all 3 `clippy -D warnings` passes (workspace + native client, `harness`/`net` `--all-features`, `net` on `wasm32`), all headless crates `nextest` + doctests + `net --features wss` + `harness join_e2e`, native `client` `nextest`, `trunk build` (`✅ success`), `scripts/p2p-proof.sh` (`p2p-proof: all green`, 0 console errors), and `INV-2` (`native` vs `wasm32-wasip1` under `wasmtime`, seeds 1/7/42 + all 3 golden replays identical) |
+| Full Local CI | `CI_JOBS=3 ARTIFICERS_NO_AUDIO=1 nice -n 15 scripts/ci.sh` | **`ci: all green`** — `fmt` PASS, `check-deps` ok (10 crates), `check-wasm-bindgen` ok (`0.2.126` / `wasm-opt 129`), all 3 `clippy -D warnings` passes (workspace + native client, `harness`/`net` `--all-features`, `net` on `wasm32`), all headless crates `nextest` + doctests + `net --features wss` + `harness join_e2e`, native `client` `nextest`, `trunk build` (`✅ success`), `scripts/p2p-proof.sh` (`p2p-proof: all green`, 0 console errors), and `INV-2` (`native` vs `wasm32-wasip1` under `wasmtime`, seeds 1/7/42 + all 3 golden replays identical) |
 | Desktop Browser Walk (`1280×720`) | `nice -n 15 nix develop --command node scripts/ui-walk.mjs --shots tests/out/sb3-desktop` | **7/7 suites PASS** (A, B, C, D, E, F, F real) + **Music-1 / Audio-Polish PASS** (`manifest=ready, bootResume=true, bootDecoded=1, decoded=24, immediateStarts=1, suppressedBeds=0, credits=565x31`), UI-2 **351/351 visible (100%)**, **247/247 activated (100%)**, **0 layout findings**, **0 console errors** |
 | Mobile Browser Walk (`844×390`) | `nice -n 15 nix develop --command node scripts/ui-walk.mjs --mobile --size 844x390 --shots tests/out/sb3-mobile-844` | **Suite G (431 steps) + Music-1 / Audio-Polish (`credits=497x26`, `suppressedBeds=0`) + Mobile DOM & Multi-Touch Real Checks PASS**, UI-2 **269/269 visible (100%)**, **171/171 activated (100%)**, **0 layout findings**, **0 console errors** |
 | Mobile Browser Walk (`800×360`) | `nice -n 15 nix develop --command node scripts/ui-walk.mjs --mobile --size 800x360 --shots tests/out/sb3-mobile-800` | **Suite G (430 steps) + Mobile DOM & Multi-Touch Real Checks PASS**, UI-2 **268/268 visible (100%)**, **171/171 activated (100%)**, **0 layout findings**, **0 console errors** |

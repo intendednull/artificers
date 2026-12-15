@@ -33,7 +33,7 @@ Wire & determinism impact: **`PROTO_VERSION = 4` unchanged**, **`SIM_VERSION` un
   - Cached custom level blobs (`MAX_CUSTOM_LEVELS = 16`) in `ClientRooms` and `Net` (preserving custom maps across local `Rematch` rebuilds), wired `Net::op(&LobbyOp::SetLevel)` to upload custom `LevelBlob`s via existing `Session::set_level` (`proto` `ClientMsg::Blob` chunking, `PROTO_VERSION = 4` unchanged), and translated custom `blob_hash ↔ doc_hash` in `lobby_for_model`.
   - Hardened `Factory::check_level` to verify `BlobHash::of(bytes) == hash`, `LevelData::from_blob`, material table bounds, and `level.validate(&self.tables).ok()`.
   - Announced decoded remote custom level titles via `UiAction::LevelName` once `Session::blobs()` receives the level blob.
-  - Added additive diagnostic fields (`level_hash`, `level_title`, `state_hash`) to `Net::state_json` (`window.__runebreak_game.state()`).
+  - Added additive diagnostic fields (`level_hash`, `level_title`, `state_hash`) to `Net::state_json` (`window.__artificers_game.state()`).
 - **Permanent Regression Tests (Rule 13):**
   - `crates/ui/src/docs.rs`: `level_doc_converts_to_canonical_level_blob_and_validates`.
   - `crates/ui/src/model/canvas.rs`: `spawn_pedestal_snaps_vertically_to_surface_and_preserves_midair`.

@@ -12,7 +12,7 @@ Zero `Cargo.toml` / `Cargo.lock` / `flake.*` edits. Zero edits to `crates/sim`, 
 
 | Component | Files | Responsibility |
 | :--- | :--- | :--- |
-| Browser Party JS Bridge | `crates/client/src/party.js`, `web/index.html` | Early `<head>` URL invite reader + `history.replaceState` secret scrubber, one-shot invite handoff closure, `sessionStorage` (`runebreak.party.v1`) helpers, `POST /api/parties` (`cache: 'no-store'`), and `visibilitychange` + `pagehide` + wall-clock `Date.now()` + inline Blob Web Worker hidden-tab heartbeat. |
+| Browser Party JS Bridge | `crates/client/src/party.js`, `web/index.html` | Early `<head>` URL invite reader + `history.replaceState` secret scrubber, one-shot invite handoff closure, `sessionStorage` (`artificers.party.v1`) helpers, `POST /api/parties` (`cache: 'no-store'`), and `visibilitychange` + `pagehide` + wall-clock `Date.now()` + inline Blob Web Worker hidden-tab heartbeat. |
 | Client `PartySession` Driver | `crates/client/src/party.rs`, `crates/client/src/main.rs` | `PartyPlugin`, `ClientParty` (`PartyService`), `PartyRuntime` wrapping `net::PartySession<AnyTransport>`, `HttpPartyEndpoint`, credential codec (`format_party_record` / `parse_party_record`), boot auto-join/auto-rejoin, hidden-tab 5-minute idle disconnect & OS-frozen return guard, and unit tests. |
 | Pure Party UI Model | `crates/ui/src/model/party.rs`, `crates/ui/src/model/mod.rs`, `crates/ui/src/ids/registry.rs`, `crates/ui/src/lib.rs`, `crates/ui/src/shell.rs`, `crates/ui/src/walk.rs` | Pure Bevy-free `PartyUiState` (credentials never enter `UiSnapshot`), 24 fixed + 2 indexed `QaId`s, `LoopbackParty` (`proto::PartyCore`-backed deterministic service for headless suites), `FollowPrompt` (`3-2-1` countdown), Quick Duel Relay upgrade for ≥2-member parties, and `Suite H` / Mobile `Suite G` coverage. |
 | Runic Artifice Party Renderer | `crates/client/src/ui_view/party.rs`, `crates/client/src/ui_view/{mod,core,layout,view}.rs`, `crates/client/src/shell.rs` | Persistent Party Banner (Title/Lobby/Creative), Party Panel modal (`modal.party`), floating `3-2-1` Follow Banner (`panel.party.follow`), procedural 9×7 pixel leader crown, colored presence pills, monospace 13-char party codes (`Theme::mono_font`), `#p=` clipboard link expansion, and universal `.tip()` tooltips. |
@@ -22,7 +22,7 @@ Zero `Cargo.toml` / `Cargo.lock` / `flake.*` edits. Zero edits to `crates/sim`, 
 
 ## 2. Credential Storage Hygiene
 
-- **Storage scope (`sessionStorage`, key `runebreak.party.v1`):**
+- **Storage scope (`sessionStorage`, key `artificers.party.v1`):**
   - Reconnect credentials (`{ code, token, secret, origin, saved_at_ms }`) are stored strictly in browser tab-scoped `window.sessionStorage` rather than cross-tab `localStorage`.
   - **Why `sessionStorage`:**
     1. Prevents two tabs on the same browser from clobbering the same `MemberToken` (which would trigger a kick/reclaim loop in `PartyCore::reclaim_member`).
@@ -33,12 +33,12 @@ Zero `Cargo.toml` / `Cargo.lock` / `flake.*` edits. Zero edits to `crates/sim`, 
   - Validates 13-char Crockford `PartyCode`, 32-hex `MemberToken`, and 32-hex `PartySecret`, and checks `verify_party_secret(&code, &secret)` (`blake3` + `subtle::ConstantTimeEq`) before trusting the record.
   - Corrupt, expired (`> 12h`), or mismatched records are immediately discarded and cleared.
 - **Clean erasure on Leave, Kick, or fatal refusal:**
-  - Explicit `Leave`, `PartyEvent::Kicked`, and fatal refusals (`BadToken`, `BadRevivalProof`, `PartyNotFound`, `PartyClosed`, `PartyFull`) immediately call `web::storage_clear()` (`sessionStorage.removeItem('runebreak.party.v1')`).
+  - Explicit `Leave`, `PartyEvent::Kicked`, and fatal refusals (`BadToken`, `BadRevivalProof`, `PartyNotFound`, `PartyClosed`, `PartyFull`) immediately call `web::storage_clear()` (`sessionStorage.removeItem('artificers.party.v1')`).
   - On `PartyEvent::CodeRotated` (when another member is kicked), the updated `(new_code, token, new_secret)` is atomically overwritten in `sessionStorage`.
 - **Zero credential leakage:**
-  - `PartySecret` and `MemberToken` NEVER enter `UiSnapshot`, `UiNode`, `window.__runebreak_ui`, `window.__runebreak_party`, or `console.*` logs.
+  - `PartySecret` and `MemberToken` NEVER enter `UiSnapshot`, `UiNode`, `window.__artificers_ui`, `window.__artificers_party`, or `console.*` logs.
   - `POST /api/parties` uses `cache: 'no-store'` and never logs response bodies.
-  - `scripts/party-e2e.mjs` intercepts every `console.{log,info,warn,error,debug}` call on both Chromium tabs and explicitly fails the suite if any `PartySecret` or `MemberToken` hex string appears in console logs, URL bar, or `window.__runebreak_party`.
+  - `scripts/party-e2e.mjs` intercepts every `console.{log,info,warn,error,debug}` call on both Chromium tabs and explicitly fails the suite if any `PartySecret` or `MemberToken` hex string appears in console logs, URL bar, or `window.__artificers_party`.
 
 ---
 
@@ -48,7 +48,7 @@ Zero `Cargo.toml` / `Cargo.lock` / `flake.*` edits. Zero edits to `crates/sim`, 
   - Invite links **never** carry, parse, or accept `PartySecret` (either via URL query/fragment or pasted into `input.party.code`). Only our own device-local `sessionStorage` record supplies `PartySecret` for same-tab reload or cold revival.
   - An early inline `<script>` in `web/index.html` (`<head>`, running **before** WASM download or music prefetch) reads `party`/`p` from both query and hash parameters and **defensively** deletes `party`, `p`, and any stray `secret` from both query and hash.
   - Immediately calls `window.history.replaceState(null, '', url.href)` (using an absolute same-origin URL after mutating `url.search` & `url.hash` so paths beginning with `//` never throw) to strip invite params and any stray `secret` while preserving unrelated query/hash params (e.g. `?party_idle_ms=...`, `?debug=gpu`).
-  - The parsed `{ party: code }` is held in a private closure (`window.__runebreak_take_party_invite`) that nulls its reference and deletes itself from `window` the instant WASM consumes it (`PartyRuntime::boot_auto_join`).
+  - The parsed `{ party: code }` is held in a private closure (`window.__artificers_take_party_invite`) that nulls its reference and deletes itself from `window` the instant WASM consumes it (`PartyRuntime::boot_auto_join`).
   - `crates/client/src/party.js` (`party_take_url_invite`) repeats the same `url.href` `history.replaceState` scrub as defense in depth if `web/index.html` was bypassed.
   - If a user pastes a URL containing a stray `secret=` parameter into `input.party.code`, `parse_party_invite_input` (`crates/ui/src/model/party.rs`) immediately strips and discards `secret=`, retaining only the normalized code in the visible text box.
 - **Outgoing `Copy Invite Link` (`{origin}/#p=<13-char-code>`):**
@@ -83,7 +83,7 @@ Zero `Cargo.toml` / `Cargo.lock` / `flake.*` edits. Zero edits to `crates/sim`, 
 
 ## 6. Verification Evidence (Fly Sprite Offload)
 
-All builds, CI, Desktop/Mobile Chromium walks, and 2-seat real-relay E2E ran on an ephemeral Fly Sprite (`nix develop`, `rustc 1.97.1 (8bab26f4f 2026-07-14)`, `RUNEBREAK_NO_AUDIO=1`), torn down immediately after completion.
+All builds, CI, Desktop/Mobile Chromium walks, and 2-seat real-relay E2E ran on an ephemeral Fly Sprite (`nix develop`, `rustc 1.97.1 (8bab26f4f 2026-07-14)`, `ARTIFICERS_NO_AUDIO=1`), torn down immediately after completion.
 
 1. **Full CI (`scripts/ci.sh`):**
    - `cargo fmt --all --check` → **PASS**
@@ -105,13 +105,13 @@ All builds, CI, Desktop/Mobile Chromium walks, and 2-seat real-relay E2E ran on 
    - **UI-8 layout findings at `844×390`:** **`0`** (all touch targets ≥ 44 px, zero overlaps).
    - **UI-10 console errors:** **`0`**.
 4. **2-Seat Real-Relay Party E2E (`node scripts/ui-walk.mjs --party`, two relays `m-a`/`m-b` + `dev-proxy` `fly-replay`):**
-   - Seat 1 creates party (`POST /api/parties` + `/ws/party?party=...`), `sessionStorage['runebreak.party.v1']` verified (`code`, 32-hex `token`, 32-hex `secret`, `origin`).
+   - Seat 1 creates party (`POST /api/parties` + `/ws/party?party=...`), `sessionStorage['artificers.party.v1']` verified (`code`, 32-hex `token`, 32-hex `secret`, `origin`).
    - Seat 2 navigates to `?party=<code>&secret=<hex>&party_idle_ms=1500` → **`history.replaceState` strips `party` & `secret` immediately while preserving `?party_idle_ms=1500`**; auto-joins via `fly-replay` (`m-b -> m-a`); both tabs report `member_count === 2`.
    - Presence sync verified live (`In Hub` ↔ `Crafting` ↔ `In Lobby`).
    - Hidden-tab Web Worker idle disconnect verified (`visibilitychange -> hidden` → `state === 'idle_hidden'`, `idle_disconnects >= 1`, `worker_active === false`, Seat 1 sees `[Away]`); `visibilitychange -> visible` → silent auto-rejoin (`state === 'connected'`, `rejoins >= 1`, Seat 1 sees `[In Hub]`).
    - Launch Match Together verified: Seat 1 Quick Duel creates Relay room, Seat 2 receives `3-2-1` Follow Banner (`panel.party.follow`), clicks `Join Now`, both land in the exact same Relay lobby, and both return to Title with the Party 100% intact.
-   - Leader Kick verified: party code rotates cleanly (`old -> new` on relay), kicked Seat 2 returns to solo with `sessionStorage['runebreak.party.v1'] === null`.
-   - Security hygiene audit: **0 secrets or tokens** in console logs, URL bar, or `window.__runebreak_party`; **0 console errors**.
+   - Leader Kick verified: party code rotates cleanly (`old -> new` on relay), kicked Seat 2 returns to solo with `sessionStorage['artificers.party.v1'] === null`.
+   - Security hygiene audit: **0 secrets or tokens** in console logs, URL bar, or `window.__artificers_party`; **0 console errors**.
 5. **Visual Inspection:** Pulled Desktop (`1280×720`), Mobile (`844×390`), and 2-seat E2E screenshots (`modal.party` solo/invite/2-seat/rotated, persistent Party Banner, `3-2-1` Follow Banner, Lobby together) and inspected every screenshot visually. Caught and fixed a tofu glyph (`★`) in Lobby's plain-text `list.party.members` summary (replaced with plain ASCII `[Leader]`), re-verified cleanly.
 
 ---
@@ -145,7 +145,7 @@ All blocking, medium, and low items from Fable's critical security review of `2d
 3. **N2 (`docs/playtest/known-issues.md`):** Added a concise §3 note documenting that `ReplacedByAnotherTab` is a heuristic (three rapid non-draining drops within 3 s of `Welcome` end the session without auto-retry).
 4. **Rebase / Merge onto `main` (`0d1d065`) & E2E Stability:** Merged `main` (`0d1d065`) per-hunk, keeping both `Modal::Party` and `Modal::Anvil` (`Items-2`), `PaintPlugin`, `Fix-CombatStats` HUD fields, and all suites intact. Added a 600 ms pause before Seat 2's return-to-Title presence update in `scripts/party-e2e.mjs` so non-`--shots` runs respect `PARTY_PRESENCE_RATE` (2/s, burst 2).
 
-### Fresh Verification Gate Results (`rustc 1.97.1 (8bab26f4f 2026-07-14)`, `RUNEBREAK_NO_AUDIO=1`)
+### Fresh Verification Gate Results (`rustc 1.97.1 (8bab26f4f 2026-07-14)`, `ARTIFICERS_NO_AUDIO=1`)
 
 1. **`scripts/ci.sh`:** **`=== ci: all green`** — `cargo fmt --check`, `check-deps` (10 crates), `license-audit` (643/643 crates, 0 drift, hygiene ok), `check-wasm-bindgen` (`0.2.126` / `wasm-opt` 129), all 3 `clippy -D warnings` passes, all headless + `wss` + `online` + native client tests, `trunk build` (0 warnings), `p2p-proof: all green`, and INV-2 bit-identical across seeds `1`, `7`, `42` and all 3 golden replays.
 2. **`cargo nextest run --locked -p client` & `-p net --test party_duplicate_tab`:** **`114 passed, 0 skipped`** (`client`, including both new invite-link switch `Leave` tests) and **`4 passed, 0 skipped`** (`net::party_duplicate_tab`, including `stable_welcome_resets_before_lost_on_slow_tab`).

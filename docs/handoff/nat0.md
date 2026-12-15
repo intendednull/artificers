@@ -1,5 +1,7 @@
 # Handoff: Nat-0 native desktop build workflow & benchmarks
 
+> This earlier build report uses the current artifact names for reference. Its measurements apply to the original build.
+
 Author: Nat-0 implementer (Gemini 4 Neon), 2026-12-12.
 Branch: `nat0` (from `main` `a670a86`).
 Spec: `docs/handoff/native-spec.md` §7, §8, §10.
@@ -22,7 +24,7 @@ Spec: `docs/handoff/native-spec.md` §7, §8, §10.
    - Toolchain: read from `rust-toolchain.toml` (`1.97.1`, AGENTS rule 3 exception).
    - Per-target determinism gate (before packaging): builds `sp` with `--profile dist --locked`, runs `sp replay verify tests/replays/*.json`, and records `sp hash-trail` (seeds 1, 7, 42; 1200 ticks, every 60) plus `sp replay trail` for every golden replay.
    - `net --features wss` (`aws-lc-rs`) compile check runs on every target so the first dry-run immediately validates Windows/macOS TLS builds.
-   - Packaging: archives named per §7 (`runebreak-<tag>-linux-x86_64.tar.gz`, `-windows-x86_64.zip`, `-macos-arm64.zip`, `-macos-x86_64.zip` with ad-hoc signed `Runebreak.app`), each bundling the binary, `LICENSE-MIT`, `LICENSE-APACHE`, and `THIRD-PARTY-NOTICES.txt`.
+   - Packaging: archives named per §7 (`artificers-<tag>-linux-x86_64.tar.gz`, `-windows-x86_64.zip`, `-macos-arm64.zip`, `-macos-x86_64.zip` with ad-hoc signed `Artificers.app`), each bundling the binary, `LICENSE-MIT`, `LICENSE-APACHE`, and `THIRD-PARTY-NOTICES.txt`.
    - `verify-and-checksum` job diffs all four targets' hash trails byte-for-byte (extending INV-2 across Linux, Windows, macOS arm64, and macOS x86_64) and generates `SHA256SUMS.txt`.
    - `publish` job runs **only on a pushed `v*` tag** (`if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')`) and creates a `--draft` GitHub Release (skipped on `workflow_dispatch`).
    - Validated locally with `nix run nixpkgs#actionlint -- .github/workflows/native.yml` (0 errors, 0 warnings).

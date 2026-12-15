@@ -54,7 +54,7 @@
 
 - **Toolchain:** `rustc 1.97.1 (8bab26f4f 2026-07-14)` via flake `nix develop .#headless`.
 - **Command 1 (full headless CI gate):**
-  `CI_HEADLESS=1 CI_JOBS=3 RUNEBREAK_NO_AUDIO=1 nice -n 10 nix develop .#headless -c scripts/ci.sh` (with isolated `CARGO_TARGET_DIR`)
+  `CI_HEADLESS=1 CI_JOBS=3 ARTIFICERS_NO_AUDIO=1 nice -n 10 nix develop .#headless -c scripts/ci.sh` (with isolated `CARGO_TARGET_DIR`)
   - `cargo fmt --all --check`: PASS.
   - `scripts/check-deps.sh`: `check-deps: ok (10 crates)`.
   - `scripts/license-audit.sh`: `license-audit: ALL CHECKS PASSED` (0 local paths, 0 private IPs, 0 drift).
@@ -66,5 +66,5 @@
   - `INV-2` native vs `wasm32-wasip1` (wasmtime): seeds 1, 7, 42 + 3 golden replays bit-identical.
   - **Result:** `=== ci: all green`.
 - **Command 2 (relay crate targeted suite):**
-  `RUNEBREAK_NO_AUDIO=1 nice -n 10 nix develop .#headless -c cargo nextest run --locked -p relay`
+  `ARTIFICERS_NO_AUDIO=1 nice -n 10 nix develop .#headless -c cargo nextest run --locked -p relay`
   - **56 passed, 0 failed, 3 skipped** (14.733 s), including all 7 `relay::parties::tests` unit tests, all 9 `relay::party_e2e` E2E tests, all 9 `relay::party_hardening` adversarial E2E tests, and all `relay::live2_lab2_e2e` / `relay::e2e` tests.

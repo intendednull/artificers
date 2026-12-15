@@ -50,12 +50,12 @@ Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)` (from `flake.nix`).
 - **Full CI Gate (offloaded to Fly Sprite `items2-gate`):**
   - `scripts/ci.sh` → `=== ci: all green` (format check, dependency boundaries, wasm-bindgen pin, workspace + wasm32 clippy, 514 headless nextest + 40 net + 3 `join_e2e` + 92 native `client` tests, `trunk build`, `p2p-proof: all green`, INV-2 native vs `wasm32-wasip1` wasmtime & golden replays identical).
 - **Desktop Browser Walk (`1280×720`, offloaded to Fly Sprite `items2-gate`):**
-  - `RUNEBREAK_NO_AUDIO=1 node scripts/ui-walk.mjs --shots <shots-dir>/desktop`
+  - `ARTIFICERS_NO_AUDIO=1 node scripts/ui-walk.mjs --shots <shots-dir>/desktop`
   - All 8 suites passed: Suite A (134 steps), Suite B (253 steps), Suite C (188 steps), Suite D (109 steps), Suite E (81 steps), Suite F (132 steps), **Suite H — 16×16 Anvil Item Painter & rbi1 Share Code (113 steps)**, Suite F real (57 steps), plus Music-1 and Keys-1.
   - UI-2 coverage: `visible 448/448 registered ids (100%), activated 339/339 actionable (100%), 29 exempt` (0 unseen, 0 unactivated).
   - UI-8 layout findings at `1280×720`: `0`. UI-10 console errors: `0`.
 - **Mobile Landscape Browser Walk (`844×390`, offloaded to Fly Sprite `items2-gate`):**
-  - `RUNEBREAK_NO_AUDIO=1 node scripts/ui-walk.mjs --mobile --size 844x390 --shots <shots-dir>/mobile`
+  - `ARTIFICERS_NO_AUDIO=1 node scripts/ui-walk.mjs --mobile --size 844x390 --shots <shots-dir>/mobile`
   - Suite G — Phone Landscape Play-First (455 steps), Music-1, and Mobile DOM & Multi-Touch Real Checks all passed.
   - UI-2 coverage: `visible 272/272 registered ids (100%), activated 174/174 actionable (100%), 19 exempt`.
   - UI-8 layout findings at `844×390`: `0`. UI-10 console errors: `0`.

@@ -1,4 +1,4 @@
-# Deploy gate request: Brimstroke relay + static client
+# Original preview deploy request for the relay and static client
 
 For the Concierge (`30835b7b-da59-470f-b618-5a079c710fbf`), per `docs/deploy-conventions.md`.
 Prepared by T1 (Claude Opus 5.5), 2026-12-10, branch `t1-toolchain-deploy`. **Nothing has
@@ -51,7 +51,7 @@ relay speaks plain `ws://` on 8080).
 stage: relay 2.1M (ELF 64-bit LSB pie executable, x86-64, static-pie linked)
 stage: client-9f20b04b4e472fc2_bg.wasm 26M, brotli 4.5M
 stage: 33M staged in deploy/stage
-image: brimstroke-relay:local 14M            # compressed content; 54.3 MB on disk
+image: artificers-relay:local 14M            # compressed content; 54.3 MB on disk
 smoke: GET /healthz: 200
 smoke: GET / status: 200
 smoke: GET / content-type: text/html; charset=utf-8

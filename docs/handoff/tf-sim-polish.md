@@ -60,11 +60,11 @@ Re-recorded all 3 golden replays in `tests/replays/` via `sp replay record-corpu
 
 ## Verification
 
-Recorded on pinned flake toolchain **`rustc 1.97.1 (8bab26f4f 2026-07-14)`** (`SIM_VERSION = 17`, executed on a Fly Sprite with Nix 2.28.3, `RUNEBREAK_NO_AUDIO=1`, `CI_JOBS=4`):
+Recorded on pinned flake toolchain **`rustc 1.97.1 (8bab26f4f 2026-07-14)`** (`SIM_VERSION = 17`, executed on a Fly Sprite with Nix 2.28.3, `ARTIFICERS_NO_AUDIO=1`, `CI_JOBS=4`):
 
 1. **Permanent Regression Suite (`cargo test --locked -p content --test tf_sim_polish`):**
    - **14/14 passed, 0 failed** (`0.04s`) covering `SIM_VERSION == 17` and all 8 ranks (including Rank 8 rope/chain/post/debris pass-through, fuel-free `HOVER` vertical rope climb + zero passive snag, solid sagging/horizontal bridges + 6-px cover + `bastion_dome` / `runic_painter` walls, and `spark_bolt` / `Fire` / `Electricity` interaction on 2-px ropes & chains).
-2. **Headless CI Gate (`CI_HEADLESS=1 CI_JOBS=4 RUNEBREAK_NO_AUDIO=1 nix develop .#headless --command scripts/ci.sh`):** **`=== ci: all green`**
+2. **Headless CI Gate (`CI_HEADLESS=1 CI_JOBS=4 ARTIFICERS_NO_AUDIO=1 nix develop .#headless --command scripts/ci.sh`):** **`=== ci: all green`**
    - `cargo fmt --all --check`: PASS
    - `scripts/check-deps.sh`: `check-deps: ok (10 crates)`
    - `scripts/license-audit.sh --check`: `643/643 Cargo.lock crates`, `0 drift`, `0 local paths`, `ALL CHECKS PASSED`

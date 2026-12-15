@@ -141,8 +141,8 @@ shows that item beside its number. In the match dock the item and the lead
 rune both remain visible. Returning to the editor or handing off the keyboard
 changes the visible set. This pass never sends item artwork to a room.
 
-Export from Spellcraft for a complete book. Unpainted defaults use `rbb2`.
-Painted or non-default items use `rbb3`. These explicit codes carry only
+Export from Spellcraft for a complete book. Unpainted defaults use `arb2`.
+Painted or non-default items use `arb3`. These explicit codes carry only
 palette colours referenced by painted item pixels. The import is a draft
 until saved. A damaged item design can be skipped while the valid spells
 still open. Plain recipe imports leave existing artwork in place. Starter

@@ -1,7 +1,9 @@
-# Runebreak Lead Handover (2026-12-14)
+# Artificers Lead Handover (2026-12-14)
+
+> Historical record. Preview hostnames use reserved example domains.
 
 Handover from Gemini 4 Neon (`86bb9575-e011-456a-8a42-4cf90b4e4c74`) to GPT-6.3 Astra (`21870d87-55be-4944-a255-ec47b428dd7d`).
-Repo `main` is at `2c21b15` (**LIVE & verified** at `https://runebreak.fly.dev`, `SIM_VERSION = 17`, `PROTO_VERSION = 6`).
+At handover, `main` was at `2c21b15` (**LIVE & verified** at `https://preview-two.example`, `SIM_VERSION = 17`, `PROTO_VERSION = 6`).
 Deploy policy from operator via Concierge: **"deploy at will"** (gaming mode is over; PM deploys each gated batch as it lands).
 
 ---
@@ -9,7 +11,7 @@ Deploy policy from operator via Concierge: **"deploy at will"** (gaming mode is 
 ## 1. Unit Status Matrix
 
 ### Done, Merged to `main`, Deployed & Verified Live (Worktrees & Target Dirs Pruned)
-All Phase 1 items and 9 of 11 Phase 2 items (plus 2 operator bug reports + 3 separate Opus perf/wardrobe branches) are live on `runebreak.fly.dev`:
+All Phase 1 items and 9 of 11 Phase 2 items (plus 2 operator bug reports + 3 separate Opus perf/wardrobe branches) were live on `preview-two.example`:
 
 | Unit | Landed in `main` | Scope / Notes |
 | :--- | :--- | :--- |
@@ -41,7 +43,7 @@ No new workers will be launched by Neon; these 3 were already running prior to h
    - Already passed full CI + desktop/mobile walks + `qa-seat-smoke` at `6b10609` (including folded-in 4-line `Net::step_sandbox` `human.stroke.take()` fix for Trial Lab freehand paint spells).
    - Currently finishing its `2c21b15` re-merge gate (`WorldInputContext` `SystemParam` bundle in `ui_view/input.rs` to stay under Bevy's 16-param cap alongside `Fix-MobileTouch`, plus `lobby.rs` resolution with `Fix-P2P-Polish`).
 2. **`Fix-A11yFocus`** (`50baeea3-a7ef-41e4-b555-0603950f88be`, branch `fix-a11y-focus` @ `b1e321e`, Sprite job `a11y-focus-gate`):
-   - Final Phase 2 fix branch: wires all 8 Settings -> Visuals & Accessibility controls into live runtime + `runebreak.visuals.v1` persistence, keyboard-only Tab/Shift+Tab/Enter/Arrow focus nav & focus ring, two-way keybind swap, slider scrub & `0`-segment fix.
+   - Final Phase 2 fix branch: wires all 8 Settings -> Visuals & Accessibility controls into live runtime + `artificers.visuals.v1` persistence, keyboard-only Tab/Shift+Tab/Enter/Arrow focus nav & focus ring, two-way keybind swap, slider scrub & `0`-segment fix.
    - Already merged **`int-b3p` (`e1cbeb4`)** cleanly (resolving `juice.rs` batched `Mesh2d`/`FxLoad` and `sprites.rs`) and is running its full `debug=0` Sprite gate (`ci.sh` + desktop/mobile walks). Note: shares `ui_view/input.rs` and `ui_view/view.rs` with `Fix-TrialPaint`, so whichever lands second will need a small final merge on those 2 files.
 3. **`Fix-JoinE2E-v2`** (`411ba3da-e416-4ef8-8b9b-8bfe3058ce4b`, branch `fix-join-e2e-v2` off `2c21b15`, Sprite job `join-e2e-s1`):
    - PM reported `harness::join_e2e::scripted_llm_vs_bot_with_reconnect_by_token` still failed ~20–30% on `int-b3o` (`played == 2` at `join_e2e.rs:384` even though `restarted == true` and `assert_agree` passed).
@@ -53,7 +55,7 @@ No new workers will be launched by Neon; these 3 were already running prior to h
 
 These branches share `crates/client/src/ui_view/{core,input,layout,mod,view}.rs` and `crates/ui/src/model/mod.rs`, so the prior plan was to rebase & gate them **sequentially, smallest first** (Astra decides the new priority/order):
 
-1. **`Prof-1`** — branch `prof1-storage` (`e761e48`): Browser `localStorage`/IndexedDB persistence adapter (`Storage`), `.runebreak` portable profile export/import (Merge/Replace/Cancel), fixing `MemStorage` reload data loss. Touches `main.rs`, `sprites.rs`, `storage.rs`, `ui_view/{canvas,core}.rs`, `ui/src/{docs,model/mod}.rs`.
+1. **`Prof-1`** — branch `prof1-storage` (`e761e48`): Browser `localStorage`/IndexedDB persistence adapter (`Storage`), `.artificers` portable profile export/import (Merge/Replace/Cancel), fixing `MemStorage` reload data loss. Touches `main.rs`, `sprites.rs`, `storage.rs`, `ui_view/{canvas,core}.rs`, `ui/src/{docs,model/mod}.rs`.
 2. **`Share-1`** — branch `share1-deeplinks` (`dc4e6ce`): Shareable URL deep-links (`?book`/`?map`/`?skin`/`?room`), inline share bundles, non-destructive import modal & library browser. Touches `deeplink.rs`, `main.rs`, `p2p_link.rs`, `shell.rs`, `ui_view/core.rs`, `ui/src/{docs,shell,model/{canvas,forge,lobby,mod,wardrobe}}.rs`.
 3. **`Replay-2`** — branch `replay2-viewer` (`b8bda7e`): In-client replay viewer, playback controls, cast/inspect log UI, mobile/real-match suite coverage. Touches `audio.rs`, `game.rs`, `main.rs`, `play.rs`, `replay.rs`, `ui_view/{core,layout,mod,replay,view}.rs`, `ui/src/{ids,lib,shell,model/{mod,replay}}.rs`, UI suites.
 4. **`UX-1`** — branch `ux1-hud-aim` (`4726353`): Match HUD & aim polish (aim meter, joystick refinement, juice/sprite hooks, HUD ids/layout). Touches `input.rs`, `juice.rs`, `pointer.rs`, `sprites.rs`, `ui_view/{aim_meter,core,input,joystick,layout,mod,view}.rs`, `ui/src/{ids,model/{hud,mod}}.rs`, `ui-walk.mjs`, Suites F/G. (Watch `juice.rs`/`sprites.rs` against `int-b3p`.)
@@ -98,7 +100,7 @@ All 6 were committed locally as `"wip(...): WIP, ungated, parked 2026-12-14"` wi
 
 - **Working trees:** Every worktree under the Paseo worktree root is clean (`git status --short` empty). `/home` has **293 GB free (69% used)**.
 - **This file (`docs/lead-handoff.md`):** Written untracked in the main repo checkout so Astra/PM can read and commit it cleanly on a branch/docs commit (per `AGENTS.md` rule 5, only PM commits/merges to `main`).
-- **QA burn report backups:** All 21 `/tmp/qa-burn/*/report.md` files (including `wasm-prof-report.md`, `bench-sml-report.md`, `perf-wasm-report.md`, `sim16-mobile-report.md`, `starters-sim16-report.md`, `ux-fullstack-report.md`) were backed up to `$HOME/.cache/spellpaint-lead/qa-burn-backup/` so they survive `/tmp` cleanup. A Rule-10-scrubbed copy of `wasm-prof-report.md` has not yet been committed to `docs/playtest/` — worth folding in whenever you write the state-of-the-project assessment.
+- **QA burn report backups:** All 21 `/tmp/qa-burn/*/report.md` files (including `wasm-prof-report.md`, `bench-sml-report.md`, `perf-wasm-report.md`, `sim16-mobile-report.md`, `starters-sim16-report.md`, `ux-fullstack-report.md`) were backed up to `$HOME/.cache/artificers-lead/qa-burn-backup/` so they survive `/tmp` cleanup. A Rule-10-scrubbed copy of `wasm-prof-report.md` has not yet been committed to `docs/playtest/` — worth folding in whenever you write the state-of-the-project assessment.
 - **Historical worktrees:** All Phase 1 & Phase 2 branches merged during this close-out already had their worktrees and `CARGO_TARGET_DIR`s deleted. Older pre-close-out merged worktrees remain clean on disk and can be pruned at leisure.
 
 ---
@@ -109,11 +111,11 @@ All 6 were committed locally as `"wip(...): WIP, ungated, parked 2026-12-14"` wi
 - **Sprites only (`--backend sprite --needs nix`), work in `~/work` on the Sprite (never `/work`):** Machines refused `/work` (`mkdir: /work: Permission denied`) and are fallback-only after a `debug=0` Sprite OOMs (with reason logged to Concierge).
 - **Mandatory `debug=0` on every client Sprite gate (Concierge standing rule):** Always export:
   ```bash
-  CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CI_JOBS=4 RUNEBREAK_NO_AUDIO=1
+  CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CI_JOBS=4 ARTIFICERS_NO_AUDIO=1
   unset FLY_APP_NAME FLY_MACHINE_ID FLY_PRIVATE_IP
   ```
   Since `Party-2` landed, full debuginfo pushes `mold`/`rust-lld` client test linking past the Sprite's 16 GB RAM cap (OOM thrash). `debug=0` links cleanly with ample headroom.
-- **`PUSH_FAILED` > ~20 MB (fly-dispatch #111):** Pushing the full repo (~41 MB because of `web/music/`) fails on both Sprites and Machines. Use a **slim push**: tarball the tree excluding `web/music/`, `.git`, and `target/` (~2–3 MB), push `web/music/` separately in 4 batches of ~5 files, and reassemble on the Sprite. See PM's proven helper `$HOME/.cache/spellpaint-pm/fly-gate-slim.sh` for the exact pattern.
+- **`PUSH_FAILED` > ~20 MB (fly-dispatch #111):** Pushing the full repo (~41 MB because of `web/music/`) fails on both Sprites and Machines. Use a **slim push**: tarball the tree excluding `web/music/`, `.git`, and `target/` (~2–3 MB), push `web/music/` separately in 4 batches of ~5 files, and reassemble on the Sprite. See PM's proven helper `$HOME/.cache/artificers-pm/fly-gate-slim.sh` for the exact pattern.
 - **Teardown:** Always run `fly-dispatch --json compute down --backend sprite --job <job>` and confirm `hosts_up: 0` via `fly-dispatch --json compute ls`.
 
 ### Host Hardware & Agent Runtime

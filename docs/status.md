@@ -1,5 +1,7 @@
 # Status
 
+> Historical record. Preview hostnames use reserved example domains.
+
 PM-maintained. Newest state at the top of each section.
 
 ## Now (2026-12-10)
@@ -21,11 +23,11 @@ PM-maintained. Newest state at the top of each section.
      tree: incl. 60 s away + context-loss rejoin e2e); **Mob-2 merged 1a77c67** (integrated with Mob-1/Mob-3 by
      Mob-2b `8a9a021a` after the 04:05 reboot; local gate: CI, A–F 337/337, `--mobile` 844×390 + 800×360 with real
      portrait gate / keyboard bar / hold / slingshot / pinch, relay, e2e, P2P all green). **Mobile Landscape is on
-     main.** → **runebreak.fly.dev live and verified** (a753451/1f9a83e; brimstroke retirement handed to the Concierge)
-     → **Running (lead GO, 2026-12-12 05:17, all Gemini Neon, local):** SB-0 `c4feea84` (`../spellpaint-sb0`),
-     QA-Driver `958366e2-3864-4e40-9779-5a5ca93cf5ef` (`../spellpaint-qadriver`), Nat-0 `6ca5ed16-2595-4ff6-9f66-3728391f1db4`
-     (`../spellpaint-nat0`; the PM pushes and triggers its workflow), Nat-2 `6e4c6d55-c56a-4c82-b314-f2710714a287`
-     (`../spellpaint-nat2`; speaker safety first, deps as a contract commit). SB-1..3 + Codec-1 after SB-0 merges. (retire `brimstroke`, no redirector) → QA-Driver.
+     main.** → **the second preview app was live and verified** (a753451/1f9a83e; retirement of the original app went to the Concierge)
+     → **Running (lead GO, 2026-12-12 05:17, all Gemini Neon, local):** SB-0 `c4feea84` (`../artificers-sb0`),
+     QA-Driver `958366e2-3864-4e40-9779-5a5ca93cf5ef` (`../artificers-qadriver`), Nat-0 `6ca5ed16-2595-4ff6-9f66-3728391f1db4`
+     (`../artificers-nat0`; the PM pushes and triggers its workflow), Nat-2 `6e4c6d55-c56a-4c82-b314-f2710714a287`
+     (`../artificers-nat2`; speaker safety first, deps as a contract commit). SB-1..3 + Codec-1 after SB-0 merges. (retire the prototype app, no redirector) → QA-Driver.
   2. **SB-0 hold released (lead, 2026-12-12).** Crafted items (5 paintable jewelry/armor items with socketed runes,
      anvil + hammer animation, rune-driven item VFX) land as an additive **Items-1** unit (`ItemLooks`, Ultimates
      swap into a Legendary slot): no change to SB-0 or Prof-1. Spec → `docs/handoff/items-spec.md` (Fable).
@@ -33,9 +35,9 @@ PM-maintained. Newest state at the top of each section.
      (`rbb2.` survives a format 3 with painted items); Codec-1 factors the `w×h` indexed-pixel codec + validator
      (24+7 palette) as a reusable piece for Items-1's 16×16 items; Pass B (SB-3) uses **"Rune"** in player copy
      and `UiQaId`s (`card.craft.rune.*`) while Rust and `content/modules.ron` keep `Module`.
-     **Wave 2:** SB-0..4 (Artificer, 5+2, Runebreak rename and theme, Codec-1, and **Keys-0**: binding registry +
+     **Wave 2:** SB-0..4 (Artificer, 5+2, earlier rename and theme, Codec-1, and **Keys-0**: binding registry +
      defaults, no hardcoded keys, inside SB-3) → **Prof-1 + Share-1** + **Keys-1** (Settings → Controls,
-     device-local `runebreak.keys.v1`; after SB-3 + Mob-2, independent of Prof-1), in parallel with **Lives-1..3**
+     device-local `artificers.keys.v1`; after SB-3 + Mob-2, independent of Prof-1), in parallel with **Lives-1..3**
      (per-match `cast: u32` numbers ride Lives-1, SIM 14). Prof-1 starts after `enum Provenance { Gallery { id,
      author }, Player { name } }` is in profiles-spec §2.2.
      **Rune expansions (Neon + Fable, from the Noita mechanics map; → artificer-spec):** **SB-4** content-only, six
@@ -49,11 +51,11 @@ PM-maintained. Newest state at the top of each section.
      the sequencer in v1, P2P host-trust caveat) → **Replay-1..2** (IndexedDB `replays` store: 5 recent + 100 starred,
      64 MiB; `.rbreplay` / `RBRP`; `#r=<id>&t=<tick>`) + in-match Inspect / Cast Log UI.
      **Native Desktop Client (APPROVED by the operator, 2026-12-12; spec → `docs/handoff/native-spec.md`, Fable):**
-     unsigned early-access GitHub Releases on github.com/intendednull/runebreak (every release carries macOS
+     unsigned early-access GitHub Releases on the project repository (every release carries macOS
      Privacy & Security and Windows SmartScreen "More info → Run anyway" notes; no paid signing yet); relay-only v1
      (P2P buttons hidden on native, a paste hint on P2P codes); a static `version.json` check on Create/Join
      (compiled-in Releases URL); release-on-deploy for every deploy that changes sim/content/proto (first public
-     release after SB + Lives). **Nat-0 and Nat-2 are independent and start right after the first runebreak
+     release after SB + Lives). **Nat-0 and Nat-2 are independent and start right after the second preview
      deploy.** Units: Nat-0 GitHub Actions 3-OS build + S/M/L bench (independent); Nat-1 `wss` online cross-play
      (relay-only v1), clipboard/paste/CLI, desktop window/quit UX (after Mob-2 and SB-3); Nat-2 native Rust synth
      behind `AudioCommand` (`bevy_audio`/`rodio`/`cpal`) with mandatory `--no-audio` for dev shells (parallel);
@@ -62,14 +64,14 @@ PM-maintained. Newest state at the top of each section.
      persistent item (profile, device id, sync key, seat token, keys, quality, replays) goes through **one
      request-and-poll `Storage` adapter**, so Nat-3 is one file-backed implementation.
   4. **Wave 4 (Tigris + critical security review):** Prof-2 + Share-3 + Replay-3 (Concierge provisions the bucket on
-     `runebreak`) → Share-2 (Party Auto-Share) → Community Gallery (critical security review).
+     `artificers`) → Share-2 (Party Auto-Share) → Community Gallery (critical security review).
   Rollout is light (AGENTS rule 7): deploy freely, no zero-live-rooms gate.
 - **Roadmap (operator, 2026-12-12), in order:**
   1. **Now:** QA4 playtest (`83e454d9`) and **Mobile Landscape Play-First** (Mob-1 touch & shell, Mob-2 compact
      layout & touch HUD, Mob-3 lifecycle & perf; spec `docs/handoff/mobile-spec.md` + Fable §7 ruling f5c25d1).
      **Contract merged 13af5c6. Spawned 07:36 on Gemini Neon high:** Mob-1 `d2b14f55-8e8e-47aa-84d6-c3b9ac6eb73f`
-     (`../spellpaint-mob1`), Mob-2 `b8bb3abc-e6cf-4616-b47e-351f67c23562` (`../spellpaint-mob2`), Mob-3
-     `a09c53e3-2a99-4505-8d92-0995b42924f5` (`../spellpaint-mob3`); targets `~/.cache/spellpaint-target/mob{1,2,3}`.
+     (`../artificers-mob1`), Mob-2 `b8bb3abc-e6cf-4616-b47e-351f67c23562` (`../artificers-mob2`), Mob-3
+     `a09c53e3-2a99-4505-8d92-0995b42924f5` (`../artificers-mob3`); targets `~/.cache/artificers-target/mob{1,2,3}`.
      Merge order: Mob-3 and Mob-1 as they land, Mob-2 last (its Playwright steps needing Mob-1's DOM run after
      Mob-1 merges). Profiles spec committed (2e29cd5, §6 c00be08); Prof-1's pure codec (new files under
      `crates/ui/src/profile/**`, plus the frozen-ids content rule as its standalone contract commit) starts when
@@ -82,21 +84,12 @@ PM-maintained. Newest state at the top of each section.
      desktop 1280×720 and mobile 844×390 / 800×360 touch, with widened turn timers for LLM seats, adjudicating
      findings against the specs and rule 12 before fixing. Living docs: `docs/playtest/coverage-map.md`,
      `docs/playtest/known-issues.md` (AGENTS rule 13).
-     **Runebreak rename (operator, 2026-12-12):** title is **Runebreak**; GitHub `origin` moved to
-     github.com/intendednull/runebreak (old URL redirects); AGENTS updated (17c0614). New Fly app `runebreak`
-     (runebreak.fly.dev, own app-pinned token held by path outside the repo): **first deploy right after Mobile + Q4F
-     land** (free shared IPv4 + IPv6, scale to zero), then report smoke + cross-Machine join + scale-to-zero
-     evidence to the lead so the Concierge can retire `brimstroke` (**never destroy it here**; stop using its
-     token after the switch). The code/UI/docs rename (`Brimstroke` → `Runebreak`, `.runebreak` profile files,
-     `runebreak.*` storage keys incl. CLIP's seat key, `brimstroke-relay` image names) folds into **SB-0/SB-3**.
-     **Names (Fable, PM-confirmed):** `rb` prefix family (`rbb2.` spellbook, `rbs2.` skin, `rbl1.` map, `rbp1-` P2P,
-     `rbk1-` sync key, magic `RBPF`, `.runebreak`); keys `runebreak.{device,sync,seat}.v1`, IndexedDB `runebreak`,
-     hash domain `"runebreak-profile-v1"`; bridge/DOM ids renamed in Pass B; all `bs*` codes refused.
-     **Operator decision (2026-12-12): retire `brimstroke` outright, no redirector.** No further deploys to
-     `brimstroke`; after Mob-1/2/3 + Q4F merge and runebreak.fly.dev is verified (smoke, cross-Machine join,
-     scale-to-zero), the PM sends the evidence to the lead and the Concierge destroys `brimstroke` and revokes its
-     token. Old links stop working (accepted). `brimstroke.fly.dev` references leave docs/code in the runebreak
-     deploy config and the SB-0..SB-3 rename pass.
+     **Earlier rename (operator, 2026-12-12).** The project moved from the original prototype
+     to a second preview title, repository and Fly app (17c0614). The PM planned the switch
+     after Mobile + Q4F, with a smoke test, cross-machine join and scale-to-zero evidence.
+     The Concierge was responsible for retiring the first app and revoking its scoped token.
+     The operator accepted broken links and chose no redirect. The SB-0/SB-3 work included
+     the profile format, storage keys, share codes, DOM IDs and browser bridges.
   2. **Artificer 5+2 spellbook refactor (operator, 2026-12-12), lands right before Prof-1:** drop "wand" everywhere;
      the class is the **Artificer**, players **craft** spells in a **spellbook** of **5 standard + 2 Ultimate** spell
      slots (was 4 wands). **Fable's contract spec accepted** (→ `docs/handoff/artificer-spec.md`; Neon reconciling the
@@ -111,17 +104,17 @@ PM-maintained. Newest state at the top of each section.
      planet, Artificers decode ancient runes and test spells in a Runic Simulator. Doc alignment of
      `creative-design.md` + `ui-and-audio-spec.md` (Neon) and the in-game pass (`content/theme.ron` /
      `render.ron` hexes, Simulator frame, copy map, rune glyphs, music prompts) land **with or right after SB-3**
-     and **after Mob-2 merges** (Mob-2 is editing the UA spec). Title: Neon recommends considering `Runebreak`
-     (alts `Runework`, `Artifex`, keep `Brimstroke`): **operator decision via Concierge; no rename until then.**
+     and **after Mob-2 merges** (Mob-2 is editing the UA spec). Neon suggested an interim title
+     (alts `Runework`, `Artifex`, keep the prototype name): **operator decision via Concierge; no rename until then.**
   3. **Profiles & optional accounts** (spec `docs/handoff/profiles-spec.md`, Fable + Neon): **Prof-1** real
-     browser persistence (fixes the MemStorage backlog item), portable `.brimstroke` profile file
+     browser persistence (fixes the MemStorage backlog item), portable `.artificers` profile file
      (export/import, Merge/Replace/Cancel, untrusted-input validation + fuzz), honor-system Grimoire Feats and
      lifetime stats (everything unlocked from the start). Then **Prof-2** optional Tigris-only cloud sync with an
      anonymous sync key, plaintext, zero PII, abuse controls, privacy notice; no OAuth/passkeys. **Gates before
      Prof-2 ships:** a critical security review of sync-key auth and `/api/profile`; the Tigris bucket and
      credentials are provisioned by the Concierge/lead (never `fly storage create` here; paths and Fly secrets
      only). The pure profile-codec work may start before Mobile lands if it doesn't touch Mobile's files.
-     **Sharing (Fable addendum → profiles-spec §10):** one share bundle (`.brimstroke` with `flags` bit 0 =
+     **Sharing (Fable addendum → profiles-spec §10):** one share bundle (`.artificers` with `flags` bit 0 =
      `BUNDLE`, items only, zero PII) carries inline `#share=` links, short `#s=` links, files and party fetches.
      Units: **Share-1** (with/after Prof-1) bundle + import + inline links + file fallback + `modal.share_import` +
      library browser (Default + Mine); **Share-2** (after Prof-1, PROTO 5) lobby "shelf" catalogs + on-demand
@@ -168,7 +161,7 @@ PM-maintained. Newest state at the top of each section.
      server-rendered thumbnails, client re-validation of everything downloaded. Names + fixed tags only (no
      creator blurb); popularity from deduplicated downloads with decay (no likes in v1); anonymous publisher key
      minted on first publish (reused if cloud sync is enabled later). Publish terms: "Published creations are
-     public and free for other players to play and remix in Brimstroke." V1 removal tools ship with it: client
+     public and free for other players to play and remix in Artificers." V1 removal tools ship with it: client
      Hide/Mute, 3-report auto-quarantine, a private-6PN-only `sp gallery` takedown CLI (via `fly proxy`, separate
      Fly admin secret held by path only). AI moderation stays in Backlog. **Critical security review before it
      ships** (as for Prof-2). Prep done: `Item.provenance` reserved in the profile format.
@@ -187,7 +180,7 @@ PM-maintained. Newest state at the top of each section.
   pre-teleport coordinates; Q4-3 preview misreports rising airburst; Q4-4 brief `cd` wording collides; Q4-6 a
   non-active wizard KO'd in Intro/early Action doesn't end the turn/match (sim); Q4-7 crater gunpowder
   secondaries not grouped/attributed; Q4-8 unexplained 15 px shift + burn after `settled` → **fix unit Q4F**.
-- **First human playtest (operator + a friend on brimstroke.fly.dev, 2026-12-12):** "the bones are there", "pretty
+- **First human playtest (operator + a friend on preview-one.example, 2026-12-12):** "the bones are there", "pretty
   kewl". Feedback:
   1. The friend couldn't tell which wizard was theirs for 3 rounds (player identity).
   2. They want even more chain reactions.
@@ -223,7 +216,7 @@ PM-maintained. Newest state at the top of each section.
       Neon VISUAL GO. Backlog HIGH "no real clipboard" and "reload loses the seat" are **fixed**.
     - Then: gitleaks + push, deploy #4 at zero live rooms, refresh :8090, QA4 playtest.
 
-- **DEPLOYED 2026-12-12 ~01:44 UTC: https://brimstroke.fly.dev** (app `brimstroke`, org `<org>`, sjc, 2 Machines,
+- **DEPLOYED 2026-12-12 ~01:44 UTC: https://preview-one.example** (app `<original-app>`, org `<org>`, sjc, 2 Machines,
   image 14 MB, main 5509e66). Gate: Integration 2 merged; full CI + walker A–F + real-relay Suite B on identical
   code; Neon GO on relay and P2P screens; `stage-deploy --smoke` green. Deploy fixes:
   - `--local-only` image build (9522154): the app-pinned token gets 401 from Depot;
@@ -232,10 +225,10 @@ PM-maintained. Newest state at the top of each section.
   Post-deploy checks:
   - /healthz 200; wasm br 4.7 MB with immutable caching;
   - WS upgrades forced to either Machine → 101;
-  - the two-browser relay e2e against Fly (`RELAY_ORIGIN=https://brimstroke.fly.dev node scripts/ui-walk.mjs
+  - the two-browser relay e2e against Fly (`RELAY_ORIGIN=https://preview-one.example node scripts/ui-walk.mjs
     --e2e`) passed **3/4**; the first run after deploy timed out at the guest join (20 s), the next 3 passed
     with a mid-match reconnect (~200 ms RTT);
-  - native `sp join wss://brimstroke.fly.dev` was welcomed (21 ms RTT);
+  - native `sp join wss://preview-one.example` was welcomed (21 ms RTT);
   - auto_stop stopped an idle Machine within ~8 min.
   This host's local resolver cache held NXDOMAIN for ~1 h after deploy; public DNS resolved at once.
   **Spike complete → `docs/deploy/fly-spike-results.md`:** scale to zero confirmed (0 of 1 left running); cold start
@@ -256,10 +249,10 @@ PM-maintained. Newest state at the top of each section.
   - :8090 was refreshed to the same build.
 - **After deploy (lead 2026-12-12):** no further Fly deploys until a clean, locally verified batch is ready.
   **Music integration is on hold** until the operator picks a model from the demos; worker `9caf3fec` is
-  generating them under `~/.cache/brimstroke-music/`. Running on Gemini Neon high:
+  generating them under `~/.cache/artificers-music/`. Running on Gemini Neon high:
   - **F1 merged** (handoff + room-resurrection design note `docs/handoff/f1.md`):
     - `net::http_post` (contract, no new deps) and `sp host https://`: a full native match against
-      https://brimstroke.fly.dev ran with byte-identical logs on both sides;
+      https://preview-one.example ran with byte-identical logs on both sides;
     - the relay logs `join machine=… room=… outcome=welcomed|replayed|not_found` (no tokens or names);
     - **the first-join timeout root cause is fixed**: a cold sibling lookup gave an immediate RoomNotFound, so
       `Owners::find_for_join` now retries with backoff, and `Session` retries the initial join instead of
@@ -273,7 +266,7 @@ PM-maintained. Newest state at the top of each section.
     client-quorum resurrection stays deferred. **Operational: `kill_timeout` 300 s is Fly's max, so until the
     handoff lands any deploy ends live matches with more than 5 min left → deploy only when no rooms are live.**
     The handoff needs a running sibling, so deploy.sh should start every Machine first; that is a new Fly
-    command; **the Concierge approved it 2026-12-12** (brimstroke only, app-pinned token by path, deploy window only, min_machines_running stays 0). The PM adds it to deploy.sh when H1 merges. Objection fixed in H1: `find_for_join` warming retries only
+    command; **the Concierge approved it 2026-12-12** (the original preview app only, app-pinned token by path, deploy window only, min_machines_running stays 0). The PM adds it to deploy.sh when H1 merges. Objection fixed in H1: `find_for_join` warming retries only
     in the first ~15 s after start.
   - **H1 merged** (handoff `docs/handoff/h1.md`):
     - room handoff on drain (`RoomCore::export/import` contract with `HANDOFF_VERSION` 1; private
@@ -283,13 +276,13 @@ PM-maintained. Newest state at the top of each section.
     Two-relay SIGTERM e2e: both clients finish on B. `deploy.sh` now starts every Machine before the rolling
     deploy (28f802e). Fixed the join_e2e flake (80→120 HP). **Lead GO requested** for deploy #3 plus a live
     handoff check (a second rolling deploy during a match).
-  - **V1** `fc0824e6-6f11-460d-8f63-9ac48e3686b7` (`../spellpaint-p1`, `v1-visual-polish`): wizard sprite upgrade
+  - **V1** `fc0824e6-6f11-460d-8f63-9ac48e3686b7` (`../artificers-p1`, `v1-visual-polish`): wizard sprite upgrade
     (spec from Neon), element colours on wand tips and projectiles, SwiftCast audio, and the P2P GUEST label.
 
 - **Fly GO from the operator (2026-12-11, via Concierge → lead).** Org `<org>` (the operator's); the Concierge is provisioning
-  **app `brimstroke` exists** (https://brimstroke.fly.dev, own network, standalone: no shared services). Token path will be `$TOKEN_PATH (an operator-provided file)` (app-pinned rwcdC, else read),
-  **minted 2026-12-11** (0600, expires 2027-03-12; the Concierge verified it reads brimstroke, is denied on
-  other apps, and `apps list -o <org>` returns only brimstroke, so deploy.sh's preflight works). deploy.sh now runs flyctl from `deploy/` (4c1d2a7). **Deploy only when ALL hold:** (1) Integration 2 is fully merged
+  **app `<original-app>` exists** (https://preview-one.example, own network, standalone: no shared services). Token path will be `$TOKEN_PATH (an operator-provided file)` (app-pinned rwcdC, else read),
+  **minted 2026-12-11** (0600, expires 2027-03-12; the Concierge verified it reads the original preview app, is denied on
+  other apps, and `apps list -o <org>` returns only the original preview app, so deploy.sh's preflight works). deploy.sh now runs flyctl from `deploy/` (4c1d2a7). **Deploy only when ALL hold:** (1) Integration 2 is fully merged
   (I2a, I2b phase 2, I2c); (2) full CI, UI walk A–F, real-relay Suite B and Neon's visual sign-off on the
   online/P2P screens all pass; (3) `scripts/stage-deploy.sh --smoke` is green on the merged build; (4) app and
   token path have arrived. Command: `deploy/deploy.sh --org <org> --app <app> --token-path <path>
@@ -336,7 +329,7 @@ PM-maintained. Newest state at the top of each section.
 | **Integration 1** local playable (Claude Opus medium) | `f69124c6-cfd4-4701-a683-c75b19c50f5b` | **merged 41a70dc** (handoff: `docs/handoff/int1-local-playable.md`) |
 | E2 LLM seats + turn-file playtest CLI | `766ed9df-36af-4c83-8796-395fbfb346e9` | **merged** (handoff: `docs/handoff/e2-llm-seats.md`; runbook `docs/playtest/llm-playtest.md`) |
 | T1 toolchain (musl, wss) + deploy package verified locally (no Fly) | `10e3bead-32b7-44e0-949e-6ce865ee65ef` | **merged 72d516b** — gate request: `docs/deploy/gate-request.md` |
-| P1 Ember Dart self-burn + Neon UI polish | `b0db1cef-5407-49e8-b727-2cd6e54fc8b4` | **merged 09760dd** (SIM_VERSION 6); worktree `../spellpaint-p1` kept warm |
+| P1 Ember Dart self-burn + Neon UI polish | `b0db1cef-5407-49e8-b727-2cd6e54fc8b4` | **merged 09760dd** (SIM_VERSION 6); worktree `../artificers-p1` kept warm |
 | QA1 multi-model LLM playtest coordinator (Sonnet 5.5): Haiku, Sonnet, Gemini Neon seats | `abe99749-d824-4a83-afd6-a62eedf440fd` | **merged aba1ffd** — gate PASS (4/4 complete, 0 crashes/violations, replay ok); 18 findings in `docs/playtest/qa-report-1.md` |
 | P2a agent/CLI feedback fixes (QA1 F2,F3,F7–F9,F11–F18, E2 move-then-cast guard) | `24387a51-1a27-4aba-b767-881477872e38` | **merged** |
 | P2b sim QA fixes (F1 softlock, damage attribution, F6, F10) + Neon rulings: bottom-only ring-out, lob range, both maps redesigned | `bf21dfac-1ef0-4e8f-bb7b-7924642fab9f` | **merged 70231d9** (SIM_VERSION 8); served build at :8090 rebuilt |
@@ -353,15 +346,15 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 | Step | Units | State |
 | :--- | :--- | :--- |
 | U0 | flake, toolchain, workspace, contract stubs | **merged a04417d** |
-| Wave 1 | A1 sim grid/CA, B1 content, C1 render spike, D1 UI model + headless walker, F1 RoomCore/Lockstep, G1 audio director | running (worktrees ../spellpaint-{a1,b1,c1,d1,f1,g1}) |
+| Wave 1 | A1 sim grid/CA, B1 content, C1 render spike, D1 UI model + headless walker, F1 RoomCore/Lockstep, G1 audio director | running (worktrees ../artificers-{a1,b1,c1,d1,f1,g1}) |
 | Wave 2 | A2→A3, B2, C2, D2, E1, F2, G2 | — |
-| Integration 1 | local playable duel in browser (hot-seat + bot), Suite F | **merged 41a70dc** — playable; release build served at http://127.0.0.1:8090/ (Paseo terminal `brimstroke-play-server`, dir `../spellpaint-play`) |
+| Integration 1 | local playable duel in browser (hot-seat + bot), Suite F | **merged 41a70dc** — playable; release build served at http://127.0.0.1:8090/ (Paseo terminal `artificers-play-server`, dir `../artificers-play`) |
 | Integration 2 | relay rooms locally, Suite B, LLM seat; Fly gate | — |
 | QA gate | UI walk A–F headless + browser; multi-model LLM playtest; Neon fun review | — |
 
 ## Provisional decisions in force
 
-- Title **Brimstroke**; Quick Play default 1v1 duel 120 HP; HexOoze = 1-turn Cursed Toad;
+- Original prototype title; Quick Play default 1v1 duel 120 HP; HexOoze = 1-turn Cursed Toad;
   element painting via dedicated spell modules (Neon, CD §9).
 - Deterministic lockstep (tech D1), the one-way door: **confirmed by the lead 2026-12-10**, with Neon's defaults above.
 - Phase 1 editors (World Canvas, Pixel Wardrobe) ship minimal but functional so UI suites D and E
@@ -612,13 +605,13 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   Easy bot repeats shots by design; greedy move_to runs out of fuel on long climbs.
 - **Wasm size: no regression.** The 44.8 MB was a PM build with plain `--release`; the shipped profile
   `trunk build --release --cargo-profile web` gives 26.8 MB raw / 7.5 MB gzip at c321717 (Bevy feature audit
-  still worth doing). Preview builds now happen in `../spellpaint-play-build` (see `docs/handoff/pm.md`).
+  still worth doing). Preview builds now happen in `../artificers-play-build` (see `docs/handoff/pm.md`).
 - **Integration 2 running** (Claude Opus medium, spawned 2026-12-10 ~15:15):
   - **I2a** `a595fcd5-…`: **merged 767c099** (handoff `docs/handoff/i2a.md`). Relay rooms are real in the browser
     (create/join by code at the page origin, lobby incl. LLM slot/claim token/think time, lockstep match, concede,
     reconnect by token; badge from session events). Walker `--relay` (Suite B on the real relay) and `--e2e`
     (two browser contexts, reconnect, same hash) pass; stub A–F 332/332 ids. No gate-request change (same-origin
-    `POST /api/rooms`, `/ws?room=`). Screens for Neon's sign-off are in `<concierge>/artifacts/spellpaint/i2a/`.
+    `POST /api/rooms`, `/ws?room=`). Screens for Neon's sign-off are in `<concierge>/artifacts/artificers/i2a/`.
     Follow-ups: relay rematch; badge shows "0ms" before the first pong; a new admin after migration doesn't drive
     bots; reload loses the seat (no localStorage); `?room=` deep link; draining has no UI; an unclaimed LLM slot
     blocks Start (Neon).
@@ -639,7 +632,7 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
     host; the host lobby shows "Keep this tab visible while hosting"; `#p2p=` auto-fills the code; HostLeft shows a
     toast; Neon's privacy subtitle is in place. Two-browser serverless real-Sim match: identical hash (26 turns),
     HostLeft in 163 ms. Full CI is green on the merged tree (p1 worktree), with stub walker 332/332. Screens for
-    Neon are in `<concierge>/artifacts/spellpaint/i2b2/`. Follow-ups: rematch, real `navigator.clipboard`,
+    Neon are in `<concierge>/artifacts/artificers/i2b2/`. Follow-ups: rematch, real `navigator.clipboard`,
     display name on p2p_join, external STUN and Firefox test, relay-assisted signaling.
   - **INTEGRATION 2 IS FULLY MERGED.** Neon visual GO on P2P (2026-12-11): both creative deploy conditions
     are cleared. Backlog nit: the P2P guest top bar shows a synthetic room code `P2PH05`; it should show `P2P GUEST`.
@@ -647,9 +640,9 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
     4.6 MB brotli; image 54.6 MB (14 MB compressed); /healthz 200; wasm served br + immutable caching; two
     WsNative clients play through the container (15 turns, hashes agree); idle 756 KiB, 0.03 % CPU, 3 pids.
     Re-run after P5.
-  - **P5 polish running** (Gemini Neon medium, `eeeb6137-8be7-4f61-8df8-094faff91b55`, `../spellpaint-p1`,
+  - **P5 polish running** (Gemini Neon medium, `eeeb6137-8be7-4f61-8df8-094faff91b55`, `../artificers-p1`,
     `p5-polish`): Neon's I2a nits (list above).
-  - **I2b** `4999779f-1aa3-48b1-b51c-09225c15f697` (`../spellpaint-i2b`, `i2b-p2p-webrtc`): **phase 1 merged**
+  - **I2b** `4999779f-1aa3-48b1-b51c-09225c15f697` (`../artificers-i2b`, `i2b-p2p-webrtc`): **phase 1 merged**
     (`net::signal` packed invite/answer codes, `net::RtcWeb`, `net::P2pHost`; `scripts/p2p-proof.sh` two-tab
     Chromium match, same hash trail, in full CI). Fable approved packed codes and client STUN = `RtcConfig::public()`
     (§4.6, d89a4ad); HostLeft = transport Closed or 10 s silence. **Lead FYI (P2P privacy):** STUN
@@ -675,7 +668,7 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   15..=600; Fable ruling §4.3); I2b web-sys WebRTC features. Client compiles on main (2eefc4c). Neon
   (`ae3cb452`) asked for the lobby ids: claim-token readout/copy (I2a proposed `readout.lobby.llm_token.<idx>`,
   `btn.lobby.copy_llm_token.<idx>`) and the think-allowance picker.
-- **:8090** now serves the `--cargo-profile web` build of 860b528 (26.8 MB wasm), built in `../spellpaint-play-build`.
+- **:8090** now serves the `--cargo-profile web` build of 860b528 (26.8 MB wasm), built in `../artificers-play-build`.
 - **QA3 merged a382087** (Gemini Neon, `docs/playtest/qa-report-3.md`): gate PASS (3/3 complete, 0 crashes,
   violations, softlocks; replay ok; the online `sp join` match is byte-identical host vs joiner). N1–N12, `danger`
   and Wet/Oiled are all verified. "Dramatically better than round 2." New: **R1 major** (`move_to ok` while
@@ -688,7 +681,7 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   the observation's blast radius comes from `sim::wand_blast_radius` (contract, read-only); strict move_to
   tolerance; sky-exit/expiry/arc lines; true fall apex; `sp host|join --help`. SIM_VERSION stays 10.
   Brief obs ~543 tokens.
-- **Open-sourced 2026-12-12:** `MIT OR Apache-2.0` at https://github.com/intendednull/brimstroke. The Concierge's agent
+- **Open-sourced 2026-12-12:** `MIT OR Apache-2.0` at the original repository. The Concierge's agent
   `794fffb2` made the single authorized push (by URL; **no git remote, further pushes forbidden**). Its history scan
   (gitleaks + trufflehog) is clean, all deps are permissive, the fonts are OFL. Remaining (AGENTS rule 10): keep
   licences tracked for new assets and the music model.

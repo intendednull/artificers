@@ -99,7 +99,7 @@ rebindable.
 
 ### 2.1 Storage
 
-`localStorage` key `runebreak.keys.v1`, JSON, at most 8 KiB. Device-local: never in a profile, a
+`localStorage` key `artificers.keys.v1`, JSON, at most 8 KiB. Device-local: never in a profile, a
 bundle or cloud save.
 
 ```json

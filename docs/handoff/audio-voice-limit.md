@@ -35,7 +35,7 @@ Resolves both operator P0 audio reports in one cohesive pass:
    - Preserved all existing patch and event names 100% intact for the upcoming SFX lab bank and
      kept `Audio-Polish` streamed ACE Music suppression intact.
 
-3. **5 Independent Audio Buses (`Master`, `Music`, `Ambience`, `Sfx`, `Ui`) & `runebreak.audio.v1`:**
+3. **5 Independent Audio Buses (`Master`, `Music`, `Ambience`, `Sfx`, `Ui`) & `artificers.audio.v1`:**
    - Fixed the WebAudio bus routing bug at `crates/client/src/audio.js:349` where
      `musicGain.connect(bus.Ambience.gain)` caused turning down the Ambience slider to also turn
      down ACE Music.
@@ -52,7 +52,7 @@ Resolves both operator P0 audio reports in one cohesive pass:
      `docs/ui-and-audio-spec.md`), laid out in a 2-column grid on `CompactTouch` (`844×390` &
      `800×360`) with zero clipping or overlap.
    - Persisted all 6 audio settings (`master`, `music`, `ambience`, `sfx`, `ui`, `muted`) to
-     device-local `localStorage` under `runebreak.audio.v1` (never synced in profiles; tolerant
+     device-local `localStorage` under `artificers.audio.v1` (never synced in profiles; tolerant
      dependency-free JSON parser in `crates/ui/src/docs.rs` + `crates/client/src/shell.rs`).
 
 4. **Root Cause & Fix of the "Intermittent Weird Ambient Sound":**
@@ -83,7 +83,7 @@ Resolves both operator P0 audio reports in one cohesive pass:
 ## Verification
 
 Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)` (from `flake.nix`).
-All checks executed with `RUNEBREAK_NO_AUDIO=1` and `--mute-audio` on commit `56740fe` (this doc-only commit updates the Verification section below):
+All checks executed with `ARTIFICERS_NO_AUDIO=1` and `--mute-audio` on commit `56740fe` (this doc-only commit updates the Verification section below):
 
 1. **Full CI (`scripts/ci.sh`):**
    - `cargo fmt --all --check`, `check-deps: ok (10 crates)`, `check-wasm-bindgen: ok`

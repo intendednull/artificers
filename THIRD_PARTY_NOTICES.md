@@ -1,11 +1,11 @@
-# Third-Party Notices — Runebreak
+# Third-Party Notices — Artificers
 
 > Generated deterministically by `scripts/license-audit.sh --generate`. Do not edit by hand;
 > verify with `scripts/license-audit.sh --check`.
 
 ## 1. Project License
 
-Runebreak source code and first-party content are dual-licensed under either of:
+Artificers source code and first-party content are dual-licensed under either of:
 
 - **MIT License** ([`LICENSE-MIT`](LICENSE-MIT))
 - **Apache License, Version 2.0** ([`LICENSE-APACHE`](LICENSE-APACHE))
@@ -64,7 +64,7 @@ not the project code license above.
 
 ### 2.3 First-Party Assets (Project License: `MIT OR Apache-2.0`)
 
-The following bundled assets are original first-party works authored for Runebreak and covered by
+The following bundled assets are original first-party works authored for Artificers and covered by
 the project license (`MIT OR Apache-2.0`):
 
 - `content/levels/*.png` — first-party arena material-palette maps (starter and terrain arenas).

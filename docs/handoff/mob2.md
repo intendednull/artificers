@@ -49,8 +49,8 @@ Mob-2 registers and maintains the following Bevy resources in `crate::ui_view` (
   }
   ```
   - Clamped to `0.0..=64.0` CSS px and applied as inner padding on `UiRoot` in `CompactTouch`.
-  - Mob-1 writes `SafeAreaInsets` from CSS `env(safe-area-inset-*)` on wasm; QA can override it via `window.__brimstroke_ui.cmd({ safe_area: { top, right, bottom, left } })`.
-  - Exposed in `window.__brimstroke_ui.view().safe_area`.
+  - Mob-1 writes `SafeAreaInsets` from CSS `env(safe-area-inset-*)` on wasm; QA can override it via `window.__artificers_ui.cmd({ safe_area: { top, right, bottom, left } })`.
+  - Exposed in `window.__artificers_ui.view().safe_area`.
 
 - **`TextInputRect` / `TextInputRects`** (`crates/client/src/ui_view/core.rs`):
   ```rust
@@ -67,7 +67,7 @@ Mob-2 registers and maintains the following Bevy resources in `crate::ui_view` (
   pub struct TextInputRects(pub Vec<TextInputRect>);
   ```
   - Populated every frame in `PostUpdate` (`measure`) with all visible, enabled `Role::TextInput` rectangles in viewport CSS px, clipped to scroll containers (`ScrollClip`).
-  - Also exposed in `window.__brimstroke_ui.view().text_inputs` so Mob-1's JS capture-phase `pointerup` listener can hit-test and focus `#brimstroke-kb-input` synchronously inside the user gesture (mobile spec §7.4).
+  - Also exposed in `window.__artificers_ui.view().text_inputs` so Mob-1's JS capture-phase `pointerup` listener can hit-test and focus `#artificers-kb-input` synchronously inside the user gesture (mobile spec §7.4).
 
 - **`?layout=` query param & layout detection** (`crates/client/src/ui_view/mod.rs`):
   - `parse_layout_query` accepts `?layout=compact_touch` and `?layout=desktop`.
@@ -105,8 +105,8 @@ Captured on the final polished build (`02`–`11` reviewed by Neon):
 **Neon visual verdict:** **STRONG VISUAL GO** across all 10 shots, zero must-fixes.
 
 **Pending Mob-1 (marked `PENDING (Mob-1)` in `scripts/ui-walk.mjs`, not faked):**
-- `01-portrait-gate` (`#brimstroke-portrait-gate` DOM overlay)
-- `12-dom-keyboard-proxy` (`#brimstroke-kb-bar` DOM keyboard bar)
+- `01-portrait-gate` (`#artificers-portrait-gate` DOM overlay)
+- `12-dom-keyboard-proxy` (`#artificers-kb-bar` DOM keyboard bar)
 - Real multi-touch `Input.dispatchTouchEvent` slingshot aim, pinch-zoom, and touch-hold dispatch through `ui_view/input.rs`
 
 ---
@@ -150,7 +150,7 @@ Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)` (from flake).
 - **Mob-3's Host-P2P warning** (`lifecycle::p2p_compact_warning(layout)`) shows in compact `modal.lobby_create`,
   `modal.p2p_host` and `modal.p2p_join`.
 - **Mob-1 checks un-pended** in `scripts/ui-walk.mjs --mobile`: real `Input.dispatchTouchEvent`, portrait gate
-  (390×844 → landscape), `#brimstroke-kb-bar` code-input sync, live Quick Duel hold-move, slingshot cancel/cast,
+  (390×844 → landscape), `#artificers-kb-bar` code-input sync, live Quick Duel hold-move, slingshot cancel/cast,
   2-finger pinch ("Mobile DOM & Multi-Touch Real Checks").
 - **Gate on the merged tree (local):** CI all green; walk A–F 337/337; `--mobile` 844×390 and 800×360 255/255 with
   the real checks; `--relay`; `--e2e` (WS drop + 60 s away + context-loss reload, identical hash); `--p2p` (real

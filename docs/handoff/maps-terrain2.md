@@ -92,7 +92,7 @@ Recorded on pinned flake toolchain **`rustc 1.97.1 (8bab26f4f 2026-07-14)`** (`S
    - `crates ok (643/643 Cargo.lock crates: 641 permissive, 2 permissive-OR-copyleft, 0 missing, 0 forbidden)`
    - `assets ok (2 repo fonts + 1 embedded Bevy FiraMono, 19 music tracks)` · `THIRD_PARTY_NOTICES.md ok (0 drift)`
    - `hygiene ok (0 local paths, 0 unexpected PNGs, 0 private IPs, 0 runtime stale domains)`
-3. **Headless CI Gate (`CI_HEADLESS=1 CI_JOBS=3 RUNEBREAK_NO_AUDIO=1 nix develop .#headless -c scripts/ci.sh`):** **`=== ci: all green`**
+3. **Headless CI Gate (`CI_HEADLESS=1 CI_JOBS=3 ARTIFICERS_NO_AUDIO=1 nix develop .#headless -c scripts/ci.sh`):** **`=== ci: all green`**
    - `cargo fmt --all --check`, `scripts/check-deps.sh` (`ok (10 crates)`), `scripts/license-audit.sh --check`: PASS
    - `clippy -D warnings` (headless crates, `harness`/`net --all-features`, `net --target wasm32-unknown-unknown`): PASS
    - Headless crates nextest: **604/604 passed** (7 slow, 6 skipped) · Doctests: PASS · `net --features wss`: **40/40 passed** (1 skipped) · `harness --features online` (`join_e2e`): **3/3 passed**

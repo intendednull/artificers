@@ -75,10 +75,10 @@ Branch `q4f-fixes` (from `main` `20778fd`). Single `SIM_VERSION` bump **11 → 1
 `rustc 1.97.1 (8bab26f4f 2026-07-14)`:
 
 - Re-recorded golden corpus once:
-  `CARGO_TARGET_DIR=$HOME/.cache/spellpaint-target/q4f $CARGO_TARGET_DIR/debug/sp replay record-corpus tests/replays`
+  `CARGO_TARGET_DIR=$HOME/.cache/artificers-target/q4f $CARGO_TARGET_DIR/debug/sp replay record-corpus tests/replays`
   → recorded `tests/replays/ignis_v_volta_apothecary.json`, `tests/replays/vial_v_ignis_gallows.json`, `tests/replays/volta_v_vial_v_ignis_apothecary.json`.
 - Full headless CI:
-  `CARGO_TARGET_DIR=$HOME/.cache/spellpaint-target/q4f CI_HEADLESS=1 CI_JOBS=3 nice -n 10 scripts/ci.sh`
+  `CARGO_TARGET_DIR=$HOME/.cache/artificers-target/q4f CI_HEADLESS=1 CI_JOBS=3 nice -n 10 scripts/ci.sh`
   → **`=== ci: all green`** (fmt, `check-deps: ok (10 crates)`, clippy `-D warnings` on all headless crates + `--all-features` + `net` on `wasm32`, all headless nextest + doctests + `net --features wss` + `join_e2e`, INV-2 native vs `wasm32-wasip1` identical on seeds 1/7/42 and all 3 golden replays:
   - `tests/replays/ignis_v_volta_apothecary.json`: `82 samples identical, final 4920 afa41856cf84fe52`
   - `tests/replays/vial_v_ignis_gallows.json`: `100 samples identical, final 6000 991fe820c90694ee`

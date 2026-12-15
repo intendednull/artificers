@@ -1,6 +1,6 @@
-# Prof-1-pure handoff: Portable `.runebreak` Profile & Share Bundle Codec
+# Prof-1-pure handoff: Portable `.artificers` Profile & Share Bundle Codec
 
-Branch `prof1-pure` (branched from `sb0-contract`). Implements the pure, I/O-free `.runebreak` profile & share-bundle codec, untrusted validation, and deterministic merge under `crates/content/src/profile/` per `docs/handoff/profiles-spec.md` (§1–§4, §6.1, §10.1–§10.2) and `docs/handoff/artificer-spec.md` (§12).
+Branch `prof1-pure` (branched from `sb0-contract`). Implements the pure, I/O-free `.artificers` profile & share-bundle codec, untrusted validation, and deterministic merge under `crates/content/src/profile/` per `docs/handoff/profiles-spec.md` (§1–§4, §6.1, §10.1–§10.2) and `docs/handoff/artificer-spec.md` (§12).
 
 Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)`.
 
@@ -27,7 +27,7 @@ No other crates, `Cargo.toml`, `Cargo.lock`, or parallel-owned `crates/content/s
 3. **Notes for `Prof-1` storage & UI unit (`crates/ui` / `crates/client`):**
    - `SyncedSettings` lives in `content::profile::SyncedSettings` so `content::profile::decode` can validate field key `2` without depending on `ui`; `crates/ui/src/docs.rs` can re-export `content::profile::SyncedSettings` directly when splitting `Settings`.
    - `merge`, `merge_with_mode(..., MergeMode::FileImport, ...)`, and `import_bundle` are already implemented and tested in `content::profile` (ready for `ui::profile` to re-export or wrap directly, keeping `Prof-1` UI/storage wiring thin).
-   - `PROFILE_HASH_DOMAIN` (`"runebreak-profile-v1"`) is exported for `Prof-2`'s `SHA-256("runebreak-profile-v1" || 0x00 || key_bytes)` object id derivation.
+   - `PROFILE_HASH_DOMAIN` (`"artificers-profile-v1"`) is exported for `Prof-2`'s `SHA-256("artificers-profile-v1" || 0x00 || key_bytes)` object id derivation.
    - `decode` returns `(Decoded, ImportReport)`; callers must explicitly require `Decoded::Profile` (for browser store / profile file / cloud sync) or `Decoded::Bundle` (for `#share=`, `#s=`, shared file, party shelf, and `POST /api/share`). For `Share-3` relay uploads (§10.3), require `Decoded::Bundle(_)` with `report.skipped.is_empty() && report.cleared_provenance.is_empty()`.
 
 ## Verification

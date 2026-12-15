@@ -83,5 +83,5 @@ brief ~533 tokens (target 800), standard ~1 767 (3 500), full ~4 186 (8 000).
 4. `aim.solve` / assist levels, rules primer, `sp serve --stdio`, batch runner, transcripts: E2.
 5. `sp run` uses a local echo sequencer, not `RoomCore`; `net::Session` over Loopback (F2) would
    exercise the deadline/forfeit path too.
-6. Browser bridge (`window.__brimstroke_game`) is the client's (D/C track): it can call
+6. Browser bridge (`window.__artificers_game`) is the client's (D/C track): it can call
    `observe`, `TurnPlan::from_json`, `Controller` directly.
