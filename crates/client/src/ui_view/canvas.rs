@@ -53,8 +53,7 @@ impl CanvasImages {
         theme: &Theme,
         images: &mut Assets<Image>,
     ) -> bool {
-        let mut created =
-            self.arena.update(model, theme, images) | self.shelf.update(model, snap, theme, images);
+        let mut created = self.shelf.update(model, snap, theme, images);
         let has = |id: &str| snap.nodes.keys().any(|k| k.as_str() == id);
         if has("canvas.canvas.level") {
             let doc = model.level_doc();

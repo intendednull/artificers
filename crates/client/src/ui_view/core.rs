@@ -70,6 +70,8 @@ fn build_shell(mode: Mode, relay_up: bool, storage: ClientStorage) -> Shell {
         }
     }
     s.boot();
+    #[cfg(target_arch = "wasm32")]
+    s.model.set_session_only(s.storage.session_only());
     s
 }
 use ui::walk::{self, Coverage, Expect};
@@ -451,8 +453,13 @@ impl Core {
     /// Time passes.
     pub fn tick(&mut self, dt_ms: u32) {
         #[cfg(target_arch = "wasm32")]
-        if let Some(action) = self.shell.storage.poll_profile() {
-            self.act(action);
+        {
+            if let Some(action) = self.shell.storage.poll_profile() {
+                self.act(action);
+            }
+            self.shell
+                .model
+                .set_session_only(self.shell.storage.session_only());
         }
         // A local match or Trial Lab holds still while the pause menu (or any modal, or
         // Spellcraft opened from Trial Lab) is open.

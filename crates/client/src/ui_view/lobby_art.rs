@@ -11,7 +11,8 @@ pub(super) const HEIGHT: usize = 270;
 
 #[derive(Default)]
 pub(super) struct Preview {
-    key: Option<sim::BlobHash>,
+    key: Option<(sim::BlobHash, bool)>,
+    pub size: Option<(u16, u16)>,
     pub image: Option<Handle<Image>>,
     pub spawns: usize,
 }
@@ -20,6 +21,7 @@ impl Preview {
     pub fn update(
         &mut self,
         model: &ui::UiModel,
+        received: Option<(sim::BlobHash, &LevelDoc)>,
         theme: &Theme,
         images: &mut Assets<Image>,
     ) -> bool {
@@ -27,11 +29,14 @@ impl Preview {
             return false;
         }
         let hash = model.room().and_then(|r| r.lobby.level);
-        if self.key == hash {
+        let matching = received.filter(|(h, _)| Some(*h) == hash).map(|(_, d)| d);
+        let key = hash.map(|h| (h, matching.is_some()));
+        if self.key == key {
             return false;
         }
-        self.key = hash;
-        let Some(doc) = hash.and_then(|h| model.level_doc_by_hash(h)) else {
+        self.key = key;
+        self.size = None;
+        let Some(doc) = matching.or_else(|| hash.and_then(|h| model.level_doc_by_hash(h))) else {
             // A remote map can have the same name as a local one. Never
             // display the last room's picture while a new map is syncing.
             self.image = None;
@@ -50,6 +55,7 @@ impl Preview {
             self.spawns = 0;
             return true;
         };
+        self.size = Some((doc.w, doc.h));
         self.spawns = doc.spawns.len();
         super::canvas::put(&mut self.image, images, WIDTH as u32, HEIGHT as u32, px);
         true
@@ -249,8 +255,11 @@ mod tests {
                 id: ids::SELECT_LOBBY_MAP.id(),
                 option: label.clone(),
             });
-            assert!(preview.update(&sh.model, &theme, &mut images), "{label}");
-            assert!(!preview.update(&sh.model, &theme, &mut images));
+            assert!(
+                preview.update(&sh.model, None, &theme, &mut images),
+                "{label}"
+            );
+            assert!(!preview.update(&sh.model, None, &theme, &mut images));
             assert_eq!(preview.spawns, doc.spawns.len(), "{label}");
             assert_eq!(images.len(), before + 1);
             if let Some(folder) = &folder {
@@ -265,9 +274,32 @@ mod tests {
         let mut lobby = sh.model.room().unwrap().lobby.clone();
         lobby.level = Some(sim::BlobHash(8));
         sh.act(UiAction::LobbyChanged(Box::new(lobby)));
-        assert!(preview.update(&sh.model, &theme, &mut images));
+        assert!(preview.update(&sh.model, None, &theme, &mut images));
         assert!(preview.image.is_none());
         assert_eq!(preview.spawns, 0);
+        assert_eq!(preview.size, None);
+        let doc = &cat.arenas[1].1;
+        assert!(!preview.update(
+            &sh.model,
+            Some((sim::BlobHash(9), doc)),
+            &theme,
+            &mut images
+        ));
+        assert!(preview.image.is_none());
+        assert!(preview.update(
+            &sh.model,
+            Some((sim::BlobHash(8), doc)),
+            &theme,
+            &mut images
+        ));
+        assert_eq!(preview.size, Some((doc.w, doc.h)));
+        assert!(preview.image.is_some());
+        assert!(!preview.update(
+            &sh.model,
+            Some((sim::BlobHash(8), doc)),
+            &theme,
+            &mut images
+        ));
     }
 
     #[test]
@@ -334,6 +366,9 @@ pub(super) struct Shelf {
     images: Vec<Handle<Image>>,
 }
 impl Shelf {
+    pub fn dimensions(&self, index: usize) -> Option<(u16, u16)> {
+        self.docs.get(index).map(|doc| (doc.w, doc.h))
+    }
     pub fn get(&self, i: usize) -> Option<&Handle<Image>> {
         self.images.get(i)
     }
@@ -346,6 +381,7 @@ impl Shelf {
     ) -> bool {
         if !snap.nodes.contains_key(&ui::ids::MODAL_CANVAS_REPLACE.id())
             && !snap.nodes.contains_key(&ui::ids::MODAL_CANVAS_LIBRARY.id())
+            && !snap.nodes.contains_key(&ui::ids::MODAL_CANVAS_SIZE.id())
         {
             self.docs.clear();
             self.images.clear();

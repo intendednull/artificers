@@ -528,3 +528,30 @@ fn all_six_map_sizes_keep_sim_invariants_under_combat() {
         assert!(casts > 0, "{label}: expected at least one cast during run");
     }
 }
+
+#[test]
+fn player_suggestion_uses_the_narrower_of_area_and_width() {
+    use content::level::suggested_players;
+    for (w, h, suits) in [
+        (512, 288, (2, 4)),
+        (768, 432, (4, 8)),
+        (1024, 576, (7, 14)),
+        (256, 512, (2, 3)),
+        (256, 576, (2, 4)),
+        (1024, 256, (3, 6)),
+        (256, 160, (2, 2)),
+        (0, 0, (2, 2)),
+        (u16::MAX, u16::MAX, (127, 254)),
+    ] {
+        assert_eq!(suggested_players(w, h), suits, "{w}×{h}");
+    }
+    for w in (256..=1024).step_by(32) {
+        for h in (160..=576).step_by(32) {
+            if content::validate_map_dimensions(w, h).is_ok() {
+                let (min, max) = suggested_players(w, h);
+                assert!(2 <= min && min <= max && max <= 14);
+                assert!(u16::from(max) * 64 <= w);
+            }
+        }
+    }
+}

@@ -7,6 +7,7 @@
 
 mod combos;
 mod lobby;
+mod map_size;
 mod map_slots;
 mod pocket;
 mod touch_canvas;
@@ -74,6 +75,8 @@ pub enum Part {
     /// `label: value` in one text.
     LabelValue,
     Error,
+    /// Touch editor caption with the tool and grid readings on separate lines.
+    CanvasStatus,
     /// Meter fill width, from a `"a / b"` value.
     MeterFill,
     /// Match HUD top-pill retreat countdown fill width (live-updated from `HudFacts`).
@@ -315,6 +318,9 @@ pub fn structure_key(
                     | "panel.lobby.arena"
                     | "readout.lobby.opening"
                     | "badge.canvas.validator"
+                    | "readout.canvas.dimensions"
+                    | "err.canvas.dimensions"
+                    | "btn.canvas.resize"
             )
             || id.as_str().starts_with("btn.canvas.library.")
             || id.as_str().starts_with("btn.canvas.replace.slot.")
@@ -322,6 +328,10 @@ pub fn structure_key(
             || id.as_str().starts_with("btn.lobby.team.")
         {
             let _ = write!(k, "={:?}{}", n.value, n.label);
+        } else if id.as_str() == "canvas.canvas.level" {
+            // Custom maps can change aspect ratio without changing the tool.
+            // Only the label carries dimensions. The live readout changes every tick.
+            k.push_str(&n.label);
         } else if id.as_str().starts_with("hud.artificer.") && id.as_str().ends_with(".hp") {
             k.push_str(&n.label);
         } else if id.as_str() == "hud.net.transport" {
@@ -4917,6 +4927,10 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
         LAYER_MODAL,
     ))
     .with_children(|scrim| {
+        if modal == &ui::ids::MODAL_CANVAS_SIZE.id() {
+            map_size::render(scrim, ctx, snap);
+            return;
+        }
         if modal == &ui::ids::MODAL_CANVAS_REPLACE.id()
             || modal == &ui::ids::MODAL_CANVAS_LIBRARY.id()
         {
@@ -6737,13 +6751,16 @@ fn text_input<'a>(
         outer.insert(BaseBorder::all(border));
         return outer;
     }
-    let map_name = id.as_str() == "input.canvas.name";
+    let map_field = matches!(
+        id.as_str(),
+        "input.canvas.name" | "input.canvas.width" | "input.canvas.height"
+    );
     let mut outer = labelled(p, ctx, n);
     outer.with_children(|c| {
         c.spawn((
             Node {
-                min_width: Val::Px(if map_name { 0. } else { 220.0 }),
-                max_width: if map_name {
+                min_width: Val::Px(if map_field { 0. } else { 220.0 }),
+                max_width: if map_field {
                     Val::Percent(100.)
                 } else {
                     Val::Auto
@@ -6762,20 +6779,20 @@ fn text_input<'a>(
                 Text::new(shown),
                 if code_font {
                     t.mono_font(15.0)
-                } else if map_name {
+                } else if map_field {
                     t.body_font_px(13.)
                 } else {
                     t.body_font(1.0)
                 },
                 Node {
-                    max_width: if map_name {
+                    max_width: if map_field {
                         Val::Percent(100.)
                     } else {
                         Val::Auto
                     },
                     ..default()
                 },
-                if map_name {
+                if map_field {
                     TextLayout::linebreak(bevy::text::LineBreak::AnyCharacter)
                 } else {
                     TextLayout::default()
@@ -7564,6 +7581,8 @@ fn readout<'a>(
         t.cyan
     } else if n.role == Role::Badge {
         status_color(t, id, n)
+    } else if is_profile && n.selected {
+        t.amber
     } else if is_profile {
         t.ash
     } else {
@@ -7584,6 +7603,8 @@ fn readout<'a>(
         t.crimson
     } else if is_your_turn_callout {
         local_color
+    } else if is_profile && n.selected {
+        t.amber
     } else if is_profile {
         t.ink_border
     } else if badge {
@@ -7802,6 +7823,7 @@ pub fn refresh(
                 }
             }
             Part::Value => value_text(&b.id, n),
+            Part::CanvasStatus => touch_canvas::status(n),
             Part::LabelValue => match (&n.value, n.role) {
                 (Some(v), Role::Canvas) => format!("{} · {v}", n.label),
                 (Some(v), Role::Meter) => format!("{}: {v}", n.label),

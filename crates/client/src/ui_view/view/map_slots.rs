@@ -59,7 +59,12 @@ pub(super) fn render(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &Ui
                         ..default()
                     })
                     .with_children(|top| {
-                        for key in [TAB_CANVAS_ARENAS, TAB_CANVAS_SAVED, BTN_CANVAS_LIBRARY_NEW] {
+                        for key in [
+                            TAB_CANVAS_ARENAS,
+                            TAB_CANVAS_SAVED,
+                            BTN_CANVAS_LIBRARY_NEW,
+                            BTN_CANVAS_RESIZE,
+                        ] {
                             let id = key.id();
                             widget(top, ctx, &id, &snap.nodes[&id], Some(LAYER_MODAL));
                         }

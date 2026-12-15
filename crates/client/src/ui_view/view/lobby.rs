@@ -176,15 +176,47 @@ pub(super) fn map(
     let art = &ctx.canvases.arena;
     let viewport = ctx.usable_viewport();
     let compact = ctx.compact();
+    let hint = art.size.map(|(w, h)| {
+        let tier = content::MapSizeTier::of_dims(w, h);
+        let (min, max) = content::level::suggested_players(w, h);
+        let range = if min == max {
+            min.to_string()
+        } else {
+            format!("{min}–{max}")
+        };
+        let warning = match content::MobileMapAdvisory::of_dims(w, h) {
+            content::MobileMapAdvisory::None => None,
+            content::MobileMapAdvisory::Soft => Some("Floods can slow phones"),
+            content::MobileMapAdvisory::Strong => Some("Heavy on phones"),
+        };
+        let detail = format!(
+            "{} {w}×{h} · {} spawns · Suits {range}",
+            tier.short_label(),
+            art.spawns
+        );
+        let note = warning.map(|warning| {
+            if max > proto::MAX_SEATS {
+                format!("{warning} · Room limit {}", proto::MAX_SEATS)
+            } else {
+                warning.into()
+            }
+        });
+        (detail, note)
+    });
+    let extra = if hint.as_ref().is_some_and(|(_, s)| s.is_some()) {
+        20.
+    } else {
+        0.
+    };
     let (w, h) = if compact {
         (
             (viewport.x * 0.355 - 16.).min(350.),
-            (viewport.y - 238.).max(54.),
+            (viewport.y - 240. - extra).max(50.),
         )
     } else {
         (
             (viewport.x * 0.34 - 28.).min(568.),
-            (viewport.y * 0.68 - 189.).max(76.),
+            (viewport.y * 0.68 - 189. - extra).max(76.),
         )
     };
     let width = w.min(h * 16. / 9.).max(40.).floor();
@@ -213,13 +245,18 @@ pub(super) fn map(
                 ImageNode::new(image.clone()),
                 BorderColor::all(t.ink_border),
             ));
-            text(
-                col,
-                t,
-                format!("{} spawn points", art.spawns),
-                if compact { 11. } else { 14. },
-                t.brass_bright,
-            );
+            if let Some((detail, note)) = hint {
+                text(
+                    col,
+                    t,
+                    detail,
+                    if compact { 12. } else { 14. },
+                    t.brass_bright,
+                );
+                if let Some(note) = note {
+                    text(col, t, note, if compact { 12. } else { 14. }, t.amber);
+                }
+            }
         } else {
             text(
                 col,

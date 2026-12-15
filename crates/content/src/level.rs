@@ -155,6 +155,16 @@ impl MapSizeTier {
     }
 }
 
+/// Suggested players for the shape (seats-and-keys §1.4). One player
+/// per 288×144 cells, rounded, with at least 64 pixels of horizontal room.
+/// This is map guidance only. It does not change room capacity or Start.
+pub fn suggested_players(w: u16, h: u16) -> (u8, u8) {
+    let area = (map_cells(w, h) + 20_736) / 41_472;
+    let width = u32::from(w) / 64;
+    let high = area.min(width).clamp(2, 254) as u8;
+    (high.div_ceil(2).max(2), high)
+}
+
 /// Non-blocking mobile performance advisory derived from a map's cell count (`Map-0`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

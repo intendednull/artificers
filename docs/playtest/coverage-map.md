@@ -9,6 +9,9 @@ Owner: PM; every QA unit updates it in its report commit. State as of main `34a8
 
 | Area | Covered by | Notes |
 | :--- | :--- | :--- |
+| Browser session warning | Profile model tests and `--profile` | A refused store advertises temporary mode before the first edit. Title and all three workshop entry points are checked. On a successful reload the badge clears and the last good copy is intact. |
+| Guest map storage | `custom_canvas_sizes_survive_profile_save_and_reload` | Six different map shapes, including both aspect extremes, reloaded byte-for-byte after profile encoding. A temporary browser session must be tested separately. |
+| Map dimensions and lobby scale | Content `map_sizes`, UI size tests, D and Y, `lobby_preview_uses_the_validated_map_and_never_a_matching_name` | Presets and custom bounds, clipping, floor, confirmation and Undo, late map arrival, wrong hash, suggested players and phone hints. Browser checks enforce 1:2 and 4:1 display ratios on both layouts. |
 | Map code round trips | Canvas and LevelDoc tests plus D, Y, MM-2, `--map-slots` | Read earlier exports, write the current level format, maximum-size grid, misplaced and missing cells, unknown material, oversize paste, placeholder spawns, invalid grid alignment and no draft change on rejection. |
 | World Canvas on a phone | Suite Y, G, real gallery, touch model tests | Opt-in editing, validation, tools, materials, stamps, environment, test and reset, slot selection and undo across opened maps. |
 | Map gallery | Suites D and H, real gallery and `--map-slots`, `every_real_arena_has_a_valid_editable_copy_with_a_fresh_destination` | All ten real arenas validate and keep their pixels and spawns across save and reload. Eight saved slots, rename, copy without overwrite, blank, cancelled selection, stale tile and Undo across documents. |

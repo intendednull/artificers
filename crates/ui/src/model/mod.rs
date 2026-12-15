@@ -120,6 +120,7 @@ pub enum Modal {
     Anvil,
     CanvasReplace,
     CanvasLibrary,
+    CanvasSize,
 }
 
 impl Modal {
@@ -140,6 +141,7 @@ impl Modal {
             Modal::Anvil => ids::MODAL_ANVIL,
             Modal::CanvasReplace => ids::MODAL_CANVAS_REPLACE,
             Modal::CanvasLibrary => ids::MODAL_CANVAS_LIBRARY,
+            Modal::CanvasSize => ids::MODAL_CANVAS_SIZE,
         }
     }
 
@@ -161,6 +163,7 @@ impl Modal {
             Modal::Anvil => ids::BTN_ANVIL_CANCEL,
             Modal::CanvasReplace => ids::BTN_CANVAS_REPLACE_CANCEL,
             Modal::CanvasLibrary => ids::BTN_CANVAS_LIBRARY_CANCEL,
+            Modal::CanvasSize => ids::BTN_CANVAS_SIZE_CANCEL,
         }
     }
 }
@@ -650,6 +653,17 @@ impl UiModel {
         };
         let mut out = out;
         if self.screen != screen_before {
+            if self.profile.session_only
+                && matches!(
+                    self.screen,
+                    Screen::WorldCanvas | Screen::PixelWardrobe | Screen::Spellcraft
+                )
+            {
+                self.toast(
+                    ids::TOAST_PROFILE_NOTICE,
+                    "Session only · Back up in Settings / Profile",
+                );
+            }
             out.extend(self.party_on_screen_changed());
         }
         // Clear previous match's Cast Log when a fresh match starts (§2).
@@ -885,6 +899,7 @@ impl UiModel {
             Some(Modal::Anvil) => return self.anvil_click(id),
             Some(Modal::CanvasReplace) => return self.canvas_replace_click(id),
             Some(Modal::CanvasLibrary) => return self.canvas_library_click(id),
+            Some(Modal::CanvasSize) => return self.canvas_size_click(id),
             None => {}
         }
         if s.starts_with("btn.party.") || s.starts_with("toggle.party.") {
@@ -1006,6 +1021,7 @@ impl UiModel {
             "input.profile.display_name" => self.profile.edit(text),
             "input.craft.book_name" => self.forge_rename(text),
             "input.canvas.name" => self.rename_canvas(text),
+            "input.canvas.width" | "input.canvas.height" => self.type_canvas_size(id, text),
             "input.wardrobe.hex" | "input.wardrobe.epitaph" => self.wardrobe_type(id, text),
             s if s.starts_with("input.party.") => self.party_type(id, text),
             "input.anvil.hex" => self.anvil_type(id, text),
@@ -1736,6 +1752,7 @@ impl UiModel {
                     Modal::Anvil => self.view_anvil(&mut v),
                     Modal::CanvasReplace => self.view_canvas_replace(&mut v),
                     Modal::CanvasLibrary => self.view_canvas_library(&mut v),
+                    Modal::CanvasSize => self.view_canvas_size(&mut v),
                 }
             }
         }
@@ -1844,17 +1861,24 @@ impl UiModel {
             v.put(id, UiNode::new(Role::Button, label));
         }
         v.put(ids::BTN_GLOBAL_MUTE, self.mute_node());
-        v.put(
-            ids::BADGE_TITLE_PROFILE_PREVIEW,
+        let badge = if self.profile.session_only {
+            UiNode::new(Role::Readout, "Session only")
+                .val("Session only · Settings / Profile")
+                .tip("Changes stay in this tab. Download a backup before closing or reloading.")
+                .sel(true)
+        } else {
             UiNode::new(Role::Readout, self.profile_name.clone())
                 .tip("Open Profile to change your name or back up creations.")
-                .on(self.layout == crate::LayoutMode::Desktop)
                 .val(format!(
                     "{} · {} · v{}",
                     self.profile_name,
                     self.books[0].name,
                     env!("CARGO_PKG_VERSION")
-                )),
+                ))
+        };
+        v.put(
+            ids::BADGE_TITLE_PROFILE_PREVIEW,
+            badge.on(self.layout == crate::LayoutMode::Desktop),
         );
     }
 
@@ -2152,6 +2176,7 @@ fn modal_label(m: Modal) -> &'static str {
         Modal::Anvil => "Item Anvil — 16×16 Painter",
         Modal::CanvasReplace => "All eight map slots are full",
         Modal::CanvasLibrary => "Maps",
+        Modal::CanvasSize => "Map size",
     }
 }
 
