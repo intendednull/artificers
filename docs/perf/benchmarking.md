@@ -36,8 +36,10 @@ Rules for all benchmarks:
 | :--- | :--- | :--- |
 | `artificers-cli bench` | Sim tick time for synthetic arenas | Now supports `churn`, `flood`, `liquids`, `fire`, `blast`, `spells`, `volley`, sizes `S`/`M`/`L`/`XS`/`WIDE`/`TALL`/`WxH`, and `--json`. |
 | `scripts/perf-bench.mjs` | Multi-run native + WASM sim benchmarking, statistics, A/B comparison | New; wraps the CLI above. |
-| `scripts/perf-client.mjs` | Client CPU costs: cell upload packing and MatchView sync | New; wraps the ignored client tests below. |
+| `scripts/perf-client.mjs` | Client CPU costs (upload packing, MatchView sync) and lockstep/net paths (`--tests net`) | Wraps the ignored tests below; emits the same schema as `perf-bench`. |
 | `crates/client` ignored tests | `time_cell_pack` (upload packing), `time_match_sync` (sim → client copy) | Run with `cargo test -p client --locked <name> -- --ignored --nocapture` in the full flake. |
+| `crates/harness` ignored `time_net_paths` | Golden-replay tick, periodic `state_hash`, `snapshot`, `restore` | `cargo test -p harness --locked --lib time_net_paths -- --ignored --nocapture`; `perf-client --tests net`. |
+| `docs/perf/coverage.md` | Coverage matrix: what scenarios/gates exercise vs gaps | Update it when adding scenarios/features. |
 | Native headless client `--bench` | Frame time, sim/ticks, pack/write/upload stats per scene | `cargo run -p client -- --headless --bench --secs 3 --no-audio`; uses the offscreen renderer. |
 | `scripts/web-bench.mjs --query 'bench=1'` | Browser frame benchmark (`BENCH` lines, `BENCH DONE`) | Trunk `dist/` build, headless Chromium + SwiftShader; see script header. |
 | `scripts/perf-chaos.mjs` | Browser chaos profile: frame percentiles, draw counts, uniform uploads, WASM heap, F9 inspector report | Most realistic end-to-end browser load; SwiftShader deltas only. |
@@ -60,6 +62,12 @@ six-seat open Sandbox (respawns, no win condition) with scripted deterministic c
 | `blast` | Powder-keg blocks on wood shelves, scattered igniters | Gunpowder chain explosions, crater carving, halo ignition. |
 | `spells` | Six seats, shipped spellbooks, scripted casts on normal live cooldowns | Projectiles, standard spells and Ultimates, terrain changes, CA reacting. |
 | `volley` | Six seats, `NoCooldowns(true)`, one scripted cast per tick cycling all 7 slots | Many simultaneous projectiles and large Ultimate effects up to the body cap; effects queue pressure. |
+| `react` | Every shipped material/reaction family mixed above the terrain | Acid corrosion, lava/water, ice/snow, gas flash, slime+flux/electricity, brimstone/water, sand/lava, conduction, gunpowder chains. |
+| `paint` | Six Geoclast seats sending scripted `CastStroke` polylines | Runic Painter / Worldforge Citadel paint/pen path, overlapping Fill discs. |
+| `dig` | Six Geoclast/Volta seats aiming digging/carving/shatter/fault/boulder/transmute casts down into terrain | Durability tiers, stamps, shatter waves, carving. |
+| `runes` | Six seats with crafted books covering every shipped module at least once + all six swift utilities | All deliveries/triggers/modifiers/behaviours/Ultimates, swifts, body/effect mix. |
+| `live` | Six-seat Live Trial (`MatchMode::Live`) with casts, movement/hover and swifts | Live timers, rotation, statuses, win/death paths, normal cooldowns. |
+| `alchemy` | Six-seat open Sandbox using `SandboxOp::Paint` (all 28 materials on spawns), `SpawnDummy`, casts | Alchemy Lab paint/erase, up to 16 artificers, contact statuses, effects chains. |
 
 Default run: seed `1`, warmup `60`, ticks `300`. Map sizes: `S` 512×288, `M` 768×432, `L`
 1024×576. `--json` emits `artificers.bench.v1` with per-tick samples, pooled stats, awake chunks,
@@ -190,6 +198,8 @@ nix develop
 # 5 runs of the ignored native client tests; writes artificers.perf.v1
 node scripts/perf-client.mjs run --runs 5 --out tests/out/perf-client.json
 node scripts/perf-bench.mjs compare tests/out/client-base.json tests/out/client-new.json
+# Add --tests pack,sync,net to also measure the harness lockstep/net paths
+# (golden-replay tick, state_hash, snapshot, restore) in the same result schema.
 ```
 
 `time_cell_pack` measures packing cells into the `Rgba8Uint` upload buffer for a full grid, a

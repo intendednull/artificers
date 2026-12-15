@@ -12,20 +12,24 @@ Branch: `perf/deepseek-sim` (PR #2, not merged). Last updated 2026-12-15.
 - Cleaned up all Fly jobs/templates/Machines from phase 1.
 
 ## Phase 2 — in progress (operator: keep going, coverage + optimize more)
-1. Coverage audit matrix → `docs/perf/coverage.md` (in progress).
-2. New deterministic scenarios planned:
-   - `react`: all 28 materials/reaction families together (acid corrosion, lava/water, ice/snow,
-     toxic gas/oil vapor flash, slime+flux/electricity, brimstone/water, sand+lava, conduct,
-     gunpowder chains).
-   - `dig`: six-seat no-cooldown scripted dig/build/shatter/transmute/paint-adjacent casts aimed
-     into terrain (durability tiers, stamps, shatter waves, carving).
-   - `paint`: six-seat scripted `CastStroke` paint/brush strokes (pen/stroke side table).
-   - `live`: six-seat Live Trial mode with scripted casts + movement/hover/swift (live timers,
-     deaths, rotation, win check).
-   - lockstep/net path: ignored harness benchmark for `proto::Lockstep` advance + state hash +
-     snapshot/restore if cheap; otherwise document and measure via a new CLI mode.
-3. Measure new scenarios (Sprite for iteration, Machine for final), profile with callgrind,
-   optimize real wins only, update PR body with coverage + new before/after table.
+1. Coverage audit matrix → `docs/perf/coverage.md` (done; committed with benchmarking docs).
+2. New deterministic scenarios added (commit `33eb4cf`, plus `alchemy`/net test in next commit):
+   - `react`: all 28 materials/reaction families together.
+   - `dig`: six-seat Geoclast/Volta digging/carving/shatter/fault/boulder/transmute casts.
+   - `paint`: six-seat Geoclast `CastStroke` paint/pen strokes.
+   - `runes`: crafted books covering every shipped module + all six swift utilities.
+   - `live`: six-seat Live Trial with casts/movement/hover/swift.
+   - `alchemy`: open Sandbox `Paint` (all 28 materials on spawns), `SpawnDummy`, casts.
+   - net path: ignored harness `time_net_paths` (golden replay tick/state_hash/snapshot/restore),
+     parsed by `perf-client --tests net`.
+3. Optimizations in phase 2 so far:
+   - `stamp`/`apply_stamp_cell` material-field reads + skip already-filled cells: paint S
+     −9.2% median (−7.2% p95); callgrind paint 872M→765M Ir; all hashes identical.
+   - `Sim::snapshot` borrowed `SnapshotRef` (no state clone): net snapshot ~1.51ms→~1.24ms
+     (590,684 bytes, same bytes; unit test compares with owned Snapshot).
+4. Next: final Machine matrix for all 13 scenarios (baseline = `33eb4cf` binary `base2` on
+   Sprite, candidate = final), full CI + UI walk on fresh 120G Sprite, update PR body/docs with
+   phase 2 coverage + before/after table, tear down Fly resources, final report.
 
 ## Current tooling notes / gotchas
 - Fly: `--json` must come before `--` on `compute exec`; long shell loops work via `compute exec`
