@@ -3,7 +3,7 @@
   "description": "Open only on request, paint and validate terrain, place pedestals, set wind and physics, save, copy a starter, replace explicitly, restore a draft.",
   "setup": {"layout": "compact_touch"},
   "steps": [
-    {"do": "click", "id": "btn.title.world_canvas"},
+    {"do": "click", "id": "station.hub.worlds"},
     {"expect": {"nodes": ["btn.canvas.edit", "btn.canvas.library"], "absent": ["canvas.canvas.level"]}},
     {"do": "click", "id": "btn.canvas.library"},
     {"do": "click", "id": "btn.canvas.library.cancel"},

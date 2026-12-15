@@ -3,7 +3,7 @@
   "description": "Explicit touch editing, all four layers, history, repair, preset cards, custom inks, share codes and cancel without saving.",
   "setup": {"relay_down": true, "layout": "compact_touch", "viewport": [800,360]},
   "steps": [
-    {"do": "click", "id": "btn.title.wardrobe"},
+    {"do": "click", "id": "station.hub.customize"},
     {"expect": {"screen": "screen.pixel_wardrobe"}},
     {"do": "click", "id": "btn.wardrobe.edit"},
     {"expect": {"node": "tab.wardrobe.palette", "selected": true, "absent": ["panel.mobile.editor_gate"]}},
@@ -139,7 +139,7 @@
     {"expect": {"stored": "skin"}},
     {"wait": {"settled": true}},
     {"expect": {"no_leaks": true}},
-    {"do": "click", "id": "btn.title.wardrobe"},
+    {"do": "click", "id": "station.hub.customize"},
     {"do": "click", "id": "btn.wardrobe.edit"},
     {"do": "click", "id": "tab.wardrobe.outfits"},
     {"expect": {"screen": "screen.pixel_wardrobe", "node": "input.wardrobe.epitaph", "value": "Forgot about the oil. Again, and"}},
