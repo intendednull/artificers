@@ -792,6 +792,14 @@ struct SnapshotEndpoint {
 
 impl SnapshotEndpoint {
     fn new(owners: u8, donor: bool) -> Self {
+        let mut s = Self::connected(owners);
+        s.welcome(donor);
+        s.session.pump(1);
+        s.drain();
+        s
+    }
+
+    fn connected(owners: u8) -> Self {
         let server = Rc::new(RefCell::new(None));
         let connection = server.clone();
         let cfg = SessionConfig::new(
@@ -825,9 +833,6 @@ impl SnapshotEndpoint {
             start,
         };
         s.session.pump(0);
-        s.welcome(donor);
-        s.session.pump(1);
-        s.drain();
         s
     }
 
@@ -842,7 +847,7 @@ impl SnapshotEndpoint {
             seat: donor.then_some(SeatId(0)),
             token: None,
             lobby,
-            log_from: 0,
+            log_from: self.session.lockstep().map_or(0, |ls| ls.next_seq()),
         });
         self.send(ServerMsg::Blob {
             hash: self.start.level,
@@ -1174,4 +1179,205 @@ fn waiting_capture_releases_if_the_other_voter_steps_out_and_still_checks_late_o
     race.session.pump(1_034);
     assert_eq!(race.drain(), [ClientMsg::SnapshotReject { transfer_id: 2 }]);
     assert!(race.session.lockstep().is_none());
+}
+
+#[test]
+fn open_reconnect_beyond_ring_gates_the_old_world_as_soon_as_welcome_arrives() {
+    let mut peer = SnapshotEndpoint::new(1, true);
+    peer.bundle(1, 0);
+    peer.session.pump(10);
+    let prior = peer.session.lockstep_mut().unwrap();
+    assert_eq!(prior.advance(2, &mut vec![]), 2);
+    let next = prior.next_seq();
+    peer.server.borrow_mut().as_mut().unwrap().close();
+    peer.session.pump(20);
+    peer.session.pump(21);
+    let mut lobby = peer.session.lobby().unwrap().clone();
+    lobby.seats[0].owner = Some(ConnId(2));
+    peer.send(ServerMsg::Welcome {
+        conn: ConnId(9),
+        seat: None,
+        token: None,
+        lobby,
+        log_from: next + proto::LIVE_LOG_RING_BUNDLES as u32 + 1,
+    });
+    // A Welcome by itself is a legal WebSocket poll. No map or SnapshotPending yet.
+    peer.session.pump(22);
+    assert!(peer.session.is_awaiting_snapshot());
+    assert!(peer.session.enter_seat(open_player(1), None).is_err());
+    assert!(peer.session.upload_blob(vec![7; 512]).is_err());
+    assert!(peer.drain().is_empty());
+    peer.send(ServerMsg::SnapshotPending {
+        epoch: 1,
+        target_tick: proto::LIVE_LOG_RING_TICKS + proto::LIVE_HASH_INTERVAL_TICKS,
+    });
+    peer.session.pump(23);
+    assert!(peer.session.is_awaiting_snapshot());
+    let mut renewed = peer.start.clone();
+    renewed.seed = 9001;
+    peer.send(ServerMsg::Log {
+        seq: next + proto::LIVE_LOG_RING_BUNDLES as u32 + 2,
+        entry: LogEntry::OpenStart {
+            epoch: 2,
+            start: renewed,
+        },
+    });
+    peer.session.pump(24);
+    assert!(!peer.session.is_awaiting_snapshot());
+    assert_eq!(peer.session.epoch(), 2);
+    assert_eq!(peer.session.lockstep().unwrap().sim().tick_count(), 0);
+}
+
+#[test]
+fn open_map_interrupted_before_start_reassembles_from_offset_zero_after_reconnect() {
+    let mut peer = SnapshotEndpoint::connected(1);
+    let chunk = proto::room::BLOB_CHUNK;
+    let bytes = vec![42; chunk + 720];
+    let hash = BlobHash::of(&bytes);
+    peer.start.level = hash;
+    let lobby = RoomCore::new_open_session(
+        RoomConfig::new(RoomCode(ROOM.into()), RoomKind::Relay),
+        peer.start.clone(),
+        vec![],
+        0,
+    )
+    .lobby();
+    let welcome = |conn| ServerMsg::Welcome {
+        conn: ConnId(conn),
+        seat: None,
+        token: None,
+        lobby: lobby.clone(),
+        log_from: 0,
+    };
+    let prefix = ServerMsg::Blob {
+        hash,
+        offset: 0,
+        bytes: bytes[..chunk].to_vec(),
+    };
+    peer.send(welcome(1));
+    peer.send(prefix.clone());
+    peer.session.pump(1);
+    assert!(peer.session.blobs().get(hash).is_none());
+    assert!(peer.session.lockstep().is_none());
+    peer.server.borrow_mut().as_mut().unwrap().close();
+    peer.session.pump(2);
+    peer.session.pump(3);
+    peer.send(welcome(2));
+    peer.send(prefix);
+    peer.session.pump(4);
+    peer.send(ServerMsg::Blob {
+        hash,
+        offset: chunk as u32,
+        bytes: bytes[chunk..].to_vec(),
+    });
+    peer.send(ServerMsg::Log {
+        seq: 0,
+        entry: LogEntry::OpenStart {
+            epoch: 1,
+            start: peer.start.clone(),
+        },
+    });
+    peer.session.pump(5);
+    assert_eq!(peer.session.blobs().get(hash), Some(bytes.as_slice()));
+    assert!(peer.session.lockstep().unwrap().sim().is_open_sandbox());
+    assert!(peer.session.drain_events().contains(&SessionEvent::Started));
+}
+
+#[test]
+fn open_in_ring_resume_updates_art_and_re_equipping_a_pruned_skin_restores_it() {
+    let mut w = World::new();
+    let owner = w.join("Host", Role::Player);
+    w.steps(4);
+    w.s(owner)
+        .lobby_op(LobbyOp::SetConfig(MatchConfig {
+            mode: MatchMode::Sandbox,
+            ..MatchConfig::duel()
+        }))
+        .unwrap();
+    w.lobby_ready();
+    let selected = w.s(owner).lobby().unwrap().level.unwrap();
+    let old = w.s(owner).upload_blob(vec![55; 600]).unwrap();
+    w.s(owner)
+        .lobby_op(LobbyOp::SetSkin {
+            seat: SeatId(0),
+            skin: Some(old),
+            tombstone: TombstoneMask::SOLID,
+        })
+        .unwrap();
+    w.s(owner).start_open_session().unwrap();
+    w.steps(8);
+    let watcher = w.join("Observer", Role::Spectator);
+    w.steps(60);
+    assert!(w.s(watcher).blobs().get(old).is_some());
+
+    // Drop the watcher before the host's new outfit is broadcast.
+    w.cut(watcher);
+    let newer = w.s(owner).upload_blob(vec![22; 600]).unwrap();
+    let equip = |world: &mut World, hash| {
+        world.s(owner).leave_seat(SeatId(0)).unwrap();
+        world
+            .s(owner)
+            .enter_seat(
+                SeatStart {
+                    skin: Some(hash),
+                    ..open_player(0)
+                },
+                None,
+            )
+            .unwrap();
+        world.steps(20);
+    };
+    equip(&mut w, newer);
+    assert!(w.events(watcher).contains(&SessionEvent::Reconnected));
+    assert!(
+        !w.events(watcher)
+            .iter()
+            .any(|e| matches!(e, SessionEvent::SnapshotPending { .. }))
+    );
+    for id in [owner, watcher] {
+        assert!(w.s(id).blobs().get(selected).is_some());
+        assert!(w.s(id).blobs().get(old).is_none());
+        assert_eq!(w.s(id).blobs().get(newer), Some([22u8; 600].as_slice()));
+    }
+
+    // No re-upload. Both peers now rely on the stored, verified room copy.
+    equip(&mut w, old);
+    for id in [owner, watcher] {
+        assert!(w.s(id).blobs().get(selected).is_some());
+        assert_eq!(w.s(id).blobs().get(old), Some([55u8; 600].as_slice()));
+        assert!(w.s(id).blobs().get(newer).is_none());
+    }
+    assert!(w.host.room().desyncs().is_empty());
+}
+
+#[test]
+fn open_receiver_keeps_the_level_but_bounds_art_without_a_roster_update() {
+    let mut peer = SnapshotEndpoint::new(1, true);
+    let too_big = vec![22; proto::room::MAX_OPEN_SKIN_BYTES + 1];
+    let oversized = BlobHash::of(&too_big);
+    peer.send(ServerMsg::Blob {
+        hash: oversized,
+        offset: 0,
+        bytes: too_big,
+    });
+    let mut sent = vec![];
+    for i in 0..60u8 {
+        let bytes = vec![i; 512];
+        let hash = BlobHash::of(&bytes);
+        peer.send(ServerMsg::Blob {
+            hash,
+            offset: 0,
+            bytes,
+        });
+        sent.push(hash);
+    }
+    peer.session.pump(2);
+    let blobs = peer.session.blobs();
+    assert!(blobs.get(peer.start.level).is_some());
+    assert!(blobs.get(oversized).is_none());
+    assert!(blobs.get(*sent.last().unwrap()).is_some());
+    assert!(
+        sent.iter().filter(|&&h| blobs.get(h).is_some()).count()
+            <= usize::from(proto::MAX_SEATS) + 1
+    );
 }

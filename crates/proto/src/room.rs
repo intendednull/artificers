@@ -49,6 +49,13 @@ impl std::error::Error for ImportError {}
 pub const MAX_BLOB_BYTES: usize = 1 << 20;
 /// All blobs of a room together, complete and partial.
 pub const MAX_ROOM_BLOB_BYTES: usize = 8 << 20;
+/// Upper bound for the art blob referenced by an open-session seat. Mirrors
+/// content::skin::SKIN_BLOB_MAX. The selected map still uses MAX_BLOB_BYTES.
+pub const MAX_OPEN_SKIN_BYTES: usize = 1024;
+/// Every canonical skin stores 512 raw pixel indices before metadata. A separate
+/// count ceiling prevents anonymous tiny values from bypassing the byte budget.
+const MAX_OPEN_BLOBS: usize = 1 + MAX_ROOM_BLOB_BYTES / 512;
+const MAX_PARTIAL_UPLOADS: usize = 4;
 /// Bytes per forwarded `ServerMsg::Blob` chunk (under [`MAX_BLOB_MSG`] with headers).
 pub const BLOB_CHUNK: usize = 60 * 1024;
 /// Inputs for the next turn held until its turn starts.
@@ -202,6 +209,12 @@ pub(crate) struct Conn {
     pub(crate) bad_donor: bool,
     /// Donors this joiner has already rejected via `SnapshotReject` (bounded by reject cap).
     pub(crate) rejected_donors: Vec<ConnId>,
+    /// An upload belongs to one transport. A drop or token takeover frees all
+    /// partials without letting another player append to an abandoned prefix.
+    pub(crate) uploads: Vec<(BlobHash, Vec<u8>)>,
+    /// One completed outfit waiting for EnterSeat. An unannounced upload never
+    /// enters shared history and never generates traffic to other connections.
+    pub(crate) staged_skin: Option<(BlobHash, Vec<u8>)>,
 }
 
 #[derive(Clone, Debug)]
@@ -259,7 +272,7 @@ pub struct RoomCore {
     pub(crate) phase: Phase,
     pub(crate) log: Vec<LogEntry>,
     pub(crate) blobs: Vec<(BlobHash, Vec<u8>)>,
-    pub(crate) uploads: Vec<(BlobHash, Vec<u8>)>,
+    blob_bytes: usize,
     /// Every recorded desync: `(turn, connection)`.
     pub(crate) desyncs: Vec<(Turn, ConnId)>,
 }
@@ -277,7 +290,7 @@ impl RoomCore {
             phase: Phase::Lobby,
             log: Vec::new(),
             blobs: Vec::new(),
-            uploads: Vec::new(),
+            blob_bytes: 0,
             desyncs: Vec::new(),
         }
     }
@@ -446,9 +459,14 @@ impl RoomCore {
             return Err(ImportError::Malformed);
         }
 
+        if matches!(&body.phase, HandoffPhase::Live(l) if l.open_session)
+            && body.blobs.len() > MAX_OPEN_BLOBS
+        {
+            return Err(ImportError::Malformed);
+        }
         let mut total_blob_bytes = 0usize;
         for (i, (hash, blob)) in body.blobs.iter().enumerate() {
-            if blob.len() > MAX_BLOB_BYTES {
+            if blob.is_empty() || blob.len() > MAX_BLOB_BYTES {
                 return Err(ImportError::Malformed);
             }
             total_blob_bytes = total_blob_bytes
@@ -542,7 +560,7 @@ impl RoomCore {
             phase,
             log: body.log,
             blobs: body.blobs,
-            uploads: Vec::new(),
+            blob_bytes: total_blob_bytes,
             desyncs: Vec::new(),
         })
     }
@@ -850,6 +868,8 @@ impl RoomCore {
             ejected: false,
             bad_donor: false,
             rejected_donors: Vec::new(),
+            uploads: Vec::new(),
+            staged_skin: None,
         };
         match role {
             Role::Spectator => {
@@ -1443,6 +1463,60 @@ impl RoomCore {
     // -----------------------------------------------------------------------------------------
     // Blobs
 
+    /// Open sessions only use the selected map and active seats from a lobby.
+    /// Discard drafts, superseded maps and interrupted uploads at the transition.
+    pub(crate) fn prepare_open_blobs(&mut self) {
+        for c in &mut self.conns {
+            c.uploads = Vec::new();
+            c.staged_skin = None;
+        }
+        self.blobs.retain(|(hash, bytes)| {
+            !bytes.is_empty()
+                && if Some(*hash) == self.level {
+                    bytes.len() <= MAX_BLOB_BYTES
+                } else {
+                    bytes.len() <= MAX_OPEN_SKIN_BYTES
+                        && self.seats.iter().any(|s| !s.out && s.s.skin == Some(*hash))
+                }
+        });
+        self.blobs.shrink_to_fit();
+        self.blob_bytes = self.blobs.iter().map(|(_, bytes)| bytes.len()).sum();
+    }
+
+    pub(crate) fn stored_blob(&self, hash: BlobHash) -> Option<&[u8]> {
+        let i = self.blobs.binary_search_by_key(&hash, |(h, _)| *h).ok()?;
+        Some(&self.blobs[i].1)
+    }
+
+    fn store_blob(&mut self, hash: BlobHash, bytes: Vec<u8>) {
+        // Two owners can upload the same bytes concurrently. Once complete,
+        // that hash must stop occupying every other owner's reservation.
+        for conn in &mut self.conns {
+            conn.uploads.retain(|(h, _)| *h != hash);
+            let _ = conn.staged_skin.take_if(|(h, _)| *h == hash);
+        }
+        if let Err(i) = self.blobs.binary_search_by_key(&hash, |(h, _)| *h) {
+            self.blob_bytes += bytes.len();
+            self.blobs.insert(i, (hash, bytes));
+        }
+    }
+
+    /// Send art when it becomes visible, including a re-equip of an existing
+    /// hash. A late joiner deliberately does not have the whole outfit history.
+    pub(crate) fn activate_skin(&mut self, ci: usize, hash: BlobHash, out: &mut Vec<Out>) {
+        if let Some((_, bytes)) = self.conns[ci].staged_skin.take_if(|(h, _)| *h == hash) {
+            self.store_blob(hash, bytes);
+        }
+        if let Some(bytes) = self
+            .stored_blob(hash)
+            .filter(|b| b.len() <= MAX_OPEN_SKIN_BYTES)
+        {
+            for c in &self.conns {
+                send_blob(out, c.id, hash, bytes);
+            }
+        }
+    }
+
     fn blob(
         &mut self,
         from: ConnId,
@@ -1451,47 +1525,76 @@ impl RoomCore {
         bytes: Vec<u8>,
         out: &mut Vec<Out>,
     ) {
-        let player = self
-            .conn_index(from)
-            .is_some_and(|i| self.conns[i].role == Role::Player);
-        let blob_phase_ok = matches!(self.phase, Phase::Lobby) || self.is_open_session();
-        if !player || !blob_phase_ok {
+        let Some(ci) = self.conn_index(from) else {
+            return;
+        };
+        let open = self.is_open_session();
+        if self.conns[ci].role != Role::Player || !(matches!(self.phase, Phase::Lobby) || open) {
             return err(out, from, ErrorCode::InProgress);
         }
-        if self.blobs.iter().any(|(h, _)| *h == hash) {
+        if bytes.is_empty() {
+            return err(out, from, ErrorCode::Malformed);
+        }
+        if self.stored_blob(hash).is_some() {
             return;
         }
-        let stored: usize = self
-            .blobs
+        let pending: usize = self
+            .conns
             .iter()
-            .chain(&self.uploads)
+            .flat_map(|c| c.uploads.iter().chain(&c.staged_skin))
             .map(|(_, b)| b.len())
             .sum();
-        let i = match self.uploads.iter().position(|(h, _)| *h == hash) {
+        let limit = if open {
+            MAX_OPEN_SKIN_BYTES
+        } else {
+            MAX_BLOB_BYTES
+        };
+        let reserved = self
+            .conns
+            .iter()
+            .filter(|c| c.id != from && c.staged_skin.is_some())
+            .count();
+        let uploads = &mut self.conns[ci].uploads;
+        let i = match uploads.iter().position(|(h, _)| *h == hash) {
             Some(i) => i,
+            None if uploads.len() >= MAX_PARTIAL_UPLOADS || offset != 0 => {
+                return err(out, from, ErrorCode::TooLarge);
+            }
             None => {
-                self.uploads.push((hash, Vec::new()));
-                self.uploads.len() - 1
+                uploads.push((hash, Vec::new()));
+                uploads.len() - 1
             }
         };
-        let partial = &self.uploads[i].1;
+        let partial = &mut uploads[i].1;
         if offset as usize != partial.len()
-            || partial.len() + bytes.len() > MAX_BLOB_BYTES
-            || stored + bytes.len() > MAX_ROOM_BLOB_BYTES
+            || bytes.len() > limit.saturating_sub(partial.len())
+            || bytes.len() > MAX_ROOM_BLOB_BYTES.saturating_sub(self.blob_bytes + pending)
+            || (open && self.blobs.len() + reserved >= MAX_OPEN_BLOBS)
         {
-            self.uploads.remove(i);
+            uploads.remove(i);
             return err(out, from, ErrorCode::TooLarge);
         }
-        self.uploads[i].1.extend_from_slice(&bytes);
-        if BlobHash::of(&self.uploads[i].1) == hash {
-            let (hash, bytes) = self.uploads.remove(i);
+        partial.extend_from_slice(&bytes);
+        if BlobHash::of(partial) != hash {
+            return;
+        }
+        let (_, bytes) = uploads.remove(i);
+        if open {
+            self.conns[ci].staged_skin = Some((hash, bytes));
+            if self
+                .seats
+                .iter()
+                .any(|s| !s.out && s.s.owner == Some(from) && s.s.skin == Some(hash))
+            {
+                self.activate_skin(ci, hash, out);
+            }
+        } else {
             for c in &self.conns {
                 if c.id != from {
                     send_blob(out, c.id, hash, &bytes);
                 }
             }
-            let pos = self.blobs.partition_point(|(h, _)| *h < hash);
-            self.blobs.insert(pos, (hash, bytes));
+            self.store_blob(hash, bytes);
         }
     }
 
@@ -1862,6 +1965,180 @@ mod tests {
             role: Role::Player,
             resume_seq: None,
         }
+    }
+
+    fn piece(hash: BlobHash, offset: u32, bytes: &[u8]) -> ClientMsg {
+        ClientMsg::Blob {
+            hash,
+            offset,
+            bytes: bytes.to_vec(),
+        }
+    }
+
+    #[test]
+    fn tiny_open_records_cannot_overbook_the_last_slot_or_displace_known_art() {
+        let cfg = RoomConfig::new(RoomCode("Q51TST".into()), RoomKind::Relay);
+        let level = BlobHash::of(&[13; 64]);
+        let start = MatchStart {
+            seed: 1,
+            config: sim::MatchConfig {
+                mode: MatchMode::Sandbox,
+                ..sim::MatchConfig::duel()
+            },
+            level,
+            seats: vec![],
+        };
+        let mut room = RoomCore::new_open_session(cfg, start, vec![(level, vec![13; 64])], 0);
+        // Set up a room with just one remaining record. Tiny fixture bodies make
+        // the count guard observable well before the 8 MiB payload limit.
+        for n in 0..(MAX_OPEN_BLOBS - 2) as u32 {
+            let b = n.to_le_bytes();
+            room.blobs.push((BlobHash::of(&b), b.to_vec()));
+            room.blob_bytes += b.len();
+        }
+        room.blobs.sort_by_key(|(h, _)| *h);
+        assert!(room.blob_bytes < MAX_ROOM_BLOB_BYTES);
+        let (one, two) = (ConnId(1), ConnId(2));
+        room.handle(0, one, hello_player("One"), [1; 16]);
+        room.handle(0, two, hello_player("Two"), [2; 16]);
+        let first = BlobHash::of(&[3; 32]);
+        let last = BlobHash::of(&[4; 32]);
+        assert!(
+            room.handle(1, one, piece(first, 0, &[3; 32]), [0; 16])
+                .is_empty()
+        );
+        let denied = room.handle(1, two, piece(last, 0, &[4; 32]), [0; 16]);
+        assert!(denied.contains(&Out::Send(
+            two,
+            ServerMsg::Error {
+                code: ErrorCode::TooLarge
+            }
+        )));
+        room.activate_skin(0, first, &mut Vec::new());
+        assert_eq!(room.blobs.len(), MAX_OPEN_BLOBS);
+        assert!(room.stored_blob(level).is_some());
+        assert!(room.stored_blob(last).is_none());
+        let mut replay = vec![];
+        room.activate_skin(1, first, &mut replay);
+        assert_eq!(replay.len(), 2);
+        assert_eq!(room.blobs.len(), MAX_OPEN_BLOBS);
+    }
+
+    #[test]
+    fn partial_uploads_are_bounded_owned_and_freed_on_disconnect() {
+        let mut room = relay_room();
+        let (one, two) = (ConnId(1), ConnId(2));
+        room.handle(0, one, hello_player("One"), [1; 16]);
+        room.handle(0, two, hello_player("Two"), [2; 16]);
+        let hash = BlobHash::of(&[4, 5]);
+        let empty = room.handle(1, one, piece(hash, 0, &[]), [0; 16]);
+        assert!(empty.contains(&Out::Send(
+            one,
+            ServerMsg::Error {
+                code: ErrorCode::Malformed
+            }
+        )));
+        assert!(room.conns[0].uploads.is_empty());
+        room.handle(2, one, piece(hash, 0, &[4]), [0; 16]);
+        // An offset from another socket cannot read, append to or destroy the prefix.
+        let wrong = room.handle(3, two, piece(hash, 1, &[5]), [0; 16]);
+        assert!(wrong.contains(&Out::Send(
+            two,
+            ServerMsg::Error {
+                code: ErrorCode::TooLarge
+            }
+        )));
+        assert!(room.stored_blob(hash).is_none());
+        assert!(room.conns[1].uploads.is_empty());
+        room.handle(4, two, piece(hash, 0, &[4]), [0; 16]);
+        let forward = room.handle(5, one, piece(hash, 1, &[5]), [0; 16]);
+        assert!(forward.contains(&Out::Send(
+            two,
+            ServerMsg::Blob {
+                hash,
+                offset: 0,
+                bytes: vec![4, 5],
+            }
+        )));
+        assert!(room.conns.iter().all(|c| c.uploads.is_empty()));
+        for n in 0..MAX_PARTIAL_UPLOADS {
+            room.handle(6, one, piece(BlobHash(n as u128), 0, &[9]), [0; 16]);
+        }
+        let over = room.handle(7, one, piece(BlobHash(100), 0, &[9]), [0; 16]);
+        assert!(over.contains(&Out::Send(
+            one,
+            ServerMsg::Error {
+                code: ErrorCode::TooLarge
+            }
+        )));
+        assert_eq!(room.conns[0].uploads.len(), MAX_PARTIAL_UPLOADS);
+        room.closed(8, one);
+        assert!(room.conns.iter().all(|c| c.uploads.is_empty()));
+        assert_eq!(room.stored_blob(hash), Some([4u8, 5].as_slice()));
+    }
+
+    #[test]
+    fn opening_a_lobby_keeps_the_selected_map_and_outfit_but_discards_orphans() {
+        let mut room = relay_room();
+        let owner = ConnId(1);
+        room.handle(0, owner, hello_player("Owner"), [1; 16]);
+        let selected = vec![10; BLOB_CHUNK];
+        let level = BlobHash::of(&selected);
+        let skin = BlobHash::of(&[7; 512]);
+        for bytes in [&selected[..], &[7; 512], &[8; 512], &[11; BLOB_CHUNK]] {
+            room.handle(10, owner, piece(BlobHash::of(bytes), 0, bytes), [2; 16]);
+        }
+        room.handle(11, owner, piece(BlobHash(17), 0, &[13; 400]), [2; 16]);
+        assert_eq!(room.blobs.len(), 4);
+        assert_eq!(room.conns[0].uploads.len(), 1);
+        for op in [
+            LobbyOp::SetConfig(sim::MatchConfig {
+                mode: sim::MatchMode::Sandbox,
+                ..sim::MatchConfig::duel()
+            }),
+            LobbyOp::SetSkin {
+                seat: SeatId(0),
+                skin: Some(skin),
+                tombstone: sim::TombstoneMask::SOLID,
+            },
+            LobbyOp::SetLevel(level),
+            LobbyOp::BlobOk(level),
+            LobbyOp::StartOpenSession,
+        ] {
+            room.handle(12, owner, ClientMsg::Lobby(op), [3; 16]);
+        }
+        assert!(room.is_open_session());
+        assert!(room.conns[0].uploads.is_empty());
+        assert_eq!(room.blobs.len(), 2);
+        assert_eq!(room.blob_bytes, selected.len() + 512);
+        assert_eq!(room.stored_blob(level), Some(&selected[..]));
+        assert_eq!(room.stored_blob(skin), Some([7u8; 512].as_slice()));
+        let large = vec![42; MAX_OPEN_SKIN_BYTES + 1];
+        let over = room.handle(13, owner, piece(BlobHash::of(&large), 0, &large), [0; 16]);
+        assert!(over.contains(&Out::Send(
+            owner,
+            ServerMsg::Error {
+                code: ErrorCode::TooLarge
+            }
+        )));
+        for n in 0..500u32 {
+            let bytes = n.to_le_bytes();
+            assert!(
+                room.handle(
+                    100 + 25 * u64::from(n),
+                    owner,
+                    piece(BlobHash::of(&bytes), 0, &bytes),
+                    [0; 16]
+                )
+                .is_empty()
+            );
+        }
+        assert_eq!(room.blobs.len(), 2);
+        assert!(room.conns[0].uploads.is_empty());
+        assert!(room.conns[0].staged_skin.is_some());
+        let adopted = RoomCore::import(room.cfg.clone(), &room.export(13_000), 13_010).unwrap();
+        assert_eq!(adopted.blobs, room.blobs);
+        assert_eq!(adopted.blob_bytes, room.blob_bytes);
     }
 
     fn start_three_seat_match(bot_kind: BotKind) -> (RoomCore, ConnId, ConnId) {
