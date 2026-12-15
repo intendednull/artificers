@@ -36,6 +36,7 @@ fn content_type(p: &Path) -> &'static str {
         "wav" => "audio/wav",
         "txt" | "ron" => "text/plain; charset=utf-8",
         "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
         _ => "application/octet-stream",
     }
 }
@@ -128,6 +129,20 @@ pub async fn serve(root: &Path, method: &Method, uri: &Uri, headers: &HeaderMap)
     );
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
     h.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+    if path
+        .strip_prefix(root)
+        .is_ok_and(|p| p.starts_with("feedback"))
+    {
+        h.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("frame-ancestors 'self'"),
+        );
+        h.insert(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        );
+        h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    }
     if is_br {
         h.insert(header::CONTENT_ENCODING, HeaderValue::from_static("br"));
     }

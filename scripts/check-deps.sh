@@ -14,7 +14,7 @@ declare -A allowed=(
   [agent]="sim content serde serde_json"
   [ui]="sim content proto agent serde"
   [harness]="sim content proto agent ui audio serde_json net tokio reqwest"
-  [relay]="proto net tokio axum"
+  [relay]="proto net tokio axum serde serde_json reqwest rustls webpki-roots aws-lc-rs"
   [client]="sim content proto net agent ui audio bevy wasm-bindgen serde_json web-sys js-sys"
 )
 

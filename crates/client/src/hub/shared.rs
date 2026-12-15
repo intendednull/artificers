@@ -55,7 +55,7 @@ impl Lab {
                     return false;
                 }
                 let on_floor = model.screen() == Screen::Title;
-                let movement = on_floor && model.modals().is_empty() && model.pending().is_none();
+                let movement = on_floor && !model.feedback_active() && model.modals().is_empty() && model.pending().is_none();
                 let feet = self
                     .state
                     .feet

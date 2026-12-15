@@ -82,6 +82,10 @@ QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
 
 ## §2 Known open
 
+- **Feedback after a network failure** — A timeout may mean the store accepted a note but
+  the reply never arrived. The form makes no automatic retry. Choosing Try again may create
+  a second report. Check storage and avoid blindly resending real reports.
+
 - <a id="lab-parallax"></a>**Lab movement and parallax** — A player reported odd background
   clipping while moving in the Lab. Recheck on the `da46aa8` release. In the workshop footage,
   follow the walk from the portal to the anvil at 12–14 s on desktop or 9–11 s on the phone.

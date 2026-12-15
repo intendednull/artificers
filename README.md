@@ -15,6 +15,14 @@ Guest saves belong to this site on this device. Use **Lab options → Profile** 
 A fresh browser starts with the built-in books and maps. Party members can share a Lab or enter
 Practice independently.
 
+## Share feedback
+
+Open **Lab options**, **Pause** or the match summary and choose **Feedback**.
+On a keyboard, press **F8** to write a note while editing or playing. You
+can also [use the private form](https://artificers.fly.dev/feedback/index.html).
+No player account is required. You choose whether to include the screen,
+layout and build. [How feedback is stored](docs/handoff/feedback.md).
+
 ## Run locally
 
 Use the repository's Nix flake to serve the browser client.

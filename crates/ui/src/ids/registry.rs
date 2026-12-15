@@ -18,6 +18,7 @@ pub const BTN_HUB_SIMULATOR: FixedId = FixedId("btn.hub.simulator");
 pub const BTN_HUB_MENU: FixedId = FixedId("btn.hub.menu");
 pub const BTN_HUB_RESET_LAB: FixedId = FixedId("btn.hub.reset_lab");
 pub const BTN_PRACTICE_RETURN_LAB: FixedId = FixedId("btn.practice.return_lab");
+pub const BTN_FEEDBACK_OPEN: FixedId = FixedId("btn.feedback.open");
 pub const BTN_HUB_BACK: FixedId = FixedId("btn.hub.back");
 pub const READOUT_SIM_LOADOUT: FixedId = FixedId("readout.sim.loadout");
 pub const SCREEN_TITLE: FixedId = FixedId("screen.title");
@@ -634,6 +635,7 @@ pub const FIXED: &[FixedId] = &[
     BTN_HUB_MENU,
     BTN_HUB_RESET_LAB,
     BTN_HUB_BACK,
+    BTN_FEEDBACK_OPEN,
     BTN_PRACTICE_RETURN_LAB,
     READOUT_SIM_LOADOUT,
     SCREEN_TITLE,

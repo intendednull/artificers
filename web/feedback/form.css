@@ -1,0 +1,68 @@
+/* Original Artificers stationery. The typefaces ship with the game under OFL. */
+@font-face{font-family:Pixel;src:url(/PixelifySans-Variable.ttf);font-display:swap}
+@font-face{font-family:Jacquard;src:url(/Jacquard12-Regular.ttf);font-display:swap}
+:root{color-scheme:normal;--paper:#ffefca;--soft:#b7c4c9;--brass:#cc9651;--aqua:#6eede1;--ink:#0a1019;--gold:#efb45b;--rust:#865039}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;color:var(--paper);background:#0b111c;min-height:100vh;min-height:100dvh;display:flex;align-items:safe center;justify-content:center;padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));font:16px/1.45 system-ui,sans-serif}
+body.embedded{background:#020811ac}
+.plate{width:min(35rem,100%);position:relative;background:linear-gradient(135deg,#233344 0%,#162333 35%,#111b29 90%);box-shadow:0 0 0 2px #141524,0 0 0 3px #805737,0 12px 48px #02050c91,inset 0 0 0 3px #121823;padding:1.45rem 1.55rem;border:1px solid var(--brass);border-radius:7px}
+.plate:before,.plate:after{position:absolute;content:'';width:8px;height:8px;background:#459888;transform:rotate(45deg);border:1px solid #f7d589;box-shadow:0 0 0 2px var(--ink)}
+.plate:before{left:1px;top:1px}
+.plate:after{bottom:1px;right:1px}
+header,.caption,footer,#include{display:flex;gap:.7rem;align-items:center}
+header{margin-bottom:1.1rem}
+.seal{flex:0 0 auto;display:grid;place-items:center;color:var(--gold);width:48px;aspect-ratio:1;border-radius:50%;border:1px solid var(--brass);box-shadow:inset 0 0 0 3px #101925,inset 0 0 0 4px #58412d;background:#182231}
+.seal svg{width:32px}
+h1,h2,p{margin:0}
+h1,h2{font:normal clamp(30px,5.8vw,39px)/1.04 Jacquard,Georgia,serif;letter-spacing:.01em;color:#ffd48c;text-shadow:0 2px #633b23}
+.eyebrow{font:14px/1 Pixel,monospace;letter-spacing:.15em;text-transform:uppercase;color:var(--aqua)}
+button,fieldset label span{min-height:44px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:.45rem;font:17px/1.1 Pixel,system-ui,sans-serif;color:#eee6d1;box-shadow:inset 0 1px #384865,0 2px var(--ink);background:#1b293d;border:1px solid #566479;border-radius:4px;padding:.5rem .85rem;touch-action:manipulation}
+button:hover:not(:disabled),fieldset label span:hover{border-color:var(--gold);color:#fff}
+button:disabled{cursor:default;opacity:.48}
+#close{width:44px;flex:0 0 auto;margin-left:auto;font:26px/1 system-ui;padding:0}
+button.primary{margin-left:auto;min-width:9rem;background:linear-gradient(#ffce78,#e8a74b);color:#26180e;border:1px solid #e18f35;box-shadow:inset 0 0 0 2px #ffda93,0 2px #72452a}
+button.primary:hover:not(:disabled){color:#120e0c;background:#ffdb91}
+button:focus-visible,textarea:focus-visible,input:focus-visible,input:focus-visible+span{outline:2px solid var(--aqua);outline-offset:2px}
+fieldset{border:none;min-width:0;display:flex;gap:.45rem;padding:0;margin:0 0 1rem}
+legend,fieldset input{position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
+fieldset label{position:relative;flex:1}
+input:checked+span{background:#11363d;border-color:#52d9ca;color:var(--aqua);box-shadow:inset 0 -3px #286762,0 2px #091621}
+fieldset input:checked+span:before{content:'';background:var(--aqua);display:block;height:7px;width:7px;transform:rotate(45deg)}
+.caption{justify-content:space-between;margin-bottom:.42rem}
+.caption label{font:18px/1.1 Pixel,system-ui,sans-serif;color:var(--paper)}
+output,small{font:14px/1.25 system-ui,sans-serif;color:var(--soft)}
+textarea{display:block;resize:vertical;width:100%;min-height:94px;max-height:46vh;border-radius:4px;border:1px solid #55687c;box-shadow:inset 0 2px 6px #060e1b;background:#0c1522;color:#fff5e0;padding:12px;font:16px/1.45 system-ui,sans-serif;caret-color:var(--aqua)}
+textarea::placeholder{color:#91a6b8}
+#include{cursor:pointer;min-height:44px;padding:.35rem 0}
+#include span{font-size:15px;background:none;box-shadow:none}
+#include input{margin:0 1px 0 0;accent-color:var(--aqua);height:20px;width:20px;flex-shrink:0}
+small{display:block}
+p{color:var(--soft);font-size:14px;line-height:1.42}
+#timer{color:#efbc7a}
+#privacy{margin-top:.4rem}
+#include:not([hidden])+#privacy{margin-top:0}
+#status{color:#ffce80;margin-top:.65rem}
+footer{margin-top:1.1rem;border-top:1px solid #494044;padding-top:.9rem;flex-wrap:wrap}
+#receipt{text-align:center;border-top:1px solid var(--rust);padding:1.7rem 0 .6rem}
+#receipt p{font-size:16px;margin:1rem 0}
+#done{margin:1.3rem auto 0}
+.check{color:var(--aqua);font-size:36px}
+@media(max-width:420px){.plate{padding:1.15rem}.seal{display:none}header{gap:4px}button,fieldset label span{padding:7px;font-size:16px}.caption label{font-size:16px}footer{gap:7px}button.primary{min-width:auto}}
+@media(max-height:540px) and (min-width:560px){
+ body{padding-top:max(6px,env(safe-area-inset-top));padding-bottom:max(6px,env(safe-area-inset-bottom))}
+ .plate{width:min(43rem,100%);padding:.6rem 1rem}
+ .eyebrow,.seal{display:none}
+ header{height:44px;margin:0 0 5px}
+ h1{font-size:31px}
+ #compose{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(190px,1fr);gap:5px 16px}
+ fieldset{grid-column:1;grid-row:1;margin:0}
+ .caption{grid-column:1;grid-row:2;align-self:end;min-height:23px;margin:0}
+ textarea{grid-column:1;grid-row:3/7;min-height:91px;height:100%;resize:none;padding:8px;font-size:16px}
+ #include{grid-column:2;grid-row:1/3;align-self:center}
+ #privacy,#timer,#status{grid-column:2;font-size:14px;line-height:1.28;margin:0}
+ #privacy{grid-row:3}
+ footer{grid-column:1/3;grid-row:7;margin:4px 0 0;padding-top:6px}
+ button,fieldset label span{font-size:16px;padding:6px}
+}
+@media(max-height:290px){body{align-items:flex-start}textarea{min-height:74px}}

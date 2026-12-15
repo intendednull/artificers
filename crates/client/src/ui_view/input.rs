@@ -525,6 +525,18 @@ pub fn pointer_and_keys(
         map_wheel,
     } = &mut *locals;
     pointer.begin_frame();
+    gate.feedback_captured = false;
+    #[cfg(target_arch = "wasm32")]
+    if crate::feedback::active() {
+        kb.clear();
+        wheel.clear();
+        *locals = InputLocals::default();
+        *pointer = Pointer::default();
+        gate.feedback_captured = true;
+        gate.keys_captured = true;
+        gate.pointer_captured = true;
+        return;
+    }
     pointer.sync_mouse(window.cursor_position(), &mouse);
     let now_secs = time.as_deref().map_or(0.0, Time::elapsed_secs_f64);
     let rig_ref = rig.as_deref();
@@ -548,6 +560,11 @@ pub fn pointer_and_keys(
     let kb_bar_open = crate::shell::kb_bar_active();
 
     core::with(|c| {
+        // An input frame can arrive before the next simulation tick after a web dialog closes.
+        #[cfg(target_arch = "wasm32")]
+        if c.shell.model.feedback_active() {
+            c.shell.model.set_feedback_active(false);
+        }
         let snap = c.shell.snapshot();
         if editor_guard.observe(&snap.active_screen, now_secs) {
             // Drop any in-flight press that started before entering the new screen so it can
@@ -1334,7 +1351,7 @@ pub fn pointer_and_keys(
             if kb_bar_open {
                 continue;
             }
-            if ev.state != ButtonState::Pressed {
+            if c.shell.model.feedback_active() || ev.state != ButtonState::Pressed {
                 continue;
             }
             // One physical press authorizes at most one transition. A held
@@ -1442,6 +1459,26 @@ pub fn pointer_and_keys(
                 if let Some(inp) = captured {
                     c.act(UiAction::CaptureInput(inp));
                 }
+                continue;
+            }
+            if ev.key_code == KeyCode::F8 {
+                if !ev.repeat
+                    && !mod_cmd
+                    && !alt
+                    && !shift
+                    && !press.live_stroke
+                    && !pointer.mouse.left_pressed
+                    && !pointer.touch_active()
+                    && pointer.slingshot.is_none()
+                    && pointer.slingshot_release.is_none()
+                    && touch_presses.is_empty()
+                    && !paint.as_deref().is_some_and(|state| state.drawing)
+                    && c.open_select.is_none()
+                    && !focus_is_text_input
+                {
+                    c.act(UiAction::Key("F8".into()));
+                }
+                // An ineligible press must not re-enter via the generic key path.
                 continue;
             }
             let cur_modal = !cur_snap.open_modals.is_empty();
@@ -1678,12 +1715,22 @@ pub fn pointer_and_keys(
         // C2's world input reads this in `Update` (tech §10.1: the UI gets first pick).
         // Outside the match screen, during touch, over any UI widget/blocker, or while Shift-painting
         // in Trial Lab, the world takes no mouse aim or cast input.
-        gate.pointer_captured = (!in_match && !lab)
+        gate.feedback_captured = c.shell.model.feedback_active();
+        if gate.feedback_captured {
+            // Also cancel a hold on the frame when a report opens.
+            *pointer = Pointer::default();
+            *press = Press::default();
+            touch_presses.clear();
+            *mouse_hold = None;
+        }
+        gate.pointer_captured = gate.feedback_captured
+            || (!in_match && !lab)
             || modal
             || pointer.touch_active()
             || (under.is_some() && !world)
             || sandbox_paint_active;
-        gate.keys_captured = (!in_match && !lab)
+        gate.keys_captured = gate.feedback_captured
+            || (!in_match && !lab)
             || modal
             || c.focus.is_some()
             || kb_bar_open

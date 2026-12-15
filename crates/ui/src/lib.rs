@@ -628,6 +628,8 @@ pub enum UiEffect {
     Party(PartyOp),
     /// Replay recorder / deterministic viewer commands (Replay-2).
     Replay(ReplayOp),
+    /// Open the private note editor. Drafts never enter actions or effect history.
+    OpenFeedback,
 }
 
 /// Where a created room lives (UA §3.4).

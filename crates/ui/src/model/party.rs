@@ -427,7 +427,11 @@ impl UiModel {
         }
         // Never count down behind an editor, another room or an obscuring
         // modal. In Practice a deliberate Join Now is still available.
-        if self.screen != Screen::Title || !self.modals.is_empty() || self.pending().is_some() {
+        if self.feedback_active
+            || self.screen != Screen::Title
+            || !self.modals.is_empty()
+            || self.pending().is_some()
+        {
             return Vec::new();
         }
         let should_join = if let Some(f) = &mut self.party.follow
@@ -1222,6 +1226,16 @@ mod tests {
             member_id: MemberId(2),
             state: Box::new(state),
         }));
+        // F8 can open the private form on the floor with no in-game modal.
+        let mut writing = sh.model.clone();
+        let remaining = writing.party_follow_remaining_ms();
+        assert!(remaining.is_some());
+        writing.set_feedback_active(true);
+        assert!(writing.party_tick(60_000).is_empty());
+        assert_eq!(writing.party_follow_remaining_ms(), remaining);
+        writing.set_feedback_active(false);
+        writing.party_tick(1);
+        assert_ne!(writing.party_follow_remaining_ms(), remaining);
         // The server can replace a newer invitation with one we already
         // dismissed. The intermediate room must not stay actionable.
         let mut changed = sh.model.clone();

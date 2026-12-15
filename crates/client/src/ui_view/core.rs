@@ -407,6 +407,8 @@ impl Core {
             } = &mut self.shell;
             for eff in &effects[self.effects_seen..] {
                 match eff {
+                    #[cfg(target_arch = "wasm32")]
+                    ui::UiEffect::OpenFeedback => crate::feedback::show(model),
                     ui::UiEffect::LevelPhysics { running: true } => {
                         sim.start_level_physics(model.level_doc(), model.catalog().tables.clone());
                     }
@@ -547,6 +549,9 @@ impl Core {
     pub fn tick(&mut self, dt_ms: u32) {
         #[cfg(target_arch = "wasm32")]
         {
+            if self.shell.model.feedback_active() && !crate::feedback::active() {
+                self.shell.model.set_feedback_active(false);
+            }
             if let Some(action) = self.shell.storage.poll_profile() {
                 self.act(action);
             }
@@ -562,7 +567,7 @@ impl Core {
         {
             self.act(action);
         }
-        let modal = !self.shell.model.modals().is_empty();
+        let modal = self.shell.model.feedback_active() || !self.shell.model.modals().is_empty();
         let in_match = matches!(self.shell.model.screen(), ui::model::Screen::Match { .. });
         crate::play::with_net(|n| {
             n.paused = modal || !in_match;

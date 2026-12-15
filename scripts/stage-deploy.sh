@@ -120,6 +120,12 @@ if [[ -f "$stage/dist/music/manifest.json" ]]; then
   done
 fi
 
+fb=$(head_of "$base/feedback/index.html")
+check "feedback page" 200 "$(head -1 <<<"$fb" | cut -d' ' -f2)"
+check "feedback frame policy" "frame-ancestors 'self'" "$(hdr content-security-policy <<<"$fb")"
+check "feedback inbox has no public read method" 405 "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/feedback")"
+check "cross-site feedback refused" 403 "$(curl -s -o /dev/null -w '%{http_code}' -H 'Origin: https://example.invalid' -H 'X-Artificers-Feedback: 1' -H 'Content-Type: application/json' -d '{}' "$base/api/feedback")"
+
 echo "smoke: two WsNative clients (FakeSim) play a match through the container"
 RELAY_EXTERNAL=127.0.0.1:$port nice -n 10 cargo nextest run -j "$jobs" -p relay \
   --run-ignored only --no-capture external_relay_two_players_converge 2>&1 \
