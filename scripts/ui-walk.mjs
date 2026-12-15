@@ -15,6 +15,7 @@
 //   scripts/ui-walk.mjs --map-slots                        ninth map, confirm, preservation after reload
 //   scripts/ui-walk.mjs --spell-links [--mobile]         incoming and copied single-spell links
 //   scripts/ui-walk.mjs --relay                          tests/ui/relay/ suites against the real relay
+//   scripts/ui-walk.mjs --shared-lab [--long]             three local guests, shared Practice, match and return
 //   scripts/ui-walk.mjs --e2e [--shots DIR] [--full]     two browser contexts play a relay match
 //   scripts/ui-walk.mjs --p2p [--shots DIR]              two browser contexts play a serverless P2P match
 //
@@ -45,7 +46,8 @@ const files = [];
 for (let i = 0; i < argv.length; i++) {
   if (argv[i].startsWith('--')) {
     const k = argv[i].slice(2);
-    const v = k !== 'hub' && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : '1';
+    const flag = ['hub', 'shared-lab', 'long'].includes(k);
+    const v = !flag && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : '1';
     opt[k] = v;
   } else files.push(argv[i]);
 }
@@ -58,7 +60,9 @@ const mobile = !!opt.mobile;
 const e2e = !!opt.e2e;
 const p2p = !!opt.p2p;
 const party = !!opt.party;
-const relay = !!opt.relay || e2e || party;
+const sharedLab = !!opt['shared-lab'];
+const partyWalk = party || sharedLab;
+const relay = !!opt.relay || e2e || partyWalk;
 const safeArea = opt['safe-area']
   ? (() => {
       const [top = 0, right = 0, bottom = 0, left = 0] = opt['safe-area'].split(',').map(Number);
@@ -67,8 +71,16 @@ const safeArea = opt['safe-area']
   : { top: 0, right: 0, bottom: 0, left: 0 };
 // RELAY_ORIGIN points --relay/--e2e at an already-running relay (e.g. https://<app>.fly.dev for the post-deploy
 // check); CHROME_HOST_RULES (e.g. "MAP <app>.fly.dev 192.0.2.10") pins DNS for Chromium when the local resolver lags.
-const RELAY = process.env.RELAY_ORIGIN ?? 'http://127.0.0.1:18080';
+const RELAY = (process.env.RELAY_ORIGIN ?? 'http://127.0.0.1:18080').replace(/\/$/, '');
 const external = !!process.env.RELAY_ORIGIN;
+if (sharedLab) {
+  if (party || p2p || e2e || opt.relay || mobile || files.length) {
+    throw Error('Use --shared-lab as a standalone desktop walk');
+  }
+  const local = URL.parse(RELAY);
+  if (!local || local.protocol !== 'http:' || !['127.0.0.1', '[::1]', 'localhost'].includes(local.hostname)
+      || local.origin !== RELAY) throw Error('--shared-lab requires an HTTP loopback relay origin');
+}
 
 const testingLinks = !!opt['spell-links'];
 const testingMaps = !!opt['map-slots'];
@@ -79,10 +91,10 @@ if (localChecks.length) {
 } else if (files.length === 0 && mobile) {
   for (const f of (await readdir(join(repo, 'tests/ui/mobile'))).sort())
     if (/^suite_.*\.json$/.test(f)) files.push(join(repo, 'tests/ui/mobile', f));
-} else if (files.length === 0 && relay) {
+} else if (files.length === 0 && relay && !sharedLab) {
   for (const f of (await readdir(join(repo, 'tests/ui/relay'))).sort())
     if (/^suite_.*\.json$/.test(f)) files.push(join(repo, 'tests/ui/relay', f));
-} else if (files.length === 0) {
+} else if (files.length === 0 && !sharedLab) {
   for (const f of (await readdir(join(repo, 'tests/ui'))).sort())
     if (/^suite_.*\.json$/.test(f)) files.push(join(repo, 'tests/ui', f));
   // Real services (local RoomCore + lockstep sim + bots): browser-only suites.
@@ -120,7 +132,9 @@ const port = server.address().port;
 const healthy = () => fetch(`${RELAY}/healthz`).then((r) => r.ok, () => false);
 let relayProc = null;
 if (relay && !external && !(await healthy())) {
-  relayProc = spawn(join(repo, 'scripts/relay-local.sh'), [], { cwd: repo, stdio: ['ignore', 'inherit', 'inherit'], detached: true });
+  // Relay process output can include ephemeral room codes.
+  const stdio = partyWalk ? 'ignore' : ['ignore', 'inherit', 'inherit'];
+  relayProc = spawn(join(repo, 'scripts/relay-local.sh'), [], { cwd: repo, stdio, detached: true });
   const t0 = Date.now();
   while (!(await healthy())) {
     if (relayProc.exitCode !== null) throw new Error('relay-local.sh exited');
@@ -149,7 +163,7 @@ const chromeArgs = [
   '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
 ];
 if (p2p && !opt.mdns) chromeArgs.push('--disable-features=WebRtcHideLocalIpsWithMdns');
-if (process.env.CHROME_HOST_RULES) chromeArgs.push(`--host-resolver-rules=${process.env.CHROME_HOST_RULES}`);
+if (process.env.CHROME_HOST_RULES && !sharedLab) chromeArgs.push(`--host-resolver-rules=${process.env.CHROME_HOST_RULES}`);
 const proc = spawn(chrome, [...chromeArgs, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
 // Always take the whole browser process group down: on normal exit, an uncaught throw, or a signal
 // (a thrown top-level error used to leave Chromium running, orphaned to the user's systemd).
@@ -179,13 +193,17 @@ ws.addEventListener('message', (ev) => {
     pending.delete(msg.id);
   } else if (msg.method === 'Runtime.consoleAPICalled') {
     const text = msg.params.args.map((a) => a.value ?? a.description ?? '').join(' ').replace(/%c/g, '');
-    if (msg.params.type === 'error' || /panicked|^\s*ERROR\b/.test(text)) consoleErrors.push(text.slice(0, 400));
-    if (opt.verbose) console.log(`[page] ${text}`);
+    if (msg.params.type === 'error' || /panicked|^\s*ERROR\b/.test(text)) {
+      consoleErrors.push(partyWalk ? 'party page error' : text.slice(0, 400));
+    }
+    if (opt.verbose && !partyWalk) console.log(`[page] ${text}`);
   } else if (msg.method === 'Runtime.exceptionThrown') {
     const d = msg.params.exceptionDetails;
     const text = d.exception?.description ?? d.text;
     // winit uses an exception for control flow on the web; not an error.
-    if (!/Using exceptions for control flow/.test(text)) consoleErrors.push(`exception: ${text}`.slice(0, 400));
+    if (!/Using exceptions for control flow/.test(text)) {
+      consoleErrors.push(partyWalk ? 'party page exception' : `exception: ${text}`.slice(0, 400));
+    }
   }
 });
 const send = (method, params = {}, sid = session) =>
@@ -212,7 +230,7 @@ if (hub) {
   await send('Network.enable');
   if (mobile && opt['safe-area']) await send('Emulation.setSafeAreaInsetsOverride', { insets: safeArea });
 }
-if (!e2e && !p2p && !party) await send('Page.navigate', { url: pageUrl });
+if (!e2e && !p2p && !partyWalk) await send('Page.navigate', { url: pageUrl });
 
 const evaluate = async (expr, sid = session) => {
   const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, sid);
@@ -236,11 +254,13 @@ if (e2e) {
   }
   process.exit(code);
 }
-if (party) {
-  const { runPartyE2e } = await import('./party-e2e.mjs');
+if (partyWalk) {
+  const run = sharedLab
+    ? (await import('./shared-lab-e2e.mjs')).runSharedLab
+    : (await import('./party-e2e.mjs')).runPartyE2e;
   let code = 1;
   try {
-    code = await runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H });
+    code = await run({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, long: !!opt.long });
   } finally {
     ws.close();
     proc.kill();
