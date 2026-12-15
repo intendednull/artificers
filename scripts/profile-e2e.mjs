@@ -65,8 +65,15 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     await picture('reload');
   };
   const open = async () => {
-    await click('btn.title.settings');
-    return click('tab.settings.profile');
+    const id = 'badge.title.profile_preview';
+    const preview = (await nodes())[id];
+    assert(preview?.enabled === false && preview.value, 'Lab profile should be read-only');
+    await click('station.hub.simulator');
+    const options = await click('btn.hub.menu');
+    assert(options[id]?.enabled && options[id].value === preview.value, 'Options lost the profile shortcut');
+    const profile = await click(id);
+    assert(profile['tab.settings.profile']?.selected, 'Profile shortcut opened the wrong settings tab');
+    return profile;
   };
   const close = () => click('btn.settings.close');
   const change = async value => {
@@ -74,7 +81,7 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     await click('btn.profile.save_name');
   };
   const book = async text => {
-    await click('btn.title.spellcraft');
+    await click('station.hub.crafting');
     await click('tab.craft.custom.0');
     await type('input.craft.book_name',text);
     await click('btn.craft.save_back');
@@ -142,7 +149,7 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     await reload();
     assert((await open())[state].value.includes('2 books'), 'Conflict copy missing');
     await close();
-    await click('btn.title.spellcraft');
+    await click('station.hub.crafting');
     const books = [];
     for (const n of [0,1]) books.push((await click('tab.craft.custom.'+n))['input.craft.book_name'].value);
     assert(books.sort().join() === 'Ocean,Storm', 'Conflict changed a recipe name');
@@ -179,7 +186,7 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     await click('btn.profile.confirm_replace');
     assert((await saved())[state].value.includes('1 book'),'Replace did not restore original backup');
     await reload();
-    await click('btn.title.spellcraft');
+    await click('station.hub.crafting');
     assert((await click('tab.craft.custom.0'))['input.craft.book_name'].value==='Ember','Original book was not restored');
     assert((await click('tab.craft.custom.1'))['input.craft.book_name'].value==='Codex 2','Deleted slot leaked into restored backup');
     phase = 'storage denied';
@@ -192,17 +199,17 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     const entry=(await nodes())[badge];
     assert(entry?.value?.includes('Session only') && entry.value.includes('Settings / Profile'), 'No early session-only warning on the title');
     await picture('temporary-title');
-    const map=await click('btn.title.world_canvas');
+    const map=await click('station.hub.worlds');
     assert(map['toast.profile.notice']?.label?.includes('Settings / Profile'),'No warning before the first map edit');
     if(mobile) assert(map['panel.mobile.editor_gate']?.value?.includes('Session only'), 'Map intro implied permanent storage');
     await picture('temporary-map');
     await click('btn.canvas.exit');
-    const outfit=await click('btn.title.wardrobe');
+    const outfit=await click('station.hub.customize');
     assert(outfit['toast.profile.notice']?.label?.includes('Settings / Profile'),'No warning on entering Wardrobe');
     if(mobile) assert(outfit['panel.mobile.editor_gate']?.value?.includes('replays'), 'Session notice hid artwork disclosure');
     await picture('temporary-outfit');
     await click(mobile?'btn.wardrobe.save_back':'btn.wardrobe.cancel');
-    const forge=await click('btn.title.spellcraft');
+    const forge=await click('station.hub.crafting');
     assert(forge['toast.profile.notice']?.label?.includes('Settings / Profile'),'No warning before editing spells');
     await picture('temporary-forge');
     await click('btn.craft.cancel');

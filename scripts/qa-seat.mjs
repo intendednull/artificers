@@ -87,7 +87,7 @@ Options:
 
 Commands (append JSON lines to <dir>/commands.jsonl):
   {"op":"look"}
-  {"op":"click","id":"btn.hub.simulator"}
+  {"op":"click","id":"station.hub.simulator"}
   {"op":"click","id":"btn.title.create_room"}
   {"op":"click_at","x":760,"y":280,"hold_ms":600}
   {"op":"hover","id":"card.craft.rune.0"}

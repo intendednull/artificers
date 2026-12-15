@@ -11,10 +11,10 @@
 //   end:   the guest forfeits after a few turns (--full: play to the natural end); both pages
 //          must report the same outcome and the same last confirmed turn hash.
 //
-// UI actions go through window.__artificers_ui.act (the browser walker covers real input).
+// Enter the Simulator with real clicks. Lobby and gameplay commands use the test bridge.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { acceptWelcome, assertNoWelcome } from './welcome-e2e.mjs';
+import { acceptWelcome, assertNoWelcome, browserClick } from './welcome-e2e.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -104,6 +104,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
         game: (m, a) => evaluate(`window.__artificers_game.${m}(${a === undefined ? '' : JSON.stringify(a)})`, sessionId),
         act: (a) => p.ui('act', a),
         click: (id) => p.act({ Click: id }),
+        clickReal: browserClick({ send, evaluate, sid: sessionId }),
         type: (id, text) => p.act({ Type: { id, text } }),
         snap: () => p.ui('snapshot'),
         shot: async (tag) => {
@@ -181,8 +182,8 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     log('both pages up');
 
     // Host creates a relay room.
-    await host.click('btn.hub.simulator');
-    await host.click('btn.title.create_room');
+    await host.clickReal('station.hub.simulator');
+    await host.clickReal('btn.title.create_room');
     await host.type('input.create.player_name', 'Morgana');
     await host.click('btn.create.confirm');
     let hs = await until(host, 'the created lobby', 20, (s) => {
@@ -212,8 +213,8 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     }
 
     // Guest joins by code.
-    await guest.click('btn.hub.simulator');
-    await guest.click('btn.title.join_room');
+    await guest.clickReal('station.hub.simulator');
+    await guest.clickReal('btn.title.join_room');
     await guest.type('input.join.player_name', 'Hecate');
     await guest.type('input.join.room_code', code);
     await guest.click('btn.join.confirm');

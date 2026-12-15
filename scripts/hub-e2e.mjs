@@ -32,12 +32,36 @@ export function monitorHubNetwork(pageUrl) {
 const HOME = 'screen.title';
 const SIMULATOR = 'modal.hub_simulator';
 const MENU = 'modal.hub_menu';
+const PROFILE = 'badge.title.profile_preview';
+const DUEL = 'btn.title.quick_duel';
+const SIM_ACTIONS = [DUEL, 'btn.title.sandbox', 'btn.title.create_room', 'btn.title.join_room',
+  'btn.title.replay_import', 'btn.party.open', 'btn.hub.menu'];
 const STATIONS = [
   ['customize', 'btn.title.wardrobe', 'screen.pixel_wardrobe', 'btn.wardrobe.cancel'],
   ['crafting', 'btn.title.spellcraft', 'screen.spellcraft', 'btn.craft.cancel'],
   ['worlds', 'btn.title.world_canvas', 'screen.world_canvas', 'btn.canvas.exit'],
   ['simulator', 'btn.hub.simulator', HOME, 'btn.hub.back'],
 ];
+
+// Keep diagnostics to QA IDs. Home nodes can carry invites and display names.
+export function assertLabHome(s, inParty = false) {
+  assert.equal(s.active_screen, HOME);
+  assert.deepEqual(s.open_modals, []);
+  assert(!s.nodes['dock.hub.quick'], 'Lab still shows the quick dock');
+  const preview = s.nodes[PROFILE];
+  assert(preview?.enabled === false && preview.value, 'Lab profile must be a read-only preview');
+  const stations = STATIONS.map(([name]) => 'station.hub.' + name);
+  for (const id of stations) assert(s.nodes[id]?.enabled, 'Missing Lab station ' + id);
+  for (const [id, n] of Object.entries(s.nodes)) {
+    if (stations.includes(id)) continue;
+    if (s.nodes['panel.party.follow'] && ['btn.party.follow_now', 'btn.party.follow_cancel'].includes(id)) continue;
+    assert(!id.startsWith('btn.') && !id.startsWith('station.') && !['Button', 'Toggle'].includes(n.role),
+      'Unexpected control on the Lab floor: ' + id);
+  }
+  for (const id of ['badge.party.code', 'list.party.members']) {
+    assert(inParty ? s.nodes[id]?.value : !s.nodes[id], 'Wrong Lab party readout: ' + id);
+  }
+}
 
 export async function runHubWalk({
   ui, evaluate, synced, click, mouse, center, keyEvent, press, touchDispatch, nextFinger, sleep,
@@ -46,6 +70,7 @@ export async function runHubWalk({
   const view = () => ui('view');
   const game = () => evaluate('window.__artificers_game?.state()');
   const ready = v => v.synced && v.hub?.active && v.hub.lab_loaded && v.hub.player_pos;
+  let fallback = false;
   async function until(read, test, why, timeout = 15000) {
     const start = Date.now();
     for (;;) {
@@ -63,11 +88,25 @@ export async function runHubWalk({
     const s = await ui('snapshot');
     assert.equal(s.active_screen, id, 'Wrong screen');
     assert.deepEqual(s.open_modals, modal ? [modal] : [], 'Unexpected overlay');
+    if (id === HOME && !modal) {
+      assertLabHome(s);
+      for (const [name] of STATIONS) bounds(s, 'station.hub.' + name);
+    }
+    if (modal === SIMULATOR) {
+      assert(s.nodes['readout.sim.loadout']?.value, 'Missing Practice book');
+      for (const action of [...SIM_ACTIONS, 'btn.hub.back']) bounds(s, action);
+    } else if (id === HOME) {
+      for (const action of SIM_ACTIONS) assert(!s.nodes[action], action + ' bypassed the Simulator');
+    }
+    if (modal === MENU) {
+      for (const action of ['btn.hub.back', 'btn.hub.reset_lab', 'btn.title.settings', 'btn.global.mute',
+        PROFILE, ...STATIONS.map(([, shortcut]) => shortcut)]) bounds(s, action);
+    }
     await checkpoint(s);
     return s;
   }
   async function home() {
-    await until(view, ready, 'live Lab');
+    if (!fallback) await until(view, ready, 'live Lab');
     return screen(HOME);
   }
   function bounds(s, id) {
@@ -84,12 +123,32 @@ export async function runHubWalk({
     if (mobile && (name === 'customize' || name === 'worlds')) {
       assert(s.nodes['panel.mobile.editor_gate'], `${name} skipped the phone editor gate`);
     }
-    if (name === 'simulator') {
-      assert(s.nodes['readout.sim.loadout']?.value, 'Missing Practice book');
-      for (const mode of ['sandbox', 'quick_duel', 'create_room', 'join_room']) bounds(s, 'btn.title.' + mode);
-    }
     await hit(mobile && name === 'customize' ? 'btn.wardrobe.save_back' : close);
     await home();
+  }
+  async function options() {
+    await hit('station.hub.simulator');
+    await screen(HOME, SIMULATOR);
+    await hit('btn.hub.menu');
+    return screen(HOME, MENU);
+  }
+  async function checkProfile() {
+    const preview = (await home()).nodes[PROFILE];
+    const menu = await options();
+    assert(menu.nodes[PROFILE].value === preview.value, 'Options changed the profile readout');
+    await hit(PROFILE);
+    const settings = await screen(HOME, 'modal.settings');
+    assert(settings.nodes['tab.settings.profile']?.selected, 'Profile did not open its own tab');
+    await hit('btn.settings.close');
+    await home();
+  }
+  async function quickDuel() {
+    await hit('station.hub.simulator');
+    await screen(HOME, SIMULATOR);
+    await hit(DUEL);
+    const lobby = await until(() => ui('snapshot'), s => s.active_screen === 'screen.lobby_room'
+      && s.nodes['btn.lobby.toggle_ready']?.enabled, 'Quick Duel lobby');
+    assert.deepEqual(lobby.open_modals, [], 'Quick Duel left a panel open');
   }
   async function hold(code, test, why) {
     await keyEvent('keyDown', code);
@@ -147,12 +206,26 @@ export async function runHubWalk({
   assert.equal(boot.hub.casts, 0);
   const [spawnX, spawnY] = boot.hub.player_pos;
   const first = await home();
-  assert.match(first.nodes['badge.title.profile_preview']?.value ?? '', /Artificer-/, 'Expected a fresh guest');
-  assert(first.nodes['dock.hub.quick'], 'The quick dock is missing');
-  for (const mode of ['sandbox', 'create_room', 'join_room']) {
-    assert(!first.nodes['btn.title.' + mode], `${mode} bypassed the Simulator`);
-  }
+  assert(first.nodes[PROFILE].value.includes('Artificer-'), 'Expected a fresh guest');
   network.check();
+
+  // Enter opens the room choices. Escape from the floor opens Options.
+  // Each panel replaces its parent, so dismissing it goes straight home.
+  await press('Enter');
+  await screen(HOME, SIMULATOR);
+  await press('Escape');
+  await home();
+  await press('Escape');
+  const menu = await screen(HOME, MENU);
+  const muted = menu.nodes['btn.global.mute'].selected;
+  await hit('btn.global.mute');
+  assert.equal((await screen(HOME, MENU)).nodes['btn.global.mute'].selected, !muted);
+  await hit('btn.global.mute');
+  assert.equal((await screen(HOME, MENU)).nodes['btn.global.mute'].selected, muted);
+  await hit('btn.title.settings');
+  await screen(HOME, 'modal.settings');
+  await hit('btn.settings.close');
+  await checkProfile();
 
   // Exercise both paths at the measured visible bounds. On phones also hit
   // opposite corners just inside the minimum square to catch clipped receivers.
@@ -165,11 +238,12 @@ export async function runHubWalk({
       await hit(id, d, d);
       await closeStation(station);
     }
+    await options();
     await hit(shortcut);
     await closeStation(station);
   }
   assert.equal((await view()).hub.casts, 0, 'Opening a station cast into the Lab');
-  console.log('hub: fresh guest, all four monuments and dock routes');
+  console.log('hub: four stations, Simulator, options, mute and profile');
 
   // Drag in open sky above the instruments, away from buttons. The floating
   // joystick captures the left 40% of usable width below the top HUD clearance.
@@ -207,8 +281,7 @@ export async function runHubWalk({
   await screen(HOME, MENU);
   await hit('btn.hub.back');
   await home();
-  await hit('btn.hub.menu');
-  await screen(HOME, MENU);
+  await options();
   await hit('btn.hub.reset_lab');
   await until(view, v => ready(v) && v.hub.resets > cast.hub.resets && v.hub.dummy_alive
     && v.hub.nearest_station === 'simulator' && !v.hub.moved_from_spawn
@@ -216,7 +289,7 @@ export async function runHubWalk({
   await home();
   console.log('hub: movement, casting and reset');
 
-  await hit('btn.hub.simulator');
+  await hit('station.hub.simulator');
   await screen(HOME, SIMULATOR);
   await hit('btn.title.sandbox');
   await until(() => ui('snapshot'), s => s.active_screen === 'screen.match_hud'
@@ -235,9 +308,11 @@ export async function runHubWalk({
   await home();
   await until(game, g => g?.running === false, 'Practice to stop');
   await until(soundtrack, slot => slot === 'menu', 'Lab music');
-  if (!mobile) {
-    await hit('btn.title.quick_duel');
-    await until(() => ui('snapshot'), s => s.nodes['btn.lobby.toggle_ready']?.enabled, 'local lobby');
+  await quickDuel();
+  if (mobile) {
+    await hit('btn.lobby.leave');
+    await home();
+  } else {
     await hit('btn.lobby.toggle_ready');
     await until(() => ui('snapshot'), s => s.nodes['btn.lobby.start_match']?.enabled, 'local ready');
     await hit('btn.lobby.start_match');
@@ -253,18 +328,23 @@ export async function runHubWalk({
     await home();
   }
   await enterFallback();
+  fallback = true;
   await until(view, v => v.synced && v.hub?.active && !v.hub.lab_loaded, 'UI fallback', 30000);
-  await screen(HOME);
+  await home();
+  for (const station of STATIONS) {
+    await hit('station.hub.' + station[0]);
+    await closeStation(station);
+  }
+  await checkProfile();
   await press('Escape');
   await screen(HOME, MENU);
   await hit('btn.title.spellcraft');
   await screen('screen.spellcraft');
   await hit('btn.craft.cancel');
-  await screen(HOME);
-  await hit('btn.title.quick_duel');
-  await until(() => ui('snapshot'), s => s.active_screen === 'screen.lobby_room', 'fallback Quick Duel');
+  await home();
+  await quickDuel();
   await hit('btn.lobby.leave');
-  await screen(HOME);
-  console.log('hub: dock and Escape panel work with Lab drawing disabled');
+  await home();
+  console.log('hub: stations, options, profile and Simulator-only Quick Duel work without Lab drawing');
   network.check();
 }

@@ -29,7 +29,7 @@ export async function mapSlots({pageUrl,send,evaluate,ui,synced,runStep,checkLay
       'Map reload lost the saved profile or returned to the wrong screen');
   };
   const make = async (number) => {
-    const s=await press('btn.title.world_canvas');
+    const s=await press('station.hub.worlds');
     const stone=Object.keys(s).find(id=>id.startsWith('palette.canvas.mat.') && s[id].label==='Stone');
     require(stone,'Missing Stone ink');
     const drag=(x,y,a,b)=>({Canvas:{id:'canvas.canvas.level',op:{DragPath:[[x,y],[a,b]]}}});
@@ -135,7 +135,7 @@ export async function mapSlots({pageUrl,send,evaluate,ui,synced,runStep,checkLay
     return press('tab.canvas.saved');
   };
   const savedNames=nodes=>Array.from({length:8},(_,i)=>nodes[tile+i]?.value);
-  await press('btn.title.world_canvas');
+  await press('station.hub.worlds');
   const names=savedNames(await openShelf());
   require(names.length===8 && names.every(Boolean),'Missing saved thumbnail');
   await press(tile+6);
@@ -148,7 +148,7 @@ export async function mapSlots({pageUrl,send,evaluate,ui,synced,runStep,checkLay
   await press('btn.canvas.exit');
   await sleep(600);
   await reload();
-  await press('btn.title.world_canvas');
+  await press('station.hub.worlds');
   require(JSON.stringify(savedNames(await openShelf()))===JSON.stringify(names),'Rename changed other maps');
   await press(tile+6);
   opened=await press(maps+'.copy');

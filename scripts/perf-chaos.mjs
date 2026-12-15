@@ -364,12 +364,8 @@ class Page {
   async goto(url) {
     await this.cdp.send('Page.navigate', { url }, this.sid);
     await acceptWelcome({send:this.cdp.send, evaluate:this.cdp.evaluate, sid:this.sid, mobile:this.mobile});
-    const t0 = Date.now();
-    while (Date.now() - t0 < 45_000) {
-      const ok = await this.eval(`!!(window[${JSON.stringify(UI_BRIDGE)}] && window[${JSON.stringify(UI_BRIDGE)}].view().synced && window[${JSON.stringify(UI_BRIDGE)}].snapshot().nodes['btn.title.quick_duel']?.bounds)`);
-      if (ok) break;
-      await sleep(50);
-    }
+    await this.waitFor(`snap.active_screen === 'screen.title' && !snap.open_modals.length
+      && snap.nodes['station.hub.simulator']?.bounds`, 45_000);
     await sleep(400);
   }
 
@@ -537,7 +533,7 @@ async function measureProjectiles(cdp, name) {
     await page.click('btn.craft.save_back');
     await page.waitFor('snap.active_screen === "screen.title"');
     await page.eval('window.' + UI_BRIDGE + '.cmd({manual_clock:true})');
-    await page.click('btn.hub.simulator');
+    await page.click('station.hub.simulator');
     await page.click('btn.title.sandbox');
     await page.eval('window.' + UI_BRIDGE + '.cmd({advance:100})');
     await page.waitFor('snap.nodes?.["hud.phase"]?.value === "sandbox"');
@@ -599,6 +595,7 @@ async function runMemoryAblation(cdp, name, query) {
     steps.push(await page.checkpoint('01_title'));
 
     await page.setPhase('02_qd_lobby');
+    await page.click('station.hub.simulator');
     await page.click('btn.title.quick_duel');
     await page.waitFor(`snap.active_screen === 'screen.lobby_room'`);
     steps.push(await page.checkpoint('02_qd_lobby'));
@@ -635,7 +632,7 @@ async function runMemoryAblation(cdp, name, query) {
     steps.push(await page.checkpoint('05_qd_exited'));
 
     await page.setPhase('06_tl_enter');
-    await page.click('btn.hub.simulator');
+    await page.click('station.hub.simulator');
     await page.click('btn.title.sandbox');
     await page.waitFor(`snap.active_screen === 'screen.match_hud'`);
     await sleep(600);
@@ -709,21 +706,21 @@ async function runUiDeepCheck(cdp) {
   try {
     await page.goto(`${ORIGIN}/?perf=1`);
     await sleep(1400); // let boot music decode finish
-    out.desktop.title_to_spellcraft_cold = await page.measureTransition('ui_spellcraft_cold', 'btn.title.spellcraft', `snap.active_screen === 'screen.spellcraft'`);
+    out.desktop.title_to_spellcraft_cold = await page.measureTransition('ui_spellcraft_cold', 'station.hub.crafting', `snap.active_screen === 'screen.spellcraft'`);
     await sleep(800);
     out.desktop.spellcraft_to_title = await page.measureTransition('ui_spellcraft_back', 'btn.craft.save_back', `snap.active_screen === 'screen.title'`);
     await sleep(800);
-    out.desktop.title_to_spellcraft_warm = await page.measureTransition('ui_spellcraft_warm', 'btn.title.spellcraft', `snap.active_screen === 'screen.spellcraft'`);
+    out.desktop.title_to_spellcraft_warm = await page.measureTransition('ui_spellcraft_warm', 'station.hub.crafting', `snap.active_screen === 'screen.spellcraft'`);
     await sleep(800);
     await page.click('btn.craft.save_back');
     await page.waitFor(`snap.active_screen === 'screen.title'`);
     await sleep(900);
 
-    out.desktop.title_to_wardrobe = await page.measureTransition('ui_wardrobe_open', 'btn.title.wardrobe', `snap.active_screen === 'screen.pixel_wardrobe'`);
+    out.desktop.title_to_wardrobe = await page.measureTransition('ui_wardrobe_open', 'station.hub.customize', `snap.active_screen === 'screen.pixel_wardrobe'`);
     await sleep(1100);
     out.desktop.wardrobe_to_title_clean = await page.measureTransition('ui_wardrobe_back_clean', 'btn.wardrobe.save_back', `snap.active_screen === 'screen.title'`);
     await sleep(900);
-    await page.click('btn.title.wardrobe');
+    await page.click('station.hub.customize');
     await page.waitFor(`snap.active_screen === 'screen.pixel_wardrobe'`);
     await sleep(150);
     out.desktop.wardrobe_to_title_busy = await page.measureTransition('ui_wardrobe_back_busy', 'btn.wardrobe.save_back', `snap.active_screen === 'screen.title'`, { takeShotFirst: true });

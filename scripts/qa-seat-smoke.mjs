@@ -200,7 +200,7 @@ async function runScenario({ viewport, relayOrigin, keepDir, verbose }) {
     log(`both seats ready (${expectedLayout}, host png=${hEyes0.pngBytes}B, guest png=${gEyes0.pngBytes}B)`);
 
     // 1. Host creates room via real input (first verify punctuation `.` / `#` / `-` survive typeChar intact).
-    await host.send({ op: 'click', id: 'btn.hub.simulator' });
+    await host.send({ op: 'click', id: 'station.hub.simulator' });
     await host.send({ op: 'click', id: 'btn.title.create_room' });
     await host.send({ op: 'wait', until: { modal: 'modal.lobby_create' }, timeout_ms: 10_000 });
     await host.send({ op: 'type', id: 'input.create.player_name', text: 'Dr.Pyra#1-A' });
@@ -225,7 +225,7 @@ async function runScenario({ viewport, relayOrigin, keepDir, verbose }) {
     log(`host created room ${roomCode} (rules: ${rulesVal})`);
 
     // 2. Guest joins by room code via real input.
-    await guest.send({ op: 'click', id: 'btn.hub.simulator' });
+    await guest.send({ op: 'click', id: 'station.hub.simulator' });
     await guest.send({ op: 'click', id: 'btn.title.join_room' });
     await guest.send({ op: 'wait', until: { modal: 'modal.lobby_join' }, timeout_ms: 10_000 });
     await guest.send({ op: 'type', id: 'input.join.player_name', text: 'Hecate' });
