@@ -67,6 +67,7 @@ pub fn architecture() -> Vec<u8> {
         ivy(&mut c, x, y, n);
     }
     workshop(&mut c);
+    range::back(&mut c);
     c.rgba
 }
 
@@ -115,10 +116,11 @@ pub fn foundation() -> Vec<u8> {
         c.dot(x, 249, BRASS);
     }
     c.rgba[..236 * W * 4].fill(0);
-    for y in 236..288 {
+    for y in 236..254 {
         let start = (y * W + 420) * 4;
         c.rgba[start..(y + 1) * W * 4].fill(0);
     }
+    range::front(&mut c);
     c.rgba
 }
 

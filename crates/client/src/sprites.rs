@@ -40,8 +40,18 @@ use crate::scene::GameData;
 const WIZ_W: u32 = 18;
 const WIZ_H: u32 = 22;
 const Z_ARTIFICER: f32 = 10.0;
+
 const Z_PROJECTILE: f32 = 11.0;
 const HALO_DIAMETER: i32 = 19;
+
+fn actor_art_center(pos: sim::Px, dial: bool) -> Vec2 {
+    let offset = if dial {
+        0.
+    } else {
+        7. - (WIZ_H as f32 - 1.) / 2.
+    };
+    Vec2::new(pos.x as f32, pos.y as f32 + offset)
+}
 
 /// Animation timings (seconds), per Neon V1 spec.
 const IDLE_FRAME_S: f32 = 0.55;
@@ -1369,6 +1379,7 @@ fn sync_artificers(
         }
         let seat = usize::from(w.seat.map_or(w.team.0, |s| s.0));
         let (frames, focus) = art.look(w.seat, w.team);
+        let spawn_target = lab.is_some() && w.seat.is_none();
         commands
             .spawn((
                 ArtificerSprite(w.id),
@@ -1382,7 +1393,11 @@ fn sync_artificers(
                 },
                 Sprite::from_image(frames[Pose::Idle0 as usize].clone()),
                 Transform::from_xyz(0.0, 0.0, Z_ARTIFICER),
-                Visibility::Visible,
+                if spawn_target {
+                    Visibility::Hidden
+                } else {
+                    Visibility::Visible
+                },
             ))
             .with_children(|p| {
                 // Subtle radial lantern glow beneath the active artificer's boots (29×29, r=14 px).
@@ -1531,9 +1546,12 @@ fn sync_artificers(
         anim.tumble
             .step(w.grounded, w.hovering, w.vx, w.vy, hurt, dt);
 
-        // Hitbox centre (8×14) → art centre: the art's feet line up with the hitbox bottom.
-        let feet_y = w.pos.y as f32 + 7.0;
-        let centre = Vec2::new(w.pos.x as f32, feet_y - (WIZ_H as f32 - 1.0) / 2.0);
+        // The Lab's practice dial is the actual seatless actor. Put the
+        // bullseye on its centre, even after a blast moves it off the sand.
+        let dial = lab.filter(|_| w.seat.is_none()).map(|room| {
+            &room.practice_target[(anim.clock * 7.) as usize % room.practice_target.len()]
+        });
+        let centre = actor_art_center(w.pos, dial.is_some());
         let p = cell_to_world(centre, actors.size);
         tf.translation = Vec3::new(p.x.round(), p.y.round(), Z_ARTIFICER);
         tf.rotation = if anim.tumble.active {
@@ -1541,8 +1559,9 @@ fn sync_artificers(
         } else {
             Quat::IDENTITY
         };
-        if sprite.flip_x != facing_left {
-            sprite.flip_x = facing_left;
+        let flip = dial.is_none() && facing_left;
+        if sprite.flip_x != flip {
+            sprite.flip_x = flip;
         }
 
         let charge = aim_view.charge;
@@ -1592,7 +1611,7 @@ fn sync_artificers(
         // Artificer IDs can survive a match change with a different seat or skin.
         let seat = usize::from(w.seat.map_or(w.team.0, |s| s.0));
         let (frames, focus) = art.look(w.seat, w.team);
-        let frame = &frames[pose as usize];
+        let frame = dial.unwrap_or(&frames[pose as usize]);
         if sprite.image != *frame {
             sprite.image = frame.clone();
         }
@@ -1659,7 +1678,11 @@ fn sync_artificers(
                 continue;
             }
             if let Ok((mut pip_tf, mut pip_spr)) = pips.get_mut(kid) {
-                pip_spr.color = color(usize::from(w.team.0));
+                pip_spr.color = if dial.is_some() {
+                    Color::NONE
+                } else {
+                    color(usize::from(w.team.0))
+                };
                 let bob = if is_active && !anim.tumble.active {
                     (anim.clock * 5.0).sin().round()
                 } else {
@@ -1674,7 +1697,7 @@ fn sync_artificers(
                 continue;
             }
             if let Ok((mut etf, mut espr, mut evis)) = eyes.get_mut(kid) {
-                match eye_tint {
+                match eye_tint.filter(|_| dial.is_none()) {
                     Some(c) => {
                         if espr.color != c {
                             espr.color = c;
@@ -1688,6 +1711,10 @@ fn sync_artificers(
                 continue;
             }
             if let Ok((mut stf, mut svis, mut shaft)) = staffs.get_mut(kid) {
+                if dial.is_some() {
+                    *svis = Visibility::Hidden;
+                    continue;
+                }
                 if shaft.image != *focus {
                     shaft.image = focus.clone();
                 }
@@ -1918,6 +1945,20 @@ fn sync_projectiles(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workshop_bullseye_stays_at_the_real_dummys_center() {
+        for pos in [
+            sim::Px { x: 458, y: 235 },
+            sim::Px { x: 443, y: 211 },
+            sim::Px { x: 470, y: 247 },
+        ] {
+            let actual = actor_art_center(pos, true);
+            assert_eq!(actual, Vec2::new(pos.x as f32, pos.y as f32));
+            let robe = actor_art_center(pos, false);
+            assert_eq!(robe.y + (WIZ_H as f32 - 1.) * 0.5, pos.y as f32 + 7.);
+        }
+    }
 
     fn projectile_app() -> App {
         let mut app = App::new();

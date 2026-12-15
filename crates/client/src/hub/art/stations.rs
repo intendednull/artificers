@@ -12,7 +12,7 @@ pub fn station(id: &str, frame: u8) -> (u32, u32, Vec<u8>) {
         "crafting" => render(64, 58, anvil),
         "simulator" => render(92, 86, simulator),
         "worlds" => render(64, 66, table),
-        "dummy" => render(40, 48, target),
+        "dummy" => render(28, 28, range::target),
         _ => (1, 1, vec![0; 4]),
     }
 }
@@ -511,40 +511,4 @@ fn table(c: &mut Canvas, f: usize) {
     c.glow(x, y, 6, 0xffca50, 123);
     c.glint(x, y, 1, 0xfff8bf);
     c.glint(21, 16, 1, ICE);
-}
-
-fn target(c: &mut Canvas, f: usize) {
-    for x in [15, 24] {
-        c.rect(x - 2, 16, 6, 32, INK);
-        c.rect(x - 1, 16, 4, 32, RUST);
-        c.rect(x - 1, 16, 1, 32, BRASS);
-    }
-    c.rect(10, 34, 21, 4, INK);
-    c.rect(11, 35, 19, 2, COPPER);
-    // A little fabric streamer catches the same breeze as the sky bridges.
-    for j in 0..15 {
-        let y = 11 + (PULSE[(f + j as usize / 3) % 8] - 3) * j / 12;
-        let h = 8 - j / 4;
-        c.rect(23 + j, y, 1, h, 0x8b2d39);
-        c.rect(23 + j, y, 1, h - 2, 0xdb5035);
-        c.dot(23 + j, y, 0xffae5b);
-    }
-    for (r, color) in [
-        (15, INK),
-        (14, 0x704235),
-        (13, 0xd68b50),
-        (12, 0x9e3032),
-        (11, 0xe55538),
-        (9, 0xffdc98),
-        (7, 0xc83231),
-        (5, 0xffe2a6),
-        (3, 0xcf2632),
-    ] {
-        c.oval(18, 19, r, r, color);
-    }
-    c.dot(17, 18, GOLD);
-    for (x, y) in [(5, 19), (31, 19), (18, 6), (18, 32)] {
-        c.dot(x, y, INK);
-        c.dot(x, y - 1, GOLD);
-    }
 }

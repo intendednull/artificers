@@ -4,6 +4,7 @@
 //! top row first. The distant sky can drift independently behind the windows.
 
 mod atelier;
+mod range;
 pub mod signals;
 mod sky;
 mod stations;
@@ -151,8 +152,23 @@ mod tests {
         assert!(sky.chunks_exact(4).all(|p| p[3] == 255));
         assert_eq!(arch[(76 * W + 258) * 4 + 3], 0, "window over the moon");
         for (i, pixel) in floor.chunks_exact(4).enumerate() {
-            let stone = i / W >= 236 && i % W < 420;
+            let stone = i / W >= if i % W < 420 { 236 } else { 254 };
             assert_eq!(pixel[3], if stone { 255 } else { 0 });
+        }
+    }
+
+    #[test]
+    fn dummy_jewel_tracks_the_sprite_center_and_the_desk_has_no_printed_target() {
+        let wall = architecture();
+        let old_center = (211 * W + 456) * 4;
+        assert!(wall[old_center] < 140);
+        for f in 0..8 {
+            let (w, h, art) = station("dummy", f);
+            assert_eq!((w, h), (28, 28));
+            let center = ((h / 2 * w + w / 2) * 4) as usize;
+            assert_eq!(art[center], 255);
+            assert_eq!(art[center + 3], 255);
+            assert!(art[center + 1] >= 210);
         }
     }
 

@@ -193,6 +193,7 @@ impl Status {
 #[derive(Resource)]
 pub struct Lab {
     pub state: Status,
+    pub(super) practice_target: [Handle<Image>; 8],
     level: content::LevelData,
     last_request: u64,
     pub skin: Option<content::Skin>,
@@ -322,6 +323,7 @@ impl Plugin for LabPlugin {
         app.insert_resource(Lab {
             level,
             state: default(),
+            practice_target: default(),
             skin: None,
             shared: false,
             shared_skins: Vec::new(),
@@ -364,7 +366,11 @@ pub(super) fn printed_station(s: Station, images: &mut Assets<Image>) -> (Handle
     (texture(w, h, pixels, images), Vec2::new(w as f32, h as f32))
 }
 
-fn decorate(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+fn decorate(mut commands: Commands, mut images: ResMut<Assets<Image>>, mut lab: ResMut<Lab>) {
+    lab.practice_target = std::array::from_fn(|frame| {
+        let (w, h, pixels) = art::station("dummy", frame as u8);
+        texture(w, h, pixels, &mut images)
+    });
     for (part, z, rgba) in [
         (Part::Sky, -5., art::backdrop()),
         (Part::Frame, -4., art::architecture()),
@@ -378,11 +384,7 @@ fn decorate(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
             part,
         ));
     }
-    for (id, x, foot) in STATIONS.iter().map(|s| (s.id, s.x as f32, STAGE)).chain([(
-        "dummy",
-        f32::from(DUMMY.0),
-        f32::from(DUMMY.1),
-    )]) {
+    for (id, x, foot) in STATIONS.iter().map(|s| (s.id, s.x as f32, STAGE)) {
         let mut height = 0.;
         let frames: Vec<_> = (0..8)
             .map(|frame| {
