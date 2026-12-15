@@ -79,6 +79,9 @@ function installAudit() {
 // Cover the on-screen invite and lobby codes before taking any optional screenshot.
 function coverCodes() {
   const ui = window.__runebreak_ui.snapshot();
+  // The active modal omits the underlying screen's bounds. A translucent
+  // backdrop can still show its invite, so never capture a modal.
+  if (ui.open_modals.length) return false;
   for (const id of ['badge.party.code', 'readout.party.code', 'badge.lobby.room_code', 'panel.party.follow']) {
     if (!ui.nodes[id]) continue;
     const b = ui.nodes[id].bounds;
@@ -262,7 +265,6 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     await seat1.click('btn.party.open');
     await until(seat1, 'modal.party solo', 10, (s) => s.open_modals.includes('modal.party'));
     await seat1.type('input.party.name', 'Morgana');
-    await seat1.shot('01-party-panel-solo');
 
     await seat1.click('btn.party.create');
     const s1Party = await until(seat1, 'seat1 party created', 15, (s) => !!s.nodes['readout.party.code']);
@@ -275,7 +277,6 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     // Copy invite link and verify toast + clipboard format.
     await seat1.click('btn.party.copy_link');
     await until(seat1, 'copy toast', 5, (s) => !!s.nodes['toast.party.copied']);
-    await seat1.shot('02-party-panel-invite');
 
     if (!(await seat1.audit()).valid) throw new Error('Invalid local membership record on seat1');
     log('seat1 membership stored for this origin');
@@ -317,10 +318,9 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     await until(seat1, 'seat1 sees Crafting presence', 10, (s) => (s.nodes['list.party.members']?.value ?? '').includes('[Crafting]'));
     log('presence sync verified: Seat 2 -> Crafting visible on Seat 1');
 
-    // Screenshot Seat 1's Party Panel showing 2-seat roster, leader crown, Crafting badge, Promote/Kick!
+    // Verify the panel offers the leader's controls for the second member.
     await seat1.click('btn.party.open');
     await until(seat1, 'seat1 2-seat panel', 5, (s) => s.open_modals.includes('modal.party') && !!s.nodes['btn.party.kick.1']);
-    await seat1.shot('04-party-panel-2seat');
     await seat1.click('btn.party.close');
 
     // Return Seat 2 to Title (wait >500 ms so the 3rd presence update does not exceed the server's
@@ -414,7 +414,6 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
       const c = s.nodes['readout.party.code']?.value;
       return c && c !== partyCode;
     });
-    await seat1.shot('07-party-after-kick-rotated');
 
     // Seat 2 must be disconnected and its sessionStorage credentials wiped cleanly!
     await until(seat2, 'seat2 kicked back to solo', 10, (s) => !s.nodes['badge.party.code']);
