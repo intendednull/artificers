@@ -7,6 +7,10 @@
   },
   {
    "do": "click",
+   "id": "btn.hub.simulator"
+  },
+  {
+   "do": "click",
    "id": "btn.title.join_room"
   },
   {
@@ -48,6 +52,10 @@
   },
   {
    "note": "Create a relay room: POST /api/rooms on the page origin, then a WebSocket through the fly-replay dev proxy."
+  },
+  {
+   "do": "click",
+   "id": "btn.hub.simulator"
   },
   {
    "do": "click",

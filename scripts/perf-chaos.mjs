@@ -535,6 +535,7 @@ async function measureProjectiles(cdp, name) {
     await page.click('btn.craft.save_back');
     await page.waitFor('snap.active_screen === "screen.title"');
     await page.eval('window.' + UI_BRIDGE + '.cmd({manual_clock:true})');
+    await page.click('btn.hub.simulator');
     await page.click('btn.title.sandbox');
     await page.eval('window.' + UI_BRIDGE + '.cmd({advance:100})');
     await page.waitFor('snap.nodes?.["hud.phase"]?.value === "sandbox"');
@@ -632,6 +633,7 @@ async function runMemoryAblation(cdp, name, query) {
     steps.push(await page.checkpoint('05_qd_exited'));
 
     await page.setPhase('06_tl_enter');
+    await page.click('btn.hub.simulator');
     await page.click('btn.title.sandbox');
     await page.waitFor(`snap.active_screen === 'screen.match_hud'`);
     await sleep(600);

@@ -176,6 +176,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     log('both pages up');
 
     // Host creates a relay room.
+    await host.click('btn.hub.simulator');
     await host.click('btn.title.create_room');
     await host.type('input.create.player_name', 'Morgana');
     await host.click('btn.create.confirm');
@@ -206,6 +207,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     }
 
     // Guest joins by code.
+    await guest.click('btn.hub.simulator');
     await guest.click('btn.title.join_room');
     await guest.type('input.join.player_name', 'Hecate');
     await guest.type('input.join.room_code', code);

@@ -187,6 +187,7 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
 
   // Guest opens modal.lobby_join (screenshot of room-code Paste button) then modal.p2p_join:
   // check privacy copy and invalid invite rejection, then reopen clean for the real Ctrl+V paste.
+  await guest.click('btn.hub.simulator');
   await guest.click('btn.title.join_room');
   await until(guest, 'modal.lobby_join', 10, (s) => s.open_modals.includes('modal.lobby_join') && !!s.nodes['btn.join.paste_code']);
   await guest.shot('00a-join-modal-paste');
@@ -202,12 +203,14 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
   // Reopen modal.p2p_join with an empty invite field for the real Ctrl+V clipboard test.
   await guest.click('btn.p2p.cancel');
   await until(guest, 'title', 10, (s) => s.active_screen === 'screen.title' && s.open_modals.length === 0);
+  await guest.click('btn.hub.simulator');
   await guest.click('btn.title.join_room');
   await guest.type('input.join.player_name', 'Hecate');
   await guest.click('btn.join.p2p_join');
   await until(guest, 'clean modal.p2p_join', 10, (s) => s.open_modals.includes('modal.p2p_join') && val(s, 'input.p2p.invite_code') === '');
 
   // Host creates a P2P room: check privacy copy, generate invite, copy with REAL mouse click.
+  await host.click('btn.hub.simulator');
   await host.click('btn.title.create_room');
   await host.type('input.create.player_name', 'Morgana');
   await host.click('btn.create.p2p_host');
@@ -377,6 +380,7 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
   // Part 2: URL #p2p= auto-fill + host tab close (pagehide) -> guest HostLeft + toast.
   log('part 2: fresh pair for #p2p= auto-fill and host-tab close (HostLeft)');
   const host2 = await openPage('host2');
+  await host2.click('btn.hub.simulator');
   await host2.click('btn.title.create_room');
   await host2.type('input.create.player_name', 'Morgana');
   await host2.click('btn.create.p2p_host');
@@ -443,6 +447,7 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
     },
     '',
   );
+  await denied.click('btn.hub.simulator');
   await denied.click('btn.title.join_room');
   await until(denied, 'denied modal.lobby_join', 10, (s) => s.open_modals.includes('modal.lobby_join'));
   await denied.clickReal('btn.join.paste_code');

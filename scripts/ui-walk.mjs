@@ -7,6 +7,7 @@
 //   scripts/ui-walk.mjs                                  all suites, 1280x720
 //   scripts/ui-walk.mjs --size 1920x1080 tests/ui/suite_a_title_settings.json
 //   scripts/ui-walk.mjs --shots tests/out/ui             screenshot every new screen/modal/error state
+//   scripts/ui-walk.mjs --hub [--mobile]                walk the local Lab and enter live Practice from a fresh launch
 //   scripts/ui-walk.mjs --profile [--mobile]               local save, multi-tab merge, real backup and denied storage
 //   scripts/ui-walk.mjs --runes [--mobile]                 place and remove every real rune via pointer input
 //   scripts/ui-walk.mjs --replay [--mobile] [--replay-dir DIR]              local recording, browser file save, reload, seek and historical playback guard
@@ -44,7 +45,7 @@ const files = [];
 for (let i = 0; i < argv.length; i++) {
   if (argv[i].startsWith('--')) {
     const k = argv[i].slice(2);
-    const v = argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : '1';
+    const v = k !== 'hub' && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : '1';
     opt[k] = v;
   } else files.push(argv[i]);
 }
@@ -71,9 +72,10 @@ const external = !!process.env.RELAY_ORIGIN;
 
 const testingLinks = !!opt['spell-links'];
 const testingMaps = !!opt['map-slots'];
+const localChecks = [opt.hub, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
 if (testingMaps && mobile) throw Error('Map slots currently require desktop');
-if (opt.runes || opt.replay || opt.profile || testingLinks || testingMaps) {
-  if (files.length || relay || p2p || [opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean).length !== 1) throw new Error('Choose one standalone local check');
+if (localChecks.length) {
+  if (files.length || relay || p2p || localChecks.length !== 1) throw new Error('Choose one standalone local check');
 } else if (files.length === 0 && mobile) {
   for (const f of (await readdir(join(repo, 'tests/ui/mobile'))).sort())
     if (/^suite_.*\.json$/.test(f)) files.push(join(repo, 'tests/ui/mobile', f));
@@ -130,6 +132,8 @@ const stopRelay = () => { if (relayProc) try { process.kill(-relayProc.pid, 'SIG
 process.on('exit', stopRelay);
 const baseUrl = relay ? `${RELAY}/index.html` : `http://127.0.0.1:${port}/index.html`;
 const pageUrl = mobile ? `${baseUrl}?layout=compact_touch` : baseUrl;
+const hub = opt.hub ? await import('./hub-e2e.mjs') : null;
+const hubNetwork = hub?.monitorHubNetwork(pageUrl);
 
 // --- Chromium over CDP.
 const browsers = process.env.PLAYWRIGHT_BROWSERS_PATH;
@@ -166,8 +170,10 @@ await new Promise((r) => ws.addEventListener('open', r));
 let nextId = 1;
 const pending = new Map();
 const consoleErrors = [];
+let session;
 ws.addEventListener('message', (ev) => {
   const msg = JSON.parse(ev.data);
+  if (hubNetwork && msg.sessionId === session && msg.method?.startsWith('Network.')) hubNetwork.observe(msg);
   if (msg.id && pending.has(msg.id)) {
     pending.get(msg.id)(msg);
     pending.delete(msg.id);
@@ -182,7 +188,6 @@ ws.addEventListener('message', (ev) => {
     if (!/Using exceptions for control flow/.test(text)) consoleErrors.push(`exception: ${text}`.slice(0, 400));
   }
 });
-let session;
 const send = (method, params = {}, sid = session) =>
   new Promise((resolve, reject) => {
     const id = nextId++;
@@ -201,6 +206,11 @@ await send('Page.enable');
 await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile });
 if (mobile) {
   await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+}
+if (hub) {
+  // Start observing before navigation. Leave the production shell and its clock untouched.
+  await send('Network.enable');
+  if (mobile && opt['safe-area']) await send('Emulation.setSafeAreaInsetsOverride', { insets: safeArea });
 }
 if (!e2e && !p2p && !party) await send('Page.navigate', { url: pageUrl });
 
@@ -621,7 +631,7 @@ function checkLayout(snap) {
     if (b.x < sa.left - 1 || b.y < sa.top - 1 || b.x + b.w > W - sa.right + 1 || b.y + b.h > H - sa.bottom + 1)
       layoutIssues.set(`out:${id}`, `${id} outside ${W}x${H} (safe ${JSON.stringify(sa)}): ${JSON.stringify(b)}`);
     if (compact && n.enabled && ACTIONABLE.has(n.role) && id !== 'canvas.hud.world') {
-      const min = id.startsWith('hold.hud.touch.') ? MIN_PAD_TARGET : MIN_TOUCH_TARGET;
+      const min = id.startsWith('station.hub.') ? 56 : id.startsWith('hold.hud.touch.') ? MIN_PAD_TARGET : MIN_TOUCH_TARGET;
       if (b.w < min - 1 || b.h < min - 1)
         layoutIssues.set(`touch:${id}`, `${id} smaller than ${min}x${min} CSS px: ${b.w}x${b.h}`);
     }
@@ -665,7 +675,33 @@ if (opt.probe) {
   console.log(consoleErrors);
   process.exit(0);
 }
-console.log(`ui-walk: ${W}x${H}${mobile ? ' (mobile compact_touch)' : ''}, ${files.length} suite(s), dist on :${port}`);
+console.log(`ui-walk: ${W}x${H}${mobile ? ' (mobile compact_touch)' : ''}, ${hub ? 1 : files.length} suite(s), dist on :${port}`);
+let failed = 0;
+const results = [];
+if (hub) {
+  const started = Date.now();
+  try {
+    const first = await synced();
+    if (mobile && first.safe_area) reportedSafeArea = first.safe_area;
+    await hub.runHubWalk({
+      ui, evaluate, synced, click, center, keyEvent, press, touchDispatch, sleep, mobile, W, H,
+      nextFinger: () => nextTouchId++, checkpoint: maybeShot, network: hubNetwork, safeArea,
+    });
+    if (layoutIssues.size || consoleErrors.length) throw Error('Lab layout or console errors, see report below');
+    console.log(`pass Local Lab, movement, stations, shortcuts, Reset Lab and Practice (${((Date.now()-started)/1000).toFixed(1)}s)`);
+    results.push({ suite: 'hub_e2e', pass: true });
+  } catch (e) {
+    failed++;
+    console.log('FAIL local Lab: ' + e.message);
+    results.push({ suite: 'hub_e2e', pass: false, failure: e.message });
+    if (shotDir) {
+      await mkdir(shotDir, { recursive: true });
+      const { data } = await send('Page.captureScreenshot', { format: 'png' });
+      await writeFile(join(shotDir, 'FAIL-hub.png'), Buffer.from(data, 'base64'));
+    }
+  }
+  await finishWalk();
+}
 await ui('cmd', { manual_clock: true });
 if (mobile) {
   await ui('cmd', { layout: 'compact_touch' });
@@ -674,8 +710,6 @@ if (mobile) {
   const v = await synced();
   if (v.safe_area) reportedSafeArea = v.safe_area;
 }
-let failed = 0;
-const results = [];
 const SUPPRESSED_AUDIO_BEDS = new Set([
   'rain',
   'cellar_wind',
@@ -1409,6 +1443,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
     };
 
     // 1. Real-time Trial Lab: no_cooldowns defaults ON, cast all 7 slots (0..=6) + Swift (Q) in order.
+    await mouseClick(center((await node('btn.hub.simulator')).bounds));
     await mouseClick(center((await node('btn.title.sandbox')).bounds));
     const labSnap = await waitLive(
       (s) => s.active_screen === 'screen.match_hud' && s.nodes['hud.phase']?.value === 'sandbox',
@@ -1849,6 +1884,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     // 2. Host-P2P mobile caveat in Create Room + #runebreak-kb-bar DOM keyboard proxy on code input.
     await ui('cmd', { reset: { relay_down: false, real: false, layout: 'compact_touch' } });
     await synced();
+    await touchTap(center((await node('btn.hub.simulator')).bounds));
     await touchTap(center((await node('btn.title.create_room')).bounds));
     checkLayout(await ui('snapshot'));
     if (shotDir) {
@@ -1857,6 +1893,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
       await writeFile(join(shotDir, `13-create-room-p2p-warning-${W}x${H}.png`), Buffer.from(data, 'base64'));
     }
     await touchTap(center((await node('btn.create.cancel')).bounds));
+    await touchTap(center((await node('btn.hub.simulator')).bounds));
     await touchTap(center((await node('btn.title.join_room')).bounds));
     await touchTap(center((await node('input.join.room_code')).bounds));
     const kbState = await evaluate(`(() => {
@@ -1945,6 +1982,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     await touchTap(center((await node('btn.craft.save_back')).bounds));
 
     // Trial Lab 27-material paint dropdown containment at 800x360 / 844x390 + clean exit without Forfeit modal.
+    await touchTap(center((await node('btn.hub.simulator')).bounds));
     await touchTap(center((await node('btn.title.sandbox')).bounds));
     for (let i = 0; i < 60 && !(await ui('settled')); i++) await ui('cmd', { advance: FRAME_MS });
     await synced();
@@ -2069,6 +2107,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     // The MF/MM-2 checks above leave the Join screen, so return to it from a fresh title first.
     await ui('cmd', { reset: { relay_down: false, real: false, layout: 'compact_touch' } });
     await synced();
+    await touchTap(center((await node('btn.hub.simulator')).bounds));
     await touchTap(center((await node('btn.title.join_room')).bounds));
     await touchTap(center((await node('btn.join.p2p_join')).bounds));
     await touchTap(center((await node('input.p2p.invite_code')).bounds));
@@ -2309,6 +2348,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     await ui('cmd', { reset: { relay_down: false, real: true, layout: 'compact_touch' } });
     await ui('cmd', { manual_clock: false });
     await synced();
+    await touchTap(center((await node('btn.hub.simulator')).bounds));
     await touchTap(center((await node('btn.title.sandbox')).bounds));
     const mobLabSnap = await waitLive(
       (s) => s.active_screen === 'screen.match_hud' && s.nodes['hud.phase']?.value === 'sandbox',
@@ -2457,18 +2497,22 @@ if (opt.profile) {
     }
   }
 }
-const cov = await ui('coverage');
-console.log(`UI-2 coverage (browser, real input): ${cov.summary}`);
-if (opt.verbose || cov.unseen.length < 40) console.log(`  unseen: ${cov.unseen.join(' ')}`);
-console.log(`  unactivated: ${cov.unactivated.join(' ')}`);
-console.log(`UI-8 layout findings at ${W}x${H}: ${layoutIssues.size}`);
-for (const v of [...layoutIssues.values()].slice(0, 30)) console.log(`  ${v}`);
-console.log(`UI-10 console errors: ${consoleErrors.length}`);
-for (const e of consoleErrors.slice(0, 10)) console.log(`  ${e}`);
-if (shotDir) console.log(`screenshots: ${shotKeys.size} in ${join(shotDir, `${W}x${H}`)}`);
-if (opt.json) await writeFile(opt.json, JSON.stringify({ size: `${W}x${H}`, results, coverage: cov, layout: [...layoutIssues.values()], consoleErrors }, null, 2));
-ws.close();
-proc.kill();
-server.close();
-stopRelay();
-process.exit(failed ? 1 : 0);
+await finishWalk();
+
+async function finishWalk() {
+  const cov = await ui('coverage');
+  console.log(`UI-2 coverage (browser, real input): ${cov.summary}`);
+  if (opt.verbose || cov.unseen.length < 40) console.log(`  unseen: ${cov.unseen.join(' ')}`);
+  console.log(`  unactivated: ${cov.unactivated.join(' ')}`);
+  console.log(`UI-8 layout findings at ${W}x${H}: ${layoutIssues.size}`);
+  for (const v of [...layoutIssues.values()].slice(0, 30)) console.log(`  ${v}`);
+  console.log(`UI-10 console errors: ${consoleErrors.length}`);
+  for (const e of consoleErrors.slice(0, 10)) console.log(`  ${e}`);
+  if (shotDir) console.log(`screenshots: ${shotKeys.size} in ${join(shotDir, `${W}x${H}`)}`);
+  if (opt.json) await writeFile(opt.json, JSON.stringify({ size: `${W}x${H}`, results, coverage: cov, layout: [...layoutIssues.values()], consoleErrors }, null, 2));
+  ws.close();
+  proc.kill();
+  server.close();
+  stopRelay();
+  process.exit(failed ? 1 : 0);
+}
