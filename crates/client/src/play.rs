@@ -2914,6 +2914,13 @@ impl ClientRooms {
         self.clear_received_levels();
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn rejoining_seat(&self) -> bool {
+        self.online
+            .as_ref()
+            .is_some_and(|r| matches!(r.phase, OnlinePhase::Rejoining))
+    }
+
     /// Rejoins a relay room using a stored seat token (reloaded tab). Never opens a modal on
     /// refusal; if the room is gone or the token is rejected, clears storage silently.
     #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]

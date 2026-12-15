@@ -452,6 +452,7 @@ impl PartyRuntime {
     }
 
     fn start_create(&mut self, name: String) {
+        self.switch_from = None;
         if let Some(mut old) = self.session.take() {
             old.leave();
         }
@@ -556,6 +557,7 @@ impl PartyRuntime {
     }
 
     fn leave(&mut self) {
+        self.switch_from = None;
         self.creating_name = None;
         if let Some(mut s) = self.session.take() {
             s.leave();
@@ -576,6 +578,7 @@ impl PartyRuntime {
                 name,
                 secret: _,
             } => {
+                self.switch_from = None;
                 // Invite links/inputs never supply a PartySecret (hub-spec §4.3). Only reuse our
                 // own device-local sessionStorage creds if we already belonged to this exact code.
                 let (tok, sec) = match web::storage_load(raw_now) {
@@ -716,6 +719,7 @@ impl PartyRuntime {
     /// reload/reopen silently rejoins.
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     fn on_pagehide(&mut self, raw_now: u64) {
+        self.switch_from = None;
         let now = self.monotonic_now(raw_now);
         if let Some(mut pl) = self.pending_leave.take() {
             pl.t.close();
@@ -809,8 +813,17 @@ impl PartyRuntime {
                 web::storage_clear();
             }
         } else if save_creds && let Some(c) = creds {
+            if self
+                .switch_from
+                .as_ref()
+                .is_some_and(|old| old.code != c.code)
+            {
+                web::storage_clear();
+            }
             web::storage_save(&c, now);
-            if let Some(old) = self.switch_from.take() && old.code != c.code {
+            if let Some(old) = self.switch_from.take()
+                && old.code != c.code
+            {
                 // The old party may briefly see this name before Leave.
                 // The new guest choice belongs only to the new party.
                 self.start_best_effort_leave(old, "Artificer".into(), now);
@@ -954,7 +967,10 @@ fn pump_party_into_ui(
             #[cfg(target_arch = "wasm32")]
             {
                 let start = crate::ui_view::core::with(|c| {
-                    if c.shell.model.waiting_for_name() {
+                    if c.visit_after_rejoin
+                        || c.shell.rooms.rejoining_seat()
+                        || c.shell.model.waiting_for_name()
+                    {
                         return None;
                     }
                     let ok = c.mode == Mode::Real

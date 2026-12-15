@@ -336,7 +336,9 @@ export function party_storage_save(raw) {
   try {
     window.sessionStorage.setItem(STORAGE_KEY, raw);
   } catch {
-    // Ignore privacy-mode or quota errors.
+    // A readable but non-writable store must not silently resume an old
+    // invitation with a new display name when the page reloads.
+    party_storage_clear();
   }
 }
 

@@ -130,6 +130,8 @@ pub struct Core {
     pub(crate) party_invite: Option<proto::PartyCode>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) queued_spell: Option<String>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) visit_after_rejoin: bool,
     pub shell: Shell,
     /// Real services or the stubs (walker `cmd({reset: {real}})`).
     pub mode: Mode,
@@ -210,6 +212,8 @@ impl Core {
             party_invite: None,
             #[cfg(target_arch = "wasm32")]
             queued_spell: None,
+            #[cfg(target_arch = "wasm32")]
+            visit_after_rejoin: false,
             shell,
             mode,
             coverage,
@@ -240,12 +244,19 @@ impl Core {
     /// Only an interactive page boot runs this. Temporary QA resets and
     /// returns from an editor don't consume or create another invitation.
     pub(crate) fn begin_visit(&mut self) {
-        let named = self
-            .shell
+        let named = self.named_profile();
+        self.start_visit(named);
+    }
+
+    fn named_profile(&self) -> bool {
+        self.shell
             .storage
             .load(ui::model::keys::DISPLAY_NAME)
             .and_then(|raw| String::from_utf8(raw).ok())
-            .is_some_and(|name| ui::model::usable_name(name.trim()));
+            .is_some_and(|name| ui::model::usable_name(name.trim()))
+    }
+
+    fn start_visit(&mut self, named: bool) {
         #[cfg(target_arch = "wasm32")]
         let invite = {
             self.party_invite = crate::party::take_new_invite();
@@ -254,6 +265,7 @@ impl Core {
             {
                 // Rejoining a match outranks an unrelated new invitation.
                 // The latter cannot opt a returning seat into another party.
+                self.visit_after_rejoin = !named || self.party_invite.is_some();
                 self.rejoin_stored(&room, token);
                 return;
             }
@@ -556,6 +568,18 @@ impl Core {
         self.shell.sim.modal_paused = modal;
         self.shell.sim.is_mobile = self.shell.model.layout() == ui::LayoutMode::CompactTouch;
         self.shell.tick(dt_ms);
+        #[cfg(target_arch = "wasm32")]
+        if self.visit_after_rejoin
+            && !self.shell.rooms.rejoining_seat()
+            && self.shell.model.screen() == ui::model::Screen::Title
+            && self.shell.model.modals().is_empty()
+            && self.shell.model.pending().is_none()
+        {
+            self.visit_after_rejoin = false;
+            self.shell
+                .model
+                .begin_visit(self.named_profile(), self.party_invite.is_some());
+        }
         self.flush_effects();
         self.observe();
     }

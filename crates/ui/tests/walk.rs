@@ -30,11 +30,48 @@ fn suites() -> Vec<(String, Suite)> {
     suites_in("tests/ui")
 }
 
+fn first_visits(layout: LayoutMode) -> Coverage {
+    let mut coverage = Coverage::default();
+    for (invitation, steps) in [
+        (
+            false,
+            r#"[{"expect":{"modals":["modal.welcome"]}},
+                   {"do":"type","id":"input.welcome.name","text":"Vesper"},
+                   {"do":"click","id":"btn.welcome.enter"},
+                   {"expect":{"screen":"screen.title","modals":[]}}]"#,
+        ),
+        (
+            true,
+            r#"[{"expect":{"modals":["modal.welcome"]}},
+                  {"do":"click","id":"btn.welcome.solo"},
+                  {"do":"click","id":"btn.welcome.guest"},
+                  {"expect":{"screen":"screen.title","modals":[]}}]"#,
+        ),
+    ] {
+        let mut shell = ui::shell::HeadlessShell::stub();
+        shell.set_layout(layout);
+        shell.model.begin_visit(false, invitation);
+        let suite = Suite {
+            name: "First visit".into(),
+            description: String::new(),
+            setup: walk::Setup {
+                layout,
+                ..Default::default()
+            },
+            steps: serde_json::from_str(steps).unwrap(),
+        };
+        let result = walk::run_suite_on(&suite, shell);
+        assert!(result.passed(), "{:?}", result.failure);
+        coverage.merge(&result.coverage);
+    }
+    coverage
+}
+
 #[test]
 fn suites_pass_headless() {
     let all = suites();
     assert!(all.len() >= 4, "expected suites A, C, D, E");
-    let mut cov = Coverage::default();
+    let mut cov = first_visits(LayoutMode::Desktop);
     let mut failures = Vec::new();
     for (path, suite) in &all {
         let r = walk::run_suite(suite);
@@ -85,7 +122,7 @@ fn crawler_finds_no_violations() {
 fn mobile_suites_pass_headless() {
     let all = suites_in("tests/ui/mobile");
     assert!(!all.is_empty(), "expected tests/ui/mobile/suite_*.json");
-    let mut cov = Coverage::default();
+    let mut cov = first_visits(LayoutMode::CompactTouch);
     let mut failures = Vec::new();
     for (path, suite) in &all {
         assert_eq!(

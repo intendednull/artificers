@@ -511,7 +511,12 @@ impl SuiteResult {
 
 /// Runs a suite on a fresh stub shell.
 pub fn run_suite(suite: &Suite) -> SuiteResult {
-    let mut shell = HeadlessShell::stub();
+    run_suite_on(suite, HeadlessShell::stub())
+}
+
+/// Exercise real boot states such as a fresh guest or an unaccepted invite
+/// before playing the same input steps as a normal walk.
+pub fn run_suite_on(suite: &Suite, mut shell: HeadlessShell) -> SuiteResult {
     shell.rooms.relay_up = !suite.setup.relay_down;
     shell.set_layout(suite.setup.layout);
     let mut cov = Coverage::default();
