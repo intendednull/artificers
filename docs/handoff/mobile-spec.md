@@ -114,18 +114,29 @@ Goal: keep **≥ 65% of the `800×360` viewport** open, unobstructed arena while
 - **Upper-center callout (`top: 44 px`):** `Your Turn!` (`0.9 s` fade) and tap-triggered cooldown alerts (`badge.hud.cast_warn`, `1.8 s` auto-dismiss).
 - **Bottom edge:** Touch movement pad (left), Hover micro-bar + 4-wand tap strip (center), `Swift` + `Pass` cluster (right) — exact geometry in §3.
 
-### 2.5 Spellforge (`screen.spellforge`)
-Fits `800×360` in a clean **2-pane landscape** layout (removing the permanent 24%-width Testbox column in favor of an on-demand toggle):
-- **Top bar (`height: 46 px`, `6 px` gaps):**
-  - Compact book switcher button/dropdown (`Ignis` / `Custom 1`, `height: 44 px`) + `input.forge.book_name` (`height: 44 px`, `width: 130 px`) + `Test` toggle (opens a floating `canvas.forge.testbox` modal/drawer over the right pane on tap) + `Export` / `Import` (`44 px`) + `Save & Back` (`44 px`).
-- **Left pane (`45%` width, `top: 54 px`, `bottom: 8 px`, scrollable):**
-  - Wand/utility tab row: `W1` | `W2` | `W3` | `W4` | `Q` (each `≥ 44×44 px` with `3 px` element colour stripe and pts/CD micro-tag).
-  - Cast-chain rail: 5 slots (`44×44 px` each, `4 px` gap). **Tap-to-edit:** tapping an occupied slot selects it and reveals a compact `Remove` (`44 px`) action (or tapping an already-selected slot removes it); tapping a library module appends it to the next open slot (or replaces the selected slot). Drag-and-drop remains supported but is never required.
-  - Compact readout line (`3/10 pts · 0 CD`, `select.forge.mat_param` when active) + inline `err.forge.*` strip.
-- **Right pane (`53%` width, `top: 54 px`, `bottom: 8 px`):**
-  - Category filter pills (`All`, `Deliv`, `Trig`, `Mod`, `height: 44 px`).
-  - Scrollable 2-column module card grid (`height: 46 px` per card: name + `pts` pill + kind accent bar).
-  - **Tap-to-inspect bar** pinned at the bottom of the right pane (`height: 44 px`): tapping a card displays its 1-line description/stats + `+ Add` button (`44 px`), replacing desktop hover tooltips cleanly.
+### 2.5 Spellcraft (`screen.spellcraft`)
+
+The landscape editor fits the 800×360 viewport. The top bar provides
+book naming, Swift, Clear, practice controls, sharing, Party and save actions.
+Seven spell shortcuts sit above the five recipe spaces. The draft shows
+active weight, occupied slots and recovery time. Below them are four
+starters, three editable books, the Anvil entry and the live practice
+cavern. A recipe with a material binding has a selector below the cavern.
+
+The right pane groups runes by role. Tap a card to fit it into the recipe
+and inspect it, or drag it to a specific space. Combos keeps a separate
+practice draft. Trying a different order never changes a saved book.
+
+**Anvil.** Choose Paint icon for the selected spell. Cancel discards the
+icon draft. The top bar also has Undo, Redo, Clear, Import, Export and the
+action for the current destination. The centre grid draws 16×16 cells at
+integer scale and receives brush input only inside its frame. Pencil,
+Eraser, Fill, Mirror, the pixel count and three previews stay in place
+on the left. On the right, Colours shows all 24 standard swatches,
+Custom offers the seven book inks and hex field, and Shapes offers
+12 templates and five illustrated presets. All controls have at least
+44×44 CSS pixels. The same draft and history survive a layout switch.
+The editor warns before replacing art made with a newer template.
 
 ### 2.6 Landscape editors
 
@@ -332,7 +343,9 @@ pub struct Setup { /* … */ #[serde(default)] pub layout: LayoutMode, #[serde(d
 | `btn.canvas.edit`, `tab.canvas.tools`, `tab.canvas.matter`, `tab.canvas.stamps`, `tab.canvas.world` | Button and tabs | `CompactTouch` |
 | Wardrobe painting, layers, presets, colour, history, `btn.wardrobe.cancel` and file controls | as today | `Both` |
 | `btn.wardrobe.edit`, `tab.wardrobe.palette`, `tab.wardrobe.inks`, `tab.wardrobe.outfits` | Buttons and tabs | `CompactTouch` |
-| everything else, including Spellforge | as today | `Both` |
+| Anvil painter, templates, presets, colour, history, import and export | as on desktop | `Both` |
+| `tab.anvil.palette`, `tab.anvil.inks`, `tab.anvil.shapes` | Tabs | `CompactTouch` |
+| everything else, including Spellcraft | as today | `Both` |
 
 - **Holds.** `Hold{down: true}` marks the node `selected` and sets its bit in `held()`; the client
   ORs `held()` into `LocalInput.buttons`. Holds release on a screen change, an opened modal, blur,

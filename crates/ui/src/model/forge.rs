@@ -94,24 +94,12 @@ impl ForgeState {
 /// swatch and then erased stays on the originating device.
 fn public_looks(looks: &content::ItemLooks) -> content::ItemLooks {
     let mut copy = looks.clone();
-    let mut used = [false; content::CUSTOM_SLOTS];
-    for ink in copy
+    let used = copy
         .items
         .iter()
         .filter_map(|i| i.pixels.as_deref())
-        .flatten()
-    {
-        if let Some(place) = ink.checked_sub(content::CUSTOM_SLOT_START)
-            && let Some(bit) = used.get_mut(usize::from(place))
-        {
-            *bit = true;
-        }
-    }
-    for (color, keep) in copy.custom.iter_mut().zip(used) {
-        if !keep {
-            *color = [0; 3];
-        }
-    }
+        .fold(0, |mask, px| mask | super::anvil::used_inks(px));
+    copy.custom = super::anvil::used_palette(looks.custom, used);
     copy
 }
 
@@ -400,7 +388,7 @@ impl UiModel {
                 .get(usize::from(preset))
                 .filter(|x| !x.is_default())
             {
-                self.forge.staged_looks[usize::from(i)] = Some(art.clone());
+                self.stage_item_art(usize::from(i), art.clone());
             }
             self.forge.sel = BookSel::Custom(i);
         }
@@ -729,8 +717,12 @@ impl UiModel {
         // A plain second import cancels an earlier staged icon set but
         // preserves art already saved in the destination book. Strip any
         // colours a third-party code included without using on an item.
-        self.forge.staged_looks[usize::from(self.forge.last_custom)] =
-            report.doc.looks.as_ref().map(public_looks);
+        let index = usize::from(self.forge.last_custom);
+        if let Some(looks) = report.doc.looks.as_ref() {
+            self.stage_item_art(index, public_looks(looks));
+        } else {
+            self.forge.staged_looks[index] = None;
+        }
         if report.dropped_looks.is_some() {
             self.toast(
                 ids::TOAST_PROFILE_NOTICE,

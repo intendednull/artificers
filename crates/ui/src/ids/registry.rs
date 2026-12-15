@@ -367,6 +367,9 @@ pub const BTN_PARTY_FOLLOW_NOW: FixedId = FixedId("btn.party.follow_now");
 pub const BTN_PARTY_FOLLOW_CANCEL: FixedId = FixedId("btn.party.follow_cancel");
 
 // --- Items-2: 16×16 Anvil Item Painter modal (`items-spec.md` §5, Desktop pixel editor).
+pub const TAB_ANVIL_PALETTE: FixedId = FixedId("tab.anvil.palette");
+pub const TAB_ANVIL_INKS: FixedId = FixedId("tab.anvil.inks");
+pub const TAB_ANVIL_SHAPES: FixedId = FixedId("tab.anvil.shapes");
 pub const MODAL_ANVIL: FixedId = FixedId("modal.anvil");
 pub const CANVAS_ANVIL_GRID: FixedId = FixedId("canvas.anvil.grid");
 pub const TOOL_ANVIL_PENCIL: FixedId = FixedId("tool.anvil.pencil");
@@ -939,6 +942,9 @@ pub const FIXED: &[FixedId] = &[
     PANEL_PARTY_FOLLOW,
     BTN_PARTY_FOLLOW_NOW,
     BTN_PARTY_FOLLOW_CANCEL,
+    TAB_ANVIL_PALETTE,
+    TAB_ANVIL_INKS,
+    TAB_ANVIL_SHAPES,
     MODAL_ANVIL,
     CANVAS_ANVIL_GRID,
     TOOL_ANVIL_PENCIL,
@@ -998,9 +1004,8 @@ pub const FAMILIES: &[FamilyId] = &[
 
 /// Layout scope of a registered QA id (mobile spec §7.1):
 /// - `CompactTouch`: touch HUD holds/buttons, the Play-First editor gate panel, and touch controls toggle.
-/// - `Desktop`: keyboard/mouse
-///   rebinding rows (`btn.controls.*`, `err.controls.conflict`; touch controls are not rebindable),
-///   and the 16×16 Anvil pixel painter (`btn.craft.paint_item`, `modal.anvil`, `*.anvil.*`).
+/// - `Desktop` covers keyboard and mouse rebinding. The Anvil shares its controls
+///   between layouts and shows its three shelf tabs on touch only.
 /// - `Both`: everything else, including Spellcraft and `tab.settings.controls`.
 pub fn scope(id: &str) -> crate::Scope {
     if matches!(
@@ -1020,16 +1025,14 @@ pub fn scope(id: &str) -> crate::Scope {
             | "tab.wardrobe.palette"
             | "tab.wardrobe.inks"
             | "tab.wardrobe.outfits"
+            | "tab.anvil.palette"
+            | "tab.anvil.inks"
+            | "tab.anvil.shapes"
             | "btn.settings.touch_controls"
     ) {
         return crate::Scope::CompactTouch;
     }
-    if id.starts_with("btn.controls.")
-        || id == "err.controls.conflict"
-        || id == "btn.craft.paint_item"
-        || id == "modal.anvil"
-        || id.contains(".anvil.")
-    {
+    if id.starts_with("btn.controls.") || id == "err.controls.conflict" {
         return crate::Scope::Desktop;
     }
     crate::Scope::Both

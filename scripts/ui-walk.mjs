@@ -643,7 +643,7 @@ async function maybeShot(snap, suiteTag, i) {
   if (!shotDir) return;
   const errs = Object.keys(snap.nodes).filter((k) => k.startsWith('err.')).sort();
   const top = snap.open_modals.at(-1) ?? snap.active_screen;
-  const tabs = Object.entries(snap.nodes).filter(([k, n]) => n.role === 'Tab' && n.selected && /^tab\.(settings|wardrobe)\./.test(k)).map(([k]) => k.split('.').pop());
+  const tabs = Object.entries(snap.nodes).filter(([k, n]) => n.role === 'Tab' && n.selected && /^tab\.(settings|wardrobe|anvil)\./.test(k)).map(([k]) => k.split('.').pop());
   const key = `${top}|${errs.join(',')}|${tabs.join(',')}`;
   if (shotKeys.has(key)) return;
   shotKeys.add(key);
@@ -1220,6 +1220,21 @@ async function walkRuneLibrary() {
   const size = recipeSlots(before).length;
   const top = before.nodes['card.craft.rune.abyssal_drill']?.bounds;
   if (!top || !size) throw new Error('expected starter recipe and Abyssal Drill at top of All');
+  if (mobile) {
+    // Keep the rendered minimum in sync with the Bevy text measurement test.
+    if (top.w < 106 || top.h < 52) throw new Error('rune captions cannot fit '+JSON.stringify(top));
+    const entry = (await node('btn.craft.paint_item')).bounds;
+    if (entry.w < 120 || entry.h < 44) throw new Error('Anvil entry clipped '+JSON.stringify(entry));
+    await click(center(entry));
+    const paint = await ui('snapshot');
+    checkLayout(paint);
+    const grid = paint.nodes['canvas.anvil.grid']?.bounds;
+    if (!grid || grid.w !== grid.h || grid.w % 16 || grid.w < 224) {
+      throw new Error('Anvil grid is clipped or uneven '+JSON.stringify(grid));
+    }
+    await click(center((await node('btn.anvil.cancel')).bounds));
+    if (recipeState(await ui('snapshot')) !== original) throw new Error('opening the Anvil edited the recipe');
+  }
   if (before.nodes['card.craft.rune.triple_cast']?.bounds || before.nodes['card.craft.rune.twin_fork']?.bounds) {
     throw new Error('expected triple_cast and twin_fork clipped before scrolling All');
   }

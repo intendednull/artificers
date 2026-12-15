@@ -434,14 +434,19 @@ impl Workshop {
 
     fn mark_newer_art(&self, store: &mut MemStorage) {
         let mut marks = [0u8; 3];
+        let mut inks = [0u8; 3 * sim::SLOTS];
         for (index, mask) in marks.iter_mut().enumerate() {
             if let Some(source) = self.bindings.get(&(ItemKind::Spellbook, index as u8)) {
-                for (slot, _) in &source.future {
+                for (slot, raw) in &source.future {
                     *mask |= 1 << slot;
+                    if let Some(pixels) = raw.pixels.as_deref() {
+                        inks[index * sim::SLOTS + slot] = ui::model::anvil::used_inks(pixels);
+                    }
                 }
             }
         }
         store.save(keys::NEWER_ART, &marks);
+        store.save(keys::NEWER_INKS, &inks);
     }
 
     fn make_item(&self, store: &MemStorage, (kind, n): Slot) -> Option<(String, Vec<u8>)> {
@@ -1419,7 +1424,8 @@ mod tests {
         save(&mut authored, &mut s, "book.0", &book("Legacy"));
         let mut looks = content::ItemLooks::default_templates();
         looks.items[1].kind = 240;
-        looks.items[1].pixels = Some(vec![5; 256]);
+        looks.items[1].pixels = Some(vec![26; 256]);
+        looks.custom[1] = [47, 112, 35];
         looks.items[3] = content::ItemLook::template(content::ItemKind::Brooch);
         let raw = looks.items[1].clone();
         let credit = Some(file::Provenance::Player {
@@ -1436,6 +1442,9 @@ mod tests {
         let (mut w, mut mem) = load(&backup(&authored));
         assert_eq!(w.doc.items[0].bytes, original);
         assert_eq!(mem.load(keys::NEWER_ART), Some(vec![2, 0, 0]));
+        let mut pins = vec![0; 3 * sim::SLOTS];
+        pins[1] = 0b10;
+        assert_eq!(mem.load(keys::NEWER_INKS), Some(pins));
         let mut shown = content::decode_looks_blob(&mem.load("looks.0").unwrap()).unwrap();
         assert_eq!(
             shown.items[1],
@@ -1461,6 +1470,7 @@ mod tests {
         save(&mut w, &mut mem, "looks.0", &shown.to_blob().unwrap());
         assert_eq!(stored(&w), shown);
         assert_eq!(mem.load(keys::NEWER_ART), Some(vec![0; 3]));
+        assert_eq!(mem.load(keys::NEWER_INKS), Some(vec![0; 3 * sim::SLOTS]));
         shown.items[1] = content::ItemLook::template(content::ItemKind::Amulet);
         save(&mut w, &mut mem, "looks.0", &shown.to_blob().unwrap());
         assert_eq!(stored(&w), shown);

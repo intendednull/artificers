@@ -21,6 +21,7 @@ pub(super) fn button(
             | "btn.canvas.edit"
             | "btn.canvas.save"
             | "btn.canvas.size.accept"
+            | "btn.anvil.save"
     ) && text != "Back";
     let desktop_camera = !ctx.compact()
         && (id.as_str().starts_with("btn.canvas.zoom.") || id.as_str() == "tool.canvas.pan");
@@ -138,7 +139,7 @@ fn canvas(
     }
 }
 
-fn palette(
+pub(super) fn palette(
     c: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
     snap: &UiSnapshot,
@@ -146,7 +147,12 @@ fn palette(
     layer: Option<Layer>,
 ) {
     let t = ctx.theme;
-    let (cols, count, family) = if custom {
+    let anvil = snap.nodes.contains_key(&MODAL_ANVIL.id());
+    let (cols, count, family) = if anvil && custom {
+        (4, content::CUSTOM_SLOTS, PALETTE_ANVIL_CUSTOM)
+    } else if anvil {
+        (6, content::CURATED_PALETTE_LEN, PALETTE_ANVIL_COLOR)
+    } else if custom {
         (4, content::CUSTOM_SLOTS, PALETTE_WARDROBE_CUSTOM)
     } else {
         (
@@ -170,7 +176,7 @@ fn palette(
                 let Some(n) = snap.nodes.get(&id) else {
                     continue;
                 };
-                let colour = if custom {
+                let colour = if custom || anvil {
                     n.value
                         .as_deref()
                         .and_then(super::super::theme::hex)

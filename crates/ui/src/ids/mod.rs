@@ -324,6 +324,9 @@ mod tests {
             TAB_CANVAS_WORLD,
             BTN_WARDROBE_EDIT,
             TAB_WARDROBE_OUTFITS,
+            TAB_ANVIL_PALETTE,
+            TAB_ANVIL_INKS,
+            TAB_ANVIL_SHAPES,
             BTN_SETTINGS_TOUCH_CONTROLS,
         ] {
             assert_eq!(id.scope(), Scope::CompactTouch, "{}", id.0);
@@ -349,6 +352,10 @@ mod tests {
             "btn.title.wardrobe",
             "btn.lobby.open_wardrobe",
             "tool.canvas.pencil",
+            "btn.craft.paint_item",
+            "modal.anvil",
+            "palette.anvil.custom.6",
+            "canvas.anvil.grid",
             "slider.canvas.brush_size",
             "btn.canvas.save",
             "canvas.canvas.level",

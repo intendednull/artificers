@@ -66,6 +66,8 @@ pub mod keys {
     pub const LOOKS_PREFIX: &str = "looks.";
     /// A local display mask derived from validated books, never a profile field.
     pub const NEWER_ART: &str = "newer_art";
+    /// Per-icon ink usage for hidden artwork. In-memory only, like NEWER_ART.
+    pub const NEWER_INKS: &str = "newer_inks";
     /// `map.0` …: saved World Canvas maps.
     pub const MAP_PREFIX: &str = "map.";
     pub const SKIN: &str = "skin";
@@ -247,6 +249,7 @@ pub struct UiModel {
     /// Custom crafted-item looks per custom spellbook slot (persisted via `looks.0..2`).
     item_looks: [content::items::ItemLooks; 3],
     newer_art: [u8; 3],
+    newer_inks: [u8; 3 * sim::SLOTS],
     /// Per-preset session item looks preview (not persisted).
     preset_looks: [content::items::ItemLooks; 6],
     /// Saved World Canvas maps (persisted).
@@ -309,6 +312,7 @@ impl UiModel {
             return_to: Screen::Title,
             books,
             newer_art: [0; 3],
+            newer_inks: [u8::MAX; 3 * sim::SLOTS],
             item_looks: core::array::from_fn(|_| content::items::ItemLooks::default_templates()),
             preset_looks: core::array::from_fn(|_| content::items::ItemLooks::default_templates()),
             maps: Vec::new(),
@@ -333,6 +337,7 @@ impl UiModel {
             keys::SKIN.to_owned(),
             keys::PORTABLE_SETTINGS.to_owned(),
             keys::NEWER_ART.to_owned(),
+            keys::NEWER_INKS.to_owned(),
         ];
         keys.extend((0..3).map(|i| format!("{}{i}", keys::BOOK_PREFIX)));
         keys.extend((0..3).map(|i| format!("{}{i}", keys::LOOKS_PREFIX)));
@@ -1239,6 +1244,8 @@ impl UiModel {
         let Some(bytes) = bytes else { return };
         if key == keys::NEWER_ART {
             self.newer_art = bytes.try_into().unwrap_or_default();
+        } else if key == keys::NEWER_INKS {
+            self.newer_inks = bytes.try_into().unwrap_or([u8::MAX; 3 * sim::SLOTS]);
         } else if key == keys::PORTABLE_SETTINGS {
             if let Some(s) = content::profile::SyncedSettings::from_bytes(bytes) {
                 // Only the seven declared settings can ever come from an imported file.
@@ -1740,6 +1747,9 @@ impl UiModel {
                     Modal::Anvil if matches!(self.anvil.book_sel, forge::BookSel::Preset(_)) => {
                         "Preset art · Export the book to keep this icon"
                     }
+                    Modal::Anvil if self.layout == crate::LayoutMode::CompactTouch => {
+                        "Item Anvil · 16×16"
+                    }
                     Modal::ImportCode if self.importing_replay() => "Replays",
                     Modal::ShareCode if self.share.starts_with("rbrp1.") => "Export Replay",
                     _ => modal_label(m),
@@ -2055,6 +2065,8 @@ impl UiModel {
                 "Includes the map name, terrain, spawns and settings",
                 self.share.clone(),
             )
+        } else if self.share.starts_with("rbi1.") {
+            ("One icon and the colors it uses", self.share.clone())
         } else if self.share.starts_with("rbb3.") {
             ("Spellbook with item artwork", self.share.clone())
         } else {
