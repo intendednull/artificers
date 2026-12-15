@@ -13,7 +13,7 @@ pub(super) fn entry(
 ) {
     let t = ctx.theme;
     c.spawn((
-        Text::new("Save keeps your map on this device. Hosting shares its name and terrain."),
+        Text::new("Hosting shares the map name and terrain with everyone in the room."),
         t.body_font_px(13.),
         TextColor(t.ash),
         TextLayout::justify(Justify::Center),

@@ -21,6 +21,7 @@ enum Page {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Panel {
     seed: u32,
+    pub(super) session_only: bool,
     page: Page,
     name: String,
     state: String,
@@ -51,6 +52,12 @@ impl Panel {
 }
 
 impl UiModel {
+    /// Host capability, never serialized. The browser can lose or regain
+    /// write access while a workshop is already open.
+    pub fn set_session_only(&mut self, temporary: bool) {
+        self.profile.session_only = temporary;
+    }
+
     pub(super) fn set_name(&mut self, name: &str) {
         self.profile_name = name.to_owned();
         self.lobby.create_name = name.to_owned();
@@ -295,5 +302,59 @@ impl UiModel {
                 },
             ),
         );
+    }
+}
+
+#[cfg(test)]
+mod warning_tests {
+    use crate::{LayoutMode, UiAction, ids, shell::HeadlessShell};
+
+    #[test]
+    fn unavailable_storage_is_visible_before_editing_without_a_storage_write() {
+        for layout in [LayoutMode::Desktop, LayoutMode::CompactTouch] {
+            for open in [
+                ids::BTN_TITLE_WORLD_CANVAS,
+                ids::BTN_TITLE_WARDROBE,
+                ids::BTN_TITLE_SPELLCRAFT,
+            ] {
+                let mut shell = HeadlessShell::stub();
+                shell.model.set_layout(layout);
+                shell.model.set_session_only(true);
+                let badge = ids::BADGE_TITLE_PROFILE_PREVIEW.id();
+                let title = shell.snapshot();
+                assert!(
+                    title.nodes[&badge]
+                        .value
+                        .as_deref()
+                        .unwrap()
+                        .contains("Session only")
+                );
+                shell.model.set_session_only(false);
+                assert!(!shell.snapshot().nodes[&badge].selected);
+                shell.model.set_session_only(true);
+                let effects = shell.model.update(UiAction::Click(open.id()));
+                assert!(
+                    !effects
+                        .iter()
+                        .any(|e| matches!(e, crate::UiEffect::Storage(_)))
+                );
+                let view = shell.snapshot();
+                assert!(
+                    view.nodes[&ids::TOAST_PROFILE_NOTICE.id()]
+                        .label
+                        .contains("Settings / Profile")
+                );
+                if layout == LayoutMode::CompactTouch && open != ids::BTN_TITLE_SPELLCRAFT {
+                    let help = view.nodes[&ids::PANEL_MOBILE_EDITOR_GATE.id()]
+                        .value
+                        .as_ref()
+                        .unwrap();
+                    assert!(help.contains("Session only"));
+                    if open == ids::BTN_TITLE_WARDROBE {
+                        assert!(help.contains("replays"));
+                    }
+                }
+            }
+        }
     }
 }

@@ -7,7 +7,7 @@ file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units 
 QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
 
 ## §1 Recently fixed: re-verify with a rotated seat
-- **Session-only edits** — A cold phone run on the Large preset had an unavailable browser store. The session-only notice appeared after Save. Reload correctly found no persisted map. With storage available the same export survived a reload. Keep the warning visible before guests rely on a save and check disabled storage separately from grid sizes.
+- **Session-only edits** — A cold phone run on the Large preset had an unavailable browser store. The session-only notice appeared after Save. Reload correctly found no persisted map. With storage available the same export survived a reload. The title and editor entries now warn before guests rely on a save. Check denied storage separately from grid sizes.
 - **Canvas size** — Check the bottom edge after changing both axes. Cropping may remove spawns. Cancel must leave the draft and running preview alone. Undo after a resize must never bind the source slot. On a phone with insets the status line should not split the spawn count from its label.
 - **Map import** — A 512×287 level passed all four play rules despite invalid grid alignment. The older map reader now checks dimensions, material IDs and coordinates before switching drafts. Re-test earlier exports, the new code, and profile reload together.
 - **Map gallery** — Choose a saved slot to edit, then open an arena. Save must ask for a destination when the library is full. Undo and Redo must never revive the old slot binding. Recheck the Maps and Party controls at 1280×720.

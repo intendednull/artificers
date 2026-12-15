@@ -529,7 +529,11 @@ impl UiModel {
             v.put(
                 ids::PANEL_MOBILE_EDITOR_GATE,
                 UiNode::new(Role::Panel, "Pixel Wardrobe")
-                    .val("Pick a look or paint your own. Saved art is visible to room players and in their replays."),
+                    .val(if self.profile.session_only {
+                         "Session only. Export your outfit to keep it. Room players can see your art and save it in replays."
+                    }else{
+                         "Pick a look or paint your own. Saved art is visible to room players and in their replays."
+                    }),
             );
             self.view_wardrobe_preview(v);
             v.put(

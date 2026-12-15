@@ -322,6 +322,12 @@ The [seven-spell workshop](rune-redesign.md) puts starter and custom books on th
 
 ---
 
+When a browser cannot persist the library, `badge.title.profile_preview`
+shows “Session only” with the Settings / Profile backup path. Entering
+Spellcraft, World Canvas or Wardrobe also shows `toast.profile.notice`
+before the first edit. The ordinary badge returns when storage is
+available. A temporary session cannot overwrite an unreadable library.
+
 ### 3.6 Screen 4 — `screen.world_canvas` (World Canvas Level Painter)
 **Desktop layout.** Central editable pixel canvas (`S 512×288`, `M 768×432`, `L 1024×576`, or custom sizes with live suggested-player readout) with pan/zoom. Left rail: Brush tools (`tool.canvas.pencil`, `line`, `fill`, `spray`, `eraser`, `spawn`, `slider.canvas.brush_size`, `toggle.canvas.mirror_x`) + Material Palette (`palette.canvas.mat.<1..27>`). Top bar: Undo/Redo (`btn.canvas.undo`/`redo`), **Live Physics (`btn.canvas.test_physics`, `Space`)**, **Reset Blueprint (`btn.canvas.reset_blueprint`, `Shift+R`)**, `badge.canvas.validator` (`Spawns 2–6`, `16×22` clearance, safe footing, `12–72%` density). Right drawer: Prefab Stamps (`stamp.canvas.prefab.<name>`), Theme/Gravity/Wind (`select.canvas.theme/gravity/wind`), `btn.canvas.save`, `btn.canvas.export` (`rbl1.<hex>` or PNG Map Cartridge), `btn.canvas.import` (`err.canvas.import_failed`), `btn.canvas.exit` (`Esc`).
 

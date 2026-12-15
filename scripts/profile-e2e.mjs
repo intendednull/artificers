@@ -184,6 +184,24 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
       source: 'Object.defineProperty(window,"indexedDB",{get(){throw new Error("Browser storage disabled for test")}})',
     });
     await reload();
+    const badge='badge.title.profile_preview';
+    const entry=(await nodes())[badge];
+    assert(entry?.value?.includes('Session only') && entry.value.includes('Settings / Profile'), 'No early session-only warning on the title');
+    await picture('temporary-title');
+    const map=await click('btn.title.world_canvas');
+    assert(map['toast.profile.notice']?.label?.includes('Settings / Profile'),'No warning before the first map edit');
+    if(mobile) assert(map['panel.mobile.editor_gate']?.value?.includes('Session only'), 'Map intro implied permanent storage');
+    await picture('temporary-map');
+    await click('btn.canvas.exit');
+    const outfit=await click('btn.title.wardrobe');
+    assert(outfit['toast.profile.notice']?.label?.includes('Settings / Profile'),'No warning on entering Wardrobe');
+    if(mobile) assert(outfit['panel.mobile.editor_gate']?.value?.includes('replays'), 'Session notice hid artwork disclosure');
+    await picture('temporary-outfit');
+    await click(mobile?'btn.wardrobe.save_back':'btn.wardrobe.cancel');
+    const forge=await click('btn.title.spellcraft');
+    assert(forge['toast.profile.notice']?.label?.includes('Settings / Profile'),'No warning before editing spells');
+    await picture('temporary-forge');
+    await click('btn.craft.cancel');
     const fallback=await open();
     assert(fallback[state].label.includes('Session only'),'Missing storage-denied warning');
     assert(!fallback['btn.profile.recovery'], 'Denied storage cannot offer a fresh start');
@@ -197,6 +215,7 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     await sleep(650);
     await send('Page.removeScriptToEvaluateOnNewDocument',{identifier:deny.identifier});
     await reload();
+    assert(!(await nodes())[badge].value.includes('Session only'), 'Title warning survived restored storage');
     const finalState = await open();
     assert(finalState[name].value==='Aster' && finalState[state].value.includes('1 book'),'Read failure overwrote the good copy');
 

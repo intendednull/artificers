@@ -7581,6 +7581,8 @@ fn readout<'a>(
         t.cyan
     } else if n.role == Role::Badge {
         status_color(t, id, n)
+    } else if is_profile && n.selected {
+        t.amber
     } else if is_profile {
         t.ash
     } else {
@@ -7601,6 +7603,8 @@ fn readout<'a>(
         t.crimson
     } else if is_your_turn_callout {
         local_color
+    } else if is_profile && n.selected {
+        t.amber
     } else if is_profile {
         t.ink_border
     } else if badge {

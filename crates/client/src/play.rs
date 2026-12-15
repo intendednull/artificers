@@ -103,6 +103,11 @@ impl ClientStorage {
     }
 
     #[cfg(target_arch = "wasm32")]
+    pub(crate) fn session_only(&self) -> bool {
+        self.workshop.as_ref().is_some_and(|doc| doc.session_only())
+    }
+
+    #[cfg(target_arch = "wasm32")]
     pub(crate) fn poll_profile(&mut self) -> Option<UiAction> {
         self.workshop.as_mut()?.poll().map(UiAction::Profile)
     }

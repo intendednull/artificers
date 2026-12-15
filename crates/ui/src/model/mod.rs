@@ -653,6 +653,17 @@ impl UiModel {
         };
         let mut out = out;
         if self.screen != screen_before {
+            if self.profile.session_only
+                && matches!(
+                    self.screen,
+                    Screen::WorldCanvas | Screen::PixelWardrobe | Screen::Spellcraft
+                )
+            {
+                self.toast(
+                    ids::TOAST_PROFILE_NOTICE,
+                    "Session only · Back up in Settings / Profile",
+                );
+            }
             out.extend(self.party_on_screen_changed());
         }
         // Clear previous match's Cast Log when a fresh match starts (§2).
@@ -1850,17 +1861,24 @@ impl UiModel {
             v.put(id, UiNode::new(Role::Button, label));
         }
         v.put(ids::BTN_GLOBAL_MUTE, self.mute_node());
-        v.put(
-            ids::BADGE_TITLE_PROFILE_PREVIEW,
+        let badge = if self.profile.session_only {
+            UiNode::new(Role::Readout, "Session only")
+                .val("Session only · Settings / Profile")
+                .tip("Changes stay in this tab. Download a backup before closing or reloading.")
+                .sel(true)
+        } else {
             UiNode::new(Role::Readout, self.profile_name.clone())
                 .tip("Open Profile to change your name or back up creations.")
-                .on(self.layout == crate::LayoutMode::Desktop)
                 .val(format!(
                     "{} · {} · v{}",
                     self.profile_name,
                     self.books[0].name,
                     env!("CARGO_PKG_VERSION")
-                )),
+                ))
+        };
+        v.put(
+            ids::BADGE_TITLE_PROFILE_PREVIEW,
+            badge.on(self.layout == crate::LayoutMode::Desktop),
         );
     }
 

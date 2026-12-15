@@ -369,6 +369,13 @@ impl Workshop {
         }
     }
 
+    /// Never imply that changes will survive a reload after a refused
+    /// read, a quota error or a failed write. The backup remains available.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn session_only(&self) -> bool {
+        !self.writable || self.state == MISSING
+    }
+
     pub fn guest_seed(&self) -> u32 {
         let [a, b, c, d, ..] = self.doc.profile_id;
         u32::from_le_bytes([a, b, c, d])
@@ -947,6 +954,19 @@ mod tests {
         let mut mem = MemStorage::default();
         w.populate(&mut mem);
         (w, mem)
+    }
+
+    #[test]
+    fn session_warning_follows_real_storage_availability_and_not_library_size() {
+        let mut new = Workshop::load(Some(&[]));
+        assert!(!new.session_only());
+        assert!(!Workshop::load(Some(&backup(&new))).session_only());
+        assert!(Workshop::load(None).session_only());
+        assert!(Workshop::load(Some(b"unreadable")).session_only());
+        new.state = MISSING;
+        assert!(new.session_only());
+        new.state = SAVED;
+        assert!(!new.session_only());
     }
 
     #[test]
