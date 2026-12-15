@@ -128,6 +128,10 @@ pub const ERR_IMPORT_OLD_SPELLBOOK: FixedId = FixedId("err.import.old_spellbook"
 pub const BTN_CRAFT_DUEL: FixedId = FixedId("btn.craft.duel");
 pub const BTN_CRAFT_CANCEL: FixedId = FixedId("btn.craft.cancel");
 pub const BTN_CRAFT_SAVE_BACK: FixedId = FixedId("btn.craft.save_back");
+pub const BTN_CANVAS_ZOOM_IN: FixedId = FixedId("btn.canvas.zoom.in");
+pub const BTN_CANVAS_ZOOM_OUT: FixedId = FixedId("btn.canvas.zoom.out");
+pub const BTN_CANVAS_ZOOM_FIT: FixedId = FixedId("btn.canvas.zoom.fit");
+pub const TOOL_CANVAS_PAN: FixedId = FixedId("tool.canvas.pan");
 pub const TOOL_CANVAS_PENCIL: FixedId = FixedId("tool.canvas.pencil");
 pub const TOOL_CANVAS_LINE: FixedId = FixedId("tool.canvas.line");
 pub const TOOL_CANVAS_FILL: FixedId = FixedId("tool.canvas.fill");
@@ -717,6 +721,10 @@ pub const FIXED: &[FixedId] = &[
     BTN_CRAFT_DUEL,
     BTN_CRAFT_CANCEL,
     BTN_CRAFT_SAVE_BACK,
+    BTN_CANVAS_ZOOM_IN,
+    BTN_CANVAS_ZOOM_OUT,
+    BTN_CANVAS_ZOOM_FIT,
+    TOOL_CANVAS_PAN,
     TOOL_CANVAS_PENCIL,
     TOOL_CANVAS_LINE,
     TOOL_CANVAS_FILL,

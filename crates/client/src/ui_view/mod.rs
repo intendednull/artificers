@@ -283,6 +283,7 @@ fn sync(
     tags: Query<(&QaTag, &ComputedNode, &UiGlobalTransform)>,
     mut texts: Query<(&Bind, &mut Text)>,
     mut fills: Query<(&Bind, &mut Node), Without<Text>>,
+    mut blueprints: Query<&mut ImageNode, With<canvas::BlueprintImage>>,
     scale: Res<UiScale>,
 ) {
     let viewport = Vec2::new(window.width(), window.height());
@@ -364,6 +365,11 @@ fn sync(
             sudden_death,
         );
         if key == synced.key && !new_image && !roots.is_empty() {
+            for mut image in &mut blueprints {
+                if image.rect != canvases.level_region {
+                    image.rect = canvases.level_region;
+                }
+            }
             view::refresh(
                 &snap,
                 c.focus.as_ref(),

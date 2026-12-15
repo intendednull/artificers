@@ -197,19 +197,8 @@ fn pane(p: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapshot, layer: 
         let mirror = TOGGLE_CANVAS_MIRROR_X.id();
         let n = &snap.nodes[&mirror];
         p.spawn(line()).with_children(|row| {
-            button(
-                row,
-                ctx,
-                &mirror,
-                n,
-                layer,
-                if n.selected {
-                    "Mirroring left and right"
-                } else {
-                    "Mirror left and right"
-                },
-                None,
-            );
+            button(row, ctx, &mirror, n, layer, "Mirror", None);
+            camera_controls(row, ctx, snap, layer);
         });
     } else if snap.nodes[&TAB_CANVAS_MATTER.id()].selected {
         matter(p, ctx, snap, layer);
@@ -283,6 +272,25 @@ fn top_bar(
     }
 }
 
+pub(super) fn camera_controls(
+    row: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    snap: &UiSnapshot,
+    layer: Option<Layer>,
+) {
+    for key in [
+        TOOL_CANVAS_PAN,
+        BTN_CANVAS_ZOOM_OUT,
+        BTN_CANVAS_ZOOM_FIT,
+        BTN_CANVAS_ZOOM_IN,
+    ] {
+        let id = key.id();
+        if let Some(n) = snap.nodes.get(&id) {
+            button(row, ctx, &id, n, layer, &n.label, None);
+        }
+    }
+}
+
 pub(super) fn status(doc: &UiNode) -> String {
     let text = doc.value.as_deref().unwrap_or_default();
     for suffix in ["density ", "physics ticks "] {
@@ -317,7 +325,9 @@ fn drawing_area(
         BackgroundColor(t.void),
     ));
     if let Some(texture) = ctx.canvases.handle(&id) {
-        e.insert(ImageNode::new(texture));
+        let mut surface = ImageNode::new(texture);
+        surface.rect = ctx.canvases.level_region;
+        e.insert((super::super::canvas::BlueprintImage, surface));
     }
     if let Some(layer) = layer {
         e.insert((QaTag(id.clone()), layer, Hit::Node(id.clone())));

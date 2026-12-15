@@ -10,8 +10,14 @@ use ui::{QaId, UiModel, UiSnapshot};
 
 use super::theme::Theme;
 
+/// The image can move inside its texture without uploading terrain or
+/// rebuilding the UI while a pointer drags the map.
+#[derive(Component)]
+pub(super) struct BlueprintImage;
+
 #[derive(Resource, Default)]
 pub struct CanvasImages {
+    pub(super) level_region: Option<Rect>,
     pub(super) arena: super::lobby_art::Preview,
     pub(super) shelf: super::lobby_art::Shelf,
     level: Option<Handle<Image>>,
@@ -57,6 +63,15 @@ impl CanvasImages {
         let has = |id: &str| snap.nodes.keys().any(|k| k.as_str() == id);
         if has("canvas.canvas.level") {
             let doc = model.level_doc();
+            let (x, y, w, h) = model.level_view();
+            self.level_region = ((w, h) != (doc.w, doc.h)).then(|| {
+                Rect::new(
+                    f32::from(x),
+                    f32::from(y),
+                    f32::from(x + w),
+                    f32::from(y + h),
+                )
+            });
             let physics =
                 sim.with_level_physics(|generation, _, _| (generation, model.level_line_preview()));
             let hints = model.level_spawn_hints();

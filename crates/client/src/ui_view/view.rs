@@ -912,6 +912,9 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                 if is_lobby && r.name == "bottom" {
                     rnode.padding = UiRect::axes(Val::Px(12.0), Val::Px(8.0));
                 }
+                if screen_str == "screen.world_canvas" && r.name == "map_view" {
+                    rnode.column_gap = Val::Px(4.);
+                }
                 if screen_str == "screen.world_canvas" && r.name == "drawer" {
                     // Allow a 32-character title to wrap while leaving Exit reachable.
                     rnode.row_gap = Val::Px(3.);
@@ -1028,6 +1031,10 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                 }
                 if is_match && r.name == "dock" {
                     spawn_hud_dock(rg, ctx, &items, dock_dim, lay);
+                    return;
+                }
+                if !compact && r.name == "map_view" {
+                    touch_canvas::camera_controls(rg, ctx, snap, lay);
                     return;
                 }
                 if is_match
@@ -7187,7 +7194,12 @@ fn canvas<'a>(
     outer.with_children(|c| {
         let mut e = c.spawn(frame);
         if let Some(h) = image {
-            e.insert(ImageNode::new(h));
+            let mut surface = ImageNode::new(h);
+            if id.as_str() == "canvas.canvas.level" {
+                surface.rect = ctx.canvases.level_region;
+                e.insert(super::canvas::BlueprintImage);
+            }
+            e.insert(surface);
         }
         if let Some(layer) = live {
             e.insert((QaTag(tag.clone()), layer));
