@@ -255,6 +255,7 @@ The following bundled assets are original first-party works authored for Artific
 the project license (\`MIT OR Apache-2.0\`):
 
 - \`content/levels/*.png\` — first-party arena material-palette maps (starter and terrain arenas).
+- \`web/assets/sluice-ccdffde559ca4db4.png\` — original Sleeping Sluice scenery generated with OpenAI Image Generation from the first-party Lab artwork. MIT OR Apache-2.0.
 - \`web/favicon.svg\`, \`web/favicon.ico\` — first-party favicon (rune glyph in the Runic Artifice palette), hand-written SVG by Gemini 4 Neon; the ICO is rasterized from it.
 - Procedural pixel bitmaps (UI glyphs, icons, artificer/wizard sprites) generated at runtime in \`crates/client\`.
 - Procedural audio synthesis patches (\`content/audio.ron\`, \`crates/audio\`, \`crates/client/src/audio.js\`).
@@ -451,13 +452,13 @@ run_hygiene() {
 
   # 2. Strict: Zero tracked PNGs outside intentional first-party starter maps.
   local bad_pngs
-  bad_pngs=$(git ls-files '*.png' '*.PNG' | grep -vxE 'content/levels/[a-z0-9_]+\.png' || true)
+  bad_pngs=$(git ls-files '*.png' '*.PNG' | grep -vxE '(content/levels/[a-z0-9_]+|web/assets/sluice-ccdffde559ca4db4)\.png' || true)
   if [[ -n "$bad_pngs" ]]; then
-    echo "license-audit: FAIL (Rule 10): unexpected tracked PNG file(s) outside content/levels/ arena maps:" >&2
+    echo "license-audit: FAIL (Rule 10): unexpected tracked PNG file(s) outside the documented level and scenery assets:" >&2
     printf '  %s\n' "$bad_pngs" >&2
     fail=1
   elif [[ "$verbose" -eq 1 ]]; then
-    echo "[OK] Tracked PNGs outside content/levels/ arena maps: 0 hits"
+    echo "[OK] Tracked PNGs outside the documented level and scenery assets: 0 hits"
   fi
 
   # 3. Strict: Zero private LAN / RFC 1918 / Tailscale CGNAT IPs.

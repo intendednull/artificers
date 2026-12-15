@@ -272,7 +272,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let m = c.r;
     // A workshop has real layers behind the terrain. Other maps have
     // their procedural sky baked into the cell material as before.
-    if m == 0u && params.misc.w > 0.5 { discard; }
+    // In Practice a dry painting supplies the art behind the actual
+    // Bedrock colliders. Water, sand and anything a player paints remain live.
+    let sluice = params.misc.w < -0.5;
+    if (m == 0u && abs(params.misc.w) > 0.5) || (sluice && m == 1u) { discard; }
     var back = params.zenith.rgb;
     if (feat & FEAT_BACKDROP) != 0u {
         back = backdrop(q, cam, sizef, t);
@@ -290,10 +293,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let up = mat_at(p + vec2(0, -1), size);
     let tone = pattern_tone(m, c, p, size, up, t);
     var col = tone_color(m, tone);
-    // Only the Lab sets misc.w. Darken the cross-section under the bronze
+    // Positive values of misc.w select the Lab sand. Darken the cross-section under the bronze
     // lip, with a lit surface that follows each actual grain as it falls.
     // The normal cell flags, reflections and material shading still apply.
-    if m == u32(params.misc.w) {
+    if params.misc.w > 0.5 && m == u32(max(0.0,params.misc.w)) {
         let depth = smoothstep(0.0, 12.0, f32(p.y - (size.y - 46)));
         let grain = hash2(p.x, p.y * 7 + 3);
         let amber = mix(vec3(0.295, 0.111, 0.052), vec3(0.077, 0.038, 0.043), depth);
@@ -312,6 +315,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Oil's 1 px iridescent top: shimmer between its highlight tone and teal.
     if bits(lut_row(m, 5).b) == TOP_SHEEN && up == 0u {
         col = mix(col, SHEEN_TEAL, 0.5 + 0.5 * sin(t * 1.7 + f32(p.x) * 0.45));
+    }
+
+    if sluice && m == 15u {
+        // The highlight follows the true free surface including new pools,
+        // never a fixed row from the illustration.
+        let lit = 0.5 + 0.5 * sin(0.32 * f32(p.x) + 2.7 * t);
+        col = mix(col, vec3(0.009,0.245,0.260),0.67);
+        if up == 0u {
+            col = mix(vec3(0.065,0.55,0.52),vec3(0.58,1.0,0.87),lit);
+        }
+        alpha = 0.96;
     }
 
     // Animation from the time uniform alone (no upload).

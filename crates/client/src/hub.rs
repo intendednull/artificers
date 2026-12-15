@@ -3,6 +3,7 @@
 mod art;
 mod presence;
 pub(crate) mod shared;
+pub(crate) mod sluice;
 
 use crate::game::{Actors, GameSet, SimClock};
 use crate::scene::{GameData, Scene, WorldSource};
@@ -13,14 +14,15 @@ use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use sim::{
-    Act, MatchConfig, MatchInit, MatchMode, SandboxOp, SeatId, SeatInit, Sim, Spellbook, TeamId,
-    TickInput, TombstoneMask,
+    MatchConfig, MatchInit, MatchMode, SeatId, SeatInit, Sim, Spellbook, TeamId, TickInput,
+    TombstoneMask,
 };
 use ui::model::Screen;
 
 pub const WIDTH: f32 = art::W as f32;
 pub const HEIGHT: f32 = art::H as f32;
-const DUMMY: (u16, u16) = (458, 240);
+#[cfg(test)]
+const DUMMY: (u16, u16) = (458, 235);
 const SPAWN: u16 = 232;
 const REACH: i32 = 32;
 const STAGE: f32 = 236.;
@@ -83,29 +85,10 @@ pub fn map(data: &GameData) -> content::LevelData {
         .map(|x| (x, 235))
         .collect();
     let bed = data.mat("Bedrock").0;
-    let sand = data.mat("Sand").0;
-    let rock = data.mat("Stone").0;
-    let crystal = data.mat("Crystal").0;
     for y in 0..doc.h {
         for x in 0..doc.w {
-            let base = if x < 420 { 236 } else { 254 };
-            let mat = if y >= base || x < 2 || x >= doc.w - 2 {
-                bed
-            } else if x >= 420 && y >= 242 {
-                sand
-            } else if (425..=433).contains(&x) || (490..=496).contains(&x) {
-                if y == 227 {
-                    crystal
-                } else if y > 227 {
-                    rock
-                } else {
-                    0
-                }
-            } else {
-                0
-            };
-            if mat != 0 {
-                doc.set(x, y, mat);
+            if y >= 236 || x < 2 || x >= doc.w - 2 {
+                doc.set(x, y, bed);
             }
         }
     }
@@ -132,24 +115,8 @@ fn sandbox(
     };
     // The open Sandbox rules handle instant local respawns and reclaim
     // knocked-out dummies, even before a second player arrives.
-    let mut sim = Sim::new_open_sandbox(data.tables.clone(), &init)
+    let sim = Sim::new_open_sandbox(data.tables.clone(), &init)
         .map_err(|e| format!("Workshop: {e:?}"))?;
-    let mut records = Vec::new();
-    for op in [
-        SandboxOp::NoCooldowns(true),
-        SandboxOp::SpawnDummy {
-            x: DUMMY.0,
-            y: DUMMY.1,
-        },
-    ] {
-        sim.tick(
-            TickInput {
-                act: Some(Act::Sandbox(op)),
-                ..default()
-            },
-            &mut records,
-        );
-    }
     Ok(WorldSource::Sim {
         sim: Box::new(sim),
         spawns: init.level.spawns,
@@ -166,6 +133,7 @@ pub struct Status {
     pub feet: Option<(i32, i32)>,
     pub moved: bool,
     pub dummy: bool,
+    pub sluice_drawn: bool,
     pub resets: u64,
     pub casts: u64,
 }
@@ -184,7 +152,7 @@ impl Status {
             "shared":shared::report(),
             "active":self.active,"lab_loaded":self.lab_loaded,
             "nearest_station":self.nearest,"player_pos":self.feet,
-            "moved_from_spawn":self.moved,"dummy_alive":self.dummy,
+            "moved_from_spawn":self.moved,"dummy_alive":self.dummy,"sluice_drawn":self.sluice_drawn,
             "resets":self.resets,"casts":self.casts,
         })
     }
@@ -202,8 +170,8 @@ pub struct Lab {
     pub shared_skins: Vec<Option<content::Skin>>,
     pub art_revision: u64,
     skin_doc: Option<ui::docs::SkinDoc>,
-    dummy_wait: u32,
-    shared_dummy_at: Option<u32>,
+    pub practice: bool,
+    arrived: bool,
     frozen: bool,
     ui_only: bool,
     pub visible: bool,
@@ -266,7 +234,6 @@ impl Lab {
                         self.visible = true;
                         self.state.resets = self.state.resets.wrapping_add(1);
                         self.state.moved = false;
-                        self.dummy_wait = 0;
                         *input = default();
                     }
                     Err(e) => {
@@ -290,24 +257,23 @@ impl Lab {
         self.active() && self.frozen
     }
 
-    pub fn tick(&mut self, input: &mut TickInput) {
-        if !self.state.dummy {
-            self.dummy_wait = self.dummy_wait.saturating_add(1);
-            if self.dummy_wait >= 90 && input.act.is_none() {
-                input.act = Some(Act::Sandbox(SandboxOp::SpawnDummy {
-                    x: DUMMY.0,
-                    y: DUMMY.1,
-                }));
-                self.dummy_wait = 0;
-            }
-        } else {
-            self.dummy_wait = 0;
+    // Enforce this at both simulation boundaries, even when switching
+    // screens between press and release.
+    pub fn walking(input: TickInput) -> TickInput {
+        TickInput {
+            buttons: input.buttons
+                & (sim::buttons::LEFT
+                    | sim::buttons::RIGHT
+                    | sim::buttons::HOVER
+                    | sim::buttons::DOWN),
+            ..default()
         }
     }
 }
 
 #[derive(Component)]
 enum Part {
+    Sluice,
     Sky,
     Frame,
     Station(Vec<Handle<Image>>),
@@ -333,8 +299,8 @@ impl Plugin for LabPlugin {
             art_revision: 0,
             skin_doc: None,
             last_request: 0,
-            dummy_wait: 0,
-            shared_dummy_at: None,
+            practice: false,
+            arrived: false,
             frozen: false,
             visible: false,
             ui_only: cfg.lab_ui_only,
@@ -369,7 +335,20 @@ pub(super) fn printed_station(s: Station, images: &mut Assets<Image>) -> (Handle
     (texture(w, h, pixels, images), Vec2::new(w as f32, h as f32))
 }
 
-fn decorate(mut commands: Commands, mut images: ResMut<Assets<Image>>, mut lab: ResMut<Lab>) {
+fn decorate(
+    assets: Res<AssetServer>,
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    mut lab: ResMut<Lab>,
+) {
+    let mut scenery = Sprite::from_image(sluice::plate(&assets, &mut images));
+    scenery.custom_size = Some(Vec2::new(WIDTH, HEIGHT));
+    commands.spawn((
+        scenery,
+        Transform::from_xyz(0., 0., -4.),
+        Visibility::Hidden,
+        Part::Sluice,
+    ));
     lab.practice_target = std::array::from_fn(|frame| {
         let (w, h, pixels) = art::station("dummy", frame as u8);
         texture(w, h, pixels, &mut images)
@@ -410,6 +389,8 @@ fn decorate(mut commands: Commands, mut images: ResMut<Assets<Image>>, mut lab: 
 fn present(
     time: Res<Time<Real>>,
     actors: Res<Actors>,
+    input: Res<crate::input::LocalInput>,
+    images: Res<Assets<Image>>,
     clock: Res<SimClock>,
     mut lab: ResMut<Lab>,
     mut parts: Query<(&Part, &mut Visibility, &mut Sprite, &mut Transform)>,
@@ -418,15 +399,35 @@ fn present(
     _main: bevy::ecs::system::NonSendMarker,
 ) {
     let on = lab.visible;
+    lab.practice = !on && actors.match_generation != 0 && crate::play::in_practice();
+    // Fallback to the normal material renderer until the external texture
+    // has arrived. A failed download must leave solid ground visible.
+    let drawn = lab.practice
+        && parts.iter().any(|(part, _, sprite, _)| {
+            matches!(part, Part::Sluice) && images.contains(&sprite.image)
+        });
+    lab.state.sluice_drawn = drawn;
+    let layer = if on {
+        f32::from(lab.sand.0)
+    } else if drawn {
+        -1.
+    } else {
+        0.
+    };
     if let Ok(handle) = board.single()
         && let Some(m) = materials.get(&handle.0)
-        && (m.params.misc.w > 0.) != on
+        && m.params.misc.w != layer
         && let Some(mut m) = materials.get_mut(&handle.0)
     {
-        m.params.misc.w = if on { f32::from(lab.sand.0) } else { 0. };
+        m.params.misc.w = layer;
     }
     for (part, mut visibility, mut sprite, mut tf) in &mut parts {
-        if !on {
+        let show = if matches!(part, Part::Sluice) {
+            drawn
+        } else {
+            on
+        };
+        if !show {
             if *visibility != Visibility::Hidden {
                 *visibility = Visibility::Hidden;
             }
@@ -466,7 +467,7 @@ fn present(
                     tf.translation.x = offset;
                 }
             }
-            Part::Frame => {}
+            Part::Frame | Part::Sluice => {}
         }
     }
     if lab.active() && lab.visible {
@@ -490,12 +491,55 @@ fn present(
             .count();
         lab.state.casts = lab.state.casts.wrapping_add(casts as u64);
     }
-    core::with(|c| c.hub = lab.state);
+    let right = lab.active()
+        && !lab.frozen()
+        && lab.state.feet.is_some_and(|(x, _)| x >= 490)
+        && input.buttons & sim::buttons::RIGHT != 0;
+    let left = lab.practice
+        && actors.local_seat.is_some()
+        && actors.artificers.iter().any(|a| {
+            a.seat == actors.local_seat && a.alive && a.pos.x <= 17 && (a.pos.y - 165).abs() < 24
+        })
+        && input.buttons & sim::buttons::LEFT != 0;
+    if !right && !left {
+        lab.arrived = false;
+    }
+    core::with(|c| {
+        c.hub = lab.state;
+        let m = &c.shell.model;
+        if lab.arrived || !m.modals().is_empty() || m.pending().is_some() || m.feedback_active() {
+            return;
+        }
+        // Walking uses the existing direct Practice shortcut. A click on
+        // the Practice button is only valid when the Simulator is open.
+        let action = match m.screen() {
+            Screen::Title if right => ui::UiAction::Key("KeyL".into()),
+            Screen::Match { sandbox: true } if left => {
+                ui::UiAction::Click(ui::ids::BTN_PRACTICE_RETURN_LAB.id())
+            }
+            _ => return,
+        };
+        lab.arrived = true;
+        c.act(action);
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sim::{Act, SandboxOp};
+    #[test]
+    fn lab_keeps_movement_but_swallows_casts_and_swift() {
+        for act in [Act::Swift { power: 100 }, Act::Cast { slot: 0, power: 99 }] {
+            let walked = Lab::walking(TickInput {
+                buttons: sim::buttons::RIGHT | sim::buttons::CHARGE,
+                act: Some(act),
+                ..default()
+            });
+            assert_eq!(walked.buttons, sim::buttons::RIGHT);
+            assert!(walked.act.is_none());
+        }
+    }
     #[test]
     fn a_solo_fall_respawns_and_repeated_dummy_kos_reclaim_their_slot() {
         let data = GameData::load().unwrap();
@@ -515,8 +559,8 @@ mod tests {
         assert!(sim.is_open_sandbox());
         assert_eq!(sim.needs(), sim::Needs::All);
         let mut events = Vec::new();
-        for cycle in 0..18 {
-            if cycle > 0 {
+        for _ in 0..18 {
+            {
                 sim.tick(
                     TickInput {
                         act: Some(Act::Sandbox(SandboxOp::SpawnDummy {
@@ -578,12 +622,12 @@ mod tests {
             content::LevelData::from_blob(&room.to_blob().unwrap()).unwrap(),
             room
         );
-        for x in 0..420 {
+        for x in 0..art::W {
             assert_eq!(room.cells[236 * art::W + x], data.mat("Bedrock"));
         }
         let source = sandbox(&data, &room, data.tables.default_spellbook.clone()).unwrap();
         let actors = source.artificers();
-        assert!(actors.iter().any(|w| w.seat.is_none()));
+        assert!(!actors.iter().any(|w| w.seat.is_none()));
         let me = actors.iter().find(|w| w.seat == Some(SeatId(0))).unwrap();
         assert_eq!(nearest(me.pos.x, me.pos.y).unwrap().id, "simulator");
         assert!(nearest(232, 160).is_none());

@@ -36,10 +36,10 @@ pub fn architecture() -> Vec<u8> {
         ivy(&mut c, x, y, n);
     }
     workshop(&mut c);
-    range::back(&mut c);
     canopy::roof(&mut c);
     canopy::ledges(&mut c);
     canopy::desk(&mut c);
+    range::back(&mut c);
     // Heartwood is rooted over the masonry and under the hanging lights.
     heartwood::draw(&mut c);
     // A dormant focusing lens above the central window.
@@ -68,7 +68,7 @@ pub fn architecture() -> Vec<u8> {
     c.rgba
 }
 
-/// Front of the indestructible sill. The live sand pit to its right stays exposed.
+/// Front of the indestructible sill. The floor runs level through the east arch.
 pub fn foundation() -> Vec<u8> {
     let mut c = Canvas::scene();
     masonry(&mut c, 236, 288);
@@ -114,10 +114,6 @@ pub fn foundation() -> Vec<u8> {
     }
     canopy::paving(&mut c);
     c.rgba[..236 * W * 4].fill(0);
-    for y in 236..254 {
-        let start = (y * W + 420) * 4;
-        c.rgba[start..(y + 1) * W * 4].fill(0);
-    }
     range::front(&mut c);
     c.rgba
 }

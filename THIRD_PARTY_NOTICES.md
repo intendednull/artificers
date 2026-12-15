@@ -62,6 +62,7 @@ The following bundled assets are original first-party works authored for Artific
 the project license (`MIT OR Apache-2.0`):
 
 - `content/levels/*.png` — first-party arena material-palette maps (starter and terrain arenas).
+- `web/assets/sluice-ccdffde559ca4db4.png` — original Sleeping Sluice scenery generated with OpenAI Image Generation from the first-party Lab artwork. MIT OR Apache-2.0.
 - `web/favicon.svg`, `web/favicon.ico` — first-party favicon (rune glyph in the Runic Artifice palette), hand-written SVG by Gemini 4 Neon; the ICO is rasterized from it.
 - Procedural pixel bitmaps (UI glyphs, icons, artificer/wizard sprites) generated at runtime in `crates/client`.
 - Procedural audio synthesis patches (`content/audio.ron`, `crates/audio`, `crates/client/src/audio.js`).

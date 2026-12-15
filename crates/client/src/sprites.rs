@@ -1320,6 +1320,7 @@ fn sync_artificers(
     let want_outline = cfg.fx.outline_width.clamp(1, 2);
     let want_cb = cfg.fx.colorblind.min(3);
     let settings_changed = art.outline_width != want_outline || art.colorblind != want_cb;
+    let practice = res.lab.as_deref().filter(|l| l.practice);
     let lab = res.lab.as_deref().filter(|l| l.visible);
     let lab_generation = lab.map_or(0, |l| l.art_revision);
     let changed_world =
@@ -1379,7 +1380,7 @@ fn sync_artificers(
         }
         let seat = usize::from(w.seat.map_or(w.team.0, |s| s.0));
         let (frames, focus) = art.look(w.seat, w.team);
-        let spawn_target = lab.is_some() && w.seat.is_none();
+        let spawn_target = practice.is_some() && w.seat.is_none();
         commands
             .spawn((
                 ArtificerSprite(w.id),
@@ -1546,9 +1547,9 @@ fn sync_artificers(
         anim.tumble
             .step(w.grounded, w.hovering, w.vx, w.vy, hurt, dt);
 
-        // The Lab's practice dial is the actual seatless actor. Put the
+        // The Sluice's practice dial is the actual seatless actor. Put the
         // bullseye on its centre, even after a blast moves it off the sand.
-        let dial = lab.filter(|_| w.seat.is_none()).map(|room| {
+        let dial = practice.filter(|_| w.seat.is_none()).map(|room| {
             &room.practice_target[(anim.clock * 7.) as usize % room.practice_target.len()]
         });
         let centre = actor_art_center(w.pos, dial.is_some());

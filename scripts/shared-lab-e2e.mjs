@@ -496,7 +496,7 @@ export async function runSharedLab({
       await until('both Lab clocks past 1,800 ticks', async () =>
         (await Promise.all(duo.map(p => p.shared()))).every(s => s?.epoch === pair.epoch && s.tick > 1800), 180000);
     }
-    phase('three seated guests and a peer cast');
+    phase('three seated guests and a blocked cast in the workshop');
     const second = await open(mobile ? 'phone' : 'second', invite, { touch: mobile });
     const all = [host, first, second];
     const initial = await seated(all, 'lab', pair);
@@ -509,9 +509,10 @@ export async function runSharedLab({
     }
     if (long) requireState(initial[2].snapshot_joins > 0, 'Third player did not install a donor snapshot');
     await chargedShot(second);
-    await until('Lab cast committed on all three clients', async () =>
-      (await Promise.all(all.map(p => p.shared()))).every((s, i) => s?.casts > initial[i].casts));
     const lab = await agree(all, 'lab', pair);
+    const afterAttempt = await seated(all, 'lab', lab);
+    requireState(afterAttempt.every((s, i) => s.casts === initial[i].casts && s.dummy_count === 0),
+      'A shot or target appeared in the shared workshop');
     await shot(first, 'lab');
     if (mobile) await shot(second, 'lab');
 
@@ -598,13 +599,12 @@ export async function runSharedLab({
       return lab.active && lab.lab_loaded && lab.shared === null && !ui.snapshot().nodes['badge.party.code']
         && window.__partyAudit().empty;
     })()`));
-    // The departing member still has a playable solo Lab, but local casts
-    // must have no effect on the other two players' shared world.
+    // The same no-cast rule applies after a party disconnect.
     const afterLeave = await seated(duo, 'lab');
     const localCasts = await second.eval('window.__artificers_ui.view().hub.casts');
     await chargedShot(second);
-    await until('independent local cast after departure', async () =>
-      (await second.eval('window.__artificers_ui.view().hub.casts')) > localCasts);
+    requireState((await second.eval('window.__artificers_ui.view().hub.casts')) === localCasts,
+      'Departure re-enabled casts in the local workshop');
     const isolated = await checkpoint(duo, 'lab', afterLeave);
     const peers = await seated(duo, 'lab', isolated);
     requireState(await second.shared() === null && peers.every((s, i) => s.casts === afterLeave[i].casts),

@@ -351,8 +351,8 @@ fn tick_world(
                     Needs::Finished(_) => break,
                     _ => default(),
                 };
-                if let Some(lab) = lab.as_deref_mut().filter(|l| l.active()) {
-                    lab.tick(&mut tick_input);
+                if lab.as_deref().is_some_and(crate::hub::Lab::active) {
+                    tick_input = crate::hub::Lab::walking(tick_input);
                 }
                 clock.events.clear();
                 sim.tick(tick_input, &mut clock.events);
