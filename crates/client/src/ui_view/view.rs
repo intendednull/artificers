@@ -4562,6 +4562,10 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
         LAYER_MODAL,
     ))
     .with_children(|scrim| {
+        if modal == &ui::ids::MODAL_WELCOME.id() {
+            hideout::welcome(scrim, ctx, snap, modal);
+            return;
+        }
         if matches!(modal.as_str(), "modal.hub_simulator" | "modal.hub_menu") {
             hideout::console(scrim, ctx, snap, modal);
             return;

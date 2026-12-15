@@ -121,23 +121,11 @@ fn setup(
     {
         bridge::install_bridge();
         crate::clipboard::install_listeners();
-        // Auto-fill `modal.p2p_join` when opened from a `#p2p=...` or `?p2p=...` invite link
-        // (UA §3.4 C, handoff i2b §Phase 2); otherwise auto-rejoin a stored relay seat if present.
-        if let Some(invite) = crate::p2p_link::url_p2p_invite() {
-            core::with(|c| {
-                c.act(UiAction::Click(ui::ids::BTN_HUB_SIMULATOR.id()));
-                c.act(UiAction::Click(ui::ids::BTN_TITLE_JOIN_ROOM.id()));
-                c.act(UiAction::Click(ui::ids::BTN_JOIN_P2P_JOIN.id()));
-                c.act(UiAction::Type {
-                    id: ui::ids::INPUT_P2P_INVITE_CODE.id(),
-                    text: invite,
-                });
-            });
-        } else if let Some((room, token)) = crate::seat_storage::load() {
-            core::with(|c| c.rejoin_stored(&room, token));
-        }
     }
-    core::with(|c| c.synced = false);
+    core::with(|c| {
+        c.begin_visit();
+        c.synced = false;
+    });
 }
 
 /// The match HUD's selected spell (`btn.hud.spell.N` with `selected`), if a match is shown.

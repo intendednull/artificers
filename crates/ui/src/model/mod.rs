@@ -21,6 +21,8 @@ pub mod party;
 mod profile;
 mod replay;
 mod wardrobe;
+mod welcome;
+pub use welcome::usable_name;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -126,6 +128,7 @@ pub enum Modal {
     CanvasSize,
     HubSimulator,
     HubMenu,
+    Welcome,
 }
 
 impl Modal {
@@ -149,6 +152,7 @@ impl Modal {
             Modal::CanvasSize => ids::MODAL_CANVAS_SIZE,
             Modal::HubSimulator => ids::MODAL_HUB_SIMULATOR,
             Modal::HubMenu => ids::MODAL_HUB_MENU,
+            Modal::Welcome => ids::MODAL_WELCOME,
         }
     }
 
@@ -172,6 +176,7 @@ impl Modal {
             Modal::CanvasLibrary => ids::BTN_CANVAS_LIBRARY_CANCEL,
             Modal::CanvasSize => ids::BTN_CANVAS_SIZE_CANCEL,
             Modal::HubSimulator | Modal::HubMenu => ids::BTN_HUB_BACK,
+            Modal::Welcome => ids::BTN_WELCOME_SOLO,
         }
     }
 }
@@ -230,6 +235,7 @@ pub struct UiModel {
     settings_tab: u8,
     profile_name: String,
     profile: profile::Panel,
+    visit: welcome::Visit,
     toasts: Vec<(QaId, String, u32)>,
     pending: Option<(Pending, u32)>,
     /// Submit-time errors (`err.*` → message), cleared when their form changes or closes.
@@ -298,6 +304,7 @@ impl UiModel {
             capturing: None,
             settings_tab: 0,
             profile: profile::Panel::new(profile_seed),
+            visit: Default::default(),
             profile_name: format!("Artificer-{:04}", profile_seed % 10_000),
             toasts: Vec::new(),
             pending: None,
@@ -908,6 +915,7 @@ impl UiModel {
             ];
         }
         match self.modals.last().copied() {
+            Some(Modal::Welcome) => return self.welcome_click(id),
             Some(Modal::Settings) => return self.settings_click(id),
             Some(Modal::ShareCode) => return self.share_click(id),
             Some(Modal::ImportCode) => return self.import_click(id),
@@ -1048,6 +1056,7 @@ impl UiModel {
             {
                 self.lobby_type(id, text)
             }
+            "input.welcome.name" => self.welcome_type(&text),
             "input.profile.display_name" => self.profile.edit(text),
             "input.craft.book_name" => self.forge_rename(text),
             "input.canvas.name" => self.rename_canvas(text),
@@ -1204,6 +1213,7 @@ impl UiModel {
         }
         if !self.modals.is_empty() {
             return match (self.modals.last(), key) {
+                (Some(Modal::Welcome), "Enter") => Some(ids::BTN_WELCOME_ENTER.id()),
                 (Some(Modal::LobbyJoin), "Enter") => Some(ids::BTN_JOIN_CONFIRM.id()),
                 (Some(Modal::LobbyCreate), "Enter") => Some(ids::BTN_CREATE_CONFIRM.id()),
                 (Some(Modal::Party), "Enter") if self.party.state.is_none() => {
@@ -1279,7 +1289,7 @@ impl UiModel {
             }
         } else if key == keys::DISPLAY_NAME {
             if let Ok(name) = core::str::from_utf8(bytes)
-                && content::profile::valid_display_name(name.trim())
+                && usable_name(name.trim())
             {
                 self.set_name(name.trim());
             }
@@ -1788,6 +1798,7 @@ impl UiModel {
                         self.view_hud_modal(&mut v, m);
                         self.view_post_match_replay(&mut v);
                     }
+                    Modal::Welcome => self.view_welcome(&mut v),
                     Modal::Settings => self.view_settings(&mut v),
                     Modal::ShareCode => self.view_share(&mut v),
                     Modal::ImportCode => self.view_import(&mut v),
@@ -2229,6 +2240,7 @@ fn modal_label(m: Modal) -> &'static str {
         Modal::CanvasSize => "Map size",
         Modal::HubSimulator => "Runic Simulator",
         Modal::HubMenu => "Lab shortcuts",
+        Modal::Welcome => "Welcome",
     }
 }
 

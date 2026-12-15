@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 
 use serde_json::{Value, json};
-use ui::shell::{HeadlessShell, RoomService};
+use ui::shell::{HeadlessShell, RoomService, Storage};
 
 use crate::party::ClientParty;
 use crate::play::{ClientRooms, ClientSim, ClientStorage, Mode};
@@ -126,6 +126,10 @@ impl Default for RuntimeVisuals {
 
 pub struct Core {
     pub hub: crate::hub::Status,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) party_invite: Option<proto::PartyCode>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) queued_spell: Option<String>,
     pub shell: Shell,
     /// Real services or the stubs (walker `cmd({reset: {real}})`).
     pub mode: Mode,
@@ -202,6 +206,10 @@ impl Core {
         coverage.observe(&shell.snapshot());
         Core {
             hub: Default::default(),
+            #[cfg(target_arch = "wasm32")]
+            party_invite: None,
+            #[cfg(target_arch = "wasm32")]
+            queued_spell: None,
             shell,
             mode,
             coverage,
@@ -227,6 +235,71 @@ impl Core {
             active_tooltip: None,
             runtime_visuals: RuntimeVisuals::default(),
         }
+    }
+
+    /// Only an interactive page boot runs this. Temporary QA resets and
+    /// returns from an editor don't consume or create another invitation.
+    pub(crate) fn begin_visit(&mut self) {
+        let named = self
+            .shell
+            .storage
+            .load(ui::model::keys::DISPLAY_NAME)
+            .and_then(|raw| String::from_utf8(raw).ok())
+            .is_some_and(|name| ui::model::usable_name(name.trim()));
+        #[cfg(target_arch = "wasm32")]
+        let invite = {
+            self.party_invite = crate::party::take_new_invite();
+            if crate::p2p_link::url_p2p_invite().is_none()
+                && let Some((room, token)) = crate::seat_storage::load()
+            {
+                // Rejoining a match outranks an unrelated new invitation.
+                // The latter cannot opt a returning seat into another party.
+                self.rejoin_stored(&room, token);
+                return;
+            }
+            self.party_invite.is_some()
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let invite = false;
+        self.shell.model.begin_visit(named, invite);
+        if self.shell.model.waiting_for_name() {
+            if !named && self.shell.model.layout() == ui::LayoutMode::Desktop {
+                self.focus = Some(ui::ids::INPUT_WELCOME_NAME.id());
+            }
+            self.observe();
+        } else {
+            #[cfg(target_arch = "wasm32")]
+            self.resume_entry();
+        }
+    }
+
+    /// Preserve the ordinary route priorities but wait for a deliberate
+    /// name choice. Room and P2P inputs are prefilled, never submitted here.
+    #[cfg(target_arch = "wasm32")]
+    fn resume_entry(&mut self) {
+        if self.party_invite.is_some() || self.mode != Mode::Real {
+            self.queued_spell = None;
+            return;
+        }
+        if let Some(invite) = crate::p2p_link::url_p2p_invite() {
+            self.act(UiAction::Click(ui::ids::BTN_HUB_SIMULATOR.id()));
+            self.act(UiAction::Click(ui::ids::BTN_TITLE_JOIN_ROOM.id()));
+            self.act(UiAction::Click(ui::ids::BTN_JOIN_P2P_JOIN.id()));
+            self.act(UiAction::Type {
+                id: ui::ids::INPUT_P2P_INVITE_CODE.id(),
+                text: invite,
+            });
+        } else if let Some(code) = crate::p2p_link::url_room_code() {
+            self.act(UiAction::Click(ui::ids::BTN_HUB_SIMULATOR.id()));
+            self.act(UiAction::Click(ui::ids::BTN_TITLE_JOIN_ROOM.id()));
+            self.act(UiAction::Type {
+                id: ui::ids::INPUT_JOIN_ROOM_CODE.id(),
+                text: code,
+            });
+        } else if let Some(spell) = self.queued_spell.take() {
+            self.act(UiAction::TrySpell(spell));
+        }
+        self.queued_spell = None;
     }
 
     /// Applies an action from real input or the bridge, counting activations as the headless
@@ -299,6 +372,12 @@ impl Core {
             self.cue(CUE_CLICK);
         }
         self.observe();
+        if modals.contains(&ui::ids::MODAL_WELCOME.id()) && !self.shell.model.waiting_for_name() {
+            self.focus = None;
+            self.select_all = false;
+            #[cfg(target_arch = "wasm32")]
+            self.resume_entry();
+        }
     }
 
     /// Forwards newly emitted effects: World Canvas live physics (all targets) and browser

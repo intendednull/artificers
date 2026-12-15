@@ -415,24 +415,7 @@ mod web {
         cache.bridge_wrapped = shell_try_wrap_bridge();
         apply_env(&mut insets, has_ui.is_some());
 
-        // Auto-fill `modal.lobby_join` when opened from a `?room=<CODE>` or `#room=<CODE>` link
-        // (mobile spec §2.3), unless a `#p2p=` invite or stored-seat rejoin already navigated away.
-        if has_ui.is_some()
-            && crate::p2p_link::url_p2p_invite().is_none()
-            && let Some(code) = crate::p2p_link::url_room_code()
-        {
-            crate::ui_view::core::with(|c| {
-                let snap = c.shell.snapshot();
-                if snap.active_screen.as_str() == "screen.title" && snap.open_modals.is_empty() {
-                    c.act(UiAction::Click(ui::ids::BTN_HUB_SIMULATOR.id()));
-                    c.act(UiAction::Click(ui::ids::BTN_TITLE_JOIN_ROOM.id()));
-                    c.act(UiAction::Type {
-                        id: ui::ids::INPUT_JOIN_ROOM_CODE.id(),
-                        text: code,
-                    });
-                }
-            });
-        }
+        // The shell routes invitations once the first-visit choice resolves.
     }
 
     fn apply_env(insets: &mut SafeAreaInsets, has_ui: bool) {
@@ -562,8 +545,14 @@ mod web {
                             && crate::p2p_link::url_p2p_invite().is_none()
                             && let Some(code) = ev["fragment"].as_str().filter(|s| s.len() <= 256)
                         {
-                            c.act(UiAction::TrySpell(code.to_owned()));
-                            c.synced = false;
+                            if c.shell.model.waiting_for_name() {
+                                if c.party_invite.is_none() && c.queued_spell.is_none() {
+                                    c.queued_spell = Some(code.to_owned());
+                                }
+                            } else {
+                                c.act(UiAction::TrySpell(code.to_owned()));
+                                c.synced = false;
+                            }
                         }
                     }
                     "window_blur" => {
