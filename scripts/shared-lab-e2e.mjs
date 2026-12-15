@@ -1,4 +1,5 @@
 // Run with scripts/ui-walk.mjs --shared-lab [--long] [--shots DIR].
+// Add --mobile --size 800x360 --safe-area 0,44,16,44 to invite a touch guest.
 // Three isolated guest profiles and a local relay. The bridges only report
 // state. CDP dispatches the same pointer and keyboard events as a player.
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -18,7 +19,9 @@ function requireState(ok, why) {
   if (!ok) throw new WalkFailure(why);
 }
 
-export async function runSharedLab({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, long }) {
+export async function runSharedLab({
+  send, evaluate, pageUrl, shotDir, consoleErrors, W, H, long, mobile, safeArea, inspectLayout,
+}) {
   const contexts = [];
   const pages = [];
   const start = Date.now();
@@ -26,6 +29,20 @@ export async function runSharedLab({ send, evaluate, pageUrl, shotDir, consoleEr
   const log = text => console.log(`[shared-lab ${((Date.now() - start) / 1000).toFixed(1)}s] ${text}`);
   let stage = 'boot';
   const phase = name => { stage = name; log(name); };
+  let layouts = 0;
+
+  // Use the normal walker checks against each tab's own CSS viewport. Limit
+  // diagnostics to QA ids so error labels and party values stay in the page.
+  function inspect(p, s) {
+    if (!mobile) return;
+    requireState(s.layout === (p.touch ? 'compact_touch' : 'desktop'), p.name + ' wrong layout');
+    const issues = new Map();
+    inspectLayout(s, p.width, p.height, safeArea, issues);
+    const error = Object.keys(s.nodes).find(id => id.startsWith('err.'));
+    const problem = error ?? issues.keys().next().value;
+    requireState(!problem, p.name + ' ' + s.active_screen + ' layout or UI error: ' + problem);
+    layouts++;
+  }
 
   async function until(why, check, ms = 60000) {
     const limit = Math.min(deadline, Date.now() + ms);
@@ -58,7 +75,14 @@ export async function runSharedLab({ send, evaluate, pageUrl, shotDir, consoleEr
   async function shot(page, tag) {
     if (!shotDir) return;
     try {
-      const safe = await page.eval(`window.__artificers_ui.view().synced && (${coverCodes})()`);
+      const safe = await page.eval(`(() => {
+        const ui = window.__artificers_ui;
+        const s = ui.snapshot();
+        if (!ui.view().synced || s.open_modals.length) return false;
+        if (s.active_screen === 'screen.title' && window.__artificers_party?.in_party
+            && !s.nodes['badge.party.code']?.bounds) return false;
+        return (${coverCodes})();
+      })()`);
       if (!safe) return;
       const { data } = await page.send('Page.captureScreenshot', { format: 'png' });
       await mkdir(shotDir, { recursive: true });
@@ -68,13 +92,15 @@ export async function runSharedLab({ send, evaluate, pageUrl, shotDir, consoleEr
     }
   }
 
-  async function open(name, invite, temporary = false) {
+  async function open(name, invite, { temporary = false, touch = false } = {}) {
     const { browserContextId } = await send('Target.createBrowserContext', {}, '');
     contexts.push(browserContextId);
     const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId }, '');
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true }, '');
     const p = {
-      name,
+      name, touch, nextFinger: 2,
+      width: mobile && !touch ? 1280 : W,
+      height: mobile && !touch ? 720 : H,
       send: (method, args = {}) => send(method, args, sessionId),
       eval: source => evaluate(source, sessionId),
       snap: () => p.eval('window.__artificers_ui.snapshot()'),
@@ -84,7 +110,16 @@ export async function runSharedLab({ send, evaluate, pageUrl, shotDir, consoleEr
     };
     await p.send('Runtime.enable');
     await p.send('Page.enable');
-    await p.send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
+    const url = new URL(pageUrl);
+    await p.send('Emulation.setDeviceMetricsOverride', {
+      width: p.width, height: p.height, deviceScaleFactor: 1, mobile: touch,
+    });
+    if (touch) {
+      url.searchParams.set('layout', 'compact_touch');
+      await p.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+      await p.send('Emulation.setSafeAreaInsetsOverride', { insets: safeArea });
+    }
+    if (invite) url.hash = 'p=' + invite;
     await p.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${countWelcomeContacts})()` });
     await p.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${installAudit})()` });
     if (temporary) {
@@ -94,21 +129,36 @@ export async function runSharedLab({ send, evaluate, pageUrl, shotDir, consoleEr
         source: 'Object.defineProperty(window,"indexedDB",{get(){throw Error("Test profile unavailable")}})',
       });
     }
-    await p.send('Page.navigate', { url: invite ? pageUrl + '#p=' + invite : pageUrl });
+    await p.send('Page.navigate', { url: url.href });
     await until(name + ' first frame', () => p.eval(`
       !!window.__artificers_ui?.view()?.synced && !!window.__artificers_game?.state
     `).catch(() => false), 180000);
     pages.push(p);
     requireState(await p.eval('!location.hash && !window.__artificers_ui.view().manual_clock'),
       name + ' did not enter the live guest shell with a clean URL');
-    await acceptWelcome({send, evaluate, sid:sessionId,
+    await acceptWelcome({ send, evaluate, sid: sessionId, mobile: touch,
       party: invite ? 'fresh' : undefined,
-      name: temporary ? 'Skyglass' : undefined,
+      name: touch ? 'Moonstone' : temporary ? 'Skyglass' : undefined,
+      checkpoint: s => inspect(p, s),
       beforeChoice: async () => requireState(await p.eval('window.__welcomeContacts() === 0'),
-        name+' initiated a connection before accepting the invitation')});
+        name + ' initiated a connection before accepting the invitation'),
+    });
     if (invite) {
       await until(name + ' membership', async () =>
         (await p.snap()).nodes['badge.party.code']?.value === invite && (await p.eval('window.__partyAudit()')).valid);
+    }
+    if (touch) {
+      const env = await p.eval(`({
+        width: innerWidth, height: innerHeight, touches: navigator.maxTouchPoints,
+        insets: window.__artificers_ui.view().safe_area
+      })`);
+      requireState(env.width === W && env.height === H && env.touches > 0 &&
+        Object.keys(safeArea).every(k => safeArea[k] === env.insets?.[k]), 'Phone viewport or insets were not applied');
+      await frames(p);
+      const s = await p.snap();
+      inspect(p, s);
+      requireState(s.nodes['btn.party.open']?.selected && s.nodes['list.party.members']?.value?.includes('Moonstone (You)'),
+        'Touch guest did not join under the chosen name');
     }
     return p;
   }
@@ -126,17 +176,48 @@ export async function runSharedLab({ send, evaluate, pageUrl, shotDir, consoleEr
     buttons: type === 'mousePressed' ? 1 : 0, clickCount: type === 'mouseMoved' ? 0 : 1,
   });
 
+  // Keep one finger from touchdown through release, including the held
+  // frame before a slingshot drag. Never fall back to a mouse click.
+  async function gesture(p, from, to) {
+    const id = p.nextFinger++;
+    const touch = (type, point) => p.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: [{
+        id, x: Math.round(point.x), y: Math.round(point.y), radiusX: 1, radiusY: 1,
+        force: type === 'touchEnd' ? 0 : 1,
+      }],
+    });
+    await touch('touchStart', from);
+    try {
+      await frames(p);
+      if (to) {
+        await touch('touchMove', to);
+        await frames(p);
+      }
+    } finally {
+      await touch('touchEnd', to ?? from);
+    }
+    await frames(p);
+  }
+
   async function hit(p, id, skipIf) {
     // Follow prompts may expire and automatic Ready can arrive while the cursor moves.
     const target = async () => {
       const s = await p.snap();
       if (skipIf?.(s)) return 'skip';
       const n = s.nodes[id];
-      return n?.enabled && n.bounds?.w > 0 && n.bounds.h > 0 && n.bounds;
+      if (!(n?.enabled && n.bounds?.w > 0 && n.bounds.h > 0)) return false;
+      inspect(p, s);
+      return n.bounds;
     };
     const b = await until(p.name + ' ' + id, target);
     if (b === 'skip') return;
     const x = b.x + b.w / 2, y = b.y + b.h / 2;
+    if (p.touch) {
+      await gesture(p, { x, y });
+      inspect(p, await p.snap());
+      return;
+    }
     await mouse(p, 'mouseMoved', x, y);
     await frames(p);
     const check = await until(p.name + ' stable ' + id, target);
@@ -213,7 +294,18 @@ export async function runSharedLab({ send, evaluate, pageUrl, shotDir, consoleEr
   }
 
   async function chargedShot(p) {
-    const [x, y] = [W * 0.63, H * 0.34];
+    if (p.touch) {
+      const s = await p.snap();
+      inspect(p, s);
+      const w = p.width - safeArea.left - safeArea.right;
+      const h = p.height - safeArea.top - safeArea.bottom;
+      // Clear of the left joystick, party banner, station labels and HUD.
+      const x = safeArea.left + w * (s.active_screen === HOME ? 0.72 : 0.58);
+      const y = safeArea.top + h * (s.active_screen === HOME ? 0.4 : 0.44);
+      await gesture(p, { x, y }, { x: x - 64, y: y + 24 });
+      return;
+    }
+    const [x, y] = [p.width * 0.63, p.height * 0.34];
     await mouse(p, 'mouseMoved', x, y);
     await frames(p);
     await mouse(p, 'mousePressed', x, y);
@@ -237,6 +329,30 @@ export async function runSharedLab({ send, evaluate, pageUrl, shotDir, consoleEr
     await hit(p, 'btn.hud.pause');
     await hit(p, 'btn.pause.forfeit');
     await until('return to Lab', async () => (await p.snap()).active_screen === HOME);
+  }
+
+  async function connected(group) {
+    await until('party membership on all pages', async () => {
+      const online = await Promise.all(group.map(p => p.eval(`(() => {
+        const party = window.__artificers_party;
+        return party?.in_party && party.state === 'connected' && party.member_count === ${group.length}
+          && window.__partyAudit().sameToken;
+      })()`)));
+      return online.every(Boolean);
+    });
+  }
+
+  async function labWitness(p, before) {
+    const snap = await until('one member in the Lab and two in Practice', async () => {
+      const [s, lab] = await Promise.all([p.snap(), p.shared()]);
+      const roster = s.nodes['list.party.members']?.value ?? '';
+      return s.active_screen === HOME && !s.open_modals.length && s.nodes['badge.party.code']?.bounds
+        && roster.includes('(You) [In Hub]') && roster.match(/\[Practice\]/g)?.length === 2
+        && lab?.kind === 'lab' && lab.status === 'seated' && lab.seat === before.seat
+        && lab.epoch === before.epoch && lab.peers === 1 && lab.tick > before.tick && s;
+    });
+    inspect(p, snap);
+    await shot(p, 'lab-while-others-practice');
   }
 
   async function editInPractice(editor, peer, baseline) {
@@ -345,7 +461,7 @@ export async function runSharedLab({ send, evaluate, pageUrl, shotDir, consoleEr
     await hit(host, 'btn.party.close');
 
     phase('join with a temporary profile');
-    const first = await open('first', invite, true);
+    const first = await open('first', invite, { temporary: true });
     const duo = [host, first];
     const pair = await agree(duo, 'lab');
     requireState((await first.snap()).nodes['badge.title.profile_preview']?.label === 'Session only',
@@ -364,15 +480,23 @@ export async function runSharedLab({ send, evaluate, pageUrl, shotDir, consoleEr
         (await Promise.all(duo.map(p => p.shared()))).every(s => s?.epoch === pair.epoch && s.tick > 1800), 180000);
     }
     phase('three seated guests and a peer cast');
-    const second = await open('second', invite);
+    const second = await open(mobile ? 'phone' : 'second', invite, { touch: mobile });
     const all = [host, first, second];
     const initial = await seated(all, 'lab', pair);
+    if (mobile) {
+      await connected(all);
+      const joined = await host.snap();
+      requireState(joined.nodes['list.party.members']?.value?.includes('Moonstone [In Hub]'),
+        'Host did not see the phone guest in the Lab');
+      inspect(host, joined);
+    }
     if (long) requireState(initial[2].snapshot_joins > 0, 'Third player did not install a donor snapshot');
     await chargedShot(second);
     await until('Lab cast committed on all three clients', async () =>
       (await Promise.all(all.map(p => p.shared()))).every((s, i) => s?.casts > initial[i].casts));
     const lab = await agree(all, 'lab', pair);
     await shot(first, 'lab');
+    if (mobile) await shot(second, 'lab');
 
     phase('two enter Practice while one stays in the Lab');
     await enterPractice(host);
@@ -381,55 +505,99 @@ export async function runSharedLab({ send, evaluate, pageUrl, shotDir, consoleEr
     await enterPractice(second);
     const [staying] = await seated([first], 'lab', lab);
     const practice = await agree([host, second], 'practice', soloPractice);
+    await labWitness(first, staying);
+    if (mobile) await connected(all);
     await shot(second, 'practice');
     phase('edit a book while a peer adds a dummy');
     const edited = await editInPractice(host, second, practice);
+    if (mobile) {
+      const [stillHere] = await seated([first], 'lab', staying);
+      requireState(stillHere.seat === staying.seat && stillHere.casts === staying.casts,
+        'Practice changed the independent Lab session');
+      await connected(all);
+      await shot(second, 'practice-after-edit');
+    }
 
     phase('return from Practice independently');
     await leavePractice(second);
-    await seated([host], 'practice', edited);
-    const waiting = await agree([first, second], 'lab', staying);
-    await leavePractice(host);
+    const [continuing] = await seated([host], 'practice', edited);
+    let waiting = await agree([first, second], 'lab', staying);
+    if (mobile) {
+      phase('phone rejoins Practice and plays on after the host exits');
+      await enterPractice(second);
+      const [watching] = await seated([first], 'lab', waiting);
+      const rejoined = await agree([host, second], 'practice', continuing);
+      await leavePractice(host);
+      const [alone] = await seated([second], 'practice', rejoined);
+      waiting = await agree(duo, 'lab', watching);
+      await chargedShot(second);
+      await until('phone cast after a Practice host exit', async () => {
+        const s = await second.shared();
+        return s?.kind === 'practice' && s.status === 'seated' && s.peers === 1
+          && s.epoch === alone.epoch && s.tick > alone.tick && s.casts > alone.casts;
+      });
+      await connected(all);
+      await leavePractice(second);
+    } else {
+      await leavePractice(host);
+    }
     await agree(all, 'lab', waiting);
     await hit(host, 'btn.hub.simulator');
     requireState((await host.snap()).nodes['readout.sim.loadout']?.value === 'starfall',
       'Discarding the draft changed the equipped book');
     await hit(host, 'btn.hub.back');
 
-    phase('launch a relay match and return to the Lab');
-    await playMatch(all);
-    await agree(all, 'lab');
+    if (mobile) {
+      phase('phone leaves voluntarily while the other two stay');
+      await connected(all);
+      await hit(second, 'btn.party.open');
+      await hit(second, 'btn.party.leave');
+      await hit(second, 'btn.party.close');
+      await connected(duo);
+      for (const p of duo) {
+        const s = await p.snap();
+        inspect(p, s);
+        requireState(s.nodes['badge.party.code']?.value === invite &&
+          !s.nodes['list.party.members']?.value?.includes('Moonstone'),
+          'Ordinary leave changed the invitation or kept the departing member');
+      }
+    } else {
+      phase('launch a relay match and return to the Lab');
+      await playMatch(all);
+      await agree(all, 'lab');
 
-    phase('remove one guest and verify invite rotation');
-    await hit(host, 'btn.party.open');
-    await hit(host, 'btn.party.kick.2');
-    await until('rotated invite', async () => {
-      const code = (await host.snap()).nodes['readout.party.code']?.value;
-      return code && code !== invite && (await first.snap()).nodes['badge.party.code']?.value === code;
-    });
-    await hit(host, 'btn.party.close');
-    await until('removed player back in a local Lab', () => second.eval(`(() => {
+      phase('remove one guest and verify invite rotation');
+      await hit(host, 'btn.party.open');
+      await hit(host, 'btn.party.kick.2');
+      await until('rotated invite', async () => {
+        const code = (await host.snap()).nodes['readout.party.code']?.value;
+        return code && code !== invite && (await first.snap()).nodes['badge.party.code']?.value === code;
+      });
+      await hit(host, 'btn.party.close');
+    }
+    await until('departing player back in a local Lab', () => second.eval(`(() => {
       const ui = window.__artificers_ui;
       const lab = ui.view().hub;
       return lab.active && lab.lab_loaded && lab.shared === null && !ui.snapshot().nodes['badge.party.code']
         && window.__partyAudit().empty;
     })()`));
-    // The removed member still has a playable solo Lab, but local casts
+    // The departing member still has a playable solo Lab, but local casts
     // must have no effect on the other two players' shared world.
-    const afterKick = await seated(duo, 'lab');
+    const afterLeave = await seated(duo, 'lab');
     const localCasts = await second.eval('window.__artificers_ui.view().hub.casts');
     await chargedShot(second);
-    await until('independent local cast after removal', async () =>
+    await until('independent local cast after departure', async () =>
       (await second.eval('window.__artificers_ui.view().hub.casts')) > localCasts);
-    const isolated = await checkpoint(duo, 'lab', afterKick);
+    const isolated = await checkpoint(duo, 'lab', afterLeave);
     const peers = await seated(duo, 'lab', isolated);
-    requireState(await second.shared() === null && peers.every((s, i) => s.casts === afterKick[i].casts),
-      'Removed guest remained connected to the shared Lab');
+    requireState(await second.shared() === null && peers.every((s, i) => s.casts === afterLeave[i].casts),
+      'Departing guest remained connected to the shared Lab');
     for (const page of all) {
       const audit = await page.eval('window.__partyAudit()');
       requireState(audit.clean && (page === second ? audit.empty : audit.valid), 'Party privacy check failed');
     }
     requireState(!consoleErrors.length, 'Browser console errors: ' + consoleErrors.length);
+    if (mobile) log(`${layouts} layout checks, no overlaps or UI errors`);
     log('pass');
     return 0;
   } catch (e) {

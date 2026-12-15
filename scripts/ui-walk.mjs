@@ -17,6 +17,7 @@
 //   scripts/ui-walk.mjs --spell-links [--mobile]         incoming and copied single-spell links
 //   scripts/ui-walk.mjs --relay                          tests/ui/relay/ suites against the real relay
 //   scripts/ui-walk.mjs --shared-lab [--long]             three local guests, shared Practice, match and return
+//   scripts/ui-walk.mjs --shared-lab --mobile --size 800x360 --safe-area 0,44,16,44  touch guest and two desktops
 //   scripts/ui-walk.mjs --e2e [--shots DIR] [--full]     two browser contexts play a relay match
 //   scripts/ui-walk.mjs --p2p [--shots DIR]              two browser contexts play a serverless P2P match
 //
@@ -59,6 +60,9 @@ const STEP_TIMEOUT = Number(opt['step-timeout'] ?? 20) * 1000;
 const FRAME_MS = 16;
 const WAIT_TIMEOUT_MS = 5000;
 const mobile = !!opt.mobile;
+const ACTIONABLE = new Set(['Button', 'Toggle', 'Tab', 'TextInput', 'Select', 'Slider', 'Slot', 'Card', 'Swatch', 'Tool', 'Canvas', 'Hold']);
+const MIN_TOUCH_TARGET = 44;
+const MIN_PAD_TARGET = 48;
 const e2e = !!opt.e2e;
 const p2p = !!opt.p2p;
 const party = !!opt.party;
@@ -76,8 +80,8 @@ const safeArea = opt['safe-area']
 const RELAY = (process.env.RELAY_ORIGIN ?? 'http://127.0.0.1:18080').replace(/\/$/, '');
 const external = !!process.env.RELAY_ORIGIN;
 if (sharedLab) {
-  if (party || p2p || e2e || opt.relay || mobile || files.length) {
-    throw Error('Use --shared-lab as a standalone desktop walk');
+  if (party || p2p || e2e || opt.relay || files.length) {
+    throw Error('Use --shared-lab as a standalone walk');
   }
   const local = URL.parse(RELAY);
   if (!local || local.protocol !== 'http:' || !['127.0.0.1', '[::1]', 'localhost'].includes(local.hostname)
@@ -91,7 +95,7 @@ const checkWelcome = !!opt.welcome || (!files.length && !relay && !p2p && !local
 if (testingMaps && mobile) throw Error('Map slots currently require desktop');
 if (localChecks.length) {
   if (files.length || relay || p2p || localChecks.length !== 1) throw new Error('Choose one standalone local check');
-} else if (files.length === 0 && mobile) {
+} else if (files.length === 0 && mobile && !sharedLab) {
   for (const f of (await readdir(join(repo, 'tests/ui/mobile'))).sort())
     if (/^suite_.*\.json$/.test(f)) files.push(join(repo, 'tests/ui/mobile', f));
 } else if (files.length === 0 && relay && !sharedLab) {
@@ -266,7 +270,8 @@ if (partyWalk) {
     : (await import('./party-e2e.mjs')).runPartyE2e;
   let code = 1;
   try {
-    code = await run({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, long: !!opt.long });
+    code = await run({ send, evaluate, pageUrl: sharedLab ? baseUrl : pageUrl, shotDir, consoleErrors,
+      W, H, long: !!opt.long, mobile, safeArea, inspectLayout });
   } finally {
     ws.close();
     proc.kill();
@@ -643,23 +648,24 @@ async function runStep(step) {
 }
 
 // --- UI-8: bounds in the viewport (and safe area + >= MIN_TOUCH_TARGET in CompactTouch), actionable nodes not overlapping.
-const ACTIONABLE = new Set(['Button', 'Toggle', 'Tab', 'TextInput', 'Select', 'Slider', 'Slot', 'Card', 'Swatch', 'Tool', 'Canvas', 'Hold']);
-const MIN_TOUCH_TARGET = 44;
-const MIN_PAD_TARGET = 48;
 const layoutIssues = new Map();
 let reportedSafeArea = safeArea;
 function checkLayout(snap) {
+  inspectLayout(snap, W, H, reportedSafeArea, layoutIssues);
+}
+// Shared walks have a different viewport and safe area in each browser context.
+function inspectLayout(snap, width, height, insets, issues) {
   const compact = snap.layout === 'compact_touch';
-  const sa = compact ? reportedSafeArea : { top: 0, right: 0, bottom: 0, left: 0 };
+  const sa = compact ? insets : { top: 0, right: 0, bottom: 0, left: 0 };
   const nodes = Object.entries(snap.nodes).filter(([, n]) => n.bounds);
   for (const [id, n] of nodes) {
     const b = n.bounds;
-    if (b.x < sa.left - 1 || b.y < sa.top - 1 || b.x + b.w > W - sa.right + 1 || b.y + b.h > H - sa.bottom + 1)
-      layoutIssues.set(`out:${id}`, `${id} outside ${W}x${H} (safe ${JSON.stringify(sa)}): ${JSON.stringify(b)}`);
+    if (b.x < sa.left - 1 || b.y < sa.top - 1 || b.x + b.w > width - sa.right + 1 || b.y + b.h > height - sa.bottom + 1)
+      issues.set(`out:${id}`, `${id} outside ${width}x${height} (safe ${JSON.stringify(sa)}): ${JSON.stringify(b)}`);
     if (compact && n.enabled && ACTIONABLE.has(n.role) && id !== 'canvas.hud.world') {
       const min = id.startsWith('station.hub.') ? 56 : id.startsWith('hold.hud.touch.') ? MIN_PAD_TARGET : MIN_TOUCH_TARGET;
       if (b.w < min - 1 || b.h < min - 1)
-        layoutIssues.set(`touch:${id}`, `${id} smaller than ${min}x${min} CSS px: ${b.w}x${b.h}`);
+        issues.set(`touch:${id}`, `${id} smaller than ${min}x${min} CSS px: ${b.w}x${b.h}`);
     }
   }
   const act = nodes.filter(([id, n]) => ACTIONABLE.has(n.role) && id !== 'canvas.hud.world');
@@ -668,7 +674,7 @@ function checkLayout(snap) {
       const [a, A] = act[i], [b, B] = act[j];
       const ix = Math.min(A.bounds.x + A.bounds.w, B.bounds.x + B.bounds.w) - Math.max(A.bounds.x, B.bounds.x);
       const iy = Math.min(A.bounds.y + A.bounds.h, B.bounds.y + B.bounds.h) - Math.max(A.bounds.y, B.bounds.y);
-      if (ix > 1 && iy > 1) layoutIssues.set(`ov:${a}|${b}`, `${a} overlaps ${b}`);
+      if (ix > 1 && iy > 1) issues.set(`ov:${a}|${b}`, `${a} overlaps ${b}`);
     }
 }
 
