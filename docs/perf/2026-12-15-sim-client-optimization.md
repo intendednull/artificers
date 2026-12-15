@@ -124,9 +124,14 @@ the tools for those, and the new tools cover the sim and client CPU copies they 
 
 ## Validation
 
-- Golden replays, INV-2 native vs wasm32-wasip1 (seeds 1/7/42 and golden corpus), CA fixtures,
-  map-size determinism, headless + native client tests, wasm client build, P2P browser proof:
-  `scripts/ci.sh` (see PR / CI log; fill result below).
+- Full `scripts/ci.sh` on a 16 GB Fly Sprite (rustc 1.97.1, `CARGO_PROFILE_DEV_DEBUG=0`,
+  `CI_JOBS=4`): **all green** — fmt, dependency table, license audit, wasm-bindgen pin, browser
+  storage/keyboard/audio-cache checks, workspace clippy `-D warnings` (incl. native client),
+  net wasm32 clippy, 851/851 headless nextest, doctests, net wss tests, 58/58 harness join_e2e,
+  289/289 native client tests, trunk wasm build, P2P two-tab browser proof (`all green`),
+  INV-2 seeds 1/7/42 and all three golden replays identical native vs wasm32-wasip1.
+- Golden replays verified unchanged (`artificers-cli replay verify tests/replays/*.json` in CI).
 - All 42 benchmark cells: baseline vs candidate and native vs wasm final hashes identical.
 - Client `pack_matches_cell_to_bytes_layout` test covers full/partial rects.
-- No `SIM_VERSION`/`PROTO_VERSION`/`OBS` bump; no golden replay changes; no renderer changes.
+- No `SIM_VERSION`/`PROTO_VERSION`/`OBS` bump; no golden replay changes; no renderer/shader
+  changes (only the CPU cell-pack copy in `world_render.rs`).
