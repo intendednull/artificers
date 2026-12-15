@@ -11,6 +11,7 @@
 //! core for `bounds`, hit-testing and the bridge.
 
 pub mod anvil;
+mod bench_art;
 pub mod canvas;
 pub mod core;
 mod glyph;
@@ -18,6 +19,7 @@ pub mod input;
 pub mod joystick;
 pub mod layout;
 mod lobby_art;
+mod metalwork;
 pub mod party;
 pub mod replay;
 mod testbox;

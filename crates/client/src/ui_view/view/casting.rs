@@ -1,0 +1,506 @@
+//! The casting rail is the control surface of the Artificer's Focus. The
+//! simulation owns the selection and charge. Only the gauge fills change
+//! during a held cast, so the hovered socket never moves under the pointer.
+use super::*;
+use crate::ui_view::metalwork::Finish;
+use ui::ids;
+
+fn button_frame(apex: bool, selected: bool, cooling: bool) -> Finish {
+    match (apex, selected, cooling) {
+        (_, _, true) => Finish::Cooling,
+        (true, true, _) => Finish::ApexSelected,
+        (true, false, _) => Finish::Apex,
+        (_, true, _) => Finish::Selected,
+        _ => Finish::Ready,
+    }
+}
+
+fn slot_ink(t: &Theme, selected: bool, apex: bool, dim: bool) -> Color {
+    if dim {
+        t.ash
+    } else if apex {
+        t.brass_bright
+    } else if selected {
+        Color::srgb_u8(158, 255, 246)
+    } else {
+        t.parchment
+    }
+}
+
+fn small_image(
+    parent: &mut ChildSpawnerCommands,
+    image: &Handle<Image>,
+    w: f32,
+    h: f32,
+    tint: Color,
+) {
+    parent.spawn((
+        Node {
+            width: Val::Px(w),
+            height: Val::Px(h),
+            flex_shrink: 0.,
+            ..default()
+        },
+        ImageNode::new(image.clone()).with_color(tint),
+    ));
+}
+
+/// Both stylus paint and a charged cast are expressed on a 0–100 scale.
+pub(super) fn power(hud: &ui::HudFacts) -> f32 {
+    hud.aim
+        .as_ref()
+        .map_or(0., |a| f32::from(a.power.min(100)) / 100.)
+}
+
+fn shortcut(key: &str) -> String {
+    let key = key
+        .strip_prefix('[')
+        .and_then(|s| s.split_once("] "))
+        .map_or("", |(s, _)| s);
+    truncate_chars(key, 5)
+}
+
+pub(super) fn dock(
+    parent: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    items: &[(Placement, &QaId, &UiNode)],
+    dim: bool,
+    live: Option<Layer>,
+) {
+    let compact = ctx.compact();
+    let t = ctx.theme;
+    let width = (ctx.usable_viewport().x - if compact { 222. } else { 32. })
+        .clamp(320., if compact { 580. } else { 1188. });
+    let slot_w = if compact {
+        (width - 20.) / 7.
+    } else {
+        (width - 77.) / 8.
+    };
+    let alpha = if dim { 0.68 } else { 1. };
+    let metal = &t.metal;
+    parent
+        .spawn((
+            Node {
+                width: Val::Percent(100.),
+                max_width: Val::Px(if compact { 580. } else { 1188. }),
+                align_items: AlignItems::Center,
+                padding: UiRect::axes(
+                    Val::Px(if compact { 4. } else { 12. }),
+                    Val::Px(if compact { 3. } else { 5. }),
+                ),
+                column_gap: Val::Px(if compact { 2. } else { 4. }),
+                ..default()
+            },
+            metal
+                .plate(Finish::Rail)
+                .with_color(Color::WHITE.with_alpha(alpha)),
+        ))
+        .with_children(|rail| {
+            if !compact {
+                for right in [false, true] {
+                    let edge = Val::Px(-10.);
+                    rail.spawn((
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: if right { Val::Auto } else { edge },
+                            right: if right { edge } else { Val::Auto },
+                            height: Val::Px(24.),
+                            width: Val::Px(24.),
+                            ..default()
+                        },
+                        ImageNode {
+                            flip_x: right,
+                            ..ImageNode::new(metal.end.clone())
+                                .with_color(Color::WHITE.with_alpha(alpha))
+                        },
+                    ));
+                }
+            }
+            for (_, id, button) in items {
+                let index = id
+                    .as_str()
+                    .strip_prefix("btn.hud.spell.")
+                    .and_then(|i| i.parse::<usize>().ok());
+                let utility = id.as_str() == "btn.hud.utility";
+                if index.is_none() && !utility {
+                    widget_styled(rail, ctx, id, button, live, dim);
+                    continue;
+                }
+                let ready = button.enabled && !dim;
+                let apex = !utility && ultimate(button);
+                let selected = button.selected && !dim;
+                let value = button.value.as_deref().unwrap_or_default();
+                let turns = value.strip_prefix("CD: ");
+                let spent = value == "USED";
+                let cooling = turns.is_some() || spent;
+                let ink = slot_ink(t, selected, apex, dim);
+                let element = index
+                    .and_then(|i| ctx.spell_colors.get(i).copied())
+                    .unwrap_or(t.cyan);
+                let edge = if selected {
+                    if apex { t.brass_bright } else { t.cyan }
+                } else {
+                    Color::NONE
+                };
+                let icon_alpha = if dim {
+                    0.61
+                } else if cooling {
+                    0.7
+                } else {
+                    1.
+                };
+                let frame = button_frame(apex, selected, cooling);
+                let mut slot = rail.spawn((
+                    Node {
+                        flex_grow: if utility { 0.92 } else { 1. },
+                        flex_basis: Val::Px(0.),
+                        min_width: Val::Px(ui::MIN_TOUCH_TARGET as f32),
+                        height: Val::Px(if compact { 50. } else { 56. }),
+                        margin: UiRect::left(Val::Px(if utility { 7. } else { 0. })),
+                        border: UiRect::all(Val::Px(1.)),
+                        flex_direction: FlexDirection::Column,
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        row_gap: Val::Px(1.),
+                        ..default()
+                    },
+                    metal
+                        .plate(frame)
+                        .with_color(Color::WHITE.with_alpha(alpha)),
+                    BaseBorder::all(edge),
+                    BorderColor::all(edge),
+                ));
+                if let Some(layer) = live {
+                    slot.insert((
+                        QaTag((*id).clone()),
+                        layer,
+                        if button.enabled {
+                            Hit::Node((*id).clone())
+                        } else {
+                            Hit::Blocker
+                        },
+                    ));
+                }
+                slot.with_children(|face| {
+                    let hint = shortcut(&button.label);
+                    if !compact && !hint.is_empty() {
+                        face.spawn((
+                            Node {
+                                position_type: PositionType::Absolute,
+                                top: Val::Px(5.),
+                                left: Val::Px(6.),
+                                height: Val::Px(20.),
+                                min_width: Val::Px(21.),
+                                padding: UiRect::horizontal(Val::Px(4.)),
+                                align_items: AlignItems::Center,
+                                justify_content: JustifyContent::Center,
+                                ..default()
+                            },
+                            metal
+                                .plate(Finish::Keycap)
+                                .with_color(Color::WHITE.with_alpha(alpha)),
+                        ))
+                        .with_children(|key| {
+                            key.spawn((
+                                Text::new(hint),
+                                TextLayout::no_wrap(),
+                                t.mono_font(11.5),
+                                TextColor(ink),
+                            ));
+                        });
+                    }
+                    let icon_size = if compact {
+                        if cooling { 15. } else { 18. }
+                    } else {
+                        22.
+                    };
+                    let socket_size = if compact {
+                        if cooling { 22. } else { 26. }
+                    } else {
+                        32.
+                    };
+                    face.spawn(Node {
+                        flex_direction: FlexDirection::Row,
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(2.),
+                        ..default()
+                    })
+                    .with_children(|row| {
+                        let custom = index.and_then(|i| ctx.anvil_textures.item(i));
+                        let regular = index
+                            .and_then(|i| ctx.spell_icons.get(i))
+                            .and_then(|i| i.as_ref());
+                        row.spawn((
+                            Node {
+                                width: Val::Px(socket_size),
+                                height: Val::Px(socket_size),
+                                align_items: AlignItems::Center,
+                                justify_content: JustifyContent::Center,
+                                ..default()
+                            },
+                            ImageNode::new(metal.socket.clone())
+                                .with_color(Color::WHITE.with_alpha(icon_alpha)),
+                        ))
+                        .with_children(|ring| {
+                            if utility {
+                                small_image(
+                                    ring,
+                                    &t.swift,
+                                    21.,
+                                    16.,
+                                    t.cyan.with_alpha(icon_alpha),
+                                );
+                            } else if let Some(icon) = custom {
+                                item_image(ring, icon, icon_size, icon_alpha);
+                            } else if let Some(icon) = regular {
+                                small_image(
+                                    ring,
+                                    icon,
+                                    icon_size,
+                                    icon_size,
+                                    Color::WHITE.with_alpha(icon_alpha),
+                                );
+                            }
+                        });
+                        if compact && cooling {
+                            small_image(row, &t.small_clock, 7., 9., t.amber.with_alpha(alpha));
+                            row.spawn((
+                                Text::new(turns.unwrap_or("–")),
+                                t.body_font_px(13.),
+                                TextColor(t.brass_bright.with_alpha(alpha)),
+                            ));
+                        }
+                    });
+                    if !compact {
+                        face.spawn(Node {
+                            position_type: PositionType::Absolute,
+                            right: Val::Px(7.),
+                            top: Val::Px(7.),
+                            column_gap: Val::Px(3.),
+                            align_items: AlignItems::Center,
+                            ..default()
+                        })
+                        .with_children(|state| {
+                            if cooling {
+                                small_image(
+                                    state,
+                                    &t.small_clock,
+                                    9.,
+                                    12.,
+                                    t.amber.with_alpha(alpha),
+                                );
+                                state.spawn((
+                                    Text::new(turns.unwrap_or("–")),
+                                    t.body_font_px(15.),
+                                    TextColor(t.brass_bright.with_alpha(alpha)),
+                                ));
+                            } else if apex {
+                                small_image(
+                                    state,
+                                    &t.rune_apex,
+                                    15.,
+                                    15.,
+                                    t.brass_bright.with_alpha(alpha),
+                                );
+                            } else if ready {
+                                small_image(state, &t.rune_delivery, 9., 9., element);
+                            }
+                        });
+                    }
+                    if selected {
+                        // A double pointer makes selection independent of hue.
+                        face.spawn((
+                            Node {
+                                position_type: PositionType::Absolute,
+                                top: Val::Px(-6.),
+                                height: Val::Px(8.),
+                                width: Val::Px(11.),
+                                ..default()
+                            },
+                            ImageNode::new(t.down_arrow.clone()).with_color(edge),
+                        ));
+                    }
+                    let max_chars = if compact {
+                        ((slot_w - 8.) / 6.25).clamp(6., 11.) as usize
+                    } else {
+                        ((slot_w - 12.) / 7.7).clamp(10., 19.) as usize
+                    };
+                    face.spawn((
+                        Text::new(truncate_chars(strip_key_prefix(&button.label), max_chars)),
+                        TextLayout::no_wrap(),
+                        t.body_font_px(if compact { 11. } else { 13.5 }),
+                        TextColor(if cooling && !dim {
+                            t.ash.mix(&ink, 0.5)
+                        } else {
+                            ink
+                        }),
+                        Node {
+                            max_width: Val::Percent(96.),
+                            overflow: Overflow::clip(),
+                            ..default()
+                        },
+                    ));
+                    face.spawn((
+                        Node {
+                            position_type: PositionType::Absolute,
+                            bottom: Val::Px(2.),
+                            width: Val::Percent(if selected { 68. } else { 30. }),
+                            height: Val::Px(2.),
+                            ..default()
+                        },
+                        BackgroundColor(element.with_alpha(if ready { 0.85 } else { 0.28 })),
+                    ));
+                });
+            }
+        });
+}
+
+/// The two small gauges sit above the sockets. Their fill is bound to the
+/// real aim and hover facts so it also tracks a pull-back gesture.
+fn gauge(
+    row: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    id: &QaId,
+    value: f32,
+    charge: bool,
+    live: Option<Layer>,
+) {
+    let compact = ctx.compact();
+    let t = ctx.theme;
+    let color = if charge { t.brass_bright } else { t.cyan };
+    let mut shell = row.spawn((
+        Node {
+            width: Val::Px(if compact { 86. } else { 145. }),
+            height: Val::Px(if compact { 21. } else { 27. }),
+            flex_shrink: 0.,
+            padding: UiRect::horizontal(Val::Px(if compact { 5. } else { 8. })),
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(if compact { 4. } else { 6. }),
+            ..default()
+        },
+        t.metal.plate(Finish::Inset),
+    ));
+    if !charge && let Some(layer) = live {
+        shell.insert((QaTag(id.clone()), layer));
+    }
+    shell.with_children(|g| {
+        let label = if charge { "Power" } else { "Hover" };
+        g.spawn((
+            Text::new(label),
+            TextLayout::no_wrap(),
+            t.body_font_px(if compact { 10.5 } else { 13. }),
+            TextColor(color),
+        ));
+        g.spawn((
+            Node {
+                flex_grow: 1.,
+                height: Val::Px(if compact { 7. } else { 9. }),
+                border: UiRect::all(Val::Px(1.)),
+                ..default()
+            },
+            BackgroundColor(t.void),
+            BorderColor::all(t.ink_border),
+        ))
+        .with_children(|channel| {
+            channel
+                .spawn((
+                    Node {
+                        width: Val::Percent(value * 100.),
+                        height: Val::Percent(100.),
+                        ..default()
+                    },
+                    BackgroundColor(color),
+                    Bind {
+                        id: id.clone(),
+                        part: if charge {
+                            Part::ChargeFill
+                        } else {
+                            Part::MeterFill
+                        },
+                    },
+                ))
+                .with_children(|fill| {
+                    fill.spawn((
+                        Node {
+                            position_type: PositionType::Absolute,
+                            top: Val::Px(0.),
+                            width: Val::Percent(100.),
+                            height: Val::Px(1.),
+                            ..default()
+                        },
+                        BackgroundColor(Color::WHITE.with_alpha(0.60)),
+                    ));
+                });
+            for i in 1..5 {
+                channel.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Percent(i as f32 * 20.),
+                        width: Val::Px(1.),
+                        height: Val::Percent(100.),
+                        ..default()
+                    },
+                    BackgroundColor(t.void.with_alpha(0.72)),
+                ));
+            }
+        });
+    });
+}
+
+pub(super) fn gauges(
+    parent: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    snap: &UiSnapshot,
+    items: &[(Placement, &QaId, &UiNode)],
+    live: Option<Layer>,
+) {
+    if ctx.my_turn
+        && let Some((_, spell)) = snap
+            .nodes
+            .iter()
+            .find(|(id, n)| id.as_str().starts_with("btn.hud.spell.") && n.selected)
+    {
+        if snap.nodes.contains_key(&ids::HUD_AIM_POWER.id()) {
+            gauge(
+                parent,
+                ctx,
+                &ids::HUD_AIM_POWER.id(),
+                power(ctx.hud),
+                true,
+                live,
+            );
+        }
+        spawn_spell_caption(parent, ctx, spell);
+    }
+    for (_, id, n) in items {
+        if *id == &ids::HUD_BAR_HOVER.id() {
+            let hover = n
+                .value
+                .as_deref()
+                .and_then(meter_fraction)
+                .map_or(0., |v| v.0);
+            gauge(parent, ctx, id, hover, false, live);
+        } else {
+            widget(parent, ctx, id, n, live);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn focus_meter_tracks_actual_charge_and_bindings() {
+        let mut f = ui::HudFacts::default();
+        assert_eq!(power(&f), 0.);
+        for n in [0, 1, 37, 100, 255] {
+            f.aim = Some(ui::HudAim {
+                angle: 420,
+                power: n,
+            });
+            assert!((power(&f) - f32::from(n.min(100)) / 100.).abs() < f32::EPSILON);
+        }
+        assert_eq!(shortcut("[6/E] Spell"), "6/E");
+        assert_eq!(shortcut("Quick"), "");
+    }
+}

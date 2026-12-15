@@ -33,6 +33,10 @@ const FALLBACK_PLAYER_COLORS: [&str; 6] = [
 /// Colour tokens by role, resolved from `theme.ron`.
 #[derive(Resource, Clone, Debug)]
 pub struct Theme {
+    pub(super) metal: super::metalwork::Metalwork,
+    pub(super) workbench: Handle<Image>,
+    pub(super) swift: Handle<Image>,
+    pub(super) small_clock: Handle<Image>,
     pub void: Color,
     pub slate_bg: Color,
     pub slate_panel: Color,
@@ -108,6 +112,35 @@ fn pixel_icon<const W: usize, const H: usize>(rows: [[u8; W]; H]) -> Image {
     );
     img.sampler = ImageSampler::nearest();
     img
+}
+
+// Original first-party pixel silhouettes, GPT-6.3 Astra, MIT OR Apache-2.0.
+fn swift_icon() -> Image {
+    pixel_icon([
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1],
+        [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0],
+        [0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0],
+        [0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 1, 1, 0],
+        [0, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 0],
+        [0, 1, 1, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0],
+        [1, 1, 0, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0],
+        [0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 0, 0, 0],
+        [0, 1, 1, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0],
+        [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    ])
+}
+fn small_clock_icon() -> Image {
+    pixel_icon([
+        [1, 1, 1, 1, 1, 1, 1],
+        [0, 1, 0, 0, 0, 1, 0],
+        [0, 1, 1, 1, 1, 1, 0],
+        [0, 0, 1, 1, 1, 0, 0],
+        [0, 0, 0, 1, 0, 0, 0],
+        [0, 0, 1, 0, 1, 0, 0],
+        [0, 1, 0, 1, 0, 1, 0],
+        [0, 1, 1, 1, 1, 1, 0],
+        [1, 1, 1, 1, 1, 1, 1],
+    ])
 }
 
 /// Builds a crisp 5×7 white right-pointing triangle (`▸`), tinted at draw time.
@@ -415,7 +448,23 @@ impl Theme {
             .iter()
             .map(|(name, doc)| (name.clone(), images.add(wardrobe_icon(doc))))
             .collect();
+        let mut bench = Image::new(
+            Extent3d {
+                width: 640,
+                height: 360,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            super::bench_art::backdrop(),
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::RENDER_WORLD,
+        );
+        bench.sampler = ImageSampler::nearest();
         Theme {
+            metal: super::metalwork::Metalwork::load(images),
+            workbench: images.add(bench),
+            swift: images.add(swift_icon()),
+            small_clock: images.add(small_clock_icon()),
             void: tok("noir.void", "#090A0F"),
             slate_bg: tok("noir.slate_bg", "#14181F"),
             slate_panel: tok("noir.slate_panel", "#1C232C"),
