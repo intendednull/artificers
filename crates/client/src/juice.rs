@@ -3734,6 +3734,7 @@ fn aim_marks(preview: &ShotPreview, size: (u16, u16), every: u8, marks: &mut Vec
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn aim_arc(
     cfg: Res<Config>,
+    lab: Option<Res<crate::hub::Lab>>,
     data: Res<GameData>,
     actors: Res<Actors>,
     input: Res<LocalInput>,
@@ -3751,7 +3752,14 @@ fn aim_arc(
     let in_match = matches!(&*source, WorldSource::Match(_));
     let deadzone_cancel = pointer.slingshot.is_some_and(|s| s.in_deadzone);
     let in_paint_mode = paint.as_ref().is_some_and(|p| p.paint_mode);
+    // Leave the observatory clear when exploring. Practice and live
+    // matches still have their full-time guides. A Lab cast reveals its
+    // own path as soon as the player charges or begins a slingshot.
+    let exploring = lab.as_deref().is_some_and(crate::hub::Lab::active)
+        && input.charge().is_none()
+        && pointer.slingshot.is_none();
     let aiming = cfg.fx.juice
+        && !exploring
         && cfg.local_input
         && !actors.stand_in
         && !deadzone_cancel

@@ -273,6 +273,10 @@ function installKbBarListeners() {
 
   input.addEventListener('keydown', (ev) => {
     if (!activeInputId) return;
+    if (ev.repeat && (ev.key === 'Enter' || ev.key === 'Escape')) {
+      ev.preventDefault();
+      return;
+    }
     if (ev.key === 'Enter') {
       ev.preventDefault();
       const id = activeInputId;

@@ -135,10 +135,12 @@ export async function runHubWalk({
   async function checkProfile() {
     const preview = (await home()).nodes[PROFILE];
     const menu = await options();
-    assert(menu.nodes[PROFILE].value === preview.value, 'Options changed the profile readout');
+    assert(menu.nodes[PROFILE].enabled && menu.nodes[PROFILE].label === 'Profile', 'Missing Profile in Lab options');
     await hit(PROFILE);
     const settings = await screen(HOME, 'modal.settings');
     assert(settings.nodes['tab.settings.profile']?.selected, 'Profile did not open its own tab');
+    const savedName = settings.nodes['input.profile.display_name']?.value;
+    assert(savedName && (preview.selected || savedName === preview.label), 'Options changed the player name');
     await hit('btn.settings.close');
     await home();
   }

@@ -1337,6 +1337,16 @@ pub fn pointer_and_keys(
             if ev.state != ButtonState::Pressed {
                 continue;
             }
+            // One physical press authorizes at most one transition. A held
+            // Enter can span the name prompt, the Simulator and a room form.
+            if ev.repeat
+                && matches!(
+                    ev.key_code,
+                    KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape
+                )
+            {
+                continue;
+            }
             let cur_snap = c.shell.snapshot();
             let focus_is_text_input = c.focus.as_ref().is_some_and(|fid| {
                 cur_snap

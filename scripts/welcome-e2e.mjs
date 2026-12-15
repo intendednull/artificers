@@ -102,10 +102,21 @@ function tab({ send, evaluate, sid, mobile = false, timeoutMs = 60000 }) {
     }
     return synced();
   }
-  async function submit(byEnter) {
+  async function submit(byEnter, held) {
     if (byEnter) {
-      await key('Enter', 'Enter', 13);
-      return synced();
+      if (!held) {
+        await key('Enter', 'Enter', 13);
+        return synced();
+      }
+      const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
+      await cdp('Input.dispatchKeyEvent', { type: 'keyDown', ...enter });
+      try {
+        await synced(4);
+        await cdp('Input.dispatchKeyEvent', { type: 'keyDown', ...enter, autoRepeat: true });
+        return await synced(4);
+      } finally {
+        await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
+      }
     }
     if (mobile) {
       const done = await read(`(() => {
@@ -204,13 +215,15 @@ export async function acceptWelcome(options) {
     current = await p.replace(name);
     assert.equal(current.nodes[NAME]?.value, name, 'The typed name did not reach the model');
     assert(current.nodes[ENTER]?.enabled, 'A valid name did not enable entry');
+    assert(!current.nodes[NAME].tooltip && !(await p.ui('view')).tooltip?.startsWith(NAME),
+      'A redundant name tooltip covers the question');
     await observe(current);
   }
   await beforeChoice?.(current);
   if (decline && party === 'returning') await p.hit(SOLO);
   else if (party === 'returning') await p.hit(ENTER);
   else if (name === undefined) await p.hit(GUEST);
-  else await p.submit(byEnter);
+  else await p.submit(byEnter, options.held);
   const result = await p.wait(() => p.ui('snapshot'),
     s => !s.open_modals.includes(MODAL), 'the chosen name to be accepted');
   if (evidence) {
@@ -238,8 +251,8 @@ async function profileName(p, temporary = false) {
   await p.hit('station.hub.simulator');
   const menu = await p.hit('btn.hub.menu');
   assert.deepEqual(menu.open_modals, ['modal.hub_menu']);
-  assert(menu.nodes[badge]?.enabled && menu.nodes[badge].value === home.nodes[badge].value,
-    'Options lost the current profile');
+  assert(menu.nodes[badge]?.enabled && menu.nodes[badge].label === 'Profile',
+    'Options lost the profile action');
   const profile = await p.hit(badge);
   assert.deepEqual(profile.open_modals, ['modal.settings']);
   assert(profile.nodes['tab.settings.profile']?.selected, 'Options did not open Profile');
@@ -248,6 +261,7 @@ async function profileName(p, temporary = false) {
     return temporary ? /Session only/i.test(label) : /Saved in this browser/.test(label);
   }, temporary ? 'temporary storage warning' : 'a completed local save');
   const name = saved.nodes['input.profile.display_name']?.value;
+  assert(name && (home.nodes[badge].selected || name === home.nodes[badge].label), 'Lab and Profile show different names');
   assertLabHome(await p.hit('btn.settings.close'));
   return name;
 }
@@ -273,7 +287,8 @@ export async function runWelcomeWalk({send, evaluate, mobile, W, H, pageUrl, saf
   const main = {send, evaluate, mobile};
   const home = tab(main);
   const name = 'VesperInkCourier'; // 16 characters
-  await acceptWelcome({...main, name, byEnter:true, invalid:true, evidence, checkpoint});
+  const arrived = await acceptWelcome({...main, name, byEnter:true, held:true, invalid:true, evidence, checkpoint});
+  assertLabHome(arrived);
   assert.equal(await profileName(home), name);
   await home.reload();
   await assertNoWelcome(main);
@@ -335,6 +350,16 @@ export async function runWelcomeWalk({send, evaluate, mobile, W, H, pageUrl, saf
     await other.reload(party.href);
     await acceptWelcome({...isolated, name:'Temp', party:'fresh', decline:'escape', beforeChoice:alone, evidence});
     assert.equal(await profileName(other, true), 'Temp');
+    await alone();
+
+    // A held name confirmation must leave an incoming invite at the
+    // prefilled form. Only a fresh second press can submit that form.
+    await other.reload(invite.href);
+    await acceptWelcome({...isolated, name:'Rowan', byEnter:true, held:true});
+    const waiting = await other.synced(5);
+    assert.deepEqual(waiting.open_modals, ['modal.lobby_join']);
+    assert.equal(waiting.nodes['input.join.player_name']?.value, 'Rowan');
+    assert.equal(waiting.nodes['input.join.room_code']?.value, 'XYZ789');
     await alone();
   } finally {
     await send('Target.disposeBrowserContext', {browserContextId}, '');

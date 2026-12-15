@@ -70,9 +70,10 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     assert(preview?.enabled === false && preview.value, 'Lab profile should be read-only');
     await click('station.hub.simulator');
     const options = await click('btn.hub.menu');
-    assert(options[id]?.enabled && options[id].value === preview.value, 'Options lost the profile shortcut');
+    assert(options[id]?.enabled && options[id].label === 'Profile', 'Options lost the profile shortcut');
     const profile = await click(id);
     assert(profile['tab.settings.profile']?.selected, 'Profile shortcut opened the wrong settings tab');
+    assert(profile[name]?.value && (preview.selected || profile[name].value === preview.label), 'Name changed through Lab options');
     return profile;
   };
   const close = () => click('btn.settings.close');
