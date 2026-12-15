@@ -505,7 +505,7 @@ pub fn value_text(id: &QaId, n: &UiNode) -> String {
         // The snapshot keeps the whole claim token for walkers; the screen shows `a1b2…9f0e`.
         s if s.starts_with("readout.lobby.llm_token.") => mask_token(&v),
         // The snapshot and `btn.share.copy` keep the full intact share code; the modal shows a
-        // bounded preview so 8,000+ char `bsl1.` map codes never push Copy/Close off-screen (MM-2).
+        // bounded preview so 8,000+ char `rbl1.` map codes never push Copy/Close off-screen (MM-2).
         "readout.share.code" => preview_share_code(&v, 220),
         _ => v,
     }
@@ -8135,10 +8135,10 @@ mod tests {
         let short = "rbb2.abc123";
         assert_eq!(preview_share_code(short, 220), short);
 
-        let long = format!("bsl1.{}", "a".repeat(8_995));
+        let long = format!("rbl1.{}", "a".repeat(8_995));
         assert_eq!(long.len(), 9_000);
         let preview = preview_share_code(&long, 220);
-        assert!(preview.starts_with("bsl1.aaaa"));
+        assert!(preview.starts_with("rbl1.aaaa"));
         assert!(preview.ends_with("… (9000 chars)"));
         assert!(preview.chars().count() < 250);
 

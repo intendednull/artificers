@@ -70,7 +70,7 @@ export async function mapSlots({pageUrl,send,evaluate,ui,synced,runStep,checkLay
     require(after[save]?.label==='Save map '+(i+1),'Wrong slot on save '+(i+1));
     if(i===0){
       firstCode=(await press('btn.canvas.export'))['readout.share.code']?.value;
-      require(firstCode?.startsWith('bsl1.'),'Could not export the original island');
+      require(firstCode?.startsWith('rbl1.'),'Could not export the original island');
       await press('btn.share.close');
     }
     await press('btn.canvas.exit');

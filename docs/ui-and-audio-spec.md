@@ -336,6 +336,12 @@ blueprint without a save destination. `input.canvas.name` edits the title
 (up to 32 characters) used for exports and hosted maps. The Party button
 opens the full roster and invite panel from the Canvas toolbar.
 
+Export writes `rbl1.` with the map title, blueprint, pedestals, theme,
+gravity and wind. Test-mode strokes stay out of the export. The Canvas
+also opens valid `bsl1.` maps made by earlier releases, using the same
+size, title, material and coordinate checks before changing the draft.
+A valid draft can still need terrain or safe spawns before saving for play.
+
 On phones `panel.mobile.editor_gate` offers Back, Maps and Paint
 (`btn.canvas.edit`, labelled Continue for an existing draft). Cancelling
 Maps leaves the draft unchanged. In landscape the painting surface stays

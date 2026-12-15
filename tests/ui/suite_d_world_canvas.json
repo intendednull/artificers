@@ -105,7 +105,7 @@
     {"do": "click", "id": "btn.canvas.save"},
     {"expect": {"stored": "map.0"}},
     {"do": "click", "id": "btn.canvas.export"},
-    {"expect": {"node": "readout.share.code", "value_contains": "bsl1."}},
+    {"expect": {"node": "readout.share.code", "value_contains": "rbl1."}},
     {"do": "click", "id": "btn.share.copy"},
     {"do": "click", "id": "btn.share.close"},
     {"do": "click", "id": "btn.canvas.import"},

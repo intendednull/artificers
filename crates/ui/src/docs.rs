@@ -444,7 +444,42 @@ impl LevelDoc {
         (y0..=y).all(|yy| (x0..x0 + SPAWN_CLEAR_W).all(|xx| self.get(xx, yy) == 0))
     }
 
-    /// Interim canonical bytes (see the module docs).
+    /// Shape and palette checks common to playable maps and drafts.
+    /// The separate play rules still allow an artist to import a draft
+    /// without working spawns and repair it in the editor.
+    pub(crate) fn editable(&self, tables: &sim::Tables) -> bool {
+        content::validate_map_dimensions(self.w, self.h).is_ok()
+            && self.cells.len() == usize::from(self.w) * usize::from(self.h)
+            && content::profile::valid_item_name(&self.name)
+            && self.spawns.len() <= content::level::SPAWNS_MAX
+            && self.spawns.iter().all(|&(x, y)| x < self.w && y < self.h)
+            && self.cells.iter().all(|&m| tables.mat(MatId(m)).is_some())
+    }
+
+    /// The editor shipped bsl1 through v32. Read those maps here only.
+    /// The canonical level decoder and the network protocol stay strict.
+    pub(crate) fn from_map_code(text: &str, tables: &sim::Tables) -> Option<Self> {
+        if text.len() > MAX_LEVEL_CODE_BYTES {
+            return None;
+        }
+        let doc = match content::LevelData::from_share_code(text) {
+            Ok(level) => Self::from_level_data(&level),
+            Err(content::LevelCodecError::OldCode) => {
+                let bytes = content::pixel::decode_hex_share_code(
+                    LEGACY_LEVEL_CODE,
+                    text,
+                    LEGACY_LEVEL_BYTES,
+                )
+                .ok()?;
+                Self::from_bytes(&bytes)?
+            }
+            Err(_) => return None,
+        };
+        doc.editable(tables).then_some(doc)
+    }
+
+    /// Local editor representation. Profile items, room maps and new
+    /// exports go through the canonical LevelData codec.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut runs: Vec<(u8, u32)> = Vec::new();
         for &c in self.cells.iter() {
@@ -464,15 +499,19 @@ impl LevelDoc {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Option<LevelDoc> {
+        if bytes.len() > LEGACY_LEVEL_BYTES {
+            return None;
+        }
         let wire: LevelWire = proto::decode(bytes).ok()?;
         if wire.w == 0 || wire.h == 0 || wire.w > 1024 || wire.h > 576 || wire.spawns.len() > 6 {
             return None;
         }
         let total = usize::from(wire.w) * usize::from(wire.h);
         let mut cells = Vec::with_capacity(total);
+        let mut previous = None;
         for (v, n) in wire.runs {
             let n = usize::try_from(n).ok()?;
-            if cells.len() + n > total {
+            if n == 0 || n > total - cells.len() || previous.replace(v) == Some(v) {
                 return None;
             }
             cells.extend(std::iter::repeat_n(v, n));
@@ -1269,7 +1308,13 @@ pub const BOOK_CODE: &str = "rbb2";
 /// Pre-5+2 (4-wand) spellbook code prefix, rejected with a dedicated `err.import.old_spellbook`.
 pub const OLD_BOOK_CODE: &str = "bsb1";
 pub const BOOK_FORMAT_VERSION: u8 = 2;
-pub const LEVEL_CODE: &str = "bsl1";
+pub const LEVEL_CODE: &str = content::level::LEVEL_CODE_PREFIX;
+pub(crate) const LEGACY_LEVEL_CODE: &str = "bsl1";
+// All old exports were row-major RLE: two bytes per cell in the
+// least-compressible case, plus the bounded name, pedestals and header.
+const LEGACY_LEVEL_BYTES: usize =
+    2 * content::LEVEL_MAX_W as usize * content::LEVEL_MAX_H as usize + 512;
+pub(crate) const MAX_LEVEL_CODE_BYTES: usize = 3 * LEGACY_LEVEL_BYTES + 4096;
 pub const SKIN_CODE: &str = content::skin::SKIN_CODE_PREFIX;
 
 /// Reason a spellbook share code failed to parse.
@@ -1434,6 +1479,61 @@ mod tests {
         assert_eq!(decoded.meta.wind(), sim::WindPreset::Gale);
         let round = LevelDoc::from_level_data(&decoded);
         assert_eq!(round, d);
+    }
+
+    #[test]
+    fn widest_legacy_map_and_current_code_have_the_same_editor_pixels() {
+        let cat = crate::catalog::Catalog::stub();
+        let mut map = LevelDoc::empty();
+        (map.w, map.h) = content::MAP_SIZE_LARGE;
+        map.name = "月".repeat(content::level::TITLE_MAX);
+        map.cells = std::sync::Arc::new(
+            (0..usize::from(map.w) * usize::from(map.h))
+                .map(|i| (i % 2) as u8)
+                .collect(),
+        );
+        map.spawns = (0..6).map(|i| (100 + i * 115, 130)).collect();
+        let interim = map.to_bytes();
+        assert!(interim.len() <= LEGACY_LEVEL_BYTES);
+        for text in [
+            share_code(LEGACY_LEVEL_CODE, &interim),
+            map.to_level_data().to_share_code().unwrap(),
+        ] {
+            let read = LevelDoc::from_map_code(&text, &cat.tables).unwrap();
+            assert_eq!(read.name, map.name);
+            assert_eq!(read.cells, map.cells);
+            assert_eq!(read.spawns, map.spawns);
+        }
+    }
+
+    #[test]
+    fn legacy_grid_decoder_rejects_inconsistent_runs_and_oversized_claims() {
+        let cat = crate::catalog::Catalog::stub();
+        let area = u32::from(LEVEL_H) * u32::from(LEVEL_W);
+        for runs in [
+            vec![(0, 0), (1, area)],
+            vec![(0, 1), (0, area - 1)],
+            vec![(0, 1), (1, u32::MAX)],
+            vec![(0, area - 1)],
+        ] {
+            let wire = LevelWire {
+                name: "Hill".into(),
+                w: LEVEL_W,
+                h: LEVEL_H,
+                runs,
+                spawns: Vec::new(),
+                meta: [0, 0, 0],
+            };
+            assert!(LevelDoc::from_bytes(&proto::encode(&wire)).is_none());
+        }
+        let mut map = LevelDoc::empty();
+        map.name = "two\nlines".into();
+        for text in [
+            share_code(LEGACY_LEVEL_CODE, &map.to_bytes()),
+            map.to_level_data().to_share_code().unwrap(),
+        ] {
+            assert!(LevelDoc::from_map_code(&text, &cat.tables).is_none());
+        }
     }
 
     #[test]

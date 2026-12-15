@@ -7,6 +7,7 @@ file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units 
 QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **Map import** — A 512×287 level passed all four play rules despite invalid grid alignment. The older map reader now checks dimensions, material IDs and coordinates before switching drafts. Re-test earlier exports, the new code, and profile reload together.
 - **Map gallery** — Choose a saved slot to edit, then open an arena. Save must ask for a destination when the library is full. Undo and Redo must never revive the old slot binding. Recheck the Maps and Party controls at 1280×720.
 - **World Canvas refresh** — Change terrain, swap equal-sum spawn positions, try Undo, Redo and Live Physics. The validator must follow the current blueprint, and a rejected save must leave the library intact.
 - **Map capacity** — Eight maps used to rotate in memory on a ninth save, then the eighth map disappeared after reload. A second import inside the same session could overwrite the previous slot. Exercise all eight tiles and cancellation on a disposable profile. Replace slot 3, reload and compare all eight maps. Escape and Cancel keep the draft. The other seven slots must stay byte-identical. Check Save after Undo or Redo across an import. Each direction must clear the previous save slot.

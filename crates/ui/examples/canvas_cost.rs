@@ -1,11 +1,7 @@
 //! Inner-loop measurement for World Canvas. Use the same build profile for both runs.
 //! cargo run -p ui --example canvas_cost
 use std::{hint::black_box, sync::Arc, time::Instant};
-use ui::{
-    CanvasOp, Catalog, UiAction, UiModel,
-    docs::{self, LevelDoc},
-    ids,
-};
+use ui::{CanvasOp, Catalog, UiAction, UiModel, docs::LevelDoc, ids};
 
 fn start(w: u16, h: u16) -> UiModel {
     let cat = Arc::new(Catalog::stub());
@@ -24,7 +20,10 @@ fn start(w: u16, h: u16) -> UiModel {
     m.update(UiAction::Click(ids::BTN_CANVAS_IMPORT.id()));
     m.update(UiAction::Type {
         id: ids::INPUT_IMPORT_CODE.id(),
-        text: docs::share_code(docs::LEVEL_CODE, &doc.to_bytes()),
+        text: doc
+            .to_level_data()
+            .to_share_code()
+            .expect("benchmark level"),
     });
     m.update(UiAction::Click(ids::BTN_IMPORT_CONFIRM.id()));
     assert_eq!(m.level_doc(), &doc);

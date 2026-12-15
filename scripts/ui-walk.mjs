@@ -994,7 +994,7 @@ if (!mobile && !relay && files.some((f) => basename(f) === 'suite_d_world_canvas
     const brushOpts = await ui('options', 'slider.canvas.brush_size');
     const b32 = brushOpts.find((o) => o.label === '32');
     if (b32?.rect) await mouseClick(center(b32.rect));
-    // Paint multi-material high-entropy Spray strokes to produce a multi-kilobyte `bsl1.` map code (MM-2).
+    // Paint multi-material high-entropy Spray strokes to produce a multi-kilobyte `rbl1.` map code (MM-2).
     const mats = ['palette.canvas.mat.9', 'palette.canvas.mat.10', 'palette.canvas.mat.15', 'palette.canvas.mat.16'];
     for (let row = 0; row < 4; row++) {
       await mouseClick(center((await node(mats[row])).bounds));
@@ -1006,8 +1006,8 @@ if (!mobile && !relay && files.some((f) => basename(f) === 'suite_d_world_canvas
     await mouseClick(center((await node('btn.canvas.export')).bounds));
     const shareSnap = await ui('snapshot');
     const fullCode = shareSnap.nodes['readout.share.code']?.value ?? '';
-    if (!fullCode.startsWith('bsl1.') || fullCode.length < 4000) {
-      throw new Error(`expected >= 4000-char bsl1. map code for MM-2 regression, got len=${fullCode.length}`);
+    if (!fullCode.startsWith('rbl1.') || fullCode.length < 4000) {
+      throw new Error(`expected >= 4000-char rbl1. map code for MM-2 regression, got len=${fullCode.length}`);
     }
     for (const id of ['modal.share_code', 'readout.share.code', 'btn.share.copy', 'btn.share.close']) {
       const b = shareSnap.nodes[id]?.bounds;
@@ -1898,7 +1898,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     }
     await touchTap(center((await node('btn.settings.close')).bounds));
 
-    // 2d. MM-2 on CompactTouch viewport (844x390 / 800x360): long bsl1. map code modal fits strictly inside viewport.
+    // 2d. MM-2 on CompactTouch viewport (844x390 / 800x360): long rbl1. map code modal fits strictly inside viewport.
     await ui('cmd', { reset: { relay_down: false, real: false, layout: 'desktop' } });
     await ui('cmd', { manual_clock: true });
     await synced();
@@ -1945,8 +1945,8 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     await synced();
     const mobShareSnap = await ui('snapshot');
     const mobCode = mobShareSnap.nodes['readout.share.code']?.value ?? '';
-    if (!mobCode.startsWith('bsl1.') || mobCode.length < 3000) {
-      throw new Error(`MM-2 mobile expected long bsl1. share code, got len=${mobCode.length}`);
+    if (!mobCode.startsWith('rbl1.') || mobCode.length < 3000) {
+      throw new Error(`MM-2 mobile expected long rbl1. share code, got len=${mobCode.length}`);
     }
     for (const id of ['modal.share_code', 'readout.share.code', 'btn.share.copy', 'btn.share.close']) {
       const b = mobShareSnap.nodes[id]?.bounds;

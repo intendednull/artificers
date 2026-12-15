@@ -349,8 +349,14 @@ impl UiModel {
             "btn.canvas.save" => return self.canvas_save(),
             "btn.canvas.export" => {
                 let doc = c.pre_test.as_ref().unwrap_or(&c.doc);
-                let code = docs::share_code(docs::LEVEL_CODE, &doc.to_bytes());
-                self.open_share(code);
+                if let Ok(code) = doc.to_level_data().to_share_code() {
+                    self.open_share(code);
+                } else {
+                    self.toast(
+                        ids::TOAST_PROFILE_NOTICE,
+                        "This map cannot be exported. Your draft is unchanged.",
+                    );
+                }
             }
             "btn.canvas.import" => self.open_import(DocKind::Level),
             "btn.canvas.exit" => {
@@ -394,6 +400,15 @@ impl UiModel {
         } else {
             doc.name.trim().to_owned()
         };
+        // Do this before binding a slot. A map which only passes the
+        // terrain/spawn rules can still fail to enter the profile.
+        if !doc.editable(&self.cat.tables) || doc.to_level_blob().is_none() {
+            self.toast(
+                ids::TOAST_PROFILE_NOTICE,
+                "Unsupported map. No saved map was changed.",
+            );
+            return Vec::new();
+        }
         let fails = doc.validate_tables(&self.cat.tables);
         if let Some(first) = fails.first() {
             c.expanded = true;
@@ -495,14 +510,7 @@ impl UiModel {
     }
 
     pub(super) fn canvas_import(&mut self, text: &str) -> bool {
-        let doc = docs::parse_share_code(docs::LEVEL_CODE, text)
-            .and_then(|b| LevelDoc::from_bytes(&b))
-            .or_else(|| {
-                content::LevelData::from_share_code(text)
-                    .ok()
-                    .map(|l| LevelDoc::from_level_data(&l))
-            });
-        let Some(doc) = doc else {
+        let Some(doc) = LevelDoc::from_map_code(text, &self.cat.tables) else {
             return false;
         };
         let c = &mut self.canvas;
@@ -1948,7 +1956,7 @@ mod tests {
             y.wind = (x.wind + 1) % 3;
             assert!(
                 sh.model
-                    .canvas_import(&docs::share_code(docs::LEVEL_CODE, &y.to_bytes()))
+                    .canvas_import(&docs::share_code(docs::LEGACY_LEVEL_CODE, &y.to_bytes()))
             );
             click(&mut sh, ids::BTN_CANVAS_SAVE);
             let saved = 2;
@@ -1986,6 +1994,110 @@ mod tests {
     }
 
     #[test]
+    fn map_code_never_replaces_the_draft_with_an_unstorable_grid() {
+        let mut sh = saved_map_fixture(1);
+        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        let original = sh.model.maps[0].clone();
+        sh.model.canvas.doc = original.clone();
+        sh.model.canvas.saved_slot = Some(0);
+        let mut short = original.clone();
+        short.h -= 1;
+        std::sync::Arc::make_mut(&mut short.cells)
+            .truncate(usize::from(short.w) * usize::from(short.h));
+        // All four play rules pass: losing one bottom row is invisible
+        // to them. The profile and room codecs also require alignment.
+        assert!(short.validate_tables(&sh.model.catalog().tables).is_empty());
+        assert!(short.to_level_blob().is_none());
+        let mut unknown = original.clone();
+        unknown.set(0, 0, sh.model.catalog().material_count());
+        let mut bad_spawn = original.clone();
+        bad_spawn.spawns[0].0 = bad_spawn.w;
+        let mut long = original.clone();
+        long.name = ".".repeat(200);
+        for doc in [short, unknown, bad_spawn, long] {
+            let mut codes = vec![docs::share_code("bsl1", &doc.to_bytes())];
+            if let Ok(code) = doc.to_level_data().to_share_code()
+                && doc.name.len() <= 32
+            {
+                codes.push(code);
+            }
+            for code in codes {
+                assert!(
+                    !sh.model.canvas_import(&code),
+                    "accepted {} for {}×{}",
+                    &code[..4],
+                    doc.w,
+                    doc.h
+                );
+                assert_eq!(sh.model.level_doc(), &original);
+                assert_eq!(sh.model.canvas.saved_slot, Some(0));
+                assert_eq!(sh.model.canvas_undo_len(), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn map_code_rejection_preserves_the_running_preview_and_clears_stale_paste() {
+        let mut sh = saved_map_fixture(1);
+        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        let original = sh.model.maps[0].clone();
+        sh.model.canvas.doc = original.clone();
+        sh.act(UiAction::Click(ids::BTN_CANVAS_TEST_PHYSICS.id()));
+        sh.act(UiAction::Click(ids::BTN_CANVAS_IMPORT.id()));
+        let input = ids::INPUT_IMPORT_CODE.id();
+        sh.act(UiAction::Type {
+            id: input.clone(),
+            text: original.to_level_data().to_share_code().unwrap(),
+        });
+        sh.act(UiAction::Type {
+            id: input.clone(),
+            text: " ".repeat(docs::MAX_LEVEL_CODE_BYTES + 1),
+        });
+        let s = sh.snapshot();
+        assert_eq!(s.nodes[&input].value.as_deref(), Some(""));
+        assert!(!s.nodes[&ids::BTN_IMPORT_CONFIRM.id()].enabled);
+        assert!(s.nodes.contains_key(&ids::ERR_CANVAS_IMPORT_FAILED.id()));
+        sh.act(UiAction::Type {
+            id: input,
+            text: "rbl1.0123".into(),
+        });
+        sh.act(UiAction::Click(ids::BTN_IMPORT_CONFIRM.id()));
+        assert_eq!(sh.model.modals(), &[Modal::ImportCode]);
+        assert!(sh.model.canvas.physics);
+        assert_eq!(sh.model.canvas.pre_test.as_ref(), Some(&original));
+        assert_eq!(sh.model.canvas_undo_len(), 0);
+        assert_eq!(sh.reload().model.maps, [original]);
+    }
+
+    #[test]
+    fn map_code_round_trips_live_legacy_and_current_exports_even_during_preview() {
+        let mut sh = saved_map_fixture(1);
+        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        let original = sh.model.maps[0].clone();
+        let legacy = docs::share_code("bsl1", &original.to_bytes());
+        assert!(sh.model.canvas_import(&legacy));
+        sh.act(UiAction::Click(ids::BTN_CANVAS_TEST_PHYSICS.id()));
+        sh.model.canvas.doc.set(0, 0, 1);
+        sh.act(UiAction::Click(ids::BTN_CANVAS_EXPORT.id()));
+        let code = sh.model.share.clone();
+        assert!(code.starts_with("rbl1."));
+        assert_eq!(code, original.to_level_data().to_share_code().unwrap());
+        assert!(sh.model.canvas_import(&code));
+        assert_eq!(sh.model.level_doc(), &original);
+        assert!(!sh.model.canvas.physics);
+        assert!(sh.model.canvas.saved_slot.is_none());
+        assert_eq!(sh.reload().model.maps, [original]);
+        // Exchanging a partial workshop draft is allowed. Only saving
+        // for play needs all spawn and terrain rules to pass.
+        let blank = LevelDoc::empty();
+        assert!(
+            sh.model
+                .canvas_import(&blank.to_level_data().to_share_code().unwrap())
+        );
+        assert_eq!(sh.model.level_doc(), &blank);
+    }
+
+    #[test]
     fn imported_map_has_a_fresh_destination() {
         let mut sh = saved_map_fixture(1);
         let first = sh.model.maps[0].clone();
@@ -1996,10 +2108,10 @@ mod tests {
         sh.act(UiAction::Click(ids::BTN_CANVAS_SAVE.id()));
         let mut third = first.clone();
         third.name = "Imported island".into();
-        assert!(
-            sh.model
-                .canvas_import(&docs::share_code(docs::LEVEL_CODE, &third.to_bytes()))
-        );
+        assert!(sh.model.canvas_import(&docs::share_code(
+            docs::LEGACY_LEVEL_CODE,
+            &third.to_bytes()
+        )));
         sh.act(UiAction::Click(ids::BTN_CANVAS_SAVE.id()));
         assert_eq!(sh.model.maps.len(), 3);
         assert_eq!(sh.reload().model.maps, [first, second, third]);

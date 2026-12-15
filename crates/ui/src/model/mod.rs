@@ -978,6 +978,11 @@ impl UiModel {
                     );
                     return;
                 }
+                if self.import.0 == DocKind::Level && text.len() > docs::MAX_LEVEL_CODE_BYTES {
+                    self.import.1.clear();
+                    self.reject(ids::ERR_CANVAS_IMPORT_FAILED, "This map code is too long.");
+                    return;
+                }
                 if self.import.0 == DocKind::Replay && text.len() > crate::MAX_REPLAY_CODE_BYTES {
                     self.import.1.clear();
                     self.reject(
@@ -1568,7 +1573,7 @@ impl UiModel {
                     }),
                     DocKind::Level => self.canvas_import(&text).then_some(()).ok_or((
                         ids::ERR_CANVAS_IMPORT_FAILED,
-                        "Not a valid map code (corrupt payload)",
+                        "Invalid map. Check the code, map size and materials.",
                     )),
                     DocKind::Skin => self.wardrobe_import(&text).then_some(()).ok_or((
                         ids::ERR_WARDROBE_IMPORT_FAILED,
@@ -2007,6 +2012,11 @@ impl UiModel {
                 "Includes player names, builds, artwork and the arena",
                 format!("{excerpt}… ({} characters)", self.share.len()),
             )
+        } else if self.share.starts_with("rbl1.") {
+            (
+                "Includes the map name, terrain, spawns and settings",
+                self.share.clone(),
+            )
         } else if self.share.starts_with("rbb3.") {
             ("Spellbook with item artwork", self.share.clone())
         } else {
@@ -2065,6 +2075,8 @@ impl UiModel {
                     "Paste a replay code"
                 } else if self.import.0 == DocKind::Spellbook {
                     "Paste a book code or spell link"
+                } else if self.import.0 == DocKind::Level {
+                    "Paste a map code"
                 } else {
                     "Paste a share code"
                 },
