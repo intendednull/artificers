@@ -273,6 +273,23 @@ pub struct BlobStore {
 const MAX_PARTIAL: usize = 16;
 
 impl BlobStore {
+    /// The open relay sends a referenced outfit again on every re-equip. Keep
+    /// the selected level and at most one value per seat, including owners
+    /// temporarily away during a drain handoff.
+    fn retain_roster(&mut self, lobby: &LobbyState) {
+        if !lobby.started || lobby.config.mode != proto::MatchMode::Sandbox {
+            return;
+        }
+        let referenced = |(hash, _): &(BlobHash, Vec<u8>)| {
+            lobby.level == Some(*hash) || lobby.seats.iter().any(|s| s.skin == Some(*hash))
+        };
+        self.complete.retain(referenced);
+        // Release the old lobby allocation. Leave room for the map, seats
+        // and the next activated skin, which arrives just before LobbyState.
+        self.complete.shrink_to(usize::from(proto::MAX_SEATS) + 2);
+        self.partial.retain(referenced);
+    }
+
     pub fn get(&self, hash: BlobHash) -> Option<&[u8]> {
         self.complete
             .iter()
@@ -291,7 +308,7 @@ impl BlobStore {
     /// Adds a chunk; `true` when it completed the blob. Out-of-order or oversized chunks are
     /// dropped (the room sends them in order).
     fn chunk(&mut self, hash: BlobHash, offset: u32, bytes: &[u8]) -> bool {
-        if self.get(hash).is_some() {
+        if bytes.is_empty() || self.get(hash).is_some() {
             return false;
         }
         let i = match self.partial.iter().position(|(h, _)| *h == hash) {
@@ -639,6 +656,9 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
     pub fn upload_blob(&mut self, bytes: Vec<u8>) -> Result<BlobHash, NotConnected> {
         if self.open_lobby().is_some() && (self.awaiting_snapshot || self.ls.is_none()) {
             return Err(NotConnected);
+        }
+        if let Some(lobby) = &self.lobby {
+            self.blobs.retain_roster(lobby);
         }
         let hash = BlobHash::of(&bytes);
         let mut offset = 0u32;
@@ -1175,9 +1195,19 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                 seat,
                 token,
                 lobby,
-                log_from: _,
+                log_from,
             } => {
                 let reconnected = self.conn.is_some();
+                // Beyond the replay ring, Welcome advertises a new log cursor before
+                // the blobs and SnapshotPending arrive. A separate poll in that gap
+                // must not make the old world playable or let the client post artwork.
+                if reconnected
+                    && let Some(ls) = &self.ls
+                    && ls.sim().is_open_sandbox()
+                    && ls.next_seq() != log_from
+                {
+                    self.awaiting_snapshot = true;
+                }
                 self.welcomed = true;
                 self.welcomed_at = Some(now);
                 self.fatal = None;
@@ -1210,6 +1240,20 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                 offset,
                 bytes,
             } => {
+                if let Some(lobby) = &self.lobby
+                    && lobby.started
+                    && lobby.config.mode == proto::MatchMode::Sandbox
+                {
+                    if Some(hash) != lobby.level
+                        && bytes.len()
+                            > proto::room::MAX_OPEN_SKIN_BYTES.saturating_sub(offset as usize)
+                    {
+                        return;
+                    }
+                    if self.blobs.complete.len() > usize::from(proto::MAX_SEATS) + 1 {
+                        self.blobs.retain_roster(lobby);
+                    }
+                }
                 if self.blobs.chunk(hash, offset, &bytes) {
                     self.events.push(SessionEvent::BlobReady(hash));
                     self.ack_level();
@@ -1432,6 +1476,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
 
     fn set_lobby(&mut self, l: LobbyState) {
         let changed = self.lobby.as_ref() != Some(&l);
+        self.blobs.retain_roster(&l);
         self.lobby = Some(l);
         if self.cfg.role == Role::Player {
             let owned = self.owned_seats();
@@ -1586,6 +1631,21 @@ mod tests {
     use crate::{Loopback, RoomHost};
 
     type TestSess = Session<Loopback, FakeSim, FakeFactory>;
+
+    #[test]
+    fn empty_blob_frames_never_consume_partial_slots() {
+        let mut store = BlobStore::default();
+        let bytes = [8, 9, 10];
+        let hash = BlobHash::of(&bytes);
+        assert!(!store.chunk(hash, 0, &bytes[..1]));
+        for n in 0..100 {
+            assert!(!store.chunk(BlobHash(n), 0, &[]));
+        }
+        assert_eq!(store.partial.len(), 1);
+        assert!(store.chunk(hash, 1, &bytes[1..]));
+        assert_eq!(store.get(hash), Some(bytes.as_slice()));
+        assert!(store.partial.is_empty());
+    }
 
     fn make_world() -> (RoomHost<Loopback>, Rc<RefCell<Vec<Loopback>>>) {
         let mut n = 0u8;

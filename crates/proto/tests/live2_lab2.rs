@@ -2147,3 +2147,251 @@ fn connection_scoped_capture_is_forgotten_before_reusing_the_transfer_id() {
     let (id, tick, world) = ls.take_ready_donation().unwrap();
     assert_eq!((id, tick, world.tick_count()), (1, 6, 6));
 }
+
+/// Verify the frame count *and* reassembly order. A byte cap alone allows more
+/// tiny outfits than a bounded socket queue can hold.
+fn assert_open_welcome(out: &[Out], guest: ConnId, map: &[u8], art: &[BlobHash], snapshot: bool) {
+    let frames: Vec<_> = out
+        .iter()
+        .filter_map(|o| match o {
+            Out::Send(to, msg) if *to == guest => Some(msg),
+            _ => None,
+        })
+        .collect();
+    assert!(matches!(frames[0], ServerMsg::Welcome { .. }));
+    assert!(
+        frames.len() <= 1 + LIVE_REPLAY_PAGE_ENTRIES,
+        "queued {} frames",
+        frames.len()
+    );
+    let mut received = vec![];
+    let mut skins = vec![];
+    let level = BlobHash::of(map);
+    let mut began_replay = false;
+    let mut pending = false;
+    for frame in &frames[1..] {
+        match frame {
+            ServerMsg::Blob {
+                hash,
+                offset,
+                bytes,
+            } => {
+                assert!(!began_replay);
+                if *hash == level {
+                    assert!(skins.is_empty());
+                    assert_eq!(*offset as usize, received.len());
+                    received.extend_from_slice(bytes);
+                } else {
+                    assert_eq!(received.len(), map.len());
+                    assert_eq!(*offset, 0);
+                    assert_eq!(BlobHash::of(bytes), *hash);
+                    skins.push(*hash);
+                }
+            }
+            ServerMsg::Log { .. } => began_replay = true,
+            ServerMsg::SnapshotPending { .. } => {
+                began_replay = true;
+                pending = true;
+            }
+            _ => panic!("unexpected welcome frame"),
+        }
+    }
+    assert_eq!(received, map);
+    assert_eq!(skins, art);
+    assert_eq!(pending, snapshot);
+}
+
+#[test]
+fn six_changing_outfits_share_only_active_blobs_on_log_resume_and_snapshot_joins() {
+    let map = vec![0x6d; proto::room::MAX_BLOB_BYTES];
+    let level = BlobHash::of(&map);
+    let mut room = RoomCore::new_open_session(
+        RoomConfig::new(code(), RoomKind::Relay),
+        MatchStart {
+            level,
+            config: sandbox_cfg(),
+            seats: vec![],
+            seed: 13,
+        },
+        vec![(level, map.clone())],
+        0,
+    );
+    let mut current = vec![BlobHash(0); usize::from(proto::MAX_SEATS)];
+    let equip = |i: u8, skin| ClientMsg::EnterSeat {
+        start: Box::new(SeatStart {
+            skin: Some(skin),
+            ..seat_start(i, "Book")
+        }),
+        at: None,
+    };
+    let mut now = 0;
+    let mut first = None;
+    // At 30 messages/second per player these updates stay within ordinary limits.
+    // 60 changes x 6 players would exceed the 256-frame socket queue on a fresh join.
+    for round in 0..60u8 {
+        for i in 0..proto::MAX_SEATS {
+            let c = ConnId(u16::from(i) + 1);
+            if round == 0 {
+                room.handle(
+                    now,
+                    c,
+                    hello("Player", Role::Player, None, None),
+                    [i + 1; 16],
+                );
+            } else {
+                room.handle(now, c, ClientMsg::LeaveSeat(SeatId(i)), [0; 16]);
+            }
+            let mut bytes = vec![i; 600];
+            bytes[0] = round;
+            let hash = BlobHash::of(&bytes);
+            first.get_or_insert(hash);
+            current[usize::from(i)] = hash;
+            let upload = room.handle(
+                now,
+                c,
+                ClientMsg::Blob {
+                    hash,
+                    offset: 0,
+                    bytes,
+                },
+                [0; 16],
+            );
+            assert!(
+                upload.is_empty(),
+                "unannounced art must stay local to the sender"
+            );
+            let joined = room.handle(now, c, equip(i, hash), [0; 16]);
+            assert!(
+                !joined
+                    .iter()
+                    .any(|o| matches!(o, Out::Send(_, ServerMsg::Error { .. })))
+            );
+            assert_eq!(room.lobby().seats[usize::from(i)].skin, Some(hash));
+        }
+        now += 100;
+        room.tick(now);
+    }
+
+    let watch = ConnId(10);
+    let welcome = room.handle(
+        now,
+        watch,
+        hello("Watcher", Role::Spectator, None, None),
+        [10; 16],
+    );
+    assert_open_welcome(&welcome, watch, &map, &current, false);
+
+    // No duplicate upload: both players reference an old skin the watcher has never had.
+    let old = first.unwrap();
+    for i in 0..2u8 {
+        let c = ConnId(u16::from(i) + 1);
+        room.handle(now, c, ClientMsg::LeaveSeat(SeatId(i)), [0; 16]);
+        let change = room.handle(now, c, equip(i, old), [0; 16]);
+        let art = change
+            .iter()
+            .position(|o| {
+                matches!(o,
+                    Out::Send(to, ServerMsg::Blob { hash, .. }) if *to == watch && *hash == old
+                )
+            })
+            .unwrap();
+        let seat = change
+            .iter()
+            .position(|o| {
+                matches!(o,
+                    Out::Send(to, ServerMsg::LobbyState(_)) if *to == watch
+                )
+            })
+            .unwrap();
+        assert!(art < seat);
+    }
+    current[0] = old;
+    current.remove(1); // Only one copy of the shared artwork is needed.
+    let resume = room.handle(
+        now,
+        ConnId(11),
+        hello("Resume", Role::Spectator, None, Some(175)),
+        [11; 16],
+    );
+    assert_open_welcome(&resume, ConnId(11), &map, &current, false);
+
+    while now < 30_000 {
+        now += 1000;
+        for i in 1..=6 {
+            room.handle(now, ConnId(i), ClientMsg::Ping, [0; 16]);
+        }
+        room.tick(now);
+    }
+    let late = room.handle(
+        now,
+        ConnId(12),
+        hello("Late", Role::Player, None, None),
+        [12; 16],
+    );
+    assert_open_welcome(&late, ConnId(12), &map, &current, true);
+}
+
+#[test]
+fn fresh_and_impossible_future_cursors_replay_the_current_open_epoch_from_its_real_start() {
+    let mut room = empty_open_room();
+    let host = ConnId(1);
+    room.handle(0, host, hello("Host", Role::Player, None, None), [1; 16]);
+    enter_seat_req(&mut room, 1, host, 0);
+    room.tick(1_000);
+    let reset = room.handle(1_001, host, ClientMsg::ResetEpoch, [3; 16]);
+    let start = reset
+        .iter()
+        .find_map(|o| match o {
+            Out::Send(
+                _,
+                ServerMsg::Log {
+                    seq,
+                    entry: LogEntry::OpenStart { epoch: 2, .. },
+                },
+            ) => Some(*seq),
+            _ => None,
+        })
+        .unwrap();
+    assert!(start > 0);
+    room.tick(1_501);
+    for (id, cursor) in [(2, None), (3, Some(u32::MAX))] {
+        let guest = ConnId(id);
+        let out = room.handle(
+            1_502,
+            guest,
+            hello("Guest", Role::Spectator, None, cursor),
+            [4; 16],
+        );
+        assert!(out.iter().any(|o| matches!(o,
+            Out::Send(c, ServerMsg::Welcome { log_from, .. }) if *c == guest && *log_from == start)));
+        assert!(out.iter().any(|o| matches!(o,
+            Out::Send(c, ServerMsg::Log { seq, entry: LogEntry::OpenStart { epoch:2, .. }}) if *c == guest && *seq == start)));
+        assert!(!out.iter().any(|o| matches!(
+            o,
+            Out::Send(
+                _,
+                ServerMsg::SnapshotPending { .. } | ServerMsg::SnapshotWanted { .. }
+            )
+        )));
+    }
+
+    // At the same impossible cursor on a long-running epoch, an actual
+    // SnapshotPending must follow Welcome. A clamped empty tail would stall.
+    for second in 2..=32 {
+        room.tick(1_001 + second * 1000);
+    }
+    let out = room.handle(
+        33_002,
+        ConnId(4),
+        hello("Late", Role::Player, None, Some(u32::MAX)),
+        [5; 16],
+    );
+    assert!(out.iter().any(|o| matches!(
+        o,
+        Out::Send(ConnId(4), ServerMsg::SnapshotPending { epoch: 2, .. })
+    )));
+    assert!(
+        out.iter()
+            .any(|o| matches!(o, Out::Send(_, ServerMsg::SnapshotWanted { .. })))
+    );
+}

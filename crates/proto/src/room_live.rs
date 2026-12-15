@@ -367,6 +367,7 @@ impl RoomCore {
                 out: false,
             });
         }
+        room.prepare_open_blobs();
         let mut live = LivePlay::new(true, 1, now, 0, start.seed);
         let entry = LogEntry::OpenStart { epoch: 1, start };
         live.ring.push_back(LiveLogItem {
@@ -505,6 +506,7 @@ impl RoomCore {
             level,
             seats,
         };
+        self.prepare_open_blobs();
         self.phase = Phase::Live(Box::new(LivePlay::new(true, 1, now, 0, seed)));
         self.append_live(0, LogEntry::OpenStart { epoch: 1, start }, out);
         self.broadcast_lobby(out);
@@ -563,6 +565,8 @@ impl RoomCore {
             ejected: false,
             bad_donor: false,
             rejected_donors: Vec::new(),
+            uploads: Vec::new(),
+            staged_skin: None,
         };
 
         match role {
@@ -643,13 +647,22 @@ impl RoomCore {
             }
         }
 
-        // Decide whether this joiner can replay from the ring or needs a donor snapshot.
-        let want_from = resume_seq.map_or(0, |s| s.saturating_add(1)).min(next_seq);
+        // Epoch resets clear the ring but keep sequence numbers increasing. A fresh
+        // open join starts at this epoch's OpenStart. A cursor ahead of the room
+        // cannot safely resume either. Treat it as a fresh join so a short epoch
+        // can use its own log without an unnecessary snapshot or restart.
+        let fresh =
+            resume_seq.is_none() || (open_session && resume_seq.is_some_and(|s| s >= next_seq));
+        let want_from = if open_session && fresh && has_start {
+            ring_first.unwrap_or(0)
+        } else {
+            resume_seq.map_or(0, |s| s.saturating_add(1)).min(next_seq)
+        };
         let in_ring = match ring_first {
             Some(first) => want_from >= first && (want_from > 0 || has_start),
             None => want_from == next_seq,
         };
-        let needs_snapshot = if resume_seq.is_some() {
+        let needs_snapshot = if !fresh {
             !in_ring
         } else {
             // Fresh join: fast-forward when under `fast_forward_max_ticks` and start is still in ring.
@@ -676,14 +689,38 @@ impl RoomCore {
                 log_from,
             },
         ));
-        let mut blob_frames = 0usize;
-        if resume_seq.is_none() || needs_snapshot {
-            let before = out.len();
+        let before = out.len();
+        if open_session {
+            // Send only what this client needs now. The map precedes OpenStart
+            // and SnapshotPending. An in-ring resume can also have missed a skin.
+            let mut sent = Vec::new();
+            if let Some(level) = self.level
+                && let Some(bytes) = self.stored_blob(level)
+            {
+                send_blob(out, from, level, bytes);
+                sent.push(level);
+            }
+            for hash in self
+                .seats
+                .iter()
+                .filter(|s| !s.out)
+                .filter_map(|s| s.s.skin)
+            {
+                if !sent.contains(&hash)
+                    && let Some(bytes) = self
+                        .stored_blob(hash)
+                        .filter(|b| b.len() <= crate::room::MAX_OPEN_SKIN_BYTES)
+                {
+                    send_blob(out, from, hash, bytes);
+                    sent.push(hash);
+                }
+            }
+        } else if resume_seq.is_none() || needs_snapshot {
             for (hash, bytes) in &self.blobs {
                 send_blob(out, from, *hash, bytes);
             }
-            blob_frames = out.len().saturating_sub(before);
         }
+        let blob_frames = out.len().saturating_sub(before);
         if needs_snapshot {
             self.enqueue_snapshot_joiner(now, from, Vec::new(), false, out);
         } else if want_from < next_seq {
@@ -1332,6 +1369,10 @@ impl RoomCore {
             });
         }
         self.seats[slot] = seat_entry;
+        if let Some(hash) = start.skin {
+            self.activate_skin(ci, hash, out);
+        }
+        self.conns[ci].staged_skin = None;
         let seat_id = SeatId(slot as u8);
         if let Phase::Live(l) = &mut self.phase {
             l.queues[slot].reset();

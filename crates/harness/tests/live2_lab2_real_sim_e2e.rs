@@ -324,6 +324,19 @@ fn deliver_all(room: &mut RoomCore, peers: &mut [RealPeer], now: u64, initial: V
 #[test]
 fn real_sim_open_session_donor_snapshot_zip_bomb_failover_and_book_swap_converge_bit_for_bit() {
     assert_eq!(
+        proto::room::MAX_OPEN_SKIN_BYTES,
+        content::skin::SKIN_BLOB_MAX
+    );
+    // Open-session history also uses the minimum raw artwork size to bound
+    // the record count independently of the total payload bytes.
+    assert_eq!(
+        content::skin::Slot::ALL
+            .into_iter()
+            .map(|slot| slot.pixels())
+            .sum::<usize>(),
+        512
+    );
+    assert_eq!(
         snapshot::MAX_COMPRESSED_BYTES,
         MAX_SNAPSHOT_COMPRESSED_BYTES
     );
