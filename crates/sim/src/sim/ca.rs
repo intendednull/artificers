@@ -425,6 +425,21 @@ impl Sim {
             );
             return;
         }
+        self.wake_rect_multi(x0, y0, x1, y1, cx0, cy0, cx1, cy1);
+    }
+
+    #[inline(never)]
+    fn wake_rect_multi(
+        &mut self,
+        x0: u16,
+        y0: u16,
+        x1: u16,
+        y1: u16,
+        cx0: u16,
+        cy0: u16,
+        cx1: u16,
+        cy1: u16,
+    ) {
         for cy in cy0..=cy1 {
             for cx in cx0..=cx1 {
                 let (bx, by) = (cx * CHUNK, cy * CHUNK);
@@ -513,10 +528,10 @@ impl Sim {
     }
 
     /// Writes without waking; the caller wakes.
-    #[inline]
+    #[inline(always)]
     fn put_quiet(&mut self, x: u16, y: u16, mut cell: Cell) {
-        cell.flags.set(CellFlags::MOVED, self.ahead(x, y));
         let i = self.idx(x, y);
+        cell.flags.set(CellFlags::MOVED, self.ahead(x, y));
         if self.state.cells[i] != cell {
             self.state.cells[i] = cell;
             self.mark_changed(x, y);
@@ -525,11 +540,31 @@ impl Sim {
 
     /// Exchanges two cells at most `flow` apart in a row, or neighbours; wakes the union of
     /// their neighbourhoods once.
+    #[inline]
     fn swap(&mut self, x: u16, y: u16, nx: u16, ny: u16) {
-        let a = self.state.cells[self.idx(x, y)];
-        let b = self.state.cells[self.idx(nx, ny)];
-        self.put_quiet(nx, ny, a);
-        self.put_quiet(x, y, b);
+        let wu = usize::from(self.state.w);
+        let i = usize::from(y) * wu + usize::from(x);
+        let j = usize::from(ny) * wu + usize::from(nx);
+        let a = self.state.cells[i];
+        let b = self.state.cells[j];
+        // The scan is at (x, y): writing back into the current position never sets MOVED
+        // (`ahead` is strict), while the target may still be ahead of the scan.
+        let mut ca = a;
+        ca.flags.set(CellFlags::MOVED, self.ahead(nx, ny));
+        if self.state.cells[j] != ca {
+            self.state.cells[j] = ca;
+            let ci = self.chunk_of(nx, ny);
+            self.chunk_dirty[ci] = true;
+            self.render_dirty[ci] = true;
+        }
+        let mut cb = b;
+        cb.flags.set(CellFlags::MOVED, false);
+        if self.state.cells[i] != cb {
+            self.state.cells[i] = cb;
+            let ci = self.chunk_of(x, y);
+            self.chunk_dirty[ci] = true;
+            self.render_dirty[ci] = true;
+        }
         let (w, h) = (self.state.w, self.state.h);
         self.wake_rect(
             x.min(nx).saturating_sub(1),
@@ -936,10 +971,10 @@ impl Sim {
         }
     }
 
-    /// Whether a powder or liquid `mover` may swap into `(x, y)`.
+    /// Whether a powder or liquid `mover` may swap into the cell at flat index `i`.
     #[inline]
-    fn displaces(&self, mover_density: u8, x: u16, y: u16) -> bool {
-        let tc = self.state.cells[self.idx(x, y)];
+    fn displaces_at(&self, mover_density: u8, i: usize) -> bool {
+        let tc = self.state.cells[i];
         if tc.mat == MatId::AIR {
             return true;
         }
@@ -960,19 +995,25 @@ impl Sim {
             self.delete(x, y, r);
             return true;
         }
+        let wu = usize::from(w);
+        let row = usize::from(y) * wu;
+        let i = row + usize::from(x);
+        let wi = i32::from(w);
         let density = info.density;
-        if self.displaces(density, x, y + 1) {
+        if self.displaces_at(density, i + wu) {
             self.swap(x, y, x, y + 1);
             return true;
         }
         let first: i32 = if (r >> 50) & 1 == 0 { -1 } else { 1 };
         for s in [first, -first] {
             let nx = i32::from(x) + s;
-            if nx < 0 || nx >= i32::from(w) {
+            if nx < 0 || nx >= wi {
                 continue;
             }
             let nx = nx as u16;
-            if self.displaces(density, nx, y + 1) && self.displaces(density, nx, y) {
+            let di = (i as isize + wu as isize + s as isize) as usize;
+            let si = (i as isize + s as isize) as usize;
+            if self.displaces_at(density, di) && self.displaces_at(density, si) {
                 self.swap(x, y, nx, y + 1);
                 return true;
             }
@@ -985,7 +1026,7 @@ impl Sim {
             let mut best: Option<u16> = None;
             for k in 1..=i32::from(info.flow) {
                 let nx = i32::from(x) + s * k;
-                if nx < 0 || nx >= i32::from(w) {
+                if nx < 0 || nx >= wi {
                     // Flowed over the side edge into the abyss.
                     if best.is_none() && k == 1 {
                         self.delete(x, y, r);
@@ -994,11 +1035,12 @@ impl Sim {
                     break;
                 }
                 let nx = nx as u16;
-                if !self.displaces(density, nx, y) {
+                let ni = (i as isize + (s * k) as isize) as usize;
+                if !self.displaces_at(density, ni) {
                     break;
                 }
                 best = Some(nx);
-                if self.displaces(density, nx, y + 1) {
+                if self.displaces_at(density, ni + wu) {
                     break;
                 }
             }
@@ -1026,6 +1068,8 @@ impl Sim {
     /// Gases and flames: up (drifting), then sideways; into `Air` only.
     fn rise(&mut self, info: MatInfo, x: u16, y: u16, r: u64) -> bool {
         let w = self.state.w;
+        let wu = usize::from(w);
+        let i = usize::from(y) * wu + usize::from(x);
         let side: i32 = if (r >> 50) & 1 == 0 { -1 } else { 1 };
         let dx = match self.drift(info, 0, r) {
             0 => [-1, 0, 1][((r >> 52) % 3) as usize],
@@ -1041,6 +1085,7 @@ impl Sim {
         }
         // Flames only lick upward; gases also spread along ceilings.
         let n = if info.phase == Phase::Energy { 2 } else { 4 };
+        let wi = i32::from(w);
         for &(ddx, ddy) in &tries[..n] {
             if ddx == 0 && ddy == 0 {
                 continue;
@@ -1050,13 +1095,13 @@ impl Sim {
             if ny < 0 {
                 continue;
             }
-            if nx < 0 || nx >= i32::from(w) {
+            if nx < 0 || nx >= wi {
                 self.delete(x, y, r);
                 return true;
             }
-            let (nx, ny) = (nx as u16, ny as u16);
-            if self.state.cells[self.idx(nx, ny)].mat == MatId::AIR {
-                self.swap(x, y, nx, ny);
+            let ni = (i as isize + ddx as isize - if ddy < 0 { wu as isize } else { 0 }) as usize;
+            if self.state.cells[ni].mat == MatId::AIR {
+                self.swap(x, y, nx as u16, ny as u16);
                 return true;
             }
         }
