@@ -344,10 +344,12 @@ replays (`.sprp`), the handoff header (`SPHO`) and the skin PNG chunk (`spSk`).
   - Every export writes `rbl1.`. No build writes `bsl1.` again.
   - An import accepts either prefix. Both must pass the same check **before the draft changes**:
     the text is within a length cap, the map size is one the game loads (`validate_map_dimensions`),
-    every material exists in this build's tables, and there are at most 6 spawns. A `bsl1.` run
-    of length 0 is refused. The play rules (spawn count, clearance, footing, density) are not
-    checked at import, because a draft may be unfinished; Save checks them.
-  - The imported name is cleaned like a typed one: control characters removed, 32 characters.
+    every material exists in this build's tables, and there are at most 6 spawns, all inside the
+    map. A `bsl1.` run of length 0, or two runs in a row of one material, is refused. The play
+    rules (spawn count, clearance, footing, density) are not checked at import, because a draft
+    may be unfinished; Save checks them.
+  - A code whose name is empty, longer than 32 characters or holds a control character is
+    refused, the same rule as a profile item name. Names the live game wrote always pass.
   - A map that World Canvas reports as saved is one the profile store can encode. Save refuses,
     with a message, a draft that `LevelData::to_blob` rejects.
 - **The origin changes with the title.** Browser storage belongs to the origin, so `Prof-1` ships
