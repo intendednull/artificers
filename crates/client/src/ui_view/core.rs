@@ -340,6 +340,16 @@ impl Core {
                         if let Some(code) = text.strip_prefix("#p=") {
                             let full = crate::party::invite_link(code);
                             crate::clipboard::write_text(&full);
+                        } else if text.starts_with("#spell=1.") {
+                            // Never copy the page's existing room, party, query,
+                            // replay or diagnostic context along with a spell.
+                            let link = web_sys::window()
+                                .and_then(|w| w.location().origin().ok())
+                                .filter(|origin| {
+                                    origin.starts_with("https://") || origin.starts_with("http://")
+                                })
+                                .map(|origin| format!("{origin}/{text}"));
+                            crate::clipboard::write_text(link.as_deref().unwrap_or(text));
                         } else {
                             crate::clipboard::write_text(text);
                         }
@@ -710,6 +720,47 @@ mod tests {
         assert_eq!(label_dims("Level 512×288"), Some((512, 288)));
         assert_eq!(label_dims("robe 12×12"), Some((12, 12)));
         assert_eq!(label_dims("World"), None);
+    }
+
+    #[test]
+    fn a_spell_link_can_round_trip_every_shipped_rune_and_material() {
+        use ui::ids;
+        let cat = crate::play::real_catalog();
+        let mut m = ui::UiModel::new(cat.clone(), 123);
+        let mut count = 0;
+        for module in &cat.tables.modules {
+            let mut forms = module
+                .materials
+                .iter()
+                .map(|&mat| format!("-{}", cat.tables.mat(mat).unwrap().name))
+                .collect::<Vec<_>>();
+            if forms.is_empty() {
+                forms.push(String::new());
+            }
+            for suffix in forms {
+                // Always include a shot and put triggers between shots. The
+                // imported rail should retain duplicate runes as well.
+                let fragment = format!("#spell=1.spark_bolt.{}{suffix}.lobbed_bomb", module.id);
+                assert!(m.update(UiAction::TrySpell(fragment.clone())).is_empty());
+                assert!(m.combo().is_some_and(|c| c.shared), "{fragment}");
+                assert!(
+                    m.update(UiAction::Click(ids::BTN_COMBO_USE.id()))
+                        .iter()
+                        .all(|e| matches!(e, ui::UiEffect::Testbox(_)))
+                );
+                m.update(UiAction::Click(ids::BTN_CRAFT_EXPORT.id()));
+                assert_eq!(
+                    m.update(UiAction::Click(ids::BTN_SHARE_SPELL.id())),
+                    vec![ui::UiEffect::CopyToClipboard(fragment)]
+                );
+                m.update(UiAction::Click(ids::BTN_SHARE_CLOSE.id()));
+                m.update(UiAction::Key("Escape".into()));
+                m.update(UiAction::Click(ids::BTN_DISCARD_CONFIRM.id()));
+                assert!(m.leaks().is_empty());
+                count += 1;
+            }
+        }
+        assert!(count >= 120);
     }
 
     #[test]

@@ -430,9 +430,33 @@ function wrapBridge() {
   return true;
 }
 
+// A recipe travels only in the fragment. Read at boot or on a same-page
+// paste. The UI validates each ingredient against the local catalog before
+// exposing a practice cast. The DOM never renders the untrusted input.
+function takeSpellFragment() {
+  const fragment = window.location.hash;
+  if (!fragment.startsWith('#spell=')) return;
+  // Leave other invite handlers alone. Never pass an oversized value
+  // through the DOM queue or allocate a second copy in WebAssembly.
+  const bounded = fragment.length <= 256;
+  if (bounded && fragment.includes('&')) return;
+  try {
+    const url = new URL(window.location.href);
+    url.hash = '';
+    window.history.replaceState(window.history.state, '', url.href);
+    if (['room', 'p2p', 'party', 'p'].some(k => url.searchParams.has(k))) return;
+  } catch {
+    // If the browser cannot scrub the fragment, leave the game as it was.
+    return;
+  }
+  pushEvent({ kind: 'try_spell', fragment: bounded ? fragment : '' });
+}
+
 export function shell_init(globalName, layoutCb) {
   if (initialized) return;
   initialized = true;
+  takeSpellFragment();
+  window.addEventListener('hashchange', takeSpellFragment);
   bridgeGlobal = globalName || '__runebreak_ui';
   onLayoutCmd = layoutCb;
   layoutOverride = parseQueryLayout();

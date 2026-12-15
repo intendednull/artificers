@@ -41,6 +41,8 @@ pub struct ForgeState {
     /// draft until Save. A discarded draft never changes the stored icons.
     pub(super) staged_looks: [Option<content::ItemLooks>; 3],
     dirty: [bool; 3],
+    /// A cancelled draft cannot change the active book or shortcut.
+    on_entry: (BookSel, u8, u8),
     last_custom: u8,
 }
 
@@ -58,6 +60,7 @@ impl Default for ForgeState {
             work: None,
             staged_looks: Default::default(),
             dirty: [false; 3],
+            on_entry: (BookSel::Custom(0), 0, 0),
             last_custom: 0,
         }
     }
@@ -300,12 +303,47 @@ fn err_for(e: &SpellbookError) -> Option<(Option<u8>, ids::FixedId, String)> {
 
 impl UiModel {
     pub(super) fn open_forge(&mut self, back: Screen) -> Vec<UiEffect> {
+        // Lobby selections are authoritative. A player can pick another
+        // book there without ever opening the editor. Match the complete
+        // recipe (including Swift), not just a possibly duplicated label.
+        if back == Screen::LobbyRoom
+            && let Some(equipped) = self.lobby_book()
+        {
+            let selection = self
+                .cat
+                .presets
+                .iter()
+                .position(|b| b == equipped)
+                .map(|i| BookSel::Preset(i as u8))
+                .or_else(|| {
+                    self.books
+                        .iter()
+                        .position(|b| b == equipped)
+                        .map(|i| BookSel::Custom(i as u8))
+                });
+            if let Some(selection) = selection {
+                if self.forge.sel != selection {
+                    self.forge.spell = 0;
+                    self.forge.filter = 0;
+                }
+                self.forge.sel = selection;
+                if let BookSel::Custom(index) = selection {
+                    self.forge.last_custom = index;
+                }
+            } else {
+                self.toast(
+                    ids::TOAST_PROFILE_NOTICE,
+                    "This room book is not in your library. Back keeps it equipped.",
+                );
+            }
+        }
         self.screen = Screen::Spellcraft;
         self.return_to = back;
         self.forge.trial = None;
         self.forge.work = Some(self.books.clone());
         self.forge.staged_looks = Default::default();
         self.forge.dirty = [false; 3];
+        self.forge.on_entry = (self.forge.sel, self.forge.last_custom, self.forge.spell);
         self.forge.slot = None;
         self.forge.undo_clear = None;
         self.forge.util_open = false;
@@ -608,6 +646,25 @@ impl UiModel {
                     }
                     return effects;
                 }
+                "btn.craft.cancel" => {
+                    if self
+                        .forge
+                        .work
+                        .as_ref()
+                        .is_some_and(|work| work != &self.books)
+                        || self
+                            .forge
+                            .staged_looks
+                            .iter()
+                            .zip(&self.item_looks)
+                            .any(|(draft, stored)| draft.as_ref().is_some_and(|d| d != stored))
+                    {
+                        self.open(Modal::ConfirmDiscard);
+                        return Vec::new();
+                    }
+                    self.cancel_forge();
+                    return self.leave_editor();
+                }
                 "btn.craft.save_back" => return self.forge_save_back(),
                 _ => {}
             }
@@ -656,6 +713,12 @@ impl UiModel {
     }
 
     pub(super) fn forge_import(&mut self, text: &str) -> Result<(), BookCodeError> {
+        if text.len() <= 2048 && text.contains("#spell=") {
+            return self
+                .preview_pasted_spell(text)
+                .then_some(())
+                .ok_or(BookCodeError::Invalid);
+        }
         let report = content::decode_spellbook_doc_code_lenient(text, &self.cat.tables).map_err(
             |e| match e {
                 content::ItemCodecError::OldCode => BookCodeError::OldFormat,
@@ -663,9 +726,11 @@ impl UiModel {
             },
         )?;
         *self.edit_book() = report.doc.book;
-        if let Some(looks) = report.doc.looks {
-            self.forge.staged_looks[usize::from(self.forge.last_custom)] = Some(looks);
-        }
+        // A plain second import cancels an earlier staged icon set but
+        // preserves art already saved in the destination book. Strip any
+        // colours a third-party code included without using on an item.
+        self.forge.staged_looks[usize::from(self.forge.last_custom)] =
+            report.doc.looks.as_ref().map(public_looks);
         if report.dropped_looks.is_some() {
             self.toast(
                 ids::TOAST_PROFILE_NOTICE,
@@ -674,6 +739,11 @@ impl UiModel {
         }
         self.forge.slot = None;
         Ok(())
+    }
+
+    pub(super) fn cancel_forge(&mut self) {
+        (self.forge.sel, self.forge.last_custom, self.forge.spell) = self.forge.on_entry;
+        self.forge_discard();
     }
 
     pub(super) fn forge_discard(&mut self) {
@@ -859,7 +929,7 @@ impl UiModel {
             };
             let weight = sim::spell_weight(&self.cat.tables, &spell.0);
             let label = spell_label(w);
-            let name = self.cat.spell_name(spell).unwrap_or(&label);
+            let name = self.cat.spell_name_at(&book, w).unwrap_or(&label);
             let hint = crate::keywords::breach_hint(name);
             let mut chips = Vec::new();
             if sim::is_ultimate(weight) {
@@ -1086,6 +1156,11 @@ impl UiModel {
                 UiNode::new(Role::Button,"Save + Duel").on(errs.is_empty())
                     .tip(if errs.is_empty() {"Save and equip this book for a local duel against a bot. Choose a map before starting."}else{"Finish each spell before starting a duel."}));
         }
+        v.put(
+            ids::BTN_CRAFT_CANCEL,
+            UiNode::new(Role::Button, "Back")
+                .tip("Leave without saving changes to your spellbook. Esc"),
+        );
         v.put(
             ids::BTN_CRAFT_SAVE_BACK,
             UiNode::new(
@@ -1383,6 +1458,11 @@ mod tests {
         sh.model.forge_import(code).unwrap();
         assert_eq!(sh.model.visible_item_art(), Some(&painted));
         assert!(sh.storage.load("looks.1").is_none());
+        let plain =
+            content::encode_spellbook_doc_code(&content::SpellbookDoc::unpainted(previous.clone()))
+                .unwrap();
+        sh.model.forge_import(&plain).unwrap();
+        assert!(sh.model.forge.staged_looks[1].is_none());
         sh.model.forge_discard();
         assert_eq!(sh.model.custom_books()[1], previous);
         assert!(sh.model.custom_item_looks()[1].is_default());

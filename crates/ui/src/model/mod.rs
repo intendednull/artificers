@@ -38,6 +38,7 @@ pub use anvil::{
 pub use canvas::{CanvasState, CanvasTool, LevelLinePreview};
 pub use forge::{Combo, ForgeState, Ingredient};
 pub use hud::HudState;
+pub use lobby::OpeningMove;
 pub use lobby::RoomState;
 pub use party::{FollowPrompt, PartyUiState};
 pub use replay::{
@@ -636,6 +637,10 @@ impl UiModel {
                 Vec::new()
             }
             UiAction::Party(ev) => self.party_event(ev),
+            UiAction::TrySpell(fragment) => {
+                self.try_spell_link(&fragment);
+                Vec::new()
+            }
         };
         let mut out = out;
         if self.screen != screen_before {
@@ -957,6 +962,14 @@ impl UiModel {
     fn type_text(&mut self, id: &QaId, text: String) {
         match id.as_str() {
             "input.import.code" => {
+                if self.import.0 == DocKind::Spellbook && text.len() > 16 * 1024 {
+                    self.import.1.clear();
+                    self.reject(
+                        ids::ERR_IMPORT_INVALID_SPELLBOOK,
+                        "This spell or book code is too long.",
+                    );
+                    return;
+                }
                 if self.import.0 == DocKind::Replay && text.len() > crate::MAX_REPLAY_CODE_BYTES {
                     self.import.1.clear();
                     self.reject(
@@ -1101,7 +1114,7 @@ impl UiModel {
                         Screen::Title => return None,
                         Screen::LobbyRoom => ids::BTN_LOBBY_LEAVE,
                         Screen::Spellcraft if self.combo().is_some() => ids::BTN_COMBO_BACK,
-                        Screen::Spellcraft => ids::BTN_CRAFT_SAVE_BACK,
+                        Screen::Spellcraft => ids::BTN_CRAFT_CANCEL,
                         Screen::WorldCanvas => ids::BTN_CANVAS_EXIT,
                         Screen::PixelWardrobe
                             if self.layout == crate::LayoutMode::Desktop
@@ -1494,6 +1507,7 @@ impl UiModel {
     fn share_click(&mut self, id: &QaId) -> Vec<UiEffect> {
         match id.as_str() {
             "btn.share.replay_file" => vec![UiEffect::Replay(crate::ReplayOp::DownloadFile)],
+            "btn.share.spell" => self.copy_spell_link(),
             "btn.share.copy" => {
                 let code = self.share.clone();
                 self.copy_effect(ids::TOAST_SHARE_COPIED, "Share code copied", code)
@@ -1604,7 +1618,7 @@ impl UiModel {
                 self.close(Modal::ConfirmDiscard);
                 let mut out = Vec::new();
                 match self.screen {
-                    Screen::Spellcraft => self.forge_discard(),
+                    Screen::Spellcraft => self.cancel_forge(),
                     Screen::WorldCanvas => out = self.canvas_discard(),
                     Screen::PixelWardrobe => self.wardrobe.doc = self.skin.clone(),
                     _ => {}
@@ -1991,9 +2005,26 @@ impl UiModel {
             ids::READOUT_SHARE_CODE,
             UiNode::new(Role::Readout, label).val(code),
         );
+        let recipe = self.current_spell_link().is_some();
+        if recipe {
+            v.put(
+                ids::BTN_SHARE_SPELL,
+                UiNode::new(Role::Button, format!("Link spell {}", self.forge.spell + 1))
+                    .tip("Copy just this recipe. The link excludes names and artwork."),
+            );
+        }
         v.put(
             ids::BTN_SHARE_COPY,
-            UiNode::new(Role::Button, if replay { "Copy code" } else { "Copy" }),
+            UiNode::new(
+                Role::Button,
+                if replay {
+                    "Copy code"
+                } else if recipe {
+                    "Copy book"
+                } else {
+                    "Copy"
+                },
+            ),
         );
         v.put(ids::BTN_SHARE_CLOSE, UiNode::new(Role::Button, "Close"));
     }
@@ -2021,6 +2052,8 @@ impl UiModel {
                 Role::TextInput,
                 if replay {
                     "Paste a replay code"
+                } else if self.import.0 == DocKind::Spellbook {
+                    "Paste a book code or spell link"
                 } else {
                     "Paste a share code"
                 },

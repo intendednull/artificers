@@ -234,7 +234,7 @@ pub struct LocalInput {
     pub aim: u16,
     /// Unit aim vector in world space (y up), for the camera look-ahead and the staff sprite.
     pub aim_dir: Vec2,
-    /// Selected spell `0..=6` (`0..=4` standard, `5..=6` Ultimate).
+    /// Selected spell `0..=6`. Power is determined by the recipe.
     pub wand: u8,
     /// Seconds the desktop cast button has been held, while charging.
     pub charging: Option<f32>,

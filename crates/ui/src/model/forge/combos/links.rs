@@ -1,0 +1,458 @@
+//! A short fragment for exactly one playable recipe. No book names,
+//! custom artwork, free text, network addresses or credentials are encoded.
+//! Opening a link runs practice. Only Use changes an unsaved draft.
+use super::*;
+
+const PREFIX: &str = "#spell=1.";
+const MAX_FRAGMENT: usize = 256;
+const MAX_PASTE: usize = 2048;
+const INVALID_LINK: &str = "Cannot open this spell. Check the link or reload.";
+const SESSION_BUSY: &str = "Open a spell link from Title or paste it in Spellcraft.";
+
+fn name(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn encode(t: &sim::Tables, spell: &SpellRef) -> Option<String> {
+    if !(1..=SPELL_MAX_MODULES).contains(&spell.0.len()) {
+        return None;
+    }
+    let mut code = String::from(PREFIX);
+    for (i, rune) in spell.0.iter().enumerate() {
+        let m = t.modules.get(usize::from(rune.module))?;
+        if !name(&m.id) {
+            return None;
+        }
+        if i > 0 {
+            code.push('.');
+        }
+        code.push_str(&m.id);
+        if let Some(mat) = rune.material {
+            let material = &t.mat(mat)?.name;
+            if !name(material) {
+                return None;
+            }
+            code.push('-');
+            code.push_str(material);
+        }
+    }
+    (decode(t, &code).as_ref() == Some(spell)).then_some(code)
+}
+
+fn decode(t: &sim::Tables, code: &str) -> Option<SpellRef> {
+    if code.len() > MAX_FRAGMENT {
+        return None;
+    }
+    let mut rail = Vec::with_capacity(SPELL_MAX_MODULES);
+    for item in code.strip_prefix(PREFIX)?.split('.') {
+        if rail.len() == SPELL_MAX_MODULES {
+            return None;
+        }
+        let (id, material) = item
+            .split_once('-')
+            .map_or((item, None), |(id, m)| (id, Some(m)));
+        if !name(id) || material.is_some_and(|s| !name(s)) {
+            return None;
+        }
+        let index = t.modules.iter().position(|m| m.id == id)?;
+        let module = &t.modules[index];
+        let material = match material {
+            Some(s) => Some(
+                module
+                    .materials
+                    .iter()
+                    .copied()
+                    .find(|&m| t.mat(m).is_some_and(|p| p.name == s))?,
+            ),
+            None if module.materials.is_empty() => None,
+            None => return None,
+        };
+        rail.push(ModuleRef {
+            module: u8::try_from(index).ok()?,
+            material,
+        });
+    }
+    // Use the same semantic checks as a real cast, including the requirement
+    // for a shot. An unrelated incomplete draft must not affect the verdict.
+    let mut check = t.default_spellbook.clone();
+    check.spells[0] = SpellRef(rail);
+    sim::validate_spellbook(t, &check).ok()?;
+    check.spells.into_iter().next()
+}
+
+/// A paste is never followed as a URL. Read just the permitted fragment.
+/// A short fragment also works by itself in native/offline play.
+fn pasted(text: &str) -> Option<&str> {
+    if text.len() > MAX_PASTE {
+        return None;
+    }
+    let text = text.trim();
+    let start = text.find('#')?;
+    let (base, fragment) = text.split_at(start);
+    if !base.is_empty() {
+        let base = base
+            .strip_prefix("https://")
+            .or_else(|| base.strip_prefix("http://"))?;
+        let host = base.strip_suffix('/').unwrap_or(base);
+        if host.is_empty()
+            || !host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b".:-[]".contains(&b))
+        {
+            return None;
+        }
+    }
+    (fragment.len() <= MAX_FRAGMENT && fragment.starts_with(PREFIX) && !fragment[1..].contains('#'))
+        .then_some(fragment)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Incoming {
+    pub book: u8,
+    pub slot: u8,
+    pub from_title: bool,
+}
+
+impl Trial {
+    fn shared(
+        t: &sim::Tables,
+        shared: SpellRef,
+        destination: Incoming,
+        local: &Spellbook,
+        preview_slot: u8,
+    ) -> Option<Self> {
+        let mine = local.slot(destination.slot)?.0.clone();
+        let spells = [shared, mine];
+        let mut book = t.default_spellbook.clone();
+        *book.slot_mut(preview_slot)?.0 = spells[0].clone();
+        let display = Combo {
+            title: format!(
+                "Book {} · Spell {}",
+                destination.book + 1,
+                destination.slot + 1
+            ),
+            rule: "A is shared. B is yours. Save to keep changes.".into(),
+            launch: (4, 90),
+            recipes: spells.each_ref().map(|s| glyphs(t, s)),
+            result: [
+                cadence(t, &spells[0]),
+                if spells[1].0.is_empty() {
+                    "Empty shortcut".to_owned()
+                } else {
+                    cadence(t, &spells[1])
+                },
+            ],
+            personal: false,
+            shared: true,
+        };
+        Some(Self {
+            source: Source::Link(destination),
+            pick: 0,
+            spells,
+            book,
+            display,
+        })
+    }
+
+    pub(super) fn incoming(&self) -> Option<Incoming> {
+        match self.source {
+            Source::Link(dest) => Some(dest),
+            _ => None,
+        }
+    }
+}
+
+impl UiModel {
+    pub(in crate::model) fn current_spell_link(&self) -> Option<String> {
+        if self.screen != Screen::Spellcraft
+            || (self.combo().is_none() && !self.share.starts_with("rbb"))
+        {
+            return None;
+        }
+        let (book, slot) = self.forge_preview();
+        encode(&self.cat.tables, book.slot(slot)?.0)
+    }
+
+    pub(in crate::model) fn copy_spell_link(&mut self) -> Vec<UiEffect> {
+        self.current_spell_link().map_or_else(Vec::new, |code| {
+            self.copy_effect(ids::TOAST_SHARE_COPIED, "Spell link copied", code)
+        })
+    }
+
+    fn preview_incoming(&mut self, spell: SpellRef, destination: Incoming) -> bool {
+        let Some(local) = self
+            .forge
+            .work
+            .as_ref()
+            .unwrap_or(&self.books)
+            .get(usize::from(destination.book))
+        else {
+            return false;
+        };
+        let Some(next) = Trial::shared(
+            &self.cat.tables,
+            spell,
+            destination,
+            local,
+            self.forge.spell,
+        ) else {
+            return false;
+        };
+        self.forge.trial = Some(next);
+        self.forge.testbox_readout = None;
+        true
+    }
+
+    fn selected_destination(&self, from_title: bool) -> Incoming {
+        Incoming {
+            book: self.forge.last_custom,
+            slot: self.forge.spell,
+            from_title,
+        }
+    }
+
+    /// A browser fragment is never a request to leave a game, edit a
+    /// document, send presence to a party or resolve a connection prompt.
+    pub(in crate::model) fn try_spell_link(&mut self, fragment: &str) {
+        if self.screen != Screen::Title
+            || !self.modals.is_empty()
+            || self.room.is_some()
+            || self.pending.is_some()
+            || self.party.state.is_some()
+            || self.party.conn != crate::PartyConnStatus::Disconnected
+        {
+            self.toast(ids::TOAST_PROFILE_NOTICE, SESSION_BUSY);
+            return;
+        }
+        let Some(shared) = decode(&self.cat.tables, fragment) else {
+            self.toast(ids::TOAST_PROFILE_NOTICE, INVALID_LINK);
+            return;
+        };
+        self.toasts
+            .retain(|(_, message, _)| !matches!(message.as_str(), INVALID_LINK | SESSION_BUSY));
+        self.open_forge(Screen::Title);
+        self.preview_incoming(shared, self.selected_destination(true));
+    }
+
+    pub(in crate::model) fn preview_pasted_spell(&mut self, text: &str) -> bool {
+        if self.screen != Screen::Spellcraft || self.combo().is_some() {
+            return false;
+        }
+        pasted(text)
+            .and_then(|s| decode(&self.cat.tables, s))
+            .is_some_and(|s| self.preview_incoming(s, self.selected_destination(false)))
+    }
+
+    pub(super) fn move_destination(&mut self, book_delta: u8, slot_delta: isize) {
+        let Some(trial) = self.forge.trial.as_ref() else {
+            return;
+        };
+        let Some(mut dest) = trial.incoming() else {
+            return;
+        };
+        dest.book = (dest.book + book_delta) % self.books.len() as u8;
+        dest.slot = (dest.slot as isize + slot_delta).rem_euclid(SLOTS as isize) as u8;
+        self.preview_incoming(trial.spells[0].clone(), dest);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Catalog, PartyConnStatus, UiAction};
+    use std::sync::Arc;
+
+    const LINK: &str = "#spell=1.triple_cast.spark_bolt.on_impact.lobbed_bomb";
+    fn title() -> UiModel {
+        UiModel::new(Arc::new(Catalog::stub()), 311)
+    }
+
+    fn click(m: &mut UiModel, id: ids::FixedId) -> Vec<UiEffect> {
+        m.update(UiAction::Click(id.id()))
+    }
+
+    #[test]
+    fn spell_fragment_has_one_strict_meaning_and_round_trips_materials() {
+        let m = title();
+        let t = &m.cat.tables;
+        for code in [
+            LINK,
+            "#spell=1.spark_bolt",
+            "#spell=1.alchemical_flask-Oil.on_impact.material_trail-Acid.spark_bolt.bouncy",
+            "#spell=1.spark_bolt.triple_cast",
+        ] {
+            let spell = decode(t, code).expect(code);
+            assert_eq!(encode(t, &spell).as_deref(), Some(code));
+        }
+        assert!(decode(t, &format!("{LINK}{}", "x".repeat(MAX_FRAGMENT))).is_none());
+        for bad in [
+            "",
+            "#spell=0.spark_bolt",
+            "#spell=1.",
+            "1.spark_bolt",
+            "#spell=1.spark_bolt.",
+            "#spell=1.on_impact.bouncy",
+            "#spell=1.spark_bolt-Water",
+            "#spell=1.alchemical_flask",
+            "#spell=1.alchemical_flask-Air",
+            "#spell=1.unknown.spark_bolt",
+            "#spell=1.spark_bolt&room=123456",
+            "#spell=1.spark_bolt!x",
+            "#spell=1.spark_bolt%2Eunknown",
+            "#spell=1.spark_bolt\n",
+            "#spell=1.☀",
+            "#spell=1.spark_bolt.bouncy.bouncy.bouncy.bouncy.bouncy",
+        ] {
+            assert!(decode(t, bad).is_none(), "{bad:?}");
+        }
+        for bad in [
+            "javascript:example",
+            "https://abc/#",
+            "https://abc/path",
+            "https://user@example.org/",
+            "https://example.org?room=test",
+        ] {
+            assert!(pasted(&format!("{bad}{LINK}")).is_none());
+        }
+    }
+
+    #[test]
+    fn links_never_navigate_away_from_an_existing_session() {
+        for busy in 0..6 {
+            let mut m = title();
+            match busy {
+                0 => {
+                    click(&mut m, ids::BTN_TITLE_SPELLCRAFT);
+                    m.forge_rename("Candy".into());
+                }
+                1 => {
+                    click(&mut m, ids::BTN_TITLE_SETTINGS);
+                }
+                2 => {
+                    m.party.conn = PartyConnStatus::Connected;
+                }
+                3 => {
+                    m.pending = Some((crate::model::Pending::Join, 0));
+                }
+                4 => {
+                    m.screen = Screen::Match { sandbox: false };
+                }
+                _ => {
+                    m.screen = Screen::Replay;
+                }
+            }
+            let before = (m.screen, m.modals.clone(), m.active_book());
+            assert!(m.update(UiAction::TrySpell(LINK.into())).is_empty());
+            assert_eq!(before, (m.screen, m.modals.clone(), m.active_book()));
+            assert!(m.combo().is_none());
+        }
+    }
+
+    #[test]
+    fn preview_has_no_effects_and_save_changes_only_the_chosen_custom_slot() {
+        let mut m = title();
+        let old = m.books.clone();
+        assert!(
+            m.update(UiAction::TrySpell("#spell=1.no_such_rune".into()))
+                .is_empty()
+        );
+        assert_eq!(m.screen, Screen::Title);
+        assert!(m.update(UiAction::TrySpell(LINK.into())).is_empty());
+        assert_eq!(m.screen, Screen::Spellcraft);
+        assert!(!m.toasts.iter().any(|(_, text, _)| text == INVALID_LINK));
+        assert!(m.combo().unwrap().shared);
+        assert_eq!(m.forge_preview().0.spells[0].0.len(), 4);
+        assert_eq!(
+            click(&mut m, ids::BTN_SHARE_SPELL),
+            vec![UiEffect::CopyToClipboard(LINK.into())]
+        );
+        click(&mut m, ids::BTN_COMBO_B);
+        assert_ne!(
+            click(&mut m, ids::BTN_SHARE_SPELL),
+            vec![UiEffect::CopyToClipboard(LINK.into())]
+        );
+        assert_eq!(m.books, old);
+        assert!(m.update(UiAction::Key("Escape".into())).is_empty());
+        assert!(m.leaks().is_empty());
+        assert_eq!(m.screen, Screen::Title);
+
+        m.update(UiAction::TrySpell(LINK.into()));
+        click(&mut m, ids::BTN_COMBO_MINE);
+        click(&mut m, ids::BTN_COMBO_PREV);
+        assert_eq!(
+            m.view().nodes[&ids::READOUT_COMBO_RULE.id()].label,
+            "Book 2 · Spell 7"
+        );
+        let shared = decode(&m.cat.tables, LINK).unwrap();
+        click(&mut m, ids::BTN_COMBO_B);
+        assert_eq!(m.active_book().spells[0], *old[1].slot(6).unwrap().0);
+        assert!(
+            click(&mut m, ids::BTN_COMBO_USE)
+                .iter()
+                .all(|e| matches!(e, UiEffect::Testbox(_)))
+        );
+        let mut expected = old.clone();
+        *expected[1].slot_mut(6).unwrap().0 = shared;
+        assert_eq!(m.active_book(), expected[1]);
+        assert_eq!(m.books, old);
+        assert_eq!(m.forge_preview().1, 6);
+        assert!(m.update(UiAction::Key("Escape".into())).is_empty());
+        assert_eq!(m.modals(), &[Modal::ConfirmDiscard]);
+        click(&mut m, ids::BTN_DISCARD_CANCEL);
+        assert!(
+            click(&mut m, ids::BTN_CRAFT_SAVE_BACK)
+                .iter()
+                .any(|e| matches!(e, UiEffect::Storage(_)))
+        );
+        assert_eq!(m.books, expected);
+    }
+
+    #[test]
+    fn back_restores_receiver_selection_and_all_original_books() {
+        let mut m = title();
+        let saved = m.books.clone();
+        let entry = (m.forge.sel, m.forge.last_custom, m.forge.spell);
+        m.update(UiAction::TrySpell(LINK.into()));
+        for id in [ids::BTN_COMBO_MINE, ids::BTN_COMBO_NEXT, ids::BTN_COMBO_USE] {
+            click(&mut m, id);
+        }
+        assert_ne!(m.forge.spell, entry.2);
+        assert!(click(&mut m, ids::BTN_CRAFT_CANCEL).is_empty());
+        assert_eq!(m.modals(), &[Modal::ConfirmDiscard]);
+        assert!(click(&mut m, ids::BTN_DISCARD_CONFIRM).is_empty());
+        assert_eq!((m.forge.sel, m.forge.last_custom, m.forge.spell), entry);
+        assert_eq!(m.books, saved);
+        assert_eq!(m.screen, Screen::Title);
+    }
+
+    #[test]
+    fn pasting_into_an_unsaved_draft_offers_cancel_and_one_step_undo() {
+        let mut m = title();
+        click(&mut m, ids::BTN_TITLE_SPELLCRAFT);
+        m.forge_rename("Private name".into());
+        let draft = m.active_book();
+        let saved = m.books.clone();
+        for action in [ids::BTN_COMBO_BACK, ids::BTN_COMBO_USE] {
+            click(&mut m, ids::BTN_CRAFT_IMPORT);
+            m.update(UiAction::Type {
+                id: ids::INPUT_IMPORT_CODE.id(),
+                text: format!("https://example.org/{LINK}"),
+            });
+            assert!(click(&mut m, ids::BTN_IMPORT_CONFIRM).is_empty());
+            assert!(m.combo().unwrap().shared);
+            click(&mut m, action);
+            assert_eq!(m.screen, Screen::Spellcraft);
+            if action == ids::BTN_COMBO_USE {
+                click(&mut m, ids::BTN_CRAFT_EXPORT);
+                assert_eq!(
+                    click(&mut m, ids::BTN_SHARE_SPELL),
+                    vec![UiEffect::CopyToClipboard(LINK.into())]
+                );
+                click(&mut m, ids::BTN_SHARE_CLOSE);
+                click(&mut m, ids::BTN_CRAFT_CLEAR_SPELL);
+            }
+            assert_eq!(m.active_book(), draft);
+            assert_eq!(m.books, saved);
+        }
+    }
+}

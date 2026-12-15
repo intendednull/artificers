@@ -442,7 +442,7 @@ struct Juice {
     slingshot_ring_img: Handle<Image>,
     slingshot_ring: Option<Entity>,
     slingshot_cancel: Option<Floater>,
-    slingshot_power: Option<Floater>,
+    aim_readout: Option<Floater>,
 }
 
 impl Juice {
@@ -784,7 +784,7 @@ fn setup(
         slingshot_ring_img: images.add(slingshot_ring_image()),
         slingshot_ring: None,
         slingshot_cancel: None,
-        slingshot_power: None,
+        aim_readout: None,
     });
 }
 
@@ -3392,9 +3392,9 @@ fn simulate(
         }
     }
 
-    // Touch pull-back slingshot HUD: 16 px ash deadzone ring + `Cancel` caption at anchor, and
-    // brass power readout (`68%`) 24 CSS px above the active artificer (mobile spec §3.3).
-    // Suppressed during freehand terrain paint mode (`paint.rs` renders Reach Ring + Ink Gauge).
+    // Touch keeps the cancellation target at the finger anchor. Both
+    // layouts show elevation and charge above the active Artificer.
+    // Freehand painting uses its own reach ring and ink gauge.
     let in_paint_mode = paint.as_ref().is_some_and(|p| p.paint_mode);
     if fx.juice
         && !in_paint_mode
@@ -3450,51 +3450,10 @@ fn simulate(
                 tf.translation = Vec2::new(anchor_scr.x, cap_y).round().extend(Z_TEXT);
                 *vis = Visibility::Inherited;
             }
-            if let Some(p) = &j.slingshot_power
-                && let Ok((_, mut vis)) = roots.get_mut(p.root)
-            {
-                *vis = Visibility::Hidden;
-            }
-        } else {
-            if let Some(cancel) = &j.slingshot_cancel
-                && let Ok((_, mut vis)) = roots.get_mut(cancel.root)
-            {
-                *vis = Visibility::Hidden;
-            }
-            if let (Some(pf), Some(w)) = (sling.power_frac, actors.active()) {
-                let pct = crate::pointer::slingshot_power_u8(pf);
-                let font = j.body_font.clone();
-                let power = j.slingshot_power.get_or_insert_with(|| {
-                    let (root, ts) =
-                        spawn_text(&mut commands, "", &font, 14.0, color_of(AMBER), 1.0);
-                    Floater {
-                        root,
-                        texts: ts,
-                        anchor: None,
-                        age: 0.0,
-                        max: 0.0,
-                        number: None,
-                        pop: 0.0,
-                        base_scale: 1.0,
-                        vel_x: 0.0,
-                        self_hit: false,
-                        ko: false,
-                    }
-                });
-                set_text(&mut texts, power, &format!("{pct}%"));
-                if let Ok((mut tf, mut vis)) = roots.get_mut(power.root) {
-                    let wiz_scr = to_screen(px(w.pos));
-                    // Sit clearly above the artificer and `▼ YOU` marker (never under the finger).
-                    let offset_y = (35.0 * ppc + 20.0).max(56.0);
-                    let above = (wiz_scr.y + offset_y)
-                        .clamp(-rig.view.y * 0.5 + 16.0, rig.view.y * 0.5 - 20.0);
-                    let x = wiz_scr
-                        .x
-                        .clamp(-rig.view.x * 0.5 + 28.0, rig.view.x * 0.5 - 28.0);
-                    tf.translation = Vec2::new(x, above).round().extend(Z_TEXT);
-                    *vis = Visibility::Inherited;
-                }
-            }
+        } else if let Some(cancel) = &j.slingshot_cancel
+            && let Ok((_, mut vis)) = roots.get_mut(cancel.root)
+        {
+            *vis = Visibility::Hidden;
         }
     } else {
         if let Some(ring_e) = j.slingshot_ring
@@ -3507,12 +3466,73 @@ fn simulate(
         {
             *vis = Visibility::Hidden;
         }
-        if let Some(power) = &j.slingshot_power
-            && let Ok((_, mut vis)) = roots.get_mut(power.root)
-        {
-            *vis = Visibility::Hidden;
-        }
     }
+
+    if fx.juice
+        && cfg.local_input
+        && !in_paint_mode
+        && !actors.stand_in
+        && !pointer.slingshot.is_some_and(|s| s.in_deadzone)
+        && actors.turn.is_some_and(|t| {
+            t.phase == TurnPhase::Sandbox || (t.phase == TurnPhase::Action && !t.cast_this_turn)
+        })
+        && let (Some(fraction), Some(w)) = (input.charge(), actors.active())
+    {
+        let pct = crate::pointer::slingshot_power_u8(fraction);
+        let font = j.body_font.clone();
+        let readout = j.aim_readout.get_or_insert_with(|| {
+            let (root, ts) = spawn_text(&mut commands, "", &font, 16., color_of(AMBER), 1.);
+            Floater {
+                root,
+                texts: ts,
+                anchor: None,
+                age: 0.,
+                max: 0.,
+                number: None,
+                pop: 0.,
+                base_scale: 1.,
+                vel_x: 0.,
+                self_hit: false,
+                ko: false,
+            }
+        });
+        let elevation = elevation_degrees(input.aim);
+        set_text(&mut texts, readout, &format!("{elevation}° · {pct}%"));
+        if let Ok((_, mut color, _)) = texts.get_mut(readout.texts[4]) {
+            color.0 = color_of(if pct == 100 { GOLD_HOT } else { AMBER });
+        }
+        if let Ok((mut tf, mut vis)) = roots.get_mut(readout.root) {
+            let pos = to_screen(px(w.pos));
+            tf.translation = aim_label_position(pos, rig.view, ppc)
+                .round()
+                .extend(Z_TEXT);
+            *vis = Visibility::Inherited;
+        }
+    } else if let Some(readout) = &j.aim_readout
+        && let Ok((_, mut vis)) = roots.get_mut(readout.root)
+    {
+        *vis = Visibility::Hidden;
+    }
+}
+
+/// Relative to the local horizon, so a high lob reads the same from
+/// either team. The sign tells a descending aim from a rising one.
+fn elevation_degrees(aim: sim::Angle) -> i32 {
+    let folded = (i32::from(aim) + 16384) % 65536 - 32768;
+    let rise = 16384 - folded.abs();
+    (rise * 90 + rise.signum() * 8192) / 16384
+}
+
+fn aim_label_position(actor: Vec2, view: Vec2, ppc: f32) -> Vec2 {
+    let x_max = (view.x * 0.5 - 64.).max(0.);
+    let y_max = (view.y * 0.5 - 58.).max(0.);
+    let offset = (35. * ppc + 20.).max(56.);
+    let y = if actor.y + offset > y_max && actor.y > y_max - 36. * ppc {
+        actor.y - (20. * ppc + 16.)
+    } else {
+        actor.y + offset
+    };
+    Vec2::new(actor.x.clamp(-x_max, x_max), y.clamp(-y_max, y_max))
 }
 
 /// Lights for the post pass: flashes, projectiles, the active spell tip, eyes, a few sparks.
@@ -3889,6 +3909,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn aim_label_is_an_elevation_from_either_side_and_fits_the_viewport() {
+        for (angle, expected) in [(0, 0), (16384, 90), (32768, 0), (49152, -90), (65535, 0)] {
+            assert_eq!(elevation_degrees(angle), expected);
+        }
+        for degrees in 0..=90 {
+            let a = (degrees * 65536 / 360) as u16;
+            assert_eq!(elevation_degrees(a), degrees);
+            assert_eq!(elevation_degrees(32768 - a), degrees);
+            assert_eq!(elevation_degrees(a.wrapping_neg()), -degrees);
+            assert_eq!(elevation_degrees(32768 + a), -degrees);
+        }
+        for view in [
+            Vec2::new(800., 360.),
+            Vec2::new(1280., 720.),
+            Vec2::splat(16.),
+        ] {
+            for p in [Vec2::ZERO, view, -view] {
+                let point = aim_label_position(p, view, 2.);
+                assert!(point.is_finite());
+                assert!(point.x.abs() <= (view.x / 2. - 64.).max(0.));
+                assert!(point.y.abs() <= (view.y / 2. - 58.).max(0.));
+            }
+        }
+    }
+
+    #[test]
     fn aim_marks_show_each_companion_and_bound_long_rays() {
         let mut preview = ShotPreview {
             path: vec![Px { x: 16, y: 50 }; 1024],
@@ -4026,7 +4072,7 @@ mod tests {
             slingshot_ring_img: Handle::default(),
             slingshot_ring: None,
             slingshot_cancel: None,
-            slingshot_power: None,
+            aim_readout: None,
         };
         j.burst(
             Vec2::ZERO,
@@ -4233,7 +4279,7 @@ mod tests {
             slingshot_ring_img: Handle::default(),
             slingshot_ring: None,
             slingshot_cancel: None,
-            slingshot_power: None,
+            aim_readout: None,
         };
         for i in 0..100 {
             j.burst_sized(

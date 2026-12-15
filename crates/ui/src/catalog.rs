@@ -27,7 +27,8 @@ pub struct Catalog {
     /// Materials a spawn may not stand on (`err.canvas.safe_footing`).
     pub hazards: Vec<MatId>,
     /// Display names of known spells (the shipped spellbooks' `SpellDef::name`), matched by spell
-    /// content: the HUD dock shows the name of the spell held, else its delivery module.
+    /// content. Preserve one complete group of seven in authored order for
+    /// each starter. Different books may give the same recipe different names.
     pub spell_names: Vec<(sim::SpellRef, String)>,
 }
 
@@ -57,6 +58,26 @@ impl Catalog {
             .iter()
             .find(|(w, _)| w == wand)
             .map(|(_, n)| n.as_str())
+    }
+
+    /// Prefer the authored name for the active starter, including a
+    /// renamed or decorated copy. Ignis and Geoclast share a Stone dome
+    /// with different titles. Custom recipes still have a stable fallback.
+    pub fn spell_name_at(&self, book: &Spellbook, slot: u8) -> Option<&str> {
+        let (spell, _) = book.slot(slot)?;
+        let index = usize::from(slot);
+        self.spell_names
+            .chunks_exact(sim::SLOTS)
+            .find(|set| {
+                set[index].0 == *spell
+                    && set
+                        .iter()
+                        .take(4)
+                        .zip(&book.spells)
+                        .all(|((recipe, _), current)| recipe == current)
+            })
+            .map(|set| set[index].1.as_str())
+            .or_else(|| self.spell_name(spell))
     }
 
     /// Number of materials, including `Air`.

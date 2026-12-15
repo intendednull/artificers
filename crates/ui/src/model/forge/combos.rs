@@ -1,6 +1,7 @@
-//! A reversible comparison of two casts. Each pair is one bag of runes
-//! and two orders. The actual spellbook and its edit history stay untouched
-//! while the player auditions the examples.
+//! Reversible comparisons in the practice cavern. Examples and personal
+//! orders use one set of runes. A received spell plays against the chosen
+//! destination before it touches the draft.
+mod links;
 use super::*;
 use sim::SpellRef;
 
@@ -126,6 +127,7 @@ pub struct Combo {
     pub launch: (u8, u8),
     pub recipes: [Vec<Ingredient>; 2],
     pub personal: bool,
+    pub shared: bool,
     result: [String; 2],
 }
 
@@ -236,14 +238,19 @@ fn cadence(t: &sim::Tables, spell: &SpellRef) -> String {
 }
 
 #[derive(Clone, Debug)]
+enum Source {
+    Example(usize),
+    Personal { example: usize, orders: Orders },
+    Link(links::Incoming),
+}
+
+#[derive(Clone, Debug)]
 pub(super) struct Trial {
-    pair: usize,
+    source: Source,
     pick: usize,
     spells: [SpellRef; 2],
     book: Spellbook,
     display: Combo,
-    // Only allocated when the player asks to compare their current spell.
-    personal: Option<Orders>,
 }
 
 #[derive(Clone, Debug)]
@@ -269,18 +276,21 @@ impl Trial {
             recipes: spells.each_ref().map(|s| glyphs(t, s)),
             result: demo.result.map(str::to_owned),
             personal: false,
+            shared: false,
         };
         Some(Self {
-            pair,
+            source: Source::Example(pair),
             pick: 0,
             spells,
             book,
             display,
-            personal: None,
         })
     }
 
     fn compare(&mut self, t: &sim::Tables, slot: u8, original: &SpellRef) {
+        let Source::Example(example) = self.source else {
+            return;
+        };
         let variants = variations(t, original);
         if variants.is_empty() {
             return;
@@ -291,15 +301,18 @@ impl Trial {
         self.display.personal = true;
         self.display.rule = "A keeps your spell. Flip through orders for B.".into();
         self.display.launch = (4, 90);
-        self.personal = Some(Orders {
-            variants,
-            cursor: 0,
-        });
+        self.source = Source::Personal {
+            example,
+            orders: Orders {
+                variants,
+                cursor: 0,
+            },
+        };
         self.change_order(t, slot, 0);
     }
 
     fn change_order(&mut self, t: &sim::Tables, slot: u8, by: isize) {
-        let Some(orders) = self.personal.as_mut() else {
+        let Source::Personal { orders, .. } = &mut self.source else {
             return;
         };
         let n = orders.variants.len();
@@ -325,13 +338,21 @@ impl UiModel {
         self.forge.trial.as_ref().map(|t| &t.display)
     }
 
+    /// Both rails matter when choosing a shared test range. A drill on
+    /// either side needs the same short range and stone wall on both.
+    pub fn comparison_spells(&self) -> Option<&[SpellRef; 2]> {
+        self.forge.trial.as_ref().map(|trial| &trial.spells)
+    }
+
     fn toggle_mine(&mut self) {
         let Some(trial) = &self.forge.trial else {
             return;
         };
         let slot = self.forge.spell;
-        if trial.personal.is_some() {
-            self.forge.trial = Trial::build(&self.cat.tables, slot, trial.pair);
+        if trial.incoming().is_some() {
+            self.move_destination(1, 0);
+        } else if let Source::Personal { example, .. } = trial.source {
+            self.forge.trial = Trial::build(&self.cat.tables, slot, example);
         } else if let Some((original, _)) = self.book_on_rail().slot(slot) {
             let original = original.clone();
             if let Some(t) = self.forge.trial.as_mut() {
@@ -342,14 +363,18 @@ impl UiModel {
     }
 
     fn next_combo(&mut self, dir: isize) {
-        if let Some(t) = self.forge.trial.as_mut()
-            && t.personal.is_some()
-        {
-            t.change_order(&self.cat.tables, self.forge.spell, dir);
-            self.forge.testbox_readout = None;
-            return;
-        }
-        let start = self.forge.trial.as_ref().map_or(-1, |x| x.pair as isize);
+        let start = match self.forge.trial.as_mut() {
+            None => -1,
+            Some(t) => match t.source {
+                Source::Example(i) => i as isize,
+                Source::Personal { .. } => {
+                    t.change_order(&self.cat.tables, self.forge.spell, dir);
+                    self.forge.testbox_readout = None;
+                    return;
+                }
+                Source::Link(_) => return self.move_destination(0, dir),
+            },
+        };
         for k in 1..=PAIRS.len() {
             let index = (start + dir * k as isize).rem_euclid(PAIRS.len() as isize) as usize;
             if let Some(trial) = Trial::build(&self.cat.tables, self.forge.spell, index) {
@@ -365,6 +390,16 @@ impl UiModel {
             return;
         };
         let f = &mut self.forge;
+        // When B is a local shortcut the action is always "Use A". The
+        // player may have just checked B to see what would be replaced.
+        let pick = if let Some(dest) = trial.incoming() {
+            f.last_custom = dest.book;
+            f.spell = dest.slot;
+            f.sel = BookSel::Custom(dest.book);
+            0
+        } else {
+            trial.pick
+        };
         let custom = f.last_custom;
         let i = usize::from(custom);
         let Some(book) = f.work.as_mut().and_then(|work| work.get_mut(i)) else {
@@ -384,7 +419,7 @@ impl UiModel {
         let Some((selected, _)) = book.slot_mut(f.spell) else {
             return;
         };
-        *selected = trial.spells[trial.pick].clone();
+        *selected = trial.spells[pick].clone();
         f.slot = None;
         f.sel = BookSel::Custom(custom);
         f.dirty[i] = true;
@@ -398,9 +433,19 @@ impl UiModel {
             "btn.craft.combos" | "btn.combo.next" => self.next_combo(1),
             "btn.combo.prev" => self.next_combo(-1),
             "btn.combo.mine" => self.toggle_mine(),
+            "btn.share.spell" => return self.copy_spell_link(),
             "btn.combo.back" | "btn.combo.use" => {
                 if id == "btn.combo.use" {
                     self.use_combo();
+                } else if self
+                    .forge
+                    .trial
+                    .as_ref()
+                    .and_then(Trial::incoming)
+                    .is_some_and(|d| d.from_title)
+                {
+                    self.cancel_forge();
+                    return self.leave_editor();
                 }
                 self.forge.trial = None;
                 self.forge.testbox_readout = None;
@@ -433,38 +478,67 @@ impl UiModel {
         let pair = &t.display;
         let button = |label: &str| UiNode::new(Role::Button, label);
         v.put(ids::BTN_COMBO_BACK, button("Back"));
-        let available = self
-            .book_on_rail()
-            .slot(self.forge.spell)
-            .is_some_and(|(s, _)| can_compare(&self.cat.tables, s));
-        let mode = if pair.personal {
-            "Examples"
-        } else if available {
-            "My spell"
+        let can_copy = t.spells[t.pick].0.iter().any(|r| {
+            self.cat
+                .tables
+                .modules
+                .get(usize::from(r.module))
+                .is_some_and(|m| matches!(m.kind, ModuleKind::Delivery(_)))
+        });
+        v.put(ids::BTN_SHARE_SPELL,button(if t.pick == 0 {"Copy A link"} else {"Copy B link"})
+            .on(can_copy)
+            .tip("Copy only the selected row's runes and materials. Try it from Title or paste in Spellcraft."));
+        let label = if let Some(dest) = t.incoming() {
+            v.put(
+                ids::BTN_COMBO_MINE,
+                button("Next book")
+                    .tip("Switch the local book for comparison. Nothing is saved here."),
+            );
+            format!("Use A in Book {} · Spell {}", dest.book + 1, dest.slot + 1)
         } else {
-            "Need 2 runes"
+            let available = self
+                .book_on_rail()
+                .slot(self.forge.spell)
+                .is_some_and(|(s, _)| can_compare(&self.cat.tables, s));
+            let mode = if pair.personal {
+                "Examples"
+            } else if available {
+                "My spell"
+            } else {
+                "Need 2 runes"
+            };
+            v.put(
+                ids::BTN_COMBO_MINE,
+                button(mode)
+                    .on(available || pair.personal)
+                    .tip(if pair.personal {
+                        "Return to the last example. Your draft is unchanged."
+                    } else {
+                        "Include a shot and a different rune to try new orders for your spell."
+                    }),
+            );
+            format!(
+                "Use {} in Book {} · Spell {}",
+                if t.pick == 0 { "A" } else { "B" },
+                self.forge.last_custom + 1,
+                self.forge.spell + 1
+            )
         };
-        v.put(
-            ids::BTN_COMBO_MINE,
-            button(mode)
-                .on(available || pair.personal)
-                .tip("Include a shot and a different rune to try new orders for your spell."),
-        );
-        let can_step = t.personal.as_ref().is_none_or(|o| o.variants.len() > 1);
+        let can_step =
+            !matches!(&t.source, Source::Personal { orders, .. } if orders.variants.len() < 2);
         v.put(
             ids::BTN_COMBO_PREV,
-            button(if pair.personal { "Prev" } else { "Previous" }).on(can_step),
+            button(if pair.personal || pair.shared {
+                "Prev"
+            } else {
+                "Previous"
+            })
+            .on(can_step),
         );
         v.put(ids::BTN_COMBO_NEXT, button("Next").on(can_step));
-        let use_label = format!(
-            "Use {} in Book {} · Spell {}",
-            if t.pick == 0 { "A" } else { "B" },
-            self.forge.last_custom + 1,
-            self.forge.spell + 1
-        );
         v.put(
             ids::BTN_COMBO_USE,
-            button(&use_label)
+            button(&label)
                 .tip("Replace just this shortcut. Undo in Spellcraft, or save to keep it."),
         );
         v.put(

@@ -272,7 +272,7 @@ pub fn spell_name_and_chain(tables: &Tables, book: &Spellbook, slot: u8) -> (Str
         parts.push(label);
     }
     let name = crate::play::real_catalog()
-        .spell_name(spell)
+        .spell_name_at(book, slot)
         .map(str::to_owned)
         .or(lead)
         .unwrap_or_else(|| format!("Spell {}", u16::from(slot) + 1));

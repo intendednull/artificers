@@ -182,7 +182,7 @@ Works for **100% of combat spells** (including `material_brush` directional stre
    - Sets `buttons::CHARGE` while pulling so the wizard enters its charge pose and staff tip flares.
 5. **Zero-Finger-Occlusion Preview (`crates/client/src/juice.rs`):**
    - Draw a crisp **dotted parabolic trajectory arc** starting from the active wizard's wand tip *forward* along `aim_dir` & `power_frac` (element-tinted with `#FFF07A` / wand accent colour) so the player's finger never covers the aim arc or target.
-   - Draw a subtle brass power readout (`68%`) `24 px` **above** the wizard (never under the finger).
+   - Show elevation and power (`35° · 68%`) near the Artificer and away from the pull point. Positive angles aim above the horizon from either side. The same readout appears while charging with the mouse.
    - Display a `48×44 px` crimson-bordered **`× Cancel`** pill (`btn.hud.touch.cancel_cast`) near top-center while pulling as an explicit second abort path.
 6. **Release:** Outside deadzone → emits `Act::Cast { wand: input.wand, power }` immediately.
 7. **2nd-finger safety:** If a second finger touches the arena while `Slingshot` is active, **abort the slingshot cleanly without firing** and transition both fingers into `TouchRole::PinchPan`.
