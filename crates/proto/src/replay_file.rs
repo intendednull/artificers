@@ -1144,7 +1144,7 @@ mod tests {
         bad_magic[0] = b'X';
         assert_eq!(
             decode_replay_file(&bad_magic, &mut ok_blob),
-            Err(ReplayFileError::BadMagic(*b"XBRP"))
+            Err(ReplayFileError::BadMagic(*b"XRRP"))
         );
 
         // 4. Unsupported format version

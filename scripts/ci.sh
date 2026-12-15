@@ -54,6 +54,11 @@ else
   step "wasm-bindgen pin (tech §6)"
   scripts/check-wasm-bindgen.sh
 
+  step "browser storage, phone keyboard and audio cache"
+  node scripts/test-party-storage.mjs
+  node scripts/test-shell-kb.mjs
+  node scripts/test-audio-cache.mjs
+
   step "clippy -D warnings (workspace, native client included)"
   cargo clippy --workspace --all-targets -- -D warnings
   cargo clippy -p harness -p net --all-features --all-targets -- -D warnings
