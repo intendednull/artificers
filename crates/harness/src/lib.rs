@@ -122,9 +122,97 @@ fn ca_bench_sim(w: u16, h: u16, seed: u64, scene: arena::Scene) -> Result<Sim, S
     Sim::new(tables, &init).map_err(|e| format!("Sim::new: {e:?}"))
 }
 
-/// Builds the six-seat open-Sandbox load used by the `spells` and `volley` scenarios: shipped
-/// content, six distinct spellbooks, open Sandbox so the match never ends early (dead seats
-/// respawn) and all six seats cast concurrently.
+/// Crafted six-seat spellbooks covering every shipped module at least once and all six swift
+/// utilities: standard slots cycle standard deliveries/modifiers/triggers, Ultimate slots cycle
+/// all ultimate-only modules plus trigger+delivery pairs.
+fn runes_books(tables: &Tables) -> Result<Vec<sim::Spellbook>, String> {
+    use sim::tables::ModuleKind;
+    let mref = |idx: usize, n: usize| -> sim::ModuleRef {
+        let m = &tables.modules[idx];
+        let material = if m.materials.is_empty() {
+            None
+        } else {
+            Some(m.materials[n % m.materials.len()])
+        };
+        sim::ModuleRef {
+            module: idx as u8,
+            material,
+        }
+    };
+    let (mut sd, mut sm, mut st) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut ud, mut um) = (Vec::new(), Vec::new());
+    for (i, m) in tables.modules.iter().enumerate() {
+        match (m.ultimate_only, m.kind) {
+            (false, ModuleKind::Delivery(_)) => sd.push(i),
+            (false, ModuleKind::Modifier) => sm.push(i),
+            (false, ModuleKind::Trigger(_)) => st.push(i),
+            (true, ModuleKind::Delivery(_)) => ud.push(i),
+            (true, ModuleKind::Modifier) => um.push(i),
+            (true, ModuleKind::Trigger(_)) => {}
+        }
+    }
+    if sd.is_empty() || ud.is_empty() {
+        return Err("content has no standard or ultimate delivery module".into());
+    }
+    let mut std_spells = Vec::with_capacity(30);
+    for i in 0..30usize {
+        let mut mods = Vec::new();
+        if !sm.is_empty() {
+            mods.push(mref(sm[i % sm.len()], i));
+        }
+        mods.push(mref(sd[i % sd.len()], i));
+        if !st.is_empty() && mods.len() < 4 {
+            mods.push(mref(st[i % st.len()], i));
+            mods.push(mref(sd[(i + 1) % sd.len()], i + 1));
+        }
+        std_spells.push(sim::SpellRef(mods));
+    }
+    let mut ult_spells = Vec::with_capacity(12);
+    for i in 0..12usize {
+        let mut mods = Vec::new();
+        if !um.is_empty() {
+            mods.push(mref(um[i % um.len()], i));
+        }
+        mods.push(mref(ud[i % ud.len()], i));
+        if !st.is_empty() && mods.len() < 4 {
+            mods.push(mref(st[(i + 2) % st.len()], i + 2));
+            mods.push(mref(ud[(i + 1) % ud.len()], i + 1));
+        }
+        ult_spells.push(sim::SpellRef(mods));
+    }
+    let mut books = Vec::with_capacity(6);
+    for seat in 0..6usize {
+        let mut spells: [sim::SpellRef; sim::STANDARD_SLOTS] =
+            core::array::from_fn(|_| sim::SpellRef(Vec::new()));
+        let mut ultimates: [sim::SpellRef; sim::ULTIMATE_SLOTS] =
+            core::array::from_fn(|_| sim::SpellRef(Vec::new()));
+        for (slot, s) in spells.iter_mut().enumerate() {
+            *s = std_spells[(seat * 5 + slot) % std_spells.len()].clone();
+        }
+        for (slot, s) in ultimates.iter_mut().enumerate() {
+            *s = ult_spells[(seat * 2 + slot) % ult_spells.len()].clone();
+        }
+        let util = if tables.utilities.is_empty() {
+            0
+        } else {
+            (seat % tables.utilities.len()) as u8
+        };
+        let book = sim::Spellbook {
+            name: format!("Runes {}", seat + 1),
+            spells,
+            ultimates,
+            swift: sim::UtilityId(util),
+        };
+        if let Err(e) = sim::validate_spellbook(tables, &book) {
+            return Err(format!("crafted runes book {seat} invalid: {e:?}"));
+        }
+        books.push(book);
+    }
+    Ok(books)
+}
+
+/// Builds the six-seat scripted load for every spell scenario: shipped content, scene-specific
+/// spellbooks, open Sandbox (or Live Trial for `live`) so matches do not end early.
 fn spell_bench_sim(w: u16, h: u16, seed: u64, scene: arena::Scene) -> Result<Sim, String> {
     let (tables, books) = play::content()?;
     let level = arena::level_data_sized(&tables, w, h, seed, scene)
@@ -140,29 +228,63 @@ fn spell_bench_sim(w: u16, h: u16, seed: u64, scene: arena::Scene) -> Result<Sim
             .cloned()
             .unwrap_or_else(|| tables.default_spellbook.clone())
     };
-    let names = ["Ignis", "Volta", "Vial", "Geoclast", "Ignis", "Volta"];
-    let seats: Vec<content::LocalSeat> = names
-        .iter()
-        .enumerate()
-        .map(|(i, name)| content::LocalSeat {
-            team: sim::TeamId((i % 2) as u8),
-            spellbook: find_book(name),
+    let names: [&str; 6] = match scene {
+        arena::Scene::Paint => ["Geoclast"; 6],
+        arena::Scene::Dig => [
+            "Geoclast", "Volta", "Geoclast", "Volta", "Geoclast", "Volta",
+        ],
+        arena::Scene::Runes => [""; 6],
+        _ => ["Ignis", "Volta", "Vial", "Geoclast", "Ignis", "Volta"],
+    };
+    let custom = if scene == arena::Scene::Runes {
+        Some(runes_books(&tables)?)
+    } else {
+        None
+    };
+    let live = scene == arena::Scene::Live;
+    let seats: Vec<content::LocalSeat> = (0..6)
+        .map(|i| content::LocalSeat {
+            team: sim::TeamId(if live { 0 } else { (i % 2) as u8 }),
+            spellbook: match &custom {
+                Some(c) => c[i].clone(),
+                None => find_book(names[i]),
+            },
             skin: None,
         })
         .collect();
     let config = sim::MatchConfig {
-        mode: sim::MatchMode::Sandbox,
+        mode: if live {
+            sim::MatchMode::Live
+        } else {
+            sim::MatchMode::Sandbox
+        },
+        hp: if live {
+            1000
+        } else {
+            sim::MatchConfig::duel().hp
+        },
         ..sim::MatchConfig::duel()
     };
     let (start, blobs) = content::local_start(seed, config, &level, &seats)
         .map_err(|e| format!("local_start: {e:?}"))?;
     let init = content::resolve(&start, &blobs, &tables).map_err(|e| format!("resolve: {e:?}"))?;
-    Sim::new_open_sandbox(tables, &init).map_err(|e| format!("Sim::new_open_sandbox: {e:?}"))
+    if live {
+        Sim::new(tables, &init).map_err(|e| format!("Sim::new: {e:?}"))
+    } else {
+        Sim::new_open_sandbox(tables, &init).map_err(|e| format!("Sim::new_open_sandbox: {e:?}"))
+    }
 }
 
 /// Deterministic scripted inputs for the live spell scenarios. Fills `inputs` with one entry
 /// per seat (six seats).
-fn bench_inputs(scene: arena::Scene, seed: u64, tick: u32, inputs: &mut Vec<TickInput>) {
+fn bench_inputs(
+    scene: arena::Scene,
+    seed: u64,
+    tick: u32,
+    w: u16,
+    h: u16,
+    inputs: &mut Vec<TickInput>,
+) {
     inputs.clear();
     inputs.resize(6, TickInput::default());
     match scene {
@@ -207,6 +329,110 @@ fn bench_inputs(scene: arena::Scene, seed: u64, tick: u32, inputs: &mut Vec<Tick
                         slot,
                         power: ((r >> 8) % 61 + 40) as u8,
                     }),
+                };
+            }
+        }
+        arena::Scene::Paint => {
+            if tick == 0 {
+                for input in inputs.iter_mut() {
+                    input.act = Some(Act::Sandbox(sim::SandboxOp::NoCooldowns(true)));
+                }
+            } else {
+                let s = ((tick - 1) as usize) % 6;
+                let phase = (tick - 1) / 6 + s as u32;
+                let r = sim::rng::rng(seed ^ 0x0050_4149_4E54, tick, s as u16, 0, 9);
+                let x0 = ((u32::from(w) / 5 + (phase * 37) % (u32::from(w) * 3 / 5)) as u16)
+                    .min(w.saturating_sub(2));
+                let y0 = ((u32::from(h) / 4 + (phase * 23) % (u32::from(h) / 3)) as u16)
+                    .min(h.saturating_sub(2));
+                let x1 = (x0 + w / 6).min(w.saturating_sub(1));
+                let y1 = (y0 + h / 10).min(h.saturating_sub(1));
+                let mut pts = [(0u16, 0u16); sim::STROKE_MAX_PTS];
+                pts[0] = (x0, y0);
+                pts[1] = (x1, y1);
+                let slot = if phase.is_multiple_of(2) { 0 } else { 5 };
+                inputs[s] = TickInput {
+                    buttons: 0,
+                    aim: (r >> 16) as u16,
+                    act: Some(Act::CastStroke {
+                        slot,
+                        stroke: sim::Stroke { n: 2, pts },
+                    }),
+                };
+            }
+        }
+        arena::Scene::Dig => {
+            if tick == 0 {
+                for input in inputs.iter_mut() {
+                    input.act = Some(Act::Sandbox(sim::SandboxOp::NoCooldowns(true)));
+                }
+            } else {
+                let s = ((tick - 1) as usize) % 6;
+                let round = (tick - 1) / 6;
+                let slot = (round % sim::SLOTS as u32) as u8;
+                let r = sim::rng::rng(seed ^ 0x0044_4947, tick, s as u16, 0, 10);
+                let aim = (49_152i32 + (r >> 12) as i32 % 6_000 - 3_000).clamp(0, 65_535) as u16;
+                inputs[s] = TickInput {
+                    buttons: 0,
+                    aim,
+                    act: Some(Act::Cast {
+                        slot,
+                        power: ((r >> 8) % 31 + 70) as u8,
+                    }),
+                };
+            }
+        }
+        arena::Scene::Runes => {
+            if tick == 0 {
+                for input in inputs.iter_mut() {
+                    input.act = Some(Act::Sandbox(sim::SandboxOp::NoCooldowns(true)));
+                }
+            } else {
+                let s = ((tick - 1) as usize) % 6;
+                let round = (tick - 1) / 6;
+                let r = sim::rng::rng(seed ^ 0x0052_554E_4553, tick, s as u16, 0, 11);
+                let act = if round.is_multiple_of(8) {
+                    Some(Act::Swift {
+                        power: ((r >> 8) % 61 + 40) as u8,
+                    })
+                } else {
+                    Some(Act::Cast {
+                        slot: (round % sim::SLOTS as u32) as u8,
+                        power: ((r >> 8) % 41 + 60) as u8,
+                    })
+                };
+                inputs[s] = TickInput {
+                    buttons: 0,
+                    aim: (r >> 16) as u16,
+                    act,
+                };
+            }
+        }
+        arena::Scene::Live => {
+            for s in 0..6u32 {
+                let r = sim::rng::rng(seed ^ 0x4C49_5645, tick, s as u16, 0, 12);
+                let buttons = match (tick / 30 + s) % 4 {
+                    0 => sim::buttons::LEFT,
+                    1 => sim::buttons::RIGHT,
+                    2 => sim::buttons::HOVER,
+                    _ => sim::buttons::RIGHT | sim::buttons::HOVER,
+                };
+                let mut act = None;
+                if (tick + s * 6).is_multiple_of(36) {
+                    let slot = ((tick / 36 + s) % sim::SLOTS as u32) as u8;
+                    act = Some(Act::Cast {
+                        slot,
+                        power: ((r >> 8) % 61 + 40) as u8,
+                    });
+                } else if (tick + s * 11).is_multiple_of(90) {
+                    act = Some(Act::Swift {
+                        power: ((r >> 8) % 61 + 40) as u8,
+                    });
+                }
+                inputs[s as usize] = TickInput {
+                    buttons,
+                    aim: ((r >> 12) % 28_000 + 2_000) as u16,
+                    act,
                 };
             }
         }
@@ -305,7 +531,7 @@ pub fn bench_sized(
     let total = warmup.saturating_add(ticks.max(1));
     for t in 0..total {
         if spell {
-            bench_inputs(scene, seed, t, &mut inputs);
+            bench_inputs(scene, seed, t, w, h, &mut inputs);
         }
         let t0 = std::time::Instant::now();
         if spell {
@@ -443,6 +669,11 @@ mod tests {
             Scene::Blast,
             Scene::Spells,
             Scene::Volley,
+            Scene::React,
+            Scene::Paint,
+            Scene::Dig,
+            Scene::Runes,
+            Scene::Live,
         ];
         for scene in scenes {
             let run = || {
@@ -456,7 +687,7 @@ mod tests {
                 let mut bodies = 0u32;
                 for t in 0..30u32 {
                     if scene.is_spell_scene() {
-                        super::bench_inputs(scene, 1, t, &mut inputs);
+                        super::bench_inputs(scene, 1, t, 512, 288, &mut inputs);
                         sim.tick_multi(&inputs, &mut out);
                     } else {
                         sim.tick(sim::TickInput::default(), &mut out);

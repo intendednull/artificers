@@ -27,6 +27,22 @@ pub enum Scene {
     /// Six-seat open Sandbox with cooldowns disabled and scripted casts every few ticks: many
     /// simultaneous projectiles and large Ultimate effects up to the body cap.
     Volley,
+    /// Every shipped material and reaction family mixed together: acid corrosion, lava/water,
+    /// ice/snow, toxic gas/oil vapor flash, slime+flux/electricity, brimstone/water, sand/lava,
+    /// conduction and gunpowder chains.
+    React,
+    /// Six-seat open Sandbox of Geoclast casters sending scripted CastStroke polylines into the
+    /// paint/pen path (Runic Painter and Worldforge Citadel).
+    Paint,
+    /// Six-seat open Sandbox of Geoclast/Volta casters aiming digging, carving, shatter-wave,
+    /// fault, boulder and transmute spells into the terrain (durability tiers and stamps).
+    Dig,
+    /// Six-seat open Sandbox with crafted spellbooks covering every shipped module (all
+    /// deliveries, triggers, modifiers, behaviours, Ultimates) and all six swift utilities.
+    Runes,
+    /// Six-seat Live Trial (MatchMode::Live) with scripted casts, movement/hover and swift use:
+    /// live timers, statuses, death/respawn and win checks.
+    Live,
 }
 
 impl Scene {
@@ -39,6 +55,11 @@ impl Scene {
             "blast" => Some(Scene::Blast),
             "spells" => Some(Scene::Spells),
             "volley" => Some(Scene::Volley),
+            "react" => Some(Scene::React),
+            "paint" => Some(Scene::Paint),
+            "dig" => Some(Scene::Dig),
+            "runes" => Some(Scene::Runes),
+            "live" => Some(Scene::Live),
             _ => None,
         }
     }
@@ -52,12 +73,20 @@ impl Scene {
             Scene::Blast => "blast",
             Scene::Spells => "spells",
             Scene::Volley => "volley",
+            Scene::React => "react",
+            Scene::Paint => "paint",
+            Scene::Dig => "dig",
+            Scene::Runes => "runes",
+            Scene::Live => "live",
         }
     }
 
-    /// Scenarios that run the real-time open Sandbox with scripted casts (shipped spellbooks).
+    /// Scenarios that run the real-time scripted six-seat engine (open Sandbox or Live Trial).
     pub fn is_spell_scene(self) -> bool {
-        matches!(self, Scene::Spells | Scene::Volley)
+        matches!(
+            self,
+            Scene::Spells | Scene::Volley | Scene::Paint | Scene::Dig | Scene::Runes | Scene::Live
+        )
     }
 }
 
@@ -94,15 +123,31 @@ fn id(t: &Tables, name: &str) -> MatId {
 /// Material ids the benchmark scene generators address by name (missing names are `Air`).
 struct SceneMats {
     stone: MatId,
+    dirt: MatId,
     wood: MatId,
+    metal: MatId,
+    ice: MatId,
+    crystal: MatId,
+    bouncy: MatId,
+    sand: MatId,
     gunpowder: MatId,
+    ember: MatId,
+    snow: MatId,
+    brimstone: MatId,
+    ash: MatId,
     water: MatId,
     oil: MatId,
     acid: MatId,
     lava: MatId,
-    ember: MatId,
+    slime: MatId,
+    arcane: MatId,
+    hexooze: MatId,
     smoke: MatId,
+    steam: MatId,
+    toxic: MatId,
+    oilvapor: MatId,
     fire: MatId,
+    electricity: MatId,
 }
 
 impl SceneMats {
@@ -110,16 +155,63 @@ impl SceneMats {
         let m = |n| id(t, n);
         SceneMats {
             stone: m("Stone"),
+            dirt: m("Dirt"),
             wood: m("Wood"),
+            metal: m("Metal"),
+            ice: m("Ice"),
+            crystal: m("Crystal"),
+            bouncy: m("BouncyShroom"),
+            sand: m("Sand"),
             gunpowder: m("Gunpowder"),
+            ember: m("Ember"),
+            snow: m("Snow"),
+            brimstone: m("Brimstone"),
+            ash: m("Ash"),
             water: m("Water"),
             oil: m("Oil"),
             acid: m("Acid"),
             lava: m("Lava"),
-            ember: m("Ember"),
+            slime: m("Slime"),
+            arcane: m("ArcaneFlux"),
+            hexooze: m("HexOoze"),
             smoke: m("Smoke"),
+            steam: m("Steam"),
+            toxic: m("ToxicGas"),
+            oilvapor: m("OilVapor"),
             fire: m("Fire"),
+            electricity: m("Electricity"),
         }
+    }
+
+    fn all(&self) -> [MatId; 26] {
+        [
+            self.stone,
+            self.dirt,
+            self.wood,
+            self.metal,
+            self.ice,
+            self.crystal,
+            self.bouncy,
+            self.sand,
+            self.gunpowder,
+            self.ember,
+            self.snow,
+            self.brimstone,
+            self.ash,
+            self.water,
+            self.oil,
+            self.acid,
+            self.lava,
+            self.slime,
+            self.arcane,
+            self.hexooze,
+            self.smoke,
+            self.steam,
+            self.toxic,
+            self.oilvapor,
+            self.fire,
+            self.electricity,
+        ]
     }
 }
 
@@ -209,7 +301,25 @@ fn scene_air(scene: Scene, sm: &SceneMats, x: u16, y: u16, w: u16, h: u16, r: u3
             }
             MatId::AIR
         }
-        Scene::Churn | Scene::Flood | Scene::Spells | Scene::Volley => MatId::AIR,
+        Scene::React => {
+            let top = hu * 6 / 100;
+            let bot = hu * 60 / 100;
+            if yu >= top && yu < bot && r % 100 < 65 {
+                let mats = sm.all();
+                let idx = ((xu / 4) as usize + (yu / 4) as usize * 5 + (r as usize >> 8) % 7)
+                    % mats.len();
+                return mats[idx];
+            }
+            MatId::AIR
+        }
+        Scene::Churn
+        | Scene::Flood
+        | Scene::Spells
+        | Scene::Volley
+        | Scene::Paint
+        | Scene::Dig
+        | Scene::Runes
+        | Scene::Live => MatId::AIR,
     }
 }
 
@@ -292,13 +402,19 @@ pub fn level(t: &Tables, seed: u64, scene: Scene) -> Level {
                 ice
             } else {
                 match scene {
-                    Scene::Churn | Scene::Spells | Scene::Volley
+                    Scene::Churn
+                    | Scene::Spells
+                    | Scene::Volley
+                    | Scene::Paint
+                    | Scene::Dig
+                    | Scene::Runes
+                    | Scene::Live
                         if (20..100).contains(&y) && r % 100 < 12 =>
                     {
                         pick(r >> 8)
                     }
                     Scene::Flood if y >= 8 && r % 100 < 65 => pick(r >> 8),
-                    Scene::Liquids | Scene::Fire | Scene::Blast => {
+                    Scene::Liquids | Scene::Fire | Scene::Blast | Scene::React => {
                         scene_air(scene, &sm, x, y, W, H, r)
                     }
                     _ => MatId::AIR,
@@ -419,13 +535,19 @@ pub fn level_data_sized(
                 ice
             } else {
                 match scene {
-                    Scene::Churn | Scene::Spells | Scene::Volley
+                    Scene::Churn
+                    | Scene::Spells
+                    | Scene::Volley
+                    | Scene::Paint
+                    | Scene::Dig
+                    | Scene::Runes
+                    | Scene::Live
                         if (churn_y0..churn_y1).contains(&y) && r % 100 < 10 =>
                     {
                         pick(r >> 8)
                     }
                     Scene::Flood if y >= 8 && r % 100 < 60 => pick(r >> 8),
-                    Scene::Liquids | Scene::Fire | Scene::Blast => {
+                    Scene::Liquids | Scene::Fire | Scene::Blast | Scene::React => {
                         scene_air(scene, &sm, x, y, w, h, r)
                     }
                     _ => MatId::AIR,

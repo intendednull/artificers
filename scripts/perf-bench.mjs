@@ -25,7 +25,20 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SCHEMA = 'artificers.perf.v1';
-const ALL_SCENES = ['churn', 'flood', 'liquids', 'fire', 'blast', 'spells', 'volley'];
+const ALL_SCENES = [
+  'churn',
+  'flood',
+  'liquids',
+  'fire',
+  'blast',
+  'spells',
+  'volley',
+  'react',
+  'paint',
+  'dig',
+  'runes',
+  'live',
+];
 const ALL_SIZES = ['S', 'M', 'L'];
 
 function parseArgs(argv) {
