@@ -1526,27 +1526,63 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
       throw new Error(`timed out waiting for ${msg}`);
     };
     const arenaPt = { x: Math.round(W * 0.72), y: Math.round(H * 0.26) };
-    const chargedCastClick = async (pt) => {
-      await waitMouseReady();
-      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
-      await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
-      await sleep(200);
-      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
+    // This desktop-only pass has no subsequent touch input. Clear the
+    // touch-to-mouse guard before looking at a live actor, not between
+    // capturing their state and pressing Cast.
+    await waitMouseReady();
+    const sample = () => evaluate(`(() => {
+      const s = window.__artificers_game.state();
+      const {nodes} = window.__artificers_ui.snapshot();
+      return {
+        tick: s.tick, alive: s.player_alive, actor: s.active_wizard,
+        selected: Number(nodes['hud.selected_spell']?.value),
+        power: Number(nodes['hud.aim.power']?.value ?? 0), sequence: s.cast_seq ?? 0
+      };
+    })()`);
+    const castAndExpectSlot = async (expectedSlot, phase='starter') => {
+      const where = phase + ' slot ' + expectedSlot;
+      await mouse('mouseMoved', arenaPt, { buttons: 0 });
       await synced();
-    };
-    const castAndExpectSlot = async (expectedSlot) => {
-      await waitGame((s) => s.player_alive === true, `Trial Lab player alive before slot ${expectedSlot}`, 4000);
-      const before = (await evaluate(`window.__artificers_game.state()`)).cast_seq ?? 0;
-      await chargedCastClick(arenaPt);
-      const st = await waitGame(
-        (s) => (s.cast_seq ?? 0) > before,
-        `SimEvent::Cast for slot ${expectedSlot}`,
-        6000,
-      );
-      const last = st.recent_casts.at(-1);
-      if (!last || last.kind !== 'cast' || last.slot !== expectedSlot) {
-        throw new Error(`expected cast slot ${expectedSlot}, got ${JSON.stringify(last)}`);
+      await waitGame(s => s.player_alive && s.driver === 'human', 'ready to cast ' + where, 5000);
+      const before = await sample();
+      if (!before.alive || before.selected !== expectedSlot + 1 || before.power !== 0) {
+        throw Error('Trial Lab precondition ' + where + ': ' + JSON.stringify(before));
       }
+      let held;
+      try {
+        await mouse('mousePressed', arenaPt);
+        // A fixed wall-clock sleep can send both events in one rendered
+        // frame. Wait for the HUD and simulation to report a real charge.
+        const start = Date.now();
+        do {
+          await synced();
+          held = await sample();
+          if (!held.alive || held.actor !== before.actor || held.sequence !== before.sequence
+              || held.selected !== expectedSlot + 1) {
+            throw Error('Trial Lab state changed while holding ' + where);
+          }
+        } while ((held.power < 8 || held.tick <= before.tick) && Date.now() - start < 4000);
+        if (held.power < 8 || held.tick <= before.tick) throw Error('Trial Lab did not charge ' + where);
+      } catch (error) {
+        throw Error(error.message + ' ' + JSON.stringify({before,held}));
+      } finally {
+        await mouse('mouseReleased', arenaPt);
+      }
+      await synced();
+      const st = await waitGame(
+        s => (s.cast_seq ?? 0) > before.sequence,
+        'SimEvent::Cast for ' + where,
+        6000,
+      ).catch(async error => {
+        throw Error(error.message + ' ' + JSON.stringify({before,held,after:await sample()}));
+      });
+      const last = st.recent_casts.at(-1);
+      if (!last || last.kind !== 'cast' || last.slot !== expectedSlot || last.power < 1
+          || last.artificer !== before.actor || st.cast_seq !== before.sequence + 1) {
+        throw Error('Trial Lab cast mismatch ' + where + ' ' +
+          JSON.stringify({before,held,after:await sample(),slot:last?.slot,power:last?.power}));
+      }
+      console.log('P0B cast ' + where + ' held=' + held.power + ' released=' + last.power);
     };
 
     // 1. Real-time Trial Lab: no_cooldowns defaults ON, cast all 7 slots (0..=6) + Swift (Q) in order.
@@ -1706,11 +1742,11 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
     if ((await ui('snapshot')).nodes['hud.selected_spell']?.value !== '3') {
       throw new Error('rebound KeyF did not select Spell 3 in Trial Lab');
     }
-    await castAndExpectSlot(2);
+    await castAndExpectSlot(2, "rebound");
     await press('Digit1');
-    await castAndExpectSlot(0);
+    await castAndExpectSlot(0, "edited");
     await press('KeyR');
-    await castAndExpectSlot(6);
+    await castAndExpectSlot(6, "edited");
 
     // Reset Terrain + Reset Keybinds + Exit Trial Lab cleanly stops sim.
     await mouseClick(center((await node('btn.sandbox.reset')).bounds));
