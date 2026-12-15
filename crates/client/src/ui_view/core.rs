@@ -473,7 +473,13 @@ impl Core {
         }
         let modal = !self.shell.model.modals().is_empty();
         let in_match = matches!(self.shell.model.screen(), ui::model::Screen::Match { .. });
-        crate::play::with_net(|n| n.paused = modal || !in_match);
+        crate::play::with_net(|n| {
+            n.paused = modal || !in_match;
+            n.editing_practice(matches!(
+                self.shell.model.screen(),
+                ui::model::Screen::Spellcraft
+            ));
+        });
         self.shell.sim.modal_paused = modal;
         self.shell.sim.is_mobile = self.shell.model.layout() == ui::LayoutMode::CompactTouch;
         self.shell.tick(dt_ms);
@@ -499,6 +505,8 @@ impl Core {
     fn reset(&mut self, relay_down: bool, mode: Mode, layout: Option<ui::LayoutMode>) {
         let prev_layout = layout.unwrap_or_else(|| self.shell.model.layout());
         crate::replay::close_active();
+        crate::hub::shared::disconnect();
+        crate::play::practice::disconnect();
         self.shell.rooms.leave();
         self.shell.party.leave();
         self.mode = mode;

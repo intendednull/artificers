@@ -84,6 +84,10 @@ fn room_from_body(body: &str) -> Option<String> {
 /// The real relay over HTTP + WebSocket.
 #[derive(Default)]
 pub struct HttpEndpoint {
+    // Separate owner for each allocation. A late Lab response must never be
+    // consumed as a match code, even across an invite or party switch.
+    #[cfg(target_arch = "wasm32")]
+    request: u32,
     /// Native: the finished create request.
     #[cfg(not(target_arch = "wasm32"))]
     created: Option<Result<String, String>>,
@@ -112,14 +116,16 @@ impl HttpEndpoint {
 #[cfg(target_arch = "wasm32")]
 impl Endpoint for HttpEndpoint {
     fn create(&mut self) {
-        web::create(&format!("{}/api/rooms", Self::base()));
+        web::cancel_create(self.request);
+        self.request = web::create(&format!("{}/api/rooms", Self::base()));
     }
 
     fn poll_create(&mut self) -> Option<Result<String, String>> {
-        let r = web::take_create();
+        let r = web::take_create(self.request);
         if r.is_empty() {
             return None;
         }
+        self.request = 0;
         Some(match r.strip_prefix("ok:") {
             Some(body) => room_from_body(body).ok_or_else(|| format!("bad body {body:?}")),
             None => Err(r),
@@ -128,6 +134,15 @@ impl Endpoint for HttpEndpoint {
 
     fn connect(&mut self, code: &str) -> AnyTransport {
         AnyTransport(Box::new(net::WsWeb::connect(&ws_url(&Self::base(), code))))
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Drop for HttpEndpoint {
+    fn drop(&mut self) {
+        if self.request != 0 {
+            web::cancel_create(self.request);
+        }
     }
 }
 
@@ -192,23 +207,40 @@ mod web {
     // The result waits in a page global until Rust polls it: "" pending, "ok:<body>", or an
     // error text.
     #[wasm_bindgen(inline_js = r#"
-let created = '';
+const allocations = new Map();
+let serial = 0;
 export function origin() { return window.location.origin; }
-export function create(url) {
-  created = '';
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 8000);
-  fetch(url, { method: 'POST', signal: ctl.signal })
-    .then(async (r) => { const t = await r.text(); created = r.status === 201 ? 'ok:' + t : 'http ' + r.status; })
-    .catch((e) => { created = 'fetch failed: ' + e; })
-    .finally(() => clearTimeout(timer));
+export function cancel_create(id) {
+  const current = allocations.get(id);
+  if (current) {
+    allocations.delete(id);
+    current.ctl.abort();
+  }
 }
-export function take_create() { const r = created; created = ''; return r; }
+export function create(url) {
+  do { serial = (serial + 1) >>> 0; } while (!serial || allocations.has(serial));
+  const id = serial;
+  const entry = { ctl: new AbortController(), result: '' };
+  allocations.set(id, entry);
+  const timer = setTimeout(() => entry.ctl.abort(), 8000);
+  fetch(url, { method: 'POST', signal: entry.ctl.signal })
+    .then(async (r) => { entry.result = r.status === 201 ? 'ok:' + await r.text() : 'http ' + r.status; })
+    .catch(() => { entry.result = 'fetch failed'; })
+    .finally(() => clearTimeout(timer));
+  return id;
+}
+export function take_create(id) {
+  const entry = allocations.get(id);
+  if (!entry || !entry.result) return '';
+  allocations.delete(id);
+  return entry.result;
+}
 "#)]
     extern "C" {
         pub fn origin() -> String;
-        pub fn create(url: &str);
-        pub fn take_create() -> String;
+        pub fn create(url: &str) -> u32;
+        pub fn take_create(id: u32) -> String;
+        pub fn cancel_create(id: u32);
     }
 }
 

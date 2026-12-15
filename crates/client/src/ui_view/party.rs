@@ -493,7 +493,11 @@ fn spawn_solo_party_body(
     ))
     .with_children(|sec| {
         sec.spawn((
-            Text::new("JOIN BY CODE OR INVITE LINK"),
+            Text::new(if compact {
+                "Party shares your name, equipped book and saved look."
+            } else {
+                "People in the Lab and Practice see your name, equipped book and saved outfit."
+            }),
             t.body_font_px(11.0),
             TextColor(t.ash),
         ));

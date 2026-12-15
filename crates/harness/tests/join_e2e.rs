@@ -242,26 +242,24 @@ fn bot_vs_bot_through_two_relays_and_the_dev_proxy() {
         .unwrap();
     assert_eq!(missing.status.code(), Some(1));
 
-    // Direct proof of fly-replay in the relays' stdout logs, with no tokens or player names.
+    // Verify that the relay took both routes without retaining the invite.
     let log_a = std::fs::read_to_string(dir.join("relay-m-a.log")).unwrap();
     let log_b = std::fs::read_to_string(dir.join("relay-m-b.log")).unwrap();
     let combined = format!("{log_a}\n{log_b}");
-    assert!(
-        combined.contains(&format!("room={room} outcome=replayed target=")),
-        "expected fly-replay log in relay logs:\n--- m-a ---\n{log_a}\n--- m-b ---\n{log_b}"
-    );
-    assert!(
-        combined.contains(&format!("room={room} outcome=welcomed via=fly-replay")),
-        "expected welcomed via=fly-replay in relay logs:\n--- m-a ---\n{log_a}\n--- m-b ---\n{log_b}"
-    );
-    assert!(
-        combined.contains("room=ZZZZZZ outcome=not_found"),
-        "expected not_found log in relay logs:\n--- m-a ---\n{log_a}\n--- m-b ---\n{log_b}"
-    );
-    for forbidden in [token.as_str(), "Host", "Easy Bot", "Tactical Bot"] {
+    assert!(combined.contains("outcome=replayed target="));
+    assert!(combined.contains("outcome=welcomed via=fly-replay"));
+    assert!(combined.contains("outcome=not_found"));
+    for forbidden in [
+        room.as_str(),
+        "ZZZZZZ",
+        token.as_str(),
+        "Host",
+        "Easy Bot",
+        "Tactical Bot",
+    ] {
         assert!(
             !combined.contains(forbidden),
-            "relay log leaked {forbidden:?}:\n{combined}"
+            "relay logs should omit join details"
         );
     }
 }

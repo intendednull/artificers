@@ -1310,8 +1310,8 @@ fn sync_artificers(
     let want_outline = cfg.fx.outline_width.clamp(1, 2);
     let want_cb = cfg.fx.colorblind.min(3);
     let settings_changed = art.outline_width != want_outline || art.colorblind != want_cb;
-    let lab = res.lab.as_deref().filter(|l| l.active());
-    let lab_generation = lab.map_or(0, |l| l.state.resets);
+    let lab = res.lab.as_deref().filter(|l| l.visible);
+    let lab_generation = lab.map_or(0, |l| l.art_revision);
     let changed_world =
         art.match_generation != actors.match_generation || art.lab_generation != lab_generation;
     if settings_changed || changed_world {
@@ -1325,7 +1325,11 @@ fn sync_artificers(
             |skins: &[Option<content::Skin>]| bake_painted(skins, &hexes, want_outline, images);
         art.lab_generation = lab_generation;
         art.painted = if let Some(lab) = lab {
-            baked(std::slice::from_ref(&lab.skin))
+            if lab.shared {
+                baked(&lab.shared_skins)
+            } else {
+                baked(std::slice::from_ref(&lab.skin))
+            }
         } else {
             crate::replay::with_skins(actors.match_generation, baked)
                 .or_else(|| {
@@ -1456,7 +1460,9 @@ fn sync_artificers(
         }
     }
 
-    let live_human_turn = if actors.match_generation > 0 {
+    let live_human_turn = if let Some(lab) = lab {
+        lab.active() && !lab.frozen()
+    } else if actors.match_generation > 0 {
         crate::play::with_net(|n| n.human_turn()).unwrap_or(false)
     } else {
         true

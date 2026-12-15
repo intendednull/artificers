@@ -810,7 +810,7 @@ impl UiModel {
                 spellbook: chosen,
             }));
         } else if matches!(self.return_to, Screen::Match { sandbox: true }) {
-            out.extend(self.refresh_sandbox_book(chosen));
+            out.extend(self.refresh_sandbox_book(self.lab_book().clone()));
         }
         out.extend(self.leave_editor());
         out

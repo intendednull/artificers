@@ -347,7 +347,7 @@ pub(crate) fn read_input(
     {
         input.wand = w;
     }
-    let live_human_turn = if actors.match_generation > 0 {
+    let live_human_turn = if !in_lab && actors.match_generation > 0 {
         crate::play::with_net(|n| n.human_turn()).unwrap_or(false)
     } else {
         true

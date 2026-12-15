@@ -1,6 +1,7 @@
 //! A local, walkable workshop on the regular Sandbox simulation. Interactions
 //! live in the UI, so a shortcut still works if a device loses the world pass.
 mod art;
+pub(crate) mod shared;
 
 use crate::game::{Actors, GameSet, SimClock};
 use crate::scene::{GameData, Scene, WorldSource};
@@ -157,6 +158,7 @@ fn sandbox(
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Status {
+    pub connection: crate::workshop::State,
     pub active: bool,
     pub lab_loaded: bool,
     pub nearest: Option<&'static str>,
@@ -178,6 +180,7 @@ impl Status {
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     pub fn report(&self) -> serde_json::Value {
         serde_json::json!({
+            "shared":shared::report(),
             "active":self.active,"lab_loaded":self.lab_loaded,
             "nearest_station":self.nearest,"player_pos":self.feet,
             "moved_from_spawn":self.moved,"dummy_alive":self.dummy,
@@ -192,6 +195,9 @@ pub struct Lab {
     level: content::LevelData,
     last_request: u64,
     pub skin: Option<content::Skin>,
+    pub shared: bool,
+    pub shared_skins: Vec<Option<content::Skin>>,
+    pub art_revision: u64,
     skin_doc: Option<ui::docs::SkinDoc>,
     dummy_wait: u32,
     frozen: bool,
@@ -249,6 +255,7 @@ impl Lab {
                     Ok(next) => {
                         *source = next;
                         self.skin = skin.match_skin();
+                        self.art_revision = self.art_revision.wrapping_add(1);
                         self.skin_doc = Some(skin.clone());
                         self.state.lab_loaded = true;
                         self.visible = true;
@@ -314,6 +321,9 @@ impl Plugin for LabPlugin {
             level,
             state: default(),
             skin: None,
+            shared: false,
+            shared_skins: Vec::new(),
+            art_revision: 0,
             skin_doc: None,
             last_request: 0,
             dummy_wait: 0,
@@ -432,7 +442,12 @@ fn present(
         }
     }
     if lab.active() && lab.visible {
-        let player = actors.artificers.iter().find(|w| w.seat == Some(SeatId(0)));
+        let me = if lab.shared {
+            actors.local_seat
+        } else {
+            Some(SeatId(0))
+        };
+        let player = me.and_then(|seat| actors.artificers.iter().find(|w| w.seat == Some(seat)));
         lab.state.feet = player.map(|w| (w.pos.x, w.pos.y + 6));
         lab.state.nearest = player.and_then(|w| nearest(w.pos.x, w.pos.y)).map(|s| s.id);
         lab.state.dummy = actors

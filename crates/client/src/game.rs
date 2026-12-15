@@ -312,10 +312,16 @@ fn tick_world(
     let dt = time.delta_secs();
     clock.hold = (clock.hold - dt).max(0.0);
     clock.frame_ticks.clear();
-    if let Some(lab) = lab.as_deref_mut() {
-        lab.prepare(&data, &mut source, &mut input);
-    }
-    if follow_match(&cfg, &data, clock, &mut source, &mut cues)
+    let shared = lab.as_deref_mut().is_some_and(|lab| {
+        if lab.shared_frame(&data, &mut source, &mut input, clock) {
+            true
+        } else {
+            lab.prepare(&data, &mut source, &mut input);
+            false
+        }
+    });
+    if shared
+        || follow_match(&cfg, &data, clock, &mut source, &mut cues)
         || lab.as_deref().is_some_and(crate::hub::Lab::frozen)
         || (lab.as_deref().is_some_and(|l| !l.active())
             && matches!(&*source, WorldSource::Sim { .. }))

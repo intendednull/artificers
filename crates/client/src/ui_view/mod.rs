@@ -374,7 +374,8 @@ fn sync(
             });
             let _ = write!(
                 key,
-                "|lab:{:?}:{}:{}x{}:{}",
+                "|lab:{:?}:{:?}:{}:{}x{}:{}",
+                c.hub.connection,
                 c.hub.nearest,
                 c.hub.moved,
                 window.width(),

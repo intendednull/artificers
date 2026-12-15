@@ -40,6 +40,7 @@ mod shell;
 mod sprite_fix;
 mod sprites;
 mod ui_view;
+mod workshop;
 mod world_render;
 
 use bevy::prelude::*;

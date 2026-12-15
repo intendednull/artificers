@@ -95,7 +95,7 @@ impl UiModel {
     }
 
     pub(super) fn start_sandbox(&mut self) -> Vec<UiEffect> {
-        let book = self.active_book();
+        let book = self.lab_book().clone();
         let effects = self.sandbox_start_effects(book, true);
         if effects.is_empty() {
             return effects;

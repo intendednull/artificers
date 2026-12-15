@@ -32,6 +32,13 @@ use ui::{PartyOp, PartyUiEvent, UiAction};
 use crate::play::Mode;
 use crate::relay_link::AnyTransport;
 
+#[cfg(target_arch = "wasm32")]
+fn workshop_visibility(hidden: bool, timestamp: f64) {
+    let now = timestamp.max(0.) as u64;
+    crate::hub::shared::visibility(hidden, now);
+    crate::play::practice::visibility(hidden, now);
+}
+
 /// Browser lifecycle signals for the party and its shared Lab and Practice sessions.
 /// The ordinary match transport has an independent lifetime.
 pub(crate) fn is_hidden() -> bool {
@@ -194,6 +201,75 @@ pub trait PartyEndpoint {
 thread_local! {
     static PARTY_ENDPOINT: RefCell<Option<Box<dyn PartyEndpoint>>> = const { RefCell::new(None) };
     static PARTY: RefCell<PartyRuntime> = RefCell::new(PartyRuntime::new());
+}
+
+/// Identity and announcement known to the authenticated party socket. No
+/// bearer credentials or private invite material cross into a room command.
+#[derive(Clone)]
+pub(crate) struct WorkshopTicket {
+    party: PartyCode,
+    member: proto::MemberId,
+    pub kind: ActivityKind,
+    pub name: String,
+    pub slot: Option<proto::RoomCode>,
+}
+
+impl WorkshopTicket {
+    fn read(s: &PartySession<AnyTransport>, kind: ActivityKind) -> Option<Self> {
+        if !matches!(s.state(), PartySessionState::Connected) || s.draining() {
+            return None;
+        }
+        let p = s.party()?;
+        let member = s.member_id()?;
+        let me = p.members.iter().find(|m| m.id == member && m.online)?;
+        let slot = match kind {
+            ActivityKind::Lab => &p.lab,
+            ActivityKind::Practice => &p.practice,
+            ActivityKind::Game => return None,
+        };
+        Some(Self {
+            party: p.code.clone(),
+            member,
+            kind,
+            name: me.name.clone(),
+            slot: slot.clone(),
+        })
+    }
+
+    pub fn current(kind: ActivityKind) -> Option<Self> {
+        if is_suspended() {
+            return None;
+        }
+        PARTY.with(|p| Self::read(p.borrow().session.as_ref()?, kind))
+    }
+
+    pub fn same_member(&self, other: &Self) -> bool {
+        self.party == other.party && self.member == other.member && self.kind == other.kind
+    }
+
+    /// Compare with the latest membership *again* at the point of publishing.
+    /// A late HTTP / websocket result never replaces another party's room.
+    pub fn announce(&self, room: proto::RoomCode) -> bool {
+        PARTY.with(|p| {
+            let mut p = p.borrow_mut();
+            let Some(s) = p.session.as_mut() else {
+                return false;
+            };
+            if is_suspended()
+                || is_hidden()
+                || !Self::read(s, self.kind)
+                    .is_some_and(|live| self.same_member(&live) && live.slot == self.slot)
+            {
+                return false;
+            }
+            s.announce_activity(self.kind, room, self.slot.clone())
+                .is_ok()
+        })
+    }
+}
+
+pub(crate) fn wall_ms() -> u64 {
+    web::now_ms()
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -1022,6 +1098,7 @@ mod web {
 
     pub fn init() {
         let on_hidden = Closure::<dyn FnMut(f64) -> bool>::new(|ts: f64| {
+            super::workshop_visibility(true, ts);
             PARTY
                 .try_with(|p| {
                     p.try_borrow_mut()
@@ -1031,6 +1108,7 @@ mod web {
                 .unwrap_or(false)
         });
         let on_visible = Closure::<dyn FnMut(f64)>::new(|ts: f64| {
+            super::workshop_visibility(false, ts);
             let _ = PARTY.try_with(|p| {
                 if let Ok(mut p) = p.try_borrow_mut() {
                     p.on_visible(ts.max(0.0) as u64);
@@ -1038,6 +1116,7 @@ mod web {
             });
         });
         let on_timer_tick = Closure::<dyn FnMut(f64) -> bool>::new(|ts: f64| {
+            super::workshop_visibility(party_is_hidden(), ts);
             PARTY
                 .try_with(|p| {
                     p.try_borrow_mut()
@@ -1047,6 +1126,8 @@ mod web {
                 .unwrap_or(true)
         });
         let on_page_hide = Closure::<dyn FnMut(f64)>::new(|ts: f64| {
+            crate::hub::shared::disconnect();
+            crate::play::practice::disconnect();
             let _ = PARTY.try_with(|p| {
                 if let Ok(mut p) = p.try_borrow_mut() {
                     p.on_pagehide(ts.max(0.0) as u64);

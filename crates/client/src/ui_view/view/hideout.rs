@@ -269,6 +269,22 @@ fn party(
             }
             plate(p, ctx, snap, BTN_PARTY_COPY_LINK, live, "Copy invite");
         });
+    let status = ctx.hub.connection.label();
+    if !status.is_empty() {
+        stage.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                right: Val::Px(if compact { 10. } else { 31. }),
+                top: Val::Px(y + if compact { 49. } else { 58. }),
+                padding: UiRect::axes(Val::Px(6.), Val::Px(2.)),
+                ..default()
+            },
+            Text::new(status),
+            t.body_font_px(if compact { 11. } else { 14. }),
+            TextColor(t.cyan),
+            BackgroundColor(t.void.with_alpha(0.84)),
+        ));
+    }
     if follow {
         let list: Vec<_> = snap
             .nodes

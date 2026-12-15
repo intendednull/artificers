@@ -23,6 +23,8 @@
 //! The stub services are still selectable (`Mode::Stub`): the browser walker resets to them for
 //! the scripted suites A–F, and to `Mode::Real` for the real-match suite.
 
+pub(crate) mod practice;
+
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -63,7 +65,7 @@ use ui::{
 pub(crate) struct SavedSkin(Arc<Mutex<Option<content::Skin>>>);
 
 impl SavedSkin {
-    fn get(&self) -> Option<content::Skin> {
+    pub(crate) fn get(&self) -> Option<content::Skin> {
         self.0.lock().ok()?.clone()
     }
 }
@@ -216,7 +218,7 @@ const ROOM: &str = "LOCAL";
 
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
-fn next_generation() -> u64 {
+pub(crate) fn next_generation() -> u64 {
     NEXT_GENERATION.fetch_add(1, Ordering::Relaxed)
 }
 
@@ -718,6 +720,7 @@ enum Link {
 
 /// Real-time Trial Lab sandbox runtime (zero network, no turns, instant respawn & reset).
 struct SandboxRuntime {
+    shared: practice::Shared,
     init: MatchInit,
     sim: Sim,
     no_cooldowns: bool,
@@ -1145,6 +1148,7 @@ impl Net {
             leaving_concede: None,
         });
         net.sandbox = Some(SandboxRuntime {
+            shared: practice::Shared::default(),
             init,
             sim,
             no_cooldowns: true,
@@ -1209,8 +1213,12 @@ impl Net {
                 if let Some(sb) = &mut self.sandbox {
                     sb.no_cooldowns = on;
                     sb.cooldown_reset_ms = None;
-                    sb.queue
-                        .push_back(Act::Sandbox(sim::SandboxOp::NoCooldowns(on)));
+                    if let Some(session) = sb.shared.world.session_mut().filter(|s| s.is_ready()) {
+                        session.set_no_cooldowns(on);
+                    } else {
+                        sb.queue
+                            .push_back(Act::Sandbox(sim::SandboxOp::NoCooldowns(on)));
+                    }
                 }
             }
             UiSandboxOp::PaintMaterial(mat) => {
@@ -1220,19 +1228,10 @@ impl Net {
             }
             UiSandboxOp::SpawnDummy => {
                 if let Some(sb) = &mut self.sandbox {
-                    let (w, h) = sb.sim.size();
+                    let (w, h) = sb.live_sim().size();
                     let seq = sb.dummy_seq;
                     sb.dummy_seq = sb.dummy_seq.wrapping_add(1);
-                    let (bx, by) = sb
-                        .init
-                        .level
-                        .spawns
-                        .get(
-                            1 + (seq as usize
-                                % sb.init.level.spawns.len().saturating_sub(1).max(1)),
-                        )
-                        .copied()
-                        .unwrap_or((w / 2, h / 2));
+                    let (bx, by) = sb.spawn(seq).unwrap_or((w / 2, h / 2));
                     let jitter: i32 = match seq % 3 {
                         0 => 0,
                         1 => -18,
@@ -1246,7 +1245,24 @@ impl Net {
                 }
             }
             UiSandboxOp::Reset => {
-                self.reset_sandbox_sim(Some("Terrain Reset"));
+                if let Some(world) = self
+                    .sandbox
+                    .as_mut()
+                    .and_then(|s| s.shared.world.session_mut())
+                    .filter(|s| s.is_ready())
+                {
+                    let sent = world.reset();
+                    self.show_callout(
+                        if sent {
+                            "Requested arena reset"
+                        } else {
+                            "Wait before resetting"
+                        },
+                        1000,
+                    );
+                } else {
+                    self.reset_sandbox_sim(Some("Terrain Reset"));
+                }
             }
         }
     }
@@ -1258,7 +1274,7 @@ impl Net {
         if cells.is_empty() {
             return;
         }
-        let (w, h) = sb.sim.size();
+        let (w, h) = sb.live_sim().size();
         // `hud.rs::world_paint` expands each painted point into a 5x5 block (25 cells).
         // For a single click (<= 25 cells), queue one crisp brush stamp at the center so it lands
         // on the very next tick; for a drag path, spatially subsample stamps >= 4 px apart.
@@ -1844,8 +1860,12 @@ impl Net {
     /// The local human seat this client currently speaks for: the active seat when it is one of
     /// our owned human seats (hot-seat), else our first owned human seat (`None` for spectators).
     pub fn local_human_seat(&self) -> Option<SeatId> {
-        if self.sandbox.is_some() {
-            return Some(SeatId(0));
+        if let Some(sb) = &self.sandbox {
+            return if sb.shared.world.active() {
+                sb.shared.world.seat()
+            } else {
+                Some(SeatId(0))
+            };
         }
         let m = self.m.as_ref()?;
         let is_local_human = |s: SeatId| {
@@ -1873,7 +1893,7 @@ impl Net {
     /// historical catch-up ticks so local input and wand tracking stay suppressed until live.
     pub fn human_turn(&self) -> bool {
         if self.sandbox.is_some() {
-            return true;
+            return self.local_human_seat().is_some();
         }
         if self.catching_up() {
             return false;
@@ -1886,7 +1906,7 @@ impl Net {
     pub fn sim(&self) -> Option<&Sim> {
         self.sandbox
             .as_ref()
-            .map(|s| &s.sim)
+            .map(SandboxRuntime::live_sim)
             .or_else(|| self.session.lockstep().map(|l| &l.sim().world))
     }
 
@@ -1898,7 +1918,7 @@ impl Net {
         seat: Option<SeatId>,
     ) -> Option<()> {
         if let Some(sb) = &mut self.sandbox {
-            view.sync(&mut sb.sim, seat, false);
+            sb.sync(view, seat);
         } else {
             let room = self.session.lockstep_mut()?.sim_mut();
             let repaint = std::mem::take(&mut room.repaint);
@@ -1910,6 +1930,9 @@ impl Net {
     /// Resolved spellbooks of the current match's seats (for spell-tip and projectile colours).
     pub fn books(&self) -> Vec<sim::Spellbook> {
         if let Some(sb) = &self.sandbox {
+            if let Some(session) = sb.shared.world.session().filter(|s| s.is_ready()) {
+                return session.books().to_vec();
+            }
             return sb.init.seats.iter().map(|s| s.spellbook.clone()).collect();
         }
         self.init
@@ -1952,6 +1975,11 @@ impl Net {
         }
         if self.m.is_none() || self.m.as_ref().is_some_and(|m| m.over_sent) {
             self.pump();
+            return;
+        }
+        // A shared Practice keeps simulating behind an editor. The player
+        // steps out, while everyone else can still move and cast.
+        if self.sandbox.is_some() && self.shared_practice_step(human) {
             return;
         }
         // Only a room in this tab can hold still; a remote match runs on the room's clock.
@@ -2221,7 +2249,7 @@ impl Net {
 
     fn facts(&self, human: &HumanFrame) -> Option<HudFacts> {
         let sim = self.sim()?;
-        let t = sim.turn();
+        let t = self.practice_turn(sim);
         let finished = self.finished();
         let artificers = sim.artificers();
         let active = t
@@ -2487,13 +2515,15 @@ impl Net {
             let l = self.session.lobby();
             return json!({"running": false, "lobby": l.map(|l| l.seats.len())});
         };
-        let t = sim.turn();
+        let t = self.practice_turn(sim);
         let m = self.m.as_ref();
         let seat = t.active_seat;
         let driver = seat.and_then(|s| {
             let m = m?;
             let i = usize::from(s.0);
-            Some(if !m.local.contains(&s) {
+            Some(if self.sandbox.is_some() {
+                "human"
+            } else if !m.local.contains(&s) {
                 "remote"
             } else if m.llm[i].is_some() {
                 "llm"
@@ -2504,7 +2534,11 @@ impl Net {
             })
         });
         let reports = seat
-            .and_then(|s| m.map(|m| m.ctls[usize::from(s.0)].reports().to_vec()))
+            .and_then(|s| {
+                m?.ctls
+                    .get(usize::from(s.0))
+                    .map(|ctl| ctl.reports().to_vec())
+            })
             .unwrap_or_default();
         let level_hash = self.session.lobby().and_then(|l| l.level);
         let level_title = level_hash
@@ -2549,7 +2583,7 @@ impl Net {
             "no_cooldowns": self.sandbox.as_ref().map(|s| s.no_cooldowns),
             "paint_ops": self.sandbox.as_ref().map(|s| s.paint_ops),
             "paint_mat_cells": self.sandbox.as_ref().map(|s| {
-                s.sim.cells().iter().filter(|c| c.mat == s.paint_mat).count()
+                s.live_sim().cells().iter().filter(|c| c.mat == s.paint_mat).count()
             }),
             "player_alive": player_alive,
             "tick": sim.tick_count(),
@@ -3773,8 +3807,18 @@ impl SimService for ClientSim {
             self.stub.start_sandbox();
             return;
         }
+        if with_net(|n| {
+            n.sandbox
+                .as_mut()
+                .is_some_and(|sb| sb.apply_save(start, self.saved_skin.get().as_ref()))
+        })
+        .unwrap_or(false)
+        {
+            return;
+        }
         match Net::open_sandbox(start, blobs) {
             Ok(mut net) => {
+                net.saved_skin = self.saved_skin.clone();
                 net.skins = vec![self.saved_skin.get()];
                 NET.with(|n| *n.borrow_mut() = Some(net));
                 self.real = true;
@@ -3810,7 +3854,9 @@ impl SimService for ClientSim {
                 return;
             }
             if let Some(sb) = &mut n.sandbox {
-                sb.queue.push_back(act);
+                if sb.queue.len() < proto::MAX_SEAT_QUEUE_TICKS {
+                    sb.queue.push_back(act);
+                }
             } else if let Some(m) = &mut n.m {
                 m.pending = Some(act);
             }

@@ -1332,6 +1332,10 @@ impl PartyCore {
         let new_code = derive_party_code(&new_secret);
         self.cfg.secret = new_secret.clone();
         self.cfg.code = new_code.clone();
+        // Open sessions admit players by room code. Retire both hangouts
+        // along with the invitation, preserving any separate match in play.
+        self.lab = None;
+        self.practice = None;
 
         self.retired_codes.retain(|c| *c != new_code);
         if !self.retired_codes.contains(&old_code) {
@@ -1672,6 +1676,9 @@ mod tests {
             )]
         );
 
+        p.lab = Some(RoomCode("ABCDEF".into()));
+        p.practice = Some(RoomCode("UVWXYZ".into()));
+        p.game = Some(RoomCode("GAMESX".into()));
         // Leader kicks Target.
         let outs = p.handle(50, ConnId(1), PartyClientMsg::Kick(m2), fresh(77));
         let new_code = p.code().clone();
@@ -1713,6 +1720,8 @@ mod tests {
         assert_eq!(ftok, t3);
         assert_eq!(fsec, new_secret);
         assert_eq!(fst.code, new_code);
+        assert_eq!((fst.lab, fst.practice), (None, None));
+        assert_eq!(fst.game, Some(RoomCode("GAMESX".into())));
 
         // H1: Kicked member attempting to rejoin/revive on the RETIRED old_code (with old token,
         // old secret, or neither) is ALWAYS refused with PartyNotFound!
