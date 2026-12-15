@@ -1474,11 +1474,11 @@ impl Sim {
                 }
                 let (xx, yy) = (xx as u16, yy as u16);
                 let c = self.state.cells[self.idx(xx, yy)];
-                let info = self.info(c.mat);
                 if d2 <= r2 {
                     if c.mat == MatId::AIR {
                         continue;
                     }
+                    let info = self.info(c.mat);
                     if info.phase == Phase::Liquid && !info.explosive {
                         if info.burn.is_some() {
                             let rr = cell_rng(key, xx, yy);
@@ -1531,19 +1531,20 @@ impl Sim {
                     };
                     let fresh = self.new_cell(mat, rr);
                     self.put(xx, yy, fresh);
-                } else {
-                    let rr = cell_rng(key, xx, yy);
-                    if c.mat == MatId::AIR {
-                        if let Some((mat, one_in)) = b.halo_spawn
-                            && one_in >= 1
-                            && ((rr >> 48) & 0xFFFF).is_multiple_of(u64::from(one_in))
-                        {
+                } else if c.mat == MatId::AIR {
+                    if let Some((mat, one_in)) = b.halo_spawn
+                        && one_in >= 1
+                    {
+                        let rr = cell_rng(key, xx, yy);
+                        if ((rr >> 48) & 0xFFFF).is_multiple_of(u64::from(one_in)) {
                             let fresh = self.new_cell(mat, rr);
                             self.put(xx, yy, fresh);
                         }
-                    } else if b.ignite_pct > 0
-                        && ((rr >> 32) & 0xFFFF) * 100 < u64::from(b.ignite_pct) * 65_536
-                    {
+                    }
+                } else if b.ignite_pct > 0 {
+                    let rr = cell_rng(key, xx, yy);
+                    if ((rr >> 32) & 0xFFFF) * 100 < u64::from(b.ignite_pct) * 65_536 {
+                        let info = self.info(c.mat);
                         if info.explosive {
                             if ((rr >> 10) & 1) == 0
                                 && let Some(chain) = t.flags.chain_blast

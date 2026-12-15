@@ -74,6 +74,7 @@ panic = "abort"
 strip = true
 
 [profile.web.package.sim]
+opt-level = 3
 overflow-checks = true
 
 # Native desktop release: `cargo build -p client --profile dist` (native-spec §7).
