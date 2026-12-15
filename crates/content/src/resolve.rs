@@ -38,8 +38,9 @@ pub enum ResolveError {
     InvalidLevel(Vec<LevelRule>),
     /// The level has a material id that is not in `tables`.
     UnknownMaterial(u8),
-    /// Seat count outside 1..=6, a seat with 0 artificers, more than `Sim::MAX_ARTIFICERS` artificers,
-    /// or more artificers than spawns.
+    /// An open session must use Sandbox mode and a supported map size.
+    InvalidOpenSession,
+    /// Invalid seat or artificer count, or more artificers than spawns.
     BadSeats,
     /// `tables.default_spellbook` itself is invalid (a content bug, caught at compile time).
     BadDefaultSpellbook,
@@ -61,6 +62,25 @@ pub fn resolve(
     blobs: &Blobs,
     tables: &Tables,
 ) -> Result<MatchInit, ResolveError> {
+    resolve_start(start, blobs, tables, false)
+}
+
+/// An epoch can restart while all players are spectating. Only this start path accepts
+/// zero seats. Each occupied slot in an open Sandbox has one Artificer.
+pub fn resolve_open_sandbox(
+    start: &MatchStart,
+    blobs: &Blobs,
+    tables: &Tables,
+) -> Result<MatchInit, ResolveError> {
+    resolve_start(start, blobs, tables, true)
+}
+
+fn resolve_start(
+    start: &MatchStart,
+    blobs: &Blobs,
+    tables: &Tables,
+    open: bool,
+) -> Result<MatchInit, ResolveError> {
     let Some(blob) = blobs.get(&start.level) else {
         return Err(ResolveError::MissingBlob(start.level));
     };
@@ -68,6 +88,9 @@ pub fn resolve(
         return Err(ResolveError::HashMismatch(start.level));
     }
     let level = LevelData::from_blob(blob).map_err(ResolveError::CorruptLevel)?;
+    if open && (start.config.mode != sim::MatchMode::Sandbox || !level.fits_open_session()) {
+        return Err(ResolveError::InvalidOpenSession);
+    }
     if let Some(m) = level.cells.iter().find(|m| tables.mat(**m).is_none()) {
         return Err(ResolveError::UnknownMaterial(m.0));
     }
@@ -77,9 +100,12 @@ pub fn resolve(
     }
 
     let artificers: u32 = start.seats.iter().map(|s| u32::from(s.artificers)).sum();
-    if start.seats.is_empty()
+    if (!open && start.seats.is_empty())
         || start.seats.len() > MAX_SEATS
-        || start.seats.iter().any(|s| s.artificers == 0)
+        || start
+            .seats
+            .iter()
+            .any(|s| s.artificers == 0 || (open && s.artificers != 1))
         || artificers > u32::from(Sim::MAX_ARTIFICERS)
         || artificers as usize > level.meta.spawns.len()
     {
@@ -173,4 +199,82 @@ pub fn local_start(
         },
         blobs,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{builtin, compile, load};
+    use sim::MatchMode;
+    use std::sync::Arc;
+
+    #[test]
+    fn open_epochs_accept_zero_to_six_players_and_keep_normal_start_rules() {
+        let tables = Arc::new(compile(&load(&builtin::files()).unwrap()).unwrap());
+        let (_, png) = builtin::LEVELS
+            .iter()
+            .find(|(id, _)| *id == "powder_mill")
+            .unwrap();
+        let mut level = LevelData::from_png(png).unwrap();
+        let cfg = MatchConfig {
+            mode: MatchMode::Sandbox,
+            ..MatchConfig::duel()
+        };
+        let (mut start, blobs) = local_start(44, cfg.clone(), &level, &[]).unwrap();
+        assert_eq!(
+            resolve(&start, &blobs, &tables),
+            Err(ResolveError::BadSeats)
+        );
+        let player = SeatStart {
+            team: TeamId(0),
+            artificers: 1,
+            spellbook: tables.default_spellbook.clone(),
+            tombstone: TombstoneMask::SOLID,
+            skin: None,
+        };
+        for n in 0..=MAX_SEATS {
+            let init = resolve_open_sandbox(&start, &blobs, &tables).unwrap();
+            let sim = Sim::new_open_sandbox(tables.clone(), &init).unwrap();
+            assert_eq!(sim.artificers().len(), n);
+            if n > 0 {
+                assert_eq!(resolve(&start, &blobs, &tables).unwrap(), init);
+            }
+            start.seats.push(player.clone());
+        }
+        assert_eq!(
+            resolve_open_sandbox(&start, &blobs, &tables),
+            Err(ResolveError::BadSeats)
+        );
+        start.seats.truncate(1);
+        start.seats[0].artificers = 2;
+        assert_eq!(
+            resolve_open_sandbox(&start, &blobs, &tables),
+            Err(ResolveError::BadSeats)
+        );
+        start.seats[0].artificers = 1;
+        start.config.mode = MatchMode::Duel;
+        assert_eq!(
+            resolve_open_sandbox(&start, &blobs, &tables),
+            Err(ResolveError::InvalidOpenSession)
+        );
+        start.config = cfg;
+        start.seats[0].spellbook.spells[0].0.clear();
+        let init = resolve_open_sandbox(&start, &blobs, &tables).unwrap();
+        assert_eq!(init.seats[0].spellbook, tables.default_spellbook);
+        assert_eq!(
+            resolve_open_sandbox(&start, &Blobs::new(), &tables),
+            Err(ResolveError::MissingBlob(start.level))
+        );
+        (level.w, level.h) = crate::MAP_SIZE_LARGE;
+        level
+            .cells
+            .resize(usize::from(level.w) * usize::from(level.h), sim::MatId::AIR);
+        let bytes = level.to_blob().unwrap();
+        start.level = BlobHash::of(&bytes);
+        let blobs = Blobs::from([(start.level, bytes)]);
+        assert_eq!(
+            resolve_open_sandbox(&start, &blobs, &tables),
+            Err(ResolveError::InvalidOpenSession)
+        );
+    }
 }
