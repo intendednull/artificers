@@ -22,6 +22,7 @@ import { readFile, mkdtemp, writeFile, readdir } from 'node:fs/promises';
 import { join, extname, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { acceptWelcome } from './welcome-e2e.mjs';
 
 const args = Object.fromEntries(
   process.argv.slice(2).reduce((acc, a, i, all) => {
@@ -123,6 +124,25 @@ listeners.push((msg) => {
 const url = `http://127.0.0.1:${port}/index.html?${args.query ?? ''}`;
 console.log(`web-bench: ${chrome.split('/').slice(-3).join('/')} ${args.gpu ? 'host GPU' : 'SwiftShader'} ${w}x${h} ${url}`);
 await send('Page.navigate', { url }, sessionId);
+
+// Timed actions and in-page gameplay scripts expect an interactive Lab.
+// Leave raw startup screenshots and non-interactive renderer benchmarks alone.
+const query = new URL(url).searchParams;
+if ((args.actions || args.script) && !query.has('bench') && !query.has('headless')) {
+  const dispatch = async (method, params, sid) => {
+    const reply = await send(method, params, sid);
+    if (reply.error) throw Error('CDP failed during welcome: ' + method);
+    return reply.result;
+  };
+  await acceptWelcome({
+    send:dispatch, sid:sessionId,
+    async evaluate(expression, sid) {
+      const response = await dispatch('Runtime.evaluate', {expression, returnByValue:true}, sid);
+      if (response.exceptionDetails) throw Error('Page error during welcome');
+      return response.result.value;
+    },
+  });
+}
 
 const keyText = (code) => (code.startsWith('Key') ? code.slice(3).toLowerCase() : code.startsWith('Digit') ? code.slice(5) : code === 'Space' ? ' ' : '');
 let mouse = { x: w / 2, y: h / 2 };

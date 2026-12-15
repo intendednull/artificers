@@ -14,6 +14,7 @@
 // UI actions go through window.__brimstroke_ui.act (the browser walker covers real input).
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { acceptWelcome, assertNoWelcome } from './welcome-e2e.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -118,7 +119,11 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
         if (Date.now() - w0 > 180_000) throw new Error(`${name}: bridges never appeared`);
         await sleep(250);
       }
+      await acceptWelcome({ send, evaluate, sid:sessionId, beforeChoice: async () => {
+        if (await p.eval('window.__sockets.length')) throw Error('Relay opened before choosing a name');
+      } });
       await p.ui('cmd', { reset: { real: true } });
+      await assertNoWelcome({send, evaluate, sid:sessionId});
       return p;
     }
 
@@ -412,6 +417,11 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
           }
           log(`guest: context-lost overlay visible (button="${ovInfo.btnText}")`);
           await guest.shot('04a-context-lost-relay');
+          // Keep the real localStorage seat, but make the display name unreadable.
+          // A reconnect must never stop for onboarding during an active match.
+          await send('Page.addScriptToEvaluateOnNewDocument', {
+            source: 'Object.defineProperty(window,"indexedDB",{get(){throw Error("Storage disabled for test")}})',
+          }, guest.sid);
           await guest.eval('window.__before_reload = true');
           await clickDom(guest, '[data-qa="btn.shell.context_lost.reload"]');
           const wReload = Date.now();
@@ -425,7 +435,9 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
             if (Date.now() - wReload > 60_000) throw new Error('guest: bridges never reappeared after overlay reload');
             await sleep(150);
           }
-          await until(guest, 'auto-rejoin screen.match_hud after context-lost reload', 20, (rs) => rs.active_screen === 'screen.match_hud');
+          await assertNoWelcome({send, evaluate, sid:guest.sid});
+          await until(guest, 'auto-rejoin screen.match_hud after context-lost reload', 20, (rs) =>
+            rs.active_screen === 'screen.match_hud' && !rs.open_modals.includes('modal.welcome'));
           const wCatch = Date.now();
           for (;;) {
             checkDeadline('guest catching up after context-lost reload');

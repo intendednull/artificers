@@ -42,6 +42,8 @@ export async function replayRoundTrip({ send, ui, synced, runStep, checkLayout, 
     await ui('cmd', { reset: { real: true, relay_down: false, layout: mobile ? 'compact_touch' : 'desktop' } });
     await ui('cmd', { manual_clock: true });
     await synced();
+    assert(!(await ui('snapshot')).open_modals.includes('modal.welcome'),
+      'Switching to a temporary replay service asked for a name again');
     await click('btn.title.quick_duel');
     await wait(s => s.active_screen === 'screen.lobby_room', 'Local duel did not open');
     await click('btn.lobby.toggle_ready');

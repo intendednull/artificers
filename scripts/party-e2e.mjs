@@ -27,6 +27,7 @@
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { acceptWelcome, assertNoWelcome, countWelcomeContacts } from './welcome-e2e.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -68,6 +69,7 @@ function installAudit() {
     if (valid && !initialToken) initialToken = record.token;
     const telemetry = JSON.stringify(window.__runebreak_party ?? {});
     return {
+      contacts: window.__welcomeContacts(),
       valid: !!valid,
       sameToken: !!record && initialToken === record.token,
       empty: record === null,
@@ -110,7 +112,14 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     }
   }
 
-  async function openPage(name, navUrl, resetAfterLoad = false) {
+  async function assertBeforeChoice(p) {
+    const audit = await p.audit();
+    if (audit.contacts || !audit.empty || !audit.clean || await p.eval('!!window.__runebreak_party?.in_party')) {
+      throw Error('Party contact or membership before the player accepted the invitation');
+    }
+  }
+
+  async function openPage(name, navUrl, { reset = false, party, displayName } = {}) {
     checkDeadline(`openPage(${name})`);
     const { browserContextId } = await send('Target.createBrowserContext', {}, '');
     contexts.push(browserContextId);
@@ -119,7 +128,7 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     await send('Runtime.enable', {}, sessionId);
     await send('Page.enable', {}, sessionId);
     await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false }, sessionId);
-    await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${installAudit})()` }, sessionId);
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${countWelcomeContacts})();(${installAudit})()` }, sessionId);
     await send('Page.navigate', { url: navUrl }, sessionId);
 
     const p = {
@@ -151,8 +160,13 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
       if (Date.now() - w0 > 120_000) throw new Error(`${name}: bridge never appeared`);
       await sleep(200);
     }
-    if (resetAfterLoad) {
+    await acceptWelcome({
+      send, evaluate, sid:sessionId, party, name:displayName,
+      beforeChoice: () => assertBeforeChoice(p),
+    });
+    if (reset) {
       await p.ui('cmd', { reset: { real: true } });
+      await assertNoWelcome({send, evaluate, sid:sessionId});
     }
     return p;
   }
@@ -257,9 +271,43 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     log('visible inactivity suspended the visitor until local input resumed the same membership');
   }
 
+  async function namedInvite(visitor, leader, partyCode) {
+    // This tab already chose a name and explicitly left the previous party.
+    // Load a different path each time so Chromium creates a fresh document.
+    const nav = async (path, code = partyCode) => {
+      const url = new URL(pageUrl);
+      url.pathname = path;
+      url.hash = 'p=' + code;
+      await visitor.eval('window.__welcomeOldDocument = true');
+      await send('Page.navigate', { url:url.href }, visitor.sid);
+    };
+    const page = { send, evaluate, sid:visitor.sid };
+    await nav('/');
+    await acceptWelcome({...page, party:'returning', beforeChoice: () => assertBeforeChoice(visitor)});
+    await until(visitor, 'named invitation accepted', 15, s => s.nodes['badge.party.code']?.value === partyCode);
+    await until(leader, 'saved name arrived', 10, s => s.nodes['list.party.members']?.value?.includes('Visitor [In Hub]'));
+    // An existing membership cannot authorize a different invitation. Decline
+    // it, then check that the original trusted invitation still resumes silently.
+    const other = partyCode === 'ABCDEFGHJKMNP' ? 'ABCDEFGHJKMNQ' : 'ABCDEFGHJKMNP';
+    await nav('/index.html', other);
+    const offline = async () => {
+      if ((await visitor.audit()).contacts) throw Error('Switching party contacted a relay before consent');
+    };
+    await acceptWelcome({...page, party:'returning', decline:true, beforeChoice:offline});
+    await offline();
+    await nav('/');
+    await assertNoWelcome(page);
+    await until(visitor, 'existing party resumed silently', 15, s => s.nodes['badge.party.code']?.value === partyCode);
+    if (!(await visitor.audit()).valid) throw Error('Silent party resume lost the membership');
+    await visitor.click('btn.party.open');
+    await visitor.click('btn.party.leave');
+    await visitor.click('btn.party.close');
+    await until(leader, 'two members after returning invite test', 10, s => s.nodes['btn.party.open']?.label?.includes('(2)'));
+  }
+
   try {
     // 1. Seat 1 opens, opens Party Panel, creates a party.
-    const seat1 = await openPage('seat1', pageUrl, true);
+    const seat1 = await openPage('seat1', pageUrl, { reset:true });
     log('seat1 ready');
 
     await seat1.click('btn.party.open');
@@ -289,7 +337,7 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     // defensive URL scrubbing strips `secret` and `#p=` without consuming `secret`!
     const straySecret = 'deadbeefdeadbeefdeadbeefdeadbeef';
     const inviteUrl = `${pageUrl}?party_idle_ms=1500&secret=${straySecret}#p=${partyCode}`;
-    const seat2 = await openPage('seat2', inviteUrl, false);
+    const seat2 = await openPage('seat2', inviteUrl, { party:'fresh', displayName:'Sable' });
     log('seat2 loaded via #p=<code> invite link (with stray ?secret= for defensive scrub check)');
 
     // Verify URL-bar scrubbing via history.replaceState (both `#p=` and stray `secret`)!
@@ -308,7 +356,8 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     if (timeouts.hidden_idle_ms !== 1500 || timeouts.visible_idle_ms !== 300000) {
       throw new Error('Hidden override changed the visible idle deadline');
     }
-    await until(seat1, 'seat1 sees 2 members', 15, (s) => (s.nodes['btn.party.open']?.label ?? '').includes('(2)'));
+    await until(seat1, 'seat1 sees the chosen name', 15, s =>
+      s.nodes['btn.party.open']?.label?.includes('(2)') && s.nodes['list.party.members']?.value?.includes('Sable [In Hub]'));
     log('both seats see each other in the live 2-seat party!');
     await seat1.shot('03-party-banner-2seat');
 
@@ -375,9 +424,10 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
 
     const url = new URL(pageUrl);
     url.searchParams.set('party_visible_idle_ms', '4000');
-    const visitor = await openPage('visitor', url.href);
+    const visitor = await openPage('visitor', url.href, { displayName:'Visitor' });
     await visitPrivateRoom(visitor, seat1, seat2);
     await visibleIdle(visitor, seat1, partyCode);
+    await namedInvite(visitor, seat1, partyCode);
 
     // 5. Launch Match Together (Quick Duel in a 2-seat party launches Relay room & broadcasts SetRoom)!
     await seat1.click('btn.title.quick_duel');

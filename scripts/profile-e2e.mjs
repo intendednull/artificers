@@ -3,6 +3,7 @@
 import { mkdir, mkdtemp, readFile, readdir, unlink, rmdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { acceptWelcome, assertNoWelcome } from './welcome-e2e.mjs';
 
 export async function checkProfile({ send, evaluate, ui, synced, runStep, checkLayout, sleep,
                                      mobile, pageUrl, W, H, shotDir, current, switchTo }) {
@@ -44,20 +45,23 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     const s = (await ui('snapshot')).nodes;
     throw Error(why + ' (' + s[state]?.label + ', ' + s[help]?.label + ')');
   };
-  const ready = async () => {
+  const ready = async (temporary = false) => {
     const start = Date.now();
     while (!await evaluate('!!window.__runebreak_ui && !window.__previousProfilePage').catch(() => false)) {
       if (Date.now()-start > 60000) throw Error('Could not load another document');
       await sleep(100);
     }
+    const page = {send, evaluate, mobile, sid:current()};
+    if (temporary) await acceptWelcome({...page, name:'Temporary'});
+    else await assertNoWelcome(page);
     await ui('cmd',{manual_clock:true});
     await synced();
     await send('Page.setInterceptFileChooserDialog', {enabled:true});
   };
-  const reload = async () => {
+  const reload = async (temporary = false) => {
     await evaluate('window.__previousProfilePage = true');
     await send('Page.reload', {ignoreCache:true});
-    await ready();
+    await ready(temporary);
     await picture('reload');
   };
   const open = async () => {
@@ -183,7 +187,7 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     const deny = await send('Page.addScriptToEvaluateOnNewDocument', {
       source: 'Object.defineProperty(window,"indexedDB",{get(){throw new Error("Browser storage disabled for test")}})',
     });
-    await reload();
+    await reload(true);
     const badge='badge.title.profile_preview';
     const entry=(await nodes())[badge];
     assert(entry?.value?.includes('Session only') && entry.value.includes('Settings / Profile'), 'No early session-only warning on the title');
@@ -204,6 +208,7 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     await click('btn.craft.cancel');
     const fallback=await open();
     assert(fallback[state].label.includes('Session only'),'Missing storage-denied warning');
+    assert(fallback[name].value === 'Temporary', 'Temporary name did not survive navigation');
     assert(!fallback['btn.profile.recovery'], 'Denied storage cannot offer a fresh start');
     await picture('temporary');
     await change('Temp');
@@ -249,7 +254,7 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     // stale build to understand the future payload just to protect it.
     future.writeUInt16LE(65534,4);
     assert(await record(future,true),'Could not prepare a newer header');
-    await reload();
+    await reload(true);
     assert((await nodes())[badge]?.value?.includes('Reload to update'), 'Title does not distinguish a protected save from refused storage');
     const protectedSave=await open();
     assert(protectedSave[state].label.includes('Reload to update'), 'Newer record lacks an update prompt');
@@ -263,7 +268,7 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     assert(await record(future,false),'A stale tab overwrote the newer record');
     console.log('profile • newer version protected without losing raw download');
     assert(await record(data,true),'Could not prepare damaged record');
-    await reload();
+    await reload(true);
     const unreadable=await open();
     assert(unreadable[state].label.includes('unreadable'), 'Missing original save warning');
     await click('btn.profile.recovery');
@@ -292,7 +297,7 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     await click('btn.profile.confirm_fresh');
     await waitFor(s=>s[state]?.label.includes('reload before retrying'),'Recovery raced a changed record');
     assert(await record(updated,false),'Another tab’s update was lost during recovery');
-    await reload();
+    await reload(true);
     await open();
     await change('Clover');
     await click('btn.profile.recovery');
