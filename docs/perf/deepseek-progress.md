@@ -48,7 +48,11 @@ Branch: `perf/deepseek-sim` (PR #2, not merged). Last updated 2026-12-15.
      `--headless --bench` and browser `web-bench.mjs --query bench=1` (SwiftShader) / perf-chaos.
 2. Fresh profiles on newly covered paths + revisit phase-1 hot paths; optimize measured wins,
    especially WASM and client frame (sim+upload+render submit).
-3. Keep PR #2/docs/progress updated; full CI + ui-walk; tear down Fly resources; final report.
+3. Done: tide scenario, lockstep rollback timing, perf-render automation, explode halo
+   optimization, web-profile sim opt-level 3 (~5-7% wasm p50; release brotli 5,484,218 B /
+   5,500,000 budget), final same-host matrix (9 improvements, 3 noisy regression classifications,
+   all hashes identical), full CI + ui-walk green on final code, docs updated, PR #2 updated,
+   Fly resources torn down, final report sent.
 
 ## Current tooling notes / gotchas
 - Fly: `--json` must come before `--` on `compute exec`; long shell loops work via `compute exec`

@@ -68,6 +68,7 @@ six-seat open Sandbox (respawns, no win condition) with scripted deterministic c
 | `runes` | Six seats with crafted books covering every shipped module at least once + all six swift utilities | All deliveries/triggers/modifiers/behaviours/Ultimates, swifts, body/effect mix. |
 | `live` | Six-seat Live Trial (`MatchMode::Live`) with casts, movement/hover and swifts | Live timers, rotation, statuses, win/death paths, normal cooldowns. |
 | `alchemy` | Six-seat open Sandbox using `SandboxOp::Paint` (all 28 materials on spawns), `SpawnDummy`, casts | Alchemy Lab paint/erase, up to 16 artificers, contact statuses, effects chains. |
+| `tide` | Turn-based duel, short phases, `start_round=1` LavaTide, high HP | Rising Lava Tide row writes + turn machine over a default 60/300 run. |
 
 Default run: seed `1`, warmup `60`, ticks `300`. Map sizes: `S` 512×288, `M` 768×432, `L`
 1024×576. `--json` emits `artificers.bench.v1` with per-tick samples, pooled stats, awake chunks,
@@ -208,14 +209,22 @@ measures `MatchView::sync` (dirty-rect copy from sim to client shadow plus actor
 with one painted cell per frame. Both print medians of seven batches of 200 calls; `perf-client`
 repeats the process for variance and emits the same schema as `perf-bench` so `compare` works.
 
-Rendered frame costs (GPU/compositor/UI/audio) are not isolated by these CPU tests. Use:
+Rendered frame costs (GPU/compositor/UI/audio) are automated by `scripts/perf-render.mjs`:
 
-- Native headless: `cargo run -p client -- --headless --bench --secs 3 --no-audio` (BENCH lines
-  include `cpu_ms`, `sim_us`, `tick_us`, `pack_us`, `write_us`, `kb_per_frame`,
-  `writes_per_frame`, `dirty_chunks`).
-- Browser: `node scripts/web-bench.mjs --query 'bench=1' --until 'BENCH DONE' --timeout 240`
-  (SwiftShader unless `--gpu`), or `scripts/perf-chaos.mjs` for chaos frames and the F9 report.
-- Real devices: F9 inspector → Copy/Save report → `node scripts/perf-summary.mjs *.json`.
+```sh
+# Full flake; build the native client and/or dist/ first
+cargo build -p client && trunk build
+node scripts/perf-render.mjs run --modes native,browser --runs 3 --secs 2 \
+     --native-bin target/debug/client --dist dist --out tests/out/perf-render.json
+node scripts/perf-bench.mjs compare tests/out/render-base.json tests/out/render-new.json
+```
+
+It parses the client's `BENCH scene=... upload=... dt_ms=... dt_p95=... cpu_ms=...
+cpu_p95=... sim_us=... tick_us=... pack_us=... write_us=...` lines from native headless
+(`--headless --bench`) and browser `web-bench.mjs --query bench=1` (headless Chromium,
+SwiftShader by default), repeats them, and emits `artificers.perf.v1` timing metrics in µs.
+`scripts/perf-chaos.mjs` and the F9 inspector remain the manual chaos/real-device tools
+(`node scripts/perf-summary.mjs *.json` for collected F9 reports).
 
 ## 6. Optimization loop (what to do for each change)
 

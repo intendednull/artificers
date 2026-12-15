@@ -86,7 +86,7 @@ benchmarks (correctness is covered by CA fixtures and golden replays).
 
 | Feature | Coverage | Status |
 | :--- | :--- | :---: |
-| Sudden death LavaTide | `live` reaches it only with a long warmup (`--scene live --warmup 5400 --ticks 300` for S); default 300-tick runs stay before it | —/E |
+| Sudden death LavaTide | `tide` (turn-based short phases, start_round=1, high HP: tide rows and turn machine active in a default 60/300 run); `live` can also reach it with a long warmup | M |
 | Round limit / outcome / forfeit / remove_seat | golden replays, CI, P2P/E2E; not in tick benchmarks | G |
 | Live timers, status DoT period, contact caps, respawns | `live`, `alchemy` | E |
 | Open Sandbox dynamic seat ops: NoCooldowns, Paint, SpawnDummy | `volley`/`paint`/`dig`/`runes`/`alchemy`; `Control` is refused in open sessions | E |
@@ -99,8 +99,9 @@ benchmarks (correctness is covered by CA fixtures and golden replays).
 | Periodic `state_hash` (turn/snapshot checkpoints) | `time_net_paths` | M |
 | `Sim::snapshot` (canonical postcard) | `time_net_paths` (590,684-byte snapshot) | M |
 | `Sim::restore` validation/rebuild | `time_net_paths` | M |
+| Lockstep speculation + rollback/resimulation (real `proto::Lockstep` Forfeit mismatch → snapshot restore + log replay + respeculation) | `time_net_paths` `net rollback median` | M |
 | Golden replay trail verification, INV-2 native vs wasm | `scripts/ci.sh`, `artificers-cli replay verify` | G |
-| Lockstep speculative input/rollback, rollback on resync, donor snapshot chunk transfer, relay/P2P transport | relay/P2P/E2E tests and UI walks; no timing benchmark | G/— |
+| Lockstep rollback on resync, donor snapshot chunk transfer, relay/P2P transport | relay/P2P/E2E tests and UI walks; no timing benchmark | G/— |
 
 ## 8. Client / render / upload path
 
@@ -108,27 +109,25 @@ benchmarks (correctness is covered by CA fixtures and golden replays).
 | :--- | :--- | :---: |
 | Cell upload packing (full grid, row runs, 32×32 chunk; S/M/L) | `perf-client` `time_cell_pack` | M |
 | `MatchView::sync` sim→client shadow + dirty rects (idle/edit; S/M/L) | `perf-client` `time_match_sync` | M |
-| Native headless frame benchmark (sim ticks, pack/write, CPU frame time, dirty chunks) | `cargo run -p client -- --headless --bench --secs 3 --no-audio` (manual) | M/manual |
-| Browser rendered frames, draw calls, uniforms, WASM heap, F9 inspector | `scripts/web-bench.mjs --query 'bench=1'`, `scripts/perf-chaos.mjs`, `scripts/perf-summary.mjs` (manual/SwiftShader) | M/manual |
+| Native headless frame benchmark (sim ticks, pack/write, CPU frame time, dirty chunks) | `scripts/perf-render.mjs --modes native` (runs native client `--headless --bench`, repeated, JSON); needs a GPU driver (headless Fly Sprite has no Vulkan) | M (GPU host) |
+| Browser rendered frames, draw calls, uniforms, WASM heap, F9 inspector | `scripts/perf-render.mjs --modes browser` (wraps `web-bench.mjs --query bench=1`, repeated, JSON; verified on SwiftShader Sprite); `scripts/perf-chaos.mjs` / F9 for chaos/real-device (manual) | M (bench) / manual (chaos) |
 | UI layout, input, screens, visual parity | `scripts/ui-walk.mjs`, `cargo nextest -p client`, UI suites | G |
 | Audio synthesis/cache/music streaming | client tests, browser audio-cache script; not in timing benchmarks | G/— |
 
 ## 9. Known remaining gaps / next scenarios
 
-1. **Calamity/tide active load** — default runs do not reach LavaTide; add a `tide` scenario or
-   document the long-warmup `live` command in the timing matrix (the cell-write path is simple
-   full-width rows, lower risk than the CA/spell paths).
-2. **Lockstep rollback/speculation and donor snapshot transfer** — correctness is tested, but
-   timing of `Lockstep::advance` rollback and snapshot chunk assembly is not benchmarked. The
-   expensive parts (`Sim::snapshot`/`restore`/`state_hash`) are measured by `time_net_paths`.
-3. **Rendered browser/native frame automation** — `perf-chaos`/F9/web-bench are manual; a
-   repeatable rendered-frame matrix with fixed viewport/GPU would make client GPU regressions
-   easier to gate.
-4. **Real-device mobile** — F9 report collection is manual; no automated mobile timing.
-5. **Exact per-system breakdown inside a tick** — callgrind gives deterministic function-level
+1. **Lockstep resync and donor snapshot chunk transfer** — rollback/resimulation is measured by
+   `time_net_paths`; resync and snapshot chunk assembly/compression remain correctness-tested but
+   not timed. The expensive parts (`Sim::snapshot`/`restore`/`state_hash`) are measured.
+2. **Chaos browser runs / real-device mobile** — `scripts/perf-render.mjs` automates the client
+   BENCH scenes in native headless and browser SwiftShader; `scripts/perf-chaos.mjs` (Ultimates,
+   draw counts, F9 report) and real-device mobile F9 reports remain manual by design.
+3. **Exact per-system breakdown inside a tick** — callgrind gives deterministic function-level
    `Ir`; per-phase wall-clock timers inside `sim` are deliberately not added (integer-only,
    no clocks in `sim`). Harness could time phases only via a profiling hook if needed.
-6. **`DECAL` / tombstone rendering** — correctness covered, not a perf scenario.
+4. **`DECAL` / tombstone rendering** — correctness covered, not a perf scenario.
+5. **Browser matrix on real GPUs** — SwiftShader deltas only; `--gpu`/real-device runs remain
+   operator-driven.
 
 ## 10. How to extend
 
