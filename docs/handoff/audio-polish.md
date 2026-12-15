@@ -1,11 +1,13 @@
 # Handoff: Audio-Polish (Ambience Noise Fix, Immediate Music Start & ACE Music Attribution)
 
+> Historical record. Preview hostnames use reserved example domains.
+
 Author: Audio-Polish implementer (Gemini 4 Neon).
 Branch: `audio-polish` (branched from `music1` `a5fcce7`).
 
 ## Overview
 
-Addresses live `runebreak.fly.dev` audio feedback and ACE Music v1 Flash Community License §3
+Addresses live `preview-two.example` audio feedback and ACE Music v1 Flash Community License §3
 attribution requirements:
 
 1. **Eliminated "rushing water" background noise & verified zero procedural music overlap.**
@@ -46,12 +48,12 @@ attribution requirements:
 ### 2. Immediate Menu Music Start
 - **`web/index.html`:**
   - Inline boot prefetch fetches `music/manifest.json` and immediately begins downloading a
-    weighted-keeper `menu` `.m4a` track in parallel with WASM download (`window.__brimstroke_music_preload`).
+    weighted-keeper `menu` `.m4a` track in parallel with WASM download (`window.__artificers_music_preload`).
 - **`crates/client/src/audio.js`:**
   - Creates `AudioContext` immediately in `audio_init()` and calls `ctx.resume()` right away at
     startup so browsers allowing autoplay (returning Chrome users with media engagement) play menu
     music immediately with zero click/tap.
-  - Consumes `window.__brimstroke_music_preload` (or fetches directly as fallback) and runs
+  - Consumes `window.__artificers_music_preload` (or fetches directly as fallback) and runs
     `ctx.decodeAudioData()` immediately — even while `ctx.state === 'suspended'` — caching the
     decoded `AudioBuffer` in `preloaded` (at most 1 preloaded buffer, cleared as soon as playback
     starts or the slot changes).
@@ -61,7 +63,7 @@ attribution requirements:
     the pre-decoded `menu` track immediately with **zero delay and zero fade-from-zero**
     (`gain.setValueAtTime(1, ctx.currentTime)`). Smooth crossfades (`0.8 s` / `1.2 s`) remain for
     subsequent slot transitions and track advances.
-  - Exposes QA telemetry in `window.__brimstroke_audio.snapshot()`: `resumeAttempted`,
+  - Exposes QA telemetry in `window.__artificers_audio.snapshot()`: `resumeAttempted`,
     `preloadedSlot`, `preloadedTrack`, `immediateStarts`, `suppressedActive`, `suppressedStarted`.
 
 ### 3. ACE Music Attribution Credits
@@ -96,7 +98,7 @@ attribution requirements:
 ## Notes for PM / `Nat-2` Merge into `main`
 
 - `audio-polish` is branched from `music1` (`a5fcce7`, pre-`Nat-2`) and is deployable directly to
-  `runebreak.fly.dev`.
+  `preview-two.example`.
 - When merging `audio-polish` into `main` (which includes `Nat-2`'s native audio backend):
   1. In `crates/client/src/audio.rs` under `#[cfg(not(target_arch = "wasm32"))] mod backend`,
      wire `streamed_music_active()` to return `true` whenever `Nat-2`'s native streamed soundtrack
@@ -112,7 +114,7 @@ Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)`.
 
 1. **Full CI (`scripts/ci.sh`):**
    ```sh
-   CI_JOBS=4 CARGO_TARGET_DIR="$HOME/.cache/spellpaint-target/audio-polish" nice -n 15 nix develop --command bash -c 'scripts/ci.sh'
+   CI_JOBS=4 CARGO_TARGET_DIR="$HOME/.cache/artificers-target/audio-polish" nice -n 15 nix develop --command bash -c 'scripts/ci.sh'
    ```
    - `cargo fmt --all --check`, `check-deps: ok (10 crates)`, `check-wasm-bindgen: ok`,
      `clippy -D warnings` (workspace incl. native `client` + `net` wasm32), headless `nextest`

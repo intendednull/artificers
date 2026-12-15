@@ -1,7 +1,9 @@
 # Playtest Iteration 1 — Creative & UX Specification
 
+> Historical record. Preview hostnames use reserved example domains.
+
 **Owner:** Creative Lead (Neon)
-**Trigger:** First live human playtest on `https://brimstroke.fly.dev` (operator + friend: *"the bones are there"*, *"pretty kewl"*)
+**Trigger:** First live human playtest on `https://preview-one.example` (operator + friend: *"the bones are there"*, *"pretty kewl"*)
 **Status:** Creative lock — ready for PM commit & track dispatch *(Fable's M1/C4 contract rulings to be appended/linked by PM once received)*
 
 ## Design Principles & Sequencing (`AGENTS.md` Rule 11)

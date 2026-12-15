@@ -226,7 +226,7 @@ mod tests {
             }
             rebuild
         };
-        shell.act(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        shell.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         assert!(!sync(&shell, &mut textures));
         shell.act(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(1).unwrap()));
         assert!(sync(&shell, &mut textures));

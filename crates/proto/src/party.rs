@@ -38,7 +38,7 @@ pub const PARTY_PROTO_VERSION: u16 = 1;
 /// Handoff format version carried in [`PartyCore::export`].
 pub const PARTY_HANDOFF_VERSION: u16 = 1;
 /// Fixed magic prefix of [`PartyCore::export`] payloads.
-const PARTY_HANDOFF_MAGIC: [u8; 4] = *b"SPPH";
+const PARTY_HANDOFF_MAGIC: [u8; 4] = *b"ARPH";
 /// Header length: magic (4) + handoff version (2) + party proto version (2).
 const PARTY_HANDOFF_HEADER_LEN: usize = 8;
 
@@ -77,9 +77,9 @@ pub const PARTY_MSG_RATE: RateLimit = RateLimit {
 /// Crockford base32 alphabet (32 unambiguous ASCII symbols).
 const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /// Domain separation context for deriving a [`PartyCode`] from a [`PartySecret`].
-const CODE_DERIVE_CONTEXT: &str = "runebreak party code v1";
+const CODE_DERIVE_CONTEXT: &str = "artificers party code v1";
 /// Domain separation context for non-reversible log fingerprints of party codes.
-const LOG_ID_CONTEXT: &str = "runebreak party log id v1";
+const LOG_ID_CONTEXT: &str = "artificers party log id v1";
 
 // ---------------------------------------------------------------------------------------------
 // Identifiers & cryptographic credentials
@@ -1332,6 +1332,10 @@ impl PartyCore {
         let new_code = derive_party_code(&new_secret);
         self.cfg.secret = new_secret.clone();
         self.cfg.code = new_code.clone();
+        // Open sessions admit players by room code. Retire both hangouts
+        // along with the invitation, preserving any separate match in play.
+        self.lab = None;
+        self.practice = None;
 
         self.retired_codes.retain(|c| *c != new_code);
         if !self.retired_codes.contains(&old_code) {
@@ -1672,6 +1676,9 @@ mod tests {
             )]
         );
 
+        p.lab = Some(RoomCode("ABCDEF".into()));
+        p.practice = Some(RoomCode("UVWXYZ".into()));
+        p.game = Some(RoomCode("GAMESX".into()));
         // Leader kicks Target.
         let outs = p.handle(50, ConnId(1), PartyClientMsg::Kick(m2), fresh(77));
         let new_code = p.code().clone();
@@ -1713,6 +1720,8 @@ mod tests {
         assert_eq!(ftok, t3);
         assert_eq!(fsec, new_secret);
         assert_eq!(fst.code, new_code);
+        assert_eq!((fst.lab, fst.practice), (None, None));
+        assert_eq!(fst.game, Some(RoomCode("GAMESX".into())));
 
         // H1: Kicked member attempting to rejoin/revive on the RETIRED old_code (with old token,
         // old secret, or neither) is ALWAYS refused with PartyNotFound!

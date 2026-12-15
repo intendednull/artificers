@@ -3,6 +3,11 @@
 //!
 //! Pure, deterministic, no I/O, no wall clock: every transition is driven by `now` (ms) and
 //! host-supplied entropy. Turn-Based rooms never touch this module.
+//!
+//! Open-session snapshot timing (`hub-spec.md` §5.2): one SnapshotWanted schedules
+//! the donor's clone at the next checkpoint. With multiple voters the same id and
+//! tick are requested again only after a majority has agreed. This releases the
+//! donor's clone for upload. No compressed bytes wait for a vote on the relay.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -121,7 +126,7 @@ pub(crate) struct ActiveSnapshot {
     pub tick: u32,
     pub requested_at: u64,
     /// Stamped when `next_bundle_tick >= tick`, so `donor_begin_timeout_ms` gives the donor full
-    /// time after `tick` is actually emitted.
+    /// time after `tick` is emitted. Refresh on release after a slow vote.
     pub target_reached_at: Option<u64>,
     pub begun_at: Option<u64>,
     pub total_len: u32,
@@ -298,13 +303,14 @@ impl LivePlay {
     }
 
     /// Exact `Seq` of the first `Bundle` with `first_tick >= tick` (or `next_seq` if not closed yet).
-    /// Returns `None` if `tick` has already been evicted from the ring.
+    /// Returns `None` if `tick` has already been evicted from the ring. An open-session
+    /// donor can only reach a checkpoint once its last full bundle has been emitted.
     pub(crate) fn tail_seq_for_tick(&self, tick: u32) -> Option<Seq> {
         if tick == self.next_bundle_tick {
             return Some(self.next_seq);
         }
         if tick > self.next_bundle_tick {
-            return Some(self.next_seq);
+            return (!self.open_session).then_some(self.next_seq);
         }
         for item in &self.ring {
             if let LogEntry::Bundle { first_tick, .. } = item.entry
@@ -361,6 +367,7 @@ impl RoomCore {
                 out: false,
             });
         }
+        room.prepare_open_blobs();
         let mut live = LivePlay::new(true, 1, now, 0, start.seed);
         let entry = LogEntry::OpenStart { epoch: 1, start };
         live.ring.push_back(LiveLogItem {
@@ -499,6 +506,7 @@ impl RoomCore {
             level,
             seats,
         };
+        self.prepare_open_blobs();
         self.phase = Phase::Live(Box::new(LivePlay::new(true, 1, now, 0, seed)));
         self.append_live(0, LogEntry::OpenStart { epoch: 1, start }, out);
         self.broadcast_lobby(out);
@@ -557,6 +565,8 @@ impl RoomCore {
             ejected: false,
             bad_donor: false,
             rejected_donors: Vec::new(),
+            uploads: Vec::new(),
+            staged_skin: None,
         };
 
         match role {
@@ -637,13 +647,22 @@ impl RoomCore {
             }
         }
 
-        // Decide whether this joiner can replay from the ring or needs a donor snapshot.
-        let want_from = resume_seq.map_or(0, |s| s.saturating_add(1)).min(next_seq);
+        // Epoch resets clear the ring but keep sequence numbers increasing. A fresh
+        // open join starts at this epoch's OpenStart. A cursor ahead of the room
+        // cannot safely resume either. Treat it as a fresh join so a short epoch
+        // can use its own log without an unnecessary snapshot or restart.
+        let fresh =
+            resume_seq.is_none() || (open_session && resume_seq.is_some_and(|s| s >= next_seq));
+        let want_from = if open_session && fresh && has_start {
+            ring_first.unwrap_or(0)
+        } else {
+            resume_seq.map_or(0, |s| s.saturating_add(1)).min(next_seq)
+        };
         let in_ring = match ring_first {
             Some(first) => want_from >= first && (want_from > 0 || has_start),
             None => want_from == next_seq,
         };
-        let needs_snapshot = if resume_seq.is_some() {
+        let needs_snapshot = if !fresh {
             !in_ring
         } else {
             // Fresh join: fast-forward when under `fast_forward_max_ticks` and start is still in ring.
@@ -670,14 +689,38 @@ impl RoomCore {
                 log_from,
             },
         ));
-        let mut blob_frames = 0usize;
-        if resume_seq.is_none() || needs_snapshot {
-            let before = out.len();
+        let before = out.len();
+        if open_session {
+            // Send only what this client needs now. The map precedes OpenStart
+            // and SnapshotPending. An in-ring resume can also have missed a skin.
+            let mut sent = Vec::new();
+            if let Some(level) = self.level
+                && let Some(bytes) = self.stored_blob(level)
+            {
+                send_blob(out, from, level, bytes);
+                sent.push(level);
+            }
+            for hash in self
+                .seats
+                .iter()
+                .filter(|s| !s.out)
+                .filter_map(|s| s.s.skin)
+            {
+                if !sent.contains(&hash)
+                    && let Some(bytes) = self
+                        .stored_blob(hash)
+                        .filter(|b| b.len() <= crate::room::MAX_OPEN_SKIN_BYTES)
+                {
+                    send_blob(out, from, hash, bytes);
+                    sent.push(hash);
+                }
+            }
+        } else if resume_seq.is_none() || needs_snapshot {
             for (hash, bytes) in &self.blobs {
                 send_blob(out, from, *hash, bytes);
             }
-            blob_frames = out.len().saturating_sub(before);
         }
+        let blob_frames = out.len().saturating_sub(before);
         if needs_snapshot {
             self.enqueue_snapshot_joiner(now, from, Vec::new(), false, out);
         } else if want_from < next_seq {
@@ -1046,14 +1089,7 @@ impl RoomCore {
         self.check_live_quorum(now, lh.tick, out);
     }
 
-    fn check_live_quorum(&mut self, now: u64, tick: u32, out: &mut Vec<Out>) {
-        let (open_session, votes, checks) = match &self.phase {
-            Phase::Live(l) => match l.hash_buckets.get(&tick) {
-                Some(b) => (l.open_session, b.votes.clone(), b.checks.clone()),
-                None => return,
-            },
-            _ => return,
-        };
+    fn live_voters(&self) -> Vec<SeatToken> {
         let mut seated: Vec<SeatToken> = self
             .conns
             .iter()
@@ -1062,6 +1098,18 @@ impl RoomCore {
             .collect();
         seated.sort_by_key(|t| t.0);
         seated.dedup();
+        seated
+    }
+
+    fn check_live_quorum(&mut self, now: u64, tick: u32, out: &mut Vec<Out>) {
+        let (open_session, votes, checks) = match &self.phase {
+            Phase::Live(l) => match l.hash_buckets.get(&tick) {
+                Some(b) => (l.open_session, b.votes.clone(), b.checks.clone()),
+                None => return,
+            },
+            _ => return,
+        };
+        let seated = self.live_voters();
         let n = seated.len();
         if n == 0 {
             return;
@@ -1167,8 +1215,32 @@ impl RoomCore {
         for cid in dissent {
             self.eject_live(now, cid, tick, out);
         }
-        if abort_bad_donor {
+        // eject_live already fails over an ejected open-session donor. Do not
+        // accidentally eject its replacement by failing over twice.
+        if abort_bad_donor && !open_session {
             self.failover_active_snapshot(now, true, false, out);
+        }
+        if open_session
+            && let Phase::Live(l) = &mut self.phase
+            && let Some(act) = &mut l.active_snapshot
+            && act.tick == tick
+            && act.begun_at.is_none()
+            && (n >= 2
+                || self
+                    .seats
+                    .iter()
+                    .any(|s| s.s.owner.is_some_and(|c| c != act.donor)))
+        {
+            // A second request for exactly this capture releases it. A slow vote
+            // should not take away the donor's normal time to begin uploading.
+            act.target_reached_at = Some(now);
+            out.push(Out::Send(
+                act.donor,
+                ServerMsg::SnapshotWanted {
+                    transfer_id: act.transfer_id,
+                    tick,
+                },
+            ));
         }
         if ended && !open_session {
             self.phase = Phase::Over;
@@ -1297,6 +1369,10 @@ impl RoomCore {
             });
         }
         self.seats[slot] = seat_entry;
+        if let Some(hash) = start.skin {
+            self.activate_skin(ci, hash, out);
+        }
+        self.conns[ci].staged_skin = None;
         let seat_id = SeatId(slot as u8);
         if let Phase::Live(l) = &mut self.phase {
             l.queues[slot].reset();
@@ -1877,7 +1953,17 @@ impl RoomCore {
             _ => false,
         };
         if timed_out {
-            self.failover_active_snapshot(now, true, false, out);
+            // A donor can be waiting on another voter's slow connection. Try a
+            // different donor for this transfer, without disqualifying it for the epoch.
+            let waiting_for_votes = match &self.phase {
+                Phase::Live(l) if l.open_session => {
+                    l.active_snapshot.as_ref().is_some_and(|act| {
+                        act.begun_at.is_none() && !l.canon_hashes.contains_key(&act.tick)
+                    }) && self.live_voters().len() >= 2
+                }
+                _ => false,
+            };
+            self.failover_active_snapshot(now, !waiting_for_votes, false, out);
             return;
         }
         let ready_waiting = match &mut self.phase {
@@ -1917,9 +2003,17 @@ impl RoomCore {
         }
         if total_len == 0 || total_len as usize > MAX_SNAPSHOT_COMPRESSED_BYTES {
             err(out, from, ErrorCode::TooLarge);
-            self.failover_active_snapshot(now, true, false, out);
+            if self.is_open_session() {
+                // TooLarge is a terminal refusal. Leaving this sender seated
+                // would let it block the replacement donor by withholding its vote.
+                out.push(Out::Close(from));
+                self.drop_conn(now, now, from, out);
+            } else {
+                self.failover_active_snapshot(now, true, false, out);
+            }
             return;
         }
+        let must_agree = self.is_open_session() && self.live_voters().len() >= 2;
         let header = {
             let Phase::Live(l) = &mut self.phase else {
                 return;
@@ -1930,7 +2024,7 @@ impl RoomCore {
             let Some(act) = &mut l.active_snapshot else {
                 return;
             };
-            if act.begun_at.is_some() || act.tick != tick {
+            if act.begun_at.is_some() || act.tick != tick || (must_agree && canon.is_none()) {
                 None
             } else if let Some(tail_seq) = tail_from_seq {
                 act.begun_at = Some(now);

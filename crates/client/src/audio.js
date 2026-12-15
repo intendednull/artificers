@@ -9,7 +9,7 @@
 // before their very first tap/keypress (Audio-Polish). Until the context is running, one-shots
 // are dropped and non-suppressed loops wait for unlock.
 //
-// QA: window.__brimstroke_audio — live voices, recent commands, play counts, context state,
+// QA: window.__artificers_audio — live voices, recent commands, play counts, context state,
 // musicSlot, musicTrack, musicManifest, musicDecoded, resumeAttempted, preloadedSlot,
 // preloadedTrack, immediateStarts, suppressedActive, suppressedStarted.
 // `?audiolog=1` also prints a one-line summary to the console every second.
@@ -70,7 +70,7 @@ const MUSIC_BUFFER_CACHE_MAX = (() => {
   }
 })();
 const MUSIC_CACHE_BUDGET_BYTES = MUSIC_BUFFER_CACHE_MAX * MUSIC_TRACK_BUDGET_BYTES;
-const BOOT_MENU_TRACK_KEY = 'runebreak.boot_menu_track.v1';
+const BOOT_MENU_TRACK_KEY = 'artificers.boot_menu_track.v1';
 const UNLOCK_EVENTS = ['pointerdown', 'touchstart', 'keydown', 'touchend', 'click'];
 
 let musicGain = null;
@@ -79,6 +79,25 @@ let manifest = null;
 let manifestState = 'loading'; // 'loading' | 'ready' | 'failed'
 let streamFallback = false;
 let desiredSlot = null;
+let sceneSlot = null;
+let inPractice = false;
+function selectSlot() {
+  const next = inPractice ? 'exploration' : sceneSlot;
+  if (next === desiredSlot) return false;
+  desiredSlot = next;
+  dbg.musicSlot = next;
+  if (manifestState === 'ready' && streamFallback) {
+    streamFallback = false;
+    dbg.musicFallback = false;
+    suppressProceduralBedsAndScore();
+  }
+  return true;
+}
+
+export function audio_practice(active) {
+  inPractice = active;
+  if (selectSlot()) syncMusic();
+}
 let activeDeck = null;   // { slot, track, source, gain, advanceTimer, cleanupTimer }
 let outgoingDeck = null; // { source, gain, cleanupTimer } — at most 1 outgoing during fade
 let preloaded = null;    // { slot, track, buffer } — pre-decoded while suspended / before frame 1
@@ -220,7 +239,7 @@ function onFirstGesture() {
 export function audio_init(patchesJson, tonesJson) {
   for (const p of JSON.parse(patchesJson)) patches[p.name] = p;
   tones = JSON.parse(tonesJson);
-  window.__brimstroke_audio = dbg;
+  window.__artificers_audio = dbg;
   // Create AudioContext immediately at boot to attempt autoplay resume() and allow
   // decodeAudioData() of the first menu track before any user gesture.
   ensureContext();
@@ -334,19 +353,10 @@ function apply(c) {
     if (ctx) setBus(c.BusLevel.bus);
   } else if (c.Music) {
     dbg.music = c.Music.state + (c.Music.transpose ? '+' + c.Music.transpose : '');
-    const slot = Object.prototype.hasOwnProperty.call(SLOT_BY_STATE, c.Music.state)
+    sceneSlot = Object.prototype.hasOwnProperty.call(SLOT_BY_STATE, c.Music.state)
       ? SLOT_BY_STATE[c.Music.state]
       : null;
-    if (slot !== desiredSlot) {
-      desiredSlot = slot;
-      dbg.musicSlot = desiredSlot;
-      if (manifestState === 'ready' && streamFallback) {
-        streamFallback = false;
-        dbg.musicFallback = false;
-        suppressProceduralBedsAndScore();
-      }
-      return true;
-    }
+    return selectSlot();
   }
   return false;
 }
@@ -648,9 +658,9 @@ async function loadManifest() {
     manifestUrl = new URL('music/manifest.json', document.baseURI);
     let data = null;
     let bootMenuTrackP = null;
-    if (window.__brimstroke_music_preload) {
-      const boot = window.__brimstroke_music_preload;
-      window.__brimstroke_music_preload = null;
+    if (window.__artificers_music_preload) {
+      const boot = window.__artificers_music_preload;
+      window.__artificers_music_preload = null;
       bootMenuTrackP = boot.menuTrack || null;
       if (boot.manifest) data = await boot.manifest;
     }

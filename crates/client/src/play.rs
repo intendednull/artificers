@@ -13,7 +13,7 @@
 //! - [`ClientSim`]: HUD facts from `sim::view`, local seats driven tick by tick: the active human
 //!   seat from C2's input ([`HumanFrame`]), bot seats by [`agent::Bot`] through
 //!   [`agent::Controller`], and any seat an LLM has given a plan through the game bridge
-//!   ([`bridge_call`], `window.__brimstroke_game`). Spellcraft sends gestures to a separate
+//!   ([`bridge_call`], `window.__artificers_game`). Spellcraft sends gestures to a separate
 //!   practice simulation in the UI. Its casts never reach the live session.
 //!
 //! The room, session and lockstep use `Rc` and boxed closures, so they live in a thread-local
@@ -22,6 +22,8 @@
 //!
 //! The stub services are still selectable (`Mode::Stub`): the browser walker resets to them for
 //! the scripted suites A–F, and to `Mode::Real` for the real-match suite.
+
+pub(crate) mod practice;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -63,7 +65,7 @@ use ui::{
 pub(crate) struct SavedSkin(Arc<Mutex<Option<content::Skin>>>);
 
 impl SavedSkin {
-    fn get(&self) -> Option<content::Skin> {
+    pub(crate) fn get(&self) -> Option<content::Skin> {
         self.0.lock().ok()?.clone()
     }
 }
@@ -206,7 +208,7 @@ const CATCHUP_SLICE_MS: u64 = 12;
 const MAX_PUMPS: u32 = 4;
 /// Retained per-tick records for the renderer / audio (drained every frame).
 const MAX_RECORDS: usize = 240;
-/// Retained recent casts for browser CI verification (`window.__runebreak_game.state()`).
+/// Retained recent casts for browser CI verification (`window.__artificers_game.state()`).
 const MAX_RECENT_CASTS: usize = 32;
 /// Delay (ms) before Trial Lab auto-respawns a dead player so the KO beat reads.
 const SANDBOX_RESPAWN_MS: u32 = 400;
@@ -216,7 +218,7 @@ const ROOM: &str = "LOCAL";
 
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
-fn next_generation() -> u64 {
+pub(crate) fn next_generation() -> u64 {
     NEXT_GENERATION.fetch_add(1, Ordering::Relaxed)
 }
 
@@ -718,6 +720,7 @@ enum Link {
 
 /// Real-time Trial Lab sandbox runtime (zero network, no turns, instant respawn & reset).
 struct SandboxRuntime {
+    shared: practice::Shared,
     init: MatchInit,
     sim: Sim,
     no_cooldowns: bool,
@@ -1145,6 +1148,7 @@ impl Net {
             leaving_concede: None,
         });
         net.sandbox = Some(SandboxRuntime {
+            shared: practice::Shared::default(),
             init,
             sim,
             no_cooldowns: true,
@@ -1209,8 +1213,12 @@ impl Net {
                 if let Some(sb) = &mut self.sandbox {
                     sb.no_cooldowns = on;
                     sb.cooldown_reset_ms = None;
-                    sb.queue
-                        .push_back(Act::Sandbox(sim::SandboxOp::NoCooldowns(on)));
+                    if let Some(session) = sb.shared.world.session_mut().filter(|s| s.is_ready()) {
+                        session.set_no_cooldowns(on);
+                    } else {
+                        sb.queue
+                            .push_back(Act::Sandbox(sim::SandboxOp::NoCooldowns(on)));
+                    }
                 }
             }
             UiSandboxOp::PaintMaterial(mat) => {
@@ -1220,19 +1228,10 @@ impl Net {
             }
             UiSandboxOp::SpawnDummy => {
                 if let Some(sb) = &mut self.sandbox {
-                    let (w, h) = sb.sim.size();
+                    let (w, h) = sb.live_sim().size();
                     let seq = sb.dummy_seq;
                     sb.dummy_seq = sb.dummy_seq.wrapping_add(1);
-                    let (bx, by) = sb
-                        .init
-                        .level
-                        .spawns
-                        .get(
-                            1 + (seq as usize
-                                % sb.init.level.spawns.len().saturating_sub(1).max(1)),
-                        )
-                        .copied()
-                        .unwrap_or((w / 2, h / 2));
+                    let (bx, by) = sb.spawn(seq).unwrap_or((w / 2, h / 2));
                     let jitter: i32 = match seq % 3 {
                         0 => 0,
                         1 => -18,
@@ -1246,7 +1245,24 @@ impl Net {
                 }
             }
             UiSandboxOp::Reset => {
-                self.reset_sandbox_sim(Some("Terrain Reset"));
+                if let Some(world) = self
+                    .sandbox
+                    .as_mut()
+                    .and_then(|s| s.shared.world.session_mut())
+                    .filter(|s| s.is_ready())
+                {
+                    let sent = world.reset();
+                    self.show_callout(
+                        if sent {
+                            "Requested arena reset"
+                        } else {
+                            "Wait before resetting"
+                        },
+                        1000,
+                    );
+                } else {
+                    self.reset_sandbox_sim(Some("Terrain Reset"));
+                }
             }
         }
     }
@@ -1258,7 +1274,7 @@ impl Net {
         if cells.is_empty() {
             return;
         }
-        let (w, h) = sb.sim.size();
+        let (w, h) = sb.live_sim().size();
         // `hud.rs::world_paint` expands each painted point into a 5x5 block (25 cells).
         // For a single click (<= 25 cells), queue one crisp brush stamp at the center so it lands
         // on the very next tick; for a drag path, spatially subsample stamps >= 4 px apart.
@@ -1844,8 +1860,12 @@ impl Net {
     /// The local human seat this client currently speaks for: the active seat when it is one of
     /// our owned human seats (hot-seat), else our first owned human seat (`None` for spectators).
     pub fn local_human_seat(&self) -> Option<SeatId> {
-        if self.sandbox.is_some() {
-            return Some(SeatId(0));
+        if let Some(sb) = &self.sandbox {
+            return if sb.shared.world.active() {
+                sb.shared.world.seat()
+            } else {
+                Some(SeatId(0))
+            };
         }
         let m = self.m.as_ref()?;
         let is_local_human = |s: SeatId| {
@@ -1873,7 +1893,7 @@ impl Net {
     /// historical catch-up ticks so local input and wand tracking stay suppressed until live.
     pub fn human_turn(&self) -> bool {
         if self.sandbox.is_some() {
-            return true;
+            return self.local_human_seat().is_some();
         }
         if self.catching_up() {
             return false;
@@ -1886,7 +1906,7 @@ impl Net {
     pub fn sim(&self) -> Option<&Sim> {
         self.sandbox
             .as_ref()
-            .map(|s| &s.sim)
+            .map(SandboxRuntime::live_sim)
             .or_else(|| self.session.lockstep().map(|l| &l.sim().world))
     }
 
@@ -1898,7 +1918,7 @@ impl Net {
         seat: Option<SeatId>,
     ) -> Option<()> {
         if let Some(sb) = &mut self.sandbox {
-            view.sync(&mut sb.sim, seat, false);
+            sb.sync(view, seat);
         } else {
             let room = self.session.lockstep_mut()?.sim_mut();
             let repaint = std::mem::take(&mut room.repaint);
@@ -1910,6 +1930,9 @@ impl Net {
     /// Resolved spellbooks of the current match's seats (for spell-tip and projectile colours).
     pub fn books(&self) -> Vec<sim::Spellbook> {
         if let Some(sb) = &self.sandbox {
+            if let Some(session) = sb.shared.world.session().filter(|s| s.is_ready()) {
+                return session.books().to_vec();
+            }
             return sb.init.seats.iter().map(|s| s.spellbook.clone()).collect();
         }
         self.init
@@ -1952,6 +1975,11 @@ impl Net {
         }
         if self.m.is_none() || self.m.as_ref().is_some_and(|m| m.over_sent) {
             self.pump();
+            return;
+        }
+        // A shared Practice keeps simulating behind an editor. The player
+        // steps out, while everyone else can still move and cast.
+        if self.sandbox.is_some() && self.shared_practice_step(human) {
             return;
         }
         // Only a room in this tab can hold still; a remote match runs on the room's clock.
@@ -2221,7 +2249,7 @@ impl Net {
 
     fn facts(&self, human: &HumanFrame) -> Option<HudFacts> {
         let sim = self.sim()?;
-        let t = sim.turn();
+        let t = self.practice_turn(sim);
         let finished = self.finished();
         let artificers = sim.artificers();
         let active = t
@@ -2426,7 +2454,7 @@ impl Net {
             .is_some_and(|s| self.session.has_conceded(s) && self.match_continues_after_concede(s))
     }
 
-    // --- The game bridge (tech §5.6): `window.__brimstroke_game`.
+    // --- The game bridge (tech §5.6): `window.__artificers_game`.
 
     /// The seat an agent would act for: the active seat if it is ours, else our first seat.
     fn agent_seat(&self) -> Option<SeatId> {
@@ -2487,13 +2515,15 @@ impl Net {
             let l = self.session.lobby();
             return json!({"running": false, "lobby": l.map(|l| l.seats.len())});
         };
-        let t = sim.turn();
+        let t = self.practice_turn(sim);
         let m = self.m.as_ref();
         let seat = t.active_seat;
         let driver = seat.and_then(|s| {
             let m = m?;
             let i = usize::from(s.0);
-            Some(if !m.local.contains(&s) {
+            Some(if self.sandbox.is_some() {
+                "human"
+            } else if !m.local.contains(&s) {
                 "remote"
             } else if m.llm[i].is_some() {
                 "llm"
@@ -2504,7 +2534,11 @@ impl Net {
             })
         });
         let reports = seat
-            .and_then(|s| m.map(|m| m.ctls[usize::from(s.0)].reports().to_vec()))
+            .and_then(|s| {
+                m?.ctls
+                    .get(usize::from(s.0))
+                    .map(|ctl| ctl.reports().to_vec())
+            })
             .unwrap_or_default();
         let level_hash = self.session.lobby().and_then(|l| l.level);
         let level_title = level_hash
@@ -2549,7 +2583,7 @@ impl Net {
             "no_cooldowns": self.sandbox.as_ref().map(|s| s.no_cooldowns),
             "paint_ops": self.sandbox.as_ref().map(|s| s.paint_ops),
             "paint_mat_cells": self.sandbox.as_ref().map(|s| {
-                s.sim.cells().iter().filter(|c| c.mat == s.paint_mat).count()
+                s.live_sim().cells().iter().filter(|c| c.mat == s.paint_mat).count()
             }),
             "player_alive": player_alive,
             "tick": sim.tick_count(),
@@ -2560,7 +2594,9 @@ impl Net {
             "active_seat": seat.map(|s| s.0),
             "active_wizard": t.active_artificer.map(|w| w.0),
             "driver": driver,
-            "your_seats": m.map(|m| m.local.iter().map(|s| s.0).collect::<Vec<_>>()),
+            "your_seats": if self.sandbox.is_some() {
+                Some(self.local_human_seat().into_iter().map(|s|s.0).collect::<Vec<_>>())
+            } else { m.map(|m| m.local.iter().map(|s| s.0).collect::<Vec<_>>()) },
             "outcome": self.session.lockstep().and_then(|ls|ls.outcome()).map(|o| match o {
                 Outcome::Win(team) => json!({"win": team.0}),
                 Outcome::Draw => json!("draw"),
@@ -2619,7 +2655,7 @@ fn top_stain(stains: &[u8; sim::view::STATUS_KINDS]) -> Option<(StatusKind, u8)>
         .map(|(g, k)| (k, *g))
 }
 
-/// One `window.__brimstroke_game` call (tech §5.6).
+/// One `window.__artificers_game` call (tech §5.6).
 #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
 pub fn bridge_call(method: &str, arg: &str) -> String {
     let r: Result<Value, String> = with_net(|n| match method {
@@ -2912,6 +2948,13 @@ impl ClientRooms {
         self.lobby = None;
         self.rematch = None;
         self.clear_received_levels();
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn rejoining_seat(&self) -> bool {
+        self.online
+            .as_ref()
+            .is_some_and(|r| matches!(r.phase, OnlinePhase::Rejoining))
     }
 
     /// Rejoins a relay room using a stored seat token (reloaded tab). Never opens a modal on
@@ -3773,8 +3816,18 @@ impl SimService for ClientSim {
             self.stub.start_sandbox();
             return;
         }
+        if with_net(|n| {
+            n.sandbox
+                .as_mut()
+                .is_some_and(|sb| sb.apply_save(start, self.saved_skin.get().as_ref()))
+        })
+        .unwrap_or(false)
+        {
+            return;
+        }
         match Net::open_sandbox(start, blobs) {
             Ok(mut net) => {
+                net.saved_skin = self.saved_skin.clone();
                 net.skins = vec![self.saved_skin.get()];
                 NET.with(|n| *n.borrow_mut() = Some(net));
                 self.real = true;
@@ -3810,7 +3863,9 @@ impl SimService for ClientSim {
                 return;
             }
             if let Some(sb) = &mut n.sandbox {
-                sb.queue.push_back(act);
+                if sb.queue.len() < proto::MAX_SEAT_QUEUE_TICKS {
+                    sb.queue.push_back(act);
+                }
             } else if let Some(m) = &mut n.m {
                 m.pending = Some(act);
             }
@@ -4092,7 +4147,7 @@ export function install_game(name, call) {
         fn install_game(name: &str, call: &Closure<dyn FnMut(String, String) -> String>);
     }
 
-    /// Installs `window.__runebreak_game` (tech §5.6).
+    /// Installs `window.__artificers_game` (tech §5.6).
     pub fn install_bridge() {
         let call = Closure::<dyn FnMut(String, String) -> String>::new(|m: String, a: String| {
             super::bridge_call(&m, &a)
@@ -4104,7 +4159,7 @@ export function install_game(name, call) {
 
 /// The game bridge's JS global (tech §5.6).
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub const GAME_BRIDGE: &str = "__runebreak_game";
+pub const GAME_BRIDGE: &str = "__artificers_game";
 
 #[cfg(test)]
 mod tests {
@@ -4145,6 +4200,7 @@ mod tests {
 
     /// From the title: Quick Duel → map `map` → ready → start.
     fn quick_duel(c: &mut Core, map: usize) {
+        click(c, "station.hub.simulator");
         click(c, "btn.title.quick_duel");
         c.tick(16);
         assert_eq!(screen(c), "screen.lobby_room");
@@ -4464,6 +4520,7 @@ mod tests {
     #[test]
     fn hot_seat_passes_control_between_local_humans() {
         let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "station.hub.simulator");
         click(&mut c, "btn.title.quick_duel");
         c.tick(16);
         click(&mut c, "btn.lobby.kick.1");
@@ -4507,10 +4564,12 @@ mod tests {
         const PRIVACY: &str = "Share P2P codes only with people you trust — codes and direct play reveal your IP address.";
         // Stub mode: verify modal.p2p_join, modal.p2p_host privacy copy and host-tab visibility hint.
         let mut c = Core::with_mode(Mode::Stub);
+        click(&mut c, "station.hub.simulator");
         click(&mut c, "btn.title.join_room");
         click(&mut c, "btn.join.p2p_join");
         assert_eq!(val(&c, "modal.p2p_join").as_deref(), Some(PRIVACY));
         click(&mut c, "btn.p2p.cancel");
+        click(&mut c, "station.hub.simulator");
         click(&mut c, "btn.title.create_room");
         click(&mut c, "btn.create.p2p_host");
         assert_eq!(val(&c, "modal.p2p_host").as_deref(), Some(PRIVACY));
@@ -4524,6 +4583,7 @@ mod tests {
         // Real mode: a P2P guest session whose host closes the link fails with Failure::HostLeft
         // and lands on screen.title with toast.lobby.host_left.
         let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "station.hub.simulator");
         click(&mut c, "btn.title.join_room");
         click(&mut c, "btn.join.p2p_join");
         let mut host = RoomHost::new(
@@ -4627,9 +4687,10 @@ mod tests {
         for from_title in [true, false] {
             let mut c = Core::with_mode(Mode::Real);
             if from_title {
-                paint_robe(&mut c, "btn.title.wardrobe");
+                paint_robe(&mut c, "station.hub.customize");
                 quick_duel(&mut c, 0);
             } else {
+                click(&mut c, "station.hub.simulator");
                 click(&mut c, "btn.title.quick_duel");
                 c.tick(16);
                 paint_robe(&mut c, "btn.lobby.open_wardrobe");
@@ -4653,7 +4714,8 @@ mod tests {
     #[test]
     fn painted_skin_reaches_trial_lab() {
         let mut c = Core::with_mode(Mode::Real);
-        paint_robe(&mut c, "btn.title.wardrobe");
+        paint_robe(&mut c, "station.hub.customize");
+        click(&mut c, "station.hub.simulator");
         click(&mut c, "btn.title.sandbox");
         c.tick(32);
         with_net(|n| {
@@ -4997,7 +5059,7 @@ mod tests {
             "unexpected post-match highlight: {hl:?}"
         );
         // QM-8: "Forfeited — match continues without you" disables Rematch and labels Main Menu
-        // "Return to Title", so clicking Rematch never drops Host into a dead zombie lobby.
+        // "Return to Lab", so clicking Rematch never drops Host into a dead zombie lobby.
         {
             let snap = c.shell.snapshot();
             let rematch_btn = &snap.nodes[&QaId::parse("btn.post.rematch").unwrap()];
@@ -5006,7 +5068,7 @@ mod tests {
                 "Rematch must be disabled after continuing-match forfeit: {rematch_btn:?}"
             );
             let menu_btn = &snap.nodes[&QaId::parse("btn.post.main_menu").unwrap()];
-            assert_eq!(menu_btn.label, "Return to Title");
+            assert_eq!(menu_btn.label, "Return to Lab");
         }
         click(&mut c, "btn.post.rematch");
         c.tick(16);
@@ -5284,7 +5346,7 @@ mod tests {
     fn spellcraft_duel_equips_the_saved_order_for_the_local_human_only() {
         let mut c = Core::with_mode(Mode::Real);
         for id in [
-            "btn.title.spellcraft",
+            "station.hub.crafting",
             "tab.craft.custom.1",
             "btn.craft.combos",
             "btn.combo.b",
@@ -5342,7 +5404,7 @@ mod tests {
     #[test]
     fn ordinary_duel_is_unaffected_when_a_preset_duel_closes() {
         let mut c = Core::with_mode(Mode::Real);
-        click(&mut c, "btn.title.spellcraft");
+        click(&mut c, "station.hub.crafting");
         click(&mut c, "tab.craft.preset.1");
         let preset = c.shell.model.forge_preview().0.clone();
         click(&mut c, "btn.craft.duel");
@@ -5363,6 +5425,7 @@ mod tests {
         click(&mut c, "btn.craft.save_back");
         click(&mut c, "btn.lobby.leave");
         c.tick(16);
+        click(&mut c, "station.hub.simulator");
         click(&mut c, "btn.title.quick_duel");
         c.tick(16);
         assert_ne!(
@@ -5380,6 +5443,7 @@ mod tests {
         // match with 120/120 HP, new seed, preserved Unlimited timer & map, and zero Not-Ready
         // lobby detour or red error.
         let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "station.hub.simulator");
         click(&mut c, "btn.title.quick_duel");
         c.tick(16);
         assert_eq!(screen(&c), "screen.lobby_room");
@@ -5476,7 +5540,7 @@ mod tests {
         let mut c = Core::with_mode(Mode::Real);
 
         // Put a powerful recipe first, and a simple dart on the last key.
-        click(&mut c, "btn.title.spellcraft");
+        click(&mut c, "station.hub.crafting");
         let before_slot0 = c.shell.model.hud_book().spells[0].clone();
         let before_ult1 = c.shell.model.hud_book().ultimates[1].clone();
         click(&mut c, "btn.craft.clear_spell");
@@ -5488,6 +5552,7 @@ mod tests {
         assert_eq!(screen(&c), "screen.title");
 
         // Enter Trial Lab: starts real-time (`TurnPhase::Sandbox`), no_cooldowns = true, active book.
+        click(&mut c, "station.hub.simulator");
         click(&mut c, "btn.title.sandbox");
         c.tick(32);
         assert_eq!(screen(&c), "screen.match_hud");
@@ -5596,6 +5661,7 @@ mod tests {
     #[test]
     fn trial_lab_cooldown_preview_auto_refreshes_and_respawns_on_death() {
         let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "station.hub.simulator");
         click(&mut c, "btn.title.sandbox");
         c.tick(32);
         assert!(match_running());
@@ -6062,6 +6128,7 @@ mod tests {
     #[test]
     fn unlimited_quick_duel_ko_flushes_zero_hp_and_never_shows_crimson_1s() {
         let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "station.hub.simulator");
         click(&mut c, "btn.title.quick_duel");
         c.tick(16);
         click(&mut c, "btn.lobby.toggle_rules");
@@ -6315,7 +6382,7 @@ mod tests {
         let gunpowder = cat.mat("Gunpowder").expect("Gunpowder");
 
         // Build a distinctive custom arena in World Canvas.
-        click(&mut c, "btn.title.world_canvas");
+        click(&mut c, "station.hub.worlds");
         assert_eq!(screen(&c), "screen.world_canvas");
         click(&mut c, "toggle.canvas.mirror_x");
         click(&mut c, &format!("palette.canvas.mat.{}", stone.0));
@@ -6374,6 +6441,7 @@ mod tests {
         assert_eq!(screen(&c), "screen.title");
 
         // Quick Duel must auto-equip the newly saved custom map and boot Sim with it.
+        click(&mut c, "station.hub.simulator");
         click(&mut c, "btn.title.quick_duel");
         c.tick(16);
         assert_eq!(screen(&c), "screen.lobby_room");
@@ -6436,12 +6504,13 @@ mod tests {
     fn trial_lab_freehand_cast_stroke_commits_in_sandbox() {
         let mut c = Core::with_mode(Mode::Real);
         // Equip Geoclast (preset 3; Slot 0 = Runic Painter freehand Stone paint spell).
-        click(&mut c, "btn.title.spellcraft");
+        click(&mut c, "station.hub.crafting");
         click(&mut c, "tab.craft.preset.3");
         click(&mut c, "btn.craft.save_back");
         assert_eq!(screen(&c), "screen.title");
 
         // Enter Trial Lab (`Link::Sandbox`).
+        click(&mut c, "station.hub.simulator");
         click(&mut c, "btn.title.sandbox");
         c.tick(32);
         assert_eq!(screen(&c), "screen.match_hud");

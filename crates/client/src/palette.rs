@@ -224,7 +224,7 @@ pub fn lut_image(set: &ContentSet, render: &RenderConsts) -> Image {
 pub struct WorldParams {
     /// x top rim (cool), y under-shadow row 1, z under-shadow row 2, w wet sheen.
     pub edges: Vec4,
-    /// x warm rim, y warm tint mix, z feature bits ([`WorldParams::SHADING`] …), w unused.
+    /// x warm rim, y warm tint mix, z feature bits ([`WorldParams::SHADING`] …), w is the sand id in the Lab and zero elsewhere.
     pub misc: Vec4,
     /// Occlusion step depths in px (ascending; unused steps 255) and their darkening.
     pub occl_depth: Vec4,

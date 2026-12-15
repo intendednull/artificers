@@ -1,7 +1,7 @@
 //! The `bevy_ui` view of the `ui` model (tech §10, track D2).
 //!
 //! - [`core`]: the `ui` shell (stub services for now), what walkers can see, and the
-//!   `window.__runebreak_ui` bridge's JSON surface.
+//!   `window.__artificers_ui` bridge's JSON surface.
 //! - [`layout`]: per-screen regions and id rules (data); [`view`]: the generic by-role renderer;
 //!   [`input`]: pointer and keyboard → `UiAction`; [`canvas`]: editor canvas images;
 //!   [`theme`]: `theme.ron` tokens and the OFL fonts.
@@ -11,6 +11,7 @@
 //! core for `bounds`, hit-testing and the bridge.
 
 pub mod anvil;
+mod bench_art;
 pub mod canvas;
 pub mod core;
 mod glyph;
@@ -18,6 +19,7 @@ pub mod input;
 pub mod joystick;
 pub mod layout;
 mod lobby_art;
+mod metalwork;
 pub mod party;
 pub mod replay;
 mod testbox;
@@ -121,22 +123,11 @@ fn setup(
     {
         bridge::install_bridge();
         crate::clipboard::install_listeners();
-        // Auto-fill `modal.p2p_join` when opened from a `#p2p=...` or `?p2p=...` invite link
-        // (UA §3.4 C, handoff i2b §Phase 2); otherwise auto-rejoin a stored relay seat if present.
-        if let Some(invite) = crate::p2p_link::url_p2p_invite() {
-            core::with(|c| {
-                c.act(UiAction::Click(ui::ids::BTN_TITLE_JOIN_ROOM.id()));
-                c.act(UiAction::Click(ui::ids::BTN_JOIN_P2P_JOIN.id()));
-                c.act(UiAction::Type {
-                    id: ui::ids::INPUT_P2P_INVITE_CODE.id(),
-                    text: invite,
-                });
-            });
-        } else if let Some((room, token)) = crate::seat_storage::load() {
-            core::with(|c| c.rejoin_stored(&room, token));
-        }
     }
-    core::with(|c| c.synced = false);
+    core::with(|c| {
+        c.begin_visit();
+        c.synced = false;
+    });
 }
 
 /// The match HUD's selected spell (`btn.hud.spell.N` with `selected`), if a match is shown.
@@ -336,9 +327,15 @@ fn sync(
             .room()
             .map_or(180, |r| r.lobby.config.phase_ticks.retreat)
             .max(1);
-        let hud_book = model.hud_book_ref();
+        // A work in progress can differ from the book equipped for a duel.
+        let forge = snap.active_screen.as_str() == "screen.spellcraft";
+        let visible_book = if forge {
+            model.forge_preview().0
+        } else {
+            model.hud_book_ref()
+        };
         let spell_tips: [[u8; 3]; sim::SLOTS] = std::array::from_fn(|i| {
-            crate::elements::spell_element(&model.catalog().tables, hud_book, i as u8).tip
+            crate::elements::spell_element(&model.catalog().tables, visible_book, i as u8).tip
         });
         let spell_colors: [Color; sim::SLOTS] = spell_tips.map(|[r, g, b]| Color::srgb_u8(r, g, b));
         let party_view = party::PartyViewData {
@@ -346,7 +343,7 @@ fn sync(
             me: model.party_member_id(),
             follow_remaining_ms: model.party_follow_remaining_ms(),
         };
-        let key = view::structure_key(
+        let mut key = view::structure_key(
             &snap,
             behind.as_ref(),
             c.focus.as_ref(),
@@ -364,6 +361,24 @@ fn sync(
             match_over,
             sudden_death,
         );
+        if snap.active_screen.as_str() == "screen.title" {
+            use std::fmt::Write;
+            key.push(if c.hub.active && !c.hub.lab_loaded {
+                'f'
+            } else {
+                'v'
+            });
+            let _ = write!(
+                key,
+                "|lab:{:?}:{:?}:{}:{}x{}:{}",
+                c.hub.connection,
+                c.hub.nearest,
+                c.hub.moved,
+                window.width(),
+                window.height(),
+                scale.0
+            );
+        }
         if key == synced.key && !new_image && !roots.is_empty() {
             for mut image in &mut blueprints {
                 if image.rect != canvases.level_region {
@@ -393,7 +408,10 @@ fn sync(
         }
         let options = |id: &QaId| model.options(id);
         let ctx = BuildCtx {
+            hub: c.hub,
+            scale: scale.0,
             theme: &theme,
+            forge,
             combo: model.combo(),
             opening: view::LobbyGuide::load(model, &theme),
             layout: snap.layout,
@@ -415,7 +433,7 @@ fn sync(
                 None
             },
             spell_icons: std::array::from_fn(|i| {
-                theme.spell_icon(&model.catalog().tables, hud_book, i as u8)
+                theme.spell_icon(&model.catalog().tables, visible_book, i as u8)
             }),
             viewport,
             safe_area: c.safe_area,
@@ -608,7 +626,7 @@ type MeasureTagsQuery<'w, 's> = Query<
 
 /// After layout: node bounds (viewport px), canvas sizes, and hit list.
 /// `crate::shell::ShellPlugin` reads `c.bounds` in `Last` to publish visible `Role::TextInput`
-/// rects to `#runebreak-kb-bar`.
+/// rects to `#artificers-kb-bar`.
 #[allow(clippy::too_many_arguments)]
 fn measure(
     window: Single<&Window, With<PrimaryWindow>>,
@@ -834,7 +852,7 @@ export function install(name, call) {
         fn install(name: &str, call: &Closure<dyn FnMut(String, String) -> String>);
     }
 
-    /// Installs `window.__runebreak_ui` (tech §5.6, §10.2).
+    /// Installs `window.__artificers_ui` (tech §5.6, §10.2).
     pub fn install_bridge() {
         let call = Closure::<dyn FnMut(String, String) -> String>::new(|m: String, a: String| {
             super::core::with(|c| c.call(&m, &a))

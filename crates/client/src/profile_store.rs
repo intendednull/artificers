@@ -1178,7 +1178,7 @@ mod tests {
         assert!(!w.writable && w.recoverable);
         let before = w.doc.clone();
         let mut ui = ui::UiModel::new(crate::play::real_catalog(), 123);
-        ui.update(UiAction::Click(ids::BTN_TITLE_SETTINGS.id()));
+        ui.update(UiAction::Key("Comma".into()));
         ui.update(UiAction::Click(ids::TAB_SETTINGS_PROFILE.id()));
         ui.update(UiAction::Profile(w.status()));
         ui.update(UiAction::Click(ids::BTN_PROFILE_RECOVERY.id()));

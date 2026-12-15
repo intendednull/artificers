@@ -1,6 +1,6 @@
 # Technical Architecture Specification
 
-**Provisional title:** `Brimstroke` (repo folder and crate names stay title-neutral)
+**Game title** — **Artificers**
 **Owner:** Technical Designer (Fable)
 **Companion docs:** [`creative-design.md`](creative-design.md) ("CD §…"), [`ui-and-audio-spec.md`](ui-and-audio-spec.md) ("UA §…"), both by Neon; [`deploy-conventions.md`](deploy-conventions.md) (Concierge).
 **Status:** v1.1. Adds UI architecture and UI-walking QA (§10), art and audio hooks (§11), the Fly deploy conventions (§4.5) and a parallel build plan (§7). No source code exists yet; code blocks here are specifications, not files.
@@ -31,7 +31,7 @@ The operator has asked to stay out of the loop until there is a playable prototy
 ## 1. Workspace and crate layout
 
 ```
-spellpaint/
+artificers/
 ├─ flake.nix  flake.lock  rust-toolchain.toml  Cargo.toml  .cargo/config.toml  Trunk.toml
 ├─ crates/
 │  ├─ sim/        deterministic core: grid, CA, bodies, wizards, spells, turn machine, snapshot, hash
@@ -41,7 +41,7 @@ spellpaint/
 │  ├─ agent/      Observation builder, Action schema, controllers (macro action → tick inputs), aim preview, bots
 │  ├─ audio/      Bevy-free audio director: events, stats, UI cues → backend commands (§11.2)
 │  ├─ ui/         Bevy-free UI model: screens, modals, forms, validation, UiSnapshot, QA id registry (§10)
-│  ├─ harness/    lib + `sp` CLI: match runner, batch, replay verify/bisect, stdio JSON-RPC, LLM seat, invariants, UI walker
+│  ├─ harness/    lib + `artificers-cli` CLI: match runner, batch, replay verify/bisect, stdio JSON-RPC, LLM seat, invariants, UI walker
 │  ├─ relay/      Fly binary: HTTP + WebSocket + RoomCore + static files + room routing
 │  └─ client/     Bevy app (wasm; native window for dev): render, input, UI view, audio, storage, JS bridges
 ├─ content/       materials.ron reactions.ron statuses.ron modules.ron calamities.ron render.ron theme.ron audio.ron spellbooks/ levels/
@@ -64,14 +64,14 @@ layer 4   harness        client
 | :--- | :--- | :--- |
 | `sim` | `serde`, `postcard`, `xxhash-rust`, `bitflags` | Bevy, `std::time`, `rand`, threads, any float maths, `HashMap` |
 | `content` | `sim`, `serde`, `postcard` (canonical UGC forms, §3.6), `ron`, `serde_json` (level and skin metadata chunks), `png`, `miniz_oxide`, `base64`, `xxhash-rust` (the profile container checksum, `profiles-spec` §2.1; the same crate `sim` uses, so there is one XXH3 implementation) | Bevy, I/O beyond bytes in/out |
-| `proto` | `sim` (types), `serde`, `postcard`, `xxhash-rust` (the `RBRP` replay file checksum, `replays-and-inspect-spec` §4; the same crate `sim` and `content` use); for the party layer (`hub-spec` §4, from `Party-1`): `blake3` with default features off plus `std` (the party code is derived from the party secret) and `subtle` (constant-time comparison of tokens and secrets) | sockets, async runtimes, Bevy |
-| `net` | `proto`; native: `tokio`, `tokio-tungstenite`; behind the optional `wss` feature (TLS for native clients such as `sp join`): `rustls` with the `aws-lc-rs` provider chosen explicitly, `webpki-roots`; wasm: `web-sys`, `wasm-bindgen`, `js-sys` | Bevy, `sim`, OpenSSL |
+| `proto` | `sim` (types), `serde`, `postcard`, `xxhash-rust` (the `ARRP` replay file checksum, `replays-and-inspect-spec` §4; the same crate `sim` and `content` use); for the party layer (`hub-spec` §4, from `Party-1`): `blake3` with default features off plus `std` (the party code is derived from the party secret) and `subtle` (constant-time comparison of tokens and secrets) | sockets, async runtimes, Bevy |
+| `net` | `proto`; native: `tokio`, `tokio-tungstenite`; behind the optional `wss` feature (TLS for native clients such as `artificers-cli join`): `rustls` with the `aws-lc-rs` provider chosen explicitly, `webpki-roots`; wasm: `web-sys`, `wasm-bindgen`, `js-sys` | Bevy, `sim`, OpenSSL |
 | `agent` | `sim`, `content`, `serde`, `serde_json` | Bevy, sockets |
 | `audio` | `sim` (event and stats types), `content` (synth patch definitions, `native-spec` §3.2), `serde`, `ron` (its `audio.ron` section) | Bevy, `web-sys`, clocks, randomness, feeding back into the sim |
 | `ui` | `sim`, `content`, `proto` (lobby types), `agent`, `serde` | Bevy, sockets, storage, clocks |
 | `harness` | `sim`, `content`, `proto`, `agent`, `ui`, `audio`, `serde_json` (UI suite files, JSON-RPC); `net` behind the `online` feature; `tokio`, `reqwest` behind the `llm` feature | Bevy |
 | `relay` | `proto`, `net` (`Transport`, `RoomHost`; without `wss`, since Fly's proxy terminates TLS), `tokio`, `axum` | `sim` logic, `content`, Bevy, any TLS crate |
-| `client` | everything except `harness`, `relay`; `bevy` with a minimal 2D feature set; `serde_json` (`window.__brimstroke_ui` bridge JSON, §5.6) | — |
+| `client` | everything except `harness`, `relay`; `bevy` with a minimal 2D feature set; `serde_json` (`window.__artificers_ui` bridge JSON, §5.6) | — |
 
 Why this shape:
 
@@ -342,17 +342,17 @@ All codecs and validators live in `content`, pure and shared by client and CLI.
 
 | Asset | Primary file form | Canonical form (hashed, sent on the wire) | Typical size |
 | :--- | :--- | :--- | :--- |
-| **Level** | Indexed 8-bit PNG, **palette index = material ID**, palette colours = material display colours. Metadata JSON in a private ancillary chunk `spLv`. Indices 240–255 reserved for markers. Share code: `rbl1.<hex>`. | `LevelBlob` = `[LEVEL_FORMAT = 1] ++ postcard{meta, w, h, rle(mat ids)}`, deflated | 2–20 KB |
+| **Level** | Indexed 8-bit PNG, **palette index = material ID**, palette colours = material display colours. Metadata JSON in a private ancillary chunk `arLv`. Indices 240–255 reserved for markers. Share code: `arl1.<hex>`. | `LevelBlob` = `[LEVEL_FORMAT = 1] ++ postcard{meta, w, h, rle(mat ids)}`, deflated | 2–20 KB |
 | **Prefab stamp** | Same PNG form, index 255 = "leave untouched" | same | < 1 KB |
-| **Skin** | PNG sheet (`32×32`) with chunk `spSk`, or share code `rbs2.<hex>` | `[SKIN_FORMAT = 2] ++ postcard{layers, custom: [[u8; 3]; 7], epitaph}` (hat 16×10, robe 12×12, Focus 10×4, tombstone 12×14; `0` transparent, `1..=24` frozen curated palette, `25..=31` custom RGB; 32-char epitaph; `profiles-spec.md` §1) | ~400 B |
-| **Spellbook** | Share code `rbb2.<hex>` (painted crafted items: `rbb3.<hex>`, `items-spec.md` §2) | `[SPELLBOOK_FORMAT = 2] ++ postcard(Spellbook)` (5+2 slots; `artificer-spec.md` §4) | ~75 B (~150 hex chars) |
-| **Profile / Share bundle** | `.runebreak` (magic `RBPF`, format `1`, `xxh3_64` checksum; `profiles-spec.md` §2) | `RBPF` container wrapping `postcard(ProfileBody)` (flags bit 0 = `BUNDLE`) | 20–100 KB (cap 4 MiB) |
-| **Replay** | `.rbreplay` (player file: magic `RBRP`, format `1`, `xxh3_64` checksum; `replays-and-inspect-spec.md` §4; harness corpus keeps `.sprp`/JSON) | `postcard{sim_id, MatchStart, referenced blobs, log entries, turn hashes}` (§4.4), wrapped in `RBRP` with advisory `ReplaySummary` for `.rbreplay` | 50–300 KB (cap 4 MiB) |
+| **Skin** | PNG sheet (`32×32`) with chunk `arSk`, or share code `ars2.<hex>` | `[SKIN_FORMAT = 2] ++ postcard{layers, custom: [[u8; 3]; 7], epitaph}` (hat 16×10, robe 12×12, Focus 10×4, tombstone 12×14; `0` transparent, `1..=24` frozen curated palette, `25..=31` custom RGB; 32-char epitaph; `profiles-spec.md` §1) | ~400 B |
+| **Spellbook** | Share code `arb2.<hex>` (painted crafted items: `arb3.<hex>`, `items-spec.md` §2) | `[SPELLBOOK_FORMAT = 2] ++ postcard(Spellbook)` (5+2 slots; `artificer-spec.md` §4) | ~75 B (~150 hex chars) |
+| **Profile / Share bundle** | `.artificers` (magic `ARPF`, format `1`, `xxh3_64` checksum; `profiles-spec.md` §2) | `ARPF` container wrapping `postcard(ProfileBody)` (flags bit 0 = `BUNDLE`) | 20–100 KB (cap 4 MiB) |
+| **Replay** | `.artreplay` (player file with magic `ARRP`, format `1` and `xxh3_64` checksum), share code `arrp1.` or a JSON harness fixture | `postcard{sim_id, MatchStart, referenced blobs, log entries, turn hashes}` (§4.4), wrapped in `ARRP` with advisory `ReplaySummary` for `.artreplay` | 50–300 KB (cap 4 MiB) |
 
 - A level PNG opens in any image viewer and can be painted in any pixel editor that preserves palettes. Levels contain materials only; per-pixel custom colours are not supported (the polish shader and `shade` provide the look).
 - Level metadata: `{format, title, author, theme, gravity_pct, wind_profile, sudden_death, spawns: [[x, y]]}`. Validation implements CD §4.2 exactly.
 - Skins are cosmetic and never enter sim state, with one exception: the **tombstone's opacity mask** (21 bytes) is in `MatchInit` because it becomes terrain. Its colours are drawn by the client over cells carrying the `DECAL` flag and erode as those cells are destroyed.
-- Share codes use `<prefix>.<hex>` (lowercase hex, whitespace ignored and hex case-insensitive on decode) over the versioned canonical bytes: **`rbb2.<hex>`** of `[2] ++ postcard(Spellbook)` for spellbooks (`artificer-spec.md` §4), **`rbs2.<hex>`** for skins (`Codec-1`), and **`rbl1.<hex>`** for levels (`profiles-spec.md` §1). Legacy `bs*` codes (`bsb1.`, `bss1.`, `bsl1.`, `bsp1-`) are refused with an explicit old-code error (no converter). Levels at 3–25 KB are too long for chat links, so `.runebreak` bundles, short links, PNG cartridges, and in-room blob transfer (§4.4) are the main routes.
+- Share codes use `<prefix>.<hex>` (lowercase hex, whitespace ignored and hex case-insensitive on decode) over the versioned canonical bytes: **`arb2.<hex>`** of `[2] ++ postcard(Spellbook)` for spellbooks (`artificer-spec.md` §4), **`ars2.<hex>`** for skins (`Codec-1`), and **`arl1.<hex>`** for levels (`profiles-spec.md` §1). The codec for each format determines whether an older code can be imported. Levels at 3–25 KB are too long for chat links, so `.artificers` bundles, short links, PNG cartridges, and in-room blob transfer (§4.4) are the main routes.
 
 ---
 
@@ -389,7 +389,7 @@ Implementations: `WsNative` (tokio-tungstenite, for bots and tests), `WsWeb` (`w
 ### 4.3 Sequencer rules (`RoomCore`, pure: `handle(now, from, msg) -> outputs`, `tick(now) -> outputs`)
 
 - **Turn tracking without simulating:** at each `TurnResolve` every client sends `TurnHash{turn, tick, hash, next_seat}` (`next_seat` is `None` when the match is over). A strict majority of connected, seat-owning connections agreeing on a `TurnHash` advances the turn and names the next active seat. Turn 0's active seat is `sim::first_seat(seed, seats)`, one function used by the sequencer and the sim's turn machine, so the first mover is not always the room creator.
-- **Desync:** any `TurnHash` that differs from another for the same turn is a desync and is always recorded, with a desync bundle (replay + hash trail) offered for `sp replay bisect`. If a strict majority agrees, the dissenting connections are sent `Desync` and their seats leave (`Ctl::SeatLeft`), including a dissenting hash that arrives after the turn advanced; the match continues for the majority. If no strict majority is possible (every 1v1 disagreement), the match ends as no-contest. Spectators' hashes are checked but never count toward the majority.
+- **Desync:** any `TurnHash` that differs from another for the same turn is a desync and is always recorded, with a desync bundle (replay + hash trail) offered for `artificers-cli replay bisect`. If a strict majority agrees, the dissenting connections are sent `Desync` and their seats leave (`Ctl::SeatLeft`), including a dissenting hash that arrives after the turn advanced; the match continues for the majority. If no strict majority is possible (every 1v1 disagreement), the match ends as no-contest. Spectators' hashes are checked but never count toward the majority.
 - **Deadline:** when turn *n* reaches quorum, turn *n+1* must reach quorum within `(intro + action + retreat + chaos cap + resolve) / 60 s + think allowance + 5 s`. Think allowance is 0 for human seats, a host setting for the admin's own bots (`RoomConfig.bot_think_ms`, default 45 s), and a lobby setting for `LLM Harness Slot` seats: `LobbyState.llm_think_s` (default 120), set by the admin with `LobbyOp::SetLlmThink` and clamped by the sequencer to 15 s..`RoomConfig.llm_think_max_s` (default 600). This is how an LLM can play online: its client simply produces ticks late. The allowance is wall-clock and lives only in the sequencer; it is not part of `MatchConfig`, `MatchStart` or `sim_id`, and a replay never needs it.
 - **When a `Ctl` entry applies:** `Lockstep` reads the next log entry only when the sim needs input and has no buffered frames, so the tick at which every entry applies is a function of the log order alone, never of arrival time. A `Ctl` logged during a non-interactive phase therefore applies at the first interactive tick that follows.
 - **Speculation:** the turn leader applies its own inputs before they are echoed. If the log delivers anything other than the echo of its next unconfirmed frames, it restores the snapshot taken where speculation began and replays the canonical log. It sends its `TurnHash` only once all its frames for the turn are confirmed.
@@ -405,7 +405,7 @@ Implementations: `WsNative` (tokio-tungstenite, for bots and tests), `WsWeb` (`w
   - **State hash every 120 ticks.** Clients send `LiveHash{tick, hash, ended}`. A strict majority of seated, caught-up connections makes a hash the agreed one; dissenters are sent `Desync` and their seats leave. Only seated connections create votes; anyone else is only compared with the agreed hash. A vote counts only for a checkpoint newer than the newest agreed one and within **480 ticks (8 s)** of the sequencer's clock. This bounds the pending votes, so no minority can crowd out a checkpoint; a seated client further behind than that does not vote until it catches up, and nothing is ejected or restarted meanwhile. When no majority is possible, a Live Trial ends as no-contest and an open session restarts its epoch. A Live Trial ends when a majority reports `ended`.
   - **Seats.** In an open session `EnterSeat` and `LeaveSeat` are logged as `Ctl::SeatJoined` and `Ctl::SeatLeft` in the next bundle and apply before its first tick. A leave is never dropped; at most 6 joins fit one bundle. A closed connection leaves its seat at once, a tab hidden for 30 s leaves its seat, and a seat left ownerless by a drain handoff leaves after `away_grace_ms`. A Live Trial keeps the two graces above.
   - **Connections.** A live room holds at most 14 connections, and one per token: a `Hello` with a known token closes every older connection that holds it.
-- **Seat ownership:** one connection may own several seats. `Welcome` tells a client its `ConnId`, and every `LobbySeat` names its `owner`. `LobbyOp::AddLocalSeat` adds another human seat owned by the same connection, which is how **hot-seat** play works, locally over `Loopback` and in online rooms. **Bot seats** are owned by the lobby admin's connection (`Easy Bot`, `Tactical Bot`) or reserved for an external `sp join` client (`LLM Harness Slot`, UA §3.4). `Input` names its seat, and the sequencer accepts it only from the owner.
+- **Seat ownership:** one connection may own several seats. `Welcome` tells a client its `ConnId`, and every `LobbySeat` names its `owner`. `LobbyOp::AddLocalSeat` adds another human seat owned by the same connection, which is how **hot-seat** play works, locally over `Loopback` and in online rooms. **Bot seats** are owned by the lobby admin's connection (`Easy Bot`, `Tactical Bot`) or reserved for an external `artificers-cli join` client (`LLM Harness Slot`, UA §3.4). `Input` names its seat, and the sequencer accepts it only from the owner.
 - **Claiming an LLM slot:** `AddBot(LlmHarness)` mints the slot's seat token from host entropy and sends it to the admin's connection alone as `ClaimToken{seat, token}`; it is sent again to any connection that becomes admin and after a `Kick` renumbers seats. The admin shows it as 32 hex digits. A `Hello` carrying it takes the slot through the reconnect path, so the same token reconnects the seat mid-match; a `Hello` without it never gets the slot, and a wrong token is `BadToken`. The claimed slot readies itself with `SetReady`. Whoever holds the token can take the seat, and that includes the admin: this is accepted, since the admin can already kick the seat.
 - **Wizards per seat** follow from the mode and the seat count through one function in `sim` (`MatchMode::wizards_per_seat`), used by the sequencer when it builds `MatchStart` and by the lobby UI.
 - **Admin role:** the room creator administers the lobby (map, timers, kick, start). In relay rooms the role passes to the lowest seat if the admin leaves; nothing else depends on it.
@@ -522,7 +522,7 @@ The contract is `docs/handoff/hub-spec.md` §4; this is the architectural summar
 
 - An LLM seat is a normal seat. Its decisions compile to the same `TickInput` stream a human produces, through **controllers** in `agent` (pure functions of sim state and the current macro action, evaluated every tick). There is one input path, one replay format and no bot-only rules.
 - Thinking is free in headless play: the runner does not tick while an agent decides. Online, the think allowance of §4.3 applies.
-- Everything an agent is told is derived from the same tables the sim runs on, including the rules primer (`sp rules --for-llm`), so prompts cannot drift from behaviour.
+- Everything an agent is told is derived from the same tables the sim runs on, including the rules primer (`artificers-cli rules --for-llm`), so prompts cannot drift from behaviour.
 
 ### 5.2 Observation
 
@@ -586,22 +586,22 @@ A turn is a list of steps; the agent may send them all at once (CD §6's single-
 - **Aim assistance is a per-seat setting,** not a game rule: `none`; `preview` (the same first 0.6 s trajectory a human sees, CD §5.2); `solve` (candidate angle/power pairs for a target, found by searching over longer previews). Default `preview`; `solve` exists so weaker models still exercise mechanics.
 - **The sim owns the preview** (`Sim::preview_shot`), so the HUD arc, the bots and the LLM tools cannot drift from the spell compiler. It is pure (`&self`, no events, not hashed) and uses the same launch and per-tick projectile step as the tick pipeline, never a second implementation. It follows the lead projectile only, against the world frozen as it is now: terrain, wizards and wind do not change, and child casts are not followed. Under those conditions it equals the real flight tick for tick, which a property test in `sim` checks. How many ticks a caller may ask for is policy and lives in `agent`: 36 for the HUD and `preview`, more for `solve`.
 
-### 5.4 Harness and batch runner (`sp`)
+### 5.4 Harness and batch runner (`artificers-cli`)
 
 | Command | Purpose |
 | :--- | :--- |
-| `sp run --level L --seat a=llm:cfg.toml --seat b=bot:heuristic --seed 7` | One match, any mix of seat kinds: `llm:`, `bot:random`, `bot:heuristic`, `stdio:<cmd>`, `replay:` |
-| `sp batch matrix.toml --out runs/<id> --parallel 8` | Cross product of models × levels × spellbooks × seeds; per-model concurrency limits; resumable |
-| `sp serve --stdio` | JSON-RPC 2.0 over stdin/stdout, one line per message, for any external agent framework |
-| `sp join <room-url> --seat llm:cfg.toml --token <hex>` | A headless lockstep client in a live relay room |
-| `sp replay verify\|bisect\|render\|bless` | Re-simulate and compare hashes; find the first divergent tick between two builds or targets; render frames; regenerate goldens |
-| `sp rules --for-llm` | Generate the rules primer from content tables |
-| `sp fuzz --matches 10000` | Random-input matches with all invariants on |
-| `sp ui walk [suite…]` / `sp ui crawl --seed N --steps M` | Headless UI-walking suites and the random UI crawler (§10) |
+| `artificers-cli run --level L --seat a=llm:cfg.toml --seat b=bot:heuristic --seed 7` | One match, any mix of seat kinds: `llm:`, `bot:random`, `bot:heuristic`, `stdio:<cmd>`, `replay:` |
+| `artificers-cli batch matrix.toml --out runs/<id> --parallel 8` | Cross product of models × levels × spellbooks × seeds; per-model concurrency limits; resumable |
+| `artificers-cli serve --stdio` | JSON-RPC 2.0 over stdin/stdout, one line per message, for any external agent framework |
+| `artificers-cli join <room-url> --seat llm:cfg.toml --token <hex>` | A headless lockstep client in a live relay room |
+| `artificers-cli replay verify\|bisect\|render\|bless` | Re-simulate and compare hashes; find the first divergent tick between two builds or targets; render frames; regenerate goldens |
+| `artificers-cli rules --for-llm` | Generate the rules primer from content tables |
+| `artificers-cli fuzz --matches 10000` | Random-input matches with all invariants on |
+| `artificers-cli ui walk [suite…]` / `artificers-cli ui crawl --seed N --steps M` | Headless UI-walking suites and the random UI crawler (§10) |
 
 - JSON-RPC methods: `match.create`, `obs.get {detail}`, `turn.act {steps}`, `aim.preview`, `aim.solve`, `match.result`, `replay.save`; notifications `turn.begin` and `match.end`.
 - The `llm:` seat adapter speaks the OpenAI-compatible chat-completions tool-calling shape, which covers most hosted and local models through one code path. Config: `{base_url, model, key_file, temperature, max_tokens, assist, detail}`. **Keys are read from a file path outside the repo and never logged.**
-- Per match the runner writes `replay.sprp`, `transcript.jsonl` (every observation, action, latency and token count) and `result.json` (outcome, turns, damage by source, self-KOs, rejected actions, invariant violations, phase-cap hits, tick-time percentiles). `summary.json` aggregates the batch.
+- Per match the runner writes `replay.artreplay`, `transcript.jsonl` (every observation, action, latency and token count) and `result.json` (outcome, turns, damage by source, self-KOs, rejected actions, invariant violations, phase-cap hits, tick-time percentiles). `summary.json` aggregates the batch.
 - **Anomaly detectors** over results flag matches worth a human look: hit the turn cap, no damage for N turns, `Chaos` cap reached repeatedly, a wizard stuck or oscillating, an agent that only passes.
 
 ### 5.5 Invariants and desync checks
@@ -636,7 +636,7 @@ expect count(Lava) + count(Water) <= 2
 
 ### 5.6 Browser bridge
 
-The wasm client exports the §5.2/§5.3 surface on `window.__brimstroke_game` (observe, act, state hash). Browser-driving QA agents can therefore play through the real client, real renderer and real relay, and the result can be checked against the same invariants. The UI surface is a second bridge, `window.__brimstroke_ui` (§10). Both names come from one constant so a retitle is a one-line change.
+The wasm client exports the §5.2/§5.3 surface on `window.__artificers_game` (observe, act, state hash). Browser-driving QA agents can therefore play through the real client, real renderer and real relay, and the result can be checked against the same invariants. The UI surface is a second bridge, `window.__artificers_ui` (§10).
 
 ---
 
@@ -721,7 +721,7 @@ After U0, **adding or upgrading a dependency is a serialised change** made on th
 | **B. Content and UGC** | B1 RON loading, validation, table compile, Phase 1 data with Neon. B2 level/skin/spellbook codecs and validators. | U0 | everything but the `Tables` shape |
 | **C. Client render** | C1 render spike (§2.8) on a synthetic animated grid. C2 world pass with auto-shading, sprites, camera. C3 light pass, backdrop, rain, post. | U0; A1 to show a real world | A2+, D, F |
 | **D. UI** | D1 `ui` model: all screens, modals, validation, error nodes; headless walker; Suites A, C, D, E against stub services. D2 `bevy_ui` view and theme. D3 browser walker and Suite B, F. | U0; D2 needs C1's app shell; D3 needs integration | A, F, G until D3 |
-| **E. Agent and harness** | E1 observation, actions, controllers, heuristic bots. E2 `sp run`, `serve`, `batch`, `replay`, `fuzz`, LLM seat. | A2 | C, D, F |
+| **E. Agent and harness** | E1 observation, actions, controllers, heuristic bots. E2 `artificers-cli run`, `serve`, `batch`, `replay`, `fuzz`, LLM seat. | A2 | C, D, F |
 | **F. Netcode** | F1 `RoomCore`, `Lockstep`, codec, Loopback, property tests with a fake sim. F2 WebSocket transports, relay binary, local two-relay routing test. F3 P2P transport and manual signaling. | U0 (only `TickInput` and the hash type) | A internals, C, D |
 | **G. Audio** | G1 audio director, voice budgeting, null backend with a command log. G2 WebAudio backend and the patches of UA §2. | U0 (`SimEvent`, `TickStats`) | A internals, C, D, F |
 
@@ -789,7 +789,7 @@ The contract comes from UA Part III: every interactive node has a `UiQaId`, ever
                           └──────┬────────┘
                                  ▼ view()
                            UiSnapshot  ──►  client: bevy_ui entities (one per node, tagged with its QaId)
-                                       ──►  walkers and `window.__brimstroke_ui`
+                                       ──►  walkers and `window.__artificers_ui`
 ```
 
 - **`UiModel`** holds the whole interface state: `Screen` (`Title`, `LobbyRoom`, `Spellforge`, `WorldCanvas`, `PixelWardrobe`, `Match{mode}`), the modal stack, toasts, focus, every form field, and editor documents (the spellbook being edited, the level blueprint, the skin). It is plain data and `Clone`.
@@ -826,13 +826,13 @@ pub struct UiNode {
 
 | Walker | Drives | Input path | Catches | Runs |
 | :--- | :--- | :--- | :--- | :--- |
-| **Headless** (`sp ui walk`) | `UiModel` + headless shell + real `sim` | `UiAction`s by QA id | Flow logic, validation, error states, state leaks between screens, dead ends | Every commit, seconds |
-| **Browser** (`tests/ui/runner.mjs`, Playwright) | The real wasm client in headless Chromium, against a local relay | **Real pointer and keyboard events** at each node's `bounds`, read from `window.__brimstroke_ui.snapshot()` | Everything above plus view/model drift, hit-testing, focus, layout overflow, rendering crashes, real transports | Every merge to the main line, minutes |
-| **Crawler** (`sp ui crawl --seed N --steps M`) | Headless model | Random enabled actions | Panics, unreachable-exit states, enabled controls that do nothing | Nightly and in fuzz runs |
+| **Headless** (`artificers-cli ui walk`) | `UiModel` + headless shell + real `sim` | `UiAction`s by QA id | Flow logic, validation, error states, state leaks between screens, dead ends | Every commit, seconds |
+| **Browser** (`tests/ui/runner.mjs`, Playwright) | The real wasm client in headless Chromium, against a local relay | **Real pointer and keyboard events** at each node's `bounds`, read from `window.__artificers_ui.snapshot()` | Everything above plus view/model drift, hit-testing, focus, layout overflow, rendering crashes, real transports | Every merge to the main line, minutes |
+| **Crawler** (`artificers-cli ui crawl --seed N --steps M`) | Headless model | Random enabled actions | Panics, unreachable-exit states, enabled controls that do nothing | Nightly and in fuzz runs |
 
 - **One suite definition, two interpreters.** A suite's `setup` may name a `layout` and a `viewport`; without them it runs in `Desktop` at 1280×720, which is how Suites A–F stay untouched. The phone suites live in `tests/ui/mobile/` with `"layout": "compact_touch"` and run at 844×390 and 800×360; they add a `{"do": "hold", "id": …, "down": true}` step. Suites A–F live in `tests/ui/suite_*.json` as steps: `{"do": "click", "id": "btn.title.spellforge"}`, `{"do": "type", …}`, `{"do": "key", …}`, `{"do": "drag", …}`, `{"do": "canvas", …}`, `{"expect": {"screen": …}}`, `{"expect": {"node": …, "enabled": false, "error_text": …}}`, `{"wait": {"settled": true}}`. The Rust walker and the roughly 150-line Playwright runner interpret the same files, so the suites cannot drift apart.
 - **Waiting is by condition, never by sleep:** walkers wait for `settled` or for a named node state, with a timeout that fails the step.
-- **Bridge:** `window.__brimstroke_ui` exposes `snapshot()`, `act(action)` and `coverage()`. The browser suites use real input; `act` exists for debugging and for agents that cannot move a pointer.
+- **Bridge:** `window.__artificers_ui` exposes `snapshot()`, `act(action)` and `coverage()`. The browser suites use real input; `act` exists for debugging and for agents that cannot move a pointer.
 - **Screenshots:** the browser walker saves one per screen, modal and error state under `runs/ui/<run>/`, named by QA id. They are the input for visual review by vision-capable agents and for later golden-image tests once the art settles.
 
 ### 10.3 UI invariants

@@ -2,7 +2,7 @@
 //! until confirmation. No whole profile is copied into a view or action.
 use super::*;
 use crate::{ProfileEvent as Event, ProfileOp as Op};
-use content::profile::{DISPLAY_NAME_MAX, valid_display_name};
+use content::profile::DISPLAY_NAME_MAX;
 
 #[derive(Clone, Debug, Default)]
 enum Page {
@@ -60,6 +60,12 @@ impl UiModel {
         self.profile.needs_update = temporary && needs_update;
     }
 
+    /// Name used by explicit party joins and invite links. Title badges can
+    /// show storage status and are never a source of identity.
+    pub fn profile_name(&self) -> &str {
+        &self.profile_name
+    }
+
     pub(super) fn set_name(&mut self, name: &str) {
         self.profile_name = name.to_owned();
         self.lobby.create_name = name.to_owned();
@@ -83,7 +89,7 @@ impl UiModel {
             }
             "btn.profile.save_name" => {
                 let name = p.name.trim().to_owned();
-                if !valid_display_name(&name) {
+                if !super::usable_name(&name) {
                     p.message = "Enter a name of up to 16 characters.".to_owned();
                     return vec![];
                 }
@@ -315,18 +321,21 @@ mod warning_tests {
     fn unavailable_storage_is_visible_before_editing_without_a_storage_write() {
         for layout in [LayoutMode::Desktop, LayoutMode::CompactTouch] {
             for open in [
-                ids::BTN_TITLE_WORLD_CANVAS,
-                ids::BTN_TITLE_WARDROBE,
-                ids::BTN_TITLE_SPELLCRAFT,
+                ids::STATION_HUB_WORLDS,
+                ids::STATION_HUB_CUSTOMIZE,
+                ids::STATION_HUB_CRAFTING,
             ] {
                 let mut shell = HeadlessShell::stub();
                 shell.model.set_layout(layout);
+                shell.model.set_name("Mica");
                 shell.model.set_save_notice(true, true);
+                assert_eq!(shell.model.profile_name(), "Mica");
                 let locked = shell.snapshot();
                 let badge = &locked.nodes[&ids::BADGE_TITLE_PROFILE_PREVIEW.id()];
                 assert_eq!(badge.label, "Reload to update");
                 assert!(badge.value.as_deref().unwrap().contains("Reload to update"));
                 shell.model.set_save_notice(true, false);
+                assert_eq!(shell.model.profile_name(), "Mica");
                 let badge = ids::BADGE_TITLE_PROFILE_PREVIEW.id();
                 let title = shell.snapshot();
                 assert!(
@@ -351,13 +360,13 @@ mod warning_tests {
                         .label
                         .contains("Settings / Profile")
                 );
-                if layout == LayoutMode::CompactTouch && open != ids::BTN_TITLE_SPELLCRAFT {
+                if layout == LayoutMode::CompactTouch && open != ids::STATION_HUB_CRAFTING {
                     let help = view.nodes[&ids::PANEL_MOBILE_EDITOR_GATE.id()]
                         .value
                         .as_ref()
                         .unwrap();
                     assert!(help.contains("Session only"));
-                    if open == ids::BTN_TITLE_WARDROBE {
+                    if open == ids::STATION_HUB_CUSTOMIZE {
                         assert!(help.contains("replays"));
                     }
                 }

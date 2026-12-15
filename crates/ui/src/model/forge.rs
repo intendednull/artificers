@@ -46,6 +46,18 @@ pub struct ForgeState {
     last_custom: u8,
 }
 
+impl ForgeState {
+    /// Until Save commits the draft, even a different *saved* tab is
+    /// private to this editor. A reconnect must keep the original loadout.
+    pub(super) fn equipped(&self) -> BookSel {
+        if self.work.is_some() {
+            self.on_entry.0
+        } else {
+            self.sel
+        }
+    }
+}
+
 impl Default for ForgeState {
     fn default() -> Self {
         ForgeState {
@@ -810,7 +822,7 @@ impl UiModel {
                 spellbook: chosen,
             }));
         } else if matches!(self.return_to, Screen::Match { sandbox: true }) {
-            out.extend(self.refresh_sandbox_book(chosen));
+            out.extend(self.refresh_sandbox_book(self.lab_book().clone()));
         }
         out.extend(self.leave_editor());
         out
@@ -1274,7 +1286,7 @@ mod tests {
     #[test]
     fn taps_fit_modifiers_and_connect_shots_but_drag_is_literal() {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
-        m.update(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         let card = |name| ids::CARD_CRAFT_RUNE.named(name).unwrap();
         let slot = |i| ids::SLOT_CRAFT_RUNE.at(i).unwrap();
         let bad = ids::ERR_CRAFT_BAD_ORDER.id();
@@ -1322,7 +1334,7 @@ mod tests {
     #[test]
     fn every_slot_earns_ultimate_from_active_runes_only() {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
-        m.update(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         let apex = ids::CARD_CRAFT_RUNE.named("apex_nova").unwrap();
         let filter = ids::FILTER_CRAFT_CATEGORY.named("ultimate").unwrap();
         let weight = ids::METER_CRAFT_SPELL_BUDGET.id();
@@ -1388,7 +1400,7 @@ mod tests {
     #[test]
     fn ordinary_runes_can_earn_and_lose_ultimate_in_spell_one() {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
-        m.update(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         let tab = ids::TAB_CRAFT_SPELL.at(0).unwrap();
         let weight = ids::METER_CRAFT_SPELL_BUDGET.id();
         for (rune, expected, gold) in [
@@ -1423,14 +1435,14 @@ mod tests {
             key: "looks.0".into(),
             bytes: Some(looks.to_blob().unwrap()),
         });
-        source.act(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        source.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         source.act(UiAction::Click(ids::BTN_CRAFT_EXPORT.id()));
         let snap = source.snapshot();
         let code = snap.nodes[&ids::READOUT_SHARE_CODE.id()]
             .value
             .as_deref()
             .unwrap();
-        assert!(code.starts_with("rbb3."));
+        assert!(code.starts_with("arb3."));
         assert!(
             snap.nodes[&ids::READOUT_SHARE_CODE.id()]
                 .label
@@ -1445,7 +1457,7 @@ mod tests {
 
         let mut sh = HeadlessShell::stub();
         let previous = sh.model.custom_books()[1].clone();
-        sh.act(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        sh.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         sh.act(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(1).unwrap()));
         sh.model.forge_import(code).unwrap();
         assert_eq!(sh.model.visible_item_art(), Some(&painted));
@@ -1502,7 +1514,7 @@ mod tests {
     #[test]
     fn unknown_share_template_reports_ignored_art_but_imports_valid_spells() {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 11);
-        m.update(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         let mut book = m.active_book();
         book.name = "Thunderhead".into();
         let mut art = content::ItemLooks::default_templates();
@@ -1512,12 +1524,12 @@ mod tests {
             art,
         ))
         .unwrap();
-        let code = crate::docs::share_code("rbb3", &raw);
+        let code = crate::docs::share_code("arb3", &raw);
         m.forge_import(&code).unwrap();
         assert_eq!(m.active_book(), book);
         assert!(m.visible_item_art().is_none());
         assert!(m.view().nodes.contains_key(&ids::TOAST_PROFILE_NOTICE.id()));
-        for bad in ["rbb3.03ff", "rbb3.020000", "rbb2.0300", &"0".repeat(20_000)] {
+        for bad in ["arb3.03ff", "arb3.020000", "arb2.0300", &"0".repeat(20_000)] {
             assert!(m.forge_import(bad).is_err());
             assert_eq!(m.active_book(), book);
         }
@@ -1526,7 +1538,7 @@ mod tests {
     #[test]
     fn save_and_duel_never_launches_over_an_invalid_draft_or_over_trial() {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
-        m.update(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         let duel = ids::BTN_CRAFT_DUEL.id();
         m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
         assert!(!m.view().nodes[&duel].enabled);
@@ -1544,7 +1556,7 @@ mod tests {
     #[test]
     fn blank_name_gets_a_portable_default_only_on_save() {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
-        m.update(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         m.update(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(1).unwrap()));
         m.forge_rename(" \r\n".to_owned());
         assert_eq!(m.active_book().name, " ");
@@ -1555,7 +1567,7 @@ mod tests {
     #[test]
     fn undo_clear_on_preset_restores_previous_custom_edits() {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
-        m.update(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         m.update(UiAction::Click(
             ids::CARD_CRAFT_RUNE.named("bouncy").unwrap(),
         ));
@@ -1582,7 +1594,7 @@ mod tests {
         tables.modules.retain(|m| !m.ultimate_only);
         cat.tables = Arc::new(tables);
         let mut m = UiModel::new(Arc::new(cat), 9);
-        m.update(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         m.update(UiAction::Click(
             ids::FILTER_CRAFT_CATEGORY.named("ultimate").unwrap(),
         ));
@@ -1600,7 +1612,7 @@ mod tests {
     fn old_bsb1_code_shows_dedicated_error() {
         let cat = Arc::new(Catalog::stub());
         let mut m = UiModel::new(cat, 3);
-        m.update(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         m.update(UiAction::Click(ids::BTN_CRAFT_IMPORT.id()));
         m.update(UiAction::Type {
             id: ids::INPUT_IMPORT_CODE.id(),

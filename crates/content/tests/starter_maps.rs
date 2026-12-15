@@ -162,7 +162,7 @@ fn level(
         meta: LevelMeta {
             format: content::level::LEVEL_FORMAT,
             title: title.into(),
-            author: "Brimstroke".into(),
+            author: "Artificers".into(),
             theme,
             gravity_pct: 100,
             wind_profile: wind,
@@ -187,7 +187,7 @@ fn terrain_level(
         meta: LevelMeta {
             format: content::level::LEVEL_FORMAT,
             title: title.into(),
-            author: "Runebreak".into(),
+            author: "Artificers".into(),
             theme,
             gravity_pct,
             wind_profile: wind,

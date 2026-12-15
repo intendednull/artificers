@@ -1,4 +1,4 @@
-# Brimstroke relay + static client: ONE Fly app (tech §4.5, docs/deploy-conventions.md).
+# Artificers relay + static client: ONE Fly app (tech §4.5, docs/deploy-conventions.md).
 # `app` is deliberately NOT set: deploy/deploy.sh passes --app "$FLY_APP". No org is named
 # anywhere. Nothing here may be deployed until the deploy gate is open.
 primary_region = "sjc"

@@ -14,12 +14,15 @@
 pub mod anvil;
 mod canvas;
 mod forge;
+mod hub;
 mod hud;
 mod lobby;
 pub mod party;
 mod profile;
 mod replay;
 mod wardrobe;
+mod welcome;
+pub use welcome::usable_name;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -54,11 +57,11 @@ pub mod keys {
     pub const SETTINGS: &str = "settings";
     /// Device-local mobile touch control preference (`Joystick` | `Buttons`); never synced in profiles.
     pub const TOUCH_CONTROLS: &str = "touch_controls";
-    /// Device-local keybind overrides (`runebreak.keys.v1`); never synced in profiles.
+    /// Device-local keybind overrides (`artificers.keys.v1`); never synced in profiles.
     pub const KEYBINDS: &str = "keybinds";
-    /// Device-local audio mixer preferences (`runebreak.audio.v1`); never synced in profiles.
+    /// Device-local audio mixer preferences (`artificers.audio.v1`); never synced in profiles.
     pub const AUDIO: &str = "audio";
-    /// Device-local visuals & accessibility preferences (`runebreak.visuals.v1`); never synced in profiles.
+    /// Device-local visuals & accessibility preferences (`artificers.visuals.v1`); never synced in profiles.
     pub const VISUALS: &str = "visuals";
     /// `book.0` … `book.2`: custom spellbook slots.
     pub const BOOK_PREFIX: &str = "book.";
@@ -123,6 +126,9 @@ pub enum Modal {
     CanvasReplace,
     CanvasLibrary,
     CanvasSize,
+    HubSimulator,
+    HubMenu,
+    Welcome,
 }
 
 impl Modal {
@@ -144,6 +150,9 @@ impl Modal {
             Modal::CanvasReplace => ids::MODAL_CANVAS_REPLACE,
             Modal::CanvasLibrary => ids::MODAL_CANVAS_LIBRARY,
             Modal::CanvasSize => ids::MODAL_CANVAS_SIZE,
+            Modal::HubSimulator => ids::MODAL_HUB_SIMULATOR,
+            Modal::HubMenu => ids::MODAL_HUB_MENU,
+            Modal::Welcome => ids::MODAL_WELCOME,
         }
     }
 
@@ -166,6 +175,8 @@ impl Modal {
             Modal::CanvasReplace => ids::BTN_CANVAS_REPLACE_CANCEL,
             Modal::CanvasLibrary => ids::BTN_CANVAS_LIBRARY_CANCEL,
             Modal::CanvasSize => ids::BTN_CANVAS_SIZE_CANCEL,
+            Modal::HubSimulator | Modal::HubMenu => ids::BTN_HUB_BACK,
+            Modal::Welcome => ids::BTN_WELCOME_SOLO,
         }
     }
 }
@@ -224,6 +235,7 @@ pub struct UiModel {
     settings_tab: u8,
     profile_name: String,
     profile: profile::Panel,
+    visit: welcome::Visit,
     toasts: Vec<(QaId, String, u32)>,
     pending: Option<(Pending, u32)>,
     /// Submit-time errors (`err.*` → message), cleared when their form changes or closes.
@@ -248,6 +260,7 @@ pub struct UiModel {
     books: [sim::Spellbook; 3],
     /// Custom crafted-item looks per custom spellbook slot (persisted via `looks.0..2`).
     item_looks: [content::items::ItemLooks; 3],
+    lab_reset: u64,
     newer_art: [u8; 3],
     newer_inks: [u8; 3 * sim::SLOTS],
     /// Per-preset session item looks preview (not persisted).
@@ -291,6 +304,7 @@ impl UiModel {
             capturing: None,
             settings_tab: 0,
             profile: profile::Panel::new(profile_seed),
+            visit: Default::default(),
             profile_name: format!("Artificer-{:04}", profile_seed % 10_000),
             toasts: Vec::new(),
             pending: None,
@@ -309,6 +323,7 @@ impl UiModel {
             import: (DocKind::Spellbook, String::new()),
             return_to: Screen::Title,
             books,
+            lab_reset: 0,
             newer_art: [0; 3],
             newer_inks: [u8::MAX; 3 * sim::SLOTS],
             item_looks: core::array::from_fn(|_| content::items::ItemLooks::default_templates()),
@@ -368,7 +383,7 @@ impl UiModel {
     pub fn capturing(&self) -> Option<(KeyAction, u8)> {
         self.capturing
     }
-    /// Loads persisted `runebreak.keys.v1` overrides JSON into the active binding table. Never
+    /// Loads persisted `artificers.keys.v1` overrides JSON into the active binding table. Never
     /// fails; conflict notices are surfaced on `err.controls.conflict`.
     pub fn load_keybinds_json(&mut self, raw: &str) {
         let (binds, notices) = KeyBinds::from_json_overrides(raw);
@@ -381,11 +396,11 @@ impl UiModel {
                 .insert(ids::ERR_CONTROLS_CONFLICT.id(), notices.join("; "));
         }
     }
-    /// Tolerantly loads persisted `runebreak.audio.v1` JSON into the active audio settings.
+    /// Tolerantly loads persisted `artificers.audio.v1` JSON into the active audio settings.
     pub fn load_audio_json(&mut self, raw: &str) {
         self.settings.apply_audio_json(raw);
     }
-    /// Tolerantly loads persisted `runebreak.visuals.v1` JSON into the active visuals/a11y settings.
+    /// Tolerantly loads persisted `artificers.visuals.v1` JSON into the active visuals/a11y settings.
     pub fn load_visuals_json(&mut self, raw: &str) {
         self.settings.apply_visuals_json(raw);
     }
@@ -702,6 +717,7 @@ impl UiModel {
         {
             self.holds = 0;
         }
+        self.party_track_launch(&out);
         out
     }
 
@@ -899,6 +915,7 @@ impl UiModel {
             ];
         }
         match self.modals.last().copied() {
+            Some(Modal::Welcome) => return self.welcome_click(id),
             Some(Modal::Settings) => return self.settings_click(id),
             Some(Modal::ShareCode) => return self.share_click(id),
             Some(Modal::ImportCode) => return self.import_click(id),
@@ -920,13 +937,14 @@ impl UiModel {
             Some(Modal::CanvasReplace) => return self.canvas_replace_click(id),
             Some(Modal::CanvasLibrary) => return self.canvas_library_click(id),
             Some(Modal::CanvasSize) => return self.canvas_size_click(id),
+            Some(Modal::HubSimulator | Modal::HubMenu) => return self.lab_action(id),
             None => {}
         }
         if s.starts_with("btn.party.") || s.starts_with("toggle.party.") {
             return self.party_click(id);
         }
         match self.screen {
-            Screen::Title => self.title_click(s),
+            Screen::Title => self.lab_action(id),
             Screen::LobbyRoom => self.lobby_click(id),
             Screen::Spellcraft => {
                 if *id == ids::BTN_CRAFT_PAINT_ITEM.id() {
@@ -1038,6 +1056,7 @@ impl UiModel {
             {
                 self.lobby_type(id, text)
             }
+            "input.welcome.name" => self.welcome_type(&text),
             "input.profile.display_name" => self.profile.edit(text),
             "input.craft.book_name" => self.forge_rename(text),
             "input.canvas.name" => self.rename_canvas(text),
@@ -1139,6 +1158,15 @@ impl UiModel {
                 _ => {}
             }
         }
+        // Preserve direct keyboard routes while the on-screen controls
+        // live inside the Simulator panel.
+        if self.screen == Screen::Title
+            && self.modals.is_empty()
+            && matches!(key, "Escape" | "KeyJ" | "KeyC" | "KeyL" | "KeyM" | "Comma")
+            && let Some(id) = self.key_target(key)
+        {
+            return self.click(&id);
+        }
         match self.key_target(key) {
             Some(id) if self.actionable(&id) => self.click(&id),
             Some(id) => {
@@ -1161,7 +1189,7 @@ impl UiModel {
                 match self.modals.last() {
                     Some(m) => m.escape(),
                     None => match self.screen {
-                        Screen::Title => return None,
+                        Screen::Title => ids::BTN_HUB_MENU,
                         Screen::LobbyRoom => ids::BTN_LOBBY_LEAVE,
                         Screen::Spellcraft if self.combo().is_some() => ids::BTN_COMBO_BACK,
                         Screen::Spellcraft => ids::BTN_CRAFT_CANCEL,
@@ -1185,6 +1213,9 @@ impl UiModel {
         }
         if !self.modals.is_empty() {
             return match (self.modals.last(), key) {
+                (Some(Modal::HubSimulator), "Enter") => Some(ids::BTN_TITLE_QUICK_DUEL.id()),
+                (Some(Modal::HubMenu), "KeyM") => Some(ids::BTN_GLOBAL_MUTE.id()),
+                (Some(Modal::Welcome), "Enter") => Some(ids::BTN_WELCOME_ENTER.id()),
                 (Some(Modal::LobbyJoin), "Enter") => Some(ids::BTN_JOIN_CONFIRM.id()),
                 (Some(Modal::LobbyCreate), "Enter") => Some(ids::BTN_CREATE_CONFIRM.id()),
                 (Some(Modal::Party), "Enter") if self.party.state.is_none() => {
@@ -1200,12 +1231,12 @@ impl UiModel {
         }
         match self.screen {
             Screen::Title => match key {
-                "Enter" => Some(ids::BTN_TITLE_QUICK_DUEL),
+                "Enter" => Some(ids::STATION_HUB_SIMULATOR),
                 "KeyC" => Some(ids::BTN_TITLE_CREATE_ROOM),
                 "KeyJ" => Some(ids::BTN_TITLE_JOIN_ROOM),
-                "KeyF" => Some(ids::BTN_TITLE_SPELLCRAFT),
-                "KeyW" => Some(ids::BTN_TITLE_WORLD_CANVAS),
-                "KeyP" => Some(ids::BTN_TITLE_WARDROBE),
+                "KeyF" => Some(ids::STATION_HUB_CRAFTING),
+                "KeyB" => Some(ids::STATION_HUB_WORLDS),
+                "KeyP" => Some(ids::STATION_HUB_CUSTOMIZE),
                 "KeyL" => Some(ids::BTN_TITLE_SANDBOX),
                 "Comma" => Some(ids::BTN_TITLE_SETTINGS),
                 _ => None,
@@ -1260,7 +1291,7 @@ impl UiModel {
             }
         } else if key == keys::DISPLAY_NAME {
             if let Ok(name) = core::str::from_utf8(bytes)
-                && content::profile::valid_display_name(name.trim())
+                && usable_name(name.trim())
             {
                 self.set_name(name.trim());
             }
@@ -1592,7 +1623,7 @@ impl UiModel {
                         self.clear_import_errs();
                         self.reject(
                             ids::ERR_IMPORT_INVALID_REPLAY,
-                            "Paste a replay code (rbrp1.…) to watch",
+                            "Paste a replay code (arrp1.…) to watch",
                         );
                         return Vec::new();
                     }
@@ -1602,7 +1633,7 @@ impl UiModel {
                     DocKind::Spellbook => self.forge_import(&text).map_err(|e| match e {
                         docs::BookCodeError::OldFormat => (
                             ids::ERR_IMPORT_OLD_SPELLBOOK,
-                            "This code is from an older 4-spell format — rebuild it in Spellcraft (rbb2)",
+                            "This code is from an older 4-spell format — rebuild it in Spellcraft (arb2)",
                         ),
                         docs::BookCodeError::Invalid => (
                             ids::ERR_IMPORT_INVALID_SPELLBOOK,
@@ -1620,11 +1651,11 @@ impl UiModel {
                     DocKind::ItemArt => self.anvil_import(&text).map_err(|e| match e {
                         ItemArtCodeError::OldCode => (
                             ids::ERR_ANVIL_IMPORT_FAILED,
-                            "Legacy bs* item code is unsupported — use an rbi1. item code",
+                            "Legacy bs* item code is unsupported — use an ari1. item code",
                         ),
                         ItemArtCodeError::Malformed | ItemArtCodeError::InvalidArt => (
                             ids::ERR_ANVIL_IMPORT_FAILED,
-                            "Not a valid item icon code (needs 16×16 rbi1. with at least 16 opaque pixels)",
+                            "Not a valid item icon code (needs 16×16 ari1. with at least 16 opaque pixels)",
                         ),
                     }),
                     DocKind::Replay => unreachable!(),
@@ -1752,7 +1783,7 @@ impl UiModel {
                         "Item Anvil · 16×16"
                     }
                     Modal::ImportCode if self.importing_replay() => "Replays",
-                    Modal::ShareCode if self.share.starts_with("rbrp1.") => "Export Replay",
+                    Modal::ShareCode if self.share.starts_with("arrp1.") => "Export Replay",
                     _ => modal_label(m),
                 };
                 let mut modal_node = UiNode::new(Role::Modal, label);
@@ -1769,6 +1800,7 @@ impl UiModel {
                         self.view_hud_modal(&mut v, m);
                         self.view_post_match_replay(&mut v);
                     }
+                    Modal::Welcome => self.view_welcome(&mut v),
                     Modal::Settings => self.view_settings(&mut v),
                     Modal::ShareCode => self.view_share(&mut v),
                     Modal::ImportCode => self.view_import(&mut v),
@@ -1778,6 +1810,7 @@ impl UiModel {
                     Modal::CanvasReplace => self.view_canvas_replace(&mut v),
                     Modal::CanvasLibrary => self.view_canvas_library(&mut v),
                     Modal::CanvasSize => self.view_canvas_size(&mut v),
+                    Modal::HubSimulator | Modal::HubMenu => self.view_lab_panel(&mut v, m),
                 }
             }
         }
@@ -1872,20 +1905,7 @@ impl UiModel {
     }
 
     fn view_title(&self, v: &mut View) {
-        for (id, label) in [
-            (ids::BTN_TITLE_QUICK_DUEL, "Quick Duel"),
-            (ids::BTN_TITLE_CREATE_ROOM, "Create Room"),
-            (ids::BTN_TITLE_JOIN_ROOM, "Join Room"),
-            (ids::BTN_TITLE_SPELLCRAFT, "Spellcraft"),
-            (ids::BTN_TITLE_WORLD_CANVAS, "World Canvas"),
-            (ids::BTN_TITLE_WARDROBE, "Pixel Wardrobe"),
-            (ids::BTN_TITLE_SANDBOX, "Trial Lab"),
-            (ids::BTN_TITLE_REPLAY_IMPORT, "Replays"),
-            (ids::BTN_TITLE_SETTINGS, "Settings"),
-        ] {
-            v.put(id, UiNode::new(Role::Button, label));
-        }
-        v.put(ids::BTN_GLOBAL_MUTE, self.mute_node());
+        self.lab_stations(v);
         let badge = if self.profile.needs_update {
             UiNode::new(Role::Readout, "Reload to update")
                 .val("Reload to update · Save protected")
@@ -1897,19 +1917,14 @@ impl UiModel {
                 .tip("Changes stay in this tab. Download a backup before closing or reloading.")
                 .sel(true)
         } else {
-            UiNode::new(Role::Readout, self.profile_name.clone())
-                .tip("Open Profile to change your name or back up creations.")
-                .val(format!(
-                    "{} · {} · v{}",
-                    self.profile_name,
-                    self.books[0].name,
-                    env!("CARGO_PKG_VERSION")
-                ))
+            UiNode::new(Role::Readout, self.profile_name.clone()).val(format!(
+                "{} · {} · v{}",
+                self.profile_name,
+                self.books[0].name,
+                env!("CARGO_PKG_VERSION")
+            ))
         };
-        v.put(
-            ids::BADGE_TITLE_PROFILE_PREVIEW,
-            badge.on(self.layout == crate::LayoutMode::Desktop),
-        );
+        v.put(ids::BADGE_TITLE_PROFILE_PREVIEW, badge.on(false));
     }
 
     fn mute_node(&self) -> UiNode {
@@ -2051,12 +2066,12 @@ impl UiModel {
     }
 
     fn view_share(&self, v: &mut View) {
-        let replay = self.share.starts_with("rbrp1.");
+        let replay = self.share.starts_with("arrp1.");
         let (label, code) = if replay {
             if self.replay.allow_files {
                 v.put(
                     ids::BTN_SHARE_REPLAY_FILE,
-                    UiNode::new(Role::Button, "Save .rbreplay"),
+                    UiNode::new(Role::Button, "Save .artreplay"),
                 );
             }
             // A full replay can be several MiB. Only the copy action needs the
@@ -2066,14 +2081,14 @@ impl UiModel {
                 "Includes player names, builds, artwork and the arena",
                 format!("{excerpt}… ({} characters)", self.share.len()),
             )
-        } else if self.share.starts_with("rbl1.") {
+        } else if self.share.starts_with("arl1.") {
             (
                 "Includes the map name, terrain, spawns and settings",
                 self.share.clone(),
             )
-        } else if self.share.starts_with("rbi1.") {
+        } else if self.share.starts_with("ari1.") {
             ("One icon and the colors it uses", self.share.clone())
-        } else if self.share.starts_with("rbb3.") {
+        } else if self.share.starts_with("arb3.") {
             ("Spellbook with item artwork", self.share.clone())
         } else {
             ("Share Code", self.share.clone())
@@ -2118,7 +2133,7 @@ impl UiModel {
             if self.replay.allow_files {
                 v.put(
                     ids::BTN_IMPORT_REPLAY_FILE,
-                    UiNode::new(Role::Button, "Open .rbreplay")
+                    UiNode::new(Role::Button, "Open .artreplay")
                         .tip("Choose a local file up to 4 MiB. It stays on this device."),
                 );
             }
@@ -2180,12 +2195,12 @@ fn hold_bit(id: &QaId) -> Option<u8> {
 
 fn screen_label(s: Screen) -> &'static str {
     match s {
-        Screen::Title => "Runebreak",
-        Screen::LobbyRoom => "Lobby",
+        Screen::Title => "Artificers",
+        Screen::LobbyRoom => "Match Setup",
         Screen::Spellcraft => "Spellcraft",
         Screen::WorldCanvas => "World Canvas",
         Screen::PixelWardrobe => "Pixel Wardrobe",
-        Screen::Match { sandbox: true } => "Trial Lab",
+        Screen::Match { sandbox: true } => "Practice",
         Screen::Match { sandbox: false } => "Match",
         Screen::Replay => "Replay Viewer",
     }
@@ -2209,6 +2224,9 @@ fn modal_label(m: Modal) -> &'static str {
         Modal::CanvasReplace => "All eight map slots are full",
         Modal::CanvasLibrary => "Maps",
         Modal::CanvasSize => "Map size",
+        Modal::HubSimulator => "Runic Simulator",
+        Modal::HubMenu => "Lab options",
+        Modal::Welcome => "Welcome",
     }
 }
 
@@ -2357,7 +2375,7 @@ mod tests {
         assert_eq!(model.touch_controls(), crate::TouchControlMode::Joystick);
 
         // Open Settings -> Controls tab: toggle is visible and shows "Joystick".
-        model.update(UiAction::Click(ids::BTN_TITLE_SETTINGS.id()));
+        model.update(UiAction::Key("Comma".into()));
         model.update(UiAction::Click(ids::TAB_SETTINGS_CONTROLS.id()));
         let snap = model.view();
         let node = snap
@@ -2396,7 +2414,7 @@ mod tests {
         let cat = Arc::new(Catalog::stub());
         let mut model = UiModel::new(cat, 42);
         // Open Settings -> Controls on Desktop.
-        model.update(UiAction::Click(ids::BTN_TITLE_SETTINGS.id()));
+        model.update(UiAction::Key("Comma".into()));
         model.update(UiAction::Click(ids::TAB_SETTINGS_CONTROLS.id()));
 
         let swift0 = ids::BTN_CONTROLS_BIND_0.named("match.swift").unwrap();
@@ -2601,7 +2619,8 @@ mod tests {
             }
         };
 
-        // 1. Title screen: Sound: On / Sound: Muted + clean copy.
+        // Sound lives in Lab options alongside Settings.
+        m.update(UiAction::Key("Escape".into()));
         let s = m.view();
         assert_clean(&s, "title");
         assert_eq!(
@@ -2632,7 +2651,7 @@ mod tests {
         m.update(UiAction::Click(ids::BTN_SETTINGS_CLOSE.id()));
 
         // 3. Spellcraft: every rune card has a rich 2-tier tooltip, no raw gust_wave or "1 pts".
-        m.update(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         m.update(UiAction::Click(ids::TAB_CRAFT_UTILITY.id()));
         let s = m.view();
         assert_clean(&s, "spellcraft");
@@ -2653,7 +2672,7 @@ mod tests {
         m.update(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
 
         // 4. World Canvas: every material swatch has a tooltip; validator uses plain English.
-        m.update(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_WORLDS.id()));
         let s = m.view();
         assert_clean(&s, "world_canvas");
         let val = s.nodes[&ids::BADGE_CANVAS_VALIDATOR.id()]
@@ -2677,11 +2696,12 @@ mod tests {
         m.update(UiAction::Click(ids::BTN_CANVAS_EXIT.id()));
 
         // 5. Pixel Wardrobe: Color N (US English).
-        m.update(UiAction::Click(ids::BTN_TITLE_WARDROBE.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_CUSTOMIZE.id()));
         assert_clean(&m.view(), "wardrobe");
         m.update(UiAction::Click(ids::BTN_WARDROBE_SAVE_BACK.id()));
 
         // 6. Match HUD (Trial Lab sandbox + stain + danger): tooltips & "Artificer (You)".
+        m.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         m.update(UiAction::Click(ids::BTN_TITLE_SANDBOX.id()));
         m.update(UiAction::HudFacts(Box::new(crate::HudFacts {
             phase: Some(sim::TurnPhase::Sandbox),

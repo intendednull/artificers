@@ -12,7 +12,7 @@
 //!
 //! The web backend lives in `audio.js` (wasm-bindgen local snippet). It synthesises the
 //! `content/audio.ron` patches, creates the `AudioContext` on the first user gesture, and
-//! exposes `window.__brimstroke_audio` for QA (live voices, recent commands, play counts).
+//! exposes `window.__artificers_audio` for QA (live voices, recent commands, play counts).
 
 use audio::{AudioBackend, AudioCommand, AudioDirector, Cue, DirectorConfig, Settings, View};
 use bevy::prelude::*;
@@ -37,6 +37,7 @@ struct Director {
     applied: Option<Settings>,
     started: bool,
     underground: bool,
+    practice: bool,
     frames: u32,
     /// Real time not yet stepped, in seconds: the director's clock runs at 60 Hz of real time
     /// whatever the render rate.
@@ -50,9 +51,9 @@ const UNDERGROUND_CELLS: f32 = 48.0; // TUNE(neon)
 
 /// Environment switch that forces native silent mode when set to anything non-empty and not `"0"`.
 #[cfg(not(target_arch = "wasm32"))]
-pub const NO_AUDIO_ENV: &str = "RUNEBREAK_NO_AUDIO";
+pub const NO_AUDIO_ENV: &str = "ARTIFICERS_NO_AUDIO";
 
-/// Pure predicate for native silent mode (native-spec §3.1): `--no-audio`, `RUNEBREAK_NO_AUDIO`
+/// Pure predicate for native silent mode (native-spec §3.1): `--no-audio`, `ARTIFICERS_NO_AUDIO`
 /// (non-empty and not `"0"`), `--headless`, `--bench`, or a test build.
 #[cfg(not(target_arch = "wasm32"))]
 fn silent_mode_with(cfg: &Config, env_no_audio: Option<&std::ffi::OsStr>, is_test: bool) -> bool {
@@ -125,6 +126,7 @@ impl Plugin for AudioPlugin {
                 applied: None,
                 started: false,
                 underground: false,
+                practice: false,
                 frames: 0,
                 pending: 0.0,
                 batch: Vec::new(),
@@ -194,18 +196,28 @@ fn drive(
         dir.applied = Some(settings.0);
         dir.director.set_settings(settings.0);
     }
-    let sim_active = if cfg.as_deref().is_some_and(|c| c.headless || c.bench) {
-        true
+    let (sim_active, practice) = if cfg.as_deref().is_some_and(|c| c.headless || c.bench) {
+        (true, false)
     } else {
         let is_match_world = matches!(&*source, WorldSource::Match(_));
         crate::ui_view::core::with(|c| {
-            sim_audio_active_for(
-                c.shell.model.screen(),
-                c.shell.model.modals(),
-                is_match_world,
+            let model = &c.shell.model;
+            let screen = model.screen();
+            let lab_sounds = c.hub.active
+                && (c.hub.moved || c.hub.casts > 0)
+                && screen == ui::model::Screen::Title
+                && model.modals().is_empty();
+            (
+                lab_sounds || sim_audio_active_for(screen, model.modals(), is_match_world),
+                matches!(screen, ui::model::Screen::Match { sandbox: true }),
             )
         })
     };
+    if dir.practice != practice {
+        dir.practice = practice;
+        #[cfg(target_arch = "wasm32")]
+        backend::audio_practice(practice);
+    }
     dir.director.set_sim_active(sim_active);
     for cue in &frame_cues {
         dir.director.cue(cue);
@@ -314,6 +326,7 @@ mod backend {
         fn audio_apply(commands: &str);
         fn audio_stat(rust_us: u32);
         fn audio_streamed_active() -> bool;
+        pub fn audio_practice(active: bool);
     }
 
     pub fn init(patches: &content::present::AudioPatches, tones: &[(f32, f32)]) {

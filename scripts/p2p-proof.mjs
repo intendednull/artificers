@@ -138,14 +138,14 @@ try {
   const S = JSON.stringify(stun);
 
   // Error paths (UA §3.4 C): a malformed invite or answer is refused at once.
-  const badInvite = await guest.evaluate(`(() => { try { p2p.guest_new(${S}, 'rbp1-invite-AAAA', 2); return 'accepted'; } catch (e) { return String(e); } })()`);
+  const badInvite = await guest.evaluate(`(() => { try { p2p.guest_new(${S}, 'arp1-invite-AAAA', 2); return 'accepted'; } catch (e) { return String(e); } })()`);
   check(/invalid invite/.test(badInvite), `malformed invite refused (${badInvite})`);
 
   await host.evaluate(`p2p.host_new(${S}, 1); p2p_run(); true`);
   const id = await host.evaluate('p2p.host_invite()');
   const invite = await until('invite code', 20_000, () => host.evaluate('p2p.take_invite()'));
   log(`invite ${id}: ${invite.length} chars: ${invite}`);
-  const badAnswer = await host.evaluate(`(() => { try { p2p.host_accept('rbp1-answer-ice'); return 'accepted'; } catch (e) { return String(e); } })()`);
+  const badAnswer = await host.evaluate(`(() => { try { p2p.host_accept('arp1-answer-ice'); return 'accepted'; } catch (e) { return String(e); } })()`);
   check(/InvalidAnswer/.test(badAnswer), `malformed answer refused (${badAnswer})`);
 
   await guest.evaluate(`p2p.guest_new(${S}, ${JSON.stringify(invite)}, 2); p2p_run(); true`);

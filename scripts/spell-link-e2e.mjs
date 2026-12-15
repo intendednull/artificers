@@ -1,9 +1,11 @@
 // Single-spell links in the real client, using only the walker's
 // temporary browser profile, mock clipboard and local static server.
-export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayout, sleep, pageUrl, checkpoint, safeArea}) {
+import { assertNoWelcome } from './welcome-e2e.mjs';
+export const recipe = '#spell=1.lobbed_bomb.on_impact.earth_pillar-Crystal';
+
+export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayout, sleep, pageUrl, checkpoint, safeArea, mobile}) {
   const page = new URL(pageUrl);
   if (page.hostname !== '127.0.0.1') throw Error('Spell checks require the local walker');
-  const recipe = '#spell=1.lobbed_bomb.on_impact.earth_pillar-Crystal';
   const assert = (ok, message) => { if (!ok) throw Error(message); };
   const state = async () => {
     await synced();
@@ -24,10 +26,11 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
   };
   const afterNavigation = async () => {
     const start = Date.now();
-    while (!await evaluate('!!window.__runebreak_ui && !window.__previousSpellPage').catch(() => false)) {
+    while (!await evaluate('!!window.__artificers_ui && !window.__previousSpellPage').catch(() => false)) {
       if (Date.now() - start > 60000) throw Error('Could not load a new document');
       await sleep(150);
     }
+    await assertNoWelcome({send,evaluate,mobile});
     await ui('cmd',{manual_clock:true});
     if (safeArea) await ui('cmd',{safe_area:safeArea});
     return state();
@@ -60,9 +63,13 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
     await tap('btn.share.close');
     return value;
   };
+  // The walker's first visit used this exact link while the name prompt was up.
+  await waitFor('deferred spell after naming', async () => (await state()).nodes['btn.combo.a']?.selected);
+  assert(await evaluate('!location.hash'), 'First-visit spell link was not consumed');
+  await tap('btn.combo.back');
   // Baseline the shortcut that would be replaced. Probe a fragment
   // arriving over an open draft before testing the boot route.
-  await tap('btn.title.spellcraft');
+  await tap('station.hub.crafting');
   await tap('tab.craft.custom.1');
   await tap('tab.craft.spell.6');
   const before = await book();
@@ -82,7 +89,7 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
   assert(localLink.startsWith(page.origin+'/#spell=1.') && localLink!==page.origin+'/'+recipe,'Link B did not switch to the local spell');
   await tap('btn.combo.back');
   assert((await state()).active_screen === 'screen.title','Back did not return to Title');
-  await tap('btn.title.spellcraft');
+  await tap('station.hub.crafting');
   await tap('tab.craft.custom.1');
   await tap('tab.craft.spell.6');
   assert(await book() === before,'Back replaced a recipe');
@@ -115,7 +122,7 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
   if (confirm.nodes['btn.discard.confirm']) await tap('btn.discard.confirm');
   assert((await state()).active_screen==='screen.title','Could not discard the trial');
   // Verify a pasted URL and explicit save independently of the boot path.
-  await tap('btn.title.spellcraft');
+  await tap('station.hub.crafting');
   await tap('tab.craft.custom.1');
   await tap('tab.craft.spell.6');
   await tap('btn.craft.import');
@@ -130,7 +137,7 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
   await send('Page.reload',{ignoreCache:true});
   await afterNavigation();
   assert((await state()).active_screen==='screen.title','Reload reopened a consumed link');
-  await tap('btn.title.spellcraft');
+  await tap('station.hub.crafting');
   await tap('tab.craft.custom.1');
   await tap('tab.craft.spell.6');
   assert(await copy()===page.origin+'/'+recipe,'Saved order or material changed on reload');

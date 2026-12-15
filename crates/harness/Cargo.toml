@@ -1,6 +1,6 @@
 [package]
 name = "harness"
-description = "Headless match runner and the sp CLI (tech §5.4)"
+description = "Headless match runner and the artificers-cli CLI (tech §5.4)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,12 +8,12 @@ license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "sp"
+name = "artificers-cli"
 path = "src/main.rs"
 
 [features]
 default = []
-# Headless lockstep client in a live relay room (`sp join`).
+# Headless lockstep client in a live relay room (`artificers-cli join`).
 online = ["dep:net", "net/wss"]
 # OpenAI-compatible chat-completions seat adapter.
 llm = ["dep:tokio", "dep:reqwest"]

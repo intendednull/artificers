@@ -9,10 +9,10 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// Device-local `localStorage` key for user keybind overrides (seats-and-keys-spec §2.1).
-pub const STORAGE_KEY: &str = "runebreak.keys.v1";
+pub const STORAGE_KEY: &str = "artificers.keys.v1";
 /// Maximum byte length accepted when loading persisted keybinds.
 pub const MAX_STORAGE_BYTES: usize = 8192;
-/// Current JSON schema version for `runebreak.keys.v1`.
+/// Current JSON schema version for `artificers.keys.v1`.
 pub const FORMAT_VERSION: u32 = 1;
 
 /// Input context. Contexts that can be active at the same time are checked against each other for

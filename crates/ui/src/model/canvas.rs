@@ -1764,7 +1764,7 @@ mod tests {
         let mut sh = crate::shell::HeadlessShell::stub();
         let stone = sh.model.catalog().mat("Stone").unwrap();
         for i in 0..count {
-            sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+            sh.act(UiAction::Click(ids::STATION_HUB_WORLDS.id()));
             let mut doc = LevelDoc::starter(stone, (i % 3) as u8);
             doc.name = format!("Island {}", i + 1);
             sh.model.canvas.doc = doc;
@@ -1780,7 +1780,7 @@ mod tests {
         for count in [0, 3, 8] {
             let mut sh = saved_map_fixture(count);
             let old = sh.model.maps.clone();
-            sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+            sh.act(UiAction::Click(ids::STATION_HUB_WORLDS.id()));
             if count > 0 {
                 sh.act(UiAction::Click(ids::BTN_CANVAS_LIBRARY.id()));
                 sh.act(UiAction::Click(ids::TAB_CANVAS_SAVED.id()));
@@ -1823,7 +1823,7 @@ mod tests {
     fn saved_map_edit_is_explicit_and_a_copy_is_independent() {
         let mut sh = saved_map_fixture(4);
         let mut old = sh.model.maps.clone();
-        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        sh.act(UiAction::Click(ids::STATION_HUB_WORLDS.id()));
         for (op, expected) in [
             (ids::BTN_CANVAS_LIBRARY_EDIT, 2),
             (ids::BTN_CANVAS_LIBRARY_COPY, 4),
@@ -1857,7 +1857,7 @@ mod tests {
     #[test]
     fn library_cancellation_and_a_changed_source_leave_the_live_draft_intact() {
         let mut sh = saved_map_fixture(1);
-        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        sh.act(UiAction::Click(ids::STATION_HUB_WORLDS.id()));
         sh.act(UiAction::Type {
             id: ids::INPUT_CANVAS_NAME.id(),
             text: "Unfinished bridge".into(),
@@ -1889,7 +1889,7 @@ mod tests {
     fn ninth_map_never_rotates_slots_or_writes_over_the_last_one() {
         let mut sh = saved_map_fixture(8);
         let old = sh.model.maps.clone();
-        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        sh.act(UiAction::Click(ids::STATION_HUB_WORLDS.id()));
         let mut extra = old[3].clone();
         extra.name = "New island".into();
         sh.model.canvas.doc = extra;
@@ -1915,7 +1915,7 @@ mod tests {
     fn map_destination_requires_one_intentional_choice_and_survives_reload() {
         let mut sh = saved_map_fixture(8);
         let mut old = sh.model.maps.clone();
-        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        sh.act(UiAction::Click(ids::STATION_HUB_WORLDS.id()));
         let mut extra = old[2].clone();
         extra.name = "New island".into();
         sh.model.canvas.doc = extra.clone();
@@ -1956,7 +1956,7 @@ mod tests {
     #[test]
     fn a_changed_map_cannot_be_replaced_on_an_old_confirmation() {
         let mut sh = saved_map_fixture(8);
-        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        sh.act(UiAction::Click(ids::STATION_HUB_WORLDS.id()));
         sh.model.canvas.doc = sh.model.maps[3].clone();
         sh.act(UiAction::Click(ids::BTN_CANVAS_SAVE.id()));
         sh.act(UiAction::Click(ids::BTN_CANVAS_REPLACE_SLOT.at(0).unwrap()));
@@ -1978,7 +1978,7 @@ mod tests {
             let click = |sh: &mut crate::shell::HeadlessShell, id: ids::FixedId| {
                 sh.act(UiAction::Click(id.id()))
             };
-            click(&mut sh, ids::BTN_TITLE_WORLD_CANVAS);
+            click(&mut sh, ids::STATION_HUB_WORLDS);
             let mut x = sh.model.maps[0].clone();
             x.name = "X island".into();
             sh.model.canvas.doc = x.clone();
@@ -2028,7 +2028,7 @@ mod tests {
     #[test]
     fn map_code_never_replaces_the_draft_with_an_unstorable_grid() {
         let mut sh = saved_map_fixture(1);
-        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        sh.act(UiAction::Click(ids::STATION_HUB_WORLDS.id()));
         let original = sh.model.maps[0].clone();
         sh.model.canvas.doc = original.clone();
         sh.model.canvas.saved_slot = Some(0);
@@ -2069,7 +2069,7 @@ mod tests {
     #[test]
     fn save_cannot_claim_an_unencodable_or_unknown_map_was_stored() {
         let mut sh = saved_map_fixture(2);
-        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        sh.act(UiAction::Click(ids::STATION_HUB_WORLDS.id()));
         let old = sh.model.maps.clone();
         let mut odd = LevelDoc::empty();
         odd.w = 300;
@@ -2112,7 +2112,7 @@ mod tests {
     #[test]
     fn map_code_rejection_preserves_the_running_preview_and_clears_stale_paste() {
         let mut sh = saved_map_fixture(1);
-        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        sh.act(UiAction::Click(ids::STATION_HUB_WORLDS.id()));
         let original = sh.model.maps[0].clone();
         sh.model.canvas.doc = original.clone();
         sh.act(UiAction::Click(ids::BTN_CANVAS_TEST_PHYSICS.id()));
@@ -2132,7 +2132,7 @@ mod tests {
         assert!(s.nodes.contains_key(&ids::ERR_CANVAS_IMPORT_FAILED.id()));
         sh.act(UiAction::Type {
             id: input,
-            text: "rbl1.0123".into(),
+            text: "arl1.0123".into(),
         });
         sh.act(UiAction::Click(ids::BTN_IMPORT_CONFIRM.id()));
         assert_eq!(sh.model.modals(), &[Modal::ImportCode]);
@@ -2145,7 +2145,7 @@ mod tests {
     #[test]
     fn map_code_round_trips_live_legacy_and_current_exports_even_during_preview() {
         let mut sh = saved_map_fixture(1);
-        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        sh.act(UiAction::Click(ids::STATION_HUB_WORLDS.id()));
         let original = sh.model.maps[0].clone();
         let legacy = docs::share_code("bsl1", &original.to_bytes());
         assert!(sh.model.canvas_import(&legacy));
@@ -2153,7 +2153,7 @@ mod tests {
         sh.model.canvas.doc.set(0, 0, 1);
         sh.act(UiAction::Click(ids::BTN_CANVAS_EXPORT.id()));
         let code = sh.model.share.clone();
-        assert!(code.starts_with("rbl1."));
+        assert!(code.starts_with("arl1."));
         assert_eq!(code, original.to_level_data().to_share_code().unwrap());
         assert!(sh.model.canvas_import(&code));
         assert_eq!(sh.model.level_doc(), &original);
@@ -2174,7 +2174,7 @@ mod tests {
     fn imported_map_has_a_fresh_destination() {
         let mut sh = saved_map_fixture(1);
         let first = sh.model.maps[0].clone();
-        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        sh.act(UiAction::Click(ids::STATION_HUB_WORLDS.id()));
         let mut second = first.clone();
         second.name = "Second island".into();
         sh.model.canvas.doc = second.clone();
@@ -2193,7 +2193,7 @@ mod tests {
     #[test]
     fn canvas_cache_follows_edits_spawns_history_and_preview_without_copying_the_grid() {
         let mut sh = saved_map_fixture(1);
-        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        sh.act(UiAction::Click(ids::STATION_HUB_WORLDS.id()));
         let m = &mut sh.model;
         m.canvas.doc = m.maps[0].clone();
         let home = m.canvas_assessment();
@@ -2280,7 +2280,7 @@ mod tests {
     #[test]
     fn material_swatches_and_stamps_avoid_unspaced_pascal_case() {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
-        m.update(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_WORLDS.id()));
         let s = m.view();
         for (id, n) in &s.nodes {
             if id.as_str().starts_with("palette.canvas.mat.")
@@ -2376,7 +2376,7 @@ mod tests {
     #[test]
     fn live_physics_toggle_off_and_reset_restore_blueprint_byte_for_byte() {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
-        m.update(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_WORLDS.id()));
         m.update(UiAction::Canvas {
             id: ids::CANVAS_CANVAS_LEVEL.id(),
             op: CanvasOp::Paint { x: 100, y: 80 },
@@ -2421,7 +2421,7 @@ mod tests {
     #[test]
     fn spawn_hints_are_safe_clickable_and_never_painted() {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
-        m.update(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_WORLDS.id()));
         m.update(UiAction::Click(ids::TOOL_CANVAS_SPAWN.id()));
         let stone = m.cat.mat("Stone").unwrap().0;
         let lava = m.cat.mat("Lava").unwrap().0;
@@ -2502,7 +2502,7 @@ mod tests {
     #[test]
     fn live_drag_paint_mutates_world_canvas_before_release_with_single_undo() {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
-        m.update(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_WORLDS.id()));
         m.update(UiAction::Click(ids::TOOL_CANVAS_PENCIL.id()));
         m.update(UiAction::Select {
             id: ids::SLIDER_CANVAS_BRUSH_SIZE.id(),
@@ -2569,7 +2569,7 @@ mod tests {
     #[test]
     fn live_line_drag_previews_without_trails_and_single_undo_reverts() {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
-        m.update(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_WORLDS.id()));
         m.update(UiAction::Click(ids::TOOL_CANVAS_LINE.id()));
         m.update(UiAction::Select {
             id: ids::SLIDER_CANVAS_BRUSH_SIZE.id(),

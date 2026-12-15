@@ -26,7 +26,14 @@ pub(super) fn button(
     let desktop_camera = !ctx.compact()
         && (id.as_str().starts_with("btn.canvas.zoom.") || id.as_str() == "tool.canvas.pan");
     let (bg, stroke) = frame_colors(t, id, n);
-    let edge = if primary { t.brass_bright } else { stroke };
+    let anvil = id.as_str().contains(".anvil.") || id.as_str() == "btn.craft.paint_item";
+    let edge = if anvil {
+        Color::NONE
+    } else if primary {
+        t.brass_bright
+    } else {
+        stroke
+    };
     let mut e = parent.spawn((
         Node {
             flex_grow: 1.,
@@ -47,6 +54,16 @@ pub(super) fn button(
         BorderColor::all(edge),
         BaseBorder::all(edge),
     ));
+    if anvil {
+        e.insert((
+            if primary && n.enabled {
+                t.metal.plate(Finish::Action)
+            } else {
+                craft::trim(t, n, false)
+            },
+            BackgroundColor(Color::NONE),
+        ));
+    }
     if let Some(layer) = layer {
         e.insert((
             QaTag(id.clone()),
@@ -65,7 +82,11 @@ pub(super) fn button(
         row.spawn((
             Text::new(text.to_owned()),
             t.body_font_px(if text.len() > 11 { 12.0 } else { 13.0 }),
-            TextColor(if primary {
+            TextColor(if anvil && primary && n.enabled {
+                t.void
+            } else if anvil && n.selected {
+                t.cyan
+            } else if primary {
                 t.brass_bright
             } else {
                 text_color(t, n)

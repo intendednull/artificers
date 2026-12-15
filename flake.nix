@@ -1,5 +1,5 @@
 {
-  description = "Brimstroke (spellpaint): deterministic falling-sand turn-based PvP";
+  description = "Artificers: deterministic falling-sand turn-based PvP";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
@@ -36,12 +36,12 @@
             PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers}";
             PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
             # Speaker safety (AGENTS rule 4, native-spec §3.1): dev shells are silent by default.
-            RUNEBREAK_NO_AUDIO = "1";
+            ARTIFICERS_NO_AUDIO = "1";
           };
           # Lean shell: sim, content, proto, agent, ui, harness, relay, CI. No graphics or audio.
           headless = pkgs.mkShell {
             packages = common;
-            RUNEBREAK_NO_AUDIO = "1";
+            ARTIFICERS_NO_AUDIO = "1";
           };
           # Browser-only shell: QA seats and walks against a deployed or prebuilt site
           # (`scripts/qa-seat.mjs`, `ui-walk.mjs` with an existing dist/). No Rust toolchain, so it
@@ -50,7 +50,7 @@
             packages = with pkgs; [ nodejs playwright-driver.browsers jq ];
             PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers}";
             PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
-            RUNEBREAK_NO_AUDIO = "1";
+            ARTIFICERS_NO_AUDIO = "1";
           };
         });
     };

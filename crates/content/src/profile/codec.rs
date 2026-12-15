@@ -1,4 +1,4 @@
-//! Binary container encoder & untrusted decoder for `.runebreak` profiles and share bundles
+//! Binary container encoder & untrusted decoder for `.artificers` profiles and share bundles
 //! (`profiles-spec.md` §2.1, §2.2, §3, §10.1, §10.2).
 
 use core::fmt;
@@ -21,7 +21,7 @@ use super::{
     PROFILE_OVERHEAD_LEN, Profile, ProfileBody, TOMBSTONE_TTL_MS,
 };
 
-/// Result of decoding an untrusted `.runebreak` container (§3).
+/// Result of decoding an untrusted `.artificers` container (§3).
 ///
 /// Full profiles and share bundles are strictly distinguished at the container level and never
 /// coerced into one another.
@@ -34,10 +34,10 @@ pub enum Decoded {
 /// Whole-container failure returned by [`decode`] or [`decode_inline_share`] (§3 steps 1–3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProfileError {
-    /// Input or declared length exceeds the size cap (4 MiB for `.runebreak`, 8192 chars / 64 KiB
+    /// Input or declared length exceeds the size cap (4 MiB for `.artificers`, 8192 chars / 64 KiB
     /// inflated for inline `#share=` links).
     TooLarge,
-    /// Magic header does not match `RBPF`.
+    /// Magic header does not match `ARPF`.
     NotAProfile,
     /// Input ended before the full header, declared body, and 8-byte checksum.
     Truncated,
@@ -54,7 +54,7 @@ impl fmt::Display for ProfileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ProfileError::TooLarge => write!(f, "profile exceeds maximum size"),
-            ProfileError::NotAProfile => write!(f, "not a .runebreak profile file"),
+            ProfileError::NotAProfile => write!(f, "not a .artificers profile file"),
             ProfileError::Truncated => write!(f, "profile file is truncated"),
             ProfileError::Checksum => write!(f, "profile file checksum mismatch"),
             ProfileError::NewerFormat(v) => {
@@ -159,7 +159,7 @@ where
     deserializer.deserialize_seq(BoundedVecVisitor::<T, MAX>(PhantomData))
 }
 
-/// Encodes a [`Profile`] into canonical `.runebreak` container bytes (`flags = 0`; §2.1, §2.2,
+/// Encodes a [`Profile`] into canonical `.artificers` container bytes (`flags = 0`; §2.1, §2.2,
 /// §3, §4).
 ///
 /// Tombstones older than 180 days relative to `now_ms` are dropped before encoding (§4). Entries
@@ -202,7 +202,7 @@ pub fn encode(profile: &Profile, now_ms: u64) -> Result<Vec<u8>, EncodeError> {
     frame_container(&canonical, FLAG_PROFILE)
 }
 
-/// Encodes a slice of live items as a canonical `FLAG_BUNDLE` (items-only) `.runebreak` share
+/// Encodes a slice of live items as a canonical `FLAG_BUNDLE` (items-only) `.artificers` share
 /// bundle (§10.1).
 ///
 /// By construction a bundle carries zero display name, settings, stats, feats, profile id,
@@ -298,7 +298,7 @@ fn frame_container(body: &ProfileBody, flags: u16) -> Result<Vec<u8>, EncodeErro
     Ok(out)
 }
 
-/// Decodes and validates untrusted `.runebreak` bytes (profile file, browser store, cloud object,
+/// Decodes and validates untrusted `.artificers` bytes (profile file, browser store, cloud object,
 /// or share bundle) in the exact order of `profiles-spec.md` §3.
 ///
 /// Panic-free, bounded-memory, and always terminates. Failures in steps 1–3 reject the whole

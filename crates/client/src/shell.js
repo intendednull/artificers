@@ -2,12 +2,12 @@
 // Dumb DOM executor: holds no game state. Owns:
 // - safe-area inset measurement from CSS `env(safe-area-inset-*)` (`--sat/--sar/--sab/--sal`),
 // - layout detection inputs (`(pointer: coarse)`, CSS viewport size, `?layout=` override),
-// - `window.__runebreak_ui` wrapper for `cmd({layout: ...})` and `view().layout` / `safe_area`,
-// - `#runebreak-kb-bar` virtual keyboard proxy focused synchronously inside touch `pointerup`,
+// - `window.__artificers_ui` wrapper for `cmd({layout: ...})` and `view().layout` / `safe_area`,
+// - `#artificers-kb-bar` virtual keyboard proxy focused synchronously inside touch `pointerup`,
 // - Web Share API (`navigator.share`) shim with clipboard fallback for room links.
 
 let initialized = false;
-let bridgeGlobal = '__runebreak_ui';
+let bridgeGlobal = '__artificers_ui';
 let bridgeWrapped = false;
 let onLayoutCmd = null;
 
@@ -25,6 +25,7 @@ function effectiveSafeArea() {
 let targets = { inputs: [], share: null, winW: 0, winH: 0 };
 let activeInputId = null;
 let lastTouchOpenMs = -1000;
+let keyboardVisit = 0;
 let lastShareMs = -1000;
 
 const queue = [];
@@ -107,11 +108,11 @@ function sanitiseSingleLine(s) {
 
 function kbElements() {
   return {
-    bar: document.getElementById('runebreak-kb-bar'),
-    label: document.getElementById('runebreak-kb-label'),
-    input: document.getElementById('runebreak-kb-input'),
-    paste: document.getElementById('runebreak-kb-paste'),
-    done: document.getElementById('runebreak-kb-done'),
+    bar: document.getElementById('artificers-kb-bar'),
+    label: document.getElementById('artificers-kb-label'),
+    input: document.getElementById('artificers-kb-input'),
+    paste: document.getElementById('artificers-kb-paste'),
+    done: document.getElementById('artificers-kb-done'),
   };
 }
 
@@ -126,6 +127,7 @@ function positionKbBar() {
 function openKbBar(target) {
   const { bar, label, input, paste } = kbElements();
   if (!bar || !input) return;
+  keyboardVisit++;
   activeInputId = target.id;
   if (label) label.textContent = target.label || '';
   input.value = sanitiseSingleLine(target.value || '');
@@ -176,14 +178,14 @@ function closeKbBar(emitBlur) {
 function inShellOverlay(node) {
   if (!node || typeof node.closest !== 'function') return false;
   return !!(
-    node.closest('#runebreak-kb-bar') ||
-    node.closest('#runebreak-portrait-gate') ||
+    node.closest('#artificers-kb-bar') ||
+    node.closest('#artificers-portrait-gate') ||
     node.closest('[data-qa="overlay.shell.gpu_debug"]')
   );
 }
 
 function canvasPoint(clientX, clientY) {
-  const canvas = document.getElementById('runebreak');
+  const canvas = document.getElementById('artificers');
   if (!canvas) return { x: clientX, y: clientY };
   const r = canvas.getBoundingClientRect();
   let x = clientX - r.left;
@@ -209,7 +211,7 @@ function invokeWebShare(code, url) {
     lastShareMs = performance.now();
     try {
       const p = navigator.share({
-        title: 'Runebreak Duel',
+        title: 'Artificers Duel',
         text: `Join room ${code}`,
         url,
       });
@@ -251,7 +253,7 @@ function installKbBarListeners() {
   const { bar, input, paste, done } = kbElements();
   if (!bar || !input) return;
 
-  // Keep DOM events inside `#runebreak-kb-bar` from leaking to canvas/winit or CLIP's window
+  // Keep DOM events inside `#artificers-kb-bar` from leaking to canvas/winit or CLIP's window
   // paste listener (mobile spec §7.4).
   for (const evName of [
     'keydown', 'keyup', 'keypress', 'paste',
@@ -271,6 +273,10 @@ function installKbBarListeners() {
 
   input.addEventListener('keydown', (ev) => {
     if (!activeInputId) return;
+    if (ev.repeat && (ev.key === 'Enter' || ev.key === 'Escape')) {
+      ev.preventDefault();
+      return;
+    }
     if (ev.key === 'Enter') {
       ev.preventDefault();
       const id = activeInputId;
@@ -291,11 +297,12 @@ function installKbBarListeners() {
     }
   });
 
-  // Activate `#runebreak-kb-bar` buttons reliably on real touch taps (`touchend` / `pointerup`),
+  // Activate `#artificers-kb-bar` buttons reliably on real touch taps (`touchend` / `pointerup`),
   // CDP `Input.synthesizeTapGesture`, and mouse `click`, without input `blur` racing ahead.
   const bindKbButton = (btn, action) => {
     if (!btn) return;
     let lastFireMs = -1000;
+    let lastVisit = 0;
     const fire = (ev) => {
       if (ev) {
         if (ev.type === 'touchend') {
@@ -317,7 +324,10 @@ function installKbBarListeners() {
         ev.stopPropagation();
       }
       const now = performance.now();
-      if (now - lastFireMs < 250) return;
+      // A touch can emit touchend, pointerup and click. Suppress those
+      // duplicates within one visit, never the next field's Done button.
+      if (lastVisit === keyboardVisit && now - lastFireMs < 250) return;
+      lastVisit = keyboardVisit;
       lastFireMs = now;
       action();
     };
@@ -457,7 +467,7 @@ export function shell_init(globalName, layoutCb) {
   initialized = true;
   takeSpellFragment();
   window.addEventListener('hashchange', takeSpellFragment);
-  bridgeGlobal = globalName || '__runebreak_ui';
+  bridgeGlobal = globalName || '__artificers_ui';
   onLayoutCmd = layoutCb;
   layoutOverride = parseQueryLayout();
   measureSafeArea();
@@ -481,7 +491,7 @@ export function shell_init(globalName, layoutCb) {
   }
 
   // Capture-phase touch `pointerup` (+ `touchend` fallback) hit-tests published input rects and
-  // focuses `#runebreak-kb-input` synchronously inside the user gesture (mobile spec §7.4).
+  // focuses `#artificers-kb-input` synchronously inside the user gesture (mobile spec §7.4).
   window.addEventListener(
     'pointerup',
     (ev) => {
@@ -503,7 +513,7 @@ export function shell_init(globalName, layoutCb) {
   );
 
   // Prevent browser Tab focus traversal away from the game canvas so Tab is cleanly bindable
-  // (seats-and-keys-spec §2.2), while leaving DOM overlays (`#runebreak-kb-bar`) untouched.
+  // (seats-and-keys-spec §2.2), while leaving DOM overlays (`#artificers-kb-bar`) untouched.
   window.addEventListener('keydown', (ev) => {
     if (ev.code === 'Tab' && !inShellOverlay(ev.target)) {
       ev.preventDefault();

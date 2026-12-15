@@ -1,39 +1,39 @@
-//! `sp`: the headless harness CLI (tech §5.4).
+//! `artificers-cli`: the headless harness CLI (tech §5.4).
 //!
 //! U0 commands:
 //!
 //! ```text
-//! sp version                                       SIM_VERSION, PROTO_VERSION, build target
-//! sp hash-trail [--seed N] [--ticks N] [--every N] one "tick hash" line per sample
-//! sp bench [--scene churn|flood] [--seed N] [--warmup N] [--ticks N]
+//! artificers-cli version                                       SIM_VERSION, PROTO_VERSION, build target
+//! artificers-cli hash-trail [--seed N] [--ticks N] [--every N] one "tick hash" line per sample
+//! artificers-cli bench [--scene churn|flood] [--seed N] [--warmup N] [--ticks N]
 //!                                                  tick-time statistics (tech §2.9)
-//! sp replay trail FILE                           replay a golden replay; "tick hash" lines
-//! sp replay verify FILE …                          replay and compare with the stored trails
-//! sp replay record-corpus DIR                      re-record the golden corpus into DIR
-//! sp ui walk [suite.json …]                        headless UI suites (default tests/ui/suite_*.json)
-//! sp ui crawl [--seed N] [--steps N]               random UI crawler (UI-3/4/5)
-//! sp run [--map M] [--seed N] [--p1 K] [--p2 K] [--books B,B] [--max-ticks N] [--quiet]
+//! artificers-cli replay trail FILE                           replay a golden replay; "tick hash" lines
+//! artificers-cli replay verify FILE …                          replay and compare with the stored trails
+//! artificers-cli replay record-corpus DIR                      re-record the golden corpus into DIR
+//! artificers-cli ui walk [suite.json …]                        headless UI suites (default tests/ui/suite_*.json)
+//! artificers-cli ui crawl [--seed N] [--steps N]               random UI crawler (UI-3/4/5)
+//! artificers-cli run [--map M] [--seed N] [--p1 K] [--p2 K] [--books B,B] [--max-ticks N] [--quiet]
 //!                                                  one headless match; K = bot:easy|bot:tactical|pass
-//! sp observe [run flags] [--tick N] [--seat S] [--detail brief|standard|full]
+//! artificers-cli observe [run flags] [--tick N] [--seat S] [--detail brief|standard|full]
 //!                                                  the observation JSON at the first Action phase
 //!                                                  at or after tick N (default: the first one)
-//! sp join URL --room CODE --dir D [--token HEX] [--bot easy|tactical]
-//! sp host URL --dir D [--bot …] [--llm-slots N] [--map M] [--hp N] [--llm-think S]
+//! artificers-cli join URL --room CODE --dir D [--token HEX] [--bot easy|tactical]
+//! artificers-cli host URL --dir D [--bot …] [--llm-slots N] [--map M] [--hp N] [--llm-think S]
 //!                                                  live relay rooms (feature `online`, I2c)
-//! sp match new|rules|observe|preview|act|status|replay-check|summarize …
+//! artificers-cli match new|rules|observe|preview|act|status|replay-check|summarize …
 //!                                                  turn-file matches for LLM seats (E2;
-//!                                                  `sp match` alone prints its usage)
+//!                                                  `artificers-cli match` alone prints its usage)
 //! ```
 
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: sp version | sp hash-trail [--seed N] [--ticks N] [--every N] [--size S|M|L|XS|WIDE|TALL|WxH] \
-                     | sp bench [--scene churn|flood] [--seed N] [--warmup N] [--ticks N] [--size S|M|L|XS|WIDE|TALL|WxH] \
-                     | sp replay trail FILE | sp replay verify FILE... \
-                     | sp replay record-corpus DIR | sp ui walk [suite.json ...] | sp ui crawl [--seed N] [--steps N] \
-                     | sp run [--map M] [--seed N] [--p1 K] [--p2 K] [--books B,B] [--max-ticks N] [--quiet] \
-                     | sp observe [run flags] [--tick N] [--seat S] [--detail brief|standard|full] \
-                     | sp match … | sp join … | sp host … (feature online)";
+const USAGE: &str = "usage: artificers-cli version | artificers-cli hash-trail [--seed N] [--ticks N] [--every N] [--size S|M|L|XS|WIDE|TALL|WxH] \
+                     | artificers-cli bench [--scene churn|flood] [--seed N] [--warmup N] [--ticks N] [--size S|M|L|XS|WIDE|TALL|WxH] \
+                     | artificers-cli replay trail FILE | artificers-cli replay verify FILE... \
+                     | artificers-cli replay record-corpus DIR | artificers-cli ui walk [suite.json ...] | artificers-cli ui crawl [--seed N] [--steps N] \
+                     | artificers-cli run [--map M] [--seed N] [--p1 K] [--p2 K] [--books B,B] [--max-ticks N] [--quiet] \
+                     | artificers-cli observe [run flags] [--tick N] [--seat S] [--detail brief|standard|full] \
+                     | artificers-cli match … | artificers-cli join … | artificers-cli host … (feature online)";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -67,13 +67,13 @@ fn main() -> ExitCode {
                         ExitCode::SUCCESS
                     }
                     Err(e) => {
-                        eprintln!("sp hash-trail: {e}");
+                        eprintln!("artificers-cli hash-trail: {e}");
                         ExitCode::FAILURE
                     }
                 }
             }
             Err(e) => {
-                eprintln!("sp hash-trail: {e}\n{USAGE}");
+                eprintln!("artificers-cli hash-trail: {e}\n{USAGE}");
                 ExitCode::from(2)
             }
         },
@@ -86,7 +86,7 @@ fn main() -> ExitCode {
         #[cfg(not(feature = "online"))]
         Some("join" | "host") => {
             eprintln!(
-                "sp join/host need the `online` feature: cargo build -p harness --features online"
+                "artificers-cli join/host need the `online` feature: cargo build -p harness --features online"
             );
             ExitCode::from(2)
         }
@@ -136,13 +136,13 @@ fn main() -> ExitCode {
                         ExitCode::SUCCESS
                     }
                     Err(e) => {
-                        eprintln!("sp bench: {e}");
+                        eprintln!("artificers-cli bench: {e}");
                         ExitCode::FAILURE
                     }
                 }
             }
             Err(e) => {
-                eprintln!("sp bench: {e}\n{USAGE}");
+                eprintln!("artificers-cli bench: {e}\n{USAGE}");
                 ExitCode::from(2)
             }
         },
@@ -153,7 +153,7 @@ fn main() -> ExitCode {
     }
 }
 
-/// `sp ui walk`: runs suite files, prints one line per suite and the UI-2 coverage report.
+/// `artificers-cli ui walk`: runs suite files, prints one line per suite and the UI-2 coverage report.
 fn ui_walk(files: &[String]) -> ExitCode {
     let mut paths: Vec<std::path::PathBuf> = files.iter().map(Into::into).collect();
     if paths.is_empty() {
@@ -171,7 +171,7 @@ fn ui_walk(files: &[String]) -> ExitCode {
                 paths.sort();
             }
             Err(e) => {
-                eprintln!("sp ui walk: {}: {e}", dir.display());
+                eprintln!("artificers-cli ui walk: {}: {e}", dir.display());
                 return ExitCode::from(2);
             }
         }
@@ -215,13 +215,13 @@ fn ui_walk(files: &[String]) -> ExitCode {
     }
 }
 
-/// `sp ui crawl`: one seeded random crawl; exits non-zero on any invariant violation.
+/// `artificers-cli ui crawl`: one seeded random crawl; exits non-zero on any invariant violation.
 fn ui_crawl(args: &[String]) -> ExitCode {
     let (mut seed, mut steps) = (1u64, 2000u32);
     let mut it = args.iter();
     while let Some(flag) = it.next() {
         let Some(value) = it.next() else {
-            eprintln!("sp ui crawl: {flag} needs a value\n{USAGE}");
+            eprintln!("artificers-cli ui crawl: {flag} needs a value\n{USAGE}");
             return ExitCode::from(2);
         };
         let ok = match flag.as_str() {
@@ -230,7 +230,7 @@ fn ui_crawl(args: &[String]) -> ExitCode {
             _ => false,
         };
         if !ok {
-            eprintln!("sp ui crawl: bad flag {flag} {value}\n{USAGE}");
+            eprintln!("artificers-cli ui crawl: bad flag {flag} {value}\n{USAGE}");
             return ExitCode::from(2);
         }
     }
@@ -303,7 +303,7 @@ fn parse_bench_args(args: &[String]) -> Result<BenchArgs, String> {
     Ok((scene, seed, warmup, ticks, size))
 }
 
-/// Flags shared by `sp run` and `sp observe`, plus the observe-only ones.
+/// Flags shared by `artificers-cli run` and `artificers-cli observe`, plus the observe-only ones.
 struct RunArgs {
     spec: harness::play::MatchSpec,
     quiet: bool,
@@ -360,19 +360,19 @@ fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
     Ok(out)
 }
 
-/// `sp run`: one headless match; prints a summary and the hash trail.
+/// `artificers-cli run`: one headless match; prints a summary and the hash trail.
 fn sp_run(args: &[String]) -> ExitCode {
     let a = match parse_run_args(args) {
         Ok(a) => a,
         Err(e) => {
-            eprintln!("sp run: {e}\n{USAGE}");
+            eprintln!("artificers-cli run: {e}\n{USAGE}");
             return ExitCode::from(2);
         }
     };
     let r = match harness::play::run(&a.spec, |_, _, _| true) {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("sp run: {e}");
+            eprintln!("artificers-cli run: {e}");
             return ExitCode::FAILURE;
         }
     };
@@ -440,20 +440,20 @@ fn sp_run(args: &[String]) -> ExitCode {
     }
 }
 
-/// `sp observe`: plays the match with its bot seats up to the first `Action` phase at or after
+/// `artificers-cli observe`: plays the match with its bot seats up to the first `Action` phase at or after
 /// `--tick` and prints the observation for the active seat (or `--seat`).
 fn sp_observe(args: &[String]) -> ExitCode {
     let a = match parse_run_args(args) {
         Ok(a) => a,
         Err(e) => {
-            eprintln!("sp observe: {e}\n{USAGE}");
+            eprintln!("artificers-cli observe: {e}\n{USAGE}");
             return ExitCode::from(2);
         }
     };
     let (_, init, _) = match harness::play::start(&a.spec) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("sp observe: {e}");
+            eprintln!("artificers-cli observe: {e}");
             return ExitCode::FAILURE;
         }
     };
@@ -474,7 +474,7 @@ fn sp_observe(args: &[String]) -> ExitCode {
         true
     });
     if let Err(e) = res {
-        eprintln!("sp observe: {e}");
+        eprintln!("artificers-cli observe: {e}");
         return ExitCode::FAILURE;
     }
     match found {
@@ -490,7 +490,10 @@ fn sp_observe(args: &[String]) -> ExitCode {
             ExitCode::SUCCESS
         }
         None => {
-            eprintln!("sp observe: the match ended before tick {}", a.tick);
+            eprintln!(
+                "artificers-cli observe: the match ended before tick {}",
+                a.tick
+            );
             ExitCode::FAILURE
         }
     }
@@ -501,7 +504,7 @@ fn read_replay(path: &str) -> Result<serde_json::Value, String> {
     serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))
 }
 
-/// `sp replay …` (tech §5.5 INV-1/INV-2 golden corpus).
+/// `artificers-cli replay …` (tech §5.5 INV-1/INV-2 golden corpus).
 fn replay(args: &[String]) -> ExitCode {
     match (args.first().map(String::as_str), &args[1.min(args.len())..]) {
         (Some("trail"), [path]) => match read_replay(path).and_then(|f| harness::replay::trail(&f))
@@ -513,7 +516,7 @@ fn replay(args: &[String]) -> ExitCode {
                 ExitCode::SUCCESS
             }
             Err(e) => {
-                eprintln!("sp replay trail: {e}");
+                eprintln!("artificers-cli replay trail: {e}");
                 ExitCode::FAILURE
             }
         },
@@ -553,7 +556,7 @@ fn replay(args: &[String]) -> ExitCode {
                 match r {
                     Ok(()) => println!("recorded {path}"),
                     Err(e) => {
-                        eprintln!("sp replay record-corpus: {path}: {e}");
+                        eprintln!("artificers-cli replay record-corpus: {path}: {e}");
                         return ExitCode::FAILURE;
                     }
                 }

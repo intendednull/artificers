@@ -60,7 +60,7 @@
 
 ## 3. Verification
 
-Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)` (from `flake.nix`, run on Fly Sprite with `RUNEBREAK_NO_AUDIO=1`).
+Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)` (from `flake.nix`, run on Fly Sprite with `ARTIFICERS_NO_AUDIO=1`).
 
 - `scripts/ci.sh` → **`ci: all green`**
   - `cargo fmt --all --check`, `scripts/check-deps.sh` (10 crates), `scripts/check-wasm-bindgen.sh`

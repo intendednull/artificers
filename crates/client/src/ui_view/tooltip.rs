@@ -86,6 +86,10 @@ struct MobileInspect {
 
 #[derive(Resource, Default)]
 pub struct TooltipState {
+    // Remember the pointer that chose a station or spell. On the next
+    // screen a different card may now be under that same stationary cursor.
+    instrument_screen: bool,
+    quiet_at: Option<Vec2>,
     hover_id: Option<QaId>,
     hover_rect: Rect,
     hover_ms: f32,
@@ -99,6 +103,16 @@ pub struct TooltipState {
 }
 
 impl TooltipState {
+    fn quiet_pointer(&mut self, instrument: bool, cursor: Option<Vec2>, click: bool) -> bool {
+        if instrument && (!self.instrument_screen || click) {
+            self.quiet_at = cursor;
+        } else if !instrument || self.quiet_at != cursor {
+            self.quiet_at = None;
+        }
+        self.instrument_screen = instrument;
+        self.quiet_at.is_some()
+    }
+
     /// Returns `true` and clears suppression if `finger` already triggered a mobile long-press.
     pub fn take_suppressed_touch(&mut self, finger: u64) -> bool {
         self.suppressed_touch_fingers.remove(&finger)
@@ -130,7 +144,7 @@ pub fn setup(mut commands: Commands) {
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Stretch,
             row_gap: Val::Px(5.0),
-            padding: UiRect::axes(Val::Px(12.0), Val::Px(10.0)),
+            padding: UiRect::axes(Val::Px(15.0), Val::Px(13.0)),
             border: UiRect::all(Val::Px(2.0)),
             ..default()
         },
@@ -193,7 +207,15 @@ pub fn update(
             LayoutMode::Desktop => {
                 state.touch_hold = None;
                 state.mobile_active = None;
-                if open_select || mouse.pressed(MouseButton::Left) {
+                let quiet = state.quiet_pointer(
+                    matches!(
+                        snap.active_screen.as_str(),
+                        "screen.spellcraft" | "screen.match_hud"
+                    ),
+                    window.cursor_position(),
+                    mouse.pressed(MouseButton::Left) || mouse.just_released(MouseButton::Left),
+                );
+                if open_select || quiet || mouse.pressed(MouseButton::Left) {
                     state.hover_id = None;
                     state.hover_ms = 0.0;
                     None
@@ -319,6 +341,9 @@ pub fn update(
         state.shown_key = Some(key);
         *bg = BackgroundColor(theme.void.mix(&theme.slate_bg, 0.85).with_alpha(1.0));
         *border = BorderColor::all(theme.brass);
+        commands
+            .entity(root_entity)
+            .insert(theme.metal.plate(super::metalwork::Finish::Panel));
         let card_w = if compact {
             (ui_vp.x - safe_area.left - safe_area.right - 24.0).clamp(240.0, 560.0)
         } else {
@@ -328,7 +353,7 @@ pub fn update(
         node.max_width = Val::Px(card_w);
         node.height = Val::Auto;
         node.padding = if compact {
-            UiRect::axes(Val::Px(10.0), Val::Px(7.0))
+            UiRect::axes(Val::Px(13.0), Val::Px(10.0))
         } else {
             UiRect::axes(Val::Px(12.0), Val::Px(10.0))
         };
@@ -501,7 +526,7 @@ fn build_tooltip_contents(
         }
         row.spawn((
             Text::new(tip.title.clone()),
-            t.body_font_px(if compact { 13.0 } else { 14.0 }),
+            t.body_font_px(if compact { 14.0 } else { 17.0 }),
             TextColor(t.brass_bright),
             Pickable::IGNORE,
         ));
@@ -604,6 +629,21 @@ fn build_tooltip_contents(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn walking_into_spellcraft_or_selecting_a_spell_requires_a_fresh_hover() {
+        let mut state = super::TooltipState::default();
+        let dock = Some(bevy::math::Vec2::new(430., 659.));
+        let moved = Some(bevy::math::Vec2::new(429., 659.));
+        assert!(!state.quiet_pointer(false, dock, false));
+        assert!(state.quiet_pointer(true, dock, false));
+        assert!(state.quiet_pointer(true, dock, false));
+        assert!(!state.quiet_pointer(true, moved, false));
+        assert!(state.quiet_pointer(true, moved, true));
+        assert!(state.quiet_pointer(true, moved, false));
+        assert!(!state.quiet_pointer(true, dock, false));
+        assert!(!state.quiet_pointer(false, dock, false));
+    }
+
     use super::*;
 
     #[test]
@@ -664,7 +704,7 @@ mod tests {
         core::with(|c| {
             *c = core::Core::with_mode(crate::play::Mode::Stub);
             c.shell.set_layout(LayoutMode::CompactTouch);
-            c.act(ui::UiAction::Click(ui::ids::BTN_TITLE_SPELLCRAFT.id()));
+            c.act(ui::UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
             let snap = c.shell.snapshot();
             assert!(
                 snap.nodes

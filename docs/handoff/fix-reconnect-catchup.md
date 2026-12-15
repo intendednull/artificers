@@ -42,7 +42,7 @@
 
 ## 3. Verification
 
-Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)` (from `flake.nix`, run on a Fly Sprite with `CI_JOBS=4`, `RUNEBREAK_NO_AUDIO=1`, `CARGO_PROFILE_DEV_DEBUG=0`).
+Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)` (from `flake.nix`, run on a Fly Sprite with `CI_JOBS=4`, `ARTIFICERS_NO_AUDIO=1`, `CARGO_PROFILE_DEV_DEBUG=0`).
 
 - `scripts/ci.sh` → **`=== ci: all green`**
   - `cargo fmt --all --check`, `scripts/check-deps.sh`, `scripts/license-audit.sh --check`, `scripts/check-wasm-bindgen.sh`

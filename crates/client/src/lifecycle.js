@@ -1,20 +1,20 @@
 // Page lifecycle & perf DOM executor (Fable mobile ruling §7.3, §7.6).
 // Dumb executor: holds NO game state. Rust drives `wantWakeLock`, `overlayMode`, and perf numbers.
 //
-// - `webglcontextlost` on `#runebreak`: shows `data-qa="overlay.shell.context_lost"` with one
-//   reload button (`location.reload()`); CLIP's `runebreak.seat.v1` rejoins relay rooms.
+// - `webglcontextlost` on `#artificers`: shows `data-qa="overlay.shell.context_lost"` with one
+//   reload button (`location.reload()`); CLIP's `artificers.seat.v1` rejoins relay rooms.
 // - `visibilitychange -> visible`:
 //   - If the WebGL context is already lost, auto-reloads at most once per 30 s (`sessionStorage`).
 //   - Re-requests screen wake lock when active.
 //   - Notifies Rust so relay `net::Session` retries at once with backoff reset.
 // - Screen wake lock (`navigator.wakeLock.request('screen')`): feature-detected, silent failure.
 // - `?perf=1` / F9 playtest perf inspector (`data-qa="overlay.shell.perf"`, Copy / Save report)
-//   + `window.__runebreak_perf`, `window.__runebreak_perf_report()` and
-//   `window.__runebreak_lifecycle` read-only telemetry.
+//   + `window.__artificers_perf`, `window.__artificers_perf_report()` and
+//   `window.__artificers_lifecycle` read-only telemetry.
 
-const CTX_RELOAD_KEY = 'runebreak.ctx_reload_at.v1';
+const CTX_RELOAD_KEY = 'artificers.ctx_reload_at.v1';
 const CTX_RELOAD_COOLDOWN_MS = 30_000;
-const QUALITY_KEY = 'runebreak.quality.v1';
+const QUALITY_KEY = 'artificers.quality.v1';
 
 // Overlay mode pushed by Rust: 0 = menu/idle, 1 = relay room/match (auto-rejoin), 2 = local/P2P match.
 let overlayMode = 0;
@@ -110,12 +110,12 @@ function ensureOverlay() {
     '</svg>';
 
   const title = document.createElement('div');
-  title.className = 'rb-ctx-title';
+  title.className = 'ar-ctx-title';
   title.textContent = 'Graphics Context Lost';
   title.style.cssText = 'font-size:20px;font-weight:700;letter-spacing:0.03em;color:#EAE3D2;margin-bottom:8px;';
 
   const badge = document.createElement('div');
-  badge.className = 'rb-ctx-badge';
+  badge.className = 'ar-ctx-badge';
   badge.style.cssText = [
     'display:none',
     'margin:0 auto 10px',
@@ -131,11 +131,11 @@ function ensureOverlay() {
   badge.textContent = 'RELAY SEAT SAVED';
 
   const body = document.createElement('div');
-  body.className = 'rb-ctx-body';
+  body.className = 'ar-ctx-body';
   body.style.cssText = 'font-size:14px;line-height:1.45;color:#9E9589;margin-bottom:14px;';
 
   const warn = document.createElement('div');
-  warn.className = 'rb-ctx-warn';
+  warn.className = 'ar-ctx-warn';
   warn.style.cssText = [
     'display:none',
     'margin:0 0 16px',
@@ -150,7 +150,7 @@ function ensureOverlay() {
 
   const btn = document.createElement('button');
   btn.type = 'button';
-  btn.className = 'rb-ctx-btn';
+  btn.className = 'ar-ctx-btn';
   btn.setAttribute('data-qa', 'btn.shell.context_lost.reload');
   btn.textContent = 'Reload';
   btn.style.cssText = [
@@ -194,10 +194,10 @@ function ensureOverlay() {
 
 function syncOverlayCopy() {
   if (!overlayEl) return;
-  const badge = overlayEl.querySelector('.rb-ctx-badge');
-  const body = overlayEl.querySelector('.rb-ctx-body');
-  const warn = overlayEl.querySelector('.rb-ctx-warn');
-  const btn = overlayEl.querySelector('.rb-ctx-btn');
+  const badge = overlayEl.querySelector('.ar-ctx-badge');
+  const body = overlayEl.querySelector('.ar-ctx-body');
+  const warn = overlayEl.querySelector('.ar-ctx-warn');
+  const btn = overlayEl.querySelector('.ar-ctx-btn');
   if (overlayMode === 1) {
     badge.style.display = 'block';
     body.textContent = 'Your relay match is preserved — reload to rejoin automatically.';
@@ -276,9 +276,9 @@ function ensurePerfEl() {
 }
 
 function ensureConsoleCapture() {
-  if (Array.isArray(window.__runebreak_gpu_logs)) return window.__runebreak_gpu_logs;
+  if (Array.isArray(window.__artificers_gpu_logs)) return window.__artificers_gpu_logs;
   const MAX = 20;
-  const logs = (window.__runebreak_gpu_logs = []);
+  const logs = (window.__artificers_gpu_logs = []);
   const fmt = (args) => {
     const out = [];
     for (let i = 0; i < args.length; i++) {
@@ -328,7 +328,7 @@ function safeGlParam(gl, pname) {
 
 function probeWebGL2() {
   if (cachedGlInfo && cachedGlInfo.source === 'canvas') return cachedGlInfo;
-  const canvas = document.getElementById('runebreak');
+  const canvas = document.getElementById('artificers');
   let gl = null;
   let source = 'unavailable';
   try {
@@ -559,7 +559,7 @@ function releaseWakeLock() {
 }
 
 export function lifecycle_init(perfEnabled, gpuDebugEnabled, onVisible, onContextLost, onCopy) {
-  window.__runebreak_lifecycle = dbg;
+  window.__artificers_lifecycle = dbg;
   onVisibleFn = onVisible;
   onContextLostFn = onContextLost;
   onCopyFn = onCopy;
@@ -572,7 +572,7 @@ export function lifecycle_init(perfEnabled, gpuDebugEnabled, onVisible, onContex
   if (installed) return;
   installed = true;
 
-  const canvas = document.getElementById('runebreak');
+  const canvas = document.getElementById('artificers');
   const handleLost = (ev) => {
     if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
     contextLost = true;
@@ -655,7 +655,7 @@ export function lifecycle_update_perf(
     canvas_w: canvasW | 0,
     canvas_h: canvasH | 0,
   };
-  window.__runebreak_perf = perf;
+  window.__artificers_perf = perf;
   pi.lastPerf = perf;
   if (wasmMemBytes > pi.memPeak) pi.memPeak = wasmMemBytes;
   // `showOverlay` (`?perf=1`) opens the inspector at boot; F9 toggles it any time after.
@@ -682,10 +682,10 @@ export function lifecycle_update_gpu_debug(
   ensureConsoleCapture();
   ensureGpuDebugEl();
   const gl = probeWebGL2();
-  const canvas = document.getElementById('runebreak');
+  const canvas = document.getElementById('artificers');
   const cssW = canvas ? canvas.clientWidth | 0 : 0;
   const cssH = canvas ? canvas.clientHeight | 0 : 0;
-  const logs = Array.isArray(window.__runebreak_gpu_logs) ? window.__runebreak_gpu_logs : [];
+  const logs = Array.isArray(window.__artificers_gpu_logs) ? window.__artificers_gpu_logs : [];
   const ua = navigator.userAgent || '';
 
   const lines = [
@@ -725,7 +725,7 @@ export function lifecycle_update_gpu_debug(
   if (gpuDebugPre && gpuDebugPre.textContent !== text) {
     gpuDebugPre.textContent = text;
   }
-  window.__runebreak_gpu_debug = {
+  window.__artificers_gpu_debug = {
     ua,
     gl,
     native_dpr: Number(Number(nativeDpr).toFixed(3)),
@@ -811,7 +811,7 @@ export function lifecycle_apply_dpr_cap(targetDpr) {
       Object.defineProperty(ResizeObserverEntry.prototype, 'devicePixelContentBoxSize', {
         configurable: true,
         get() {
-          if (this.target && this.target.id === 'runebreak' && appliedDprCap) {
+          if (this.target && this.target.id === 'artificers' && appliedDprCap) {
             const r = this.contentRect;
             const w = Math.max(1, Math.round(r.width * appliedDprCap));
             const h = Math.max(1, Math.round(r.height * appliedDprCap));
@@ -862,12 +862,12 @@ export function lifecycle_is_compact_viewport() {
 }
 
 export function lifecycle_canvas_w() {
-  const c = document.getElementById('runebreak');
+  const c = document.getElementById('artificers');
   return c ? (c.width | 0) : 0;
 }
 
 export function lifecycle_canvas_h() {
-  const c = document.getElementById('runebreak');
+  const c = document.getElementById('artificers');
   return c ? (c.height | 0) : 0;
 }
 
@@ -885,7 +885,7 @@ const PI_PAUSE_MS = 2000; // longer gaps are a hidden/backgrounded tab, not a hi
 const PI_EVENTS = 300;
 const PI_CTX = 240; // 60 s of 4 Hz context
 const PI_SPIKES = 60;
-const PI_REPORT_SCHEMA = 'runebreak.perf.v1';
+const PI_REPORT_SCHEMA = 'artificers.perf.v1';
 // URL flags that change rendering cost; only these are copied into a report.
 const PI_FLAGS = ['perf', 'fx', 'light', 'juice', 'dpr', 'blit', 'show', 'shake', 'hitstop'];
 
@@ -957,7 +957,7 @@ function piStart() {
       piSetOverlay(!pi.overlay);
     }
   });
-  window.__runebreak_perf_report = () => piReport();
+  window.__artificers_perf_report = () => piReport();
 }
 
 // Percentiles over the last `n` frames (sorted copy; only when the overlay or a report asks).
@@ -1066,7 +1066,7 @@ function piReport() {
   for (const k of PI_FLAGS) if (params.has(k)) flags[k] = params.get(k);
   let audio = null;
   try {
-    const a = window.__brimstroke_audio && JSON.parse(window.__brimstroke_audio.snapshot());
+    const a = window.__artificers_audio && JSON.parse(window.__artificers_audio.snapshot());
     if (a) {
       audio = {
         ctx: a.ctx,
@@ -1132,7 +1132,7 @@ function piSave() {
   const text = JSON.stringify(piReport(), null, 1);
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-  a.download = `runebreak-perf-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.json`;
+  a.download = `artificers-perf-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.json`;
   document.body.appendChild(a);
   a.click();
   setTimeout(() => {

@@ -5,7 +5,10 @@
 //! selected / error state, focus, open dropdown) and updated in place otherwise (labels, values,
 //! meter fills), so HUD timers do not respawn the tree every frame.
 
+mod casting;
 mod combos;
+mod craft;
+mod hideout;
 mod lobby;
 mod map_size;
 mod map_slots;
@@ -22,6 +25,7 @@ use ui::{LayoutMode, QaId, Role, UiNode, UiSnapshot};
 use super::canvas::CanvasImages;
 use super::core::SafeAreaInsets;
 use super::layout::{self, Backdrop, Flow, Placement, Region};
+use super::metalwork::Finish;
 use super::theme::Theme;
 
 /// Root of the whole UI tree.
@@ -80,6 +84,7 @@ pub enum Part {
     CanvasStatus,
     /// Meter fill width, from a `"a / b"` value.
     MeterFill,
+    ChargeFill,
     /// Match HUD top-pill retreat countdown fill width (live-updated from `HudFacts`).
     RetreatFill,
     /// Match roster micro HP bar fill width (live-updated from `HudFacts`).
@@ -104,7 +109,10 @@ impl BaseBorder {
 
 /// Everything the builder needs besides the snapshot.
 pub struct BuildCtx<'a> {
+    pub hub: crate::hub::Status,
+    pub scale: f32,
     pub theme: &'a Theme,
+    pub forge: bool,
     pub combo: Option<&'a ui::model::Combo>,
     pub(super) opening: Option<LobbyGuide>,
     pub layout: LayoutMode,
@@ -183,7 +191,7 @@ impl BuildCtx<'_> {
     }
 
     /// Usable inner viewport dimensions (CSS px minus safe-area insets in `CompactTouch`).
-    fn usable_viewport(&self) -> Vec2 {
+    pub(super) fn usable_viewport(&self) -> Vec2 {
         if self.compact() {
             Vec2::new(
                 (self.viewport.x - self.safe_area.left - self.safe_area.right).max(320.0),
@@ -381,7 +389,7 @@ pub fn phase_text(raw: &str) -> String {
         "retreat" => "Retreat!",
         "chaos_resolution" => "Resolving...",
         "turn_resolve" => "Turn End",
-        "sandbox" => "Trial Lab",
+        "sandbox" => "Practice",
         "waiting" => "Waiting",
         other => return other.to_owned(),
     }
@@ -525,7 +533,7 @@ pub fn value_text(id: &QaId, n: &UiNode) -> String {
         // The snapshot keeps the whole claim token for walkers; the screen shows `a1b2…9f0e`.
         s if s.starts_with("readout.lobby.llm_token.") => mask_token(&v),
         // The snapshot and `btn.share.copy` keep the full intact share code; the modal shows a
-        // bounded preview so 8,000+ char `rbl1.` map codes never push Copy/Close off-screen (MM-2).
+        // bounded preview so 8,000+ char `arl1.` map codes never push Copy/Close off-screen (MM-2).
         "readout.share.code" => preview_share_code(&v, 220),
         _ => v,
     }
@@ -598,6 +606,7 @@ fn display_button_label(id: &QaId, n: &UiNode, compact: bool) -> String {
             "btn.sandbox.spawn_dummy" => Some("Dummy"),
             "btn.sandbox.reset" => Some("Reset"),
             "btn.sandbox.craft" => Some("Craft"),
+            "btn.practice.return_lab" => Some("Lab"),
             _ => None,
         };
         if let Some(cl) = short {
@@ -714,7 +723,8 @@ pub fn build(
             t.slate_bg
         }
         Backdrop::Slate => t.slate_bg,
-        Backdrop::World => t.void.with_alpha(0.35),
+        Backdrop::World if ctx.hub.active && !ctx.hub.lab_loaded => t.slate_bg,
+        Backdrop::World => Color::NONE,
         Backdrop::Clear => Color::NONE,
     };
     let modal = snap.open_modals.last().cloned();
@@ -865,10 +875,18 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
     screen.with_children(|s| {
         let regions = sl.regions.iter().chain([&layout::MISC]);
         let screen_str = snap.active_screen.as_str();
-        let is_title = screen_str == "screen.title";
+        if screen_str == "screen.title" {
+            hideout::home(s, ctx, snap, lay);
+            return;
+        }
         let is_lobby = screen_str == "screen.lobby_room";
         let is_forge = screen_str == "screen.spellcraft";
         let is_match = screen_str == "screen.match_hud";
+        let swift_open = is_forge
+            && snap
+                .nodes
+                .get(&ui::ids::TAB_CRAFT_UTILITY.id())
+                .is_some_and(|n| n.selected);
         let is_editor_gate =
             compact && matches!(screen_str, "screen.world_canvas" | "screen.pixel_wardrobe");
         let is_sandbox = snap
@@ -882,6 +900,9 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
             .map_or(t.cyan, |seat| t.player_color(usize::from(seat.0)));
         if is_match && live {
             spawn_simulator_aperture(s, t);
+        }
+        if is_forge {
+            craft::desk(s, t, compact);
         }
         let comparing = is_forge && snap.nodes.contains_key(&ui::ids::READOUT_COMBO_RULE.id());
         if comparing && let Some(pair) = ctx.combo {
@@ -908,13 +929,17 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
             let mut rnode = region_node(r);
             let mut scrollable = false;
             if compact {
-                scrollable =
-                    configure_compact_region(screen_str, r.name, &mut rnode, ctx.usable_viewport());
+                scrollable = configure_compact_region(screen_str, r.name, &mut rnode);
             } else {
-                if (is_title && matches!(r.name, "topright" | "corner"))
-                    || (is_match && r.name == "pause")
-                {
+                if is_match && r.name == "pause" {
                     rnode.justify_content = JustifyContent::FlexEnd;
+                }
+                if is_match && matches!(r.name, "bars" | "dock") {
+                    // Anchor to the bottom on narrow and ultrawide displays alike.
+                    rnode.top = Val::Auto;
+                    rnode.bottom = Val::Px(if r.name == "dock" { 12. } else { 82. });
+                    rnode.column_gap = Val::Px(4.);
+                    rnode.justify_content = JustifyContent::Center;
                 }
                 if is_lobby && r.name == "top" {
                     rnode.padding = UiRect::axes(Val::Px(12.0), Val::Px(6.0));
@@ -931,6 +956,23 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                 }
                 if is_forge && r.name == "spells" {
                     rnode.column_gap = Val::Px(4.0);
+                }
+                if is_forge && r.name == "books" {
+                    rnode.row_gap = Val::Px(4.);
+                }
+                if is_forge && r.name == "top" {
+                    rnode.column_gap = Val::Px(7.);
+                }
+                if is_forge && r.name == "rail" && swift_open {
+                    rnode.padding = UiRect::axes(Val::Px(10.), Val::Px(6.));
+                    rnode.row_gap = Val::Px(0.);
+                }
+                if is_forge && r.name == "forge_extra" {
+                    // Leave a full row for all six Swift choices on small desktops.
+                    rnode.top = Val::Percent(if swift_open { 39. } else { 36. });
+                }
+                if is_forge && r.name == "filters" {
+                    rnode.column_gap = Val::Px(5.);
                 }
                 if is_forge && r.name == "library" {
                     rnode.overflow = Overflow::scroll_y();
@@ -980,7 +1022,14 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
             {
                 e.insert((Hit::Blocker, LAYER_SCREEN));
             }
-            if r.panel {
+            if r.panel && is_forge {
+                let finish = match r.name {
+                    "library" | "left" | "right" => Finish::Inset,
+                    "rail" => Finish::Rail,
+                    _ => Finish::Panel,
+                };
+                e.insert((t.metal.plate(finish), BorderColor::all(Color::NONE)));
+            } else if r.panel {
                 e.insert((
                     BackgroundColor(t.slate_bg.with_alpha(0.92)),
                     BorderColor::all(t.ink_border),
@@ -1022,8 +1071,18 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                         ));
                     }
                 }
-                if is_forge && !compact && r.name == "books" && ctx.party.state.is_some() {
+                if is_forge && !compact && r.name == "books" {
+                    let mut custom = false;
+                    if ctx.party.state.is_none() {
+                        craft::tab_heading(rg, t, "Starter books");
+                    }
                     for (_, id, n) in &items {
+                        if !custom && id.as_str().starts_with("tab.craft.custom.") {
+                            custom = true;
+                            if ctx.party.state.is_none() {
+                                craft::tab_heading(rg, t, "My books");
+                            }
+                        }
                         if id.as_str().starts_with("tab.craft.") {
                             widget(rg, ctx, id, n, lay);
                         }
@@ -1040,28 +1099,18 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                     return;
                 }
                 if is_match && r.name == "dock" {
-                    spawn_hud_dock(rg, ctx, &items, dock_dim, lay);
+                    casting::dock(rg, ctx, &items, dock_dim, lay);
                     return;
                 }
                 if !compact && r.name == "map_view" {
                     touch_canvas::camera_controls(rg, ctx, snap, lay);
                     return;
                 }
-                if is_match
-                    && r.name == "bars"
-                    && ctx.my_turn
-                    && let Some((_, spell)) = snap
-                        .nodes
-                        .iter()
-                        .find(|(id, n)| id.as_str().starts_with("btn.hud.spell.") && n.selected)
-                {
-                    spawn_spell_caption(rg, ctx, spell);
+                if is_match && r.name == "bars" {
+                    casting::gauges(rg, ctx, snap, &items, lay);
+                    return;
                 }
                 if compact {
-                    if is_title && r.name == "rail" {
-                        spawn_title_rail_compact(rg, ctx, snap, &items, lay);
-                        return;
-                    }
                     if is_editor_gate && r.name == "gate" {
                         spawn_editor_gate(rg, ctx, &items, lay);
                         return;
@@ -1115,10 +1164,6 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                         return;
                     }
                 } else {
-                    if is_title && r.name == "rail" {
-                        spawn_title_rail(rg, ctx, &items, lay);
-                        return;
-                    }
                     if is_lobby && r.name == "bottom" {
                         spawn_lobby_bottom(rg, ctx, &items, lay);
                         return;
@@ -1184,51 +1229,9 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
 
 /// Refines region geometry to exact CSS-px anchors for `CompactTouch` (at `UiScale(1.0)`).
 /// Returns `true` when the region uses `Overflow::scroll_y()` and should receive [`ScrollClip`].
-fn configure_compact_region(screen: &str, region: &str, rnode: &mut Node, usable: Vec2) -> bool {
+fn configure_compact_region(screen: &str, region: &str, rnode: &mut Node) -> bool {
     let mut scroll = false;
     match (screen, region) {
-        ("screen.title", "rail") => {
-            rnode.left = Val::Px(12.0);
-            rnode.top = Val::Px(0.0);
-            rnode.bottom = Val::Px(0.0);
-            rnode.width = Val::Px(344.0_f32.min(usable.x - 190.0).max(280.0));
-            rnode.height = Val::Auto;
-            rnode.justify_content = JustifyContent::Center;
-            rnode.align_items = AlignItems::Stretch;
-            rnode.row_gap = Val::Px(4.0);
-        }
-        ("screen.title", "topright") => {
-            rnode.left = Val::Auto;
-            rnode.right = Val::Px(12.0);
-            rnode.top = Val::Px(8.0);
-            rnode.width = Val::Auto;
-            rnode.height = Val::Auto;
-            rnode.justify_content = JustifyContent::FlexEnd;
-            rnode.column_gap = Val::Px(6.0);
-        }
-        ("screen.title", "party") => {
-            rnode.left = Val::Auto;
-            rnode.right = Val::Px(12.0);
-            rnode.top = Val::Px(60.0);
-            rnode.width = Val::Px((usable.x - 376.0).clamp(240.0, 440.0));
-            rnode.height = Val::Auto;
-        }
-        ("screen.title", "party_follow") => {
-            rnode.left = Val::Auto;
-            rnode.right = Val::Px(12.0);
-            rnode.top = Val::Px(188.0);
-            rnode.width = Val::Px((usable.x - 376.0).clamp(240.0, 440.0));
-            rnode.height = Val::Auto;
-        }
-        ("screen.title", "corner") => {
-            rnode.left = Val::Auto;
-            rnode.right = Val::Px(12.0);
-            rnode.top = Val::Auto;
-            rnode.bottom = Val::Px(8.0);
-            rnode.width = Val::Auto;
-            rnode.height = Val::Auto;
-            rnode.justify_content = JustifyContent::FlexEnd;
-        }
         ("screen.lobby_room", "top") => {
             rnode.left = Val::Px(6.0);
             rnode.right = Val::Px(6.0);
@@ -1368,7 +1371,8 @@ fn configure_compact_region(screen: &str, region: &str, rnode: &mut Node, usable
             rnode.left = Val::Px(124.0);
             rnode.right = Val::Px(98.0);
             rnode.top = Val::Auto;
-            rnode.bottom = Val::Px(62.0);
+            rnode.bottom = Val::Px(68.0);
+            rnode.column_gap = Val::Px(3.);
             rnode.width = Val::Auto;
             rnode.height = Val::Auto;
             rnode.justify_content = JustifyContent::Center;
@@ -1398,223 +1402,6 @@ fn configure_compact_region(screen: &str, region: &str, rnode: &mut Node, usable
         _ => {}
     }
     scroll
-}
-
-/// CompactTouch Title rail (mobile spec §2.2):
-/// Compact `Runebreak` wordmark (`32 px`) + tagline (`11 px`) directly above a `344 px` left rail
-/// holding `Quick Duel` (`48 px`), `Create Room | Join Room` (`44 px`), hairline, and a 2×2
-/// `44 px` Workshop grid (`Spellcraft | Trial Lab`, `World Canvas | Wardrobe`).
-fn spawn_title_rail_compact(
-    rg: &mut ChildSpawnerCommands,
-    ctx: &BuildCtx,
-    snap: &UiSnapshot,
-    items: &[(Placement, &QaId, &UiNode)],
-    live: Option<Layer>,
-) {
-    let t = ctx.theme;
-    let find = |wanted: &str| {
-        items
-            .iter()
-            .find(|(_, id, _)| id.as_str() == wanted)
-            .map(|(_, id, n)| (*id, *n))
-    };
-    // Brand header directly above rail.
-    let title = snap
-        .nodes
-        .get(&snap.active_screen)
-        .map_or("Runebreak", |n| n.label.as_str());
-    rg.spawn(Node {
-        flex_direction: FlexDirection::Column,
-        row_gap: Val::Px(1.0),
-        margin: UiRect::bottom(Val::Px(2.0)),
-        ..default()
-    })
-    .with_children(|hdr| {
-        hdr.spawn((
-            Text::new(title),
-            t.header_font_px(32.0),
-            TextColor(t.brass_bright),
-            TextShadow {
-                offset: Vec2::splat(2.0),
-                color: t.void,
-            },
-        ));
-        hdr.spawn((
-            Text::new("ancient runes · chaotic trials"),
-            t.body_font_px(11.0),
-            TextColor(t.ash),
-        ));
-    });
-
-    rg.spawn((
-        Node {
-            width: Val::Percent(100.0),
-            flex_direction: FlexDirection::Column,
-            align_items: AlignItems::Stretch,
-            row_gap: Val::Px(6.0),
-            padding: UiRect::all(Val::Px(8.0)),
-            border: UiRect::all(Val::Px(1.0)),
-            ..default()
-        },
-        BackgroundColor(t.slate_bg.with_alpha(0.92)),
-        BorderColor::all(t.ink_border),
-    ))
-    .with_children(|card| {
-        if let Some((id, n)) = find("btn.title.quick_duel") {
-            let fill = t.slate_panel.mix(&t.brass, 0.16);
-            let border = t.brass_bright;
-            let mut e = card.spawn((
-                Node {
-                    width: Val::Percent(100.0),
-                    min_height: Val::Px(48.0),
-                    flex_direction: FlexDirection::Row,
-                    justify_content: JustifyContent::SpaceBetween,
-                    align_items: AlignItems::Center,
-                    padding: UiRect::axes(Val::Px(14.0), Val::Px(6.0)),
-                    border: UiRect::all(Val::Px(2.0)),
-                    ..default()
-                },
-                BackgroundColor(fill),
-                BorderColor::all(border),
-                BaseBorder::all(border),
-            ));
-            if let Some(layer) = live {
-                e.insert((QaTag(id.clone()), layer));
-                if n.enabled {
-                    e.insert(Hit::Node(id.clone()));
-                }
-            }
-            e.with_children(|b| {
-                b.spawn((
-                    Text::new(n.label.clone()),
-                    t.body_font_px(18.0),
-                    TextColor(t.brass_bright),
-                    Bind {
-                        id: id.clone(),
-                        part: Part::Label,
-                    },
-                ));
-                b.spawn((Text::new("vs Bot"), t.body_font_px(11.0), TextColor(t.ash)));
-            });
-        }
-
-        let online = [find("btn.title.create_room"), find("btn.title.join_room")];
-        if online.iter().any(Option::is_some) {
-            card.spawn(Node {
-                width: Val::Percent(100.0),
-                flex_direction: FlexDirection::Row,
-                column_gap: Val::Px(6.0),
-                ..default()
-            })
-            .with_children(|row| {
-                for (id, n) in online.into_iter().flatten() {
-                    let border = t.brass;
-                    let mut e = row.spawn((
-                        Node {
-                            flex_grow: 1.0,
-                            flex_basis: Val::Px(0.0),
-                            min_width: Val::Px(44.0),
-                            min_height: Val::Px(44.0),
-                            justify_content: JustifyContent::Center,
-                            align_items: AlignItems::Center,
-                            padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
-                            border: UiRect::all(Val::Px(1.0)),
-                            ..default()
-                        },
-                        BackgroundColor(t.slate_panel),
-                        BorderColor::all(border),
-                        BaseBorder::all(border),
-                    ));
-                    if let Some(layer) = live {
-                        e.insert((QaTag(id.clone()), layer));
-                        if n.enabled {
-                            e.insert(Hit::Node(id.clone()));
-                        }
-                    }
-                    e.with_children(|b| {
-                        b.spawn((
-                            Text::new(n.label.clone()),
-                            t.body_font_px(14.0),
-                            TextColor(t.parchment),
-                            Bind {
-                                id: id.clone(),
-                                part: Part::Label,
-                            },
-                        ));
-                    });
-                }
-            });
-        }
-
-        // Hairline divider separating Play from Workshop.
-        card.spawn((
-            Node {
-                width: Val::Percent(100.0),
-                height: Val::Px(1.0),
-                margin: UiRect::vertical(Val::Px(1.0)),
-                ..default()
-            },
-            BackgroundColor(t.ink_border),
-        ));
-
-        // Tier 2: 2×2 Workshop grid (mobile spec §2.2 order: Spellcraft | Trial Lab, World Canvas | Wardrobe).
-        let grid = [
-            [
-                ("btn.title.spellcraft", "Spellcraft"),
-                ("btn.title.sandbox", "Trial Lab"),
-            ],
-            [
-                ("btn.title.world_canvas", "World Canvas"),
-                ("btn.title.wardrobe", "Wardrobe"),
-            ],
-        ];
-        for pair in grid {
-            card.spawn(Node {
-                width: Val::Percent(100.0),
-                flex_direction: FlexDirection::Row,
-                column_gap: Val::Px(6.0),
-                ..default()
-            })
-            .with_children(|row| {
-                for (wanted, display) in pair {
-                    let Some((id, n)) = find(wanted) else {
-                        continue;
-                    };
-                    let fill = t.slate_bg.mix(&t.slate_panel, 0.65);
-                    let border = t.ink_border;
-                    let mut e = row.spawn((
-                        Node {
-                            flex_grow: 1.0,
-                            flex_basis: Val::Px(0.0),
-                            min_width: Val::Px(44.0),
-                            min_height: Val::Px(44.0),
-                            justify_content: JustifyContent::Center,
-                            align_items: AlignItems::Center,
-                            padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
-                            border: UiRect::all(Val::Px(1.0)),
-                            ..default()
-                        },
-                        BackgroundColor(fill),
-                        BorderColor::all(border),
-                        BaseBorder::all(border),
-                    ));
-                    if let Some(layer) = live {
-                        e.insert((QaTag(id.clone()), layer));
-                        if n.enabled {
-                            e.insert(Hit::Node(id.clone()));
-                        }
-                    }
-                    e.with_children(|b| {
-                        b.spawn((
-                            Text::new(display),
-                            t.body_font_px(13.0),
-                            TextColor(t.parchment.with_alpha(0.92)),
-                        ));
-                    });
-                }
-            });
-        }
-    });
 }
 
 /// Play-First Editor Gate card (mobile spec §2.6) for World Canvas & Pixel Wardrobe in `CompactTouch`.
@@ -2256,7 +2043,15 @@ fn spawn_forge_top_compact(
                     && !items
                         .iter()
                         .any(|(_, id, _)| id.as_str() == "btn.craft.duel"));
-            let (fill, border) = frame_colors(t, id, n);
+            let action = id.as_str() == "btn.craft.save_back" && n.enabled;
+            let border = Color::NONE;
+            let fill = if action {
+                t.metal.plate(Finish::Action)
+            } else if is_save && n.enabled {
+                t.metal.plate(Finish::Selected)
+            } else {
+                craft::trim(t, n, false)
+            };
             let mut e = rg.spawn((
                 Node {
                     margin: if is_save {
@@ -2282,7 +2077,7 @@ fn spawn_forge_top_compact(
                     flex_shrink: 0.0,
                     ..default()
                 },
-                BackgroundColor(fill),
+                fill,
                 BorderColor::all(border),
                 BaseBorder::all(border),
             ));
@@ -2298,7 +2093,9 @@ fn spawn_forge_top_compact(
                 b.spawn((
                     Text::new(lbl),
                     t.body_font_px(12.0),
-                    TextColor(if is_save {
+                    TextColor(if action {
+                        t.void
+                    } else if is_save {
                         t.brass_bright
                     } else {
                         text_color(t, n)
@@ -2612,7 +2409,9 @@ fn spawn_book_party(
 ) {
     let t = ctx.theme;
     let Some(party) = ctx.party.state else { return };
-    if let Some(code) = snap.nodes.get(&ui::ids::BADGE_PARTY_CODE.id()) {
+    if live.is_some()
+        && let Some(code) = snap.nodes.get(&ui::ids::BADGE_PARTY_CODE.id())
+    {
         let mut tag = col.spawn((
             Text::new(code.value.as_deref().unwrap_or("")),
             t.mono_font(13.),
@@ -2775,6 +2574,7 @@ fn spawn_forge_compact_tab(
             left: Some(stripe),
         },
     ));
+    e.insert((craft::trim(t, n, false), BackgroundColor(Color::NONE)));
     if let Some(layer) = live {
         e.insert((QaTag(id.clone()), layer));
         if n.enabled {
@@ -2782,7 +2582,7 @@ fn spawn_forge_compact_tab(
         }
     }
     e.with_children(|b| {
-        if let Some(icon) = spell_idx.and_then(|i| ctx.anvil_textures.item(i)) {
+        if let Some(icon) = spell_idx.and_then(|i| craft::book_icon(ctx, i)) {
             b.spawn(Node {
                 align_items: AlignItems::Center,
                 column_gap: Val::Px(2.),
@@ -2836,7 +2636,7 @@ fn spawn_forge_compact_slot(
     let display = if empty {
         "—".to_owned()
     } else {
-        compact_rune_name(&n.label, 9)
+        compact_rune_name(&n.label, 10)
     };
     let mut e = row.spawn((
         Node {
@@ -2861,6 +2661,7 @@ fn spawn_forge_compact_slot(
         BorderColor::all(border),
         BaseBorder::all(border),
     ));
+    e.insert((craft::trim(t, n, false), BackgroundColor(Color::NONE)));
     if let Some(layer) = live {
         e.insert((QaTag(id.clone()), layer));
         if n.enabled {
@@ -2878,7 +2679,13 @@ fn spawn_forge_compact_slot(
                 rune_icon(line, t, n, 16.0);
                 if let Some(mat) = n.value.as_deref().filter(|v| !v.is_empty()) {
                     line.spawn((
-                        Text::new(truncate_chars(mat, 7)),
+                        Text::new(match mat {
+                            "BouncyShroom" => "Shroom".to_owned(),
+                            "Gunpowder" => "Powder".to_owned(),
+                            "Brimstone" => "Brim".to_owned(),
+                            "ArcaneFlux" => "Flux".to_owned(),
+                            other => truncate_chars(other, 7),
+                        }),
                         t.body_font_px(10.0),
                         TextColor(if mat == "Idle" { t.amber } else { t.cyan }),
                     ));
@@ -2945,6 +2752,7 @@ fn spawn_forge_compact_book_tab(
         BorderColor::all(border),
         BaseBorder::all(border),
     ));
+    e.insert((craft::trim(t, n, false), BackgroundColor(Color::NONE)));
     if let Some(layer) = live {
         e.insert((QaTag(id.clone()), layer));
         if n.enabled {
@@ -3007,6 +2815,7 @@ fn spawn_forge_right_compact(
     live: Option<Layer>,
 ) {
     let t = ctx.theme;
+    let (card_height, card_gap) = touch_rune_pitch(ctx.usable_viewport().y);
     let filters: Vec<_> = items
         .iter()
         .filter(|(_, id, _)| id.as_str().starts_with("filter.craft.category."))
@@ -3061,6 +2870,7 @@ fn spawn_forge_right_compact(
                     BorderColor::all(border),
                     BaseBorder::all(border),
                 ));
+                e.insert((craft::trim(t, n, false), BackgroundColor(Color::NONE)));
                 if let Some(layer) = live {
                     e.insert((QaTag((*id).clone()), layer));
                     if n.enabled {
@@ -3098,7 +2908,7 @@ fn spawn_forge_right_compact(
             flex_wrap: FlexWrap::Wrap,
             align_content: AlignContent::FlexStart,
             column_gap: Val::Px(4.0),
-            row_gap: Val::Px(4.0),
+            row_gap: Val::Px(card_gap),
             overflow: Overflow::scroll_y(),
             ..default()
         },
@@ -3129,16 +2939,12 @@ fn spawn_forge_right_compact(
                 Node {
                     width: Val::Percent(TOUCH_RUNE_PERCENT),
                     min_width: Val::Px(48.0),
-                    height: Val::Px(TOUCH_RUNE_HEIGHT),
+                    height: Val::Px(card_height),
                     flex_direction: FlexDirection::Column,
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::FlexStart,
                     padding: UiRect::axes(Val::Px(TOUCH_RUNE_PAD), Val::Px(1.0)),
-                    border: UiRect::all(Val::Px(if inspected || (is_apex && n.enabled) {
-                        2.0
-                    } else {
-                        1.0
-                    })),
+                    border: UiRect::all(Val::Px(1.)),
                     ..default()
                 },
                 BackgroundColor(if !n.enabled {
@@ -3151,6 +2957,7 @@ fn spawn_forge_right_compact(
                 BorderColor::all(border),
                 BaseBorder::all(border),
             ));
+            e.insert((craft::trim(t, n, inspected), BackgroundColor(Color::NONE)));
             if let Some(layer) = live {
                 e.insert((QaTag((*id).clone()), layer));
                 if n.enabled {
@@ -3182,10 +2989,10 @@ fn spawn_forge_right_compact(
                     ));
                 });
                 b.spawn((
-                    Text::new(rune_details(n, true)),
+                    Text::new(craft::details(n)),
                     TextLayout::no_wrap(),
                     t.body_font_px(TOUCH_RUNE_DETAIL),
-                    TextColor(if is_apex { t.amber } else { t.brass }),
+                    TextColor(if n.enabled { craft::hue(t, n) } else { t.ash }),
                 ));
             });
         }
@@ -3376,207 +3183,31 @@ pub(super) fn caption_limit(layout: LayoutMode) -> usize {
 
 fn spawn_spell_caption(rg: &mut ChildSpawnerCommands, ctx: &BuildCtx, spell: &UiNode) {
     let t = ctx.theme;
+    let compact = ctx.compact();
     let caption = spell_caption(spell, ctx.short_cast.as_deref(), caption_limit(ctx.layout));
     rg.spawn((
         Node {
-            padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
-            max_width: Val::Percent(60.0),
+            padding: UiRect::horizontal(Val::Px(if compact { 6. } else { 12. })),
+            height: Val::Px(if compact { 21. } else { 27. }),
+            max_width: Val::Percent(if compact { 59. } else { 60. }),
             overflow: Overflow::clip(),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
             ..default()
         },
-        BackgroundColor(t.slate_bg.with_alpha(0.88)),
+        t.metal.plate(Finish::Inset),
     ))
     .with_children(|row| {
         row.spawn((
             Text::new(caption),
             TextLayout::no_wrap(),
-            t.body_font_px(if ctx.compact() { 11.0 } else { 13.0 }),
+            t.body_font_px(if compact { 11.0 } else { 13.0 }),
             TextColor(if ultimate(spell) {
                 t.brass_bright
             } else {
                 t.parchment
             }),
         ));
-    });
-}
-
-/// Seven equal spell buttons. Swift sits beside them on desktop and beside Pass on touch.
-fn spawn_hud_dock(
-    rg: &mut ChildSpawnerCommands,
-    ctx: &BuildCtx,
-    items: &[(Placement, &QaId, &UiNode)],
-    dock_dim: bool,
-    live: Option<Layer>,
-) {
-    let t = ctx.theme;
-    let bg = t.slate_bg.with_alpha(if dock_dim { 0.36 } else { 0.88 });
-    let border = t.ink_border.with_alpha(if dock_dim { 0.40 } else { 1.0 });
-    let compact = ctx.compact();
-    let dock_max_w = if compact { 580.0 } else { 1220.0 };
-    rg.spawn((
-        Node {
-            width: Val::Percent(100.0),
-            max_width: Val::Px(dock_max_w),
-            flex_direction: FlexDirection::Row,
-            align_items: AlignItems::Center,
-            column_gap: Val::Px(if compact { 2.0 } else { 4.0 }),
-            padding: UiRect::all(Val::Px(3.0)),
-            border: UiRect::all(Val::Px(1.0)),
-            ..default()
-        },
-        BackgroundColor(bg),
-        BorderColor::all(border),
-    ))
-    .with_children(|dock| {
-        for (_, id, n) in items {
-            let Some(spell_idx) = id
-                .as_str()
-                .strip_prefix("btn.hud.spell.")
-                .and_then(|i| i.parse::<usize>().ok())
-            else {
-                widget_styled(dock, ctx, id, n, live, dock_dim);
-                continue;
-            };
-            let is_ult = ultimate(n);
-            let mut stripe = if is_ult {
-                t.brass_bright
-            } else {
-                ctx.spell_colors.get(spell_idx).copied().unwrap_or(t.brass)
-            };
-            let cooling = n.value.as_deref().is_some_and(|v| v.starts_with("CD:"));
-            if dock_dim {
-                stripe = dim_alpha(stripe, 0.40);
-            } else if cooling || !n.enabled {
-                stripe = dim_alpha(stripe, 0.45);
-            }
-            let b_alpha = if dock_dim {
-                0.40
-            } else if cooling {
-                0.55
-            } else {
-                1.0
-            };
-            let fill = if n.selected && !dock_dim {
-                if is_ult {
-                    t.slate_panel.mix(&t.brass, 0.28).with_alpha(0.95)
-                } else {
-                    t.ink_border.with_alpha(0.95)
-                }
-            } else if is_ult {
-                t.slate_panel.mix(&t.brass, 0.14).with_alpha(b_alpha)
-            } else {
-                t.slate_panel.with_alpha(b_alpha)
-            };
-            let brd = if n.selected && !dock_dim {
-                t.brass_bright
-            } else if is_ult {
-                t.brass.with_alpha(b_alpha)
-            } else {
-                t.ink_border.with_alpha(b_alpha)
-            };
-            let bw = if n.selected { 2.0 } else { 1.0 };
-            let mut e = dock.spawn((
-                Node {
-                    flex_grow: 1.0,
-                    flex_basis: Val::Px(0.0),
-                    min_width: Val::Px(ui::MIN_TOUCH_TARGET as f32),
-                    height: Val::Px(46.0),
-                    flex_direction: FlexDirection::Column,
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    padding: UiRect::all(Val::Px(1.0)),
-                    border: UiRect {
-                        left: Val::Px(3.0),
-                        top: Val::Px(bw),
-                        right: Val::Px(bw),
-                        bottom: Val::Px(bw),
-                    },
-                    ..default()
-                },
-                BackgroundColor(fill),
-                BorderColor {
-                    left: stripe,
-                    top: brd,
-                    right: brd,
-                    bottom: brd,
-                },
-                BaseBorder {
-                    all: brd,
-                    left: Some(stripe),
-                },
-            ));
-            if let Some(layer) = live {
-                e.insert((QaTag((*id).clone()), layer));
-                if n.enabled {
-                    e.insert(Hit::Node((*id).clone()));
-                } else {
-                    e.insert(Hit::Blocker);
-                }
-            }
-            let name = strip_key_prefix(&n.label);
-            let ink = if n.selected || is_ult {
-                t.brass_bright
-            } else {
-                t.parchment
-            };
-            e.with_children(|b| {
-                b.spawn(Node {
-                    align_items: AlignItems::Center,
-                    column_gap: Val::Px(if compact { 2.0 } else { 5.0 }),
-                    ..default()
-                })
-                .with_children(|hdr| {
-                    if !compact && let Some((hint, _)) = n.label.split_once("] ") {
-                        hdr.spawn((
-                            Text::new(format!("{hint}]")),
-                            t.body_font_px(12.0),
-                            TextColor(ink.with_alpha(b_alpha)),
-                        ));
-                    }
-                    if let Some(art) = ctx.anvil_textures.item(spell_idx) {
-                        item_image(hdr, art, if compact { 16. } else { 20. }, b_alpha);
-                    }
-                    if let Some(Some(icon)) = ctx.spell_icons.get(spell_idx) {
-                        let px = if compact && cooling { 16.0 } else { 20.0 };
-                        hdr.spawn((
-                            Node {
-                                width: Val::Px(px),
-                                height: Val::Px(px),
-                                flex_shrink: 0.0,
-                                ..default()
-                            },
-                            ImageNode::new(icon.clone())
-                                .with_color(Color::WHITE.with_alpha(b_alpha)),
-                        ));
-                    }
-                    if is_ult {
-                        hdr.spawn((
-                            Node {
-                                width: Val::Px(9.0),
-                                height: Val::Px(9.0),
-                                flex_shrink: 0.0,
-                                ..default()
-                            },
-                            ImageNode::new(t.rune_apex.clone())
-                                .with_color(t.brass_bright.with_alpha(b_alpha)),
-                        ));
-                    }
-                    if let Some(cd) = n.value.as_deref().and_then(|v| v.strip_prefix("CD: ")) {
-                        hdr.spawn((
-                            Text::new(format!("CD {cd}")),
-                            t.body_font_px(if compact { 10.0 } else { 12.0 }),
-                            TextColor(t.amber.with_alpha(if dock_dim { 0.45 } else { 1.0 })),
-                        ));
-                    }
-                });
-                b.spawn((
-                    Text::new(truncate_chars(name, if compact { 7 } else { 16 })),
-                    TextLayout::no_wrap(),
-                    t.body_font_px(if compact { 11.0 } else { 13.0 }),
-                    TextColor(ink.with_alpha(b_alpha)),
-                ));
-            });
-        }
     });
 }
 
@@ -3598,11 +3229,16 @@ fn spawn_hud_actions_compact(
     if let Some((id, n)) = find("btn.hud.touch.pass") {
         let armed = n.selected && n.enabled;
         let alpha = if n.enabled { 0.88 } else { 0.30 };
-        let fill = if armed {
-            t.slate_bg.mix(&t.amber, 0.25).with_alpha(0.95)
-        } else {
-            t.void.mix(&t.slate_bg, 0.45).with_alpha(alpha)
-        };
+        let fill = t
+            .metal
+            .plate(if armed {
+                Finish::ApexSelected
+            } else if n.enabled {
+                Finish::Card
+            } else {
+                Finish::Cooling
+            })
+            .with_color(Color::WHITE.with_alpha(alpha));
         let border = if armed {
             t.amber
         } else if n.enabled {
@@ -3619,7 +3255,7 @@ fn spawn_hud_actions_compact(
                 border: UiRect::all(Val::Px(if armed { 2.0 } else { 1.0 })),
                 ..default()
             },
-            BackgroundColor(fill),
+            fill,
             BorderColor::all(border),
             BaseBorder::all(border),
         ));
@@ -3654,11 +3290,14 @@ fn spawn_hud_actions_compact(
         let ready = n.enabled && n.value.as_deref() == Some("ready");
         let alpha = if ready { 0.92 } else { 0.45 };
         let border = if ready { local_color } else { t.ink_border };
-        let fill = if ready {
-            t.slate_panel.mix(&local_color, 0.14).with_alpha(0.92)
-        } else {
-            t.slate_bg.with_alpha(alpha)
-        };
+        let fill = t
+            .metal
+            .plate(if ready {
+                Finish::Ready
+            } else {
+                Finish::Cooling
+            })
+            .with_color(Color::WHITE.with_alpha(alpha));
         let mut e = rg.spawn((
             Node {
                 width: Val::Px(84.0),
@@ -3670,7 +3309,7 @@ fn spawn_hud_actions_compact(
                 border: UiRect::all(Val::Px(if ready { 2.0 } else { 1.0 })),
                 ..default()
             },
-            BackgroundColor(fill),
+            fill,
             BorderColor::all(border),
             BaseBorder::all(border),
         ));
@@ -3682,11 +3321,26 @@ fn spawn_hud_actions_compact(
                 e.insert(Hit::Blocker);
             }
         }
-        let short = truncate_chars(strip_key_prefix(&n.label), 9);
+        let short = match strip_key_prefix(&n.label) {
+            "Vine Grapple" => "Grapple",
+            "Cleanse Splash" => "Cleanse",
+            other => other,
+        };
         e.with_children(|b| {
+            if ready {
+                b.spawn((
+                    Node {
+                        width: Val::Px(17.),
+                        height: Val::Px(13.),
+                        ..default()
+                    },
+                    ImageNode::new(t.swift.clone()).with_color(t.cyan),
+                ));
+            }
             b.spawn((
                 Text::new(short),
-                t.body_font_px(13.0),
+                TextLayout::no_wrap(),
+                t.body_font_px(if short.len() >= 10 { 11.5 } else { 13. }),
                 TextColor(if ready {
                     t.parchment
                 } else {
@@ -3750,178 +3404,6 @@ fn spawn_hud_sandbox_compact(
     }
     if let Some((id, n)) = find("select.sandbox.paint_mat") {
         widget(rg, ctx, id, n, live);
-    }
-}
-
-/// 2-tier Play-first title rail (U2 §1):
-/// Tier 1: full-width hero `Quick Duel` CTA + side-by-side `Create Room` / `Join Room`.
-/// Hairline divider (`1 px #2B3042`).
-/// Tier 2: compact 2×2 Workshop grid (`Spellforge`, `World Canvas`, `Wardrobe`, `Alchemy Lab`).
-fn spawn_title_rail(
-    rg: &mut ChildSpawnerCommands,
-    ctx: &BuildCtx,
-    items: &[(Placement, &QaId, &UiNode)],
-    live: Option<Layer>,
-) {
-    let t = ctx.theme;
-    let find = |wanted: &str| {
-        items
-            .iter()
-            .find(|(_, id, _)| id.as_str() == wanted)
-            .map(|(_, id, n)| (*id, *n))
-    };
-
-    if let Some((id, n)) = find("btn.title.quick_duel") {
-        let fill = t.slate_panel.mix(&t.brass, 0.14);
-        let border = t.brass_bright;
-        let mut e = rg.spawn((
-            Node {
-                width: Val::Percent(100.0),
-                flex_direction: FlexDirection::Row,
-                justify_content: JustifyContent::SpaceBetween,
-                align_items: AlignItems::Center,
-                padding: UiRect::axes(Val::Px(16.0), Val::Px(12.0)),
-                border: UiRect::all(Val::Px(2.0)),
-                ..default()
-            },
-            BackgroundColor(fill),
-            BorderColor::all(border),
-            BaseBorder::all(border),
-        ));
-        if let Some(layer) = live {
-            e.insert((QaTag(id.clone()), layer));
-            if n.enabled {
-                e.insert(Hit::Node(id.clone()));
-            }
-        }
-        e.with_children(|b| {
-            b.spawn((
-                Text::new(n.label.clone()),
-                t.body_font_px(20.0),
-                TextColor(t.brass_bright),
-                Bind {
-                    id: id.clone(),
-                    part: Part::Label,
-                },
-            ));
-            b.spawn((Text::new("vs Bot"), t.body_font(0.75), TextColor(t.ash)));
-        });
-    }
-
-    // Online pairing directly under Quick Duel.
-    let online = [find("btn.title.create_room"), find("btn.title.join_room")];
-    if online.iter().any(Option::is_some) {
-        rg.spawn(Node {
-            width: Val::Percent(100.0),
-            flex_direction: FlexDirection::Row,
-            column_gap: Val::Px(8.0),
-            margin: UiRect::top(Val::Px(2.0)),
-            ..default()
-        })
-        .with_children(|row| {
-            for entry in online.into_iter().flatten() {
-                let (id, n) = entry;
-                let border = t.brass;
-                let mut e = row.spawn((
-                    Node {
-                        flex_grow: 1.0,
-                        flex_basis: Val::Px(0.0),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        padding: UiRect::axes(Val::Px(10.0), Val::Px(8.0)),
-                        border: UiRect::all(Val::Px(1.0)),
-                        ..default()
-                    },
-                    BackgroundColor(t.slate_panel),
-                    BorderColor::all(border),
-                    BaseBorder::all(border),
-                ));
-                if let Some(layer) = live {
-                    e.insert((QaTag(id.clone()), layer));
-                    if n.enabled {
-                        e.insert(Hit::Node(id.clone()));
-                    }
-                }
-                e.with_children(|b| {
-                    b.spawn((
-                        Text::new(n.label.clone()),
-                        t.body_font(1.0),
-                        TextColor(t.parchment),
-                        Bind {
-                            id: id.clone(),
-                            part: Part::Label,
-                        },
-                    ));
-                });
-            }
-        });
-    }
-
-    // Hairline divider separating Play from Workshop.
-    rg.spawn((
-        Node {
-            width: Val::Percent(100.0),
-            height: Val::Px(1.0),
-            margin: UiRect::vertical(Val::Px(6.0)),
-            ..default()
-        },
-        BackgroundColor(t.ink_border),
-    ));
-
-    // Tier 2: compact 2×2 Workshop grid.
-    let grid = [
-        [
-            ("btn.title.spellcraft", "Spellcraft"),
-            ("btn.title.world_canvas", "World Canvas"),
-        ],
-        [
-            ("btn.title.wardrobe", "Wardrobe"),
-            ("btn.title.sandbox", "Trial Lab"),
-        ],
-    ];
-    for pair in grid {
-        rg.spawn(Node {
-            width: Val::Percent(100.0),
-            flex_direction: FlexDirection::Row,
-            column_gap: Val::Px(8.0),
-            ..default()
-        })
-        .with_children(|row| {
-            for (wanted, display) in pair {
-                let Some((id, n)) = find(wanted) else {
-                    continue;
-                };
-                let fill = t.slate_bg.mix(&t.slate_panel, 0.65);
-                let border = t.ink_border;
-                let mut e = row.spawn((
-                    Node {
-                        flex_grow: 1.0,
-                        flex_basis: Val::Px(0.0),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        padding: UiRect::axes(Val::Px(8.0), Val::Px(6.0)),
-                        border: UiRect::all(Val::Px(1.0)),
-                        ..default()
-                    },
-                    BackgroundColor(fill),
-                    BorderColor::all(border),
-                    BaseBorder::all(border),
-                ));
-                if let Some(layer) = live {
-                    e.insert((QaTag(id.clone()), layer));
-                    if n.enabled {
-                        e.insert(Hit::Node(id.clone()));
-                    }
-                }
-                e.with_children(|b| {
-                    b.spawn((
-                        Text::new(display),
-                        t.body_font(1.0),
-                        TextColor(t.parchment.with_alpha(0.92)),
-                    ));
-                });
-            }
-        });
     }
 }
 
@@ -4381,8 +3863,17 @@ fn spawn_hud_pause(
 const TOUCH_LIBRARY_PERCENT: f32 = 47.5;
 const TOUCH_LIBRARY_PAD: f32 = 4.;
 const TOUCH_RUNE_PERCENT: f32 = 32.35;
-const TOUCH_RUNE_HEIGHT: f32 = 52.;
-const TOUCH_RUNE_PAD: f32 = 2.;
+// A short landscape window must fit four rows above the cast description,
+// including when the latter needs a second line.
+const TOUCH_RUNE_MIN_HEIGHT: f32 = 46.;
+fn touch_rune_pitch(available_height: f32) -> (f32, f32) {
+    if available_height < 376. {
+        (TOUCH_RUNE_MIN_HEIGHT, 2.)
+    } else {
+        (52., 4.)
+    }
+}
+const TOUCH_RUNE_PAD: f32 = 4.;
 const TOUCH_RUNE_GAP: f32 = 3.;
 const TOUCH_RUNE_GLYPH: f32 = 16.;
 const TOUCH_RUNE_TITLE: f32 = 12.;
@@ -4558,20 +4049,7 @@ fn spawn_forge_rail_desktop(
                 if idx > 0 {
                     let prev_occ = !slots[idx - 1].2.label.starts_with('(');
                     let cur_occ = !n.label.starts_with('(');
-                    let line_col = if prev_occ && cur_occ {
-                        circuit.with_alpha(0.85)
-                    } else {
-                        t.ink_border.with_alpha(0.65)
-                    };
-                    row.spawn((
-                        Node {
-                            width: Val::Px(10.0),
-                            height: Val::Px(2.0),
-                            flex_shrink: 0.0,
-                            ..default()
-                        },
-                        BackgroundColor(line_col),
-                    ));
+                    craft::bridge(row, t, circuit, prev_occ && cur_occ);
                 }
                 widget_styled(row, ctx, id, n, live, false);
             }
@@ -4588,7 +4066,7 @@ fn spawn_forge_rail_desktop(
         })
         .with_children(|row| {
             for (_, id, n) in others {
-                let (fill, border) = frame_colors(t, id, n);
+                let border = Color::NONE;
                 let mut e = row.spawn((
                     Node {
                         flex_grow: 1.0,
@@ -4600,7 +4078,7 @@ fn spawn_forge_rail_desktop(
                         border: UiRect::all(Val::Px(if n.selected { 2.0 } else { 1.0 })),
                         ..default()
                     },
-                    BackgroundColor(fill),
+                    craft::trim(t, n, false),
                     BorderColor::all(border),
                     BaseBorder::all(border),
                 ));
@@ -4612,7 +4090,7 @@ fn spawn_forge_rail_desktop(
                 }
                 e.with_children(|b| {
                     b.spawn((
-                        Text::new(pretty(&n.label)),
+                        Text::new(n.label.clone()),
                         t.body_font_px(12.0),
                         TextColor(if n.selected {
                             t.brass_bright
@@ -4995,6 +4473,14 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
         LAYER_MODAL,
     ))
     .with_children(|scrim| {
+        if modal == &ui::ids::MODAL_WELCOME.id() {
+            hideout::welcome(scrim, ctx, snap, modal);
+            return;
+        }
+        if matches!(modal.as_str(), "modal.hub_simulator" | "modal.hub_menu") {
+            hideout::console(scrim, ctx, snap, modal);
+            return;
+        }
         if compact && modal == &ui::ids::MODAL_ANVIL.id() {
             touch_anvil::render(scrim, ctx, snap);
             return;
@@ -5076,6 +4562,9 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                 BorderColor::all(t.brass),
                 LAYER_MODAL,
             ))
+            .insert_if(t.metal.plate(Finish::Panel), || {
+                modal.as_str() == "modal.anvil"
+            })
             .with_children(|panel| {
                 panel
                     .spawn(Node {
@@ -6225,6 +5714,25 @@ fn button_like<'a>(
     let t = ctx.theme;
     let s = id.as_str();
     let compact = ctx.compact();
+    let is_forge = s.contains(".craft.");
+    let on_bench = is_forge
+        || s.starts_with("btn.combo.")
+        || s == "btn.share.spell"
+        || s.starts_with("btn.anvil.")
+        || (s == "btn.party.open" && ctx.forge);
+    let gilded = n.enabled
+        && matches!(
+            s,
+            "btn.craft.save_back" | "btn.combo.use" | "btn.anvil.save"
+        );
+    if !compact {
+        if s.starts_with("card.craft.rune.") {
+            return craft::ingredient(p, ctx, n);
+        }
+        if s.starts_with("slot.craft.rune.") {
+            return craft::socket(p, ctx, id, n);
+        }
+    }
     // Slingshot `× Cancel` pill in CompactTouch (mobile spec §3.3).
     if compact && s == "btn.hud.touch.cancel_cast" {
         let mut e = p.spawn((
@@ -6359,19 +5867,6 @@ fn button_like<'a>(
         .strip_prefix("btn.lobby.team.")
         .and_then(|i| i.parse::<usize>().ok())
         .map(|i| t.player_color(i));
-    let is_hud_dock_btn = s == "btn.hud.utility";
-    let spell_stripe = is_hud_dock_btn.then_some(t.brass);
-    let left_accent = seat_color.or_else(|| {
-        spell_stripe.map(|c| {
-            if dim {
-                dim_alpha(c, 0.40)
-            } else if !n.enabled {
-                dim_alpha(c, 0.45)
-            } else {
-                c
-            }
-        })
-    });
     let wide = (!compact && s.starts_with("btn.pause."))
         || s.starts_with("tab.craft.preset.")
         || s.starts_with("tab.craft.custom.")
@@ -6406,7 +5901,7 @@ fn button_like<'a>(
         } else {
             JustifyContent::FlexStart
         },
-        column_gap: Val::Px(if compact || is_hud_dock_btn || is_craft_spell_tab {
+        column_gap: Val::Px(if compact || is_craft_spell_tab {
             5.0
         } else {
             8.0
@@ -6419,7 +5914,7 @@ fn button_like<'a>(
             } else {
                 UiRect::axes(Val::Px(8.0), Val::Px(4.0))
             }
-        } else if is_hud_dock_btn || is_craft_spell_tab || is_craft_util_btn {
+        } else if is_craft_spell_tab || is_craft_util_btn {
             UiRect::axes(Val::Px(6.0), Val::Px(4.0))
         } else if hero_lobby {
             UiRect::axes(Val::Px(16.0), Val::Px(8.0))
@@ -6463,7 +5958,7 @@ fn button_like<'a>(
             bottom: Val::Px(if n.selected { 0.0 } else { 1.0 }),
         };
     }
-    if left_accent.is_some() {
+    if seat_color.is_some() {
         node.border = UiRect {
             left: Val::Px(3.0),
             top: Val::Px(border_w),
@@ -6471,12 +5966,30 @@ fn button_like<'a>(
             bottom: Val::Px(border_w),
         };
     }
+    if is_forge && !compact {
+        if s == "btn.craft.duel" || (gilded && ctx.combo.is_none()) {
+            node.min_height = Val::Px(36.);
+        }
+        if s == "btn.craft.duel" {
+            node.margin = UiRect::left(Val::Auto);
+        }
+        if s.starts_with("tab.craft.spell.") || s == "tab.craft.utility" {
+            node.min_height = Val::Px(36.);
+            node.padding = UiRect::axes(Val::Px(6.), Val::Px(3.));
+        } else if wide {
+            node.height = Val::Px(34.);
+            node.padding = UiRect::axes(Val::Px(9.), Val::Px(4.));
+        }
+        if n.error_text.is_none() {
+            border = Color::NONE;
+        }
+    }
     let empty_slot = n.role == Role::Slot && n.label.starts_with('(');
     if dim {
         fill = dim_alpha(fill, 0.40);
         border = dim_alpha(border, 0.40);
     }
-    let border_color = match left_accent {
+    let border_color = match seat_color {
         Some(ac) => BorderColor {
             left: ac,
             top: border,
@@ -6491,10 +6004,23 @@ fn button_like<'a>(
         border_color,
         BaseBorder {
             all: border,
-            left: left_accent,
+            left: seat_color,
         },
     ));
+    if on_bench {
+        let plate = if gilded {
+            t.metal.plate(Finish::Action)
+        } else if s == "btn.craft.duel" && n.enabled {
+            t.metal.plate(Finish::Selected)
+        } else {
+            craft::trim(t, n, false)
+        };
+        e.insert((plate, BackgroundColor(Color::NONE)));
+    }
     e.with_children(|b| {
+        if is_forge && !compact && wide {
+            craft::small_book(b, t, s, n);
+        }
         if let Some(portrait) = outfit {
             b.spawn((
                 Node {
@@ -6529,7 +6055,11 @@ fn button_like<'a>(
         }
         let star = (s.starts_with("tab.craft.spell.") && ultimate(n))
             || s == "filter.craft.category.ultimate";
-        let mut label_color = if empty_slot {
+        let mut label_color = if gilded {
+            t.void
+        } else if is_forge && (n.selected || s == "btn.craft.duel") && !star && n.enabled {
+            t.cyan
+        } else if empty_slot {
             t.ash
         } else if star || (n.enabled && (hero_lobby || (card && apex(n)))) {
             t.brass_bright
@@ -6549,12 +6079,9 @@ fn button_like<'a>(
             label_color = dim_alpha(label_color, 0.40);
         }
         let shown_label = display_button_label(id, n, compact);
-        let show_rune_icon = !compact
-            && (s.starts_with("card.craft.rune.")
-                || (s.starts_with("slot.craft.rune.") && !empty_slot));
-        let label_font = if show_rune_icon || is_craft_spell_tab {
+        let label_font = if is_craft_spell_tab {
             t.body_font_px(12.0)
-        } else if compact || is_hud_dock_btn || is_craft_util_btn {
+        } else if compact || is_craft_util_btn {
             t.body_font_px(13.0)
         } else {
             t.body_font(1.0)
@@ -6562,7 +6089,7 @@ fn button_like<'a>(
         if let Some(index) = s
             .strip_prefix("tab.craft.spell.")
             .and_then(|v| v.parse::<usize>().ok())
-            && let Some(art) = ctx.anvil_textures.item(index)
+            && let Some(art) = craft::book_icon(ctx, index)
         {
             item_image(b, art, 18., 1.);
             if star {
@@ -6570,42 +6097,9 @@ fn button_like<'a>(
             }
             b.spawn((
                 Text::new((index + 1).to_string()),
-                label_font,
+                t.body_font_px(15.),
                 TextColor(label_color),
             ));
-        } else if show_rune_icon {
-            b.spawn(Node {
-                flex_direction: FlexDirection::Row,
-                align_items: AlignItems::Center,
-                column_gap: Val::Px(5.0),
-                ..default()
-            })
-            .with_children(|hdr| {
-                rune_icon(hdr, t, n, 20.0);
-                if n.role == Role::Slot {
-                    // Slot labels are structural. Split long names on word
-                    // boundaries instead of crossing the connector into the next rune.
-                    hdr.spawn((
-                        Text::new(compact_rune_name(&n.label, 10)),
-                        t.body_font_px(11.5),
-                        TextColor(label_color),
-                        Node {
-                            max_width: Val::Px(74.),
-                            ..default()
-                        },
-                    ));
-                    return;
-                }
-                hdr.spawn((
-                    Text::new(shown_label),
-                    label_font,
-                    TextColor(label_color),
-                    Bind {
-                        id: id.clone(),
-                        part: Part::Label,
-                    },
-                ));
-            });
         } else {
             if s == "btn.craft.paint_item"
                 && let Some(art) = ctx.anvil_textures.selected_item()
@@ -7309,62 +6803,6 @@ fn meter<'a>(
         ));
     }
     let (frac, over) = meter_fraction(&value).unwrap_or((0.0, false));
-    // Sleek centered Hover bar (U2 §3 / mobile spec §3.5): `160 × 6 px` desktop, `120 × 5 px` compact.
-    if id.as_str() == "hud.bar.hover" {
-        let compact = ctx.compact();
-        let mut outer = p.spawn((
-            Node {
-                flex_direction: FlexDirection::Row,
-                align_items: AlignItems::Center,
-                column_gap: Val::Px(if compact { 5.0 } else { 8.0 }),
-                padding: if compact {
-                    UiRect::axes(Val::Px(6.0), Val::Px(2.0))
-                } else {
-                    UiRect::axes(Val::Px(8.0), Val::Px(3.0))
-                },
-                border: UiRect::all(Val::Px(1.0)),
-                ..default()
-            },
-            BackgroundColor(t.slate_bg.with_alpha(0.84)),
-            BorderColor::all(t.ink_border),
-        ));
-        outer.with_children(|c| {
-            c.spawn((
-                Text::new("Hover"),
-                if compact {
-                    t.body_font_px(11.0)
-                } else {
-                    t.body_font(0.75)
-                },
-                TextColor(t.ash),
-            ));
-            c.spawn((
-                Node {
-                    width: Val::Px(if compact { 120.0 } else { 160.0 }),
-                    height: Val::Px(if compact { 5.0 } else { 6.0 }),
-                    border: UiRect::all(Val::Px(1.0)),
-                    ..default()
-                },
-                BackgroundColor(t.void),
-                BorderColor::all(t.ink_border),
-            ))
-            .with_children(|bar| {
-                bar.spawn((
-                    Node {
-                        width: Val::Percent(frac * 100.0),
-                        height: Val::Percent(100.0),
-                        ..default()
-                    },
-                    BackgroundColor(t.brass_bright),
-                    Bind {
-                        id: id.clone(),
-                        part: Part::MeterFill,
-                    },
-                ));
-            });
-        });
-        return outer;
-    }
     let fill = if over {
         t.crimson
     } else if id.as_str().contains("retreat") {
@@ -7650,7 +7088,7 @@ fn readout<'a>(
     let event = ctx.hud.callout.as_deref().unwrap_or_default();
     let is_your_turn_callout = callout && event.eq_ignore_ascii_case("Your Turn!");
     let is_sudden_death_callout = callout && event.to_ascii_lowercase().contains("sudden death");
-    let is_sandbox_banner = banner && n.value.as_deref() == Some("Trial Lab");
+    let is_sandbox_banner = banner && n.value.as_deref() == Some("Practice");
     let is_your_turn_banner = banner && ctx.my_turn && !is_sandbox_banner;
     let is_profile = s == "badge.title.profile_preview";
     let is_transport = s == "badge.lobby.transport";
@@ -7910,7 +7348,9 @@ pub fn refresh(
             },
             Part::Error => n.error_text.clone().unwrap_or_else(|| n.label.clone()),
             Part::Input => input_text(n.value.as_deref().unwrap_or(""), focus == Some(&b.id)),
-            Part::MeterFill | Part::RetreatFill | Part::ArtificerHpFill => continue,
+            Part::MeterFill | Part::ChargeFill | Part::RetreatFill | Part::ArtificerHpFill => {
+                continue;
+            }
         };
         if text.0 != want {
             text.0 = want;
@@ -7920,6 +7360,7 @@ pub fn refresh(
     let retreat_ticks = retreat_ticks.max(1);
     for (b, mut node) in fills.iter_mut() {
         let frac = match b.part {
+            Part::ChargeFill => casting::power(hud),
             Part::MeterFill => {
                 let Some(n) = snap.nodes.get(&b.id) else {
                     continue;
@@ -7964,7 +7405,7 @@ mod tests {
     #[test]
     fn every_spell_tab_can_earn_and_lose_gold() {
         let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
-        shell.act(ui::UiAction::Click(ui::ids::BTN_TITLE_SPELLCRAFT.id()));
+        shell.act(ui::UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
         shell.act(ui::UiAction::Click(
             ui::ids::TAB_CRAFT_CUSTOM.at(0).unwrap(),
         ));
@@ -8008,7 +7449,7 @@ mod tests {
     #[test]
     fn starter_slot_four_teaches_the_breach_and_drops_the_hint_on_edit() {
         let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
-        shell.act(ui::UiAction::Click(ui::ids::BTN_TITLE_SPELLCRAFT.id()));
+        shell.act(ui::UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
         let fourth = ui::ids::TAB_CRAFT_SPELL.at(3).unwrap();
         shell.act(ui::UiAction::Click(fourth.clone()));
         for i in 0..4 {
@@ -8038,7 +7479,7 @@ mod tests {
     #[test]
     fn phone_runes_show_real_roles_and_distinguishing_words() {
         let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
-        shell.act(ui::UiAction::Click(ui::ids::BTN_TITLE_SPELLCRAFT.id()));
+        shell.act(ui::UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
         let nodes = shell.snapshot().nodes;
         for (id, role) in [
             ("airburst", "TRIGGER"),
@@ -8108,16 +7549,18 @@ mod tests {
             size
         };
         let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
-        shell.act(ui::UiAction::Click(ui::ids::BTN_TITLE_SPELLCRAFT.id()));
+        shell.act(ui::UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
         // Subtract the library padding and single-pixel outline before
-        // sizing each card. Apex and selected cards have a 2px border.
+        // sizing each card. Reserve another pixel on each side for the rim.
         let grid =
             (window.x * TOUCH_LIBRARY_PERCENT / 100.).floor() - 2. * (TOUCH_LIBRARY_PAD + 1.);
         let w = grid * TOUCH_RUNE_PERCENT / 100.;
         assert_eq!(w.floor(), 106.);
         assert!(3. * w + 8. <= grid);
         let inner = w.floor() - 2. * (2. + TOUCH_RUNE_PAD);
-        let height = TOUCH_RUNE_HEIGHT - 2. * (2. + 1.);
+        let (card_height, gap) = touch_rune_pitch(window.y);
+        let height = card_height - 2. * (1. + 1.);
+        assert!(4. * card_height + 3. * gap <= 190.);
         let mut failures = Vec::new();
         for filter in ["all", "fork"] {
             shell.act(ui::UiAction::Click(
@@ -8131,7 +7574,7 @@ mod tests {
                 count += 1;
                 let name = touch_card_name(&n.label);
                 assert_eq!(name.replace('\n', " "), pretty(&n.label));
-                let caption = rune_details(&n, true);
+                let caption = craft::details(&n);
                 let title = measure(&name, TOUCH_RUNE_TITLE);
                 let detail = measure(&caption, TOUCH_RUNE_DETAIL);
                 let width = (title.x + TOUCH_RUNE_GAP + TOUCH_RUNE_GLYPH).max(detail.x);
@@ -8228,7 +7671,7 @@ mod tests {
         let exact = "a".repeat(44);
         assert_eq!(input_text(&exact, false), exact);
 
-        let long = format!("rbp1-invite-{}", "x".repeat(90));
+        let long = format!("arp1-invite-{}", "x".repeat(90));
         let s = input_text(&long, false);
         assert_eq!(s.chars().count(), 44);
         assert!(s.starts_with("..."), "expected ASCII ellipsis: {s:?}");
@@ -8325,13 +7768,13 @@ mod tests {
 
     #[test]
     fn share_code_preview_bounds_long_map_codes() {
-        let short = "rbb2.abc123";
+        let short = "arb2.abc123";
         assert_eq!(preview_share_code(short, 220), short);
 
-        let long = format!("rbl1.{}", "a".repeat(8_995));
+        let long = format!("arl1.{}", "a".repeat(8_995));
         assert_eq!(long.len(), 9_000);
         let preview = preview_share_code(&long, 220);
-        assert!(preview.starts_with("rbl1.aaaa"));
+        assert!(preview.starts_with("arl1.aaaa"));
         assert!(preview.ends_with("… (9000 chars)"));
         assert!(preview.chars().count() < 250);
 

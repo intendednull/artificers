@@ -54,7 +54,7 @@ CameraRig → View ─────┘
 
 ## QA readout
 
-`window.__brimstroke_audio`: `ctx` (state), `voices()` (live nodes), `live()` (patch names),
+`window.__artificers_audio`: `ctx` (state), `voices()` (live nodes), `live()` (patch names),
 `counts` (plays per patch), `last` (64 most recent commands), `music`, `cost`
 (`rust_us`/`js_us` EMA and max per frame), `snapshot()` (JSON). `?audiolog=1` prints
 `AUDIO {snapshot}` every second.

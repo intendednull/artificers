@@ -861,7 +861,7 @@ mod tests {
     fn saved_wardrobe_changes_the_practice_pixels_without_recasting() {
         use ui::{UiAction, ids};
         let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
-        shell.act(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        shell.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         let mut tb = LiveTestbox::default();
         let mut images = Assets::<Image>::default();
         let mut fonts = Assets::<Font>::default();
@@ -922,7 +922,7 @@ mod tests {
         use ui::{UiAction, ids};
 
         let mut shell = super::super::core::new_shell(Mode::Real, false);
-        shell.act(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        shell.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         let mut tb = LiveTestbox::default();
         let mut images = Assets::<Image>::default();
         let mut fonts = Assets::<Font>::default();
@@ -966,12 +966,13 @@ mod tests {
     fn testbox_reduced_flash_waits_for_manual_cast() {
         use ui::{UiAction, ids};
         let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
+        shell.act(UiAction::Key("Escape".into()));
         for id in [
             ids::BTN_TITLE_SETTINGS,
             ids::TAB_SETTINGS_A11Y,
             ids::TOGGLE_SETTINGS_REDUCED_FLASH,
             ids::BTN_SETTINGS_CLOSE,
-            ids::BTN_TITLE_SPELLCRAFT,
+            ids::STATION_HUB_CRAFTING,
         ] {
             shell.act(UiAction::Click(id.id()));
         }
@@ -1078,12 +1079,13 @@ mod tests {
     fn examples_respect_reduced_flash_and_run_only_the_chosen_row() {
         use ui::{UiAction, ids};
         let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
+        shell.act(UiAction::Key("Escape".into()));
         for id in [
             ids::BTN_TITLE_SETTINGS,
             ids::TAB_SETTINGS_A11Y,
             ids::TOGGLE_SETTINGS_REDUCED_FLASH,
             ids::BTN_SETTINGS_CLOSE,
-            ids::BTN_TITLE_SPELLCRAFT,
+            ids::STATION_HUB_CRAFTING,
             ids::BTN_CRAFT_COMBOS,
         ] {
             shell.act(UiAction::Click(id.id()));
@@ -1169,7 +1171,7 @@ mod tests {
         use ui::{TestboxOp, UiAction, ids};
         let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
         for id in [
-            ids::BTN_TITLE_SPELLCRAFT,
+            ids::STATION_HUB_CRAFTING,
             ids::BTN_CRAFT_COMBOS,
             ids::BTN_COMBO_B,
             ids::BTN_COMBO_USE,
@@ -1220,7 +1222,7 @@ mod tests {
     fn pair_courses_fire_the_same_ingredients_in_two_distinct_orders() {
         use ui::{UiAction, ids};
         let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
-        shell.act(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        shell.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         shell.act(UiAction::Click(ids::TAB_CRAFT_SPELL.at(6).unwrap()));
         let original = shell.model.forge_preview().0.clone();
         shell.act(UiAction::Click(ids::BTN_CRAFT_COMBOS.id()));

@@ -16,7 +16,7 @@ fn start(w: u16, h: u16) -> UiModel {
     doc.spawns = vec![(w / 4, top - 1), (w * 3 / 4, top - 1)];
     assert!(doc.validate_tables(&cat.tables).is_empty());
     let mut m = UiModel::new(cat, 11);
-    m.update(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+    m.update(UiAction::Click(ids::STATION_HUB_WORLDS.id()));
     m.update(UiAction::Click(ids::BTN_CANVAS_IMPORT.id()));
     m.update(UiAction::Type {
         id: ids::INPUT_IMPORT_CODE.id(),

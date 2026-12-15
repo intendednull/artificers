@@ -250,7 +250,7 @@ mod tests {
     #[test]
     fn zoom_keeps_the_pointer_on_the_same_cell_and_fits_every_legal_shape() {
         let mut sh = HeadlessShell::stub();
-        click(&mut sh, BTN_TITLE_WORLD_CANVAS);
+        click(&mut sh, STATION_HUB_WORLDS);
         for (w, h) in [(256, 512), (1024, 256), (512, 288), (768, 432), (1024, 576)] {
             let mut doc = LevelDoc::empty();
             doc.w = w;
@@ -277,7 +277,7 @@ mod tests {
         for layout in [LayoutMode::Desktop, LayoutMode::CompactTouch] {
             let mut sh = HeadlessShell::stub();
             sh.model.set_layout(layout);
-            click(&mut sh, BTN_TITLE_WORLD_CANVAS);
+            click(&mut sh, STATION_HUB_WORLDS);
             if layout == LayoutMode::CompactTouch {
                 click(&mut sh, BTN_CANVAS_EDIT);
             }
@@ -316,7 +316,7 @@ mod tests {
     #[test]
     fn zoomed_line_uses_world_mirroring_and_a_new_document_always_fits() {
         let mut sh = HeadlessShell::stub();
-        click(&mut sh, BTN_TITLE_WORLD_CANVAS);
+        click(&mut sh, STATION_HUB_WORLDS);
         click(&mut sh, BTN_CANVAS_ZOOM_IN);
         click(&mut sh, TOOL_CANVAS_PAN);
         board(&mut sh, CanvasOp::DragPath(vec![(0, 0), (511, 287)]));

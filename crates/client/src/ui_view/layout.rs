@@ -74,7 +74,7 @@ const fn g(pattern: &'static str, region: &'static str) -> Rule {
 /// How a screen's root is painted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backdrop {
-    /// Let the world render show through, under a vignette (title, match).
+    /// The walkable Lab uses the whole world pass.
     World,
     /// Opaque midnight slate (editors, lobby).
     Slate,
@@ -109,6 +109,8 @@ const TITLE: ScreenLayout = ScreenLayout {
         ),
     ],
     rules: &[
+        p("station.hub.", "rail"),
+        p("btn.hub.", "rail"),
         p("btn.title.quick_duel", "rail"),
         p("btn.title.create_room", "rail"),
         p("btn.title.join_room", "rail"),
@@ -380,6 +382,7 @@ const HUD: ScreenLayout = ScreenLayout {
         p("hud.round.counter", "top"),
         p("hud.wind.vane", "top"),
         p("hud.net.transport", "pause"),
+        p("btn.practice.return_lab", "pause"),
         p("btn.hud.pause", "pause"),
         g("hud.artificer.", "wizards"),
         p("badge.hud.", "alerts"),
@@ -422,6 +425,8 @@ const TITLE_COMPACT: ScreenLayout = ScreenLayout {
         r("corner", [56.0, 88.0, 42.5, -1.0], Flow::Row, false),
     ],
     rules: &[
+        p("station.hub.", "rail"),
+        p("btn.hub.", "rail"),
         p("btn.title.quick_duel", "rail"),
         p("btn.title.create_room", "rail"),
         p("btn.title.join_room", "rail"),
@@ -597,6 +602,7 @@ const HUD_COMPACT: ScreenLayout = ScreenLayout {
         p("hud.round.counter", "top"),
         p("hud.wind.vane", "top"),
         p("hud.net.transport", "pause"),
+        p("btn.practice.return_lab", "pause"),
         p("btn.hud.pause", "pause"),
         g("hud.artificer.", "wizards"),
         p("btn.hud.touch.cancel_cast", "alerts"),

@@ -285,7 +285,7 @@ impl Owners {
         }
         if attempts > 1 || res.unreachable > 0 || t0.elapsed() >= Duration::from_millis(200) {
             println!(
-                "relay: lookup machine={machine_id} room={code} attempts={attempts} addrs={} unreachable={} found={} ms={}",
+                "relay: lookup machine={machine_id} attempts={attempts} addrs={} unreachable={} found={} ms={}",
                 res.addrs,
                 res.unreachable,
                 res.owner.is_some(),
@@ -399,7 +399,7 @@ mod tests {
     #[test]
     fn warming_retries_apply_only_within_initial_window() {
         let fly = Siblings::FlyDns {
-            app: "brimstroke".into(),
+            app: "artificers".into(),
             port: 8081,
         };
         let stat = Siblings::Static(vec!["127.0.0.1:8081".into()]);

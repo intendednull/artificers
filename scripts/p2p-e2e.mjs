@@ -9,7 +9,7 @@
 //   - Host pastes the answer and accepts; both reach `screen.lobby_room` with `P2P Fallback` badge
 //     and the host-tab visibility hint.
 //   - Both ready up, host starts the match, and both play a real-Sim match to its natural end via
-//     `window.__brimstroke_game`. Both must agree on outcome, final turn hash, and hash count.
+//     `window.__artificers_game`. Both must agree on outcome, final turn hash, and hash count.
 //
 // Part 2 — URL `#p2p=` auto-fill + Host tab close (`pagehide` -> `P2pHost::shutdown()`):
 //   - A fresh host creates a P2P room and generates an invite link `{origin}/#p2p=...`.
@@ -19,6 +19,7 @@
 //   - Verifies the guest transitions to `screen.title` with `toast.lobby.host_left` quickly.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { acceptWelcome, assertNoWelcome } from './welcome-e2e.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const PRIVACY = 'Share P2P codes only with people you trust — codes and direct play reveal your IP address.';
@@ -79,8 +80,8 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
       sid: sessionId,
       browserContextId,
       eval: (e) => evaluate(e, sessionId),
-      ui: (m, a) => evaluate(`window.__runebreak_ui.${m}(${a === undefined ? '' : JSON.stringify(a)})`, sessionId),
-      game: (m, a) => evaluate(`window.__runebreak_game.${m}(${a === undefined ? '' : JSON.stringify(a)})`, sessionId),
+      ui: (m, a) => evaluate(`window.__artificers_ui.${m}(${a === undefined ? '' : JSON.stringify(a)})`, sessionId),
+      game: (m, a) => evaluate(`window.__artificers_game.${m}(${a === undefined ? '' : JSON.stringify(a)})`, sessionId),
       act: (a) => p.ui('act', a),
       click: (id) => p.act({ Click: id }),
       type: (id, text) => p.act({ Type: { id, text } }),
@@ -133,12 +134,16 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
       },
     };
     const w0 = Date.now();
-    while (!(await p.eval('!!window.__runebreak_ui && !!window.__runebreak_game').catch(() => false))) {
+    while (!(await p.eval('!!window.__artificers_ui && !!window.__artificers_game').catch(() => false))) {
       checkDeadline(`loading ${name}`);
       if (Date.now() - w0 > 180_000) throw new Error(`${name}: bridges never appeared`);
       await sleep(250);
     }
-    if (reset) await p.ui('cmd', { reset: { real: true } });
+    await acceptWelcome({send, evaluate, sid:sessionId});
+    if (reset) {
+      await p.ui('cmd', { reset: { real: true } });
+      await assertNoWelcome({send, evaluate, sid:sessionId});
+    }
     return p;
   }
 
@@ -187,7 +192,8 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
 
   // Guest opens modal.lobby_join (screenshot of room-code Paste button) then modal.p2p_join:
   // check privacy copy and invalid invite rejection, then reopen clean for the real Ctrl+V paste.
-  await guest.click('btn.title.join_room');
+  await guest.clickReal('station.hub.simulator');
+  await guest.clickReal('btn.title.join_room');
   await until(guest, 'modal.lobby_join', 10, (s) => s.open_modals.includes('modal.lobby_join') && !!s.nodes['btn.join.paste_code']);
   await guest.shot('00a-join-modal-paste');
   await guest.click('btn.join.p2p_join');
@@ -202,13 +208,15 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
   // Reopen modal.p2p_join with an empty invite field for the real Ctrl+V clipboard test.
   await guest.click('btn.p2p.cancel');
   await until(guest, 'title', 10, (s) => s.active_screen === 'screen.title' && s.open_modals.length === 0);
-  await guest.click('btn.title.join_room');
+  await guest.clickReal('station.hub.simulator');
+  await guest.clickReal('btn.title.join_room');
   await guest.type('input.join.player_name', 'Hecate');
   await guest.click('btn.join.p2p_join');
   await until(guest, 'clean modal.p2p_join', 10, (s) => s.open_modals.includes('modal.p2p_join') && val(s, 'input.p2p.invite_code') === '');
 
   // Host creates a P2P room: check privacy copy, generate invite, copy with REAL mouse click.
-  await host.click('btn.title.create_room');
+  await host.clickReal('station.hub.simulator');
+  await host.clickReal('btn.title.create_room');
   await host.type('input.create.player_name', 'Morgana');
   await host.click('btn.create.p2p_host');
   let hs = await until(host, 'modal.p2p_host', 15, (s) => s.active_screen === 'screen.lobby_room' && s.open_modals.includes('modal.p2p_host'));
@@ -216,20 +224,20 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
     throw new Error(`host: modal.p2p_host privacy copy mismatch: ${JSON.stringify(val(hs, 'modal.p2p_host'))}`);
   }
   await host.clickReal('btn.p2p.generate_invite');
-  hs = await until(host, 'invite link', 15, (s) => /#p2p=rbp1-invite-/.test(val(s, 'readout.p2p.invite_link') ?? ''));
+  hs = await until(host, 'invite link', 15, (s) => /#p2p=arp1-invite-/.test(val(s, 'readout.p2p.invite_link') ?? ''));
   await host.clickReal('btn.p2p.copy_invite');
   const hostToast = await until(host, 'toast.p2p.invite_copied', 5, (s) => !!s.nodes['toast.p2p.invite_copied']);
   if (!/Invite copied/.test(hostToast.nodes['toast.p2p.invite_copied']?.label ?? '')) {
     throw new Error(`host: unexpected copy toast ${JSON.stringify(hostToast.nodes['toast.p2p.invite_copied'])}`);
   }
   const realInviteClip = await host.eval('navigator.clipboard.readText()');
-  if (!realInviteClip || !realInviteClip.includes('#p2p=rbp1-invite-')) {
+  if (!realInviteClip || !realInviteClip.includes('#p2p=arp1-invite-')) {
     throw new Error(`host: navigator.clipboard missing invite link: ${JSON.stringify(realInviteClip)}`);
   }
   log(`host: invite link copied to real browser clipboard (${realInviteClip.length} chars)`);
   await host.shot('01-p2p-host-modal');
 
-  await host.type('input.p2p.answer_code', 'rbp1-answer-garbage');
+  await host.type('input.p2p.answer_code', 'arp1-answer-garbage');
   await host.click('btn.p2p.accept_answer');
   await until(host, 'err.p2p.invalid_answer', 10, (s) => !!s.nodes['err.p2p.invalid_answer']);
   log('host: malformed answer rejected with err.p2p.invalid_answer');
@@ -241,10 +249,10 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
     throw new Error(`guest: clicking input.p2p.invite_code did not focus it (focus=${gFocus})`);
   }
   await guest.ctrlV();
-  gs = await until(guest, 'invite pasted via Ctrl+V', 10, (s) => /#p2p=rbp1-invite-/.test(val(s, 'input.p2p.invite_code') ?? ''));
+  gs = await until(guest, 'invite pasted via Ctrl+V', 10, (s) => /#p2p=arp1-invite-/.test(val(s, 'input.p2p.invite_code') ?? ''));
   log(`guest: invite pasted via real Ctrl+V (${val(gs, 'input.p2p.invite_code').length} chars)`);
   await guest.clickReal('btn.p2p.generate_answer');
-  gs = await until(guest, 'answer code', 15, (s) => /^rbp1-answer-/.test(val(s, 'readout.p2p.answer_code') ?? ''));
+  gs = await until(guest, 'answer code', 15, (s) => /^arp1-answer-/.test(val(s, 'readout.p2p.answer_code') ?? ''));
   if (val(gs, 'badge.p2p.handshake_state') !== 'Waiting for Host...') {
     throw new Error(`guest: unexpected handshake badge ${JSON.stringify(val(gs, 'badge.p2p.handshake_state'))}`);
   }
@@ -254,7 +262,7 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
     throw new Error(`guest: unexpected copy toast ${JSON.stringify(guestToast.nodes['toast.p2p.answer_copied'])}`);
   }
   const realAnswerClip = await guest.eval('navigator.clipboard.readText()');
-  if (!realAnswerClip || !realAnswerClip.startsWith('rbp1-answer-')) {
+  if (!realAnswerClip || !realAnswerClip.startsWith('arp1-answer-')) {
     throw new Error(`guest: navigator.clipboard missing answer code: ${JSON.stringify(realAnswerClip)}`);
   }
   log(`guest: answer code copied to real browser clipboard (${realAnswerClip.length} chars)`);
@@ -265,7 +273,7 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
   await host.clickReal('btn.p2p.paste_answer');
   hs = await until(host, 'answer pasted via Paste button', 10, (s) => {
     const v = val(s, 'input.p2p.answer_code') ?? '';
-    return v.startsWith('rbp1-answer-') && v !== 'rbp1-answer-garbage';
+    return v.startsWith('arp1-answer-') && v !== 'arp1-answer-garbage';
   });
   log(`host: answer pasted via Paste button (${val(hs, 'input.p2p.answer_code').length} chars)`);
   await host.clickReal('btn.p2p.accept_answer');
@@ -377,22 +385,23 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
   // Part 2: URL #p2p= auto-fill + host tab close (pagehide) -> guest HostLeft + toast.
   log('part 2: fresh pair for #p2p= auto-fill and host-tab close (HostLeft)');
   const host2 = await openPage('host2');
-  await host2.click('btn.title.create_room');
+  await host2.clickReal('station.hub.simulator');
+  await host2.clickReal('btn.title.create_room');
   await host2.type('input.create.player_name', 'Morgana');
   await host2.click('btn.create.p2p_host');
   await until(host2, 'host2 modal.p2p_host', 15, (s) => s.open_modals.includes('modal.p2p_host'));
   await host2.click('btn.p2p.generate_invite');
-  const h2s = await until(host2, 'host2 invite', 15, (s) => /#p2p=rbp1-invite-/.test(val(s, 'readout.p2p.invite_link') ?? ''));
+  const h2s = await until(host2, 'host2 invite', 15, (s) => /#p2p=arp1-invite-/.test(val(s, 'readout.p2p.invite_link') ?? ''));
   const invite2 = val(h2s, 'readout.p2p.invite_link');
 
   // Open guest2 directly at the invite URL: must auto-fill modal.p2p_join without reset.
   const guest2 = await openPage('guest2', invite2, { reset: false });
   const g2s = await until(guest2, 'auto-filled modal.p2p_join', 15, (s) =>
-    s.open_modals.includes('modal.p2p_join') && /^rbp1-invite-/.test(val(s, 'input.p2p.invite_code') ?? ''),
+    s.open_modals.includes('modal.p2p_join') && /^arp1-invite-/.test(val(s, 'input.p2p.invite_code') ?? ''),
   );
   log(`guest2: #p2p= auto-filled modal.p2p_join (${val(g2s, 'input.p2p.invite_code').length} chars)`);
   await guest2.click('btn.p2p.generate_answer');
-  const g2AnsSnap = await until(guest2, 'guest2 answer', 15, (s) => /^rbp1-answer-/.test(val(s, 'readout.p2p.answer_code') ?? ''));
+  const g2AnsSnap = await until(guest2, 'guest2 answer', 15, (s) => /^arp1-answer-/.test(val(s, 'readout.p2p.answer_code') ?? ''));
   const answer2 = val(g2AnsSnap, 'readout.p2p.answer_code');
 
   await host2.type('input.p2p.answer_code', answer2);
@@ -412,7 +421,7 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
   const fastClose = dtClose < 4000;
   // Capture modal.import_code (with btn.import.paste) for visual review if shotDir is set.
   if (shotDir) {
-    await guest2.click('btn.title.spellcraft');
+    await guest2.clickReal('station.hub.crafting');
     await until(guest2, 'spellcraft', 10, (s) => s.active_screen === 'screen.spellcraft');
     await guest2.click('btn.craft.import');
     await until(guest2, 'modal.import_code', 10, (s) => s.open_modals.includes('modal.import_code') && !!s.nodes['btn.import.paste']);
@@ -443,14 +452,15 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
     },
     '',
   );
-  await denied.click('btn.title.join_room');
+  await denied.clickReal('station.hub.simulator');
+  await denied.clickReal('btn.title.join_room');
   await until(denied, 'denied modal.lobby_join', 10, (s) => s.open_modals.includes('modal.lobby_join'));
   await denied.clickReal('btn.join.paste_code');
   const dErr = await until(denied, 'paste denied feedback', 5, (s) => /Paste failed/.test(s.nodes['err.join.invalid_format']?.error_text ?? ''));
   log(`part 3a PASS: denied clipboard paste gave honest error (${JSON.stringify(dErr.nodes['err.join.invalid_format']?.error_text)})`);
   await denied.shot('10-clipboard-denied-feedback');
   await denied.click('btn.join.cancel');
-  await denied.click('btn.title.spellcraft');
+  await denied.clickReal('station.hub.crafting');
   await until(denied, 'denied spellcraft', 10, (s) => s.active_screen === 'screen.spellcraft');
   await denied.click('btn.craft.export');
   await until(denied, 'denied share_code', 10, (s) => s.open_modals.includes('modal.share_code'));

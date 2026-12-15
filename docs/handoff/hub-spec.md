@@ -2,7 +2,10 @@
 
 Authors: Neon (creative lead, `ae3cb452`): research, layout, stations, UX and copy. Fable
 (technical designer, `b08eb958`): party layer, netcode, sim and units. 2026-12-13. Status:
-**approved by the operator and the lead; nothing built.**
+**Shared Lab, Practice and the first visit implemented.**
+See the [rollout and verification plan](lab-rollout.md). The local implementation
+retains `screen.title` as the bridge name for the Lab and keeps the existing
+launch IDs in the Simulator. The four station targets are separate controls.
 
 ## 0. Decisions
 
@@ -19,6 +22,18 @@ Authors: Neon (creative lead, `ae3cb452`): research, layout, stations, UX and co
 | The room lobby controls move into the Simulator's Match Setup tab unchanged | Neon |
 | Rooms do not know about parties; the party only announces room codes (§4.4) | Fable |
 
+## First visit
+
+On the first interactive visit the player can enter a display name or keep the proposed guest name.
+Choosing either saves just the display name to the local profile when storage is available.
+The name is visible to other people in play and in their replays. It can be edited under Profile.
+A returning named player opens the Lab directly. A rejected saved seat must return a still-unnamed
+guest to the same choice. A real match reconnect takes precedence until the player gets home.
+
+A new party invitation explains who can see the name, equipped book and saved outfit. The player
+may join or play solo. An existing trusted party membership can resume silently. Room and direct
+invitations stay prefilled until the player submits them. A spell link opens a local comparison.
+
 ## 1. Reference: the *Deadlock* Hideout (Neon)
 
 Valve replaced a flat dashboard with a walkable hub where solo players and parties hang out
@@ -32,42 +47,55 @@ Sources consulted: Valve's forums and patch notes, and public write-ups of the H
 
 ## 2. The Lab (Neon)
 
-### 2.1 Layout and stations (`screen.hub`, replacing `screen.title`)
+### 2.1 Layout and stations (`screen.title`)
 
 Look: `docs/handoff/world-direction.md` (basalt arches, twilight sky, salvaged bronze, rune
 cyan `#3EEAD8`). One screen, floor along the bottom, the Artificer spawns beside the Simulator.
 
 ```text
- [title, fades as you move]                      [Party pill · Settings · Mute · Quit (native)]
+ [title and name recede when you walk]
  ┌──────────────────────────────────────────────────────────────────────────────────────────┐
  │  ARCANE MIRROR    RUNIC ANVIL     ╔ RUNIC SIMULATOR ╗    WORLD TABLE      DUMMY CORNER   │
  │  customise        crafting        ║ play · practice ║    maps, library,   target and     │
- │  x ≈ 64           x ≈ 140         ╚═══ x ≈ 256 ═════╝    replays x ≈ 372  sand basin     │
+ │  x ≈ 64           x ≈ 140         ╚═══ x ≈ 256 ═════╝            x ≈ 372  sand basin     │
  │ ═══════════════════════════════════ ▲ spawn x ≈ 232 ═══════════════════════════════════ │
  └──────────────────────────────────────────────────────────────────────────────────────────┘
-                [dock:  ▶ Play   Crafting   Customize   Worlds]     (mobile: thumb pad)
 ```
 
 | Station | Id | Opens |
 | :--- | :--- | :--- |
-| Runic Simulator | `station.hub.simulator` | `modal.hub_simulator`: `btn.sim.quick_duel`, `btn.sim.practice`, `btn.sim.create_room`, `btn.sim.join_room`, and the Match Setup tab (§2.4) |
-| Runic Anvil | `station.hub.crafting` | `screen.spellcraft` |
-| Arcane Mirror | `station.hub.customize` | `screen.pixel_wardrobe`, profile and Runic Feats |
-| World Table | `station.hub.worlds` | `screen.world_canvas`, the library browser, the Community Gallery, replays |
+| Runic Simulator | `station.hub.simulator` | Quick Duel, Practice, Create Room, Join Room, Party, Replays and Lab options |
+| Runic Anvil | `station.hub.crafting` | Spellcraft and the icon painter |
+| Arcane Mirror | `station.hub.customize` | Wardrobe |
+| World Table | `station.hub.worlds` | World Canvas and saved maps |
 
-Settings, mute, the Party pill and Quit (native only) are flat UI in the top-right bar and are
-never walked to. On first launch the Simulator shows `▶ Enter Simulator [E]`.
+The Lab has no persistent menu buttons or floating station labels. Its only permanent
+targets are the four objects above. The player name and save status are readouts.
+A party launch may temporarily offer Follow and Cancel.
 
-### 2.2 Three ways to every station
+### 2.2 Ways to interact
 
-1. **Walk and interact:** within 32 px a station lights up with an `[E] <station>` prompt.
-2. **Click or tap the station** anywhere on screen; no walk.
-3. **The quick-jump dock** (`dock.hub.quick`, targets at least 44 px tall) and **`Esc`**, a flat
-   overlay listing every station, Settings and Quit.
+1. Approach an object. Within 32 cells its light strengthens and E opens it.
+2. Tap or click the object directly from anywhere in the room.
+3. Use Tab and Enter to choose a station. Enter from an unfocused Lab opens the
+   Simulator. Only the Simulator offers Quick Duel.
 
-Mobile (`CompactTouch`, 844 × 390): the whole Lab fits; station hit areas at least 56 × 56 px;
-the dock becomes pills; an optional thumb pad. `panel.mobile.editor_gate` still guards the World
-Canvas and Wardrobe on a phone.
+Escape opens Lab options. The same panel is available inside the Simulator on phones.
+It includes Profile, Settings, mute, Reset Lab and station shortcuts. Landscape phones
+keep station targets at least 56 × 56 CSS pixels. Touch painting in the World Canvas
+and Wardrobe still starts with a preview.
+
+### The reclaimed observatory
+
+An old tree has grown around an exposed gear in the left pillar. Amber sap runs
+through the surviving pipe fittings to the Simulator. Keep its center open against
+the sky. One bracket fungus and two small olive buttons grow on the trunk. A pair
+of pale caps grows on the opposite pillar. Fine, dim gold mycelium follows the
+cracks below both patches and the roots of the instruments. Keep the player,
+active objects and target distinct from the architecture. The rooted stations
+animate at their original anchors and the sand remains part of the simulation.
+The gallery is sheltered from the rain. Arena weather settings still apply in
+Practice and matches.
 
 ### 2.3 Audio
 
@@ -88,12 +116,10 @@ state machine and its protocol do not change (§4.4).
   runs a sim behind the title (the attract scene), so start-up cost does not grow. A quiet tick
   measured 0.12 ms on desktop wasm; phones are unmeasured.
 - **Stations are rectangles in the Lab level's metadata** and exist only in the client.
-  Interacting dispatches the same `UiAction` as the dock button. The `ui` model gains
-  `screen.hub` and never learns positions, so the headless model and the walk suites stay
-  deterministic. The sim knows nothing about stations; plinths are indestructible terrain.
-- **The dock and the `Esc` overlay are ordinary UI and must work when the world does not
-  render.** The Lab makes the world renderer the front door, and on the device of the
-  2026-12-12 rendering fault the UI pipeline was the part that still worked.
+  The four station actions work in the headless model without any positions.
+  The plinths use indestructible terrain.
+- **Fallback** uses the same four station illustrations and input targets even
+  when the world renderer is unavailable. The Escape overlay also remains usable.
 - **In a party the Lab is shared** (§5.5): the same map as an open-session room. Members who are
   elsewhere are drawn as holograms at the Simulator portal from party presence (client only).
 - Casting is allowed in the Lab (the dummy corner). `Reset Lab` restarts it.
@@ -334,7 +360,7 @@ Leaving never ends or resets Practice for those still inside.
 | :--- | :--- | :--- | :--- | :--- |
 | **`Party-1`** | `PartyCore`, party socket, tokens, presence, leader, kick and rotation, announcements, handoff, revival | nothing | `PARTY_PROTO_VERSION` 1 (its own; room `PROTO_VERSION` unchanged) | 2 weeks, then the critical review |
 | **`Party-2`** | Party pill and panel, `#p=` links, auto-rejoin, hidden-tab rule, match launch and countdown | `Party-1` | | 1 week |
-| **`Hub-1`** | `screen.hub`, the solo Lab on today's Sandbox, stations, dock, `Esc` overlay, Match Setup tab, solo Practice entry; walk suites updated | rendering fixes (P0) | none | 2 weeks |
+| **`Hub-1`** | `screen.hub`, the solo Lab on today's Sandbox, station art, `Esc` overlay, Match Setup tab, solo Practice entry; walk suites updated | rendering fixes (P0) | none | 2 weeks |
 | **`Lab-1`** | sim: Sandbox live machine, dynamic seats, instant respawn, restore validation and fuzzer | `Live-1` | `SIM_VERSION` +1 | 2 weeks |
 | **`Lab-2`** | open-session rooms, `SeatJoined`, snapshot join, fallbacks, log ring, loopback | `Live-2`, `Lab-1` | `PROTO_VERSION` +1 | 2 weeks |
 | **`Hub-2`** | party hand-off into the shared Lab, shared Practice, crafting step-out, holograms; solo moves onto the loopback session | `Lab-2`, `Party-2`, `Hub-1` | | 1–2 weeks |
@@ -358,7 +384,7 @@ Leaving never ends or resets Practice for those still inside.
   with rotation, announcement races, limits); two relay processes for owner discovery, drain
   handoff and revival; a fuzz of party frames.
 - `Hub-1`: walk suites A–F with the new ids, headless and in the browser; every station
-  reachable by dock, click and walk; the dock works with the world pass disabled.
+  reachable by click, touch and keyboard. Stations also work with the world pass disabled.
 - `Lab-1`: add and remove seats at arbitrary ticks keep INV-1 and INV-2; the restore fuzzer.
 - `Lab-2`: a join by log and a join by snapshot end on the same hash as the room; donor
   timeout, donor loss and the epoch fallback; leave under load never delays a bundle; the log

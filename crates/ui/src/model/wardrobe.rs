@@ -764,7 +764,7 @@ mod tests {
             let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
             m.set_layout(layout);
             assert_eq!(preview_value(&m), None, "{layout:?}: only in the wardrobe");
-            m.update(UiAction::Click(ids::BTN_TITLE_WARDROBE.id()));
+            m.update(UiAction::Click(ids::STATION_HUB_CUSTOMIZE.id()));
             assert_eq!(
                 preview_value(&m).as_deref(),
                 Some("facing right"),
@@ -812,7 +812,7 @@ mod tests {
     fn mobile_preview_back_does_not_save_or_equip_artwork() {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
         m.set_layout(LayoutMode::CompactTouch);
-        m.update(UiAction::Click(ids::BTN_TITLE_WARDROBE.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_CUSTOMIZE.id()));
         m.update(UiAction::Canvas {
             id: ids::CANVAS_WARDROBE_PREVIEW.id(),
             op: CanvasOp::ClickAt { x: 3, y: 7 },
@@ -838,7 +838,7 @@ mod tests {
             let mut m = UiModel::new(Arc::new(Catalog::stub()), 42);
             let original = m.saved_skin_doc().clone();
             m.set_layout(initial);
-            m.update(UiAction::Click(ids::BTN_TITLE_WARDROBE.id()));
+            m.update(UiAction::Click(ids::STATION_HUB_CUSTOMIZE.id()));
             // An unchanged visit must not turn into an opt-in either.
             let effects = m.update(UiAction::Key("Escape".into()));
             assert_eq!(m.view().active_screen, ids::SCREEN_TITLE.id());
@@ -847,7 +847,7 @@ mod tests {
                     .iter()
                     .all(|e| !matches!(e, UiEffect::Storage(_) | UiEffect::Lobby(_)))
             );
-            m.update(UiAction::Click(ids::BTN_TITLE_WARDROBE.id()));
+            m.update(UiAction::Click(ids::STATION_HUB_CUSTOMIZE.id()));
             if initial == LayoutMode::CompactTouch {
                 m.update(UiAction::Click(ids::BTN_WARDROBE_EDIT.id()));
             }
@@ -879,7 +879,7 @@ mod tests {
     fn touch_edits_require_explicit_save_and_invalid_drafts_stay_open() {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 42);
         m.set_layout(LayoutMode::CompactTouch);
-        m.update(UiAction::Click(ids::BTN_TITLE_WARDROBE.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_CUSTOMIZE.id()));
         assert!(!m.view().nodes.contains_key(&ids::CANVAS_WARDROBE_GRID.id()));
         m.update(UiAction::Click(ids::BTN_WARDROBE_EDIT.id()));
         assert!(m.view().nodes.contains_key(&ids::CANVAS_WARDROBE_GRID.id()));
@@ -922,7 +922,7 @@ mod tests {
     #[test]
     fn custom_inks_preserve_earlier_layers_and_replace_only_on_an_explicit_pick() {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
-        m.update(UiAction::Click(ids::BTN_TITLE_WARDROBE.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_CUSTOMIZE.id()));
         let hex = |text: String| UiAction::Type {
             id: ids::INPUT_WARDROBE_HEX.id(),
             text,
@@ -977,7 +977,7 @@ mod tests {
     #[test]
     fn custom_ink_hole_is_reusable_after_its_last_pixel_is_erased() {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
-        m.update(UiAction::Click(ids::BTN_TITLE_WARDROBE.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_CUSTOMIZE.id()));
         let tap = |x| UiAction::Canvas {
             id: ids::CANVAS_WARDROBE_GRID.id(),
             op: CanvasOp::ClickAt { x, y: 4 },
@@ -1010,7 +1010,7 @@ mod tests {
     #[test]
     fn eraser_and_presets_leave_custom_paint_intact() {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
-        m.update(UiAction::Click(ids::BTN_TITLE_WARDROBE.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_CUSTOMIZE.id()));
         let hex = |s: &str| UiAction::Type {
             id: ids::INPUT_WARDROBE_HEX.id(),
             text: s.to_owned(),
@@ -1038,7 +1038,7 @@ mod tests {
     #[test]
     fn live_drag_paint_mutates_wardrobe_before_release_with_single_undo() {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
-        m.update(UiAction::Click(ids::BTN_TITLE_WARDROBE.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_CUSTOMIZE.id()));
         m.update(UiAction::Click(ids::PALETTE_WARDROBE_COLOR.at(5).unwrap()));
         let before = m.skin_doc().clone();
         assert_eq!(m.wardrobe_undo_len(), 0);

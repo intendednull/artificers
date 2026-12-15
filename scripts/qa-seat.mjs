@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // QA-Driver browser seat ("eyes and hands" harness for LLM playtesters).
 //
-// Drives one or more real Runebreak browser seats over Chrome DevTools Protocol (no npm deps),
+// Drives one or more real Artificers browser seats over Chrome DevTools Protocol (no npm deps),
 // strictly using real hit-tested synthetic input (Input.dispatchMouseEvent, Input.dispatchKeyEvent,
 // Input.dispatchTouchEvent) and never calling semantic test-bridge shortcuts (`act`/`cmd`).
 // The UI bridge is read-only, used solely to produce raw, unsummarised `ui.md` snapshots and
@@ -48,15 +48,16 @@ import { rmSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { acceptWelcome, assertNoWelcome } from './welcome-e2e.mjs';
 
-// Keep the bridge global name in one constant (renamed to __runebreak_ui in Pass B).
-const UI_BRIDGE_GLOBAL = '__runebreak_ui';
+// Keep the bridge global name in one constant (renamed to __artificers_ui in Pass B).
+const UI_BRIDGE_GLOBAL = '__artificers_ui';
 const DOM_IDS = {
-  canvas: 'runebreak',
-  kbBar: 'runebreak-kb-bar',
-  kbInput: 'runebreak-kb-input',
-  kbDone: 'runebreak-kb-done',
-  kbPaste: 'runebreak-kb-paste',
+  canvas: 'artificers',
+  kbBar: 'artificers-kb-bar',
+  kbInput: 'artificers-kb-input',
+  kbDone: 'artificers-kb-done',
+  kbPaste: 'artificers-kb-paste',
 };
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -86,6 +87,7 @@ Options:
 
 Commands (append JSON lines to <dir>/commands.jsonl):
   {"op":"look"}
+  {"op":"click","id":"station.hub.simulator"}
   {"op":"click","id":"btn.title.create_room"}
   {"op":"click_at","x":760,"y":280,"hold_ms":600}
   {"op":"hover","id":"card.craft.rune.0"}
@@ -440,6 +442,7 @@ class QaSeat {
 
     await this.send('Page.navigate', { url: this.pageUrl }, this.sid);
     await this.waitBridgeReady();
+    await acceptWelcome({send:this.send, evaluate:this.evaluate, sid:this.sid, mobile:this.touch});
 
     // Give the desktop canvas keyboard focus with a real click at the top-left corner (1,1).
     if (!this.touch) {
@@ -903,7 +906,7 @@ class QaSeat {
         const c0 = Date.now();
         while ((await this.kbBarState()).open) {
           if (Date.now() - c0 > 1200) {
-            // Fallback: real mouse click at #brimstroke-kb-done's real DOM rect (still real CDP input).
+            // Fallback: real mouse click at #artificers-kb-done's real DOM rect (still real CDP input).
             const doneCenter = await this.domRectCenter(`#${DOM_IDS.kbDone}`);
             await this.mouseEvent('mouseMoved', doneCenter);
             await this.mouseEvent('mousePressed', doneCenter, { button: 'left', buttons: 1 });
@@ -1199,9 +1202,9 @@ class QaSeat {
         return;
 
       case 'reload':
+        await this.evaluate('window.__welcomeOldDocument = true', this.sid);
         await this.send('Page.reload', {}, this.sid);
-        await sleep(200);
-        await this.waitBridgeReady();
+        await assertNoWelcome({send:this.send, evaluate:this.evaluate, sid:this.sid, mobile:this.touch});
         return;
 
       case 'quit':

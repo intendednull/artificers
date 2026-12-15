@@ -119,7 +119,7 @@ pub struct SeatToken(pub [u8; 16]);
 
 impl SeatToken {
     /// 32 lowercase hex digits: how a claim token is shown to the admin and typed into
-    /// `sp join --token`.
+    /// `artificers-cli join --token`.
     pub fn to_hex(&self) -> String {
         self.0.iter().map(|b| format!("{b:02x}")).collect()
     }
@@ -306,7 +306,7 @@ pub enum LobbyOp {
         team: TeamId,
     },
     /// Admin: add a bot seat in the next free slot (UA `btn.lobby.add_bot`). Owned by the
-    /// admin's connection (or reserved for an external `sp join` client, `LlmHarness`).
+    /// admin's connection (or reserved for an external `artificers-cli join` client, `LlmHarness`).
     AddBot(BotKind),
     /// Add another human seat owned by the sending connection: hot-seat play, locally over
     /// `Loopback` and in online rooms (tech §4.3).
@@ -346,7 +346,7 @@ pub enum BotKind {
     Easy,
     /// Driven by the lobby admin's client.
     Tactical,
-    /// Reserved for an external `sp join` client.
+    /// Reserved for an external `artificers-cli join` client.
     LlmHarness,
 }
 
@@ -392,7 +392,7 @@ pub enum ServerMsg {
     },
     Pong,
     /// To the admin's connection only: the claim token of an `LLM Harness Slot` seat. An
-    /// external client (`sp join`) that sends it as `Hello.token` takes that seat, and the same
+    /// external client (`artificers-cli join`) that sends it as `Hello.token` takes that seat, and the same
     /// token reconnects it later; a `Hello` without it never gets the slot. Sent when the slot
     /// is added, whenever a connection becomes admin, and again after a `Kick` renumbers seats.
     ClaimToken {

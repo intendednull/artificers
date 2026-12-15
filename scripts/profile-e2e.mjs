@@ -3,6 +3,7 @@
 import { mkdir, mkdtemp, readFile, readdir, unlink, rmdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { acceptWelcome, assertNoWelcome } from './welcome-e2e.mjs';
 
 export async function checkProfile({ send, evaluate, ui, synced, runStep, checkLayout, sleep,
                                      mobile, pageUrl, W, H, shotDir, current, switchTo }) {
@@ -44,25 +45,36 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     const s = (await ui('snapshot')).nodes;
     throw Error(why + ' (' + s[state]?.label + ', ' + s[help]?.label + ')');
   };
-  const ready = async () => {
+  const ready = async (temporary = false) => {
     const start = Date.now();
-    while (!await evaluate('!!window.__runebreak_ui && !window.__previousProfilePage').catch(() => false)) {
+    while (!await evaluate('!!window.__artificers_ui && !window.__previousProfilePage').catch(() => false)) {
       if (Date.now()-start > 60000) throw Error('Could not load another document');
       await sleep(100);
     }
+    const page = {send, evaluate, mobile, sid:current()};
+    if (temporary) await acceptWelcome({...page, name:'Temporary'});
+    else await assertNoWelcome(page);
     await ui('cmd',{manual_clock:true});
     await synced();
     await send('Page.setInterceptFileChooserDialog', {enabled:true});
   };
-  const reload = async () => {
+  const reload = async (temporary = false) => {
     await evaluate('window.__previousProfilePage = true');
     await send('Page.reload', {ignoreCache:true});
-    await ready();
+    await ready(temporary);
     await picture('reload');
   };
   const open = async () => {
-    await click('btn.title.settings');
-    return click('tab.settings.profile');
+    const id = 'badge.title.profile_preview';
+    const preview = (await nodes())[id];
+    assert(preview?.enabled === false && preview.value, 'Lab profile should be read-only');
+    await click('station.hub.simulator');
+    const options = await click('btn.hub.menu');
+    assert(options[id]?.enabled && options[id].label === 'Profile', 'Options lost the profile shortcut');
+    const profile = await click(id);
+    assert(profile['tab.settings.profile']?.selected, 'Profile shortcut opened the wrong settings tab');
+    assert(profile[name]?.value && (preview.selected || profile[name].value === preview.label), 'Name changed through Lab options');
+    return profile;
   };
   const close = () => click('btn.settings.close');
   const change = async value => {
@@ -70,7 +82,7 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     await click('btn.profile.save_name');
   };
   const book = async text => {
-    await click('btn.title.spellcraft');
+    await click('station.hub.crafting');
     await click('tab.craft.custom.0');
     await type('input.craft.book_name',text);
     await click('btn.craft.save_back');
@@ -102,9 +114,9 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     assert(file, 'No backup was downloaded');
     const path = join(folder, file);
     const data = await readFile(path);
-    assert(data.subarray(0,4).toString()==='RBPF', 'Missing profile header');
+    assert(data.subarray(0,4).toString()==='ARPF', 'Missing profile header');
     phase = 'full page reload';
-    console.log('profile • downloaded a local RBPF file');
+    console.log('profile • downloaded a local ARPF file');
     await reload();
     const restored = await open();
     assert(restored[name].value==='Aster' && restored[state].value.includes('1 book'), 'Saved name or creation lost on reload');
@@ -138,7 +150,7 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     await reload();
     assert((await open())[state].value.includes('2 books'), 'Conflict copy missing');
     await close();
-    await click('btn.title.spellcraft');
+    await click('station.hub.crafting');
     const books = [];
     for (const n of [0,1]) books.push((await click('tab.craft.custom.'+n))['input.craft.book_name'].value);
     assert(books.sort().join() === 'Ocean,Storm', 'Conflict changed a recipe name');
@@ -175,7 +187,7 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     await click('btn.profile.confirm_replace');
     assert((await saved())[state].value.includes('1 book'),'Replace did not restore original backup');
     await reload();
-    await click('btn.title.spellcraft');
+    await click('station.hub.crafting');
     assert((await click('tab.craft.custom.0'))['input.craft.book_name'].value==='Ember','Original book was not restored');
     assert((await click('tab.craft.custom.1'))['input.craft.book_name'].value==='Codex 2','Deleted slot leaked into restored backup');
     phase = 'storage denied';
@@ -183,27 +195,28 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     const deny = await send('Page.addScriptToEvaluateOnNewDocument', {
       source: 'Object.defineProperty(window,"indexedDB",{get(){throw new Error("Browser storage disabled for test")}})',
     });
-    await reload();
+    await reload(true);
     const badge='badge.title.profile_preview';
     const entry=(await nodes())[badge];
     assert(entry?.value?.includes('Session only') && entry.value.includes('Settings / Profile'), 'No early session-only warning on the title');
     await picture('temporary-title');
-    const map=await click('btn.title.world_canvas');
+    const map=await click('station.hub.worlds');
     assert(map['toast.profile.notice']?.label?.includes('Settings / Profile'),'No warning before the first map edit');
     if(mobile) assert(map['panel.mobile.editor_gate']?.value?.includes('Session only'), 'Map intro implied permanent storage');
     await picture('temporary-map');
     await click('btn.canvas.exit');
-    const outfit=await click('btn.title.wardrobe');
+    const outfit=await click('station.hub.customize');
     assert(outfit['toast.profile.notice']?.label?.includes('Settings / Profile'),'No warning on entering Wardrobe');
     if(mobile) assert(outfit['panel.mobile.editor_gate']?.value?.includes('replays'), 'Session notice hid artwork disclosure');
     await picture('temporary-outfit');
     await click(mobile?'btn.wardrobe.save_back':'btn.wardrobe.cancel');
-    const forge=await click('btn.title.spellcraft');
+    const forge=await click('station.hub.crafting');
     assert(forge['toast.profile.notice']?.label?.includes('Settings / Profile'),'No warning before editing spells');
     await picture('temporary-forge');
     await click('btn.craft.cancel');
     const fallback=await open();
     assert(fallback[state].label.includes('Session only'),'Missing storage-denied warning');
+    assert(fallback[name].value === 'Temporary', 'Temporary name did not survive navigation');
     assert(!fallback['btn.profile.recovery'], 'Denied storage cannot offer a fresh start');
     await picture('temporary');
     await change('Temp');
@@ -227,7 +240,7 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
       if (location.origin !== ${JSON.stringify(new URL(pageUrl).origin)}) throw Error('unexpected origin');
       const expected = new Uint8Array(${JSON.stringify(Array.from(bytes))});
       return new Promise((resolve,reject) => {
-        const open=indexedDB.open('artificer-workshop',1);
+        const open=indexedDB.open('artificers',1);
         open.onerror=()=>reject(Error('test store inaccessible'));
         open.onsuccess=()=>{
           const db=open.result;
@@ -249,7 +262,7 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     // stale build to understand the future payload just to protect it.
     future.writeUInt16LE(65534,4);
     assert(await record(future,true),'Could not prepare a newer header');
-    await reload();
+    await reload(true);
     assert((await nodes())[badge]?.value?.includes('Reload to update'), 'Title does not distinguish a protected save from refused storage');
     const protectedSave=await open();
     assert(protectedSave[state].label.includes('Reload to update'), 'Newer record lacks an update prompt');
@@ -263,7 +276,7 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     assert(await record(future,false),'A stale tab overwrote the newer record');
     console.log('profile • newer version protected without losing raw download');
     assert(await record(data,true),'Could not prepare damaged record');
-    await reload();
+    await reload(true);
     const unreadable=await open();
     assert(unreadable[state].label.includes('unreadable'), 'Missing original save warning');
     await click('btn.profile.recovery');
@@ -292,7 +305,7 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     await click('btn.profile.confirm_fresh');
     await waitFor(s=>s[state]?.label.includes('reload before retrying'),'Recovery raced a changed record');
     assert(await record(updated,false),'Another tab’s update was lost during recovery');
-    await reload();
+    await reload(true);
     await open();
     await change('Clover');
     await click('btn.profile.recovery');

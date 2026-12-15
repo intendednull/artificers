@@ -204,9 +204,9 @@ pub fn add_platform_plugins(app: &mut App, cfg: &Config) {
     } else {
         let plugins = DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
-                title: "Runebreak".into(),
+                title: "Artificers".into(),
                 // web/index.html provides this canvas; ignored natively.
-                canvas: Some("#runebreak".into()),
+                canvas: Some("#artificers".into()),
                 fit_canvas_to_parent: true,
                 ..default()
             }),
@@ -435,7 +435,10 @@ fn drive_camera(
     motion: Res<AccumulatedMouseMotion>,
     actors: Res<Actors>,
     input: Res<LocalInput>,
-    has_ui: Option<Res<crate::ui_view::input::HitList>>,
+    (has_ui, lab): (
+        Option<Res<crate::ui_view::input::HitList>>,
+        Option<Res<crate::hub::Lab>>,
+    ),
     time_scale: Option<Res<crate::juice::PresentationTimeScale>>,
     mut pointer: ResMut<Pointer>,
     mut rig: ResMut<CameraRig>,
@@ -449,6 +452,16 @@ fn drive_camera(
     rig.view = view;
     let (gw, gh) = (f32::from(actors.size.0), f32::from(actors.size.1));
     if gw == 0.0 {
+        return;
+    }
+    if lab.as_deref().is_some_and(|l| l.visible) {
+        rig.zoom = 1.;
+        rig.center = Vec2::ZERO;
+        rig.vel = Vec2::ZERO;
+        rig.ppc = crate::hub::fit(view);
+        rig.last_active = None;
+        rig.last_phase = None;
+        kick.step(time.delta_secs().min(0.1), 0.);
         return;
     }
     let raw_dt = time.delta_secs().min(0.1);

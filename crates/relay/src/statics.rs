@@ -174,7 +174,7 @@ mod tests {
     #[tokio::test]
     async fn music_assets_get_audio_mp4_and_cache_headers() {
         let dir = std::env::temp_dir().join(format!(
-            "spellpaint-relay-music-test-{}",
+            "artificers-relay-music-test-{}",
             std::process::id()
         ));
         let music = dir.join("music");
@@ -216,7 +216,7 @@ mod tests {
     #[tokio::test]
     async fn cache_control_headers_for_entry_hashed_snippets_music_and_favicon() {
         let dir = std::env::temp_dir().join(format!(
-            "spellpaint-relay-cache-headers-test-{}",
+            "artificers-relay-cache-headers-test-{}",
             std::process::id()
         ));
         let snippets = dir.join("snippets/client-cda1b8d006d10648/src");

@@ -1,6 +1,6 @@
 //! The UI core shared by the Bevy view and the browser bridge: the `ui` crate's shell (stub
 //! services for now, tech §10.1), what the walkers need to see (bounds, option rects, canvas
-//! sizes, coverage) and the bridge's JSON surface (`window.__runebreak_ui`, tech §5.6, §10.2).
+//! sizes, coverage) and the bridge's JSON surface (`window.__artificers_ui`, tech §5.6, §10.2).
 //!
 //! It lives behind a process-wide mutex rather than in a Bevy resource because the bridge is
 //! called synchronously from JavaScript, outside any system. On wasm there is one thread; natively
@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 
 use serde_json::{Value, json};
-use ui::shell::{HeadlessShell, RoomService};
+use ui::shell::{HeadlessShell, RoomService, Storage};
 
 use crate::party::ClientParty;
 use crate::play::{ClientRooms, ClientSim, ClientStorage, Mode};
@@ -79,7 +79,7 @@ use ui::{QaId, Rect, UiAction, UiSnapshot};
 
 /// The JS global the bridge installs (tech §5.6: one constant, so a retitle is one line).
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub const BRIDGE_GLOBAL: &str = "__runebreak_ui";
+pub const BRIDGE_GLOBAL: &str = "__artificers_ui";
 
 /// UI sound patches in `content/audio.ron` (G2 handoff).
 pub const CUE_CLICK: &str = "ui_click";
@@ -125,6 +125,13 @@ impl Default for RuntimeVisuals {
 }
 
 pub struct Core {
+    pub hub: crate::hub::Status,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) party_invite: Option<proto::PartyCode>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) queued_spell: Option<String>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) visit_after_rejoin: bool,
     pub shell: Shell,
     /// Real services or the stubs (walker `cmd({reset: {real}})`).
     pub mode: Mode,
@@ -200,6 +207,13 @@ impl Core {
         let mut coverage = Coverage::default();
         coverage.observe(&shell.snapshot());
         Core {
+            hub: Default::default(),
+            #[cfg(target_arch = "wasm32")]
+            party_invite: None,
+            #[cfg(target_arch = "wasm32")]
+            queued_spell: None,
+            #[cfg(target_arch = "wasm32")]
+            visit_after_rejoin: false,
             shell,
             mode,
             coverage,
@@ -225,6 +239,79 @@ impl Core {
             active_tooltip: None,
             runtime_visuals: RuntimeVisuals::default(),
         }
+    }
+
+    /// Only an interactive page boot runs this. Temporary QA resets and
+    /// returns from an editor don't consume or create another invitation.
+    pub(crate) fn begin_visit(&mut self) {
+        let named = self.named_profile();
+        self.start_visit(named);
+    }
+
+    fn named_profile(&self) -> bool {
+        self.shell
+            .storage
+            .load(ui::model::keys::DISPLAY_NAME)
+            .and_then(|raw| String::from_utf8(raw).ok())
+            .is_some_and(|name| ui::model::usable_name(name.trim()))
+    }
+
+    fn start_visit(&mut self, named: bool) {
+        #[cfg(target_arch = "wasm32")]
+        let invite = {
+            self.party_invite = crate::party::take_new_invite();
+            if crate::p2p_link::url_p2p_invite().is_none()
+                && let Some((room, token)) = crate::seat_storage::load()
+            {
+                // Rejoining a match outranks an unrelated new invitation.
+                // The latter cannot opt a returning seat into another party.
+                self.visit_after_rejoin = !named || self.party_invite.is_some();
+                self.rejoin_stored(&room, token);
+                return;
+            }
+            self.party_invite.is_some()
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let invite = false;
+        self.shell.model.begin_visit(named, invite);
+        if self.shell.model.waiting_for_name() {
+            if !named && self.shell.model.layout() == ui::LayoutMode::Desktop {
+                self.focus = Some(ui::ids::INPUT_WELCOME_NAME.id());
+            }
+            self.observe();
+        } else {
+            #[cfg(target_arch = "wasm32")]
+            self.resume_entry();
+        }
+    }
+
+    /// Preserve the ordinary route priorities but wait for a deliberate
+    /// name choice. Room and P2P inputs are prefilled, never submitted here.
+    #[cfg(target_arch = "wasm32")]
+    fn resume_entry(&mut self) {
+        if self.party_invite.is_some() || self.mode != Mode::Real {
+            self.queued_spell = None;
+            return;
+        }
+        if let Some(invite) = crate::p2p_link::url_p2p_invite() {
+            self.act(UiAction::Click(ui::ids::STATION_HUB_SIMULATOR.id()));
+            self.act(UiAction::Click(ui::ids::BTN_TITLE_JOIN_ROOM.id()));
+            self.act(UiAction::Click(ui::ids::BTN_JOIN_P2P_JOIN.id()));
+            self.act(UiAction::Type {
+                id: ui::ids::INPUT_P2P_INVITE_CODE.id(),
+                text: invite,
+            });
+        } else if let Some(code) = crate::p2p_link::url_room_code() {
+            self.act(UiAction::Click(ui::ids::STATION_HUB_SIMULATOR.id()));
+            self.act(UiAction::Click(ui::ids::BTN_TITLE_JOIN_ROOM.id()));
+            self.act(UiAction::Type {
+                id: ui::ids::INPUT_JOIN_ROOM_CODE.id(),
+                text: code,
+            });
+        } else if let Some(spell) = self.queued_spell.take() {
+            self.act(UiAction::TrySpell(spell));
+        }
+        self.queued_spell = None;
     }
 
     /// Applies an action from real input or the bridge, counting activations as the headless
@@ -297,6 +384,12 @@ impl Core {
             self.cue(CUE_CLICK);
         }
         self.observe();
+        if modals.contains(&ui::ids::MODAL_WELCOME.id()) && !self.shell.model.waiting_for_name() {
+            self.focus = None;
+            self.select_all = false;
+            #[cfg(target_arch = "wasm32")]
+            self.resume_entry();
+        }
     }
 
     /// Forwards newly emitted effects: World Canvas live physics (all targets) and browser
@@ -471,10 +564,28 @@ impl Core {
         }
         let modal = !self.shell.model.modals().is_empty();
         let in_match = matches!(self.shell.model.screen(), ui::model::Screen::Match { .. });
-        crate::play::with_net(|n| n.paused = modal || !in_match);
+        crate::play::with_net(|n| {
+            n.paused = modal || !in_match;
+            n.editing_practice(matches!(
+                self.shell.model.screen(),
+                ui::model::Screen::Spellcraft
+            ));
+        });
         self.shell.sim.modal_paused = modal;
         self.shell.sim.is_mobile = self.shell.model.layout() == ui::LayoutMode::CompactTouch;
         self.shell.tick(dt_ms);
+        #[cfg(target_arch = "wasm32")]
+        if self.visit_after_rejoin
+            && !self.shell.rooms.rejoining_seat()
+            && self.shell.model.screen() == ui::model::Screen::Title
+            && self.shell.model.modals().is_empty()
+            && self.shell.model.pending().is_none()
+        {
+            self.visit_after_rejoin = false;
+            self.shell
+                .model
+                .begin_visit(self.named_profile(), self.party_invite.is_some());
+        }
         self.flush_effects();
         self.observe();
     }
@@ -497,6 +608,8 @@ impl Core {
     fn reset(&mut self, relay_down: bool, mode: Mode, layout: Option<ui::LayoutMode>) {
         let prev_layout = layout.unwrap_or_else(|| self.shell.model.layout());
         crate::replay::close_active();
+        crate::hub::shared::disconnect();
+        crate::play::practice::disconnect();
         self.shell.rooms.leave();
         self.shell.party.leave();
         self.mode = mode;
@@ -640,6 +753,7 @@ impl Core {
             .capturing()
             .map(|(act, slot)| json!({ "action": act.id(), "slot": slot }));
         json!({
+            "hub": self.hub.report(),
             "frame": self.frame,
             "synced": self.synced,
             "settled": self.shell.settled(),
@@ -773,6 +887,7 @@ mod tests {
         let mut c = Core::new();
         let snap: Value = serde_json::from_str(&c.call("snapshot", "")).unwrap();
         assert_eq!(snap["active_screen"], "screen.title");
+        c.act(UiAction::Key("Escape".into()));
         assert_eq!(c.call("act", r#"{"Click":"btn.title.settings"}"#), "true");
         let ok = c.call("check", r#"{"modals":["modal.settings"]}"#);
         assert!(ok.contains("\"ok\":true"), "{ok}");
@@ -792,13 +907,18 @@ mod tests {
         assert_eq!(c.generation, 1);
         // Clicks, rejections and page changes queue cues for the audio director.
         c.cues.clear();
-        c.act(UiAction::Click(ui::ids::BTN_TITLE_SPELLCRAFT.id()));
+        c.act(UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
         assert_eq!(c.cues, vec![CUE_PAGE]);
         c.act(UiAction::Click(ui::ids::BTN_CRAFT_SAVE_BACK.id()));
         c.cues.clear();
+        c.act(UiAction::Click(ui::ids::STATION_HUB_SIMULATOR.id()));
         c.act(UiAction::Click(ui::ids::BTN_TITLE_JOIN_ROOM.id()));
         c.act(UiAction::Click(ui::ids::BTN_JOIN_CONFIRM.id()));
-        assert_eq!(c.cues, vec![CUE_CLICK, CUE_ERROR], "empty code is rejected");
+        assert_eq!(
+            c.cues,
+            vec![CUE_CLICK, CUE_CLICK, CUE_ERROR],
+            "Simulator and Join each click, then an empty code is rejected"
+        );
     }
 
     #[test]
@@ -824,7 +944,7 @@ mod tests {
     #[test]
     fn world_canvas_live_physics_moves_sand_water_and_ignites_gunpowder_and_restores_blueprint() {
         let mut c = Core::new();
-        c.act(UiAction::Click(ui::ids::BTN_TITLE_WORLD_CANVAS.id()));
+        c.act(UiAction::Click(ui::ids::STATION_HUB_WORLDS.id()));
 
         let mat_id = |c: &Core, name: &str| {
             c.shell
@@ -971,7 +1091,7 @@ mod tests {
     #[test]
     fn world_canvas_prefab_stamps_real_materials_scale_and_stability() {
         let mut c = Core::new();
-        c.act(UiAction::Click(ui::ids::BTN_TITLE_WORLD_CANVAS.id()));
+        c.act(UiAction::Click(ui::ids::STATION_HUB_WORLDS.id()));
 
         let mat_id = |c: &Core, name: &str| {
             c.shell
@@ -1057,7 +1177,7 @@ mod tests {
     #[test]
     fn world_canvas_live_drag_feeds_live_physics_sim_before_release() {
         let mut c = Core::new();
-        c.act(UiAction::Click(ui::ids::BTN_TITLE_WORLD_CANVAS.id()));
+        c.act(UiAction::Click(ui::ids::STATION_HUB_WORLDS.id()));
         let sand = c.shell.model.catalog().mat("Sand").unwrap().0;
         c.act(UiAction::Click(
             ui::ids::PALETTE_CANVAS_MAT.at(u16::from(sand)).unwrap(),

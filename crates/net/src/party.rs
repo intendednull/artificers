@@ -879,6 +879,10 @@ impl<T: Transport> PartySession<T> {
                 self.secret = Some(secret);
                 if let Some(p) = &mut self.party {
                     p.code = code.clone();
+                    // Even a poll split before the new State must not reuse
+                    // an old room for the newly rotated invitation.
+                    p.lab = None;
+                    p.practice = None;
                 }
                 self.events.push(PartyEvent::CodeRotated { code });
             }

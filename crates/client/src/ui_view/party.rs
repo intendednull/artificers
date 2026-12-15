@@ -456,14 +456,33 @@ fn spawn_solo_party_body(
     let t = ctx.theme;
     let compact = ctx.compact();
 
-    // Section 1: Display name + Create Party CTA.
+    // Keep the visibility notice above both choices. On a short landscape
+    // phone the controls share a row with their field, so neither action
+    // is pushed below the scroll clip by a name or an error.
+    body.spawn((
+        Text::new("People in the Lab and Practice see your name, equipped book and saved outfit."),
+        t.body_font_px(if compact { 12. } else { 14. }),
+        TextColor(t.ash),
+    ));
+    let split = compact && ctx.usable_viewport().x >= 548.;
     body.spawn((
         Node {
             width: Val::Percent(100.0),
-            flex_direction: FlexDirection::Column,
+            flex_direction: if split {
+                FlexDirection::Row
+            } else {
+                FlexDirection::Column
+            },
+            align_items: if split {
+                AlignItems::FlexEnd
+            } else {
+                AlignItems::Stretch
+            },
+            column_gap: Val::Px(8.),
             row_gap: Val::Px(if compact { 5.0 } else { 8.0 }),
             padding: UiRect::all(Val::Px(if compact { 8.0 } else { 10.0 })),
             border: UiRect::all(Val::Px(1.0)),
+            flex_shrink: 0.,
             ..default()
         },
         BackgroundColor(t.slate_panel.with_alpha(0.75)),
@@ -471,7 +490,13 @@ fn spawn_solo_party_body(
     ))
     .with_children(|sec| {
         if let Some((id, n)) = snap.nodes.get_key_value(&ui::ids::INPUT_PARTY_NAME.id()) {
-            view::widget(sec, ctx, id, n, live);
+            sec.spawn(Node {
+                flex_grow: 1.,
+                min_width: Val::Px(0.),
+                flex_direction: FlexDirection::Column,
+                ..default()
+            })
+            .with_children(|input| view::widget(input, ctx, id, n, live));
         }
         if let Some((id, n)) = snap.nodes.get_key_value(&ui::ids::BTN_PARTY_CREATE.id()) {
             spawn_compact_action_btn(sec, ctx, id, n, live, true, false);
@@ -492,11 +517,6 @@ fn spawn_solo_party_body(
         BorderColor::all(t.ink_border),
     ))
     .with_children(|sec| {
-        sec.spawn((
-            Text::new("JOIN BY CODE OR INVITE LINK"),
-            t.body_font_px(11.0),
-            TextColor(t.ash),
-        ));
         sec.spawn(Node {
             width: Val::Percent(100.0),
             flex_direction: FlexDirection::Row,
@@ -520,8 +540,12 @@ fn spawn_solo_party_body(
             {
                 spawn_compact_action_btn(row, ctx, id, n, live, false, false);
             }
+            if split && let Some((id, n)) = snap.nodes.get_key_value(&ui::ids::BTN_PARTY_JOIN.id())
+            {
+                spawn_compact_action_btn(row, ctx, id, n, live, true, false);
+            }
         });
-        if let Some((id, n)) = snap.nodes.get_key_value(&ui::ids::BTN_PARTY_JOIN.id()) {
+        if !split && let Some((id, n)) = snap.nodes.get_key_value(&ui::ids::BTN_PARTY_JOIN.id()) {
             spawn_compact_action_btn(sec, ctx, id, n, live, false, false);
         }
     });

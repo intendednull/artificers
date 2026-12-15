@@ -1426,7 +1426,7 @@ mod tests {
         let (tables, init, file, ref_hashes) = record_real_sim_replay();
         assert!(ref_hashes.len() >= 5, "match ran multiple ticks");
 
-        // Encode -> decode through the untrusted RBRP container.
+        // Encode -> decode through the untrusted ARRP container.
         let bytes = encode_replay_file(&file).expect("encodes");
         let decoded = decode_replay_file(&bytes, &mut |_h, _b| Ok(())).expect("decodes");
 

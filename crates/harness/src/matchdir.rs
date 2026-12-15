@@ -1,4 +1,4 @@
-//! Turn-file matches (`sp match …`, E2): a match whose state lives in a directory so an agent
+//! Turn-file matches (`artificers-cli match …`, E2): a match whose state lives in a directory so an agent
 //! that can only run shell commands (an LLM at a terminal) plays it one short command at a time.
 //!
 //! A match directory holds:
@@ -11,8 +11,8 @@
 //! - `meta.json`: plan/rejection counters, per-seat event cursors, invariant violations, errors.
 //! - `transcript.md`: every observation, plan and result, appended automatically.
 //!
-//! A **joined** DIR (`sp join`, I2c) has the same files, but `log.jsonl`, `trail.jsonl` and
-//! `start.json` are a mirror of a live relay room written by the `sp join` process, the level
+//! A **joined** DIR (`artificers-cli join`, I2c) has the same files, but `log.jsonl`, `trail.jsonl` and
+//! `start.json` are a mirror of a live relay room written by the `artificers-cli join` process, the level
 //! (and skins) sit in `blobs/<hash>.bin`, `match.json` has a `joined` block, the other seats are
 //! `remote`, and `join.json` is that process's state (whose turn, step reports). Commands read
 //! it; only `act` writes `plan.json`, which the process picks up and plays (see
@@ -76,7 +76,7 @@ pub struct MatchFile {
     pub books: Vec<Option<String>>,
     pub hp: u16,
     pub max_ticks: u32,
-    /// Set for a DIR mirrored by `sp join`.
+    /// Set for a DIR mirrored by `artificers-cli join`.
     pub joined: Option<Joined>,
 }
 
@@ -268,10 +268,10 @@ pub struct Live {
     /// The active artificer and where it stood when its `Action` phase began.
     action_from: Option<(sim::ArtificerId, [i32; 2])>,
     /// Damage taken over the match: artificer, source (`seat 2`, `self: blast`, `lava tide`, …),
-    /// total. For `sp match summarize`.
+    /// total. For `artificers-cli match summarize`.
     pub damage: Vec<(sim::ArtificerId, String, u32)>,
     track: Track,
-    /// Joined DIRs: `join.json` as read at load (the `sp join` process's state).
+    /// Joined DIRs: `join.json` as read at load (the `artificers-cli join` process's state).
     pub join: Option<Value>,
 }
 
@@ -347,7 +347,7 @@ impl Live {
         }
         for s in &file.seats {
             if Seat::parse(s)? == Seat::Remote {
-                return Err("remote seats exist only in DIRs made by `sp join`".into());
+                return Err("remote seats exist only in DIRs made by `artificers-cli join`".into());
             }
         }
         if dir.join("match.json").exists() {
@@ -430,7 +430,7 @@ impl Live {
     pub fn load(dir: &Path) -> Result<Live, String> {
         if !dir.join("match.json").exists() {
             return Err(format!(
-                "{} holds no match (no match.json); create one with `sp match new {}`",
+                "{} holds no match (no match.json); create one with `artificers-cli match new {}`",
                 dir.display(),
                 dir.display()
             ));
@@ -543,7 +543,7 @@ impl Live {
         if self.file.seat(usize::from(s.0)) != Seat::Llm || t.phase != TurnPhase::Action {
             return None;
         }
-        // Joined: only once the `sp join` process says it waits for this turn's plan (not while
+        // Joined: only once the `artificers-cli join` process says it waits for this turn's plan (not while
         // it is still playing the last one).
         if self.file.joined.is_some() {
             let j = self.join.as_ref()?;
@@ -554,7 +554,7 @@ impl Live {
         Some(s)
     }
 
-    /// `true` for a DIR mirrored by `sp join`.
+    /// `true` for a DIR mirrored by `artificers-cli join`.
     pub fn is_joined(&self) -> bool {
         self.file.joined.is_some()
     }
@@ -1096,7 +1096,7 @@ impl Live {
         Ok(())
     }
 
-    /// Writes the log, trail and meta back (joined DIRs: meta only; the `sp join` process owns
+    /// Writes the log, trail and meta back (joined DIRs: meta only; the `artificers-cli join` process owns
     /// the mirror).
     pub fn save(&self) -> Result<(), String> {
         if self.is_joined() {

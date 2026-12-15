@@ -1,4 +1,4 @@
-//! Headless matches with agent seats (tech §5.4 `sp run`): `content::local_start` →
+//! Headless matches with agent seats (tech §5.4 `artificers-cli run`): `content::local_start` →
 //! `content::resolve` → `Sim::new` → `proto::Lockstep`, every seat driven by an
 //! [`agent::Controller`]. The sequencer is a local echo (each input batch the client sends
 //! becomes the next log entry, as `RoomCore` would log it for the owning seat), so the match runs
@@ -130,7 +130,7 @@ pub fn start(spec: &MatchSpec) -> Result<(Arc<sim::Tables>, MatchInit, Sim), Str
 }
 
 /// Runs a match to its end (or `max_ticks`). `on_tick` sees the sim after every tick that ran
-/// with the events of that tick (for `sp observe` and tests).
+/// with the events of that tick (for `artificers-cli observe` and tests).
 pub fn run(
     spec: &MatchSpec,
     mut on_tick: impl FnMut(&Sim, &[SimEvent], &EventLog) -> bool,

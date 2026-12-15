@@ -4,11 +4,11 @@ use proto::replay_player::{KeyframeBudget, OpenedReplay, open_replay};
 
 #[test]
 fn sim18_file_preserves_its_summary_without_starting_a_new_sim() {
-    let bytes = include_bytes!("../../../tests/replays/legacy/sim18-apothecary.rbreplay");
+    let bytes = include_bytes!("../../../tests/replays/legacy/sim18-apothecary.artreplay");
     let file = decode_replay_file(bytes, &mut |_, _| {
         Err("this built-in arena needs no embedded blobs".to_owned())
     })
-    .expect("the original SIM 18 container should still decode");
+    .expect("the SIM 18 payload in the Artificers container should decode");
     assert_eq!(file.sim_version, 18);
     assert_eq!(file.replay.turn_hashes.len(), 13);
     let tables = harness::replay::shipped_tables().unwrap();

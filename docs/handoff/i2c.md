@@ -17,10 +17,10 @@ Author: I2c implementer (Claude Opus 5.5), 2026-12-11.
   replays, and it stays under PROTO_VERSION 2.
 
 ## What exists (non-contract)
-- **`sp join URL --room CODE --dir D [--token HEX] [--bot easy|tactical] [--name N]`**
+- **`artificers-cli join URL --room CODE --dir D [--token HEX] [--bot easy|tactical] [--name N]`**
   (`harness::join`, feature `online` = `net` + `net/wss`). This is a foreground process that holds
   the seat through `net::Session` over `WsNative`, plays it, and mirrors the room into a **joined
-  match DIR**. The ordinary `sp match observe|preview|act|status|replay-check` commands work on
+  match DIR**. The ordinary `artificers-cli match observe|preview|act|status|replay-check` commands work on
   that DIR:
   - mirror: `start.json`, `blobs/<hash>.bin`, `match.json` (`joined` block; other seats
     `remote`), and `log.jsonl` + `trail.jsonl` (canonical, written only when caught up);
@@ -32,14 +32,14 @@ Author: I2c implementer (Claude Opus 5.5), 2026-12-11.
     `act_result`/`step_lines` are shared with local `act`). `observe`/`act` only see a
     decision when `join.json` says `your_turn` for the current turn. `status --wait SECS`
     blocks until it is your turn. A stale heartbeat (> 10 s) produces an error that says to
-    restart `sp join`.
+    restart `artificers-cli join`.
   - Bots plan on a thread so pings continue. Local input is paced at 120 ticks/s (30 input
     msgs/s, under the room's 60/s limit). After the outcome the process lingers 1.5 s so the
     final turn hashes reach quorum.
-- **`sp host URL --dir D [--bot …] [--llm-slots N] [--players N] [--map M] [--hp N]
+- **`artificers-cli host URL --dir D [--bot …] [--llm-slots N] [--players N] [--map M] [--hp N]
   [--llm-think S]`**: `POST /api/rooms` (plain http only), seat 1 as admin with a bot brain,
   adds slots, uploads the level, prints `ROOM`/`TOKEN` lines (also `D/room.json`), starts once
-  everyone is seated, ready and acked, then plays like `sp join`.
+  everyone is seated, ready and acked, then plays like `artificers-cli join`.
 - Why this design: one long-lived process owns the socket and the lockstep, and the turn files
   stay the interface, so LLM playtesters use the same commands as offline. It avoids a daemon
   protocol: the mirror *is* a match DIR, so observe/preview/replay-check need no new code path,
@@ -52,10 +52,10 @@ Author: I2c implementer (Claude Opus 5.5), 2026-12-11.
   `claim_tokens_follow_the_admin`, `llm_think_is_admin_only_lobby_only_and_clamped`,
   `llm_turn_deadline_uses_llm_think`; codec tag and hex round trip.
 - `crates/harness/tests/join_e2e.rs` (feature `online`; spawns `target/debug/relay`; in `scripts/ci.sh`):
-  1. bot vs bot (`sp host --bot tactical` vs `sp join --bot easy`) through **two relays and
+  1. bot vs bot (`artificers-cli host --bot tactical` vs `artificers-cli join --bot easy`) through **two relays and
      `relay dev-proxy`** (the relay-local.sh topology): the join is routed by fly-replay;
-  2. **scripted LLM** (status --wait / observe / act with fallbacks) vs `sp host --bot easy` on
-     one relay; after two accepted turns the `sp join` process is **SIGKILLed and restarted
+  2. **scripted LLM** (status --wait / observe / act with fallbacks) vs `artificers-cli host --bot easy` on
+     one relay; after two accepted turns the `artificers-cli join` process is **SIGKILLed and restarted
      with the same token** (whole log replayed) and the match continues to the end (24 turns
      in the recorded run);
   3. a wrong claim token is refused (`BadToken`, exit 1, `join.json` failed).
@@ -68,21 +68,21 @@ Author: I2c implementer (Claude Opus 5.5), 2026-12-11.
   busy loops with 4 parallel runs: **old 2/40 failures** at e2e.rs:306 `(1,1)`, **new 0/40**.
 - **Local Docker relay:** Docker 29.6.1 rootless was available (no install). I built the static
   musl relay, used the **unchanged** `deploy/Dockerfile` with a temporary context (relay + a
-  placeholder `dist/`, so no Bevy/trunk build), tagged `brimstroke-relay:i2c`, and ran it with
-  `--memory 256m --cpus 1`. One `sp host --bot tactical` vs `sp join --bot easy` match ran
+  placeholder `dist/`, so no Bevy/trunk build), tagged `artificers-relay:i2c`, and ran it with
+  `--memory 256m --cpus 1`. One `artificers-cli host --bot tactical` vs `artificers-cli join --bot easy` match ran
   through it; the relay logged `proto 2`; logs and trails were identical and replay-check was ok
   on both; 1.3 MiB, 0.05 % CPU. **No deploy files changed.** The gate request's evidence predates
-  PROTO_VERSION 2 (its `brimstroke-relay:local` image is stale; `scripts/stage-deploy.sh --smoke`
+  PROTO_VERSION 2 (its `artificers-relay:local` image is stale; `scripts/stage-deploy.sh --smoke`
   rebuilds it).
 
 ## Follow-ups
 1. **I2a (lobby UI):** show `Session::claim_tokens()` beside each LLM slot (copy button), and
    the `llm_think_s` preset picker (Neon places it); `SessionEvent::ClaimToken` fires on change.
-2. `sp host` cannot create rooms over https (no TLS HTTP client in harness without a new dep).
-   On Fly, create the room in the browser; `sp join wss://…` is fine. A `wss`-capable `sp host`
+2. `artificers-cli host` cannot create rooms over https (no TLS HTTP client in harness without a new dep).
+   On Fly, create the room in the browser; `artificers-cli join wss://…` is fine. A `wss`-capable `artificers-cli host`
    would need either a create-over-WebSocket message or an HTTP+TLS client (dep → PM).
-3. Spellbooks: `sp join`/`sp host` use the lobby default book; add `--book` (`SetSpellbook`).
-4. `sp join` with no `--token` and no `--bot` takes a human seat with no think allowance (it warns).
-5. Fly spike: also run `sp join wss://<app>.fly.dev` once the gate opens (native TLS path).
+3. Spellbooks: `artificers-cli join`/`artificers-cli host` use the lobby default book; add `--book` (`SetSpellbook`).
+4. `artificers-cli join` with no `--token` and no `--bot` takes a human seat with no think allowance (it warns).
+5. Fly spike: also run `artificers-cli join wss://<app>.fly.dev` once the gate opens (native TLS path).
 6. In-process socket drops (not process restarts) are covered by the relay e2e `Cut` transport
-   with FakeSim, not with the real sim through `sp join`.
+   with FakeSim, not with the real sim through `artificers-cli join`.

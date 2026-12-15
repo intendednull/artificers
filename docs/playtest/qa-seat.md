@@ -1,6 +1,6 @@
 # Browser QA-Driver runbook (`scripts/qa-seat.mjs`)
 
-"Eyes and hands" browser harness for live LLM playtesting of Runebreak. Complements the headless
+"Eyes and hands" browser harness for live LLM playtesting of Artificers. Complements the headless
 CLI runbook (`docs/playtest/llm-playtest.md`) by putting an agent in a real rendered Chromium seat
 using **only real hit-tested synthetic input** (mouse, keyboard, touch via CDP) — never semantic
 test-bridge clicks (`act`/`cmd`). The UI bridge is read-only, used solely to emit raw `ui.md`
@@ -23,8 +23,8 @@ node scripts/qa-seat.mjs \
   --turn-timer Unlimited
 
 # Two separate processes against the live app
-node scripts/qa-seat.mjs --dir /tmp/qa/p1 --viewport 1280x720 --relay-origin https://runebreak.fly.dev --turn-timer Unlimited
-node scripts/qa-seat.mjs --dir /tmp/qa/p2 --viewport 800x360  --relay-origin https://runebreak.fly.dev
+node scripts/qa-seat.mjs --dir /tmp/qa/p1 --viewport 1280x720 --relay-origin https://artificers.fly.dev --turn-timer Unlimited
+node scripts/qa-seat.mjs --dir /tmp/qa/p2 --viewport 800x360  --relay-origin https://artificers.fly.dev
 ```
 
 - **Viewports:** `1280x720` (desktop mouse/keyboard), `844x390` and `800x360` (mobile landscape
@@ -52,7 +52,7 @@ Each seat owns a directory containing:
 | File | Direction | Contents |
 | :--- | :--- | :--- |
 | `screen.png` | Seat → Agent | Real rendered viewport PNG screenshot |
-| `ui.md` | Seat → Agent | Raw, unsummarised visible `UiSnapshot` table (id, role, label, value, enabled/selected, bounds), screen/modals, turn phase, whose turn, timers, open dropdown options, `#brimstroke-kb-bar` state, and the last N event/toast lines |
+| `ui.md` | Seat → Agent | Raw, unsummarised visible `UiSnapshot` table (id, role, label, value, enabled/selected, bounds), screen/modals, turn phase, whose turn, timers, open dropdown options, `#artificers-kb-bar` state, and the last N event/toast lines |
 | `commands.jsonl` | Agent → Seat | Append-only queue of newline-terminated JSON commands |
 | `acks.jsonl` | Seat → Agent | Monotonic `{seq, ok, error?, took_ms}` lines appended **after** `screen.png` and `ui.md` are atomically refreshed |
 | `meta.json` | Seat → Agent | Readiness flag (`ready: true`), viewport, layout, current `seq`, and `console_errors` |
@@ -76,7 +76,7 @@ Each seat owns a directory containing:
 | `drag` | `{"op":"drag","from":[470,170],"to":[400,200],"steps":6}` | Pointer drag (desktop mouse drag, or touch slingshot / canvas stroke); accepts QA ids, `[x,y]`, `{x,y}`, or `path` |
 | `select` | `{"op":"select","id":"select.lobby.turn_timer","option":"Unlimited"}` | Real click on select node, then real click on the matching option's drawn rect |
 | `key` | `{"op":"key","key":"Escape"}` / `{"op":"key","key":"KeyD","hold_ms":400}` | Real `Input.dispatchKeyEvent` (`Ctrl+`/`Shift+` combos or `keys: [...]` multi-key holds) |
-| `type` | `{"op":"type","id":"input.join.room_code","text":"ABC234"}` | Clicks/taps input, clears with real `Backspace`, types chars via real key events, blurs (`Tab` on desktop; real tap on `#brimstroke-kb-done` on touch) |
+| `type` | `{"op":"type","id":"input.join.room_code","text":"ABC234"}` | Clicks/taps input, clears with real `Backspace`, types chars via real key events, blurs (`Tab` on desktop; real tap on `#artificers-kb-done` on touch) |
 | `hold` | `{"op":"hold","id":"hold.hud.touch.right","ms":450}` | Holds touch pad (`id`/`ids`), keyboard key (`key`/`keys`), or pointer (`x`,`y`) for `ms`, then releases |
 | `wait` | `{"op":"wait","until":{"phase":"action","my_turn":true},"timeout_ms":30000}` | Real-time wait (`ms` or read-only `UiSnapshot` predicate: `screen`, `modal`, `no_modal`, `phase`, `not_phase`, `my_turn`, `banner`, `node`, `not_node`, `node_enabled`, `node_selected`, `node_value`, `settled`, `round_gte`) |
 | `reload` | `{"op":"reload"}` | Real browser `Page.reload` (tests localStorage seat rejoin) |
@@ -105,7 +105,7 @@ Fill `{SEAT_DIR}`, `{VIEWPORT}`, `{TASK}`, and `{ROOM_NOTE}` before launching th
 
 ### A. Visual Auditor
 
-> You are the **Visual Auditor** for Runebreak QA5, operating a live browser seat at `{SEAT_DIR}`
+> You are the **Visual Auditor** for Artificers QA5, operating a live browser seat at `{SEAT_DIR}`
 > (`{VIEWPORT}`). Read `docs/ui-and-audio-spec.md`, `docs/handoff/mobile-spec.md` (if on touch),
 > and `docs/playtest/known-issues.md` before starting; do not re-report items in §2/§3 unless they
 > regressed.
@@ -125,7 +125,7 @@ Fill `{SEAT_DIR}`, `{VIEWPORT}`, `{TASK}`, and `{ROOM_NOTE}` before launching th
 
 ### B. Mechanic / Chaos Auditor
 
-> You are the **Mechanic / Chaos Auditor** for Runebreak QA5, operating a live browser seat at
+> You are the **Mechanic / Chaos Auditor** for Artificers QA5, operating a live browser seat at
 > `{SEAT_DIR}` (`{VIEWPORT}`). Read `docs/creative-design.md`, `docs/playtest/known-issues.md`
 > (especially §1 recently-fixed items to re-verify), and AGENTS rule 12 before starting.
 >

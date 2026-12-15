@@ -1,4 +1,4 @@
-//! Match replay recording, `.rbreplay` (`RBRP`) share-code codec, untrusted content validation,
+//! Match replay recording, `.artreplay` (`ARRP`) share-code codec, untrusted content validation,
 //! deterministic [`net::replay::ReplayPlayer`] playback, and Cast Log extraction (`Replay-2`,
 //! `docs/handoff/replays-and-inspect-spec.md` §2, §4–§7, §10).
 
@@ -19,8 +19,8 @@ use sim::{
 use ui::model::push_bounded_cast_log;
 use ui::{CastLogEntry, ReplayFacts, ReplayOp, ReplaySpeed, UiAction};
 
-/// Share-code prefix for `.rbreplay` (`RBRP`) base64url strings.
-pub const REPLAY_CODE_PREFIX: &str = "rbrp1";
+/// Share-code prefix for `.artreplay` (`ARRP`) base64url strings.
+pub const REPLAY_CODE_PREFIX: &str = "arrp1";
 
 /// Maximum sim ticks stepped per frame in the Replay Viewer (4× at 60 Hz = 4 ticks/frame;
 /// allow small catch-up bursts bounded identically to live matches).
@@ -80,7 +80,7 @@ pub fn builtin_level_title(hash: BlobHash) -> Option<String> {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Pure-Rust URL-safe Base64 share-code codec (`rbrp1.<base64url>`)
+// Pure-Rust URL-safe Base64 share-code codec (`arrp1.<base64url>`)
 
 const MAX_ENCODED_BYTES: usize = (net::replay::MAX_REPLAY_FILE_BYTES * 4).div_ceil(3);
 const B64_ENC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -160,14 +160,14 @@ fn b64url_decode(input: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Encodes a [`ReplayFile`] into a shareable `rbrp1.<base64url>` code backed by `Replay-1-core`'s
-/// canonical `RBRP` container.
+/// Encodes a [`ReplayFile`] into a shareable `arrp1.<base64url>` code backed by `Replay-1-core`'s
+/// canonical `ARRP` container.
 pub fn encode_replay_code(file: &ReplayFile) -> Result<String, ReplayFileError> {
     let bytes = encode_replay_file(file)?;
     Ok(format!("{REPLAY_CODE_PREFIX}.{}", b64url_encode(&bytes)))
 }
 
-/// Decodes and validates an untrusted `rbrp1.<base64url>` replay code through `Replay-1-core`'s
+/// Decodes and validates an untrusted `arrp1.<base64url>` replay code through `Replay-1-core`'s
 /// full §5 validator + [`ContentReplayValidator`]. Never panics on any input.
 pub fn decode_replay_code(code: &str, tables: &Tables) -> Result<ReplayFile, String> {
     // Bound both original input and decoded bytes before scratch allocation.
@@ -176,10 +176,10 @@ pub fn decode_replay_code(code: &str, tables: &Tables) -> Result<ReplayFile, Str
     }
     let text = code.trim();
     let Some((prefix, payload)) = text.split_once('.') else {
-        return Err("Paste a replay code beginning with rbrp1.".into());
+        return Err("Paste a replay code beginning with arrp1.".into());
     };
     if !prefix.eq_ignore_ascii_case(REPLAY_CODE_PREFIX) {
-        return Err("This is not an rbrp1 replay code.".into());
+        return Err("This is not an arrp1 replay code.".into());
     }
     let bytes = b64url_decode(payload)
         .ok_or_else(|| "The replay code is incomplete or damaged.".to_owned())?;
@@ -1545,7 +1545,7 @@ mod tests {
             assert_eq!(player.sim_mut().state_hash(), final_hash);
             assert_eq!(player.index_all().hash_mismatch, None);
             if let Some(dir) = std::env::var_os("REPLAY_FIXTURE_DIR") {
-                let path = std::path::Path::new(&dir).join(format!("glassworks-{w}x{h}.rbreplay"));
+                let path = std::path::Path::new(&dir).join(format!("glassworks-{w}x{h}.artreplay"));
                 std::fs::write(path, bytes).unwrap();
             }
         }
@@ -1594,9 +1594,9 @@ mod tests {
             "built-in starter map should be referenced by hash, not embedded"
         );
 
-        // Encode -> decode round-trip through `rbrp1.<base64url>` and §5 ContentReplayValidator.
+        // Encode -> decode round-trip through `arrp1.<base64url>` and §5 ContentReplayValidator.
         let code = encode_replay_code(&file).expect("encode replay code");
-        assert!(code.starts_with("rbrp1."), "{code}");
+        assert!(code.starts_with("arrp1."), "{code}");
         let decoded = decode_replay_code(&code, &tables).expect("decode replay code");
         assert_eq!(decoded, file);
 
@@ -1661,6 +1661,7 @@ mod tests {
         let code = encode_replay_code(&file).unwrap();
         let mut c = crate::ui_view::core::Core::new();
         let click = |id: &str| UiAction::Click(ui::QaId::parse(id).unwrap());
+        c.act(click("station.hub.simulator"));
         c.act(click("btn.title.replay_import"));
         c.act(UiAction::Type {
             id: ui::ids::INPUT_IMPORT_CODE.id(),
@@ -1817,7 +1818,7 @@ mod tests {
     fn replay_archived_sim18_can_be_inspected_but_never_played() {
         let t = crate::play::real_catalog().tables.clone();
         let file = decode_replay_bytes(
-            include_bytes!("../../../tests/replays/legacy/sim18-apothecary.rbreplay"),
+            include_bytes!("../../../tests/replays/legacy/sim18-apothecary.artreplay"),
             &t,
         )
         .unwrap();
@@ -1853,16 +1854,16 @@ mod tests {
         let tables = crate::play::real_catalog().tables.clone();
         assert!(decode_replay_code(&"x".repeat(ui::MAX_REPLAY_CODE_BYTES + 1), &tables).is_err());
         for bad in [
-            "rbrp1.=AA",
-            "rbrp1.AB",
-            "rbrp1.AA0+",
+            "arrp1.=AA",
+            "arrp1.AB",
+            "arrp1.AA0+",
             "",
             "not-a-code",
-            "rbb2.0200",
-            "rbrp1.",
-            "rbrp1.!!!not-base64!!!",
-            "rbrp1.AAAA",
-            "rbrp1.UkJSUAABAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "arb2.0200",
+            "arrp1.",
+            "arrp1.!!!not-base64!!!",
+            "arrp1.AAAA",
+            "arrp1.UkJSUAABAAAAAAAAAAAAAAAAAAAAAAAAAA",
         ] {
             assert!(
                 decode_replay_code(bad, &tables).is_err(),
@@ -1903,11 +1904,11 @@ mod tests {
             [UiAction::ReplayFacts(f)] if f.current_tick == 0
         ));
 
-        // Export returns valid `rbrp1.` code.
+        // Export returns valid `arrp1.` code.
         let exported = handle_replay_op(&ReplayOp::ExportLatest, false);
         assert!(matches!(
             exported.as_slice(),
-            [UiAction::ReplayExported(c)] if c.starts_with("rbrp1.")
+            [UiAction::ReplayExported(c)] if c.starts_with("arrp1.")
         ));
 
         // Exit cleanly tears down active sim and silences audio.

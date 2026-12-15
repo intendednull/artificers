@@ -10,8 +10,8 @@
 //! 3. Seat 2 leaves (`LeaveSeat` -> `Ctl::SeatLeft`) and re-joins (`EnterSeat` -> `Ctl::SeatJoined`)
 //!    with a different shipped spellbook, casts from the new book, and all 4 `Sim` instances stay
 //!    bit-for-bit identical!
-//! 4. Malicious Donor 1 injects a real `miniz_oxide` deflate zip-bomb (8 MiB of zeros deflated to
-//!    ~8 KiB, passing the 1 MiB wire cap!) -> joiner's bounded `decode_inflate` rejects it cleanly
+//! 4. Malicious Donor 1 injects a real `miniz_oxide` zlib zip-bomb (8 MiB of zeros deflated to
+//!    ~8 KiB, passing the 1 MiB wire cap!) -> joiner's bounded `restore_open` rejects it cleanly
 //!    with zero OOM, sends `SnapshotReject`, relay fails over to honest Donor 2, and Seat 4
 //!    converges bit-for-bit!
 //! 5. Real `MatchMode::Live` 2-player Live Trial match with `Sim::tick_multi` and 120-tick
@@ -20,7 +20,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use content::pixel::{decode_inflate, encode_deflate};
+use content::snapshot::{self, SnapshotError};
 use proto::{
     BlobHash, ClientMsg, ConnId, LobbyOp, Lockstep, LogEntry, MAX_SNAPSHOT_COMPRESSED_BYTES,
     MAX_SNAPSHOT_RAW_BYTES, Out, PROTO_VERSION, Role, RoomCode, RoomConfig, RoomCore, RoomKind,
@@ -39,10 +39,14 @@ fn sandbox_cfg() -> MatchConfig {
 
 struct RealPeer {
     conn: ConnId,
+    level: BlobHash,
     tables: Arc<Tables>,
     blobs: BTreeMap<BlobHash, Vec<u8>>,
     ls: Option<Lockstep<Sim>>,
     incoming: Option<IncomingSnap>,
+    /// This fixture bypasses net::Session. Mirror its capture/release handshake
+    /// for the three seated voters in the real open-session test.
+    held_request: Option<(u32, u32)>,
     awaiting_snapshot: bool,
     malicious_zip_bomb: bool,
     rejected_transfers: Vec<u32>,
@@ -61,12 +65,15 @@ struct IncomingSnap {
 
 impl RealPeer {
     fn new(conn: ConnId, tables: Arc<Tables>, blobs: BTreeMap<BlobHash, Vec<u8>>) -> Self {
+        let level = *blobs.keys().next().expect("fixture provides the arena");
         Self {
             conn,
+            level,
             tables,
             blobs,
             ls: None,
             incoming: None,
+            held_request: None,
             awaiting_snapshot: false,
             malicious_zip_bomb: false,
             rejected_transfers: Vec::new(),
@@ -87,11 +94,19 @@ impl RealPeer {
                 self.incoming = None;
             }
             ServerMsg::SnapshotWanted { transfer_id, tick } => {
-                if let Some(ls) = &mut self.ls {
+                if self.held_request == Some((transfer_id, tick)) {
+                    self.held_request = None;
+                } else if let Some(ls) = &mut self.ls {
                     ls.request_donation(transfer_id, tick);
+                    if ls.sim().is_open_sandbox() {
+                        self.held_request = Some((transfer_id, tick));
+                    }
                 }
             }
             ServerMsg::SnapshotAbort { transfer_id } => {
+                if self.held_request.is_some_and(|(id, _)| id == transfer_id) {
+                    self.held_request = None;
+                }
                 if self
                     .incoming
                     .as_ref()
@@ -112,6 +127,10 @@ impl RealPeer {
                 state_hash,
                 ..
             } => {
+                assert!(
+                    state_hash.is_some(),
+                    "three voters must corroborate the donor"
+                );
                 if total_len == 0 || total_len as usize > MAX_SNAPSHOT_COMPRESSED_BYTES {
                     self.rejected_transfers.push(transfer_id);
                     out.push((self.conn, ClientMsg::SnapshotReject { transfer_id }));
@@ -159,15 +178,18 @@ impl RealPeer {
                 if BlobHash::of(&snap.buf) != snap.expected_hash {
                     return reject(self, out);
                 }
-                let Ok(raw) = decode_inflate(
+                let mut sim = match snapshot::restore_open(
+                    Arc::clone(&self.tables),
                     &snap.buf,
-                    MAX_SNAPSHOT_COMPRESSED_BYTES,
-                    MAX_SNAPSHOT_RAW_BYTES,
-                ) else {
-                    return reject(self, out);
-                };
-                let Ok(mut sim) = Sim::restore(Arc::clone(&self.tables), &raw) else {
-                    return reject(self, out);
+                    self.level,
+                    content::MAP_SIZE_SMALL,
+                ) {
+                    Ok(world) => world,
+                    Err(err) => {
+                        // A broken header would miss the actual inflation limit.
+                        assert_eq!(err, SnapshotError::RawSize);
+                        return reject(self, out);
+                    }
                 };
                 if sim.tick_count() != snap.tick {
                     return reject(self, out);
@@ -184,10 +206,11 @@ impl RealPeer {
             }
             ServerMsg::Log { seq, entry } => {
                 if let LogEntry::OpenStart { start, .. } = entry {
-                    let init = content::resolve(&start, &self.blobs, &self.tables)
+                    self.held_request = None;
+                    let init = content::resolve_open_sandbox(&start, &self.blobs, &self.tables)
                         .expect("resolve open start");
-                    let mut sim = Sim::new(Arc::clone(&self.tables), &init).expect("Sim::new");
-                    sim.enable_open_sandbox().expect("enable open sandbox");
+                    let sim = Sim::new_open_sandbox(Arc::clone(&self.tables), &init)
+                        .expect("open sandbox");
                     self.ls = Some(Lockstep::new(sim, seq, Vec::new()));
                     self.awaiting_snapshot = false;
                     return;
@@ -216,11 +239,22 @@ impl RealPeer {
         };
         let mut ev = Vec::new();
         ls.advance(256, &mut ev);
+        let mut msgs = Vec::new();
+        ls.drain_outgoing(&mut msgs);
+        out.extend(msgs.into_iter().map(|m| (self.conn, m)));
+        if self.held_request.is_some() {
+            return;
+        }
         if let Some((transfer_id, tick, sim_clone)) = ls.take_ready_donation() {
             let compressed = if self.malicious_zip_bomb {
                 // Real miniz_oxide deflate zip-bomb: 8 MiB of zeros -> ~8 KiB compressed!
                 let bomb_raw = vec![0u8; 8 * 1024 * 1024];
-                let z = encode_deflate(&bomb_raw);
+                // Wrap the raw deflate fixture in zlib. Adler-32 of N zeros has
+                // low half 1 and high half N modulo 65521.
+                let mut z = vec![0x78, 0xda];
+                z.extend(content::pixel::encode_deflate(&bomb_raw));
+                let checksum = ((bomb_raw.len() as u32 % 65521) << 16) | 1;
+                z.extend_from_slice(&checksum.to_be_bytes());
                 assert!(
                     z.len() < 32 * 1024,
                     "zip-bomb should easily fit under 1 MiB wire cap (got {} B)",
@@ -228,8 +262,7 @@ impl RealPeer {
                 );
                 z
             } else {
-                let raw = sim_clone.snapshot();
-                let z = encode_deflate(&raw);
+                let z = snapshot::encode_open(&sim_clone, self.level).expect("encode donor");
                 assert!(
                     z.len() <= MAX_SNAPSHOT_COMPRESSED_BYTES,
                     "compressed S-map snapshot {} B must fit <= 1 MiB",
@@ -259,11 +292,6 @@ impl RealPeer {
                 ));
                 offset += chunk.len() as u32;
             }
-        }
-        let mut msgs = Vec::new();
-        ls.drain_outgoing(&mut msgs);
-        for m in msgs {
-            out.push((self.conn, m));
         }
     }
 }
@@ -295,6 +323,24 @@ fn deliver_all(room: &mut RoomCore, peers: &mut [RealPeer], now: u64, initial: V
 
 #[test]
 fn real_sim_open_session_donor_snapshot_zip_bomb_failover_and_book_swap_converge_bit_for_bit() {
+    assert_eq!(
+        proto::room::MAX_OPEN_SKIN_BYTES,
+        content::skin::SKIN_BLOB_MAX
+    );
+    // Open-session history also uses the minimum raw artwork size to bound
+    // the record count independently of the total payload bytes.
+    assert_eq!(
+        content::skin::Slot::ALL
+            .into_iter()
+            .map(|slot| slot.pixels())
+            .sum::<usize>(),
+        512
+    );
+    assert_eq!(
+        snapshot::MAX_COMPRESSED_BYTES,
+        MAX_SNAPSHOT_COMPRESSED_BYTES
+    );
+    assert_eq!(snapshot::MAX_RAW_BYTES, MAX_SNAPSHOT_RAW_BYTES);
     let (tables, books) = harness::play::content().expect("builtin content");
     assert!(books.len() >= 2, "need at least 2 shipped spellbooks");
     let levels = content::builtin::levels().expect("builtin levels");
@@ -309,9 +355,7 @@ fn real_sim_open_session_donor_snapshot_zip_bomb_failover_and_book_swap_converge
     let mut blobs = BTreeMap::new();
     blobs.insert(level_hash, level_blob);
 
-    let mut cfg = RoomConfig::new(RoomCode("REALS2".into()), RoomKind::Relay);
-    cfg.fast_forward_max_ticks = 60;
-    cfg.leave_grace_ms = 600_000;
+    let cfg = RoomConfig::new(RoomCode("REALS2".into()), RoomKind::Relay);
     let mut room = RoomCore::new(cfg);
 
     let mut peers = vec![
@@ -433,13 +477,16 @@ fn real_sim_open_session_donor_snapshot_zip_bomb_failover_and_book_swap_converge
         deliver_all(&mut room, &mut peers, now, outs);
     }
 
-    // Step 80 ticks (40 bundles, ~1360 ms) so mutations, falling sand, dummies, and projectiles run!
-    for _ in 0..40 {
+    // Cross the production log fast-forward limit, with normal heartbeats and votes.
+    for _ in 0..900 {
         now += 34;
         let outs = room.tick(now);
         deliver_all(&mut room, &mut peers, now, outs);
     }
-    assert_eq!(peers[0].ls.as_ref().unwrap().sim().tick_count(), 80);
+    let at_join = peers[0].ls.as_ref().unwrap().sim().tick_count();
+    assert!(at_join >= proto::FAST_FORWARD_LOG_TICKS);
+    let first_checkpoint =
+        (at_join / proto::LIVE_HASH_INTERVAL_TICKS + 1) * proto::LIVE_HASH_INTERVAL_TICKS;
     assert!(
         peers[0].ls.as_ref().unwrap().sim().artificers().len() >= 6,
         "3 seated artificers + 3 spawned dummies"
@@ -466,9 +513,9 @@ fn real_sim_open_session_donor_snapshot_zip_bomb_failover_and_book_swap_converge
     );
     deliver_all(&mut room, &mut peers, now, outs);
 
-    // Advance through tick 120 (Admin sends real zip-bomb -> Seat 4 rejects -> failover to ConnId(2)
-    // at tick 240 -> Seat 4 restores real Sim::restore + tail bundles!).
-    for _ in 0..100 {
+    // The admin sends a corrupt snapshot at the first checkpoint. The next donor
+    // releases its own capture only after a new quorum on the following checkpoint.
+    for _ in 0..140 {
         now += 34;
         let outs = room.tick(now);
         deliver_all(&mut room, &mut peers, now, outs);
@@ -482,8 +529,8 @@ fn real_sim_open_session_donor_snapshot_zip_bomb_failover_and_book_swap_converge
     );
     assert_eq!(
         peers[3].restored_ticks,
-        vec![240],
-        "Seat 4 must fail over to honest Donor 2 and restore at tick 240"
+        vec![first_checkpoint + proto::LIVE_HASH_INTERVAL_TICKS],
+        "Seat 4 must fail over to honest Donor 2 at the next checkpoint"
     );
 
     // Step 10 more bundles so all 4 real Sims are caught up and compare exact state_hash()!
@@ -493,9 +540,13 @@ fn real_sim_open_session_donor_snapshot_zip_bomb_failover_and_book_swap_converge
         deliver_all(&mut room, &mut peers, now, outs);
     }
     let h0 = peers[0].ls.as_mut().unwrap().sim_mut().state_hash();
+    let proto::RoomPhase::Live { tick, .. } = room.phase() else {
+        panic!("open room should still be running")
+    };
+    assert!(tick >= peers[3].restored_ticks[0] + 20);
     for (i, p) in peers.iter_mut().enumerate() {
         let ls = p.ls.as_mut().unwrap();
-        assert_eq!(ls.sim().tick_count(), 260, "peer {i} tick");
+        assert_eq!(ls.sim().tick_count(), tick, "peer {i} tick");
         assert_eq!(
             ls.sim_mut().state_hash(),
             h0,

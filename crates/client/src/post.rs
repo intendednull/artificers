@@ -555,7 +555,7 @@ fn update(
     cfg: Res<Config>,
     data: Res<GameData>,
     actors: Res<Actors>,
-    source: Res<WorldSource>,
+    stage: (Res<WorldSource>, Option<Res<crate::hub::Lab>>),
     impact: Option<Res<PostImpact>>,
     mut lights: ResMut<Lights>,
     mut images: ResMut<Assets<Image>>,
@@ -568,6 +568,10 @@ fn update(
     blit_meshes: Query<&MeshMaterial2d<ColorMaterial>, With<WorldBlit>>,
     mut pass_cams: Query<(&PassCamera, &mut RenderTarget, &mut Camera), Without<WorldCamera>>,
 ) {
+    let (source, lab) = stage;
+    // Look out from the dry gallery. The ordinary weather preference
+    // still applies as soon as a player enters Practice or a match.
+    let rain = cfg.fx.rain && !lab.is_some_and(|lab| lab.visible);
     let post = &mut *post;
     post.frame = post.frame.wrapping_add(1);
     let Ok((cam_tf, RenderTarget::Image(world_rt))) = world_cam.single() else {
@@ -614,7 +618,7 @@ fn update(
     );
 
     // Skyline: every 4th frame is plenty for rain.
-    if cfg.fx.rain && (post.frame % 4 == 1 || post.skyline.is_empty()) {
+    if rain && (post.frame % 4 == 1 || post.skyline.is_empty()) {
         let (w, h) = source.size();
         let mut sky = std::mem::take(&mut post.skyline);
         skyline(source.cells(), w, h, &post.blocks, &mut sky);
@@ -719,7 +723,7 @@ fn update(
         let mut feats = 0u32;
         for (on, bit) in [
             (cfg.fx.light, PostParams::LIGHT),
-            (cfg.fx.rain, PostParams::RAIN),
+            (rain, PostParams::RAIN),
             (cfg.fx.vignette, PostParams::VIGNETTE),
             (cfg.fx.grain, PostParams::GRAIN),
         ] {

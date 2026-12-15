@@ -1,7 +1,7 @@
 # QA3 LLM playtest report
 
 Date 2026-12-11. Binaries `target/debug/sp` (`--features online`) and `target/debug/relay` from branch `qa3-playtest` (main at `62f9e1b`, `SIM_VERSION 10`), `rustc 1.97.1 (8bab26f4f 2026-07-14)`.
-Player: Gemini 4 Neon (playing LLM seats directly via `sp match observe|preview|act|status` with `--detail brief`, using `--detail standard` once per map for layout).
+Player: Gemini 4 Neon (playing LLM seats directly via `artificers-cli match observe|preview|act|status` with `--detail brief`, using `--detail standard` once per map for layout).
 Evidence: `playtests/r3-m1-neon-vs-tactical-apothecary/`, `playtests/r3-m2-neon-vs-tactical-gallows/`, `playtests/r3-m3-neon-online-vs-easy/` (`match.json`, `start.json`, `log.jsonl`, `trail.jsonl`, `meta.json`, `transcript.md`, plus `join.json` and `blobs/` for the online match). Targeted probes for Wet/Oiled scaling, OOB sky shots, non-damaging drops and ceiling wedges were run in `/tmp/r3-probes/` (`p1-oob`, `p2-wet`, `p3-fall`).
 
 ## Gate result
@@ -16,7 +16,7 @@ Evidence: `playtests/r3-m1-neon-vs-tactical-apothecary/`, `playtests/r3-m2-neon-
 
 ## Matches
 
-Output of `./target/debug/sp match summarize playtests/r3-m1-neon-vs-tactical-apothecary playtests/r3-m2-neon-vs-tactical-gallows playtests/r3-m3-neon-online-vs-easy`:
+Output of `./target/debug/artificers-cli match summarize playtests/r3-m1-neon-vs-tactical-apothecary playtests/r3-m2-neon-vs-tactical-gallows playtests/r3-m3-neon-online-vs-easy`:
 
 | match | map seed | seats | result | turns | plans | rejected | failed steps | violations | errors | replay |
 | :--- | :--- | :--- | :--- | ---: | :--- | :--- | :--- | ---: | ---: | :--- |
@@ -24,7 +24,7 @@ Output of `./target/debug/sp match summarize playtests/r3-m1-neon-vs-tactical-ap
 | playtests/r3-m2-neon-vs-tactical-gallows | gallows_bridges 12 | llm v bot:tactical | team A wins (seat 1 llm) | 7 | [4, 0] | [0, 0] | [0, 0] | 0 | 0 | ok |
 | playtests/r3-m3-neon-online-vs-easy | relay level 4bedacd3 10014923198209305955 | remote v llm | team B wins (seat 2 llm) | 5 | [0, 3] | [0, 0] | [0, 0] | 0 | 0 | ok |
 
-Damage taken, by source (`sp match summarize`):
+Damage taken, by source (`artificers-cli match summarize`):
 - `playtests/r3-m1-neon-vs-tactical-apothecary`: W1 133 (66 seat 2 (hit), 30 Burning status, 20 fall, 16 seat 2 (blast), 1 touching Fire); W2 69 (42 seat 1 (hit), 10 Burning status, 9 seat 1 (blast), 8 Corroding status)
 - `playtests/r3-m2-neon-vs-tactical-gallows`: W1 18 (18 seat 2 (hit)); W2 126 (72 seat 1 (hit), 24 inferno, 17 seat 1 (blast), 11 blast, 2 touching Fire)
 - `playtests/r3-m3-neon-online-vs-easy`: W1 122 (50 Burning status, 30 seat 2 (hit), 25 touching Fire, 10 seat 2 (blast), 6 blast, 1 touching Ember)
@@ -48,19 +48,19 @@ RELAY_MACHINE_ID=qa3-solo RELAY_ADDR=127.0.0.1:18080 RELAY_INTERNAL_ADDR=127.0.0
   RELAY_SIBLINGS="" RELAY_STATIC_DIR=/tmp/r3-m3-relay ./target/debug/relay
 
 # 3. Host room with easy bot + 1 LLM Harness Slot (background)
-./target/debug/sp host http://127.0.0.1:18080 --dir /tmp/r3-m3-host --bot easy \
+./target/debug/artificers-cli host http://127.0.0.1:18080 --dir /tmp/r3-m3-host --bot easy \
   --map drowned_apothecary --llm-think 300 --name EasyHost
 # Printed: ROOM 0Y5YPD / TOKEN seat 2 <32-hex-token>
 
 # 4. Join LLM seat (no --bot, background)
-./target/debug/sp join ws://127.0.0.1:18080 --room 0Y5YPD --token <32-hex-token> \
+./target/debug/artificers-cli join ws://127.0.0.1:18080 --room 0Y5YPD --token <32-hex-token> \
   --dir playtests/r3-m3-neon-online-vs-easy --name Neon
 
 # 5. Play turn loop (identical to offline, plus --wait 300 while remote acts)
-./target/debug/sp match status playtests/r3-m3-neon-online-vs-easy --wait 300
-./target/debug/sp match observe playtests/r3-m3-neon-online-vs-easy --detail brief
-./target/debug/sp match preview playtests/r3-m3-neon-online-vs-easy --wand 3 --aim 137 --power 1.0 --ticks 180 ...
-./target/debug/sp match act playtests/r3-m3-neon-online-vs-easy --plan '<json>'
+./target/debug/artificers-cli match status playtests/r3-m3-neon-online-vs-easy --wait 300
+./target/debug/artificers-cli match observe playtests/r3-m3-neon-online-vs-easy --detail brief
+./target/debug/artificers-cli match preview playtests/r3-m3-neon-online-vs-easy --wand 3 --aim 137 --power 1.0 --ticks 180 ...
+./target/debug/artificers-cli match act playtests/r3-m3-neon-online-vs-easy --plan '<json>'
 ```
 
 Runbook verdict: `docs/playtest/llm-playtest.md` and `docs/playtest/rules-primer.md` matched actual CLI behavior cleanly; every online command succeeded on the first attempt, and `diff` confirmed byte-identical `log.jsonl`, `trail.jsonl` and `start.json` between `/tmp/r3-m3-host` and `playtests/r3-m3-neon-online-vs-easy`.
@@ -95,7 +95,7 @@ Runbook verdict: `docs/playtest/llm-playtest.md` and `docs/playtest/rules-primer
 | **R5** | **minor** | bug / docs | `/tmp/r3-probes/p2-wet` T3; `/tmp/r3-probes/p1-oob` T3; `playtests/r3-m2-neon-vs-tactical-gallows` T7 (preview) | agent / docs | **`move_to` returns `ok` when ending 33–41 px above the target `y`.** The primer specifies `move_to` "arrives within 2 px across and 10 px up/down", but targeting `[250, 112]` or `[248, 118]` under the gallows roof climbed onto the roof (`y=77`, 35–41 px off vertically) and reported `move_to ok` instead of `PARTIAL`. |
 | **R6** | **polish** | confusing | `/tmp/r3-probes/p1-oob` T1, T7; `/tmp/r3-probes/p2-wet` T5, T7 | sim / agent | **High-sky shots that expire or exit above the sky cap still vanish with no event (N12 residual); `lightning_arc` logs `impact [x, y] on Air`.** While horizontal exits log `shot left the map at [x, y] (no impact)` (`p1-oob` T2, T6), `wand 1` at `60° 100%` from `[142,119]` (T1) and `85° 100%` from `[248,77]` (T7) produced no expiry/OOB line at all. Separately, `lightning_arc` prints `impact [365, 0] on Air` / `impact [366, 116] on Air`. |
 | **R7** | **polish** | confusing | `/tmp/r3-probes/p3-fall` T4; `playtests/r3-m1-neon-vs-tactical-apothecary` T2 | agent | **Non-damaging fall line prints turn-start coordinates instead of apex (`T4 W1 fell 78 px ([226, 265] -> [229, 265])`, `dy = 0`).** Also, `danger` flags Acid sealed inside unbroken Crystal flasks (`"Acid 5 px"` / `"Acid 2 px"` in m1 T2, m3 T3); accurate per the 8 px contact-material scan and useful as a fragility hint, though slightly ambiguous compared to loose Acid. |
-| **R8** | **polish** | bug | CLI (`./target/debug/sp host --help`) | CLI | **`sp host --help` exits 2 with `sp host: --help needs a value`** (before printing usage), because `--help` hits the generic flag-value parser. |
+| **R8** | **polish** | bug | CLI (`./target/debug/artificers-cli host --help`) | CLI | **`artificers-cli host --help` exits 2 with `artificers-cli host: --help needs a value`** (before printing usage), because `--help` hits the generic flag-value parser. |
 
 ## Fun and feel (player's point of view)
 
@@ -103,5 +103,5 @@ Round 3 felt **dramatically better** than Round 2 — genuinely fun, tactical, a
 
 - **Every turn had real agency.** On both maps, turn-1 mortars connected, `bot:tactical` played aggressively (pulling off a 56° right-wall bouncy Oil bank shot in m1 T5 and advancing 50 px into a `+0.35` headwind on Gallows in m2 T6), and there were zero positional stalemates.
 - **Elemental combos felt rewarding and fair.** Setting up an Oil flask over the gallows on T5 and then vaulting the central tower with `move_to` on T7 to trigger a 75-HP Mortar + `Inferno` + Brimstone chain-reaction KO in m2 was a standout Noita-meets-Worms moment. Meanwhile, the 20-HP fire contact cap (N4) turned burning Wood from an instant coin-flip death into survivable, readable pressure (m3 T1/T2).
-- **The CLI and online flow felt snappy and cohesive.** `preview --plan` was accurate enough to line up floor-rebound Oil trick shots (`m3` T3) and multi-step walk+cast plays with confidence, and playing the live relay seat via `sp join` + `sp match status --wait 300` felt indistinguishable from offline play.
+- **The CLI and online flow felt snappy and cohesive.** `preview --plan` was accurate enough to line up floor-rebound Oil trick shots (`m3` T3) and multi-step walk+cast plays with confidence, and playing the live relay seat via `artificers-cli join` + `artificers-cli match status --wait 300` felt indistinguishable from offline play.
 - **Only real sour note:** `m1` T6's surprise 20-HP fall damage on a `move_to ok` across a 47 px drop (**R1**). Fixing `move_to` to brake/land gently (or having `preview --plan` warn when a move ends with lethal/damaging fall momentum) will remove the last unfair-feeling moment from this round.

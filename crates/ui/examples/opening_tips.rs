@@ -101,6 +101,7 @@ fn main() {
         .map(|(_, l)| (l.meta.title.clone(), LevelDoc::from_level_data(l)))
         .collect();
     let mut sh = HeadlessShell::with_catalog(Arc::new(catalog));
+    sh.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
     sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
     println!("arena,book,seed,guide,angle,power,walk,angle_offset,power_offset,foe,self,blasts");
     for (id, level) in &levels {

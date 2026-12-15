@@ -5,11 +5,11 @@
 //! Pure, deterministic, integer-only, I/O-free, panic-free on any untrusted input.
 //!
 //! - **Spellbook Format 2** (`artificer-spec.md` §4): `[2] ++ postcard(sim::Spellbook)`,
-//!   share code `rbb2.<lowercase hex>`. Used automatically by [`encode_spellbook_doc`] whenever
+//!   share code `arb2.<lowercase hex>`. Used automatically by [`encode_spellbook_doc`] whenever
 //!   `looks` is `None` or all seven slots hold their default unpainted template, so unpainted
 //!   books stay small and byte-for-byte identical to Format 2.
 //! - **Spellbook Format 3** (`items-spec.md` §2): `[3] ++ postcard(SpellbookDoc)`,
-//!   share code `rbb3.<lowercase hex>`, capped at [`SPELLBOOK_DOC_MAX`] (`4 KiB`).
+//!   share code `arb3.<lowercase hex>`, capped at [`SPELLBOOK_DOC_MAX`] (`4 KiB`).
 //! - **Cosmetic match looks blob** (`items-spec.md` §4): `[LOOKS_FORMAT = 1] ++ postcard(ItemLooks)`,
 //!   capped at [`LOOKS_BLOB_MAX`] (`2 KiB`), hashed into [`BlobHash`] for lobby/replay transport.
 //! - **Pixels** (`crate::pixel`): `16×16` indexed bitmaps (`0` transparent, `1..=24` frozen
@@ -45,13 +45,13 @@ pub const SPELLBOOK_FORMAT_ITEMS: u8 = 3;
 pub const LOOKS_FORMAT: u8 = 1;
 
 /// Share-code prefix for Format 2 (unpainted default-template) spellbooks (`artificer-spec.md` §12).
-pub const SPELLBOOK_CODE_PREFIX_V2: &str = "rbb2";
+pub const SPELLBOOK_CODE_PREFIX_V2: &str = "arb2";
 /// Share-code prefix for Format 3 (custom-template or painted) spellbooks (`items-spec.md` §2).
-pub const SPELLBOOK_CODE_PREFIX_V3: &str = "rbb3";
+pub const SPELLBOOK_CODE_PREFIX_V3: &str = "arb3";
 
 /// Per-book stored byte cap (`4 KiB`, `profiles-spec.md` §1, `items-spec.md` §2).
 pub const SPELLBOOK_DOC_MAX: usize = 4096;
-/// Maximum raw UTF-8 length of a spellbook share code (`rbb2.` / `rbb3.` + hex + whitespace).
+/// Maximum raw UTF-8 length of a spellbook share code (`arb2.` / `arb3.` + hex + whitespace).
 pub const SPELLBOOK_DOC_CODE_MAX: usize = 16_384;
 /// Maximum size of a cosmetic match looks blob (`2 KiB`, `items-spec.md` §4).
 /// Worst-case valid Format 1 looks blob with all 7 items painted is 1842 bytes.
@@ -432,12 +432,12 @@ impl SpellbookDoc {
         decode_spellbook_doc(bytes, tables)
     }
 
-    /// Canonical share code (`rbb2.<hex>` when Format 2, `rbb3.<hex>` when Format 3).
+    /// Canonical share code (`arb2.<hex>` when Format 2, `arb3.<hex>` when Format 3).
     pub fn to_share_code(&self) -> Result<String, ItemCodecError> {
         encode_spellbook_doc_code(self)
     }
 
-    /// Strict decode from an `rbb2.` or `rbb3.` share code (refuses legacy `bs*`).
+    /// Strict decode from an `arb2.` or `arb3.` share code (refuses legacy `bs*`).
     pub fn from_share_code(code: &str, tables: &Tables) -> Result<Self, ItemCodecError> {
         decode_spellbook_doc_code(code, tables)
     }
@@ -629,9 +629,9 @@ pub fn decode_spellbook_doc_lenient(
 
 // ----------------------------------------------------------------------------- share code helpers
 
-/// Encodes a [`SpellbookDoc`] as a Runebreak share code:
-/// - `rbb2.<lowercase hex>` when encoded as Format 2 (unpainted default templates).
-/// - `rbb3.<lowercase hex>` when encoded as Format 3 (custom templates or painted items).
+/// Encodes a [`SpellbookDoc`] as a Artificers share code:
+/// - `arb2.<lowercase hex>` when encoded as Format 2 (unpainted default templates).
+/// - `arb3.<lowercase hex>` when encoded as Format 3 (custom templates or painted items).
 pub fn encode_spellbook_doc_code(doc: &SpellbookDoc) -> Result<String, ItemCodecError> {
     let bytes = encode_spellbook_doc(doc)?;
     let prefix = match bytes.first().copied() {
@@ -669,7 +669,7 @@ fn decode_spellbook_code_bytes(code: &str) -> Result<Vec<u8>, ItemCodecError> {
     }
 }
 
-/// Strictly decodes an `rbb2.` or `rbb3.` share code (whitespace ignored, case-insensitive).
+/// Strictly decodes an `arb2.` or `arb3.` share code (whitespace ignored, case-insensitive).
 /// Refuses retired legacy `bs*` codes with [`ItemCodecError::OldCode`].
 pub fn decode_spellbook_doc_code(
     code: &str,
@@ -679,7 +679,7 @@ pub fn decode_spellbook_doc_code(
     decode_spellbook_doc(&bytes, tables)
 }
 
-/// Leniently decodes an `rbb2.` or `rbb3.` share code: keeps the validated spellbook and drops
+/// Leniently decodes an `arb2.` or `arb3.` share code: keeps the validated spellbook and drops
 /// invalid `looks` into [`SpellbookImportReport::dropped_looks`] (`items-spec.md` §2).
 /// Refuses retired legacy `bs*` codes with [`ItemCodecError::OldCode`].
 pub fn decode_spellbook_doc_code_lenient(
@@ -722,7 +722,7 @@ pub fn decode_looks_blob(bytes: &[u8]) -> Result<ItemLooks, ItemCodecError> {
 
 // ------------------------------------------------------------- 12 curated 16×16 item templates
 //
-// Original Runebreak pixel art authored directly as curated-palette index grids (0..=24,
+// Original Artificers pixel art authored directly as curated-palette index grids (0..=24,
 // MIT OR Apache-2.0 with the repository; AGENTS rule 10).
 //
 // Palette legend (matches `crate::pixel::CURATED_PALETTE` indices 0..=24):
@@ -1181,9 +1181,9 @@ mod tests {
         let encoded_default = encode_spellbook_doc(&with_default_looks).unwrap();
         assert_eq!(encoded_default, raw_v2);
 
-        // Share code for unpainted default book uses `rbb2.` prefix and round-trips.
+        // Share code for unpainted default book uses `arb2.` prefix and round-trips.
         let code_v2 = encode_spellbook_doc_code(&decoded).unwrap();
-        assert!(code_v2.starts_with("rbb2."), "got {code_v2}");
+        assert!(code_v2.starts_with("arb2."), "got {code_v2}");
         assert_eq!(
             decode_spellbook_doc_code(&code_v2, &tables).unwrap(),
             decoded
@@ -1215,7 +1215,7 @@ mod tests {
         );
         assert_eq!(decode_spellbook_doc(&bytes0, &tables).unwrap(), doc0);
         let code0 = encode_spellbook_doc_code(&doc0).unwrap();
-        assert!(code0.starts_with("rbb3."));
+        assert!(code0.starts_with("arb3."));
         assert_eq!(decode_spellbook_doc_code(&code0, &tables).unwrap(), doc0);
 
         // Case 1: 1 painted item (slot 5 Legendary Mantle painted with custom palette colours).
@@ -1232,7 +1232,7 @@ mod tests {
         );
         assert_eq!(decode_spellbook_doc(&bytes1, &tables).unwrap(), doc1);
         let code1 = encode_spellbook_doc_code(&doc1).unwrap();
-        assert!(code1.starts_with("rbb3."));
+        assert!(code1.starts_with("arb3."));
         assert_eq!(decode_spellbook_doc_code(&code1, &tables).unwrap(), doc1);
 
         // Case 7: all 7 items painted (5 standard + 2 Legendary) + all 7 custom RGB slots.
@@ -1267,7 +1267,7 @@ mod tests {
         );
         assert_eq!(decode_spellbook_doc(&bytes7, &tables).unwrap(), doc7);
         let code7 = encode_spellbook_doc_code(&doc7).unwrap();
-        assert!(code7.starts_with("rbb3."));
+        assert!(code7.starts_with("arb3."));
         assert_eq!(decode_spellbook_doc_code(&code7, &tables).unwrap(), doc7);
 
         // Cosmetic match blob for all 7 painted items stays <= 2 KiB (exact 1842 B).
@@ -1570,29 +1570,29 @@ mod tests {
         );
 
         // Mismatched prefix vs wire format byte must be refused.
-        let v2_with_rbb3 = encode_hex_share_code(SPELLBOOK_CODE_PREFIX_V3, &bytes_v2);
-        let v3_with_rbb2 = encode_hex_share_code(SPELLBOOK_CODE_PREFIX_V2, &bytes_v3);
+        let v2_with_arb3 = encode_hex_share_code(SPELLBOOK_CODE_PREFIX_V3, &bytes_v2);
+        let v3_with_arb2 = encode_hex_share_code(SPELLBOOK_CODE_PREFIX_V2, &bytes_v3);
         assert_eq!(
-            decode_spellbook_doc_code(&v2_with_rbb3, &tables),
+            decode_spellbook_doc_code(&v2_with_arb3, &tables),
             Err(ItemCodecError::Malformed)
         );
         assert_eq!(
-            decode_spellbook_doc_code(&v3_with_rbb2, &tables),
+            decode_spellbook_doc_code(&v3_with_arb2, &tables),
             Err(ItemCodecError::Malformed)
         );
 
         // Wrong rb prefixes, empty, odd hex, non-hex, oversized string.
-        let huge = format!("rbb3.{}", "00".repeat(SPELLBOOK_DOC_CODE_MAX));
+        let huge = format!("arb3.{}", "00".repeat(SPELLBOOK_DOC_CODE_MAX));
         for bad in [
             "",
             "   ",
-            "rbb1.0100",
-            "rbb4.0400",
-            "rbs2.0200",
-            "rbl1.0100",
-            "rbb3.",
-            "rbb3.0",
-            "rbb3.zzzz",
+            "arb1.0100",
+            "arb4.0400",
+            "ars2.0200",
+            "arl1.0100",
+            "arb3.",
+            "arb3.0",
+            "arb3.zzzz",
             "eJwLAAAA",
             huge.as_str(),
         ] {

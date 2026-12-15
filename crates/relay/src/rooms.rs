@@ -435,7 +435,7 @@ async fn try_handoff(
                 AdoptOutcome::Refused => unreachable!(),
             };
             println!(
-                "relay: handoff machine={} room={code} outcome={label}",
+                "relay: handoff machine={} outcome={label}",
                 rooms.machine_id
             );
             rooms.remove(code);
@@ -447,7 +447,7 @@ async fn try_handoff(
         }
         AdoptOutcome::Refused => {
             println!(
-                "relay: handoff machine={} room={code} outcome=refused(fallback)",
+                "relay: handoff machine={} outcome=refused(fallback)",
                 rooms.machine_id
             );
             false

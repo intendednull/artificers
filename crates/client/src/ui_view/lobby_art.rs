@@ -203,7 +203,7 @@ mod tests {
         use ui::{UiAction, ids, shell::HeadlessShell};
         let cat = crate::play::real_catalog();
         let mut sh = HeadlessShell::with_catalog(cat.clone());
-        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        sh.act(UiAction::Click(ids::STATION_HUB_WORLDS.id()));
         sh.act(UiAction::Click(ids::BTN_CANVAS_LIBRARY.id()));
         let mut shelf = Shelf::default();
         let mut images = Assets::<Image>::default();
@@ -215,7 +215,7 @@ mod tests {
         for (i, (name, doc)) in cat.arenas.iter().enumerate() {
             assert!(shelf.get(i).is_some());
             let mut sh = HeadlessShell::with_catalog(cat.clone());
-            sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+            sh.act(UiAction::Click(ids::STATION_HUB_WORLDS.id()));
             sh.act(UiAction::Click(ids::BTN_CANVAS_LIBRARY.id()));
             sh.act(UiAction::Click(
                 ids::BTN_CANVAS_LIBRARY_ITEM.at(i as u16).unwrap(),
@@ -244,6 +244,7 @@ mod tests {
         use ui::{UiAction, ids, shell::HeadlessShell};
         let cat = crate::play::real_catalog();
         let mut sh = HeadlessShell::with_catalog(cat.clone());
+        sh.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
         let mut preview = Preview::default();
         let mut images = Assets::<Image>::default();
@@ -310,6 +311,7 @@ mod tests {
         use ui::{UiAction, ids, shell::HeadlessShell};
         let cat = crate::play::real_catalog();
         let mut sh = HeadlessShell::with_catalog(cat.clone());
+        sh.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
         let mut lobby = sh.model.room().unwrap().lobby.clone();
         let hash = sim::BlobHash(746);
@@ -350,6 +352,7 @@ mod tests {
         use ui::{UiAction, ids, shell::HeadlessShell};
         let cat = crate::play::real_catalog();
         let mut sh = HeadlessShell::with_catalog(cat);
+        sh.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
         for (map, book, expected) in [
             ("The Drowned Apothecary", "Ignis", "Try 45° · 100%"),
@@ -419,6 +422,7 @@ mod tests {
         use ui::{UiAction, ids, shell::HeadlessShell};
         let cat = crate::play::real_catalog();
         let mut sh = HeadlessShell::with_catalog(cat.clone());
+        sh.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
         for (name, expected) in [
             (

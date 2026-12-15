@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use content::pixel::{CURATED_PALETTE, CUSTOM_SLOTS};
 use ui::{QaId, UiNode, UiSnapshot, ids};
 
+use super::metalwork::Finish;
 use super::theme::Theme;
 use super::view::{BaseBorder, Bind, BuildCtx, Hit, LAYER_MODAL, Part, QaTag, input_text};
 
@@ -136,8 +137,8 @@ fn spawn_left_column(
             }
         });
 
-        // Export / Import (`rbi1.`)
-        section_heading(col, t, "SHARE CODE (RBI1)");
+        // Export / Import (`ari1.`)
+        section_heading(col, t, "SHARE CODE (ARI1)");
         col.spawn(Node {
             width: Val::Percent(100.0),
             flex_direction: FlexDirection::Row,
@@ -306,7 +307,7 @@ fn spawn_right_column(
                 align_items: AlignItems::FlexEnd,
                 ..default()
             },
-            BackgroundColor(t.void.with_alpha(0.75)),
+            t.metal.plate(Finish::Inset),
             BorderColor::all(t.ink_border),
         ))
         .with_children(|bar| {
@@ -448,7 +449,28 @@ fn spawn_right_column(
 }
 
 fn section_heading(parent: &mut ChildSpawnerCommands, t: &Theme, title: &str) {
-    parent.spawn((Text::new(title), t.body_font_px(10.5), TextColor(t.brass)));
+    let label = title.to_owned();
+    parent
+        .spawn(Node {
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(6.),
+            ..default()
+        })
+        .with_children(|rule| {
+            rule.spawn((
+                Text::new(label),
+                t.body_font_px(12.),
+                TextColor(t.brass_bright),
+            ));
+            rule.spawn((
+                Node {
+                    flex_grow: 1.,
+                    height: Val::Px(1.),
+                    ..default()
+                },
+                BackgroundColor(t.brass.with_alpha(0.45)),
+            ));
+        });
 }
 
 fn spawn_compact_btn(
@@ -459,20 +481,14 @@ fn spawn_compact_btn(
     grow: bool,
     override_label: Option<String>,
 ) {
-    let border = if !n.enabled {
-        t.ink_border
-    } else if n.selected {
-        t.brass_bright
+    let border = Color::NONE;
+    let panel = t.metal.plate(if n.selected {
+        Finish::CardSelected
+    } else if n.enabled {
+        Finish::Card
     } else {
-        t.brass
-    };
-    let bg = if !n.enabled {
-        t.void.with_alpha(0.55)
-    } else if n.selected {
-        t.brass.with_alpha(0.28)
-    } else {
-        t.slate_panel
-    };
+        Finish::Inset
+    });
     let fg = if !n.enabled {
         t.ash.with_alpha(0.55)
     } else if n.selected {
@@ -496,7 +512,7 @@ fn spawn_compact_btn(
     }
     let mut btn = parent.spawn((
         node,
-        BackgroundColor(bg),
+        panel,
         BorderColor::all(border),
         BaseBorder::all(border),
         QaTag(id.clone()),
@@ -512,16 +528,12 @@ fn spawn_compact_btn(
 }
 
 fn spawn_preset_chip(parent: &mut ChildSpawnerCommands, t: &Theme, id: &QaId, n: &UiNode) {
-    let border = if n.selected {
-        t.brass_bright
+    let border = Color::NONE;
+    let panel = t.metal.plate(if n.selected {
+        Finish::CardSelected
     } else {
-        t.ink_border
-    };
-    let bg = if n.selected {
-        t.brass.with_alpha(0.26)
-    } else {
-        t.slate_panel
-    };
+        Finish::Card
+    });
     let mut chip = parent.spawn((
         Node {
             width: Val::Px(122.0),
@@ -533,7 +545,7 @@ fn spawn_preset_chip(parent: &mut ChildSpawnerCommands, t: &Theme, id: &QaId, n:
             flex_shrink: 0.0,
             ..default()
         },
-        BackgroundColor(bg),
+        panel,
         BorderColor::all(border),
         BaseBorder::all(border),
         QaTag(id.clone()),
@@ -576,7 +588,7 @@ fn spawn_template_select(
             flex_shrink: 0.0,
             ..default()
         },
-        BackgroundColor(t.slate_panel),
+        t.metal.plate(Finish::Inset),
         BorderColor::all(border),
         BaseBorder::all(border),
         QaTag(id.clone()),

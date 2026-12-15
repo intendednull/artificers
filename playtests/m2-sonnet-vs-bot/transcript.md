@@ -5,13 +5,13 @@ map `gallows_bridges`, seed 12, seats ["llm", "bot:tactical"], books [None, None
 ## new
 
 ```
-created match in ../spellpaint-qa1/playtests/m2-sonnet-vs-bot
+created match in ../artificers-qa1/playtests/m2-sonnet-vs-bot
 match gallows_bridges seed 12 | turn 1 round 1 | wind +0.19 | tick 60
   W1 seat 1 (llm) team A: hp 120/120 at [36, 143]
   W2 seat 2 (bot:tactical) team B: hp 120/120 at [476, 143]
   plans accepted [0, 0], rejected [0, 0] (per seat); invariant violations 0; errors 0
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa1/playtests/m2-sonnet-vs-bot
-New to the game? Run: sp match rules
+NEXT: seat 1 (W1, llm) to act. Run: artificers-cli match observe ../artificers-qa1/playtests/m2-sonnet-vs-bot
+New to the game? Run: artificers-cli match rules
 ```
 
 ## observe seat 1 (turn 1)
@@ -99,8 +99,8 @@ YOUR OPTIONS (W1: mana 100, hover fuel 100):
   steps: walk {dir: left|right, px} | hover {dir?: left|right|up, ticks} | move_to {x, y, max_ticks?} | wait {ticks} | swift {aim_deg, power} | cast {wand: 1-4, aim_deg, power: 0-1, overcast?, retreat?} | end_turn
   angles: 0 = right, 90 = up, 180 = left. A cast or end_turn must be last. 60 ticks = 1 s. retreat: flee|left|right|hover_left|hover_right|stay|{"to":[x,y]}
   example (illustrative, not advice: W2 is at bearing 0°):
-    sp match preview ../spellpaint-qa1/playtests/m2-sonnet-vs-bot --wand 1 --aim 20 --power 0.7
-    sp match act ../spellpaint-qa1/playtests/m2-sonnet-vs-bot --plan '{"steps":[{"cast":{"wand":1,"aim_deg":20,"power":0.7,"retreat":"flee"}}]}'
+    artificers-cli match preview ../artificers-qa1/playtests/m2-sonnet-vs-bot --wand 1 --aim 20 --power 0.7
+    artificers-cli match act ../artificers-qa1/playtests/m2-sonnet-vs-bot --plan '{"steps":[{"cast":{"wand":1,"aim_deg":20,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## preview
@@ -167,7 +167,7 @@ what happened since:
   T2 wind now +0.20
   T3 W1 to act
 hp: W1 120 -> 120 now at [36, 143]; W2 120 -> 120 now at [496, 129]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa1/playtests/m2-sonnet-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: artificers-cli match observe ../artificers-qa1/playtests/m2-sonnet-vs-bot
 ```
 
 ## observe seat 1 (turn 3)
@@ -255,8 +255,8 @@ YOUR OPTIONS (W1: mana 100, hover fuel 100):
   steps: walk {dir: left|right, px} | hover {dir?: left|right|up, ticks} | move_to {x, y, max_ticks?} | wait {ticks} | swift {aim_deg, power} | cast {wand: 1-4, aim_deg, power: 0-1, overcast?, retreat?} | end_turn
   angles: 0 = right, 90 = up, 180 = left. A cast or end_turn must be last. 60 ticks = 1 s. retreat: flee|left|right|hover_left|hover_right|stay|{"to":[x,y]}
   example (illustrative, not advice: W2 is at bearing 2°):
-    sp match preview ../spellpaint-qa1/playtests/m2-sonnet-vs-bot --wand 1 --aim 22 --power 0.7
-    sp match act ../spellpaint-qa1/playtests/m2-sonnet-vs-bot --plan '{"steps":[{"cast":{"wand":1,"aim_deg":22,"power":0.7,"retreat":"flee"}}]}'
+    artificers-cli match preview ../artificers-qa1/playtests/m2-sonnet-vs-bot --wand 1 --aim 22 --power 0.7
+    artificers-cli match act ../artificers-qa1/playtests/m2-sonnet-vs-bot --plan '{"steps":[{"cast":{"wand":1,"aim_deg":22,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## preview
@@ -306,7 +306,7 @@ what happened since:
   T4 wind now +0.35
   T5 W1 to act
 hp: W1 120 -> 120 now at [125, 114]; W2 120 -> 120 now at [496, 129]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa1/playtests/m2-sonnet-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: artificers-cli match observe ../artificers-qa1/playtests/m2-sonnet-vs-bot
 ```
 
 ## observe seat 1 (turn 5)
@@ -394,8 +394,8 @@ YOUR OPTIONS (W1: mana 100, hover fuel 100):
   steps: walk {dir: left|right, px} | hover {dir?: left|right|up, ticks} | move_to {x, y, max_ticks?} | wait {ticks} | swift {aim_deg, power} | cast {wand: 1-4, aim_deg, power: 0-1, overcast?, retreat?} | end_turn
   angles: 0 = right, 90 = up, 180 = left. A cast or end_turn must be last. 60 ticks = 1 s. retreat: flee|left|right|hover_left|hover_right|stay|{"to":[x,y]}
   example (illustrative, not advice: W2 is at bearing 357°):
-    sp match preview ../spellpaint-qa1/playtests/m2-sonnet-vs-bot --wand 1 --aim 377 --power 0.7
-    sp match act ../spellpaint-qa1/playtests/m2-sonnet-vs-bot --plan '{"steps":[{"cast":{"wand":1,"aim_deg":377,"power":0.7,"retreat":"flee"}}]}'
+    artificers-cli match preview ../artificers-qa1/playtests/m2-sonnet-vs-bot --wand 1 --aim 377 --power 0.7
+    artificers-cli match act ../artificers-qa1/playtests/m2-sonnet-vs-bot --plan '{"steps":[{"cast":{"wand":1,"aim_deg":377,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## act seat 1 turn 5

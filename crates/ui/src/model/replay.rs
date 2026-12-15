@@ -174,7 +174,7 @@ impl UiModel {
         self.screen = Screen::Replay;
     }
 
-    /// Opens `Modal::ShareCode` with an exported `rbrp1.<base64url>` replay code.
+    /// Opens `Modal::ShareCode` with an exported `arrp1.<base64url>` replay code.
     pub(super) fn replay_exported(&mut self, code: String) {
         self.open_share(code);
     }
@@ -695,6 +695,7 @@ mod tests {
     #[test]
     fn title_import_rejects_bad_replay_code_and_surfaces_error() {
         let mut sh = HeadlessShell::stub();
+        sh.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         sh.act(UiAction::Click(ids::BTN_TITLE_REPLAY_IMPORT.id()));
         assert_eq!(sh.snapshot().open_modals, vec![ids::MODAL_IMPORT_CODE.id()]);
         sh.act(UiAction::Type {

@@ -95,7 +95,7 @@ impl UiModel {
     }
 
     pub(super) fn start_sandbox(&mut self) -> Vec<UiEffect> {
-        let book = self.active_book();
+        let book = self.lab_book().clone();
         let effects = self.sandbox_start_effects(book, true);
         if effects.is_empty() {
             return effects;
@@ -121,6 +121,14 @@ impl UiModel {
     /// The seat the HUD speaks for: the active seat when it is a human seat this client owns
     /// (hot-seat: control passes on each turn), else this client's own seat.
     pub fn hud_seat(&self) -> Option<sim::SeatId> {
+        if self.hud.sandbox {
+            let f = &self.hud.facts;
+            return f.active_seat.filter(|&seat| {
+                f.artificers
+                    .iter()
+                    .any(|w| w.seat == Some(seat) && w.is_local)
+            });
+        }
         let r = self.room.as_ref()?;
         let me = r.seat?;
         let owner = r.lobby.seats.get(usize::from(me.0))?.owner;
@@ -331,7 +339,7 @@ impl UiModel {
 
     pub fn my_turn(&self) -> bool {
         if self.hud.sandbox {
-            return true;
+            return self.hud.facts.phase.is_none() || self.hud_seat().is_some();
         }
         if self.hud.facts.catching_up {
             return false;
@@ -359,7 +367,11 @@ impl UiModel {
 
     fn turn_banner(&self, phase: Option<TurnPhase>, mine: bool) -> String {
         if phase == Some(TurnPhase::Sandbox) {
-            return "Trial Lab".into();
+            return if mine {
+                "Practice".into()
+            } else {
+                "Watching".into()
+            };
         }
         if self.hud.facts.catching_up {
             return "Catching up...".into();
@@ -538,6 +550,7 @@ impl UiModel {
             return Vec::new();
         }
         match s {
+            "btn.practice.return_lab" if self.hud.sandbox => return self.go_title(),
             "btn.hud.pause" => self.open(Modal::Pause),
             "btn.hud.touch.cancel_cast" => {
                 self.hud.warn = None;
@@ -698,7 +711,7 @@ impl UiModel {
     }
 
     fn world_paint(&mut self, pts: &[(i32, i32)]) -> Vec<UiEffect> {
-        if !self.hud.sandbox {
+        if !self.hud.sandbox || !self.my_turn() {
             return Vec::new();
         }
         let mut cells = Vec::new();
@@ -732,7 +745,7 @@ impl UiModel {
         if let Some(r) = &h.readout {
             world = world.val(r.clone());
         }
-        v.put(ids::CANVAS_HUD_WORLD, world);
+        v.put(ids::CANVAS_HUD_WORLD, world.on(!sandbox || self.my_turn()));
         v.put(
             ids::HUD_PHASE,
             UiNode::new(Role::Hud, "Phase").val(phase_name(phase)),
@@ -820,6 +833,13 @@ impl UiModel {
             ids::HUD_NET_TRANSPORT,
             UiNode::new(Role::Hud, "Network").val(net),
         );
+        if sandbox {
+            v.put(
+                ids::BTN_PRACTICE_RETURN_LAB,
+                UiNode::new(Role::Button, "Back to Lab")
+                    .tip("Leave Practice without resetting the arena for anyone else."),
+            );
+        }
         v.put(ids::BTN_HUD_PAUSE, UiNode::new(Role::Button, "Pause"));
         v.put(ids::HUD_DOCK_SPELLS, UiNode::new(Role::Panel, "Spells"));
         let act = self.can_act();
@@ -1026,11 +1046,13 @@ impl UiModel {
         if sandbox {
             v.put(
                 ids::HUD_SANDBOX_TOOLBAR,
-                UiNode::new(Role::Panel, "Trial Lab"),
+                UiNode::new(Role::Panel, "Practice"),
             );
             v.put(
                 ids::TOGGLE_SANDBOX_NO_COOLDOWNS,
-                UiNode::new(Role::Toggle, "No Cooldowns").sel(h.no_cooldowns),
+                UiNode::new(Role::Toggle, "No Cooldowns")
+                    .sel(h.no_cooldowns)
+                    .on(mine),
             );
             let mat = self
                 .cat
@@ -1039,7 +1061,7 @@ impl UiModel {
                 .map_or(String::new(), |p| p.name.clone());
             v.put(
                 ids::SELECT_SANDBOX_PAINT_MAT,
-                UiNode::new(Role::Select, "Live Paint Material")
+                UiNode::new(Role::Select, "Live Paint Material").on(mine)
                     .val(mat)
                     .tip_full(
                         "Live Paint Material",
@@ -1050,11 +1072,11 @@ impl UiModel {
             );
             v.put(
                 ids::BTN_SANDBOX_SPAWN_DUMMY,
-                UiNode::new(Role::Button, "Spawn Dummy"),
+                UiNode::new(Role::Button, "Spawn Dummy").on(mine),
             );
             v.put(
                 ids::BTN_SANDBOX_RESET,
-                UiNode::new(Role::Button, "Reset Terrain"),
+                UiNode::new(Role::Button, "Reset Terrain").on(mine),
             );
             v.put(
                 ids::BTN_SANDBOX_CRAFT,
@@ -1116,11 +1138,7 @@ impl UiModel {
                     ids::BTN_PAUSE_FORFEIT,
                     UiNode::new(
                         Role::Button,
-                        if h.sandbox {
-                            "Exit Trial Lab"
-                        } else {
-                            "Forfeit"
-                        },
+                        if h.sandbox { "Back to Lab" } else { "Forfeit" },
                     ),
                 );
             }
@@ -1202,9 +1220,9 @@ impl UiModel {
                     UiNode::new(
                         Role::Button,
                         if forfeited_continuing {
-                            "Return to Title"
+                            "Return to Lab"
                         } else {
-                            "Main Menu"
+                            "Back to Lab"
                         },
                     ),
                 );
@@ -1694,7 +1712,7 @@ mod tests {
         m.set_layout(crate::LayoutMode::CompactTouch);
 
         // World Canvas gate.
-        m.update(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_WORLDS.id()));
         let s = m.view();
         assert_eq!(s.active_screen, ids::SCREEN_WORLD_CANVAS.id());
         assert!(s.nodes.contains_key(&ids::PANEL_MOBILE_EDITOR_GATE.id()));
@@ -1709,7 +1727,7 @@ mod tests {
         assert_eq!(m.view().active_screen, ids::SCREEN_TITLE.id());
 
         // Pixel Wardrobe gate.
-        m.update(UiAction::Click(ids::BTN_TITLE_WARDROBE.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_CUSTOMIZE.id()));
         let s = m.view();
         assert_eq!(s.active_screen, ids::SCREEN_PIXEL_WARDROBE.id());
         assert!(s.nodes.contains_key(&ids::PANEL_MOBILE_EDITOR_GATE.id()));
@@ -1747,13 +1765,14 @@ mod tests {
     fn exit_trial_lab_returns_directly_without_forfeit_modal() {
         let cat = Arc::new(Catalog::stub());
         let mut m = UiModel::new(cat, 1);
+        m.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         m.update(UiAction::Click(ids::BTN_TITLE_SANDBOX.id()));
         assert_eq!(m.view().active_screen, ids::SCREEN_MATCH_HUD.id());
 
         m.update(UiAction::Click(ids::BTN_HUD_PAUSE.id()));
         assert_eq!(m.view().open_modals, vec![ids::MODAL_PAUSE.id()]);
 
-        // Clicking "Exit Trial Lab" exits straight to Title without ConfirmForfeit.
+        // Clicking "Back to Lab" exits straight to Title without ConfirmForfeit.
         let eff = m.update(UiAction::Click(ids::BTN_PAUSE_FORFEIT.id()));
         assert!(eff.contains(&crate::UiEffect::LeaveRoom));
         let snap = m.view();
@@ -1766,6 +1785,7 @@ mod tests {
         let cat = Arc::new(Catalog::stub());
         let mut m = UiModel::new(cat, 1);
         m.set_layout(crate::LayoutMode::CompactTouch);
+        m.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         m.update(UiAction::Click(ids::BTN_TITLE_JOIN_ROOM.id()));
         m.update(UiAction::Click(ids::BTN_JOIN_PASTE_CODE.id()));
         m.update(UiAction::ClipboardFailed);
@@ -1800,6 +1820,7 @@ mod tests {
         // 1. Local Quick Duel completed: Rematch emits SetReady(true) + Start immediately (MF-P1-3).
         let cat = Arc::new(Catalog::stub());
         let mut m = UiModel::new(cat.clone(), 1);
+        m.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         m.update(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
         m.update(UiAction::RoomJoined {
             lobby: Box::new(two_player_lobby()),
@@ -1848,7 +1869,7 @@ mod tests {
         );
 
         // 3. Continuing-match Forfeit (outcome == None): Rematch is disabled and Main Menu reads
-        //    "Return to Title" (QM-8).
+        //    "Return to Lab" (QM-8).
         let mut m = UiModel::new(cat.clone(), 1);
         m.update(UiAction::RoomJoined {
             lobby: Box::new(two_player_lobby()),
@@ -1862,7 +1883,7 @@ mod tests {
         assert!(!snap.nodes[&ids::BTN_POST_REMATCH.id()].enabled);
         assert_eq!(
             snap.nodes[&ids::BTN_POST_MAIN_MENU.id()].label,
-            "Return to Title"
+            "Return to Lab"
         );
         // Clicking the disabled Rematch button does nothing (stays on modal.post_match).
         let eff = m.update(UiAction::Click(ids::BTN_POST_REMATCH.id()));
@@ -1871,6 +1892,7 @@ mod tests {
 
         // 4. P2P Guest completed: Rematch is disabled so guest never lands in a zombie lobby.
         let mut m = UiModel::new(cat, 1);
+        m.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         m.update(UiAction::Click(ids::BTN_TITLE_JOIN_ROOM.id()));
         m.update(UiAction::Click(ids::BTN_JOIN_P2P_JOIN.id()));
         m.update(UiAction::RoomJoined {
@@ -1890,7 +1912,7 @@ mod tests {
         let mut m = UiModel::new(cat, 1);
 
         // A high-energy ingredient can be equipped on the first shortcut.
-        m.update(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         m.update(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(1).unwrap()));
         let before_slot0 = m.hud_book().spells[0].clone();
         let before_ult0 = m.hud_book().ultimates[0].clone();
@@ -1902,6 +1924,7 @@ mod tests {
         m.update(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
         assert_eq!(m.view().active_screen, ids::SCREEN_TITLE.id());
 
+        m.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         let effects = m.update(UiAction::Click(ids::BTN_TITLE_SANDBOX.id()));
         let start = effects.iter().find_map(|e| match e {
             crate::UiEffect::StartLocal { start, .. } => Some(start),
@@ -1958,9 +1981,51 @@ mod tests {
     }
 
     #[test]
+    fn practice_follows_the_owned_seat_and_disables_spectator_tools() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+        m.start_sandbox();
+        let mut f = HudFacts {
+            phase: Some(TurnPhase::Sandbox),
+            active_seat: Some(SeatId(4)),
+            artificers: vec![HudArtificer {
+                id: ArtificerId(2),
+                team: TeamId(4),
+                hp: 120,
+                hover: 80,
+                stain: None,
+                danger: false,
+                name: "Reed".into(),
+                seat: Some(SeatId(4)),
+                is_local: true,
+                is_active: true,
+            }],
+            ..HudFacts::default()
+        };
+        for owned in [true, false, true] {
+            f.active_seat = owned.then_some(SeatId(4));
+            f.artificers[0].is_local = owned;
+            m.update(UiAction::HudFacts(Box::new(f.clone())));
+            assert_eq!(m.hud_seat(), f.active_seat);
+            assert_eq!(m.can_move(), owned);
+            let snap = m.view();
+            for id in [
+                ids::BTN_HUD_SPELL.at(0).unwrap(),
+                ids::BTN_SANDBOX_SPAWN_DUMMY.id(),
+                ids::TOGGLE_SANDBOX_NO_COOLDOWNS.id(),
+                ids::BTN_SANDBOX_RESET.id(),
+                ids::CANVAS_HUD_WORLD.id(),
+            ] {
+                assert_eq!(snap.nodes[&id].enabled, owned, "{id:?}");
+            }
+            assert!(snap.nodes[&ids::BTN_HUD_PAUSE.id()].enabled);
+        }
+    }
+
+    #[test]
     fn trial_lab_roster_normalizes_trial_lab_name_and_material_display_spaces_pascal_case() {
         let cat = Arc::new(Catalog::stub());
         let mut m = UiModel::new(cat, 1);
+        m.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         m.update(UiAction::Click(ids::BTN_TITLE_SANDBOX.id()));
         m.update(UiAction::HudFacts(Box::new(HudFacts {
             phase: Some(TurnPhase::Sandbox),
@@ -2105,6 +2170,7 @@ mod tests {
 
         // 1. P2P Host: rematch disabled with clear P2P tooltip, clicking is ignored, Main Menu works.
         let mut host = UiModel::new(cat.clone(), 1);
+        host.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         host.update(UiAction::Click(ids::BTN_TITLE_CREATE_ROOM.id()));
         host.update(UiAction::Click(ids::BTN_CREATE_P2P_HOST.id()));
         host.update(UiAction::RoomJoined {
@@ -2133,6 +2199,7 @@ mod tests {
 
         // 2. P2P Guest: rematch disabled with clear P2P tooltip, Main Menu works.
         let mut guest = UiModel::new(cat.clone(), 2);
+        guest.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         guest.update(UiAction::Click(ids::BTN_TITLE_JOIN_ROOM.id()));
         guest.update(UiAction::Click(ids::BTN_JOIN_P2P_JOIN.id()));
         guest.update(UiAction::RoomJoined {
@@ -2167,6 +2234,7 @@ mod tests {
 
         // 4. Local room (Quick Duel): rematch stays enabled and returns to LobbyRoom.
         let mut local = UiModel::new(cat, 4);
+        local.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         local.update(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
         local.update(UiAction::RoomJoined {
             lobby: Box::new(two_player_lobby()),

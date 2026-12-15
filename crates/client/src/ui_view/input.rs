@@ -313,7 +313,7 @@ pub(super) fn touch_logical_pos(raw: Vec2, window: &Window) -> Vec2 {
             };
             if let Some(el) = win
                 .document()
-                .and_then(|d| d.get_element_by_id("runebreak"))
+                .and_then(|d| d.get_element_by_id("artificers"))
             {
                 let rect = el.get_bounding_client_rect();
                 let rw = rect.width() as f32;
@@ -557,21 +557,24 @@ pub fn pointer_and_keys(
         }
         let modal = !snap.open_modals.is_empty();
         let in_match = snap.active_screen.as_str() == "screen.match_hud";
+        let lab = snap.active_screen.as_str() == "screen.title" && c.hub.active && c.hub.lab_loaded;
         let in_sandbox = in_match && !modal && is_sandbox_screen(&c.shell.model);
         let viewport = Vec2::new(window.width(), window.height());
         let joystick_enabled = snap.layout == ui::LayoutMode::CompactTouch
-            && c.shell.model.touch_controls() == ui::TouchControlMode::Joystick
-            && in_match
             && !modal
-            && c.shell.model.can_move();
+            && (lab
+                || (in_match
+                    && c.shell.model.touch_controls() == ui::TouchControlMode::Joystick
+                    && c.shell.model.can_move()));
         let joy_zone = joystick_zone(viewport, c.safe_area);
-        let can_slingshot = in_match
-            && !modal
-            && c.shell.model.my_turn()
-            && matches!(
-                c.shell.model.hud_facts().phase,
-                Some(sim::TurnPhase::Action | sim::TurnPhase::Sandbox)
-            );
+        let can_slingshot = !modal
+            && (lab
+                || in_match
+                    && c.shell.model.my_turn()
+                    && matches!(
+                        c.shell.model.hud_facts().phase,
+                        Some(sim::TurnPhase::Action | sim::TurnPhase::Sandbox)
+                    ));
         let role_of = |id: &QaId| snap.nodes.get(id).map(|n| n.role);
 
         // Visible enabled `Role::Hold` pads for touch hold ownership and slide-to-steer.
@@ -592,7 +595,7 @@ pub fn pointer_and_keys(
             .collect();
 
         let prev_held = pointer.held_pad_ids();
-        if !in_match || modal {
+        if (!in_match && !lab) || modal {
             pointer.release_all_holds();
             pointer.abort_slingshot();
             pointer.release_joystick();
@@ -627,10 +630,10 @@ pub fn pointer_and_keys(
                     );
                     continue;
                 }
-                if let Some((_, Hit::Node(id))) = &hit_under
-                    && id.as_str() == "canvas.hud.world"
-                    && in_match
-                    && !modal
+                if !modal
+                    && ((lab && hit_under.is_none())
+                        || (in_match
+                            && matches!(&hit_under, Some((_, Hit::Node(id))) if id.as_str()=="canvas.hud.world")))
                 {
                     // Floating left-thumb virtual joystick captures touches landing in the left
                     // thumb zone without interfering with right-side slingshot or pinch-zoom.
@@ -1334,6 +1337,16 @@ pub fn pointer_and_keys(
             if ev.state != ButtonState::Pressed {
                 continue;
             }
+            // One physical press authorizes at most one transition. A held
+            // Enter can span the name prompt, the Simulator and a room form.
+            if ev.repeat
+                && matches!(
+                    ev.key_code,
+                    KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape
+                )
+            {
+                continue;
+            }
             let cur_snap = c.shell.snapshot();
             let focus_is_text_input = c.focus.as_ref().is_some_and(|fid| {
                 cur_snap
@@ -1433,6 +1446,18 @@ pub fn pointer_and_keys(
             }
             let cur_modal = !cur_snap.open_modals.is_empty();
             let cur_in_match = cur_snap.active_screen.as_str() == "screen.match_hud";
+            if lab
+                && !cur_modal
+                && cur_snap.active_screen.as_str() == "screen.title"
+                && ev.key_code == KeyCode::KeyE
+                && !ev.repeat
+                && !alt
+                && !mod_cmd
+                && let Some(target) = c.hub.station()
+            {
+                c.act(UiAction::Click(target));
+                continue;
+            }
             if matches!(ev.key_code, KeyCode::ShiftLeft | KeyCode::ShiftRight)
                 && !ctrl
                 && !alt
@@ -1653,12 +1678,12 @@ pub fn pointer_and_keys(
         // C2's world input reads this in `Update` (tech §10.1: the UI gets first pick).
         // Outside the match screen, during touch, over any UI widget/blocker, or while Shift-painting
         // in Trial Lab, the world takes no mouse aim or cast input.
-        gate.pointer_captured = !in_match
+        gate.pointer_captured = (!in_match && !lab)
             || modal
             || pointer.touch_active()
             || (under.is_some() && !world)
             || sandbox_paint_active;
-        gate.keys_captured = !in_match
+        gate.keys_captured = (!in_match && !lab)
             || modal
             || c.focus.is_some()
             || kb_bar_open
@@ -1808,9 +1833,12 @@ mod tests {
     fn tab_and_shift_tab_cycle_focus_deterministically() {
         let mut core = core::Core::with_mode(crate::play::Mode::Stub);
         let snap = core.shell.snapshot();
-        // Title screen: deterministic focus order across visible enabled controls.
+        // Only the four in-world stations participate in Lab tab order.
         let order = focusable_order(&snap, &BTreeMap::new());
-        assert!(order.len() >= 8);
+        assert_eq!(order.len(), crate::hub::STATIONS.len());
+        for station in crate::hub::STATIONS {
+            assert!(order.contains(&station.qa.id()));
+        }
         let mut cur: Option<QaId> = None;
         let mut visited = Vec::new();
         for _ in 0..order.len() {
@@ -1829,7 +1857,7 @@ mod tests {
         );
 
         // Open Settings modal -> focusable_order only includes modal controls (not title buttons).
-        core.act(UiAction::Click(ui::ids::BTN_TITLE_SETTINGS.id()));
+        core.act(UiAction::Key("Comma".into()));
         let modal_snap = core.shell.snapshot();
         let modal_order = focusable_order(&modal_snap, &BTreeMap::new());
         assert!(modal_order.contains(&ui::ids::TAB_SETTINGS_AUDIO.id()));
@@ -1921,6 +1949,7 @@ mod tests {
     #[test]
     fn trial_lab_shift_click_and_drag_paint_cells_without_casting() {
         let mut c = core::Core::with_mode(crate::play::Mode::Real);
+        c.act(UiAction::Click(ui::ids::STATION_HUB_SIMULATOR.id()));
         c.act(UiAction::Click(ui::ids::BTN_TITLE_SANDBOX.id()));
         c.tick(32);
         assert!(crate::play::match_running());

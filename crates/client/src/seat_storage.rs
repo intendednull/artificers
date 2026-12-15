@@ -1,4 +1,4 @@
-//! Relay seat-token persistence in `localStorage` (`runebreak.seat.v1`).
+//! Relay seat-token persistence in `localStorage` (`artificers.seat.v1`).
 //!
 //! Stores only `{room, token, origin}` when a relay seat is granted so reloading the page mid-match
 //! (or in the lobby) automatically rejoins via `Hello { token: Some(...) }`. Cleared on Leave,
@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 /// Versioned `localStorage` key holding the active relay seat.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub const STORAGE_KEY: &str = "runebreak.seat.v1";
+pub const STORAGE_KEY: &str = "artificers.seat.v1";
 
 /// Serialises `{room, token, origin}` for storage.
 #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]

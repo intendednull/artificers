@@ -1,4 +1,4 @@
-# AGENTS.md: Runebreak (repo `spellpaint`)
+# AGENTS.md: Artificers (repo `artificers`)
 
 Shared conventions for every model working here (Claude Opus / Fable, Gemini Neon, others).
 `CLAUDE.md` and `GEMINI.md` are symlinks to this file; edit only this one.
@@ -8,9 +8,8 @@ world, *Worms*-style move/aim/cast turns with a short live retreat window, and *
 modular **5+2 spellbooks** (5 standard + 2 Ultimate spells) from ancient **runes** and test the limits of
 their power inside a **Runic Simulator**. Look and sound: **"post-civilization runic artifice"**: weathered
 ruins, salvaged bronze and glowing ancient runes, with warm synth-acoustic music (`docs/handoff/world-direction.md`;
-the specs still say "occult noir", "wizard" and "wand" until the alignment pass). Title **Runebreak**
-(operator, 2026-12-12; formerly "Brimstroke", which older docs and code still say until the SB-0/SB-3 rename
-pass); live at runebreak.fly.dev once deployed there. Crate and folder names stay title-neutral.
+the specs still say "occult noir", "wizard" and "wand" until the alignment pass). The game and its public repository are named **Artificers**.
+The production address is artificers.fly.dev. Crate and folder names stay title-neutral.
 
 ## Read first
 
@@ -55,9 +54,9 @@ you: outcome first, then evidence (commits, commands and their output), then dec
    `--mute-audio` (WebAudio still runs, output is silent; every helper in `scripts/` does), never play audio in
    Paseo browser tabs, and if a test truly needs audio output, route it with `PULSE_SINK` to a null sink (ask the
    Concierge if one has to be created) (operator, 2026-12-12).
-5. **Git.** Work in your assigned worktree and branch (`../spellpaint-<task>`), never in the
+5. **Git.** Work in your assigned worktree and branch (`../artificers-<task>`), never in the
    main checkout unless told to. Commit locally; the PM merges to `main`. **Only the PM pushes, and
-   only `main`, to `origin` (github.com/intendednull/runebreak) after each merged batch.** Before
+   only `main`, to `origin` (github.com/intendednull/artificers) after each merged batch.** Before
    every push, run `gitleaks git --log-opts=<last-pushed>..main --redact` on the new commits. Never
    force-push. Feature branches and worktrees stay local. The PM may also push **release tags**: a deploy that
    changes `sim_id` or `PROTO_VERSION` is tagged at the deployed commit, which publishes native builds
@@ -67,10 +66,10 @@ you: outcome first, then evidence (commits, commands and their output), then dec
    `Co-Authored-By: Gemini 4 Neon <noreply@google.com>`.
 6. **Dependencies and contract types change on `main` only**, through the PM, so `Cargo.lock`
    and `flake.lock` never conflict between worktrees. Ask the PM; don't add crates in a track.
-7. **Fly.io: only the PM deploys, only our app** (`runebreak`), through `deploy/deploy.sh` with an
+7. **Fly.io: only the PM deploys, only our app** (`artificers`), through `deploy/deploy.sh` with an
    app-scoped token passed as a file path (never a value, never in git); no `fly apps create`/`launch` or
    storage provisioning without the Concierge. **Rollout is light (operator, 2026-12-12):** "we don't need to
-   worry about breaking the live game." Ship to runebreak.fly.dev freely and iterate; rough edges in
+   worry about breaking the live game." Ship to artificers.fly.dev freely and iterate; rough edges in
    production are fine; deploys are **not** gated on zero live rooms or long post-deploy verification. The real
    safety rules stay: no secrets, app-scoped tokens by path, never touch anything outside our app, gitleaks
    before pushes, and a **critical security review** before shipping auth or player-data code (Prof-2, Share-3,
@@ -79,7 +78,7 @@ you: outcome first, then evidence (commits, commands and their output), then dec
    Backlog (or in your report) with enough context to pick up later.
 9. **Everything ends with something that runs:** tests, a fixture, a headless match, a walk
    suite. Report the exact command and its output.
-10. **Keep the repo publishable.** It is public at github.com/intendednull/runebreak under
+10. **Keep the repo publishable.** It is public at github.com/intendednull/artificers under
     MIT OR Apache-2.0 (operator, 2026-12-11). Never commit secrets, token values, private
     credentials or private data, and keep tracked files free of absolute local paths (home or
     `/storage` paths, token paths, concierge notes/artifacts), Fly org slugs or other app names,

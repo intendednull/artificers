@@ -3,7 +3,7 @@
 //!
 //! Shared by Format 2 [`crate::skin::Skin`] layers and future `16×16` Crafted Items (`Items-1`):
 //! - `0`: transparent
-//! - `1..=24`: frozen curated 24-colour Runebreak Wardrobe palette ([`CURATED_PALETTE`])
+//! - `1..=24`: frozen curated 24-colour Artificers Wardrobe palette ([`CURATED_PALETTE`])
 //! - `25..=31`: 7 custom RGB slots (`[[u8; 3]; 7]`) stored alongside the skin or item set
 //! - `32..=255`: invalid (rejected everywhere)
 //!
@@ -27,7 +27,7 @@ pub const PALETTE_TOTAL: usize = 32;
 /// Seven custom RGB slots addressed by pixel indices `25..=31`.
 pub type CustomPalette = [[u8; 3]; CUSTOM_SLOTS];
 
-/// Frozen 24-colour curated Runebreak Wardrobe palette (indices `1..=24`, `profiles-spec.md` §1).
+/// Frozen 24-colour curated Artificers Wardrobe palette (indices `1..=24`, `profiles-spec.md` §1).
 ///
 /// Indices are frozen and append-only like module ids (`profiles-spec.md` §2.5): colours may be
 /// visually retuned later without breaking stored skins or items, never reordered or removed.
@@ -756,10 +756,10 @@ mod tests {
 
     #[test]
     fn hex_share_code_round_trips_and_rejects_old_and_malformed() {
-        let code = encode_hex_share_code("rbs2", &[0x02, 0xAB, 0x00, 0xFF]);
-        assert_eq!(code, "rbs2.02ab00ff");
+        let code = encode_hex_share_code("ars2", &[0x02, 0xAB, 0x00, 0xFF]);
+        assert_eq!(code, "ars2.02ab00ff");
         assert_eq!(
-            decode_hex_share_code("rbs2", "  RBS2.\n02AB 00ff\t", 64),
+            decode_hex_share_code("ars2", "  ARS2.\n02AB 00ff\t", 64),
             Ok(vec![0x02, 0xAB, 0x00, 0xFF])
         );
         for old in [
@@ -770,7 +770,7 @@ mod tests {
             "bsp1-invite-abcdef",
         ] {
             assert_eq!(
-                decode_hex_share_code("rbs2", old, 64),
+                decode_hex_share_code("ars2", old, 64),
                 Err(ShareCodeError::OldCode),
                 "{old}"
             );
@@ -778,16 +778,16 @@ mod tests {
         for bad in [
             "",
             "   ",
-            "rbs2.",
-            "rbs2.0",
-            "rbs2.zz",
-            "rbs1.00",
-            "rbl1.00",
+            "ars2.",
+            "ars2.0",
+            "ars2.zz",
+            "ars1.00",
+            "arl1.00",
             "eJwLAAAA",
-            "rbs2.0011223344",
+            "ars2.0011223344",
         ] {
             assert_eq!(
-                decode_hex_share_code("rbs2", bad, 4),
+                decode_hex_share_code("ars2", bad, 4),
                 Err(ShareCodeError::Malformed),
                 "{bad}"
             );

@@ -15,6 +15,9 @@ mod elements;
 mod fonts;
 mod fuse;
 mod game;
+mod hub;
+mod hub_net;
+pub mod hub_session;
 mod input;
 mod juice;
 mod lifecycle;
@@ -37,6 +40,7 @@ mod shell;
 mod sprite_fix;
 mod sprites;
 mod ui_view;
+mod workshop;
 mod world_render;
 
 use bevy::prelude::*;
@@ -62,6 +66,7 @@ fn main() {
     app.add_plugins((
         anvil::AnvilPlugin,
         game::GamePlugin,
+        hub::LabPlugin,
         audio::AudioPlugin,
         play::PlayPlugin,
         party::PartyPlugin,

@@ -25,7 +25,7 @@ fn tools(col: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapshot) {
             border: UiRect::all(Val::Px(1.)),
             ..line()
         },
-        BackgroundColor(t.void),
+        t.metal.plate(Finish::Inset),
         BorderColor::all(t.ink_border),
     ))
     .with_children(|tray| {
@@ -209,8 +209,8 @@ pub(super) fn render(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &Ui
             QaTag(modal),
             Hit::Blocker,
             LAYER_MODAL,
-            BackgroundColor(t.slate_bg),
-            BorderColor::all(t.brass),
+            t.metal.plate(Finish::Panel),
+            BorderColor::all(Color::NONE),
         ))
         .with_children(|page| {
             page.spawn(line()).with_children(|row| {

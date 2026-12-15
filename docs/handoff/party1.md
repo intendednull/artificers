@@ -11,14 +11,14 @@
 | Component | Files | Responsibility |
 | :--- | :--- | :--- |
 | Dependency wiring | `Cargo.toml`, `Cargo.lock`, `crates/proto/Cargo.toml`, `scripts/check-deps.sh` | Wires `blake3` (`default-features = false`, `features = ["std"]`) and `subtle` into `proto` (both already in `Cargo.lock`; zero new external crates added). |
-| Pure `PartyCore` | `crates/proto/src/party.rs`, `crates/proto/src/lib.rs` | Deterministic, integer-only, I/O-free party state machine (`unsafe_code = "forbid"`), wire codec, 13-char (65-bit) `blake3` code derivation, `subtle::ConstantTimeEq` token/secret checks, 10-minute leader grace, away non-leader eviction when full, kick + code/secret rotation with 8 retired-code aliases, CAS activity announcements, `u16` `MemberId` wrap recycling, Unicode `Cf`/invisible name filtering, and `SPPH` drain `export`/`import`. |
+| Pure `PartyCore` | `crates/proto/src/party.rs`, `crates/proto/src/lib.rs` | Deterministic, integer-only, I/O-free party state machine (`unsafe_code = "forbid"`), wire codec, 13-char (65-bit) `blake3` code derivation, `subtle::ConstantTimeEq` token/secret checks, 10-minute leader grace, away non-leader eviction when full, kick + code/secret rotation with 8 retired-code aliases, CAS activity announcements, `u16` `MemberId` wrap recycling, Unicode `Cf`/invisible name filtering, and `ARPH` drain `export`/`import`. |
 | Net `PartyHost` & `PartySession` | `crates/net/src/party.rs`, `crates/net/src/lib.rs` | Poll-based server driver (`PartyHost<T>`) with 10 s un-welcomed deadline, 16-connection un-welcomed cap, and `u16` `ConnId` wrap recycling; second-WebSocket client (`PartySession<T>`) compiling identically on native and `wasm32-unknown-unknown` with zero Bevy/UI deps, exponential-backoff reconnect, transparent credential adoption on `CodeRotated` / retired-code reclaim, cold revival via `PartySecret`, and 5-minute hidden-tab idle disconnect + silent auto-rejoin. |
 | Relay Party Service | `crates/relay/src/parties.rs`, `crates/relay/src/lib.rs`, `crates/relay/src/main.rs`, `crates/relay/src/chan.rs` | Hosts `PartyCore` tasks on dedicated `relay-parties` thread beside `RoomCore`. Adds `POST /api/parties`, `POST /api/parties/revive`, `GET /ws/party` (and `/ws?party=`), private `/internal/owns?party=`, private `/internal/adopt?party=`, retired-code routing aliases, `fly-replay` affinity, periodic sibling revival tie-break (lower Machine ID wins), graceful drain handoff, 30 s unjoined party TTL, Ping-immune hello deadlines (also fixed in `chan.rs`), hashed party-code logs, and IPv4 `/32` + IPv6 `/64` fail-closed rate limiters with shared-NAT-safe zero-oracle auth throttling. |
 | E2E Test Suite | `crates/relay/tests/party_e2e.rs` | 9 real TCP/WebSocket E2E tests covering lifecycle, kick + rotation, retired-code alias offline reclaim & kicked hijack blocking (H1), unjoined TTL & WS revival create-budget charging (H2), Ping-only hello deadline & 16 un-welcomed cap (H3), HTTP & WS cold revival, forged proof rejection, two-relay `DevProxy` `fly-replay` + drain handoff + revival tie-break, hidden-tab idle disconnect + silent auto-rejoin, cap 8, malformed frames, and shared-NAT zero-oracle rate limits. |
 
 ### Versioning Note
 - `PROTO_VERSION` (room protocol) remains unchanged at `4` because `ClientMsg`, `ServerMsg`, and `RoomCore` are 100% untouched.
-- Party wire messages carry `PARTY_PROTO_VERSION = 1` and `PARTY_HANDOFF_VERSION = 1` (`SPPH` magic). Per `hub-spec.md` §7 ("Version numbers are assigned by the PM when each unit lands"), the PM assigns any release-level version bump at merge/deploy time.
+- Party wire messages carry `PARTY_PROTO_VERSION = 1` and `PARTY_HANDOFF_VERSION = 1` (`ARPH` magic). Per `hub-spec.md` §7 ("Version numbers are assigned by the PM when each unit lands"), the PM assigns any release-level version bump at merge/deploy time.
 
 ### Dependency Licenses (AGENTS Rule 10)
 | Crate | Version | License | Usage in `proto` |
@@ -37,7 +37,7 @@
 ### 2.2 Storage-Free Party Code Derivation (`blake3` + `subtle`)
 - **Code derivation (M3: 13 Crockford chars = 65 uniform bits):**
   ```text
-  digest = blake3::derive_key("runebreak party code v1", secret[0..16])
+  digest = blake3::derive_key("artificers party code v1", secret[0..16])
   code[i] = CROCKFORD[digest[i] & 0x1F]   for i in 0..13
   ```
   - Produces 13 Crockford base32 characters = **65 uniform bits** (zero modulo bias because `256` is a multiple of `32`).
@@ -53,7 +53,7 @@
   1. Target member is removed from `members` (immediately invalidating their `MemberToken`).
   2. Target's socket receives `PartyServerMsg::Kicked` and is closed immediately (never receives `CodeRotated`).
   3. `PartyCore` rotates `secret = PartySecret(fresh)` and `code = derive_party_code(&new_secret)`.
-  4. `PartyCore` retains `old_code` in `retired_codes` (FIFO ring capped at `MAX_RETIRED_CODES = 8`, persisted across `SPPH` drain handoff) and emits `PartyOut::CodeRotated { old_code, new_code, evicted_code }`.
+  4. `PartyCore` retains `old_code` in `retired_codes` (FIFO ring capped at `MAX_RETIRED_CODES = 8`, persisted across `ARPH` drain handoff) and emits `PartyOut::CodeRotated { old_code, new_code, evicted_code }`.
   5. The relay keeps `old_code` in `Parties.map` as a retired alias (`is_alias = true`, not double-counted in `count()`) so `/internal/owns?party=<old_code>` still returns `200`, preventing any sibling or kicked member from reviving `old_code` while the party is alive; `POST /api/parties/revive` on a retired alias returns `403 Forbidden`.
   6. `PartyServerMsg::CodeRotated { code, secret }` is sent **only** to remaining connected members.
   7. When an **offline non-kicked member** reconnects on a retired code with their valid `MemberToken`, `PartyCore` reclaims their slot and `Welcome` immediately delivers the rotated `new_code` and `new_secret` (which `PartySession` adopts and emits `PartyEvent::CodeRotated`).
@@ -67,8 +67,8 @@
 | Boundary | Enforcement |
 | :--- | :--- |
 | **No PII** | Parties store only ephemeral display names (`1..=16` chars), presence enums, and 6-char room codes in RAM. Zero persistence across Machine stops. |
-| **Secret, Token & Code Redaction (L2)** | `PartySecret` and `MemberToken` implement custom `Debug` outputting `[REDACTED]`. `POST /api/parties` sets `Cache-Control: no-store`. Relay logs NEVER print secrets, tokens, player names, or clear invite codes — party logs print only `party_code_log_id(code)` (8-hex non-reversible `blake3::derive_key("runebreak party log id v1", code)`). |
-| **Private 6PN Handoff** | `/internal/owns?party=` and `/internal/adopt?party=` are mounted **only** on the private `fly-local-6pn:8081` listener (`MAX_PARTY_ADOPT_BODY = 64 KiB`). Exported handoff bytes (tokens, secret, retired codes) are never logged or exposed publicly. `PartyCore::import` validates magic (`SPPH`), versions, constant-time `verify_party_secret`, retired codes (≤ 8, valid 13-char Crockford, unique, ≠ current), member cap, distinct non-zero `MemberId`s, valid names, valid leader, and valid room codes. |
+| **Secret, Token & Code Redaction (L2)** | `PartySecret` and `MemberToken` implement custom `Debug` outputting `[REDACTED]`. `POST /api/parties` sets `Cache-Control: no-store`. Relay logs NEVER print secrets, tokens, player names, or clear invite codes — party logs print only `party_code_log_id(code)` (8-hex non-reversible `blake3::derive_key("artificers party log id v1", code)`). |
+| **Private 6PN Handoff** | `/internal/owns?party=` and `/internal/adopt?party=` are mounted **only** on the private `fly-local-6pn:8081` listener (`MAX_PARTY_ADOPT_BODY = 64 KiB`). Exported handoff bytes (tokens, secret, retired codes) are never logged or exposed publicly. `PartyCore::import` validates magic (`ARPH`), versions, constant-time `verify_party_secret`, retired codes (≤ 8, valid 13-char Crockford, unique, ≠ current), member cap, distinct non-zero `MemberId`s, valid names, valid leader, and valid room codes. |
 | **Untrusted Client Frames** | `decode_party_client` enforces `PARTY_MAX_MSG = 4 KiB` before deserialization; Axum caps WS upgrade frame/message size to `16 KiB` so `PartyCore` returns `TooLarge` cleanly on slightly oversized frames while rejecting huge frames pre-allocation. `unsafe_code = "forbid"` in `proto` and `relay`. |
 | **Un-welcomed Socket Hardening (H3, R1)** | Both `PartySocketEnds` (`parties.rs`) and `SocketEnds` (`chan.rs`) set `heard = true` ONLY on WebSocket Binary/Text data frames (never Ping/Pong), closing idle sockets at the 10 s hello deadline. `PartyHost` independently enforces a 10 s un-welcomed timeout and a cap of `MAX_UNWELCOMED_CONNS = 16` simultaneous un-welcomed connections per party, evicting/closing the oldest un-welcomed socket on arrival so squatters cannot block real members. |
 | **Display Name & Room Code Validation (L5)** | `valid_party_name`: `1..=16` Unicode scalar values, `<= 64` UTF-8 bytes, non-whitespace-only, rejects `char::is_control`, Unicode BiDi controls, zero-width characters (`U+200B..200F`, `U+2060..206F`, `U+FEFF`, `U+00AD`, `U+034F`, `U+061C`), Hangul/Khmer invisible fillers, and Unicode tag characters. `AnnounceActivity`/`ClearActivity` enforce 6-char Crockford room codes. |
@@ -87,7 +87,7 @@
 - **Targeted `Party-1` suites:**
   - `cargo nextest run -p proto -p net -p relay` → **136/136 passed** (1 skipped: pre-existing ignored network test), including all `proto::party` unit/fuzz/regression tests, `net::party` loopback tests, all `relay::e2e` room tests, and all 9 real-socket `relay::party_e2e` tests (incl. H1 retired-code alias, H2 unjoined TTL + WS revival create budget, H3 Ping-only hello deadline + 16 un-welcomed cap, and L3 shared-NAT zero-oracle auth throttle).
   - `cargo test -p net --features wss` → **40/40 passed** (1 ignored).
-- **Headless CI gate (`CI_HEADLESS=1 RUNEBREAK_NO_AUDIO=1 scripts/ci.sh`):**
+- **Headless CI gate (`CI_HEADLESS=1 ARTIFICERS_NO_AUDIO=1 scripts/ci.sh`):**
   - Headless tests: **497/497 passed** (2 skipped).
   - `net --features wss`: **40/40 passed** (1 skipped).
   - `harness --features online -E 'binary(join_e2e)'`: **3/3 passed**.

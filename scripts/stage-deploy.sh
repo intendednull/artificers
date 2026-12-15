@@ -3,7 +3,7 @@
 # Never contacts Fly.
 #
 #   scripts/stage-deploy.sh --stage-only   static relay + release web build into deploy/stage/
-#   scripts/stage-deploy.sh                ... then docker build (image brimstroke-relay:local)
+#   scripts/stage-deploy.sh                ... then docker build (image artificers-relay:local)
 #   scripts/stage-deploy.sh --smoke        ... then docker run it and check it end to end:
 #                                          /healthz, page + wasm content types and brotli, two
 #                                          WsNative clients play a match through the container,
@@ -14,7 +14,7 @@
 #
 # Env: CI_JOBS (cargo jobs, default 4), SMOKE_PORT (host port, default 18480),
 #      STAGE_REUSE_WEB=1 (keep an existing $tgt/web-release instead of rebuilding it),
-#      CARGO_TARGET_DIR (build outside the checkout, e.g. ~/.cache/spellpaint-target/deploy).
+#      CARGO_TARGET_DIR (build outside the checkout, e.g. ~/.cache/artificers-target/deploy).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ -z ${IN_NIX_SHELL:-} ]] || ! command -v trunk >/dev/null; then
@@ -24,7 +24,7 @@ fi
 mode=${1:-build}
 case $mode in --stage-only|build|--smoke) ;; *) sed -n '2,17p' "$0"; exit 2 ;; esac
 jobs=${CI_JOBS:-4}
-image=brimstroke-relay:local
+image=artificers-relay:local
 stage=deploy/stage
 tgt=${CARGO_TARGET_DIR:-target}
 web=$tgt/web-release
@@ -69,7 +69,7 @@ echo "image: $image $(docker image ls "$image" --format "{{.Size}}") (compressed
 
 # --- smoke: run it like a Fly Machine (256 MB, 1 shared CPU) -----------------------------------
 port=${SMOKE_PORT:-18480}
-name=brimstroke-smoke-$$
+name=artificers-smoke-$$
 docker run -d --rm --name "$name" --memory 256m --cpus 1 -p "127.0.0.1:$port:8080" "$image" >/dev/null
 trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
 base=http://127.0.0.1:$port

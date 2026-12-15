@@ -127,11 +127,18 @@ pub const BATCH_TICKS: usize = 4;
 /// Upper bound on ticks one rollback replay may run, so a broken sim cannot hang a client.
 const REPLAY_TICK_CAP: u32 = 1 << 22;
 
+/// Open sessions have no match end. Keep the full replay ring's checkpoints, plus
+/// the two resubmitted on reconnect. Ordinary Live Trial retains its complete trail.
+pub const OPEN_HASH_HISTORY: usize =
+    crate::LIVE_LOG_RING_TICKS.div_ceil(LIVE_HASH_INTERVAL_TICKS) as usize + 2;
+
 /// A log protocol violation. The client should drop the connection and reload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LockstepError {
     /// `seq` is not the next expected sequence number (a gap; duplicates are ignored).
     Gap { expected: Seq, got: Seq },
+    /// Correct sequence number but the bundle would replay or skip simulation ticks.
+    BundleTick { expected: u32, got: u32 },
     /// A second `Start` entry.
     DuplicateStart,
 }
@@ -491,6 +498,9 @@ pub struct Lockstep<S> {
     released: usize,
     /// How many of `d.live_hashes` were released to the outbox.
     released_live: usize,
+    /// Expected start tick of the next queued open-session bundle. Independent of
+    /// the playback cursor, including while processing a partial bundle or log page.
+    next_open_tick: Option<u32>,
     /// Pending donor snapshot capture `(transfer_id, target_tick)`.
     pending_donation: Option<(u32, u32)>,
     /// Captured sim clone ready for the donor's `Session` to compress and stream.
@@ -514,6 +524,7 @@ impl<S: LockstepSim> Lockstep<S> {
     }
 
     fn with_base_seq(sim: S, base_seq: Seq, local: Vec<SeatId>) -> Lockstep<S> {
+        let next_open_tick = sim.is_open_sandbox().then(|| sim.tick_count());
         Lockstep {
             d: Driver {
                 sim,
@@ -537,6 +548,7 @@ impl<S: LockstepSim> Lockstep<S> {
             outbox: Vec::new(),
             released: 0,
             released_live: 0,
+            next_open_tick,
             pending_donation: None,
             ready_donation: None,
             desync: None,
@@ -611,6 +623,16 @@ impl<S: LockstepSim> Lockstep<S> {
         }
         if matches!(entry, LogEntry::Start(_) | LogEntry::OpenStart { .. }) {
             return Err(LockstepError::DuplicateStart);
+        }
+        if let (Some(expected), LogEntry::Bundle { first_tick, .. }) = (self.next_open_tick, &entry)
+        {
+            if *first_tick != expected {
+                return Err(LockstepError::BundleTick {
+                    expected,
+                    got: *first_tick,
+                });
+            }
+            self.next_open_tick = Some(expected.saturating_add(BUNDLE_TICKS));
         }
         self.log.push(entry);
         if self.spec.is_some() {
@@ -878,6 +900,11 @@ impl<S: LockstepSim> Lockstep<S> {
                     .push(ClientMsg::LiveHash(self.d.live_hashes[self.released_live]));
                 self.released_live += 1;
             }
+            if self.d.sim.is_open_sandbox() && self.released_live > OPEN_HASH_HISTORY {
+                let old = self.released_live - OPEN_HASH_HISTORY;
+                self.d.live_hashes.drain(..old);
+                self.released_live -= old;
+            }
             // Keep long-running live / open-session logs bounded on the client too.
             if self.d.cursor >= 256 {
                 let n = self.d.cursor;
@@ -922,6 +949,12 @@ impl<S: LockstepSim> Lockstep<S> {
     /// the canonical state. Queued `TurnHash`es / `LiveHash`es are kept (they are canonical) and
     /// recent ones are queued again.
     pub fn resync(&mut self) {
+        if self.d.sim.is_open_sandbox() {
+            // A transfer belongs to a single connection. Its id may be reused on
+            // the next owner after a handoff.
+            self.pending_donation = None;
+            self.ready_donation = None;
+        }
         self.batch.clear();
         self.batch_key = None;
         for b in &mut self.live_batches {
@@ -965,7 +998,8 @@ impl<S: LockstepSim> Lockstep<S> {
         &self.d.hashes[..self.released.min(self.d.hashes.len())]
     }
 
-    /// The confirmed live state hashes (every 120 ticks), in order.
+    /// Confirmed live checkpoints, in order. Open sessions retain the latest
+    /// [`OPEN_HASH_HISTORY`] reports. Live Trial retains every report.
     pub fn live_hash_trail(&self) -> &[LiveHash] {
         &self.d.live_hashes[..self.released_live.min(self.d.live_hashes.len())]
     }

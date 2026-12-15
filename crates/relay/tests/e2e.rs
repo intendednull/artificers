@@ -45,7 +45,7 @@ fn static_dir() -> std::path::PathBuf {
     std::fs::create_dir_all(&d).unwrap();
     std::fs::write(
         d.join("index.html"),
-        "<!doctype html><title>brimstroke</title>",
+        "<!doctype html><title>artificers</title>",
     )
     .unwrap();
     std::fs::write(d.join("client-0123456789abcdef.js"), "plain js").unwrap();
@@ -575,7 +575,7 @@ fn static_files_are_served_safely() {
     let relay = start(&rt, "m-static", Siblings::None);
     let (status, head, body) = http(relay.addr, "GET", "/", "");
     assert_eq!(status, 200);
-    assert!(String::from_utf8_lossy(&body).contains("brimstroke"));
+    assert!(String::from_utf8_lossy(&body).contains("artificers"));
     assert!(
         head.to_ascii_lowercase()
             .contains("cache-control: no-cache")
@@ -762,12 +762,13 @@ fn sigterm_hands_off_running_match_to_sibling_and_converges() {
     let log_a = std::fs::read_to_string(dir.join("relay-m-a.log")).unwrap();
     let log_b = std::fs::read_to_string(dir.join("relay-m-b.log")).unwrap();
     assert!(
-        log_a.contains(&format!("room={code} outcome=handed_off")),
-        "missing handed_off log on A:\n{log_a}"
+        log_a.contains("outcome=handed_off"),
+        "missing handoff event"
     );
+    assert!(log_b.contains("outcome=adopted"), "missing adoption event");
     assert!(
-        log_b.contains(&format!("room={code} outcome=adopted")),
-        "missing adopted log on B:\n{log_b}"
+        !log_a.contains(&code) && !log_b.contains(&code),
+        "room address in handoff logs"
     );
     for tok in &tokens {
         assert!(!log_a.contains(tok), "relay A log leaked seat token!");
@@ -883,7 +884,7 @@ fn handoff_refused_falls_back_to_local_completion() {
     let d = start(&rt, "m-d", Siblings::None);
 
     // `/internal/adopt` MUST NOT be served on the public listener.
-    let (pub_status, _, _) = http_post_bytes(d.addr, "/internal/adopt?room=ABC234", b"SPHO");
+    let (pub_status, _, _) = http_post_bytes(d.addr, "/internal/adopt?room=ABC234", b"ARHO");
     assert!(
         pub_status == 404 || pub_status == 405,
         "public listener must not serve /internal/adopt: {pub_status}"

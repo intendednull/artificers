@@ -3,3 +3,6 @@
 # WebSocket upgrade request used by the Party-1 relay tests; a public test constant, not a secret.
 4de9fe688cba45fb4480710f2580ebc988b792d8:crates/relay/tests/party_e2e.rs:generic-api-key:1242
 cd4ed4073f530fae9f25c1dd6c9f9e7bb50c09e6:crates/relay/tests/party_e2e.rs:generic-api-key:1003
+# This assertion checks the public localStorage name for keyboard shortcuts.
+# Its literal matches ui::keys::STORAGE_KEY in crates/ui/src/keys.rs.
+a8c3c3335f34a17b40ec5e048f43b75ec2a2259b:crates/client/src/shell.rs:generic-api-key:742

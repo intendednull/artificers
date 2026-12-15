@@ -12,16 +12,14 @@ Operator (via the Concierge and the lead, 2026-12-12):
    Spellforge).
 2. **Five standard spell slots and two Ultimate slots** (was four wands), plus the Swift utility.
 3. **Ultimate slots get improved modifiers and exclusive effects** that standard slots cannot use.
-4. **This lands before `Prof-1`**, so saved spellbooks and `.runebreak` files are born 5+2.
+4. **This lands before `Prof-1`**, so saved spellbooks and `.artificers` files are born 5+2.
 
-5. **The title is Runebreak** (`runebreak.fly.dev`). The rename from Brimstroke lands with
-   SB-0..SB-3; the names are in §12.
+5. **Artificers** is the current game title. Section 12 lists the corresponding names.
 
 Settled between Fable, Neon and the PM:
 
 - Neon's numbers (§2) are final. Cooldowns and costs are tuned for AGENTS rule 12.
-- Old `bsb1.` share codes, and every other `bs*` code, are refused with a message. There is no
-  converter (lead). One exception, `bsl1.` map codes, is read but never written (§12).
+- Earlier releases refused `bsb1.` share codes and made an import exception for maps (§12).
 - `UiQaId`s are renamed with no aliases, and the `forge` namespace becomes `craft` (PM).
 
 What has to be frozen before `Prof-1` is only the **shape**: 5+2 slots, one versioned spellbook
@@ -174,7 +172,7 @@ pub fn spellbook_bytes(book: &Spellbook) -> Vec<u8>;
 pub fn spellbook_from_bytes(bytes: &[u8], tables: &Tables) -> Result<Spellbook, SpellbookCodeError>;
 ```
 
-- **Share code:** `rbb2.` + lowercase hex of those bytes (about 150 characters), parsed as today
+- **Share code:** `arb2.` + lowercase hex of those bytes (about 150 characters), parsed as today
   (whitespace ignored, hex case-insensitive). A `bsb1.` code returns `err.import.old_spellbook`.
   The unused base64 spellbook functions are deleted, and tech §3.6 is corrected to match.
 - **Everything stored uses the same bytes:** a profile `Item` of kind Spellbook (profiles-spec §1),
@@ -202,7 +200,7 @@ pub fn spellbook_from_bytes(bytes: &[u8], tables: &Tables) -> Result<Spellbook, 
 - **Observation v3:** `wands` → `spells`, seven rows; `"ult": true` on the two Ultimates;
   `wizards` → `artificers`; the action is `cast {slot, aim_deg, power, retreat}`. Slot numbering in
   the JSON keeps today's base.
-- **`brief` budget (≤ 800 tokens).** Measured with `sp observe --detail brief` on a duel (existing
+- **`brief` budget (≤ 800 tokens).** Measured with `artificers-cli observe --detail brief` on a duel (existing
   debug binary): 455–567 tokens, of which the four spell rows are 190 (about 48 each) and each
   Artificer row about 77. Seven full rows would add about 143. Rule: at `brief`, a spell that is
   not ready this turn is sent as `{slot, delivery, cd}` only (about 12 tokens); ready spells send
@@ -270,11 +268,11 @@ pub fn spellbook_from_bytes(bytes: &[u8], tables: &Tables) -> Result<Spellbook, 
 1. **Pass A: Rust identifiers and comments only.** `Wand*` → `Spell*`, `wand_cooldown` →
    `spell_cooldown`, `WAND_MAX_*` → `SPELL_MAX_*`, `Wizard`, `WizardId`, `WizardView`,
    `MAX_WIZARDS`, `wizards_per_seat`, `active_wizard` → `Artificer…`. About 2 400 occurrences in
-   `crates/`. **Gate:** `sp hash-trail` output and `sp replay verify` over the whole corpus are
+   `crates/`. **Gate:** `artificers-cli hash-trail` output and `artificers-cli replay verify` over the whole corpus are
    identical before and after. Postcard is positional, so a rename cannot change bytes; the gate
    proves nothing else changed.
 2. **Pass B: surfaces where a name is data,** done with the version bumps: RON (`Wand(` →
-   `Spell(`, `wands:` → `spells:` and `ultimates:`), observation and action JSON, `sp` flags and
+   `Spell(`, `wands:` → `spells:` and `ultimates:`), observation and action JSON, `artificers-cli` flags and
    output, the ids of §7, UI suites, all UI copy, audio and sfx keys containing the old words.
 3. **Docs:** `AGENTS.md` and `docs/status.md` (PM); `docs/tech-architecture.md` and
    `docs/handoff/profiles-spec.md` (Fable); `docs/creative-design.md`,
@@ -300,10 +298,10 @@ Then `content/frozen_ids.ron` (the contract commit of `Prof-1`'s pure part), the
 ## 10. Done when
 
 - `scripts/ci.sh` green on every crate, including the random-book test and the `brief` budget test.
-- `sp replay verify` passes on the re-recorded corpus; a headless Tactical vs Tactical match per
+- `artificers-cli replay verify` passes on the re-recorded corpus; a headless Tactical vs Tactical match per
   starter book pair completes with every invariant holding and at least one Ultimate cast per seat.
 - Each starter book validates with the totals of §3, and its Ultimates open on cooldown 1.
-- A `rbb2.` code round-trips; a `bsb1.` code and a code with an `ultimate_only` module in a
+- An `arb2.` code round-trips; a `bsb1.` code and a code with an `ultimate_only` module in a
   standard slot are refused with their ids.
 - Desktop and `CompactTouch` suites pass with the new ids, and no id containing `wand`, `wizard`
   or `forge` remains in the registry.
@@ -315,34 +313,33 @@ Then `content/frozen_ids.ron` (the contract commit of `Prof-1`'s pure part), the
 - The three content points listed under the module table in §3.
 - Peak body count for the worst legal Ultimate. The random-book test measures it.
 
-## 12. Runebreak names
+## 12. Artificers names
 
-Operator, 2026-12-12: the title is **Runebreak**. One rule: a name that reaches a player's disk,
-clipboard or a stored object is fixed before it first persists and never changes afterwards.
-Crate, folder and repo-internal names stay title-neutral, as do `SIM_VERSION`, `PROTO_VERSION`,
-replays (`.sprp`), the handoff header (`SPHO`) and the skin PNG chunk (`spSk`).
+The table uses the current project namespace. The original 5+2 contract predates this rename.
+Check the format validators in `crates/content` before assuming an earlier file can be imported.
 
 | Thing | Name | Fixed before |
 | :--- | :--- | :--- |
-| Spellbook share code | `rbb2.` + hex (digit = `SPELLBOOK_FORMAT`) | SB-1 |
-| Skin share code | `rbs2.` + hex (digit = `SKIN_FORMAT`) | `Codec-1` |
-| Map share code | `rbl1.` + hex (digit = `LEVEL_FORMAT`) | `Codec-1` |
-| P2P invite and answer codes | `rbp1-invite-…`, `rbp1-answer-…` | SB-3 (they are ephemeral) |
-| Profile and bundle container magic | `RBPF` | `Prof-1` |
-| Profile and bundle file extension | `.runebreak` | `Prof-1` |
-| Browser storage | `localStorage` keys `runebreak.seat.v1`, `runebreak.device.v1`, `runebreak.sync.v1`; IndexedDB database `runebreak` | `Prof-1` |
-| Sync key prefix | `rbk1-` | `Prof-2` |
-| Cloud object id hash domain | `"runebreak-profile-v1"` | `Prof-2` |
-| Test bridge and DOM ids | `window.__runebreak_ui`, `#runebreak-kb-bar` | Pass B (not player data) |
+| Spellbook share code | `arb2.` for the book, `arb3.` for a book with icon artwork | SB-1 |
+| Item icon | `ari1.` | Anvil |
+| Replay | `ARRP`, `.artreplay` or `arrp1.` | Replay-2 |
+| Skin share code | `ars2.` + hex (digit = `SKIN_FORMAT`) | `Codec-1` |
+| Map share code | `arl1.` + hex (digit = `LEVEL_FORMAT`) | `Codec-1` |
+| P2P invite and answer codes | `arp1-invite-…`, `arp1-answer-…` | SB-3 (they are ephemeral) |
+| Profile and bundle container magic | `ARPF` | `Prof-1` |
+| Profile and bundle file extension | `.artificers` | `Prof-1` |
+| Browser storage | `localStorage` keys `artificers.seat.v1`, `artificers.device.v1`, `artificers.sync.v1`; IndexedDB database `artificers` | `Prof-1` |
+| Sync key prefix | `ark1-` | `Prof-2` |
+| Cloud object id hash domain | `"artificers-profile-v1"` | `Prof-2` |
+| Test bridge and DOM ids | `window.__artificers_ui`, `#artificers-kb-bar` | Pass B (not player data) |
 
-- **The prefix family** is `rb` + a kind letter + the codec's format number. Every `bs*` code
-  (`bsb1.`, `bss1.`, `bsp1-`) is refused with the old-code message; none is converted.
-- **`bsl1.` map codes are the one exception: read, never written** (Fable, 2026-12-14). The live
-  game exported `bsl1.` until World Canvas moved to `rbl1.`, so players hold codes that a refusal
-  would turn away. A `bsl1.` payload holds the same things as a level (name, grid, spawns, theme,
+- **The prefix family** uses `ar`, a kind identifier and the codec's format number.
+- **Historical map import decision** (Fable, 2026-12-14). An earlier build accepted `bsl1.`
+  for import after World Canvas had changed its export prefix. This protected maps that
+  players had already saved. A `bsl1.` payload holds the same things as a level (name, grid, spawns, theme,
   gravity, wind), so it converts without loss, which a `bsb1.` spellbook cannot. Rules:
-  - Every export writes `rbl1.`. No build writes `bsl1.` again.
-  - An import accepts either prefix. Both must pass the same check **before the draft changes**:
+  - Artificers exports `arl1.`. The reader determines which earlier formats are supported.
+  - Every accepted format must pass the same checks **before the draft changes**:
     the text is within a length cap, the map size is one the game loads (`validate_map_dimensions`),
     every material exists in this build's tables, and there are at most 6 spawns, all inside the
     map. A `bsl1.` run of length 0, or two runs in a row of one material, is refused. The play
@@ -352,11 +349,8 @@ replays (`.sprp`), the handoff header (`SPHO`) and the skin PNG chunk (`spSk`).
     are removed, the first 32 characters are kept, and an empty result becomes "Untitled Map".
   - A map that World Canvas reports as saved is one the profile store can encode. Save refuses,
     with a message, a draft that `LevelData::to_blob` rejects.
-- **The origin changes with the title.** Browser storage belongs to the origin, so `Prof-1` ships
-  only on `runebreak.fly.dev`, after the old origin redirects (profiles-spec §0, decision 3). The
-  only thing lost at the switch is a stored seat for rejoining a match in progress.
-- These names land in SB-0 (Rust identifiers and constants) and SB-3 (storage keys, bridge, DOM
-  ids, copy).
+- Browser storage is tied to the origin. A change of host does not transfer a guest's saved
+  creations, device settings or active session. See [Profiles](profiles-spec.md) §0.
 
 ## 13. Crafted items (direction; ships later as an additive unit)
 
@@ -403,7 +397,7 @@ Spellcraft the Artificer hammers the current item on an anvil.
 - **Rune effects and the anvil scene store nothing.** They are computed on the client from the
   slot's runes.
 - **One decoder rule, to state in `SB-1`:** `spellbook_from_bytes` accepts every earlier format
-  it can up-convert without loss, so `rbb2.` codes keep working when painted books arrive.
+  it can up-convert without loss, so `arb2.` codes keep working when painted books arrive.
 
 Unit (later): the wrapper format, template sprites, the painter and anvil scene, dock icons, the
 looks blob in a room, gallery thumbnails.

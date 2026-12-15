@@ -9,7 +9,7 @@ caps. Status: **approved by the operator, nothing built.**
 | :--- | :--- |
 | Replays are a core player feature: a local library, a viewer with scrubbing, sharing | operator |
 | A replay plays only on the sim that recorded it. Now: exact-version playback, with the match summary, cast log and builds viewable forever. Once replays ship, sim changes are batched into releases. An archive of old client builds on a separate origin is deferred to 1.0 | lead |
-| A replay file is its own type, `.rbreplay` with magic `RBRP`, not a flag on the profile container | lead |
+| A replay file is its own type, `.artreplay` with magic `ARRP`, not a flag on the profile container | lead |
 | Highlights are timestamp links first (`#r=<id>&t=<tick>`); desktop video clips are an optional second version; no trimmed replay snippets | lead |
 | Any Artificer's build can be inspected in a match, and saved with a "Saved from <name>" credit | operator, Neon |
 | Per-cast numbers on sim events ride the Lives track (`SIM_VERSION` 14) | PM |
@@ -61,7 +61,7 @@ canonical log and the state hashes. The log is an enum from the start (Turn-Base
 
 | Offset | Size | Field |
 | :--- | :--- | :--- |
-| 0 | 4 | magic `RBRP` |
+| 0 | 4 | magic `ARRP` |
 | 4 | 2 | `format: u16` = 1 |
 | 6 | 2 | `flags: u16` = 0 |
 | 8 | 4 | `body_len: u32` |
@@ -140,7 +140,7 @@ of the same kind as the profile's (profiles-spec §3) covers this decoder.
 ## 8. Library
 
 - **Device-local and outside the profile:** an object store `replays` in the IndexedDB database
-  `runebreak`. Replays are not creations; keeping them out preserves the 4 MiB profile cap.
+  `artificers`. Replays are not creations; keeping them out preserves the 4 MiB profile cap.
   There is no cloud sync of the library.
 - Each client records its own copy at match end, in relay, P2P and local matches alike.
 - **Caps (Neon):** a ring of the last 5 matches, plus starred replays up to 100 or 64 MiB,
@@ -153,7 +153,7 @@ of the same kind as the profile's (profiles-spec §3) covers this decoder.
 - **Short link:** `https://<origin>/#r=<id>&t=<tick>`. Same id scheme, storage, limits, expiry and
   security review as `#s=` (profiles-spec §10.3); `POST /api/share` accepts a replay container
   beside a bundle and applies §5. The `t` stays in the fragment.
-- **File:** `.rbreplay`, through the share sheet or a download.
+- **File:** `.artreplay`, through the share sheet or a download.
 
 ## 10. Sim version
 
@@ -191,7 +191,7 @@ A replay is tied to `sim_id` (sim version and content hash).
 | :--- | :--- | :--- |
 | **Inspect-1** | inspect card, cast log (model, HUD, Post-Match), save hooks, §3 tests | 1 week |
 | **Replay-1** | record to the library ring, viewer, indexing pass, keyframe seek, moment index, version fallback | 2 weeks |
-| **Replay-2** | `.rbreplay` export and import, §5 validation, fuzz | 1 week |
+| **Replay-2** | `.artreplay` export and import, §5 validation, fuzz | 1 week |
 | **Replay-3** | short links through `/api/share`, with `Share-3` and its review | 3 days |
 | **Replay-4** | desktop video clips | 1 week, optional |
 

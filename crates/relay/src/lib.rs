@@ -362,21 +362,16 @@ async fn healthz(State(app): State<Arc<App>>) -> String {
     )
 }
 
-fn format_join_log(
-    machine: &str,
-    room: Option<&str>,
-    outcome: &str,
-    via_replay: bool,
-    target: Option<&str>,
-) -> String {
-    let room = room.unwrap_or("-");
+// A Lab or Practice code can be used to join a party's open session.
+// Log the routing outcome without the address, even at creation time.
+fn format_join_log(machine: &str, outcome: &str, via_replay: bool, target: Option<&str>) -> String {
     match target {
-        Some(t) => format!(
-            "relay: join machine={machine} room={room} outcome={outcome} target={t} (fly-replay)"
-        ),
+        Some(t) => {
+            format!("relay: join machine={machine} outcome={outcome} target={t} (fly-replay)")
+        }
         None => {
             let via = if via_replay { "fly-replay" } else { "direct" };
-            format!("relay: join machine={machine} room={room} outcome={outcome} via={via}")
+            format!("relay: join machine={machine} outcome={outcome} via={via}")
         }
     }
 }
@@ -399,7 +394,7 @@ async fn create_room(State(app): State<Arc<App>>, headers: HeaderMap) -> Respons
             continue;
         }
         if app.rooms.create(&code) {
-            println!("relay: room machine={} room={code} created", app.machine_id);
+            println!("relay: room machine={} created", app.machine_id);
             let mut res = (StatusCode::CREATED, format!("{{\"room\":\"{code}\"}}")).into_response();
             res.headers_mut().insert(
                 header::CONTENT_TYPE,
@@ -439,13 +434,7 @@ async fn ws(
         {
             println!(
                 "{}",
-                format_join_log(
-                    &app.machine_id,
-                    Some(code.as_str()),
-                    "replayed",
-                    false,
-                    Some(owner.as_str()),
-                )
+                format_join_log(&app.machine_id, "replayed", false, Some(owner.as_str()),)
             );
             return replay(&format!("instance={owner}"));
         }
@@ -459,12 +448,11 @@ async fn ws(
     upgrade.on_upgrade(move |mut socket| async move {
         match code.as_deref().and_then(|c| rooms.join(c)) {
             Some(ends) => {
-                let room = code.as_deref();
                 ends.run_with_hook(socket, |msg| match msg {
                     ServerMsg::Welcome { .. } => {
                         println!(
                             "{}",
-                            format_join_log(&machine_id, room, "welcomed", replayed, None)
+                            format_join_log(&machine_id, "welcomed", replayed, None)
                         );
                     }
                     ServerMsg::Error {
@@ -472,15 +460,12 @@ async fn ws(
                     } => {
                         println!(
                             "{}",
-                            format_join_log(&machine_id, room, "not_found", replayed, None)
+                            format_join_log(&machine_id, "not_found", replayed, None)
                         );
                     }
                     ServerMsg::Error { code: err } => {
                         let outcome = format!("refused({err:?})");
-                        println!(
-                            "{}",
-                            format_join_log(&machine_id, room, &outcome, replayed, None)
-                        );
+                        println!("{}", format_join_log(&machine_id, &outcome, replayed, None));
                     }
                     _ => {}
                 })
@@ -489,7 +474,7 @@ async fn ws(
             None => {
                 println!(
                     "{}",
-                    format_join_log(&machine_id, code.as_deref(), "not_found", replayed, None)
+                    format_join_log(&machine_id, "not_found", replayed, None)
                 );
                 let msg = encode(&ServerMsg::Error {
                     code: ErrorCode::RoomNotFound,
@@ -1029,14 +1014,14 @@ async fn adopt(State(app): State<Arc<App>>, uri: Uri, body: Bytes) -> Response {
     };
     if app.rooms.draining() {
         println!(
-            "relay: handoff machine={} room={code} outcome=refused(draining)",
+            "relay: handoff machine={} outcome=refused(draining)",
             app.machine_id
         );
         return (StatusCode::SERVICE_UNAVAILABLE, "draining").into_response();
     }
     if app.rooms.count() >= app.max_rooms {
         println!(
-            "relay: handoff machine={} room={code} outcome=refused(capacity)",
+            "relay: handoff machine={} outcome=refused(capacity)",
             app.machine_id
         );
         return (StatusCode::SERVICE_UNAVAILABLE, "at capacity").into_response();
@@ -1047,14 +1032,14 @@ async fn adopt(State(app): State<Arc<App>>, uri: Uri, body: Bytes) -> Response {
         Ok(r) => r,
         Err(ImportError::VersionMismatch) => {
             println!(
-                "relay: handoff machine={} room={code} outcome=refused(version)",
+                "relay: handoff machine={} outcome=refused(version)",
                 app.machine_id
             );
             return (StatusCode::UNPROCESSABLE_ENTITY, "version mismatch").into_response();
         }
         Err(ImportError::Malformed) => {
             println!(
-                "relay: handoff machine={} room={code} outcome=refused(malformed)",
+                "relay: handoff machine={} outcome=refused(malformed)",
                 app.machine_id
             );
             return (StatusCode::BAD_REQUEST, "malformed").into_response();
@@ -1062,29 +1047,26 @@ async fn adopt(State(app): State<Arc<App>>, uri: Uri, body: Bytes) -> Response {
     };
     match app.rooms.adopt(&code, room, app.max_rooms) {
         Ok(()) => {
-            println!(
-                "relay: handoff machine={} room={code} outcome=adopted",
-                app.machine_id
-            );
+            println!("relay: handoff machine={} outcome=adopted", app.machine_id);
             (StatusCode::OK, app.machine_id.clone()).into_response()
         }
         Err(AdoptRefuse::Draining) => {
             println!(
-                "relay: handoff machine={} room={code} outcome=refused(draining)",
+                "relay: handoff machine={} outcome=refused(draining)",
                 app.machine_id
             );
             (StatusCode::SERVICE_UNAVAILABLE, "draining").into_response()
         }
         Err(AdoptRefuse::AtCapacity) => {
             println!(
-                "relay: handoff machine={} room={code} outcome=refused(capacity)",
+                "relay: handoff machine={} outcome=refused(capacity)",
                 app.machine_id
             );
             (StatusCode::SERVICE_UNAVAILABLE, "at capacity").into_response()
         }
         Err(AdoptRefuse::AlreadyOwned) => {
             println!(
-                "relay: handoff machine={} room={code} outcome=refused(already_owned)",
+                "relay: handoff machine={} outcome=refused(already_owned)",
                 app.machine_id
             );
             (StatusCode::CONFLICT, "already owned").into_response()
@@ -1178,22 +1160,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn join_log_lines_contain_only_machine_room_and_outcome() {
+    fn join_log_lines_omit_room_addresses() {
         assert_eq!(
-            format_join_log("m-a", Some("ABC234"), "welcomed", false, None),
-            "relay: join machine=m-a room=ABC234 outcome=welcomed via=direct"
+            format_join_log("m-a", "welcomed", false, None),
+            "relay: join machine=m-a outcome=welcomed via=direct"
         );
         assert_eq!(
-            format_join_log("m-a", Some("ABC234"), "welcomed", true, None),
-            "relay: join machine=m-a room=ABC234 outcome=welcomed via=fly-replay"
+            format_join_log("m-a", "welcomed", true, None),
+            "relay: join machine=m-a outcome=welcomed via=fly-replay"
         );
         assert_eq!(
-            format_join_log("m-b", Some("ABC234"), "replayed", false, Some("m-a")),
-            "relay: join machine=m-b room=ABC234 outcome=replayed target=m-a (fly-replay)"
+            format_join_log("m-b", "replayed", false, Some("m-a")),
+            "relay: join machine=m-b outcome=replayed target=m-a (fly-replay)"
         );
         assert_eq!(
-            format_join_log("m-b", None, "not_found", false, None),
-            "relay: join machine=m-b room=- outcome=not_found via=direct"
+            format_join_log("m-b", "not_found", false, None),
+            "relay: join machine=m-b outcome=not_found via=direct"
         );
     }
 

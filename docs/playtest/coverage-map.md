@@ -2,13 +2,24 @@
 
 Living document (AGENTS rule 13). Each QA cycle widens it: move rows from **uncovered** to
 **covered**, and record which playtest findings became permanent automated regression tests.
-Owner: PM; every QA unit updates it in its report commit. State as of main `34a84e4` + QA5
-(2026-12-12), SIM_VERSION 12, PROTO_VERSION 3.
+The PM and QA contributors update this table as they add coverage. The Lab runs
+with SIM_VERSION 19 and PROTO_VERSION 6.
 
 ## 1. Automated suites (run in `scripts/ci.sh` or the walker)
 
 | Area | Covered by | Notes |
 | :--- | :--- | :--- |
+| Gold threads | `gold_threads_keep_an_open_sky_and_connect_to_the_moving_portal`, 8-frame station tests and both Lab walks | The two fungal patches and their lit joints stay outside the central opening. The moving portal always covers the end of the bronze pipe. |
+| Casting bar and Spellcraft | `narrow_names_keep_the_part_that_distinguishes_two_spells`, `focus_meter_tracks_actual_charge_and_bindings`, `walking_into_spellcraft_or_selecting_a_spell_requires_a_fresh_hover`, all 54 card metrics, C/F/G/H/K/Z | Distinct short spell names, charge and hover, untouched pointer after station entry, correct book glyphs and local icons, recipe order and safe-area targets |
+| Workshop artwork | `atlas_indices_and_interior_slices_are_stable`, `bench_is_opaque_and_highlights_stay_in_the_two_open_corners` | Center seams remain flat on stretched controls. The two illustrated corners remain outside the recipe and library. |
+| Minimum landscape window | G and the real library walk with 800×360 and 44/16/44 insets | Touch-scroll to a clipped seat without changing the roster. Verify 46 px short cards, four full rows, and the 52 px regular layout against the font metrics. |
+| Lab practice pit | `lab_layers_keep_the_sky_opaque_and_the_live_pit_clear`, `dummy_jewel_tracks_the_sprite_center_and_the_desk_has_no_printed_target`, `workshop_bullseye_stays_at_the_real_dummys_center`, Lab videos | The new cutaway hides only permanent stone. The target sits on the real dummy throughout flight, destruction and respawn. |
+| Station-only Lab | `an_idle_lab_exposes_only_stations_and_a_duel_requires_the_simulator`, Tab focus test, `assertLabHome`, A/G/H and `--hub` | Back, Escape, phone Options and Profile, Party from the Simulator and no permanent menu buttons. Quick Duel only opens inside the Simulator. |
+| Party wake-up | `frozen_ui_keeps_the_last_roster_deadline_rotation_and_revocation` and follow countdown tests | Roster bursts never hide a kick. Deliver current membership before advancing any pending launch countdown. |
+| Shared Lab and Practice | `--shared-lab`, `--long` and `--mobile`, coordinator tests and open-session simulations | Independent joins, late snapshots, shared changes during an edit, seat recovery and removal, presence, return from a match and a guarded party switch. |
+| First visit | `--welcome` desktop and touch, headless welcome tests, party walk | Name by pointer and Enter, guest fallback, withheld invitations, declined party, storage refusal, reload and the Profile editor. |
+| Local Artificer Lab | A, G, `--hub` desktop and touch, client and UI hub tests | Each station by pointer and shortcut, A/D/W, E at the Anvil, the four in-world targets and absence of menu buttons, unobstructed station artwork, thumb movement, 56-pixel targets, casting and clean Reset Lab, uninterrupted local play with no service request, the world-disabled fallback and held mouse casts in real Practice and Quick Duel. The client test drops the player and 18 consecutive dummies through the floor and casts again after respawn. |
+| Live snapshot rejection | `restore_rejects_extreme_signed_motion_and_stamp_bounds_without_arithmetic` | Rejects extreme signed velocity, aim and shape bounds through the full restore path without changing legitimate ticks. |
 | Guest map changes | Native two-peer `lobby_preview_accepts_late_uploads_and_forgets_rejections_on_room_change`, `lobby_preview_releases_terrain_and_title_when_leaving` | Same title, new layout, local document identifiers sent as pending map hashes, delayed bytes, two invalid maps over 120 polls, valid reselect, direct room switch, texture and title disposal. |
 | Protected save badge | Profile warning tests and `--profile` | A newer container prompts a reload from the title. A denied read still shows the backup reminder. A late successful write cannot clear a more recent encoding failure. |
 | Phone rune labels | Client `every_touch_rune_name_and_weight_fits_at_the_minimum_safe_width` | Shapes all 54 rune names and role/weight captions, plus four fan descriptions, with Pixelify Sans through Bevy. Checks both axes at 800×360 with 44-pixel left and right insets. |
@@ -47,7 +58,7 @@ Owner: PM; every QA unit updates it in its report commit. State as of main `34a8
 | Replay viewer | client replay_core_advances, replay_seek_is_bounded, replay_and_scorecard_discard_a_cast, replay_archived_sim18, suites F/G, scripts/replay-e2e.mjs | Canonical rollback, bounded seek, five speeds, player recipes, historical summary, local download and import |
 | Timed payloads | content ignis_fuse_keeps_counting_after_landing_and_restores_mid_wait, client wick_shrinks_without_flicker_or_leaving_the_arena | Mid-fuse snapshot, contact, release at tick 90, clipping and both timer lengths |
 | Cast guide and aim paths | sim fan_counts and every_short_rail, content complete_volley_preview, UI cast_text_counts and dock_shows_the_emitted_recipe, client aim_marks and exit_chevrons | Trigger groups, all 3,905 short orders over five test runes, live flight of 1/3/5-ray fans, edge and contact markers |
-| SIM 18 replay on newer builds | harness replay_compat | Historical RBRP bytes, old-version notice and summary, highlights and builds available without executing the log |
+| SIM 18 replay on newer builds | harness replay_compat | Historical ARRP bytes, old-version notice and summary, highlights and builds available without executing the log |
 | Shipped Spellcraft library | ui-walk --runes and --runes --mobile | Activate each real card with the pointer, check slot and material, remove it and verify the recipe, weight and wait return unchanged |
 | SIM 19 seven equal shortcuts | content starter_roles, live1_lab1, UI C/F/G, agent OBS 6, client glyph tests | Active weight, all-heavy opener, idle Apex, Clear and Undo, seven keys, art for 54 runes and legal material bindings |
 | Six-seat lobby and HUD | six_seat_phone_tags_keep_the_identity_when_names_collide, hot_seat_passes_control_between_local_humans | Skyforge Aqueducts on 844×390 and Acid Catacombs on 1280×720 with three shared human seats, two easy bots and a tactical bot |
@@ -62,19 +73,19 @@ Owner: PM; every QA unit updates it in its report commit. State as of main `34a8
 | UI model (headless) | `crates/ui` walk: suites A–F headless, UI-2 coverage, random crawler (UI-3/4/5) | |
 | Browser UI, desktop | `scripts/ui-walk.mjs` suites A–F at 1280×720 (also run at 1920×1080 for U2); real-sim Suite F | UI-2 100%, UI-8 layout, UI-10 console errors |
 | Relay rooms (browser) | `ui-walk.mjs --relay` (Suite B real relay); `--e2e` two pages: WS drop + reconnect, **page reload rejoin from localStorage** | Also run against the live Fly app after each deploy |
-| Mobile landscape (browser) | `ui-walk.mjs --mobile` at 844×390 and 800×360 (touch emulation, portrait gate, `#brimstroke-kb-bar`, hold pads, slingshot + cancel, pinch-zoom) | CompactTouch layout landed in Mob-1/2/3 |
+| Mobile landscape (browser) | `ui-walk.mjs --mobile` at 844×390 and 800×360 (touch emulation, portrait gate, `#artificers-kb-bar`, hold pads, slingshot + cancel, pinch-zoom) | CompactTouch layout landed in Mob-1/2/3 |
 | Browser QA-Driver (eyes & hands) | `scripts/qa-seat.mjs` + `scripts/qa-seat-smoke.mjs` (`--smoke`): two relay seats play end-to-end via `commands.jsonl` only (real hit-tested mouse/key/touch input, `--turn-timer Unlimited` via real clicks, `screen.png` + raw `ui.md`), desktop 1280×720 + touch 844×390 | Ready for live LLM browser playtests (QA5+, runbook `docs/playtest/qa-seat.md`) |
 | P2P (browser) | `scripts/p2p-proof.sh` (CI); `ui-walk.mjs --p2p`: **real Copy / Ctrl+V / Paste**, `#p2p=`, HostLeft, denied clipboard | Chromium only |
-| Native online | `harness --features online` `join_e2e` (`sp host` / `sp join`) | |
+| Native online | `harness --features online` `join_e2e` (`artificers-cli host` / `artificers-cli join`) | |
 | Relay deploy image | `scripts/stage-deploy.sh --smoke` (local Docker) | Before every deploy |
 
 ## 2. Live agent playtests
 
 | Round | Method | Coverage |
 | :--- | :--- | :--- |
-| QA1–QA2 | `sp match` CLI, LLM seats (Haiku, Sonnet, Neon) vs bots | Both starter maps, 1v1 |
-| QA3 | `sp match` CLI, Neon vs tactical bot; one online relay match | Both maps; relay host = joiner byte-identical |
-| QA4 | `sp match` CLI, Neon vs tactical bot (incl. seat 2); one online match **on the live deploy** | Pure cooldowns, chain reactions, Volta order |
+| QA1–QA2 | `artificers-cli match` CLI, LLM seats (Haiku, Sonnet, Neon) vs bots | Both starter maps, 1v1 |
+| QA3 | `artificers-cli match` CLI, Neon vs tactical bot; one online relay match | Both maps; relay host = joiner byte-identical |
+| QA4 | `artificers-cli match` CLI, Neon vs tactical bot (incl. seat 2); one online match **on the live deploy** | Pure cooldowns, chain reactions, Volta order |
 | QA5 | `scripts/qa-seat.mjs` live rendered Chromium (`--mute-audio`), real CDP mouse/key/touch + `screen.png` vision (`docs/playtest/qa-report-5.md`) | Desktop `1280×720` (**4-player** Relay FFA on `Gallows Bridges` with custom Spellforge book `ChaosPyre`, to Round 18 Rising Lava Tide); Mobile `844×390` touch Relay duel on `Drowned Apothecary`; Spellforge (desktop + mobile), World Canvas (desktop + mobile gate), Pixel Wardrobe (desktop + mobile gate); `Mesh2d` default world blit verified; 0 console errors |
 
 ## 3. Uncovered (widen next)

@@ -1,4 +1,4 @@
-//! Memory-budgeted `serde` deserializer adapter for the untrusted `.rbreplay` body (M1).
+//! Memory-budgeted `serde` deserializer adapter for the untrusted `.artreplay` body (M1).
 //!
 //! `postcard` builds the whole [`ReplayFile`](super::ReplayFile) before the §5 structural caps run,
 //! and a `LogEntry` that is ~112 bytes in memory can be 3 bytes on the wire, so a hostile 4 MiB

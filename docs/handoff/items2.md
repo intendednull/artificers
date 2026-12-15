@@ -11,11 +11,11 @@ Specs: `docs/handoff/items-spec.md` (§0–§5), `docs/handoff/items1-codec.md`,
      - **Pencil**, **Eraser**, **Flood Fill** (iterative bounded 4-connected BFS/DFS), **Mirror X** (horizontal symmetry across center), **Undo / Redo** (64-step history, atomic per stroke/fill/preset/import), and **Clear**.
      - **Palette:** all 24 frozen Runic Artifice curated colors (`palette.anvil.color.0..23`, pixel indices `1..=24`), 7 per-book custom RGB slots (`palette.anvil.custom.0..6`, pixel indices `25..=31`), and `#RRGGBB` custom hex editor (`input.anvil.hex`).
      - **Templates & Starter Presets:** all 12 built-in `ItemKind` templates (`select.anvil.template`: Signet Ring, Amulet, Gauntlet, Circlet, Pauldron, Mantle, Talisman, Brooch, Bracer, Buckler, Lantern, Mask) plus 5 original `16×16` curated-palette starter presets (`list.anvil.preset.*`: Rune Flame, Storm Core, Acid Flask, Meteor Rock, Obsidian Pillar — authored over `0..=24`, MIT OR Apache-2.0 with the repository per AGENTS rule 10).
-   - **Standalone Item Share Code (`rbi1.<lowercase hex>`):**
-     - Follows `artificer-spec.md` §12 (`rb` + kind + format; `rbi1.` = `[ITEM_ART_FORMAT = 1] ++ postcard(ItemArt)`).
+   - **Standalone Item Share Code (`ari1.<lowercase hex>`):**
+     - Follows `artificer-spec.md` §12 (`rb` + kind + format; `ari1.` = `[ITEM_ART_FORMAT = 1] ++ postcard(ItemArt)`).
      - Strict validation (`kind ∈ 0..=11`, `16×16` pixels `0..=31`, `>= 16` opaque pixels, exact postcard with zero trailing bytes, bounded `<= 512 B` / `<= 2048` chars).
      - Refuses retired legacy `bs*` prefixes (including `bsi1.`, `bsb1.`, `bss1.`) cleanly with `ItemArtCodeError::OldCode` and zero panics on any untrusted input.
-     - Import also accepts Format 3 `rbb3.` spellbook codes via `decode_spellbook_doc_code_lenient` to pull the matching slot's icon.
+     - Import also accepts Format 3 `arb3.` spellbook codes via `decode_spellbook_doc_code_lenient` to pull the matching slot's icon.
    - **Spellcraft Entry Point & Persistence:**
      - Registered `btn.craft.paint_item` (removed from `PLANNED` in `crates/ui/src/ids/mod.rs`) and `modal.anvil` + `*.anvil.*` QA IDs under `Scope::Desktop` (matching World Canvas & Pixel Wardrobe editor scoping so Mobile `CompactTouch` Suite G stays clean).
      - Per-custom-book `ItemLooks` persisted under `looks.0`..`looks.2` using `Items-1-codec` Format 1 cosmetic looks blobs (`encode_looks_blob` / `decode_looks_blob`) and restored on `UiModel::boot()`.
@@ -34,7 +34,7 @@ Specs: `docs/handoff/items-spec.md` (§0–§5), `docs/handoff/items1-codec.md`,
    - `crates/ui/src/model/anvil.rs` unit tests:
      - `starter_presets_are_valid_curated_16x16_and_distinct`
      - `pencil_eraser_fill_mirror_x_clear_and_undo_redo`
-     - `rbi1_share_code_byte_identical_round_trip_and_corruption_rejection`
+     - `ari1_share_code_byte_identical_round_trip_and_corruption_rejection`
      - `anvil_modal_workflow_persists_looks_and_round_trips_spellbook_v3`
    - `crates/client/src/anvil.rs` unit test:
      - `rasterizer_maps_transparent_curated_and_custom_pixels`
@@ -50,12 +50,12 @@ Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)` (from `flake.nix`).
 - **Full CI Gate (offloaded to Fly Sprite `items2-gate`):**
   - `scripts/ci.sh` → `=== ci: all green` (format check, dependency boundaries, wasm-bindgen pin, workspace + wasm32 clippy, 514 headless nextest + 40 net + 3 `join_e2e` + 92 native `client` tests, `trunk build`, `p2p-proof: all green`, INV-2 native vs `wasm32-wasip1` wasmtime & golden replays identical).
 - **Desktop Browser Walk (`1280×720`, offloaded to Fly Sprite `items2-gate`):**
-  - `RUNEBREAK_NO_AUDIO=1 node scripts/ui-walk.mjs --shots <shots-dir>/desktop`
-  - All 8 suites passed: Suite A (134 steps), Suite B (253 steps), Suite C (188 steps), Suite D (109 steps), Suite E (81 steps), Suite F (132 steps), **Suite H — 16×16 Anvil Item Painter & rbi1 Share Code (113 steps)**, Suite F real (57 steps), plus Music-1 and Keys-1.
+  - `ARTIFICERS_NO_AUDIO=1 node scripts/ui-walk.mjs --shots <shots-dir>/desktop`
+  - All 8 suites passed: Suite A (134 steps), Suite B (253 steps), Suite C (188 steps), Suite D (109 steps), Suite E (81 steps), Suite F (132 steps), **Suite H — 16×16 Anvil Item Painter & ari1 Share Code (113 steps)**, Suite F real (57 steps), plus Music-1 and Keys-1.
   - UI-2 coverage: `visible 448/448 registered ids (100%), activated 339/339 actionable (100%), 29 exempt` (0 unseen, 0 unactivated).
   - UI-8 layout findings at `1280×720`: `0`. UI-10 console errors: `0`.
 - **Mobile Landscape Browser Walk (`844×390`, offloaded to Fly Sprite `items2-gate`):**
-  - `RUNEBREAK_NO_AUDIO=1 node scripts/ui-walk.mjs --mobile --size 844x390 --shots <shots-dir>/mobile`
+  - `ARTIFICERS_NO_AUDIO=1 node scripts/ui-walk.mjs --mobile --size 844x390 --shots <shots-dir>/mobile`
   - Suite G — Phone Landscape Play-First (455 steps), Music-1, and Mobile DOM & Multi-Touch Real Checks all passed.
   - UI-2 coverage: `visible 272/272 registered ids (100%), activated 174/174 actionable (100%), 19 exempt`.
   - UI-8 layout findings at `844×390`: `0`. UI-10 console errors: `0`.

@@ -74,7 +74,7 @@ bags, and automatic fallback to the procedural score when offline or on decode/f
   score silently without console errors.
 - **Stale-fetch cancellation & QA telemetry:** cancels superseded fetches with `AbortController`
   + sequence guard; exposes `musicSlot`, `musicTrack`, `musicManifest`, `musicDecoded`, and
-  `musicFallback` in `window.__brimstroke_audio.snapshot()`.
+  `musicFallback` in `window.__artificers_audio.snapshot()`.
 
 ## Verification
 
@@ -82,14 +82,14 @@ Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)`.
 
 1. **Full CI + release WASM size gate:**
    ```bash
-   CI_WEB_RELEASE=1 CI_JOBS=4 CARGO_TARGET_DIR=$HOME/.cache/spellpaint-target/client nice -n 10 scripts/ci.sh
+   CI_WEB_RELEASE=1 CI_JOBS=4 CARGO_TARGET_DIR=$HOME/.cache/artificers-target/client nice -n 10 scripts/ci.sh
    ```
    - `check-deps: ok (10 crates)`, `check-wasm-bindgen: ok`, `clippy -D warnings` (workspace + wasm32), headless & native client `nextest`, `p2p-proof: all green`, `INV-2` (seeds 1/7/42 + 3 golden replays identical).
    - `wasm-size: client-1f7be3e8e0346050_bg.wasm raw=27391131 B (26.12 MiB), brotli=4848628 B (4.62 MiB), budget=5000000 B (4.77 MiB)` → `wasm-size: ok (151372 bytes headroom)`.
    - `=== ci: all green`.
 2. **Relay MIME & cache test:**
    ```bash
-   CARGO_TARGET_DIR=$HOME/.cache/spellpaint-target/client nice -n 10 nix develop .#headless --command cargo nextest run -j 4 -p relay --no-capture statics::tests::music_assets_get_audio_mp4_and_cache_headers
+   CARGO_TARGET_DIR=$HOME/.cache/artificers-target/client nice -n 10 nix develop .#headless --command cargo nextest run -j 4 -p relay --no-capture statics::tests::music_assets_get_audio_mp4_and_cache_headers
    ```
    - `PASS [ 0.010s] (1/1) relay statics::tests::music_assets_get_audio_mp4_and_cache_headers`.
 3. **Browser UI Walk A–F + Music-1 snapshot check (`--mute-audio`):**
@@ -101,7 +101,7 @@ Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)`.
    - `UI-2 coverage: visible 337/337 (100%), activated 236/236 (100%)`; `UI-8 layout findings: 0`; `UI-10 console errors: 0`.
 4. **Container deploy smoke:**
    ```bash
-   DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock" CI_JOBS=4 CARGO_TARGET_DIR=$HOME/.cache/spellpaint-target/deploy nice -n 10 scripts/stage-deploy.sh --smoke
+   DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock" CI_JOBS=4 CARGO_TARGET_DIR=$HOME/.cache/artificers-target/deploy nice -n 10 scripts/stage-deploy.sh --smoke
    ```
    - `wasm-size: ok (151787 bytes headroom)` (`4848213 B` brotli).
    - `smoke: GET /music/manifest.json status: 200`, `content-type: application/json`, `cache-control: public, max-age=300`.

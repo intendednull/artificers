@@ -31,7 +31,7 @@ Replaces the default separate `◀`, `▶`, and `Hover` touch buttons on `Compac
 - **Resting & return feel:** displays a subtle low-contrast resting ring + nub in the bottom-left pocket (dimmed further off-turn), snaps instantaneously to the touch anchor on `touchstart`, and eases smoothly back to the resting ring on release while input clears immediately.
 
 ### 2.3 Device-Local `Buttons` Fallback (`crates/ui`, `crates/client/src/{shell.rs,ui_view/core.rs}`)
-- Added `ui::TouchControlMode::{Joystick, Buttons}` (default `Joystick`), persisted device-locally in `localStorage` under `runebreak.touch_controls.v1` on `wasm32` (never synced in profiles or wire protocol), and mirrored in `MemStorage` (`touch_controls`) for headless reload tests.
+- Added `ui::TouchControlMode::{Joystick, Buttons}` (default `Joystick`), persisted device-locally in `localStorage` under `artificers.touch_controls.v1` on `wasm32` (never synced in profiles or wire protocol), and mirrored in `MemStorage` (`touch_controls`) for headless reload tests.
 - Registered `btn.settings.touch_controls` (`Scope::CompactTouch`) in `crates/ui/src/ids/registry.rs`, exposed under Settings → Controls (`modal.settings` → `tab.settings.controls`) as `Touch Controls: Joystick | Buttons`.
 - Selecting `Buttons` restores the classic `hold.hud.touch.left`, `hold.hud.touch.right`, and `hold.hud.touch.hover` pads immediately (including mid-match from Pause → Settings).
 
@@ -56,5 +56,5 @@ Replaces the default separate `◀`, `▶`, and `Hover` touch buttons on `Compac
 - Visually inspected rendered captures at both `844×390` and `800×360`:
   - At rest: subtle translucent Runic Artifice bronze ring + inner medallion nub in bottom-left pocket with clean clearance from the 5+2 spell dock.
   - Active diagonal drag (`up-left` / `up-right`): outer ring anchored cleanly under the thumb, inner nub deflected to rim, both directional Cyan arc and top Solar Amber `▲` hover arc illuminated simultaneously while the artificer visibly jetpacks diagonally in the live lockstep sim (hover bar draining).
-  - Settings → Controls: crisp `Touch Controls: Joystick | Buttons` toggle (`≥ 44 px` touch target), joystick hidden while modal is open, `localStorage["runebreak.touch_controls.v1"]` verified round-trip.
+  - Settings → Controls: crisp `Touch Controls: Joystick | Buttons` toggle (`≥ 44 px` touch target), joystick hidden while modal is open, `localStorage["artificers.touch_controls.v1"]` verified round-trip.
 - **Note on `scripts/qa-seat.mjs`:** `scripts/qa-seat.mjs` is not present on this branch's base (`863a238`, `sb3-ui-client`). Live `844×390` & `800×360` touch visual verification and screenshot inspection were performed via `scripts/ui-walk.mjs --mobile` (`--mute-audio`, real CDP multi-touch against the live lockstep sim), with clean Chromium teardown confirmed.

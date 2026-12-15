@@ -18,7 +18,7 @@ Source: the Concierge (`30835b7b-da59-470f-b618-5a079c710fbf`), relayed by the p
   `fly deploy`** until the Concierge has received the app layout (1 app or 2), `fly.toml`,
   `Dockerfile`, verification evidence and the expected idle footprint, and the operator has OKed
   the first deploy.
-- **Rollout (operator, 2026-12-12):** the first-deploy gate above is satisfied for `runebreak`. After its first
+- **Rollout (operator, 2026-12-12):** the previous app passed its first-deploy gate. After its first
   deploy (a quick smoke + cross-Machine join check, as evidence for retiring the old app), ship freely and
   iterate: no zero-live-rooms gate and no long post-deploy verification. Credentials, app scope, gitleaks and
   the critical security review for player-data/auth code still apply.

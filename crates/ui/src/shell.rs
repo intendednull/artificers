@@ -17,7 +17,7 @@
 //! | join `234567` | joins a room hosted by "Host" |
 //! | join `FFFFFF` / `PPPPPP` | `RoomFull` / `InProgress` |
 //! | join anything else | `RoomNotFound` |
-//! | P2P invite / answer codes | `rbp1-invite-<n>` / `rbp1-answer-<n>`; anything else is malformed; `rbp1-answer-ice` fails ICE |
+//! | P2P invite / answer codes | `arp1-invite-<n>` / `arp1-answer-<n>`; anything else is malformed; `arp1-answer-ice` fails ICE |
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
@@ -619,15 +619,15 @@ impl RoomService for LoopbackRooms {
                 }
                 self.invites += 1;
                 vec![UiAction::P2p(P2pEvent::Invite(format!(
-                    "rbp1-invite-{}",
+                    "arp1-invite-{}",
                     self.invites
                 )))]
             }
             P2pOp::AcceptAnswer(a) => {
-                if a == "rbp1-answer-ice" {
+                if a == "arp1-answer-ice" {
                     return fail(P2pError::IceFailed);
                 }
-                if !a.starts_with("rbp1-answer-") {
+                if !a.starts_with("arp1-answer-") {
                     return fail(P2pError::InvalidAnswer);
                 }
                 let Some(l) = &mut self.room else {
@@ -647,13 +647,13 @@ impl RoomService for LoopbackRooms {
                 self.changed()
             }
             P2pOp::GenerateAnswer { invite, name } => {
-                if !invite.starts_with("rbp1-invite-") {
+                if !invite.starts_with("arp1-invite-") {
                     return fail(P2pError::InvalidInvite);
                 }
                 self.guest_wait = 3;
                 let trimmed = name.trim();
                 self.guest_name = (!trimmed.is_empty()).then(|| trimmed.to_owned());
-                vec![UiAction::P2p(P2pEvent::Answer("rbp1-answer-1".into()))]
+                vec![UiAction::P2p(P2pEvent::Answer("arp1-answer-1".into()))]
             }
             P2pOp::Abort => {
                 self.guest_wait = 0;
@@ -1122,7 +1122,7 @@ impl SimService for ScriptedSim {
             }
             ReplayOp::ImportCode(code) => {
                 let trimmed = code.trim();
-                if trimmed.eq_ignore_ascii_case("rbrp1.stub") {
+                if trimmed.eq_ignore_ascii_case("arrp1.stub") {
                     let base = self.saved_replay.clone().unwrap_or_else(|| ReplayFacts {
                         map_title: "Imported Replay".into(),
                         current_tick: 0,
@@ -1147,7 +1147,7 @@ impl SimService for ScriptedSim {
                     vec![UiAction::ReplayFacts(Box::new(base))]
                 } else {
                     vec![UiAction::ReplayImportFailed(
-                        "Not a valid replay code (expected rbrp1.… container)".into(),
+                        "Not a valid replay code (expected arrp1.… container)".into(),
                     )]
                 }
             }
@@ -1168,7 +1168,7 @@ impl SimService for ScriptedSim {
                     .or_else(|| self.replay_active.clone());
                 vec![UiAction::ReplayDownloadStarted]
             }
-            ReplayOp::ExportLatest => vec![UiAction::ReplayExported("rbrp1.stub".into())],
+            ReplayOp::ExportLatest => vec![UiAction::ReplayExported("arrp1.stub".into())],
             ReplayOp::SetPaused(p) => {
                 if let Some(r) = &mut self.replay_active {
                     r.paused = *p;
@@ -1339,9 +1339,11 @@ impl<R: RoomService, S: Storage, M: SimService, P: PartyService> HeadlessShell<R
     /// Time passes: model timers and service progress.
     pub fn tick(&mut self, dt_ms: u32) {
         let mut q = VecDeque::new();
+        // Process party changes before evaluating a follow countdown.
+        // A frozen tab may have been kicked while its UI was asleep.
+        q.extend(self.party.tick());
         q.push_back(UiAction::Tick { dt_ms });
         q.extend(self.rooms.tick());
-        q.extend(self.party.tick());
         q.extend(self.sim.tick(dt_ms));
         self.drain(q);
     }

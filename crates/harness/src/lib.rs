@@ -1,4 +1,4 @@
-//! Headless match runner, replay tools, invariants and UI walker behind the `sp` CLI (tech §5.4).
+//! Headless match runner, replay tools, invariants and UI walker behind the `artificers-cli` CLI (tech §5.4).
 //!
 //! No Bevy. `net` only behind the `online` feature, `tokio`/`reqwest` only behind `llm`, so the
 //! default build also compiles to `wasm32-wasip1` for the cross-target determinism gate (INV-2).
@@ -12,7 +12,7 @@
 //! # Status (E1)
 //!
 //! [`play`]: headless matches with bot seats through `local_start` → `resolve` → `Lockstep`
-//! (`sp run`, `sp observe`).
+//! (`artificers-cli run`, `artificers-cli observe`).
 
 pub mod arena;
 #[cfg(feature = "online")]

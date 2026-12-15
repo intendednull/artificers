@@ -1,0 +1,653 @@
+//! The four pieces of station art are the only permanent Lab targets.
+//! A guest can tap them from anywhere or use E at the illuminated plinth.
+use super::*;
+use crate::hub::{self, STATIONS};
+use ui::ids::*;
+
+fn plate(
+    parent: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    snap: &UiSnapshot,
+    key: FixedId,
+    layer: Option<Layer>,
+    label: &str,
+) {
+    let id = key.id();
+    let Some(n) = snap.nodes.get(&id) else { return };
+    let t = ctx.theme;
+    let main = key == BTN_TITLE_QUICK_DUEL || (key == BTN_WELCOME_ENTER && n.enabled);
+    let compact = ctx.compact();
+    let stroke = Color::NONE;
+    let face = if main {
+        Finish::Action
+    } else if n.selected {
+        Finish::CardSelected
+    } else if n.enabled {
+        Finish::Card
+    } else {
+        Finish::Inset
+    };
+    let mut tile = parent.spawn((
+        Node {
+            min_width: Val::Px(44.),
+            flex_grow: if main { 1.35 } else { 1. },
+            flex_basis: Val::Px(0.),
+            height: Val::Px(if compact { 44. } else { 49. }),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            border: UiRect::all(Val::Px(if main { 2. } else { 1. })),
+            column_gap: Val::Px(6.),
+            ..default()
+        },
+        BorderColor::all(stroke),
+        BaseBorder::all(stroke),
+        t.metal.plate(face),
+    ));
+    if let Some(layer) = layer {
+        tile.insert((
+            QaTag(id.clone()),
+            layer,
+            if n.enabled {
+                Hit::Node(id)
+            } else {
+                Hit::Blocker
+            },
+        ));
+    }
+    tile.with_children(|b| {
+        if main {
+            b.spawn((
+                ImageNode::new(t.active_arrow.clone()).with_color(t.void),
+                Node {
+                    width: Val::Px(10.),
+                    height: Val::Px(14.),
+                    ..default()
+                },
+            ));
+        }
+        let size = match (compact, main) {
+            (true, true) => 15.,
+            (true, false) => 13.,
+            (false, true) => 21.,
+            _ => 16.,
+        };
+        b.spawn((
+            Text::new(label),
+            TextLayout::no_wrap(),
+            t.body_font_px(size),
+            TextColor(if !n.enabled {
+                t.ash
+            } else if main {
+                t.void
+            } else if n.selected {
+                t.cyan
+            } else {
+                t.parchment
+            }),
+        ));
+    });
+}
+
+fn panel(width: f32, y: f32) -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        top: Val::Px(y),
+        width: Val::Px(width),
+        flex_direction: FlexDirection::Row,
+        column_gap: Val::Px(5.),
+        align_items: AlignItems::Center,
+        ..default()
+    }
+}
+
+fn stations(
+    stage: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    snap: &UiSnapshot,
+    live: Option<Layer>,
+) {
+    let compact = ctx.compact();
+    let dims = ctx.viewport / ctx.scale;
+    let usable = if compact { ctx.usable_viewport() } else { dims };
+    let offset = if compact {
+        Vec2::new(ctx.safe_area.left, ctx.safe_area.top)
+    } else {
+        Vec2::ZERO
+    };
+    let ppc = hub::fit(dims);
+    let foot = (dims.y * 0.5 + 92. * ppc - offset.y).min(usable.y);
+    for (i, station) in STATIONS.into_iter().enumerate() {
+        let width = (ppc * if station.id == "simulator" { 86. } else { 70. }).max(56.);
+        let id = station.qa.id();
+        if !snap.nodes.contains_key(&id) {
+            continue;
+        }
+        let x = dims.x * 0.5 + (station.x as f32 - hub::WIDTH * 0.5) * ppc - offset.x;
+        let tall = (station.art_height as f32 * ppc).max(56.);
+        let pos = (x - width * 0.5).clamp(0., (usable.x - width).max(0.));
+        let mut target = stage.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(pos),
+                top: Val::Px((foot - tall).max(0.)),
+                height: Val::Px(tall),
+                width: Val::Px(width),
+                align_items: AlignItems::Center,
+                flex_direction: FlexDirection::Column,
+                ..default()
+            },
+            BorderColor::all(Color::NONE),
+            BaseBorder::all(Color::NONE),
+        ));
+        if !ctx.hub.lab_loaded {
+            // Even without the world pass, render real station artwork at its
+            // usual coordinates. There are no blank or duplicate hit regions.
+            let (icon, dims) = &ctx.theme.landmarks[i];
+            target.with_children(|station| {
+                station.spawn((
+                    ImageNode::new(icon.clone()),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        bottom: Val::Px(0.),
+                        width: Val::Px(dims.x * ppc),
+                        height: Val::Px(dims.y * ppc),
+                        ..default()
+                    },
+                ));
+            });
+        }
+        if let Some(layer) = live {
+            target.insert((QaTag(id.clone()), layer, Hit::Node(id)));
+        }
+    }
+}
+
+fn party(
+    stage: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    snap: &UiSnapshot,
+    live: Option<Layer>,
+    width: f32,
+) {
+    let t = ctx.theme;
+    let compact = ctx.compact();
+    // Keep invite text out of translucent dialog backdrops.
+    if live.is_none() {
+        return;
+    }
+    let badge = BADGE_PARTY_CODE.id();
+    let Some(code) = snap.nodes.get(&badge) else {
+        return;
+    };
+    let follow = snap.nodes.contains_key(&PANEL_PARTY_FOLLOW.id());
+    let w = if compact { 177. } else { 232. };
+    let y = if compact { 8. } else { 20. };
+    stage
+        .spawn((
+            Node {
+                right: Val::Px(if compact { 6. } else { 26. }),
+                height: Val::Px(if compact { 25. } else { 30. }),
+                justify_content: JustifyContent::SpaceAround,
+                padding: UiRect::horizontal(Val::Px(5.)),
+                ..panel(w, y)
+            },
+            BackgroundColor(t.void.with_alpha(0.93)),
+        ))
+        .with_children(|p| {
+            let mut code_node = p.spawn((
+                Text::new(code.value.as_deref().unwrap_or("")),
+                TextColor(t.brass_bright),
+                t.mono_font(if compact { 11. } else { 14. }),
+                TextLayout::no_wrap(),
+            ));
+            if let Some(layer) = live {
+                code_node.insert((QaTag(badge), layer));
+            }
+            if let Some(state) = ctx.party.state {
+                let mut roster = p.spawn(Node {
+                    height: Val::Px(18.),
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(2.),
+                    ..default()
+                });
+                if let Some(layer) = live {
+                    roster.insert((QaTag(LIST_PARTY_MEMBERS.id()), layer));
+                }
+                roster.with_children(|chips| {
+                    for (i, member) in state.members.iter().enumerate() {
+                        let color = t.player_color(i);
+                        chips.spawn((
+                            Node {
+                                width: Val::Px(if compact { 4. } else { 7. }),
+                                height: Val::Px(if member.online { 16. } else { 6. }),
+                                ..default()
+                            },
+                            BackgroundColor(color),
+                        ));
+                    }
+                });
+            }
+        });
+    let status = if ctx.hub.connection == crate::workshop::State::Seated
+        && let Some(party) = ctx.party.state
+    {
+        let elsewhere = |where_to| {
+            party
+                .members
+                .iter()
+                .filter(|m| m.online && m.presence == where_to)
+                .count()
+        };
+        let practice = elsewhere(proto::Presence::InPractice);
+        let playing = elsewhere(proto::Presence::InMatch);
+        match (practice, playing) {
+            (0, 0) => "In the Lab".to_owned(),
+            (0, n) => format!("{n} in a match"),
+            (n, 0) => format!("{n} in Practice"),
+            (a, b) => format!("{a} in Practice · {b} in a match"),
+        }
+    } else {
+        ctx.hub.connection.label().to_owned()
+    };
+    if !status.is_empty() {
+        stage.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                right: Val::Px(if compact { 10. } else { 31. }),
+                top: Val::Px(y + if compact { 28. } else { 33. }),
+                padding: UiRect::axes(Val::Px(6.), Val::Px(2.)),
+                ..default()
+            },
+            Text::new(status),
+            t.body_font_px(if compact { 11. } else { 14. }),
+            TextColor(t.cyan),
+            BackgroundColor(t.void.with_alpha(0.84)),
+        ));
+    }
+    if follow {
+        let list: Vec<_> = snap
+            .nodes
+            .iter()
+            .filter(|(id, _)| {
+                matches!(
+                    id.as_str(),
+                    "panel.party.follow" | "btn.party.follow_now" | "btn.party.follow_cancel"
+                )
+            })
+            .map(|(id, n)| (layout::place_modal(id), id, n))
+            .collect();
+        let room = (width - w - if compact { 22. } else { 62. }).min(600.);
+        stage
+            .spawn(Node {
+                left: Val::Px(if compact { 6. } else { 26. }),
+                ..panel(room, y)
+            })
+            .with_children(|row| super::super::party::spawn_party_follow(row, ctx, &list, live));
+    }
+}
+
+pub(super) fn home(
+    stage: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    snap: &UiSnapshot,
+    live: Option<Layer>,
+) {
+    let t = ctx.theme;
+    let compact = ctx.compact();
+    let area = if compact {
+        ctx.usable_viewport()
+    } else {
+        ctx.viewport / ctx.scale
+    };
+    let margin = if compact { 6. } else { 26. };
+    stations(stage, ctx, snap, live);
+    let follow = snap.nodes.contains_key(&PANEL_PARTY_FOLLOW.id());
+    if !ctx.hub.moved && !follow {
+        stage.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(margin + 4.),
+                top: Val::Px(if compact { 0. } else { 8. }),
+                ..default()
+            },
+            Text::new("Artificers"),
+            t.header_font_px(if compact { 40. } else { 76. }),
+            TextColor(t.brass_bright),
+            TextShadow {
+                offset: Vec2::new(2., 3.),
+                color: t.void,
+            },
+        ));
+    }
+    let badge = BADGE_TITLE_PROFILE_PREVIEW.id();
+    if let Some(n) = snap.nodes.get(&badge)
+        && (n.selected || (!ctx.hub.moved && !follow))
+    {
+        let message = if n.selected {
+            n.value.as_deref().unwrap_or(&n.label)
+        } else {
+            &n.label
+        };
+        let mut signature = stage.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(margin + 6.),
+                top: Val::Px(if compact { 46. } else { 90. }),
+                padding: UiRect::axes(Val::Px(3.), Val::Px(2.)),
+                ..default()
+            },
+            Text::new(message),
+            t.body_font_px(if compact { 13. } else { 17. }),
+            TextColor(if n.selected { t.amber } else { t.parchment }),
+            TextShadow {
+                offset: Vec2::new(1., 2.),
+                color: t.void,
+            },
+        ));
+        if n.selected {
+            signature.insert(BackgroundColor(t.void.with_alpha(0.94)));
+        }
+        if let Some(layer) = live {
+            signature.insert((QaTag(badge), layer));
+        }
+    }
+    party(stage, ctx, snap, live, area.x);
+}
+
+pub(super) fn console(
+    scrim: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    snap: &UiSnapshot,
+    modal: &QaId,
+) {
+    let t = ctx.theme;
+    let simulator = *modal == MODAL_HUB_SIMULATOR.id();
+    let compact = ctx.compact();
+    let w = (ctx.usable_viewport().x - 28.).min(if compact { 520. } else { 610. });
+    let gap = if compact { 6. } else { 12. };
+    scrim
+        .spawn((
+            Node {
+                width: Val::Px(w),
+                padding: UiRect::all(Val::Px(if compact { 11. } else { 22. })),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(gap),
+                border: UiRect::all(Val::Px(2.)),
+                ..default()
+            },
+            t.metal.plate(Finish::Panel),
+            BorderColor::all(Color::NONE),
+            Hit::Blocker,
+            LAYER_MODAL,
+            QaTag(modal.clone()),
+        ))
+        .with_children(|p| {
+            p.spawn(Node {
+                height: Val::Px(if compact { 44. } else { 58. }),
+                justify_content: JustifyContent::SpaceBetween,
+                ..pocket::line()
+            })
+            .with_children(|h| {
+                h.spawn((
+                    Text::new(snap.nodes[modal].label.clone()),
+                    t.header_font_px(if compact { 31. } else { 44. }),
+                    TextColor(t.brass_bright),
+                ));
+                if simulator {
+                    h.spawn(Node {
+                        width: Val::Px(if compact { 110. } else { 127. }),
+                        margin: UiRect::left(Val::Auto),
+                        ..default()
+                    })
+                    .with_children(|controls| {
+                        plate(
+                            controls,
+                            ctx,
+                            snap,
+                            BTN_HUB_MENU,
+                            Some(LAYER_MODAL),
+                            "Lab options",
+                        )
+                    });
+                }
+                h.spawn(Node {
+                    width: Val::Px(90.),
+                    ..default()
+                })
+                .with_children(|back| {
+                    plate(back, ctx, snap, BTN_HUB_BACK, Some(LAYER_MODAL), "Back");
+                });
+            });
+            if simulator {
+                let id = READOUT_SIM_LOADOUT.id();
+                let n = &snap.nodes[&id];
+                p.spawn((
+                    Text::new(format!(
+                        "Practice with {}",
+                        truncate_chars(n.value.as_deref().unwrap_or_default(), 24)
+                    )),
+                    t.body_font_px(if compact { 14. } else { 17. }),
+                    TextColor(t.cyan),
+                    QaTag(id),
+                    LAYER_MODAL,
+                ));
+            }
+            let buttons: &[FixedId] = if simulator {
+                &[
+                    BTN_TITLE_QUICK_DUEL,
+                    BTN_TITLE_SANDBOX,
+                    BTN_TITLE_CREATE_ROOM,
+                    BTN_TITLE_JOIN_ROOM,
+                    BTN_PARTY_OPEN,
+                    BTN_TITLE_REPLAY_IMPORT,
+                ]
+            } else {
+                &[
+                    BADGE_TITLE_PROFILE_PREVIEW,
+                    BTN_TITLE_SETTINGS,
+                    BTN_GLOBAL_MUTE,
+                    BTN_HUB_RESET_LAB,
+                    BTN_HUB_SIMULATOR,
+                    BTN_TITLE_SPELLCRAFT,
+                    BTN_TITLE_WARDROBE,
+                    BTN_TITLE_WORLD_CANVAS,
+                ]
+            };
+            for pair in buttons.chunks(2) {
+                p.spawn(pocket::line()).with_children(|row| {
+                    for &key in pair {
+                        plate(
+                            row,
+                            ctx,
+                            snap,
+                            key,
+                            Some(LAYER_MODAL),
+                            if key == BTN_GLOBAL_MUTE {
+                                if snap.nodes[&key.id()].selected {
+                                    "Sound off"
+                                } else {
+                                    "Sound on"
+                                }
+                            } else {
+                                &snap.nodes[&key.id()].label
+                            },
+                        );
+                    }
+                });
+            }
+            if simulator {
+                p.spawn((
+                    Text::new("Practice is real time. Enter or leave whenever you like."),
+                    t.body_font_px(if compact { 12. } else { 15. }),
+                    TextColor(t.ash),
+                ));
+            }
+        });
+}
+
+/// The workshop stays visible behind the nameplate. Both choices use the
+/// normal live input controls, including the phone keyboard and focus ring.
+pub(super) fn welcome(
+    scrim: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    snap: &UiSnapshot,
+    modal: &QaId,
+) {
+    let t = ctx.theme;
+    let compact = ctx.compact();
+    let width = (ctx.usable_viewport().x - 24.).min(if compact { 496. } else { 540. });
+    let gap = if compact { 6. } else { 13. };
+    let guest = snap.nodes.get(&BTN_WELCOME_GUEST.id());
+    let invitation = snap.nodes.contains_key(&BTN_WELCOME_SOLO.id());
+    let notice = &snap.nodes[&READOUT_WELCOME_NOTICE.id()];
+    scrim
+        .spawn((
+            Node {
+                width: Val::Px(width),
+                padding: UiRect::axes(
+                    Val::Px(if compact { 15. } else { 28. }),
+                    Val::Px(if compact { 11. } else { 23. }),
+                ),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(gap),
+                border: UiRect::all(Val::Px(2.)),
+                ..default()
+            },
+            t.metal.plate(Finish::Panel),
+            BorderColor::all(Color::NONE),
+            Hit::Blocker,
+            LAYER_MODAL,
+            QaTag(modal.clone()),
+        ))
+        .with_children(|panel| {
+            panel
+                .spawn(Node {
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(8.),
+                    ..default()
+                })
+                .with_children(|row| {
+                    let size = if compact { 14. } else { 21. };
+                    row.spawn((
+                        ImageNode::new(t.rune_delivery.clone()).with_color(t.cyan),
+                        Node {
+                            width: Val::Px(size),
+                            height: Val::Px(size),
+                            ..default()
+                        },
+                    ));
+                    row.spawn((
+                        Text::new(if invitation {
+                            "PARTY INVITE"
+                        } else {
+                            "ARTIFICERS"
+                        }),
+                        t.body_font_px(if compact { 13. } else { 16. }),
+                        TextColor(t.cyan),
+                    ));
+                    row.spawn((
+                        Node {
+                            flex_grow: 1.,
+                            height: Val::Px(1.),
+                            ..default()
+                        },
+                        BackgroundColor(t.brass.with_alpha(0.5)),
+                    ));
+                    if notice.selected {
+                        row.spawn((
+                            Text::new("Session only"),
+                            t.body_font_px(if compact { 12. } else { 15. }),
+                            TextColor(t.amber),
+                        ));
+                    }
+                });
+            panel.spawn((
+                Text::new(if guest.is_some() {
+                    "What's your name?"
+                } else {
+                    "Join this party?"
+                }),
+                t.header_font_px(if compact { 36. } else { 52. }),
+                TextColor(t.brass_bright),
+            ));
+            if let Some((id, node)) = snap.nodes.get_key_value(&INPUT_WELCOME_NAME.id()) {
+                let value = node.value.as_deref().unwrap_or_default();
+                let focus = ctx.focus == Some(id);
+                let border = if focus { t.cyan } else { t.brass };
+                panel
+                    .spawn((
+                        Node {
+                            min_height: Val::Px(if compact { 44. } else { 52. }),
+                            align_items: AlignItems::Center,
+                            padding: UiRect::horizontal(Val::Px(13.)),
+                            border: UiRect::all(Val::Px(1.)),
+                            ..default()
+                        },
+                        BackgroundColor(t.void),
+                        BorderColor::all(border),
+                        BaseBorder::all(border),
+                        Hit::Node(id.clone()),
+                        QaTag(id.clone()),
+                        LAYER_MODAL,
+                    ))
+                    .with_children(|field| {
+                        field.spawn((
+                            Text::new(input_text(value, focus)),
+                            t.body_font_px(if compact { 19. } else { 24. }),
+                            TextColor(t.parchment),
+                            Bind {
+                                id: id.clone(),
+                                part: Part::Input,
+                            },
+                            TextLayout::no_wrap(),
+                        ));
+                        field.spawn((
+                            Node {
+                                margin: UiRect::left(Val::Auto),
+                                ..default()
+                            },
+                            Text::new("1–16"),
+                            t.body_font_px(13.),
+                            TextColor(t.ash),
+                        ));
+                    });
+            }
+            if let Some(n) = guest {
+                let typed = snap.nodes[&INPUT_WELCOME_NAME.id()]
+                    .value
+                    .as_deref()
+                    .unwrap_or_default();
+                let invalid = !typed.is_empty() && !snap.nodes[&BTN_WELCOME_ENTER.id()].enabled;
+                let caption = if invalid {
+                    "Use visible letters or numbers.".to_owned()
+                } else {
+                    format!("Guest name   {}", n.value.as_deref().unwrap_or_default())
+                };
+                panel.spawn((
+                    Text::new(caption),
+                    t.body_font_px(if compact { 13. } else { 16. }),
+                    TextColor(if invalid { t.amber } else { t.cyan }),
+                ));
+            }
+            panel.spawn((
+                Text::new(notice.value.as_deref().unwrap_or_default()),
+                t.body_font_px(if compact { 13. } else { 16. }),
+                TextColor(t.ash),
+                QaTag(READOUT_WELCOME_NOTICE.id()),
+                LAYER_MODAL,
+            ));
+            panel
+                .spawn(Node {
+                    column_gap: Val::Px(7.),
+                    align_items: AlignItems::Center,
+                    ..default()
+                })
+                .with_children(|row| {
+                    for key in [BTN_WELCOME_SOLO, BTN_WELCOME_GUEST, BTN_WELCOME_ENTER] {
+                        if let Some(n) = snap.nodes.get(&key.id()) {
+                            plate(row, ctx, snap, key, Some(LAYER_MODAL), &n.label);
+                        }
+                    }
+                });
+        });
+}

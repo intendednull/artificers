@@ -15,8 +15,8 @@ YOUR OPTIONS (W2: mana 100, hover fuel 100):
   wand 4: material_brush[Oil] + timed_fuse + spark_bolt (material_brush), 33 mana, READY
   swift (once a turn, does not end it): gust_wave, 10 mana, READY
   example (illustrative, not advice: W1 is at bearing 180°):
-    sp match preview playtests/r3-m3-neon-online-vs-easy --wand 1 --aim 160 --power 0.7
-    sp match act playtests/r3-m3-neon-online-vs-easy --plan '{"steps":[{"cast":{"wand":1,"aim_deg":160,"power":0.7,"retreat":"flee"}}]}'
+    artificers-cli match preview playtests/r3-m3-neon-online-vs-easy --wand 1 --aim 160 --power 0.7
+    artificers-cli match act playtests/r3-m3-neon-online-vs-easy --plan '{"steps":[{"cast":{"wand":1,"aim_deg":160,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## preview
@@ -102,7 +102,7 @@ what happened since:
   T2 W1 moved [113, 134] -> [113, 135] in its action
   T2 W1 cast wand 1 at 19.9° power 36%
 hp: W1 120 -> 45 now at [113, 137]; W2 120 -> 120 now at [399, 121]
-NEXT: waiting for seat 1 (remote) to play (live room). Run: sp match status playtests/r3-m3-neon-online-vs-easy --wait 300
+NEXT: waiting for seat 1 (remote) to play (live room). Run: artificers-cli match status playtests/r3-m3-neon-online-vs-easy --wait 300
 ```
 
 ## observe seat 2 (turn 3)
@@ -118,8 +118,8 @@ YOUR OPTIONS (W2: mana 50, hover fuel 100):
   wand 4: material_brush[Oil] + timed_fuse + spark_bolt (material_brush), 33 mana, READY
   swift (once a turn, does not end it): gust_wave, 10 mana, cooldown 1
   example (illustrative, not advice: W1 is at bearing 194°):
-    sp match preview playtests/r3-m3-neon-online-vs-easy --wand 1 --aim 174 --power 0.7
-    sp match act playtests/r3-m3-neon-online-vs-easy --plan '{"steps":[{"cast":{"wand":1,"aim_deg":174,"power":0.7,"retreat":"flee"}}]}'
+    artificers-cli match preview playtests/r3-m3-neon-online-vs-easy --wand 1 --aim 174 --power 0.7
+    artificers-cli match act playtests/r3-m3-neon-online-vs-easy --plan '{"steps":[{"cast":{"wand":1,"aim_deg":174,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## preview
@@ -179,7 +179,7 @@ what happened since:
   T4 W1 stayed at [124, 191] in its action
   T4 W1 cast wand 1 at 39.2° power 44%
 hp: W1 44 -> 18 now at [124, 191]; W2 120 -> 120 now at [377, 121]
-NEXT: waiting for seat 1 (remote) to play (live room). Run: sp match status playtests/r3-m3-neon-online-vs-easy --wait 300
+NEXT: waiting for seat 1 (remote) to play (live room). Run: artificers-cli match status playtests/r3-m3-neon-online-vs-easy --wait 300
 ```
 
 ## observe seat 2 (turn 5)
@@ -195,8 +195,8 @@ YOUR OPTIONS (W2: mana 55, hover fuel 100):
   wand 4: material_brush[Oil] + timed_fuse + spark_bolt (material_brush), 33 mana, READY
   swift (once a turn, does not end it): gust_wave, 10 mana, READY
   example (illustrative, not advice: W1 is at bearing 196°):
-    sp match preview playtests/r3-m3-neon-online-vs-easy --wand 1 --aim 176 --power 0.7
-    sp match act playtests/r3-m3-neon-online-vs-easy --plan '{"steps":[{"cast":{"wand":1,"aim_deg":176,"power":0.7,"retreat":"flee"}}]}'
+    artificers-cli match preview playtests/r3-m3-neon-online-vs-easy --wand 1 --aim 176 --power 0.7
+    artificers-cli match act playtests/r3-m3-neon-online-vs-easy --plan '{"steps":[{"cast":{"wand":1,"aim_deg":176,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## act seat 2 turn 5

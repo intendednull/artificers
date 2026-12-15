@@ -1,25 +1,41 @@
-# Brimstroke
+# Artificers
 
-A free, turn-based 2D browser PvP party sandbox: a reactive falling-sand world, move/aim/cast
-turns with a short live retreat window, and wizards with modular wands. Look and sound: occult noir.
+[Play Artificers](https://artificers.fly.dev/) in a browser. It’s a free, turn-based game of spellcraft and falling sand. Duel a friend, set oil
+on fire, or tunnel through the floor to escape your own chain reaction.
 
-*Brimstroke* is a provisional title; crate and folder names (`spellpaint`) stay title-neutral.
+Choose a display name or keep the guest name, then enter the Artificer Lab.
+Follow the tree’s glowing sap to the **Runic Simulator** for **Quick Duel** or Practice.
+You can also create a room or join friends. **Lab options** lives inside the Simulator.
+Pressing **Esc** also opens it.
+Walk up to the **Runic Anvil** and press **E**, or tap it from across the room. Combine
+runes into a book of seven spells. Try swapping two runes to see what fires first.
+Your custom icons appear on the casting bar, where an hourglass counts turns until a spell is ready.
 
-## Building
+Guest saves belong to this site on this device. Use **Lab options → Profile** to download a backup.
+A fresh browser starts with the built-in books and maps. Party members can share a Lab or enter
+Practice independently.
 
-The toolchain comes from the Nix flake:
+## Run locally
+
+Use the repository's Nix flake to serve the browser client.
 
 ```sh
-nix develop            # full toolchain (client, web)
-nix develop .#headless # sim, harness, relay only
-cargo nextest run -p sim
+nix develop --command trunk serve
 ```
 
-Design and architecture live in `docs/` (start with `docs/tech-architecture.md` and
-`docs/creative-design.md`).
+To run the simulation tests without a graphical client, use the headless shell.
+
+```sh
+nix develop .#headless --command cargo nextest run -p sim
+```
+
+See the [game design](docs/creative-design.md), [technical architecture](docs/tech-architecture.md)
+and [native release guide](docs/handoff/native-spec.md).
 
 ## Credits & Audio
 
+- The Lab, engraved controls and Spellcraft bench use original pixel art drawn in Rust.
+  The source modules record the authors and the dual license.
 - **Soundtrack:** Generated with **[ACE Music](https://acemusic.ai)** (`ACE-Music-V1-Flash`) and
   bundled in `web/music/`. See [`web/music/CREDITS.md`](web/music/CREDITS.md) for per-track
   provenance, prompts, and ACE Music v1 Flash Community License output terms.
@@ -41,12 +57,11 @@ additional terms or conditions.
 
 ### Third-party assets
 
-- `content/fonts/`: Jacquard 12 and Pixelify Sans, both under the SIL Open Font License 1.1
-  (license texts beside the fonts; see `content/fonts/README.md`). The OFL, not the license
-  above, covers these font files.
+- [Jacquard 12 and Pixelify Sans](content/fonts/README.md) and the embedded Fira Mono
+  subset use the SIL Open Font License 1.1.
 - `web/music/`: Streamed `.m4a` soundtrack tracks generated with **[ACE Music](https://acemusic.ai)**
   (`ACE-Music-V1-Flash`). These bundled audio tracks are subject to the ACE Music v1 Flash
   Community License output terms (not the MIT / Apache-2.0 code license above); see
   [`web/music/CREDITS.md`](web/music/CREDITS.md) for full details.
-- Cargo dependencies keep their own licenses (all permissive: MIT, Apache-2.0, BSD, Zlib, ISC,
-  Unicode-3.0, BSL-1.0, and similar).
+- Cargo dependencies keep their own licenses. See the [third-party notices](THIRD_PARTY_NOTICES.md)
+  for the full dependency and asset inventory.

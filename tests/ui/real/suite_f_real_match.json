@@ -2,6 +2,7 @@
   "name": "Suite F (real) — Quick Duel vs Easy Bot on the real lockstep sim",
   "description": "UA §3.10 F in the browser on the real services: RoomCore over Loopback, net::Session + Lockstep, the real Sim, an agent::Bot seat. Browser only (scripts/ui-walk.mjs resets to real services for files under tests/ui/real/). The cast is a real mouse click on the world (C2 aim + charge → the model's world click).",
   "steps": [
+    {"do": "click", "id": "station.hub.simulator"},
     {"do": "click", "id": "btn.title.quick_duel"},
     {"wait": {"settled": true}},
     {"expect": {"screen": "screen.lobby_room", "node": "badge.lobby.room_code", "value": "LOCAL"}},
@@ -47,7 +48,7 @@
     {"expect": {"node": "readout.post.winner", "value_contains": "Easy Bot"}},
     {"expect": {"nodes": ["list.post.stats", "badge.post.highlight", "panel.post.cast_log", "btn.post.watch_replay", "btn.post.export_replay", "btn.post.rematch", "btn.post.main_menu"]}},
     {"do": "click", "id": "btn.post.export_replay"},
-    {"expect": {"modals": ["modal.post_match", "modal.share_code"], "node": "readout.share.code", "value_contains": "rbrp1."}},
+    {"expect": {"modals": ["modal.post_match", "modal.share_code"], "node": "readout.share.code", "value_contains": "arrp1."}},
     {"do": "click", "id": "btn.share.close"},
     {"expect": {"modals": ["modal.post_match"]}},
     {"do": "click", "id": "btn.post.rematch"},

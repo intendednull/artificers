@@ -30,11 +30,11 @@ Author: A3 implementer (Opus). `SIM_VERSION = 4`.
 - **Golden replay corpus.**
   - `tests/replays/*.json` holds three bot matches on the starter maps with the shipped books,
     Lava Tide from round 3.
-  - `sp replay trail | verify | record-corpus` drive it, and `harness::replay` is the library
+  - `artificers-cli replay trail | verify | record-corpus` drive it, and `harness::replay` is the library
     side.
   - `ci.sh` INV-2 now also compares native and wasm on every corpus file, and checks native
     against the stored trails.
-  - **Re-record after any `SIM_VERSION` bump:** `target/debug/sp replay record-corpus tests/replays`.
+  - **Re-record after any `SIM_VERSION` bump:** `target/debug/artificers-cli replay record-corpus tests/replays`.
 - **Tests:**
   - `crates/content/tests/a3_spells.rs` covers every Ignis, Volta and Vial wand and swift against
     its CD §3.4 signature play, plus mines, saw, drill, homing, grapple, bridge, the trigger-chain

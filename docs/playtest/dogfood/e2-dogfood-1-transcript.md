@@ -10,8 +10,8 @@ match drowned_apothecary seed 21 | turn 2 round 1 | wind -0.06 | tick 450
   W1 seat 1 (llm) team A: hp 120/120 at [34, 163]
   W2 seat 2 (bot:easy) team B: hp 120/120 at [500, 163]
   plans accepted [0, 0], rejected [0, 0] (per seat); invariant violations 0; errors 0
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe target/playtest/dogfood-1
-New to the game? Run: sp match rules
+NEXT: seat 1 (W1, llm) to act. Run: artificers-cli match observe target/playtest/dogfood-1
+New to the game? Run: artificers-cli match rules
 ```
 
 ## observe seat 1 (turn 2)
@@ -29,8 +29,8 @@ YOUR OPTIONS (W1: mana 100, hover fuel 100):
   steps: walk {dir: left|right, px} | hover {dir?: left|right|up, ticks} | move_to {x, y, max_ticks?} | wait {ticks} | swift {aim_deg, power} | cast {wand: 1-4, aim_deg, power: 0-1, overcast?, retreat?} | end_turn
   angles: 0 = right, 90 = up, 180 = left. A cast or end_turn must be last. 60 ticks = 1 s. retreat: flee|left|right|hover_left|hover_right|stay|{"to":[x,y]}
   example (illustrative, not advice: W2 is at bearing 0°):
-    sp match preview target/playtest/dogfood-1 --wand 1 --aim 20 --power 0.7
-    sp match act target/playtest/dogfood-1 --plan '{"steps":[{"cast":{"wand":1,"aim_deg":20,"power":0.7,"retreat":"flee"}}]}'
+    artificers-cli match preview target/playtest/dogfood-1 --wand 1 --aim 20 --power 0.7
+    artificers-cli match act target/playtest/dogfood-1 --plan '{"steps":[{"cast":{"wand":1,"aim_deg":20,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## preview
@@ -174,7 +174,7 @@ what happened since:
   T3 W1 took 10 Burn
   T4 W1 to act
 hp: W1 120 -> 106, W2 120 -> 117
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe target/playtest/dogfood-1
+NEXT: seat 1 (W1, llm) to act. Run: artificers-cli match observe target/playtest/dogfood-1
 ```
 
 ## observe seat 1 (turn 4)
@@ -192,8 +192,8 @@ YOUR OPTIONS (W1: mana 100, hover fuel 100):
   steps: walk {dir: left|right, px} | hover {dir?: left|right|up, ticks} | move_to {x, y, max_ticks?} | wait {ticks} | swift {aim_deg, power} | cast {wand: 1-4, aim_deg, power: 0-1, overcast?, retreat?} | end_turn
   angles: 0 = right, 90 = up, 180 = left. A cast or end_turn must be last. 60 ticks = 1 s. retreat: flee|left|right|hover_left|hover_right|stay|{"to":[x,y]}
   example (illustrative, not advice: W2 is at bearing 0°):
-    sp match preview target/playtest/dogfood-1 --wand 1 --aim 20 --power 0.7
-    sp match act target/playtest/dogfood-1 --plan '{"steps":[{"cast":{"wand":1,"aim_deg":20,"power":0.7,"retreat":"flee"}}]}'
+    artificers-cli match preview target/playtest/dogfood-1 --wand 1 --aim 20 --power 0.7
+    artificers-cli match act target/playtest/dogfood-1 --plan '{"steps":[{"cast":{"wand":1,"aim_deg":20,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## act seat 1 turn 4
@@ -224,7 +224,7 @@ what happened since:
   T5 chaos resolves
   T6 W1 to act
 hp: W1 106 -> 91, W2 117 -> 107
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe target/playtest/dogfood-1
+NEXT: seat 1 (W1, llm) to act. Run: artificers-cli match observe target/playtest/dogfood-1
 ```
 
 ## observe seat 1 (turn 6)
@@ -312,8 +312,8 @@ YOUR OPTIONS (W1: mana 60, hover fuel 100):
   steps: walk {dir: left|right, px} | hover {dir?: left|right|up, ticks} | move_to {x, y, max_ticks?} | wait {ticks} | swift {aim_deg, power} | cast {wand: 1-4, aim_deg, power: 0-1, overcast?, retreat?} | end_turn
   angles: 0 = right, 90 = up, 180 = left. A cast or end_turn must be last. 60 ticks = 1 s. retreat: flee|left|right|hover_left|hover_right|stay|{"to":[x,y]}
   example (illustrative, not advice: W2 is at bearing 21°):
-    sp match preview target/playtest/dogfood-1 --wand 1 --aim 41 --power 0.7
-    sp match act target/playtest/dogfood-1 --plan '{"steps":[{"cast":{"wand":1,"aim_deg":41,"power":0.7,"retreat":"flee"}}]}'
+    artificers-cli match preview target/playtest/dogfood-1 --wand 1 --aim 41 --power 0.7
+    artificers-cli match act target/playtest/dogfood-1 --plan '{"steps":[{"cast":{"wand":1,"aim_deg":41,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## act seat 1 turn 6
@@ -335,7 +335,7 @@ what happened since:
   T7 chaos resolves
   T8 W1 to act
 hp: W1 91 -> 91, W2 107 -> 97
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe target/playtest/dogfood-1
+NEXT: seat 1 (W1, llm) to act. Run: artificers-cli match observe target/playtest/dogfood-1
 ```
 
 ## act seat 1 turn 8
@@ -358,7 +358,7 @@ what happened since:
   T9 chaos resolves
   T10 W1 to act
 hp: W1 91 -> 91, W2 97 -> 97
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe target/playtest/dogfood-1
+NEXT: seat 1 (W1, llm) to act. Run: artificers-cli match observe target/playtest/dogfood-1
 ```
 
 ## act seat 1 turn 10
@@ -382,7 +382,7 @@ what happened since:
   T11 chaos resolves
   T12 W1 to act
 hp: W1 91 -> 91 now at [218, 262]; W2 97 -> 83 now at [500, 163]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe target/playtest/dogfood-1
+NEXT: seat 1 (W1, llm) to act. Run: artificers-cli match observe target/playtest/dogfood-1
 ```
 
 ## act seat 1 turn 12
@@ -404,7 +404,7 @@ what happened since:
   T13 chaos resolves
   T14 W1 to act
 hp: W1 91 -> 91 now at [58, 265]; W2 83 -> 73 now at [500, 163]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe target/playtest/dogfood-1
+NEXT: seat 1 (W1, llm) to act. Run: artificers-cli match observe target/playtest/dogfood-1
 ```
 
 ## act seat 1 turn 14
@@ -430,7 +430,7 @@ what happened since:
   T15 sudden death begins (round 8)
   T16 W1 to act
 hp: W1 91 -> 91 now at [9, 147]; W2 73 -> 63 now at [500, 163]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe target/playtest/dogfood-1
+NEXT: seat 1 (W1, llm) to act. Run: artificers-cli match observe target/playtest/dogfood-1
 ```
 
 ## act seat 1 turn 16
@@ -449,7 +449,7 @@ what happened since:
   T17 chaos resolves
   T18 W1 to act
 hp: W1 91 -> 91 now at [9, 147]; W2 63 -> 63 now at [500, 163]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe target/playtest/dogfood-1
+NEXT: seat 1 (W1, llm) to act. Run: artificers-cli match observe target/playtest/dogfood-1
 ```
 
 ## act seat 1 turn 18
@@ -468,7 +468,7 @@ what happened since:
   T19 chaos resolves
   T20 W1 to act
 hp: W1 91 -> 91 now at [9, 147]; W2 63 -> 63 now at [500, 163]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe target/playtest/dogfood-1
+NEXT: seat 1 (W1, llm) to act. Run: artificers-cli match observe target/playtest/dogfood-1
 ```
 
 ## act seat 1 turn 20
@@ -487,7 +487,7 @@ what happened since:
   T21 chaos resolves
   T22 W1 to act
 hp: W1 91 -> 91 now at [9, 147]; W2 63 -> 63 now at [500, 163]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe target/playtest/dogfood-1
+NEXT: seat 1 (W1, llm) to act. Run: artificers-cli match observe target/playtest/dogfood-1
 ```
 
 ## act seat 1 turn 22
@@ -507,7 +507,7 @@ what happened since:
   T23 chaos resolves
   T24 W1 to act
 hp: W1 91 -> 91 now at [9, 147]; W2 63 -> 63 now at [500, 163]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe target/playtest/dogfood-1
+NEXT: seat 1 (W1, llm) to act. Run: artificers-cli match observe target/playtest/dogfood-1
 ```
 
 ## act seat 1 turn 24
@@ -528,7 +528,7 @@ what happened since:
   T25 chaos resolves
   T26 W1 to act
 hp: W1 91 -> 91 now at [9, 147]; W2 63 -> 52 now at [500, 163]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe target/playtest/dogfood-1
+NEXT: seat 1 (W1, llm) to act. Run: artificers-cli match observe target/playtest/dogfood-1
 ```
 
 ## act seat 1 turn 26
@@ -549,7 +549,7 @@ what happened since:
   T28 W1 to act
   T28 explosion r4 at [384, 202]
 hp: W1 91 -> 91 now at [9, 147]; W2 52 -> 42 now at [500, 163]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe target/playtest/dogfood-1
+NEXT: seat 1 (W1, llm) to act. Run: artificers-cli match observe target/playtest/dogfood-1
 ```
 
 ## observe seat 1 (turn 28)
@@ -565,8 +565,8 @@ YOUR OPTIONS (W1: mana 100, hover fuel 100):
   wand 4: material_brush[Oil] + timed_fuse + spark_bolt (material_brush), 33 mana, READY; dmg 4, speed 4 px/tick, gravity 40%, wind 50%
   swift (once a turn, does not end it): gust_wave, 10 mana, READY
   example (illustrative, not advice: W2 is at bearing 358°):
-    sp match preview target/playtest/dogfood-1 --wand 1 --aim 378 --power 0.7
-    sp match act target/playtest/dogfood-1 --plan '{"steps":[{"cast":{"wand":1,"aim_deg":378,"power":0.7,"retreat":"flee"}}]}'
+    artificers-cli match preview target/playtest/dogfood-1 --wand 1 --aim 378 --power 0.7
+    artificers-cli match act target/playtest/dogfood-1 --plan '{"steps":[{"cast":{"wand":1,"aim_deg":378,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## act seat 1 turn 28
@@ -588,7 +588,7 @@ what happened since:
   T29 chaos resolves
   T30 W1 to act
 hp: W1 91 -> 91 now at [9, 147]; W2 42 -> 31 now at [500, 163]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe target/playtest/dogfood-1
+NEXT: seat 1 (W1, llm) to act. Run: artificers-cli match observe target/playtest/dogfood-1
 ```
 
 ## act seat 1 turn 30
@@ -617,7 +617,7 @@ what happened since:
   T31 explosion r4 at [327, 193]
   T32 W1 to act
 hp: W1 91 -> 91 now at [9, 147]; W2 31 -> 21 now at [500, 163]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe target/playtest/dogfood-1
+NEXT: seat 1 (W1, llm) to act. Run: artificers-cli match observe target/playtest/dogfood-1
 ```
 
 ## act seat 1 turn 32
@@ -639,7 +639,7 @@ what happened since:
   T34 W2 is now Burning
   T34 W2 took 30 Burn
 hp: W1 91 -> 91 now at [9, 147]; W2 21 -> 0 (down) now at [500, 163]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe target/playtest/dogfood-1
+NEXT: seat 1 (W1, llm) to act. Run: artificers-cli match observe target/playtest/dogfood-1
 ```
 
 ## observe seat 1 (turn 34)

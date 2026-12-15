@@ -387,11 +387,13 @@ pub fn update(
     let viewport = Vec2::new(window.width(), window.height());
     let (visible, can_move, safe_area, local_seat) = core::with(|c| {
         let m = &c.shell.model;
+        let lab = m.screen() == ui::model::Screen::Title && c.hub.active;
         let show = m.layout() == LayoutMode::CompactTouch
-            && m.touch_controls() == TouchControlMode::Joystick
-            && matches!(m.screen(), ui::model::Screen::Match { .. })
-            && m.modals().is_empty();
-        (show, m.can_move(), c.safe_area, m.hud_seat())
+            && m.modals().is_empty()
+            && ((lab && pointer.joystick.is_some())
+                || (m.touch_controls() == TouchControlMode::Joystick
+                    && matches!(m.screen(), ui::model::Screen::Match { .. })));
+        (show, lab || m.can_move(), c.safe_area, m.hud_seat())
     });
 
     if !visible {
