@@ -9,6 +9,7 @@ QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
 ## §1 Recently fixed: re-verify with a rotated seat
 - **Held Enter** — After accepting a name, a key repeat must leave an invited player at the prefilled form and a solo player in the Lab. The welcome walk sends a real repeated keydown across the transition on both layouts.
 - **Swift selection** — At 1280×720, selecting Blink Step must change the utility without clearing the spell or opening the Anvil. C checks the click and the layout walk checks the controls for overlap.
+- **Short phone roster** — The ready warning can move the last player below the clip. At 800×360 with safe insets G scrolls the list by touch before copying a claim or editing a seat. A changed team or book during a scroll fails the walk.
 - **Compact rune library** — G selects Triple Cast from the fourth short row on a phone with insets. The card metrics test checks four rows and the font sizes.
 - **Narrow casting bar** — Brimstone Boulder and Brimstone Mortar used to have identical clipped labels. At 800×360 check for Boulder and Mortar and a visible cooldown. Hover the first library tile after entering Spellcraft and verify that the tooltip appears only after pointer movement.
 - **A tab asleep during a kick** — Check that an expired follow banner never joins a room after removal. Rejoining a valid party uses the newest membership and a single connection.

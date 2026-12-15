@@ -463,8 +463,36 @@ async function typeChar(ch) {
 }
 
 // --- Step interpreter (mirrors ui::walk::run_step).
+// On the shortest phones a start warning can push the last lobby row
+// below the roster clip. Swipe the actual list, then measure again. A
+// missing seat, a changed value or an inaccessible target still fails.
+async function revealLobbyRow(snap, id) {
+  const match = /^(?:btn\.lobby\.(?:team|kick|copy_llm_token)|select\.lobby\.spellbook)\.([0-5])$/.exec(id);
+  if (!match || !mobile || snap.layout !== 'compact_touch' ||
+      snap.active_screen !== 'screen.lobby_room' || snap.open_modals.length ||
+      !snap.nodes[id]?.enabled || snap.nodes[id].bounds) return snap;
+  const seats = s => Object.entries(s.nodes)
+    .filter(([k]) => /^(?:btn\.lobby\.team|select\.lobby\.spellbook)\./.test(k))
+    .map(([k,n]) => [k,n.label,n.value]);
+  const initial = JSON.stringify(seats(snap));
+  const { left, right, top, bottom } = reportedSafeArea;
+  const width = W-left-right, height = H-top-bottom;
+  const direction = Number(match[1]) >= 3 ? 1 : -1;
+  const x = left+width*0.20, y = top+height/2;
+  await touchPath(Array.from({length:7}, (_,i)=>({x,y:y + direction*(48 - i*16)})));
+  const next = await ui('snapshot');
+  checkLayout(next);
+  if (next.open_modals.length || JSON.stringify(seats(next)) !== initial) {
+    throw new Error('Scrolling the phone roster activated a control');
+  }
+  if (!next.nodes[id]?.bounds || next.nodes[id].bounds.h < MIN_TOUCH_TARGET - 1) {
+    throw new Error(id + ' still clipped after scrolling the player list');
+  }
+  return next;
+}
+
 async function node(id, { enabled = true } = {}) {
-  const snap = await ui('snapshot');
+  const snap = await revealLobbyRow(await ui('snapshot'), id);
   const n = snap.nodes[id];
   if (!n) throw new Error(`${id} is not visible`);
   if (enabled && !n.enabled) throw new Error(`${id} is disabled`);
@@ -1328,7 +1356,14 @@ async function walkRuneLibrary() {
   if (!top || !size) throw new Error('expected starter recipe and Abyssal Drill at top of All');
   if (mobile) {
     // Keep the rendered minimum in sync with the Bevy text measurement test.
-    if (top.w < 106 || top.h < 52) throw new Error('rune captions cannot fit '+JSON.stringify(top));
+    const paneHeight = H - reportedSafeArea.top - reportedSafeArea.bottom;
+    const expectedHeight = paneHeight < 376 ? 46 : 52;
+    if (top.w < 106 || top.h !== expectedHeight) throw new Error('Unexpected rune dimensions '+JSON.stringify(top));
+    const cards = ids.map(id=>before.nodes[id].bounds).filter(Boolean);
+    if (cards.some(card=>card.w < 106 || card.h !== expectedHeight)) throw new Error('Cropped library card');
+    if (paneHeight < 376 && new Set(cards.map(card=>card.y)).size < 4) {
+      throw new Error('Four complete rows must fit above the short phone description');
+    }
     const entry = (await node('btn.craft.paint_item')).bounds;
     if (entry.w < 120 || entry.h < 44) throw new Error('Anvil entry clipped '+JSON.stringify(entry));
     await click(center(entry));
