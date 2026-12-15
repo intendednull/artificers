@@ -76,43 +76,152 @@ pub struct BenchReport {
     pub max_awake_chunks: u16,
     /// Chunks in the grid.
     pub chunks: u16,
+    /// Raw per-tick times in measurement order (microseconds), for cross-run statistics.
+    pub samples_us: Vec<u64>,
+    /// Bodies alive after each measured tick: mean and max.
+    pub mean_bodies: u32,
+    pub max_bodies: u32,
+    /// Queued grid effects after each measured tick: mean and max.
+    pub mean_effects: u32,
+    pub max_effects: u32,
+    /// Final state hash after the measured ticks (outside the timed loop).
+    pub final_hash: u64,
+    /// `Tables::content_hash` of the tables the scenario ran on.
+    pub content_hash: u64,
 }
 
-/// Runs `warmup` untimed ticks, then times `ticks` ticks of the arena `scene`.
+/// Runs `warmup` untimed ticks, then times `ticks` ticks of the 512×288 arena `scene` using the
+/// shipped content tables (same path as [`bench_sized`]).
 pub fn bench(seed: u64, scene: arena::Scene, warmup: u32, ticks: u32) -> Option<BenchReport> {
-    let mut sim = arena_sim(seed, scene)?;
-    let mut out = Vec::new();
-    for _ in 0..warmup {
-        sim.tick(TickInput::default(), &mut out);
-        out.clear();
+    bench_sized(arena::W, arena::H, seed, scene, warmup, ticks).ok()
+}
+
+/// Builds the solo-Sandbox CA load used by the pure automaton scenarios: shipped content, one
+/// seat, no turn machine transitions or early match end, so the measured work is the CA and
+/// effects driven by the arena itself.
+fn ca_bench_sim(w: u16, h: u16, seed: u64, scene: arena::Scene) -> Result<Sim, String> {
+    let (tables, _) = play::content()?;
+    let level = arena::level_data_sized(&tables, w, h, seed, scene)
+        .map_err(|e| format!("arena {w}x{h}: {e:?}"))?;
+    let report = level.validate(&tables);
+    if !report.ok() {
+        return Err(format!("arena {w}x{h} invalid: {:?}", report.failures));
     }
-    let mut times = Vec::with_capacity(ticks as usize);
-    let (mut awake_sum, mut awake_max) = (0u64, 0u16);
-    for _ in 0..ticks.max(1) {
-        let t0 = std::time::Instant::now();
-        sim.tick(TickInput::default(), &mut out);
-        times.push(t0.elapsed().as_micros() as u64);
-        out.clear();
-        let a = sim.stats().awake_chunks;
-        awake_sum += u64::from(a);
-        awake_max = awake_max.max(a);
+    let seats = vec![content::LocalSeat {
+        team: sim::TeamId(0),
+        spellbook: tables.default_spellbook.clone(),
+        skin: None,
+    }];
+    let config = sim::MatchConfig {
+        mode: sim::MatchMode::Sandbox,
+        ..sim::MatchConfig::duel()
+    };
+    let (start, blobs) = content::local_start(seed, config, &level, &seats)
+        .map_err(|e| format!("local_start: {e:?}"))?;
+    let init = content::resolve(&start, &blobs, &tables).map_err(|e| format!("resolve: {e:?}"))?;
+    Sim::new(tables, &init).map_err(|e| format!("Sim::new: {e:?}"))
+}
+
+/// Builds the six-seat open-Sandbox load used by the `spells` and `volley` scenarios: shipped
+/// content, six distinct spellbooks, open Sandbox so the match never ends early (dead seats
+/// respawn) and all six seats cast concurrently.
+fn spell_bench_sim(
+    w: u16,
+    h: u16,
+    seed: u64,
+    scene: arena::Scene,
+) -> Result<Sim, String> {
+    let (tables, books) = play::content()?;
+    let level = arena::level_data_sized(&tables, w, h, seed, scene)
+        .map_err(|e| format!("arena {w}x{h}: {e:?}"))?;
+    let report = level.validate(&tables);
+    if !report.ok() {
+        return Err(format!("arena {w}x{h} invalid: {:?}", report.failures));
     }
-    let n = times.len() as u64;
-    let mean = times.iter().sum::<u64>() / n;
-    times.sort_unstable();
-    let pct = |p: usize| times[(times.len() * p / 100).min(times.len() - 1)];
-    let (w, h) = sim.size();
-    Some(BenchReport {
-        ticks: n as u32,
-        mean_us: mean,
-        p50_us: pct(50),
-        p95_us: pct(95),
-        p99_us: pct(99),
-        max_us: times[times.len() - 1],
-        mean_awake_chunks: (awake_sum / n) as u32,
-        max_awake_chunks: awake_max,
-        chunks: w.div_ceil(32) * h.div_ceil(32),
-    })
+    let find_book = |name: &str| {
+        books
+            .iter()
+            .find(|b| b.name == name)
+            .cloned()
+            .unwrap_or_else(|| tables.default_spellbook.clone())
+    };
+    let names = ["Ignis", "Volta", "Vial", "Geoclast", "Ignis", "Volta"];
+    let seats: Vec<content::LocalSeat> = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| content::LocalSeat {
+            team: sim::TeamId((i % 2) as u8),
+            spellbook: find_book(name),
+            skin: None,
+        })
+        .collect();
+    let config = sim::MatchConfig {
+        mode: sim::MatchMode::Sandbox,
+        ..sim::MatchConfig::duel()
+    };
+    let (start, blobs) = content::local_start(seed, config, &level, &seats)
+        .map_err(|e| format!("local_start: {e:?}"))?;
+    let init = content::resolve(&start, &blobs, &tables).map_err(|e| format!("resolve: {e:?}"))?;
+    Sim::new_open_sandbox(tables, &init).map_err(|e| format!("Sim::new_open_sandbox: {e:?}"))
+}
+
+/// Deterministic scripted inputs for the live spell scenarios. Fills `inputs` with one entry
+/// per seat (six seats).
+fn bench_inputs(
+    scene: arena::Scene,
+    seed: u64,
+    tick: u32,
+    inputs: &mut Vec<TickInput>,
+) {
+    inputs.clear();
+    inputs.resize(6, TickInput::default());
+    match scene {
+        arena::Scene::Spells => {
+            // Normal live cooldowns: each seat tries to cast every 36 ticks (staggered), cycling
+            // the five standard slots and firing an Ultimate periodically.
+            for s in 0..6u32 {
+                if (tick + s * 6) % 36 != 0 {
+                    continue;
+                }
+                let r = sim::rng::rng(seed ^ 0x5350_454C_4C, tick, s as u16, 0, 7);
+                let slot = if (tick / 360 + s) % 4 == 0 && (tick + s) % 3 == 0 {
+                    5 + (s as u8 % 2)
+                } else {
+                    ((tick / 36 + s) % 5) as u8
+                };
+                inputs[s as usize] = TickInput {
+                    buttons: 0,
+                    aim: ((r >> 12) % 28_000 + 2_000) as u16,
+                    act: Some(Act::Cast {
+                        slot,
+                        power: ((r >> 8) % 61 + 40) as u8,
+                    }),
+                };
+            }
+        }
+        arena::Scene::Volley => {
+            if tick == 0 {
+                // Turn off cooldowns for every seat (open-Sandbox tool).
+                for input in inputs.iter_mut() {
+                    input.act = Some(Act::Sandbox(sim::SandboxOp::NoCooldowns(true)));
+                }
+            } else {
+                // One seat casts per tick, cycling all seven slots including both Ultimates.
+                let s = (tick as usize) % 6;
+                let r = sim::rng::rng(seed ^ 0x564F_4C4C_4559, tick, s as u16, 0, 8);
+                let slot = ((tick / 6 + s as u32) % sim::SLOTS as u32) as u8;
+                inputs[s] = TickInput {
+                    buttons: 0,
+                    aim: ((r >> 12) % 28_000 + 2_000) as u16,
+                    act: Some(Act::Cast {
+                        slot,
+                        power: ((r >> 8) % 61 + 40) as u8,
+                    }),
+                };
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Builds a deterministic match on a validated `w × h` level using the shipped content tables
@@ -181,7 +290,8 @@ pub fn hash_trail_sized(
 }
 
 /// Runs `warmup` untimed ticks, then times `ticks` ticks of a `w × h` arena `scene` using the
-/// shipped content tables.
+/// shipped content tables. `spells` and `volley` run six-seat open Sandbox sessions with
+/// scripted casts; the other scenes are pure CA workloads with default input.
 pub fn bench_sized(
     w: u16,
     h: u16,
@@ -190,23 +300,46 @@ pub fn bench_sized(
     warmup: u32,
     ticks: u32,
 ) -> Result<BenchReport, String> {
-    let mut sim = sized_content_sim(w, h, seed, scene)?;
+    let mut sim = if scene.is_spell_scene() {
+        spell_bench_sim(w, h, seed, scene)?
+    } else {
+        ca_bench_sim(w, h, seed, scene)?
+    };
+    let spell = scene.is_spell_scene();
     let mut out = Vec::new();
-    for _ in 0..warmup {
-        sim.tick(TickInput::default(), &mut out);
-        out.clear();
-    }
+    let mut inputs = Vec::new();
     let mut times = Vec::with_capacity(ticks as usize);
     let (mut awake_sum, mut awake_max) = (0u64, 0u16);
-    for _ in 0..ticks.max(1) {
+    let (mut body_sum, mut body_max) = (0u64, 0u32);
+    let (mut effect_sum, mut effect_max) = (0u64, 0u32);
+    let total = warmup.saturating_add(ticks.max(1));
+    for t in 0..total {
+        if spell {
+            bench_inputs(scene, seed, t, &mut inputs);
+        }
         let t0 = std::time::Instant::now();
-        sim.tick(TickInput::default(), &mut out);
-        times.push(t0.elapsed().as_micros() as u64);
+        if spell {
+            sim.tick_multi(&inputs, &mut out);
+        } else {
+            sim.tick(TickInput::default(), &mut out);
+        }
+        let elapsed = t0.elapsed().as_micros() as u64;
         out.clear();
-        let a = sim.stats().awake_chunks;
-        awake_sum += u64::from(a);
-        awake_max = awake_max.max(a);
+        if t >= warmup {
+            times.push(elapsed);
+            let a = sim.stats().awake_chunks;
+            awake_sum += u64::from(a);
+            awake_max = awake_max.max(a);
+            let b = sim.bodies().len() as u32;
+            body_sum += u64::from(b);
+            body_max = body_max.max(b);
+            let e = sim.effects_queued();
+            effect_sum += u64::from(e);
+            effect_max = effect_max.max(e);
+        }
     }
+    let final_hash = sim.state_hash();
+    let content_hash = sim.tables().content_hash;
     let n = times.len() as u64;
     let mean = times.iter().sum::<u64>() / n;
     times.sort_unstable();
@@ -222,6 +355,13 @@ pub fn bench_sized(
         mean_awake_chunks: (awake_sum / n) as u32,
         max_awake_chunks: awake_max,
         chunks: sw.div_ceil(32) * sh.div_ceil(32),
+        samples_us: times,
+        mean_bodies: (body_sum / n) as u32,
+        max_bodies: body_max,
+        mean_effects: (effect_sum / n) as u32,
+        max_effects: effect_max,
+        final_hash,
+        content_hash,
     })
 }
 

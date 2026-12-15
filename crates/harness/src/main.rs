@@ -5,7 +5,9 @@
 //! ```text
 //! artificers-cli version                                       SIM_VERSION, PROTO_VERSION, build target
 //! artificers-cli hash-trail [--seed N] [--ticks N] [--every N] one "tick hash" line per sample
-//! artificers-cli bench [--scene churn|flood] [--seed N] [--warmup N] [--ticks N]
+//! artificers-cli bench [--scene churn|flood|liquids|fire|blast|spells|volley]
+//!                      [--seed N] [--warmup N] [--ticks N] [--size S|M|L|XS|WIDE|TALL|WxH]
+//!                      [--json]
 //!                                                  tick-time statistics (tech §2.9)
 //! artificers-cli replay trail FILE                           replay a golden replay; "tick hash" lines
 //! artificers-cli replay verify FILE …                          replay and compare with the stored trails
@@ -28,7 +30,7 @@
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: artificers-cli version | artificers-cli hash-trail [--seed N] [--ticks N] [--every N] [--size S|M|L|XS|WIDE|TALL|WxH] \
-                     | artificers-cli bench [--scene churn|flood] [--seed N] [--warmup N] [--ticks N] [--size S|M|L|XS|WIDE|TALL|WxH] \
+                     | artificers-cli bench [--scene churn|flood|liquids|fire|blast|spells|volley] [--seed N] [--warmup N] [--ticks N] [--size S|M|L|XS|WIDE|TALL|WxH] [--json] \
                      | artificers-cli replay trail FILE | artificers-cli replay verify FILE... \
                      | artificers-cli replay record-corpus DIR | artificers-cli ui walk [suite.json ...] | artificers-cli ui crawl [--seed N] [--steps N] \
                      | artificers-cli run [--map M] [--seed N] [--p1 K] [--p2 K] [--books B,B] [--max-ticks N] [--quiet] \
@@ -101,7 +103,7 @@ fn main() -> ExitCode {
             }
         },
         Some("bench") => match parse_bench_args(&args[1..]) {
-            Ok((scene, seed, warmup, ticks, size)) => {
+            Ok((scene, seed, warmup, ticks, size, json)) => {
                 let res = match size {
                     None => harness::bench(seed, scene, warmup, ticks)
                         .ok_or_else(|| "arena failed to build".to_string()),
@@ -115,24 +117,63 @@ fn main() -> ExitCode {
                             "native"
                         };
                         let dims = size.unwrap_or((harness::arena::W, harness::arena::H));
-                        println!(
-                            "bench {scene:?} {}x{} seed {seed} target {target}: {} ticks after {warmup} warmup\n  \
-                             tick us: mean {} p50 {} p95 {} p99 {} max {}\n  \
-                             awake chunks: mean {} max {} of {}\n  \
-                             real-time factor at mean: {:.1}x",
-                            dims.0,
-                            dims.1,
-                            r.ticks,
-                            r.mean_us,
-                            r.p50_us,
-                            r.p95_us,
-                            r.p99_us,
-                            r.max_us,
-                            r.mean_awake_chunks,
-                            r.max_awake_chunks,
-                            r.chunks,
-                            16_667.0 / r.mean_us.max(1) as f64,
-                        );
+                        if json {
+                            let min_us = r.samples_us.iter().copied().min().unwrap_or(0);
+                            let out = serde_json::json!({
+                                "schema": "artificers.bench.v1",
+                                "scene": scene.name(),
+                                "width": dims.0,
+                                "height": dims.1,
+                                "seed": seed,
+                                "target": target,
+                                "sim_version": sim::SIM_VERSION,
+                                "content_hash": format!("{:016x}", r.content_hash),
+                                "warmup": warmup,
+                                "ticks": r.ticks,
+                                "tick_us": {
+                                    "min": min_us,
+                                    "mean": r.mean_us,
+                                    "p50": r.p50_us,
+                                    "p95": r.p95_us,
+                                    "p99": r.p99_us,
+                                    "max": r.max_us,
+                                    "samples": r.samples_us,
+                                },
+                                "awake_chunks": {
+                                    "mean": r.mean_awake_chunks,
+                                    "max": r.max_awake_chunks,
+                                    "total": r.chunks,
+                                },
+                                "bodies": { "mean": r.mean_bodies, "max": r.max_bodies },
+                                "effects_queued": { "mean": r.mean_effects, "max": r.max_effects },
+                                "final_hash": format!("{:016x}", r.final_hash),
+                            });
+                            println!("{out}");
+                        } else {
+                            println!(
+                                "bench {scene:?} {}x{} seed {seed} target {target}: {} ticks after {warmup} warmup\n  \
+                                 tick us: mean {} p50 {} p95 {} p99 {} max {}\n  \
+                                 awake chunks: mean {} max {} of {}\n  \
+                                 bodies: mean {} max {}  effects: mean {} max {}\n  \
+                                 real-time factor at mean: {:.1}x",
+                                dims.0,
+                                dims.1,
+                                r.ticks,
+                                r.mean_us,
+                                r.p50_us,
+                                r.p95_us,
+                                r.p99_us,
+                                r.max_us,
+                                r.mean_awake_chunks,
+                                r.max_awake_chunks,
+                                r.chunks,
+                                r.mean_bodies,
+                                r.max_bodies,
+                                r.mean_effects,
+                                r.max_effects,
+                                16_667.0 / r.mean_us.max(1) as f64,
+                            );
+                        }
                         ExitCode::SUCCESS
                     }
                     Err(e) => {
@@ -252,7 +293,14 @@ fn ui_crawl(args: &[String]) -> ExitCode {
 }
 
 type TrailArgs = (u64, u32, u32, Option<(u16, u16)>);
-type BenchArgs = (harness::arena::Scene, u64, u32, u32, Option<(u16, u16)>);
+type BenchArgs = (
+    harness::arena::Scene,
+    u64,
+    u32,
+    u32,
+    Option<(u16, u16)>,
+    bool,
+);
 
 fn parse_trail_args(args: &[String]) -> Result<TrailArgs, String> {
     let (mut seed, mut ticks, mut every, mut size) = (1u64, 600u32, 60u32, None);
@@ -277,10 +325,20 @@ fn parse_trail_args(args: &[String]) -> Result<TrailArgs, String> {
 }
 
 fn parse_bench_args(args: &[String]) -> Result<BenchArgs, String> {
-    let (mut scene, mut seed, mut warmup, mut ticks, mut size) =
-        (harness::arena::Scene::Churn, 1u64, 0u32, 600u32, None);
+    let (mut scene, mut seed, mut warmup, mut ticks, mut size, mut json) = (
+        harness::arena::Scene::Churn,
+        1u64,
+        0u32,
+        600u32,
+        None,
+        false,
+    );
     let mut it = args.iter();
     while let Some(flag) = it.next() {
+        if flag == "--json" {
+            json = true;
+            continue;
+        }
         let value = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
         let bad = |_| format!("bad value for {flag}: {value}");
         match flag.as_str() {
@@ -300,7 +358,7 @@ fn parse_bench_args(args: &[String]) -> Result<BenchArgs, String> {
             _ => return Err(format!("unknown flag {flag}")),
         }
     }
-    Ok((scene, seed, warmup, ticks, size))
+    Ok((scene, seed, warmup, ticks, size, json))
 }
 
 /// Flags shared by `artificers-cli run` and `artificers-cli observe`, plus the observe-only ones.

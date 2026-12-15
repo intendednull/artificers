@@ -12,6 +12,21 @@ pub enum Scene {
     /// Everything above the terrain ~65 % full of mixed loose matter: every chunk awake for
     /// hundreds of ticks (the worst case of tech §2.9).
     Flood,
+    /// Four tall columns of water, oil, acid and lava divided by stone walls: heavy liquid flow,
+    /// displacement, mixing and acid/lava/water reactions.
+    Liquids,
+    /// A wooden lattice soaked with oil and seeded with fire/ember: burning, flame and smoke
+    /// emission, ignition spread and wood-to-ember conversion over hundreds of ticks.
+    Fire,
+    /// Powder-keg blocks on wood fuses with scattered igniters: gunpowder chain explosions,
+    /// crater carving, debris and ignition halos.
+    Blast,
+    /// Six-seat open Sandbox with shipped spellbooks casting continuously on normal cooldowns
+    /// (projectiles, large spell effects, crafted terrain and the CA reacting to them).
+    Spells,
+    /// Six-seat open Sandbox with cooldowns disabled and scripted casts every few ticks: many
+    /// simultaneous projectiles and large Ultimate effects up to the body cap.
+    Volley,
 }
 
 impl Scene {
@@ -19,8 +34,30 @@ impl Scene {
         match s {
             "churn" => Some(Scene::Churn),
             "flood" => Some(Scene::Flood),
+            "liquids" => Some(Scene::Liquids),
+            "fire" => Some(Scene::Fire),
+            "blast" => Some(Scene::Blast),
+            "spells" => Some(Scene::Spells),
+            "volley" => Some(Scene::Volley),
             _ => None,
         }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Scene::Churn => "churn",
+            Scene::Flood => "flood",
+            Scene::Liquids => "liquids",
+            Scene::Fire => "fire",
+            Scene::Blast => "blast",
+            Scene::Spells => "spells",
+            Scene::Volley => "volley",
+        }
+    }
+
+    /// Scenarios that run the real-time open Sandbox with scripted casts (shipped spellbooks).
+    pub fn is_spell_scene(self) -> bool {
+        matches!(self, Scene::Spells | Scene::Volley)
     }
 }
 
@@ -52,6 +89,128 @@ fn id(t: &Tables, name: &str) -> MatId {
         .iter()
         .position(|m| m.name == name)
         .map_or(MatId::AIR, |i| MatId(i as u8))
+}
+
+/// Material ids the benchmark scene generators address by name (missing names are `Air`).
+struct SceneMats {
+    stone: MatId,
+    wood: MatId,
+    gunpowder: MatId,
+    water: MatId,
+    oil: MatId,
+    acid: MatId,
+    lava: MatId,
+    ember: MatId,
+    smoke: MatId,
+    fire: MatId,
+}
+
+impl SceneMats {
+    fn new(t: &Tables) -> SceneMats {
+        let m = |n| id(t, n);
+        SceneMats {
+            stone: m("Stone"),
+            wood: m("Wood"),
+            gunpowder: m("Gunpowder"),
+            water: m("Water"),
+            oil: m("Oil"),
+            acid: m("Acid"),
+            lava: m("Lava"),
+            ember: m("Ember"),
+            smoke: m("Smoke"),
+            fire: m("Fire"),
+        }
+    }
+}
+
+/// Deterministic air-region cell for the dedicated stress scenes. Pure function of
+/// `(scene, x, y, w, h, r)`; integer-only. Existing `Churn`/`Flood` keep their own generator.
+fn scene_air(scene: Scene, sm: &SceneMats, x: u16, y: u16, w: u16, h: u16, r: u32) -> MatId {
+    let wu = u32::from(w);
+    let hu = u32::from(h);
+    let xu = u32::from(x);
+    let yu = u32::from(y);
+    match scene {
+        Scene::Liquids => {
+            let top = hu * 12 / 100;
+            let bot = hu * 52 / 100;
+            if yu >= top && yu < bot {
+                let col_w = (wu / 4).max(8);
+                // Two-cell stone dividers every quarter-width, down to the terrain.
+                if xu % col_w < 2 && yu < hu * 62 / 100 {
+                    return sm.stone;
+                }
+                if r % 100 >= 85 {
+                    return MatId::AIR;
+                }
+                let q = (xu / col_w).min(3);
+                return match q {
+                    0 => sm.water,
+                    1 => sm.oil,
+                    2 => sm.acid,
+                    _ => sm.lava,
+                };
+            }
+            MatId::AIR
+        }
+        Scene::Fire => {
+            let top = hu * 10 / 100;
+            let bot = hu * 58 / 100;
+            if yu >= top && yu < bot {
+                // Wooden lattice: vertical posts every 4 cells, alternating 3-row segments,
+                // plus horizontal crossbeams. ~15 % of the air region, so density stays in range.
+                let lattice = xu % 4 == 0 && (yu / 3) % 2 == 0;
+                let beam = (yu - top) % (hu / 14).max(10) == 0 && xu % 2 == 0;
+                if lattice || beam {
+                    return sm.wood;
+                }
+                if r % 100 < 5 {
+                    return sm.oil;
+                }
+                if r % 1000 < 2 {
+                    return sm.fire;
+                }
+                if r % 1000 < 3 {
+                    return sm.ember;
+                }
+                if r % 1000 < 3 {
+                    return sm.smoke;
+                }
+            }
+            MatId::AIR
+        }
+        Scene::Blast => {
+            let top = hu * 8 / 100;
+            let bot = hu * 60 / 100;
+            if yu >= top && yu < bot {
+                // Powder-keg blocks (8×8 every 20 cells, 70 % filled) resting on wood shelves so
+                // the powder does not just fall to the floor before ignition.
+                let bx = xu % 20;
+                let by = yu % 20;
+                if bx < 8 && by < 8 && r % 100 < 70 {
+                    return sm.gunpowder;
+                }
+                if by == 8 && bx < 10 && r % 100 < 50 {
+                    return sm.wood;
+                }
+                // Wood fuse columns between kegs, plus scattered igniters.
+                if bx == 10 && by % 3 == 0 && r % 100 < 40 {
+                    return sm.wood;
+                }
+                if r % 1000 < 2 {
+                    return sm.ember;
+                }
+                if r % 1000 < 2 {
+                    return sm.fire;
+                }
+                if r % 2000 < 1 {
+                    return sm.lava;
+                }
+            }
+            MatId::AIR
+        }
+        Scene::Churn | Scene::Flood | Scene::Spells | Scene::Volley => MatId::AIR,
+    }
 }
 
 /// Builds the arena. Missing material names fall back to `Air`, so this never panics on
@@ -91,6 +250,7 @@ pub fn level(t: &Tables, seed: u64, scene: Scene) -> Level {
         }
         MatId::AIR
     };
+    let sm = SceneMats::new(t);
 
     let (w, h) = (usize::from(W), usize::from(H));
     let mut cells = vec![MatId::AIR; w * h];
@@ -132,8 +292,15 @@ pub fn level(t: &Tables, seed: u64, scene: Scene) -> Level {
                 ice
             } else {
                 match scene {
-                    Scene::Churn if (20..100).contains(&y) && r % 100 < 12 => pick(r >> 8),
+                    Scene::Churn | Scene::Spells | Scene::Volley
+                        if (20..100).contains(&y) && r % 100 < 12 =>
+                    {
+                        pick(r >> 8)
+                    }
                     Scene::Flood if y >= 8 && r % 100 < 65 => pick(r >> 8),
+                    Scene::Liquids | Scene::Fire | Scene::Blast => {
+                        scene_air(scene, &sm, x, y, W, H, r)
+                    }
                     _ => MatId::AIR,
                 }
             };
@@ -198,6 +365,7 @@ pub fn level_data_sized(
         MatId::AIR
     };
 
+    let sm = SceneMats::new(t);
     let (wu, hu) = (usize::from(w), usize::from(h));
     let mut cells = vec![MatId::AIR; wu * hu];
     let base_y = u32::from(h) * 62 / 100;
@@ -251,27 +419,40 @@ pub fn level_data_sized(
                 ice
             } else {
                 match scene {
-                    Scene::Churn if (churn_y0..churn_y1).contains(&y) && r % 100 < 10 => {
+                    Scene::Churn | Scene::Spells | Scene::Volley
+                        if (churn_y0..churn_y1).contains(&y) && r % 100 < 10 =>
+                    {
                         pick(r >> 8)
                     }
                     Scene::Flood if y >= 8 && r % 100 < 60 => pick(r >> 8),
+                    Scene::Liquids | Scene::Fire | Scene::Blast => {
+                        scene_air(scene, &sm, x, y, w, h, r)
+                    }
                     _ => MatId::AIR,
                 }
             };
         }
     }
 
-    // Carve 4 clean, mirror-paired spawn pedestals with guaranteed 16×22 Air clearance and
-    // 12×6 safe Stone footing so every size passes `LevelData::validate` cleanly.
+    // Carve clean, mirror-paired spawn pedestals with guaranteed 16×22 Air clearance and
+    // 12×6 safe Stone footing so every size passes `LevelData::validate` cleanly. Spell scenes
+    // need six pedestals for the six-seat live loadouts.
     let spawn_y = (u32::from(h) * 58 / 100)
         .max(u32::from(content::level::CLEAR_H) + 4)
         .min(u32::from(h) - 10) as u16;
-    let xs = [
-        (u32::from(w) * 18 / 100) as u16,
-        (u32::from(w) * 82 / 100) as u16,
-        (u32::from(w) * 34 / 100) as u16,
-        (u32::from(w) * 66 / 100) as u16,
-    ];
+    let xs: Vec<u16> = if scene.is_spell_scene() {
+        [18u32, 30, 42, 58, 70, 82]
+            .iter()
+            .map(|p| (u32::from(w) * p / 100) as u16)
+            .collect()
+    } else {
+        vec![
+            (u32::from(w) * 18 / 100) as u16,
+            (u32::from(w) * 82 / 100) as u16,
+            (u32::from(w) * 34 / 100) as u16,
+            (u32::from(w) * 66 / 100) as u16,
+        ]
+    };
     let mut spawns = Vec::with_capacity(xs.len());
     for sx in xs {
         let sx = sx.clamp(16, w - 16);

@@ -336,3 +336,72 @@ fn end_frame_probe(probe: Res<Probe>, device: Res<RenderDevice>) {
         p.frame_cpu_ns = t0.elapsed().as_nanos() as u64;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    /// CPU cost of packing cells for the GPU texture upload, without a graphics context.
+    /// Median of 7 batches of 200 calls, in nanoseconds per call.
+    #[test]
+    #[ignore = "manual native cell-upload packing benchmark"]
+    fn time_cell_pack() {
+        for (w, h) in [(512u16, 288u16), (768, 432), (1024, 576)] {
+            let cells: Vec<Cell> = (0..usize::from(w) * usize::from(h))
+                .map(|i| Cell {
+                    mat: sim::MatId((i % 28) as u8),
+                    aux: (i % 5) as u8,
+                    flags: sim::CellFlags::empty(),
+                    shade: (i % 3) as u8,
+                })
+                .collect();
+            let cases = [
+                ("full", DirtyRect { x: 0, y: 0, w, h }),
+                (
+                    "row-runs",
+                    DirtyRect {
+                        x: 0,
+                        y: h / 2,
+                        w,
+                        h: 32.min(h - h / 2),
+                    },
+                ),
+                (
+                    "chunk",
+                    DirtyRect {
+                        x: 0,
+                        y: 0,
+                        w: 32.min(w),
+                        h: 32.min(h),
+                    },
+                ),
+            ];
+            for (label, rect) in cases {
+                let mut out = Vec::new();
+                let mut rects = Vec::new();
+                let mut elapsed = Vec::new();
+                for batch in 0..7 {
+                    let t = Instant::now();
+                    for _ in 0..200 {
+                        out.clear();
+                        rects.clear();
+                        pack(black_box(&cells), w, rect, &mut out, &mut rects);
+                        black_box(&out);
+                    }
+                    let ns = t.elapsed().as_nanos() / 200;
+                    if batch >= 1 {
+                        elapsed.push(ns);
+                    }
+                }
+                elapsed.sort_unstable();
+                println!(
+                    "pack {w}x{h} {label} median {} ns bytes {}",
+                    elapsed[elapsed.len() / 2],
+                    usize::from(rect.w) * usize::from(rect.h) * 4
+                );
+            }
+        }
+    }
+}
