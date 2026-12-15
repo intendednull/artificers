@@ -652,13 +652,12 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         self.send(&ClientMsg::Ephemeral(bytes))
     }
 
-    /// Uploads a blob (a level or skin) in chunks and keeps it locally. Returns its hash.
+    /// Uploads a level or skin and returns its hash. In an open session, artwork
+    /// enters the receive cache when the relay echoes the activated seat's skin.
     pub fn upload_blob(&mut self, bytes: Vec<u8>) -> Result<BlobHash, NotConnected> {
-        if self.open_lobby().is_some() && (self.awaiting_snapshot || self.ls.is_none()) {
+        let open = self.open_lobby().is_some();
+        if open && (self.awaiting_snapshot || self.ls.is_none()) {
             return Err(NotConnected);
-        }
-        if let Some(lobby) = &self.lobby {
-            self.blobs.retain_roster(lobby);
         }
         let hash = BlobHash::of(&bytes);
         let mut offset = 0u32;
@@ -670,7 +669,13 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             })?;
             offset += chunk.len() as u32; // ≤ MAX_BLOB_BYTES
         }
-        self.blobs.insert(bytes);
+        // An incoming skin may already be here while the roster update naming
+        // it is still in flight. A local upload must not prune against that old
+        // roster. RoomCore::activate_skin sends the verified bytes to the owner
+        // too, so uncommitted local choices never consume an open cache slot.
+        if !open {
+            self.blobs.insert(bytes);
+        }
         Ok(hash)
     }
 

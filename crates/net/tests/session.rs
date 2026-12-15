@@ -1313,6 +1313,8 @@ fn open_in_ring_resume_updates_art_and_re_equipping_a_pruned_skin_restores_it() 
     // Drop the watcher before the host's new outfit is broadcast.
     w.cut(watcher);
     let newer = w.s(owner).upload_blob(vec![22; 600]).unwrap();
+    // The owner relies on the same activation echo as every other peer.
+    assert!(w.s(owner).blobs().get(newer).is_none());
     let equip = |world: &mut World, hash| {
         world.s(owner).leave_seat(SeatId(0)).unwrap();
         world
@@ -1348,6 +1350,46 @@ fn open_in_ring_resume_updates_art_and_re_equipping_a_pruned_skin_restores_it() 
         assert!(w.s(id).blobs().get(newer).is_none());
     }
     assert!(w.host.room().desyncs().is_empty());
+}
+
+#[test]
+fn local_upload_between_a_peer_skin_and_its_roster_keeps_the_pending_skin() {
+    let mut peer = SnapshotEndpoint::new(2, true);
+    let art = vec![128; 600];
+    let remote = BlobHash::of(&art);
+    peer.send(ServerMsg::Blob {
+        hash: remote,
+        offset: 0,
+        bytes: art.clone(),
+    });
+    peer.session.pump(2);
+    let mut roster = peer.session.lobby().unwrap().clone();
+    assert!(roster.seats[1].skin.is_none());
+    assert_eq!(peer.session.blobs().get(remote), Some(art.as_slice()));
+
+    // Local wardrobe changes can race the next poll. None has been activated.
+    for i in 0..64u8 {
+        let local = peer.session.upload_blob(vec![i; 600]).unwrap();
+        assert!(peer.session.blobs().get(local).is_none());
+    }
+    roster.seats[1].skin = Some(remote);
+    peer.send(ServerMsg::LobbyState(roster.clone()));
+    peer.session.pump(3);
+    assert_eq!(peer.session.blobs().get(remote), Some(art.as_slice()));
+
+    let local = vec![63; 600];
+    let hash = BlobHash::of(&local);
+    peer.send(ServerMsg::Blob {
+        hash,
+        offset: 0,
+        bytes: local.clone(),
+    });
+    roster.seats[0].skin = Some(hash);
+    peer.send(ServerMsg::LobbyState(roster));
+    peer.session.pump(4);
+    assert_eq!(peer.session.blobs().get(hash), Some(local.as_slice()));
+    assert_eq!(peer.session.blobs().get(remote), Some(art.as_slice()));
+    assert!(peer.session.blobs().get(peer.start.level).is_some());
 }
 
 #[test]
