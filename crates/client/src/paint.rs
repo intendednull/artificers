@@ -546,8 +546,28 @@ fn paint_input(
     mut paint: ResMut<PaintState>,
     _main: bevy::ecs::system::NonSendMarker,
 ) {
-    if gate.feedback_captured {
+    // The Lab has a live sandbox turn but is not a casting surface. Clear
+    // desktop and touch strokes before inspecting the equipped book, so
+    // a press begun in the workshop cannot finish on the other side.
+    let (ui_in_match, ui_modal, safe_area) = if has_ui.is_some() {
+        crate::ui_view::core::with(|c| {
+            (
+                matches!(c.shell.model.screen(), ui::model::Screen::Match { .. }),
+                !c.shell.model.modals().is_empty(),
+                c.safe_area,
+            )
+        })
+    } else {
+        (true, false, crate::shell::SafeAreaInsets::default())
+    };
+    if gate.feedback_captured || !ui_in_match || ui_modal {
         paint.cancel();
+        paint.paint_mode = false;
+        paint.spec = None;
+        paint.hover_cell = None;
+        paint.cancel_requested = false;
+        paint.cancelled_mouse = pointer.mouse.left_pressed;
+        let _ = pointer.take_slingshot_release();
         return;
     }
     // Keep selected slot synced with the match HUD dock when UI is active.
@@ -612,18 +632,6 @@ fn paint_input(
         }
     }
 
-    let (ui_in_match, ui_modal, safe_area) = if has_ui.is_some() {
-        crate::ui_view::core::with(|c| {
-            let snap = c.shell.snapshot();
-            (
-                snap.active_screen.as_str() == "screen.match_hud",
-                !snap.open_modals.is_empty(),
-                c.safe_area,
-            )
-        })
-    } else {
-        (true, false, crate::shell::SafeAreaInsets::default())
-    };
     let window_ref = windows.iter().next();
     let viewport = window_ref.map_or(rig.view, |win| Vec2::new(win.width(), win.height()));
 
@@ -649,11 +657,6 @@ fn paint_input(
 
     if pointer.touch_active() {
         paint.hover_cell = None;
-        if !ui_in_match || ui_modal {
-            paint.cancel();
-            let _ = pointer.take_slingshot_release();
-            return;
-        }
         // Narrow left-thumb floating joystick capture during `paint_mode` (P1-1): newly pressed
         // arena touches outside the bottom-left joystick corner route to paint instead of joystick.
         let reclassified = pointer.reclassify_paint_joystick_touches(viewport, safe_area, |tid| {
@@ -1493,6 +1496,45 @@ mod tests {
             .insert_resource(PaintState::default())
             .add_systems(Update, paint_input);
         app
+    }
+
+    #[test]
+    fn held_geoclast_stroke_cannot_cross_from_the_lab_into_practice() {
+        let mut app = paint_test_app();
+        app.init_resource::<crate::ui_view::input::HitList>();
+        {
+            let mut pointer = app.world_mut().resource_mut::<Pointer>();
+            pointer.mouse.pos = Some(Vec2::new(444., 170.));
+            pointer.mouse.left_just_pressed = true;
+            pointer.mouse.left_pressed = true;
+        }
+        app.update();
+        let p = app.world().resource::<PaintState>();
+        assert!(!p.drawing && !p.paint_mode && p.spec.is_none() && p.hover_cell.is_none());
+        // Use the same live Geoclast setup without the UI gate to emulate
+        // the act of entering Practice while the button stays down.
+        app.world_mut()
+            .remove_resource::<crate::ui_view::input::HitList>();
+        {
+            let mut pointer = app.world_mut().resource_mut::<Pointer>();
+            pointer.mouse.left_just_pressed = false;
+            pointer.mouse.pos = Some(Vec2::new(488., 140.));
+        }
+        app.update();
+        {
+            let mut pointer = app.world_mut().resource_mut::<Pointer>();
+            pointer.mouse.left_pressed = false;
+            pointer.mouse.left_just_released = true;
+        }
+        app.update();
+        let mut p = app.world_mut().resource_mut::<PaintState>();
+        assert!(p.paint_mode && !p.drawing && p.take_commit().is_none());
+        assert!(
+            app.world_mut()
+                .resource_mut::<LocalInput>()
+                .pending_take()
+                .is_none()
+        );
     }
 
     /// [P0-1] Touch paint drag >= 8 px commits `Act::CastStroke` on release even when
