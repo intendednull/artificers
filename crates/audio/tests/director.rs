@@ -352,10 +352,19 @@ fn music_follows_match_phases() {
     let mut r = Rig::new();
     r.cue(Cue::Menu);
     assert_eq!(r.b.music(), Some((MusicState::Menu, 0)));
+    r.cue(Cue::Lobby);
+    assert_eq!(r.b.music(), Some((MusicState::Lobby, 0)));
+    let repeated = r.cue(Cue::Lobby);
+    assert!(
+        !repeated
+            .iter()
+            .any(|cmd| matches!(cmd, AudioCommand::Music { .. }))
+    );
     r.cue(Cue::Crafting);
     assert_eq!(r.b.music(), Some((MusicState::Crafting, 0)));
     r.cue(Cue::Menu);
     assert_eq!(r.b.music(), Some((MusicState::Menu, 0)));
+    r.cue(Cue::Lobby);
     r.cue(Cue::MatchStarted {
         local_team: Some(TeamId(0)),
         retreat_ticks: 180,

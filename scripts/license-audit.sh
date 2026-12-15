@@ -180,7 +180,7 @@ generate_notices() {
 
   crate_count=$(jq '[.packages[] | select(.source != null)] | length' <<<"$meta")
   bevy_text_ver=$(jq -r '[.packages[] | select(.name == "bevy_text")][0].version // "unknown"' <<<"$meta")
-  music_count=$(jq '[.slots[] | .[]] | length' web/music/manifest.json)
+  music_count=$(jq '[.slots[][] | select(.source == null)] | length' web/music/manifest.json)
   music_model=$(jq -r '.model' web/music/manifest.json)
   music_decided=$(jq -r '.decided' web/music/manifest.json)
 
@@ -192,7 +192,7 @@ generate_notices() {
 
 ## 1. Project License
 
-Artificers source code and first-party content are dual-licensed under either of:
+Artificers source code and the first-party assets listed in Section 2.3 are dual-licensed under either of:
 
 - **MIT License** ([`LICENSE-MIT`](LICENSE-MIT))
 - **Apache License, Version 2.0** ([`LICENSE-APACHE`](LICENSE-APACHE))
@@ -221,9 +221,10 @@ EOF
 
 ### 2.2 Streamed Soundtrack (\`web/music/\`)
 
-- **Source model:** **${music_model}** (\`ace_music_v1_flash\`, Q8_0 GGUF) by [ACE Music](https://acemusic.ai) (TimeDomain, Inc.); curated ${music_decided} (${music_count} tracks mastered to AAC-LC \`.m4a\`, ~-18 LUFS).
+- **Original Artificers score:** An Artificers co-developer composed the five Ogg Opus tracks listed below and authorized their use in the game and distribution with Artificers, including its public source repository.
+- **Source model for the remaining tracks:** **${music_model}** (\`ace_music_v1_flash\`, Q8_0 GGUF) by [ACE Music](https://acemusic.ai) (TimeDomain, Inc.); curated ${music_decided} (${music_count} tracks mastered to AAC-LC \`.m4a\`, ~-18 LUFS).
 - **Model license:** **ACE Music v1 Flash Community License Agreement**, Copyright © 2026 TimeDomain, Inc. All Rights Reserved (\`https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE\`).
-- **Distribution scope:** This repository distributes only pre-rendered audio \`Outputs\` (no model weights / \`Licensed Works\`).
+- **ACE distribution scope:** Only pre-rendered audio \`Outputs\` (no model weights / \`Licensed Works\`).
 - **Output terms (Sections 1.5, 5.1, 5.3, 6.2 & Exhibit A):**
   - Per Section 1.5, \`Outputs\` are not Model Derivatives.
   - Per Section 6.2, TimeDomain, Inc. claims no rights in \`Outputs\`.
@@ -231,7 +232,7 @@ EOF
   - Per Section 5.1 and Exhibit A, use of these Outputs remains subject to the ACE Music v1 Flash Acceptable Use Policy.
 - **Full per-track provenance & prompts:** See [\`web/music/CREDITS.md\`](web/music/CREDITS.md) and [\`web/music/manifest.json\`](web/music/manifest.json).
 
-| Slot | File | Duration (s) | Seed | Source Model |
+| Slot | File | Duration (s) | Seed | Source |
 | :--- | :--- | ---: | ---: | :--- |
 EOF
 
@@ -243,7 +244,7 @@ EOF
     | .[]
     | .key as $slot
     | (.value | sort_by(.audio) | .[])
-    | "| `\($slot)` | `web/music/\(.audio)` | \(.duration_s) | \(.seed) | \($model) |"
+    | "| `\($slot)` | `web/music/\(.audio)` | \(.duration_s) | \(.seed // "-") | \(.source // $model) |"
   ' web/music/manifest.json
 
   cat <<EOF
@@ -365,7 +366,7 @@ check_assets() {
     fail=1
   else
     local tracked_audio manifest_audio
-    tracked_audio=$(git ls-files 'web/music/*.m4a' 'web/music/*.ogg' 'web/music/*.mp3' 'web/music/*.wav' | sed 's|^web/music/||' | sort)
+    tracked_audio=$(git ls-files 'web/music/*.m4a' 'web/music/*.opus' 'web/music/*.ogg' 'web/music/*.mp3' 'web/music/*.wav' | sed 's|^web/music/||' | sort)
     manifest_audio=$(jq -r '.slots[][] | .audio' web/music/manifest.json | sort)
 
     if ! diff -u <(printf '%s\n' "$tracked_audio") <(printf '%s\n' "$manifest_audio") >/dev/null; then
@@ -385,7 +386,7 @@ check_assets() {
 
   # 3. Verify no unexpected third-party audio files exist outside web/music/.
   local extra_audio
-  extra_audio=$(git ls-files '*.m4a' '*.ogg' '*.mp3' '*.wav' | grep -v '^web/music/' || true)
+  extra_audio=$(git ls-files '*.m4a' '*.opus' '*.ogg' '*.mp3' '*.wav' | grep -v '^web/music/' || true)
   if [[ -n "$extra_audio" ]]; then
     echo "license-audit: FAIL: undocumented audio files outside web/music/:" >&2
     printf '  %s\n' "$extra_audio" >&2
@@ -398,7 +399,7 @@ check_assets() {
 
   local font_n audio_n
   font_n=$(git ls-files '*.ttf' '*.otf' '*.woff' '*.woff2' | wc -l | tr -d ' ')
-  audio_n=$(git ls-files 'web/music/*.m4a' 'web/music/*.ogg' 'web/music/*.mp3' 'web/music/*.wav' | wc -l | tr -d ' ')
+  audio_n=$(git ls-files 'web/music/*.m4a' 'web/music/*.opus' 'web/music/*.ogg' 'web/music/*.mp3' 'web/music/*.wav' | wc -l | tr -d ' ')
   echo "license-audit: assets ok ($font_n repo fonts + 1 embedded Bevy FiraMono, $audio_n music tracks verified against manifest.json & CREDITS.md)"
 }
 

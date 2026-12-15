@@ -2059,8 +2059,7 @@ impl UiModel {
         }
         v.put(
             ids::READOUT_SETTINGS_CREDITS,
-            UiNode::new(Role::Readout, "Credits")
-                .val("Soundtrack generated with ACE Music (acemusic.ai)"),
+            UiNode::new(Role::Readout, "Credits").val("Original score + ACE Music (acemusic.ai)"),
         );
         v.put(ids::BTN_SETTINGS_CLOSE, UiNode::new(Role::Button, "Close"));
     }

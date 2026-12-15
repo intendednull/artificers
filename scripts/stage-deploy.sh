@@ -107,11 +107,17 @@ if [[ -f "$stage/dist/music/manifest.json" ]]; then
   check "GET /music/manifest.json status" 200 "$(head -1 <<<"$mm" | cut -d' ' -f2)"
   check "GET /music/manifest.json content-type" "application/json" "$(hdr content-type <<<"$mm")"
   check "GET /music/manifest.json cache-control" "public, max-age=300" "$(hdr cache-control <<<"$mm")"
-  track=$(basename "$(ls "$stage"/dist/music/*.m4a | head -1)")
-  mt=$(head_of "$base/music/$track")
-  check "GET /music/$track status" 200 "$(head -1 <<<"$mt" | cut -d' ' -f2)"
-  check "GET /music/$track content-type" "audio/mp4" "$(hdr content-type <<<"$mt")"
-  check "GET /music/$track cache-control" "public, max-age=31536000, immutable" "$(hdr cache-control <<<"$mt")"
+  for song in "$stage"/dist/music/*.m4a "$stage"/dist/music/*.opus; do
+    track=${song##*/}
+    case "$track" in
+      *.m4a) type=audio/mp4 ;;
+      *.opus) type=audio/ogg ;;
+    esac
+    mt=$(head_of "$base/music/$track")
+    check "GET /music/$track status" 200 "$(head -1 <<<"$mt" | cut -d' ' -f2)"
+    check "GET /music/$track content-type" "$type" "$(hdr content-type <<<"$mt")"
+    check "GET /music/$track cache-control" "public, max-age=31536000, immutable" "$(hdr cache-control <<<"$mt")"
+  done
 fi
 
 echo "smoke: two WsNative clients (FakeSim) play a match through the container"

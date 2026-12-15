@@ -140,21 +140,32 @@ All rendering runs on WebGL2 / WebGPU in Bevy WASM and Vulkan/Metal/DX12 on Desk
 | **UI Error / Over Budget** | Dull muted iron clank | Low dissonant minor-second knock (`145 + 154 Hz`, `90 ms`) |
 | **Sudden Death Trigger** | Distant rumble + low bronze horn | Filtered low noise + ominous low-fifth drone (`D1 + A1`) |
 
-### 2.4 Locked Soundtrack Architecture — `ACE Music V1 Flash` *(Operator Decision, 2026-12-12)*
-- **Locked Model:** **`ACE Music V1 Flash`** is Artificers’ official soundtrack model for all in-game music tracks, **replacing procedural-only music, ACE-Step, and Fable-composed music for in-game tracks**. Procedural SFX (`§2.2–§2.3`) and subtle atmospheric beds remain preserved alongside it.
-- **Musical Direction:** **Warm synth-acoustic, playful-mysterious Post-Civilization Runic Artifice** — analog synth pads, hammered dulcimer/marimba/kalimba resonance, sparkling runic arpeggios, and energetic combat percussion (retiring 1930s noir jazz completely).
-- **Mastering & Licensing:** All tracks are strictly **instrumental**, loudness-normalized to **`-18 LUFS`** (leaving generous dynamic headroom for explosions and elemental SFX), delivered as lazy-fetched `.m4a` on Web and embedded `.ogg` Vorbis on Native, with source model (`ACE Music V1 Flash`) and license recorded per `AGENTS.md` Rule 10.
+### 2.4 Soundtrack
 
-#### The 7 Locked Soundtrack Slots
+A co-developer composed the Lab, editor, lobby, victory and defeat pieces.
+The seven combat, sudden death and exploration tracks use ACE Music V1 Flash.
+The browser loads Ogg Opus for the original pieces and M4A for the remaining tracks.
+The target loudness is −18 LUFS. The lobby uses a 0.6 gain trim. The prompts,
+source files and distribution terms are in `web/music/CREDITS.md`.
+The direction is warm and playful, with acoustic percussion, analog synth pads
+and runic arpeggios. Procedural effects and ambient sounds remain separate.
+
+#### Soundtrack slots
+
+The lobby cue starts on room setup or direct room entry, continues through the ready
+room, and yields to the match cue on start. Cancelling or leaving restores the Lab cue.
+Result stingers play once, then stay silent until the player leaves the results screen.
+
 | # | Slot ID | Form | Where It Plays | Musical Vibe |
 | :-: | :--- | :---: | :--- | :--- |
-| 1 | **`menu`** | Seamless loop (~60 s) | Title & Lobby Room | Curious, mysterious, warm ancient wonder before entering the Simulator |
+| 1 | **`menu`** | Loop (~101 s) | Artificer Lab | Moonlit Tower |
 | 2 | **`match`** | Seamless loop (~75 s) | Active PvP & Bot Matches | Playful, mischievous, energetic & kinetic runic experimentation |
 | 3 | **`sudden_death`** | Seamless loop (~45 s) | Sudden Death Climax | Urgent, exhilarating runaway Simulator overload as Lava Tide rises |
-| 4 | **`victory`** | One-shot sting (~5 s) | Post-Match Victory | Triumphant, bright, wonder-filled ancient flourish |
-| 5 | **`defeat`** | One-shot sting (~4 s) | Post-Match Defeat | Wry, playful, bittersweet Simulator power-down cadence |
+| 4 | **`victory`** | One-shot (20 s) | Post-match victory | Ancient Ruin Triumph |
+| 5 | **`defeat`** | One-shot (20 s) | Post-match defeat or draw | Hollow Brass Dusk |
 | 6 | **`crafting`** | Seamless loop (~60 s) | Spellcraft, Item Anvil, World Canvas & Wardrobe | Focused, warm, playful-mysterious workshop tinkering groove |
 | 7 | **`exploration`** | Seamless loop (~60 s) | Trial Lab (Sandbox), Replay Viewer & Community Gallery | Expansive, wistful, atmospheric post-civilization ruins curiosity |
+| 8 | **`lobby`** | Loop (160 s) | Quick Duel, Create/Join Room, P2P setup and waiting rooms | Match Lobby Tension |
 
 ---
 

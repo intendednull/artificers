@@ -177,9 +177,7 @@ fn drive(
         // already queued a screen music cue (e.g. `Cue::Menu` on the title screen over the live
         // background arena sim), honor it directly so we never emit a transient `Match` slot
         // before `Menu` and discard the preloaded menu track.
-        let has_music_cue = frame_cues
-            .iter()
-            .any(|c| matches!(c, Cue::Menu | Cue::Crafting | Cue::MatchStarted { .. }));
+        let has_music_cue = frame_cues.iter().any(|c| !matches!(c, Cue::Ui(_)));
         if !has_music_cue {
             let cue = match &*source {
                 WorldSource::Sim { .. } => Cue::MatchStarted {

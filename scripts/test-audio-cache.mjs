@@ -3,7 +3,7 @@
 //   1. Bounded in-memory decoded AudioBuffer LRU cache in crates/client/src/audio.js (3 tracks on
 //      desktop, 2 on touch/low-memory devices, plus a byte budget): once warm, repeated
 //      Menu <-> Crafting <-> Match transitions perform 0 extra fetches and 0 re-decodes.
-//   2. LRU eviction enforces the cap while natural track completion still rotates tracks.
+//   2. Authored menu loops stay on one source; playlist slots still rotate within the LRU cap.
 //   3. Deterministic / cached-first boot menu track selection in web/index.html across warm reloads.
 //
 // Zero npm dependencies; runs directly under Node >= 20 (`node scripts/test-audio-cache.mjs`).
@@ -21,6 +21,7 @@ const audioJsUrl = pathToFileURL(join(repo, 'crates/client/src/audio.js')).href;
 
 const manifestData = JSON.parse(await readFile(manifestPath, 'utf8'));
 const indexHtml = await readFile(indexHtmlPath, 'utf8');
+const isMusicUrl = (url) => /\.(m4a|opus)$/.test(url);
 
 function makeStorage() {
   const map = new Map();
@@ -37,6 +38,7 @@ function makeFakeAudioEnv({ initialBootPreload = false, sessionStorage = makeSto
   let decodeCount = 0;
   const createdSources = [];
   const listeners = new Map();
+  let context;
 
   class FakeAudioParam {
     constructor(v = 1) { this.value = v; }
@@ -66,12 +68,14 @@ function makeFakeAudioEnv({ initialBootPreload = false, sessionStorage = makeSto
       this.started = false;
       this.stopped = false;
     }
+    connect(dst) { this.output = dst; return dst; }
     start() { this.started = true; createdSources.push(this); }
     stop() { this.stopped = true; }
   }
 
   class FakeAudioContext {
     constructor() {
+      context = this;
       this.state = 'running';
       this.currentTime = 0;
       this.sampleRate = 48000;
@@ -110,7 +114,7 @@ function makeFakeAudioEnv({ initialBootPreload = false, sessionStorage = makeSto
       return {
         id: decodeCount,
         byteLength: ab.byteLength,
-        duration: 120,
+        duration: 165,
         numberOfChannels: 2,
         sampleRate: 48000,
       };
@@ -120,10 +124,10 @@ function makeFakeAudioEnv({ initialBootPreload = false, sessionStorage = makeSto
   const fakeFetch = async (url) => {
     const href = String(url);
     fetchLog.push(href);
-    if (href.endsWith('/music/manifest.json')) {
+    if (href.endsWith('/music/manifest.json?score=2')) {
       return { ok: true, status: 200, json: async () => manifestData };
     }
-    if (href.endsWith('.m4a')) {
+    if (isMusicUrl(href)) {
       const bytes = new TextEncoder().encode(href).buffer;
       return { ok: true, status: 200, arrayBuffer: async () => bytes };
     }
@@ -144,7 +148,7 @@ function makeFakeAudioEnv({ initialBootPreload = false, sessionStorage = makeSto
   };
 
   if (initialBootPreload) {
-    const manifestUrl = new URL('music/manifest.json', 'https://artificers.example/');
+    const manifestUrl = new URL('music/manifest.json?score=2', 'https://artificers.example/');
     const firstKeeper = manifestData.slots.menu.find((t) => t.saved) ?? manifestData.slots.menu[0];
     const audioUrl = new URL(firstKeeper.audio, manifestUrl).href;
     fetchLog.push(manifestUrl.href, audioUrl);
@@ -170,9 +174,10 @@ function makeFakeAudioEnv({ initialBootPreload = false, sessionStorage = makeSto
 
   return {
     fetchLog,
+    resumeContext: () => context.onstatechange(),
     getDecodeCount: () => decodeCount,
     createdSources,
-    audioFetchCount: () => fetchLog.filter((u) => u.endsWith('.m4a')).length,
+    audioFetchCount: () => fetchLog.filter(isMusicUrl).length,
   };
 }
 
@@ -189,6 +194,7 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
   let snap = JSON.parse(globalThis.window.__artificers_audio.snapshot());
   assert.equal(snap.musicManifest, 'ready');
   assert.equal(snap.musicSlot, 'menu');
+  assert.equal(env.createdSources.at(-1).loop, true, 'preloaded menu must also loop');
   assert.equal(snap.musicDecoded, 1, 'boot preload should decode exactly 1 menu track');
   assert.equal(snap.musicCacheSize, 1);
   assert.equal(snap.errors, 0);
@@ -237,7 +243,7 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
   if (cap >= 3) {
     assert.equal(snap.musicDecoded, warmDecoded, `musicDecoded must stay at ${warmDecoded} across 10 warm cycles (got ${snap.musicDecoded})`);
     assert.equal(env.getDecodeCount(), warmDecoded, `decodeAudioData calls must stay ${warmDecoded} (got ${env.getDecodeCount()})`);
-    assert.equal(env.audioFetchCount(), warmFetches, `.m4a fetches must stay ${warmFetches} (got ${env.audioFetchCount()})`);
+    assert.equal(env.audioFetchCount(), warmFetches, `audio fetches must stay ${warmFetches} (got ${env.audioFetchCount()})`);
     assert.ok(snap.musicCacheHits - warmHits >= 25, `expected >= 25 warm cache hits, got ${snap.musicCacheHits - warmHits}`);
   }
   assert.ok(snap.musicCacheSize <= cap);
@@ -253,6 +259,181 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
   );
 }
 
+// --- Test 1b: opening Spellcraft switches to a single loop; closing restores the cached menu.
+{
+  const env = makeFakeAudioEnv({ initialBootPreload: true });
+  const mod = await import(`${audioJsUrl}?test=spellcraft`);
+  mod.audio_init('[]', '[]');
+  async function cue(state) {
+    mod.audio_apply(JSON.stringify([{ Music: { state, transpose: 0 } }]));
+    await flush();
+    return env.createdSources.at(-1);
+  }
+  const menu = await cue('Menu');
+  const menuBuffer = menu.buffer; // The outgoing source releases its buffer during cleanup.
+  const workshop = await cue('Crafting');
+  const snap = JSON.parse(window.__artificers_audio.snapshot());
+  assert.equal(manifestData.slots.crafting.length, 1);
+  assert.equal(snap.musicTrack, 'MUS_02_Spellcraft_Workshop_Loop');
+  assert.equal(snap.musicFallback, false);
+  assert.ok(env.fetchLog.at(-1).endsWith(`/${snap.musicTrack}.opus`));
+  assert.equal(menu.stopped, true);
+  assert.equal(workshop.loop, true);
+  assert.equal(workshop.loopEnd, 2658462 / 48000);
+  assert.equal(workshop.onended, null);
+  assert.equal(await cue('Crafting'), workshop, 'repeat cues must not restart the workshop');
+  const returned = await cue('Menu');
+  assert.equal(workshop.stopped, true);
+  assert.equal(returned.buffer, menuBuffer);
+  assert.equal(returned.loop, true);
+  assert.equal(env.audioFetchCount(), 2);
+  await cue('Silent');
+  console.log('pass Test 1b: Moonlit Tower -> Spellcraft Workshop loop -> cached Moonlit Tower');
+}
+
+// --- Test 1c: room setup, Quick Duel, and waiting use the same uninterrupted lobby loop.
+{
+  const env = makeFakeAudioEnv({ initialBootPreload: true });
+  const mod = await import(`${audioJsUrl}?test=lobby`);
+  mod.audio_init('[]', '[]');
+  const cue = (state) => mod.audio_apply(JSON.stringify([{ Music: { state, transpose: 0 } }]));
+  const snapshot = () => JSON.parse(window.__artificers_audio.snapshot());
+  cue('Menu');
+  await flush();
+  const menu = env.createdSources.at(-1);
+  assert.equal(menu.output.gain.value, 1, 'menu starts at the default track volume');
+  // A quick cancel while the first fetch is in flight leaves the original menu playing.
+  cue('Lobby');
+  cue('Menu');
+  await flush();
+  assert.equal(env.createdSources.at(-1), menu);
+  assert.equal(menu.stopped, false);
+
+  cue('Lobby');
+  await flush();
+  const lobbyLoop = env.createdSources.at(-1);
+  assert.equal(snapshot().musicSlot, 'lobby');
+  assert.equal(snapshot().musicTrack, 'MUS_03_Match_Lobby_Tension_Loop');
+  assert.equal(manifestData.slots.lobby.length, 1);
+  assert.ok(env.fetchLog.at(-1).endsWith(`/${manifestData.slots.lobby[0].audio}`));
+  assert.equal(lobbyLoop.loop, true);
+  const lobbyVolume = manifestData.slots.lobby[0].volume;
+  assert.equal(lobbyLoop.output.gain.value, lobbyVolume, 'fade to the lobby trim');
+  assert.equal(lobbyLoop.loopEnd, 7680000 / 48000);
+  assert.equal(lobbyLoop.onended, null);
+  assert.equal(menu.stopped, true);
+  cue('Lobby');
+  await flush();
+  assert.equal(env.createdSources.at(-1), lobbyLoop);
+  cue('Menu');
+  await flush();
+  assert.equal(lobbyLoop.stopped, true);
+  assert.equal(env.createdSources.at(-1).output.gain.value, 1, 'lobby trim must not affect the menu');
+  assert.equal(snapshot().musicTrack, manifestData.slots.menu[0].clip_id);
+  cue('Silent');
+  cue('Lobby');
+  await flush();
+  const waiting = env.createdSources.at(-1);
+  assert.equal(waiting.output.gain.value, lobbyVolume, 'immediate start also honors the trim');
+  assert.equal(snapshot().musicDecoded, 2, 're-entering the lobby should reuse its buffer');
+  cue('Match');
+  await flush();
+  assert.equal(waiting.stopped, true);
+  assert.equal(env.createdSources.at(-1).output.gain.value, 1, 'match music keeps its own volume');
+  assert.equal(snapshot().musicSlot, 'match');
+  assert.ok(manifestData.slots.match.some((track) => track.clip_id === snapshot().musicTrack));
+  assert.equal(snapshot().errors, 0);
+  cue('Silent');
+  console.log('pass Test 1c: lobby cancel, uninterrupted lobby loop, menu return, match handoff');
+}
+
+// --- Test 1d: one stinger per result, not a playlist or a loop.
+{
+  const env = makeFakeAudioEnv({ initialBootPreload: true });
+  const mod = await import(`${audioJsUrl}?test=results`);
+  mod.audio_init('[]', '[]');
+  async function cue(state) {
+    mod.audio_apply(JSON.stringify([{ Music: { state, transpose: 0 } }]));
+    await flush();
+    return env.createdSources.at(-1);
+  }
+  const snapshot = () => JSON.parse(window.__artificers_audio.snapshot());
+  await cue('Menu');
+  for (const [state, id] of [
+    ['Victory', 'STG_04_Victory_Ancient_Ruin_Triumph'],
+    ['Defeat', 'STG_05_Defeat_Hollow_Brass_Dusk'],
+  ]) {
+    const match = await cue('Match');
+    const slot = state.toLowerCase();
+    const [track] = manifestData.slots[slot];
+    assert.equal(manifestData.slots[slot].length, 1);
+    assert.equal(track.one_shot, true);
+    const sting = await cue(state);
+    assert.equal(snapshot().musicTrack, id);
+    assert.ok(env.fetchLog.at(-1).endsWith(`/${track.audio}`));
+    assert.equal(match.stopped, true);
+    assert.equal(sting.loop, false);
+    assert.equal(await cue(state), sting);
+    const starts = env.createdSources.length;
+    sting.onended();
+    env.resumeContext();
+    await cue(state);
+    assert.equal(env.createdSources.length, starts, 'finished stinger must not replay');
+    assert.equal(snapshot().musicTrack, null);
+    assert.equal(snapshot().musicSlot, slot);
+    assert.equal(sting.buffer, null);
+    await cue('Match');
+    const next = await cue(state);
+    assert.notEqual(next, sting, 'next match can play the same result again');
+    const lateEnd = next.onended;
+    await cue('Menu');
+    lateEnd();
+    assert.equal(snapshot().musicTrack, manifestData.slots.menu[0].clip_id);
+  }
+  assert.equal(snapshot().errors, 0);
+  await cue('Silent');
+  console.log('pass Test 1d: victory and defeat play once, stay silent on resume, and re-arm next match');
+}
+
+// Practice supplies the exploration track independently of the screen director.
+{
+  const env = makeFakeAudioEnv({ initialBootPreload: true });
+  const mod = await import(`${audioJsUrl}?test=practice`);
+  mod.audio_init('[]', '[]');
+  const cue = async (state) => {
+    mod.audio_apply(JSON.stringify([{ Music: { state, transpose: 0 } }]));
+    await flush();
+  };
+  const snap = () => JSON.parse(window.__artificers_audio.snapshot());
+  await cue('Menu');
+  mod.audio_practice(true);
+  await cue('Match');
+  assert.equal(snap().musicSlot, 'exploration');
+  const trail = env.createdSources.at(-1);
+  await cue('Menu');
+  assert.equal(env.createdSources.at(-1), trail, 'Practice owns the sound until exit');
+  mod.audio_practice(false);
+  await flush();
+  assert.equal(snap().musicTrack, manifestData.slots.menu[0].clip_id);
+  assert.equal(trail.stopped, true);
+  await cue('Lobby');
+  assert.equal(snap().musicSlot, 'lobby');
+  await cue('Match');
+  await cue('Victory');
+  env.createdSources.at(-1).onended();
+  mod.audio_practice(true);
+  await flush();
+  assert.equal(snap().musicSlot, 'exploration');
+  assert.ok(manifestData.slots.exploration.some(t => t.clip_id === snap().musicTrack));
+  await cue('Menu');
+  mod.audio_practice(false);
+  await flush();
+  assert.equal(snap().musicTrack, manifestData.slots.menu[0].clip_id);
+  assert.equal(snap().errors, 0);
+  await cue('Silent');
+  console.log('pass Practice uses exploration and restores the Lab loop, including after a result');
+}
+
 // --- Test 2: LRU cap eviction + natural track completion rotation.
 {
   const env = makeFakeAudioEnv({ initialBootPreload: false });
@@ -262,24 +443,40 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
   await flush();
 
   let snap = JSON.parse(globalThis.window.__artificers_audio.snapshot());
-  const firstMenuTrack = snap.musicTrack;
+  assert.equal(manifestData.slots.menu.length, 1);
+  assert.equal(snap.musicTrack, 'MUS_01_Main_Menu_Moonlit_Tower_Loop');
+  assert.ok(env.fetchLog.at(-1).endsWith(`/${snap.musicTrack}.opus`));
+  const opus = await readFile(join(repo, 'web/music', manifestData.slots.menu[0].audio));
+  assert.equal(opus.toString('ascii', 0, 4), 'OggS');
+  assert.equal(opus.toString('ascii', 27 + opus[26], 35 + opus[26]), 'OpusHead');
+  const menu = env.createdSources.at(-1);
+  assert.equal(menu.loop, true);
+  assert.equal(menu.loopEnd, 4850526 / 48000, 'loop at the full bounce length');
+  assert.equal(menu.onended, null, 'no playlist advance on a loop');
+  mod.audio_apply(JSON.stringify([{ Music: { state: 'Menu', transpose: 0 } }]));
+  await flush();
+  assert.equal(env.createdSources.at(-1), menu, 'repeated menu cues must not restart the loop');
   assert.equal(snap.musicDecoded, 1);
 
-  // Trigger natural track completion (`onended`) twice on Menu -> must rotate to different tracks!
-  const seenMenuTracks = new Set([firstMenuTrack]);
-  for (let i = 0; i < 3; i++) {
+  mod.audio_apply(JSON.stringify([{ Music: { state: 'Match', transpose: 0 } }]));
+  await flush();
+  assert.equal(menu.stopped, true, 'slot change must schedule a stop for the loop');
+  const seenMatchTracks = new Set([JSON.parse(window.__artificers_audio.snapshot()).musicTrack]);
+  const matchCount = manifestData.slots.match.length;
+  for (let i = 1; i < matchCount; i++) {
     const activeSrc = env.createdSources.at(-1);
+    assert.equal(activeSrc.loop, false);
     assert.ok(activeSrc && typeof activeSrc.onended === 'function', 'active music source should expose onended');
     activeSrc.onended();
     await flush();
     snap = JSON.parse(globalThis.window.__artificers_audio.snapshot());
-    seenMenuTracks.add(snap.musicTrack);
+    seenMatchTracks.add(snap.musicTrack);
     assert.ok(snap.musicCacheSize <= snap.musicCacheMax, `cacheSize exceeded cap ${snap.musicCacheMax}: ${snap.musicCacheSize}`);
   }
-  assert.equal(seenMenuTracks.size, 4, `natural advance should rotate through all 4 menu tracks (saw ${seenMenuTracks.size})`);
+  assert.equal(seenMatchTracks.size, matchCount, 'natural advance should rotate through the match playlist');
 
-  // Visit Match, Crafting, SuddenDeath, Victory, Defeat -> 9 total distinct tracks decoded, cache at its cap.
-  for (const state of ['Match', 'Crafting', 'SuddenDeath', 'Victory', 'Defeat']) {
+  const otherStates = ['Crafting', 'SuddenDeath', 'Victory', 'Defeat'];
+  for (const state of otherStates) {
     mod.audio_apply(JSON.stringify([{ Music: { state, transpose: 0 } }]));
     await flush();
     snap = JSON.parse(globalThis.window.__artificers_audio.snapshot());
@@ -288,8 +485,9 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
 
   snap = JSON.parse(globalThis.window.__artificers_audio.snapshot());
   assert.equal(snap.musicCacheSize, snap.musicCacheMax, 'cache should fill to exactly its cap');
-  assert.equal(snap.musicDecoded, 9, 'expected 4 menu + 5 other slot tracks decoded');
-  assert.equal(snap.musicCacheEvictions, 9 - snap.musicCacheMax, '9 distinct tracks should evict all but the cap');
+  const total = 1 + matchCount + otherStates.length;
+  assert.equal(snap.musicDecoded, total);
+  assert.equal(snap.musicCacheEvictions, total - snap.musicCacheMax);
   assert.equal(snap.errors, 0);
 
   // Re-entering a recently visited slot (Victory, still cached) must hit cache with 0 fetches/decodes.
@@ -304,7 +502,7 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
 
   mod.audio_apply(JSON.stringify([{ Music: { state: 'Silent', transpose: 0 } }]));
   console.log(
-    `pass Test 2: LRU cap & natural rotation — menuRotated=${seenMenuTracks.size}/4, decoded=${snap.musicDecoded}, ` +
+    `pass Test 2: menu loop & LRU — matchRotated=${seenMatchTracks.size}/${matchCount}, decoded=${snap.musicDecoded}, ` +
     `cacheSize=${snap.musicCacheSize}/${snap.musicCacheMax}, evictions=${snap.musicCacheEvictions}, errors=${snap.errors}`,
   );
 }
@@ -348,7 +546,7 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
       fetch: async (url) => {
         const href = String(url);
         fetched.push(href);
-        if (href.endsWith('/music/manifest.json')) {
+        if (href.endsWith('/music/manifest.json?score=2')) {
           return { ok: true, json: async () => manifestData };
         }
         return { ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer };
@@ -371,15 +569,15 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
     assert.equal(warm.pre.track.clip_id, expectedPrimary, `warm reload (r=${r}) drifted from cached track`);
   }
 
-  // If sessionStorage prefers another valid menu track, warm reload honors it.
-  const altTrack = manifestData.slots.menu[1].clip_id;
-  sharedSession.setItem('artificers.boot_menu_track.v1', altTrack);
+  // Returning players may still have a retired menu track cached.
+  sharedSession.setItem('artificers.boot_menu_track.v1', 'b04__01_overgrown_rune_pulse_2m_s311');
   const customWarm = await runBootPreload(0.1);
-  assert.equal(customWarm.pre.track.clip_id, altTrack, 'warm reload should honor cached sessionStorage track');
+  assert.equal(customWarm.pre.track.clip_id, expectedPrimary);
+  assert.equal(sharedSession.getItem('artificers.boot_menu_track.v1'), expectedPrimary);
 
   console.log(
     `pass Test 3: web/index.html warm-reload boot track — primary=${expectedPrimary}, 5/5 warm reloads identical, ` +
-    `cached-override=${altTrack}`,
+    'retired track replaced',
   );
 }
 
