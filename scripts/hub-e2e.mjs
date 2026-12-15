@@ -83,10 +83,11 @@ export async function runHubWalk({
       await sleep(24);
     }
   }
+  let lastHit;
   async function screen(id, modal) {
     await synced();
     const s = await ui('snapshot');
-    assert.equal(s.active_screen, id, 'Wrong screen');
+    assert.equal(s.active_screen, id, 'Wrong screen after ' + lastHit);
     assert.deepEqual(s.open_modals, modal ? [modal] : [], 'Unexpected overlay');
     if (id === HOME && !modal) {
       assertLabHome(s);
@@ -115,8 +116,18 @@ export async function runHubWalk({
     return n.bounds;
   }
   async function hit(id, dx = 0, dy = 0) {
+    lastHit = id;
     const p = center(bounds(await ui('snapshot'), id));
-    await click({ x: p.x + dx, y: p.y + dy });
+    const point = { x: p.x + dx, y: p.y + dy };
+    if (!mobile) return click(point);
+    // On a busy phone waiting for a layout round-trip while the finger
+    // is down can turn a tap into a 350 ms tooltip hold. Dispatch the
+    // release on the next frame, then wait for the resulting layout.
+    const finger = { id: nextFinger(), ...point };
+    await touchDispatch('touchStart', [finger]);
+    await evaluate('new Promise(done => requestAnimationFrame(() => done(true)))');
+    await touchDispatch('touchEnd', [finger]);
+    await synced();
   }
   async function closeStation([name, , target, close]) {
     const s = await screen(target, name === 'simulator' ? SIMULATOR : undefined);
