@@ -2132,7 +2132,7 @@ mod tests {
         assert!(s.nodes.contains_key(&ids::ERR_CANVAS_IMPORT_FAILED.id()));
         sh.act(UiAction::Type {
             id: input,
-            text: "rbl1.0123".into(),
+            text: "arl1.0123".into(),
         });
         sh.act(UiAction::Click(ids::BTN_IMPORT_CONFIRM.id()));
         assert_eq!(sh.model.modals(), &[Modal::ImportCode]);
@@ -2153,7 +2153,7 @@ mod tests {
         sh.model.canvas.doc.set(0, 0, 1);
         sh.act(UiAction::Click(ids::BTN_CANVAS_EXPORT.id()));
         let code = sh.model.share.clone();
-        assert!(code.starts_with("rbl1."));
+        assert!(code.starts_with("arl1."));
         assert_eq!(code, original.to_level_data().to_share_code().unwrap());
         assert!(sh.model.canvas_import(&code));
         assert_eq!(sh.model.level_doc(), &original);

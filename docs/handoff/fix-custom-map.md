@@ -23,7 +23,7 @@ Wire & determinism impact: **`PROTO_VERSION = 4` unchanged**, **`SIM_VERSION` un
 - **`crates/ui/src/model/canvas.rs`:**
   - Switched World Canvas validator & density readout to `validate_tables` / `density_pct_tables` so every saved custom map is guaranteed accepted by `Factory::check_level` and `content::resolve`.
   - Fixed `canvas_save` to persist the assigned `"Custom Map N"` title, sync `c.doc.name`, and record `preferred_map = Some(slot)`.
-  - Accepted both `bsl1.` and canonical `rbl1.` share codes in `canvas_import`.
+  - Accepted both `bsl1.` and canonical `arl1.` share codes in `canvas_import`.
   - Implemented `Q5-4` vertical surface snapping (`snap_spawn_y`: scans up to 24 canvas px downward through air or 20 canvas px upward out of terrain onto safe footing + clear headroom, while keeping far mid-air clicks unsnapped and preventing duplicate stacked pedestals).
 - **`crates/ui/src/lib.rs`, `crates/ui/src/model/mod.rs`, `crates/ui/src/model/lobby.rs`, `crates/ui/src/shell.rs`:**
   - Added `RoomService::register_level(doc_hash, blob)` invoked by `HeadlessShell::run` before `LobbyOp::SetLevel(doc_hash)`.

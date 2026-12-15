@@ -24,8 +24,8 @@ Zero edits were made to `crates/ui`, `crates/client`, `crates/audio`, `crates/re
 | Unit & integration tests | `cargo nextest run -p sim -p proto -p content -p agent -p harness -j 2` | **301/301 passed** (`1` ignored = `c4_100_match_bot_soak`); includes `tf2_paint_and_geoclast` (8/8) and `tf2_geoclast_bot` (2/2) |
 | Perf gate (§3, `--release`) | `cargo test --release -j 2 -p content --test tf2_paint_and_geoclast tf2_perf_gate_sand_world_brush_l_map -- --nocapture` | **pass** — `cataclysm world_brush[Sand]` (`r=16`, `440 px` ink) on `1024×576` L map (`15,317` live sand cells over `140` ticks): **mean `1.953 ms`**, **p99 `2.587 ms`**, **max `2.655 ms`** (under 6 ms budget, including full-grid INV-4/5/6/8 assertions every tick) |
 | 100-match 4-book soak | `cargo test -j 2 -p harness --test c4_soak -- --ignored --nocapture` | **100/100 passed** across `Ignis`, `Volta`, `Vial`, AND `Geoclast` (`247,420` ticks, **0 panics, 0 softlocks, 0 INV-1/4/5/6/7/8 violations**, mean `7.17` turns, `5,740` explosions, `17` one-turn KOs, `211.0s` wall) |
-| Golden replays | `sp replay record-corpus tests/replays && sp replay verify tests/replays/*.json` | **3/3 pass** (`SIM_VERSION = 15`, `PROTO_VERSION = 5`) |
-| INV-2 (`native` vs `wasm32-wasip1`) | `sp hash-trail` (seeds 1/7/42), `sp replay trail` (3/3), `tf2_paint_and_geoclast::inv2_tf2_geoclast_multistroke_combo_hash_trail` | **100% bit-identical** across all seeds, all 3 replays, and all 10/10 Geoclast multi-stroke combo trail samples + mid-stroke INV-3 snapshot round-trip |
+| Golden replays | `artificers-cli replay record-corpus tests/replays && artificers-cli replay verify tests/replays/*.json` | **3/3 pass** (`SIM_VERSION = 15`, `PROTO_VERSION = 5`) |
+| INV-2 (`native` vs `wasm32-wasip1`) | `artificers-cli hash-trail` (seeds 1/7/42), `artificers-cli replay trail` (3/3), `tf2_paint_and_geoclast::inv2_tf2_geoclast_multistroke_combo_hash_trail` | **100% bit-identical** across all seeds, all 3 replays, and all 10/10 Geoclast multi-stroke combo trail samples + mid-stroke INV-3 snapshot round-trip |
 
 ## Summary of Changes
 
@@ -68,7 +68,7 @@ Zero edits were made to `crates/ui`, `crates/client`, `crates/audio`, `crates/re
 ## INV-2 Hashes (`rustc 1.97.1 (8bab26f4f 2026-07-14)`)
 
 All native vs `wasm32-wasip1` (`wasmtime`) trails are **100% bit-identical**:
-- `sp hash-trail --ticks 1200 --every 60`:
+- `artificers-cli hash-trail --ticks 1200 --every 60`:
   - `seed 1`: `1200 241a0ce6d457402c` (20/20 samples)
   - `seed 7`: `1200 478ed4a140e03142` (20/20 samples)
   - `seed 42`: `1200 c01f7d89e7f92f8d` (20/20 samples)

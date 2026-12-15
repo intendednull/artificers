@@ -1,4 +1,4 @@
-//! Canonical Runebreak keyword glossary and plain-English descriptions for statuses,
+//! Canonical Artificers keyword glossary and plain-English descriptions for statuses,
 //! rune roles, materials, runes, and swift utilities.
 //!
 //! Used by `UiModel` to populate two-tier [`crate::Tooltip`] payloads and by the Bevy
@@ -11,7 +11,7 @@ pub struct KeywordEntry {
     pub summary: &'static str,
 }
 
-/// Core Runebreak keywords expanded at the bottom of tooltips.
+/// Core Artificers keywords expanded at the bottom of tooltips.
 pub const GLOSSARY: &[KeywordEntry] = &[
     // Statuses & hazards
     KeywordEntry {

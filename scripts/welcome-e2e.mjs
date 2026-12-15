@@ -33,7 +33,7 @@ export function countWelcomeContacts() {
 function tab({ send, evaluate, sid, mobile = false, timeoutMs = 60000 }) {
   const cdp = (method, params = {}) => send(method, params, sid);
   const read = expression => evaluate(expression, sid);
-  const ui = method => read(`window.__runebreak_ui.${method}()`);
+  const ui = method => read(`window.__artificers_ui.${method}()`);
   async function wait(readState, matches, why, timeout = timeoutMs) {
     const start = Date.now();
     do {
@@ -44,7 +44,7 @@ function tab({ send, evaluate, sid, mobile = false, timeoutMs = 60000 }) {
     throw Error('Welcome timed out waiting for ' + why);
   }
   async function ready() {
-    await wait(() => read('!!window.__runebreak_ui && !window.__welcomeOldDocument').catch(() => false),
+    await wait(() => read('!!window.__artificers_ui && !window.__welcomeOldDocument').catch(() => false),
       Boolean, 'a new game document', 180000);
     return synced();
   }
@@ -83,7 +83,7 @@ function tab({ send, evaluate, sid, mobile = false, timeoutMs = 60000 }) {
   async function replace(value) {
     if (mobile) {
       assert(await read(`(() => {
-        const input = document.getElementById('runebreak-kb-input');
+        const input = document.getElementById('artificers-kb-input');
         if (!input || input !== document.activeElement) return false;
         input.select();
         return true;
@@ -108,7 +108,7 @@ function tab({ send, evaluate, sid, mobile = false, timeoutMs = 60000 }) {
     }
     if (mobile) {
       const done = await read(`(() => {
-        const r = document.getElementById('runebreak-kb-done').getBoundingClientRect();
+        const r = document.getElementById('artificers-kb-done').getBoundingClientRect();
         return { x: r.left + r.width/2, y: r.top + r.height/2 };
       })()`);
       await point(done);
@@ -304,7 +304,7 @@ export async function runWelcomeWalk({send, evaluate, mobile, W, H, pageUrl, saf
     party.hash = 'p=ABCDEFGHJKMNP';
     await other.reload(party.href);
     const alone = async () => assert(await other.read(
-      'window.__welcomeContacts() === 0 && !window.__runebreak_party?.in_party && !sessionStorage.getItem("runebreak.party.v1")'),
+      'window.__welcomeContacts() === 0 && !window.__artificers_party?.in_party && !sessionStorage.getItem("artificers.party.v1")'),
       'An invitation connected without consent');
     await acceptWelcome({...isolated, party:'returning', decline:true, evidence, beforeChoice:alone});
     await other.synced(7);

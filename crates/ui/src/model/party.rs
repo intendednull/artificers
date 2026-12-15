@@ -993,7 +993,7 @@ mod tests {
         let secret = PartySecret([0x42; 16]);
         let code = derive_party_code(&secret);
         let url = format!(
-            "https://runebreak.fly.dev/?party={}&secret={}",
+            "https://artificers.fly.dev/?party={}&secret={}",
             code.0,
             secret.to_hex()
         );
@@ -1005,7 +1005,7 @@ mod tests {
         );
 
         // Fragment `#p=<code>` format (hub-spec §4.3).
-        let frag = format!("https://runebreak.fly.dev/#p={}", code.0.to_lowercase());
+        let frag = format!("https://artificers.fly.dev/#p={}", code.0.to_lowercase());
         assert_eq!(parse_party_invite_input(&frag), code.0);
     }
 

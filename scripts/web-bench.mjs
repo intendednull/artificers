@@ -171,7 +171,7 @@ for (const step of (args.actions ?? '').split(';').filter(Boolean)) {
 }
 
 // --script FILE: page-side JavaScript evaluated at --script-at seconds (default 3), e.g. a
-// bridge-driven scenario (`window.__brimstroke_ui` / `window.__brimstroke_game`).
+// bridge-driven scenario (`window.__artificers_ui` / `window.__artificers_game`).
 if (args.script) {
   const code = await readFile(args.script, 'utf8');
   setTimeout(async () => {

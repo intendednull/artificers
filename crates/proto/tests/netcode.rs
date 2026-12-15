@@ -200,7 +200,7 @@ impl Net {
         self.join_with(name, role, None)
     }
 
-    /// Joins presenting `token` (an `sp join` client with a claim token).
+    /// Joins presenting `token` (an `artificers-cli join` client with a claim token).
     fn join_with(&mut self, name: &str, role: Role, token: Option<SeatToken>) -> usize {
         let conn = ConnId(self.next_conn);
         self.next_conn += 1;
@@ -1037,7 +1037,7 @@ fn hot_seat_bots_kick_and_admin_migration() {
     let (a, b) = (net.clients[0].conn, net.clients[1].conn);
     let owners: Vec<_> = l.seats.iter().map(|s| s.owner).collect();
     assert_eq!(owners, vec![Some(a), Some(b), Some(b), Some(a), None]);
-    // An `sp join` client claims the LLM slot with the token only the admin was sent.
+    // An `artificers-cli join` client claims the LLM slot with the token only the admin was sent.
     assert_eq!(net.clients[0].claims.len(), 1);
     assert!(net.clients[1].claims.is_empty());
     let (slot, claim) = net.clients[0].claims[0].clone();

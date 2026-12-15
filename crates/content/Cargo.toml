@@ -14,7 +14,7 @@ serde.workspace = true
 # Canonical UGC forms: LevelBlob, skin, spellbook share codes (tech §3.6).
 postcard.workspace = true
 ron.workspace = true
-# Level (spLv) and skin (spSk) metadata chunks are JSON (tech §1, §3.6).
+# Level (arLv) and skin (arSk) metadata chunks are JSON (tech §1, §3.6).
 serde_json.workspace = true
 png.workspace = true
 miniz_oxide.workspace = true

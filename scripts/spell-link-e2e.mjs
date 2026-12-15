@@ -26,7 +26,7 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
   };
   const afterNavigation = async () => {
     const start = Date.now();
-    while (!await evaluate('!!window.__runebreak_ui && !window.__previousSpellPage').catch(() => false)) {
+    while (!await evaluate('!!window.__artificers_ui && !window.__previousSpellPage').catch(() => false)) {
       if (Date.now() - start > 60000) throw Error('Could not load a new document');
       await sleep(150);
     }

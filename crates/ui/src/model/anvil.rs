@@ -8,7 +8,7 @@
 //!   `25..=31` seven custom RGB slots (`CustomPalette`).
 //! - Validation (`items-spec.md` §0 & §2): `16×16` (`256` bytes), each `0..=31`, at least `16`
 //!   opaque pixels (`ITEM_MIN_OPAQUE`).
-//! - Standalone item-art share code (`artificer-spec.md` §12 prefix family): `rbi1.<lowercase hex>`
+//! - Standalone item-art share code (`artificer-spec.md` §12 prefix family): `ari1.<lowercase hex>`
 //!   wrapping `[ITEM_ART_FORMAT = 1] ++ postcard(ItemArt)`. Legacy `bs*` codes (including `bsi1.`)
 //!   are rejected cleanly as [`ItemArtCodeError::OldCode`].
 //! - Per-custom-book persistence: stored as `Items-1-codec` Format 1 cosmetic looks blobs
@@ -36,11 +36,11 @@ use crate::{CanvasOp, PaintedCell, Role, UiEffect, UiNode};
 
 /// Wire format byte for standalone 16×16 Anvil item-art share codes.
 pub const ITEM_ART_FORMAT: u8 = 1;
-/// Runebreak share-code prefix for standalone 16×16 item art (`artificer-spec.md` §12).
-pub const ITEM_ART_CODE_PREFIX: &str = "rbi1";
+/// Artificers share-code prefix for standalone 16×16 item art (`artificer-spec.md` §12).
+pub const ITEM_ART_CODE_PREFIX: &str = "ari1";
 /// Maximum decoded byte length for a standalone `ItemArt` payload.
 pub const ITEM_ART_MAX_BYTES: usize = 512;
-/// Maximum raw UTF-8 length accepted when parsing an `rbi1.` share code.
+/// Maximum raw UTF-8 length accepted when parsing an `ari1.` share code.
 pub const ITEM_ART_MAX_CODE_LEN: usize = 2048;
 /// Undo/redo history depth cap.
 const HISTORY_CAP: usize = 64;
@@ -56,7 +56,7 @@ pub const DEFAULT_CUSTOM_PALETTE: CustomPalette = [
     [0xF5, 0xE6, 0xB3], // 31: gilded ivory
 ];
 
-/// Self-contained 16×16 item art payload for standalone `rbi1.<hex>` share codes.
+/// Self-contained 16×16 item art payload for standalone `ari1.<hex>` share codes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemArt {
     /// Built-in [`ItemKind`] discriminant (`0..=11`).
@@ -92,7 +92,7 @@ impl ItemArt {
     }
 }
 
-/// Why an `rbi1.` item-art share code failed to encode or decode.
+/// Why an `ari1.` item-art share code failed to encode or decode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ItemArtCodeError {
     /// Retired legacy `bs*` prefix (`bsi1.`, `bsb1.`, ...).
@@ -103,7 +103,7 @@ pub enum ItemArtCodeError {
     InvalidArt,
 }
 
-/// Encodes a validated 16×16 [`ItemArt`] as an `rbi1.<lowercase hex>` share code.
+/// Encodes a validated 16×16 [`ItemArt`] as an `ari1.<lowercase hex>` share code.
 pub fn encode_item_art_code(art: &ItemArt) -> Result<String, ItemArtCodeError> {
     art.validate()?;
     let body =
@@ -114,7 +114,7 @@ pub fn encode_item_art_code(art: &ItemArt) -> Result<String, ItemArtCodeError> {
     Ok(encode_hex_share_code(ITEM_ART_CODE_PREFIX, &framed))
 }
 
-/// Strictly decodes and validates an `rbi1.<hex>` share code (whitespace ignored, case-insensitive).
+/// Strictly decodes and validates an `ari1.<hex>` share code (whitespace ignored, case-insensitive).
 /// Refuses legacy `bs*` codes with [`ItemArtCodeError::OldCode`] and never panics on any input.
 pub fn decode_item_art_code(code: &str) -> Result<ItemArt, ItemArtCodeError> {
     if code.len() > ITEM_ART_MAX_CODE_LEN {
@@ -729,7 +729,7 @@ fn rasterize_drag(op: CanvasOp) -> Vec<(i32, i32)> {
 
 // ------------------------------------------------------------------------------- starter presets
 //
-// Original 16×16 Runebreak pixel art over `CURATED_PALETTE` (0..=24, MIT OR Apache-2.0 with the
+// Original 16×16 Artificers pixel art over `CURATED_PALETTE` (0..=24, MIT OR Apache-2.0 with the
 // repository; AGENTS rule 10).
 
 pub struct StarterPreset {
@@ -995,7 +995,7 @@ impl UiModel {
                 })
                 .tip_full(
                     "Item Anvil (16×16 Painter)",
-                    "Paint a custom 16×16 pixel icon for this spell slot, pick a Runic Artifice template or starter preset, and share via rbi1. codes.",
+                    "Paint a custom 16×16 pixel icon for this spell slot, pick a Runic Artifice template or starter preset, and share via ari1. codes.",
                     ["16×16 pixels", "24 curated + 7 custom colors"],
                     ["Anvil", "Cosmetic"],
                 ),
@@ -1167,7 +1167,7 @@ impl UiModel {
             Ok(art) => self.anvil.apply_imported(art),
             Err(ItemArtCodeError::OldCode) => Err(ItemArtCodeError::OldCode),
             Err(_) => {
-                // Also accept Format 3 spellbook codes (`rbb3.`) by importing the matching slot's look.
+                // Also accept Format 3 spellbook codes (`arb3.`) by importing the matching slot's look.
                 let report = decode_spellbook_doc_code_lenient(text, &self.cat.tables)
                     .map_err(|_| ItemArtCodeError::Malformed)?;
                 let looks = report.doc.looks.ok_or(ItemArtCodeError::Malformed)?;
@@ -1541,7 +1541,7 @@ mod tests {
     }
 
     #[test]
-    fn rbi1_share_code_byte_identical_round_trip_and_corruption_rejection() {
+    fn ari1_share_code_byte_identical_round_trip_and_corruption_rejection() {
         let mut st = AnvilState::default();
         st.load_preset("storm_core");
         st.custom[2] = [0x12, 0x34, 0x56];
@@ -1551,7 +1551,7 @@ mod tests {
 
         let art = st.to_item_art();
         let code = encode_item_art_code(&art).expect("valid art encodes");
-        assert!(code.starts_with("rbi1."), "{code}");
+        assert!(code.starts_with("ari1."), "{code}");
         assert!(code.len() < ITEM_ART_MAX_CODE_LEN);
 
         // Case-insensitive + whitespace-tolerant decode -> byte-identical round-trip.
@@ -1572,15 +1572,15 @@ mod tests {
         // Malformed / corrupt / trailing / wrong-format / oversized codes rejected without panics.
         let mut trailing = code.clone();
         trailing.push_str("00");
-        let bad_format = format!("rbi1.02{}", &code[7..]);
-        let oversized = format!("rbi1.{}", "00".repeat(ITEM_ART_MAX_CODE_LEN));
+        let bad_format = format!("ari1.02{}", &code[7..]);
+        let oversized = format!("ari1.{}", "00".repeat(ITEM_ART_MAX_CODE_LEN));
         for bad in [
             "",
             "   ",
-            "rbi1.",
-            "rbi1.0",
-            "rbi1.zzzz",
-            "rbb2.0200",
+            "ari1.",
+            "ari1.0",
+            "ari1.zzzz",
+            "arb2.0200",
             "not-a-code",
             &trailing,
             &bad_format,
@@ -1867,7 +1867,7 @@ mod tests {
             .value
             .clone()
             .unwrap();
-        assert!(exported.starts_with("rbi1."));
+        assert!(exported.starts_with("ari1."));
         sh.act(UiAction::Click(ids::BTN_SHARE_CLOSE.id()));
 
         // Switch template, then import exported code back and verify pixel restoration.
@@ -1894,15 +1894,15 @@ mod tests {
             Some([0x12, 0xAB, 0x34])
         );
 
-        // Verify full Format 3 SpellbookDoc (`rbb3.`) round-trip with saved ItemLooks!
+        // Verify full Format 3 SpellbookDoc (`arb3.`) round-trip with saved ItemLooks!
         let cat = Arc::new(Catalog::stub());
         let doc = SpellbookDoc::with_looks(
             sh.model.custom_books()[0].clone(),
             sh.model.custom_item_looks()[0].clone(),
         );
-        let rbb3 = encode_spellbook_doc_code(&doc).expect("encodes rbb3");
-        assert!(rbb3.starts_with("rbb3."));
-        let decoded = decode_spellbook_doc_code(&rbb3, &cat.tables).expect("decodes rbb3");
+        let arb3 = encode_spellbook_doc_code(&doc).expect("encodes arb3");
+        assert!(arb3.starts_with("arb3."));
+        let decoded = decode_spellbook_doc_code(&arb3, &cat.tables).expect("decodes arb3");
         assert_eq!(decoded, doc);
 
         // Verify ItemLook contract helper round-trips.

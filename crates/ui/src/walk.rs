@@ -3,7 +3,7 @@
 //!
 //! Suites are JSON files under `tests/ui/` (format in `tests/ui/README.md`). This module owns the
 //! typed form ([`Suite`]); callers parse the text (`serde_json`), so the same structs serve the
-//! `sp ui walk` CLI, the `ui` integration tests and, later, the wasm bridge's `coverage()`.
+//! `artificers-cli ui walk` CLI, the `ui` integration tests and, later, the wasm bridge's `coverage()`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -839,9 +839,9 @@ const TEXTS: &[&str] = &[
     "234567",
     "ffffff",
     "AB",
-    "rbp1-invite-1",
-    "rbp1-answer-1",
-    "rbp1-answer-ice",
+    "arp1-invite-1",
+    "arp1-answer-1",
+    "arp1-answer-ice",
     "bsb1.deadbeef",
     "not a code",
     "#00000000",

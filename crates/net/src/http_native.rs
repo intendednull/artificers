@@ -1,5 +1,5 @@
 //! Minimal blocking HTTP/1.1 `POST` (empty body) over plain TCP (`http://`) or rustls
-//! (`https://`, behind the `wss` feature) for native tooling such as `sp host`.
+//! (`https://`, behind the `wss` feature) for native tooling such as `artificers-cli host`.
 //!
 //! Reuses [`crate::ws_native::tls_config`] (rustls with `aws-lc-rs` + `webpki-roots`), so no
 //! HTTP client dependency is added to the crate graph.

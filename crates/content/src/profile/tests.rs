@@ -351,7 +351,7 @@ fn full_profile_round_trip_canonical_and_accessors() {
     assert_eq!(&bytes[0..4], &PROFILE_MAGIC);
     assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), PROFILE_FORMAT);
     assert_eq!(u16::from_le_bytes([bytes[6], bytes[7]]), FLAG_PROFILE);
-    assert_eq!(PROFILE_HASH_DOMAIN, "runebreak-profile-v1");
+    assert_eq!(PROFILE_HASH_DOMAIN, "artificers-profile-v1");
 
     let (decoded, report) = decode(&bytes, &tables, now).unwrap();
     assert_eq!(report.kept, 3);
@@ -780,7 +780,10 @@ fn every_profile_error_variant_has_hand_written_case() {
 
     // Truncated: empty, partial magic, <20 bytes, and shorter than body_len.
     assert_eq!(decode(b"", &tables, now), Err(ProfileError::Truncated));
-    assert_eq!(decode(b"RB", &tables, now), Err(ProfileError::Truncated));
+    assert_eq!(
+        decode(&PROFILE_MAGIC[..2], &tables, now),
+        Err(ProfileError::Truncated)
+    );
     assert_eq!(
         decode(&good_bytes[..19], &tables, now),
         Err(ProfileError::Truncated)
@@ -1870,7 +1873,7 @@ fn deterministic_mutation_fuzz_50000_iterations() {
     let stamp = ContentStamp::current(&tables);
     let now = 1_800_000_000_000u64;
 
-    // Build a rich corpus of valid `.runebreak` profiles and bundles.
+    // Build a rich corpus of valid `.artificers` profiles and bundles.
     let empty_prof = encode(
         &Profile {
             profile_id: [0x01; 16],
@@ -2083,7 +2086,7 @@ fn deterministic_mutation_fuzz_50000_iterations() {
                     buf = raw_container(PROFILE_FORMAT, flags, &payload);
                 }
             }
-            // Pure random garbage (0..128 bytes), half prefixed with `RBPF` + valid header/cksum.
+            // Pure random garbage (0..128 bytes), half prefixed with `ARPF` + valid header/cksum.
             7 => {
                 let len = rng.next_usize(128);
                 let mut payload = vec![0u8; len];

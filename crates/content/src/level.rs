@@ -6,8 +6,8 @@
 //!   maximal `(mat, len)` runs.
 //! - **PNG cartridge**: 8-bit indexed PNG, palette index = material id, palette colours = material
 //!   display colours ([`level_palette`]), metadata JSON (integers and strings only) in the private
-//!   ancillary chunk `spLv`. Index 0 (Air) is transparent.
-//! - **Share code**: `rbl1.<lowercase hex of LevelBlob>` (`artificer-spec.md` §12).
+//!   ancillary chunk `arLv`. Index 0 (Air) is transparent.
+//! - **Share code**: `arl1.<lowercase hex of LevelBlob>` (`artificer-spec.md` §12).
 //!
 //! **Spawn geometry** (CD §4.2): a spawn `(x, y)` is the cell at the artificer's feet, bottom centre.
 //! Its clearance box is columns `x-8..=x+7`, rows `y-21..=y` (16×22), all `Air`; its footing is
@@ -25,8 +25,8 @@ use sim::{BlobHash, Calamity, GravityPreset, MatId, Phase, Tables, WindPreset};
 
 /// Current level format (`meta.format`).
 pub const LEVEL_FORMAT: u16 = 1;
-/// Runebreak map share-code prefix (`artificer-spec.md` §12).
-pub const LEVEL_CODE_PREFIX: &str = "rbl1";
+/// Artificers map share-code prefix (`artificer-spec.md` §12).
+pub const LEVEL_CODE_PREFIX: &str = "arl1";
 /// Smallest level accepted (`Map-0` locked bounds).
 pub const LEVEL_MIN_W: u16 = 256;
 pub const LEVEL_MIN_H: u16 = 160;
@@ -267,7 +267,7 @@ pub const fn fits_open_session(w: u16, h: u16) -> bool {
     validate_map_dimensions(w, h).is_ok() && map_cells(w, h) <= OPEN_SESSION_MAX_CELLS
 }
 
-/// Level metadata (tech §3.6). Serialised as JSON in `spLv` and as postcard in `LevelBlob`.
+/// Level metadata (tech §3.6). Serialised as JSON in `arLv` and as postcard in `LevelBlob`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct LevelMeta {
     pub format: u16,
@@ -372,11 +372,11 @@ pub struct LevelData {
 /// Why level bytes could not be decoded. All map to `err.canvas.import_failed`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LevelCodecError {
-    /// Too large, not valid `rbl1.` hex/deflate/postcard/PNG, or trailing bytes.
+    /// Too large, not valid `arl1.` hex/deflate/postcard/PNG, or trailing bytes.
     Malformed,
     /// A retired legacy `bs*` share code (e.g. `bsl1.`); refused without conversion.
     OldCode,
-    /// PNG without an `spLv` chunk, or metadata that is not valid JSON of the right shape.
+    /// PNG without an `arLv` chunk, or metadata that is not valid JSON of the right shape.
     BadMetadata,
     /// Width or height is outside `256..=1024` × `160..=576`.
     OutOfBounds { w: u32, h: u32 },
@@ -585,12 +585,12 @@ impl LevelData {
         Ok(level)
     }
 
-    /// The text share code: `rbl1.<lowercase hex of LevelBlob>` (`artificer-spec.md` §12).
+    /// The text share code: `arl1.<lowercase hex of LevelBlob>` (`artificer-spec.md` §12).
     pub fn to_share_code(&self) -> Result<String, LevelCodecError> {
         Ok(encode_hex_share_code(LEVEL_CODE_PREFIX, &self.to_blob()?))
     }
 
-    /// Decodes an `rbl1.` share code (whitespace ignored, case-insensitive). Refuses legacy `bs*`
+    /// Decodes an `arl1.` share code (whitespace ignored, case-insensitive). Refuses legacy `bs*`
     /// codes (e.g. `bsl1.`) with [`LevelCodecError::OldCode`].
     pub fn from_share_code(code: &str) -> Result<LevelData, LevelCodecError> {
         let blob =
@@ -619,12 +619,12 @@ impl LevelData {
             px: self.cells.iter().map(|m| m.0).collect(),
             palette: palette.to_vec(),
         };
-        pngx::encode(&img, *b"spLv", &meta).ok_or(LevelCodecError::Malformed)
+        pngx::encode(&img, *b"arLv", &meta).ok_or(LevelCodecError::Malformed)
     }
 
     /// Reads a PNG cartridge. Palette colours are ignored (index = material id).
     pub fn from_png(bytes: &[u8]) -> Result<LevelData, LevelCodecError> {
-        let (img, meta) = pngx::decode_checked(bytes, *b"spLv", |w, h| {
+        let (img, meta) = pngx::decode_checked(bytes, *b"arLv", |w, h| {
             validate_map_dimensions_u32(w, h).map_err(LevelCodecError::from)
         })
         .map_err(|e| match e {

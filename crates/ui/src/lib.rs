@@ -68,7 +68,7 @@ use serde::{Deserialize, Serialize};
 
 pub use ids::QaId;
 
-/// Everything a walker can see (tech §10.1). Also what `window.__runebreak_ui.snapshot()`
+/// Everything a walker can see (tech §10.1). Also what `window.__artificers_ui.snapshot()`
 /// returns, as JSON.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UiSnapshot {
@@ -388,7 +388,7 @@ pub enum UiAction {
     HudFacts(Box<HudFacts>),
     /// Live replay playback telemetry (Replay-2).
     ReplayFacts(Box<ReplayFacts>),
-    /// Exported shareable replay code (`rbrp1.<base64url>`).
+    /// Exported shareable replay code (`arrp1.<base64url>`).
     ReplayExported(String),
     ReplayDownloadStarted,
     /// Importing a replay share code failed validation (`err.import.invalid_replay`).
@@ -876,7 +876,7 @@ impl ReplaySpeed {
     }
 }
 
-/// A 4 MiB RBRP file as unpadded base64url, with room for a prefix and line endings.
+/// A 4 MiB ARRP file as unpadded base64url, with room for a prefix and line endings.
 pub const MAX_REPLAY_CODE_BYTES: usize = (4_usize * 1024 * 1024 * 4).div_ceil(3) + 32;
 
 /// Live telemetry pushed from the replay player to [`UiModel`] (`screen.replay`).
@@ -915,7 +915,7 @@ pub struct ReplayFacts {
 pub enum ReplayOp {
     /// Open the most recently recorded completed match.
     OpenLatest,
-    /// Import and open a replay share code (`rbrp1.<base64url>`).
+    /// Import and open a replay share code (`arrp1.<base64url>`).
     ImportCode(String),
     /// Export the active or most recent replay as a share code.
     ExportLatest,

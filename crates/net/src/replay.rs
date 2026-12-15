@@ -49,7 +49,7 @@ pub trait ReplayContentValidator {
 /// Unified §5 validation entry point used identically by client import, link open, and relay
 /// upload.
 ///
-/// Decodes and verifies the `RBRP` container, checksum, `postcard` framing, `sim_id`, lobby
+/// Decodes and verifies the `ARRP` container, checksum, `postcard` framing, `sim_id`, lobby
 /// `MatchConfig` ranges, seat/artificer ceiling, tick/log caps, advisory summary caps, blob-table
 /// integrity, every embedded level/skin blob via `validator`, and every seat's spellbook via
 /// `validator`. Never panics on any input.

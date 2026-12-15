@@ -9,6 +9,7 @@ Owner: PM; every QA unit updates it in its report commit. State as of main `34a8
 
 | Area | Covered by | Notes |
 | :--- | :--- | :--- |
+| First visit | `--welcome` desktop and touch, headless welcome tests, party walk | Name by pointer and Enter, guest fallback, withheld invitations, declined party, storage refusal, reload and the Profile editor. |
 | Local Artificer Lab | A, G, `--hub` desktop and touch, client and UI hub tests | Each station by pointer and shortcut, A/D/W, E at the Anvil, thumb movement, 56-pixel targets, casting and clean Reset Lab, uninterrupted local play with no service request, the world-disabled fallback and held mouse casts in real Practice and Quick Duel. The client test drops the player and 18 consecutive dummies through the floor and casts again after respawn. |
 | Guest map changes | Native two-peer `lobby_preview_accepts_late_uploads_and_forgets_rejections_on_room_change`, `lobby_preview_releases_terrain_and_title_when_leaving` | Same title, new layout, local document identifiers sent as pending map hashes, delayed bytes, two invalid maps over 120 polls, valid reselect, direct room switch, texture and title disposal. |
 | Protected save badge | Profile warning tests and `--profile` | A newer container prompts a reload from the title. A denied read still shows the backup reminder. A late successful write cannot clear a more recent encoding failure. |

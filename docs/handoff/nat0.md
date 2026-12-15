@@ -22,7 +22,7 @@ Spec: `docs/handoff/native-spec.md` §7, §8, §10.
      - `aarch64-apple-darwin` (`macos-14`)
      - `x86_64-apple-darwin` (`macos-15-intel`)
    - Toolchain: read from `rust-toolchain.toml` (`1.97.1`, AGENTS rule 3 exception).
-   - Per-target determinism gate (before packaging): builds `sp` with `--profile dist --locked`, runs `sp replay verify tests/replays/*.json`, and records `sp hash-trail` (seeds 1, 7, 42; 1200 ticks, every 60) plus `sp replay trail` for every golden replay.
+   - Per-target determinism gate (before packaging): builds `artificers-cli` with `--profile dist --locked`, runs `artificers-cli replay verify tests/replays/*.json`, and records `artificers-cli hash-trail` (seeds 1, 7, 42; 1200 ticks, every 60) plus `artificers-cli replay trail` for every golden replay.
    - `net --features wss` (`aws-lc-rs`) compile check runs on every target so the first dry-run immediately validates Windows/macOS TLS builds.
    - Packaging: archives named per §7 (`artificers-<tag>-linux-x86_64.tar.gz`, `-windows-x86_64.zip`, `-macos-arm64.zip`, `-macos-x86_64.zip` with ad-hoc signed `Artificers.app`), each bundling the binary, `LICENSE-MIT`, `LICENSE-APACHE`, and `THIRD-PARTY-NOTICES.txt`.
    - `verify-and-checksum` job diffs all four targets' hash trails byte-for-byte (extending INV-2 across Linux, Windows, macOS arm64, and macOS x86_64) and generates `SHA256SUMS.txt`.
@@ -37,14 +37,14 @@ Spec: `docs/handoff/native-spec.md` §7, §8, §10.
 | :--- | :--- | ---: | ---: |
 | Local Linux `client` binary (stripped) | `dist` (`lto = "thin"`) | 89,180,728 B (85.0 MiB) | — |
 | Local Linux release archive (`.tar.gz`, bin + licenses + notices) | `dist` | — | 28,055,698 B (26.8 MiB) |
-| Local Linux `sp` harness binary (stripped) | `dist` | 3.4 MiB | — |
+| Local Linux `artificers-cli` harness binary (stripped) | `dist` | 3.4 MiB | — |
 | Browser `client` `.wasm` (reference) | `web` (`opt-level = "s"`, fat LTO) | 27,348,397 B (26.1 MiB) | 5,635,573 B (5.4 MiB, brotli-9) |
 
 ## Benchmarks (`rustc 1.97.1 (8bab26f4f 2026-07-14)`)
 
 All existing maps are **512×288** (the two starter maps `drowned_apothecary` and `gallows_bridges`, plus the 512×288 `churn`/`flood`/`storm` arenas; S/M/L map sizes arrive with Map-0). Measured locally at low host load (< 2).
 
-### 1. Headless sim (`sp bench`, `--profile dist`, seed 1, 60 warmup + 600 ticks)
+### 1. Headless sim (`artificers-cli bench`, `--profile dist`, seed 1, 60 warmup + 600 ticks)
 
 Native `x86_64-unknown-linux-gnu` vs `wasm32-wasip1` under `wasmtime` (INV-2 verified identical across seeds 1, 7, 42 on `dist` profile):
 
@@ -73,6 +73,6 @@ Measured 4 s per scene after 1 s warmup (`--secs 4`):
 ## Unverified (pending first GitHub Actions dry-run & later units)
 
 - **`aws-lc-rs` (`net --features wss`) on Windows and macOS runners:** verified on Linux (`cargo check -p net --features wss`), unverified on `windows-2022`, `macos-14`, and `macos-15-intel` until `.github/workflows/native.yml` runs on GitHub. (Windows `aws-lc-sys` may require `nasm` or prebuilt bindings; the workflow's dedicated `Verify net/wss` step will surface this immediately.)
-- **Portable binary sizes** on `ubuntu-22.04`, `windows-2022`, `macos-14`, and `macos-15-intel`, and whether `macos-15-intel` is available on the repo's GitHub Actions plan (fallback: cross-compile `x86_64-apple-darwin` on `macos-14` and run `sp` under Rosetta 2).
+- **Portable binary sizes** on `ubuntu-22.04`, `windows-2022`, `macos-14`, and `macos-15-intel`, and whether `macos-15-intel` is available on the repo's GitHub Actions plan (fallback: cross-compile `x86_64-apple-darwin` on `macos-14` and run `artificers-cli` under Rosetta 2).
 - **M and L map sizes:** not yet in the repo (arrive with Map-0); re-run benchmarks once they land.
 - **Native vs WebGL2 real-GPU rendering gain:** headless Chromium ran on SwiftShader; hardware-GPU browser comparison remains open.

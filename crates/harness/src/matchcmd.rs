@@ -1,4 +1,4 @@
-//! `sp match …`: the turn-file match commands over [`crate::matchdir`]. Every command prints its
+//! `artificers-cli match …`: the turn-file match commands over [`crate::matchdir`]. Every command prints its
 //! whole answer to stdout (errors to stderr) and exits 0 on success, 1 on a rejected plan or a
 //! failed check, 2 on bad usage.
 
@@ -12,29 +12,29 @@ use sim::{ArtificerView, Outcome, SeatId};
 
 use crate::matchdir::{Live, MAX_ACT_LINES, MatchFile, Stop};
 
-/// The rules primer (`sp match rules`).
+/// The rules primer (`artificers-cli match rules`).
 pub const RULES: &str = include_str!("../../../docs/playtest/rules-primer.md");
 
 pub const USAGE: &str = "\
-sp match new DIR [--map M] [--seed N] [--seats llm,bot:easy] [--books ignis,volta] [--hp N]
+artificers-cli match new DIR [--map M] [--seed N] [--seats llm,bot:easy] [--books ignis,volta] [--hp N]
                                      start a match in DIR (seats: llm, bot:easy, bot:tactical, pass)
-sp match rules                       the rules primer: read it first
-sp match observe DIR [--seat N] [--detail brief|standard|full] [--driver shell|file]
+artificers-cli match rules                       the rules primer: read it first
+artificers-cli match observe DIR [--seat N] [--detail brief|standard|full] [--driver shell|file]
                                      what your artificer sees, and your options (--driver file:
                                      for players who only write plan files; no commands shown)
-sp match preview DIR (--slot N --aim DEG --power P | --plan JSON | --plan-file F)
+artificers-cli match preview DIR (--slot N --aim DEG --power P | --plan JSON | --plan-file F)
                  [--ticks N] [--seat N]
                                      where a shot flies: 0.6 s by default (the HUD arc), up to
                                      180 ticks with --ticks; with a plan, from where its moves end
-sp match act DIR (--plan JSON | --plan-file F) [--seat N]
+artificers-cli match act DIR (--plan JSON | --plan-file F) [--seat N]
                                      play your turn; prints what happened
-sp match status DIR [--wait SECS]    whose turn, HP, result (--wait: in a DIR made by sp join,
+artificers-cli match status DIR [--wait SECS]    whose turn, HP, result (--wait: in a DIR made by artificers-cli join,
                                      block until it is your turn or the match is over)
-sp match replay-check DIR            replay the log and compare the hash trail
-sp match summarize DIR...            one table over several matches
+artificers-cli match replay-check DIR            replay the log and compare the hash trail
+artificers-cli match summarize DIR...            one table over several matches
 Seats are numbered from 1 (seat 1 plays W1).";
 
-/// Runs `sp match <args>`; returns the process exit code.
+/// Runs `artificers-cli match <args>`; returns the process exit code.
 pub fn main(args: &[String]) -> u8 {
     let r = match args.first().map(String::as_str) {
         Some("rules") => {
@@ -66,7 +66,7 @@ pub fn main(args: &[String]) -> u8 {
         Ok(code) => code,
         Err(Usage(e)) => {
             if !e.is_empty() {
-                eprintln!("sp match: {e}");
+                eprintln!("artificers-cli match: {e}");
             }
             eprintln!("{USAGE}");
             2
@@ -198,7 +198,7 @@ fn next_line(live: &Live) -> String {
                 String::new()
             };
             format!(
-                "NEXT: seat {} ({w}, llm) to act. Run: sp match observe {d}{seat}",
+                "NEXT: seat {} ({w}, llm) to act. Run: artificers-cli match observe {d}{seat}",
                 s.0 + 1
             )
         }
@@ -234,21 +234,23 @@ fn joined_next(live: &Live) -> String {
         });
     match state {
         "failed" | "ended" => format!(
-            "NEXT: the `sp join` process stopped ({state}: {}); see join.json",
+            "NEXT: the `artificers-cli join` process stopped ({state}: {}); see join.json",
             j.and_then(|j| j.get("error"))
                 .and_then(Value::as_str)
                 .unwrap_or("no reason")
         ),
         "lobby" | "connecting" => {
-            format!("NEXT: the match has not started. Run: sp match status {d} --wait 300")
+            format!(
+                "NEXT: the match has not started. Run: artificers-cli match status {d} --wait 300"
+            )
         }
         _ => format!(
-            "NEXT: waiting for {who} to play (live room). Run: sp match status {d} --wait 300"
+            "NEXT: waiting for {who} to play (live room). Run: artificers-cli match status {d} --wait 300"
         ),
     }
 }
 
-/// `sp match status DIR [--wait SECS]`: with `--wait` on a joined DIR, blocks until it is our
+/// `artificers-cli match status DIR [--wait SECS]`: with `--wait` on a joined DIR, blocks until it is our
 /// turn, the match is over, or SECS pass.
 fn cmd_status(args: &[String]) -> Result<u8, Usage> {
     let (dir, flags) = parse(args, &["--wait"])?;
@@ -365,7 +367,7 @@ fn cmd_new(args: &[String]) -> Result<u8, Usage> {
         out.push_str("tick cap reached: softlock\n");
     }
     out.push_str(&status(&live));
-    out.push_str("\nNew to the game? Run: sp match rules\n");
+    out.push_str("\nNew to the game? Run: artificers-cli match rules\n");
     live.transcript(&format!("## new\n\n```\n{out}```\n\n"));
     print!("{out}");
     Ok(0)
@@ -632,8 +634,8 @@ fn options(
                 let _ = writeln!(
                     s,
                     "  example (illustrative, not advice: {id} is at bearing {bearing}°):\n    \
-                     sp match preview {d} --slot {slot} --aim {aim} --power 0.7{seat_arg}\n    \
-                     sp match act {d}{seat_arg} --plan '{plan}'"
+                     artificers-cli match preview {d} --slot {slot} --aim {aim} --power 0.7{seat_arg}\n    \
+                     artificers-cli match act {d}{seat_arg} --plan '{plan}'"
                 );
             }
         }
@@ -646,7 +648,7 @@ fn options(
             } else {
                 let _ = writeln!(
                     s,
-                    "  no spell is ready: move and/or pass with sp match act {d}{seat_arg} --plan \
+                    "  no spell is ready: move and/or pass with artificers-cli match act {d}{seat_arg} --plan \
                      '{{\"steps\":[{{\"end_turn\":null}}]}}'"
                 );
             }
@@ -1123,7 +1125,7 @@ fn cmd_act(args: &[String]) -> Result<u8, Usage> {
     match claimed {
         Some(c) if c != seat => {
             let why = format!(
-                "it is seat {}'s turn, not seat {}'s; wait for your turn (sp match status {})",
+                "it is seat {}'s turn, not seat {}'s; wait for your turn (artificers-cli match status {})",
                 seat.0 + 1,
                 c.0 + 1,
                 dir.display()
@@ -1324,10 +1326,10 @@ fn act_result(
     out
 }
 
-/// How long `act` waits for the `sp join` process to play a turn (the room's deadline for an
+/// How long `act` waits for the `artificers-cli join` process to play a turn (the room's deadline for an
 /// LLM seat is far shorter, so this only trips if the process is stuck).
 const JOINED_ACT_TIMEOUT: Duration = Duration::from_secs(300);
-/// `join.json` older than this means the `sp join` process is gone.
+/// `join.json` older than this means the `artificers-cli join` process is gone.
 const JOIN_STALE_MS: u64 = 10_000;
 
 fn unix_ms() -> u64 {
@@ -1336,7 +1338,7 @@ fn unix_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64) // fits u64 for 500M years
 }
 
-/// The `sp join` process's state file, if it is fresh.
+/// The `artificers-cli join` process's state file, if it is fresh.
 fn join_state(dir: &Path) -> Result<Value, String> {
     let j = crate::matchdir::read_json(&dir.join("join.json"))?;
     let updated = j.get("updated_ms").and_then(Value::as_u64).unwrap_or(0);
@@ -1344,7 +1346,7 @@ fn join_state(dir: &Path) -> Result<Value, String> {
     let finished = matches!(state, "over" | "failed" | "ended");
     if !finished && unix_ms().saturating_sub(updated) > JOIN_STALE_MS {
         return Err(format!(
-            "the `sp join` process for {} is not running (join.json last updated {} s ago); \
+            "the `artificers-cli join` process for {} is not running (join.json last updated {} s ago); \
              start it again with the same command and token to reconnect",
             dir.display(),
             unix_ms().saturating_sub(updated) / 1000
@@ -1353,7 +1355,7 @@ fn join_state(dir: &Path) -> Result<Value, String> {
     Ok(j)
 }
 
-/// `act` on a joined DIR: hand the checked plan to the `sp join` process through `plan.json`,
+/// `act` on a joined DIR: hand the checked plan to the `artificers-cli join` process through `plan.json`,
 /// wait until it has played the turn and the turn has resolved in the room, then report from
 /// the mirrored log like a local `act`.
 #[allow(clippy::too_many_arguments)]
@@ -1384,7 +1386,7 @@ fn act_joined(
         }
         if t0.elapsed() > JOINED_ACT_TIMEOUT {
             return Err(Usage(format!(
-                "the `sp join` process did not finish turn {} within {} s",
+                "the `artificers-cli join` process did not finish turn {} within {} s",
                 turn + 1,
                 JOINED_ACT_TIMEOUT.as_secs()
             )));
@@ -1406,7 +1408,7 @@ fn act_joined(
         .and_then(Value::as_str)
         .filter(|n| !n.is_empty())
     {
-        out.insert_str(0, &format!("note from sp join: {note}\n"));
+        out.insert_str(0, &format!("note from artificers-cli join: {note}\n"));
     }
     live.meta.failed_steps[usize::from(seat.0)] += steps
         .iter()

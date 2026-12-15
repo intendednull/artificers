@@ -47,7 +47,7 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
   };
   const ready = async (temporary = false) => {
     const start = Date.now();
-    while (!await evaluate('!!window.__runebreak_ui && !window.__previousProfilePage').catch(() => false)) {
+    while (!await evaluate('!!window.__artificers_ui && !window.__previousProfilePage').catch(() => false)) {
       if (Date.now()-start > 60000) throw Error('Could not load another document');
       await sleep(100);
     }
@@ -106,9 +106,9 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     assert(file, 'No backup was downloaded');
     const path = join(folder, file);
     const data = await readFile(path);
-    assert(data.subarray(0,4).toString()==='RBPF', 'Missing profile header');
+    assert(data.subarray(0,4).toString()==='ARPF', 'Missing profile header');
     phase = 'full page reload';
-    console.log('profile • downloaded a local RBPF file');
+    console.log('profile • downloaded a local ARPF file');
     await reload();
     const restored = await open();
     assert(restored[name].value==='Aster' && restored[state].value.includes('1 book'), 'Saved name or creation lost on reload');
@@ -232,7 +232,7 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
       if (location.origin !== ${JSON.stringify(new URL(pageUrl).origin)}) throw Error('unexpected origin');
       const expected = new Uint8Array(${JSON.stringify(Array.from(bytes))});
       return new Promise((resolve,reject) => {
-        const open=indexedDB.open('artificer-workshop',1);
+        const open=indexedDB.open('artificers',1);
         open.onerror=()=>reject(Error('test store inaccessible'));
         open.onsuccess=()=>{
           const db=open.result;

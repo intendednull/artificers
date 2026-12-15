@@ -10,8 +10,8 @@ match drowned_apothecary seed 11 | turn 2 round 1 | wind -0.19 | tick 450
   W1 seat 1 (llm) team A: hp 88/120 at [116, 119]
   W2 seat 2 (bot:tactical) team B: hp 120/120 at [399, 121]
   plans accepted [0, 0], rejected [0, 0] (per seat); invariant violations 0; errors 0
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe playtests/r3-m1-neon-vs-tactical-apothecary
-New to the game? Run: sp match rules
+NEXT: seat 1 (W1, llm) to act. Run: artificers-cli match observe playtests/r3-m1-neon-vs-tactical-apothecary
+New to the game? Run: artificers-cli match rules
 ```
 
 ## observe seat 1 (turn 2)
@@ -27,8 +27,8 @@ YOUR OPTIONS (W1: mana 100, hover fuel 100):
   wand 4: material_brush[Oil] + timed_fuse + spark_bolt (material_brush), 33 mana, READY
   swift (once a turn, does not end it): gust_wave, 10 mana, READY
   example (illustrative, not advice: W2 is at bearing 0°):
-    sp match preview playtests/r3-m1-neon-vs-tactical-apothecary --wand 1 --aim 20 --power 0.7
-    sp match act playtests/r3-m1-neon-vs-tactical-apothecary --plan '{"steps":[{"cast":{"wand":1,"aim_deg":20,"power":0.7,"retreat":"flee"}}]}'
+    artificers-cli match preview playtests/r3-m1-neon-vs-tactical-apothecary --wand 1 --aim 20 --power 0.7
+    artificers-cli match act playtests/r3-m1-neon-vs-tactical-apothecary --plan '{"steps":[{"cast":{"wand":1,"aim_deg":20,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## preview
@@ -135,7 +135,7 @@ what happened since:
   T3 W1 took 10 Burn (Burning status)
   T4 W1 to act
 hp: W1 88 -> 65 now at [113, 121]; W2 120 -> 69 now at [402, 120]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe playtests/r3-m1-neon-vs-tactical-apothecary
+NEXT: seat 1 (W1, llm) to act. Run: artificers-cli match observe playtests/r3-m1-neon-vs-tactical-apothecary
 ```
 
 ## observe seat 1 (turn 4)
@@ -151,8 +151,8 @@ YOUR OPTIONS (W1: mana 60, hover fuel 100):
   wand 4: material_brush[Oil] + timed_fuse + spark_bolt (material_brush), 33 mana, READY
   swift (once a turn, does not end it): gust_wave, 10 mana, READY
   example (illustrative, not advice: W2 is at bearing 0°):
-    sp match preview playtests/r3-m1-neon-vs-tactical-apothecary --wand 1 --aim 20 --power 0.7
-    sp match act playtests/r3-m1-neon-vs-tactical-apothecary --plan '{"steps":[{"cast":{"wand":1,"aim_deg":20,"power":0.7,"retreat":"flee"}}]}'
+    artificers-cli match preview playtests/r3-m1-neon-vs-tactical-apothecary --wand 1 --aim 20 --power 0.7
+    artificers-cli match act playtests/r3-m1-neon-vs-tactical-apothecary --plan '{"steps":[{"cast":{"wand":1,"aim_deg":20,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## preview
@@ -252,7 +252,7 @@ what happened since:
   T5 W1 took 20 Burn (Burning status)
   T6 W1 to act
 hp: W1 65 -> 39 now at [137, 115]; W2 69 -> 57 now at [402, 120]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe playtests/r3-m1-neon-vs-tactical-apothecary
+NEXT: seat 1 (W1, llm) to act. Run: artificers-cli match observe playtests/r3-m1-neon-vs-tactical-apothecary
 ```
 
 ## observe seat 1 (turn 6)
@@ -268,8 +268,8 @@ YOUR OPTIONS (W1: mana 63, hover fuel 100):
   wand 4: material_brush[Oil] + timed_fuse + spark_bolt (material_brush), 33 mana, READY
   swift (once a turn, does not end it): gust_wave, 10 mana, READY
   example (illustrative, not advice: W2 is at bearing 359°):
-    sp match preview playtests/r3-m1-neon-vs-tactical-apothecary --wand 1 --aim 19 --power 0.7
-    sp match act playtests/r3-m1-neon-vs-tactical-apothecary --plan '{"steps":[{"cast":{"wand":1,"aim_deg":19,"power":0.7,"retreat":"flee"}}]}'
+    artificers-cli match preview playtests/r3-m1-neon-vs-tactical-apothecary --wand 1 --aim 19 --power 0.7
+    artificers-cli match act playtests/r3-m1-neon-vs-tactical-apothecary --plan '{"steps":[{"cast":{"wand":1,"aim_deg":19,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## observe seat 1 (turn 6)
@@ -357,8 +357,8 @@ YOUR OPTIONS (W1: mana 63, hover fuel 100):
   steps: walk {dir: left|right, px} | hover {dir?: left|right|up, ticks} | move_to {x, y, max_ticks?} | wait {ticks} | swift {aim_deg, power} | cast {wand: 1-4, aim_deg, power: 0-1, overcast?, retreat?} | end_turn
   angles: 0 = right, 90 = up, 180 = left. A cast or end_turn must be last. 60 ticks = 1 s. retreat: flee|left|right|hover_left|hover_right|stay|{"to":[x,y]}
   example (illustrative, not advice: W2 is at bearing 359°):
-    sp match preview playtests/r3-m1-neon-vs-tactical-apothecary --wand 1 --aim 19 --power 0.7
-    sp match act playtests/r3-m1-neon-vs-tactical-apothecary --plan '{"steps":[{"cast":{"wand":1,"aim_deg":19,"power":0.7,"retreat":"flee"}}]}'
+    artificers-cli match preview playtests/r3-m1-neon-vs-tactical-apothecary --wand 1 --aim 19 --power 0.7
+    artificers-cli match act playtests/r3-m1-neon-vs-tactical-apothecary --plan '{"steps":[{"cast":{"wand":1,"aim_deg":19,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## preview

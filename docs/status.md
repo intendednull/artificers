@@ -32,7 +32,7 @@ PM-maintained. Newest state at the top of each section.
      anvil + hammer animation, rune-driven item VFX) land as an additive **Items-1** unit (`ItemLooks`, Ultimates
      swap into a Legendary slot): no change to SB-0 or Prof-1. Spec → `docs/handoff/items-spec.md` (Fable).
      **Brief rules carried forward:** SB-1's spellbook decoder accepts earlier formats it can up-convert losslessly
-     (`rbb2.` survives a format 3 with painted items); Codec-1 factors the `w×h` indexed-pixel codec + validator
+     (`arb2.` survives a format 3 with painted items); Codec-1 factors the `w×h` indexed-pixel codec + validator
      (24+7 palette) as a reusable piece for Items-1's 16×16 items; Pass B (SB-3) uses **"Rune"** in player copy
      and `UiQaId`s (`card.craft.rune.*`) while Rust and `content/modules.ron` keep `Module`.
      **Wave 2:** SB-0..4 (Artificer, 5+2, earlier rename and theme, Codec-1, and **Keys-0**: binding registry +
@@ -49,7 +49,7 @@ PM-maintained. Newest state at the top of each section.
      ceiling; non-blocking warnings: maps S 2–4 / M 4–8 / L 7–14, P2P > 6, Turn-Based ≥ 7, mobile ≥ 10) + Map-0..2 +
      **Live-1..4** (benchmarks as we go) + **WeGo-1..4** (reuses Live-1's multi-seat tick and Lives respawn; sealed at
      the sequencer in v1, P2P host-trust caveat) → **Replay-1..2** (IndexedDB `replays` store: 5 recent + 100 starred,
-     64 MiB; `.rbreplay` / `RBRP`; `#r=<id>&t=<tick>`) + in-match Inspect / Cast Log UI.
+     64 MiB; `.artreplay` / `ARRP`; `#r=<id>&t=<tick>`) + in-match Inspect / Cast Log UI.
      **Native Desktop Client (APPROVED by the operator, 2026-12-12; spec → `docs/handoff/native-spec.md`, Fable):**
      unsigned early-access GitHub Releases on the project repository (every release carries macOS
      Privacy & Security and Windows SmartScreen "More info → Run anyway" notes; no paid signing yet); relay-only v1
@@ -228,21 +228,21 @@ PM-maintained. Newest state at the top of each section.
   - the two-browser relay e2e against Fly (`RELAY_ORIGIN=https://preview-one.example node scripts/ui-walk.mjs
     --e2e`) passed **3/4**; the first run after deploy timed out at the guest join (20 s), the next 3 passed
     with a mid-match reconnect (~200 ms RTT);
-  - native `sp join wss://preview-one.example` was welcomed (21 ms RTT);
+  - native `artificers-cli join wss://preview-one.example` was welcomed (21 ms RTT);
   - auto_stop stopped an idle Machine within ~8 min.
   This host's local resolver cache held NXDOMAIN for ~1 h after deploy; public DNS resolved at once.
   **Spike complete → `docs/deploy/fly-spike-results.md`:** scale to zero confirmed (0 of 1 left running); cold start
   0.81 s; 6/6 cross-Machine joins with both Machines up; drain holds a mid-match Machine until the match ends.
   **Open:** (a) the first guest join after deploy timed out once (20 s), not reproduced; (b) a reconnect during a
   drain can't reach the stopping Machine, so the player loses the match (room resurrection, tech §4.5, is the fix);
-  (c) `relay-e2e.mjs` needs an overall timeout; (d) `sp host` over https so a fully native match works on Fly;
+  (c) `relay-e2e.mjs` needs an overall timeout; (d) `artificers-cli host` over https so a fully native match works on Fly;
   (e) the relay could log which Machine served a join (for spike evidence).
 - **DEPLOY #2 2026-12-12 03:15 UTC: F1 + V1 batch live** (main a980de9). Gate:
   - full CI, walker A–F 332/332, real-relay Suite B and `stage-deploy --smoke` all green;
   - 0 live rooms (both Machines stopped; last drain logged 0 rooms).
   Live checks:
   - wasm `client-4bc02a43bbacd88c` is served, and `/healthz` is 200 in 0.1 s;
-  - a **native `sp host https://` + `sp join wss://` match** finished with byte-identical logs (final
+  - a **native `artificers-cli host https://` + `artificers-cli join wss://` match** finished with byte-identical logs (final
     90e7ba96628145b6);
   - the relay logs `join machine=… outcome=welcomed via=direct`, and the logs hold no tokens (only image
     digests are 32+ hex);
@@ -251,7 +251,7 @@ PM-maintained. Newest state at the top of each section.
   **Music integration is on hold** until the operator picks a model from the demos; worker `9caf3fec` is
   generating them under `~/.cache/artificers-music/`. Running on Gemini Neon high:
   - **F1 merged** (handoff + room-resurrection design note `docs/handoff/f1.md`):
-    - `net::http_post` (contract, no new deps) and `sp host https://`: a full native match against
+    - `net::http_post` (contract, no new deps) and `artificers-cli host https://`: a full native match against
       https://preview-one.example ran with byte-identical logs on both sides;
     - the relay logs `join machine=… room=… outcome=welcomed|replayed|not_found` (no tokens or names);
     - **the first-join timeout root cause is fixed**: a cold sibling lookup gave an immediate RoomNotFound, so
@@ -291,12 +291,12 @@ PM-maintained. Newest state at the top of each section.
   read-only (`flyctl status --app <app> --json`). If the app-pinned token can't run `apps list --org`, switch
   deploy.sh's org check to `flyctl status` + `.Organization.Slug`. The post-deploy Fly spike is part of the
   deploy: fly-replay WS upgrade across 2 Machines, auto_stop vs open WS, 6PN sibling discovery, kill_timeout
-  drain, `sp join wss://<app>.fly.dev`, idle footprint. Report the URL and results to the lead.
+  drain, `artificers-cli join wss://<app>.fly.dev`, idle footprint. Report the URL and results to the lead.
 
 - **Lead decision (evening):** http://127.0.0.1:8090/ presented to the operator as a **verified playable
   local prototype** (P3a/P3b polish ongoing). Lead submitted `docs/deploy/gate-request.md` to the Concierge
   for async review. **Zero Fly commands until the operator OKs AND Integration 2 has merged.** Sequence:
-  land P3a + P3b → refresh the :8090 build → Integration 2 (relay rooms via WsWeb, P2P fallback, `sp join`
+  land P3a + P3b → refresh the :8090 build → Integration 2 (relay rooms via WsWeb, P2P fallback, `artificers-cli join`
   LLM seat, Suite B on the real relay). Leave `gate-request.md` alone unless Integration 2 changes a deploy
   detail.
 - Design phase complete: `tech-architecture.md` v1.1 (Fable), `creative-design.md` +
@@ -513,7 +513,7 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
 - **A3 follow-ups:** tombstones (Tables tombstone material + `BodyKind::Tombstone`); Acid tide (B2 `tide`
   metadata + second material on `CalamityProps::LavaTide`); other three calamities; burning sparks; Slimed,
   Choking, Shocked, Polymorph; `SimEvent::Cast` has no delivery kind (G2); spell-heavy benchmark.
-  **After any SIM_VERSION bump, re-record the corpus:** `target/debug/sp replay record-corpus tests/replays`.
+  **After any SIM_VERSION bump, re-record the corpus:** `target/debug/artificers-cli replay record-corpus tests/replays`.
 - **Integration 1 wiring (lead's C3 review, GO):** vertical clearance between C3's top-centre callout
   banner and D2's top HUD bar (or route callouts to `hud.toast.callout`); one shared `Fonts` resource
   for Pixelify Sans / Jacquard 12 (C3 and D2 both embed them). Non-blocking backlog: wizard sprite
@@ -543,7 +543,7 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   callout toast 1.8 s, "Heaviest Hand"/"Cold Feet" copy, local Add-cycle labels, "Retreat!" in phase + banner.
   Browser suites A–E run on D1 stub services (real catalog lacks stub modules); only tests/ui/real/ runs real.
 - **QA tooling finding:** Paseo browser tabs are background tabs and never paint, so Bevy doesn't run there:
-  LLM playtests can't use Paseo browser tools. Use headless Chromium (scripts/web-bench.mjs) or the `sp` CLI.
+  LLM playtests can't use Paseo browser tools. Use headless Chromium (scripts/web-bench.mjs) or the `artificers-cli` CLI.
 - **Neon Integration 1 review (GO — prototype verified, 2026-12-10):** high-priority bug before fun/LLM
   playtests: Ember Dart's fire trail sets its caster Burning (bot lost both scripted duels to self-burn) →
   P1. Rulings: callout 1.8 s kept; "Heaviest Hand"/"Cold Feet" kept + add "Own Worst Enemy"; Add-cycle labels
@@ -554,7 +554,7 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   ceiling-to-floor pillars and posts around the central block leave only an ~8 px corridor (likely why
   Tactical mirrors draw). (E/agent) a failed move_to still fires the queued cast from wherever the wizard
   ended up (point-blank wall hit −15); hover reports "ok" when it barely moved → add a cast `only_if_moved`
-  option or a self-blast guard. Limits: `sp match` is duels only; no DIR lock.
+  option or a self-blast guard. Limits: `artificers-cli match` is duels only; no DIR lock.
 - **P1 follow-ups:** post-match damage is credited to the active seat (sudden-death lava during the bot's turn
   counts as the bot's "env" damage) — hazard damage should be unattributed; int1-duel's scripted human still
   deals 0 damage (doesn't prove the bot can be hurt). Neon to confirm: spark bolt cast point-blank into your
@@ -654,15 +654,15 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
     `P2P_LEAVE_GRACE_MS` 10 s silence; Reconnecting from 8 s), `P2pHost::shutdown()` for pagehide. Claude unit
     done. **Phase 2 (client wiring) → Gemini Neon after I2a merges**; brief from `docs/handoff/i2b.md` (needs
     web-sys Crypto/Window/EventTarget). Firefox interop untested.
-  - **I2c** `37b0365c-a5f9-4d51-8f17-5d46c8694f10`: **merged** (handoff `docs/handoff/i2c.md`). `sp join URL --room
+  - **I2c** `37b0365c-a5f9-4d51-8f17-5d46c8694f10`: **merged** (handoff `docs/handoff/i2c.md`). `artificers-cli join URL --room
     --token --dir D [--bot]` holds the LLM slot over the relay and mirrors it into an ordinary match DIR
-    (observe/preview/act/replay-check unchanged; `status --wait`); `sp host` creates a room (http only). join_e2e in
+    (observe/preview/act/replay-check unchanged; `status --wait`); `artificers-cli host` creates a room (http only). join_e2e in
     CI (bot vs bot via 2 relays + dev proxy; scripted LLM with SIGKILL + reconnect by token; bad token refused).
     Relay e2e flake root-caused (asserted room-over before the relay read the final hashes): 2/40 → 0/40 under
     load. One match through the unchanged `deploy/Dockerfile` image in rootless Docker (1.3 MiB, 0.05 % CPU).
     **Before any deploy: re-run `scripts/stage-deploy.sh --smoke`** (gate evidence predates PROTO_VERSION 2).
-    Backlog: `sp host` over https; `--book` on join/host; mid-match socket drop via real sim through `sp join`;
-    Fly spike should also test `sp join wss://<app>.fly.dev`.
+    Backlog: `artificers-cli host` over https; `--book` on join/host; mid-match socket drop via real sim through `artificers-cli join`;
+    Fly spike should also test `artificers-cli join wss://<app>.fly.dev`.
 - **I2 contracts on main:** I2c claim token (`ServerMsg::ClaimToken`, PROTO_VERSION 2; Fable approved) and
   per-room LLM think allowance (`LobbyState.llm_think_s` default 120 s, `LobbyOp::SetLlmThink`, clamp
   15..=600; Fable ruling §4.3); I2b web-sys WebRTC features. Client compiles on main (2eefc4c). Neon
@@ -670,16 +670,16 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   `btn.lobby.copy_llm_token.<idx>`) and the think-allowance picker.
 - **:8090** now serves the `--cargo-profile web` build of 860b528 (26.8 MB wasm), built in `../artificers-play-build`.
 - **QA3 merged a382087** (Gemini Neon, `docs/playtest/qa-report-3.md`): gate PASS (3/3 complete, 0 crashes,
-  violations, softlocks; replay ok; the online `sp join` match is byte-identical host vs joiner). N1–N12, `danger`
+  violations, softlocks; replay ok; the online `artificers-cli join` match is byte-identical host vs joiner). N1–N12, `danger`
   and Wet/Oiled are all verified. "Dramatically better than round 2." New: **R1 major** (`move_to ok` while
   airborne → 20 HP fall damage, no preview warning); R2–R8 minor/polish (status-damage line order, retreat target
   inside solid, Wand 3 blast radius 9 vs r12, move_to vertical tolerance, sky-expiry event, fall-line coords,
-  `sp host --help`).
+  `artificers-cli host --help`).
 - **P4 merged** (Gemini Neon high, `a375e97a-…`; handoff `docs/handoff/p4.md`): R1–R8 all fixed with tests.
   `move_to` holds cruise height across gaps and only says `ok` when grounded with 0 fall damage; `preview --plan`
   warns of landing fall damage. Other fixes: causal turn-start status lines; a buried retreat target snaps up;
   the observation's blast radius comes from `sim::wand_blast_radius` (contract, read-only); strict move_to
-  tolerance; sky-exit/expiry/arc lines; true fall apex; `sp host|join --help`. SIM_VERSION stays 10.
+  tolerance; sky-exit/expiry/arc lines; true fall apex; `artificers-cli host|join --help`. SIM_VERSION stays 10.
   Brief obs ~543 tokens.
 - **Open-sourced 2026-12-12:** `MIT OR Apache-2.0` at the original repository. The Concierge's agent
   `794fffb2` made the single authorized push (by URL; **no git remote, further pushes forbidden**). Its history scan
@@ -708,7 +708,7 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
 - **F2 → contract (before the first deploy):** add `x86_64-unknown-linux-musl` to
   `rust-toolchain.toml` (and a musl linker in the flake) so `deploy/deploy.sh` has a static relay;
   a NixOS-linked binary cannot run in the distroless image.
-- **F2 → contract (Integration 2 / E2 `sp join`):** `WsNative` is `ws://` only; `wss://` to
+- **F2 → contract (Integration 2 / E2 `artificers-cli join`):** `WsNative` is `ws://` only; `wss://` to
   `<app>.fly.dev` needs a TLS feature on `tokio-tungstenite` (e.g. `rustls-tls-webpki-roots`).
 - **F2 → Fly spike (gate open):** besides tech §4.5's list, confirm the proxy replays a `409` +
   `fly-replay` answer to a WebSocket upgrade, and whether `/healthz` checks keep a Machine awake
@@ -724,4 +724,4 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
 - **Nits:** `proto::encode` returns an empty vec on serialisation error; `SimEvent::StainChanged.stain`
   is a bare `u8` where `StatusKind` exists.
 - **After A2:** commit a golden replay corpus and point the INV-2 cross-target check at it
-  (currently `sp hash-trail` on a synthetic match).
+  (currently `artificers-cli hash-trail` on a synthetic match).

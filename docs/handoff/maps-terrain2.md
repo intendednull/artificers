@@ -21,7 +21,7 @@ Both arenas are mirror-symmetric (`x < 256` mirrored to `256..512`), ship **6 mi
 - **Permanent molten `Lava` braziers vs `Ember`:** In `content/materials.ron`, `Ember` carries `aux: Lifetime(90, 200, Ash)`, so static `Ember` cells decay to `Ash` within 200 ticks and violate the 0-idle-cell-change over 600 ticks invariant. Sealing permanent molten `Lava` (`aux: None`) inside Stone/Metal reliquary braziers with shatterable `Crystal` bottom lenses preserves 0 idle cell changes over 600 ticks while delivering the exact fiery-brazier-melts-ice-and-ignites-brimstone reaction chain.
 
 ### 2. Registry & Permanent Automated Tests (`crates/content/src/builtin.rs`, `crates/content/src/ugc_tests.rs`, `crates/content/tests/starter_maps.rs`)
-- **`crates/content/src/builtin.rs`:** Appended `volcanic_forge` (index `5`) and `frozen_reliquary` (index `6`) to `LEVELS: [(&str, &[u8]); 7]`, leaving indices `0..=4` untouched. Automatically surfaces all 7 arenas in `select.lobby.map`, `?scene=<id>`, and the `sp` harness CLI without touching `crates/sim`, `crates/ui`, `crates/audio`, `crates/proto`, or `crates/relay`.
+- **`crates/content/src/builtin.rs`:** Appended `volcanic_forge` (index `5`) and `frozen_reliquary` (index `6`) to `LEVELS: [(&str, &[u8]); 7]`, leaving indices `0..=4` untouched. Automatically surfaces all 7 arenas in `select.lobby.map`, `?scene=<id>`, and the `artificers-cli` harness CLI without touching `crates/sim`, `crates/ui`, `crates/audio`, `crates/proto`, or `crates/relay`.
 - **`crates/content/src/ugc_tests.rs` (`shipped_levels_decode_and_validate`):** Extended to assert all 7 bundled maps (`0..=6`) decode and pass `validate`, stay in exact order, carry 6 solid-footing spawns for `2..=6`, and deterministically round-trip `to_blob` / `blob_hash` / `to_png`.
 - **`crates/content/tests/starter_maps.rs`:**
   - Added `volcanic_forge()` and `frozen_reliquary()` procedural generators matching the committed PNGs byte-for-byte.
@@ -51,7 +51,7 @@ Recorded on pinned flake toolchain **`rustc 1.97.1 (8bab26f4f 2026-07-14)`** (`S
      - `tests/replays/ignis_v_volta_apothecary.json`: 90 samples identical (`5400 0a8e5d507cf91d9d`)
      - `tests/replays/vial_v_ignis_gallows.json`: 81 samples identical (`4860 24dbe5f1882ae3de`)
      - `tests/replays/volta_v_vial_v_ignis_apothecary.json`: 100 samples identical (`6000 0339998e0afa4a56`)
-3. **10-Match Tactical Bot Soak (`sp run --p1 bot:tactical --p2 bot:tactical`, 5 seeds × 2 new arenas, rotating `Ignis`/`Volta`/`Vial`):** **10/10 decisive completions, 0 panics, 0 softlocks, 0 stuck Artificers**
+3. **10-Match Tactical Bot Soak (`artificers-cli run --p1 bot:tactical --p2 bot:tactical`, 5 seeds × 2 new arenas, rotating `Ignis`/`Volta`/`Vial`):** **10/10 decisive completions, 0 panics, 0 softlocks, 0 stuck Artificers**
    - `volcanic_forge` (5/5): seed 1 (`Ignis,Volta`) Team A wins T28; seed 2 (`Volta,Vial`) Team B wins T20; seed 3 (`Vial,Ignis`) Team A wins T8; seed 4 (`Ignis,Vial`) Team B wins T12; seed 5 (`Volta,Ignis`) Team B wins T7 (including a 138-explosion Lava-into-Gunpowder chain detonation)
    - `frozen_reliquary` (5/5): seed 1 (`Ignis,Volta`) Team A wins T9; seed 2 (`Volta,Vial`) Team B wins T6; seed 3 (`Vial,Ignis`) Team B wins T3; seed 4 (`Ignis,Vial`) Team A wins T5; seed 5 (`Volta,Ignis`) Team B wins T5 (including Brimstone vault & molten brazier chain reactions)
 4. **Desktop Browser UI Walk (`node scripts/ui-walk.mjs`, `1280×720`):**

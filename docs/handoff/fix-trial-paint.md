@@ -20,7 +20,7 @@
 
 ### 2. `ME-P1-2` — `scripts/qa-seat.mjs` Punctuation VK Mapping & Legacy `hud.wizard` Regex
 - **Files:** `scripts/qa-seat.mjs`, `scripts/qa-seat-smoke.mjs`
-- **Root Cause:** `typeChar` passed `ch.toUpperCase().charCodeAt(0)` as `windowsVirtualKeyCode` for punctuation, turning `.` (ASCII 46) into `VK_DELETE` and `#` (ASCII 35) into `VK_END` inside `#artificers-kb-bar`, corrupting `rbb2.`/`bss1.`/`#ff55aa` input. Line 475 also still matched `/^hud\.wizard\.\d+\.hp$/` instead of `hud.artificer.<n>.hp`.
+- **Root Cause:** `typeChar` passed `ch.toUpperCase().charCodeAt(0)` as `windowsVirtualKeyCode` for punctuation, turning `.` (ASCII 46) into `VK_DELETE` and `#` (ASCII 35) into `VK_END` inside `#artificers-kb-bar`, corrupting `arb2.`/`bss1.`/`#ff55aa` input. Line 475 also still matched `/^hud\.wizard\.\d+\.hp$/` instead of `hud.artificer.<n>.hp`.
 - **Fix:**
   - Added explicit `CHAR_KEYS` / `charKeyInfo` mapping US keyboard punctuation to proper DOM codes and OEM virtual keycodes (e.g. `.` → `Period/190`, `#` → `Digit3/51`, `-` → `Minus/189`; unmapped/Unicode → `vk: 0`), ensuring punctuation never emits navigation/deletion keys.
   - Updated event-log HP diff regex from `hud.wizard.\d+.hp` to `hud.artificer.\d+.hp`.

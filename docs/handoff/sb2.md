@@ -9,7 +9,7 @@ Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)`.
 ### 1. Observation v3 & `brief` Budget Cascade (`crates/agent/src/obs.rs`)
 - Removed SB-0's temporary `#[serde(rename = "wizards")]` and `#[serde(rename = "wands")]` shims on `Observation`: wire JSON now emits `v: 3`, `artificers`, and `spells` (seven flat 1-based slots `1..=7`).
 - Added `SpellObs::ult: bool` (`true` for Ultimate slots `6..=7` / internal `5..=6`, omitted when `false` on standard slots `1..=5`).
-- Implemented the `Detail::Brief` not-ready elision rule (`artificer-spec.md` §6): at `Detail::Brief`, spells that are not ready (`!ready`, e.g. `cd > 0`) serialise strictly as `{slot, delivery, cd}` while retaining full Rust struct fields for `sp match observe` options formatting; ready spells send full rows (including `modules` and `"ult": true` on Ultimates).
+- Implemented the `Detail::Brief` not-ready elision rule (`artificer-spec.md` §6): at `Detail::Brief`, spells that are not ready (`!ready`, e.g. `cd > 0`) serialise strictly as `{slot, delivery, cd}` while retaining full Rust struct fields for `artificers-cli match observe` options formatting; ready spells send full rows (including `modules` and `"ult": true` on Ultimates).
 - Implemented Fable's `Detail::Brief` 800-token compaction cascade (`compact_brief`, levels 0–5, applied only while `approx_tokens() > 800`):
   - Level 0: unchanged (duels always remain byte-identical to level 0).
   - Level 1: `you` and the 2 nearest living others keep full rows; other Artificers serialise as `{id, team, pos, hp}`.
@@ -22,7 +22,7 @@ Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)`.
 - `crates/agent/src/action.rs`: switched `StepJson::Cast` from `"wand"` to `"slot"` (`1..=7` 1-based JSON -> `0..=6` internal `Step::Cast`), rejected legacy `"wand"` via `deny_unknown_fields`, and updated validation/rejection text to Artificer / spell / slot terminology.
 - `crates/agent/src/aim.rs`: raised `ShotParams::of_spell` `Copies` clamp from `3` to `5` (`artificer-spec.md` §2) with saturating modifier scaling.
 - `crates/agent/src/events.rs`: updated cast event lines to `T{t} W{n} cast spell {slot}` (tagging Ultimate slots 6–7 with `(Ultimate)`) and updated Gust utility description (`artificers`).
-- `crates/harness/src/matchcmd.rs`: switched `sp match preview` flag from `--wand` to `--slot` (`1..=7`), updated `USAGE`, `YOUR OPTIONS` (tagging Ultimates `[ULT]` while preserving Q4-4 unambiguous cooldown wording), worked examples (`{"slot": ...}`, `cast {slot: 1-7, ...}`), and preview output (`preview slot N [ULT]`, `artificer W...`).
+- `crates/harness/src/matchcmd.rs`: switched `artificers-cli match preview` flag from `--wand` to `--slot` (`1..=7`), updated `USAGE`, `YOUR OPTIONS` (tagging Ultimates `[ULT]` while preserving Q4-4 unambiguous cooldown wording), worked examples (`{"slot": ...}`, `cast {slot: 1-7, ...}`), and preview output (`preview slot N [ULT]`, `artificer W...`).
 - `crates/harness/src/join.rs`: updated test URL fixtures for the second preview deployment.
 
 ### 3. Tactical Bot 7-Slot Budget & Ultimate Shortlisting (`crates/agent/src/bot.rs`)
@@ -45,7 +45,7 @@ Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)`.
    - 5+2 duel `gallows_bridges` (level 0, 7 ready, 12 events, 5 hazards): **710 tokens** (≤ 800).
    - Worst case (6 Artificers with blocked LOS and `below` on all 6, synthetic heavy 5+2 book with 7 ready spells, 12 events, 5 hazards): **769 tokens** (3,075 bytes; level 3: `events=6, hazards=3`) (≤ 800).
    - Cascade stress (12 long chain-explosion events, 6 Artificers with blocked LOS + `below`, heavy 5+2 7 ready): **752 tokens** (`compact_artificers=4, events=3, hazards=3`, level 5) (≤ 800).
-   - `sp observe --map drowned_apothecary --seed 7 --detail brief` (turn 1): `1987 chars compact, ~497 tokens (chars/4; target 800)`.
+   - `artificers-cli observe --map drowned_apothecary --seed 7 --detail brief` (turn 1): `1987 chars compact, ~497 tokens (chars/4; target 800)`.
 4. **Tactical Bot 7-Slot Play & Timing (`rustc 1.97.1 (8bab26f4f 2026-07-14)`):**
    - `agent::bot::tests::tactical_seven_slot_plan_time_stays_within_four_slot_baseline` (24 Round-2 states across 2 maps × 3 books × 4 seeds, apples-to-apples 4-slot vs 7-slot on identical states):
      - **4-slot baseline:** 1,858 ms total (mean **77.4 ms**)
@@ -55,12 +55,12 @@ Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)`.
      - `Ignis vs Volta`: `Win(A)`, 10 turns, `slot_casts [2, 0, 1, 0, 0, 1, 2]`, `ult_casts [2, 1]`
      - `Volta vs Vial`: `Win(B)`, 7 turns, `slot_casts [0, 0, 1, 2, 1, 1, 2]`, `ult_casts [1, 2]`
      - `Vial vs Ignis`: `Win(B)`, 9 turns, `slot_casts [1, 2, 2, 0, 0, 1, 2]`, `ult_casts [1, 2]`
-   - `sp run --map drowned_apothecary --seed 17 --p1 bot:tactical --p2 bot:tactical --books ignis,volta --quiet`: `team A wins after 10 turns, 5 rounds, 3083 ticks`, `0 failed steps, 0 rejected inputs`, `replay of the log reproduces the trail: yes`.
-   - `sp replay verify tests/replays/*.json`: all 3 golden replays pass (94, 34, 100 samples).
+   - `artificers-cli run --map drowned_apothecary --seed 17 --p1 bot:tactical --p2 bot:tactical --books ignis,volta --quiet`: `team A wins after 10 turns, 5 rounds, 3083 ticks`, `0 failed steps, 0 rejected inputs`, `replay of the log reproduces the trail: yes`.
+   - `artificers-cli replay verify tests/replays/*.json`: all 3 golden replays pass (94, 34, 100 samples).
 
 ## Combined SB-1 + SB-2 Integration Pass
 
-Merged `main` (`15bf672`, incl. `SB-0`, P0 sprite fix, `QA-Driver`, `Nat-0`, `Nat-2`) and `SB-1` (`6c4b75e`: Neon's final 5+2 starter books, 6 Apex Runes, `BOOK_MAX_PTS = 35`, `rbb2.` codec, golden corpus) into `sb2-agent-bot` (`fdecfe4`, `72bc39f`) and resolved all cross-track integration mismatches:
+Merged `main` (`15bf672`, incl. `SB-0`, P0 sprite fix, `QA-Driver`, `Nat-0`, `Nat-2`) and `SB-1` (`6c4b75e`: Neon's final 5+2 starter books, 6 Apex Runes, `BOOK_MAX_PTS = 35`, `arb2.` codec, golden corpus) into `sb2-agent-bot` (`fdecfe4`, `72bc39f`) and resolved all cross-track integration mismatches:
 
 ### Integration fixes
 - **Slot index alignment for Neon's final 5+2 starter books (`Ignis`, `Volta`, `Vial`):**
@@ -75,7 +75,7 @@ Merged `main` (`15bf672`, incl. `SB-0`, P0 sprite fix, `QA-Driver`, `Nat-0`, `Na
   - `crates/harness/src/matchcmd.rs`: compacted `Detail::Brief` `YOUR OPTIONS` ready line (`1, 2, 4, 5, 6 [ULT], 7 [ULT]`) and trimmed oldest `facts.events` in `observe_text` when combined header + JSON + options exceeds 800 tokens (3,200 chars).
   - `tests/ui/suite_c_spellforge.json` & `tests/ui/mobile/suite_g_phone_play.json`: updated the Spellforge over-budget assertion for SB-1's `BOOK_MAX_PTS = 35` (`39 / 35` after bumping `wand.0` to 5 pts), keeping all Pass-A `QaId`s and 100% coverage intact until SB-3 lands.
   - `scripts/ui-walk.mjs`, `scripts/int1-duel.js`, `scripts/relay-e2e.mjs`, `scripts/p2p-e2e.mjs`, `crates/client/src/play.rs` (`#[cfg(test)]`), `crates/client/src/relay_e2e.rs` (`#[cfg(test)]`): updated OBS v3 callers from `wizards`/`wands`/`"wand"` to `artificers`/`spells`/`"slot"`.
-- **Golden corpus:** `tests/replays/*.json` from SB-1 verified without re-recording (`sp replay record-corpus` uses `replay.rs`'s scripted bot, not Tactical).
+- **Golden corpus:** `tests/replays/*.json` from SB-1 verified without re-recording (`artificers-cli replay record-corpus` uses `replay.rs`'s scripted bot, not Tactical).
 
 ### Combined verification (`rustc 1.97.1 (8bab26f4f 2026-07-14)`)
 1. **Brief token budget on Neon's 5+2 books (`agent::agent::brief_observation_budget_on_5_plus_2_and_worst_case`):**
@@ -97,6 +97,6 @@ Merged `main` (`15bf672`, incl. `SB-0`, P0 sprite fix, `QA-Driver`, `Nat-0`, `Na
    - Mobile `node scripts/ui-walk.mjs --mobile` (844×390 `CompactTouch`): Suite G (409 steps) + Mobile DOM & Multi-Touch Real Checks PASS; UI-2 coverage **255/255 visible (100%), 160/160 activated (100%)**; **0** layout findings; **0** console errors.
 
 ## Notes for PM / Downstream Merges
-- **`docs/playtest/rules-primer.md`** (embedded by `sp match rules` via `include_str!`) is outside SB-2's file ownership; update it in the docs/Pass-B pass so `sp match rules` documents `artificers`, `spells`, `cast {"slot": 1..=7}`, `--slot`, and Ultimate slots (`6..=7`).
+- **`docs/playtest/rules-primer.md`** (embedded by `artificers-cli match rules` via `include_str!`) is outside SB-2's file ownership; update it in the docs/Pass-B pass so `artificers-cli match rules` documents `artificers`, `spells`, `cast {"slot": 1..=7}`, `--slot`, and Ultimate slots (`6..=7`).
 - **SB-3 / `tests/ui/`:** `tests/ui/suite_c_spellforge.json` and `tests/ui/mobile/suite_g_phone_play.json` were minimally updated for SB-1's `BOOK_MAX_PTS = 35` while keeping Pass-A `QaId`s intact; SB-3 will replace those expectations when it lands the 5+2 Forge UI and Pass-B `QaId`s.
 - **Note on `cargo nextest` under heavy shared-machine load:** When CPU load is high, default nextest parallelism can trigger the known `relay::e2e` reconnect flake (`6c34a1e`); running with `NEXTEST_TEST_THREADS=2` kept all 9 crates green cleanly.

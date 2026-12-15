@@ -1,11 +1,11 @@
-//! `.rbreplay` (`RBRP`) binary replay container, advisory summary, moment index types, and
+//! `.artreplay` (`ARRP`) binary replay container, advisory summary, moment index types, and
 //! untrusted validation (`docs/handoff/replays-and-inspect-spec.md` §4–§6, §10).
 //!
 //! # Container layout (§4)
 //!
 //! | Offset | Size | Field |
 //! | :--- | :--- | :--- |
-//! | 0 | 4 | magic `RBRP` |
+//! | 0 | 4 | magic `ARRP` |
 //! | 4 | 2 | `format: u16` LE (= 1) |
 //! | 6 | 2 | `flags: u16` LE (= 0; non-zero rejected) |
 //! | 8 | 4 | `body_len: u32` LE |
@@ -37,9 +37,9 @@ mod budget;
 // ---------------------------------------------------------------------------------------------
 // Container and validation constants
 
-/// Fixed 4-byte magic prefix of `.rbreplay` containers (§4).
-pub const REPLAY_MAGIC: [u8; 4] = *b"RBRP";
-/// Current `.rbreplay` container format version (§4).
+/// Fixed 4-byte magic prefix of `.artreplay` containers (§4).
+pub const REPLAY_MAGIC: [u8; 4] = *b"ARRP";
+/// Current `.artreplay` container format version (§4).
 pub const REPLAY_FILE_FORMAT: u16 = 1;
 /// Required flags word for format v1 (§4–§5: non-zero flags are rejected).
 pub const REPLAY_FILE_FLAGS: u16 = 0;
@@ -50,7 +50,7 @@ pub const REPLAY_TRAILER_LEN: usize = 8;
 /// Total fixed container overhead (`REPLAY_HEADER_LEN + REPLAY_TRAILER_LEN`).
 pub const REPLAY_ENVELOPE_OVERHEAD: usize = REPLAY_HEADER_LEN + REPLAY_TRAILER_LEN;
 
-/// Maximum `.rbreplay` container size: 4 MiB (§5 item 1).
+/// Maximum `.artreplay` container size: 4 MiB (§5 item 1).
 pub const MAX_REPLAY_FILE_BYTES: usize = 4 * 1024 * 1024;
 /// Heap budget for decoding one untrusted replay body: 64 MiB.
 ///
@@ -187,7 +187,7 @@ pub struct ReplaySummary {
     pub moments: Vec<ReplayMoment>,
 }
 
-/// Payload encoded inside an `RBRP` container (§4).
+/// Payload encoded inside an `ARRP` container (§4).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReplayFile {
     pub sim_version: u32,
@@ -203,14 +203,14 @@ pub enum BlobRole {
     Skin,
 }
 
-/// Why an untrusted `.rbreplay` payload was rejected (§5).
+/// Why an untrusted `.artreplay` payload was rejected (§5).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReplayFileError {
     /// Total file size exceeds [`MAX_REPLAY_FILE_BYTES`] (4 MiB).
     TooLarge { len: usize, max: usize },
     /// Container is shorter than [`REPLAY_ENVELOPE_OVERHEAD`] (20 bytes).
     Truncated,
-    /// Leading 4 bytes are not `RBRP`.
+    /// Leading 4 bytes are not `ARRP`.
     BadMagic([u8; 4]),
     /// Container `format` is not [`REPLAY_FILE_FORMAT`] (1).
     UnsupportedFormat(u16),
@@ -311,7 +311,7 @@ pub fn compute_sim_id(sim_version: u32, content_hash: u64) -> u64 {
     xxh3_64(&bytes)
 }
 
-/// Validates and encodes a [`ReplayFile`] into the canonical `RBRP` binary container (§4).
+/// Validates and encodes a [`ReplayFile`] into the canonical `ARRP` binary container (§4).
 ///
 /// Enforces all structural §5 caps before emitting bytes so a writer cannot accidentally produce
 /// an oversized or malformed file.
@@ -348,7 +348,7 @@ pub fn encode_replay_file(file: &ReplayFile) -> Result<Vec<u8>, ReplayFileError>
     Ok(out)
 }
 
-/// Strict §5 untrusted decoder for `.rbreplay` (`RBRP`) files.
+/// Strict §5 untrusted decoder for `.artreplay` (`ARRP`) files.
 ///
 /// Invokes `blob_validator(&BlobHash, &[u8])` once for every embedded blob after container,
 /// checksum, postcard, config, seat, log, summary, and blob-table integrity checks pass.
@@ -1102,7 +1102,7 @@ mod tests {
     fn round_trip_valid_rbrp() {
         let file = sample_replay_file();
         let bytes = encode_replay_file(&file).expect("encodes");
-        assert_eq!(&bytes[..4], b"RBRP");
+        assert_eq!(&bytes[..4], b"ARRP");
         assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), REPLAY_FILE_FORMAT);
         assert_eq!(u16::from_le_bytes([bytes[6], bytes[7]]), REPLAY_FILE_FLAGS);
 
@@ -1196,7 +1196,7 @@ mod tests {
             Err(ReplayFileError::MalformedBody)
         );
 
-        // Helper to build an unvalidated RBRP container around an arbitrary ReplayFile.
+        // Helper to build an unvalidated ARRP container around an arbitrary ReplayFile.
         let raw_wrap = |f: &ReplayFile| -> Vec<u8> {
             let body = postcard::to_allocvec(f).unwrap();
             let mut out = Vec::new();
@@ -1302,7 +1302,7 @@ mod tests {
         ));
     }
 
-    /// Deterministic 20,000-iteration byte-mutation fuzz test over valid RBRP payloads,
+    /// Deterministic 20,000-iteration byte-mutation fuzz test over valid ARRP payloads,
     /// truncated buffers, re-checksummed mutated bodies, and random garbage inputs (§5).
     #[test]
     fn fuzz_decode_replay_file_20k_never_panics() {
@@ -1398,7 +1398,7 @@ mod tests {
     fn legacy_fixture() -> Vec<u8> {
         std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/replays/legacy/sim18-apothecary.rbreplay"
+            "/../../tests/replays/legacy/sim18-apothecary.artreplay"
         ))
         .expect("legacy fixture present")
     }

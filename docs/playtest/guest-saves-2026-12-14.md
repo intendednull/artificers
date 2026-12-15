@@ -54,7 +54,7 @@ An unchanged save retains the newer pixels. The button explicitly says
 
 ## Storage and review scope
 
-The browser adapter uses IndexedDB database `artificer-workshop`, store `kv`.
+The browser adapter uses IndexedDB database `artificers`, store `kv`.
 It reads `profile.v1` and `profile.rev` together before the application starts,
 with a two-second timeout. Failure, a damaged record or an unsupported version
 leaves the stored bytes alone. The write timer waits 500 ms after a change and
@@ -68,7 +68,7 @@ against the newer revision. A tab never replaces a live editor draft in place.
 Reload after a merge to see the new slot assignments. Continued editing of a
 stale slot gives the new edit its own id and keeps the intervening copy.
 
-The browser and backup routes share the bounded RBPF decoder. File input
+The browser and backup routes share the bounded ARPF decoder. File input
 rejects files over 4 MiB before reading bytes. Closing the panel invalidates any
 pending file selection. Only explicit confirmation applies a validated preview.
 The decoder accepts painted spellbooks as Format 3 and plain books as Format 2.

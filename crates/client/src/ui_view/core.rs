@@ -1,6 +1,6 @@
 //! The UI core shared by the Bevy view and the browser bridge: the `ui` crate's shell (stub
 //! services for now, tech §10.1), what the walkers need to see (bounds, option rects, canvas
-//! sizes, coverage) and the bridge's JSON surface (`window.__runebreak_ui`, tech §5.6, §10.2).
+//! sizes, coverage) and the bridge's JSON surface (`window.__artificers_ui`, tech §5.6, §10.2).
 //!
 //! It lives behind a process-wide mutex rather than in a Bevy resource because the bridge is
 //! called synchronously from JavaScript, outside any system. On wasm there is one thread; natively
@@ -79,7 +79,7 @@ use ui::{QaId, Rect, UiAction, UiSnapshot};
 
 /// The JS global the bridge installs (tech §5.6: one constant, so a retitle is one line).
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub const BRIDGE_GLOBAL: &str = "__runebreak_ui";
+pub const BRIDGE_GLOBAL: &str = "__artificers_ui";
 
 /// UI sound patches in `content/audio.ron` (G2 handoff).
 pub const CUE_CLICK: &str = "ui_click";

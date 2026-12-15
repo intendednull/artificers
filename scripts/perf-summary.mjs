@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Summarises playtest perf reports (`runebreak.perf.v1` JSON from the in-game F9 / `?perf=1`
+// Summarises playtest perf reports (`artificers.perf.v1` JSON from the in-game F9 / `?perf=1`
 // inspector's Copy / Save buttons) so a "it's laggy" message turns into numbers.
 //
 //   node scripts/perf-summary.mjs reports/*.json            # one table row per report + causes
@@ -45,7 +45,7 @@ for (const f of files) {
     console.error(`skip ${f}: ${e.message}`);
     continue;
   }
-  if (r.schema !== 'runebreak.perf.v1') {
+  if (r.schema !== 'artificers.perf.v1') {
     console.error(`skip ${f}: schema ${r.schema}`);
     continue;
   }

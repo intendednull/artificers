@@ -1,4 +1,4 @@
-//! Untrusted entry-level validation for `.runebreak` profiles and share bundles
+//! Untrusted entry-level validation for `.artificers` profiles and share bundles
 //! (`profiles-spec.md` §2.2, §2.3, §2.5, §3 steps 4–5, §10.1).
 
 use sim::{Spellbook, Tables, validate_spellbook};

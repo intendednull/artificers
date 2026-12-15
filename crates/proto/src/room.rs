@@ -21,7 +21,7 @@ use crate::{
 /// Handoff wire format version carried in [`RoomCore::export`] alongside [`PROTO_VERSION`].
 pub const HANDOFF_VERSION: u16 = 1;
 /// Fixed magic prefix of [`RoomCore::export`] payloads.
-const HANDOFF_MAGIC: [u8; 4] = *b"SPHO";
+const HANDOFF_MAGIC: [u8; 4] = *b"ARHO";
 /// Header length: magic (4) + handoff version (2) + proto version (2).
 const HANDOFF_HEADER_LEN: usize = 8;
 
@@ -878,7 +878,7 @@ impl RoomCore {
                         if s.token.as_ref() == Some(&token) {
                             s.s.owner = Some(from);
                             s.gone_since = None;
-                            // An `sp join` client presenting the claim token names the slot.
+                            // An `artificers-cli join` client presenting the claim token names the slot.
                             if s.s.kind == SeatKind::Bot(BotKind::LlmHarness) {
                                 s.s.name = name.clone();
                             }
@@ -955,7 +955,7 @@ impl RoomCore {
     }
 
     /// Sends the admin's connection the claim token of every `LlmHarness` seat (tech §4.3: the
-    /// admin shows it so an external `sp join` client can take the seat).
+    /// admin shows it so an external `artificers-cli join` client can take the seat).
     fn send_claims(&self, to: ConnId, out: &mut Vec<Out>) {
         for (i, s) in self.seats.iter().enumerate() {
             if s.s.kind == SeatKind::Bot(BotKind::LlmHarness)

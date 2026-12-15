@@ -35,7 +35,7 @@ Scope: `crates/content` pure data/codec half only (`crates/content/src/items.rs`
      - `decode_spellbook_doc(bytes, tables)` — strict decoder accepting Format 2 (losslessly up-converted to `looks: None`) and Format 3, enforcing `<= 4 KiB`, zero trailing bytes, `book_name_ok` (`1..=20` chars, no control chars), `validate_spellbook`, and `validate_item_looks`.
      - `decode_spellbook_doc_lenient(bytes, tables) -> Result<SpellbookImportReport, ItemCodecError>` — implements `items-spec.md` §2's import rule: if `book` is valid but `looks` fails validation (e.g., unknown `kind >= 12` from a newer build or bad pixels), `looks` is dropped to `None`, the book is preserved, and `dropped_looks` records the `ItemLooksError`.
    - Share codes (`encode_spellbook_doc_code` / `decode_spellbook_doc_code` / `decode_spellbook_doc_code_lenient`):
-     - `rbb2.<lowercase hex>` for Format 2 docs and `rbb3.<lowercase hex>` for Format 3 docs, enforcing prefix-vs-format-byte agreement, whitespace-insensitive and case-insensitive parsing, and refusing all retired `bs*` prefixes (`bsb1.`, `bss1.`, `bsl1.`, `bsp1-`, …) with `ItemCodecError::OldCode` (`err.import.old_spellbook`).
+     - `arb2.<lowercase hex>` for Format 2 docs and `arb3.<lowercase hex>` for Format 3 docs, enforcing prefix-vs-format-byte agreement, whitespace-insensitive and case-insensitive parsing, and refusing all retired `bs*` prefixes (`bsb1.`, `bss1.`, `bsl1.`, `bsp1-`, …) with `ItemCodecError::OldCode` (`err.import.old_spellbook`).
    - Legendary slot swap helper (`SpellbookDoc::swap_slots(a, b)`): exchanges runes, template `kind`, and painted pixels (`items-spec.md` §3), automatically collapsing back to `looks: None` (Format 2) if swapped back to defaults.
 
 3. **Cosmetic Match Looks Blob (`items-spec.md` §4):**
@@ -47,7 +47,7 @@ Scope: `crates/content` pure data/codec half only (`crates/content/src/items.rs`
    - All 12 templates validated (`16×16`, `0..=24`, `>= 16` opaque, distinct pixels and silhouettes, exact append-only ids and slot defaults).
    - Format 2 lossless up-convert and zero-overhead canonical re-encoding (`looks: None` and `Some(default_templates())`).
    - Format 3 round-trips for 0 (custom kind), 1, and all 7 painted items (asserting size stays well inside `4 KiB` and looks blob is `1842 B <= 2048 B`).
-   - Rejection of `kind >= 12`, `< 16` opaque pixels (`0`, `15`; boundary `16` accepted), pixel `>= 32`, wrong dimensions/lengths, trailing bytes, oversized payloads, invalid book names, invalid spellbooks, mismatched `rbb2.`/`rbb3.` prefixes, and legacy `bs*` codes; plus lenient-import drop-and-keep verification.
+   - Rejection of `kind >= 12`, `< 16` opaque pixels (`0`, `15`; boundary `16` accepted), pixel `>= 32`, wrong dimensions/lengths, trailing bytes, oversized payloads, invalid book names, invalid spellbooks, mismatched `arb2.`/`arb3.` prefixes, and legacy `bs*` codes; plus lenient-import drop-and-keep verification.
    - Deterministic 10,000-iteration byte-mutation and adversarial-varint fuzz test (0 panics; every `Ok` output satisfies all validators).
 
 ## Integration Notes for Follow-Up Units

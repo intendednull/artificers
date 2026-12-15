@@ -399,7 +399,7 @@ mod tests {
     #[test]
     fn warming_retries_apply_only_within_initial_window() {
         let fly = Siblings::FlyDns {
-            app: "brimstroke".into(),
+            app: "artificers".into(),
             port: 8081,
         };
         let stat = Siblings::Static(vec!["127.0.0.1:8081".into()]);

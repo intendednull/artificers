@@ -174,7 +174,7 @@ impl UiModel {
         self.screen = Screen::Replay;
     }
 
-    /// Opens `Modal::ShareCode` with an exported `rbrp1.<base64url>` replay code.
+    /// Opens `Modal::ShareCode` with an exported `arrp1.<base64url>` replay code.
     pub(super) fn replay_exported(&mut self, code: String) {
         self.open_share(code);
     }

@@ -207,7 +207,7 @@ impl LevelDoc {
         }
     }
 
-    /// Converts a canonical [`content::LevelData`] (starter arena or imported `rbl1.` level) into
+    /// Converts a canonical [`content::LevelData`] (starter arena or imported `arl1.` level) into
     /// a [`LevelDoc`], preserving terrain, spawns, theme, gravity and wind.
     pub fn from_level_data(l: &content::LevelData) -> LevelDoc {
         use content::level::{LevelTheme, WindProfile};
@@ -845,13 +845,13 @@ pub const COLORBLIND_OPTIONS: &[&str] = &["Default", "Deuteranopia", "Protanopia
 pub const SHAKE_STEPS: &[u8] = &[0, 50, 100];
 
 /// Device-local `localStorage` key for persisted audio mixer preferences (never synced in profiles).
-pub const AUDIO_STORAGE_KEY: &str = "runebreak.audio.v1";
-/// Maximum accepted payload size for `runebreak.audio.v1`.
+pub const AUDIO_STORAGE_KEY: &str = "artificers.audio.v1";
+/// Maximum accepted payload size for `artificers.audio.v1`.
 pub const MAX_AUDIO_STORAGE_BYTES: usize = 2048;
 
 /// Device-local `localStorage` key for persisted visuals & accessibility preferences.
-pub const VISUALS_STORAGE_KEY: &str = "runebreak.visuals.v1";
-/// Maximum accepted payload size for `runebreak.visuals.v1`.
+pub const VISUALS_STORAGE_KEY: &str = "artificers.visuals.v1";
+/// Maximum accepted payload size for `artificers.visuals.v1`.
 pub const MAX_VISUALS_STORAGE_BYTES: usize = 2048;
 
 /// Persisted settings (`modal.settings`). Volumes `0..=100`.
@@ -915,7 +915,7 @@ impl Settings {
         ok.then_some(s)
     }
 
-    /// Serializes the device-local audio settings to `runebreak.audio.v1` JSON without requiring
+    /// Serializes the device-local audio settings to `artificers.audio.v1` JSON without requiring
     /// `serde_json` in `crates/ui`.
     pub fn audio_to_json(&self) -> String {
         format!(
@@ -929,7 +929,7 @@ impl Settings {
         )
     }
 
-    /// Tolerantly applies a `runebreak.audio.v1` JSON object onto this `Settings` struct.
+    /// Tolerantly applies a `artificers.audio.v1` JSON object onto this `Settings` struct.
     /// Clamps out-of-range volumes to `0..=100`, fills missing fields from [`Settings::default`],
     /// and ignores corrupt or oversized payloads cleanly.
     pub fn apply_audio_json(&mut self, raw: &str) -> bool {
@@ -957,7 +957,7 @@ impl Settings {
         self.scale == 0
     }
 
-    /// Serializes the device-local visuals & accessibility settings to `runebreak.visuals.v1` JSON
+    /// Serializes the device-local visuals & accessibility settings to `artificers.visuals.v1` JSON
     /// without requiring `serde_json` in `crates/ui`.
     pub fn visuals_to_json(&self) -> String {
         format!(
@@ -973,7 +973,7 @@ impl Settings {
         )
     }
 
-    /// Tolerantly applies a `runebreak.visuals.v1` JSON object onto this `Settings` struct.
+    /// Tolerantly applies a `artificers.visuals.v1` JSON object onto this `Settings` struct.
     /// Clamps out-of-range values, fills missing fields from [`Settings::default`], and ignores
     /// corrupt or oversized payloads cleanly.
     pub fn apply_visuals_json(&mut self, raw: &str) -> bool {
@@ -1015,7 +1015,7 @@ struct ParsedAudioPrefs {
     muted: bool,
 }
 
-/// Minimal tolerant flat-object JSON parser for `runebreak.audio.v1` (avoids `serde_json` dep in `ui`).
+/// Minimal tolerant flat-object JSON parser for `artificers.audio.v1` (avoids `serde_json` dep in `ui`).
 fn parse_audio_prefs_json(raw: &str) -> Option<ParsedAudioPrefs> {
     struct Json<'a>(&'a [u8]);
     impl<'a> Json<'a> {
@@ -1158,7 +1158,7 @@ fn parse_audio_prefs_json(raw: &str) -> Option<ParsedAudioPrefs> {
     j.0.is_empty().then_some(out)
 }
 
-/// Minimal tolerant flat-object JSON parser for `runebreak.visuals.v1` (avoids `serde_json` dep in `ui`).
+/// Minimal tolerant flat-object JSON parser for `artificers.visuals.v1` (avoids `serde_json` dep in `ui`).
 fn parse_visuals_prefs_json(raw: &str) -> Option<ParsedVisualsPrefs> {
     struct Json<'a>(&'a [u8]);
     impl<'a> Json<'a> {
@@ -1316,7 +1316,7 @@ fn parse_visuals_prefs_json(raw: &str) -> Option<ParsedVisualsPrefs> {
 
 /// 5+2 spellbook share code prefix (`artificer-spec.md` §4 & §12). Payload starts with version
 /// byte `2` followed by `proto::encode(book)`.
-pub const BOOK_CODE: &str = "rbb2";
+pub const BOOK_CODE: &str = "arb2";
 /// Pre-5+2 (4-wand) spellbook code prefix, rejected with a dedicated `err.import.old_spellbook`.
 pub const OLD_BOOK_CODE: &str = "bsb1";
 pub const BOOK_FORMAT_VERSION: u8 = 2;
@@ -1585,29 +1585,29 @@ mod tests {
 
     #[test]
     fn share_codes_round_trip_and_reject_junk() {
-        let c = share_code("rbb2", &[2, 0, 255, 16]);
-        assert_eq!(c, "rbb2.0200ff10");
+        let c = share_code("arb2", &[2, 0, 255, 16]);
+        assert_eq!(c, "arb2.0200ff10");
         assert_eq!(
-            parse_share_code("rbb2", " RBB2.0200FF10 "),
+            parse_share_code("arb2", " ARB2.0200FF10 "),
             Some(vec![2, 0, 255, 16])
         );
-        for bad in ["", "rbb2.", "rbb2.0", "bsl1.00", "rbb2.zz", "nonsense"] {
-            assert_eq!(parse_share_code("rbb2", bad), None, "{bad}");
+        for bad in ["", "arb2.", "arb2.0", "bsl1.00", "arb2.zz", "nonsense"] {
+            assert_eq!(parse_share_code("arb2", bad), None, "{bad}");
         }
     }
 
     #[test]
-    fn book_code_uses_rbb2_and_flags_old_bsb1() {
+    fn book_code_uses_arb2_and_flags_old_bsb1() {
         let book = sim::Tables::minimal().default_spellbook;
         let code = book_code(&book);
-        assert!(code.starts_with("rbb2.02"), "{code}");
+        assert!(code.starts_with("arb2.02"), "{code}");
         assert_eq!(parse_book_code(&code), Some(book));
         assert_eq!(
             parse_book_code_result("bsb1.001122"),
             Err(BookCodeError::OldFormat)
         );
         assert_eq!(
-            parse_book_code_result("rbb2.01deadbeef"),
+            parse_book_code_result("arb2.01deadbeef"),
             Err(BookCodeError::Invalid)
         );
     }
@@ -1735,7 +1735,7 @@ mod tests {
 
     #[test]
     fn audio_prefs_json_round_trips_and_loads_tolerantly() {
-        assert_eq!(AUDIO_STORAGE_KEY, "runebreak.audio.v1");
+        assert_eq!(AUDIO_STORAGE_KEY, "artificers.audio.v1");
         let s = Settings {
             master: 50,
             music: 60,
@@ -1775,7 +1775,7 @@ mod tests {
 
     #[test]
     fn visuals_prefs_json_round_trips_and_loads_tolerantly() {
-        assert_eq!(VISUALS_STORAGE_KEY, "runebreak.visuals.v1");
+        assert_eq!(VISUALS_STORAGE_KEY, "artificers.visuals.v1");
         let s = Settings {
             bloom: false,
             rain: false,

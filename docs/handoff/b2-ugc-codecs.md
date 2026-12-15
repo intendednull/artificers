@@ -6,12 +6,12 @@ Author: B2 implementer (Opus), transcribed by the PM from its final report.
 - **Level** (`content::level`): `LevelData{meta,w,h,cells}`; `LevelBlob = deflate(postcard{meta,w,h,runs})`
   is the `BlobHash` input (strict decode: maximal non-empty runs covering w×h, no trailing bytes, indices
   < 64, size caps). PNG cartridge: 8-bit indexed, index = material id, palette from
-  `level_palette(&ContentSet)`, `spLv` JSON metadata (strings/ints only); 1/2/4-bit indexed PNGs decode.
+  `level_palette(&ContentSet)`, `arLv` JSON metadata (strings/ints only); 1/2/4-bit indexed PNGs decode.
   Share code `base64url(LevelBlob)`. `validate(&Tables) -> LevelReport{failures:[{rule, spawn}], ..}`;
   `LevelRule::ui_id()` → `err.canvas.{spawns,spawn_clearance,safe_footing,terrain_density}`; codec errors
   → `err.canvas.import_failed`.
 - **Skin** (`content::skin::Skin`): postcard with 4-bit packed bitmaps (~300 B), share code, 32×32 PNG sheet
-  with `spSk`. `validate()` → `err.wardrobe.too_transparent`; `tombstone_mask()` → `TombstoneMask` for `SetSkin`.
+  with `arSk`. `validate()` → `err.wardrobe.too_transparent`; `tombstone_mask()` → `TombstoneMask` for `SetSkin`.
 - **Spellbook share codes:** `spellbook_code` / `decode_spellbook_code(code, tables)`
   (base64url(deflate([1] ++ postcard(book))), ~60 chars). Failures → `err.import.invalid_spellbook`.
 - **`content::resolve`** (real): hash check → decode → unknown-material check → level rules → seats
@@ -35,7 +35,7 @@ Author: B2 implementer (Opus), transcribed by the PM from its final report.
 5. Maps use Crystal flasks (ships in content); no HexOoze (Toad is Phase 2).
 
 ## Open
-- Lava Tide "Acid on Ice/Metal maps": fits `spLv` (`tide: lava|acid`), but the sim needs a field
+- Lava Tide "Acid on Ice/Metal maps": fits `arLv` (`tide: lava|acid`), but the sim needs a field
   (`sim::Level.tide: MatId` or `MatchConfig`): A3 contract change.
 - D1/D2: wire canvas and wardrobe validators to these APIs (`failures[].spawn` drives the red outline).
 - Neon: review both maps (previews in `<concierge>/artifacts/artificers/`).

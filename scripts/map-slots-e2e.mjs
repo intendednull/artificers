@@ -19,7 +19,7 @@ export async function mapSlots({pageUrl,send,evaluate,ui,synced,runStep,checkLay
     await evaluate('window.__previousMapPage=true');
     await send('Page.reload',{ignoreCache:true});
     const until=Date.now()+60000;
-    while(!await evaluate('!!window.__runebreak_ui && !window.__previousMapPage').catch(()=>false)){
+    while(!await evaluate('!!window.__artificers_ui && !window.__previousMapPage').catch(()=>false)){
       require(Date.now()<until,'Could not reload map store');
       await sleep(100);
     }
@@ -72,7 +72,7 @@ export async function mapSlots({pageUrl,send,evaluate,ui,synced,runStep,checkLay
     require(after[save]?.label==='Save map '+(i+1),'Wrong slot on save '+(i+1));
     if(i===0){
       firstCode=(await press('btn.canvas.export'))['readout.share.code']?.value;
-      require(firstCode?.startsWith('rbl1.'),'Could not export the original island');
+      require(firstCode?.startsWith('arl1.'),'Could not export the original island');
       await press('btn.share.close');
     }
     await press('btn.canvas.exit');

@@ -6,7 +6,7 @@
 //!   `history.replaceState` using an absolute same-origin URL, defensively stripping any stray
 //!   `secret` parameter without ever accepting it from a link.
 //! - Persists reconnect credentials (`{code, token, secret, origin, saved_at_ms}`) in tab-scoped
-//!   `sessionStorage` (`runebreak.party.v1`) with origin check, constant-time `verify_party_secret`,
+//!   `sessionStorage` (`artificers.party.v1`) with origin check, constant-time `verify_party_secret`,
 //!   and 12-hour TTL; cleared on explicit Leave, Kick, or fatal auth refusal. Never logs tokens or
 //!   secrets.
 //! - Enforces five-minute visible inactivity and hidden-tab disconnects with silent rejoin via
@@ -223,14 +223,9 @@ impl HttpPartyEndpoint {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn base() -> String {
-        std::env::var("RUNEBREAK_RELAY")
+        std::env::var("ARTIFICERS_RELAY")
             .ok()
             .filter(|v| !v.is_empty())
-            .or_else(|| {
-                std::env::var("BRIMSTROKE_RELAY")
-                    .ok()
-                    .filter(|v| !v.is_empty())
-            })
             .unwrap_or_else(|| "http://127.0.0.1:18080".into())
     }
 }
@@ -719,7 +714,8 @@ impl PartyRuntime {
     /// reload/reopen silently rejoins.
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     fn on_pagehide(&mut self, raw_now: u64) {
-        self.switch_from = None;
+        // A cached page may resume this exact session. Keep the old
+        // membership guarded until the replacement is accepted or refused.
         let now = self.monotonic_now(raw_now);
         if let Some(mut pl) = self.pending_leave.take() {
             pl.t.close();
@@ -1244,11 +1240,11 @@ mod tests {
             secret: secret.clone(),
         };
         let t0 = 1_700_000_000_000u64;
-        let json = format_party_record(&creds, "https://runebreak.fly.dev", t0);
+        let json = format_party_record(&creds, "https://artificers.fly.dev", t0);
 
         // Valid within TTL & same origin.
         assert_eq!(
-            parse_party_record(&json, "https://runebreak.fly.dev", t0 + 60_000),
+            parse_party_record(&json, "https://artificers.fly.dev", t0 + 60_000),
             PartyCredParse::Valid(creds.clone())
         );
 
@@ -1262,7 +1258,7 @@ mod tests {
         assert_eq!(
             parse_party_record(
                 &json,
-                "https://runebreak.fly.dev",
+                "https://artificers.fly.dev",
                 t0 + MAX_PARTY_CRED_AGE_MS + 1
             ),
             PartyCredParse::Expired
@@ -1274,9 +1270,9 @@ mod tests {
             token,
             secret: PartySecret([0xFF; 16]),
         };
-        let tampered = format_party_record(&bad_creds, "https://runebreak.fly.dev", t0);
+        let tampered = format_party_record(&bad_creds, "https://artificers.fly.dev", t0);
         assert_eq!(
-            parse_party_record(&tampered, "https://runebreak.fly.dev", t0),
+            parse_party_record(&tampered, "https://artificers.fly.dev", t0),
             PartyCredParse::Malformed
         );
 
@@ -1317,8 +1313,8 @@ mod tests {
         );
         assert_eq!(parse_create_party_body(&bad_body), None);
         assert_eq!(
-            party_ws_url("https://runebreak.fly.dev/", &code),
-            format!("wss://runebreak.fly.dev/ws/party?party={}", code.0)
+            party_ws_url("https://artificers.fly.dev/", &code),
+            format!("wss://artificers.fly.dev/ws/party?party={}", code.0)
         );
         assert_eq!(
             party_ws_url("http://127.0.0.1:18080", &code),
@@ -1555,6 +1551,9 @@ mod tests {
             1_300,
         );
         assert!(rt.pending_leave.is_none() && rt.switch_from.is_some());
+        rt.on_pagehide(1_301);
+        assert!(rt.switch_from.is_some());
+        rt.on_visible(1_302);
         for t in (1_300..=1_480).step_by(20) {
             let _ = rt.pump(t);
             if let Some(leave) = &rt.pending_leave {

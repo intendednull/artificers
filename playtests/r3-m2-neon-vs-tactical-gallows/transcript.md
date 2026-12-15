@@ -10,8 +10,8 @@ match gallows_bridges seed 12 | turn 1 round 1 | wind +0.19 | tick 60
   W1 seat 1 (llm) team A: hp 120/120 at [142, 119]
   W2 seat 2 (bot:tactical) team B: hp 120/120 at [370, 119]
   plans accepted [0, 0], rejected [0, 0] (per seat); invariant violations 0; errors 0
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe playtests/r3-m2-neon-vs-tactical-gallows
-New to the game? Run: sp match rules
+NEXT: seat 1 (W1, llm) to act. Run: artificers-cli match observe playtests/r3-m2-neon-vs-tactical-gallows
+New to the game? Run: artificers-cli match rules
 ```
 
 ## observe seat 1 (turn 1)
@@ -27,8 +27,8 @@ YOUR OPTIONS (W1: mana 100, hover fuel 100):
   wand 4: material_brush[Oil] + timed_fuse + spark_bolt (material_brush), 33 mana, READY
   swift (once a turn, does not end it): gust_wave, 10 mana, READY
   example (illustrative, not advice: W2 is at bearing 0°):
-    sp match preview playtests/r3-m2-neon-vs-tactical-gallows --wand 1 --aim 20 --power 0.7
-    sp match act playtests/r3-m2-neon-vs-tactical-gallows --plan '{"steps":[{"cast":{"wand":1,"aim_deg":20,"power":0.7,"retreat":"flee"}}]}'
+    artificers-cli match preview playtests/r3-m2-neon-vs-tactical-gallows --wand 1 --aim 20 --power 0.7
+    artificers-cli match act playtests/r3-m2-neon-vs-tactical-gallows --plan '{"steps":[{"cast":{"wand":1,"aim_deg":20,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## observe seat 1 (turn 1)
@@ -116,8 +116,8 @@ YOUR OPTIONS (W1: mana 100, hover fuel 100):
   steps: walk {dir: left|right, px} | hover {dir?: left|right|up, ticks} | move_to {x, y, max_ticks?} | wait {ticks} | swift {aim_deg, power} | cast {wand: 1-4, aim_deg, power: 0-1, overcast?, retreat?} | end_turn
   angles: 0 = right, 90 = up, 180 = left. A cast or end_turn must be last. 60 ticks = 1 s. retreat: flee|left|right|hover_left|hover_right|stay|{"to":[x,y]}
   example (illustrative, not advice: W2 is at bearing 0°):
-    sp match preview playtests/r3-m2-neon-vs-tactical-gallows --wand 1 --aim 20 --power 0.7
-    sp match act playtests/r3-m2-neon-vs-tactical-gallows --plan '{"steps":[{"cast":{"wand":1,"aim_deg":20,"power":0.7,"retreat":"flee"}}]}'
+    artificers-cli match preview playtests/r3-m2-neon-vs-tactical-gallows --wand 1 --aim 20 --power 0.7
+    artificers-cli match act playtests/r3-m2-neon-vs-tactical-gallows --plan '{"steps":[{"cast":{"wand":1,"aim_deg":20,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## preview
@@ -215,7 +215,7 @@ what happened since:
   T3 round 2 begins
   T3 W1 to act
 hp: W1 120 -> 114 now at [70, 138]; W2 120 -> 87 now at [496, 137]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe playtests/r3-m2-neon-vs-tactical-gallows
+NEXT: seat 1 (W1, llm) to act. Run: artificers-cli match observe playtests/r3-m2-neon-vs-tactical-gallows
 ```
 
 ## observe seat 1 (turn 3)
@@ -231,8 +231,8 @@ YOUR OPTIONS (W1: mana 60, hover fuel 100):
   wand 4: material_brush[Oil] + timed_fuse + spark_bolt (material_brush), 33 mana, READY
   swift (once a turn, does not end it): gust_wave, 10 mana, READY
   example (illustrative, not advice: W2 is at bearing 0°):
-    sp match preview playtests/r3-m2-neon-vs-tactical-gallows --wand 1 --aim 20 --power 0.7
-    sp match act playtests/r3-m2-neon-vs-tactical-gallows --plan '{"steps":[{"cast":{"wand":1,"aim_deg":20,"power":0.7,"retreat":"flee"}}]}'
+    artificers-cli match preview playtests/r3-m2-neon-vs-tactical-gallows --wand 1 --aim 20 --power 0.7
+    artificers-cli match act playtests/r3-m2-neon-vs-tactical-gallows --plan '{"steps":[{"cast":{"wand":1,"aim_deg":20,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## preview
@@ -352,7 +352,7 @@ what happened since:
   T5 round 3 begins
   T5 W1 to act
 hp: W1 114 -> 108 now at [204, 124]; W2 87 -> 75 now at [496, 137]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe playtests/r3-m2-neon-vs-tactical-gallows
+NEXT: seat 1 (W1, llm) to act. Run: artificers-cli match observe playtests/r3-m2-neon-vs-tactical-gallows
 ```
 
 ## observe seat 1 (turn 5)
@@ -368,8 +368,8 @@ YOUR OPTIONS (W1: mana 63, hover fuel 100):
   wand 4: material_brush[Oil] + timed_fuse + spark_bolt (material_brush), 33 mana, READY
   swift (once a turn, does not end it): gust_wave, 10 mana, READY
   example (illustrative, not advice: W2 is at bearing 357°):
-    sp match preview playtests/r3-m2-neon-vs-tactical-gallows --wand 1 --aim 17 --power 0.7
-    sp match act playtests/r3-m2-neon-vs-tactical-gallows --plan '{"steps":[{"cast":{"wand":1,"aim_deg":17,"power":0.7,"retreat":"flee"}}]}'
+    artificers-cli match preview playtests/r3-m2-neon-vs-tactical-gallows --wand 1 --aim 17 --power 0.7
+    artificers-cli match act playtests/r3-m2-neon-vs-tactical-gallows --plan '{"steps":[{"cast":{"wand":1,"aim_deg":17,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## preview
@@ -456,7 +456,7 @@ what happened since:
   T7 round 4 begins
   T7 W1 to act
 hp: W1 108 -> 102 now at [140, 119]; W2 75 -> 69 now at [496, 137]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe playtests/r3-m2-neon-vs-tactical-gallows
+NEXT: seat 1 (W1, llm) to act. Run: artificers-cli match observe playtests/r3-m2-neon-vs-tactical-gallows
 ```
 
 ## observe seat 1 (turn 7)
@@ -472,8 +472,8 @@ YOUR OPTIONS (W1: mana 68, hover fuel 100):
   wand 4: material_brush[Oil] + timed_fuse + spark_bolt (material_brush), 33 mana, READY
   swift (once a turn, does not end it): gust_wave, 10 mana, READY
   example (illustrative, not advice: W2 is at bearing 357°):
-    sp match preview playtests/r3-m2-neon-vs-tactical-gallows --wand 1 --aim 17 --power 0.7
-    sp match act playtests/r3-m2-neon-vs-tactical-gallows --plan '{"steps":[{"cast":{"wand":1,"aim_deg":17,"power":0.7,"retreat":"flee"}}]}'
+    artificers-cli match preview playtests/r3-m2-neon-vs-tactical-gallows --wand 1 --aim 17 --power 0.7
+    artificers-cli match act playtests/r3-m2-neon-vs-tactical-gallows --plan '{"steps":[{"cast":{"wand":1,"aim_deg":17,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## preview

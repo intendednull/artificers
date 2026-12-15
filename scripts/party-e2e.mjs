@@ -3,7 +3,7 @@
 // Proves every Party-2 functional & security requirement end to end in headless Chromium against
 // the real Fly-compatible relay (`scripts/relay-local.sh` on :18080):
 //  1. Seat 1 creates a party (`POST /api/parties` + `/ws/party?party=...`), verifies
-//     `sessionStorage['runebreak.party.v1']` credentials persisted (and NEVER logged to console).
+//     `sessionStorage['artificers.party.v1']` credentials persisted (and NEVER logged to console).
 //  2. Seat 1 copies invite link (`#p=<13-char-code>`, no secret leaked in share link!).
 //  3. Seat 2 navigates to `?party_idle_ms=1500&secret=<stray-hex>#p=<13-char-code>` -> verifies
 //     `history.replaceState` IMMEDIATELY strips `#p=` & any stray `secret` from `window.location`
@@ -20,8 +20,8 @@
 //     `Join Now` -> both seats land in the SAME Relay room (`badge.lobby.room_code` matches!) ->
 //     both leave lobby -> both return to Title with their Party 100% intact!
 //  7. Leader Kick + Code Rotation: Seat 1 kicks Seat 2 -> Seat 1's party code rotates cleanly,
-//     Seat 2 receives Kicked notice and its `sessionStorage['runebreak.party.v1']` is wiped!
-//  8. Zero tokens or secrets anywhere in console logs, URL bar, or `window.__runebreak_party`!
+//     Seat 2 receives Kicked notice and its `sessionStorage['artificers.party.v1']` is wiped!
+//  8. Zero tokens or secrets anywhere in console logs, URL bar, or `window.__artificers_party`!
 //  9. Joining a third player's unrelated room never shares it with the party.
 // 10. A visible idle player disconnects and reclaims their membership with local input.
 
@@ -58,16 +58,16 @@ function installAudit() {
       return original.apply(console, safe);
     };
   }
-  const read = () => JSON.parse(sessionStorage.getItem('runebreak.party.v1'));
+  const read = () => JSON.parse(sessionStorage.getItem('artificers.party.v1'));
   let initialToken;
   window.__partyAudit = () => {
     const record = read();
-    const { nodes } = window.__runebreak_ui.snapshot();
+    const { nodes } = window.__artificers_ui.snapshot();
     const valid = record && record.origin === location.origin &&
       /^[0-9a-f]{32}$/.test(record.token) && /^[0-9a-f]{32}$/.test(record.secret) &&
       record.code === (nodes['badge.party.code']?.value ?? nodes['readout.party.code']?.value);
     if (valid && !initialToken) initialToken = record.token;
-    const telemetry = JSON.stringify(window.__runebreak_party ?? {});
+    const telemetry = JSON.stringify(window.__artificers_party ?? {});
     return {
       contacts: window.__welcomeContacts(),
       valid: !!valid,
@@ -80,7 +80,7 @@ function installAudit() {
 
 // Cover the on-screen invite and lobby codes before taking any optional screenshot.
 function coverCodes() {
-  const ui = window.__runebreak_ui.snapshot();
+  const ui = window.__artificers_ui.snapshot();
   // The active modal omits the underlying screen's bounds. A translucent
   // backdrop can still show its invite, so never capture a modal.
   if (ui.open_modals.length) return false;
@@ -114,7 +114,7 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
 
   async function assertBeforeChoice(p) {
     const audit = await p.audit();
-    if (audit.contacts || !audit.empty || !audit.clean || await p.eval('!!window.__runebreak_party?.in_party')) {
+    if (audit.contacts || !audit.empty || !audit.clean || await p.eval('!!window.__artificers_party?.in_party')) {
       throw Error('Party contact or membership before the player accepted the invitation');
     }
   }
@@ -135,7 +135,7 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
       name,
       sid: sessionId,
       eval: (e) => evaluate(e, sessionId),
-      ui: (m, a) => evaluate(`window.__runebreak_ui.${m}(${a === undefined ? '' : JSON.stringify(a)})`, sessionId),
+      ui: (m, a) => evaluate(`window.__artificers_ui.${m}(${a === undefined ? '' : JSON.stringify(a)})`, sessionId),
       act: (a) => p.ui('act', a),
       click: (id) => p.act({ Click: id }),
       type: (id, text) => p.act({ Type: { id, text } }),
@@ -155,7 +155,7 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
       },
     };
     const w0 = Date.now();
-    while (!(await p.eval('!!window.__runebreak_ui').catch(() => false))) {
+    while (!(await p.eval('!!window.__artificers_ui').catch(() => false))) {
       checkDeadline(`loading ${name}`);
       if (Date.now() - w0 > 120_000) throw new Error(`${name}: bridge never appeared`);
       await sleep(200);
@@ -231,7 +231,7 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     if (!(await visitor.audit()).valid) throw new Error('Missing visitor membership record');
     const start = Date.now();
     await localInput();
-    const initial = await visitor.eval('window.__runebreak_party');
+    const initial = await visitor.eval('window.__artificers_party');
     if (initial.visibility !== 'visible' || initial.visible_idle_ms !== 4000 || initial.hidden_idle_ms !== 300000) {
       throw new Error('Visible test timer setup failed or affected the hidden timer');
     }
@@ -246,20 +246,20 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     await until(visitor, 'visible AFK disconnect', 14, async () => {
       const t = await visitor.eval(`(() => {
         window.dispatchEvent(new Event('input'));
-        return window.__runebreak_party;
+        return window.__artificers_party;
       })()`);
       return t.visibility === 'visible' && t.afk && t.state === 'idle_hidden'
         && t.idle_disconnects > initial.idle_disconnects;
     });
     if (Date.now() - start < initial.visible_idle_ms) throw new Error('Party suspended before the visible idle deadline');
     await until(leader, 'visitor away', 15, s => s.nodes['list.party.members']?.value?.includes('Visitor [Away]'));
-    const asleep = await visitor.eval('window.__runebreak_party');
+    const asleep = await visitor.eval('window.__artificers_party');
     if (asleep.state !== 'idle_hidden' || !(await visitor.audit()).sameToken) {
       throw new Error('Background activity resumed the party or lost membership');
     }
     await localInput();
     await until(visitor, 'local input resumes visitor', 15, async () => {
-      const t = await visitor.eval('window.__runebreak_party');
+      const t = await visitor.eval('window.__artificers_party');
       return !t.afk && t.state === 'connected' && t.rejoins > initial.rejoins;
     });
     if (!(await visitor.audit()).sameToken) throw new Error('Visitor returned as a different member');
@@ -352,7 +352,7 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     // Wait for Seat 2 to auto-join and BOTH seats to see 2/8 members!
     await until(seat2, 'seat2 auto-joined party', 15, (s) => s.nodes['badge.party.code']?.value === partyCode);
     if (!(await seat2.audit()).valid) throw new Error('Invalid local membership record on seat2');
-    const timeouts = await seat2.eval('window.__runebreak_party');
+    const timeouts = await seat2.eval('window.__artificers_party');
     if (timeouts.hidden_idle_ms !== 1500 || timeouts.visible_idle_ms !== 300000) {
       throw new Error('Hidden override changed the visible idle deadline');
     }
@@ -389,7 +389,7 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     const w0Hidden = Date.now();
     for (;;) {
       checkDeadline('seat2 hidden idle disconnect');
-      const tel = await seat2.eval('window.__runebreak_party');
+      const tel = await seat2.eval('window.__artificers_party');
       if (tel && tel.state === 'idle_hidden' && tel.idle_disconnects >= 1) break;
       if (Date.now() - w0Hidden > 10_000) {
         throw new Error(`seat2 did not suspend after the hidden deadline`);
@@ -397,7 +397,7 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
       await sleep(100);
     }
     // Verify Web Worker stopped itself cleanly once idle_hidden and Seat 1 sees Seat 2 as `[Away]`!
-    const telHidden = await seat2.eval('window.__runebreak_party');
+    const telHidden = await seat2.eval('window.__artificers_party');
     if (telHidden.worker_active) {
       throw new Error(`seat2 hidden worker still active after idle_hidden`);
     }
@@ -412,7 +412,7 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     const w0Vis = Date.now();
     for (;;) {
       checkDeadline('seat2 silent auto-rejoin');
-      const tel = await seat2.eval('window.__runebreak_party');
+      const tel = await seat2.eval('window.__artificers_party');
       if (tel && tel.state === 'connected' && tel.rejoins >= 1) break;
       if (Date.now() - w0Vis > 15_000) {
         throw new Error(`seat2 did not silently auto-rejoin on visible`);

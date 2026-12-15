@@ -27,7 +27,7 @@ export CARGO_BUILD_JOBS=${CI_JOBS:-8}
 # No network update check from trunk; the toolchain is pinned by the flake.
 export TRUNK_SKIP_VERSION_CHECK=true
 # Speaker safety (AGENTS rule 4, native-spec §3.1): CI never opens an audio device.
-export RUNEBREAK_NO_AUDIO=1
+export ARTIFICERS_NO_AUDIO=1
 HEADLESS=(-p sim -p content -p proto -p net -p agent -p ui -p harness -p relay -p audio)
 
 step() { printf '\n=== %s\n' "$*"; }
@@ -67,7 +67,7 @@ cargo nextest run "${HEADLESS[@]}"
 cargo test --doc "${HEADLESS[@]}"
 # WsNative wss:// (rustls) only builds with the feature; the relay never enables it.
 cargo nextest run -p net --features wss
-# sp join / sp host over real relay processes (I2c): the tests spawn target/debug/relay.
+# artificers-cli join / artificers-cli host over real relay processes (I2c): the tests spawn target/debug/relay.
 cargo build -q -p relay
 cargo nextest run -p harness --features online -E 'binary(join_e2e)'
 
@@ -92,11 +92,11 @@ fi
 
 step "INV-2: native vs wasm32-wasip1 (wasmtime)"
 tgt=${CARGO_TARGET_DIR:-target}
-cargo build -q -p harness --bin sp
-cargo build -q -p harness --bin sp --target wasm32-wasip1
+cargo build -q -p harness --bin artificers-cli
+cargo build -q -p harness --bin artificers-cli --target wasm32-wasip1
 for seed in 1 7 42; do
-  native=$("$tgt/debug/sp" hash-trail --seed "$seed" --ticks 1200 --every 60)
-  wasm=$(wasmtime run "$tgt/wasm32-wasip1/debug/sp.wasm" hash-trail --seed "$seed" --ticks 1200 --every 60)
+  native=$("$tgt/debug/artificers-cli" hash-trail --seed "$seed" --ticks 1200 --every 60)
+  wasm=$(wasmtime run "$tgt/wasm32-wasip1/debug/artificers-cli.wasm" hash-trail --seed "$seed" --ticks 1200 --every 60)
   if [[ "$native" != "$wasm" ]]; then
     echo "INV-2 FAILED for seed $seed:" >&2
     diff <(echo "$native") <(echo "$wasm") >&2 || true
@@ -107,11 +107,11 @@ done
 
 # The golden replay corpus (tech §5.5): real matches on the shipped content and starter maps.
 # Native must reproduce each stored trail (INV-1 across builds; re-record with
-# `sp replay record-corpus tests/replays` when SIM_VERSION is bumped) and wasm must match native.
-"$tgt/debug/sp" replay verify tests/replays/*.json
+# `artificers-cli replay record-corpus tests/replays` when SIM_VERSION is bumped) and wasm must match native.
+"$tgt/debug/artificers-cli" replay verify tests/replays/*.json
 for f in tests/replays/*.json; do
-  native=$("$tgt/debug/sp" replay trail "$f")
-  wasm=$(wasmtime run --dir=. "$tgt/wasm32-wasip1/debug/sp.wasm" replay trail "$f")
+  native=$("$tgt/debug/artificers-cli" replay trail "$f")
+  wasm=$(wasmtime run --dir=. "$tgt/wasm32-wasip1/debug/artificers-cli.wasm" replay trail "$f")
   if [[ "$native" != "$wasm" ]]; then
     echo "INV-2 FAILED for $f:" >&2
     diff <(echo "$native") <(echo "$wasm") >&2 || true

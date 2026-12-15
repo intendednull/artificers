@@ -38,7 +38,7 @@ pub const PARTY_PROTO_VERSION: u16 = 1;
 /// Handoff format version carried in [`PartyCore::export`].
 pub const PARTY_HANDOFF_VERSION: u16 = 1;
 /// Fixed magic prefix of [`PartyCore::export`] payloads.
-const PARTY_HANDOFF_MAGIC: [u8; 4] = *b"SPPH";
+const PARTY_HANDOFF_MAGIC: [u8; 4] = *b"ARPH";
 /// Header length: magic (4) + handoff version (2) + party proto version (2).
 const PARTY_HANDOFF_HEADER_LEN: usize = 8;
 
@@ -77,9 +77,9 @@ pub const PARTY_MSG_RATE: RateLimit = RateLimit {
 /// Crockford base32 alphabet (32 unambiguous ASCII symbols).
 const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /// Domain separation context for deriving a [`PartyCode`] from a [`PartySecret`].
-const CODE_DERIVE_CONTEXT: &str = "runebreak party code v1";
+const CODE_DERIVE_CONTEXT: &str = "artificers party code v1";
 /// Domain separation context for non-reversible log fingerprints of party codes.
-const LOG_ID_CONTEXT: &str = "runebreak party log id v1";
+const LOG_ID_CONTEXT: &str = "artificers party log id v1";
 
 // ---------------------------------------------------------------------------------------------
 // Identifiers & cryptographic credentials

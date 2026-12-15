@@ -56,7 +56,7 @@ pub enum MergeMode {
     /// Multi-tab or cloud sync: later `updated` wins fields (recording conflicts); live items
     /// are never dropped (profile may go over quota).
     Sync,
-    /// Local `.runebreak` file import: local fields always win (file only fills unset fields);
+    /// Local `.artificers` file import: local fields always win (file only fills unset fields);
     /// incoming live items that would exceed a §1 cap are skipped and reported.
     FileImport,
 }

@@ -10,8 +10,8 @@ match gallows_bridges seed 42 | turn 2 round 1 | wind -0.12 | tick 450
   W1 seat 1 (bot:tactical) team A: hp 120/120 at [70, 138]
   W2 seat 2 (llm) team B: hp 50/120 at [508, 127]
   plans accepted [0, 0], rejected [0, 0] (per seat); invariant violations 0; errors 0
-NEXT: seat 2 (W2, llm) to act. Run: sp match observe playtests/r4-m2-tactical-vs-neon-gallows
-New to the game? Run: sp match rules
+NEXT: seat 2 (W2, llm) to act. Run: artificers-cli match observe playtests/r4-m2-tactical-vs-neon-gallows
+New to the game? Run: artificers-cli match rules
 ```
 
 ## observe seat 2 (turn 2)
@@ -99,8 +99,8 @@ YOUR OPTIONS (W2: hover fuel 100):
   steps: walk {dir: left|right, px} | hover {dir?: left|right|up, ticks} | move_to {x, y, max_ticks?} | wait {ticks} | swift {aim_deg, power} | cast {wand: 1-4, aim_deg, power: 0-1, retreat?} | end_turn
   angles: 0 = right, 90 = up, 180 = left. A cast or end_turn must be last. 60 ticks = 1 s. retreat: flee|left|right|hover_left|hover_right|stay|{"to":[x,y]}
   example (illustrative, not advice: W1 is at bearing 182°):
-    sp match preview playtests/r4-m2-tactical-vs-neon-gallows --wand 1 --aim 162 --power 0.7
-    sp match act playtests/r4-m2-tactical-vs-neon-gallows --plan '{"steps":[{"cast":{"wand":1,"aim_deg":162,"power":0.7,"retreat":"flee"}}]}'
+    artificers-cli match preview playtests/r4-m2-tactical-vs-neon-gallows --wand 1 --aim 162 --power 0.7
+    artificers-cli match act playtests/r4-m2-tactical-vs-neon-gallows --plan '{"steps":[{"cast":{"wand":1,"aim_deg":162,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## preview
@@ -380,7 +380,7 @@ what happened since:
   T4 W2 took 20 Burn (Burning status)
   T4 W2 to act
 hp: W1 120 -> 66 now at [16, 137]; W2 50 -> 24 now at [387, 117]
-NEXT: seat 2 (W2, llm) to act. Run: sp match observe playtests/r4-m2-tactical-vs-neon-gallows
+NEXT: seat 2 (W2, llm) to act. Run: artificers-cli match observe playtests/r4-m2-tactical-vs-neon-gallows
 ```
 
 ## observe seat 2 (turn 4)
@@ -396,8 +396,8 @@ YOUR OPTIONS (W2: hover fuel 100):
   wand 4: spark_bolt + airburst + flask[Water] + on_impact + lightning_arc, cd 3, on cooldown 3 more turn(s)
   swift: blink_step, cd 2, cd 2 left
   example (illustrative, not advice: W1 is at bearing 183°):
-    sp match preview playtests/r4-m2-tactical-vs-neon-gallows --wand 1 --aim 163 --power 0.7
-    sp match act playtests/r4-m2-tactical-vs-neon-gallows --plan '{"steps":[{"cast":{"wand":1,"aim_deg":163,"power":0.7,"retreat":"flee"}}]}'
+    artificers-cli match preview playtests/r4-m2-tactical-vs-neon-gallows --wand 1 --aim 163 --power 0.7
+    artificers-cli match act playtests/r4-m2-tactical-vs-neon-gallows --plan '{"steps":[{"cast":{"wand":1,"aim_deg":163,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## preview

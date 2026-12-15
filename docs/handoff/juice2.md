@@ -15,7 +15,7 @@ All verification gates pass cleanly:
 - `cargo check -p proto -p net -p agent -p harness`: **pass**
 - **100-match headless bot soak** (`Ignis`, `Volta`, `Vial` across `drowned_apothecary` & `gallows_bridges`): **100/100 passed**, **0 panics, 0 softlocks, 0 invariant violations (`INV-1/4/5/6/7/8`)**, snappy `mean = 5.60` turns (`p50 = 5`, `max = 14`), **7,901 explosions** (`max 303/turn`), **14** hilarious one-turn chain-keg KOs!
 - **Worst-case 64×64 gunpowder release benchmarks:** `0.384 ms` mean / `0.774 ms` max under `cataclysm_charge + meteor_orb` (`99` ticks to drain, `max_queue = 1,380/4,096`); `0.413 ms` mean / `1.295 ms` max under `lobbed_bomb` (`188` ticks to drain).
-- **Golden replay corpus (`tests/replays/*.json`):** re-recorded for `SIM_VERSION = 14` via `sp replay record-corpus tests/replays`, verified by `sp replay verify` and `harness::replay::tests`.
+- **Golden replay corpus (`tests/replays/*.json`):** re-recorded for `SIM_VERSION = 14` via `artificers-cli replay record-corpus tests/replays`, verified by `artificers-cli replay verify` and `harness::replay::tests`.
 - **INV-2 native vs `wasm32-wasip1` (`wasmtime`):** **100% bit-identical** across seeds `1`, `7`, `42`, all 3 golden replays, and `sb5_noita_runes::inv2_noita_combo_match_hash_trail`!
 
 ## Before / After Tuning Tables
@@ -128,11 +128,11 @@ Mix: 100 duels (50 `drowned_apothecary`, 50 `gallows_bridges`; 50 `Tactical vs T
 
 `rustc 1.97.1 (8bab26f4f 2026-07-14)`:
 
-- `sp hash-trail --ticks 1200 --every 60`:
+- `artificers-cli hash-trail --ticks 1200 --every 60`:
   - `seed 1`: 20 samples identical, final `1200 be055f0705d3ac09`
   - `seed 7`: 20 samples identical, final `1200 8fc2e7991e164ca0`
   - `seed 42`: 20 samples identical, final `1200 a6d3bf1ed45dd405`
-- Re-recorded golden corpus (`SIM_VERSION = 14`, verified via `sp replay verify` & `wasmtime`):
+- Re-recorded golden corpus (`SIM_VERSION = 14`, verified via `artificers-cli replay verify` & `wasmtime`):
   - `tests/replays/ignis_v_volta_apothecary.json`: 90 samples identical, final `5400 0a8e5d507cf91d9d`
   - `tests/replays/vial_v_ignis_gallows.json`: 81 samples identical, final `4860 24dbe5f1882ae3de`
   - `tests/replays/volta_v_vial_v_ignis_apothecary.json`: 100 samples identical, final `6000 0339998e0afa4a56`
@@ -166,4 +166,4 @@ Merged `main` (`SB-1+SB-2` + `Docs-Align` + `SB-3` + `Mob-Joystick`) cleanly int
 ## PM Merge Notes
 
 1. `juice2-sim` already merges `main` (`f9add78` / `bcc077a`) cleanly and passes full `./scripts/ci.sh` (`=== ci: all green`).
-2. `tests/replays/*.json` are verified for `SIM_VERSION = 14` both natively (`sp replay verify`) and under `wasm32-wasip1` (`wasmtime`).
+2. `tests/replays/*.json` are verified for `SIM_VERSION = 14` both natively (`artificers-cli replay verify`) and under `wasm32-wasip1` (`wasmtime`).

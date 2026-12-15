@@ -2,7 +2,7 @@
 //! `items-spec.md` §1).
 //!
 //! Spellbooks have one canonical byte form: `[SPELLBOOK_FORMAT] ++ postcard(Spellbook)`, shared by
-//! share codes (`rbb2.<lowercase hex>`), profile items, and share bundles. Decoders are bounded:
+//! share codes (`arb2.<lowercase hex>`), profile items, and share bundles. Decoders are bounded:
 //! input length, byte length, format byte, and postcard trailing bytes are all checked, so no
 //! input can allocate without limit or panic.
 
@@ -16,7 +16,7 @@ use sim::Spellbook;
 /// Format byte leading canonical spellbook bytes (`artificer-spec.md` §4).
 pub const SPELLBOOK_FORMAT: u8 = 2;
 /// Share code prefix for format-2 spellbooks (`artificer-spec.md` §4 & §12).
-pub const SPELLBOOK_PREFIX: &str = "rbb2";
+pub const SPELLBOOK_PREFIX: &str = "arb2";
 /// Maximum accepted spellbook byte payload (4 KiB, `items-spec.md` §2).
 pub const SPELLBOOK_BYTES_MAX: usize = 4096;
 /// Maximum accepted spellbook share-code text length (8 KiB, checked before hex-decoding).
@@ -64,7 +64,7 @@ pub(crate) fn from_postcard_exact<T: DeserializeOwned>(bytes: &[u8]) -> Option<T
 /// Why a spellbook byte payload or share code was refused (`artificer-spec.md` §4 & §7).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SpellbookCodeError {
-    /// Legacy Brimstroke spellbook share code (`bsb<digits>.`); refused without conversion.
+    /// Legacy spellbook share code (`bsb<digits>.`); refused without conversion.
     OldFormat,
     /// Wrong prefix, bad hex, over size cap, unknown format byte, bad postcard, trailing bytes,
     /// or invalid name (not 1–20 chars).
@@ -125,7 +125,7 @@ fn decode_format_body(format: u8, body: &[u8]) -> Option<Spellbook> {
     }
 }
 
-/// Encodes a spellbook as a `rbb2.<lowercase hex>` share code. The book is not validated here;
+/// Encodes a spellbook as a `arb2.<lowercase hex>` share code. The book is not validated here;
 /// export validates first.
 pub fn spellbook_code(book: &Spellbook) -> String {
     let bytes = spellbook_bytes(book);
@@ -140,7 +140,7 @@ pub fn spellbook_code(book: &Spellbook) -> String {
     s
 }
 
-/// Decodes a `rbb2.<hex>` spellbook share code (whitespace ignored, hex and prefix
+/// Decodes a `arb2.<hex>` spellbook share code (whitespace ignored, hex and prefix
 /// case-insensitive) and validates it against `tables`. Any `bsb<digits>.` prefix is refused with
 /// [`SpellbookCodeError::OldFormat`].
 pub fn decode_spellbook_code(code: &str, tables: &Tables) -> Result<Spellbook, SpellbookCodeError> {

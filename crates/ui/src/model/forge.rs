@@ -1430,7 +1430,7 @@ mod tests {
             .value
             .as_deref()
             .unwrap();
-        assert!(code.starts_with("rbb3."));
+        assert!(code.starts_with("arb3."));
         assert!(
             snap.nodes[&ids::READOUT_SHARE_CODE.id()]
                 .label
@@ -1512,12 +1512,12 @@ mod tests {
             art,
         ))
         .unwrap();
-        let code = crate::docs::share_code("rbb3", &raw);
+        let code = crate::docs::share_code("arb3", &raw);
         m.forge_import(&code).unwrap();
         assert_eq!(m.active_book(), book);
         assert!(m.visible_item_art().is_none());
         assert!(m.view().nodes.contains_key(&ids::TOAST_PROFILE_NOTICE.id()));
-        for bad in ["rbb3.03ff", "rbb3.020000", "rbb2.0300", &"0".repeat(20_000)] {
+        for bad in ["arb3.03ff", "arb3.020000", "arb2.0300", &"0".repeat(20_000)] {
             assert!(m.forge_import(bad).is_err());
             assert_eq!(m.active_book(), book);
         }

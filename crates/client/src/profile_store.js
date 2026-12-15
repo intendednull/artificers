@@ -83,7 +83,7 @@ function boot() {
     };
     const timeout = setTimeout(() => finish(false), 2000);
     try {
-      const open = indexedDB.open('artificer-workshop', 1);
+      const open = indexedDB.open('artificers', 1);
       open.onerror = open.onblocked = () => finish(false);
       open.onupgradeneeded = () => {
         if (done) open.transaction.abort();

@@ -1,6 +1,6 @@
 //! Phase 1 material and reaction tables built in Rust (CD §7 Phase 1), until track B1's compiled
 //! RON content lands. Used by the CA scenario fixtures (`tests/ca/`), the INV-2 hash trail and
-//! the `sp bench` arena. Numbers are first-pass tuning for B1 and Neon to start from, not canon.
+//! the `artificers-cli bench` arena. Numbers are first-pass tuning for B1 and Neon to start from, not canon.
 //!
 //! Ids are dense (`0..17`), not CD's `0..27`: fixtures and the harness address materials by
 //! glyph and name only.

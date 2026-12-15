@@ -14,8 +14,8 @@ Inspecting the actual GitHub Actions dry-run of `.github/workflows/native.yml` o
 | :--- | :--- | :--- | :--- |
 | `x86_64-unknown-linux-gnu` | `ubuntu-22.04` | **FAILED** (`exit 101`) | `.cargo/config.toml` sets `target.x86_64-unknown-linux-gnu.rustflags = ["-C", "link-arg=-fuse-ld=mold"]`. Setting `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: ''` did **not** override it because Cargo merges `target.<triple>.rustflags` arrays across config layers (confirmed empirically with `cargo check -v`). `cc` received `-fuse-ld=mold` and failed with `collect2: fatal error: cannot find 'ld'`. |
 | `aarch64-apple-darwin` | `macos-14` | **CANCELLED** (0 steps) | Annotation: `"The configuration 'macos-14-arm64-us-default' is not supported"`. GitHub Actions retired `macos-14` on 2026-11-02; the active standard Apple Silicon runner label is `macos-15`. |
-| `x86_64-apple-darwin` | `macos-15-intel` | **PASSED** (29m) | `sp` determinism gate, `net --features wss` (`aws-lc-rs` 1.19.0 / `aws-lc-sys` 0.47.0), `client --profile dist` (`69,962,692` B), ad-hoc signed `Artificers.app`, `.zip` (`24,361,039` B) all succeeded. |
-| `x86_64-pc-windows-msvc` | `windows-2022` | **PASSED** (22m) | `sp` determinism gate, `net --features wss` (`aws-lc-rs` / `aws-lc-sys` via preinstalled CMake), `client --profile dist` (`74,854,400` B), `.zip` (`23,605,374` B) all succeeded. |
+| `x86_64-apple-darwin` | `macos-15-intel` | **PASSED** (29m) | `artificers-cli` determinism gate, `net --features wss` (`aws-lc-rs` 1.19.0 / `aws-lc-sys` 0.47.0), `client --profile dist` (`69,962,692` B), ad-hoc signed `Artificers.app`, `.zip` (`24,361,039` B) all succeeded. |
+| `x86_64-pc-windows-msvc` | `windows-2022` | **PASSED** (22m) | `artificers-cli` determinism gate, `net --features wss` (`aws-lc-rs` / `aws-lc-sys` via preinstalled CMake), `client --profile dist` (`74,854,400` B), `.zip` (`23,605,374` B) all succeeded. |
 
 ### Additional Workflow & Notices Issues Caught in Audit
 
@@ -60,10 +60,10 @@ Inspecting the actual GitHub Actions dry-run of `.github/workflows/native.yml` o
 Executed on a Fly Sprite (`--backend sprite --job fix-nat0-gate --count 1 --needs nix --ttl 90m`) inside `nix develop` with `CARGO_BUILD_JOBS=4 CI_JOBS=4 ARTIFICERS_NO_AUDIO=1 CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=cc CARGO_ENCODED_RUSTFLAGS="" LC_ALL=C` (`rustc 1.97.1 (8bab26f4f 2026-07-14)`):
 
 1. **License audit:** `bash scripts/license-audit.sh --check` → `ALL CHECKS PASSED` (`643/643` crates, `0` drift).
-2. **Determinism gate (`sp`, `--profile dist`, `CARGO_ENCODED_RUSTFLAGS=""`):**
+2. **Determinism gate (`artificers-cli`, `--profile dist`, `CARGO_ENCODED_RUSTFLAGS=""`):**
    - Built & linked cleanly with `-C linker=cc` (`34.54s` cold); verified **zero** `-fuse-ld=mold` in verbose `rustc` invocations.
-   - `sp version`: `sim_version 14 proto_version 4 target native`
-   - `sp replay verify tests/replays/*.json`:
+   - `artificers-cli version`: `sim_version 14 proto_version 4 target native`
+   - `artificers-cli replay verify tests/replays/*.json`:
      - `pass tests/replays/ignis_v_volta_apothecary.json (90 samples)`
      - `pass tests/replays/vial_v_ignis_gallows.json (81 samples)`
      - `pass tests/replays/volta_v_vial_v_ignis_apothecary.json (100 samples)`

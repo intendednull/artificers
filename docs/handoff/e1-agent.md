@@ -40,7 +40,7 @@ Author: E1 implementer (Opus).
   score; each wand's best shot plus the next best (6) replayed on a cloned sim through the turn's
   end, and a pass replayed as the baseline; casts the best real outcome unless passing is better.
   Both deterministic from the match seed (`sim::rng`). Both flee after casting.
-- **`harness::play`** + `sp run` / `sp observe`: `local_start → resolve → Sim::new → Lockstep`
+- **`harness::play`** + `artificers-cli run` / `artificers-cli observe`: `local_start → resolve → Sim::new → Lockstep`
   with a local echo sequencer (each batch the client sends becomes the next log entry); after the
   match the log is replayed into a fresh observer and the trail compared (INV-1).
 
@@ -57,7 +57,7 @@ After A3, two more causes of spurious passes: status damage that happens anyway 
 cast's self-harm (now scored against a replayed pass), and the top-4 shortlist was all one wand
 (now each wand's best first).
 
-## Measurements (chars/4 proxy, `sp observe --seed 1 --tick 700`)
+## Measurements (chars/4 proxy, `artificers-cli observe --seed 1 --tick 700`)
 brief ~533 tokens (target 800), standard ~1 767 (3 500), full ~4 186 (8 000).
 
 ## Tests
@@ -75,13 +75,13 @@ brief ~533 tokens (target 800), standard ~1 767 (3 500), full ~4 186 (8 000).
 1. **Sim findings (A3) — fixed in A4** (`a4-sim-fixes.md`; bot tests fail on INV-6 again): (a) INV-6: a wizard in the lava tide under a lava+water stone crust is
    not lifted out (`drowned_apothecary` seeds 1, 10, 17 Easy vs Tactical, tick ~7442; W2 at
    (228, 265)). (b) Burn stacking: Easy's Napalm Brush at its own feet (Oiled + Fire) dealt
-   1 040 Burn in one turn (`sp run --seed 0 --p1 bot:easy --p2 bot:easy`, before Easy's 40 px
+   1 040 Burn in one turn (`artificers-cli run --seed 0 --p1 bot:easy --p2 bot:easy`, before Easy's 40 px
    rule). (c) `StatusApplied` re-fires every tick while a gauge sits at its threshold.
 2. Glyphs: Slime `l` vs Ice `i` kept (Fable's note); no LLM runs yet (E2). Wizard digits cap at 9.
 3. Tactical does not move before casting (no foothold search). Its first-pass estimate ignores
    trails and the caster's footing; the replays catch them.
 4. `aim.solve` / assist levels, rules primer, `sp serve --stdio`, batch runner, transcripts: E2.
-5. `sp run` uses a local echo sequencer, not `RoomCore`; `net::Session` over Loopback (F2) would
+5. `artificers-cli run` uses a local echo sequencer, not `RoomCore`; `net::Session` over Loopback (F2) would
    exercise the deadline/forfeit path too.
 6. Browser bridge (`window.__artificers_game`) is the client's (D/C track): it can call
    `observe`, `TurnPlan::from_json`, `Controller` directly.

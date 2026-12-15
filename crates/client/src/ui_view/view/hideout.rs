@@ -318,7 +318,7 @@ pub(super) fn home(
                 top: Val::Px(if compact { 0. } else { 8. }),
                 ..default()
             },
-            Text::new("Runebreak"),
+            Text::new("Artificers"),
             t.header_font_px(if compact { 40. } else { 76. }),
             TextColor(t.brass_bright),
             TextShadow {

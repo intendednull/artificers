@@ -1,6 +1,6 @@
 # Match transcript (joined)
 
-room A7PD2Y at wss://brimstroke.fly.dev/ws?room=A7PD2Y, seat 2 of ["remote", "llm"], books [Some(""), Some("")], hp 120, seed 10989926233163379172, sim_version 11
+room A7PD2Y at wss://artificers.fly.dev/ws?room=A7PD2Y, seat 2 of ["remote", "llm"], books [Some(""), Some("")], hp 120, seed 10989926233163379172, sim_version 11
 
 ## observe seat 2 (turn 2)
 
@@ -15,8 +15,8 @@ YOUR OPTIONS (W2: hover fuel 100):
   wand 4: material_brush[Oil] + timed_fuse + spark_bolt, cd 0, READY
   swift: gust_wave, cd 1, READY
   example (illustrative, not advice: W1 is at bearing 184°):
-    sp match preview playtests/r4-m3-neon-online-vs-easy --wand 1 --aim 164 --power 0.7
-    sp match act playtests/r4-m3-neon-online-vs-easy --plan '{"steps":[{"cast":{"wand":1,"aim_deg":164,"power":0.7,"retreat":"flee"}}]}'
+    artificers-cli match preview playtests/r4-m3-neon-online-vs-easy --wand 1 --aim 164 --power 0.7
+    artificers-cli match act playtests/r4-m3-neon-online-vs-easy --plan '{"steps":[{"cast":{"wand":1,"aim_deg":164,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## preview
@@ -143,7 +143,7 @@ what happened since:
   T3 W1 stayed at [71, 172] in its action
   T3 W1 cast wand 3 at 76.0° power 100%
 hp: W1 120 -> 62 now at [71, 172]; W2 120 -> 113 now at [278, 111]
-NEXT: waiting for seat 1 (remote) to play (live room). Run: sp match status playtests/r4-m3-neon-online-vs-easy --wait 300
+NEXT: waiting for seat 1 (remote) to play (live room). Run: artificers-cli match status playtests/r4-m3-neon-online-vs-easy --wait 300
 ```
 
 ## observe seat 2 (turn 4)
@@ -159,8 +159,8 @@ YOUR OPTIONS (W2: hover fuel 100):
   wand 4: material_brush[Oil] + timed_fuse + spark_bolt, cd 0, READY
   swift: gust_wave, cd 1, READY
   example (illustrative, not advice: W1 is at bearing 189°):
-    sp match preview playtests/r4-m3-neon-online-vs-easy --wand 1 --aim 169 --power 0.7
-    sp match act playtests/r4-m3-neon-online-vs-easy --plan '{"steps":[{"cast":{"wand":1,"aim_deg":169,"power":0.7,"retreat":"flee"}}]}'
+    artificers-cli match preview playtests/r4-m3-neon-online-vs-easy --wand 1 --aim 169 --power 0.7
+    artificers-cli match act playtests/r4-m3-neon-online-vs-easy --plan '{"steps":[{"cast":{"wand":1,"aim_deg":169,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## preview
@@ -385,7 +385,7 @@ what happened since:
   T5 W1 stayed at [66, 145] in its action
   T5 W1 cast wand 1 at 85.4° power 54%
 hp: W1 62 -> 36 now at [66, 145]; W2 103 -> 84 now at [271, 106]
-NEXT: waiting for seat 1 (remote) to play (live room). Run: sp match status playtests/r4-m3-neon-online-vs-easy --wait 300
+NEXT: waiting for seat 1 (remote) to play (live room). Run: artificers-cli match status playtests/r4-m3-neon-online-vs-easy --wait 300
 ```
 
 ## observe seat 2 (turn 6)
@@ -401,8 +401,8 @@ YOUR OPTIONS (W2: hover fuel 100):
   wand 4: material_brush[Oil] + timed_fuse + spark_bolt, cd 0, READY
   swift: gust_wave, cd 1, READY
   example (illustrative, not advice: W1 is at bearing 187°):
-    sp match preview playtests/r4-m3-neon-online-vs-easy --wand 1 --aim 167 --power 0.7
-    sp match act playtests/r4-m3-neon-online-vs-easy --plan '{"steps":[{"cast":{"wand":1,"aim_deg":167,"power":0.7,"retreat":"flee"}}]}'
+    artificers-cli match preview playtests/r4-m3-neon-online-vs-easy --wand 1 --aim 167 --power 0.7
+    artificers-cli match act playtests/r4-m3-neon-online-vs-easy --plan '{"steps":[{"cast":{"wand":1,"aim_deg":167,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## preview

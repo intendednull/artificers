@@ -4,9 +4,9 @@
 //! - INV-3/4/5/6/8 invariant checks (every-tick `check_cells` and `check_actors`, periodic
 //!   snapshot/restore hash equality with live bodies/stamps).
 //! - INV-2 cross-target (`x86_64` native vs `wasm32-wasip1` under `wasmtime`) bit-identical trail
-//!   verification (`#[ignore]` so `cargo nextest` doesn't assume `sp.wasm` is prebuilt; run via
+//!   verification (`#[ignore]` so `cargo nextest` doesn't assume `artificers-cli.wasm` is prebuilt; run via
 //!   `cargo nextest run -p harness --test map_sizes_determinism --run-ignored all` after building
-//!   both native and `wasm32-wasip1` `sp`).
+//!   both native and `wasm32-wasip1` `artificers-cli`).
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -123,23 +123,23 @@ fn medium_and_large_keep_inv3_inv4_inv5_inv6_inv8_invariants() {
 /// XS, S, M (`768×432`), L (`1024×576`), Wide (`1024×256`), and Tall (`256×512`).
 ///
 /// Build both binaries first:
-/// `cargo build -p harness --bin sp && cargo build -p harness --bin sp --target wasm32-wasip1`
+/// `cargo build -p harness --bin artificers-cli && cargo build -p harness --bin artificers-cli --target wasm32-wasip1`
 #[test]
-#[ignore = "requires prebuilt native sp and wasm32-wasip1 sp.wasm plus wasmtime"]
+#[ignore = "requires prebuilt native artificers-cli and wasm32-wasip1 artificers-cli.wasm plus wasmtime"]
 fn inv2_native_vs_wasm_sml_and_extremes() {
     let target_dir = std::env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target"));
-    let native_bin = target_dir.join("debug/sp");
-    let wasm_bin = target_dir.join("wasm32-wasip1/debug/sp.wasm");
+    let native_bin = target_dir.join("debug/artificers-cli");
+    let wasm_bin = target_dir.join("wasm32-wasip1/debug/artificers-cli.wasm");
     assert!(
         native_bin.exists(),
-        "missing native sp at {}",
+        "missing native artificers-cli at {}",
         native_bin.display()
     );
     assert!(
         wasm_bin.exists(),
-        "missing wasm sp.wasm at {}",
+        "missing wasm artificers-cli.wasm at {}",
         wasm_bin.display()
     );
 
@@ -164,10 +164,10 @@ fn inv2_native_vs_wasm_sml_and_extremes() {
                 "60",
             ])
             .output()
-            .expect("run native sp");
+            .expect("run native artificers-cli");
         assert!(
             native.status.success(),
-            "native sp failed on {label}: {}",
+            "native artificers-cli failed on {label}: {}",
             String::from_utf8_lossy(&native.stderr)
         );
         let wasm = Command::new("wasmtime")
@@ -185,10 +185,10 @@ fn inv2_native_vs_wasm_sml_and_extremes() {
                 "60",
             ])
             .output()
-            .expect("run wasmtime sp.wasm");
+            .expect("run wasmtime artificers-cli.wasm");
         assert!(
             wasm.status.success(),
-            "wasm sp failed on {label}: {}",
+            "wasm artificers-cli failed on {label}: {}",
             String::from_utf8_lossy(&wasm.stderr)
         );
         let nat_out = String::from_utf8(native.stdout).expect("utf8");

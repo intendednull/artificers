@@ -23,7 +23,7 @@ Evidence: `playtests/<match>/` (match.json, log.jsonl, trail.jsonl, meta.json, t
 | m4-neon-vs-haiku | Gemini 4 Neon (seat 1, file-driven) v Haiku 5.5 (seat 2) | drowned_apothecary | 14 | Neon wins (Haiku rang out off right edge, r4) | 8 | [4,4] | [0,1] | [1,1] | 0 | 0 | ok |
 
 The single rejected plan (m4 seat 2) was Haiku submitting on seat 1's turn: expected rejection.
-Process notes: Gemini sessions cannot run shell, so the coordinator ran `sp match act/observe` and passed plans via `plan.json` / `obs.txt`; no stalls over 10 min. Wizard lifetimes were short (5, 8, 8 turns) except m1.
+Process notes: Gemini sessions cannot run shell, so the coordinator ran `artificers-cli match act/observe` and passed plans via `plan.json` / `obs.txt`; no stalls over 10 min. Wizard lifetimes were short (5, 8, 8 turns) except m1.
 
 ## Findings
 
@@ -47,7 +47,7 @@ Severity is the playtesters' own, lightly merged. Repro is DIR + turn from the o
 | F14 | minor | bug | m3 T6,T8 | Observation's example command adds +20° to bearing without wrapping: `--aim 376`, `--aim 365`. | Neon |
 | F15 | minor | bug | m3 post-match | observe after MATCH OVER still prints "not your turn" and the full options. | Neon |
 | F16 | minor | unfun | m3 T1-7 | Bot sits on the far-right cliff edge [496,129] after 3 hits and never moves; ring-out was trivial. Bot also fires into stone repeatedly (m1 T3-19). | Neon, Haiku |
-| F17 | polish | confusing | all | Observation lacks base gravity / power→speed units for computing arcs; `skyline` is all zeros under a stone roof; 8×8 map downsample hides thin supports (floating oil, m3 T8) and a wizard glyph overwrote a wall cell; file-only mode still suggests `sp match preview`. | Neon |
+| F17 | polish | confusing | all | Observation lacks base gravity / power→speed units for computing arcs; `skyline` is all zeros under a stone roof; 8×8 map downsample hides thin supports (floating oil, m3 T8) and a wizard glyph overwrote a wall cell; file-only mode still suggests `artificers-cli match preview`. | Neon |
 | F18 | polish | unfun | m4 T4 | Passing at the 100 mana cap silently wastes the turn's income. | Haiku |
 
 ## Coordinator observations

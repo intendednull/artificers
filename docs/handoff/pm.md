@@ -67,8 +67,8 @@ Merged on `main`: every Wave 1/2 unit plus A4 (SIM_VERSION 5, mirrored duel spaw
 (`b58ab021-71eb-4cd3-ae4e-4694689858ba`); keep it up (the lead shared the URL with the operator as a
 pre-QA preview). Rebuild: see "Preview build" below.
 In flight (Claude Opus medium; the only working implementer provider):
-- **E2** `766ed9df-36af-4c83-8796-395fbfb346e9` (`../artificers-e2`): `sp match` turn-file CLI for LLM
-  playtesters, rules primer, runbook, transcripts, `sp match summarize`.
+- **E2** `766ed9df-36af-4c83-8796-395fbfb346e9` (`../artificers-e2`): `artificers-cli match` turn-file CLI for LLM
+  playtesters, rules primer, runbook, transcripts, `artificers-cli match summarize`.
 - **T1** `10e3bead-32b7-44e0-949e-6ce865ee65ef` (`../artificers-t1`): musl static relay, wss in WsNative,
   deploy package verified with local Docker, `docs/deploy/gate-request.md` for the Concierge. No Fly commands.
 - **Neon** reviewing Integration 1 screenshots (`<concierge>/artifacts/artificers/int1/`).
@@ -88,19 +88,19 @@ attribution), T1 (musl/wss/deploy package + `docs/deploy/gate-request.md`), QA2 
 findings N1–N12). Running: **P3a** (`11c96cf4-…`, `../artificers-p3a`: controller/CLI/bot). Waiting on
 Neon (d782bc32) for three calls (fire damage numbers, Apothecary mortar lane, Gallows edge pocket) → then
 spawn **P3b** (sim N2 death-check timing + those content/map edits; re-record corpus once). After P3a+P3b:
-optional QA3 round, then Integration 2 (online: client rooms via relay/WsWeb, P2P fallback, `sp join` LLM
+optional QA3 round, then Integration 2 (online: client rooms via relay/WsWeb, P2P fallback, `artificers-cli join` LLM
 seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is current as of 109ad2c; rebuild in
 `../artificers-p1` after client-visible merges.
 
 ## Next
-1. **QA gate (before telling the lead "verified playable"):** LLM playtests via `sp match`:
-   - Claude seats: Agent-tool subagents (haiku / sonnet / opus) run `sp match` with Bash per the runbook.
+1. **QA gate (before telling the lead "verified playable"):** LLM playtests via `artificers-cli match`:
+   - Claude seats: Agent-tool subagents (haiku / sonnet / opus) run `artificers-cli match` with Bash per the runbook.
    - Gemini seats (lead's instruction): Antigravity can't run shell; the **driver** (a cheap Claude agent or
-     the PM) runs `sp match observe`, writes the observation to a file, prompts an idle Gemini playtester
-     to read it and reply with a TurnPlan JSON, then runs `sp match act`. Gemini Neon vs Claude Opus etc.
-   - Summarize with `sp match summarize`; Neon fun review on transcripts; fix must-fixes; report to the lead.
+     the PM) runs `artificers-cli match observe`, writes the observation to a file, prompts an idle Gemini playtester
+     to read it and reply with a TurnPlan JSON, then runs `artificers-cli match act`. Gemini Neon vs Claude Opus etc.
+   - Summarize with `artificers-cli match summarize`; Neon fun review on transcripts; fix must-fixes; report to the lead.
 2. **Integration 2 (online):** after T1 + E2 merge — client online rooms through the relay (WsWeb), P2P
-   WebRTC fallback (F3), `sp join` LLM seat (claim token), Suite B on the real relay, local Docker relay
+   WebRTC fallback (F3), `artificers-cli join` LLM seat (claim token), Suite B on the real relay, local Docker relay
    e2e. Then the Concierge deploy gate (`docs/deploy/gate-request.md` + operator OK). No Fly commands before.
 3. Backlog worth scheduling soon: wizard sprite upgrade (Neon's highest visual ROI), element colours on
    wand tips/projectiles, SwiftCast audio binding, bot balance (Apothecary mirror draws), Neon's content
@@ -145,7 +145,7 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   another app.
 - **Live testing tools:**
   - `RELAY_ORIGIN=https://preview-one.example node scripts/ui-walk.mjs --e2e` (two browsers on Fly);
-  - native `sp host https://preview-one.example --dir D --bot tactical` + `sp join wss://preview-one.example
+  - native `artificers-cli host https://preview-one.example --dir D --bot tactical` + `artificers-cli join wss://preview-one.example
     --room R --token T --dir D2 --bot easy`, with sp built `--features online`;
   - relay logs: `relay: join machine=… outcome=…`.
 - **Merged since deploy #2:** H1, the room handoff on drain plus the find_for_join warming fix. **Deploy #3
@@ -178,7 +178,7 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
 - **A branch that forked before another unit merged cannot see that unit's new code.** U1's roster tests built
   `HudWizard { mana }`; M1 deleted the field. Run the full CI on the combined tree, never only the branches'.
 - `scripts/p2p-proof.sh` now honours `CARGO_TARGET_DIR` (7e12fe5); CI with a /home target dir works end to end.
-- C4 and M1 both rewrote the r1/r2/r3 QA3 repro tests to use fresh `sp match new` matches, so the SIM-11 ignore
+- C4 and M1 both rewrote the r1/r2/r3 QA3 repro tests to use fresh `artificers-cli match new` matches, so the SIM-11 ignore
   patch was not needed and future SIM bumps no longer break them.
 
 - **Antigravity agents told to "wait if load > 12" tend to end their turn instead** (Q4F did) and are never woken.

@@ -1,4 +1,4 @@
-//! M1: a small hostile `.rbreplay` must not balloon the heap before the §5 caps reject it.
+//! M1: a small hostile `.artreplay` must not balloon the heap before the §5 caps reject it.
 //!
 //! A counting global allocator (this test binary only; `proto` forbids `unsafe_code`, which a
 //! `GlobalAlloc` impl needs) records the peak live heap while `decode_replay_file` handles 4 MiB
@@ -65,7 +65,7 @@ fn peak_growth<R>(f: impl FnOnce() -> R) -> (R, usize) {
 }
 
 fn fixture() -> ReplayFile {
-    let bytes = include_bytes!("../../../tests/replays/legacy/sim18-apothecary.rbreplay");
+    let bytes = include_bytes!("../../../tests/replays/legacy/sim18-apothecary.artreplay");
     decode_replay_file(bytes, &mut |_, _| Ok(())).expect("fixture decodes")
 }
 
@@ -212,7 +212,7 @@ fn bundle_with_millions_of_empty_frames_is_bounded() {
 #[test]
 fn legacy_fixture_decode_heap_is_small() {
     let _guard = MEASURE.lock().unwrap_or_else(|e| e.into_inner());
-    let bytes = include_bytes!("../../../tests/replays/legacy/sim18-apothecary.rbreplay");
+    let bytes = include_bytes!("../../../tests/replays/legacy/sim18-apothecary.artreplay");
     let (decoded, peak) = peak_growth(|| decode_replay_file(bytes, &mut |_, _| Ok(())));
     let decoded = decoded.expect("fixture decodes");
     println!("M1 legacy SIM 18 fixture: decode peak {peak} B");

@@ -51,7 +51,7 @@
 
 ## Golden Replay Corpus (`SIM_VERSION 17`)
 
-Re-recorded all 3 golden replays in `tests/replays/` via `sp replay record-corpus tests/replays`:
+Re-recorded all 3 golden replays in `tests/replays/` via `artificers-cli replay record-corpus tests/replays`:
 - `tests/replays/ignis_v_volta_apothecary.json` (96 samples)
 - `tests/replays/vial_v_ignis_gallows.json` (96 samples)
 - `tests/replays/volta_v_vial_v_ignis_apothecary.json` (100 samples)

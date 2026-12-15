@@ -10,12 +10,12 @@
 //!
 //! - **Canonical form** (hashed into [`BlobHash`], stored in profiles, sent as a blob):
 //!   `[SKIN_FORMAT = 2] ++ postcard { layers: [Vec<u8>; 4], custom: [[u8; 3]; 7], epitaph: String }`.
-//! - **Share code**: `rbs2.<lowercase hex of canonical bytes>` (whitespace ignored, hex
+//! - **Share code**: `ars2.<lowercase hex of canonical bytes>` (whitespace ignored, hex
 //!   case-insensitive). Legacy `bs*` codes (`bss1.`, `bss2.`, …) are refused with
 //!   [`SkinCodecError::OldCode`].
 //! - **PNG cartridge**: 32×32 8-bit indexed sheet, 32-entry palette (`0` transparent, `1..=24`
 //!   curated, `25..=31` custom); slots at hat `(0,0)` 16×10, tombstone `(0,10)` 12×14,
-//!   robe `(16,0)` 12×12, focus `(16,12)` 10×4; chunk `spSk` = JSON `{"format":2,"epitaph":"…"}`.
+//!   robe `(16,0)` 12×12, focus `(16,12)` 10×4; chunk `arSk` = JSON `{"format":2,"epitaph":"…"}`.
 //!   External PNGs with foreign palettes allocate free custom slots and snap any remainder to the
 //!   nearest palette entry (`profiles-spec.md` §1).
 //!
@@ -40,8 +40,8 @@ use sim::{BlobHash, TombstoneMask};
 
 /// Current canonical skin format byte (`profiles-spec.md` §1).
 pub const SKIN_FORMAT: u8 = 2;
-/// Runebreak skin share-code prefix (`artificer-spec.md` §12).
-pub const SKIN_CODE_PREFIX: &str = "rbs2";
+/// Artificers skin share-code prefix (`artificer-spec.md` §12).
+pub const SKIN_CODE_PREFIX: &str = "ars2";
 /// Maximum epitaph length in Unicode scalar values (chars).
 pub const EPITAPH_MAX: usize = 32;
 /// Longest accepted skin share code, in raw UTF-8 bytes (allows whitespace wrapping).
@@ -101,7 +101,7 @@ pub struct Skin {
 /// Why skin bytes or share code could not be decoded. Maps to `err.wardrobe.import_failed`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SkinCodecError {
-    /// Not valid `rbs2.` hex/postcard/PNG, wrong format byte, wrong bitmap sizes, a pixel index
+    /// Not valid `ars2.` hex/postcard/PNG, wrong format byte, wrong bitmap sizes, a pixel index
     /// ≥ 32, trailing postcard bytes, or an epitaph over 32 chars or with control characters.
     Malformed,
     /// A retired legacy `bs*` share code (e.g. `bss1.` / `bss2.`); refused without conversion.
@@ -293,7 +293,7 @@ impl Skin {
         Self::from_canonical(bytes)
     }
 
-    /// Encodes as a Runebreak skin share code (`rbs2.<lowercase hex>`).
+    /// Encodes as a Artificers skin share code (`ars2.<lowercase hex>`).
     pub fn to_share_code(&self) -> Result<String, SkinCodecError> {
         Ok(encode_hex_share_code(
             SKIN_CODE_PREFIX,
@@ -306,7 +306,7 @@ impl Skin {
         self.to_share_code()
     }
 
-    /// Decodes an `rbs2.` share code (whitespace ignored, case-insensitive). Refuses legacy `bs*`
+    /// Decodes an `ars2.` share code (whitespace ignored, case-insensitive). Refuses legacy `bs*`
     /// codes with [`SkinCodecError::OldCode`].
     pub fn from_share_code(code: &str) -> Result<Skin, SkinCodecError> {
         if code.len() > SKIN_CODE_MAX {
@@ -325,7 +325,7 @@ impl Skin {
         Self::from_share_code(code)
     }
 
-    /// The 32×32 indexed PNG cartridge with 32-entry palette and `spSk` format-2 metadata chunk.
+    /// The 32×32 indexed PNG cartridge with 32-entry palette and `arSk` format-2 metadata chunk.
     pub fn to_png(&self) -> Result<Vec<u8>, SkinCodecError> {
         if !self.well_formed() {
             return Err(SkinCodecError::Malformed);
@@ -351,17 +351,17 @@ impl Skin {
             px,
             palette: full_palette(&self.custom).to_vec(),
         };
-        pngx::encode(&img, *b"spSk", &meta).ok_or(SkinCodecError::Malformed)
+        pngx::encode(&img, *b"arSk", &meta).ok_or(SkinCodecError::Malformed)
     }
 
-    /// Reads a 32×32 indexed PNG cartridge (`spSk` format 2).
+    /// Reads a 32×32 indexed PNG cartridge (`arSk` format 2).
     ///
-    /// A PNG exported by Runebreak (exact 32-entry palette matching [`CURATED_PALETTE`] at
+    /// A PNG exported by Artificers (exact 32-entry palette matching [`CURATED_PALETTE`] at
     /// `1..=24` and slot pixels `0..=31`) round-trips losslessly. Any other indexed palette maps
     /// each opaque pixel by exact curated match, custom slot allocation (up to 7), or nearest RGB
     /// snap (`profiles-spec.md` §1).
     pub fn from_png(bytes: &[u8]) -> Result<Skin, SkinCodecError> {
-        let (img, meta) = pngx::decode(bytes, *b"spSk", 32, 32).ok_or(SkinCodecError::Malformed)?;
+        let (img, meta) = pngx::decode(bytes, *b"arSk", 32, 32).ok_or(SkinCodecError::Malformed)?;
         let meta: SkinMetaJson = meta
             .and_then(|m| serde_json::from_slice(&m).ok())
             .ok_or(SkinCodecError::Malformed)?;

@@ -1,9 +1,9 @@
-//! `sp join` and `sp host` (I2c): a headless lockstep client in a live relay room, over
+//! `artificers-cli join` and `artificers-cli host` (I2c): a headless lockstep client in a live relay room, over
 //! `net::Session` and `net::WsNative` (`ws://`; `wss://` through the `net/wss` feature).
 //!
 //! The process stays in the foreground for the whole match (run it with `&`, in its own
 //! terminal, or under `nohup`). It mirrors the room into a match DIR that the ordinary
-//! `sp match observe|preview|act|status` commands read (`crate::matchdir`, "joined" DIRs):
+//! `artificers-cli match observe|preview|act|status` commands read (`crate::matchdir`, "joined" DIRs):
 //!
 //! - `start.json`, `blobs/<hash>.bin`, `match.json` (with a `joined` block; other seats are
 //!   `remote`) once the match starts; `log.jsonl` and `trail.jsonl` as the canonical log grows.
@@ -12,10 +12,10 @@
 //!   `running`, `over`, `ended`, `failed`), `turn` (0-based, while `your_turn`), `done_turn`
 //!   (the last turn of ours that has resolved), `steps` (its step report lines), `note`,
 //!   `error`, `outcome`, `trail_len`, `final_hash`, `reconnects`.
-//! - `plan.json`: written by `sp match act` (`{turn, seat, plan}`), read and deleted here.
+//! - `plan.json`: written by `artificers-cli match act` (`{turn, seat, plan}`), read and deleted here.
 //!
 //! With `--bot easy|tactical` the seat is played by `agent::Bot` instead of `plan.json`.
-//! `sp host` additionally creates the room (`POST /api/rooms`, `http://` or `https://`), takes
+//! `artificers-cli host` additionally creates the room (`POST /api/rooms`, `http://` or `https://`), takes
 //! seat 1 as admin with a bot brain, adds `LLM Harness Slot` seats, uploads the level, prints
 //! each slot's claim token, and starts once every seat is ready.
 
@@ -39,14 +39,14 @@ use sim::{MatchInit, Sim, Tables};
 use crate::matchdir::{Joined, MatchFile, Meta, append, blob_path, read_json, write_atomic};
 
 pub const USAGE: &str = "\
-sp join URL --room CODE --dir D [--token HEX] [--bot easy|tactical] [--name N]
+artificers-cli join URL --room CODE --dir D [--token HEX] [--bot easy|tactical] [--name N]
       join a relay room and keep the seat alive until the match ends. URL is the relay
       (ws://host:port, or a full ws://host:port/ws?room=CODE). With --token the client takes
       the LLM Harness Slot whose claim token the room admin was shown (and reconnects to it if
       this process is restarted); without it, it takes a seat of its own. Without --bot, the
-      seat is played with `sp match observe|preview|act|status D` (turn files); with --bot, by
+      seat is played with `artificers-cli match observe|preview|act|status D` (turn files); with --bot, by
       the built-in bot.
-sp host URL --dir D [--bot easy|tactical] [--llm-slots N] [--players N] [--map M] [--hp N]
+artificers-cli host URL --dir D [--bot easy|tactical] [--llm-slots N] [--players N] [--map M] [--hp N]
       [--rounds N] [--llm-think SECS] [--name N]
       create a room on a relay (http:// or https://), seat yourself as admin
       with a bot brain (default easy), add N LLM Harness Slots (default 1), upload the map,
@@ -77,7 +77,7 @@ impl Brain {
     }
 }
 
-/// `sp host` extras.
+/// `artificers-cli host` extras.
 struct Host {
     llm_slots: u8,
     players: usize,
@@ -201,7 +201,7 @@ pub fn rooms_url(base: &str) -> Result<String, String> {
         ("https", r)
     } else {
         return Err(format!(
-            "sp host needs an http(s):// or ws(s):// relay URL, got {base:?}"
+            "artificers-cli host needs an http(s):// or ws(s):// relay URL, got {base:?}"
         ));
     };
     let authority = rest.split(['/', '?']).next().unwrap_or(rest);
@@ -281,7 +281,7 @@ fn num<T: std::str::FromStr>(
     }
 }
 
-/// `sp join …`; returns the exit code.
+/// `artificers-cli join …`; returns the exit code.
 pub fn main_join(args: &[String]) -> u8 {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!("{USAGE}");
@@ -308,7 +308,7 @@ pub fn main_join(args: &[String]) -> u8 {
         let brain = brain(&flags, None)?;
         if brain == Brain::Files && token.is_none() {
             say(
-                "sp join: warning: no --token, so this takes a seat of its own (a human seat \
+                "artificers-cli join: warning: no --token, so this takes a seat of its own (a human seat \
                  with no think allowance); LLM seats should claim the LLM Harness Slot",
             );
         }
@@ -322,13 +322,13 @@ pub fn main_join(args: &[String]) -> u8 {
     match run() {
         Ok(mut c) => c.run(),
         Err(e) => {
-            eprintln!("sp join: {e}\n{USAGE}");
+            eprintln!("artificers-cli join: {e}\n{USAGE}");
             2
         }
     }
 }
 
-/// `sp host …`; returns the exit code.
+/// `artificers-cli host …`; returns the exit code.
 pub fn main_host(args: &[String]) -> u8 {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!("{USAGE}");
@@ -406,7 +406,7 @@ pub fn main_host(args: &[String]) -> u8 {
     match run() {
         Ok(mut c) => c.run(),
         Err(e) => {
-            eprintln!("sp host: {e}\n{USAGE}");
+            eprintln!("artificers-cli host: {e}\n{USAGE}");
             2
         }
     }
@@ -492,7 +492,7 @@ impl Client {
     /// The main loop; returns the exit code.
     fn run(&mut self) -> u8 {
         say(&format!(
-            "sp join: connecting to {} (room {})",
+            "artificers-cli join: connecting to {} (room {})",
             self.url, self.room
         ));
         loop {
@@ -513,7 +513,7 @@ impl Client {
                         self.error = e;
                         self.state = "failed".into();
                         self.write_state(true);
-                        say(&format!("sp join: FAILED: {}", self.error));
+                        say(&format!("artificers-cli join: FAILED: {}", self.error));
                         self.session.leave();
                         return 1;
                     }
@@ -534,14 +534,14 @@ impl Client {
                         self.error = "the session ended before the match did".into();
                     }
                     self.write_state(true);
-                    say(&format!("sp join: ENDED: {}", self.error));
+                    say(&format!("artificers-cli join: ENDED: {}", self.error));
                     return 1;
                 }
                 SessionState::Failed(f) => {
                     self.state = "failed".into();
                     self.error = format!("{f:?}");
                     self.write_state(true);
-                    say(&format!("sp join: FAILED: {}", self.error));
+                    say(&format!("artificers-cli join: FAILED: {}", self.error));
                     return 1;
                 }
             }
@@ -554,21 +554,23 @@ impl Client {
     fn event(&mut self, ev: SessionEvent) {
         match ev {
             SessionEvent::Welcome { seat, .. } => say(&format!(
-                "sp join: welcomed{}",
+                "artificers-cli join: welcomed{}",
                 seat.map_or(String::new(), |s| format!(", seat {}", s.0 + 1))
             )),
             SessionEvent::Reconnecting => {
                 self.reconnects += 1;
-                say("sp join: connection lost, reconnecting with the seat token");
+                say("artificers-cli join: connection lost, reconnecting with the seat token");
             }
-            SessionEvent::Reconnected => say("sp join: reconnected"),
-            SessionEvent::Started => say("sp join: match started"),
-            SessionEvent::Error(code) => say(&format!("sp join: room says {code:?}")),
+            SessionEvent::Reconnected => say("artificers-cli join: reconnected"),
+            SessionEvent::Started => say("artificers-cli join: match started"),
+            SessionEvent::Error(code) => say(&format!("artificers-cli join: room says {code:?}")),
             SessionEvent::Desync(t) => {
                 self.error = format!("desync at turn {}", t + 1);
-                say(&format!("sp join: DESYNC at turn {}", t + 1));
+                say(&format!("artificers-cli join: DESYNC at turn {}", t + 1));
             }
-            SessionEvent::Draining => say("sp join: the relay is draining; this match runs on"),
+            SessionEvent::Draining => {
+                say("artificers-cli join: the relay is draining; this match runs on")
+            }
             SessionEvent::Failed(f) => self.error = format!("{f:?}"),
             SessionEvent::ClaimToken { seat, token } => {
                 if let Some(h) = &mut self.host
@@ -644,7 +646,7 @@ impl Client {
                     .all(|s| s.ready && s.owner.is_some() && s.level_ack == proto::LevelAck::Ok);
             if ok && now.saturating_sub(h.last_start) >= 1000 {
                 h.last_start = now;
-                say("sp host: everyone is ready; starting");
+                say("artificers-cli host: everyone is ready; starting");
                 let _ = self.session.lobby_op(LobbyOp::Start);
             }
         }
@@ -705,7 +707,10 @@ impl Client {
                                     &mut self.mirrored,
                                     &mut self.trail_written,
                                 )?;
-                                say(&format!("sp join: your turn (turn {})", turn + 1));
+                                say(&format!(
+                                    "artificers-cli join: your turn (turn {})",
+                                    turn + 1
+                                ));
                             }
                             break;
                         }
@@ -769,7 +774,10 @@ impl Client {
             }
             if over && self.over_at.is_none() {
                 self.over_at = Some(now);
-                say(&format!("sp join: MATCH OVER ({:?})", ls.outcome()));
+                say(&format!(
+                    "artificers-cli join: MATCH OVER ({:?})",
+                    ls.outcome()
+                ));
             }
         }
         Ok(())
@@ -896,14 +904,17 @@ impl Client {
         } else {
             append(
                 &self.dir.join("transcript.md"),
-                &format!("## sp join (re)attached to room {}\n\n", self.room),
+                &format!(
+                    "## artificers-cli join (re)attached to room {}\n\n",
+                    self.room
+                ),
             );
         }
         // Rewrite the mirror at the next frame (a restarted process replaces an old one).
         self.mirrored = usize::MAX;
         self.dir_ready = true;
         say(&format!(
-            "sp join: playing seat {} of {} ({}); DIR {}",
+            "artificers-cli join: playing seat {} of {} ({}); DIR {}",
             seat.0 + 1,
             n,
             self.brain.seat_label(),
@@ -956,7 +967,7 @@ impl Client {
         self.write_state(true);
         let ls = self.session.lockstep();
         say(&format!(
-            "sp join: done: outcome {:?}, {} turn hashes, final {}",
+            "artificers-cli join: done: outcome {:?}, {} turn hashes, final {}",
             ls.and_then(|l| l.outcome()),
             ls.map_or(0, |l| l.hash_trail().len()),
             ls.and_then(|l| l.hash_trail().last())
@@ -1005,8 +1016,8 @@ mod tests {
                 "ws://127.0.0.1:8080/ws?room=ABC123",
             ),
             (
-                "https://runebreak.fly.dev",
-                "wss://runebreak.fly.dev/ws?room=ABC123",
+                "https://artificers.fly.dev",
+                "wss://artificers.fly.dev/ws?room=ABC123",
             ),
             ("wss://x.fly.dev/ws", "wss://x.fly.dev/ws?room=ABC123"),
             ("ws://h:1/ws?room=ZZZ999", "ws://h:1/ws?room=ZZZ999"),
@@ -1021,17 +1032,17 @@ mod tests {
             ("http://127.0.0.1:8080", "http://127.0.0.1:8080/api/rooms"),
             ("http://127.0.0.1:8080/", "http://127.0.0.1:8080/api/rooms"),
             (
-                "https://runebreak.fly.dev",
-                "https://runebreak.fly.dev/api/rooms",
+                "https://artificers.fly.dev",
+                "https://artificers.fly.dev/api/rooms",
             ),
             (
-                "https://runebreak.fly.dev/",
-                "https://runebreak.fly.dev/api/rooms",
+                "https://artificers.fly.dev/",
+                "https://artificers.fly.dev/api/rooms",
             ),
             ("ws://127.0.0.1:8080/ws", "http://127.0.0.1:8080/api/rooms"),
             (
-                "wss://runebreak.fly.dev/ws?room=ABC123",
-                "https://runebreak.fly.dev/api/rooms",
+                "wss://artificers.fly.dev/ws?room=ABC123",
+                "https://artificers.fly.dev/api/rooms",
             ),
         ] {
             assert_eq!(rooms_url(base).as_deref(), Ok(want), "{base}");

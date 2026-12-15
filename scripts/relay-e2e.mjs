@@ -5,13 +5,13 @@
 //   host:  Create Room → lobby (Fly Relay badge) → ready → start
 //   guest: Join Room by the host's code → ready
 //   both:  play the match; the active local seat casts wand 1 at the nearest enemy through the
-//          game bridge (window.__brimstroke_game, as an LLM would)
+//          game bridge (window.__artificers_game, as an LLM would)
 //   guest: its WebSocket is closed mid-match; the session must reconnect with its token and the
 //          match must go on (state().reconnects === 1)
 //   end:   the guest forfeits after a few turns (--full: play to the natural end); both pages
 //          must report the same outcome and the same last confirmed turn hash.
 //
-// UI actions go through window.__brimstroke_ui.act (the browser walker covers real input).
+// UI actions go through window.__artificers_ui.act (the browser walker covers real input).
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { acceptWelcome, assertNoWelcome } from './welcome-e2e.mjs';
@@ -100,8 +100,8 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
         name,
         sid: sessionId,
         eval: (e) => evaluate(e, sessionId),
-        ui: (m, a) => evaluate(`window.__runebreak_ui.${m}(${a === undefined ? '' : JSON.stringify(a)})`, sessionId),
-        game: (m, a) => evaluate(`window.__runebreak_game.${m}(${a === undefined ? '' : JSON.stringify(a)})`, sessionId),
+        ui: (m, a) => evaluate(`window.__artificers_ui.${m}(${a === undefined ? '' : JSON.stringify(a)})`, sessionId),
+        game: (m, a) => evaluate(`window.__artificers_game.${m}(${a === undefined ? '' : JSON.stringify(a)})`, sessionId),
         act: (a) => p.ui('act', a),
         click: (id) => p.act({ Click: id }),
         type: (id, text) => p.act({ Type: { id, text } }),
@@ -114,7 +114,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
         },
       };
       const w0 = Date.now();
-      while (!(await p.eval('!!window.__runebreak_ui && !!window.__runebreak_game').catch(() => false))) {
+      while (!(await p.eval('!!window.__artificers_ui && !!window.__artificers_game').catch(() => false))) {
         checkDeadline(`loading ${name}`);
         if (Date.now() - w0 > 180_000) throw new Error(`${name}: bridges never appeared`);
         await sleep(250);
@@ -229,7 +229,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     // Verify seat token persisted in localStorage (never log the token itself).
     const storedOk = await guest.eval(
       `(() => {
-        const raw = localStorage.getItem('runebreak.seat.v1');
+        const raw = localStorage.getItem('artificers.seat.v1');
         if (!raw) return 'missing';
         const o = JSON.parse(raw);
         if (o.room !== ${JSON.stringify(code)}) return 'wrong room: ' + o.room;
@@ -239,7 +239,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
       })()`,
     );
     if (storedOk !== 'ok') throw new Error(`guest: localStorage seat token check failed: ${storedOk}`);
-    log('guest: relay seat token persisted in localStorage (runebreak.seat.v1)');
+    log('guest: relay seat token persisted in localStorage (artificers.seat.v1)');
 
     // Ready up and start.
     await guest.click('btn.lobby.toggle_ready');
@@ -260,7 +260,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     //     and resumes immediately on visibilitychange -> visible.
     //  3. After guest resumes and plays a turn: WebGL context loss mid-match on guest →
     //     DOM overlay `overlay.shell.context_lost` → real click on reload button → auto-rejoin
-    //     from CLIP's `brimstroke.seat.v1` and catch up.
+    //     from CLIP's `artificers.seat.v1` and catch up.
     //  4. Match finishes with identical outcome and final confirmed turn hash on both pages.
     let dropped = false;
     let reconnected = false;
@@ -385,7 +385,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
           ctxReloadTurn = st.turn;
           log(`guest: triggering WebGL context loss mid-match at turn ${ctxReloadTurn}, tick ${st.tick}`);
           const lostOk = await guest.eval(`(() => {
-            const c = document.getElementById('runebreak');
+            const c = document.getElementById('artificers');
             const gl = c && c.getContext('webgl2');
             const ext = gl && gl.getExtension('WEBGL_lose_context');
             if (!ext) return false;
@@ -401,7 +401,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
               const el = document.querySelector('[data-qa="overlay.shell.context_lost"]');
               if (!el || getComputedStyle(el).display === 'none') return null;
               const btn = el.querySelector('[data-qa="btn.shell.context_lost.reload"]');
-              const warn = el.querySelector('.rb-ctx-warn');
+              const warn = el.querySelector('.ar-ctx-warn');
               return {
                 btnText: btn ? btn.textContent : '',
                 warnVisible: warn ? getComputedStyle(warn).display !== 'none' : false,
@@ -428,7 +428,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
           // Wait for the reloaded document's bridges to appear (do NOT call cmd({reset})).
           while (
             !(await guest
-              .eval('window.__before_reload !== true && !!window.__runebreak_ui && !!window.__runebreak_game')
+              .eval('window.__before_reload !== true && !!window.__artificers_ui && !!window.__artificers_game')
               .catch(() => false))
           ) {
             checkDeadline('reloading guest after context loss');
@@ -472,8 +472,8 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     if (!reconnected) throw new Error('the guest never reconnected');
     if (!awayDone) throw new Error('the 60s away-grace test never ran');
     if (!ctxReloaded) throw new Error('the guest never reloaded via context-lost overlay');
-    const hostCleared = await host.eval("localStorage.getItem('runebreak.seat.v1') === null");
-    const guestCleared = await guest.eval("localStorage.getItem('runebreak.seat.v1') === null");
+    const hostCleared = await host.eval("localStorage.getItem('artificers.seat.v1') === null");
+    const guestCleared = await guest.eval("localStorage.getItem('artificers.seat.v1') === null");
     if (!hostCleared || !guestCleared) {
       throw new Error(`localStorage seat token not cleared after match end (hostCleared=${hostCleared}, guestCleared=${guestCleared})`);
     }

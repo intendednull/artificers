@@ -320,7 +320,9 @@ Check the format validators in `crates/content` before assuming an earlier file 
 
 | Thing | Name | Fixed before |
 | :--- | :--- | :--- |
-| Spellbook share code | `arb2.` + hex (digit = `SPELLBOOK_FORMAT`) | SB-1 |
+| Spellbook share code | `arb2.` for the book, `arb3.` for a book with icon artwork | SB-1 |
+| Item icon | `ari1.` | Anvil |
+| Replay | `ARRP`, `.artreplay` or `arrp1.` | Replay-2 |
 | Skin share code | `ars2.` + hex (digit = `SKIN_FORMAT`) | `Codec-1` |
 | Map share code | `arl1.` + hex (digit = `LEVEL_FORMAT`) | `Codec-1` |
 | P2P invite and answer codes | `arp1-invite-…`, `arp1-answer-…` | SB-3 (they are ephemeral) |

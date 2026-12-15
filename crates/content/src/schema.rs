@@ -514,7 +514,7 @@ pub enum Slot {
 // ---------------------------------------------------------------------------------------------
 // §3.6 UGC metadata
 
-/// Level metadata: JSON in the PNG's private `spLv` chunk and inside `LevelBlob` (tech §3.6).
+/// Level metadata: JSON in the PNG's private `arLv` chunk and inside `LevelBlob` (tech §3.6).
 ///
 /// Integers and strings only (enums serialise as their variant names). Field names are the
 /// spec's.

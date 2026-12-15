@@ -1,13 +1,13 @@
-//! I2c: `sp host` / `sp join` over a real relay process (tech §4.5 local verification).
+//! I2c: `artificers-cli host` / `artificers-cli join` over a real relay process (tech §4.5 local verification).
 //!
 //! - bot vs bot through the two-relay + `relay dev-proxy` topology of `scripts/relay-local.sh`
 //!   (the room lives on one machine; the join is routed by `fly-replay`);
-//! - a scripted LLM (turn files: `sp match status --wait` / `act`) vs a bot on one relay, with
-//!   the `sp join` process killed mid-match and restarted with the same claim token;
+//! - a scripted LLM (turn files: `artificers-cli match status --wait` / `act`) vs a bot on one relay, with
+//!   the `artificers-cli join` process killed mid-match and restarted with the same claim token;
 //! - a wrong claim token is refused.
 //!
 //! Every match must end with both DIRs holding the same canonical log and hash trail, which
-//! `sp match replay-check` reproduces, and the same final hash in both `join.json`s.
+//! `artificers-cli match replay-check` reproduces, and the same final hash in both `join.json`s.
 //!
 //! Needs the relay binary: `cargo build -p relay` first (or set `SP_RELAY_BIN`); `scripts/ci.sh`
 //! does that before running these tests.
@@ -21,13 +21,13 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-const SP: &str = env!("CARGO_BIN_EXE_sp");
+const HARNESS_CLI: &str = env!("CARGO_BIN_EXE_artificers-cli");
 
 fn relay_bin() -> PathBuf {
     if let Ok(p) = std::env::var("SP_RELAY_BIN") {
         return PathBuf::from(p);
     }
-    let p = Path::new(SP).with_file_name("relay");
+    let p = Path::new(HARNESS_CLI).with_file_name("relay");
     assert!(
         p.exists(),
         "{} is missing: run `cargo build -p relay` first (or set SP_RELAY_BIN)",
@@ -45,7 +45,7 @@ fn free_port() -> u16 {
 }
 
 fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("sp-join-{}-{name}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("artificers-cli-join-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -91,15 +91,15 @@ fn relay(procs: &mut Procs, dir: &Path, machine: &str, port: u16, internal: u16,
     wait_http(port);
 }
 
-/// Starts `sp host` and returns (room, claim token) once it printed them.
+/// Starts `artificers-cli host` and returns (room, claim token) once it printed them.
 fn host(procs: &mut Procs, url: &str, dir: &Path, extra: &[&str]) -> (String, String) {
-    let mut child = Command::new(SP)
+    let mut child = Command::new(HARNESS_CLI)
         .args(["host", url, "--dir", dir.to_str().unwrap()])
         .args(extra)
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()
-        .expect("sp host");
+        .expect("artificers-cli host");
     let out = child.stdout.take().unwrap();
     procs.0.push(child);
     let (tx, rx) = std::sync::mpsc::channel();
@@ -114,7 +114,7 @@ fn host(procs: &mut Procs, url: &str, dir: &Path, extra: &[&str]) -> (String, St
     while room.is_none() || token.is_none() {
         let line = rx
             .recv_timeout(Duration::from_secs(30).saturating_sub(t0.elapsed()))
-            .expect("sp host printed ROOM and TOKEN");
+            .expect("artificers-cli host printed ROOM and TOKEN");
         if let Some(r) = line.strip_prefix("ROOM ") {
             room = Some(r.to_string());
         }
@@ -126,18 +126,21 @@ fn host(procs: &mut Procs, url: &str, dir: &Path, extra: &[&str]) -> (String, St
 }
 
 fn join(url: &str, room: &str, token: &str, dir: &Path, extra: &[&str]) -> Child {
-    Command::new(SP)
+    Command::new(HARNESS_CLI)
         .args(["join", url, "--room", room, "--token", token])
         .args(["--dir", dir.to_str().unwrap()])
         .args(extra)
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()
-        .expect("sp join")
+        .expect("artificers-cli join")
 }
 
-fn sp(args: &[&str]) -> (i32, String) {
-    let out = Command::new(SP).args(args).output().expect("run sp");
+fn run_cli(args: &[&str]) -> (i32, String) {
+    let out = Command::new(HARNESS_CLI)
+        .args(args)
+        .output()
+        .expect("run artificers-cli");
     (
         out.status.code().unwrap_or(-1),
         format!(
@@ -190,9 +193,9 @@ fn assert_agree(a: &Path, b: &Path) {
     // Under Rule 12 + TF-Sim-v15 Overdrive, a 60 HP bot match can finish in a dramatic 1-turn KO.
     assert!(ja["trail_len"].as_u64().unwrap() >= 1, "{ja}");
     for d in [a, b] {
-        let (code, out) = sp(&["match", "replay-check", d.to_str().unwrap()]);
+        let (code, out) = run_cli(&["match", "replay-check", d.to_str().unwrap()]);
         assert_eq!(code, 0, "{out}");
-        let (code, out) = sp(&["match", "status", d.to_str().unwrap()]);
+        let (code, out) = run_cli(&["match", "status", d.to_str().unwrap()]);
         assert_eq!(code, 0, "{out}");
         assert!(out.contains("MATCH OVER"), "{out}");
     }
@@ -226,16 +229,16 @@ fn bot_vs_bot_through_two_relays_and_the_dev_proxy() {
     // Through the proxy too: whichever machine it lands on, it ends up on the room's owner.
     let ws = format!("ws://127.0.0.1:{proxy}");
     let mut joiner = join(&ws, &room, &token, &j, &["--bot", "easy"]);
-    assert_eq!(finish(&mut joiner, 300, "sp join"), 0);
+    assert_eq!(finish(&mut joiner, 300, "artificers-cli join"), 0);
     let host_child = procs.0.last_mut().unwrap();
-    assert_eq!(finish(host_child, 30, "sp host"), 0);
+    assert_eq!(finish(host_child, 30, "artificers-cli host"), 0);
     assert_agree(&h, &j);
     let jj = join_json(&j);
     assert_eq!(jj["brain"], "bot:easy");
     assert_eq!(jj["seat"], 2);
 
     // Also verify a missing-room join logs `not_found` on the relay.
-    let missing = Command::new(SP)
+    let missing = Command::new(HARNESS_CLI)
         .args(["join", &ws, "--room", "ZZZZZZ", "--bot", "easy"])
         .args(["--dir", dir.join("missing").to_str().unwrap()])
         .output()
@@ -277,7 +280,7 @@ fn wrong_claim_token_is_refused() {
     let mut wrong = token.into_bytes();
     wrong[0] = if wrong[0] == b'0' { b'1' } else { b'0' };
     let wrong = String::from_utf8(wrong).unwrap();
-    let out = Command::new(SP)
+    let out = Command::new(HARNESS_CLI)
         .args([
             "join", &url, "--room", &room, "--token", &wrong, "--bot", "easy",
         ])
@@ -345,7 +348,7 @@ fn scripted_llm_vs_bot_with_reconnect_by_token() {
     let t0 = Instant::now();
     loop {
         assert!(t0.elapsed() < Duration::from_secs(600), "match too long");
-        let (code, st) = sp(&["match", "status", ls, "--wait", "60"]);
+        let (code, st) = run_cli(&["match", "status", ls, "--wait", "60"]);
         if code != 0 {
             // Before the match starts the DIR has no match.json yet.
             assert!(
@@ -361,11 +364,11 @@ fn scripted_llm_vs_bot_with_reconnect_by_token() {
         if !st.contains("to act") {
             continue;
         }
-        let (code, obs) = sp(&["match", "observe", ls, "--detail", "brief"]);
+        let (code, obs) = run_cli(&["match", "observe", ls, "--detail", "brief"]);
         assert_eq!(code, 0, "{obs}");
         let mut accepted = false;
         for p in plans {
-            let (code, out) = sp(&["match", "act", ls, "--plan", p]);
+            let (code, out) = run_cli(&["match", "act", ls, "--plan", p]);
             if code == 0 {
                 assert!(out.contains("plan accepted"), "{out}");
                 assert!(out.contains("your steps:"), "{out}");
@@ -390,9 +393,9 @@ fn scripted_llm_vs_bot_with_reconnect_by_token() {
         "the match ended before the restart ({played} turns){}",
         match_diag(&dir, &h, &l)
     );
-    assert_eq!(finish(&mut joiner, 60, "sp join"), 0);
+    assert_eq!(finish(&mut joiner, 60, "artificers-cli join"), 0);
     let host_child = procs.0.last_mut().unwrap();
-    assert_eq!(finish(host_child, 30, "sp host"), 0);
+    assert_eq!(finish(host_child, 30, "artificers-cli host"), 0);
     assert_agree(&h, &l);
     let lj = join_json(&l);
     assert_eq!(lj["brain"], "llm");

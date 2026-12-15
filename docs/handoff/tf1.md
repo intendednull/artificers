@@ -18,8 +18,8 @@ Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)`.
 | Unit & integration tests | `cargo nextest run -j 2 -p sim -p content` | **203/203 passed** (`tf1_terrain_flux` 11/11, `juice2_overdrive` 6/6, `sb5_noita_runes` 11/11, `sb4_tier1` 7/7, `a3_spells` 34/34, `ca_fixtures` 20/20, `sb1_random_books` 10,000-book flood, etc.) |
 | Perf gate (§7, `--release`) | `cargo test --release -j 2 -p content --test tf1_terrain_flux tf1_perf_gate_cataclysm_tectonic_quake_dense_l_map -- --nocapture` | **pass** — `r=88` on `1024×576` dense L map (`4,623` rubble cells over `140` ticks): **mean `1.641 ms`**, **p99 `3.655 ms`**, **max `5.115 ms`** (under 6 ms budget, including full-grid INV-4/5/6/8 assertions every tick) |
 | 100-match soak | `cargo test -j 2 -p harness --test c4_soak -- --ignored --nocapture` | **100/100 passed** (`221,035` ticks, **0 panics, 0 softlocks, 0 INV-1/4/5/6/7/8 violations**, mean `5.70` turns, `7,957` explosions, `16` one-turn chain-keg KOs) |
-| Golden replays | `sp replay record-corpus tests/replays && sp replay verify tests/replays/*.json` | **3/3 pass** (`SIM_VERSION = 15`) |
-| INV-2 (`native` vs `wasm32-wasip1`) | `sp hash-trail` (seeds 1/7/42), `sp replay trail` (3/3), `tf1_terrain_flux::inv2_tf1_combo_match_hash_trail` | **100% bit-identical** across all seeds, all 3 replays, and all 10/10 TF-1 combo trail samples + INV-3 snapshot round-trip |
+| Golden replays | `artificers-cli replay record-corpus tests/replays && artificers-cli replay verify tests/replays/*.json` | **3/3 pass** (`SIM_VERSION = 15`) |
+| INV-2 (`native` vs `wasm32-wasip1`) | `artificers-cli hash-trail` (seeds 1/7/42), `artificers-cli replay trail` (3/3), `tf1_terrain_flux::inv2_tf1_combo_match_hash_trail` | **100% bit-identical** across all seeds, all 3 replays, and all 10/10 TF-1 combo trail samples + INV-3 snapshot round-trip |
 
 ## Summary of Changes
 
@@ -52,7 +52,7 @@ Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)`.
 ## INV-2 Hashes (`rustc 1.97.1 (8bab26f4f 2026-07-14)`)
 
 All native vs `wasm32-wasip1` (`wasmtime`) trails are **100% bit-identical**:
-- `sp hash-trail --ticks 1200 --every 60`:
+- `artificers-cli hash-trail --ticks 1200 --every 60`:
   - `seed 1`: `1200 be055f0705d3ac09` (20 samples)
   - `seed 7`: `1200 8fc2e7991e164ca0` (20 samples)
   - `seed 42`: `1200 a6d3bf1ed45dd405` (20 samples)

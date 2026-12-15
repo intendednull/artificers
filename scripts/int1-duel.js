@@ -1,6 +1,6 @@
 // Integration 1 evidence scenario, evaluated in the page by `scripts/web-bench.mjs --script`.
 // From the real title: Quick Duel vs the Easy Bot on each starter map, the human seat played
-// through the game bridge (`window.__brimstroke_game`, as an LLM seat would): each turn it casts
+// through the game bridge (`window.__artificers_game`, as an LLM seat would): each turn it casts
 // wand 1 at the enemy's bearing. The first 15 s of each match run on the real clock and measure
 // frame times (requestAnimationFrame deltas); then the walker clock fast-forwards to the result.
 // Screenshots go to tests/out/int1/ (written by web-bench, relative to its cwd).
@@ -8,8 +8,8 @@
 //   nix develop --command node scripts/web-bench.mjs --script scripts/int1-duel.js \
 //     --until 'INT1 DONE' --timeout 900 --size 1280x720
 (async () => {
-  const ui = window.__brimstroke_ui;
-  const g = window.__brimstroke_game;
+  const ui = window.__artificers_ui;
+  const g = window.__artificers_game;
   const out = 'tests/out/int1';
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const shot = async (name) => {

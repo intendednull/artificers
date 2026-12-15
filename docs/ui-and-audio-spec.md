@@ -167,7 +167,7 @@ Every interactive screen, tab, modal, button, input, hold pad, and HUD state exp
 2. **Bridge, DOM & Storage Names (`artificer-spec.md` §12):**
    - QA bridge: **`window.__artificers_ui`** (WASM) / `UiSnapshot` struct (headless Rust) carrying `active_screen`, `open_modals`, `layout` (`desktop` | `compact_touch`), and `visible_nodes`.
    - DOM shell elements (outside `UiQaId` registry; asserted by DOM selector): **`canvas#artificers`**, **`#artificers-portrait-gate`**, **`#artificers-kb-bar`**, and `data-qa="overlay.shell.context_lost"`.
-   - **Browser storage** uses IndexedDB database `artificer-workshop` with `profile.v1` and `profile.rev` in `kv`. Existing local storage keeps seat tokens and device preferences separate. Match replays have an explicit file export.
+   - **Browser storage** uses IndexedDB database `artificers` with `profile.v1` and `profile.rev` in `kv`. Existing local storage keeps seat tokens and device preferences separate. Match replays have an explicit file export.
 3. **Layout Modes & Scopes (`mobile-spec.md` §7.1):**
    - `LayoutMode::{Desktop, CompactTouch}`, `Scope::{Both, Desktop, CompactTouch}`, `Role::Hold` (`UiAction::Hold { id, down }`), and `MIN_TOUCH_TARGET = 44` CSS px enforced by `UI-8` in `CompactTouch`.
    - `UI-2` coverage is checked per layout against `Scope` (`Both + Desktop` on Desktop; `Both + CompactTouch` on Mobile); `UI-7` (headless equals browser) holds per layout.
@@ -508,3 +508,10 @@ Run headless and in browser-WASM (`scripts/ui-walk.mjs`, zero console errors `UI
    **Touch counterpart W** in `tests/ui/mobile/suite_w_touch_wardrobe.json` exercises the same editor through the landscape tabs, including explicit entry, saves and discards.
 6. **Suite F — Full `screen.match_hud` 5+2 Turn Loop & Post-Match:** Launch Quick Duel → verify `TURN_INTRO` → `ACTION_PHASE` (`hud.wind.vane`, `hud.bar.hover`, `btn.hud.spell.0..6`, `btn.hud.utility`, Ultimates at `cd: 1` on Turn 1) → cast Swift (`Q`) → cast Standard Spell `1` → verify `RETREAT_PHASE` (`hud.bar.retreat`) → `CHAOS_RESOLUTION` → `TURN_RESOLVE` → `modal.pause` → forfeit → `modal.post_match` → `btn.post.rematch`.
 7. **Suite G — `CompactTouch` Mobile Landscape (`tests/ui/mobile/`, `844×390` & `800×360`):** Verify `#artificers-portrait-gate` (`390×844` → hides in landscape), `≥ 44×44` CSS px target audit (`UI-8`), `panel.mobile.editor_gate` on World Canvas & Wardrobe, `#artificers-kb-bar` (`font-size >= 16px`), `?room=` deep-link prefill, multi-touch `hold.hud.touch.left/right/hover`, open-arena slingshot deadzone abort & cast, 2-finger pinch-zoom with zero accidental cast, seven-spell dock, and 2-tap `btn.hud.touch.pass`.
+
+## First Lab visit
+
+The nameplate uses `modal.welcome`. The player can submit `input.welcome.name` with Enter or
+`btn.welcome.enter`, or keep the generated name with `btn.welcome.guest`. The screen includes
+`readout.welcome.notice`. When the visit comes from a new party invite, `btn.welcome.solo`
+declines without joining. All choices use the same pointer and touch paths as the other panels.

@@ -2,7 +2,7 @@
 //! - Layout detection (`?layout=compact_touch|desktop`, bridge `cmd({"layout": ...})`,
 //!   `(pointer: coarse) && min(vw, vh) <= 520` or `vw <= 960 && vh <= 480`) → `UiModel::set_layout`.
 //! - Safe-area insets (`SafeAreaInsets`, clamped to `0..=64` CSS px from `env(safe-area-inset-*)`).
-//! - DOM `#runebreak-kb-bar` virtual keyboard proxy: publishes visible `Role::TextInput` rects
+//! - DOM `#artificers-kb-bar` virtual keyboard proxy: publishes visible `Role::TextInput` rects
 //!   each frame so `shell.js` focuses synchronously inside touch `pointerup` in either layout;
 //!   drains queued text/key/blur events into `UiAction`s each frame (CLIP's queue pattern).
 //! - `?room=CODE` deep-link auto-fill on boot and Web Share (`navigator.share`) shim with
@@ -119,7 +119,7 @@ pub fn detect_layout(
     LayoutMode::Desktop
 }
 
-/// Returns `true` if `id` is a code-entry text input (uppercase + inline Paste button on `#runebreak-kb-bar`).
+/// Returns `true` if `id` is a code-entry text input (uppercase + inline Paste button on `#artificers-kb-bar`).
 #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
 pub fn is_code_input(id: &str) -> bool {
     id == "input.join.room_code"
@@ -128,7 +128,7 @@ pub fn is_code_input(id: &str) -> bool {
         || id.starts_with("input.p2p.")
 }
 
-/// True while the DOM virtual keyboard bar `#runebreak-kb-bar` is open (so `ui_view/input.rs`
+/// True while the DOM virtual keyboard bar `#artificers-kb-bar` is open (so `ui_view/input.rs`
 /// avoids double-processing keys from Bevy's `KeyboardInput`).
 pub fn kb_bar_active() -> bool {
     #[cfg(target_arch = "wasm32")]
@@ -144,7 +144,7 @@ pub fn kb_bar_active() -> bool {
 /// Device-local `localStorage` key for mobile touch movement mode (`joystick` | `buttons`).
 /// Never synced in profiles or wire protocol (Mob-Joystick).
 #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
-pub const TOUCH_CONTROLS_STORAGE_KEY: &str = "runebreak.touch_controls.v1";
+pub const TOUCH_CONTROLS_STORAGE_KEY: &str = "artificers.touch_controls.v1";
 
 #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
 pub fn format_touch_controls(mode: ui::TouchControlMode) -> &'static str {
@@ -163,7 +163,7 @@ pub fn parse_touch_controls(raw: &str) -> Option<ui::TouchControlMode> {
     }
 }
 
-/// Loads device-local touch control preference from `localStorage` (`runebreak.touch_controls.v1`).
+/// Loads device-local touch control preference from `localStorage` (`artificers.touch_controls.v1`).
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub fn load_touch_controls() -> Option<ui::TouchControlMode> {
     #[cfg(target_arch = "wasm32")]
@@ -178,7 +178,7 @@ pub fn load_touch_controls() -> Option<ui::TouchControlMode> {
     }
 }
 
-/// Saves device-local touch control preference to `localStorage` (`runebreak.touch_controls.v1`).
+/// Saves device-local touch control preference to `localStorage` (`artificers.touch_controls.v1`).
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub fn save_touch_controls(mode: ui::TouchControlMode) {
     #[cfg(target_arch = "wasm32")]
@@ -198,7 +198,7 @@ pub fn save_touch_controls(mode: ui::TouchControlMode) {
 #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
 pub const KEYS_STORAGE_KEY: &str = ui::keys::STORAGE_KEY;
 
-/// Loads device-local keybind overrides JSON from `localStorage` (`runebreak.keys.v1`).
+/// Loads device-local keybind overrides JSON from `localStorage` (`artificers.keys.v1`).
 /// Enforces the 8 KiB cap and never fails.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub fn load_keybinds_json() -> Option<String> {
@@ -214,7 +214,7 @@ pub fn load_keybinds_json() -> Option<String> {
     }
 }
 
-/// Saves device-local keybind overrides JSON to `localStorage` (`runebreak.keys.v1`, <= 8 KiB).
+/// Saves device-local keybind overrides JSON to `localStorage` (`artificers.keys.v1`, <= 8 KiB).
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub fn save_keybinds_json(raw: &str) {
     #[cfg(target_arch = "wasm32")]
@@ -231,12 +231,12 @@ pub fn save_keybinds_json(raw: &str) {
     }
 }
 
-/// Device-local `localStorage` key for persisted audio mixer preferences (`runebreak.audio.v1`).
+/// Device-local `localStorage` key for persisted audio mixer preferences (`artificers.audio.v1`).
 /// Never synced in profiles or wire protocol.
 #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
 pub const AUDIO_STORAGE_KEY: &str = ui::docs::AUDIO_STORAGE_KEY;
 
-/// Loads device-local audio settings JSON from `localStorage` (`runebreak.audio.v1`).
+/// Loads device-local audio settings JSON from `localStorage` (`artificers.audio.v1`).
 /// Enforces the 2 KiB cap and never fails.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub fn load_audio_json() -> Option<String> {
@@ -252,7 +252,7 @@ pub fn load_audio_json() -> Option<String> {
     }
 }
 
-/// Saves device-local audio settings JSON to `localStorage` (`runebreak.audio.v1`, <= 2 KiB).
+/// Saves device-local audio settings JSON to `localStorage` (`artificers.audio.v1`, <= 2 KiB).
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub fn save_audio_json(raw: &str) {
     #[cfg(target_arch = "wasm32")]
@@ -269,12 +269,12 @@ pub fn save_audio_json(raw: &str) {
     }
 }
 
-/// Device-local `localStorage` key for persisted visuals & accessibility preferences (`runebreak.visuals.v1`).
+/// Device-local `localStorage` key for persisted visuals & accessibility preferences (`artificers.visuals.v1`).
 /// Never synced in profiles or wire protocol.
 #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
 pub const VISUALS_STORAGE_KEY: &str = ui::docs::VISUALS_STORAGE_KEY;
 
-/// Loads device-local visuals/a11y settings JSON from `localStorage` (`runebreak.visuals.v1`).
+/// Loads device-local visuals/a11y settings JSON from `localStorage` (`artificers.visuals.v1`).
 /// Enforces the 2 KiB cap and never fails.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub fn load_visuals_json() -> Option<String> {
@@ -290,7 +290,7 @@ pub fn load_visuals_json() -> Option<String> {
     }
 }
 
-/// Saves device-local visuals/a11y settings JSON to `localStorage` (`runebreak.visuals.v1`, <= 2 KiB).
+/// Saves device-local visuals/a11y settings JSON to `localStorage` (`artificers.visuals.v1`, <= 2 KiB).
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub fn save_visuals_json(raw: &str) {
     #[cfg(target_arch = "wasm32")]
@@ -725,7 +725,7 @@ mod tests {
 
     #[test]
     fn touch_controls_storage_round_trips() {
-        assert_eq!(TOUCH_CONTROLS_STORAGE_KEY, "runebreak.touch_controls.v1");
+        assert_eq!(TOUCH_CONTROLS_STORAGE_KEY, "artificers.touch_controls.v1");
         assert_eq!(
             parse_touch_controls(format_touch_controls(ui::TouchControlMode::Joystick)),
             Some(ui::TouchControlMode::Joystick)
@@ -739,9 +739,9 @@ mod tests {
 
     #[test]
     fn keybinds_storage_key_matches_spec() {
-        assert_eq!(KEYS_STORAGE_KEY, "runebreak.keys.v1");
-        assert_eq!(AUDIO_STORAGE_KEY, "runebreak.audio.v1");
-        assert_eq!(VISUALS_STORAGE_KEY, "runebreak.visuals.v1");
+        assert_eq!(KEYS_STORAGE_KEY, "artificers.keys.v1");
+        assert_eq!(AUDIO_STORAGE_KEY, "artificers.audio.v1");
+        assert_eq!(VISUALS_STORAGE_KEY, "artificers.visuals.v1");
         let mut binds = ui::KeyBinds::defaults();
         binds
             .rebind(ui::KeyAction::Swift, 0, "key:KeyV".into())
