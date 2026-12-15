@@ -295,7 +295,11 @@ impl Sim {
     /// material is a no-op in `apply_stamp_cell`, so skip the call and its checks.
     #[inline]
     fn stamp_cell(&mut self, x: u16, y: u16, rule: StampRule, rider_mask: u16, key: u64) {
+        // Filling a cell with the same non-air material is a no-op (fill_cell_open rejects
+        // every phase when cur == mat). Air is special: filling Air onto Air still rewrites
+        // the cell via new_cell/put, so never skip mat == Air.
         if let StampRule::Fill { mat, .. } = rule
+            && mat != MatId::AIR
             && self.state.cells[self.idx(x, y)].mat == mat
         {
             return;
@@ -490,5 +494,44 @@ impl Sim {
             size,
             mat,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{MatchInit, Tables};
+    use std::sync::Arc;
+
+    /// Filling Air onto Air rewrites cells (new shade/flags) exactly like calling
+    /// `apply_stamp_cell` for every disc cell; `stamp_cell` must not skip mat == Air.
+    #[test]
+    fn fill_air_on_air_matches_apply_stamp_cell() {
+        let tables = Arc::new(Tables::phase1_stub());
+        let init = MatchInit::duel(7, &tables);
+        let base = Sim::new(tables, &init).unwrap();
+        let mut stamped = base.clone();
+        let mut direct = base;
+        let shape = StampShape::Disc {
+            cx: 20,
+            cy: 20,
+            r: 2,
+        };
+        let rule = StampRule::Fill {
+            mat: MatId::AIR,
+            caster_team: None,
+        };
+        let key = 12_345;
+        stamped.stamp(shape, rule, key);
+        for y in 18..=22u16 {
+            for x in 18..=22u16 {
+                let (dx, dy) = (i32::from(x) - 20, i32::from(y) - 20);
+                if dx * dx + dy * dy <= 4 {
+                    direct.apply_stamp_cell(x, y, rule, 0, key);
+                }
+            }
+        }
+        assert_eq!(stamped.cells(), direct.cells());
+        assert_eq!(stamped.state_hash(), direct.state_hash());
     }
 }
