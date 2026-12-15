@@ -2542,34 +2542,53 @@ impl Sim {
         avoid_owner: Option<(u8, i32)>,
         r: u64,
     ) -> bool {
-        for ring in 0..=8i32 {
-            for dy in -ring..=ring {
-                for dx in -ring..=ring {
-                    if dx.abs().max(dy.abs()) != ring {
-                        continue;
-                    }
-                    let (xx, yy) = (x + dx, y + dy);
-                    if avoid_owner.is_some_and(|(o, g)| !self.clear_of_owner(o, xx, yy, g)) {
-                        continue;
-                    }
-                    if self.open_for(mat, xx, yy, solid) {
-                        let c = self.new_cell(mat, r);
-                        self.put(xx as u16, yy as u16, c); // on the grid (open_for)
-                        return true;
-                    }
+        macro_rules! try_cell {
+            ($dx:expr, $dy:expr) => {{
+                let (xx, yy) = (x + $dx, y + $dy);
+                if !avoid_owner.is_some_and(|(o, g)| !self.clear_of_owner(o, xx, yy, g))
+                    && self.open_for(mat, xx, yy, solid)
+                {
+                    let c = self.new_cell(mat, r);
+                    self.put(xx as u16, yy as u16, c); // on the grid (open_for)
+                    return true;
                 }
+            }};
+        }
+        for ring in 0..=8i32 {
+            if ring == 0 {
+                try_cell!(0, 0);
+                continue;
+            }
+            for dx in -ring..=ring {
+                try_cell!(dx, -ring);
+            }
+            for dy in (-ring + 1)..ring {
+                try_cell!(-ring, dy);
+                try_cell!(ring, dy);
+            }
+            for dx in -ring..=ring {
+                try_cell!(dx, ring);
             }
         }
         false
     }
 
+    #[inline]
     pub(super) fn open_for(&self, mat: MatId, x: i32, y: i32, solid: bool) -> bool {
         let Some(m) = self.cell_mat(x, y) else {
             return false;
         };
-        let gas = |m: MatId| self.info(m).phase == Phase::Gas;
-        let open = m == MatId::AIR || (gas(m) && !gas(mat) && m != mat);
-        open && !(solid
+        let open = if m == MatId::AIR {
+            true
+        } else {
+            let mp = self.mats[usize::from(m.0)].phase;
+            let matp = self.mats[usize::from(mat.0)].phase;
+            mp == Phase::Gas && matp != Phase::Gas && m != mat
+        };
+        if !open {
+            return false;
+        }
+        !(solid
             && self
                 .state
                 .artificers
@@ -2584,14 +2603,14 @@ impl Sim {
         }
         let solid = matches!(self.info(mat).phase, Phase::Solid | Phase::Powder);
         let mut left = n;
-        for ring in 0..=RELEASE_RADIUS {
-            for dy in -ring..=ring {
-                for dx in -ring..=ring {
+        macro_rules! try_cell {
+            ($dx:expr, $dy:expr, $ring:expr) => {{
+                let dx = $dx;
+                let dy = $dy;
+                let ring = $ring;
+                if dx * dx + dy * dy <= ring * ring + ring {
                     if left == 0 {
                         return;
-                    }
-                    if dx.abs().max(dy.abs()) != ring || dx * dx + dy * dy > ring * ring + ring {
-                        continue;
                     }
                     let (xx, yy) = (x + dx, y + dy);
                     if self.open_for(mat, xx, yy, solid) {
@@ -2600,6 +2619,22 @@ impl Sim {
                         left -= 1;
                     }
                 }
+            }};
+        }
+        for ring in 0..=RELEASE_RADIUS {
+            if ring == 0 {
+                try_cell!(0, 0, 0);
+                continue;
+            }
+            for dx in -ring..=ring {
+                try_cell!(dx, -ring, ring);
+            }
+            for dy in (-ring + 1)..ring {
+                try_cell!(-ring, dy, ring);
+                try_cell!(ring, dy, ring);
+            }
+            for dx in -ring..=ring {
+                try_cell!(dx, ring, ring);
             }
         }
     }
