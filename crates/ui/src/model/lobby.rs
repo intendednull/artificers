@@ -768,17 +768,14 @@ impl UiModel {
             room.seat = Some(SeatId(i as u8)); // < MAX_SEATS
         }
         // The level can change under us (a relay room picks it after we joined; the host
-        // changes it): name it again. An unknown hash is a custom map the host uploaded; the
-        // host's own pick keeps the name it chose.
+        // changes it). Always clear a stale title, even across admin migration.
         if lobby.level != room.lobby.level {
-            let admin = room.is_admin();
             let level = lobby.level;
             room.lobby = lobby;
             match self.arena_name(level) {
                 Some(n) => self.set_map_name(n),
                 None if level.is_none() => self.set_map_name("—".into()),
-                None if !admin => self.set_map_name("Custom Map".into()),
-                None => {}
+                None => self.set_map_name("Custom Map".into()),
             }
             return self.lobby_changed_tail(guest_joined, joined_name);
         }
@@ -792,7 +789,7 @@ impl UiModel {
         }
     }
 
-    /// The starter arena, saved custom map, or announced remote custom map with this hash.
+    /// The locally known starter arena or saved custom map with this hash.
     fn arena_name(&self, level: Option<sim::BlobHash>) -> Option<String> {
         let level = level?;
         if let Some((n, _)) = self.starter_arena(level) {
@@ -806,25 +803,18 @@ impl UiModel {
         {
             return Some(format!("Custom {}: {}", i + 1, m.name));
         }
-        self.remote_level_names.get(&level).cloned()
+        None
     }
 
-    /// Records the decoded title of a room's custom level blob once it arrives over the wire.
+    /// Remote titles belong only to the current selection. The client
+    /// sends a fresh title after validation on each actual map change.
     pub(super) fn level_name_received(&mut self, hash: sim::BlobHash, name: String) {
-        if self.remote_level_names.len() >= 16
-            && !self.remote_level_names.contains_key(&hash)
-            && let Some(first) = self.remote_level_names.keys().next().copied()
-        {
-            self.remote_level_names.remove(&first);
-        }
-        self.remote_level_names.insert(hash, name);
         if self
             .room
             .as_ref()
             .is_some_and(|r| r.lobby.level == Some(hash))
-            && let Some(resolved) = self.arena_name(Some(hash))
         {
-            self.set_map_name(resolved);
+            self.set_map_name(self.arena_name(Some(hash)).unwrap_or(name));
         }
     }
 
@@ -1198,7 +1188,8 @@ impl UiModel {
                 .on(admin)
                 .val(r.map_name.clone()),
         );
-        if r.lobby.level.is_some()
+        // A pending guest upload has no trusted document id yet.
+        if (r.lobby.level.is_some() || !admin)
             && seats
                 .iter()
                 .any(|s| s.owner.is_some() && s.level_ack == LevelAck::Pending)

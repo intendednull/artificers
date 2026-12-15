@@ -376,6 +376,11 @@ impl Workshop {
         !self.writable || self.state == MISSING
     }
 
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn needs_update(&self) -> bool {
+        self.download_only
+    }
+
     pub fn guest_seed(&self) -> u32 {
         let [a, b, c, d, ..] = self.doc.profile_id;
         u32::from_le_bytes([a, b, c, d])
@@ -578,7 +583,11 @@ impl Workshop {
             #[cfg(target_arch = "wasm32")]
             if creation && !self.session_warned {
                 self.session_warned = true;
-                self.notice = Some("Session only · back up in Settings / Profile");
+                self.notice = Some(if self.needs_update() {
+                    "Export edits first. Reload to update."
+                } else {
+                    "Session only · back up in Settings / Profile"
+                });
             }
             return;
         }
@@ -851,6 +860,19 @@ impl Workshop {
         Ok(bytes)
     }
 
+    /// The browser may finish an earlier write after a newer local edit
+    /// failed encoding. Only a fresh, encodable edit can resume saving.
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn acknowledge_write(&mut self, merged: bool) {
+        if self.writable && self.state != MISSING {
+            self.state = if merged {
+                "Tabs merged · reload to refresh"
+            } else {
+                SAVED
+            };
+        }
+    }
+
     #[cfg(target_arch = "wasm32")]
     pub fn poll(&mut self) -> Option<Event> {
         use wasm_bindgen::JsCast;
@@ -859,13 +881,7 @@ impl Workshop {
         }
         match web::profile_signal() {
             0 => return None,
-            1 => {
-                self.state = if self.merged {
-                    "Tabs merged · reload to refresh"
-                } else {
-                    SAVED
-                }
-            }
+            1 => self.acknowledge_write(self.merged),
             2 => {
                 self.replacing = false;
                 self.recoverable = false;
@@ -965,12 +981,19 @@ mod tests {
     fn session_warning_follows_real_storage_availability_and_not_library_size() {
         let mut new = Workshop::load(Some(&[]));
         assert!(!new.session_only());
+        assert!(!new.needs_update());
         assert!(!Workshop::load(Some(&backup(&new))).session_only());
         assert!(Workshop::load(None).session_only());
         assert!(Workshop::load(Some(b"unreadable")).session_only());
         new.state = MISSING;
-        assert!(new.session_only());
-        new.state = SAVED;
+        for merged in [false, true] {
+            new.acknowledge_write(merged);
+            assert!(new.session_only());
+            assert_eq!(new.state, MISSING);
+        }
+        new.queue(now(), false);
+        new.acknowledge_write(false);
+        assert_eq!(new.state, SAVED);
         assert!(!new.session_only());
     }
 

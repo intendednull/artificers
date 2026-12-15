@@ -7,6 +7,8 @@ file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units 
 QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **Guest previews** — A failed map used to be decoded on every poll. An announced document id could also show a local map without verified bytes. Match the wire hash before a preview or aim hint. Only completed uploads can be rejected. Check that a late upload still appears and that a new selection immediately clears the old preview. Revisit a same-named map in a second room.
+- **Protected save hint** — A save from another version that cannot be opened safely needs a reload hint. Denied browser access needs the backup reminder. Check both on a clean start.
 - **Phone rune card type** — On 800×360 with screen insets, the last digit of an Apex weight wrapped onto the next card. Check Abyssal Drill, Worldforge Monolith and the Fork spread descriptions. Full names and captions must fit without crossing either border.
 - **Phone Anvil** — With six starters, Paint icon used to fall below the last visible row. Try the four and six starter libraries, then check all three shelves with the screen insets enabled. Paint from the bottom left pixel through the bottom right. One Undo should erase the whole stroke. Cancel must discard the draft and a saved icon should reappear on the same spell after reload.
 - **Anvil ink isolation** — Save one icon using black, then import a second using the same index for blue. The first used to turn blue. Verify both colours after reload and after changing a third icon. With seven distinct inks already used by other icons, a new eighth colour must leave the draft available to export or revise.
