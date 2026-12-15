@@ -1,6 +1,7 @@
 //! A local, walkable workshop on the regular Sandbox simulation. Interactions
 //! live in the UI, so a shortcut still works if a device loses the world pass.
 mod art;
+mod presence;
 pub(crate) mod shared;
 
 use crate::game::{Actors, GameSet, SimClock};
@@ -200,6 +201,7 @@ pub struct Lab {
     pub art_revision: u64,
     skin_doc: Option<ui::docs::SkinDoc>,
     dummy_wait: u32,
+    shared_dummy_at: Option<u32>,
     frozen: bool,
     ui_only: bool,
     pub visible: bool,
@@ -327,11 +329,13 @@ impl Plugin for LabPlugin {
             skin_doc: None,
             last_request: 0,
             dummy_wait: 0,
+            shared_dummy_at: None,
             frozen: false,
             visible: false,
             ui_only: cfg.lab_ui_only,
         })
-        .add_systems(Startup, decorate)
+        .add_systems(Startup, (decorate, presence::spawn))
+        .add_systems(Update, presence::animate.after(present))
         .add_systems(
             Update,
             present.after(GameSet::Actors).before(GameSet::Sprites),

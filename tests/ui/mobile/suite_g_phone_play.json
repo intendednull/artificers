@@ -684,6 +684,11 @@
     {"do": "click", "id": "btn.hud.pause"},
     {"do": "click", "id": "btn.pause.forfeit"},
     {"expect": {"screen": "screen.title", "modals": [], "no_leaks": true}},
+    {"do": "click", "id": "btn.hub.simulator"},
+    {"do": "click", "id": "btn.title.sandbox"},
+    {"wait": {"settled": true}},
+    {"do": "click", "id": "btn.practice.return_lab"},
+    {"expect": {"screen": "screen.title", "modals": [], "no_leaks": true}},
 
     {"note": "7. Global Persistent Party in CompactTouch (Create, Copy Invite, Join, Kick, Promote, 3-2-1 Follow Banner)."},
     {"expect": {"node": "btn.party.open", "enabled": true}},

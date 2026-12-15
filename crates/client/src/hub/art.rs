@@ -4,6 +4,7 @@
 //! top row first. The distant sky can drift independently behind the windows.
 
 mod atelier;
+pub mod signals;
 mod sky;
 mod stations;
 

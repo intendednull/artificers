@@ -601,6 +601,7 @@ fn display_button_label(id: &QaId, n: &UiNode, compact: bool) -> String {
             "btn.sandbox.spawn_dummy" => Some("Dummy"),
             "btn.sandbox.reset" => Some("Reset"),
             "btn.sandbox.craft" => Some("Craft"),
+            "btn.practice.return_lab" => Some("Lab"),
             _ => None,
         };
         if let Some(cl) = short {

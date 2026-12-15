@@ -210,6 +210,11 @@
     {"do": "key", "key": "Escape"},
     {"expect": {"node": "btn.pause.forfeit", "label_contains": "Back to Lab"}},
     {"do": "click", "id": "btn.pause.forfeit"},
+    {"expect": {"screen": "screen.title", "modals": [], "no_leaks": true}},
+    {"do": "click", "id": "btn.hub.simulator"},
+    {"do": "click", "id": "btn.title.sandbox"},
+    {"wait": {"settled": true}},
+    {"do": "click", "id": "btn.practice.return_lab"},
     {"expect": {"screen": "screen.title", "modals": [], "no_leaks": true}}
   ]
 }

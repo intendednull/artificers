@@ -235,6 +235,15 @@ pub(crate) fn visibility(hidden: bool, now: u64) {
     });
 }
 
+pub(crate) fn with_roster<R>(f: impl FnOnce(u64, &[String]) -> R) -> Option<R> {
+    with_net(|n| {
+        let w = &n.sandbox.as_ref()?.shared.world;
+        let session = w.session().filter(|s| s.is_ready())?;
+        Some(f(w.generation(), session.names()))
+    })
+    .flatten()
+}
+
 pub(crate) fn disconnect() {
     with_net(|n| {
         if let Some(sb) = &mut n.sandbox {

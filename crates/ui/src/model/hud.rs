@@ -550,6 +550,7 @@ impl UiModel {
             return Vec::new();
         }
         match s {
+            "btn.practice.return_lab" if self.hud.sandbox => return self.go_title(),
             "btn.hud.pause" => self.open(Modal::Pause),
             "btn.hud.touch.cancel_cast" => {
                 self.hud.warn = None;
@@ -832,6 +833,13 @@ impl UiModel {
             ids::HUD_NET_TRANSPORT,
             UiNode::new(Role::Hud, "Network").val(net),
         );
+        if sandbox {
+            v.put(
+                ids::BTN_PRACTICE_RETURN_LAB,
+                UiNode::new(Role::Button, "Back to Lab")
+                    .tip("Leave Practice without resetting the arena for anyone else."),
+            );
+        }
         v.put(ids::BTN_HUD_PAUSE, UiNode::new(Role::Button, "Pause"));
         v.put(ids::HUD_DOCK_SPELLS, UiNode::new(Role::Panel, "Spells"));
         let act = self.can_act();

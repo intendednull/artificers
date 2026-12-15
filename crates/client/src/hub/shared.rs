@@ -149,6 +149,20 @@ impl Lab {
                         workshop::local_turn(turn, &view.artificers, local);
                     }
                 }
+                // The Lab supplies a permanent target, unlike the hand-
+                // placed dummies in Practice. A failed request is bounded
+                // to one retry per 90 ticks and never steals a player cast.
+                if changed || !world.can_restore_target()
+                    || matches!(source,WorldSource::Match(v) if v.artificers.iter().any(|a|a.seat.is_none() && a.alive))
+                {
+                    self.shared_dummy_at=None;
+                } else if let Some(now) = world.live_tick() {
+                    let due = self.shared_dummy_at.get_or_insert(now.saturating_add(90));
+                    if now >= *due {
+                        world.queue_act(sim::Act::Sandbox(sim::SandboxOp::SpawnDummy{x:DUMMY.0,y:DUMMY.1}));
+                        *due=now.saturating_add(90);
+                    }
+                }
                 let records = live.records();
                 clock.ticks_last_frame = records.len() as u32;
                 for (stats, events) in records {

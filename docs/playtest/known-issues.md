@@ -7,6 +7,8 @@ file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units 
 QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **Shared room boundaries** — Confirm the party keeps the original book while one player previews another. A hidden tab must keep its seat through the heartbeat grace period, then release it after 30 seconds. A kick must rotate the invitation and move both hangouts to fresh rooms. Confirm the departing player can cast only in the local Lab.
+- **Shared casts on slow browsers** — Catch-up can skip old sounds and particles. Every delivered cast must still increment the shared count once on every participant. Recheck with three tabs rendering in software.
 - **First visit** — Verify a guest name on a fresh page and a 16-character name on a phone. The choice survives a reload if the profile is writable. A stale seat must return to the choice. A failed replacement write cannot leave an old party sign-in behind.
 - **Workshop input and respawn** — Hold the mouse button through several frames in Practice and during a real turn. Only release should cast. A fall in the Lab restores the player and removes fallen dummies. An invite should use the saved name even when the Profile badge shows a storage warning.
 - **Walkable home** — Check a tap at each edge of a station on a phone with safe-area insets. The tap must open that station exactly once without casting. Verify W hovers, E activates the nearby label, closing a panel returns to the same workshop, and room or P2P links still reach their join flow.

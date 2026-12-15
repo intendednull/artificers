@@ -509,6 +509,13 @@ Run headless and in browser-WASM (`scripts/ui-walk.mjs`, zero console errors `UI
 6. **Suite F — Full `screen.match_hud` 5+2 Turn Loop & Post-Match:** Launch Quick Duel → verify `TURN_INTRO` → `ACTION_PHASE` (`hud.wind.vane`, `hud.bar.hover`, `btn.hud.spell.0..6`, `btn.hud.utility`, Ultimates at `cd: 1` on Turn 1) → cast Swift (`Q`) → cast Standard Spell `1` → verify `RETREAT_PHASE` (`hud.bar.retreat`) → `CHAOS_RESOLUTION` → `TURN_RESOLVE` → `modal.pause` → forfeit → `modal.post_match` → `btn.post.rematch`.
 7. **Suite G — `CompactTouch` Mobile Landscape (`tests/ui/mobile/`, `844×390` & `800×360`):** Verify `#artificers-portrait-gate` (`390×844` → hides in landscape), `≥ 44×44` CSS px target audit (`UI-8`), `panel.mobile.editor_gate` on World Canvas & Wardrobe, `#artificers-kb-bar` (`font-size >= 16px`), `?room=` deep-link prefill, multi-touch `hold.hud.touch.left/right/hover`, open-arena slingshot deadzone abort & cast, 2-finger pinch-zoom with zero accidental cast, seven-spell dock, and 2-tap `btn.hud.touch.pass`.
 
+## Shared Practice
+
+`btn.practice.return_lab` leaves Practice immediately and returns to the Lab.
+It is labelled “Back to Lab” on desktop and “Lab” in compact mode. Pause also has a way back.
+Leaving returns only the local player. Editing steps them out until they save or discard.
+An anvil marks a crafting spot when the player can be identified unambiguously.
+
 ## First Lab visit
 
 The nameplate uses `modal.welcome`. The player can submit `input.welcome.name` with Enter or

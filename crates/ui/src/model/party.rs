@@ -425,6 +425,11 @@ impl UiModel {
             self.party.follow = None;
             return Vec::new();
         }
+        // Never count down behind an editor, another room or an obscuring
+        // modal. In Practice a deliberate Join Now is still available.
+        if self.screen != Screen::Title || !self.modals.is_empty() || self.pending().is_some() {
+            return Vec::new();
+        }
         let should_join = if let Some(f) = &mut self.party.follow
             && f.auto_join
         {
@@ -817,16 +822,13 @@ impl UiModel {
 
     /// 3-2-1 Match-Launch Auto-Follow Banner (shown when a party member announces a match room).
     pub(super) fn view_party_follow(&self, v: &mut View) {
-        if matches!(
-            self.screen,
-            Screen::Match { sandbox: false } | Screen::Replay
-        ) {
+        if !matches!(self.screen, Screen::Title | Screen::Match { sandbox: true }) {
             return;
         }
         let Some(f) = &self.party.follow else {
             return;
         };
-        let val = if f.auto_join {
+        let val = if f.auto_join && self.screen == Screen::Title {
             let secs = f.remaining_ms.div_ceil(1000).clamp(1, 3);
             format!(
                 "{} launched Room {} · Joining in {secs}…",
@@ -1182,6 +1184,24 @@ mod tests {
             member_id: MemberId(2),
             state: Box::new(state),
         }));
+        // A countdown the player cannot see must not discard a recipe,
+        // dismiss a modal or interrupt a practice cast.
+        for screen in [
+            Screen::Spellcraft,
+            Screen::WorldCanvas,
+            Screen::PixelWardrobe,
+            Screen::Match { sandbox: true },
+        ] {
+            let mut busy = sh.model.clone();
+            busy.screen = screen;
+            assert!(busy.party_tick(10_000).is_empty());
+            assert_eq!(busy.screen(), screen);
+            assert_eq!(busy.party_follow_remaining_ms(), Some(3_000));
+        }
+        let mut reading = sh.model.clone();
+        reading.open(super::super::Modal::HubSimulator);
+        assert!(reading.party_tick(10_000).is_empty());
+        assert_eq!(reading.party_follow_remaining_ms(), Some(3_000));
         let snap = sh.snapshot();
         assert_eq!(
             snap.nodes[&ids::PANEL_PARTY_FOLLOW.id()].value.as_deref(),

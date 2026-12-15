@@ -9,6 +9,7 @@ Owner: PM; every QA unit updates it in its report commit. State as of main `34a8
 
 | Area | Covered by | Notes |
 | :--- | :--- | :--- |
+| Shared Lab and Practice | `--shared-lab`, `--long` and `--mobile`, coordinator tests and open-session simulations | Independent joins, late snapshots, shared changes during an edit, seat recovery and removal, presence, return from a match and a guarded party switch. |
 | First visit | `--welcome` desktop and touch, headless welcome tests, party walk | Name by pointer and Enter, guest fallback, withheld invitations, declined party, storage refusal, reload and the Profile editor. |
 | Local Artificer Lab | A, G, `--hub` desktop and touch, client and UI hub tests | Each station by pointer and shortcut, A/D/W, E at the Anvil, thumb movement, 56-pixel targets, casting and clean Reset Lab, uninterrupted local play with no service request, the world-disabled fallback and held mouse casts in real Practice and Quick Duel. The client test drops the player and 18 consecutive dummies through the floor and casts again after respawn. |
 | Live snapshot rejection | `restore_rejects_extreme_signed_motion_and_stamp_bounds_without_arithmetic` | Rejects extreme signed velocity, aim and shape bounds through the full restore path without changing legitimate ticks. |

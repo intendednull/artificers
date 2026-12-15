@@ -257,6 +257,9 @@ export function party_update_telemetry(state, inParty, memberCount, idleDisconne
       stopVisibleTimer();
     }
   }
+  // A foreground pump can reach the idle transition before the worker's
+  // own tick. Release its timer in this same transition in both cases.
+  if ((state === 'idle_hidden' || !inParty) && dbg.worker_active) stopHiddenHeartbeat();
   dbg.state = state;
   dbg.in_party = !!inParty;
   dbg.member_count = memberCount | 0;
