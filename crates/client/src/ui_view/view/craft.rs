@@ -38,7 +38,7 @@ pub(super) fn trim(t: &Theme, n: &UiNode, inspected: bool) -> ImageNode {
     t.metal.plate(style)
 }
 
-fn hue(t: &Theme, n: &UiNode) -> Color {
+pub(super) fn hue(t: &Theme, n: &UiNode) -> Color {
     if n.error_text.is_some() {
         return t.crimson;
     }
@@ -87,6 +87,11 @@ fn bezel(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode, sz: f32) {
         });
 }
 
+pub(super) fn details(n: &UiNode) -> String {
+    // The role still shows in each tile, and the full cost label in its tooltip.
+    rune_details(n, true).replace(" · Weight ", " · Wt ")
+}
+
 pub(super) fn ingredient<'a>(
     parent: &'a mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -107,7 +112,7 @@ pub(super) fn ingredient<'a>(
             border: UiRect::all(Val::Px(1.)),
             ..default()
         },
-        trim(t, n, false),
+        trim(t, n, ctx.inspected_module == Some(id)),
         BaseBorder::all(edge),
         BorderColor::all(edge),
     ));
@@ -139,7 +144,7 @@ pub(super) fn ingredient<'a>(
                     ..default()
                 },
             ));
-            let weight = rune_details(n, true);
+            let weight = details(n);
             let wide = weight.chars().count() > 18;
             detail.spawn((
                 Text::new(weight),
@@ -187,7 +192,7 @@ pub(super) fn socket<'a>(
     let rim = edge(t, n);
     let mut slot = parent.spawn((
         Node {
-            height: Val::Px(76.),
+            height: Val::Px(86.),
             min_width: Val::Px(76.),
             flex_basis: Val::Px(0.),
             flex_grow: 1.,
@@ -196,7 +201,7 @@ pub(super) fn socket<'a>(
             justify_content: JustifyContent::Center,
             border: UiRect::all(Val::Px(1.)),
             padding: UiRect::axes(Val::Px(4.), Val::Px(4.)),
-            row_gap: Val::Px(2.),
+            row_gap: Val::Px(1.),
             ..default()
         },
         trim(t, n, false),

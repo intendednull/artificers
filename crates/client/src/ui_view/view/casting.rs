@@ -45,7 +45,7 @@ fn small_image(
     ));
 }
 
-/// Both stylus paint and a charged cast are expressed on a 0–100 scale.
+/// Keep the instrument synchronized with the world-space aim marker.
 pub(super) fn power(hud: &ui::HudFacts) -> f32 {
     hud.aim
         .as_ref()
@@ -58,6 +58,29 @@ fn shortcut(key: &str) -> String {
         .and_then(|s| s.split_once("] "))
         .map_or("", |(s, _)| s);
     truncate_chars(key, 5)
+}
+
+/// Fit a whole, distinguishing word on narrow brass plates. Two spells
+/// that start with the same material should never both read "Brimston…".
+/// If two entries share the same ending, keep their unique modifier instead.
+fn dial_name<'a>(
+    label: &str,
+    max_chars: usize,
+    other_names: impl Iterator<Item = &'a str> + Clone,
+) -> String {
+    if label.chars().count() <= max_chars {
+        return label.to_owned();
+    }
+    for word in label.split_whitespace().rev() {
+        if word.chars().count() <= max_chars
+            && !other_names
+                .clone()
+                .any(|other| other.split_whitespace().any(|part| part == word))
+        {
+            return word.to_owned();
+        }
+    }
+    truncate_chars(label, max_chars)
 }
 
 pub(super) fn dock(
@@ -215,9 +238,9 @@ pub(super) fn dock(
                         22.
                     };
                     let socket_size = if compact {
-                        if cooling { 22. } else { 26. }
+                        if cooling { 22. } else { 24. }
                     } else {
-                        32.
+                        30.
                     };
                     face.spawn(Node {
                         flex_direction: FlexDirection::Row,
@@ -308,7 +331,7 @@ pub(super) fn dock(
                         });
                     }
                     if selected {
-                        // A double pointer makes selection independent of hue.
+                        // A raised pointer makes selection independent of hue.
                         face.spawn((
                             Node {
                                 position_type: PositionType::Absolute,
@@ -321,14 +344,21 @@ pub(super) fn dock(
                         ));
                     }
                     let max_chars = if compact {
-                        ((slot_w - 8.) / 6.25).clamp(6., 11.) as usize
+                        ((slot_w - 10.) / 6.3).clamp(6., 11.) as usize
                     } else {
-                        ((slot_w - 12.) / 7.7).clamp(10., 19.) as usize
+                        ((slot_w - 13.) / 7.35).clamp(10., 21.) as usize
                     };
                     face.spawn((
-                        Text::new(truncate_chars(strip_key_prefix(&button.label), max_chars)),
+                        Text::new(dial_name(
+                            strip_key_prefix(&button.label),
+                            max_chars,
+                            items
+                                .iter()
+                                .filter(|(_, key, _)| key != id)
+                                .map(|(_, _, node)| strip_key_prefix(&node.label)),
+                        )),
                         TextLayout::no_wrap(),
-                        t.body_font_px(if compact { 11. } else { 13.5 }),
+                        t.body_font_px(if compact { 11.5 } else { 13. }),
                         TextColor(if cooling && !dim {
                             t.ash.mix(&ink, 0.5)
                         } else {
@@ -343,8 +373,8 @@ pub(super) fn dock(
                     face.spawn((
                         Node {
                             position_type: PositionType::Absolute,
-                            bottom: Val::Px(2.),
-                            width: Val::Percent(if selected { 68. } else { 30. }),
+                            bottom: Val::Px(3.),
+                            width: Val::Percent(if selected { 58. } else { 24. }),
                             height: Val::Px(2.),
                             ..default()
                         },
@@ -489,6 +519,25 @@ pub(super) fn gauges(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn narrow_names_keep_the_part_that_distinguishes_two_spells() {
+        assert_eq!(
+            dial_name("Brimstone Boulder", 8, ["Brimstone Mortar"].into_iter()),
+            "Boulder"
+        );
+        assert_eq!(
+            dial_name("Brimstone Mortar", 8, ["Brimstone Boulder"].into_iter()),
+            "Mortar"
+        );
+        assert_eq!(
+            dial_name("Magma Lance", 8, ["Frost Lance"].into_iter()),
+            "Magma"
+        );
+        assert_eq!(
+            dial_name("Ember Dart", 18, std::iter::empty()),
+            "Ember Dart"
+        );
+    }
     #[test]
     fn focus_meter_tracks_actual_charge_and_bindings() {
         let mut f = ui::HudFacts::default();

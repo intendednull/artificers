@@ -148,16 +148,29 @@ pub(super) fn render(
                         .with_children(|right| {
                             let id = CANVAS_CRAFT_TESTBOX.id();
                             spawn_forge_compact_testbox(right, ctx, &id, &snap.nodes[&id], layer);
-                            right.spawn((
-                                Text::new(if ctx.compact() {
-                                    "Tap a row to fire · aim inside the cavern"
-                                } else {
-                                    "Click either row to fire · aim inside the cavern"
-                                }),
-                                t.body_font_px(if compact { 11.5 } else { 15. }),
-                                TextColor(t.cyan),
-                                TextLayout::justify(Justify::Center),
-                            ));
+                            right
+                                .spawn((
+                                    Node {
+                                        padding: UiRect::axes(
+                                            Val::Px(12.),
+                                            Val::Px(if compact { 2. } else { 5. }),
+                                        ),
+                                        ..default()
+                                    },
+                                    t.metal.plate(Finish::Inset),
+                                ))
+                                .with_children(|help| {
+                                    help.spawn((
+                                        Text::new(if ctx.compact() {
+                                            "Tap a row to fire · aim inside the cavern"
+                                        } else {
+                                            "Click either row to fire · aim inside the cavern"
+                                        }),
+                                        t.body_font_px(if compact { 11.5 } else { 15. }),
+                                        TextColor(t.cyan),
+                                        TextLayout::justify(Justify::Center),
+                                    ));
+                                });
                         });
                 });
             });
@@ -175,11 +188,7 @@ fn choice(
 ) {
     let t = ctx.theme;
     let gap = if compact { 4. } else { 10. };
-    let edge = if n.selected {
-        t.brass_bright
-    } else {
-        t.ink_border
-    };
+    let edge = Color::NONE;
     let tile = if compact { 32.0 } else { 48.0 };
     let mut frame = row.spawn((
         Node {
@@ -191,10 +200,10 @@ fn choice(
             border: UiRect::all(Val::Px(2.)),
             ..default()
         },
-        BackgroundColor(if n.selected {
-            t.slate_panel
+        t.metal.plate(if n.selected {
+            Finish::Apex
         } else {
-            t.slate_bg
+            Finish::Panel
         }),
         BorderColor::all(edge),
         BaseBorder::all(edge),
@@ -213,21 +222,21 @@ fn choice(
                 flex_shrink: 0.,
                 ..default()
             },
-            BackgroundColor(if n.selected {
-                t.brass.with_alpha(0.15)
+            t.metal.plate(if n.selected {
+                Finish::Action
             } else {
-                t.void
+                Finish::Inset
             }),
         ))
         .with_children(|bar| {
             bar.spawn((
                 Text::new(if id == &BTN_COMBO_A.id() { "A" } else { "B" }),
                 t.body_font_px(if compact { 18. } else { 29. }),
-                TextColor(if n.selected { t.brass_bright } else { t.ash }),
+                TextColor(if n.selected { t.void } else { t.ash }),
             ));
             bar.spawn((
                 ImageNode::new(t.active_arrow.clone()).with_color(if n.selected {
-                    t.brass_bright
+                    t.void
                 } else {
                     t.ash
                 }),
@@ -280,18 +289,38 @@ fn choice(
                         })
                         .with_children(|part| {
                             part.spawn((
-                                ImageNode::new(t.rune_icon(&r.id, r.material.as_deref()))
-                                    .with_color(Color::WHITE.with_alpha(if r.idle {
-                                        0.52
-                                    } else {
-                                        1.0
-                                    })),
                                 Node {
-                                    width: Val::Px(tile),
-                                    height: Val::Px(tile),
+                                    width: Val::Px(if compact { tile } else { tile + 16. }),
+                                    height: Val::Px(if compact { tile } else { tile + 16. }),
+                                    align_items: AlignItems::Center,
+                                    justify_content: JustifyContent::Center,
                                     ..default()
                                 },
-                            ));
+                                ImageNode::new(t.metal.socket.clone()),
+                            ))
+                            .with_children(|ring| {
+                                ring.spawn((
+                                    ImageNode::new(t.rune_icon(&r.id, r.material.as_deref()))
+                                        .with_color(Color::WHITE.with_alpha(if r.idle {
+                                            0.52
+                                        } else {
+                                            1.0
+                                        })),
+                                    Node {
+                                        width: Val::Px(if compact {
+                                            tile - 10.
+                                        } else {
+                                            tile - 4.
+                                        }),
+                                        height: Val::Px(if compact {
+                                            tile - 10.
+                                        } else {
+                                            tile - 4.
+                                        }),
+                                        ..default()
+                                    },
+                                ));
+                            });
                             part.spawn((
                                 Text::new(if r.idle {
                                     "Idle".to_owned()

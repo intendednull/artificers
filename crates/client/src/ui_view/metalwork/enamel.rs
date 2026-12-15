@@ -119,7 +119,8 @@ impl Finish {
             Card | Rail => 3,
             Ready | CardSelected | Action => 4,
             Cooling | Panel => 6,
-            Selected | Apex | ApexSelected => 7,
+            Apex => 4,
+            Selected | ApexSelected => 7,
         };
         for y in 0..n {
             for x in 0..n {
@@ -139,6 +140,23 @@ impl Finish {
             }
         }
         hardware(&mut p, self);
+        // Reserve bright metal for a single selected object or the Save key.
+        // A grid of fifty polished corners competes with the glyphs inside.
+        let patina = match self {
+            Apex | Ready => 4,
+            Panel | Rail => 3,
+            Card => 5,
+            _ => 0,
+        };
+        if patina > 0 {
+            for px in p.rgba.chunks_exact_mut(4) {
+                if px[3] != 0 && px[0] > 79 {
+                    let c = u32::from_be_bytes([0, px[0], px[1], px[2]]);
+                    let faded = blend(c, IRON, patina, 10).to_be_bytes();
+                    px[..3].copy_from_slice(&faded[1..]);
+                }
+            }
+        }
         p
     }
 
@@ -238,10 +256,9 @@ impl Finish {
             },
             Apex => match d {
                 0 => VOID,
-                1 => light(GOLD, 0xbe7434),
-                2 => light(HONEY, 0x97502d),
-                3 => 0x492331,
-                4 => light(0x985535, 0x552c2d),
+                1 => light(GOLD, 0xb5663b),
+                2 => light(0x985535, 0x552c2d),
+                3 => 0x452a32,
                 _ => return None,
             },
             ApexSelected => match d {
@@ -377,9 +394,10 @@ fn hardware(p: &mut Pixels, style: Finish) {
                     p.dot(x(2), y(2), if vy < 0 { GOLD } else { COPPER });
                     continue;
                 }
-                Ready => STUD,
+                Card | Apex if vy > 0 || vx < 0 => continue,
+                Ready | Apex => STUD,
                 Card | CardSelected => SOCKET_PIN,
-                Selected | Apex | ApexSelected => CLASP,
+                Selected | ApexSelected => CLASP,
                 Panel => COLLAR,
                 Rail => CRIMP,
                 Action => {
@@ -438,7 +456,7 @@ fn hardware(p: &mut Pixels, style: Finish) {
                 }
             }
             match style {
-                Selected | Apex | ApexSelected | Panel => {
+                Selected | ApexSelected | Panel => {
                     let (at, r) = if style == Panel { (6, 4) } else { (5, 3) };
                     let (a, b) = (x(at), y(at));
                     let (light, dark) = match style {

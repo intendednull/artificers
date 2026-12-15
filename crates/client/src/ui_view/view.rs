@@ -957,6 +957,9 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                 if is_forge && r.name == "top" {
                     rnode.column_gap = Val::Px(7.);
                 }
+                if is_forge && r.name == "forge_extra" {
+                    rnode.top = Val::Percent(36.);
+                }
                 if is_forge && r.name == "filters" {
                     rnode.column_gap = Val::Px(5.);
                 }
@@ -2972,10 +2975,10 @@ fn spawn_forge_right_compact(
                     ));
                 });
                 b.spawn((
-                    Text::new(rune_details(n, true)),
+                    Text::new(craft::details(n)),
                     TextLayout::no_wrap(),
                     t.body_font_px(TOUCH_RUNE_DETAIL),
-                    TextColor(if is_apex { t.amber } else { t.brass }),
+                    TextColor(if n.enabled { craft::hue(t, n) } else { t.ash }),
                 ));
             });
         }
@@ -3842,7 +3845,7 @@ const TOUCH_LIBRARY_PERCENT: f32 = 47.5;
 const TOUCH_LIBRARY_PAD: f32 = 4.;
 const TOUCH_RUNE_PERCENT: f32 = 32.35;
 const TOUCH_RUNE_HEIGHT: f32 = 52.;
-const TOUCH_RUNE_PAD: f32 = 2.;
+const TOUCH_RUNE_PAD: f32 = 4.;
 const TOUCH_RUNE_GAP: f32 = 3.;
 const TOUCH_RUNE_GLYPH: f32 = 16.;
 const TOUCH_RUNE_TITLE: f32 = 12.;
@@ -5681,7 +5684,16 @@ fn button_like<'a>(
     let s = id.as_str();
     let compact = ctx.compact();
     let is_forge = s.contains(".craft.");
-    let gilded = is_forge && n.enabled && s == "btn.craft.save_back";
+    let on_bench = is_forge
+        || s.starts_with("btn.combo.")
+        || s == "btn.share.spell"
+        || s.starts_with("btn.anvil.")
+        || (s == "btn.party.open" && ctx.combo.is_some());
+    let gilded = n.enabled
+        && matches!(
+            s,
+            "btn.craft.save_back" | "btn.combo.use" | "btn.anvil.save"
+        );
     if !compact {
         if s.starts_with("card.craft.rune.") {
             return craft::ingredient(p, ctx, id, n);
@@ -5977,7 +5989,7 @@ fn button_like<'a>(
             left: left_accent,
         },
     ));
-    if is_forge {
+    if on_bench {
         let plate = if gilded {
             t.metal.plate(Finish::Action)
         } else if s == "btn.craft.duel" && n.enabled {
@@ -7634,7 +7646,7 @@ mod tests {
                 count += 1;
                 let name = touch_card_name(&n.label);
                 assert_eq!(name.replace('\n', " "), pretty(&n.label));
-                let caption = rune_details(&n, true);
+                let caption = craft::details(&n);
                 let title = measure(&name, TOUCH_RUNE_TITLE);
                 let detail = measure(&caption, TOUCH_RUNE_DETAIL);
                 let width = (title.x + TOUCH_RUNE_GAP + TOUCH_RUNE_GLYPH).max(detail.x);
