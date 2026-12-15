@@ -369,6 +369,9 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Map `author` and `sudden_death` are reset by Edit then Save** (Fable, astra-blueprints review, 2026-12-14):
+  no build writes or reads either field today. Carry both through the World Canvas edit path before either gets a
+  UI. Condition: never fill `author` from the display name without a disclosure.
 - **GATE for any unit that adds an item template beyond `kind` 11** (Fable, items-spec §2, 2026-12-14): before the
   first new template ships, the Anvil must visibly mark an item made in a newer version (unknown `kind`, kept raw by
   `content::profile::decode_stored_book`), so a player on a stale tab does not repaint over art they cannot see.
