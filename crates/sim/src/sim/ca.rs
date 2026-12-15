@@ -128,6 +128,9 @@ impl Span {
 
     #[inline]
     fn include(&mut self, x0: u8, y0: u8, x1: u8, y1: u8) {
+        if x0 >= self.x0 && y0 >= self.y0 && x1 <= self.x1 && y1 <= self.y1 {
+            return;
+        }
         if self.is_empty() {
             *self = Span { x0, y0, x1, y1 };
         } else {
@@ -410,7 +413,7 @@ impl Sim {
     }
 
     /// Marks the cells `x0..=x1 × y0..=y1` (on the grid) dirty for the next tick.
-    #[inline]
+    #[inline(always)]
     fn wake_rect(&mut self, x0: u16, y0: u16, x1: u16, y1: u16) {
         let (cx0, cy0, cx1, cy1) = (x0 / CHUNK, y0 / CHUNK, x1 / CHUNK, y1 / CHUNK);
         if cx0 == cx1 && cy0 == cy1 {
@@ -514,8 +517,7 @@ impl Sim {
     }
 
     /// Writes `cell` in place at the scan position (a timer tick): keeps only this cell awake.
-    fn set_here(&mut self, x: u16, y: u16, cell: Cell) {
-        let i = self.idx(x, y);
+    fn set_here(&mut self, i: usize, x: u16, y: u16, cell: Cell) {
         let ci = self.chunk_of(x, y);
         if self.state.cells[i] != cell {
             self.state.cells[i] = cell;
@@ -540,7 +542,7 @@ impl Sim {
 
     /// Exchanges two cells at most `flow` apart in a row, or neighbours; wakes the union of
     /// their neighbourhoods once.
-    #[inline]
+    #[inline(always)]
     fn swap(&mut self, x: u16, y: u16, nx: u16, ny: u16) {
         let wu = usize::from(self.state.w);
         let i = usize::from(y) * wu + usize::from(x);
@@ -682,6 +684,7 @@ impl Sim {
                     return;
                 }
                 self.set_here(
+                    i,
                     x,
                     y,
                     Cell {
@@ -711,13 +714,13 @@ impl Sim {
                         return;
                     }
                     c.aux -= 1;
-                    self.set_here(x, y, c);
+                    self.set_here(i, x, y, c);
                     self.burn_emit(t, b, x, y, r);
                     timer = true;
                 }
                 None => {
                     c.flags.remove(CellFlags::BURNING);
-                    self.set_here(x, y, c);
+                    self.set_here(i, x, y, c);
                 }
             }
         }
@@ -729,12 +732,12 @@ impl Sim {
             } else {
                 c.aux -= 1;
             }
-            self.set_here(x, y, c);
+            self.set_here(i, x, y, c);
             timer = true;
         }
 
         // 2. Reaction.
-        if (info.row != 0 || flagged) && self.react(t, x, y, r, info.row) {
+        if (info.row != 0 || flagged) && self.react(t, x, y, r, info.row, i) {
             return;
         }
 
@@ -742,17 +745,19 @@ impl Sim {
         let c = self.state.cells[i];
         let moved = match info.phase {
             Phase::Solid => false,
-            Phase::Powder => self.fall(info, x, y, r, false),
-            Phase::Liquid => self.fall(info, x, y, r, true),
-            Phase::Gas => self.rise(info, x, y, r),
-            Phase::Energy => info.density > 0 && (r >> 51) & 3 == 0 && self.rise(info, x, y, r),
+            Phase::Powder => self.fall(info, i, x, y, r, false),
+            Phase::Liquid => self.fall(info, i, x, y, r, true),
+            Phase::Gas => self.rise(info, i, x, y, r),
+            Phase::Energy => {
+                info.density > 0 && (r >> 51) & 3 == 0 && self.rise(info, i, x, y, r)
+            }
         };
 
         // 4. Keep-awake.
         if !moved
             && (timer
                 || ((info.row != 0 || flagged)
-                    && self.reactive_neighbour(t, x, y, info.row, c)))
+                    && self.reactive_neighbour(t, i, x, y, info.row, c)))
         {
             self.keep_awake(x, y);
         }
@@ -784,7 +789,15 @@ impl Sim {
         }
     }
 
-    fn reactive_neighbour(&self, t: &Tables, x: u16, y: u16, row: u64, c: Cell) -> bool {
+    fn reactive_neighbour(
+        &self,
+        t: &Tables,
+        i: usize,
+        x: u16,
+        y: u16,
+        row: u64,
+        c: Cell,
+    ) -> bool {
         let mut mask = row;
         if c.flags.intersects(CellFlags::BURNING | CellFlags::CHARGED)
             && let Some((s, _)) = stand_in(c, t)
@@ -797,7 +810,6 @@ impl Sim {
         let (w, h) = (self.state.w, self.state.h);
         let cells = &self.state.cells;
         let wu = usize::from(w);
-        let i = usize::from(y) * wu + usize::from(x);
         if y > 0 && mask & cell_bits(cells[i - wu], t) != 0 {
             return true;
         }
@@ -815,13 +827,37 @@ impl Sim {
 
     /// Samples one neighbour and applies its reaction. Returns whether the cell's material
     /// changed (then the update stops).
-    fn react(&mut self, t: &Tables, x: u16, y: u16, r: u64, row_a: u64) -> bool {
+    fn react(&mut self, t: &Tables, x: u16, y: u16, r: u64, row_a: u64, i: usize) -> bool {
         let (w, h) = (self.state.w, self.state.h);
-        let Some((nx, ny)) = neighbour(x, y, r, w, h) else {
-            return false;
+        let wu = usize::from(w);
+        let (nx, ny, ni) = match r & 3 {
+            0 => {
+                if y == 0 {
+                    return false;
+                }
+                (x, y - 1, i - wu)
+            }
+            1 => {
+                if x + 1 >= w {
+                    return false;
+                }
+                (x + 1, y, i + 1)
+            }
+            2 => {
+                if y + 1 >= h {
+                    return false;
+                }
+                (x, y + 1, i + wu)
+            }
+            _ => {
+                if x == 0 {
+                    return false;
+                }
+                (x - 1, y, i - 1)
+            }
         };
-        let a = self.state.cells[self.idx(x, y)];
-        let b = self.state.cells[self.idx(nx, ny)];
+        let a = self.state.cells[i];
+        let b = self.state.cells[ni];
         // Fast path: no rule for any combination of the pair and its stand-ins.
         let sa = if a.flags.intersects(CellFlags::BURNING | CellFlags::CHARGED) {
             stand_in(a, t).map_or(0, |(s, _)| self.info(s).row)
@@ -989,15 +1025,13 @@ impl Sim {
     }
 
     /// Powders and liquids: down, then diagonally down, then (liquids) sideways.
-    fn fall(&mut self, info: MatInfo, x: u16, y: u16, r: u64, liquid: bool) -> bool {
+    fn fall(&mut self, info: MatInfo, i: usize, x: u16, y: u16, r: u64, liquid: bool) -> bool {
         let (w, h) = (self.state.w, self.state.h);
         if y + 1 == h {
             self.delete(x, y, r);
             return true;
         }
         let wu = usize::from(w);
-        let row = usize::from(y) * wu;
-        let i = row + usize::from(x);
         let wi = i32::from(w);
         let density = info.density;
         if self.displaces_at(density, i + wu) {
@@ -1066,10 +1100,9 @@ impl Sim {
     }
 
     /// Gases and flames: up (drifting), then sideways; into `Air` only.
-    fn rise(&mut self, info: MatInfo, x: u16, y: u16, r: u64) -> bool {
+    fn rise(&mut self, info: MatInfo, i: usize, x: u16, y: u16, r: u64) -> bool {
         let w = self.state.w;
         let wu = usize::from(w);
-        let i = usize::from(y) * wu + usize::from(x);
         let side: i32 = if (r >> 50) & 1 == 0 { -1 } else { 1 };
         let dx = match self.drift(info, 0, r) {
             0 => [-1, 0, 1][((r >> 52) % 3) as usize],
