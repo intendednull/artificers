@@ -4,6 +4,8 @@
 //! top row first. The distant sky can drift independently behind the windows.
 
 mod atelier;
+mod canopy;
+mod heartwood;
 mod range;
 pub mod signals;
 mod sky;
@@ -169,6 +171,34 @@ mod tests {
             assert_eq!(art[center], 255);
             assert_eq!(art[center + 3], 255);
             assert!(art[center + 1] >= 210);
+        }
+    }
+
+    #[test]
+    fn gold_threads_keep_an_open_sky_and_connect_to_the_moving_portal() {
+        let mut growth = Canvas::scene();
+        heartwood::draw(&mut growth);
+        canopy::roof(&mut growth);
+        canopy::ledges(&mut growth);
+        let opacity = |x: usize, y: usize| growth.rgba[(y * W + x) * 4 + 3];
+        // The two colonies stay small. The space behind the crescent is
+        // reserved for the separate, drifting sky layer.
+        assert!((121..149).any(|x| opacity(x, 90) == 255));
+        assert_eq!(opacity(373, 99), 255);
+        assert_eq!(opacity(382, 106), 255);
+        for y in 56..128 {
+            // The moon spans x=236..276. Keep six clear cells at its sides.
+            for x in 230..283 {
+                assert_eq!(opacity(x, y), 0, "growth covered sky at {x},{y}");
+            }
+        }
+        assert_eq!(opacity(222, 199), 255);
+        for phase in 0..8 {
+            let (w, h, portal) = station("simulator", phase);
+            let left = 256 - w / 2;
+            let top = 236 - h;
+            let idx = ((199 - top) * w + 222 - left) as usize * 4;
+            assert_eq!(portal[idx + 3], 255, "exposed sap joint at frame {phase}");
         }
     }
 

@@ -1,117 +1,205 @@
-//! Beyond the broken aqueduct. All distances are in Lab pixels.
+//! The gap between two abandoned waterworks at dusk. Original Artificers
+//! artwork by GPT-6.3 Astra. MIT OR Apache-2.0.
 use super::*;
 
 pub fn backdrop() -> Vec<u8> {
     let mut c = Canvas::scene();
-    for (y0, y1, top, bottom) in [
-        (0, 54, 0x0c142d, 0x204363),
-        (54, 99, 0x204363, 0x56799b),
-        (99, 138, 0x56799b, 0xdf9892),
-        (138, 190, 0xdf9892, 0x48496a),
-        (190, 288, 0x48496a, 0x151929),
+    // Keep a broad expanse of low-contrast sky above the instruments.
+    // The last band of warm sunlight is only a few cells deep.
+    for (a, b, top, bottom) in [
+        (0, 52, 0x0d2543, 0x17476b),
+        (52, 86, 0x17476b, 0x4e6d9b),
+        (86, 113, 0x4e6d9b, 0xcf829c),
+        (113, 125, 0xcf829c, 0xec9988),
+        (125, 165, 0xec9988, 0x514e76),
+        (165, 288, 0x514e76, 0x1e273e),
     ] {
-        for y in y0..y1 {
+        for y in a..b {
             c.rect(
                 0,
                 y,
                 W as i32,
                 1,
-                mix(top, bottom, (y - y0) / 2, (y1 - y0) / 2),
+                mix(top, bottom, (y - a) / 2, (b - a) / 2),
             );
         }
     }
-    c.glow(250, 116, 91, 0xffb89a, 82);
-    c.glow(268, 66, 69, 0x70e6dc, 52);
-    for i in 0..430 {
+    c.glow(260, 117, 88, 0xf69370, 54);
+    c.glow(251, 72, 80, 0x52cbd1, 45);
+    for i in 0..85 {
         let x = fleck(i, 5, 512);
-        let y = fleck(i, 8, 100);
-        c.tint(x, y, ICE, 40 + fleck(x, y, 130));
+        let y = fleck(i, 8, 97);
+        c.tint(x, y, ICE, 22 + fleck(i, y, 66));
     }
-    for (x, y) in [(206, 67), (323, 82), (280, 46), (62, 90), (451, 97)] {
-        c.glow(x, y, 6, CYAN, 61);
-        c.glint(x, y, 1, 0xcef1ed);
+    for (x, y, r) in [
+        (38, 102, 1),
+        (64, 91, 2),
+        (116, 90, 1),
+        (285, 48, 1),
+        (311, 75, 1),
+        (410, 99, 1),
+        (468, 86, 1),
+    ] {
+        c.glow(x, y, 7, CYAN, 62);
+        c.glint(x, y, r, 0xb2eee5);
+        c.dot(x, y, 0xfcffdb);
     }
-    // The new moon. A thin atmospheric rim continues into the shadow.
-    let (mx, my) = (258, 76);
-    c.glow(mx, my, 36, 0xffdfb1, 74);
+    let (mx, my) = (256, 77);
+    c.glow(mx, my, 39, 0xfcd7a1, 42);
     for y in -20..=20 {
         for x in -20..=20 {
             let d = x * x + y * y;
-            if d <= 385 {
-                let shadow = (x - 6) * (x - 6) + (y + 6) * (y + 6);
-                if shadow > 350 {
-                    c.dot(mx + x, my + y, mix(0xfff6ce, 0xffc49f, y + 10, 32));
-                } else {
-                    c.tint(mx + x, my + y, 0xb8e0dc, if d > 354 { 115 } else { 30 });
+            if d <= 373 {
+                let offset = (x - 7) * (x - 7) + (y + 6) * (y + 6);
+                if offset > 338 {
+                    let base = mix(0xfff2bf, 0xffc99d, y + 5, 29);
+                    let fade = if fleck(x / 2, 77 + y / 2, 14) == 0 {
+                        1
+                    } else {
+                        0
+                    };
+                    c.dot(mx + x, my + y, mix(base, 0xe89281, fade, 6));
+                } else if d > 346 && fleck(x, y, 7) < 2 {
+                    c.tint(mx + x, my + y, 0xe9f1de, 120);
                 }
             }
         }
     }
-    // Wind-sheared clouds, darkest above the warm horizon.
     for (x, y, r) in [
-        (62, 109, 46),
-        (157, 82, 56),
-        (172, 88, 35),
-        (209, 105, 34),
-        (287, 93, 29),
-        (344, 75, 49),
-        (336, 107, 40),
-        (462, 98, 46),
-        (257, 127, 68),
+        (46, 113, 60),
+        (121, 102, 33),
+        (173, 85, 53),
+        (178, 91, 39),
+        (215, 105, 21),
+        (327, 86, 55),
+        (347, 80, 27),
+        (343, 100, 49),
+        (432, 104, 44),
+        (472, 113, 66),
+        (287, 114, 42),
+        (188, 119, 68),
     ] {
-        let base = mix(0x354f79, 0xd58793, y - 81, 47);
-        for i in 0..10 {
-            let dx = fleck(x, i, 2 * r) - r;
-            let h = (r - dx.abs()) / 6 + 1;
-            let len = 3 + fleck(i, y, 16);
-            let cy = y - h / 2 + fleck(x + i, y, 4);
-            c.oval(x + dx, cy, len, h, base);
-            c.rect(
-                x + dx - len,
-                cy + h - 1,
-                len + 6,
-                1,
-                mix(base, 0xffcaac, 1, 3),
-            );
-        }
-        c.rect(x - r / 2, y + 6, r, 1, mix(base, 0xffc199, 2, 3));
+        cloud(&mut c, x, y, r);
     }
-    // Successive ridgelines dissolve into the mist.
-    for (level, color) in [(144, 0x8b7186), (161, 0x5d5c7b), (182, 0x393e5e)] {
-        for x in 0..512 {
-            let mut h = level;
-            for s in [34, 12, 5] {
-                let k = x / s;
-                let a = fleck(k, level + s, s);
-                let b = fleck(k + 1, level + s, s);
-                h -= a + (b - a) * (x % s) / s;
-            }
-            c.rect(x, h, 1, 228 - h, color);
-            if fleck(x, level, 23) == 0 {
-                let height = 5 + fleck(x, 14, 21);
-                c.rect(x, h - height, 4, height + 7, color);
-                c.rect(x + 1, h - height - 3, 2, 4, color);
-            }
-        }
+    for (x, y, l) in [
+        (217, 99, 19),
+        (237, 95, 12),
+        (271, 92, 18),
+        (294, 97, 22),
+        (231, 118, 50),
+        (262, 109, 15),
+    ] {
+        c.rect(x, y, l, 1, mix(0x926e91, 0xffb491, y - 88, 33));
     }
+    // The oldest arches have no surviving roadway between them.
+    for (x, y, span, color) in [
+        (34, 118, 56, 0x79577a),
+        (106, 129, 53, 0x83617f),
+        (178, 128, 43, 0x765b7c),
+        (254, 130, 56, 0x92627c),
+        (335, 126, 21, 0x775377),
+        (417, 124, 42, 0x806184),
+    ] {
+        broken_bridge(&mut c, x, y, span, color);
+    }
+    ridge(&mut c, 149, 0x595379, 0x454e75);
+    for (x, y, n) in [
+        (209, 123, 18),
+        (225, 134, 27),
+        (266, 132, 9),
+        (285, 137, 14),
+        (322, 118, 24),
+        (80, 119, 14),
+        (455, 120, 12),
+    ] {
+        tower(&mut c, x, y, n, 4, 0x5b5378);
+    }
+    ridge(&mut c, 177, 0x323b62, 0x2c3c5c);
+    ridge(&mut c, 208, 0x1e2c49, 0x17223c);
+    // Receding silhouettes frame the two nearer floating islands.
     for (x, y, r) in [
-        (102, 109, 16),
-        (223, 111, 6),
-        (280, 105, 5),
-        (332, 77, 7),
-        (422, 102, 13),
+        (82, 118, 12),
+        (123, 105, 17),
+        (216, 114, 4),
+        (286, 102, 5),
+        (334, 77, 4),
+        (428, 96, 14),
     ] {
-        island(&mut c, x, y, r, 0x4a5473);
+        island(&mut c, x, y, r, 0x4a5474);
     }
     ruins(&mut c);
-    for i in 0..8 {
-        let x = 216 + fleck(i, 77, 32);
-        let y = 76 + fleck(i, 51, 15);
-        c.path(&[(x - 2, y), (x, y + 1), (x + 2, y - 1)], 0x374965);
-    }
     c.rgba
 }
 
+fn cloud(c: &mut Canvas, x: i32, y: i32, r: i32) {
+    let base = mix(0x414774, 0xc07492, y - 76, 48);
+    for k in 0..15 {
+        let dx = fleck(x, k, 2 * r) - r;
+        let height = (r - dx.abs()) / 8 + 1;
+        let len = 2 + fleck(k, y, 12);
+        let cy = y - height / 2 + fleck(x + k, y, 4);
+        c.oval(x + dx, cy, len, height, base);
+        if k % 3 == 0 {
+            c.rect(x + dx - len, cy - height, len, 1, mix(base, 0xf4928e, 1, 3));
+        }
+        c.rect(
+            x + dx - len,
+            cy + height / 2,
+            len + 4,
+            1,
+            mix(base, 0xffb692, 1, 4),
+        );
+    }
+    c.rect(x - r / 2, y + 5, r, 1, mix(base, 0xffa491, 1, 3));
+}
+
+fn ridge(c: &mut Canvas, y: i32, top: Rgb, bottom: Rgb) {
+    for x in 0..W as i32 {
+        let mut h = y;
+        for width in [37, 13, 4] {
+            let k = x / width;
+            let a = fleck(k, y + width, width);
+            let b = fleck(k + 1, y + width, width);
+            h -= (a + (b - a) * (x % width) / width) * 2 / 3;
+        }
+        let base = y + fleck(x / 55, y, 8);
+        for v in h..base + 30 {
+            c.dot(x, v, mix(top, bottom, v - h, 30));
+        }
+        if fleck(x, y, 31) == 0 {
+            let ht = 4 + fleck(x, 1, 12);
+            c.rect(x, h - ht, 3, ht + 3, top);
+            c.rect(x + 1, h - ht - 2, 1, 4, top);
+        }
+    }
+}
+
+fn broken_bridge(c: &mut Canvas, x: i32, y: i32, span: i32, rock: Rgb) {
+    for i in 0..span {
+        let d = (i % 16 - 8).abs();
+        let h = if d >= 7 {
+            21 + fleck(i / 16, x, 5)
+        } else {
+            10 - (49 - d * d).isqrt()
+        };
+        let v = y + if i > span - 7 { fleck(i, 2, 4) } else { 0 };
+        c.rect(x + i, v, 1, h, rock);
+        c.dot(x + i, v, mix(rock, 0xa4c8b2, 1, 4));
+    }
+}
+fn tower(c: &mut Canvas, x: i32, y: i32, height: i32, width: i32, rock: Rgb) {
+    c.rect(x, y - height, width, height + 2, rock);
+    c.rect(x - 1, y - height, width + 2, 2, rock);
+    c.rect(x, y - height + 2, 1, height - 1, mix(rock, 0xa47985, 1, 4));
+    c.rect(
+        x - 2,
+        y - height - 1,
+        width + 4,
+        1,
+        mix(rock, 0x91a390, 1, 3),
+    );
+    c.rect(x + 2, y - height + 4, 1, 4, mix(rock, 0xeeac8c, 2, 3));
+}
 fn island(c: &mut Canvas, x: i32, y: i32, r: i32, rock: Rgb) {
     for i in -r..=r {
         let u = x + i;
@@ -123,7 +211,7 @@ fn island(c: &mut Canvas, x: i32, y: i32, r: i32, rock: Rgb) {
         if fleck(u, y, 7) == 0 {
             c.rect(u, top + h + 3, 1, 2, rock);
         }
-        if fleck(u, 24, 4) == 0 {
+        if fleck(u, 24, 5) == 0 {
             c.rect(u, top - 3, 1, 3, shade);
             c.oval(u, top - 3, 2, 1, shade);
         }
@@ -131,78 +219,64 @@ fn island(c: &mut Canvas, x: i32, y: i32, r: i32, rock: Rgb) {
 }
 
 fn ruins(c: &mut Canvas) {
-    let rock = 0x293854;
-    // The broken aqueduct, with its last uninterrupted curtain of water.
-    for (x, h, w) in [(171, 8, 6), (181, 23, 8), (191, 14, 4), (203, 18, 4)] {
-        c.rect(x, 110 - h, w, h + 2, rock);
-        c.rect(x, 110 - h, 1, h, 0x50627b);
-        c.rect(x, 108 - h, w - 2, 2, rock);
-        c.rect(x + 2, 115 - h, 1, 4, 0xd79789);
-    }
-    for d in 0i32..=10 {
-        let h = 9 - (25 - (d - 5) * (d - 5)).isqrt();
-        c.rect(193 + d, 92, 1, h, rock);
-    }
-    c.rect(180, 87, 11, 3, rock);
-    c.rect(183, 78, 1, 9, rock);
-    island(c, 189, 110, 22, rock);
-
-    // The leaning lighthouse. Its magic still works, though the island's split.
-    for j in 0..38 {
-        let u = 311 + j / 5;
-        let w = match j {
-            0..=5 => 6,
-            6..=27 => 5,
-            28..=34 => 7,
-            _ => 9,
+    let rock = 0x233553;
+    // Left observatory: an arch intact between two broken roofs.
+    tower(c, 170, 111, 9, 5, rock);
+    tower(c, 181, 111, 31, 6, rock);
+    tower(c, 192, 111, 20, 5, rock);
+    tower(c, 209, 111, 18, 5, rock);
+    broken_bridge(c, 193, 93, 20, rock);
+    c.rect(186, 86, 10, 2, rock);
+    c.rect(184, 78, 1, 5, 0x213044);
+    island(c, 190, 111, 27, rock);
+    // The far pump leans away from the break.
+    for v in 0..32 {
+        let u = 312 + v / 5;
+        let w = match v {
+            0..=4 => 7,
+            5..=22 => 5,
+            23..=28 => 7,
+            _ => 8,
         };
-        c.rect(u - w, 79 + j, w * 2, 1, rock);
-        c.rect(u - w, 79 + j, 2, 1, 0x405572);
-        if j % 14 == 0 {
-            c.rect(u - w - 1, 79 + j, w * 2 + 2, 2, 0x39455f);
-        }
-        if (5..=13).contains(&j) {
-            c.dot(u, 79 + j, 0x84c6bf);
+        c.rect(u - w, 84 + v, w * 2, 1, rock);
+        c.rect(u - w, 84 + v, 2, 1, 0x38516e);
+        if v % 13 == 0 {
+            c.rect(u - w - 1, 84 + v, w * 2 + 3, 2, 0x39455f);
         }
     }
-    c.rect(310, 73, 2, 6, rock);
-    c.glow(311, 74, 8, 0x92fff1, 83);
-    c.glint(311, 74, 1, 0xe9ffdd);
-    c.rect(296, 108, 5, 12, rock);
-    c.rect(297, 100, 2, 12, rock);
-    island(c, 313, 117, 23, rock);
-    island(c, 338, 102, 7, rock);
-    // A chain of hanging roots.
+    tower(c, 299, 115, 15, 5, rock);
+    tower(c, 327, 115, 18, 5, rock);
+    tower(c, 347, 109, 18, 4, rock);
+    island(c, 314, 116, 23, rock);
+    island(c, 345, 110, 11, rock);
     for j in 0..35 {
-        c.dot(300 + j, 115 - j / 3 + j * (34 - j) / 22, rock);
+        c.dot(306 + j, 114 - j / 6 + j * (34 - j) / 30, rock);
     }
-
     for (x, y, h) in [
-        (45, 137, 18),
-        (59, 137, 9),
-        (86, 150, 6),
-        (436, 133, 25),
-        (445, 133, 31),
-        (452, 133, 12),
+        (51, 136, 18),
+        (62, 136, 10),
+        (86, 151, 6),
+        (438, 137, 24),
+        (449, 137, 33),
+        (454, 138, 12),
     ] {
-        c.rect(x, y - h, 5, h + 5, rock);
-        c.rect(x + 1, y - h - 4, 2, 7, rock);
-        c.rect(x - 1, y - h + 3, 7, 1, 0x405572);
-        c.rect(x + 2, y - h + 7, 1, 4, 0xd29983);
+        tower(c, x, y, h, 5, rock);
     }
-    island(c, 52, 137, 19, rock);
-    island(c, 89, 150, 10, rock);
-    island(c, 446, 133, 20, rock);
-    for x in [177, 178, 180, 181, 325, 327, 459, 460] {
-        let y = if x < 250 {
-            110
-        } else if x < 400 {
-            117
-        } else {
-            133
-        };
-        for j in 0..48 {
-            c.tint(x, y + j, 0x97edeb, 141 - 3 * j + fleck(x, j, 30));
+    island(c, 54, 137, 22, rock);
+    island(c, 89, 151, 10, rock);
+    island(c, 447, 138, 21, rock);
+    for (x, y) in [
+        (178, 111),
+        (179, 111),
+        (181, 111),
+        (203, 111),
+        (322, 116),
+        (323, 116),
+        (342, 110),
+        (455, 138),
+    ] {
+        for j in 0..43 {
+            c.tint(x, y + j, 0x96d3dd, (114 - 3 * j + fleck(x, j, 30)).max(0));
         }
     }
 }

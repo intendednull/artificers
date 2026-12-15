@@ -4,8 +4,8 @@
 on fire, or tunnel through the floor to escape your own chain reaction.
 
 Choose a display name or keep the guest name, then enter the Artificer Lab.
-Open the **Runic Simulator** in the center to find **Quick Duel**, practice,
-create a room or join friends. **Lab options** lives inside the Simulator.
+Follow the tree’s glowing sap to the **Runic Simulator** for **Quick Duel** or Practice.
+You can also create a room or join friends. **Lab options** lives inside the Simulator.
 Pressing **Esc** also opens it.
 Walk up to the **Runic Anvil** and press **E**, or tap it from across the room. Combine
 runes into a book of seven spells. Try swapping two runes to see what fires first.

@@ -9,15 +9,39 @@ const PATINA: Rgb = 0x366267;
 pub fn architecture() -> Vec<u8> {
     let mut c = Canvas::scene();
     masonry(&mut c, 0, 288);
-    for (x, r, spring) in [(76, 47, 109), (436, 47, 109), (256, 102, 131)] {
+    for (x, r, spring) in [(76, 53, 104), (436, 53, 104), (256, 106, 135)] {
         window(&mut c, x, r, spring);
     }
-    for (x, y, r) in [(72, 21, 29), (422, 21, 38), (476, 23, 20)] {
+    for (x, y, r) in [(99, 36, 24), (113, 59, 14), (415, 18, 33), (469, 19, 18)] {
         gear(&mut c, x, y, r);
     }
-    for x in [18, 139, 373, 494] {
+    for x in [18, 373, 494] {
         pillar(&mut c, x);
     }
+    for (x, y, end, height, sag) in [(15, 44, 124, 47, 29), (380, 32, 500, 45, 28)] {
+        for i in 0..=end - x {
+            let n = end - x;
+            let v = y + i * (height - y) / n + 4 * sag * i * (n - i) / (n * n);
+            c.rect(x + i, v, 1, 3, INK);
+            c.dot(x + i, v, if i % 6 == 0 { 0x8d6248 } else { 0x473545 });
+        }
+    }
+    for (x, y, n) in [
+        (24, 53, 21),
+        (385, 53, 28),
+        (474, 141, 31),
+        (44, 169, 12),
+        (452, 63, 13),
+    ] {
+        ivy(&mut c, x, y, n);
+    }
+    workshop(&mut c);
+    range::back(&mut c);
+    canopy::roof(&mut c);
+    canopy::ledges(&mut c);
+    canopy::desk(&mut c);
+    // Heartwood is rooted over the masonry and under the hanging lights.
+    heartwood::draw(&mut c);
     // A dormant focusing lens above the central window.
     c.jewel(256, 21, 13, INK);
     c.jewel(256, 21, 11, 0x815446);
@@ -26,48 +50,21 @@ pub fn architecture() -> Vec<u8> {
     c.jewel(256, 21, 6, MORTAR);
     c.jewel(256, 21, 3, 0x398786);
     c.rect(256, 18, 1, 7, 0x63aeb4);
-    for (x, y, end, height, sag) in [
-        (0, 27, 139, 47, 19),
-        (4, 32, 141, 32, 44),
-        (140, 37, 202, 25, 19),
-        (308, 33, 379, 21, 36),
-        (374, 37, 509, 18, 33),
-        (376, 22, 512, 61, 38),
+    for (x, y, start) in [
+        (30, 104, 65),
+        (105, 98, 65),
+        (169, 77, 48),
+        (345, 87, 68),
+        (402, 107, 49),
+        (484, 119, 53),
     ] {
-        for i in 0..=end - x {
-            let n = end - x;
-            let v = y + i * (height - y) / n + 4 * sag * i * (n - i) / (n * n);
-            c.rect(x + i, v, 1, 3, INK);
-            c.dot(x + i, v, if i % 6 == 0 { 0x8d6248 } else { 0x473545 });
-        }
+        lantern(&mut c, x, y, start);
     }
-    for (x, y) in [
-        (30, 102),
-        (105, 96),
-        (169, 76),
-        (346, 85),
-        (401, 108),
-        (485, 125),
-    ] {
-        lantern(&mut c, x, y);
-    }
-    for (x, y, n) in [
-        (24, 48, 48),
-        (46, 55, 22),
-        (153, 71, 46),
-        (159, 67, 19),
-        (303, 29, 31),
-        (379, 51, 43),
-        (456, 60, 14),
-        (466, 59, 32),
-        (482, 71, 34),
-        (36, 144, 27),
-        (474, 145, 34),
-    ] {
-        ivy(&mut c, x, y, n);
-    }
-    workshop(&mut c);
-    range::back(&mut c);
+    c.glow(101, 201, 12, 0xf68237, 59);
+    c.rect(100, 204, 3, 7, 0xa87554);
+    c.rect(100, 204, 1, 7, 0xe9ba73);
+    c.oval(101, 201, 1, 2, 0xfc9c4a);
+    c.rect(101, 201, 1, 2, 0xffeda6);
     c.rgba
 }
 
@@ -115,6 +112,7 @@ pub fn foundation() -> Vec<u8> {
         c.jewel(x, 250, 2, 0x82503f);
         c.dot(x, 249, BRASS);
     }
+    canopy::paving(&mut c);
     c.rgba[..236 * W * 4].fill(0);
     for y in 236..254 {
         let start = (y * W + 420) * 4;
@@ -149,9 +147,9 @@ fn masonry(c: &mut Canvas, start: i32, end: i32) {
 }
 
 fn window(c: &mut Canvas, x: i32, r: i32, spring: i32) {
-    let large = r > 50;
+    let large = r > 80;
     let width = if large { 23 } else { 14 };
-    let sill = if large { 201 } else { 189 };
+    let sill = 201;
     let outer = r + width;
     // Stepped inner bevels and wedge-shaped arch stones.
     for y in (spring - outer).max(0)..sill {
@@ -190,15 +188,18 @@ fn window(c: &mut Canvas, x: i32, r: i32, spring: i32) {
             }
         }
     }
-    if !large {
-        for dir in [-1, 1] {
-            let u = x + dir * 20;
-            c.rect(u - 1, spring - 22, 3, sill - spring + 22, 0x2a3049);
-            c.rect(u + dir, spring - 22, 1, sill - spring + 22, 0x666578);
-            c.line(u, spring - 22, x + dir * 31, spring - 34, 0x30354a);
-            c.line(u, spring - 22, x, spring - 36, 0x30354a);
-            c.jewel(u, spring - 22, 3, BASALT);
-            c.jewel(u, spring - 22, 1, 0xc09766);
+    // The outer edge of each arch has dropped stones, filled joints
+    // and old patches where only the inner brick ring is intact.
+    for (i, v) in [(12, 32), (36, 47), (4, 21), (22, 8)] {
+        let px = x + r - i;
+        let py = spring - v;
+        for q in 0..8 {
+            let u = px + q;
+            let y = py - q + fleck(q, i, 2);
+            if c.rgba[((y * c.w + u) * 4 + 3) as usize] > 230 {
+                c.dot(u, y, INK);
+                c.dot(u, y + 1, 0x4c4150);
+            }
         }
     }
     // Bronze handrail on the gallery looking out over the chasm.
@@ -239,10 +240,29 @@ fn pillar(c: &mut Canvas, x: i32) {
         c.jewel(x, y + 3, 2, COPPER);
         c.dot(x, y + 2, BRASS);
     }
+    for y in [6, 62, 90, 135, 158, 172, 215] {
+        c.rect(x - 8, y, 17, 1, MORTAR);
+        c.rect(x - 7, y + 1, 11, 1, 0x3b3745);
+        let side = if y % 3 == 0 { 1 } else { -1 };
+        c.path(
+            &[
+                (x + 3 * side, y),
+                (x, y + 3),
+                (x + side, y + 5),
+                (x - 2 * side, y + 8),
+            ],
+            0x151927,
+        );
+        if y < 125 {
+            continue;
+        }
+        c.rect(x - 8, y + 4, 3, 1, 0x413b48);
+        c.rect(x + 6, y - 2, 2, 1, 0x37384a);
+    }
     // Faded red pennants with a woven eye device.
-    let y = if (40..=470).contains(&x) { 45 } else { 39 };
+    let y = if (40..=470).contains(&x) { 36 } else { 41 };
     for i in -8i32..=8 {
-        let h = 53 - i.abs() + fleck(i, x, 3);
+        let h = 53 - i.abs() + fleck(i, x, 5);
         c.rect(
             x + i,
             y,
@@ -271,15 +291,16 @@ fn gear(c: &mut Canvas, x: i32, y: i32, r: i32) {
             let d = (u * u + v * v).isqrt();
             let spoke = u.abs().min(v.abs()).min((u.abs() - v.abs()).abs());
             let tooth = (u.abs().min(v.abs()) * r / d.max(1)) % 8 < 4;
-            if d < r - 3 && (spoke <= 1 || d < 7 || d > r - 10) || d < r && tooth && d > r - 6 {
+            if d < r - 2 && (spoke <= 1 || d <= 4 || d > r - 6) || d < r && tooth && d > r - 5 {
                 c.dot(
                     x + u,
                     y + v,
                     match d {
-                        4 => 0x81503f,
-                        k if k == r - 6 => 0x674340,
-                        k if k == r - 9 => INK,
-                        _ => 0x362937,
+                        4 => 0x85553e,
+                        k if k == r - 5 => 0x85543b,
+                        k if k == r - 3 => 0x382733,
+                        _ if u + v < 0 => 0x5e4039,
+                        _ => 0x3d2d38,
                     },
                 );
             }
@@ -287,9 +308,12 @@ fn gear(c: &mut Canvas, x: i32, y: i32, r: i32) {
     }
 }
 
-fn lantern(c: &mut Canvas, x: i32, y: i32) {
-    c.rect(x, 0, 1, y, INK);
-    for j in (0..y - 4).step_by(5) {
+fn lantern(c: &mut Canvas, x: i32, y: i32, start: i32) {
+    c.oval(x, start, 2, 3, INK);
+    c.oval(x, start, 1, 2, COPPER);
+    c.dot(x, start, INK);
+    c.rect(x, start, 1, y - start, INK);
+    for j in (start..y - 4).step_by(5) {
         c.rect(x - 1, j, 3, 3, INK);
         c.rect(x - 1, j, 1, 2, 0x795140);
     }
@@ -336,30 +360,7 @@ fn workshop(c: &mut Canvas) {
             c.tint(x, y, 0x101122, (y - 122).min(66));
         }
     }
-    // Two descending copper steam lines feed the forge's pressure gauge.
-    for j in [0, 5] {
-        for (offset, color) in [(0, INK), (1, 0x875442), (2, 0x5a3438), (3, INK)] {
-            let u = 149 - j + offset;
-            let v = 170 + j - offset;
-            c.path(
-                &[
-                    (u, 124),
-                    (u, v - 4),
-                    (u + 4, v),
-                    (163 + j, v),
-                    (171 + j, v + 8),
-                    (171 + j, 221),
-                    (167 + j, 225),
-                    (149, 225),
-                ],
-                color,
-            );
-        }
-    }
-    for y in [132, 161] {
-        c.rect(143, y, 11, 3, INK);
-        c.rect(143, y, 11, 1, 0x996140);
-    }
+    // The gauge sits below the living conduit, in its original housing.
     for (r, color) in [(7, INK), (6, 0x75483b), (5, 0x36293a), (4, 0xc08959)] {
         c.oval(173, 193, r, r, color);
     }
@@ -409,12 +410,7 @@ fn workshop(c: &mut Canvas) {
         }
     }
     // Retorts and wax tapers throw small pools of light onto the desks.
-    for (x, y, k) in [
-        (95, 199, 0x774987),
-        (179, 211, 0x286d78),
-        (322, 203, 0x5f4760),
-        (417, 211, 0x385e50),
-    ] {
+    for (x, y, k) in [(179, 211, 0x286d78), (322, 203, 0x5f4760)] {
         c.rect(x - 2, y - 13, 5, 8, INK);
         c.oval(x, y - 5, 5, 5, INK);
         c.rect(x - 1, y - 13, 3, 7, 0x3d4655);
@@ -423,21 +419,14 @@ fn workshop(c: &mut Canvas) {
         c.rect(x - 2, y - 7, 1, 2, 0x9db1ab);
         c.rect(x - 2, y - 6, 5, 1, mix(k, ICE, 1, 3));
     }
-    for (x, y) in [
-        (14, 144),
-        (101, 211),
-        (190, 207),
-        (334, 211),
-        (407, 199),
-        (487, 144),
-    ] {
+    for (x, y) in [(14, 144), (334, 211), (487, 144)] {
         c.glow(x, y - 8, 19, 0xf68237, 58);
         c.rect(x - 1, y - 7, 3, 7, 0x9e7256);
         c.rect(x - 1, y - 7, 1, 7, 0xe6b16a);
         c.oval(x, y - 10, 1, 2, 0xf88c35);
         c.rect(x, y - 10, 1, 2, 0xffefa2);
     }
-    for i in 0..99 {
+    for i in 0..6 {
         let x = fleck(i, 917, 512);
         let y = 64 + fleck(i, 566, 162);
         let color = if i % 3 == 0 { GOLD } else { CYAN };

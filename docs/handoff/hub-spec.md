@@ -85,6 +85,18 @@ It includes Profile, Settings, mute, Reset Lab and station shortcuts. Landscape 
 keep station targets at least 56 × 56 CSS pixels. Touch painting in the World Canvas
 and Wardrobe still starts with a preview.
 
+### The reclaimed observatory
+
+An old tree has grown around an exposed gear in the left pillar. Amber sap runs
+through the surviving pipe fittings to the Simulator. Keep its center open against
+the sky. One bracket fungus and two small olive buttons grow on the trunk. A pair
+of pale caps grows on the opposite pillar. Fine, dim gold mycelium follows the
+cracks below both patches and the roots of the instruments. Keep the player,
+active objects and target distinct from the architecture. The rooted stations
+animate at their original anchors and the sand remains part of the simulation.
+The gallery is sheltered from the rain. Arena weather settings still apply in
+Practice and matches.
+
 ### 2.3 Audio
 
 The Lab plays `menu`; opening Crafting, Customize or Worlds crossfades (1.2 s) to `crafting`;
