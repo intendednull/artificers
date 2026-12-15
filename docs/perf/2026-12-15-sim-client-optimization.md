@@ -130,6 +130,8 @@ the tools for those, and the new tools cover the sim and client CPU copies they 
   net wasm32 clippy, 851/851 headless nextest, doctests, net wss tests, 58/58 harness join_e2e,
   289/289 native client tests, trunk wasm build, P2P two-tab browser proof (`all green`),
   INV-2 seeds 1/7/42 and all three golden replays identical native vs wasm32-wasip1.
+- `node scripts/ui-walk.mjs` on the CI-built dist: all 10 suites passed, UI-2 coverage 655/655
+  visible and 516/516 actionable, UI-8 layout findings 0, UI-10 console errors 0.
 - Golden replays verified unchanged (`artificers-cli replay verify tests/replays/*.json` in CI).
 - All 42 benchmark cells: baseline vs candidate and native vs wasm final hashes identical.
 - Client `pack_matches_cell_to_bytes_layout` test covers full/partial rects.
