@@ -64,7 +64,9 @@ Branch: `perf/deepseek-sim` (PR #2, not merged). Last updated 2026-12-15.
    Sprite ab vs phase-2 baseline: paint −13.6%, dig −5.3%, runes −2.1% (6 runs/side).
    Rejected: ca_scan incremental-index loops (+10.7% flood Ir), update Air-first reorder (+0.1%),
    conduct rewrite (neutral).
-3. Next: full CI + ui-walk on final code, commit/push/update PR #2, tear down Fly, final report.
+3. Committed `62b4e4a`. Full CI + ui-walk green on fresh Fly Sprite (`perf-gate4`), all
+   golden replays/INV-2 identical, ui-walk 10 suites + P0B/UI-2/UI-8/UI-10 green.
+   Next: push, update PR #2, tear down Fly, final report.
 
 ## Current tooling notes / gotchas
 - Fly: `--json` must come before `--` on `compute exec`; long shell loops work via `compute exec`
