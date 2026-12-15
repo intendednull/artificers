@@ -11,6 +11,11 @@ use net::{
     SessionConfig, SessionEvent, SessionState, Transport, TransportEvent, TransportKind,
 };
 use proto::testkit::{FakeRules, FakeSim, Gen};
+use proto::{
+    BlobHash, ClientMsg, ConnId, Frames, LockstepSim, LogEntry, MatchConfig, MatchMode, MatchStart,
+    RoomCore, SeatId, SeatStart, ServerMsg, TeamId, TickInput, TombstoneMask, decode_client,
+    encode,
+};
 use proto::{ErrorCode, LevelAck, LobbyOp, Role, RoomCode, RoomConfig, RoomKind, RoomPhase};
 
 /// A transport whose connection can be cut from outside (a dropped socket).
@@ -700,4 +705,473 @@ fn initial_join_gives_up_promptly_when_unreachable() {
         "initial join took too long to give up: {now} ms"
     );
     assert!(!events.contains(&SessionEvent::Reconnecting), "{events:?}");
+}
+
+#[test]
+fn production_open_room_waits_for_a_late_second_vote_before_admitting_the_guest() {
+    let mut w = World::new();
+    w.join("Host", Role::Player);
+    w.join("Peer", Role::Player);
+    w.steps(4);
+    w.s(0)
+        .lobby_op(LobbyOp::SetConfig(MatchConfig {
+            mode: MatchMode::Sandbox,
+            ..MatchConfig::duel()
+        }))
+        .unwrap();
+    w.lobby_ready();
+    w.s(0).start_open_session().unwrap();
+    w.steps(1950); // 31.2 s, beyond the production fast-forward limit
+    assert!(w.s(0).lockstep().unwrap().sim().tick_count() > proto::FAST_FORWARD_LOG_TICKS);
+    let guest = w.join("Late", Role::Player);
+    w.steps(3);
+    let target = w
+        .events(guest)
+        .iter()
+        .find_map(|e| match e {
+            SessionEvent::SnapshotPending { target_tick, .. } => Some(*target_tick),
+            _ => None,
+        })
+        .unwrap();
+
+    // The second voter stays connected, but lags the checkpoint by several frames.
+    let slow = w.clients.remove(1);
+    w.steps(130);
+    assert!(w.s(0).lockstep().unwrap().sim().tick_count() > target);
+    assert!(w.s(1).is_awaiting_snapshot());
+    assert!(w.s(1).lockstep().is_none());
+    assert!(w.s(1).enter_seat(open_player(2), None).is_err());
+    assert!(w.s(1).upload_blob(vec![1]).is_err());
+    assert!(!w.events(1).iter().any(|e| matches!(
+        e,
+        SessionEvent::Started | SessionEvent::SnapshotRestored { .. }
+    )));
+
+    w.clients.insert(1, slow);
+    w.steps(20);
+    assert!(w.events(guest).contains(&SessionEvent::SnapshotRestored {
+        epoch: 1,
+        tick: target
+    }));
+    assert!(!w.s(guest).is_awaiting_snapshot());
+    w.s(guest).enter_seat(open_player(2), None).unwrap();
+    w.steps(180);
+    assert_eq!(w.s(guest).owned_seats(), vec![SeatId(2)]);
+    let last = |i: usize| {
+        *w.clients[i]
+            .0
+            .lockstep()
+            .unwrap()
+            .live_hash_trail()
+            .last()
+            .unwrap()
+    };
+    assert!(last(0).tick > target);
+    assert_eq!(last(0), last(guest));
+    assert_eq!(last(0), last(1));
+    assert!(w.host.room().desyncs().is_empty());
+}
+
+fn open_player(team: u8) -> SeatStart {
+    SeatStart {
+        team: TeamId(team),
+        artificers: 1,
+        spellbook: proto::testkit::default_spellbook("Book"),
+        tombstone: TombstoneMask::SOLID,
+        skin: None,
+    }
+}
+
+/// Scripted relay-side frames for hostile or interrupted transfers. Inspect only
+/// gameplay messages, never record a Hello or its resume token.
+struct SnapshotEndpoint {
+    server: Rc<RefCell<Option<Loopback>>>,
+    session: Session<Loopback, FakeSim, FakeFactory>,
+    start: MatchStart,
+}
+
+impl SnapshotEndpoint {
+    fn new(owners: u8, donor: bool) -> Self {
+        let server = Rc::new(RefCell::new(None));
+        let connection = server.clone();
+        let cfg = SessionConfig::new(
+            RoomCode(ROOM.into()),
+            "Tester",
+            Role::Player,
+            7,
+            TransportKind::Relay,
+        );
+        let session = Session::new(
+            cfg,
+            Box::new(move || {
+                let (a, b) = Loopback::pair();
+                *connection.borrow_mut() = Some(b);
+                a
+            }),
+            FakeFactory::default(),
+        );
+        let start = MatchStart {
+            seed: 6,
+            config: MatchConfig {
+                mode: MatchMode::Sandbox,
+                ..MatchConfig::duel()
+            },
+            level: BlobHash::of(&[1]),
+            seats: (0..owners).map(open_player).collect(),
+        };
+        let mut s = Self {
+            server,
+            session,
+            start,
+        };
+        s.session.pump(0);
+        s.welcome(donor);
+        s.session.pump(1);
+        s.drain();
+        s
+    }
+
+    fn welcome(&self, donor: bool) {
+        let cfg = RoomConfig::new(RoomCode(ROOM.into()), RoomKind::Relay);
+        let mut lobby = RoomCore::new_open_session(cfg, self.start.clone(), vec![], 0).lobby();
+        for (i, seat) in lobby.seats.iter_mut().enumerate() {
+            seat.owner = Some(ConnId(i as u16 + 1));
+        }
+        self.send(ServerMsg::Welcome {
+            conn: ConnId(if donor { 1 } else { 9 }),
+            seat: donor.then_some(SeatId(0)),
+            token: None,
+            lobby,
+            log_from: 0,
+        });
+        self.send(ServerMsg::Blob {
+            hash: self.start.level,
+            offset: 0,
+            bytes: vec![1],
+        });
+        if donor && self.session.lockstep().is_none() {
+            self.send(ServerMsg::Log {
+                seq: 0,
+                entry: LogEntry::OpenStart {
+                    epoch: 1,
+                    start: self.start.clone(),
+                },
+            });
+        } else if !donor {
+            self.send(ServerMsg::SnapshotPending {
+                epoch: 1,
+                target_tick: 120,
+            });
+        }
+    }
+
+    fn send(&self, msg: ServerMsg) {
+        self.server
+            .borrow_mut()
+            .as_mut()
+            .unwrap()
+            .send(&encode(&msg))
+            .unwrap();
+    }
+
+    fn drain(&mut self) -> Vec<ClientMsg> {
+        let mut messages = vec![];
+        let mut server = self.server.borrow_mut();
+        let wire = server.as_mut().unwrap();
+        while let Some(ev) = wire.poll() {
+            if let TransportEvent::Message(bytes) = ev {
+                match decode_client(&bytes).unwrap() {
+                    ClientMsg::Hello { .. } | ClientMsg::Ping => {}
+                    msg => messages.push(msg),
+                }
+            }
+        }
+        messages
+    }
+
+    fn bundle(&self, seq: u32, first_tick: u32) {
+        self.send(ServerMsg::Log {
+            seq,
+            entry: LogEntry::Bundle {
+                first_tick,
+                ctl: vec![],
+                inputs: vec![Frames::encode(&[TickInput::default(); 2])],
+            },
+        });
+    }
+
+    fn capture(&mut self) -> Vec<ClientMsg> {
+        self.send(ServerMsg::SnapshotWanted {
+            transfer_id: 1,
+            tick: 120,
+        });
+        for i in 0..60 {
+            self.bundle(i + 1, i * 2);
+        }
+        self.session.pump(2_000);
+        assert_eq!(
+            self.session
+                .lockstep_mut()
+                .unwrap()
+                .advance(120, &mut vec![]),
+            120
+        );
+        self.session.flush();
+        self.drain()
+    }
+
+    fn serve(&self, id: u32, with_hash: bool, poison: bool) {
+        let mut world = FakeSim::from_start(&self.start, FakeRules::default());
+        world.enable_open_sandbox();
+        for _ in 0..120 {
+            world.tick_multi(&[], &mut vec![]);
+        }
+        let agreed = world.state_hash();
+        if poison {
+            world.poison(1);
+        }
+        let bytes = world.snapshot();
+        assert!(FakeSim::restore(&bytes).is_ok());
+        self.send(ServerMsg::SnapshotBegin {
+            transfer_id: id,
+            epoch: 1,
+            tick: 120,
+            tail_from_seq: 61,
+            total_len: bytes.len() as u32,
+            hash: BlobHash::of(&bytes),
+            state_hash: with_hash.then_some(agreed),
+        });
+        self.send(ServerMsg::SnapshotChunk {
+            transfer_id: id,
+            offset: 0,
+            bytes,
+        });
+    }
+}
+
+#[test]
+fn open_donor_sends_the_vote_first_and_waits_only_when_a_second_owner_exists() {
+    let mut single = SnapshotEndpoint::new(1, true);
+    assert!(matches!(
+        single.capture().as_slice(),
+        [
+            ClientMsg::LiveHash(_),
+            ClientMsg::SnapshotBegin { tick: 120, .. },
+            ClientMsg::SnapshotChunk { .. }
+        ]
+    ));
+    let mut pair = SnapshotEndpoint::new(2, true);
+    assert!(matches!(
+        pair.capture().as_slice(),
+        [ClientMsg::LiveHash(_)]
+    ));
+    // The release is late. The donor must use its capture at 120, not the current world.
+    pair.bundle(61, 120);
+    pair.session.pump(2_034);
+    pair.session.lockstep_mut().unwrap().advance(2, &mut vec![]);
+    pair.send(ServerMsg::SnapshotWanted {
+        transfer_id: 1,
+        tick: 120,
+    });
+    pair.session.pump(2_045);
+    let out = pair.drain();
+    let [
+        ClientMsg::SnapshotBegin {
+            transfer_id: 1,
+            tick: 120,
+            ..
+        },
+        ClientMsg::SnapshotChunk { bytes, .. },
+    ] = out.as_slice()
+    else {
+        panic!("missing approved upload")
+    };
+    assert_eq!(FakeSim::restore(bytes).unwrap().tick_count(), 120);
+    pair.send(ServerMsg::SnapshotWanted {
+        transfer_id: 1,
+        tick: 120,
+    });
+    pair.session.pump(2_046);
+    assert!(pair.drain().is_empty(), "late approval must not retransmit");
+}
+
+#[test]
+fn unapproved_or_expired_open_capture_is_not_uploaded_after_cancel_drop_or_reset() {
+    for scenario in ["cancel", "drop", "reset", "expired"] {
+        let mut peer = SnapshotEndpoint::new(2, true);
+        assert!(matches!(
+            peer.capture().as_slice(),
+            [ClientMsg::LiveHash(_)]
+        ));
+        match scenario {
+            "cancel" => peer.send(ServerMsg::SnapshotAbort { transfer_id: 1 }),
+            "drop" => {
+                peer.server.borrow_mut().as_mut().unwrap().close();
+                peer.session.pump(2_001);
+                peer.session.pump(2_002);
+                peer.welcome(true);
+            }
+            "reset" => peer.send(ServerMsg::Log {
+                seq: 61,
+                entry: LogEntry::OpenStart {
+                    epoch: 2,
+                    start: peer.start.clone(),
+                },
+            }),
+            "expired" => {
+                // A pre-gate relay cannot approve this capture. Keep the link
+                // alive long enough to exercise the donor's own memory bound.
+                peer.send(ServerMsg::Pong);
+                peer.session.pump(7_000);
+                peer.send(ServerMsg::Pong);
+                peer.session.pump(11_001);
+            }
+            _ => unreachable!(),
+        }
+        let now = if scenario == "expired" { 11_002 } else { 2_003 };
+        peer.session.pump(now);
+        peer.send(ServerMsg::SnapshotWanted {
+            transfer_id: 1,
+            tick: 120,
+        });
+        peer.session.pump(now + 1);
+        assert!(
+            !peer.drain().iter().any(|msg| matches!(
+                msg,
+                ClientMsg::SnapshotBegin { .. } | ClientMsg::SnapshotChunk { .. }
+            )),
+            "{scenario}"
+        );
+        assert!(
+            peer.session
+                .lockstep_mut()
+                .unwrap()
+                .take_ready_donation()
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn open_guest_requires_agreement_and_an_aligned_first_tail_before_ready() {
+    for scenario in ["no_hash", "changed_state", "tick_gap", "seq_gap", "timeout"] {
+        let mut peer = SnapshotEndpoint::new(2, false);
+        peer.serve(1, scenario != "no_hash", scenario == "changed_state");
+        peer.session.pump(50);
+        assert!(peer.session.is_awaiting_snapshot());
+        assert!(peer.session.lockstep().is_none());
+        assert!(peer.session.enter_seat(open_player(2), None).is_err());
+        assert!(peer.session.upload_blob(vec![4]).is_err());
+        match scenario {
+            "tick_gap" => peer.bundle(61, 122),
+            "seq_gap" => peer.bundle(62, 120),
+            "timeout" => {}
+            _ => peer.bundle(61, 120), // a tail following a bad snapshot is ignored
+        }
+        let now = if scenario == "timeout" { 3_051 } else { 51 };
+        peer.session.pump(now);
+        assert_eq!(
+            peer.drain(),
+            [ClientMsg::SnapshotReject { transfer_id: 1 }],
+            "{scenario}"
+        );
+        assert!(peer.session.lockstep().is_none());
+        let events = peer.session.drain_events();
+        assert!(!events.iter().any(|e| matches!(
+            e,
+            SessionEvent::Started | SessionEvent::SnapshotRestored { .. }
+        )));
+        assert!(events.contains(&SessionEvent::SnapshotRejected { transfer_id: 1 }));
+
+        // A new valid transfer after rejection starts exactly once.
+        peer.serve(2, true, false);
+        peer.bundle(61, 120);
+        peer.session.pump(now + 1);
+        assert!(!peer.session.is_awaiting_snapshot());
+        let ls = peer.session.lockstep_mut().unwrap();
+        assert_eq!(ls.sim().tick_count(), 120);
+        assert_eq!(ls.advance(2, &mut vec![]), 2);
+        assert_eq!(ls.sim().tick_count(), 122);
+        let events = peer.session.drain_events();
+        assert!(events.contains(&SessionEvent::SnapshotRestored {
+            epoch: 1,
+            tick: 120
+        }));
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| **e == SessionEvent::Started)
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn reconnect_drops_only_partial_open_blobs_and_keeps_verified_artwork() {
+    let mut peer = SnapshotEndpoint::new(2, true);
+    let bytes = vec![1, 2, 3, 4, 5];
+    let hash = BlobHash::of(&bytes);
+    peer.send(ServerMsg::Blob {
+        hash,
+        offset: 0,
+        bytes: bytes[..3].to_vec(),
+    });
+    peer.session.pump(8);
+    assert!(peer.session.blobs().get(hash).is_none());
+    peer.server.borrow_mut().as_mut().unwrap().close();
+    peer.session.pump(10);
+    peer.session.pump(11);
+    assert_eq!(
+        peer.session.blobs().get(peer.start.level),
+        Some([1u8].as_slice())
+    );
+    peer.welcome(true);
+    peer.send(ServerMsg::Blob {
+        hash,
+        offset: 0,
+        bytes: bytes.clone(),
+    });
+    peer.session.pump(12);
+    assert_eq!(peer.session.blobs().get(hash), Some(bytes.as_slice()));
+}
+
+#[test]
+fn waiting_capture_releases_if_the_other_voter_steps_out_and_still_checks_late_owners() {
+    let mut donor = SnapshotEndpoint::new(2, true);
+    assert!(matches!(
+        donor.capture().as_slice(),
+        [ClientMsg::LiveHash(_)]
+    ));
+    let mut lobby = donor.session.lobby().unwrap().clone();
+    lobby.seats[1].owner = None;
+    donor.send(ServerMsg::LobbyState(lobby));
+    donor.session.pump(2_020);
+    assert!(matches!(
+        donor.drain().as_slice(),
+        [
+            ClientMsg::SnapshotBegin { tick: 120, .. },
+            ClientMsg::SnapshotChunk { .. }
+        ]
+    ));
+
+    let mut guest = SnapshotEndpoint::new(1, false);
+    guest.serve(1, false, false);
+    guest.session.pump(1_000);
+    assert!(guest.session.is_awaiting_snapshot());
+    guest.bundle(61, 120);
+    guest.session.pump(1_034);
+    assert_eq!(guest.session.lockstep().unwrap().sim().tick_count(), 120);
+    assert!(!guest.session.is_awaiting_snapshot());
+
+    // A second owner can arrive between the final chunk and the first bundle.
+    let mut race = SnapshotEndpoint::new(1, false);
+    race.serve(2, false, false);
+    race.session.pump(1_000);
+    let two = SnapshotEndpoint::new(2, false);
+    race.send(ServerMsg::LobbyState(two.session.lobby().unwrap().clone()));
+    race.bundle(61, 120);
+    race.session.pump(1_034);
+    assert_eq!(race.drain(), [ClientMsg::SnapshotReject { transfer_id: 2 }]);
+    assert!(race.session.lockstep().is_none());
 }

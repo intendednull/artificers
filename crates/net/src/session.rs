@@ -241,6 +241,27 @@ struct IncomingSnapshot {
     buf: Vec<u8>,
 }
 
+/// SnapshotWanted schedules one clone. For multiple voters the relay repeats the
+/// identical request only after the checkpoint has a canonical hash. The clone
+/// stays in Lockstep. An older relay that never repeats the request times out safely.
+struct OpenDonation {
+    transfer_id: u32,
+    tick: u32,
+    released: bool,
+    expires_at: u64,
+}
+
+/// Don't expose a restored world until the first following bundle is contiguous.
+struct OpenTail<S> {
+    world: S,
+    corroborated: bool,
+    transfer_id: u32,
+    epoch: u32,
+    tick: u32,
+    seq: Seq,
+    expires_at: u64,
+}
+
 /// Blobs (levels, skins) by hash: complete ones, and partial uploads being assembled.
 #[derive(Debug, Default)]
 pub struct BlobStore {
@@ -359,6 +380,8 @@ pub struct Session<T, S, F> {
     awaiting_snapshot: bool,
     /// In-flight donor snapshot being assembled from `ServerMsg::SnapshotChunk` frames.
     incoming_snapshot: Option<IncomingSnapshot>,
+    open_donation: Option<OpenDonation>,
+    open_tail: Option<Box<OpenTail<S>>>,
 }
 
 impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
@@ -404,6 +427,8 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             epoch: 0,
             awaiting_snapshot: false,
             incoming_snapshot: None,
+            open_donation: None,
+            open_tail: None,
         }
     }
 
@@ -556,6 +581,9 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         start: SeatStart,
         at: Option<(u16, u16)>,
     ) -> Result<(), NotConnected> {
+        if self.open_lobby().is_some() && (self.awaiting_snapshot || self.ls.is_none()) {
+            return Err(NotConnected);
+        }
         self.send(&ClientMsg::EnterSeat {
             start: Box::new(start),
             at,
@@ -609,6 +637,9 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
 
     /// Uploads a blob (a level or skin) in chunks and keeps it locally. Returns its hash.
     pub fn upload_blob(&mut self, bytes: Vec<u8>) -> Result<BlobHash, NotConnected> {
+        if self.open_lobby().is_some() && (self.awaiting_snapshot || self.ls.is_none()) {
+            return Err(NotConnected);
+        }
         let hash = BlobHash::of(&bytes);
         let mut offset = 0u32;
         for chunk in bytes.chunks(BLOB_CHUNK) {
@@ -632,6 +663,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
 
     /// Leaves the room: closes the transport and ends the session.
     pub fn leave(&mut self) {
+        self.clear_open_transfers();
         if let Some(t) = &mut self.t {
             t.close();
         }
@@ -722,6 +754,11 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                 }
             }
         }
+        if let Some(tail) = &self.open_tail
+            && now >= tail.expires_at
+        {
+            self.reject_snapshot(now, tail.transfer_id);
+        }
         if self.leaving_after_concede.is_some() {
             let since = *self.leaving_since.get_or_insert(now);
             if now.saturating_sub(since) >= LEAVE_ACK_TIMEOUT_MS {
@@ -802,22 +839,126 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         if !self.welcomed {
             return;
         }
-        self.pump_donations(now);
+        let open = self
+            .ls
+            .as_ref()
+            .is_some_and(|ls| ls.sim().is_open_sandbox());
+        if open && self.awaiting_snapshot {
+            return;
+        }
+        if !open {
+            self.pump_donations(now);
+        }
         let Some(ls) = &mut self.ls else { return };
         let mut out = Vec::new();
         ls.drain_outgoing(&mut out);
         for m in out {
             if self.send_at(now, &m).is_err() {
-                break;
+                return;
             }
+        }
+        if open {
+            // The donor's LiveHash for T must go out before any bytes at T.
+            self.pump_donations(now);
+        }
+    }
+
+    fn open_lobby(&self) -> Option<&LobbyState> {
+        self.lobby
+            .as_ref()
+            .filter(|l| l.started && l.config.mode == proto::MatchMode::Sandbox)
+    }
+
+    /// The room decides eligibility. Clients conservatively require agreement when
+    /// two distinct seat owners are visible. A restoring player is not itself a voter.
+    fn multiple_open_owners(&self, except: Option<ConnId>) -> bool {
+        let Some(lobby) = self.open_lobby() else {
+            return false;
+        };
+        let mut owners = lobby
+            .seats
+            .iter()
+            .filter_map(|s| s.owner)
+            .filter(|c| Some(*c) != except);
+        owners
+            .next()
+            .is_some_and(|first| owners.any(|other| other != first))
+    }
+
+    fn cancel_open_donation(&mut self) {
+        if let (Some(active), Some(ls)) = (self.open_donation.take(), &mut self.ls) {
+            ls.cancel_donation(active.transfer_id);
+        }
+    }
+
+    fn clear_open_transfers(&mut self) {
+        self.cancel_open_donation();
+        self.open_tail = None;
+        if self.open_lobby().is_some() {
+            self.incoming_snapshot = None;
+            self.awaiting_snapshot = false;
+            // A new transport starts every blob at offset zero. Preserve verified
+            // blobs but not partial byte ranges from the disconnected socket.
+            self.blobs.partial.clear();
+        }
+    }
+
+    fn request_open_donation(&mut self, now: u64, transfer_id: u32, tick: u32) {
+        if self.awaiting_snapshot {
+            return;
+        }
+        if let Some(active) = &mut self.open_donation
+            && (active.transfer_id, active.tick) == (transfer_id, tick)
+        {
+            active.released = true;
+            return;
+        }
+        // The first request always precedes the bundle that reaches T. Ignore
+        // stale duplicate releases, including after reconnecting to another host.
+        if !tick.is_multiple_of(proto::LIVE_HASH_INTERVAL_TICKS)
+            || self
+                .ls
+                .as_ref()
+                .is_none_or(|ls| ls.sim().tick_count() >= tick)
+        {
+            return;
+        }
+        self.cancel_open_donation();
+        if let Some(ls) = &mut self.ls {
+            ls.request_donation(transfer_id, tick);
+            // Allow a checkpoint interval plus voting and upload-start timeouts.
+            // Even without an Abort, retain only one clone for at most nine seconds.
+            self.open_donation = Some(OpenDonation {
+                transfer_id,
+                tick,
+                released: false,
+                expires_at: now.saturating_add(3 * proto::DONOR_BEGIN_TIMEOUT_MS),
+            });
         }
     }
 
     fn pump_donations(&mut self, now: u64) {
+        if let Some(active) = &self.open_donation {
+            if now >= active.expires_at {
+                self.cancel_open_donation();
+                return;
+            }
+            if !active.released && self.multiple_open_owners(None) {
+                return;
+            }
+        }
         let ready = self.ls.as_mut().and_then(Lockstep::take_ready_donation);
         let Some((transfer_id, tick, sim_clone)) = ready else {
             return;
         };
+        if sim_clone.is_open_sandbox()
+            && !self
+                .open_donation
+                .take()
+                .is_some_and(|active| (active.transfer_id, active.tick) == (transfer_id, tick))
+        {
+            return;
+        }
         let Some(compressed) = self.factory.encode_snapshot(&sim_clone) else {
             return;
         };
@@ -943,6 +1084,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
 
     /// The transport is gone: fail, end, or schedule a reconnect.
     fn lost(&mut self, now: u64) {
+        self.clear_open_transfers();
         let welcomed_at = self.welcomed_at.take();
         self.welcomed = false;
         self.hello_sent = false;
@@ -1110,12 +1252,20 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                 }
             }
             ServerMsg::SnapshotWanted { transfer_id, tick } => {
-                if let Some(ls) = &mut self.ls {
+                if self
+                    .ls
+                    .as_ref()
+                    .is_some_and(|ls| ls.sim().is_open_sandbox())
+                {
+                    self.request_open_donation(now, transfer_id, tick);
+                } else if let Some(ls) = &mut self.ls {
                     ls.request_donation(transfer_id, tick);
+                    self.pump_donations(now);
                 }
-                self.pump_donations(now);
             }
             ServerMsg::SnapshotPending { epoch, target_tick } => {
+                self.cancel_open_donation();
+                self.open_tail = None;
                 self.awaiting_snapshot = true;
                 self.incoming_snapshot = None;
                 self.events
@@ -1130,7 +1280,11 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                 hash,
                 state_hash,
             } => {
-                if total_len == 0 || total_len as usize > MAX_SNAPSHOT_COMPRESSED_BYTES {
+                self.open_tail = None;
+                if total_len == 0
+                    || total_len as usize > MAX_SNAPSHOT_COMPRESSED_BYTES
+                    || (state_hash.is_none() && self.multiple_open_owners(self.conn))
+                {
                     self.reject_snapshot(now, transfer_id);
                     return;
                 }
@@ -1155,6 +1309,20 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             }
             ServerMsg::SnapshotAbort { transfer_id } => {
                 if self
+                    .open_donation
+                    .as_ref()
+                    .is_some_and(|d| d.transfer_id == transfer_id)
+                {
+                    self.open_donation = None;
+                }
+                if self
+                    .open_tail
+                    .as_ref()
+                    .is_some_and(|t| t.transfer_id == transfer_id)
+                {
+                    self.open_tail = None;
+                }
+                if self
                     .incoming_snapshot
                     .as_ref()
                     .is_some_and(|s| s.transfer_id == transfer_id)
@@ -1172,6 +1340,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
     }
 
     fn reject_snapshot(&mut self, now: u64, transfer_id: u32) {
+        self.open_tail = None;
         self.incoming_snapshot = None;
         self.awaiting_snapshot = true;
         self.events
@@ -1216,30 +1385,46 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                 return;
             }
         };
-        if sim.tick_count() != snap.tick {
+        if sim.tick_count() != snap.tick || (self.open_lobby().is_some() && !sim.is_open_sandbox())
+        {
             self.reject_snapshot(now, transfer_id);
             return;
         }
         if snap
             .expected_state_hash
             .is_some_and(|expected| sim.state_hash() != expected)
+            || (snap.expected_state_hash.is_none() && self.multiple_open_owners(self.conn))
         {
             self.reject_snapshot(now, transfer_id);
             return;
         }
+        if sim.is_open_sandbox() {
+            self.open_tail = Some(Box::new(OpenTail {
+                world: sim,
+                corroborated: snap.expected_state_hash.is_some(),
+                transfer_id,
+                epoch: snap.epoch,
+                tick: snap.tick,
+                seq: snap.tail_from_seq,
+                expires_at: now.saturating_add(proto::DONOR_BEGIN_TIMEOUT_MS),
+            }));
+            return;
+        }
+        self.install_snapshot(sim, snap.tail_from_seq, snap.epoch, snap.tick);
+    }
+
+    fn install_snapshot(&mut self, sim: S, seq: Seq, epoch: u32, tick: u32) {
         let local = match self.cfg.role {
             Role::Player => self.owned_seats(),
             Role::Spectator => Vec::new(),
         };
         let first_start = self.ls.is_none();
-        self.ls = Some(Lockstep::from_snapshot(sim, snap.tail_from_seq, local));
+        self.ls = Some(Lockstep::from_snapshot(sim, seq, local));
         self.awaiting_snapshot = false;
-        self.epoch = snap.epoch;
+        self.epoch = epoch;
         self.state = SessionState::Playing;
-        self.events.push(SessionEvent::SnapshotRestored {
-            epoch: snap.epoch,
-            tick: snap.tick,
-        });
+        self.events
+            .push(SessionEvent::SnapshotRestored { epoch, tick });
         if first_start {
             self.events.push(SessionEvent::Started);
         }
@@ -1291,6 +1476,8 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             _ => None,
         };
         if let LogEntry::OpenStart { epoch, start } = entry {
+            self.cancel_open_donation();
+            self.open_tail = None;
             match self.factory.build_open_sandbox(&start, &self.blobs) {
                 Ok(sim) => {
                     let local = match self.cfg.role {
@@ -1312,6 +1499,18 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                 Err(e) => self.fail(Failure::Resolve(e)),
             }
             return;
+        }
+        if let Some(tail) = self.open_tail.take() {
+            if (!tail.corroborated && self.multiple_open_owners(self.conn))
+                || seq != tail.seq
+                || !matches!(&entry,
+                    LogEntry::Bundle { first_tick, .. } if *first_tick == tail.tick
+                )
+            {
+                self.reject_snapshot(now, tail.transfer_id);
+                return;
+            }
+            self.install_snapshot(tail.world, tail.seq, tail.epoch, tail.tick);
         }
         if self.awaiting_snapshot {
             // Ignore stray log entries from a rejected transfer while waiting for failover.
@@ -1340,6 +1539,10 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             }),
             (Some(ls), entry) => ls.on_log(seq, entry),
         };
+        if matches!(result, Err(LockstepError::BundleTick { .. })) {
+            // Never try to resume the same misaligned state and log cursor.
+            self.ls = None;
+        }
         if result.is_err() {
             // A gap or duplicate start: resume from what we have on a fresh connection.
             self.drop_transport(now);
