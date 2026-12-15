@@ -19,6 +19,7 @@
 //   - Verifies the guest transitions to `screen.title` with `toast.lobby.host_left` quickly.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { acceptWelcome, assertNoWelcome } from './welcome-e2e.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const PRIVACY = 'Share P2P codes only with people you trust — codes and direct play reveal your IP address.';
@@ -138,7 +139,11 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
       if (Date.now() - w0 > 180_000) throw new Error(`${name}: bridges never appeared`);
       await sleep(250);
     }
-    if (reset) await p.ui('cmd', { reset: { real: true } });
+    await acceptWelcome({send, evaluate, sid:sessionId});
+    if (reset) {
+      await p.ui('cmd', { reset: { real: true } });
+      await assertNoWelcome({send, evaluate, sid:sessionId});
+    }
     return p;
   }
 

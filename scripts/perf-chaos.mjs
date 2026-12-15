@@ -18,6 +18,7 @@ import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
+import { acceptWelcome } from './welcome-e2e.mjs';
 
 const ORIGIN = (process.env.TARGET_ORIGIN || 'https://runebreak.fly.dev').replace(/\/+$/, '');
 const OUT_DIR = resolve(process.env.OUT_DIR || 'tests/out/perf');
@@ -362,6 +363,7 @@ class Page {
 
   async goto(url) {
     await this.cdp.send('Page.navigate', { url }, this.sid);
+    await acceptWelcome({send:this.cdp.send, evaluate:this.cdp.evaluate, sid:this.sid, mobile:this.mobile});
     const t0 = Date.now();
     while (Date.now() - t0 < 45_000) {
       const ok = await this.eval(`!!(window[${JSON.stringify(UI_BRIDGE)}] && window[${JSON.stringify(UI_BRIDGE)}].view().synced && window[${JSON.stringify(UI_BRIDGE)}].snapshot().nodes['btn.title.quick_duel']?.bounds)`);

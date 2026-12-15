@@ -48,6 +48,7 @@ import { rmSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { acceptWelcome, assertNoWelcome } from './welcome-e2e.mjs';
 
 // Keep the bridge global name in one constant (renamed to __runebreak_ui in Pass B).
 const UI_BRIDGE_GLOBAL = '__runebreak_ui';
@@ -441,6 +442,7 @@ class QaSeat {
 
     await this.send('Page.navigate', { url: this.pageUrl }, this.sid);
     await this.waitBridgeReady();
+    await acceptWelcome({send:this.send, evaluate:this.evaluate, sid:this.sid, mobile:this.touch});
 
     // Give the desktop canvas keyboard focus with a real click at the top-left corner (1,1).
     if (!this.touch) {
@@ -1200,9 +1202,9 @@ class QaSeat {
         return;
 
       case 'reload':
+        await this.evaluate('window.__welcomeOldDocument = true', this.sid);
         await this.send('Page.reload', {}, this.sid);
-        await sleep(200);
-        await this.waitBridgeReady();
+        await assertNoWelcome({send:this.send, evaluate:this.evaluate, sid:this.sid, mobile:this.touch});
         return;
 
       case 'quit':

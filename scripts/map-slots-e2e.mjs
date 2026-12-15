@@ -24,7 +24,9 @@ export async function mapSlots({pageUrl,send,evaluate,ui,synced,runStep,checkLay
       await sleep(100);
     }
     await ui('cmd',{manual_clock:true});
-    require((await state()).active_screen==='screen.title','Did not boot on title');
+    const restored = await state();
+    require(restored.active_screen==='screen.title' && !restored.open_modals.includes('modal.welcome'),
+      'Map reload lost the saved profile or returned to the wrong screen');
   };
   const make = async (number) => {
     const s=await press('btn.title.world_canvas');

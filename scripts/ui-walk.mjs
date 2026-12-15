@@ -8,6 +8,7 @@
 //   scripts/ui-walk.mjs --size 1920x1080 tests/ui/suite_a_title_settings.json
 //   scripts/ui-walk.mjs --shots tests/out/ui             screenshot every new screen/modal/error state
 //   scripts/ui-walk.mjs --hub [--mobile]                walk the local Lab and enter live Practice from a fresh launch
+//   scripts/ui-walk.mjs --welcome [--mobile]            first visit, saved name, invitation and temporary guest
 //   scripts/ui-walk.mjs --profile [--mobile]               local save, multi-tab merge, real backup and denied storage
 //   scripts/ui-walk.mjs --runes [--mobile]                 place and remove every real rune via pointer input
 //   scripts/ui-walk.mjs --replay [--mobile] [--replay-dir DIR]              local recording, browser file save, reload, seek and historical playback guard
@@ -37,6 +38,7 @@ import { readFile, mkdtemp, writeFile, readdir, mkdir } from 'node:fs/promises';
 import { join, extname, dirname, basename } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { acceptWelcome, assertNoWelcome, mergeWelcomeCoverage, runWelcomeWalk } from './welcome-e2e.mjs';
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
@@ -72,7 +74,8 @@ const external = !!process.env.RELAY_ORIGIN;
 
 const testingLinks = !!opt['spell-links'];
 const testingMaps = !!opt['map-slots'];
-const localChecks = [opt.hub, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
+const localChecks = [opt.welcome, opt.hub, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
+const checkWelcome = !!opt.welcome || (!files.length && !relay && !p2p && !localChecks.length && !opt.probe);
 if (testingMaps && mobile) throw Error('Map slots currently require desktop');
 if (localChecks.length) {
   if (files.length || relay || p2p || localChecks.length !== 1) throw new Error('Choose one standalone local check');
@@ -134,6 +137,7 @@ const baseUrl = relay ? `${RELAY}/index.html` : `http://127.0.0.1:${port}/index.
 const pageUrl = mobile ? `${baseUrl}?layout=compact_touch` : baseUrl;
 const hub = opt.hub ? await import('./hub-e2e.mjs') : null;
 const hubNetwork = hub?.monitorHubNetwork(pageUrl);
+const links = testingLinks ? await import('./spell-link-e2e.mjs') : null;
 
 // --- Chromium over CDP.
 const browsers = process.env.PLAYWRIGHT_BROWSERS_PATH;
@@ -210,9 +214,11 @@ if (mobile) {
 if (hub) {
   // Start observing before navigation. Leave the production shell and its clock untouched.
   await send('Network.enable');
-  if (mobile && opt['safe-area']) await send('Emulation.setSafeAreaInsetsOverride', { insets: safeArea });
 }
-if (!e2e && !p2p && !party) await send('Page.navigate', { url: pageUrl });
+if ((hub || checkWelcome) && mobile && opt['safe-area']) {
+  await send('Emulation.setSafeAreaInsetsOverride', { insets: safeArea });
+}
+if (!e2e && !p2p && !party) await send('Page.navigate', { url: pageUrl + (links?.recipe ?? '') });
 
 const evaluate = async (expr, sid = session) => {
   const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, sid);
@@ -678,9 +684,11 @@ if (opt.probe) {
 console.log(`ui-walk: ${W}x${H}${mobile ? ' (mobile compact_touch)' : ''}, ${hub ? 1 : files.length} suite(s), dist on :${port}`);
 let failed = 0;
 const results = [];
+let welcomeEvidence;
 if (hub) {
   const started = Date.now();
   try {
+    await acceptWelcome({send, evaluate, mobile, checkpoint:maybeShot});
     const first = await synced();
     if (mobile && first.safe_area) reportedSafeArea = first.safe_area;
     await hub.runHubWalk({
@@ -693,7 +701,7 @@ if (hub) {
         const started = Date.now();
         while (Date.now() - started < 45000) {
           const ready = await evaluate('location.search.includes("lab=ui") && typeof window.__runebreak_ui?.view==="function"').catch(()=>false);
-          if (ready) return;
+          if (ready) return assertNoWelcome({send, evaluate, mobile});
           await sleep(75);
         }
         throw Error('Fallback did not load');
@@ -713,14 +721,6 @@ if (hub) {
     }
   }
   await finishWalk();
-}
-await ui('cmd', { manual_clock: true });
-if (mobile) {
-  await ui('cmd', { layout: 'compact_touch' });
-  await ui('cmd', { safe_area: safeArea });
-  await ui('cmd', { reset_coverage: true });
-  const v = await synced();
-  if (v.safe_area) reportedSafeArea = v.safe_area;
 }
 const SUPPRESSED_AUDIO_BEDS = new Set([
   'rain',
@@ -780,6 +780,35 @@ const musicObs = {
     }
     await sleep(50);
   }
+}
+// Preserve the pre-gesture audio check above. The first choice, including
+// asynchronous profile persistence and reload, runs on the real clock.
+try {
+  if (checkWelcome) {
+    welcomeEvidence = await runWelcomeWalk({
+      send, evaluate, mobile, W, H, pageUrl, mainTarget:targetId,
+      safeArea: opt['safe-area'] ? safeArea : null, checkpoint:maybeShot, checkLayout,
+    });
+    if (layoutIssues.size || consoleErrors.length) throw Error('Welcome layout or console errors');
+    console.log('pass First visit, name by Enter, guest, invite consent, reload and denied storage');
+    results.push({suite:'welcome_e2e',pass:true});
+  } else {
+    await acceptWelcome({send, evaluate, mobile});
+  }
+} catch (error) {
+  failed++;
+  results.push({suite:'welcome_e2e',pass:false,failure:error.message});
+  console.log('FAIL welcome: ' + error.message);
+  await finishWalk();
+}
+if (opt.welcome) await finishWalk();
+await ui('cmd', { manual_clock: true });
+if (mobile) {
+  await ui('cmd', { layout: 'compact_touch' });
+  await ui('cmd', { safe_area: safeArea });
+  await ui('cmd', { reset_coverage: true });
+  const v = await synced();
+  if (v.safe_area) reportedSafeArea = v.safe_area;
 }
 // Give the canvas keyboard focus (mouse on desktop only; mobile uses touch + #runebreak-kb-bar).
 if (!mobile) {
@@ -2471,7 +2500,7 @@ if (testingMaps) {
   }
 }
 if (testingLinks) {
-  const { spellLinks } = await import('./spell-link-e2e.mjs');
+  const { spellLinks } = links;
   const checkpoint = async label => {
     if (!shotDir) return;
     await mkdir(shotDir, {recursive:true});
@@ -2479,7 +2508,7 @@ if (testingLinks) {
     await writeFile(join(shotDir, 'spell-' + label + '.png'), Buffer.from(data, 'base64'));
   };
   try {
-    await spellLinks({ send, evaluate, ui, synced, runStep, checkLayout, sleep, pageUrl, checkpoint,
+    await spellLinks({ send, evaluate, ui, synced, runStep, checkLayout, sleep, pageUrl, checkpoint, mobile,
       safeArea: mobile ? safeArea : null });
     console.log('pass Spell links, clipboard, destination, discard, explicit save and reload');
     results.push({ suite: 'spell_links', pass: true });
@@ -2512,7 +2541,7 @@ if (opt.profile) {
 await finishWalk();
 
 async function finishWalk() {
-  const cov = await ui('coverage');
+  const cov = mergeWelcomeCoverage(await ui('coverage'), welcomeEvidence);
   console.log(`UI-2 coverage (browser, real input): ${cov.summary}`);
   if (opt.verbose || cov.unseen.length < 40) console.log(`  unseen: ${cov.unseen.join(' ')}`);
   console.log(`  unactivated: ${cov.unactivated.join(' ')}`);
@@ -2526,5 +2555,5 @@ async function finishWalk() {
   proc.kill();
   server.close();
   stopRelay();
-  process.exit(failed ? 1 : 0);
+  process.exit(failed || consoleErrors.length ? 1 : 0);
 }
