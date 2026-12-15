@@ -22,6 +22,18 @@ launch IDs in the Simulator. The four station targets are separate controls.
 | The room lobby controls move into the Simulator's Match Setup tab unchanged | Neon |
 | Rooms do not know about parties; the party only announces room codes (§4.4) | Fable |
 
+## First visit
+
+On the first interactive visit the player can enter a display name or keep the proposed guest name.
+Choosing either saves just the display name to the local profile when storage is available.
+The name is visible to other people in play and in their replays. It can be edited under Profile.
+A returning named player opens the Lab directly. A rejected saved seat must return a still-unnamed
+guest to the same choice. A real match reconnect takes precedence until the player gets home.
+
+A new party invitation explains who can see the name, equipped book and saved outfit. The player
+may join or play solo. An existing trusted party membership can resume silently. Room and direct
+invitations stay prefilled until the player submits them. A spell link opens a local comparison.
+
 ## 1. Reference: the *Deadlock* Hideout (Neon)
 
 Valve replaced a flat dashboard with a walkable hub where solo players and parties hang out

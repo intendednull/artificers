@@ -16,10 +16,10 @@ CameraRig → View ─────┘                                           
 
 ### 1. Speaker safety (`native-spec` §3.1, AGENTS rule 4)
 
-- Both flake dev shells (`default` and `headless` in `flake.nix`) and `scripts/ci.sh` export `RUNEBREAK_NO_AUDIO=1`.
+- Both flake dev shells (`default` and `headless` in `flake.nix`) and `scripts/ci.sh` export `ARTIFICERS_NO_AUDIO=1`.
 - Native silent mode (`crates/client/src/audio.rs`: `silent_mode`) is selected by any of:
   - `--no-audio` (`Config::no_audio` in `crates/client/src/config.rs`),
-  - `RUNEBREAK_NO_AUDIO` set to any non-empty value other than `"0"`,
+  - `ARTIFICERS_NO_AUDIO` set to any non-empty value other than `"0"`,
   - `--headless`,
   - `--bench`,
   - a test build (`cfg!(test)`).
@@ -75,11 +75,11 @@ Neon (creative lead) inspected 24 rendered WAVs across all categories in `tests/
 ## Verification
 
 1. Flake dev shells speaker safety:
-   - `nix develop --command printenv RUNEBREAK_NO_AUDIO` → `1`
-   - `nix develop .#headless --command printenv RUNEBREAK_NO_AUDIO` → `1`
+   - `nix develop --command printenv ARTIFICERS_NO_AUDIO` → `1`
+   - `nix develop .#headless --command printenv ARTIFICERS_NO_AUDIO` → `1`
 2. Synth & director tests (`cargo nextest run -p audio`):
    - 35/35 passed (26 director + shipped tests, 9 device-free synth/queue/limiter/determinism tests).
-3. Full local CI (`CI_JOBS=4 nice -n 10 scripts/ci.sh` with `RUNEBREAK_NO_AUDIO=1`):
+3. Full local CI (`CI_JOBS=4 nice -n 10 scripts/ci.sh` with `ARTIFICERS_NO_AUDIO=1`):
    - `fmt`: pass
    - `scripts/check-deps.sh`: `check-deps: ok (10 crates)`
    - `scripts/check-wasm-bindgen.sh`: pass

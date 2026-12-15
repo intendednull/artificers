@@ -165,7 +165,7 @@ impl Trial {
 impl UiModel {
     pub(in crate::model) fn current_spell_link(&self) -> Option<String> {
         if self.screen != Screen::Spellcraft
-            || (self.combo().is_none() && !self.share.starts_with("rbb"))
+            || (self.combo().is_none() && !self.share.starts_with("arb"))
         {
             return None;
         }

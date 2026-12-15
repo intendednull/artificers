@@ -1,4 +1,4 @@
-# SB-1 handoff: 5+2 sim rules, Apex Runes, starter books, `rbb2.` codec & golden corpus
+# SB-1 handoff: 5+2 sim rules, Apex Runes, starter books, `arb2.` codec & golden corpus
 
 Branch `sb1-sim-content` (from `sb0-contract` `c2a5d68`). Implements **SB-1** per
 `docs/handoff/artificer-spec.md` (§0–§5, §9, §10, §12) and `docs/handoff/items-spec.md` (§1).
@@ -35,10 +35,10 @@ Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)`. `SIM_VERSION` remains `13` (as
   - **Volta** (`27/35`, `blink_step`): Frost Prism (3/0), Rainmaker (5/1), Chain Bolt (5/1), Gale Saw (4/0), Thunderhead (10/3) + U1 Tempest Apocalypse (17/5), U2 Maelstrom Sawstorm (14/4).
   - **Vial** (`24/35`, `cleanse_splash`): Floor-Eater (2/0), Pilot Light (2/0), Miasma Canister (5/1), Volatile Gel (6/1), Burrow Acid (9/3) + U1 Acid Monsoon (12/4), U2 Hex Cataclysm (14/4).
 
-### 3. `crates/content/src/share.rs` — Unified `rbb2.` spellbook codec
-- Implemented single canonical byte form: `SPELLBOOK_FORMAT = 2`, `SPELLBOOK_PREFIX = "rbb2"`, `spellbook_bytes(book) -> Vec<u8>` (`[2] ++ postcard(Spellbook)`), and `spellbook_from_bytes(bytes, tables) -> Result<Spellbook, SpellbookCodeError>` (bounded ≤ 4 KiB, exact postcard with no trailing bytes, name 1–20 chars, `validate_spellbook`).
+### 3. `crates/content/src/share.rs` — Unified `arb2.` spellbook codec
+- Implemented single canonical byte form: `SPELLBOOK_FORMAT = 2`, `SPELLBOOK_PREFIX = "arb2"`, `spellbook_bytes(book) -> Vec<u8>` (`[2] ++ postcard(Spellbook)`), and `spellbook_from_bytes(bytes, tables) -> Result<Spellbook, SpellbookCodeError>` (bounded ≤ 4 KiB, exact postcard with no trailing bytes, name 1–20 chars, `validate_spellbook`).
 - Centralized format-byte dispatch in `decode_format_body(format, body)` so future formats (e.g. format 3 painted items, `items-spec.md` §1) can up-convert earlier formats losslessly in one place.
-- Replaced base64+deflate spellbook encoding in `spellbook_code` / `decode_spellbook_code` with `rbb2.<lowercase hex>` (whitespace ignored, prefix/hex case-insensitive, bounded at 8 KiB text before hex-decoding).
+- Replaced base64+deflate spellbook encoding in `spellbook_code` / `decode_spellbook_code` with `arb2.<lowercase hex>` (whitespace ignored, prefix/hex case-insensitive, bounded at 8 KiB text before hex-decoding).
 - Added `SpellbookCodeError::OldFormat` (`ui_id() == "err.import.old_spellbook"`) for any `bsb<digits>.` prefix (`bsb1.`, `bsb2.`, etc.); `Malformed` and `Invalid` map to `"err.import.invalid_spellbook"`.
 - Re-exported `SPELLBOOK_FORMAT`, `SPELLBOOK_PREFIX`, `spellbook_bytes`, `spellbook_from_bytes`, `spellbook_code`, `decode_spellbook_code`, `SpellbookCodeError` from `crates/content/src/lib.rs`.
 - Updated **only lines 529–583** of `crates/content/src/ugc_tests.rs` (per Lead's Codec-1 split; lines 1–528 and 584–760 untouched).
@@ -59,7 +59,7 @@ Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)`.
 - `cargo test -p content --test sb1_random_books -- --nocapture`:
   - `SB-1 random-book flood stress: books=10000, random_casts=70000, 512x288_flood(casts=483, ticks=1020, peak_bodies=76/256, worst_tick_us=16777), 224x128_flood(casts=69580, ticks=83394, peak_bodies=52/256, worst_tick_us=23790)` (finished in 52.75 s under shared host load ~14; 0 panics, 0 overflows with `overflow-checks = true`, 0 invariant violations; peak body count **76 / 256** even under simultaneous 5×5 extreme Ultimates).
 - `cargo check -p proto -p net -p agent -p harness`: **pass** (exit 0, 0 warnings).
-- `sp replay record-corpus tests/replays && sp replay verify tests/replays/*.json`:
+- `artificers-cli replay record-corpus tests/replays && artificers-cli replay verify tests/replays/*.json`:
   - `pass tests/replays/ignis_v_volta_apothecary.json (95 samples)` (casts U1 & U2)
   - `pass tests/replays/vial_v_ignis_gallows.json (92 samples)` (casts U1 ×3 & U2 ×2)
   - `pass tests/replays/volta_v_vial_v_ignis_apothecary.json (100 samples)` (casts U2 ×4)

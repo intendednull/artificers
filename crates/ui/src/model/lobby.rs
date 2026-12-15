@@ -1481,13 +1481,13 @@ mod tests {
         assert!(err.contains("Paste failed"), "{err}");
 
         // Paste succeeds when clipboard has text.
-        sh.clipboard = Some("rbp1-answer-7".into());
+        sh.clipboard = Some("arp1-answer-7".into());
         sh.act(UiAction::Click(ids::BTN_P2P_PASTE_ANSWER.id()));
         assert_eq!(
             sh.snapshot().nodes[&ids::INPUT_P2P_ANSWER_CODE.id()]
                 .value
                 .as_deref(),
-            Some("rbp1-answer-7")
+            Some("arp1-answer-7")
         );
     }
 
@@ -1874,7 +1874,7 @@ mod tests {
         sh.act(UiAction::Click(ids::BTN_JOIN_P2P_JOIN.id()));
         sh.act(UiAction::Type {
             id: ids::INPUT_P2P_INVITE_CODE.id(),
-            text: "rbp1-invite-9".into(),
+            text: "arp1-invite-9".into(),
         });
         sh.effects.clear();
         sh.act(UiAction::Click(ids::BTN_P2P_GENERATE_ANSWER.id()));
@@ -1882,7 +1882,7 @@ mod tests {
             sh.effects.iter().any(|e| matches!(
                 e,
                 crate::UiEffect::P2p(crate::P2pOp::GenerateAnswer { invite, name })
-                    if invite == "rbp1-invite-9" && name == "Hecate"
+                    if invite == "arp1-invite-9" && name == "Hecate"
             )),
             "expected GenerateAnswer with name=\"Hecate\", got {:?}",
             sh.effects
@@ -1917,13 +1917,13 @@ mod tests {
         fallback.update(UiAction::Click(ids::BTN_JOIN_P2P_JOIN.id()));
         fallback.update(UiAction::Type {
             id: ids::INPUT_P2P_INVITE_CODE.id(),
-            text: "rbp1-invite-1".into(),
+            text: "arp1-invite-1".into(),
         });
         let eff = fallback.update(UiAction::Click(ids::BTN_P2P_GENERATE_ANSWER.id()));
         assert_eq!(
             eff,
             vec![crate::UiEffect::P2p(crate::P2pOp::GenerateAnswer {
-                invite: "rbp1-invite-1".into(),
+                invite: "arp1-invite-1".into(),
                 name: "Artificer-4321".into(),
             })]
         );
@@ -1944,7 +1944,7 @@ mod tests {
         sh.act(UiAction::Click(ids::BTN_P2P_GENERATE_INVITE.id()));
         sh.act(UiAction::Type {
             id: ids::INPUT_P2P_ANSWER_CODE.id(),
-            text: "rbp1-answer-7".into(),
+            text: "arp1-answer-7".into(),
         });
         sh.act(UiAction::Click(ids::BTN_P2P_ACCEPT_ANSWER.id()));
 

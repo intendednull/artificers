@@ -7,6 +7,7 @@ file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units 
 QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **First visit** — Verify a guest name on a fresh page and a 16-character name on a phone. The choice survives a reload if the profile is writable. A stale seat must return to the choice. A failed replacement write cannot leave an old party sign-in behind.
 - **Workshop input and respawn** — Hold the mouse button through several frames in Practice and during a real turn. Only release should cast. A fall in the Lab restores the player and removes fallen dummies. An invite should use the saved name even when the Profile badge shows a storage warning.
 - **Walkable home** — Check a tap at each edge of a station on a phone with safe-area insets. The tap must open that station exactly once without casting. Verify W hovers, E activates the nearby label, closing a panel returns to the same workshop, and room or P2P links still reach their join flow.
 - **Live restore** — Recheck the open session restore tests after any new motion or stamp type. Malformed fields must fail before any arithmetic that assumes a valid range.
@@ -59,14 +60,14 @@ QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
 
 | Item | Fixed in | Re-verify by |
 | :--- | :--- | :--- |
-| QA3 R1–R8 (move_to fall damage, event order, retreat snap, blast radius, sky expiry, fall coords, `sp host --help`) | P4 | Verified by QA4 (Neon CLI); re-check in a visual browser seat |
+| QA3 R1–R8 (move_to fall damage, event order, retreat snap, blast radius, sky expiry, fall coords, `artificers-cli host --help`) | P4 | Verified by QA4 (Neon CLI); re-check in a visual browser seat |
 | No real clipboard; P2P host could not paste the answer | CLIP a54e7a8 | A human or visual-seat P2P host on a second browser |
 | Page reload lost the relay seat | CLIP a54e7a8 | Visual seat reloads mid-match on the live deploy (passed scripted on deploy #4) |
 | Mana / overcast confusion | M1 0725baf | QA5 first-timer: does cooldown-only casting read clearly? |
 | Players could not tell which wizard was theirs | U1 47dd7c7 | QA5 first-timer (the original reporter's situation) |
 | Q4-1 turn-1 heavy alpha strike (heavy wands start on cd 1); Q4-5 Napalm Brush self-burn (Gunpowder fan, nozzle 22 px) | Q4F 9f16044 | QA5 Mechanic/Chaos Auditor, flat ground and ledges |
 | Q4-2 blink_step coords, Q4-3 airburst preview, Q4-4 cooldown wording, Q4-6 decided match ends at once, Q4-7 chain-blast grouping, Q4-8 falling powder lifting wizards | Q4F 9f16044 | QA5 CLI and visual seats |
-| **P0 black world / invisible sprites on Adreno 650 WebGL2** (Firefox + Chrome on Android): Bevy 0.20.1's shared sprite quad uses compressed `Unorm16x2` UVs that unpack to 0 on that GPU | P0 fix (`sprite_fix.rs`: uncompressed sprite quad; `Mesh2d` world blit default) | Operator's phone on plain runebreak.fly.dev and `?probe=sprites` (four crisp quadrants per square). Regression test `sprite_fix::tests::sprite_quads_get_float32x2_uvs`. **Re-check on every Bevy upgrade.** |
+| **P0 black world / invisible sprites on Adreno 650 WebGL2** (Firefox + Chrome on Android): Bevy 0.20.1's shared sprite quad uses compressed `Unorm16x2` UVs that unpack to 0 on that GPU | P0 fix (`sprite_fix.rs`: uncompressed sprite quad; `Mesh2d` world blit default) | Operator's phone on plain artificers.fly.dev and `?probe=sprites` (four crisp quadrants per square). Regression test `sprite_fix::tests::sprite_quads_get_float32x2_uvs`. **Re-check on every Bevy upgrade.** |
 
 ## §2 Known open
 

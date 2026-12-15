@@ -1,4 +1,4 @@
-//! Indexed-PNG cartridges with one private metadata chunk (`spLv` levels, `spSk` skins).
+//! Indexed-PNG cartridges with one private metadata chunk (`arLv` levels, `arSk` skins).
 //!
 //! The `png` crate writes and reads pixels; our ancillary chunk is written with
 //! `Writer::write_chunk` and read back by walking the chunk list directly (the decoder skips

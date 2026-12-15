@@ -5,8 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=overlays-content" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="application-name" content="Artificers" />
+    <meta name="apple-mobile-web-app-title" content="Artificers" />
+    <meta name="description" content="Craft spells from ancient runes and duel friends in a world of falling sand. Play Artificers free in your browser." />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Artificers" />
+    <meta property="og:title" content="Artificers" />
+    <meta property="og:description" content="Craft spells from ancient runes and duel friends in a world of falling sand." />
     <meta name="theme-color" content="#121114" />
-    <title>Runebreak</title>
+    <title>Artificers</title>
     <link rel="icon" type="image/x-icon" href="favicon.ico" sizes="any" />
     <link data-trunk rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link data-trunk rel="copy-file" href="favicon.ico" />
@@ -37,10 +44,10 @@
           if (code) {
             // One-shot closure: deleted from JS heap the instant WASM consumes it; never logged.
             var staged = { party: code };
-            window.__runebreak_take_party_invite = function () {
+            window.__artificers_take_party_invite = function () {
               var out = staged;
               staged = null;
-              try { delete window.__runebreak_take_party_invite; } catch (_) {}
+              try { delete window.__artificers_take_party_invite; } catch (_) {}
               return out ? JSON.stringify(out) : '';
             };
           }
@@ -53,7 +60,7 @@
         try {
           if (new URLSearchParams(window.location.search).get('debug') !== 'gpu') return;
           var MAX = 20;
-          var logs = (window.__runebreak_gpu_logs = []);
+          var logs = (window.__artificers_gpu_logs = []);
           function fmt(args) {
             var out = [];
             for (var i = 0; i < args.length; i++) {
@@ -115,7 +122,7 @@
             var pool = keepers.length > 0 ? keepers : tracks;
             // Cached-first / deterministic boot pick so warm reloads hit the immutable HTTP cache
             // instead of fetching a different 2+ MiB .m4a on every reload (QA-Perf-Wasm P1-3).
-            var BOOT_KEY = 'runebreak.boot_menu_track.v1';
+            var BOOT_KEY = 'artificers.boot_menu_track.v1';
             var track = null;
             try {
               var cachedId =
@@ -142,7 +149,7 @@
               .then(function (ab) { return ab ? { slot: 'menu', track: track, url: audioUrl, ab: ab } : null; })
               .catch(function () { return null; });
           }).catch(function () { return null; });
-          window.__brimstroke_music_preload = { manifest: manifestP, menuTrack: trackP };
+          window.__artificers_music_preload = { manifest: manifestP, menuTrack: trackP };
         } catch (_) {}
       })();
     </script>
@@ -167,7 +174,22 @@
         -webkit-touch-callout: none;
       }
 
-      canvas#runebreak {
+      /* The first opaque game frame covers this while the canvas keeps focus. */
+      .artificers-loading {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 14px;
+        color: #f2d086;
+        font: 700 clamp(24px, 5vw, 42px) system-ui, sans-serif;
+        letter-spacing: 0.05em;
+        pointer-events: none;
+      }
+
+      canvas#artificers {
+        position: relative;
         display: block;
         width: 100%;
         height: 100%;
@@ -176,7 +198,7 @@
       }
 
       /* Portrait orientation gate (mobile spec §1.1): pure HTML/CSS, never tears down WASM/WebGL. */
-      #runebreak-portrait-gate {
+      #artificers-portrait-gate {
         position: fixed;
         inset: 0;
         z-index: 9999;
@@ -191,16 +213,16 @@
       }
 
       @media (orientation: portrait) and (pointer: coarse) {
-        #runebreak-portrait-gate {
+        #artificers-portrait-gate {
           display: flex;
         }
       }
 
-      html[data-force-portrait="1"] #runebreak-portrait-gate {
+      html[data-force-portrait="1"] #artificers-portrait-gate {
         display: flex;
       }
 
-      #runebreak-portrait-gate .runebreak-gate-card {
+      #artificers-portrait-gate .artificers-gate-card {
         background: #1D1B20;
         border: 2px solid #C89B54;
         max-width: 320px;
@@ -211,7 +233,7 @@
         box-shadow: 0 12px 36px rgba(0, 0, 0, 0.75);
       }
 
-      #runebreak-portrait-gate .runebreak-gate-glyph {
+      #artificers-portrait-gate .artificers-gate-glyph {
         display: block;
         width: 56px;
         height: 56px;
@@ -219,7 +241,7 @@
         color: #C89B54;
       }
 
-      #runebreak-portrait-gate .runebreak-gate-title {
+      #artificers-portrait-gate .artificers-gate-title {
         margin: 0 0 10px;
         font-size: 20px;
         line-height: 1.25;
@@ -228,7 +250,7 @@
         color: #EAE3D2;
       }
 
-      #runebreak-portrait-gate .runebreak-gate-copy {
+      #artificers-portrait-gate .artificers-gate-copy {
         margin: 0;
         font-size: 14px;
         line-height: 1.45;
@@ -236,7 +258,7 @@
       }
 
       /* Virtual keyboard proxy bar (mobile spec §4.1, §7.4): 16px input font prevents iOS zoom. */
-      #runebreak-kb-bar {
+      #artificers-kb-bar {
         position: fixed;
         top: 6px;
         left: max(8px, var(--sal));
@@ -256,11 +278,11 @@
         touch-action: manipulation;
       }
 
-      #runebreak-kb-bar[data-open="1"] {
+      #artificers-kb-bar[data-open="1"] {
         display: flex;
       }
 
-      #runebreak-kb-label {
+      #artificers-kb-label {
         color: #9E9589;
         font-size: 13px;
         font-weight: 600;
@@ -270,7 +292,7 @@
         text-overflow: ellipsis;
       }
 
-      #runebreak-kb-input {
+      #artificers-kb-input {
         flex: 1 1 auto;
         min-width: 0;
         height: 40px;
@@ -288,12 +310,12 @@
         touch-action: manipulation;
       }
 
-      #runebreak-kb-input:focus {
+      #artificers-kb-input:focus {
         border-color: #C89B54;
       }
 
-      #runebreak-kb-paste,
-      #runebreak-kb-done {
+      #artificers-kb-paste,
+      #artificers-kb-done {
         flex: 0 0 auto;
         min-height: 44px;
         min-width: 44px;
@@ -306,12 +328,12 @@
         touch-action: manipulation;
       }
 
-      #runebreak-kb-paste {
+      #artificers-kb-paste {
         background: #28252C;
         border: 1px solid #595260;
       }
 
-      #runebreak-kb-done {
+      #artificers-kb-done {
         min-width: 58px;
         padding: 0 14px;
         background: #261F15;
@@ -320,18 +342,22 @@
     </style>
   </head>
   <body>
-    <canvas id="runebreak"></canvas>
+    <div class="artificers-loading" aria-hidden="true">
+      <img src="favicon.ico" width="32" height="32" alt="" />
+      Artificers
+    </div>
+    <canvas id="artificers" aria-label="Artificers"></canvas>
 
-    <div id="runebreak-kb-bar" role="region" aria-label="Text input">
-      <span id="runebreak-kb-label"></span>
-      <input id="runebreak-kb-input" type="text" autocomplete="off" spellcheck="false" enterkeyhint="done" />
-      <button id="runebreak-kb-paste" type="button" hidden>Paste</button>
-      <button id="runebreak-kb-done" type="button">Done</button>
+    <div id="artificers-kb-bar" role="region" aria-label="Text input">
+      <span id="artificers-kb-label"></span>
+      <input id="artificers-kb-input" type="text" autocomplete="off" spellcheck="false" enterkeyhint="done" />
+      <button id="artificers-kb-paste" type="button" hidden>Paste</button>
+      <button id="artificers-kb-done" type="button">Done</button>
     </div>
 
-    <div id="runebreak-portrait-gate" role="dialog" aria-modal="true" aria-labelledby="runebreak-gate-heading">
-      <div class="runebreak-gate-card">
-        <svg class="runebreak-gate-glyph" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+    <div id="artificers-portrait-gate" role="dialog" aria-modal="true" aria-labelledby="artificers-gate-heading">
+      <div class="artificers-gate-card">
+        <svg class="artificers-gate-glyph" viewBox="0 0 64 64" fill="none" aria-hidden="true">
           <rect x="10" y="14" width="22" height="36" rx="3" stroke="currentColor" stroke-width="2.5" opacity="0.45" />
           <circle cx="21" cy="45" r="1.5" fill="currentColor" opacity="0.45" />
           <rect x="24" y="28" width="32" height="22" rx="3" fill="#1D1B20" stroke="currentColor" stroke-width="2.5" />
@@ -339,8 +365,8 @@
           <path d="M36 12 C46 12 52 17 53 24" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" />
           <path d="M48 21 L53 25 L57 19" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
-        <h1 id="runebreak-gate-heading" class="runebreak-gate-title">Rotate to Landscape</h1>
-        <p class="runebreak-gate-copy">Runebreak plays in landscape so you have room to aim and cast.</p>
+        <h1 id="artificers-gate-heading" class="artificers-gate-title">Rotate to Landscape</h1>
+        <p class="artificers-gate-copy">Turn your device sideways to aim and cast in Artificers.</p>
       </div>
     </div>
   </body>

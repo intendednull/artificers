@@ -22,7 +22,7 @@ format, and the keys (`1`–`5`, `6`/`E`, `7`/`R`).
 Three small rules in units that are already scheduled:
 
 1. **`SB-1`, decoder rule:** `content::spellbook_from_bytes` accepts every earlier spellbook
-   format it can up-convert without loss. Then `rbb2.` codes and stored format-2 books keep
+   format it can up-convert without loss. Then `arb2.` codes and stored format-2 books keep
    working when format 3 arrives.
 2. **`Codec-1`, reusable pixels:** the indexed-pixel codec and validator are built as one piece
    that takes a width and height: values `0` transparent, `1..=24` the frozen curated palette,
@@ -42,7 +42,7 @@ pub struct ItemLooks    { pub custom: [[u8; 3]; 7], pub items: [ItemLook; 7] }  
 pub struct ItemLook     { pub kind: u8, pub pixels: Option<Vec<u8>> }            // 256 values when painted
 ```
 
-- Bytes: `[3] ++ postcard(SpellbookDoc)`. Share code `rbb3.` + hex.
+- Bytes: `[3] ++ postcard(SpellbookDoc)`. Share code `arb3.` + hex.
 - **The encoder writes the lowest format that can hold the document.** A book whose seven items
   are all the default template for their slot, unpainted, has `looks: None` and is written as
   format 2, byte for byte as today. Unpainted books therefore stay small, stay readable by older

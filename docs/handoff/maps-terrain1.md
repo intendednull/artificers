@@ -19,7 +19,7 @@ All three arenas are mirror-symmetric (`x < 256` mirrored to `256..512`), ship *
 | `4` | `alchemists_cistern` | **Alchemist's Cistern** | `DrownedApothecary` | 100% | Calm | **27%** | **6** | 889 B / 2004 B | Vaulted subterranean catacombs housing Crystal-lined Acid cisterns (inert until shattered) perched over corrodible Dirt/Wood walkways, pre-settled Sand dunes, dry Brimstone pockets, stacked ArcaneFlux-over-Slime central detonation vault, and teal-magenta BouncyShroom bounce-chutes over open Lava-Tide drains. |
 
 ### 2. Registry & Permanent Automated Tests (`crates/content/src/builtin.rs`, `crates/content/src/ugc_tests.rs`, `crates/content/tests/starter_maps.rs`)
-- **`crates/content/src/builtin.rs`:** Appended `powder_mill`, `crystal_conduit`, and `alchemists_cistern` to `LEVELS` at indices `2`, `3`, and `4`, leaving indices `0` and `1` frozen. Automatically surfaces all 5 arenas in `select.lobby.map`, `?scene=<id>`, and the `sp` harness CLI without touching `crates/sim`, `crates/ui`, `crates/audio`, `crates/proto`, or `crates/relay`.
+- **`crates/content/src/builtin.rs`:** Appended `powder_mill`, `crystal_conduit`, and `alchemists_cistern` to `LEVELS` at indices `2`, `3`, and `4`, leaving indices `0` and `1` frozen. Automatically surfaces all 5 arenas in `select.lobby.map`, `?scene=<id>`, and the `artificers-cli` harness CLI without touching `crates/sim`, `crates/ui`, `crates/audio`, `crates/proto`, or `crates/relay`.
 - **`crates/content/src/ugc_tests.rs` (`shipped_levels_decode_and_validate`):** Verifies all 5 bundled maps decode and pass `validate`, indices `0..=4` stay in exact order, indices `2..=4` each carry 6 solid-footing spawns, and `to_blob` / `blob_hash` / `to_png` round-trips are 100% deterministic.
 - **`crates/content/tests/starter_maps.rs`:**
   - Extended `shipped_maps_match_their_generator`, `maps_are_mirror_fair`, `maps_are_stable_for_ten_seconds` (expanded to check `Ice`, `BouncyShroom`, `Slime`, `ArcaneFlux`, `Sand`, `Gunpowder`, `Brimstone`), and `duels_have_a_turn_one_shot` across all 5 bundled maps.
@@ -46,7 +46,7 @@ Recorded on pinned flake toolchain **`rustc 1.97.1 (8bab26f4f 2026-07-14)`** (`S
      - `tests/replays/ignis_v_volta_apothecary.json`: 90 samples identical (`5400 0a8e5d507cf91d9d`)
      - `tests/replays/vial_v_ignis_gallows.json`: 81 samples identical (`4860 24dbe5f1882ae3de`)
      - `tests/replays/volta_v_vial_v_ignis_apothecary.json`: 100 samples identical (`6000 0339998e0afa4a56`)
-2. **15-Match Tactical Bot Soak (`sp run --p1 bot:tactical --p2 bot:tactical`, 5 seeds × 3 new arenas, rotating `Ignis`/`Volta`/`Vial`):** **15/15 decisive completions, 0 panics, 0 softlocks, 0 stuck Artificers**
+2. **15-Match Tactical Bot Soak (`artificers-cli run --p1 bot:tactical --p2 bot:tactical`, 5 seeds × 3 new arenas, rotating `Ignis`/`Volta`/`Vial`):** **15/15 decisive completions, 0 panics, 0 softlocks, 0 stuck Artificers**
    - `powder_mill` (5/5): Team A wins (14t, 11t, 7t), Team B wins (15t, 3t)
    - `crystal_conduit` (5/5): Team A wins (15t), Team B wins (5t, 3t, 2t, 3t)
    - `alchemists_cistern` (5/5): Team A wins (20t, 23t), Team B wins (11t, 6t, 8t)

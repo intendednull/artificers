@@ -1,5 +1,7 @@
 # Playtest perf pass (2026-12-14)
 
+> Historical record. Preview hostnames use reserved example domains.
+
 Owner: perf engineer (Opus 5.5), for the concierge and operator. Trigger: friends' playtest, "seems
 like we have some performance issues". No symptoms came with it, so this pass starts from the
 cycle-2 QA profiles (`QA-Perf-Wasm`, `QA-WasmMemory-DeepDive`) and a fresh code review.
@@ -125,7 +127,7 @@ and when.
   hitch count, CPU and tick ms, WASM heap and peak, quality tier, DPR and canvas size, entity and
   effect counts, and the last hitch with its likely cause. It is built only while shown.
 - **Report**: `Copy report` / `Save report` buttons in the overlay, and
-  `window.__runebreak_perf_report()` for scripts. Schema `runebreak.perf.v1` includes the device
+  `window.__artificers_perf_report()` for scripts. Schema `artificers.perf.v1` includes the device
   (user agent, cores, rough memory, screen, DPR, touch), the GPU string (unmasked renderer, e.g.
   `Adreno (TM) 650`), perf URL flags, the quality tier, frame stats, hitches with causes, the last
   120 events and context samples, the WASM heap peak and audio costs.
@@ -149,7 +151,7 @@ reports into chat.
 ## 4. Recommended next
 
 1. **Deploy, then run a real playtest with the inspector.** Ask friends to open
-   `runebreak.fly.dev/?perf=1` (or press F9), play as usual, and press **Copy report** after
+   `preview-two.example/?perf=1` (or press F9), play as usual, and press **Copy report** after
    anything feels laggy. Paste reports into chat, save them as `.json`, and run
    `node scripts/perf-summary.mjs *.json`. This confirms the fixes on real GPUs (including the
    Adreno 650) and settles the >100 ms-gap question that SwiftShader can't.

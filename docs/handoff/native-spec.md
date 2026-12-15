@@ -1,20 +1,21 @@
-# Native desktop client: contract spec
+# Artificers desktop client
 
 Author: Fable (technical designer, `b08eb958`), 2026-12-12, with Neon's (`ae3cb452`) desktop UX.
-Status: **approved by the operator, nothing built.** Units `Nat-0` to `Nat-4`.
+This contract describes the planned desktop features from `Nat-0` to `Nat-4`.
+The [release workflow](../../.github/workflows/native.yml) defines the current packages.
 
 ## 0. Decisions
 
 | Decision | By |
 | :--- | :--- |
-| Runebreak ships as a real desktop game for Linux, Windows and macOS, downloaded from GitHub Releases | operator |
+| Artificers ships as a real desktop game for Linux, Windows and macOS, downloaded from GitHub Releases | operator |
 | **Unsigned early-access builds.** No paid signing for now; the release notes explain the Windows SmartScreen and macOS Privacy & Security steps | operator |
 | **Relay-only online in v1**, plus local hot-seat and bots. No native P2P | operator, Fable |
 | **Release-on-deploy:** every deploy that changes the sim, the content or the protocol is followed by a native release cut from the same commit | lead |
 | First public release after `SB` and `Lives` have landed. `Nat-0` and `Nat-2` may start now | operator |
 | Speaker safety: `--no-audio` and an environment switch are mandatory, and every dev shell and script is silent by default | Fable, lead |
 | Every persistent item goes through one storage adapter, built in `Prof-1` | Fable, lead |
-| Two window modes (`Windowed`, `Borderless Fullscreen`); files are `.runebreak` and `.rbreplay` only; copied links use the configured relay origin; saves happen on change; a `version.json` check on Create and Join | Fable, Neon, lead |
+| Two window modes (`Windowed`, `Borderless Fullscreen`); files are `.artificers` and `.artreplay` only; copied links use the configured relay origin; saves happen on change; a `version.json` check on Create and Join | Fable, Neon, lead |
 
 **Unchanged:** the sim, `SIM_VERSION`, `PROTO_VERSION`, the relay's room code, every stored
 format. A native player and a browser player in one room run the same bytes.
@@ -66,10 +67,10 @@ The operator can hear this machine. A native client with sound on by default wou
 the speakers whenever an agent launches it.
 
 - **Silent mode** is selected by any of: `--no-audio`; the environment variable
-  `RUNEBREAK_NO_AUDIO` set to anything but empty or `0`; `--headless`; `--bench`; a test build.
+  `ARTIFICERS_NO_AUDIO` set to anything but empty or `0`; `--headless`; `--bench`; a test build.
 - In silent mode **the audio output plugin is not added at all**, so no device is opened. The
   director still runs and the null backend counts commands, as today.
-- **Both flake dev shells export `RUNEBREAK_NO_AUDIO=1`**, and every helper in `scripts/` that
+- **Both flake dev shells export `ARTIFICERS_NO_AUDIO=1`**, and every helper in `scripts/` that
   starts the client sets it. Release binaries leave it unset, so players get sound.
 - An agent that needs real output asks first and routes it to a null sink (rule 4).
 - A machine with no audio device runs silently and logs one line.
@@ -136,19 +137,19 @@ with a browser implementation in `Prof-1` and a file implementation in `Nat-3`:
 
 | System | Directory |
 | :--- | :--- |
-| Linux | `$XDG_DATA_HOME/runebreak`, else `~/.local/share/runebreak` |
-| macOS | `~/Library/Application Support/runebreak` |
-| Windows | `%APPDATA%\Runebreak` |
+| Linux | `$XDG_DATA_HOME/artificers`, else `~/.local/share/artificers` |
+| macOS | `~/Library/Application Support/artificers` |
+| Windows | `%APPDATA%\Artificers` |
 
 `--data-dir <path>` overrides it. **Tests always pass a temporary directory.**
 
 | File | Content |
 | :--- | :--- |
-| `profile.runebreak` | the profile container, the same bytes as an exported file |
-| `profile.runebreak.bak` | the previous good profile |
-| `device.json`, `seat.json`, `keys.json`, `quality.json` | the device-local records, same JSON as the browser's `runebreak.*.v1` values |
+| `profile.artificers` | the profile container, the same bytes as an exported file |
+| `profile.artificers.bak` | the previous good profile |
+| `device.json`, `seat.json`, `keys.json`, `quality.json` | the device-local records, same JSON as the browser's `artificers.*.v1` values |
 | `sync.key` | Phase C only; owner-readable only on Unix |
-| `replays/<id>.rbreplay`, `replays/index.json` | the replay library |
+| `replays/<id>.artreplay`, `replays/index.json` | the replay library |
 | `lock` | held while the game runs |
 
 - **Atomic writes:** write a temporary file in the same directory, flush it, rename it over the
@@ -172,8 +173,8 @@ with a browser implementation in `Prof-1` and a file implementation in `Nat-3`:
 ### 5.1 Relay
 
 - The client enables `net`'s `wss` feature on native targets (rustls with `aws-lc-rs` and bundled
-  web roots, as `sp join` uses today).
-- **Relay origin:** `https://runebreak.fly.dev` by default; `--relay <url>` or `RUNEBREAK_RELAY`
+  web roots, as `artificers-cli join` uses today).
+- **Relay origin:** `https://artificers.fly.dev` by default; `--relay <url>` or `ARTIFICERS_RELAY`
   overrides it. `http://` is accepted for local testing.
 - Room creation uses `net::http_post`; `version.json` uses a new `net::http_get` with the same
   timeouts and a response cap. **Neither the request nor the connect runs on the frame:** both
@@ -192,17 +193,17 @@ with a browser implementation in `Prof-1` and a file implementation in `Nat-3`:
 - **One parser** accepts a full share, replay or room URL, a bare room code, a share code and a
   sync key. It serves `input.join.room_code` with `btn.join.paste_code`,
   `btn.library.import_paste`, `btn.profile.import_link`, the manual `modal.paste_link`, and the
-  command line: `runebreak <url-or-file>`.
+  command line: `artificers <url-or-file>`.
 - **Copied links are ordinary web URLs on the configured relay origin,** so they open in a
   browser, on a phone or through paste in another desktop client.
-- No `runebreak://` scheme in v1.
+- No `artificers://` scheme in v1.
 - **Clipboard:** Bevy's `bevy_clipboard` (arboard, MIT OR Apache-2.0, already in `Cargo.lock`),
   native targets only. `Ctrl+V` and `Cmd+V` paste into the focused text field.
 
 ### 5.4 Files
 
-- Open and save dialogs through `rfd` (MIT; a new dependency through the PM), for `.runebreak`
-  and `.rbreplay`.
+- Open and save dialogs through `rfd` (MIT; a new dependency through the PM), for `.artificers`
+  and `.artreplay`.
 - Dropping a file on the window imports it. **Winit 0.30 has no file drop on Wayland** (checked
   in its source), so the dialog is always reachable and drop is a convenience.
 - Every file goes through the untrusted-input validators, whatever its extension.
@@ -215,7 +216,7 @@ All of it is device-local and absent on the web.
 | Item | Rule |
 | :--- | :--- |
 | Quit | `btn.title.quit`; `btn.pause.quit_desktop`, with a confirmation during an online match |
-| Window | title `Runebreak` only (never a room code); logical minimum 960×540 |
+| Window | title `Artificers` only (never a room code); logical minimum 960×540 |
 | `select.settings.window_mode` | `Windowed` (default, 1280×720) or `Borderless Fullscreen`; `F11` and `Alt+Enter` toggle. Both keys are reserved in the keybind table (`seats-and-keys-spec.md` §2.2) |
 | `toggle.settings.vsync` | default on; in `tab.settings.video` |
 | `toggle.settings.mute_unfocused` | default off |
@@ -240,10 +241,11 @@ added later with no format change.
 - **Determinism gate:** each job runs the golden replay corpus on its own system before it
   packages. A job that fails publishes nothing. Windows and both macOS architectures are new
   targets for the sim, so this extends INV-2.
-- **Artifacts:** `runebreak-<tag>-linux-x86_64.tar.gz`, `-windows-x86_64.zip`,
-  `-macos-arm64.zip`, `-macos-x86_64.zip` (a `.app`, ad-hoc signed), and `SHA256SUMS.txt`. Each
-  archive holds the binary, both license files and third-party notices generated from the
-  lockfile (rule 10).
+- The workflow checks the golden replays with `artificers-cli` from the `harness` crate.
+  It builds the game with `--bin client` and packages it as `artificers`, `artificers.exe`
+  or `Artificers.app`. The ad-hoc signed macOS bundle contains `Contents/MacOS/artificers`.
+- Each [release archive](../rename-artificers.md#native-releases) includes both license files
+  and `THIRD_PARTY_NOTICES.md`. The release also includes `SHA256SUMS.txt` for all four files.
 - **Workflow safety:** triggered by a tag pushed by the PM, or manually; no secrets beyond the
   workflow's own token; write permission only on the publishing job; third-party actions pinned
   by commit hash.
@@ -257,31 +259,31 @@ added later with no format change.
 ### Release notes template
 
 ```markdown
-# Runebreak <tag> (early access)
+# Artificers <tag> (early access)
 
-Plays online with the web and mobile game at https://runebreak.fly.dev. Sim <N>, protocol <M>.
+Plays online with the web and mobile game at https://artificers.fly.dev. Sim <N>, protocol <M>.
 
 ## Download
-| System | File |
-| :--- | :--- |
-| Windows 10 or later, 64-bit | runebreak-<tag>-windows-x86_64.zip |
-| macOS, Apple Silicon | runebreak-<tag>-macos-arm64.zip |
-| macOS, Intel | runebreak-<tag>-macos-x86_64.zip |
-| Linux, x86_64 | runebreak-<tag>-linux-x86_64.tar.gz |
+| System | File | Open after extraction |
+| :--- | :--- | :--- |
+| Windows 10 or later, 64-bit | `artificers-<tag>-windows-x86_64.zip` | `artificers.exe` |
+| macOS, Apple Silicon | `artificers-<tag>-macos-arm64.zip` | `Artificers.app` |
+| macOS, Intel | `artificers-<tag>-macos-x86_64.zip` | `Artificers.app` |
+| Linux, x86_64 | `artificers-<tag>-linux-x86_64.tar.gz` | `artificers` |
 
 Checksums are in SHA256SUMS.txt.
 
 ## First launch
-These builds are not code-signed, so the system asks before running them.
+These early-access builds have no verified publisher signature, so your system may ask before running them.
 - **Windows:** on "Windows protected your PC", choose More info, then Run anyway.
 - **macOS:** open the app once, then go to System Settings → Privacy & Security and choose
   Open Anyway.
-- **Linux:** make the file executable (`chmod +x runebreak`). It needs a Vulkan-capable driver.
+- **Linux:** make the file executable (`chmod +x artificers`). It needs a Vulkan-capable driver.
 
 ## Good to know
 - When the game updates, this build stops joining online rooms and asks you to download the new
   release. Local play keeps working.
-- Online play goes through the Runebreak relay. Direct (P2P) rooms are browser-only for now.
+- Online play goes through the Artificers relay. Direct (P2P) rooms are browser-only for now.
 - Your profile and replays are in the folder shown under Settings → Profile → Open Data Folder.
 
 ## Changes

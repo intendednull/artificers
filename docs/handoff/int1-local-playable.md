@@ -5,7 +5,7 @@ Author: Integration 1 implementer (Claude Opus 5.5), 2026-12-10.
 ## Play it
 
 ```fish
-bash -c 'cd ../spellpaint-int1 && nix develop --command trunk serve --release --port 8080'
+bash -c 'cd ../artificers-int1 && nix develop --command trunk serve --release --port 8080'
 ```
 
 Then open <http://127.0.0.1:8080/>. **Quick Duel** starts a local room with an Easy Bot. In the
@@ -135,7 +135,7 @@ thread-local `Net`. Every system that reaches it takes `NonSendMarker`: ui_view 
   keep it.
 - One `fonts::Fonts` resource serves the D2 theme and C3 juice.
 
-### Game bridge: `window.__brimstroke_game` (tech §5.6)
+### Game bridge: `window.__artificers_game` (tech §5.6)
 
 | Call | Returns |
 | :--- | :--- |

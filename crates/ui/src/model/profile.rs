@@ -2,7 +2,7 @@
 //! until confirmation. No whole profile is copied into a view or action.
 use super::*;
 use crate::{ProfileEvent as Event, ProfileOp as Op};
-use content::profile::{DISPLAY_NAME_MAX, valid_display_name};
+use content::profile::DISPLAY_NAME_MAX;
 
 #[derive(Clone, Debug, Default)]
 enum Page {
@@ -89,7 +89,7 @@ impl UiModel {
             }
             "btn.profile.save_name" => {
                 let name = p.name.trim().to_owned();
-                if !valid_display_name(&name) {
+                if !super::usable_name(&name) {
                     p.message = "Enter a name of up to 16 characters.".to_owned();
                     return vec![];
                 }

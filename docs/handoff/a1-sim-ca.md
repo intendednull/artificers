@@ -19,7 +19,7 @@ Author: A1 implementer (Opus), transcribed by the PM from its final report.
 - **Fixtures:** `crates/sim/tests/ca_fixtures.rs` + 17 files in `tests/ca/` (each one flow rule or
   reaction, incl. napalm pond, wet vs dry wood over lava, gunpowder fuse chain, electricity pool flood).
   Each checks INV-4 per tick, incremental vs fresh hash, and INV-3 (restore + 30 lockstep ticks).
-- **Harness:** `hash_trail` runs a busy 512×288 arena so INV-2 exercises the CA. `sp bench --scene
+- **Harness:** `hash_trail` runs a busy 512×288 arena so INV-2 exercises the CA. `artificers-cli bench --scene
   churn|flood`.
 - **Public API added:** `Tables::phase1_stub()`, `sim::phase1` (sfx class ids), `sim::fixture`
   (`run(Arc<Tables>, &str)`, `dump`), `Sim::check_cells() -> Result<(), CellViolation>`,

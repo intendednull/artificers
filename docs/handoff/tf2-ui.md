@@ -58,13 +58,13 @@ Zero edits were made to `Cargo.toml`, `Cargo.lock`, `crates/sim/**`, `crates/pro
 
 ## Verification
 
-All heavy builds, tests, `scripts/ci.sh`, browser walks, and screenshot captures ran on an isolated Fly Sprite (`tf2-ui-gate`, `--backend sprite`, `RUNEBREAK_NO_AUDIO=1`), torn down and verified gone via `fly-dispatch compute ls --json`.
+All heavy builds, tests, `scripts/ci.sh`, browser walks, and screenshot captures ran on an isolated Fly Sprite (`tf2-ui-gate`, `--backend sprite`, `ARTIFICERS_NO_AUDIO=1`), torn down and verified gone via `fly-dispatch compute ls --json`.
 
 | Gate | Command | Result |
 | :--- | :--- | :--- |
-| Full CI (`scripts/ci.sh`) | `RUNEBREAK_NO_AUDIO=1 scripts/ci.sh` (`rustc 1.97.1`) | **`=== ci: all green`** — fmt, `check-deps`, `check-wasm-bindgen`, workspace clippy `-D warnings`, `net` wasm32 clippy, headless tests + doctests, `net --features wss`, `harness::join_e2e`, native `client` tests (incl. 28-spell Trial Lab + paint unit tests + audio `Stamp` voice-cap test), `trunk build`, `p2p-proof: all green`, INV-2 native vs `wasm32-wasip1` bit-identical across seeds `1/7/42` + 3 golden replays |
-| Desktop browser walk (`1280×720`) | `RUNEBREAK_NO_AUDIO=1 node scripts/ui-walk.mjs` | **pass** — all 7 suites (A–F + F real) + Music-1 + Keys-1; UI-2 `393/393` visible (`100%`), `288/288` activated (`100%`), `0` UI-8 findings, `0` UI-10 console errors |
-| Mobile browser walk (`844×390`) | `RUNEBREAK_NO_AUDIO=1 node scripts/ui-walk.mjs --mobile tests/ui/mobile/suite_g_phone_play.json` | **pass** — Suite G + Music-1 + Mobile DOM & Multi-Touch checks; UI-2 `272/272` visible (`100%`), `174/174` activated (`100%`), `0` UI-8 findings, `0` UI-10 console errors |
+| Full CI (`scripts/ci.sh`) | `ARTIFICERS_NO_AUDIO=1 scripts/ci.sh` (`rustc 1.97.1`) | **`=== ci: all green`** — fmt, `check-deps`, `check-wasm-bindgen`, workspace clippy `-D warnings`, `net` wasm32 clippy, headless tests + doctests, `net --features wss`, `harness::join_e2e`, native `client` tests (incl. 28-spell Trial Lab + paint unit tests + audio `Stamp` voice-cap test), `trunk build`, `p2p-proof: all green`, INV-2 native vs `wasm32-wasip1` bit-identical across seeds `1/7/42` + 3 golden replays |
+| Desktop browser walk (`1280×720`) | `ARTIFICERS_NO_AUDIO=1 node scripts/ui-walk.mjs` | **pass** — all 7 suites (A–F + F real) + Music-1 + Keys-1; UI-2 `393/393` visible (`100%`), `288/288` activated (`100%`), `0` UI-8 findings, `0` UI-10 console errors |
+| Mobile browser walk (`844×390`) | `ARTIFICERS_NO_AUDIO=1 node scripts/ui-walk.mjs --mobile tests/ui/mobile/suite_g_phone_play.json` | **pass** — Suite G + Music-1 + Mobile DOM & Multi-Touch checks; UI-2 `272/272` visible (`100%`), `174/174` activated (`100%`), `0` UI-8 findings, `0` UI-10 console errors |
 | Incremental polish gate | `cargo fmt --all --check && cargo clippy -p client --all-targets -- -D warnings && cargo nextest run -p client && trunk build && node scripts/ui-walk.mjs tests/ui/suite_c_spellforge.json tests/ui/suite_f_match_hud.json tests/ui/suite_f_real_duel.json` | **pass** (after 2-column dropdown Taffy container fix and desktop paint cancel Y-offset polish) |
 
 ### Visual Inspection Summary

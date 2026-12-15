@@ -125,11 +125,11 @@ fn level_share_code_refuses_legacy_bs_and_unprefixed_codes_and_deflate_bombs() {
         Err(LevelCodecError::Malformed)
     );
     assert_eq!(
-        LevelData::from_share_code(&encode_hex_share_code("rbs2", &blob)),
+        LevelData::from_share_code(&encode_hex_share_code("ars2", &blob)),
         Err(LevelCodecError::Malformed)
     );
     assert_eq!(
-        LevelData::from_share_code(&encode_hex_share_code("rbl2", &blob)),
+        LevelData::from_share_code(&encode_hex_share_code("arl2", &blob)),
         Err(LevelCodecError::Malformed)
     );
     // Oversized deflate bomb (> 3 MiB inflated from ~4 KiB compressed) is refused cleanly.
@@ -181,7 +181,7 @@ fn level_png_at_four_bits_decodes() {
         let mut writer = enc.write_header().unwrap();
         writer
             .write_chunk(
-                png::chunk::ChunkType(*b"spLv"),
+                png::chunk::ChunkType(*b"arLv"),
                 &serde_json::to_vec(&l.meta).unwrap(),
             )
             .unwrap();
@@ -295,10 +295,10 @@ fn malformed_level_metadata_is_refused() {
     ] {
         assert_eq!(l.to_blob(), Err(LevelCodecError::BadMetadata));
     }
-    // A PNG without spLv, or with spLv that is not the metadata shape.
+    // A PNG without arLv, or with arLv that is not the metadata shape.
     let palette = vec![[0u8; 3]; 64];
     let png = arena().to_png(&palette).unwrap();
-    let stripped = strip_chunk(&png, *b"spLv");
+    let stripped = strip_chunk(&png, *b"arLv");
     assert_eq!(
         LevelData::from_png(&stripped),
         Err(LevelCodecError::BadMetadata)
@@ -584,7 +584,7 @@ fn skin_round_trips_through_canonical_share_code_and_png() {
     );
     assert_eq!(resolve_pixel(31, &s.custom), Some(s.custom[6]));
 
-    // Share code `rbs2.<hex>` round-trip (plus uppercase/whitespace tolerance).
+    // Share code `ars2.<hex>` round-trip (plus uppercase/whitespace tolerance).
     let code = s.to_share_code().unwrap();
     assert_eq!(s.to_code().unwrap(), code);
     assert!(code.starts_with(&format!("{SKIN_CODE_PREFIX}.")));
@@ -627,7 +627,7 @@ fn skin_png_with_foreign_palette_allocates_custom_slots_and_snaps() {
         enc.set_trns(vec![0u8]);
         let mut w = enc.write_header().unwrap();
         w.write_chunk(
-            png::chunk::ChunkType(*b"spSk"),
+            png::chunk::ChunkType(*b"arSk"),
             br#"{"format":2,"epitaph":"Foreign"}"#,
         )
         .unwrap();
@@ -824,12 +824,12 @@ fn malformed_skins_and_old_share_codes_are_refused() {
         "",
         "AAAA",
         &legacy_b64,
-        &encode_hex_share_code("rbs1", &canon),
-        &encode_hex_share_code("rbl1", &canon),
-        "rbs2.",
-        "rbs2.0",
-        "rbs2.zz",
-        &format!("rbs2.{}", "00".repeat(SKIN_BLOB_MAX + 1)),
+        &encode_hex_share_code("ars1", &canon),
+        &encode_hex_share_code("arl1", &canon),
+        "ars2.",
+        "ars2.0",
+        "ars2.zz",
+        &format!("ars2.{}", "00".repeat(SKIN_BLOB_MAX + 1)),
     ] {
         assert_eq!(
             Skin::from_share_code(bad_code),
@@ -889,10 +889,10 @@ fn shipped_spellbooks_round_trip_through_share_codes() {
         assert_eq!(crate::spellbook_from_bytes(&bytes, &t), Ok(book.clone()));
 
         let code = spellbook_code(&book);
-        assert!(code.starts_with("rbb2."), "{}: {code}", book.name);
+        assert!(code.starts_with("arb2."), "{}: {code}", book.name);
         assert!(code.len() < 300, "{}: {} chars", book.name, code.len());
         assert!(
-            code["rbb2.".len()..]
+            code["arb2.".len()..]
                 .bytes()
                 .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
         );
@@ -932,14 +932,14 @@ fn bad_spellbook_codes_are_refused() {
         Err(SpellbookCodeError::Malformed)
     );
     assert_eq!(
-        decode_spellbook_code("rbb2.", &t),
+        decode_spellbook_code("arb2.", &t),
         Err(SpellbookCodeError::Malformed)
     );
     assert_eq!(
-        decode_spellbook_code(&format!("rbb2.{}", "00".repeat(5000)), &t),
+        decode_spellbook_code(&format!("arb2.{}", "00".repeat(5000)), &t),
         Err(SpellbookCodeError::Malformed)
     );
-    // Legacy Brimstroke spellbook prefixes (`bsb1.`, `bsb2.`, etc.) are refused as OldFormat.
+    // Legacy spellbook prefixes (`bsb1.`, `bsb2.`, etc.) are refused as OldFormat.
     for old in ["bsb1.00ff", "BSB1.deadbeef", "bsb2.0200", " bsb99. "] {
         let err = decode_spellbook_code(old, &t).unwrap_err();
         assert_eq!(err, SpellbookCodeError::OldFormat, "{old}");

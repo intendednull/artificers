@@ -15,7 +15,7 @@ fn plate(
     let id = key.id();
     let Some(n) = snap.nodes.get(&id) else { return };
     let t = ctx.theme;
-    let main = key == BTN_TITLE_QUICK_DUEL;
+    let main = key == BTN_TITLE_QUICK_DUEL || (key == BTN_WELCOME_ENTER && n.enabled);
     let compact = ctx.compact();
     let stroke = if main {
         t.brass_bright
@@ -77,7 +77,9 @@ fn plate(
             Text::new(label),
             TextLayout::no_wrap(),
             t.body_font_px(size),
-            TextColor(if main {
+            TextColor(if !n.enabled {
+                t.ash
+            } else if main {
                 t.void
             } else if n.selected {
                 t.cyan
@@ -332,7 +334,7 @@ pub(super) fn home(
                 top: Val::Px(if compact { 0. } else { 8. }),
                 ..default()
             },
-            Text::new("Runebreak"),
+            Text::new("Artificers"),
             t.header_font_px(if compact { 40. } else { 76. }),
             TextColor(t.brass_bright),
             TextShadow {
@@ -583,5 +585,172 @@ pub(super) fn console(
                     TextColor(t.ash),
                 ));
             }
+        });
+}
+
+/// The workshop stays visible behind the nameplate. Both choices use the
+/// normal live input controls, including the phone keyboard and focus ring.
+pub(super) fn welcome(
+    scrim: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    snap: &UiSnapshot,
+    modal: &QaId,
+) {
+    let t = ctx.theme;
+    let compact = ctx.compact();
+    let width = (ctx.usable_viewport().x - 24.).min(if compact { 496. } else { 540. });
+    let gap = if compact { 6. } else { 13. };
+    let guest = snap.nodes.get(&BTN_WELCOME_GUEST.id());
+    let invitation = snap.nodes.contains_key(&BTN_WELCOME_SOLO.id());
+    let notice = &snap.nodes[&READOUT_WELCOME_NOTICE.id()];
+    scrim
+        .spawn((
+            Node {
+                width: Val::Px(width),
+                padding: UiRect::axes(
+                    Val::Px(if compact { 15. } else { 28. }),
+                    Val::Px(if compact { 11. } else { 23. }),
+                ),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(gap),
+                border: UiRect::all(Val::Px(2.)),
+                ..default()
+            },
+            BackgroundColor(t.slate_bg),
+            BorderColor::all(t.brass),
+            Hit::Blocker,
+            LAYER_MODAL,
+            QaTag(modal.clone()),
+        ))
+        .with_children(|panel| {
+            panel
+                .spawn(Node {
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(8.),
+                    ..default()
+                })
+                .with_children(|row| {
+                    let size = if compact { 14. } else { 21. };
+                    row.spawn((
+                        ImageNode::new(t.rune_delivery.clone()).with_color(t.cyan),
+                        Node {
+                            width: Val::Px(size),
+                            height: Val::Px(size),
+                            ..default()
+                        },
+                    ));
+                    row.spawn((
+                        Text::new(if invitation {
+                            "PARTY INVITE"
+                        } else {
+                            "ARTIFICERS"
+                        }),
+                        t.body_font_px(if compact { 13. } else { 16. }),
+                        TextColor(t.cyan),
+                    ));
+                    row.spawn((
+                        Node {
+                            flex_grow: 1.,
+                            height: Val::Px(1.),
+                            ..default()
+                        },
+                        BackgroundColor(t.brass.with_alpha(0.5)),
+                    ));
+                    if notice.selected {
+                        row.spawn((
+                            Text::new("Session only"),
+                            t.body_font_px(if compact { 12. } else { 15. }),
+                            TextColor(t.amber),
+                        ));
+                    }
+                });
+            panel.spawn((
+                Text::new(if guest.is_some() {
+                    "What's your name?"
+                } else {
+                    "Join this party?"
+                }),
+                t.header_font_px(if compact { 36. } else { 52. }),
+                TextColor(t.brass_bright),
+            ));
+            if let Some((id, node)) = snap.nodes.get_key_value(&INPUT_WELCOME_NAME.id()) {
+                let value = node.value.as_deref().unwrap_or_default();
+                let focus = ctx.focus == Some(id);
+                let border = if focus { t.cyan } else { t.brass };
+                panel
+                    .spawn((
+                        Node {
+                            min_height: Val::Px(if compact { 44. } else { 52. }),
+                            align_items: AlignItems::Center,
+                            padding: UiRect::horizontal(Val::Px(13.)),
+                            border: UiRect::all(Val::Px(1.)),
+                            ..default()
+                        },
+                        BackgroundColor(t.void),
+                        BorderColor::all(border),
+                        BaseBorder::all(border),
+                        Hit::Node(id.clone()),
+                        QaTag(id.clone()),
+                        LAYER_MODAL,
+                    ))
+                    .with_children(|field| {
+                        field.spawn((
+                            Text::new(input_text(value, focus)),
+                            t.body_font_px(if compact { 19. } else { 24. }),
+                            TextColor(t.parchment),
+                            Bind {
+                                id: id.clone(),
+                                part: Part::Input,
+                            },
+                            TextLayout::no_wrap(),
+                        ));
+                        field.spawn((
+                            Node {
+                                margin: UiRect::left(Val::Auto),
+                                ..default()
+                            },
+                            Text::new("1–16"),
+                            t.body_font_px(13.),
+                            TextColor(t.ash),
+                        ));
+                    });
+            }
+            if let Some(n) = guest {
+                let typed = snap.nodes[&INPUT_WELCOME_NAME.id()]
+                    .value
+                    .as_deref()
+                    .unwrap_or_default();
+                let invalid = !typed.is_empty() && !snap.nodes[&BTN_WELCOME_ENTER.id()].enabled;
+                let caption = if invalid {
+                    "Use visible letters or numbers.".to_owned()
+                } else {
+                    format!("Guest name   {}", n.value.as_deref().unwrap_or_default())
+                };
+                panel.spawn((
+                    Text::new(caption),
+                    t.body_font_px(if compact { 13. } else { 16. }),
+                    TextColor(if invalid { t.amber } else { t.cyan }),
+                ));
+            }
+            panel.spawn((
+                Text::new(notice.value.as_deref().unwrap_or_default()),
+                t.body_font_px(if compact { 13. } else { 16. }),
+                TextColor(t.ash),
+                QaTag(READOUT_WELCOME_NOTICE.id()),
+                LAYER_MODAL,
+            ));
+            panel
+                .spawn(Node {
+                    column_gap: Val::Px(7.),
+                    align_items: AlignItems::Center,
+                    ..default()
+                })
+                .with_children(|row| {
+                    for key in [BTN_WELCOME_SOLO, BTN_WELCOME_GUEST, BTN_WELCOME_ENTER] {
+                        if let Some(n) = snap.nodes.get(&key.id()) {
+                            plate(row, ctx, snap, key, Some(LAYER_MODAL), &n.label);
+                        }
+                    }
+                });
         });
 }

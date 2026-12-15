@@ -17,7 +17,7 @@ export function choose_replay_file(limit) {
   const input = document.createElement('input');
   picker = input;
   input.type = 'file';
-  input.accept = '.rbreplay';
+  input.accept = '.artreplay';
   input.hidden = true;
   input.addEventListener('cancel', () => {
     if (current === ticket) cancel_replay_picker();
@@ -29,7 +29,7 @@ export function choose_replay_file(limit) {
     picker = null;
     if (!file) return;
     if (!file.size || file.size > limit) {
-      pending = 'Choose a nonempty .rbreplay file up to 4 MiB.';
+      pending = 'Choose a nonempty .artreplay file up to 4 MiB.';
       return;
     }
     try {
@@ -60,7 +60,7 @@ export function download_replay(bytes) {
   try {
     url = URL.createObjectURL(new Blob([bytes.slice()], { type: 'application/octet-stream' }));
     a.href = url;
-    a.download = 'match-' + new Date().toISOString().slice(0,19).replaceAll(':','-') + '.rbreplay';
+    a.download = 'match-' + new Date().toISOString().slice(0,19).replaceAll(':','-') + '.artreplay';
     a.hidden = true;
     document.body.appendChild(a);
     a.click();

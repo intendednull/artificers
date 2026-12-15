@@ -9,7 +9,7 @@
 // before their very first tap/keypress (Audio-Polish). Until the context is running, one-shots
 // are dropped and non-suppressed loops wait for unlock.
 //
-// QA: window.__brimstroke_audio — live voices, recent commands, play counts, context state,
+// QA: window.__artificers_audio — live voices, recent commands, play counts, context state,
 // musicSlot, musicTrack, musicManifest, musicDecoded, resumeAttempted, preloadedSlot,
 // preloadedTrack, immediateStarts, suppressedActive, suppressedStarted.
 // `?audiolog=1` also prints a one-line summary to the console every second.
@@ -70,7 +70,7 @@ const MUSIC_BUFFER_CACHE_MAX = (() => {
   }
 })();
 const MUSIC_CACHE_BUDGET_BYTES = MUSIC_BUFFER_CACHE_MAX * MUSIC_TRACK_BUDGET_BYTES;
-const BOOT_MENU_TRACK_KEY = 'runebreak.boot_menu_track.v1';
+const BOOT_MENU_TRACK_KEY = 'artificers.boot_menu_track.v1';
 const UNLOCK_EVENTS = ['pointerdown', 'touchstart', 'keydown', 'touchend', 'click'];
 
 let musicGain = null;
@@ -239,7 +239,7 @@ function onFirstGesture() {
 export function audio_init(patchesJson, tonesJson) {
   for (const p of JSON.parse(patchesJson)) patches[p.name] = p;
   tones = JSON.parse(tonesJson);
-  window.__brimstroke_audio = dbg;
+  window.__artificers_audio = dbg;
   // Create AudioContext immediately at boot to attempt autoplay resume() and allow
   // decodeAudioData() of the first menu track before any user gesture.
   ensureContext();
@@ -658,9 +658,9 @@ async function loadManifest() {
     manifestUrl = new URL('music/manifest.json', document.baseURI);
     let data = null;
     let bootMenuTrackP = null;
-    if (window.__brimstroke_music_preload) {
-      const boot = window.__brimstroke_music_preload;
-      window.__brimstroke_music_preload = null;
+    if (window.__artificers_music_preload) {
+      const boot = window.__artificers_music_preload;
+      window.__artificers_music_preload = null;
       bootMenuTrackP = boot.menuTrack || null;
       if (boot.manifest) data = await boot.manifest;
     }

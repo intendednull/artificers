@@ -204,7 +204,7 @@ impl RtcWeb {
         init.set_negotiated(true);
         init.set_id(0);
         init.set_ordered(true);
-        let dc = pc.create_data_channel_with_data_channel_dict("brimstroke", &init);
+        let dc = pc.create_data_channel_with_data_channel_dict("artificers", &init);
         dc.set_binary_type(RtcDataChannelType::Arraybuffer);
         let inner = Rc::new(Inner {
             pc,

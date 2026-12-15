@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 // Browser UI walker (tech §10.2): runs tests/ui/suite_*.json against the trunk build in headless
 // Chromium, acting through REAL pointer and keyboard events at each node's on-screen rect (read
-// from window.__runebreak_ui), and checking expectations with the same Rust `walk::check` the
+// from window.__artificers_ui), and checking expectations with the same Rust `walk::check` the
 // headless walker uses. No npm packages: Chrome DevTools Protocol over the built-in WebSocket.
 //
 //   scripts/ui-walk.mjs                                  all suites, 1280x720
 //   scripts/ui-walk.mjs --size 1920x1080 tests/ui/suite_a_title_settings.json
 //   scripts/ui-walk.mjs --shots tests/out/ui             screenshot every new screen/modal/error state
 //   scripts/ui-walk.mjs --hub [--mobile]                walk the local Lab and enter live Practice from a fresh launch
+//   scripts/ui-walk.mjs --welcome [--mobile]            first visit, saved name, invitation and temporary guest
 //   scripts/ui-walk.mjs --profile [--mobile]               local save, multi-tab merge, real backup and denied storage
 //   scripts/ui-walk.mjs --runes [--mobile]                 place and remove every real rune via pointer input
 //   scripts/ui-walk.mjs --replay [--mobile] [--replay-dir DIR]              local recording, browser file save, reload, seek and historical playback guard
@@ -38,6 +39,7 @@ import { readFile, mkdtemp, writeFile, readdir, mkdir } from 'node:fs/promises';
 import { join, extname, dirname, basename } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { acceptWelcome, assertNoWelcome, mergeWelcomeCoverage, runWelcomeWalk } from './welcome-e2e.mjs';
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
@@ -46,7 +48,7 @@ const files = [];
 for (let i = 0; i < argv.length; i++) {
   if (argv[i].startsWith('--')) {
     const k = argv[i].slice(2);
-    const flag = ['hub', 'shared-lab', 'long'].includes(k);
+    const flag = ['hub', 'welcome', 'shared-lab', 'long'].includes(k);
     const v = !flag && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : '1';
     opt[k] = v;
   } else files.push(argv[i]);
@@ -84,7 +86,8 @@ if (sharedLab) {
 
 const testingLinks = !!opt['spell-links'];
 const testingMaps = !!opt['map-slots'];
-const localChecks = [opt.hub, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
+const localChecks = [opt.welcome, opt.hub, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
+const checkWelcome = !!opt.welcome || (!files.length && !relay && !p2p && !localChecks.length && !opt.probe);
 if (testingMaps && mobile) throw Error('Map slots currently require desktop');
 if (localChecks.length) {
   if (files.length || relay || p2p || localChecks.length !== 1) throw new Error('Choose one standalone local check');
@@ -148,6 +151,7 @@ const baseUrl = relay ? `${RELAY}/index.html` : `http://127.0.0.1:${port}/index.
 const pageUrl = mobile ? `${baseUrl}?layout=compact_touch` : baseUrl;
 const hub = opt.hub ? await import('./hub-e2e.mjs') : null;
 const hubNetwork = hub?.monitorHubNetwork(pageUrl);
+const links = testingLinks ? await import('./spell-link-e2e.mjs') : null;
 
 // --- Chromium over CDP.
 const browsers = process.env.PLAYWRIGHT_BROWSERS_PATH;
@@ -228,9 +232,11 @@ if (mobile) {
 if (hub) {
   // Start observing before navigation. Leave the production shell and its clock untouched.
   await send('Network.enable');
-  if (mobile && opt['safe-area']) await send('Emulation.setSafeAreaInsetsOverride', { insets: safeArea });
 }
-if (!e2e && !p2p && !partyWalk) await send('Page.navigate', { url: pageUrl });
+if ((hub || checkWelcome) && mobile && opt['safe-area']) {
+  await send('Emulation.setSafeAreaInsetsOverride', { insets: safeArea });
+}
+if (!e2e && !p2p && !partyWalk) await send('Page.navigate', { url: pageUrl + (links?.recipe ?? '') });
 
 const evaluate = async (expr, sid = session) => {
   const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, sid);
@@ -238,7 +244,7 @@ const evaluate = async (expr, sid = session) => {
   return r.result.value;
 };
 const ui = (method, arg) =>
-  evaluate(`window.__runebreak_ui.${method}(${arg === undefined ? '' : JSON.stringify(arg)})`);
+  evaluate(`window.__artificers_ui.${method}(${arg === undefined ? '' : JSON.stringify(arg)})`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 if (e2e) {
@@ -286,7 +292,7 @@ if (p2p) {
 // Wait for the bridge and the first laid-out frame.
 {
   const t0 = Date.now();
-  while (!(await evaluate('!!window.__runebreak_ui').catch(() => false))) {
+  while (!(await evaluate('!!window.__artificers_ui').catch(() => false))) {
     if (Date.now() - t0 > 180_000) throw new Error('bridge never appeared');
     await sleep(250);
   }
@@ -500,20 +506,20 @@ async function runStep(step) {
       const n = await node(step.id);
       await click(center(n.bounds));
       if (mobile) {
-        const kbOpen = await evaluate(`document.getElementById('runebreak-kb-bar')?.dataset.open === '1'`);
-        if (!kbOpen) throw new Error(`tapping ${step.id} did not open #runebreak-kb-bar`);
+        const kbOpen = await evaluate(`document.getElementById('artificers-kb-bar')?.dataset.open === '1'`);
+        if (!kbOpen) throw new Error(`tapping ${step.id} did not open #artificers-kb-bar`);
         const activeId = await evaluate(`document.activeElement?.id ?? ''`);
-        if (activeId !== 'runebreak-kb-input') throw new Error(`#runebreak-kb-input not focused (active=${activeId})`);
-        await evaluate(`(() => { const el = document.getElementById('runebreak-kb-input'); if (el) el.setSelectionRange(0, el.value.length); })()`);
+        if (activeId !== 'artificers-kb-input') throw new Error(`#artificers-kb-input not focused (active=${activeId})`);
+        await evaluate(`(() => { const el = document.getElementById('artificers-kb-input'); if (el) el.setSelectionRange(0, el.value.length); })()`);
         await keyEvent('keyDown', 'Backspace');
         await keyEvent('keyUp', 'Backspace');
         for (const ch of step.text) await typeChar(ch);
         await synced();
-        const doneRect = await evaluate(`(() => { const r = document.getElementById('runebreak-kb-done').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+        const doneRect = await evaluate(`(() => { const r = document.getElementById('artificers-kb-done').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
         await touchTap(doneRect);
-        const stillOpen = await evaluate(`document.getElementById('runebreak-kb-bar')?.dataset.open === '1'`);
+        const stillOpen = await evaluate(`document.getElementById('artificers-kb-bar')?.dataset.open === '1'`);
         if (stillOpen) {
-          throw new Error('#runebreak-kb-done ignored touchTap in type step (MF-P1-2)');
+          throw new Error('#artificers-kb-done ignored touchTap in type step (MF-P1-2)');
         }
         return;
       }
@@ -698,9 +704,11 @@ if (opt.probe) {
 console.log(`ui-walk: ${W}x${H}${mobile ? ' (mobile compact_touch)' : ''}, ${hub ? 1 : files.length} suite(s), dist on :${port}`);
 let failed = 0;
 const results = [];
+let welcomeEvidence;
 if (hub) {
   const started = Date.now();
   try {
+    await acceptWelcome({send, evaluate, mobile, checkpoint:maybeShot});
     const first = await synced();
     if (mobile && first.safe_area) reportedSafeArea = first.safe_area;
     await hub.runHubWalk({
@@ -712,8 +720,8 @@ if (hub) {
         await send('Page.navigate', { url: url.href });
         const started = Date.now();
         while (Date.now() - started < 45000) {
-          const ready = await evaluate('location.search.includes("lab=ui") && typeof window.__runebreak_ui?.view==="function"').catch(()=>false);
-          if (ready) return;
+          const ready = await evaluate('location.search.includes("lab=ui") && typeof window.__artificers_ui?.view==="function"').catch(()=>false);
+          if (ready) return assertNoWelcome({send, evaluate, mobile});
           await sleep(75);
         }
         throw Error('Fallback did not load');
@@ -733,14 +741,6 @@ if (hub) {
     }
   }
   await finishWalk();
-}
-await ui('cmd', { manual_clock: true });
-if (mobile) {
-  await ui('cmd', { layout: 'compact_touch' });
-  await ui('cmd', { safe_area: safeArea });
-  await ui('cmd', { reset_coverage: true });
-  const v = await synced();
-  if (v.safe_area) reportedSafeArea = v.safe_area;
 }
 const SUPPRESSED_AUDIO_BEDS = new Set([
   'rain',
@@ -783,7 +783,7 @@ const musicObs = {
 {
   const t0 = Date.now();
   while (Date.now() - t0 < 5000) {
-    const raw = await evaluate(`window.__brimstroke_audio?.snapshot?.()`).catch(() => null);
+    const raw = await evaluate(`window.__artificers_audio?.snapshot?.()`).catch(() => null);
     if (raw) {
       const a = JSON.parse(raw);
       musicObs.bootResumeAttempted = !!a.resumeAttempted;
@@ -801,7 +801,36 @@ const musicObs = {
     await sleep(50);
   }
 }
-// Give the canvas keyboard focus (mouse on desktop only; mobile uses touch + #runebreak-kb-bar).
+// Preserve the pre-gesture audio check above. The first choice, including
+// asynchronous profile persistence and reload, runs on the real clock.
+try {
+  if (checkWelcome) {
+    welcomeEvidence = await runWelcomeWalk({
+      send, evaluate, mobile, W, H, pageUrl, mainTarget:targetId,
+      safeArea: opt['safe-area'] ? safeArea : null, checkpoint:maybeShot, checkLayout,
+    });
+    if (layoutIssues.size || consoleErrors.length) throw Error('Welcome layout or console errors');
+    console.log('pass First visit, name by Enter, guest, invite consent, reload and denied storage');
+    results.push({suite:'welcome_e2e',pass:true});
+  } else {
+    await acceptWelcome({send, evaluate, mobile});
+  }
+} catch (error) {
+  failed++;
+  results.push({suite:'welcome_e2e',pass:false,failure:error.message});
+  console.log('FAIL welcome: ' + error.message);
+  await finishWalk();
+}
+if (opt.welcome) await finishWalk();
+await ui('cmd', { manual_clock: true });
+if (mobile) {
+  await ui('cmd', { layout: 'compact_touch' });
+  await ui('cmd', { safe_area: safeArea });
+  await ui('cmd', { reset_coverage: true });
+  const v = await synced();
+  if (v.safe_area) reportedSafeArea = v.safe_area;
+}
+// Give the canvas keyboard focus (mouse on desktop only; mobile uses touch + #artificers-kb-bar).
 if (!mobile) {
   await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 1, y: 1, button: 'left', clickCount: 1 });
   await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 1, y: 1, button: 'left', clickCount: 1 });
@@ -812,7 +841,7 @@ async function sampleAudio(snap, isReal) {
     musicObs.creditsRendered = true;
     musicObs.creditsBounds = cred.bounds;
   }
-  const raw = await evaluate(`window.__brimstroke_audio?.snapshot?.()`).catch(() => null);
+  const raw = await evaluate(`window.__artificers_audio?.snapshot?.()`).catch(() => null);
   if (!raw) return;
   const a = JSON.parse(raw);
   musicObs.manifest = a.musicManifest ?? musicObs.manifest;
@@ -852,7 +881,7 @@ async function sampleAudio(snap, isReal) {
 if (!mobile) {
   const t0 = Date.now();
   while (Date.now() - t0 < 5000) {
-    const raw = await evaluate(`window.__brimstroke_audio?.snapshot?.()`).catch(() => null);
+    const raw = await evaluate(`window.__artificers_audio?.snapshot?.()`).catch(() => null);
     if (raw) {
       const a = JSON.parse(raw);
       if (a.musicManifest === 'ready' && (a.musicDecoded ?? 0) >= 1 && a.musicTrack) break;
@@ -965,7 +994,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_a_title_settings.json') 
   const t0 = Date.now();
   let keysFailure = null;
   try {
-    await evaluate(`localStorage.removeItem('runebreak.keys.v1')`);
+    await evaluate(`localStorage.removeItem('artificers.keys.v1')`);
     await ui('cmd', { reset: { relay_down: false, real: true, layout: 'desktop' } });
     await ui('cmd', { manual_clock: false });
     await synced();
@@ -980,13 +1009,13 @@ if (!mobile && files.some((f) => basename(f) === 'suite_a_title_settings.json') 
     if (swiftNode.value !== 'V') {
       throw new Error(`expected btn.controls.bind.match.swift.0='V', got ${JSON.stringify(swiftNode.value)}`);
     }
-    const rawStored = await evaluate(`localStorage.getItem('runebreak.keys.v1')`);
+    const rawStored = await evaluate(`localStorage.getItem('artificers.keys.v1')`);
     const parsedStored = rawStored ? JSON.parse(rawStored) : null;
     if (!parsedStored || parsedStored.v !== 1 || JSON.stringify(parsedStored.binds?.['match.swift']) !== '["key:KeyV",null]') {
-      throw new Error(`unexpected localStorage['runebreak.keys.v1']: ${JSON.stringify(rawStored)}`);
+      throw new Error(`unexpected localStorage['artificers.keys.v1']: ${JSON.stringify(rawStored)}`);
     }
 
-    // 2. Reload and confirm persistence from runebreak.keys.v1.
+    // 2. Reload and confirm persistence from artificers.keys.v1.
     await ui('cmd', { reload: true });
     await synced();
     await mouseClick(center((await node('btn.title.settings')).bounds));
@@ -1031,7 +1060,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_a_title_settings.json') 
     await mouseClick(center((await node('btn.pause.settings')).bounds));
     await mouseClick(center((await node('tab.settings.controls')).bounds));
     await mouseClick(center((await node('btn.controls.reset_defaults')).bounds));
-    const resetStored = await evaluate(`localStorage.getItem('runebreak.keys.v1')`);
+    const resetStored = await evaluate(`localStorage.getItem('artificers.keys.v1')`);
     if (resetStored !== '{"v":1,"binds":{}}') {
       throw new Error(`reset_defaults expected '{"v":1,"binds":{}}', got ${JSON.stringify(resetStored)}`);
     }
@@ -1044,7 +1073,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_a_title_settings.json') 
     failed++;
     console.log(`FAIL Keys-1 Real Rebind + Persistence + Live Match Cast (${secs}s): ${keysFailure}`);
   } else {
-    console.log(`pass Keys-1 Real Rebind + Persistence + Live Match Cast (Swift Q->V, runebreak.keys.v1 reload, live KeyV cast, reset defaults, ${secs}s)`);
+    console.log(`pass Keys-1 Real Rebind + Persistence + Live Match Cast (Swift Q->V, artificers.keys.v1 reload, live KeyV cast, reset defaults, ${secs}s)`);
   }
   results.push({ suite: 'keys1_real_rebind_match', pass: !keysFailure, failure: keysFailure });
 }
@@ -1060,7 +1089,7 @@ if (!mobile && !relay && files.some((f) => basename(f) === 'suite_d_world_canvas
     const brushOpts = await ui('options', 'slider.canvas.brush_size');
     const b32 = brushOpts.find((o) => o.label === '32');
     if (b32?.rect) await mouseClick(center(b32.rect));
-    // Paint multi-material high-entropy Spray strokes to produce a multi-kilobyte `rbl1.` map code (MM-2).
+    // Paint multi-material high-entropy Spray strokes to produce a multi-kilobyte `arl1.` map code (MM-2).
     const mats = ['palette.canvas.mat.9', 'palette.canvas.mat.10', 'palette.canvas.mat.15', 'palette.canvas.mat.16'];
     for (let row = 0; row < 4; row++) {
       await mouseClick(center((await node(mats[row])).bounds));
@@ -1072,8 +1101,8 @@ if (!mobile && !relay && files.some((f) => basename(f) === 'suite_d_world_canvas
     await mouseClick(center((await node('btn.canvas.export')).bounds));
     const shareSnap = await ui('snapshot');
     const fullCode = shareSnap.nodes['readout.share.code']?.value ?? '';
-    if (!fullCode.startsWith('rbl1.') || fullCode.length < 4000) {
-      throw new Error(`expected >= 4000-char rbl1. map code for MM-2 regression, got len=${fullCode.length}`);
+    if (!fullCode.startsWith('arl1.') || fullCode.length < 4000) {
+      throw new Error(`expected >= 4000-char arl1. map code for MM-2 regression, got len=${fullCode.length}`);
     }
     for (const id of ['modal.share_code', 'readout.share.code', 'btn.share.copy', 'btn.share.close']) {
       const b = shareSnap.nodes[id]?.bounds;
@@ -1427,7 +1456,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
   const t0 = Date.now();
   let p0bFailure = null;
   try {
-    await evaluate(`localStorage.removeItem('runebreak.keys.v1')`);
+    await evaluate(`localStorage.removeItem('artificers.keys.v1')`);
     await ui('cmd', { reset: { relay_down: false, real: true, layout: 'desktop' } });
     await ui('cmd', { manual_clock: false });
     await synced();
@@ -1444,7 +1473,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
     const waitGame = async (pred, msg, timeoutMs = 15000) => {
       const start = Date.now();
       while (Date.now() - start < timeoutMs) {
-        const st = await evaluate(`window.__runebreak_game.state()`);
+        const st = await evaluate(`window.__artificers_game.state()`);
         if (pred(st)) return st;
         await sleep(32);
       }
@@ -1461,7 +1490,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
     };
     const castAndExpectSlot = async (expectedSlot) => {
       await waitGame((s) => s.player_alive === true, `Trial Lab player alive before slot ${expectedSlot}`, 4000);
-      const before = (await evaluate(`window.__runebreak_game.state()`)).cast_seq ?? 0;
+      const before = (await evaluate(`window.__artificers_game.state()`)).cast_seq ?? 0;
       await chargedCastClick(arenaPt);
       const st = await waitGame(
         (s) => (s.cast_seq ?? 0) > before,
@@ -1490,7 +1519,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
     if (labRosterLabel !== 'Artificer (You)') {
       throw new Error(`Trial Lab hud.artificer.0.hp expected "Artificer (You)", got ${JSON.stringify(labRosterLabel)}`);
     }
-    const labState = await evaluate(`window.__runebreak_game.state()`);
+    const labState = await evaluate(`window.__artificers_game.state()`);
     if (!labState.sandbox || labState.no_cooldowns !== true) {
       throw new Error(`expected real sandbox with no_cooldowns=true, got ${JSON.stringify(labState)}`);
     }
@@ -1503,7 +1532,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
     if (!gpOpt) throw new Error(`Gunpowder option missing or unlaid out in select.sandbox.paint_mat`);
     await mouseClick(center(gpOpt.rect));
     await synced();
-    const beforePaint = await evaluate(`window.__runebreak_game.state()`);
+    const beforePaint = await evaluate(`window.__artificers_game.state()`);
     const worldBounds = (await node('canvas.hud.world')).bounds;
     const pStart = { x: worldBounds.x + worldBounds.w * 0.44, y: worldBounds.y + worldBounds.h * 0.34 };
     const pMid = { x: worldBounds.x + worldBounds.w * 0.50, y: worldBounds.y + worldBounds.h * 0.34 };
@@ -1557,7 +1586,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
     }
     for (let repeat = 0; repeat < 2; repeat++) {
       await waitGame((s) => s.player_alive === true, `Trial Lab player alive before Swift #${repeat + 1}`, 4000);
-      const beforeSwift = (await evaluate(`window.__runebreak_game.state()`)).cast_seq ?? 0;
+      const beforeSwift = (await evaluate(`window.__artificers_game.state()`)).cast_seq ?? 0;
       await press('KeyQ');
       const afterSwift = await waitGame(
         (s) => (s.cast_seq ?? 0) > beforeSwift,
@@ -1576,9 +1605,9 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
 
     // 2. Pause, rebind Spell 3 and rebuild the first and last spells in Spellcraft.
     await mouseClick(center((await node('btn.hud.pause')).bounds));
-    const tickAtPause = (await evaluate(`window.__runebreak_game.state()`)).tick;
+    const tickAtPause = (await evaluate(`window.__artificers_game.state()`)).tick;
     await sleep(160);
-    const tickStillPaused = (await evaluate(`window.__runebreak_game.state()`)).tick;
+    const tickStillPaused = (await evaluate(`window.__artificers_game.state()`)).tick;
     if (tickStillPaused !== tickAtPause) {
       throw new Error(`Trial Lab ticked while paused (${tickAtPause} -> ${tickStillPaused})`);
     }
@@ -1647,7 +1676,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
     await mouseClick(center((await node('btn.settings.close')).bounds));
     await mouseClick(center((await node('btn.pause.forfeit')).bounds));
     await waitLive((s) => s.active_screen === 'screen.title', 'title after Exit Trial Lab', 8000);
-    const afterExit = await evaluate(`window.__runebreak_game.state()`);
+    const afterExit = await evaluate(`window.__artificers_game.state()`);
     if (afterExit.running) {
       throw new Error(`Trial Lab sim kept running after exit: ${JSON.stringify(afterExit)}`);
     }
@@ -1693,10 +1722,10 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
     );
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 40, y: Math.round(H * 0.45) });
     await synced();
-    const botStateL = await evaluate(`window.__runebreak_game.state()`);
+    const botStateL = await evaluate(`window.__artificers_game.state()`);
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: W - 40, y: Math.round(H * 0.45) });
     await synced();
-    const botStateR = await evaluate(`window.__runebreak_game.state()`);
+    const botStateR = await evaluate(`window.__artificers_game.state()`);
     const botL = (botStateL.rendered_wands ?? []).find((w) => w.seat === 1);
     const botR = (botStateR.rendered_wands ?? []).find((w) => w.seat === 1);
     if (!botL || !botR) {
@@ -1891,12 +1920,12 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
   let mobFailure = null;
   try {
     await releaseAllTouches();
-    // 1. Portrait gate (#runebreak-portrait-gate): CSS-only overlay, never tears down WebGL/WASM.
+    // 1. Portrait gate (#artificers-portrait-gate): CSS-only overlay, never tears down WebGL/WASM.
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     await sleep(120);
     const gateShow = await evaluate(`(() => {
-      const g = document.getElementById('runebreak-portrait-gate');
-      const c = document.getElementById('runebreak');
+      const g = document.getElementById('artificers-portrait-gate');
+      const c = document.getElementById('artificers');
       const r = c ? c.getBoundingClientRect() : null;
       return { display: g ? getComputedStyle(g).display : '', cw: r ? r.width : 0, ch: r ? r.height : 0 };
     })()`);
@@ -1910,10 +1939,10 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: true });
     await sleep(120);
     await synced();
-    const gateHide = await evaluate(`getComputedStyle(document.getElementById('runebreak-portrait-gate')).display`);
+    const gateHide = await evaluate(`getComputedStyle(document.getElementById('artificers-portrait-gate')).display`);
     if (gateHide !== 'none') throw new Error(`portrait gate stayed visible in landscape ${W}x${H} (display=${gateHide})`);
 
-    // 2. Host-P2P mobile caveat in Create Room + #runebreak-kb-bar DOM keyboard proxy on code input.
+    // 2. Host-P2P mobile caveat in Create Room + #artificers-kb-bar DOM keyboard proxy on code input.
     await ui('cmd', { reset: { relay_down: false, real: false, layout: 'compact_touch' } });
     await synced();
     await touchTap(center((await node('btn.hub.simulator')).bounds));
@@ -1929,9 +1958,9 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     await touchTap(center((await node('btn.title.join_room')).bounds));
     await touchTap(center((await node('input.join.room_code')).bounds));
     const kbState = await evaluate(`(() => {
-      const bar = document.getElementById('runebreak-kb-bar');
-      const inp = document.getElementById('runebreak-kb-input');
-      const paste = document.getElementById('runebreak-kb-paste');
+      const bar = document.getElementById('artificers-kb-bar');
+      const inp = document.getElementById('artificers-kb-input');
+      const paste = document.getElementById('artificers-kb-paste');
       return {
         open: bar?.dataset.open === '1',
         focused: document.activeElement === inp,
@@ -1940,24 +1969,24 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
       };
     })()`);
     if (!kbState.open || !kbState.focused || kbState.autocap !== 'characters' || !kbState.pasteVisible) {
-      throw new Error(`#runebreak-kb-bar bad state on code input: ${JSON.stringify(kbState)}`);
+      throw new Error(`#artificers-kb-bar bad state on code input: ${JSON.stringify(kbState)}`);
     }
     for (const ch of 'ABCD12') await typeChar(ch);
     await synced();
     const joinedVal = (await ui('snapshot')).nodes['input.join.room_code']?.value;
-    if (joinedVal !== 'ABCD12') throw new Error(`#runebreak-kb-bar did not sync typed value (got ${JSON.stringify(joinedVal)})`);
+    if (joinedVal !== 'ABCD12') throw new Error(`#artificers-kb-bar did not sync typed value (got ${JSON.stringify(joinedVal)})`);
     if (shotDir) {
       const { data } = await send('Page.captureScreenshot', { format: 'png' });
       await mkdir(shotDir, { recursive: true });
       await writeFile(join(shotDir, `12-dom-keyboard-proxy-${W}x${H}.png`), Buffer.from(data, 'base64'));
     }
-    // MF-P1-2: real browser touch tap gesture on #runebreak-kb-done (NO .click() fallback!).
-    const kbDonePt = await evaluate(`(() => { const r = document.getElementById('runebreak-kb-done').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
+    // MF-P1-2: real browser touch tap gesture on #artificers-kb-done (NO .click() fallback!).
+    const kbDonePt = await evaluate(`(() => { const r = document.getElementById('artificers-kb-done').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
     await send('Input.synthesizeTapGesture', { x: kbDonePt.x, y: kbDonePt.y, gestureSourceType: 'touch' });
     await sleep(120);
     await synced();
-    if (await evaluate(`document.getElementById('runebreak-kb-bar')?.dataset.open === '1'`)) {
-      throw new Error('#runebreak-kb-bar did not close on real touch tap of #runebreak-kb-done (MF-P1-2)');
+    if (await evaluate(`document.getElementById('artificers-kb-bar')?.dataset.open === '1'`)) {
+      throw new Error('#artificers-kb-bar did not close on real touch tap of #artificers-kb-done (MF-P1-2)');
     }
     // MF-P2-2: denied clipboard fallback on CompactTouch must never tell phone users "Ctrl+V".
     await touchTap(center((await node('btn.join.paste_code')).bounds));
@@ -2067,7 +2096,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     }
     await touchTap(center((await node('btn.settings.close')).bounds));
 
-    // 2d. MM-2 on CompactTouch viewport (844x390 / 800x360): long rbl1. map code modal fits strictly inside viewport.
+    // 2d. MM-2 on CompactTouch viewport (844x390 / 800x360): long arl1. map code modal fits strictly inside viewport.
     await ui('cmd', { reset: { relay_down: false, real: false, layout: 'desktop' } });
     await ui('cmd', { manual_clock: true });
     await synced();
@@ -2114,8 +2143,8 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     await synced();
     const mobShareSnap = await ui('snapshot');
     const mobCode = mobShareSnap.nodes['readout.share.code']?.value ?? '';
-    if (!mobCode.startsWith('rbl1.') || mobCode.length < 3000) {
-      throw new Error(`MM-2 mobile expected long rbl1. share code, got len=${mobCode.length}`);
+    if (!mobCode.startsWith('arl1.') || mobCode.length < 3000) {
+      throw new Error(`MM-2 mobile expected long arl1. share code, got len=${mobCode.length}`);
     }
     for (const id of ['modal.share_code', 'readout.share.code', 'btn.share.copy', 'btn.share.close']) {
       const b = mobShareSnap.nodes[id]?.bounds;
@@ -2143,10 +2172,10 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     await touchTap(center((await node('btn.title.join_room')).bounds));
     await touchTap(center((await node('btn.join.p2p_join')).bounds));
     await touchTap(center((await node('input.p2p.invite_code')).bounds));
-    const longInvite = `#p2p=rbp1-invite-${'A1b2C3d4E5'.repeat(20)}XYZ`;
+    const longInvite = `#p2p=arp1-invite-${'A1b2C3d4E5'.repeat(20)}XYZ`;
     await evaluate(`(() => {
-      const inp = document.getElementById('runebreak-kb-input');
-      const done = document.getElementById('runebreak-kb-done');
+      const inp = document.getElementById('artificers-kb-input');
+      const done = document.getElementById('artificers-kb-done');
       const full = ${JSON.stringify(longInvite)};
       inp.value = '';
       for (let i = 1; i <= full.length; i++) {
@@ -2158,10 +2187,10 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     await synced();
     const p2pVal = (await ui('snapshot')).nodes['input.p2p.invite_code']?.value;
     if (p2pVal !== longInvite) {
-      throw new Error(`#runebreak-kb-bar truncated 220-char P2P invite (got ${p2pVal?.length ?? 0} chars)`);
+      throw new Error(`#artificers-kb-bar truncated 220-char P2P invite (got ${p2pVal?.length ?? 0} chars)`);
     }
-    if (await evaluate(`document.getElementById('runebreak-kb-bar')?.dataset.open === '1'`)) {
-      throw new Error('#runebreak-kb-bar did not close on Done after 220-char burst');
+    if (await evaluate(`document.getElementById('artificers-kb-bar')?.dataset.open === '1'`)) {
+      throw new Error('#artificers-kb-bar did not close on Done after 220-char burst');
     }
 
     // 3. Real multi-touch gameplay on the live lockstep sim (Quick Duel vs Easy Bot):
@@ -2203,7 +2232,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     }
 
     // 3a. Floating joystick spawn on left-zone touch & diagonal drag -> BOTH move + hover simultaneously!
-    const obsBefore = await evaluate(`window.__runebreak_game.observe('brief')`);
+    const obsBefore = await evaluate(`window.__artificers_game.observe('brief')`);
     const meBefore = (obsBefore?.artificers ?? obsBefore?.wizards)?.find((w) => w.you);
     if (!meBefore?.pos) throw new Error(`observe() missing artificer position: ${JSON.stringify(obsBefore)}`);
     const hoverBefore = meBefore.hover ?? 100;
@@ -2237,7 +2266,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     if (afterJoyView.joystick !== null) {
       throw new Error(`floating joystick did not clear on touchEnd: ${JSON.stringify(afterJoyView.joystick)}`);
     }
-    const obsAfterJoy = await evaluate(`window.__runebreak_game.observe('brief')`);
+    const obsAfterJoy = await evaluate(`window.__artificers_game.observe('brief')`);
     const meAfterJoy = (obsAfterJoy?.artificers ?? obsAfterJoy?.wizards)?.find((w) => w.you);
     const joyDx = Math.abs((meAfterJoy?.pos?.[0] ?? meBefore.pos[0]) - meBefore.pos[0]);
     const joyDy = Math.abs((meAfterJoy?.pos?.[1] ?? meBefore.pos[1]) - meBefore.pos[1]);
@@ -2267,9 +2296,9 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     if (tcBtnAfter.value !== 'Buttons') {
       throw new Error(`tapping btn.settings.touch_controls did not switch to 'Buttons' (got ${JSON.stringify(tcBtnAfter.value)})`);
     }
-    const storedButtons = await evaluate(`localStorage.getItem('runebreak.touch_controls.v1')`);
+    const storedButtons = await evaluate(`localStorage.getItem('artificers.touch_controls.v1')`);
     if (storedButtons !== 'buttons') {
-      throw new Error(`expected localStorage['runebreak.touch_controls.v1']='buttons', got ${JSON.stringify(storedButtons)}`);
+      throw new Error(`expected localStorage['artificers.touch_controls.v1']='buttons', got ${JSON.stringify(storedButtons)}`);
     }
     await touchTap(center((await node('btn.settings.close')).bounds));
     await touchTap(center((await node('btn.pause.resume')).bounds));
@@ -2293,9 +2322,9 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     await touchTap(center((await node('btn.pause.settings')).bounds));
     await touchTap(center((await node('tab.settings.controls')).bounds));
     await touchTap(center((await node('btn.settings.touch_controls')).bounds));
-    const storedJoystick = await evaluate(`localStorage.getItem('runebreak.touch_controls.v1')`);
+    const storedJoystick = await evaluate(`localStorage.getItem('artificers.touch_controls.v1')`);
     if (storedJoystick !== 'joystick') {
-      throw new Error(`expected localStorage['runebreak.touch_controls.v1']='joystick', got ${JSON.stringify(storedJoystick)}`);
+      throw new Error(`expected localStorage['artificers.touch_controls.v1']='joystick', got ${JSON.stringify(storedJoystick)}`);
     }
     await touchTap(center((await node('btn.settings.close')).bounds));
     await touchTap(center((await node('btn.pause.resume')).bounds));
@@ -2394,7 +2423,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     const waitMobAlive = async (label) => {
       const t = Date.now();
       while (Date.now() - t < 4000) {
-        const st = await evaluate(`window.__runebreak_game.state()`);
+        const st = await evaluate(`window.__artificers_game.state()`);
         if (st.player_alive === true) return;
         await sleep(32);
       }
@@ -2403,7 +2432,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     const labCastCheck = async (slot) => {
       await waitMobAlive(`slot ${slot}`);
       await touchTap(center((await node(`btn.hud.spell.${slot}`)).bounds));
-      const before = (await evaluate(`window.__runebreak_game.state()`)).cast_seq ?? 0;
+      const before = (await evaluate(`window.__artificers_game.state()`)).cast_seq ?? 0;
       const sid = nextTouchId++;
       await touchDispatch('touchStart', [{ id: sid, x: anchor.x, y: anchor.y }]);
       await synced();
@@ -2412,7 +2441,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
       await touchDispatch('touchEnd', [{ id: sid, x: anchor.x - 64, y: anchor.y + 24 }]);
       const start = Date.now();
       while (Date.now() - start < 6000) {
-        const st = await evaluate(`window.__runebreak_game.state()`);
+        const st = await evaluate(`window.__artificers_game.state()`);
         if ((st.cast_seq ?? 0) > before) {
           const last = st.recent_casts.at(-1);
           if (last.kind !== 'cast' || last.slot !== slot) {
@@ -2427,12 +2456,12 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     await labCastCheck(2);
     await labCastCheck(5);
     await waitMobAlive('Swift');
-    const beforeMobSwift = (await evaluate(`window.__runebreak_game.state()`)).cast_seq ?? 0;
+    const beforeMobSwift = (await evaluate(`window.__artificers_game.state()`)).cast_seq ?? 0;
     await touchTap(center((await node('btn.hud.utility')).bounds));
     const swT0 = Date.now();
     let swOk = false;
     while (Date.now() - swT0 < 6000) {
-      const st = await evaluate(`window.__runebreak_game.state()`);
+      const st = await evaluate(`window.__artificers_game.state()`);
       if ((st.cast_seq ?? 0) > beforeMobSwift && st.recent_casts.at(-1).kind === 'swift') {
         swOk = true;
         break;
@@ -2449,7 +2478,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     failed++;
     console.log(`FAIL Mobile DOM & Multi-Touch Real Checks (${secs}s): ${mobFailure}`);
   } else {
-    console.log(`pass Mobile DOM & Multi-Touch Real Checks (portrait gate, #runebreak-kb-bar, floating joystick diag move+hover, Settings Joystick<->Buttons, slingshot cancel/cast, 2-finger pinch, ${secs}s)`);
+    console.log(`pass Mobile DOM & Multi-Touch Real Checks (portrait gate, #artificers-kb-bar, floating joystick diag move+hover, Settings Joystick<->Buttons, slingshot cancel/cast, 2-finger pinch, ${secs}s)`);
   }
   results.push({ suite: 'mobile_real_dom_touch', pass: !mobFailure, failure: mobFailure });
 }
@@ -2491,7 +2520,7 @@ if (testingMaps) {
   }
 }
 if (testingLinks) {
-  const { spellLinks } = await import('./spell-link-e2e.mjs');
+  const { spellLinks } = links;
   const checkpoint = async label => {
     if (!shotDir) return;
     await mkdir(shotDir, {recursive:true});
@@ -2499,7 +2528,7 @@ if (testingLinks) {
     await writeFile(join(shotDir, 'spell-' + label + '.png'), Buffer.from(data, 'base64'));
   };
   try {
-    await spellLinks({ send, evaluate, ui, synced, runStep, checkLayout, sleep, pageUrl, checkpoint,
+    await spellLinks({ send, evaluate, ui, synced, runStep, checkLayout, sleep, pageUrl, checkpoint, mobile,
       safeArea: mobile ? safeArea : null });
     console.log('pass Spell links, clipboard, destination, discard, explicit save and reload');
     results.push({ suite: 'spell_links', pass: true });
@@ -2532,7 +2561,7 @@ if (opt.profile) {
 await finishWalk();
 
 async function finishWalk() {
-  const cov = await ui('coverage');
+  const cov = mergeWelcomeCoverage(await ui('coverage'), welcomeEvidence);
   console.log(`UI-2 coverage (browser, real input): ${cov.summary}`);
   if (opt.verbose || cov.unseen.length < 40) console.log(`  unseen: ${cov.unseen.join(' ')}`);
   console.log(`  unactivated: ${cov.unactivated.join(' ')}`);
@@ -2546,5 +2575,5 @@ async function finishWalk() {
   proc.kill();
   server.close();
   stopRelay();
-  process.exit(failed ? 1 : 0);
+  process.exit(failed || consoleErrors.length ? 1 : 0);
 }

@@ -1,13 +1,13 @@
-//! E2: turn-file matches through the `sp` binary, the way an LLM at a shell plays them.
+//! E2: turn-file matches through the `artificers-cli` binary, the way an LLM at a shell plays them.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn sp(args: &[&str]) -> (i32, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_sp"))
+fn run_cli(args: &[&str]) -> (i32, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_artificers-cli"))
         .args(args)
         .output()
-        .expect("run sp");
+        .expect("run artificers-cli");
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -17,7 +17,10 @@ fn sp(args: &[&str]) -> (i32, String) {
 }
 
 fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("sp-match-{}-{name}", std::process::id()));
+    let d = std::env::temp_dir().join(format!(
+        "artificers-cli-match-{}-{name}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&d);
     d
 }
@@ -39,7 +42,7 @@ fn play_scripted(dir: &Path, seat: Option<&str>, max_turns: usize) -> (usize, us
     ];
     let (mut turns, mut rejected) = (0, 0);
     for _ in 0..max_turns {
-        let (code, obs) = sp(&["match", "observe", d, "--detail", "brief"]);
+        let (code, obs) = run_cli(&["match", "observe", d, "--detail", "brief"]);
         assert_eq!(code, 0, "{obs}");
         if obs.contains("not your turn") || obs.contains("MATCH OVER") {
             break;
@@ -50,7 +53,7 @@ fn play_scripted(dir: &Path, seat: Option<&str>, max_turns: usize) -> (usize, us
             if let Some(s) = seat {
                 args.extend(["--seat", s]);
             }
-            let (code, out) = sp(&args);
+            let (code, out) = run_cli(&args);
             match code {
                 0 => {
                     accepted = true;
@@ -77,7 +80,7 @@ fn scripted_llm_plays_full_matches_vs_bot_on_both_maps() {
     for map in ["drowned_apothecary", "gallows_bridges"] {
         let dir = tmp(map);
         let d = dir.to_str().unwrap();
-        let (code, out) = sp(&[
+        let (code, out) = run_cli(&[
             "match",
             "new",
             d,
@@ -93,21 +96,21 @@ fn scripted_llm_plays_full_matches_vs_bot_on_both_maps() {
         assert_eq!(code, 0, "{out}");
         assert!(out.contains("NEXT: seat 1"), "{out}");
         let (turns, _) = play_scripted(&dir, None, 200);
-        let (_, status) = sp(&["match", "status", d]);
+        let (_, status) = run_cli(&["match", "status", d]);
         assert!(
             status.contains("MATCH OVER"),
             "{map}: not over after {turns} turns\n{status}"
         );
-        let (code, out) = sp(&["match", "replay-check", d]);
+        let (code, out) = run_cli(&["match", "replay-check", d]);
         assert_eq!(code, 0, "{out}");
         // After the end, observe prints the result and nothing to act on.
-        let (code, obs) = sp(&["match", "observe", d]);
+        let (code, obs) = run_cli(&["match", "observe", d]);
         assert_eq!(code, 0, "{obs}");
         assert!(
             obs.starts_with("MATCH OVER") && !obs.contains("YOUR OPTIONS"),
             "{obs}"
         );
-        let (code, table) = sp(&["match", "summarize", d]);
+        let (code, table) = run_cli(&["match", "summarize", d]);
         assert_eq!(code, 0, "{table}");
         assert!(table.contains("Damage taken, by source:"), "{table}");
         assert!(
@@ -127,11 +130,11 @@ fn scripted_llm_plays_full_matches_vs_bot_on_both_maps() {
 fn observations_stay_within_token_targets() {
     let dir = tmp("tokens");
     let d = dir.to_str().unwrap();
-    assert_eq!(sp(&["match", "new", d, "--seed", "2"]).0, 0);
+    assert_eq!(run_cli(&["match", "new", d, "--seed", "2"]).0, 0);
     play_scripted(&dir, None, 3);
     // Spellbooks list seven slots (~820 tokens at brief).
     for (detail, target) in [("brief", 950), ("standard", 3_500), ("full", 8_000)] {
-        let (code, out) = sp(&["match", "observe", d, "--detail", detail]);
+        let (code, out) = run_cli(&["match", "observe", d, "--detail", detail]);
         assert_eq!(code, 0, "{out}");
         // The whole printout (facts, maps, options), chars/4 as E1 measures.
         let tokens = out.chars().count() / 4;
@@ -144,7 +147,7 @@ fn observations_stay_within_token_targets() {
 fn bad_plans_are_rejected_without_touching_the_match() {
     let dir = tmp("reject");
     let d = dir.to_str().unwrap();
-    let (code, out) = sp(&["match", "new", d, "--seed", "9", "--seats", "llm,llm"]);
+    let (code, out) = run_cli(&["match", "new", d, "--seed", "9", "--seats", "llm,llm"]);
     assert_eq!(code, 0, "{out}");
     let first = if out.contains("NEXT: seat 1") {
         "1"
@@ -201,7 +204,7 @@ fn bad_plans_are_rejected_without_touching_the_match() {
     ] {
         let mut a = vec!["match", "act", d];
         a.extend(args);
-        let (code, out) = sp(&a);
+        let (code, out) = run_cli(&a);
         assert_eq!(code, 1, "{out}");
         assert!(
             out.contains("REJECTED") && out.contains(why),
@@ -212,13 +215,13 @@ fn bad_plans_are_rejected_without_touching_the_match() {
     let meta = std::fs::read_to_string(dir.join("meta.json")).unwrap();
     assert!(meta.contains("\"rejected\""), "{meta}");
     // The right seat goes; then it is the other seat's turn.
-    let (code, out) = sp(&["match", "act", d, "--seat", first, "--plan", ok]);
+    let (code, out) = run_cli(&["match", "act", d, "--seat", first, "--plan", ok]);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains(&format!("NEXT: seat {other}")), "{out}");
     assert!(out.contains(&format!("--seat {other}")), "{out}");
-    let (code, out) = sp(&["match", "act", d, "--seat", other, "--plan", ok]);
+    let (code, out) = run_cli(&["match", "act", d, "--seat", other, "--plan", ok]);
     assert_eq!(code, 0, "{out}");
-    assert_eq!(sp(&["match", "replay-check", d]).0, 0);
+    assert_eq!(run_cli(&["match", "replay-check", d]).0, 0);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -228,7 +231,7 @@ fn same_plans_give_the_same_log_and_trail() {
         let dir = tmp(name);
         let d = dir.to_str().unwrap();
         assert_eq!(
-            sp(&[
+            run_cli(&[
                 "match",
                 "new",
                 d,
@@ -252,13 +255,19 @@ fn same_plans_give_the_same_log_and_trail() {
 
 #[test]
 fn usage_errors_exit_2() {
-    assert_eq!(sp(&["match"]).0, 2);
-    assert_eq!(sp(&["match", "observe", "/nonexistent/sp-match"]).0, 2);
+    assert_eq!(run_cli(&["match"]).0, 2);
+    assert_eq!(
+        run_cli(&["match", "observe", "/nonexistent/artificers-cli-match"]).0,
+        2
+    );
     let dir = tmp("usage");
     let d = dir.to_str().unwrap();
-    assert_eq!(sp(&["match", "new", d, "--seats", "llm,robot"]).0, 2);
-    assert_eq!(sp(&["match", "new", d, "--books", "nope,default"]).0, 2);
-    let (code, rules) = sp(&["match", "rules"]);
+    assert_eq!(run_cli(&["match", "new", d, "--seats", "llm,robot"]).0, 2);
+    assert_eq!(
+        run_cli(&["match", "new", d, "--books", "nope,default"]).0,
+        2
+    );
+    let (code, rules) = run_cli(&["match", "rules"]);
     assert_eq!(code, 0);
     assert!(rules.contains("Plan JSON"));
     assert!(rules.contains(&format!("OBS v{}", agent::obs::OBS_VERSION)));
@@ -271,7 +280,7 @@ fn usage_errors_exit_2() {
 fn preview_and_act_report_where_you_really_end_up() {
     let dir = tmp("settle");
     let d = dir.to_str().unwrap();
-    let (code, out) = sp(&[
+    let (code, out) = run_cli(&[
         "match",
         "new",
         d,
@@ -284,22 +293,22 @@ fn preview_and_act_report_where_you_really_end_up() {
     ]);
     assert_eq!(code, 0, "{out}");
     let plan = r#"{"steps":[{"hover":{"dir":"up","ticks":20}},{"cast":{"slot":1,"aim_deg":30,"power":0.8,"allow_self_blast":true}}]}"#;
-    let (code, pv) = sp(&["match", "preview", d, "--plan", plan, "--ticks", "120"]);
+    let (code, pv) = run_cli(&["match", "preview", d, "--plan", plan, "--ticks", "120"]);
     assert_eq!(code, 0, "{pv}");
     assert!(pv.contains("your moves (rehearsed on a copy"), "{pv}");
     assert!(pv.contains("1. hover"), "{pv}");
-    let (code, pv_ult) = sp(&[
+    let (code, pv_ult) = run_cli(&[
         "match", "preview", d, "--slot", "5", "--aim", "30", "--power", "0.8",
     ]);
     assert_eq!(code, 0, "{pv_ult}");
     assert!(pv_ult.contains("preview slot 5 [ULT]"), "{pv_ult}");
-    let (code, pv) = sp(&[
+    let (code, pv) = run_cli(&[
         "match", "preview", d, "--slot", "1", "--aim", "30", "--power", "0.8", "--ticks", "181",
     ]);
     assert_eq!(code, 2, "{pv}");
-    let (code, obs) = sp(&["match", "observe", d, "--driver", "file"]);
+    let (code, obs) = run_cli(&["match", "observe", d, "--driver", "file"]);
     assert_eq!(code, 0, "{obs}");
-    assert!(!obs.contains("sp match"), "{obs}");
+    assert!(!obs.contains("artificers-cli match"), "{obs}");
     for aim in obs.split("\"aim_deg\":").skip(1) {
         let n: i32 = aim
             .split(|c: char| !c.is_ascii_digit() && c != '-')
@@ -309,11 +318,11 @@ fn preview_and_act_report_where_you_really_end_up() {
             .unwrap();
         assert!((0..360).contains(&n), "{obs}");
     }
-    let (code, out) = sp(&["match", "act", d, "--plan", plan]);
+    let (code, out) = run_cli(&["match", "act", d, "--plan", plan]);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("1. hover") && out.contains("moved ["), "{out}");
     assert!(out.contains("after your turn: W1 at ["), "{out}");
-    let (_, obs) = sp(&["match", "observe", d]);
+    let (_, obs) = run_cli(&["match", "observe", d]);
     assert!(obs.contains("settled:"), "{obs}");
     assert!(
         obs.contains("W2 stayed at") || obs.contains("W2 moved"),
@@ -329,7 +338,7 @@ fn preview_and_act_report_where_you_really_end_up() {
 fn event_lines_are_causal_and_complete() {
     let dir = tmp("events");
     let d = dir.to_str().unwrap();
-    let (code, out) = sp(&[
+    let (code, out) = run_cli(&[
         "match",
         "new",
         d,
@@ -341,7 +350,7 @@ fn event_lines_are_causal_and_complete() {
         "llm,pass",
     ]);
     assert_eq!(code, 0, "{out}");
-    let (code, out) = sp(&[
+    let (code, out) = run_cli(&[
         "match",
         "act",
         d,
@@ -381,7 +390,7 @@ fn r1_m1_t6_move_to_lands_safely_and_preview_warns_fall_momentum() {
     // 1. Apothecary gap crossing from the left ledge to the central platform.
     let dir = tmp("r1-m1-t6");
     let d = dir.to_str().unwrap();
-    let (code, out) = sp(&[
+    let (code, out) = run_cli(&[
         "match",
         "new",
         d,
@@ -394,7 +403,7 @@ fn r1_m1_t6_move_to_lands_safely_and_preview_warns_fall_momentum() {
     ]);
     assert_eq!(code, 0, "{out}");
     let plan = r#"{"steps":[{"move_to":{"max_ticks":240,"x":240,"y":160}},{"cast":{"aim_deg":55.0,"power":0.78,"retreat":"right","slot":2}}]}"#;
-    let (code, pv) = sp(&["match", "preview", d, "--plan", plan, "--ticks", "120"]);
+    let (code, pv) = run_cli(&["match", "preview", d, "--plan", plan, "--ticks", "120"]);
     assert_eq!(code, 0, "{pv}");
     assert!(pv.contains("1. move_to ok"), "{pv}");
     assert!(
@@ -402,7 +411,7 @@ fn r1_m1_t6_move_to_lands_safely_and_preview_warns_fall_momentum() {
         "safe landing needs no warning: {pv}"
     );
 
-    let (code, out) = sp(&["match", "act", d, "--plan", plan]);
+    let (code, out) = run_cli(&["match", "act", d, "--plan", plan]);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("1. move_to ok"), "{out}");
     assert!(
@@ -429,7 +438,7 @@ fn r1_m1_t6_move_to_lands_safely_and_preview_warns_fall_momentum() {
     let dir2 = tmp("r1-preview-warn");
     let d2 = dir2.to_str().unwrap();
     assert_eq!(
-        sp(&[
+        run_cli(&[
             "match",
             "new",
             d2,
@@ -444,13 +453,13 @@ fn r1_m1_t6_move_to_lands_safely_and_preview_warns_fall_momentum() {
         0
     );
     let high_drop = r#"{"steps":[{"hover":{"dir":"up","ticks":65}},{"wait":{"ticks":30}},{"cast":{"slot":1,"aim_deg":10,"power":0.5,"retreat":"stay","allow_self_blast":true}}]}"#;
-    let (code, pv2) = sp(&["match", "preview", d2, "--plan", high_drop]);
+    let (code, pv2) = run_cli(&["match", "preview", d2, "--plan", high_drop]);
     assert_eq!(code, 0, "{pv2}");
     assert!(
         pv2.contains("WARNING:") && pv2.contains("fall damage"),
         "expected damaging-fall warning in preview:\n{pv2}"
     );
-    let (code, act2) = sp(&["match", "act", d2, "--plan", high_drop]);
+    let (code, act2) = run_cli(&["match", "act", d2, "--plan", high_drop]);
     assert_eq!(code, 0, "{act2}");
     // The cast step's ended_at must match the `moved ... -> [x, y] in its action` endpoint.
     let cast_line = act2.lines().find(|l| l.contains("3. cast ok")).unwrap();
@@ -475,7 +484,7 @@ fn r1_m1_t6_move_to_lands_safely_and_preview_warns_fall_momentum() {
 fn r2_causal_status_damage_and_pre_landing_moved_on_m1_log() {
     let dir = tmp("r2-causal");
     let d = dir.to_str().unwrap();
-    let (code, out) = sp(&[
+    let (code, out) = run_cli(&[
         "match",
         "new",
         d,
@@ -494,7 +503,7 @@ fn r2_causal_status_damage_and_pre_landing_moved_on_m1_log() {
     // Fire trail cleanly without lethal self-blast damage, then observe start-of-turn Burn
     // ordering on round 2.
     let ignite = r#"{"steps":[{"cast":{"slot":1,"aim_deg":15,"power":0.40,"retreat":{"to":[152,121]},"allow_self_blast":true}}]}"#;
-    let (code, out) = sp(&["match", "act", d, "--plan", ignite]);
+    let (code, out) = run_cli(&["match", "act", d, "--plan", ignite]);
     assert_eq!(code, 0, "{out}");
     let live = harness::matchdir::Live::load(&dir).expect("loads match");
     let lines = live.events.since(0);
@@ -530,7 +539,7 @@ fn r2_causal_status_damage_and_pre_landing_moved_on_m1_log() {
 fn r3_m1_t4_buried_retreat_target_snaps_up() {
     let dir = tmp("r3-m1-t4");
     let d = dir.to_str().unwrap();
-    let (code, out) = sp(&[
+    let (code, out) = run_cli(&[
         "match",
         "new",
         d,
@@ -544,7 +553,7 @@ fn r3_m1_t4_buried_retreat_target_snaps_up() {
     assert_eq!(code, 0, "{out}");
     // W1 stands at [123, 121] on solid terrain starting at y=128; [133, 132] is buried inside it.
     let plan = r#"{"steps":[{"walk":{"dir":"right","px":10}},{"cast":{"aim_deg":12.0,"power":0.5,"retreat":{"to":[133,132]},"slot":1}}]}"#;
-    let (code, out) = sp(&["match", "act", d, "--plan", plan]);
+    let (code, out) = run_cli(&["match", "act", d, "--plan", plan]);
     assert_eq!(code, 0, "{out}");
     assert!(
         out.contains("retreat target [133, 132] is inside solid terrain; retreating to the surface above it at ["),
@@ -561,7 +570,7 @@ fn r6_high_sky_shots_and_lightning_arc_emit_clean_events() {
     let dir = tmp("r6-sky");
     let d = dir.to_str().unwrap();
     assert_eq!(
-        sp(&[
+        run_cli(&[
             "match",
             "new",
             d,
@@ -579,7 +588,7 @@ fn r6_high_sky_shots_and_lightning_arc_emit_clean_events() {
         let plan = format!(
             r#"{{"steps":[{{"cast":{{"slot":1,"aim_deg":{aim},"power":1.0,"retreat":"stay","allow_self_blast":true}}}}]}}"#
         );
-        let (code, out) = sp(&["match", "act", d, "--plan", &plan]);
+        let (code, out) = run_cli(&["match", "act", d, "--plan", &plan]);
         assert_eq!(code, 0, "aim {aim}:\n{out}");
         assert!(
             out.contains("shot left the map") || out.contains("shot expired in flight"),
@@ -593,7 +602,7 @@ fn r6_high_sky_shots_and_lightning_arc_emit_clean_events() {
     let dir2 = tmp("r6-arc");
     let d2 = dir2.to_str().unwrap();
     assert_eq!(
-        sp(&[
+        run_cli(&[
             "match",
             "new",
             d2,
@@ -610,7 +619,7 @@ fn r6_high_sky_shots_and_lightning_arc_emit_clean_events() {
         0
     );
     let plan = r#"{"steps":[{"cast":{"slot":4,"aim_deg":315,"power":0.5,"retreat":"stay","allow_self_blast":true}}]}"#;
-    let (code, out) = sp(&["match", "act", d2, "--plan", plan]);
+    let (code, out) = run_cli(&["match", "act", d2, "--plan", plan]);
     assert_eq!(code, 0, "{out}");
     assert!(
         out.contains("ray left the map") || out.contains("ray ended") || out.contains("impact ["),
@@ -627,7 +636,7 @@ fn r7_non_damaging_fall_reports_true_apex() {
     let dir = tmp("r7-apex");
     let d = dir.to_str().unwrap();
     assert_eq!(
-        sp(&[
+        run_cli(&[
             "match",
             "new",
             d,
@@ -643,7 +652,7 @@ fn r7_non_damaging_fall_reports_true_apex() {
     );
     // Hover up > 80 px, wait 30 ticks to start falling, pulse hover 3 ticks to break fall, end_turn.
     let plan = r#"{"steps":[{"hover":{"dir":"up","ticks":55}},{"wait":{"ticks":30}},{"hover":{"dir":"up","ticks":3}},"end_turn"]}"#;
-    let (code, out) = sp(&["match", "act", d, "--plan", plan]);
+    let (code, out) = run_cli(&["match", "act", d, "--plan", plan]);
     assert_eq!(code, 0, "{out}");
     let line = out
         .lines()
@@ -680,31 +689,31 @@ fn r7_non_damaging_fall_reports_true_apex() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// QA3 R8: `sp host --help` and `sp join --help` print usage and exit 0 (not exit 2 with
+/// QA3 R8: `artificers-cli host --help` and `artificers-cli join --help` print usage and exit 0 (not exit 2 with
 /// `--help needs a value`).
 #[cfg(feature = "online")]
 #[test]
 fn r8_host_and_join_help_exit_zero() {
     for sub in ["host", "join"] {
         for flag in ["--help", "-h"] {
-            let out = Command::new(env!("CARGO_BIN_EXE_sp"))
+            let out = Command::new(env!("CARGO_BIN_EXE_artificers-cli"))
                 .args([sub, flag])
                 .output()
-                .expect("run sp");
+                .expect("run artificers-cli");
             let stdout = String::from_utf8_lossy(&out.stdout);
             let stderr = String::from_utf8_lossy(&out.stderr);
             assert_eq!(
                 out.status.code(),
                 Some(0),
-                "sp {sub} {flag} failed: stdout={stdout:?} stderr={stderr:?}"
+                "artificers-cli {sub} {flag} failed: stdout={stdout:?} stderr={stderr:?}"
             );
             assert!(
-                stdout.contains("sp host") && stdout.contains("sp join"),
-                "sp {sub} {flag} missing usage: {stdout:?}"
+                stdout.contains("artificers-cli host") && stdout.contains("artificers-cli join"),
+                "artificers-cli {sub} {flag} missing usage: {stdout:?}"
             );
             assert!(
                 !stderr.contains("needs a value"),
-                "sp {sub} {flag} printed error: {stderr:?}"
+                "artificers-cli {sub} {flag} printed error: {stderr:?}"
             );
         }
     }
@@ -717,7 +726,7 @@ fn r8_host_and_join_help_exit_zero() {
 fn q4_2_blink_step_reports_destination_and_airborne_fall_warning() {
     let dir = tmp("q4-2-blink");
     let d = dir.to_str().unwrap();
-    let (code, out) = sp(&[
+    let (code, out) = run_cli(&[
         "match",
         "new",
         d,
@@ -733,7 +742,7 @@ fn q4_2_blink_step_reports_destination_and_airborne_fall_warning() {
     assert_eq!(code, 0, "{out}");
     // 1. Blink straight up 75 px: destination is airborne > 60 px up (9 HP fall damage).
     let up_plan = r#"{"steps":[{"swift":{"aim_deg":90.0,"power":1.0}},{"cast":{"slot":1,"aim_deg":10.0,"power":0.5,"retreat":"stay"}}]}"#;
-    let (code, pv) = sp(&["match", "preview", d, "--plan", up_plan]);
+    let (code, pv) = run_cli(&["match", "preview", d, "--plan", up_plan]);
     assert_eq!(code, 0, "{pv}");
     let swift_line = pv
         .lines()
@@ -751,7 +760,7 @@ fn q4_2_blink_step_reports_destination_and_airborne_fall_warning() {
 
     // 2. Blink into solid ground straight down (270°): bonks and notes blocked.
     let blocked_plan = r#"{"steps":[{"swift":{"aim_deg":270.0,"power":1.0}},{"cast":{"slot":1,"aim_deg":10.0,"power":0.5,"retreat":"stay"}}]}"#;
-    let (code, pv_blocked) = sp(&["match", "preview", d, "--plan", blocked_plan]);
+    let (code, pv_blocked) = run_cli(&["match", "preview", d, "--plan", blocked_plan]);
     assert_eq!(code, 0, "{pv_blocked}");
     assert!(
         pv_blocked.contains("blocked: did not move"),
@@ -761,7 +770,7 @@ fn q4_2_blink_step_reports_destination_and_airborne_fall_warning() {
     // 3. Execute a diagonal blink (45° power 80%) in `act`: `ended at` matches cast origin and
     //    `moved` is non-zero.
     let act_plan = r#"{"steps":[{"swift":{"aim_deg":45.0,"power":0.8}},{"cast":{"slot":1,"aim_deg":10.0,"power":0.5,"retreat":"stay"}}]}"#;
-    let (code, act_out) = sp(&["match", "act", d, "--plan", act_plan]);
+    let (code, act_out) = run_cli(&["match", "act", d, "--plan", act_plan]);
     assert_eq!(code, 0, "{act_out}");
     let swift_act = act_out
         .lines()
@@ -796,13 +805,13 @@ fn q4_2_blink_step_reports_destination_and_airborne_fall_warning() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Q4-3: `sp match preview` reports a rising `airburst` (Volta Spell 4 `Thunderhead`) as
+/// Q4-3: `artificers-cli match preview` reports a rising `airburst` (Volta Spell 4 `Thunderhead`) as
 /// `airburst after N ticks at [x, y]` instead of `no impact within 120 ticks ... flies on`.
 #[test]
 fn q4_3_preview_reports_airburst_at_apex() {
     let dir = tmp("q4-3-airburst");
     let d = dir.to_str().unwrap();
-    let (code, out) = sp(&[
+    let (code, out) = run_cli(&[
         "match",
         "new",
         d,
@@ -818,7 +827,7 @@ fn q4_3_preview_reports_airburst_at_apex() {
     assert_eq!(code, 0, "{out}");
     // Volta slot 5 (Thunderhead: canister + airburst + flask[Water] + on_impact + lightning_arc)
     // aimed gently upward (8° power 35%) reaches apex well inside --ticks 120.
-    let (code, pv) = sp(&[
+    let (code, pv) = run_cli(&[
         "match", "preview", d, "--slot", "5", "--aim", "8", "--power", "0.35", "--ticks", "120",
     ]);
     assert_eq!(code, 0, "{pv}");
@@ -839,7 +848,7 @@ fn q4_3_preview_reports_airburst_at_apex() {
 fn q4_4_brief_options_cooldown_unambiguous_and_within_budget() {
     let dir = tmp("q4-4-brief-cd");
     let d = dir.to_str().unwrap();
-    let (code, out) = sp(&[
+    let (code, out) = run_cli(&[
         "match",
         "new",
         d,
@@ -856,7 +865,7 @@ fn q4_4_brief_options_cooldown_unambiguous_and_within_budget() {
     // On turn 1, Volta's 3-CD slot 5 (Thunderhead) starts on cd 1 (Q4-1); use swift blink_step +
     // cast slot 4 (Thunder Cleaver, 2 CD) so on turn 3 both swift (cd 2) and slot 4 (cd 2) are on
     // cooldown!
-    let (code, obs1) = sp(&["match", "observe", d, "--detail", "brief"]);
+    let (code, obs1) = run_cli(&["match", "observe", d, "--detail", "brief"]);
     assert_eq!(code, 0, "{obs1}");
     let opts1 = obs1.split("YOUR OPTIONS").nth(1).expect("options block");
     assert!(
@@ -879,8 +888,8 @@ fn q4_4_brief_options_cooldown_unambiguous_and_within_budget() {
         obs1.chars().count() / 4
     );
     let plan = r#"{"steps":[{"swift":{"aim_deg":45,"power":0.5}},{"cast":{"slot":4,"aim_deg":30,"power":0.5,"retreat":"stay"}}]}"#;
-    assert_eq!(sp(&["match", "act", d, "--plan", plan]).0, 0);
-    let (code, obs2) = sp(&["match", "observe", d, "--detail", "brief"]);
+    assert_eq!(run_cli(&["match", "act", d, "--plan", plan]).0, 0);
+    let (code, obs2) = run_cli(&["match", "observe", d, "--detail", "brief"]);
     assert_eq!(code, 0, "{obs2}");
     let opts2 = obs2.split("YOUR OPTIONS").nth(1).expect("options block");
     assert!(
@@ -910,7 +919,7 @@ fn q4_4_brief_options_cooldown_unambiguous_and_within_budget() {
 fn q4_7_crater_gunpowder_secondaries_group_consistently() {
     let dir = tmp("q4-7-chain");
     let d = dir.to_str().unwrap();
-    let (code, out) = sp(&[
+    let (code, out) = run_cli(&[
         "match",
         "new",
         d,
@@ -926,12 +935,12 @@ fn q4_7_crater_gunpowder_secondaries_group_consistently() {
     assert_eq!(code, 0, "{out}");
     // Pass turn 1 so Ignis slot 5 (Brimstone Mortar, 3 CD -> starts at cd 1) is ready on round 2.
     assert_eq!(
-        sp(&["match", "act", d, "--plan", r#"{"steps":["end_turn"]}"#]).0,
+        run_cli(&["match", "act", d, "--plan", r#"{"steps":["end_turn"]}"#]).0,
         0
     );
     // Lob Brimstone Mortar right next to the wooden gunpowder crate at [168, 124].
     let lob = r#"{"steps":[{"cast":{"slot":5,"aim_deg":15,"power":0.22,"retreat":"flee","allow_self_blast":true}}]}"#;
-    let (code, out) = sp(&["match", "act", d, "--plan", lob]);
+    let (code, out) = run_cli(&["match", "act", d, "--plan", lob]);
     assert_eq!(code, 0, "{out}");
     assert!(
         out.contains("T3 explosion r25 at"),

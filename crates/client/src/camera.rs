@@ -204,9 +204,9 @@ pub fn add_platform_plugins(app: &mut App, cfg: &Config) {
     } else {
         let plugins = DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
-                title: "Runebreak".into(),
+                title: "Artificers".into(),
                 // web/index.html provides this canvas; ignored natively.
-                canvas: Some("#runebreak".into()),
+                canvas: Some("#artificers".into()),
                 fit_canvas_to_parent: true,
                 ..default()
             }),

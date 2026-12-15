@@ -6,7 +6,7 @@
 //!   `history.replaceState` using an absolute same-origin URL, defensively stripping any stray
 //!   `secret` parameter without ever accepting it from a link.
 //! - Persists reconnect credentials (`{code, token, secret, origin, saved_at_ms}`) in tab-scoped
-//!   `sessionStorage` (`runebreak.party.v1`) with origin check, constant-time `verify_party_secret`,
+//!   `sessionStorage` (`artificers.party.v1`) with origin check, constant-time `verify_party_secret`,
 //!   and 12-hour TTL; cleared on explicit Leave, Kick, or fatal auth refusal. Never logs tokens or
 //!   secrets.
 //! - Enforces five-minute visible inactivity and hidden-tab disconnects with silent rejoin via
@@ -23,7 +23,7 @@ use net::{
 use proto::{
     ActivityKind, MemberToken, PARTY_PROTO_VERSION, PartyClientMsg, PartyCode, PartyErrorCode,
     PartySecret, PartyServerMsg, decode_party_server, encode, normalize_party_code,
-    valid_party_name, verify_party_secret,
+    verify_party_secret,
 };
 use serde_json::{Value, json};
 use ui::shell::{LoopbackParty, PartyService};
@@ -299,14 +299,9 @@ impl HttpPartyEndpoint {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn base() -> String {
-        std::env::var("RUNEBREAK_RELAY")
+        std::env::var("ARTIFICERS_RELAY")
             .ok()
             .filter(|v| !v.is_empty())
-            .or_else(|| {
-                std::env::var("BRIMSTROKE_RELAY")
-                    .ok()
-                    .filter(|v| !v.is_empty())
-            })
             .unwrap_or_else(|| "http://127.0.0.1:18080".into())
     }
 }
@@ -456,6 +451,8 @@ struct PartyRuntime {
     creating_name: Option<String>,
     session: Option<PartySession<AnyTransport>>,
     pending_leave: Option<PendingLeave>,
+    // Keep the previous tab credential intact until the new party welcomes us.
+    switch_from: Option<PartyCredentials>,
     pending_events: Vec<PartyUiEvent>,
     last_now: u64,
     hidden_since: Option<u64>,
@@ -470,6 +467,7 @@ impl PartyRuntime {
             creating_name: None,
             session: None,
             pending_leave: None,
+            switch_from: None,
             pending_events: Vec::new(),
             last_now: 0,
             hidden_since: None,
@@ -525,6 +523,7 @@ impl PartyRuntime {
     }
 
     fn start_create(&mut self, name: String) {
+        self.switch_from = None;
         if let Some(mut old) = self.session.take() {
             old.leave();
         }
@@ -607,12 +606,8 @@ impl PartyRuntime {
             let (tok, sec) = match stored {
                 Some(creds) if creds.code == code => (Some(creds.token), Some(creds.secret)),
                 Some(old_creds) => {
-                    // Best-effort Leave to the abandoned party before new credentials overwrite
-                    // sessionStorage so the old party immediately drops the slot and migrates
-                    // leadership instead of keeping an offline ghost for 10 minutes. Runs in
-                    // parallel and never delays or breaks joining the new party.
-                    web::storage_clear();
-                    self.start_best_effort_leave(old_creds, name.clone(), raw_now);
+                    // A rejected invite must not abandon the current membership.
+                    self.switch_from = Some(old_creds);
                     (None, None)
                 }
                 None => (None, None),
@@ -633,6 +628,7 @@ impl PartyRuntime {
     }
 
     fn leave(&mut self) {
+        self.switch_from = None;
         self.creating_name = None;
         if let Some(mut s) = self.session.take() {
             s.leave();
@@ -653,6 +649,7 @@ impl PartyRuntime {
                 name,
                 secret: _,
             } => {
+                self.switch_from = None;
                 // Invite links/inputs never supply a PartySecret (hub-spec §4.3). Only reuse our
                 // own device-local sessionStorage creds if we already belonged to this exact code.
                 let (tok, sec) = match web::storage_load(raw_now) {
@@ -793,6 +790,8 @@ impl PartyRuntime {
     /// reload/reopen silently rejoins.
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     fn on_pagehide(&mut self, raw_now: u64) {
+        // A cached page may resume this exact session. Keep the old
+        // membership guarded until the replacement is accepted or refused.
         let now = self.monotonic_now(raw_now);
         if let Some(mut pl) = self.pending_leave.take() {
             pl.t.close();
@@ -882,11 +881,28 @@ impl PartyRuntime {
         }
 
         if clear_storage {
-            web::storage_clear();
+            if self.switch_from.is_none() {
+                web::storage_clear();
+            }
         } else if save_creds && let Some(c) = creds {
+            if self
+                .switch_from
+                .as_ref()
+                .is_some_and(|old| old.code != c.code)
+            {
+                web::storage_clear();
+            }
             web::storage_save(&c, now);
+            if let Some(old) = self.switch_from.take()
+                && old.code != c.code
+            {
+                // The old party may briefly see this name before Leave.
+                // The new guest choice belongs only to the new party.
+                self.start_best_effort_leave(old, "Artificer".into(), now);
+            }
         }
         if drop_session {
+            self.switch_from = None;
             self.session = None;
             web::set_worker_active(false);
         }
@@ -958,21 +974,23 @@ impl PartyService for ClientParty {
     }
 }
 
-/// Called once at browser startup (after `UiViewPlugin` creates `Core`):
-/// 1. Consumes any `#p=<code>` (or `?party=<code>`) URL invite (already scrubbed from the URL bar
-///    via `history.replaceState`; any stray `secret` param is scrubbed and never accepted) and
-///    auto-joins that party.
-/// 2. Otherwise checks `sessionStorage` (`runebreak.party.v1`) and silently auto-rejoins with the
-///    persisted `(code, token, secret)`.
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub fn boot_auto_join(default_name: &str) {
+/// Consume the scrubbed invitation before displaying anything. A known
+/// party may silently resume. An unfamiliar party needs a deliberate choice.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn take_new_invite() -> Option<PartyCode> {
+    let invite = web::take_url_invite()?;
+    let stored = web::storage_load(web::now_ms());
+    (!stored.is_some_and(|c| c.code == invite)).then_some(invite)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn connect_after_visit(name: String, invite: Option<PartyCode>) {
     let now = web::now_ms();
-    let name = if valid_party_name(default_name) {
-        default_name.to_owned()
+    let name = if proto::valid_party_name(&name) {
+        name
     } else {
         "Artificer".to_owned()
     };
-    let invite = web::take_url_invite();
     let stored = web::storage_load(now);
     PARTY.with(|p| p.borrow_mut().boot_join(invite, stored, name, now));
 }
@@ -1018,19 +1036,31 @@ fn pump_party_into_ui(
     if !boot.done {
         boot.frames = boot.frames.saturating_add(1);
         if boot.frames >= 5 {
-            boot.done = true;
             #[cfg(target_arch = "wasm32")]
             {
-                let (is_real, default_name) = crate::ui_view::core::with(|c| {
-                    (
-                        c.mode == Mode::Real,
+                let start = crate::ui_view::core::with(|c| {
+                    if c.visit_after_rejoin
+                        || c.shell.rooms.rejoining_seat()
+                        || c.shell.model.waiting_for_name()
+                    {
+                        return None;
+                    }
+                    let ok = c.mode == Mode::Real
+                        && (c.party_invite.is_none() || c.shell.model.accepted_invite());
+                    Some((
+                        ok,
                         c.shell.model.profile_name().to_owned(),
-                    )
+                        c.party_invite.take(),
+                    ))
                 });
-                if is_real {
-                    boot_auto_join(&default_name);
+                let Some((ok, name, invite)) = start else {
+                    return;
+                };
+                if ok {
+                    connect_after_visit(name, invite);
                 }
             }
+            boot.done = true;
         }
     }
     let actions = crate::ui_view::core::with(|c| {
@@ -1293,11 +1323,11 @@ mod tests {
             secret: secret.clone(),
         };
         let t0 = 1_700_000_000_000u64;
-        let json = format_party_record(&creds, "https://runebreak.fly.dev", t0);
+        let json = format_party_record(&creds, "https://artificers.fly.dev", t0);
 
         // Valid within TTL & same origin.
         assert_eq!(
-            parse_party_record(&json, "https://runebreak.fly.dev", t0 + 60_000),
+            parse_party_record(&json, "https://artificers.fly.dev", t0 + 60_000),
             PartyCredParse::Valid(creds.clone())
         );
 
@@ -1311,7 +1341,7 @@ mod tests {
         assert_eq!(
             parse_party_record(
                 &json,
-                "https://runebreak.fly.dev",
+                "https://artificers.fly.dev",
                 t0 + MAX_PARTY_CRED_AGE_MS + 1
             ),
             PartyCredParse::Expired
@@ -1323,9 +1353,9 @@ mod tests {
             token,
             secret: PartySecret([0xFF; 16]),
         };
-        let tampered = format_party_record(&bad_creds, "https://runebreak.fly.dev", t0);
+        let tampered = format_party_record(&bad_creds, "https://artificers.fly.dev", t0);
         assert_eq!(
-            parse_party_record(&tampered, "https://runebreak.fly.dev", t0),
+            parse_party_record(&tampered, "https://artificers.fly.dev", t0),
             PartyCredParse::Malformed
         );
 
@@ -1366,8 +1396,8 @@ mod tests {
         );
         assert_eq!(parse_create_party_body(&bad_body), None);
         assert_eq!(
-            party_ws_url("https://runebreak.fly.dev/", &code),
-            format!("wss://runebreak.fly.dev/ws/party?party={}", code.0)
+            party_ws_url("https://artificers.fly.dev/", &code),
+            format!("wss://artificers.fly.dev/ws/party?party={}", code.0)
         );
         assert_eq!(
             party_ws_url("http://127.0.0.1:18080", &code),
@@ -1603,8 +1633,15 @@ mod tests {
             "Alice".into(),
             1_300,
         );
-        for t in (1_300..=1_400).step_by(20) {
+        assert!(rt.pending_leave.is_none() && rt.switch_from.is_some());
+        rt.on_pagehide(1_301);
+        assert!(rt.switch_from.is_some());
+        rt.on_visible(1_302);
+        for t in (1_300..=1_480).step_by(20) {
             let _ = rt.pump(t);
+            if let Some(leave) = &rt.pending_leave {
+                assert_eq!(leave.name, "Artificer");
+            }
             old_host.borrow_mut().pump(t);
             new_host.borrow_mut().pump(t);
             bob.pump(t);
@@ -1792,7 +1829,7 @@ mod tests {
         );
         assert!(rt.pending_leave.is_some());
         // Once BEST_EFFORT_LEAVE_TIMEOUT_MS elapses, the hanging background socket closes cleanly.
-        let _ = rt.pump(1_000 + BEST_EFFORT_LEAVE_TIMEOUT_MS);
+        let _ = rt.pump(1_100 + BEST_EFFORT_LEAVE_TIMEOUT_MS);
         assert!(rt.pending_leave.is_none());
         assert!(bh_closed.get());
         assert_eq!(

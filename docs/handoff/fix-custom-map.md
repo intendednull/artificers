@@ -23,7 +23,7 @@ Wire & determinism impact: **`PROTO_VERSION = 4` unchanged**, **`SIM_VERSION` un
 - **`crates/ui/src/model/canvas.rs`:**
   - Switched World Canvas validator & density readout to `validate_tables` / `density_pct_tables` so every saved custom map is guaranteed accepted by `Factory::check_level` and `content::resolve`.
   - Fixed `canvas_save` to persist the assigned `"Custom Map N"` title, sync `c.doc.name`, and record `preferred_map = Some(slot)`.
-  - Accepted both `bsl1.` and canonical `rbl1.` share codes in `canvas_import`.
+  - Accepted both `bsl1.` and canonical `arl1.` share codes in `canvas_import`.
   - Implemented `Q5-4` vertical surface snapping (`snap_spawn_y`: scans up to 24 canvas px downward through air or 20 canvas px upward out of terrain onto safe footing + clear headroom, while keeping far mid-air clicks unsnapped and preventing duplicate stacked pedestals).
 - **`crates/ui/src/lib.rs`, `crates/ui/src/model/mod.rs`, `crates/ui/src/model/lobby.rs`, `crates/ui/src/shell.rs`:**
   - Added `RoomService::register_level(doc_hash, blob)` invoked by `HeadlessShell::run` before `LobbyOp::SetLevel(doc_hash)`.
@@ -33,7 +33,7 @@ Wire & determinism impact: **`PROTO_VERSION = 4` unchanged**, **`SIM_VERSION` un
   - Cached custom level blobs (`MAX_CUSTOM_LEVELS = 16`) in `ClientRooms` and `Net` (preserving custom maps across local `Rematch` rebuilds), wired `Net::op(&LobbyOp::SetLevel)` to upload custom `LevelBlob`s via existing `Session::set_level` (`proto` `ClientMsg::Blob` chunking, `PROTO_VERSION = 4` unchanged), and translated custom `blob_hash ↔ doc_hash` in `lobby_for_model`.
   - Hardened `Factory::check_level` to verify `BlobHash::of(bytes) == hash`, `LevelData::from_blob`, material table bounds, and `level.validate(&self.tables).ok()`.
   - Announced decoded remote custom level titles via `UiAction::LevelName` once `Session::blobs()` receives the level blob.
-  - Added additive diagnostic fields (`level_hash`, `level_title`, `state_hash`) to `Net::state_json` (`window.__runebreak_game.state()`).
+  - Added additive diagnostic fields (`level_hash`, `level_title`, `state_hash`) to `Net::state_json` (`window.__artificers_game.state()`).
 - **Permanent Regression Tests (Rule 13):**
   - `crates/ui/src/docs.rs`: `level_doc_converts_to_canonical_level_blob_and_validates`.
   - `crates/ui/src/model/canvas.rs`: `spawn_pedestal_snaps_vertically_to_surface_and_preserves_midair`.

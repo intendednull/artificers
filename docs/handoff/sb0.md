@@ -20,7 +20,7 @@ Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)`.
   - `Wizard*` / `MAX_WIZARDS` / `wizards_per_seat` / `active_wizard` → `Artificer*` / `MAX_ARTIFICERS` / `artificers_per_seat` / `active_artificer`.
   - `content::skin`: `Slot::Wand` → `Slot::Focus`, `Skin::wand` → `Skin::focus` (kept RON field `wand` via `#[serde(rename = "wand")]` for Pass B).
   - `content::share`: `SPELLBOOK_CODE_FORMAT` → `SPELLBOOK_FORMAT`.
-- **Untouched in Pass A (deferred to Pass B / SB-2 / SB-3):** RON schemas/content keys, `Observation` JSON keys (`wizards`/`wands`), CLI flags, `UiQaId` strings and registry constant names, player-facing copy, storage/DOM/bridge keys (`brimstroke.*`, `bsb1.`/`bsl1.`/`bss1.`, `bsp1-`), and wire bytes.
+- **Untouched in Pass A (deferred to Pass B / SB-2 / SB-3):** RON schemas/content keys, `Observation` JSON keys (`wizards`/`wands`), CLI flags, `UiQaId` strings and registry constant names, player-facing copy, storage/DOM/bridge keys (`artificers.*`, `bsb1.`/`bsl1.`/`bss1.`, `bsp1-`), and wire bytes.
 - Verified with the mandatory before/after hash-trail and replay-verify gate (empty `diff -u`, recorded below and in `db8d6f8`).
 
 ### 2. §1 Types and 5+2 contract (`36e6b53`)
@@ -47,15 +47,15 @@ Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)`.
   - `SIM_VERSION`: `12` → **`13`** (`crates/sim/src/lib.rs`)
   - `PROTO_VERSION`: `3` → **`4`** (`crates/proto/src/lib.rs`)
   - `OBS_VERSION`: `2` → **`3`** (`crates/agent/src/obs.rs`)
-  - `SPELLBOOK_FORMAT`: `1` → **`2`** (`crates/content/src/share.rs`; codec stays functional until SB-1 lands `rbb2.`)
+  - `SPELLBOOK_FORMAT`: `1` → **`2`** (`crates/content/src/share.rs`; codec stays functional until SB-1 lands `arb2.`)
 - Removed temporary Pass A serde renames on `SeatStart::artificers` (`crates/proto/src/lib.rs`) and `SandboxOp::Control` (`crates/sim/src/lib.rs`).
 - Migrated `content/spellbooks/{ignis,volta,vial}.ron` to the 5+2 schema (`spells: [...]`, `ultimates: [...]`, `Spell(...)`) padded with concise 1-module existing spells so every shipped book validates under `BOOK_MAX_PTS = 28` and passes flight preview checks:
   - `ignis.ron`: +S5 `Cinder Bolt` (`spark_bolt`), U1 `Pyre Bomb` (`lobbed_bomb`), U2 `Cinder Saw` (`ricochet_saw`) — standard total `23 / 28`.
   - `volta.ron`: +S5 `Spark Lance` (`spark_bolt`), U1 `Storm Arc` (`lightning_arc`), U2 `Gale Saw` (`ricochet_saw`) — standard total `25 / 28`.
   - `vial.ron`: +S5 `Caustic Dart` (`spark_bolt`), U1 `Acid Bomb` (`lobbed_bomb`), U2 `Alchemical Saw` (`ricochet_saw`) — standard total `17 / 28`.
-- Compacted `Detail::Brief` ready-spell lines in `crates/harness/src/matchcmd.rs` so 7-slot `sp match observe --detail brief` stays within the 800-token budget while keeping cooldown wording unambiguous.
+- Compacted `Detail::Brief` ready-spell lines in `crates/harness/src/matchcmd.rs` so 7-slot `artificers-cli match observe --detail brief` stays within the 800-token budget while keeping cooldown wording unambiguous.
 - Re-recorded the golden corpus **once** on SIM 13:
-  `sp replay record-corpus tests/replays`
+  `artificers-cli replay record-corpus tests/replays`
   - `tests/replays/ignis_v_volta_apothecary.json` (94 samples)
   - `tests/replays/vial_v_ignis_gallows.json` (34 samples)
   - `tests/replays/volta_v_vial_v_ignis_apothecary.json` (100 samples)
@@ -65,12 +65,12 @@ Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)`.
 ### Pass A determinism gate (`1f9a83e` vs `db8d6f8`)
 
 Commands run before and after `db8d6f8`:
-- `sp hash-trail --seed 1 --ticks 1200 --every 60` → final `1200 d62788236c8989b5`
-- `sp hash-trail --seed 7 --ticks 1200 --every 60` → final `1200 5e7d46d96f2f7f1d`
-- `sp hash-trail --seed 42 --ticks 1200 --every 60` → final `1200 c9eacecb6cd83e26`
-- `sp replay verify tests/replays/ignis_v_volta_apothecary.json` → `pass (82 samples)`
-- `sp replay verify tests/replays/vial_v_ignis_gallows.json` → `pass (100 samples)`
-- `sp replay verify tests/replays/volta_v_vial_v_ignis_apothecary.json` → `pass (100 samples)`
+- `artificers-cli hash-trail --seed 1 --ticks 1200 --every 60` → final `1200 d62788236c8989b5`
+- `artificers-cli hash-trail --seed 7 --ticks 1200 --every 60` → final `1200 5e7d46d96f2f7f1d`
+- `artificers-cli hash-trail --seed 42 --ticks 1200 --every 60` → final `1200 c9eacecb6cd83e26`
+- `artificers-cli replay verify tests/replays/ignis_v_volta_apothecary.json` → `pass (82 samples)`
+- `artificers-cli replay verify tests/replays/vial_v_ignis_gallows.json` → `pass (100 samples)`
+- `artificers-cli replay verify tests/replays/volta_v_vial_v_ignis_apothecary.json` → `pass (100 samples)`
 - `diff -u before.txt after.txt` → **empty (0 lines, exit 0)**.
 
 ### Full CI (`bd5c1ea`)
@@ -103,11 +103,11 @@ Command: `CI_JOBS=4 nice -n 10 scripts/ci.sh` (with `CARGO_TARGET_DIR` outside t
 
 ## Notes for downstream units
 
-### For SB-1 (Ultimate modules, budget, starter books, `rbb2.` codec)
+### For SB-1 (Ultimate modules, budget, starter books, `arb2.` codec)
 - **Budget & clamps:** `BOOK_MAX_PTS` is still `28` in `crates/sim/src/spellbook.rs` (raise to `35`). `Copies` clamp (`3` → `5`) and direct-damage caps (`45` / `65` for Ultimates) are untouched and ready for SB-1.
 - **Starter books:** `content/spellbooks/{ignis,volta,vial}.ron` are padded with temporary 1-module S5/U1/U2 spells; replace them with Neon's 5+2 books and 6 new modules (`meteor_orb`, `chain_lightning`, `alchemical_deluge`, `cluster_nova`, `seismic_lance`, `volatile_surge`, marking `ultimate_only: true` on the 5 Ultimate-only ones).
 - **Preview vs multi-copy blast caveat:** `crates/content/tests/a3_spells.rs::preview_matches_real_flight_for_every_shipped_spell` compares `Sim::preview_shot` (single lead copy) against a real cast. If a shipped spell puts `triple_cast` + `lobbed_bomb` at root, sibling copies detonating mid-flight can impart blast impulse onto the lead copy and diverge from single-copy preview. Neon's planned Ultimates avoid explosive multi-copy roots, so keep that test in mind if tuning root modifiers.
-- **Codec unification:** `crates/content/src/share.rs` has `SPELLBOOK_FORMAT = 2` (still using the legacy base64url+deflate helpers), and `crates/ui/src/docs.rs` still has `BOOK_CODE = "bsb1"` (raw postcard hex). SB-1 should unify both onto `rbb2.` (`spellbook_bytes` / `spellbook_from_bytes`), delete the dead base64 helpers, and update `tests/ui/suite_c_spellforge.json` line 112 (currently a 5+2 `bsb1.` hex vector).
+- **Codec unification:** `crates/content/src/share.rs` has `SPELLBOOK_FORMAT = 2` (still using the legacy base64url+deflate helpers), and `crates/ui/src/docs.rs` still has `BOOK_CODE = "bsb1"` (raw postcard hex). SB-1 should unify both onto `arb2.` (`spellbook_bytes` / `spellbook_from_bytes`), delete the dead base64 helpers, and update `tests/ui/suite_c_spellforge.json` line 112 (currently a 5+2 `bsb1.` hex vector).
 
 ### For SB-2 (Agent observation, CLI, Tactical bot)
 - **Temporary serde renames:** `crates/agent/src/obs.rs::Observation` currently carries `#[serde(rename = "wizards")] pub artificers` and `#[serde(rename = "wands")] pub spells`, and `crates/agent/src/action.rs::StepJson::Cast` still accepts `"wand"` (`1..=7`). Remove those renames when switching the agent/CLI JSON contract to `artificers`, `spells`, `slot` (`1..=7`), and `"ult": true` on slots 5..=6.
@@ -115,6 +115,6 @@ Command: `CI_JOBS=4 nice -n 10 scripts/ci.sh` (with `CARGO_TARGET_DIR` outside t
 - **Tactical bot:** `crates/agent/src/bot.rs` iterates all `0..SLOTS` without angle thinning yet; add the SB-2 angle thinning / slot shortlisting pass when Neon's full 7-slot books land.
 
 ### For SB-3 (Client 7-slot HUD/Spellcraft, Pass B renames, copy)
-- **Pass B surfaces preserved untouched:** `crates/ui/src/ids/registry.rs` constants and `UiQaId` strings (`btn.hud.wand.*`, `tab.forge.wand.*`, `hud.wizard.*`, `*.forge.*`), `content/render.ron::wand_tip`, `content/skins/*.ron` `wand` field (`#[serde(rename = "wand")]` in `crates/content/src/skin.rs`), `brimstroke.*` storage/DOM/bridge keys, and player-facing copy.
+- **Pass B surfaces preserved untouched:** `crates/ui/src/ids/registry.rs` constants and `UiQaId` strings (`btn.hud.wand.*`, `tab.forge.wand.*`, `hud.wizard.*`, `*.forge.*`), `content/render.ron::wand_tip`, `content/skins/*.ron` `wand` field (`#[serde(rename = "wand")]` in `crates/content/src/skin.rs`), `artificers.*` storage/DOM/bridge keys, and player-facing copy.
 - **Temporary `Catalog::stub()` slot-4 setup:** In `crates/ui/src/catalog.rs`, `Catalog::stub()` populates `default_spellbook.spells[4]` with a 5-pt (1-CD) spell (`[triple_cast, spark_bolt]`) so the existing 4-tab Suites C and G still trigger `err.forge.no_zero_cd` when raising tabs `0..3` above 4 pts. Restore/update `Catalog::stub()` and Suites C/G when adding tabs `4..6` (`S1..S5` + `U1..U2`) and keys `1..5`, `Q`/`E`.
 - **7-slot HUD & Spellcraft:** `crates/ui/src/model/forge.rs`, `crates/ui/src/model/hud.rs`, and `crates/client/src/ui_view/` currently expose slots `0..4` in the dock/editor while sizing underlying state for `SLOTS = 7`. Expand them to the 5+2 dock and Spellcraft tabs in SB-3.

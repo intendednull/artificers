@@ -62,9 +62,9 @@ All 6 sizes pass `Detail::Brief` (≤ 800), `Detail::Standard` (≤ 3,500), and 
 
 ## 3. Harness & Permanent Test Suites
 
-- `crates/content/tests/map_sizes.rs`: preset/tier/advisory/open-session boundaries, XS/S/M/L/Wide/Tall round-trips (blob, `rbl1.`, `bsl1.`, PNG, `resolve`), crisp error assertions for out-of-bounds/misaligned/bad-aspect across all codecs, and 6-size combat INV-3/4/5/6/8 suite.
+- `crates/content/tests/map_sizes.rs`: preset/tier/advisory/open-session boundaries, XS/S/M/L/Wide/Tall round-trips (blob, `arl1.`, `bsl1.`, PNG, `resolve`), crisp error assertions for out-of-bounds/misaligned/bad-aspect across all codecs, and 6-size combat INV-3/4/5/6/8 suite.
 - `crates/agent/tests/map_sizes_obs.rs`: exhaustive `map_scales` verification over every valid `(w, h)` pair, 6-size observation coverage + determinism + token budgets, and tiny synthetic grid safety.
-- `crates/harness/src/{arena.rs,lib.rs,main.rs}`: added `arena::parse_size`, `arena::level_data_sized`, `arena::level_sized`, `sized_content_sim`, `hash_trail_sized`, `bench_sized`, and optional `--size S|M|L|XS|WIDE|TALL|WxH` on `sp hash-trail` and `sp bench` (default no-`--size` paths unchanged).
+- `crates/harness/src/{arena.rs,lib.rs,main.rs}`: added `arena::parse_size`, `arena::level_data_sized`, `arena::level_sized`, `sized_content_sim`, `hash_trail_sized`, `bench_sized`, and optional `--size S|M|L|XS|WIDE|TALL|WxH` on `artificers-cli hash-trail` and `artificers-cli bench` (default no-`--size` paths unchanged).
 - `crates/harness/tests/map_sizes_determinism.rs`: `parse_size` coverage, 6-size INV-1 reproducibility & seed sensitivity, M/L Churn + Flood INV-3/4/5/6/8 suites, and `#[ignore]` `inv2_native_vs_wasm_sml_and_extremes` live `wasmtime` comparison.
 
 ## 4. Verification & INV-2 Cross-Target Hashes (`x86_64` Native vs `wasm32-wasip1`)
@@ -82,7 +82,7 @@ Verified on Nix `.#headless` (`rustc 1.97.1`, `wasmtime 45.0.2`):
 
 ### INV-2 Native vs `wasm32-wasip1` Hash Trails (100% Bit-Identical)
 
-**Map-0 Shipped-Content Sized Trails** (`sp hash-trail --size <sz> --seed 7 --ticks 600 --every 60`):
+**Map-0 Shipped-Content Sized Trails** (`artificers-cli hash-trail --size <sz> --seed 7 --ticks 600 --every 60`):
 
 | Size | Dimensions | Samples | Final Tick | Bit-Identical Hash (Native == `wasm32-wasip1`) |
 | :--- | :---: | :---: | :---: | :--- |

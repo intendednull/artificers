@@ -13,7 +13,7 @@
 //! - [`ClientSim`]: HUD facts from `sim::view`, local seats driven tick by tick: the active human
 //!   seat from C2's input ([`HumanFrame`]), bot seats by [`agent::Bot`] through
 //!   [`agent::Controller`], and any seat an LLM has given a plan through the game bridge
-//!   ([`bridge_call`], `window.__brimstroke_game`). Spellcraft sends gestures to a separate
+//!   ([`bridge_call`], `window.__artificers_game`). Spellcraft sends gestures to a separate
 //!   practice simulation in the UI. Its casts never reach the live session.
 //!
 //! The room, session and lockstep use `Rc` and boxed closures, so they live in a thread-local
@@ -208,7 +208,7 @@ const CATCHUP_SLICE_MS: u64 = 12;
 const MAX_PUMPS: u32 = 4;
 /// Retained per-tick records for the renderer / audio (drained every frame).
 const MAX_RECORDS: usize = 240;
-/// Retained recent casts for browser CI verification (`window.__runebreak_game.state()`).
+/// Retained recent casts for browser CI verification (`window.__artificers_game.state()`).
 const MAX_RECENT_CASTS: usize = 32;
 /// Delay (ms) before Trial Lab auto-respawns a dead player so the KO beat reads.
 const SANDBOX_RESPAWN_MS: u32 = 400;
@@ -2454,7 +2454,7 @@ impl Net {
             .is_some_and(|s| self.session.has_conceded(s) && self.match_continues_after_concede(s))
     }
 
-    // --- The game bridge (tech §5.6): `window.__brimstroke_game`.
+    // --- The game bridge (tech §5.6): `window.__artificers_game`.
 
     /// The seat an agent would act for: the active seat if it is ours, else our first seat.
     fn agent_seat(&self) -> Option<SeatId> {
@@ -2655,7 +2655,7 @@ fn top_stain(stains: &[u8; sim::view::STATUS_KINDS]) -> Option<(StatusKind, u8)>
         .map(|(g, k)| (k, *g))
 }
 
-/// One `window.__brimstroke_game` call (tech §5.6).
+/// One `window.__artificers_game` call (tech §5.6).
 #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
 pub fn bridge_call(method: &str, arg: &str) -> String {
     let r: Result<Value, String> = with_net(|n| match method {
@@ -2948,6 +2948,13 @@ impl ClientRooms {
         self.lobby = None;
         self.rematch = None;
         self.clear_received_levels();
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn rejoining_seat(&self) -> bool {
+        self.online
+            .as_ref()
+            .is_some_and(|r| matches!(r.phase, OnlinePhase::Rejoining))
     }
 
     /// Rejoins a relay room using a stored seat token (reloaded tab). Never opens a modal on
@@ -4140,7 +4147,7 @@ export function install_game(name, call) {
         fn install_game(name: &str, call: &Closure<dyn FnMut(String, String) -> String>);
     }
 
-    /// Installs `window.__runebreak_game` (tech §5.6).
+    /// Installs `window.__artificers_game` (tech §5.6).
     pub fn install_bridge() {
         let call = Closure::<dyn FnMut(String, String) -> String>::new(|m: String, a: String| {
             super::bridge_call(&m, &a)
@@ -4152,7 +4159,7 @@ export function install_game(name, call) {
 
 /// The game bridge's JS global (tech §5.6).
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub const GAME_BRIDGE: &str = "__runebreak_game";
+pub const GAME_BRIDGE: &str = "__artificers_game";
 
 #[cfg(test)]
 mod tests {

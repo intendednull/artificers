@@ -1,13 +1,13 @@
 # UI suites (tech §10.2)
 
-One suite definition, two interpreters: the headless walker (`sp ui walk`, `ui::walk`) and the
+One suite definition, two interpreters: the headless walker (`artificers-cli ui walk`, `ui::walk`) and the
 browser walker (`scripts/ui-walk.mjs`, D2), which runs the same files in headless Chromium against
 the trunk build and acts through **real pointer and keyboard events** at each node's `bounds`.
 
 ```sh
-nix develop .#headless --command cargo run -q -p harness --bin sp -- ui walk            # all suite_*.json
-nix develop .#headless --command cargo run -q -p harness --bin sp -- ui walk tests/ui/suite_c_spellforge.json
-nix develop .#headless --command cargo run -q -p harness --bin sp -- ui crawl --seed 7 --steps 3000
+nix develop .#headless --command cargo run -q -p harness --bin artificers-cli -- ui walk            # all suite_*.json
+nix develop .#headless --command cargo run -q -p harness --bin artificers-cli -- ui walk tests/ui/suite_c_spellforge.json
+nix develop .#headless --command cargo run -q -p harness --bin artificers-cli -- ui crawl --seed 7 --steps 3000
 nix develop .#headless --command cargo nextest run -p ui                                 # suites + crawler as tests
 ```
 
@@ -27,7 +27,7 @@ keep practice enabled and leave the original spell intact on removal. The covera
 counts actual input activations separately from visibility. A focused run reports just the
 screens it visited. Use the full run for overall UI-2 coverage.
 
-It reads `window.__runebreak_ui` (`snapshot()`, `view()`, `act(action)`, `check(expect)`,
+It reads `window.__artificers_ui` (`snapshot()`, `view()`, `act(action)`, `check(expect)`,
 `options(id)`, `coverage()`, `cmd(…)`), clicks node centres, opens dropdowns and clicks the option
 row, types into focused inputs key by key, drags cards onto rail slots, maps canvas coordinates
 through the canvas's `bounds` (`paint` is Shift+click, `drag_path` a held-button stroke), and asks
@@ -103,12 +103,12 @@ All given fields must hold:
 
 `ui::shell` documents them. Scripted relay: rooms create as `ABC234` (relay), `P2PH05` (P2P host)
 or `LOCAL`; joining `234567` succeeds, `FFFFFF` is full, `PPPPPP` in progress, anything else not
-found; `setup.relay_down` fails relay creation. P2P codes are `rbp1-invite-<n>` and
-`rbp1-answer-<n>`, `rbp1-answer-ice` fails ICE. The scripted sim runs intro 1 s → action (bots
+found; `setup.relay_down` fails relay creation. P2P codes are `arp1-invite-<n>` and
+`arp1-answer-<n>`, `arp1-answer-ice` fails ICE. The scripted sim runs intro 1 s → action (bots
 cast after 0.5 s) → retreat 3 s → chaos 2 s → resolve 1 s.
 
 ## Coverage (UI-2)
 
-`sp ui walk` prints the share of registered ids seen and of actionable nodes activated across
+`artificers-cli ui walk` prints the share of registered ids seen and of actionable nodes activated across
 the suites. The denominator is the `ui::ids` registry; open families (module cards, utilities)
 count the members content produced. Exemptions live in `ui::walk::EXEMPT`, each with a reason.

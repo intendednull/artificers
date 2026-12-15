@@ -99,7 +99,7 @@ fn valid_sized_level(w: u16, h: u16, title: &str) -> LevelData {
     }
 }
 
-/// Encodes an arbitrary `(w, h)` indexed PNG with a valid `spLv` metadata chunk (used to test
+/// Encodes an arbitrary `(w, h)` indexed PNG with a valid `arLv` metadata chunk (used to test
 /// rejection of out-of-bounds, misaligned, and bad-aspect PNGs).
 fn encode_raw_png(w: u32, h: u32, meta: &LevelMeta) -> Vec<u8> {
     let mut out = Vec::new();
@@ -112,7 +112,7 @@ fn encode_raw_png(w: u32, h: u32, meta: &LevelMeta) -> Vec<u8> {
         let mut writer = enc.write_header().expect("header");
         writer
             .write_chunk(
-                png::chunk::ChunkType(*b"spLv"),
+                png::chunk::ChunkType(*b"arLv"),
                 &serde_json::to_vec(meta).expect("meta"),
             )
             .expect("chunk");
@@ -297,7 +297,7 @@ fn valid_xs_s_m_l_wide_tall_round_trip_blob_share_code_png_and_resolve() {
         assert_eq!(LevelData::from_blob(&blob).unwrap(), level, "{label} blob");
         assert_eq!(level.blob_hash().unwrap(), BlobHash::of(&blob));
 
-        // rbl1. share code round-trip.
+        // arl1. share code round-trip.
         let code = level.to_share_code().unwrap();
         assert!(code.starts_with(&format!("{LEVEL_CODE_PREFIX}.")));
         assert_eq!(
@@ -307,7 +307,7 @@ fn valid_xs_s_m_l_wide_tall_round_trip_blob_share_code_png_and_resolve() {
         );
 
         // Retired bsl1. prefix refused with OldCode even for valid M/L/Extreme blobs.
-        let legacy = format!("bsl1.{}", code.trim_start_matches("rbl1."));
+        let legacy = format!("bsl1.{}", code.trim_start_matches("arl1."));
         assert_eq!(
             LevelData::from_share_code(&legacy),
             Err(LevelCodecError::OldCode),
@@ -370,7 +370,7 @@ fn invalid_bounds_alignment_and_aspect_fail_with_crisp_errors_across_all_codecs(
         assert_eq!(
             LevelData::from_share_code(&code),
             Err(want_codec),
-            "rbl1 {w}x{h}"
+            "arl1 {w}x{h}"
         );
         let bad_level = LevelData {
             meta: base_meta.clone(),

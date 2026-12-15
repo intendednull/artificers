@@ -14,11 +14,11 @@
 
 ### 1. Wire All 8 Settings -> Visuals & Accessibility Controls into Live Runtime + Persistence (`P1-1`, `P1-2`)
 - **`crates/ui/src/docs.rs` & `crates/ui/src/model/mod.rs`:**
-  - Added `VISUALS_STORAGE_KEY = "runebreak.visuals.v1"`, `MAX_VISUALS_STORAGE_BYTES = 2048`, `Settings::shake_scale()`, `Settings::int_scale()`, `Settings::visuals_to_json()`, and `Settings::apply_visuals_json()`.
-  - Loaded `runebreak.visuals.v1` during boot hydration and emitted `StorageOp::Save` on every Visuals/Accessibility toggle/select/slider change and Settings close.
+  - Added `VISUALS_STORAGE_KEY = "artificers.visuals.v1"`, `MAX_VISUALS_STORAGE_BYTES = 2048`, `Settings::shake_scale()`, `Settings::int_scale()`, `Settings::visuals_to_json()`, and `Settings::apply_visuals_json()`.
+  - Loaded `artificers.visuals.v1` during boot hydration and emitted `StorageOp::Save` on every Visuals/Accessibility toggle/select/slider change and Settings close.
 - **`crates/client/src/shell.rs` & `crates/client/src/ui_view/core.rs`:**
   - Added wasm32 `localStorage` read/write helpers (`load_visuals_json`, `save_visuals_json`) with graceful fallback on native/tests.
-  - Added `RuntimeVisuals` mirror exposed via `window.__runebreak_ui.view().visuals` for automated verification.
+  - Added `RuntimeVisuals` mirror exposed via `window.__artificers_ui.view().visuals` for automated verification.
 - **`crates/client/src/ui_view/mod.rs`:**
   - Added `apply_visual_settings_to_config` syncing all 8 settings live into `Config` (`fx.light`, `fx.rain`, `fx.grain`, `fx.reduced_flash`, `fx.outline_width`, `fx.colorblind`, `shake`, `int_scale`) and `Theme` (preserving `?fx=0` / `?light=0` URL overrides only on initial startup).
 - **Live runtime consumers:**
@@ -70,7 +70,7 @@
 
 ### Post-Merge Full CI & Browser Gate Results (`main 2c21b15` + `int-b3p e1cbeb4`, Run on Fly Sprite)
 - **Toolchain:** `rustc 1.97.1 (8bab26f4f 2026-07-14)` (from flake)
-- **`scripts/ci.sh` (`CI_JOBS=4`, `CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0`, `RUNEBREAK_NO_AUDIO=1`):** `=== ci: all green` (exit 0)
+- **`scripts/ci.sh` (`CI_JOBS=4`, `CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0`, `ARTIFICERS_NO_AUDIO=1`):** `=== ci: all green` (exit 0)
   - `cargo fmt --all --check`, `scripts/check-deps.sh`, `scripts/check-wasm-bindgen.sh`: ok
   - `cargo clippy --workspace --all-targets -- -D warnings`, `--all-features`, and `-p net --target wasm32-unknown-unknown`: 0 warnings
   - Headless nextest: `679/679 passed` (`7 skipped`), doctests passed
@@ -93,6 +93,6 @@
   - Title & Settings `Tab` / `Shift+Tab` + `Enter` focus traversal: crisp cyan/gold focus ring confirmed on Title (`Sound: On`) and Settings (`Master` slider).
   - Slider `ArrowLeft` stepping (`80 -> 60`), mouse-drag scrubbing (`Ambience -> 0`, `Music -> 100`), and `0`-value visual: confirmed strictly 0 lit gold segments on `Ambience = 0`.
   - Two-way keybind swap (`Swift Utility = E`, `Ultimate 1 Alt = Q`): confirmed neutral gold/amber notice (`Swapped E (Swift Utility) with Q (Ultimate 1)`) with zero missing glyphs.
-  - All 8 Visuals & Accessibility controls (`Glow Off`, `Mist Off`, `Shake 0%`, `Grain Off`, `Smooth Fit`, `Deuteranopia`, `Outline 2 px`, `Reduced Flash On`): confirmed live visual delta on Title canvas and identical state after full `Page.reload` via `runebreak.visuals.v1`.
+  - All 8 Visuals & Accessibility controls (`Glow Off`, `Mist Off`, `Shake 0%`, `Grain Off`, `Smooth Fit`, `Deuteranopia`, `Outline 2 px`, `Reduced Flash On`): confirmed live visual delta on Title canvas and identical state after full `Page.reload` via `artificers.visuals.v1`.
   - Note: after visual inspection caught a missing Unicode arrow glyph in `PixelifySans`, the swap notice separator was updated to `" with "` and re-verified with full incremental `scripts/ci.sh`, Desktop `Suite A`, and fresh screenshot capture.
 - **Fly Sprite Teardown:** Compute Sprite (`a11y-focus-gate`) torn down via `fly-dispatch compute down` and verified `hosts_up: 0` via `fly-dispatch compute ls`.

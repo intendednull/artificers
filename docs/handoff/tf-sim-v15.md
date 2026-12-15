@@ -26,10 +26,10 @@ All builds, tests, release benchmarks, 100-match soak, replay recording, and INV
 | Unit & integration tests | `cargo nextest run -p sim -p content -p proto -p agent -p harness` | **354/354 passed** (`1` skipped = ignored `c4_100_match_bot_soak`); includes `tf2_paint_and_geoclast` (9/9, incl. `tf15_thick_trail_blobs_and_overdrive_caps`) and `tf2_geoclast_bot` (2/2) |
 | Perf gate 1 (`--release`) | `cargo test --release -p content --test tf2_paint_and_geoclast tf2_perf_gate_sand_world_brush_l_map -- --nocapture` | **pass** — `cataclysm world_brush[Sand]` (`r=16`, `560 px` ink) on `1024×576` L map (`19,277` live sand cells, `140` ticks): **mean `2.109 ms`**, **p99 `3.069 ms`**, **max `3.347 ms`** (`< 6 ms` budget, incl. full-grid INV-4/5/6/8 checks every tick) |
 | Perf gate 2 (`--release`) | `cargo test --release -p content --test juice2_overdrive worst_case_64x64_gunpowder_block_tick_budget_under_cataclysm -- --nocapture` | **pass** — `64×64` Gunpowder cataclysm (`1,575` explosions, `max_queue = 1,380`, `99` ticks to drain): **mean `0.356 ms`**, **p95 `0.441 ms`**, **p99 `0.611 ms`**, **max `0.611 ms`** |
-| Perf gate 3 (`--release`) | `cargo run --release -p harness --bin sp -- bench --scene flood` | **pass** — `600` ticks (`Flood`, seed `1`): **mean `2.685 ms`**, **p50 `2.098 ms`**, **p95 `5.166 ms`**, **p99 `5.785 ms`**, **max `6.521 ms`** (`6.2×` real-time at mean) |
+| Perf gate 3 (`--release`) | `cargo run --release -p harness --bin artificers-cli -- bench --scene flood` | **pass** — `600` ticks (`Flood`, seed `1`): **mean `2.685 ms`**, **p50 `2.098 ms`**, **p95 `5.166 ms`**, **p99 `5.785 ms`**, **max `6.521 ms`** (`6.2×` real-time at mean) |
 | 100-match 4-book soak (`--release`) | `cargo test --release -p harness --test c4_soak -- --ignored --nocapture` | **100/100 passed** (`133.0 s` wall, `156,210` ticks, **0 panics, 0 softlocks, 0 INV-1/4/5/6/7/8 violations**) |
-| Golden replays | `cargo run -p harness --bin sp -- replay record-corpus tests/replays && cargo run -p harness --bin sp -- replay verify tests/replays/*.json` | **3/3 pass** (`SIM_VERSION = 15`, `PROTO_VERSION = 5`; `75 / 54 / 100` samples) |
-| INV-2 (`native` vs `wasm32-wasip1`) | `sp hash-trail` (seeds 1/7/42), `sp replay trail` (3/3), `tf2_paint_and_geoclast::inv2_tf2_geoclast_multistroke_combo_hash_trail` | **100% bit-identical** across all seeds, all 3 replays, and all 10/10 Geoclast multi-stroke combo samples + mid-stroke INV-3 snapshot round-trip |
+| Golden replays | `cargo run -p harness --bin artificers-cli -- replay record-corpus tests/replays && cargo run -p harness --bin artificers-cli -- replay verify tests/replays/*.json` | **3/3 pass** (`SIM_VERSION = 15`, `PROTO_VERSION = 5`; `75 / 54 / 100` samples) |
+| INV-2 (`native` vs `wasm32-wasip1`) | `artificers-cli hash-trail` (seeds 1/7/42), `artificers-cli replay trail` (3/3), `tf2_paint_and_geoclast::inv2_tf2_geoclast_multistroke_combo_hash_trail` | **100% bit-identical** across all seeds, all 3 replays, and all 10/10 Geoclast multi-stroke combo samples + mid-stroke INV-3 snapshot round-trip |
 
 ## Summary of Changes
 
@@ -58,7 +58,7 @@ Per-book changelog (what changed and why):
 - **`Geoclast`** (Swift `vine_grapple`): Upgraded S3 to `Avalanche Drop` (`heavy_mortar + boulder_drop[Sand]`, `r=36` cascading landslide) and switched Swift to `vine_grapple` alongside `Runic Painter`, `Bastion Dome`, `Mole Shatter`, `Forge Lance`, `Worldforge Citadel`, and `Tectonic Obliteration` for maximum vertical mobility and live terrain sculpting.
 
 ### 4. Design Pillars & Agent/Harness Updates
-- **`docs/creative-design.md`:** Added **Core Identity** (*"Runebreak is first and foremost a terrain-manipulation game, and its chain reactions emerge from that manipulation. Direct damage is secondary."*), **"Generated Volume Is a BIG Dial"** to the standing Design Pillars, the operator's **Starter Maintenance Habit** beside §3.4, and updated §3.4 to all 4 Terrain-Churn 5+2 starter spellbooks (including `Brimstone Boulder`).
+- **`docs/creative-design.md`:** Added **Core Identity** (*"Artificers is first and foremost a terrain-manipulation game, and its chain reactions emerge from that manipulation. Direct damage is secondary."*), **"Generated Volume Is a BIG Dial"** to the standing Design Pillars, the operator's **Starter Maintenance Habit** beside §3.4, and updated §3.4 to all 4 Terrain-Churn 5+2 starter spellbooks (including `Brimstone Boulder`).
 - **`crates/agent/src/{action,bot}.rs`:** Aligned `StepJson::CastStroke` field `slot` (with `#[serde(alias = "wand")]`), threaded `max_slots` through `tactical_offensive_paint` and `tactical_paint_or_defense`, and added `tactical_drill_escape` so Tactical bots boxed inside an enemy `Bastion Dome` carve a safe exit/skylight with a ready `Drill` spell instead of pacing without casting.
 - **`crates/harness/tests/c4_soak.rs`:** Added per-book win-rate and terrain create/remove cast telemetry and assertions across all 4 starter books (`Ignis`, `Volta`, `Vial`, `Geoclast`).
 
@@ -81,7 +81,7 @@ Per-book changelog (what changed and why):
 
 All native vs `wasm32-wasip1` (`wasmtime`) trails are **100% bit-identical**:
 
-- `sp hash-trail --ticks 1200 --every 60`:
+- `artificers-cli hash-trail --ticks 1200 --every 60`:
   - `seed 1`: `1200 241a0ce6d457402c` (20/20 samples)
   - `seed 7`: `1200 478ed4a140e03142` (20/20 samples)
   - `seed 42`: `1200 c01f7d89e7f92f8d` (20/20 samples)

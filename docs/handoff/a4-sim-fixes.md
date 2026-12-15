@@ -36,7 +36,7 @@ Author: A4 implementer (Opus). `SIM_VERSION = 5`.
    `status::tests::burning_oil_does_not_coat_or_reannounce`.
 5. Golden corpus re-recorded for `SIM_VERSION` 5.
 
-## Bot sample before/after (`sp run`, seeds 0–19, 4 pairings × 2 maps = 160 per build; rustc 1.97.1 (8bab26f4f 2026-07-14))
+## Bot sample before/after (`artificers-cli run`, seeds 0–19, 4 pairings × 2 maps = 160 per build; rustc 1.97.1 (8bab26f4f 2026-07-14))
 `main` a2a14b3 vs this branch. W1 = seat 0. "Early RO" = matches with a ring-out on T1/T2.
 
 | map, p1:p2 | before W1/W2/draw, early RO | after W1/W2/draw, early RO |

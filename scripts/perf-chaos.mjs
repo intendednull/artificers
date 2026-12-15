@@ -18,13 +18,14 @@ import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
+import { acceptWelcome } from './welcome-e2e.mjs';
 
-const ORIGIN = (process.env.TARGET_ORIGIN || 'https://runebreak.fly.dev').replace(/\/+$/, '');
+const ORIGIN = (process.env.TARGET_ORIGIN || 'https://artificers.fly.dev').replace(/\/+$/, '');
 const OUT_DIR = resolve(process.env.OUT_DIR || 'tests/out/perf');
 const OUT_PATH = join(OUT_DIR, process.env.OUT_NAME || 'prof.json');
-const UI_BRIDGE = '__runebreak_ui';
-const GAME_BRIDGE = '__runebreak_game';
-const AUDIO_BRIDGE = '__brimstroke_audio';
+const UI_BRIDGE = '__artificers_ui';
+const GAME_BRIDGE = '__artificers_game';
+const AUDIO_BRIDGE = '__artificers_audio';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (msg) => console.log(`[prof2 ${new Date().toISOString().slice(11, 23)}] ${msg}`);
@@ -362,6 +363,7 @@ class Page {
 
   async goto(url) {
     await this.cdp.send('Page.navigate', { url }, this.sid);
+    await acceptWelcome({send:this.cdp.send, evaluate:this.cdp.evaluate, sid:this.sid, mobile:this.mobile});
     const t0 = Date.now();
     while (Date.now() - t0 < 45_000) {
       const ok = await this.eval(`!!(window[${JSON.stringify(UI_BRIDGE)}] && window[${JSON.stringify(UI_BRIDGE)}].view().synced && window[${JSON.stringify(UI_BRIDGE)}].snapshot().nodes['btn.title.quick_duel']?.bounds)`);
@@ -688,7 +690,7 @@ async function runMemoryAblation(cdp, name, query) {
         createTex: window.__P2.gl.createTex,
       },
     })`);
-    const report = await page.eval(`window.__runebreak_perf_report ? JSON.stringify(window.__runebreak_perf_report()) : null`);
+    const report = await page.eval(`window.__artificers_perf_report ? JSON.stringify(window.__artificers_perf_report()) : null`);
     if (report) await writeFile(join(OUT_DIR, `${name}-perf-report.json`), report);
         log(`ablation done: ${name} -> peak=${steps[steps.length - 1].mib} MiB, buf144=${extra.gl.bufData144}, createBuf=${extra.gl.createBuf}`);
     return { name, query, steps, ...extra };

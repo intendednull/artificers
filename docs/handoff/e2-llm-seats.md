@@ -3,12 +3,12 @@
 Author: E2 implementer (Opus). No contract changes, no new dependencies, no `SIM_VERSION` bump.
 
 ## What exists
-- **`sp match`** (`harness::matchdir` state, `harness::matchcmd` CLI): `new`, `rules`,
+- **`artificers-cli match`** (`harness::matchdir` state, `harness::matchcmd` CLI): `new`, `rules`,
   `observe`, `preview`, `act`, `status`, `replay-check`, `summarize`. The state lives in a
   match DIR (`match.json`, `start.json`, `log.jsonl` = the canonical lockstep log, `trail.jsonl`,
   `meta.json`, `transcript.md`). Each command rebuilds the sim by replaying the log through
   `proto::Lockstep` (no bot re-planning; ~15 ms in release), runs bots and free-run phases with
-  E1's `Controller`/`Bot` under a local echo sequencer (as `sp run`), stops at the next `llm`
+  E1's `Controller`/`Bot` under a local echo sequencer (as `artificers-cli run`), stops at the next `llm`
   Action phase or the end, and writes the files atomically. `start.json` must equal a rebuild
   of `match.json` and `SIM_VERSION` must match, or the DIR refuses to load.
 - `observe`: E1's observation (facts as one JSON line, maps as text grids) + an options block
@@ -23,10 +23,10 @@ Author: E2 implementer (Opus). No contract changes, no new dependencies, no `SIM
   of each wizard, and whose turn is next. Panics/stalls are recorded in `meta.errors` and the
   log is left as it was.
 - Invariants: `Sim::check_actors` every tick driven; violations go to `meta.json`.
-- Docs: `docs/playtest/rules-primer.md` (also `sp match rules`, compiled in),
+- Docs: `docs/playtest/rules-primer.md` (also `artificers-cli match rules`, compiled in),
   `docs/playtest/llm-playtest.md` (runbook, briefing, findings template).
 
-## Tests (`harness/tests/match_cli.rs`, through the `sp` binary)
+## Tests (`harness/tests/match_cli.rs`, through the `artificers-cli` binary)
 Scripted LLM (fixed plans, falls back on rejection) plays full matches vs `bot:easy` on both
 maps to `MATCH OVER`, replay-check and summarize pass; wrong-seat / no-seat / bad JSON / empty /
 cast-not-last / off-map / bad wand are rejected with the match files byte-identical, then both

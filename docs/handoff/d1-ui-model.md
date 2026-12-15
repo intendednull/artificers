@@ -14,7 +14,7 @@ Author: D1 implementer (Opus), transcribed by the PM from its final report.
   `LoopbackRooms` (scripted relay + P2P error paths), `MemStorage`, `ScriptedSim` (scripted turn machine).
 - **`ui::walk`**: typed suite format (`tests/ui/README.md`), interpreter, UI-2 coverage report, seeded
   crawler checking panics, UI-3, UI-4 (title reachable within 6 actions), UI-5. Lives in `ui` (not
-  harness) so the wasm bridge's `coverage()` can reuse it. CLI: `sp ui walk`, `sp ui crawl --seed N --steps N`.
+  harness) so the wasm bridge's `coverage()` can reuse it. CLI: `artificers-cli ui walk`, `artificers-cli ui crawl --seed N --steps N`.
 - **Results:** suites A–F pass headless; coverage visible 321/321, activated 225/225, 28 exempt (asserted
   by a test). Crawler seeds 1–3 × 3000 steps: 0 violations. Mutation-checked.
 - While a modal is open, the snapshot carries only the modal's nodes (+ toasts). Select options are

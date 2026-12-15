@@ -144,11 +144,11 @@ function makeFakeAudioEnv({ initialBootPreload = false, sessionStorage = makeSto
   };
 
   if (initialBootPreload) {
-    const manifestUrl = new URL('music/manifest.json', 'https://runebreak.example/');
+    const manifestUrl = new URL('music/manifest.json', 'https://artificers.example/');
     const firstKeeper = manifestData.slots.menu.find((t) => t.saved) ?? manifestData.slots.menu[0];
     const audioUrl = new URL(firstKeeper.audio, manifestUrl).href;
     fetchLog.push(manifestUrl.href, audioUrl);
-    fakeWindow.__brimstroke_music_preload = {
+    fakeWindow.__artificers_music_preload = {
       manifest: Promise.resolve(manifestData),
       menuTrack: Promise.resolve({
         slot: 'menu',
@@ -161,7 +161,7 @@ function makeFakeAudioEnv({ initialBootPreload = false, sessionStorage = makeSto
 
   globalThis.window = fakeWindow;
   globalThis.document = {
-    baseURI: 'https://runebreak.example/',
+    baseURI: 'https://artificers.example/',
     visibilityState: 'visible',
     addEventListener: () => {},
   };
@@ -186,7 +186,7 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
   mod.audio_apply(JSON.stringify([{ Music: { state: 'Menu', transpose: 0 } }]));
   await flush();
 
-  let snap = JSON.parse(globalThis.window.__brimstroke_audio.snapshot());
+  let snap = JSON.parse(globalThis.window.__artificers_audio.snapshot());
   assert.equal(snap.musicManifest, 'ready');
   assert.equal(snap.musicSlot, 'menu');
   assert.equal(snap.musicDecoded, 1, 'boot preload should decode exactly 1 menu track');
@@ -198,7 +198,7 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
     mod.audio_apply(JSON.stringify([{ Music: { state, transpose: 0 } }]));
     await flush();
   }
-  snap = JSON.parse(globalThis.window.__brimstroke_audio.snapshot());
+  snap = JSON.parse(globalThis.window.__artificers_audio.snapshot());
   const cap = snap.musicCacheMax;
   // 4 distinct tracks; with a cap under 4 the return to Menu re-decodes its evicted track.
   const firstLap = cap >= 4 ? 4 : 5;
@@ -215,7 +215,7 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
     mod.audio_apply(JSON.stringify([{ Music: { state, transpose: 0 } }]));
     await flush();
   }
-  snap = JSON.parse(globalThis.window.__brimstroke_audio.snapshot());
+  snap = JSON.parse(globalThis.window.__artificers_audio.snapshot());
   const warmDecoded = snap.musicDecoded;
   const warmFetches = env.audioFetchCount();
   const warmHits = snap.musicCacheHits;
@@ -233,7 +233,7 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
     await flush();
   }
 
-  snap = JSON.parse(globalThis.window.__brimstroke_audio.snapshot());
+  snap = JSON.parse(globalThis.window.__artificers_audio.snapshot());
   if (cap >= 3) {
     assert.equal(snap.musicDecoded, warmDecoded, `musicDecoded must stay at ${warmDecoded} across 10 warm cycles (got ${snap.musicDecoded})`);
     assert.equal(env.getDecodeCount(), warmDecoded, `decodeAudioData calls must stay ${warmDecoded} (got ${env.getDecodeCount()})`);
@@ -261,7 +261,7 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
   mod.audio_apply(JSON.stringify([{ Music: { state: 'Menu', transpose: 0 } }]));
   await flush();
 
-  let snap = JSON.parse(globalThis.window.__brimstroke_audio.snapshot());
+  let snap = JSON.parse(globalThis.window.__artificers_audio.snapshot());
   const firstMenuTrack = snap.musicTrack;
   assert.equal(snap.musicDecoded, 1);
 
@@ -272,7 +272,7 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
     assert.ok(activeSrc && typeof activeSrc.onended === 'function', 'active music source should expose onended');
     activeSrc.onended();
     await flush();
-    snap = JSON.parse(globalThis.window.__brimstroke_audio.snapshot());
+    snap = JSON.parse(globalThis.window.__artificers_audio.snapshot());
     seenMenuTracks.add(snap.musicTrack);
     assert.ok(snap.musicCacheSize <= snap.musicCacheMax, `cacheSize exceeded cap ${snap.musicCacheMax}: ${snap.musicCacheSize}`);
   }
@@ -282,11 +282,11 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
   for (const state of ['Match', 'Crafting', 'SuddenDeath', 'Victory', 'Defeat']) {
     mod.audio_apply(JSON.stringify([{ Music: { state, transpose: 0 } }]));
     await flush();
-    snap = JSON.parse(globalThis.window.__brimstroke_audio.snapshot());
+    snap = JSON.parse(globalThis.window.__artificers_audio.snapshot());
     assert.ok(snap.musicCacheSize <= snap.musicCacheMax, `cacheSize exceeded cap ${snap.musicCacheMax} on ${state}: ${snap.musicCacheSize}`);
   }
 
-  snap = JSON.parse(globalThis.window.__brimstroke_audio.snapshot());
+  snap = JSON.parse(globalThis.window.__artificers_audio.snapshot());
   assert.equal(snap.musicCacheSize, snap.musicCacheMax, 'cache should fill to exactly its cap');
   assert.equal(snap.musicDecoded, 9, 'expected 4 menu + 5 other slot tracks decoded');
   assert.equal(snap.musicCacheEvictions, 9 - snap.musicCacheMax, '9 distinct tracks should evict all but the cap');
@@ -297,7 +297,7 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
   const fetchesBefore = env.audioFetchCount();
   mod.audio_apply(JSON.stringify([{ Music: { state: 'Victory', transpose: 0 } }]));
   await flush();
-  snap = JSON.parse(globalThis.window.__brimstroke_audio.snapshot());
+  snap = JSON.parse(globalThis.window.__artificers_audio.snapshot());
   assert.equal(snap.musicDecoded, decodedBefore, 'recent slot Victory must hit LRU cache');
   assert.equal(env.audioFetchCount(), fetchesBefore, 'recent slot Victory must not re-fetch');
   assert.equal(snap.errors, 0);
@@ -320,7 +320,7 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
   for (const state of ['Menu', 'Crafting', 'Match', 'Victory', 'Menu', 'Crafting']) {
     mod.audio_apply(JSON.stringify([{ Music: { state, transpose: 0 } }]));
     await flush();
-    const snap = JSON.parse(globalThis.window.__brimstroke_audio.snapshot());
+    const snap = JSON.parse(globalThis.window.__artificers_audio.snapshot());
     assert.equal(snap.musicCacheMax, 2, 'touch devices cap the cache at 2 tracks');
     assert.ok(snap.musicCacheSize <= 2, `touch cache size ${snap.musicCacheSize} on ${state}`);
     assert.equal(snap.errors, 0);
@@ -332,8 +332,8 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
 // --- Test 3: web/index.html boot preload picks deterministic / cached-first menu track on warm reload.
 {
   const scriptMatches = [...indexHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-  const preloadScript = scriptMatches.map((m) => m[1]).find((s) => s.includes('__brimstroke_music_preload'));
-  assert.ok(preloadScript, 'web/index.html should contain __brimstroke_music_preload inline script');
+  const preloadScript = scriptMatches.map((m) => m[1]).find((s) => s.includes('__artificers_music_preload'));
+  assert.ok(preloadScript, 'web/index.html should contain __artificers_music_preload inline script');
 
   const sharedSession = makeStorage();
   const sharedLocal = makeStorage();
@@ -343,7 +343,7 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
     const ctx = vm.createContext({
       URL,
       Math: { ...Math, random: () => randomValue },
-      document: { baseURI: 'https://runebreak.example/' },
+      document: { baseURI: 'https://artificers.example/' },
       window: { sessionStorage: sharedSession, localStorage: sharedLocal },
       fetch: async (url) => {
         const href = String(url);
@@ -355,7 +355,7 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
       },
     });
     vm.runInContext(preloadScript, ctx);
-    const pre = await ctx.window.__brimstroke_music_preload.menuTrack;
+    const pre = await ctx.window.__artificers_music_preload.menuTrack;
     return { pre, fetched };
   }
 
@@ -363,7 +363,7 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
   assert.ok(cold.pre && cold.pre.track, 'cold boot preload should resolve a menu track');
   const expectedPrimary = manifestData.slots.menu.find((t) => t.saved).clip_id;
   assert.equal(cold.pre.track.clip_id, expectedPrimary, 'cold boot should pick deterministic primary keeper');
-  assert.equal(sharedSession.getItem('runebreak.boot_menu_track.v1'), expectedPrimary);
+  assert.equal(sharedSession.getItem('artificers.boot_menu_track.v1'), expectedPrimary);
 
   // 5 warm reloads with varying Math.random() must ALWAYS pick the exact same cached track!
   for (const r of [0.0, 0.25, 0.5, 0.75, 0.99]) {
@@ -373,7 +373,7 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
 
   // If sessionStorage prefers another valid menu track, warm reload honors it.
   const altTrack = manifestData.slots.menu[1].clip_id;
-  sharedSession.setItem('runebreak.boot_menu_track.v1', altTrack);
+  sharedSession.setItem('artificers.boot_menu_track.v1', altTrack);
   const customWarm = await runBootPreload(0.1);
   assert.equal(customWarm.pre.track.clip_id, altTrack, 'warm reload should honor cached sessionStorage track');
 

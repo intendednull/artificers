@@ -44,7 +44,7 @@ export async function runHubWalk({
   mobile, W, H, checkpoint, network, safeArea, enterFallback,
 }) {
   const view = () => ui('view');
-  const game = () => evaluate('window.__runebreak_game?.state()');
+  const game = () => evaluate('window.__artificers_game?.state()');
   const ready = v => v.synced && v.hub?.active && v.hub.lab_loaded && v.hub.player_pos;
   async function until(read, test, why, timeout = 15000) {
     const start = Date.now();
@@ -226,7 +226,7 @@ export async function runHubWalk({
   const practice = await screen('screen.match_hud');
   assert(practice.nodes['toggle.sandbox.no_cooldowns']?.selected, 'Practice cooldowns started enabled');
   assert(!(await view()).hub.active, 'Lab input still active during Practice');
-  const soundtrack = () => evaluate("JSON.parse(window.__brimstroke_audio.snapshot()).musicSlot");
+  const soundtrack = () => evaluate("JSON.parse(window.__artificers_audio.snapshot()).musicSlot");
   await until(soundtrack, slot => slot === 'exploration', 'Practice music');
   if (!mobile) await chargeAndRelease('Practice', await game());
   await hit('btn.hud.pause');

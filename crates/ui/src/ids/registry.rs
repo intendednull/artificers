@@ -2,6 +2,12 @@
 
 use super::{Family, FamilyId, FixedId};
 
+pub const MODAL_WELCOME: FixedId = FixedId("modal.welcome");
+pub const INPUT_WELCOME_NAME: FixedId = FixedId("input.welcome.name");
+pub const BTN_WELCOME_ENTER: FixedId = FixedId("btn.welcome.enter");
+pub const BTN_WELCOME_GUEST: FixedId = FixedId("btn.welcome.guest");
+pub const BTN_WELCOME_SOLO: FixedId = FixedId("btn.welcome.solo");
+pub const READOUT_WELCOME_NOTICE: FixedId = FixedId("readout.welcome.notice");
 pub const MODAL_HUB_SIMULATOR: FixedId = FixedId("modal.hub_simulator");
 pub const MODAL_HUB_MENU: FixedId = FixedId("modal.hub_menu");
 pub const STATION_HUB_SIMULATOR: FixedId = FixedId("station.hub.simulator");
@@ -612,6 +618,12 @@ pub const LIST_ANVIL_PRESET: FamilyId = FamilyId {
 
 /// Every fixed id, for coverage (UI-2) and lookup.
 pub const FIXED: &[FixedId] = &[
+    MODAL_WELCOME,
+    INPUT_WELCOME_NAME,
+    BTN_WELCOME_ENTER,
+    BTN_WELCOME_GUEST,
+    BTN_WELCOME_SOLO,
+    READOUT_WELCOME_NOTICE,
     MODAL_HUB_SIMULATOR,
     MODAL_HUB_MENU,
     STATION_HUB_SIMULATOR,

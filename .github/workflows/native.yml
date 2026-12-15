@@ -1,4 +1,4 @@
-name: Native Desktop Builds
+name: Artificers Desktop Builds
 
 on:
   workflow_dispatch:
@@ -11,7 +11,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  RUNEBREAK_NO_AUDIO: '1'
+  ARTIFICERS_NO_AUDIO: '1'
 
 jobs:
   license-audit:
@@ -118,21 +118,21 @@ jobs:
         run: |
           set -euo pipefail
           export LC_ALL=C
-          cargo build --locked --profile dist -p harness --bin sp --target "$TARGET"
-          sp="target/${TARGET}/dist/sp${BIN_EXT}"
-          "$sp" version
-          "$sp" replay verify tests/replays/*.json
+          cargo build --locked --profile dist -p harness --bin artificers-cli --target "$TARGET"
+          cli="target/${TARGET}/dist/artificers-cli${BIN_EXT}"
+          "$cli" version
+          "$cli" replay verify tests/replays/*.json
 
           mkdir -p dist-out
           trail="dist-out/hash-trail-${ARTIFACT_OS}.txt"
           : > "$trail"
           for seed in 1 7 42; do
             echo "# hash-trail seed=$seed" >> "$trail"
-            "$sp" hash-trail --seed "$seed" --ticks 1200 --every 60 >> "$trail"
+            "$cli" hash-trail --seed "$seed" --ticks 1200 --every 60 >> "$trail"
           done
           for f in tests/replays/*.json; do
             echo "# replay $f" >> "$trail"
-            "$sp" replay trail "$f" >> "$trail"
+            "$cli" replay trail "$f" >> "$trail"
           done
 
       - name: Verify net/wss (aws-lc-rs) builds on target
@@ -147,7 +147,7 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: |
-          cargo build --locked --profile dist -p client --target "$TARGET"
+          cargo build --locked --profile dist -p client --bin client --target "$TARGET"
 
       - name: Package release archive
         shell: bash
@@ -167,7 +167,7 @@ jobs:
           bin_size=$(wc -c < "$bin" | tr -d ' ')
           echo "Binary size (${ARTIFACT_OS}): ${bin_size} bytes"
 
-          stage="dist-stage/runebreak-${tag}-${ARTIFACT_OS}"
+          stage="dist-stage/artificers-${tag}-${ARTIFACT_OS}"
           rm -rf dist-stage
           mkdir -p "$stage" dist-out
 
@@ -180,33 +180,33 @@ jobs:
           tr -d '\r' < THIRD_PARTY_NOTICES.md > "$norm_ref"
           diff -u "$norm_ref" "$stage/THIRD_PARTY_NOTICES.md"
 
-          archive="dist-out/runebreak-${tag}-${ARTIFACT_OS}.${ARCHIVE_EXT}"
+          archive="dist-out/artificers-${tag}-${ARTIFACT_OS}.${ARCHIVE_EXT}"
           if [[ "$ARTIFACT_OS" == linux-* ]]; then
-            cp "$bin" "$stage/runebreak"
-            chmod +x "$stage/runebreak"
-            tar -C dist-stage -czf "$archive" "runebreak-${tag}-${ARTIFACT_OS}"
+            cp "$bin" "$stage/artificers"
+            chmod +x "$stage/artificers"
+            tar -C dist-stage -czf "$archive" "artificers-${tag}-${ARTIFACT_OS}"
             tar -tzf "$archive"
           elif [[ "$ARTIFACT_OS" == windows-* ]]; then
-            cp "$bin" "$stage/runebreak.exe"
+            cp "$bin" "$stage/artificers.exe"
             powershell -NoProfile -Command "Compress-Archive -Path '$stage' -DestinationPath '$archive' -Force"
           else
-            app="$stage/Runebreak.app"
+            app="$stage/Artificers.app"
             mkdir -p "$app/Contents/MacOS"
-            cp "$bin" "$app/Contents/MacOS/runebreak"
-            chmod +x "$app/Contents/MacOS/runebreak"
+            cp "$bin" "$app/Contents/MacOS/artificers"
+            chmod +x "$app/Contents/MacOS/artificers"
             cat > "$app/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
           <dict>
             <key>CFBundleName</key>
-            <string>Runebreak</string>
+            <string>Artificers</string>
             <key>CFBundleDisplayName</key>
-            <string>Runebreak</string>
+            <string>Artificers</string>
             <key>CFBundleIdentifier</key>
-            <string>dev.fly.runebreak.client</string>
+            <string>dev.fly.artificers.client</string>
             <key>CFBundleExecutable</key>
-            <string>runebreak</string>
+            <string>artificers</string>
             <key>CFBundlePackageType</key>
             <string>APPL</string>
             <key>CFBundleShortVersionString</key>
@@ -268,7 +268,7 @@ jobs:
         run: |
           set -euo pipefail
           cd release-files
-          sha256sum runebreak-*.tar.gz runebreak-*.zip > SHA256SUMS.txt
+          sha256sum artificers-*.tar.gz artificers-*.zip > SHA256SUMS.txt
           ls -lh
           cat SHA256SUMS.txt
           {
@@ -308,8 +308,8 @@ jobs:
           tag="${GITHUB_REF_NAME}"
           gh release create "$tag" \
             --draft \
-            --title "Runebreak ${tag} (early access)" \
+            --title "Artificers ${tag} (early access)" \
             --generate-notes \
-            release-files/runebreak-*.tar.gz \
-            release-files/runebreak-*.zip \
+            release-files/artificers-*.tar.gz \
+            release-files/artificers-*.zip \
             release-files/SHA256SUMS.txt

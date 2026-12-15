@@ -1,7 +1,7 @@
 //! The `bevy_ui` view of the `ui` model (tech §10, track D2).
 //!
 //! - [`core`]: the `ui` shell (stub services for now), what walkers can see, and the
-//!   `window.__runebreak_ui` bridge's JSON surface.
+//!   `window.__artificers_ui` bridge's JSON surface.
 //! - [`layout`]: per-screen regions and id rules (data); [`view`]: the generic by-role renderer;
 //!   [`input`]: pointer and keyboard → `UiAction`; [`canvas`]: editor canvas images;
 //!   [`theme`]: `theme.ron` tokens and the OFL fonts.
@@ -121,23 +121,11 @@ fn setup(
     {
         bridge::install_bridge();
         crate::clipboard::install_listeners();
-        // Auto-fill `modal.p2p_join` when opened from a `#p2p=...` or `?p2p=...` invite link
-        // (UA §3.4 C, handoff i2b §Phase 2); otherwise auto-rejoin a stored relay seat if present.
-        if let Some(invite) = crate::p2p_link::url_p2p_invite() {
-            core::with(|c| {
-                c.act(UiAction::Click(ui::ids::BTN_HUB_SIMULATOR.id()));
-                c.act(UiAction::Click(ui::ids::BTN_TITLE_JOIN_ROOM.id()));
-                c.act(UiAction::Click(ui::ids::BTN_JOIN_P2P_JOIN.id()));
-                c.act(UiAction::Type {
-                    id: ui::ids::INPUT_P2P_INVITE_CODE.id(),
-                    text: invite,
-                });
-            });
-        } else if let Some((room, token)) = crate::seat_storage::load() {
-            core::with(|c| c.rejoin_stored(&room, token));
-        }
     }
-    core::with(|c| c.synced = false);
+    core::with(|c| {
+        c.begin_visit();
+        c.synced = false;
+    });
 }
 
 /// The match HUD's selected spell (`btn.hud.spell.N` with `selected`), if a match is shown.
@@ -629,7 +617,7 @@ type MeasureTagsQuery<'w, 's> = Query<
 
 /// After layout: node bounds (viewport px), canvas sizes, and hit list.
 /// `crate::shell::ShellPlugin` reads `c.bounds` in `Last` to publish visible `Role::TextInput`
-/// rects to `#runebreak-kb-bar`.
+/// rects to `#artificers-kb-bar`.
 #[allow(clippy::too_many_arguments)]
 fn measure(
     window: Single<&Window, With<PrimaryWindow>>,
@@ -855,7 +843,7 @@ export function install(name, call) {
         fn install(name: &str, call: &Closure<dyn FnMut(String, String) -> String>);
     }
 
-    /// Installs `window.__runebreak_ui` (tech §5.6, §10.2).
+    /// Installs `window.__artificers_ui` (tech §5.6, §10.2).
     pub fn install_bridge() {
         let call = Closure::<dyn FnMut(String, String) -> String>::new(|m: String, a: String| {
             super::core::with(|c| c.call(&m, &a))

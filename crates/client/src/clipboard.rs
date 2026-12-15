@@ -164,7 +164,7 @@ mod web {
     fn is_in_kb_bar(ev: &web_sys::Event) -> bool {
         ev.target()
             .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-            .and_then(|el| el.closest("#runebreak-kb-bar").ok().flatten())
+            .and_then(|el| el.closest("#artificers-kb-bar").ok().flatten())
             .is_some()
     }
 
@@ -182,7 +182,7 @@ mod web {
         };
 
         // 1. Native DOM `paste` event: works in all browsers without `clipboard-read` permission.
-        //    Ignore events targeting `#runebreak-kb-bar` so the virtual keyboard `<input>` owns
+        //    Ignore events targeting `#artificers-kb-bar` so the virtual keyboard `<input>` owns
         //    its own native paste without double-pasting (mobile spec §7.4).
         let on_paste = Closure::<dyn FnMut(web_sys::Event)>::new(|ev: web_sys::Event| {
             if is_in_kb_bar(&ev) {
@@ -280,8 +280,8 @@ mod tests {
     #[test]
     fn sanitises_multiline_clipboard_text() {
         assert_eq!(
-            sanitise_single_line("rbp1-invite-abc\r\n"),
-            "rbp1-invite-abc"
+            sanitise_single_line("arp1-invite-abc\r\n"),
+            "arp1-invite-abc"
         );
         assert_eq!(sanitise_single_line("AB\nCD\rEF"), "ABCDEF");
     }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Reproducible, zero-new-dependency third-party license inventory and Rule 10
-# publishability auditor for Runebreak (AGENTS.md Rule 10, native-spec.md §7).
+# publishability auditor for Artificers (AGENTS.md Rule 10, native-spec.md §7).
 #
 # Dependencies: cargo, jq, git, diff, awk, grep (all available in `nix develop .#headless`).
 #
@@ -185,14 +185,14 @@ generate_notices() {
   music_decided=$(jq -r '.decided' web/music/manifest.json)
 
   cat <<'EOF'
-# Third-Party Notices — Runebreak
+# Third-Party Notices — Artificers
 
 > Generated deterministically by `scripts/license-audit.sh --generate`. Do not edit by hand;
 > verify with `scripts/license-audit.sh --check`.
 
 ## 1. Project License
 
-Runebreak source code and first-party content are dual-licensed under either of:
+Artificers source code and first-party content are dual-licensed under either of:
 
 - **MIT License** ([`LICENSE-MIT`](LICENSE-MIT))
 - **Apache License, Version 2.0** ([`LICENSE-APACHE`](LICENSE-APACHE))
@@ -250,7 +250,7 @@ EOF
 
 ### 2.3 First-Party Assets (Project License: \`MIT OR Apache-2.0\`)
 
-The following bundled assets are original first-party works authored for Runebreak and covered by
+The following bundled assets are original first-party works authored for Artificers and covered by
 the project license (\`MIT OR Apache-2.0\`):
 
 - \`content/levels/*.png\` — first-party arena material-palette maps (starter and terrain arenas).
@@ -424,6 +424,11 @@ check_notices_drift() {
   echo "license-audit: THIRD_PARTY_NOTICES.md ok (0 drift)"
 }
 
+# Only print source locations and hostnames, never entire URL query strings.
+other_fly_hosts() {
+  git grep -InEio '[a-z0-9-]+[.]fly[.]dev' -- "$@" | grep -viE ':artificers[.]fly[.]dev$' || true
+}
+
 # Rule 10 repo hygiene checks.
 # Note: character classes like /[h]ome/ prevent this script from matching its own patterns.
 run_hygiene() {
@@ -465,32 +470,29 @@ run_hygiene() {
     echo "[OK] Private LAN / CGNAT IPs (10/8, 172.16/12, 192.168/16, 100.64/10): 0 hits"
   fi
 
-  # 4. Strict: Zero legacy preview domain in live runtime/web/deploy/scripts/CI paths.
-  local legacy_domain="brimstroke"".fly.dev"
-  local runtime_brim
-  runtime_brim=$(git grep -n 'brimstroke[.]fly[.]dev' -- content web deploy .github scripts || true)
-  if [[ -n "$runtime_brim" ]]; then
-    echo "license-audit: FAIL (Rule 10): stale $legacy_domain found in runtime/deploy/scripts:" >&2
-    printf '%s\n' "$runtime_brim" >&2
+  # 4. Release paths must reference only the current app. Match each hostname
+  # separately so a correct example cannot hide a stale one on the same line.
+  local foreign_hosts
+  foreign_hosts=$(other_fly_hosts content web deploy .github scripts)
+  if [[ -n "$foreign_hosts" ]]; then
+    echo "license-audit: FAIL (Rule 10): unexpected Fly host in release paths:" >&2
+    printf '%s\n' "$foreign_hosts" >&2
     fail=1
   elif [[ "$verbose" -eq 1 ]]; then
-    echo "[OK] Stale $legacy_domain in content/web/deploy/.github/scripts: 0 hits"
+    echo "[OK] Unexpected Fly hosts in content/web/deploy/.github/scripts: 0 hits"
   fi
 
-  # 5. Advisory: Legacy domain in crates/ or historical docs/ (excluding this audit doc).
-  local legacy_brim legacy_brim_n
-  legacy_brim=$(git grep -n 'brimstroke[.]fly[.]dev' -- crates docs README.md AGENTS.md ':(exclude)docs/handoff/license-audit.md' || true)
-  if [[ -n "$legacy_brim" ]]; then
-    legacy_brim_n=$(printf '%s\n' "$legacy_brim" | wc -l | tr -d ' ')
+  # 5. Test fixtures and historical records can contain earlier hostnames.
+  foreign_hosts=$(other_fly_hosts crates docs README.md AGENTS.md ':(exclude)docs/handoff/license-audit.md')
+  if [[ -n "$foreign_hosts" ]]; then
     if [[ "$verbose" -eq 1 ]]; then
-      echo ""
-      echo "[ADVISORY] Legacy $legacy_domain references ($legacy_brim_n hits in crates/ & historical docs/):"
-      printf '%s\n' "$legacy_brim"
+      echo "[ADVISORY] Other Fly host references in crates and documentation:"
+      printf '%s\n' "$foreign_hosts"
     else
-      echo "license-audit: NOTE (Rule 10 advisory): $legacy_brim_n legacy $legacy_domain reference(s) in crates/ & historical docs/ (run --hygiene-report for details)"
+      echo "license-audit: NOTE (Rule 10 advisory): other Fly hosts in crates or docs (run --hygiene-report for details)"
     fi
   elif [[ "$verbose" -eq 1 ]]; then
-    echo "[OK] Legacy $legacy_domain references in crates/ & docs/: 0 hits"
+    echo "[OK] Other Fly hosts in crates and docs: 0 hits"
   fi
 
   # 6. Advisory: Non-RFC-5737 public-looking IPv4 literals (excluding loopback, unspecified, RFC 5737, masks, RFC section numbers).
@@ -521,7 +523,7 @@ run_hygiene() {
 
 print_summary() {
   local meta="$1"
-  echo "=== Runebreak Cargo.lock License Summary ==="
+  echo "=== Artificers Cargo.lock License Summary ==="
   jq -r "$JQ_SPDX_LIB"'
     [.packages[] | select(.source != null) | . + {audit_class: classify_crate}] as $all
     | "Total third-party crates: \($all | length)",
@@ -548,7 +550,7 @@ case "$MODE" in
     print_summary "$meta"
     ;;
   --hygiene-report)
-    echo "=== Runebreak Rule 10 Publishability Hygiene Report ==="
+    echo "=== Artificers Rule 10 Publishability Hygiene Report ==="
     run_hygiene 1
     ;;
   --check)

@@ -107,7 +107,7 @@
     {"expect": {"node": "badge.post.highlight"}},
     {"expect": {"nodes": ["panel.post.cast_log", "btn.post.watch_replay", "btn.post.export_replay"]}},
     {"do": "click", "id": "btn.post.export_replay"},
-    {"expect": {"modals": ["modal.post_match", "modal.share_code"], "node": "readout.share.code", "value_contains": "rbrp1."}},
+    {"expect": {"modals": ["modal.post_match", "modal.share_code"], "node": "readout.share.code", "value_contains": "arrp1."}},
     {"do": "click", "id": "btn.share.close"},
     {"expect": {"modals": ["modal.post_match"]}},
 
@@ -181,7 +181,7 @@
     {"do": "type", "id": "input.import.code", "text": "invalid-replay-code"},
     {"do": "click", "id": "btn.import.confirm"},
     {"expect": {"node": "err.import.invalid_replay"}},
-    {"do": "type", "id": "input.import.code", "text": "rbrp1.stub"},
+    {"do": "type", "id": "input.import.code", "text": "arrp1.stub"},
     {"do": "click", "id": "btn.import.confirm"},
     {"expect": {"screen": "screen.replay", "modals": []}},
     {"do": "key", "key": "Escape"},

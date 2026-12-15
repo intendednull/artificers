@@ -1,5 +1,5 @@
 //! Synthetic 512×288 arenas over [`Tables::phase1_stub`] for the INV-2 hash trail and
-//! `sp bench` (tech §2.9). Deterministic in the seed; addresses materials by name.
+//! `artificers-cli bench` (tech §2.9). Deterministic in the seed; addresses materials by name.
 
 use sim::rng::rng;
 use sim::{Level, MatId, Tables};

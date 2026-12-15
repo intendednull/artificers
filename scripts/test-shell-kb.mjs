@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Unit test for crates/client/src/shell.js (#runebreak-kb-bar queue coalescing & closeKbBar flush, P1-2).
+// Unit test for crates/client/src/shell.js (#artificers-kb-bar queue coalescing & closeKbBar flush, P1-2).
 import assert from 'node:assert/strict';
 
 function makeElement(id) {
@@ -24,7 +24,7 @@ function makeElement(id) {
     setAttribute(k, v) { attrs.set(k, String(v)); },
     getAttribute(k) { return attrs.get(k) ?? null; },
     closest(sel) {
-      if (sel === '#runebreak-kb-bar' && (id === 'runebreak-kb-bar' || id.startsWith('runebreak-kb-'))) {
+      if (sel === '#artificers-kb-bar' && (id === 'artificers-kb-bar' || id.startsWith('artificers-kb-'))) {
         return this;
       }
       return null;
@@ -41,26 +41,26 @@ function makeElement(id) {
   };
 }
 
-const bar = makeElement('runebreak-kb-bar');
-const label = makeElement('runebreak-kb-label');
-const input = makeElement('runebreak-kb-input');
-const paste = makeElement('runebreak-kb-paste');
-const done = makeElement('runebreak-kb-done');
-const canvas = makeElement('runebreak');
+const bar = makeElement('artificers-kb-bar');
+const label = makeElement('artificers-kb-label');
+const input = makeElement('artificers-kb-input');
+const paste = makeElement('artificers-kb-paste');
+const done = makeElement('artificers-kb-done');
+const canvas = makeElement('artificers');
 const byId = new Map([
-  ['runebreak-kb-bar', bar],
-  ['runebreak-kb-label', label],
-  ['runebreak-kb-input', input],
-  ['runebreak-kb-paste', paste],
-  ['runebreak-kb-done', done],
-  ['runebreak', canvas],
+  ['artificers-kb-bar', bar],
+  ['artificers-kb-label', label],
+  ['artificers-kb-input', input],
+  ['artificers-kb-paste', paste],
+  ['artificers-kb-done', done],
+  ['artificers', canvas],
 ]);
 
 const winListeners = new Map();
 globalThis.window = {
   innerWidth: 844,
   innerHeight: 390,
-  location: { search: '?layout=compact_touch' },
+  location: { search: '?layout=compact_touch', hash: '' },
   addEventListener(type, fn) {
     if (!winListeners.has(type)) winListeners.set(type, []);
     winListeners.get(type).push(fn);
@@ -87,7 +87,7 @@ Object.defineProperty(globalThis, 'performance', {
 });
 
 const shell = await import('../crates/client/src/shell.js');
-shell.shell_init('__runebreak_ui', () => {});
+shell.shell_init('__artificers_ui', () => {});
 shell.shell_publish_targets(JSON.stringify({
   win_w: 844,
   win_h: 390,
@@ -105,7 +105,7 @@ function tapInput() {
 // Test 1: 220-character rapid input burst before Bevy drains the queue must coalesce with 0 truncation.
 tapInput();
 assert.equal(bar.dataset.open, '1');
-const longInvite = `#p2p=rbp1-invite-${'A1b2C3d4E5'.repeat(20)}XYZ`;
+const longInvite = `#p2p=arp1-invite-${'A1b2C3d4E5'.repeat(20)}XYZ`;
 assert.equal(longInvite.length, 220);
 
 for (let i = 1; i <= longInvite.length; i++) {
@@ -124,7 +124,7 @@ assert.equal(bar.dataset.open, undefined);
 // Test 2: closeKbBar (Done button) must explicitly flush final input.value before blur even without an `input` event.
 tapInput();
 assert.equal(bar.dataset.open, '1');
-const directCode = `rbp1-answer-${'Z9y8X7w6V5'.repeat(21)}`;
+const directCode = `arp1-answer-${'Z9y8X7w6V5'.repeat(21)}`;
 assert.equal(directCode.length, 222);
 input.value = `${directCode}\n`; // also verify single-line sanitisation
 done.dispatch('click');

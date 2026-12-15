@@ -3,6 +3,7 @@
 // state. CDP dispatches the same pointer and keyboard events as a player.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { acceptWelcome, countWelcomeContacts } from './welcome-e2e.mjs';
 import { installAudit, coverCodes } from './party-e2e.mjs';
 
 const HOME = 'screen.title';
@@ -57,7 +58,7 @@ export async function runSharedLab({ send, evaluate, pageUrl, shotDir, consoleEr
   async function shot(page, tag) {
     if (!shotDir) return;
     try {
-      const safe = await page.eval(`window.__runebreak_ui.view().synced && (${coverCodes})()`);
+      const safe = await page.eval(`window.__artificers_ui.view().synced && (${coverCodes})()`);
       if (!safe) return;
       const { data } = await page.send('Page.captureScreenshot', { format: 'png' });
       await mkdir(shotDir, { recursive: true });
@@ -76,15 +77,16 @@ export async function runSharedLab({ send, evaluate, pageUrl, shotDir, consoleEr
       name,
       send: (method, args = {}) => send(method, args, sessionId),
       eval: source => evaluate(source, sessionId),
-      snap: () => p.eval('window.__runebreak_ui.snapshot()'),
-      frame: () => p.eval('window.__runebreak_ui.view().frame'),
-      shared: () => p.eval('window.__runebreak_ui.view().hub.shared'),
-      game: () => p.eval('window.__runebreak_game.state()'),
+      snap: () => p.eval('window.__artificers_ui.snapshot()'),
+      frame: () => p.eval('window.__artificers_ui.view().frame'),
+      shared: () => p.eval('window.__artificers_ui.view().hub.shared'),
+      game: () => p.eval('window.__artificers_game.state()'),
     };
     await p.send('Runtime.enable');
     await p.send('Page.enable');
     await p.send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
     await p.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${installAudit})()` });
+    await p.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${countWelcomeContacts})()` });
     if (temporary) {
       // Trigger the guest profile's Session only badge, while leaving the
       // independent party and match storage available to the browser.
@@ -94,11 +96,16 @@ export async function runSharedLab({ send, evaluate, pageUrl, shotDir, consoleEr
     }
     await p.send('Page.navigate', { url: invite ? pageUrl + '#p=' + invite : pageUrl });
     await until(name + ' first frame', () => p.eval(`
-      !!window.__runebreak_ui?.view()?.synced && !!window.__runebreak_game?.state
+      !!window.__artificers_ui?.view()?.synced && !!window.__artificers_game?.state
     `).catch(() => false), 180000);
     pages.push(p);
-    requireState(await p.eval('!location.hash && !window.__runebreak_ui.view().manual_clock'),
+    requireState(await p.eval('!location.hash && !window.__artificers_ui.view().manual_clock'),
       name + ' did not enter the live guest shell with a clean URL');
+    await acceptWelcome({send, evaluate, sid:sessionId,
+      party: invite ? 'fresh' : undefined,
+      name: temporary ? 'Skyglass' : undefined,
+      beforeChoice: async () => requireState(await p.eval('window.__welcomeContacts() === 0'),
+        name+' initiated a connection before accepting the invitation')});
     if (invite) {
       await until(name + ' membership', async () =>
         (await p.snap()).nodes['badge.party.code']?.value === invite && (await p.eval('window.__partyAudit()')).valid);
@@ -109,7 +116,7 @@ export async function runSharedLab({ send, evaluate, pageUrl, shotDir, consoleEr
   async function frames(page, count = 2) {
     const next = (await page.frame()) + count;
     await until(page.name + ' rendered input', () => page.eval(`(() => {
-      const v = window.__runebreak_ui.view();
+      const v = window.__artificers_ui.view();
       return v.synced && v.frame >= ${next};
     })()`));
   }
@@ -148,7 +155,7 @@ export async function runSharedLab({ send, evaluate, pageUrl, shotDir, consoleEr
   async function renameBook(p, value) {
     const id = 'input.craft.book_name';
     await hit(p, id);
-    requireState(await p.eval('window.__runebreak_ui.view().focus') === id, 'Book field did not take focus');
+    requireState(await p.eval('window.__artificers_ui.view().focus') === id, 'Book field did not take focus');
     const key = async (code, key, vk, text) => {
       const event = { code, key, windowsVirtualKeyCode: vk };
       await p.send('Input.dispatchKeyEvent', { ...event, type: 'keyDown', text });
@@ -402,7 +409,7 @@ export async function runSharedLab({ send, evaluate, pageUrl, shotDir, consoleEr
     });
     await hit(host, 'btn.party.close');
     await until('removed player back in a local Lab', () => second.eval(`(() => {
-      const ui = window.__runebreak_ui;
+      const ui = window.__artificers_ui;
       const lab = ui.view().hub;
       return lab.active && lab.lab_loaded && lab.shared === null && !ui.snapshot().nodes['badge.party.code']
         && window.__partyAudit().empty;
@@ -410,10 +417,10 @@ export async function runSharedLab({ send, evaluate, pageUrl, shotDir, consoleEr
     // The removed member still has a playable solo Lab, but local casts
     // must have no effect on the other two players' shared world.
     const afterKick = await seated(duo, 'lab');
-    const localCasts = await second.eval('window.__runebreak_ui.view().hub.casts');
+    const localCasts = await second.eval('window.__artificers_ui.view().hub.casts');
     await chargedShot(second);
     await until('independent local cast after removal', async () =>
-      (await second.eval('window.__runebreak_ui.view().hub.casts')) > localCasts);
+      (await second.eval('window.__artificers_ui.view().hub.casts')) > localCasts);
     const isolated = await checkpoint(duo, 'lab', afterKick);
     const peers = await seated(duo, 'lab', isolated);
     requireState(await second.shared() === null && peers.every((s, i) => s.casts === afterKick[i].casts),

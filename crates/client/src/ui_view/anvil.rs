@@ -136,8 +136,8 @@ fn spawn_left_column(
             }
         });
 
-        // Export / Import (`rbi1.`)
-        section_heading(col, t, "SHARE CODE (RBI1)");
+        // Export / Import (`ari1.`)
+        section_heading(col, t, "SHARE CODE (ARI1)");
         col.spawn(Node {
             width: Val::Percent(100.0),
             flex_direction: FlexDirection::Row,

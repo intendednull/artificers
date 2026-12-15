@@ -2,7 +2,7 @@
 // - Early & dynamic URL invite extraction (`#p=<code>`, `?party=<code>`) with immediate
 //   `history.replaceState` scrubbing (absolute same-origin `url.href`), defensively stripping any
 //   stray `secret` parameter without ever accepting it from links.
-// - Device-local `sessionStorage` (`runebreak.party.v1`) persistence (tab-scoped; survives reloads,
+// - Device-local `sessionStorage` (`artificers.party.v1`) persistence (tab-scoped; survives reloads,
 //   never persists across days, never logs tokens or secrets).
 // - `POST /api/parties` fetch with 8 s AbortController timeout (never logs response body).
 // - Mandatory 5-minute hidden-tab idle disconnect driven by `visibilitychange` + `pageshow`
@@ -12,7 +12,7 @@
 // - A separate visible timer measures local user inactivity. Animation, network traffic,
 //   generated DOM events and party presence updates cannot extend the deadline.
 
-const STORAGE_KEY = 'runebreak.party.v1';
+const STORAGE_KEY = 'artificers.party.v1';
 const MAX_IDLE_MS = 5 * 60 * 1000; // 5 minutes (hard ceiling; never extendable)
 const MIN_IDLE_MS = 200;
 
@@ -185,7 +185,7 @@ export function party_init(onHidden, onVisible, onTimerTick, onPageHide) {
   visibleIdleMs = computeIdleOverrideMs('party_visible_idle_ms');
   dbg.hidden_idle_ms = idleOverrideMs;
   dbg.visible_idle_ms = visibleIdleMs;
-  window.__runebreak_party = dbg;
+  window.__artificers_party = dbg;
   onHiddenFn = onHidden;
   onVisibleFn = onVisible;
   onTimerTickFn = onTimerTick;
@@ -301,8 +301,8 @@ export function party_origin() {
 // query/fragment parameter is defensively scrubbed from the URL bar and never accepted.
 export function party_take_url_invite() {
   try {
-    if (typeof window.__runebreak_take_party_invite === 'function') {
-      const staged = window.__runebreak_take_party_invite();
+    if (typeof window.__artificers_take_party_invite === 'function') {
+      const staged = window.__artificers_take_party_invite();
       if (staged) return staged;
     }
     const url = new URL(window.location.href);
@@ -338,7 +338,9 @@ export function party_storage_save(raw) {
   try {
     window.sessionStorage.setItem(STORAGE_KEY, raw);
   } catch {
-    // Ignore privacy-mode or quota errors.
+    // A readable but non-writable store must not silently resume an old
+    // invitation with a new display name when the page reloads.
+    party_storage_clear();
   }
 }
 

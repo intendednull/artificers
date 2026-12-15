@@ -21,6 +21,8 @@ pub mod party;
 mod profile;
 mod replay;
 mod wardrobe;
+mod welcome;
+pub use welcome::usable_name;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -55,11 +57,11 @@ pub mod keys {
     pub const SETTINGS: &str = "settings";
     /// Device-local mobile touch control preference (`Joystick` | `Buttons`); never synced in profiles.
     pub const TOUCH_CONTROLS: &str = "touch_controls";
-    /// Device-local keybind overrides (`runebreak.keys.v1`); never synced in profiles.
+    /// Device-local keybind overrides (`artificers.keys.v1`); never synced in profiles.
     pub const KEYBINDS: &str = "keybinds";
-    /// Device-local audio mixer preferences (`runebreak.audio.v1`); never synced in profiles.
+    /// Device-local audio mixer preferences (`artificers.audio.v1`); never synced in profiles.
     pub const AUDIO: &str = "audio";
-    /// Device-local visuals & accessibility preferences (`runebreak.visuals.v1`); never synced in profiles.
+    /// Device-local visuals & accessibility preferences (`artificers.visuals.v1`); never synced in profiles.
     pub const VISUALS: &str = "visuals";
     /// `book.0` … `book.2`: custom spellbook slots.
     pub const BOOK_PREFIX: &str = "book.";
@@ -126,6 +128,7 @@ pub enum Modal {
     CanvasSize,
     HubSimulator,
     HubMenu,
+    Welcome,
 }
 
 impl Modal {
@@ -149,6 +152,7 @@ impl Modal {
             Modal::CanvasSize => ids::MODAL_CANVAS_SIZE,
             Modal::HubSimulator => ids::MODAL_HUB_SIMULATOR,
             Modal::HubMenu => ids::MODAL_HUB_MENU,
+            Modal::Welcome => ids::MODAL_WELCOME,
         }
     }
 
@@ -172,6 +176,7 @@ impl Modal {
             Modal::CanvasLibrary => ids::BTN_CANVAS_LIBRARY_CANCEL,
             Modal::CanvasSize => ids::BTN_CANVAS_SIZE_CANCEL,
             Modal::HubSimulator | Modal::HubMenu => ids::BTN_HUB_BACK,
+            Modal::Welcome => ids::BTN_WELCOME_SOLO,
         }
     }
 }
@@ -230,6 +235,7 @@ pub struct UiModel {
     settings_tab: u8,
     profile_name: String,
     profile: profile::Panel,
+    visit: welcome::Visit,
     toasts: Vec<(QaId, String, u32)>,
     pending: Option<(Pending, u32)>,
     /// Submit-time errors (`err.*` → message), cleared when their form changes or closes.
@@ -298,6 +304,7 @@ impl UiModel {
             capturing: None,
             settings_tab: 0,
             profile: profile::Panel::new(profile_seed),
+            visit: Default::default(),
             profile_name: format!("Artificer-{:04}", profile_seed % 10_000),
             toasts: Vec::new(),
             pending: None,
@@ -376,7 +383,7 @@ impl UiModel {
     pub fn capturing(&self) -> Option<(KeyAction, u8)> {
         self.capturing
     }
-    /// Loads persisted `runebreak.keys.v1` overrides JSON into the active binding table. Never
+    /// Loads persisted `artificers.keys.v1` overrides JSON into the active binding table. Never
     /// fails; conflict notices are surfaced on `err.controls.conflict`.
     pub fn load_keybinds_json(&mut self, raw: &str) {
         let (binds, notices) = KeyBinds::from_json_overrides(raw);
@@ -389,11 +396,11 @@ impl UiModel {
                 .insert(ids::ERR_CONTROLS_CONFLICT.id(), notices.join("; "));
         }
     }
-    /// Tolerantly loads persisted `runebreak.audio.v1` JSON into the active audio settings.
+    /// Tolerantly loads persisted `artificers.audio.v1` JSON into the active audio settings.
     pub fn load_audio_json(&mut self, raw: &str) {
         self.settings.apply_audio_json(raw);
     }
-    /// Tolerantly loads persisted `runebreak.visuals.v1` JSON into the active visuals/a11y settings.
+    /// Tolerantly loads persisted `artificers.visuals.v1` JSON into the active visuals/a11y settings.
     pub fn load_visuals_json(&mut self, raw: &str) {
         self.settings.apply_visuals_json(raw);
     }
@@ -908,6 +915,7 @@ impl UiModel {
             ];
         }
         match self.modals.last().copied() {
+            Some(Modal::Welcome) => return self.welcome_click(id),
             Some(Modal::Settings) => return self.settings_click(id),
             Some(Modal::ShareCode) => return self.share_click(id),
             Some(Modal::ImportCode) => return self.import_click(id),
@@ -1048,6 +1056,7 @@ impl UiModel {
             {
                 self.lobby_type(id, text)
             }
+            "input.welcome.name" => self.welcome_type(&text),
             "input.profile.display_name" => self.profile.edit(text),
             "input.craft.book_name" => self.forge_rename(text),
             "input.canvas.name" => self.rename_canvas(text),
@@ -1204,6 +1213,7 @@ impl UiModel {
         }
         if !self.modals.is_empty() {
             return match (self.modals.last(), key) {
+                (Some(Modal::Welcome), "Enter") => Some(ids::BTN_WELCOME_ENTER.id()),
                 (Some(Modal::LobbyJoin), "Enter") => Some(ids::BTN_JOIN_CONFIRM.id()),
                 (Some(Modal::LobbyCreate), "Enter") => Some(ids::BTN_CREATE_CONFIRM.id()),
                 (Some(Modal::Party), "Enter") if self.party.state.is_none() => {
@@ -1279,7 +1289,7 @@ impl UiModel {
             }
         } else if key == keys::DISPLAY_NAME {
             if let Ok(name) = core::str::from_utf8(bytes)
-                && content::profile::valid_display_name(name.trim())
+                && usable_name(name.trim())
             {
                 self.set_name(name.trim());
             }
@@ -1611,7 +1621,7 @@ impl UiModel {
                         self.clear_import_errs();
                         self.reject(
                             ids::ERR_IMPORT_INVALID_REPLAY,
-                            "Paste a replay code (rbrp1.…) to watch",
+                            "Paste a replay code (arrp1.…) to watch",
                         );
                         return Vec::new();
                     }
@@ -1621,7 +1631,7 @@ impl UiModel {
                     DocKind::Spellbook => self.forge_import(&text).map_err(|e| match e {
                         docs::BookCodeError::OldFormat => (
                             ids::ERR_IMPORT_OLD_SPELLBOOK,
-                            "This code is from an older 4-spell format — rebuild it in Spellcraft (rbb2)",
+                            "This code is from an older 4-spell format — rebuild it in Spellcraft (arb2)",
                         ),
                         docs::BookCodeError::Invalid => (
                             ids::ERR_IMPORT_INVALID_SPELLBOOK,
@@ -1639,11 +1649,11 @@ impl UiModel {
                     DocKind::ItemArt => self.anvil_import(&text).map_err(|e| match e {
                         ItemArtCodeError::OldCode => (
                             ids::ERR_ANVIL_IMPORT_FAILED,
-                            "Legacy bs* item code is unsupported — use an rbi1. item code",
+                            "Legacy bs* item code is unsupported — use an ari1. item code",
                         ),
                         ItemArtCodeError::Malformed | ItemArtCodeError::InvalidArt => (
                             ids::ERR_ANVIL_IMPORT_FAILED,
-                            "Not a valid item icon code (needs 16×16 rbi1. with at least 16 opaque pixels)",
+                            "Not a valid item icon code (needs 16×16 ari1. with at least 16 opaque pixels)",
                         ),
                     }),
                     DocKind::Replay => unreachable!(),
@@ -1771,7 +1781,7 @@ impl UiModel {
                         "Item Anvil · 16×16"
                     }
                     Modal::ImportCode if self.importing_replay() => "Replays",
-                    Modal::ShareCode if self.share.starts_with("rbrp1.") => "Export Replay",
+                    Modal::ShareCode if self.share.starts_with("arrp1.") => "Export Replay",
                     _ => modal_label(m),
                 };
                 let mut modal_node = UiNode::new(Role::Modal, label);
@@ -1788,6 +1798,7 @@ impl UiModel {
                         self.view_hud_modal(&mut v, m);
                         self.view_post_match_replay(&mut v);
                     }
+                    Modal::Welcome => self.view_welcome(&mut v),
                     Modal::Settings => self.view_settings(&mut v),
                     Modal::ShareCode => self.view_share(&mut v),
                     Modal::ImportCode => self.view_import(&mut v),
@@ -2069,12 +2080,12 @@ impl UiModel {
     }
 
     fn view_share(&self, v: &mut View) {
-        let replay = self.share.starts_with("rbrp1.");
+        let replay = self.share.starts_with("arrp1.");
         let (label, code) = if replay {
             if self.replay.allow_files {
                 v.put(
                     ids::BTN_SHARE_REPLAY_FILE,
-                    UiNode::new(Role::Button, "Save .rbreplay"),
+                    UiNode::new(Role::Button, "Save .artreplay"),
                 );
             }
             // A full replay can be several MiB. Only the copy action needs the
@@ -2084,14 +2095,14 @@ impl UiModel {
                 "Includes player names, builds, artwork and the arena",
                 format!("{excerpt}… ({} characters)", self.share.len()),
             )
-        } else if self.share.starts_with("rbl1.") {
+        } else if self.share.starts_with("arl1.") {
             (
                 "Includes the map name, terrain, spawns and settings",
                 self.share.clone(),
             )
-        } else if self.share.starts_with("rbi1.") {
+        } else if self.share.starts_with("ari1.") {
             ("One icon and the colors it uses", self.share.clone())
-        } else if self.share.starts_with("rbb3.") {
+        } else if self.share.starts_with("arb3.") {
             ("Spellbook with item artwork", self.share.clone())
         } else {
             ("Share Code", self.share.clone())
@@ -2136,7 +2147,7 @@ impl UiModel {
             if self.replay.allow_files {
                 v.put(
                     ids::BTN_IMPORT_REPLAY_FILE,
-                    UiNode::new(Role::Button, "Open .rbreplay")
+                    UiNode::new(Role::Button, "Open .artreplay")
                         .tip("Choose a local file up to 4 MiB. It stays on this device."),
                 );
             }
@@ -2198,7 +2209,7 @@ fn hold_bit(id: &QaId) -> Option<u8> {
 
 fn screen_label(s: Screen) -> &'static str {
     match s {
-        Screen::Title => "Runebreak",
+        Screen::Title => "Artificers",
         Screen::LobbyRoom => "Match Setup",
         Screen::Spellcraft => "Spellcraft",
         Screen::WorldCanvas => "World Canvas",
@@ -2229,6 +2240,7 @@ fn modal_label(m: Modal) -> &'static str {
         Modal::CanvasSize => "Map size",
         Modal::HubSimulator => "Runic Simulator",
         Modal::HubMenu => "Lab shortcuts",
+        Modal::Welcome => "Welcome",
     }
 }
 

@@ -11,7 +11,7 @@ All audio tracks in `web/music/` were generated locally using **[ACE-Music-V1-Fl
   - Per Section 6.2, TimeDomain, Inc. claims no rights in `Outputs`; whether an Output can be protected by copyright depends on applicable local law.
   - Per Section 5.3, **you must not use these audio Outputs to train, distill, or otherwise improve any other artificial intelligence model** (other than ACE Music v1 Flash and its Model Derivatives; training a model solely to detect AI-generated audio, verify watermarks/provenance signals, or prevent spoofing is permitted).
   - Per Section 5.1 and Exhibit A, use of these Outputs remains subject to the ACE Music v1 Flash Acceptable Use Policy.
-- **Relationship to repository license:** While the Runebreak source code is dual-licensed under `MIT OR Apache-2.0`, the generated `.m4a` tracks under `web/music/` are subject to the ACE Music v1 Flash Community License output terms noted above (specifically Section 5.3 and Exhibit A).
+- **Relationship to repository license:** While the Artificers source code is dual-licensed under `MIT OR Apache-2.0`, the generated `.m4a` tracks under `web/music/` are subject to the ACE Music v1 Flash Community License output terms noted above (specifically Section 5.3 and Exhibit A).
 
 ## Track Provenance
 

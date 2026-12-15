@@ -1,4 +1,4 @@
-//! Portable `.runebreak` profile & share-bundle codec, validation, and deterministic merge
+//! Portable `.artificers` profile & share-bundle codec, validation, and deterministic merge
 //! (`docs/handoff/profiles-spec.md` §1–§4, §6.1, §10.1–§10.2; `docs/handoff/artificer-spec.md` §12).
 //!
 //! Pure and I/O-free: bytes in, bytes out, no filesystem, browser storage, network, or clock
@@ -38,7 +38,7 @@ pub use xxh3::xxh3_64;
 // -------------------------------------------------------------------------------------- constants
 
 /// Container magic bytes (profiles-spec §2.1, artificer-spec §12).
-pub const PROFILE_MAGIC: [u8; 4] = *b"RBPF";
+pub const PROFILE_MAGIC: [u8; 4] = *b"ARPF";
 /// Current container format version (profiles-spec §2.1).
 pub const PROFILE_FORMAT: u16 = 1;
 /// Container flag value for a full profile (`flags = 0`).
@@ -51,13 +51,13 @@ pub const PROFILE_HEADER_LEN: usize = 12;
 pub const PROFILE_CHECKSUM_LEN: usize = 8;
 /// Total fixed container framing overhead (`PROFILE_HEADER_LEN + PROFILE_CHECKSUM_LEN`).
 pub const PROFILE_OVERHEAD_LEN: usize = PROFILE_HEADER_LEN + PROFILE_CHECKSUM_LEN;
-/// Maximum encoded `.runebreak` profile or bundle size: 4 MiB (profiles-spec §1, §2.1).
+/// Maximum encoded `.artificers` profile or bundle size: 4 MiB (profiles-spec §1, §2.1).
 pub const PROFILE_MAX_BYTES: usize = 4 * 1024 * 1024;
 /// File extension for exported profiles and share bundles (artificer-spec §12).
-pub const PROFILE_FILE_EXT: &str = "runebreak";
+pub const PROFILE_FILE_EXT: &str = "artificers";
 /// Domain separator for profile content-addressed / cloud object hashes (profiles-spec §7.1,
 /// artificer-spec §12).
-pub const PROFILE_HASH_DOMAIN: &str = "runebreak-profile-v1";
+pub const PROFILE_HASH_DOMAIN: &str = "artificers-profile-v1";
 
 /// Recommended upper length (chars) for inline `#share=` links before falling back to short/file
 /// (§10.2).
@@ -262,7 +262,7 @@ pub const COLORBLIND_MODE_COUNT: u8 = 4;
 ///
 /// Strictly excludes device-local graphics/layout/party-share settings (`bloom`, `rain`,
 /// `film_grain`, `shake`, `scale`, mobile quality tier, pixel-scale cap, layout override, and
-/// Party Auto-Share toggles), which live in `runebreak.device.v1` and never enter a profile.
+/// Party Auto-Share toggles), which live in `artificers.device.v1` and never enter a profile.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncedSettings {
     /// Master volume (`0..=100`).
@@ -409,7 +409,7 @@ pub struct Item {
     pub bytes: Vec<u8>,
 }
 
-/// Wire body and in-memory document for a Runebreak profile (`profiles-spec.md` §2.2).
+/// Wire body and in-memory document for a Artificers profile (`profiles-spec.md` §2.2).
 ///
 /// Canonical encoding sorts `fields` by `key`, `items` by `id`, `stats` by stat id, and `feats`
 /// by feat id, with no duplicates.

@@ -469,7 +469,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         &self.blobs
     }
     /// The claim token of each current `LLM Harness Slot` seat, as last announced to this
-    /// (admin) client: show it so an external `sp join --token` client can take the seat.
+    /// (admin) client: show it so an external `artificers-cli join --token` client can take the seat.
     pub fn claim_tokens(&self) -> Vec<(SeatId, SeatToken)> {
         let Some(l) = &self.lobby else {
             return Vec::new();
@@ -1881,7 +1881,7 @@ mod tests {
         }
         assert_eq!(tab_a.state(), &SessionState::Lobby);
 
-        // Tab B opens with the identical `runebreak.seat.v1` token (simulating a duplicate tab).
+        // Tab B opens with the identical `artificers.seat.v1` token (simulating a duplicate tab).
         let mut tab_b = join_with_token(&pending, "Aria", token);
         let t_storm_start = now;
         for _ in 0..200 {

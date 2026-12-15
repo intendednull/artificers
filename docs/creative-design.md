@@ -1,9 +1,9 @@
 # Creative & Game Design Specification
-**Official Game Title:** **`Runebreak`** *(locked 2026-12-12; formerly provisional `"Brimstroke"`; live at `runebreak.fly.dev`; crate & folder names stay title-neutral `spellpaint`)*  
+**Game title** — **Artificers**
 **Aesthetic Anchor:** **Post-Civilization Runic Artifice & The Runic Simulator** *(see [world-direction.md](./handoff/world-direction.md) and [ui-and-audio-spec.md](./ui-and-audio-spec.md))*  
 **Owner:** Creative Lead & Game Designer (Neon)  
 **Target Stack:** Browser-first & Native Desktop Rust / Bevy / WASM deterministic falling-sand simulation + LLM-playable QA harness  
-**Status:** v2.0 Aligned Lock (Runebreak / Artificer / 5+2 Spellcraft / Pure Cooldowns / ACE Music V1 Flash)
+**Status:** v2.0 Aligned Lock (Artificers / Artificer / 5+2 Spellcraft / Pure Cooldowns / ACE Music V1 Flash)
 
 ---
 
@@ -15,10 +15,10 @@
 ### Elevator Pitch
 > **Post-Civilization Runic Artifice meets *Noita*'s reactive falling-sand physics and *Worms* / *Arcanists*' chaotic PvP party sandbox — where Artificers paint weathered ruin battlegrounds, customize salvaged-bronze travelers and painted crafted items, and snap ancient Runes into 5+2 Spellbooks inside the Runic Simulator.**
 
-In most artillery games, terrain is static wallpaper you punch circles out of. In **Runebreak**, **the world is a volatile, every-pixel elemental sandbox.** Every pixel you paint in the editor or spray mid-battle has mass, state, conductivity, flammability, and chemical reactions. You don't just shoot a rival — you melt the ice bridge beneath them into a conductive puddle, splash oil through the crack in their ruin ceiling, zap the copper girder they're hugging, or hex them into a grumpy swamp toad and launch them into a vat of virulent acid.
+In most artillery games, terrain is static wallpaper you punch circles out of. In **Artificers**, **the world is a volatile, every-pixel elemental sandbox.** Every pixel you paint in the editor or spray mid-battle has mass, state, conductivity, flammability, and chemical reactions. You don't just shoot a rival — you melt the ice bridge beneath them into a conductive puddle, splash oil through the crack in their ruin ceiling, zap the copper girder they're hugging, or hex them into a grumpy swamp toad and launch them into a vat of virulent acid.
 
 ### Core Design Principles (`AGENTS.md` Rules 11 & 12)
-0. **Core Identity (Terrain Manipulation First):** *"Runebreak is first and foremost a terrain-manipulation game, and its chain reactions emerge from that manipulation. Direct damage is secondary."* Every starter spellbook and core loop centers on sculpting, fortifying, digging, shattering, flooding, and painting the physical pixel canvas; chain reactions and KOs flow out of how Artificers reshape the world rather than trading raw projectile hit-scan numbers.
+0. **Core Identity (Terrain Manipulation First):** *"Artificers is first and foremost a terrain-manipulation game, and its chain reactions emerge from that manipulation. Direct damage is secondary."* Every starter spellbook and core loop centers on sculpting, fortifying, digging, shattering, flooding, and painting the physical pixel canvas; chain reactions and KOs flow out of how Artificers reshape the world rather than trading raw projectile hit-scan numbers.
 1. **Wildly OP, Chaotic Party-Game Balance — "Big & Overpowered" (Rule 12):** Tune for spectacle, big swings, absurd chain reactions, and hilarious outcomes over tight competitive symmetry. **Default to the BIG end of every dial** — blast radius, terrain destruction, knockback/yeet, particle volume, screen impact, chain-reaction spread, and Legendary/Ultimate power; **when unsure, go bigger.** Keep reduced-motion (`shake`) and `reduced_flash` accessibility toggles strictly respected, but make the default experience loud and punchy. A dramatic one-turn KO or a runaway chain reaction is a feature — not a bug to nerf — as long as matches stay fun and readable. Playtest and soak rubrics judge crashes, softlocks, readability, and fun, never punishing burst KOs or seat skew as competitive-balance bugs.
 2. **The Living, Churning Map — Equal-Footed Creation, Destruction & Material Toughness:** The battlefield is in **constant flux**: players continuously add, reshape, fortify, and demolish terrain every turn, and chain reactions fall out naturally from that churning terrain rather than from scripted combos alone. **Creation and defense are first-class playstyles** on the same "big and overpowered" footing as destruction — players can paint new terrain mid-match, erect fortresses, walls, overhangs, bridges, traps, shields, and reinforced/hardened cover that genuinely hold out against demolishers. **Material durability tiers & distinct failure modes** reward clever construction and weapon choice: loose sand/soil crumbles at a touch, brittle rock/wood/ice shatters into falling rubble, burns, or melts, sturdy stone/metal absorbs sustained punishment, and bedrock/runestone anchors hold the line. Building is juiced as deeply as blowing things up.
 3. **"Generated Volume Is a BIG Dial":** Every element-spawning and terrain-shaping spell must deposit generous, immediately readable pixel mass — thick blob trails instead of 1-pixel specks, torrential flasks (`220` cells), brushes (`260`–`420` cells), and deluges (`640` cells), generous bridges (`56×7` swift, `120×10` runic), domes (`r=38`), boulders (`r=24`), monoliths (`40×176`), and deep live-paint ink (`220` / `560 px`) — so every cast visibly transforms the arena and feeds emergent physics reactions within the deterministic perf budget.
@@ -29,7 +29,7 @@ In most artillery games, terrain is static wallpaper you punch circles out of. I
 2. **Tactical Intent, Chaotic Consequence:** Movement, hovering, and aiming are crisp, deterministic, and skill-rewarding — *until* your spell hits the canvas, where cascading physics reactions turn smart plays (and tragic backfires) into unforgettable stories.
 3. **30-Second Mastery, 300-Hour Artifice:** Jump in immediately with iconic pre-built **5+2 Terrain-Churn Spellbooks** (`Ignis`, `Volta`, `Vial`, `Geoclast`) that reshape the arena on Turn 1, then open **Spellcraft** to snap together ancient **Runes** (stored internally as `Module` in RON/Rust) and forge custom **Crafted Items** with zero mana bookkeeping.
 4. **Snappy Pacing, Big Spectacle:** Tight turns with a heart-pounding 3-second **Retreat Window**, **4 Lives + Pick-Anywhere Respawn** so one wild early KO fuels a comeback instead of ending the fun, plus **Live Trial** (real-time) and **Simultaneous (`WeGo`)** modes for larger lobbies.
-5. **Paint Your Arena, Paint Your Gear, Share Anywhere:** Browser and desktop pixel painting with automatic indie-pixel-art shading, shareable `rbb2.` / `rbs2.` / `rbl1.` codes, portable `.runebreak` profiles, `.rbreplay` match archives, and strict silhouette readability guardrails.
+5. **Paint Your Arena, Paint Your Gear, Share Anywhere:** Browser and desktop pixel painting with automatic indie-pixel-art shading, shareable `arb2.` / `ars2.` / `arl1.` codes, portable `.artificers` profiles, `.artreplay` match archives, and strict silhouette readability guardrails.
 
 ---
 
@@ -114,7 +114,7 @@ flowchart LR
   - Minimum enemy distance is **`40 px`**, relaxing to `20 px` then `8 px` only when no scanned spot passes. Solid and hazard rules never relax.
   - The sim snaps clicks within `16 px` (`respawn_snap`); timer expiry or forfeit uses the top scanned fallback candidate (or top-center in an all-lava arena) so a respawn never fails.
 - **Cooldown Rule on Respawn:** HP and Hover refill to full, stains/statuses clear, and **Standard spell & Swift cooldowns reset to `0`**. **Ultimate cooldowns are kept** and continue counting down, so dying is never a shortcut to recharge an Ultimate.
-- **Pacing, Cast Numbers & Replays:** Default Sudden Death scales with lives (`1 → Rd 8`, `2 → Rd 9`, `4 → Rd 10`, `6 → Rd 12`), Lava Tide rises `16 / 24 / 32 px` per round on S / M / L, and the round limit is `30` (`40` at 6 lives), tie-broken by remaining team lives → total standing HP → draw. Every accepted cast receives a monotonic per-match **cast number** carried onto projectiles, damage, chain explosions, and knockouts — powering the live **Cast Log**, in-match **Build Inspection** (with 1-click Save Spellbook / Artificer carrying `Provenance::Player`), and deterministic `.rbreplay` (`RBRP`) archives ([`docs/handoff/replays-and-inspect-spec.md`](./handoff/replays-and-inspect-spec.md)).
+- **Pacing, Cast Numbers & Replays:** Default Sudden Death scales with lives (`1 → Rd 8`, `2 → Rd 9`, `4 → Rd 10`, `6 → Rd 12`), Lava Tide rises `16 / 24 / 32 px` per round on S / M / L, and the round limit is `30` (`40` at 6 lives), tie-broken by remaining team lives → total standing HP → draw. Every accepted cast receives a monotonic per-match **cast number** carried onto projectiles, damage, chain explosions, and knockouts — powering the live **Cast Log**, in-match **Build Inspection** (with 1-click Save Spellbook / Artificer carrying `Provenance::Player`), and deterministic `.artreplay` (`ARRP`) archives ([`docs/handoff/replays-and-inspect-spec.md`](./handoff/replays-and-inspect-spec.md)).
 
 ### 1.5 Sudden Death & Environmental Escalation
 Matches never stall into defensive stalemates. At the configured Sudden Death round (default scales with lives: `Rd 8 / 9 / 10 / 12`, overridable in Lobby or `Off`), a 1-round warning rumble plays, then one of **4 Sudden Death Calamities** escalates every round:
@@ -360,11 +360,11 @@ Every starter book mixes terrain creation, reshaping, destruction, and elemental
 ### 3.5 7 Paintable Crafted Items (5 Regular + 2 Legendary, Anvil & Magic Hammer)
 *(Full contract: [`docs/handoff/items-spec.md`](./handoff/items-spec.md))*
 
-In **Runebreak**, an Artificer doesn't wave generic wands — they craft **7 salvaged jewelry & armor Items** (**5 Regular** in slots `1–5` + **2 Player-Anointed Legendary** in slots `6–7`) and socket ancient Runes into each item; the item casts the spell!
+Each Artificer crafts **7 salvaged jewelry & armor Items** (**5 Regular** in slots `1–5` + **2 Player-Anointed Legendary** in slots `6–7`) and socket ancient Runes into each item; the item casts the spell!
 
 - **Player-Anointed Legendary Swap:** Slots `5` and `6` (UI `6`/`7`) are the two Legendary slots, keeping one consistent HUD dock and keybind layout (`1–5`, `6/E`, `7/R`). Any item template or painted sprite can sit in any slot. Clicking **`★ Make Legendary`** (`btn.craft.toggle_legendary`) swaps a Regular item — template, custom pixels, and Runes together — into the chosen Legendary slot. If a demoted item still carries `ultimate_only` Runes or `> 10` pts, nothing is silently deleted: normal validation errors show alongside a 1-tap **`Strip Apex Runes`** (`btn.craft.strip_apex`) helper.
 - **12 Built-In Templates (`kind` `0..=11`, append-only):** Default slot assignments are `0` Signet Ring (S1), `1` Amulet (S2), `2` Gauntlet (S3), `3` Circlet (S4), `4` Pauldron (S5), `5` Mantle (L1/U1), `6` Talisman (L2/U2), plus `7` Brooch, `8` Bracer, `9` Buckler, `10` Lantern, `11` Mask.
-- **16×16 Pixel Painter & Cosmetic Format (`SpellbookDoc`, Format 3 `rbb3.`):** Players click `btn.craft.paint_item` in Spellcraft to pixel-paint any item at `16×16` using the shared `Codec-1` indexed pixel encoding (`0` transparent, `1..=24` frozen curated palette, `25..=31` seven book custom RGB colors, `≥ 16` opaque pixels). Item art is 100% cosmetic and lives outside `sim::Spellbook`: unpainted default books still write compact Format 2 (`rbb2.`), and in online matches `ItemLooks` travels as a validated cosmetic blob referenced by hash.
+- **16×16 Pixel Painter & Cosmetic Format (`SpellbookDoc`, Format 3 `arb3.`):** Players click `btn.craft.paint_item` in Spellcraft to pixel-paint any item at `16×16` using the shared `Codec-1` indexed pixel encoding (`0` transparent, `1..=24` frozen curated palette, `25..=31` seven book custom RGB colors, `≥ 16` opaque pixels). Item art is 100% cosmetic and lives outside `sim::Spellbook`: unpainted default books still write compact Format 2 (`arb2.`), and in online matches `ItemLooks` travels as a validated cosmetic blob referenced by hash.
 - **Anvil & Magic Hammer Scene + Rune-Driven Visual Effects:** Inside `screen.spellcraft`, a `128×96` nearest-sampled scene shows the player's own Artificer skin swinging a magic hammer onto an anvil holding the current item — firing `anvil_strike`, bronze sparks, and a glowing rune ring whenever a Rune is socketed or the book is saved. Three zero-storage client-computed channels give every item living feedback derived purely from its Runes: (A) elemental surface aura, (B) `3–6` micro-particles (embers, acid drops, fumes, frost glints, sparks), and (C) modifier/trigger accents (orbiting rune dots, homing ticks, gravity pulse; subtly capped to `≤ 3` pixels in the HUD dock and paused on cooldown).
 
 ---
@@ -397,7 +397,7 @@ shaft. The side galleries hold breakable cooling tanks. A low shot reaches
 the other ledge. A higher arc can break the clapper and empty the bell.
 
 ### 4.4 Pixel Wardrobe (Artificer Skins & Focus Cosmetics)
-Players pick from 4 **Post-Civilization Runic Artifice** starter archetypes (**Wayfarer**, **Scribe**, **Forger**, **Seer**) or paint their own `16 × 20 px` Artificer across 4 modular layers (`Codec-1` `rbs2.` encoding: `0` transparent, `1..=24` frozen curated palette, `25..=31` seven custom RGB colors):
+Players pick from 4 **Post-Civilization Runic Artifice** starter archetypes (**Wayfarer**, **Scribe**, **Forger**, **Seer**) or paint their own `16 × 20 px` Artificer across 4 modular layers (`Codec-1` `ars2.` encoding: `0` transparent, `1..=24` frozen curated palette, `25..=31` seven custom RGB colors):
 1. **Hat / Headgear (`16 × 10`):** Wide-brimmed nomad hoods, ceramic dust-masks, bronze-trimmed cowls, salvaged rune circlets.
 2. **Robe / Cloak (`12 × 12`):** Weathered traveler cloaks with automated 2-frame walk shuffle and hover flutter.
 3. **Focus (`10 × 4` held layer, formerly `Wand`):** Rotates toward aim and flares a glowing element-tinted rune tip (salvaged bronze lantern rod, reagent staff, rune-carved baton, relic astrolabe).
@@ -406,9 +406,9 @@ Players pick from 4 **Post-Civilization Runic Artifice** starter archetypes (**W
 **Anti-Camouflage Guardrails:** Mandatory `1 px` crisp **Player Rim Outline** (12 hues × 4 pip shapes for uncapped rooms; colorblind-safe palettes available) plus `≥ 40%` core opacity inside the `8 × 12` body region.
 
 ### 4.5 Portable Profiles, Honor-System Feats & Sharing (`docs/handoff/profiles-spec.md`)
-- **`.runebreak` (`RBPF`) Portable Profiles:** Browser persistence (IndexedDB `runebreak`) and native desktop files store Spellbooks, Skins, Maps, synced settings, lifetime stats, and honor-system **Runic Feats** (unlocking cosmetic titles & epitaph presets — zero mechanical gates, everything playable from Tick 0).
-- **Optional Anonymous Cloud Sync (`Prof-2`):** Opt-in sync via a `160`-bit `rbk1-` bearer key (no email/password, QR/link device pairing, deterministic 3-way merge with conflict copies).
-- **Zero-Friction Sharing:** Compact share codes (`rbb2.` / `rbs2.` / `rbl1.`), PNG Cartridges, 1-click `.runebreak` Share Bundles (`#share=` / short links), Party Auto-Share in lobbies, and device-local `.rbreplay` (`RBRP`) match archives with timestamp highlight links (`#r=<id>&t=<tick>`).
+- **`.artificers` (`ARPF`) Portable Profiles:** Browser persistence (IndexedDB `artificers`) and native desktop files store Spellbooks, Skins, Maps, synced settings, lifetime stats, and honor-system **Runic Feats** (unlocking cosmetic titles & epitaph presets — zero mechanical gates, everything playable from Tick 0).
+- **Optional Anonymous Cloud Sync (`Prof-2`):** Opt-in sync via a `160`-bit `ark1-` bearer key (no email/password, QR/link device pairing, deterministic 3-way merge with conflict copies).
+- **Zero-Friction Sharing:** Compact share codes (`arb2.` / `ars2.` / `arl1.`), PNG Cartridges, 1-click `.artificers` Share Bundles (`#share=` / short links), Party Auto-Share in lobbies, and device-local `.artreplay` (`ARRP`) match archives with timestamp highlight links (`#r=<id>&t=<tick>`).
 
 ---
 
@@ -418,42 +418,42 @@ Players pick from 4 **Post-Civilization Runic Artifice** starter archetypes (**W
 
 - **Visual Identity ("Post-Civilization Runic Artifice"):** Weathered basalt (`#14181F`), patinated iron (`#303C47`), salvaged bronze (`#C49A54`), solar rune-gold (`#F2D086`), sun-bleached limestone (`#EDE5D2`), and luminous ancient turquoise-cyan runes (`#3EEAD8`) against twilight-ruin parallax monoliths (`8–19%` luminance) framed by a subtle `2 px` **Runic Simulator** corner-bracket aperture border. Every Rune carries an original `7×7` (or `9×9` crown-framed Apex) carved pixel glyph, and `SimEvent::Cast` flares a crisp `16×16` / `24×24` rune ring at the Artificer's Focus tip.
 - **5+2 Pure-Cooldown HUD & Multi-Platform UX:** Uncluttered perimeter HUD (`≥ 85%` open battlefield on Desktop; `≥ 65%` on phone landscape `CompactTouch`) with 5 Standard + 2 Ultimate spell dock (`1–5`, `6/E`, `7/R`), Swift (`Q`), Hover bar, Lives diamond pips, Wind Vane, Retreat countdown, explicit Fly Relay / P2P / Local transport indicator, non-modal Build Inspection & Cast Log, customizable device-local keybinds (`seats-and-keys-spec.md` §2), `CompactTouch` slingshot/pinch/hold controls (`mobile-spec.md`), and Desktop Native builds for Linux/Windows/macOS (`native-spec.md`).
-- **Locked Soundtrack (`ACE Music V1 Flash`) + Procedural SFX:** **ACE Music V1 Flash** (locked by operator 2026-12-12) powers Runebreak's 7-slot warm synth-acoustic, playful-mysterious instrumental soundtrack (`menu`, `match`, `sudden_death`, `victory`, `defeat`, `crafting`, `exploration`, normalized to `-18 LUFS`), paired with the zero-bloat procedural SFX engine (`content/audio.ron`: aggregated fire/acid/blast/lightning foley, carved stone-and-crystal rune UI chimes, `ultimate_cast`, `anvil_strike`, and `respawn_beam`).
+- **Locked Soundtrack (`ACE Music V1 Flash`) + Procedural SFX:** **ACE Music V1 Flash** (locked by operator 2026-12-12) powers Artificers’ 7-slot warm synth-acoustic, playful-mysterious instrumental soundtrack (`menu`, `match`, `sudden_death`, `victory`, `defeat`, `crafting`, `exploration`, normalized to `-18 LUFS`), paired with the zero-bloat procedural SFX engine (`content/audio.ron`: aggregated fire/acid/blast/lightning foley, carved stone-and-crystal rune UI chimes, `ultimate_cast`, `anvil_strike`, and `respawn_beam`).
 
 ---
 
 ## 6. LLM-Playable Design Harmony (Multi-Model QA & AI Bots)
 
-Runebreak's Turn-Based and Simultaneous (`WeGo`) modes are designed from the ground up to be played and stress-tested by LLMs and bots through a deterministic headless/online interface (`OBS v3`, [`docs/playtest/rules-primer.md`](./playtest/rules-primer.md)):
+Artificers’ Turn-Based and Simultaneous (`WeGo`) modes are designed from the ground up to be played and stress-tested by LLMs and bots through a deterministic headless/online interface (`OBS v3`, [`docs/playtest/rules-primer.md`](./playtest/rules-primer.md)):
 - **Structured Observation (`OBS v3`):** Delivers `artificers` (positions, HP, lives in `OBS v4`, stains, danger warnings, relations), `spells` (all 7 slots `1..=5` standard + `6..=7` Ultimates marked `"ult": true`, pure cooldowns `cooldown`/`cd`/`ready`, compact elision for not-ready spells at `brief` `≤ 800` tokens), `swift`, `wind`, `hazards`, `events`, and downsampled semantic material maps.
-- **Discrete Turn Plans (`sp match act` / `sp join`):** `walk`, `hover`, `move_to`, `wait`, `swift`, and `cast {"slot": 1..=7, "aim_deg", "power", "retreat"}` (plus `{"respawn": [x, y]}` once `Lives` lands on `OBS v4`). `sp match preview --slot N` lets agents verify trajectories, triggers, and retreat safety deterministically.
+- **Discrete Turn Plans (`artificers-cli match act` / `artificers-cli join`):** `walk`, `hover`, `move_to`, `wait`, `swift`, and `cast {"slot": 1..=7, "aim_deg", "power", "retreat"}` (plus `{"respawn": [x, y]}` once `Lives` lands on `OBS v4`). `artificers-cli match preview --slot N` lets agents verify trajectories, triggers, and retreat safety deterministically.
 
 ---
 
 ## 7. Phased Scope & Roadmap
 
-- **Shipped Core Foundation:** `512×288` deterministic falling-sand sim (`SIM_VERSION 13`), all 27+1 materials & chain-reaction overdrive, 5-phase Turn-Based loop, pure-cooldown 5+2 contract (`SB-0`), Fly Relay + H1 live drain handoff + WebRTC P2P fallback, `CompactTouch` Mobile Landscape (`Mob-1..3`), LLM seats (`sp join`), and automated Desktop + Mobile UI-walking suites.
+- **Shipped Core Foundation:** `512×288` deterministic falling-sand sim (`SIM_VERSION 13`), all 27+1 materials & chain-reaction overdrive, 5-phase Turn-Based loop, pure-cooldown 5+2 contract (`SB-0`), Fly Relay + H1 live drain handoff + WebRTC P2P fallback, `CompactTouch` Mobile Landscape (`Mob-1..3`), LLM seats (`artificers-cli join`), and automated Desktop + Mobile UI-walking suites.
 - **Active Alignment & Feature Waves:**
-  - **`SB-1..3`:** 6 Apex Runes (`20..=25`), Neon's locked 5+2 starter books (`Ignis`, `Volta`, `Vial`), `rbb2.` unified codec, `OBS v3` + Tactical bot thinning, Pass B `UiQaId` / Runebreak / Runic Artifice UI & 7-slot dock, `Keys-0` binding registry.
+  - **`SB-1..3`:** 6 Apex Runes (`20..=25`), Neon's locked 5+2 starter books (`Ignis`, `Volta`, `Vial`), `arb2.` unified codec, `OBS v3` + Tactical bot thinning, Pass B `UiQaId` / Runic Artifice UI & 7-slot dock, `Keys-0` binding registry.
   - **`ACE Music V1 Flash` Soundtrack:** 7-slot `-18 LUFS` instrumental soundtrack (`.m4a` web / `.ogg` native) alongside procedural SFX.
-  - **`Prof-1` + `Codec-1` + `Nat-0..4`:** Portable `.runebreak` (`RBPF`) profiles, `rbs2.`/`rbl1.` codecs, Runic Feats, and Linux/Windows/macOS Desktop Native builds.
-  - **`Lives-1..3` + `Inspect-1` + `Replay-1..3` + `Seats-1` + Map Sizes:** 4 Lives + Pick-Anywhere Respawn, cast numbers, Build Inspection, Cast Log, `.rbreplay` (`RBRP`) viewer/library, uncapped players (32-seat relay ceiling), S/M/L + custom map sizes.
-  - **`SB-4` / `SB-5` + `Items-1..3`:** Tier 1 (`26..=31`) & Tier 2 (`PhaseStep`, `Boomerang`, `Transmute`, `ShedEcho`, `Vortex`, `OnBounce`) Rune expansions + 7 paintable Crafted Items (`rbb3.`, Anvil & Magic Hammer scene, rune-driven item effects).
-  - **`Live-1..4` + `WeGo-1..4` + `Prof-2` + Community Gallery:** Live Trial (real-time) & Simultaneous (`WeGo`) play styles, optional anonymous Cloud Sync (`rbk1-`, security-reviewed), and Community Gallery.
+  - **`Prof-1` + `Codec-1` + `Nat-0..4`:** Portable `.artificers` (`ARPF`) profiles, `ars2.`/`arl1.` codecs, Runic Feats, and Linux/Windows/macOS Desktop Native builds.
+  - **`Lives-1..3` + `Inspect-1` + `Replay-1..3` + `Seats-1` + Map Sizes:** 4 Lives + Pick-Anywhere Respawn, cast numbers, Build Inspection, Cast Log, `.artreplay` (`ARRP`) viewer/library, uncapped players (32-seat relay ceiling), S/M/L + custom map sizes.
+  - **`SB-4` / `SB-5` + `Items-1..3`:** Tier 1 (`26..=31`) & Tier 2 (`PhaseStep`, `Boomerang`, `Transmute`, `ShedEcho`, `Vortex`, `OnBounce`) Rune expansions + 7 paintable Crafted Items (`arb3.`, Anvil & Magic Hammer scene, rune-driven item effects).
+  - **`Live-1..4` + `WeGo-1..4` + `Prof-2` + Community Gallery:** Live Trial (real-time) & Simultaneous (`WeGo`) play styles, optional anonymous Cloud Sync (`ark1-`, security-reviewed), and Community Gallery.
 
 ---
 
-## 8. Official Game Title — `Runebreak` *(Locked)*
+## 8. Game title
 
-- **Title:** **`Runebreak`** *(locked by operator, 2026-12-12; supersedes provisional `"Brimstroke"` across UI, docs, share prefixes `rbb2.`/`rbs2.`/`rbl1.`, `.runebreak`, `.rbreplay`, and production host `runebreak.fly.dev`).*
-- **Why it fits:** Captures both halves of the world in two electric syllables — **ancient Runes** + **breaking the limits of power** inside the Simulator (shattering arenas, breaking physics, wildly OP chain reactions).
-- **Repo Neutrality:** Working repository, Rust crate names, internal folder paths, and internal replay/chunk tags (`spSk`, `spLv`, `SPHO`) remain title-neutral `spellpaint`.
+**Artificers** is the game. An **Artificer** is a traveler who discovers how to combine ancient
+runes into spells. Use the plural title for the game and the singular for one player character.
+See the [naming guide](rename-artificers.md) for releases and technical identifiers.
 
 ---
 
 ## 9. Locked Creative Decisions Summary
 
-1. **Title & Domain:** **`Runebreak`** (`runebreak.fly.dev`), Post-Civilization Runic Artifice & The Runic Simulator.
+1. **Artificers** — Post-Civilization Runic Artifice & The Runic Simulator.
 2. **Identity & Loadout:** **Artificers** crafting **5+2 pure-cooldown Spellbooks** (5 Standard + 2 Ultimate + Swift) from ancient **Runes**, cast through **7 Paintable Crafted Items** (5 Regular + 2 Player-Anointed Legendary, forged on an Anvil with a Magic Hammer).
 3. **Balance Philosophy (Rule 12):** Wildly OP, chaotic party-game balance celebrating dramatic chain reactions and funny outcomes.
 4. **Lives & Modes:** **4 Lives + Pick-Anywhere Respawn** by default; **Uncapped Players** (32-seat relay ceiling) with S/M/L + custom map suggestions; **Turn-Based**, **Live Trial**, and **Simultaneous (`WeGo`)** play styles.

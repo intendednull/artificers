@@ -1,6 +1,6 @@
 # Handoff: CLIP, real browser clipboard + localStorage seat token (branch `clip-clipboard`)
 
-Author: CLIP implementer (Gemini 4 Neon), 2026-12-11. Scope: wire real browser clipboard copy/paste (`navigator.clipboard` + DOM `paste` events + mobile-friendly Paste buttons) and `localStorage` relay seat-token persistence (`brimstroke.seat.v1`) into the browser client, with real-input P2P clipboard and mid-match relay reload e2e tests.
+Author: CLIP implementer (Gemini 4 Neon), 2026-12-11. Scope: wire real browser clipboard copy/paste (`navigator.clipboard` + DOM `paste` events + mobile-friendly Paste buttons) and `localStorage` relay seat-token persistence (`artificers.seat.v1`) into the browser client, with real-input P2P clipboard and mid-match relay reload e2e tests.
 
 ## What exists
 
@@ -26,10 +26,10 @@ Author: CLIP implementer (Gemini 4 Neon), 2026-12-11. Scope: wire real browser c
   - **Keyboard / browser Paste (`install_listeners`):** attaches a DOM `paste` listener on `window` reading `ClipboardEvent.clipboardData.getData("text/plain" | "text")` into the focused Bevy text input (works across browsers without `clipboard-read` permission). A capture-phase `keydown` listener intercepts `Ctrl/Cmd+V` while a text input has focus and stops propagation to winit *without* calling `preventDefault()` so winit does not suppress the native `paste` event; if synthetic key events do not trigger a native `paste` event, a 0 ms fallback reads `navigator.clipboard.readText()`.
   - **Native builds:** all clipboard operations are no-ops (`sanitise_single_line` unit-tested on native).
 - **Relay seat-token persistence (`crates/client/src/seat_storage.rs`, `crates/client/src/play.rs`):**
-  - Stores `{room, token, origin}` in `localStorage` under versioned key `brimstroke.seat.v1` when a relay seat is granted (`Welcome` with `seat.is_some()` in `OnlineKind::Relay`). Never stores other sensitive data; never logs the token.
+  - Stores `{room, token, origin}` in `localStorage` under versioned key `artificers.seat.v1` when a relay seat is granted (`Welcome` with `seat.is_some()` in `OnlineKind::Relay`). Never stores other sensitive data; never logs the token.
   - On wasm32 startup (`crates/client/src/ui_view/mod.rs` `setup`), if there is no `#p2p=` invite link in the URL and a valid record matching `window.location.origin` exists, calls `ClientRooms::rejoin_stored` (`OnlinePhase::Rejoining` → `Hello { token: Some(token), resume_seq: None }`).
   - Added fast catch-up in `Net::step` (`MAX_CATCHUP_TICKS = 64`, `CATCHUP_SLICE_MS = 10`, gated on `!ls.caught_up() && !ls.is_speculating()`) so a reloaded tab fast-forwards canonical replay ticks without stalling active speculation or playing stale audio/particles.
-  - Clears `brimstroke.seat.v1` on match end (`over_sent`), on `Leave` / `close_room()`, or on relay refusal/disconnect during `OnlinePhase::Rejoining` (silently staying on `screen.title` with no modal error for stale tokens).
+  - Clears `artificers.seat.v1` on match end (`over_sent`), on `Leave` / `close_room()`, or on relay refusal/disconnect during `OnlinePhase::Rejoining` (silently staying on `screen.title` with no modal error for stale tokens).
   - Native builds are no-ops; `stored_seat_round_trips_and_checks_origin` and `reloaded_guest_rejoins_mid_match_from_stored_token_and_converges` cover round-trip validation and mid-match rejoin natively.
 - **Minimal modal layout & input edits (`crates/client/src/ui_view/{core,input,mod,view}.rs`):**
   - Localized view changes solely to `modal_layer` in `view.rs` (`paste_button_for` pairs each of the 4 code inputs with its Paste button in a `FlexDirection::Row` / `AlignItems::FlexEnd` row) to avoid conflicts with parallel unit U2.
@@ -38,7 +38,7 @@ Author: CLIP implementer (Gemini 4 Neon), 2026-12-11. Scope: wire real browser c
 
 ## Verification (`rustc 1.97.1 (8bab26f4f 2026-07-14)`)
 
-All commands ran with `CARGO_TARGET_DIR=$HOME/.cache/spellpaint-target/clip` (no `target/` in worktree).
+All commands ran with `CARGO_TARGET_DIR=$HOME/.cache/artificers-target/clip` (no `target/` in worktree).
 
 ### 1. Contract tests (`ui`)
 - **Command:** `nix develop .#headless --command cargo nextest run -p ui -j 4`
@@ -68,10 +68,10 @@ All commands ran with `CARGO_TARGET_DIR=$HOME/.cache/spellpaint-target/clip` (no
 ### 5. Real-relay mid-match reload e2e (`--e2e`)
 - **Command:** `nice -n 10 nix develop --command node scripts/ui-walk.mjs --e2e --shots tests/out/clip`
 - **Result:**
-  - Verified `localStorage.getItem('brimstroke.seat.v1')` persisted `{room, token (32-hex), origin}` after guest join.
+  - Verified `localStorage.getItem('artificers.seat.v1')` persisted `{room, token (32-hex), origin}` after guest join.
   - Guest WebSocket dropped at turn 2 → reconnected seamlessly.
   - Guest full `Page.reload` mid-match at turn 4 → routed across `fly-replay`, auto-rejoined from `localStorage`, and caught up to turn 4 in 21.2s.
-  - Both pages finished with identical outcome and turn hash `eabdfa5c2ed9ae77` (5 turns, tick 1690) and both cleared `brimstroke.seat.v1` on match end.
+  - Both pages finished with identical outcome and turn hash `eabdfa5c2ed9ae77` (5 turns, tick 1690) and both cleared `artificers.seat.v1` on match end.
   - `e2e: PASS: same outcome and final confirmed turn hash after WS drop + page reload; console errors 0`.
 
 ### 6. Real-browser clipboard P2P e2e (`--p2p`)

@@ -1,4 +1,4 @@
-# Replay-1-core Handoff: `.rbreplay` (`RBRP`) Container, Untrusted Validation & Keyframe/Moment-Index Engine
+# Replay-1-core Handoff: `.artreplay` (`ARRP`) Container, Untrusted Validation & Keyframe/Moment-Index Engine
 
 **Branch:** `replay1-core`  
 **Spec:** `docs/handoff/replays-and-inspect-spec.md` (§4, §5, §6, §7, §9, §10)  
@@ -7,8 +7,8 @@
 ## What landed
 
 1. **`crates/proto/src/replay_file.rs` (`pub mod replay_file;` in `crates/proto/src/lib.rs`)**
-   - Exact §4 `RBRP` binary container:
-     - `magic = *b"RBRP"` (4 B), `format: u16 = 1` LE, `flags: u16 = 0` LE (non-zero rejected), `body_len: u32` LE, `postcard(ReplayFile)` with zero trailing bytes, trailing `xxh3_64` LE over `bytes[..12 + body_len]`.
+   - Exact §4 `ARRP` binary container:
+     - `magic = *b"ARRP"` (4 B), `format: u16 = 1` LE, `flags: u16 = 0` LE (non-zero rejected), `body_len: u32` LE, `postcard(ReplayFile)` with zero trailing bytes, trailing `xxh3_64` LE over `bytes[..12 + body_len]`.
      - Safe pure-Rust `xxh3_64` (`unsafe_code = "forbid"`), cross-checked against `sim::sim_id` and official XXH3_64 vectors across all length branches (PM may unify on workspace `xxhash-rust` at merge time).
    - Data types:
      - `ReplayFile { sim_version: u32, content_hash: u64, summary: ReplaySummary, replay: Replay }`.
@@ -86,7 +86,7 @@ Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)` via `nix develop .#headless`.
     - `round_trip_valid_rbrp`
     - `rejects_every_section_5_container_and_payload_error` (all 16 container, checksum, postcard, config, tick, moment, summary, blob, and seat error cases)
     - `fuzz_decode_replay_file_20k_never_panics` (20,000 deterministic byte-mutation iterations: 0 panics)
-    - `rbrp_round_trip_real_sim_index_and_seek_exact_hash_parity` (real `sim::Sim` match recorded through `Lockstep`, encoded/decoded as `RBRP`, incrementally indexed with tight RAM budget + adaptive thinning, all 4 moment kinds `UltimateCast`/`Chain3Plus`/`Knockout`/`MatchEnd` derived, `jump_to_moment` lands at `tick.saturating_sub(120)`, forward/backward/resumed seeks match direct playback `state_hash` bit-for-bit)
+    - `rbrp_round_trip_real_sim_index_and_seek_exact_hash_parity` (real `sim::Sim` match recorded through `Lockstep`, encoded/decoded as `ARRP`, incrementally indexed with tight RAM budget + adaptive thinning, all 4 moment kinds `UltimateCast`/`Chain3Plus`/`Knockout`/`MatchEnd` derived, `jump_to_moment` lands at `tick.saturating_sub(120)`, forward/backward/resumed seeks match direct playback `state_hash` bit-for-bit)
     - `keyframe_budget_matches_section_7_table` (Desktop 48 MiB / Phone 16 MiB across S/L maps + 300-tick minimum interval)
     - `reports_hash_mismatch_without_panicking_and_handles_incompatible_version`
     - `playback_speed_ticks_per_frame`

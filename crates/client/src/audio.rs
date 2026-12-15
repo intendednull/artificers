@@ -12,7 +12,7 @@
 //!
 //! The web backend lives in `audio.js` (wasm-bindgen local snippet). It synthesises the
 //! `content/audio.ron` patches, creates the `AudioContext` on the first user gesture, and
-//! exposes `window.__brimstroke_audio` for QA (live voices, recent commands, play counts).
+//! exposes `window.__artificers_audio` for QA (live voices, recent commands, play counts).
 
 use audio::{AudioBackend, AudioCommand, AudioDirector, Cue, DirectorConfig, Settings, View};
 use bevy::prelude::*;
@@ -51,9 +51,9 @@ const UNDERGROUND_CELLS: f32 = 48.0; // TUNE(neon)
 
 /// Environment switch that forces native silent mode when set to anything non-empty and not `"0"`.
 #[cfg(not(target_arch = "wasm32"))]
-pub const NO_AUDIO_ENV: &str = "RUNEBREAK_NO_AUDIO";
+pub const NO_AUDIO_ENV: &str = "ARTIFICERS_NO_AUDIO";
 
-/// Pure predicate for native silent mode (native-spec §3.1): `--no-audio`, `RUNEBREAK_NO_AUDIO`
+/// Pure predicate for native silent mode (native-spec §3.1): `--no-audio`, `ARTIFICERS_NO_AUDIO`
 /// (non-empty and not `"0"`), `--headless`, `--bench`, or a test build.
 #[cfg(not(target_arch = "wasm32"))]
 fn silent_mode_with(cfg: &Config, env_no_audio: Option<&std::ffi::OsStr>, is_test: bool) -> bool {
