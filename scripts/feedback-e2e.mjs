@@ -5,8 +5,10 @@ import {join} from 'node:path';
 import {strict as assert} from 'node:assert';
 
 const submissions = [];
+let attempts = 0;
 
 export async function acceptFixture(req,res) {
+  attempts++;
   if (submissions.length >= 2 || req.method !== 'POST' || req.socket.remoteAddress !== '127.0.0.1') {
     res.writeHead(429);res.end();return;
   }
@@ -100,7 +102,7 @@ export async function walk({ui,send,evaluate,mobile,sleep,click,press,center,syn
   }
   if(full&&!mobile)await press('Escape');else await tap('#cancel');
   await closed();
-  assert.equal(submissions.length,0,'Opening or discarding sent a note');
+  assert.equal(attempts,0,'Opening or discarding sent a note');
   assert.deepEqual((await lab()).open_modals,['modal.hub_menu']);
   await hit('btn.hub.back');
   if(!full)return;
@@ -132,9 +134,9 @@ export async function walk({ui,send,evaluate,mobile,sleep,click,press,center,syn
   await type('A second line.');
   const example='Move the brass dial closer.\nA second line.';
   assert(await form('$("message").value==='+JSON.stringify(example)),'Newline or draft lost');
-  assert.equal(submissions.length,0);
+  assert.equal(attempts,0);
   await form('$("send").click()');
-  assert.equal(submissions.length,0,'Synthetic click submitted');
+  assert.equal(attempts,0,'Synthetic click submitted');
   await evaluate('document.cookie="qa_probe=not_sent; SameSite=Strict"');
   await capture('typed');
   await tap('#send');
@@ -149,7 +151,8 @@ export async function walk({ui,send,evaluate,mobile,sleep,click,press,center,syn
   assert(await form('$("details").checked'),'Details did not toggle');
   await tap('#send');
   await until(()=>form('!$("receipt").hidden'), 'delivery confirmation');
-  assert.equal(submissions.length,2,'No duplicate submission');
+  assert.equal(attempts,2,'No duplicate submission');
+  assert.equal(submissions.length,2,'Both deliberate attempts reached the fixture');
   const second=submissions[1];
   assert(second.expected && second.input.kind==='idea'&&second.input.message===example,'Wrong second request');
   const meta=second.input.details;
@@ -194,7 +197,7 @@ export async function walk({ui,send,evaluate,mobile,sleep,click,press,center,syn
       await hit('btn.forfeit.confirm');
     }
   }
-  assert.equal(submissions.length,2,'Opening or closing submitted a report');
+  assert.equal(attempts,2,'Opening, closing or double dispatch sent another request');
   await hit('btn.post.main_menu');
   await until(async()=>(await lab()).active_screen==='screen.title','return to Lab');
 }
