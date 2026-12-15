@@ -950,6 +950,47 @@ mod tests {
     }
 
     #[test]
+    fn custom_canvas_sizes_survive_profile_save_and_reload() {
+        let (mut w, mut s) = load(&[]);
+        let cat = crate::play::real_catalog();
+        let stone = cat.mat("Stone").unwrap().0;
+        let mut maps = Vec::new();
+        for (index, (width, height)) in [
+            (1024u16, 576u16),
+            (1024, 256),
+            (256, 512),
+            (768, 432),
+            (512, 288),
+            (256, 160),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut doc = LevelDoc::empty();
+            doc.w = width;
+            doc.h = height;
+            doc.name = format!("Island {index}");
+            let mut cells = vec![0; usize::from(width) * usize::from(height)];
+            let top = height * 3 / 4;
+            cells[usize::from(width) * usize::from(top)..].fill(stone);
+            doc.cells = std::sync::Arc::new(cells);
+            doc.spawns = vec![(width / 4, top - 1), (width - width / 4 - 1, top - 1)];
+            assert!(doc.validate_tables(&cat.tables).is_empty());
+            let key = format!("map.{index}");
+            let bytes = doc.to_bytes();
+            save(&mut w, &mut s, &key, &bytes);
+            maps.push((key, bytes));
+        }
+        let (_, restored) = load(&backup(&w));
+        for (key, bytes) in maps {
+            assert!(
+                restored.load(&key).as_ref() == Some(&bytes),
+                "{key} lost during profile round trip"
+            );
+        }
+    }
+
+    #[test]
     fn portable_data_round_trip_excludes_device_keys_and_reconnect_state() {
         let (mut w, mut s) = load(&[]);
         let look = crate::play::real_catalog().skins[1].1.clone();

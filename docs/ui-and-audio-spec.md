@@ -268,7 +268,7 @@ Carries amber privacy subtitle (`"Share P2P codes only with people you trust —
 | `list.lobby.players` | Scrollable List | Uncapped seats (up to 32-seat relay ceiling; local player pinned): Artificer miniature, Name, Team Color (`btn.lobby.team.<idx>`), Spellbook (`select.lobby.spellbook.<idx>`), Ready (`badge.lobby.ready.<idx>`), Kick (`btn.lobby.kick.<idx>`), LLM claim token (`readout.lobby.llm_token.<idx>`, `btn.lobby.copy_llm_token.<idx>`) | Disconnected peer shows `badge.lobby.peer_dropped` / Away during `120 s` grace |
 | `btn.lobby.add_bot` | Button (Host) | Adds `Easy Bot` / `Tactical Bot` / `LLM Harness Slot` (LLM slots refused in Live Trial) | Disabled at relay ceiling |
 | `readout.lobby.opening` | Readout | The local starter’s attack, construction and breach with spell numbers and sample aim settings, or all seven custom shortcuts | Folds away when more seats need the room |
-| `panel.lobby.arena` | Panel | Initial map with outlined spawn locations from the selected level | Collapses for Match Rules. Unavailable remote terrain is never guessed. |
+| `panel.lobby.arena` | Panel | Selected terrain, spawn points, map tier, dimensions and suggested players. A heavier map gives phone guidance. | Collapses for Match Rules. Guests see custom terrain only after the selected map is received and validated. The guidance never disables Start. |
 | `select.lobby.map` | Select (Host) | Starter arenas or saved `World Canvas` maps (displays size `S/M/L` & suggested players) | Broadcasts custom map blob (`badge.lobby.map_syncing`) |
 | `select.lobby.play_style` | Select (Host) | `Turn-Based` / `Live Trial` / `Simultaneous` (`live-and-wego-spec.md` §0) | — |
 | `btn.lobby.toggle_rules` | Toggle | Expands/collapses `Match Rules ▸` drawer (collapsed by default with live 1-line summary e.g. `4 Lives · 20s · 3s · Lava Rd 10`) | — |
@@ -330,7 +330,17 @@ The [seven-spell workshop](rune-redesign.md) puts starter and custom books on th
 its full name, dimensions and spawn count. `btn.canvas.library.copy` opens a
 new draft without a slot. Only saved maps have `btn.canvas.library.edit`,
 which preserves the selected slot for the next explicit save.
-`btn.canvas.library.new` starts blank. Escape or `btn.canvas.library.cancel`
+`btn.canvas.library.new` opens the size picker for a new map.
+`btn.canvas.resize` takes a copy of the selected tile or the active draft.
+Both use `modal.canvas.size`. Choose `btn.canvas.size.small`,
+`btn.canvas.size.medium` or `btn.canvas.size.large`, or type custom pixel
+counts into `input.canvas.width` and `input.canvas.height`. The preview and
+`readout.canvas.dimensions` show the actual size, suggested player range,
+phone guidance, lost spawns and painted cells removed. Bad sizes show
+`err.canvas.dimensions`. New maps have an optional stone floor with two
+spawn points (`toggle.canvas.ground`). Resizing keeps the bottom edge fixed
+and centres the terrain horizontally. `btn.canvas.size.cancel` goes back
+to the map chooser. `btn.canvas.size.accept` opens an unsaved draft. Escape or `btn.canvas.library.cancel`
 keeps the current draft. Undo across a document boundary restores the
 blueprint without a save destination. `input.canvas.name` edits the title
 (up to 32 characters) used for exports and hosted maps. The Party button

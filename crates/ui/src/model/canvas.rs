@@ -2,6 +2,7 @@
 //! every stroke leaves as a `UiEffect::Painted`; the validator runs on the blueprint.
 
 mod library;
+mod size;
 mod touch;
 
 use super::{DocKind, Modal, NodeExt, UiModel, View, opt};
@@ -109,6 +110,7 @@ pub struct CanvasState {
     /// A changed target needs a new choice, even if its name is the same.
     replacement: Option<(usize, LevelDoc)>,
     library: library::Selection,
+    sizing: Option<size::Draft>,
     pane: Option<touch::Pane>,
     strokes: u32,
     pub(super) readout: Option<String>,
@@ -144,6 +146,7 @@ impl CanvasState {
             saved_slot: None,
             replacement: None,
             library: Default::default(),
+            sizing: None,
             pane: None,
             strokes: 0,
             readout: None,
@@ -1846,6 +1849,7 @@ mod tests {
         assert!(sh.model.canvas.physics && sh.model.canvas.dirty);
         sh.act(UiAction::Click(ids::BTN_CANVAS_LIBRARY.id()));
         sh.act(UiAction::Click(ids::BTN_CANVAS_LIBRARY_NEW.id()));
+        sh.act(UiAction::Click(ids::BTN_CANVAS_SIZE_ACCEPT.id()));
         assert_eq!(sh.model.canvas.doc, LevelDoc::empty());
         assert!(!sh.model.canvas.physics);
         assert!(sh.model.canvas.dirty);

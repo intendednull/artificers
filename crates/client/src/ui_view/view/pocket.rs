@@ -16,7 +16,11 @@ pub(super) fn button(
     let t = ctx.theme;
     let primary = matches!(
         id.as_str(),
-        "btn.wardrobe.edit" | "btn.wardrobe.save_back" | "btn.canvas.edit" | "btn.canvas.save"
+        "btn.wardrobe.edit"
+            | "btn.wardrobe.save_back"
+            | "btn.canvas.edit"
+            | "btn.canvas.save"
+            | "btn.canvas.size.accept"
     ) && text != "Back";
     let (bg, stroke) = frame_colors(t, id, n);
     let edge = if primary { t.brass_bright } else { stroke };

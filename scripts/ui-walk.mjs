@@ -1102,9 +1102,44 @@ if (!relay && files.some(f => ['suite_d_world_canvas.json','suite_y_touch_canvas
     await hit('btn.canvas.exit');
     const home = await hit('btn.discard.confirm');
     if (home.active_screen !== 'screen.title') throw Error('Could not discard the copy');
+    // Full-height and full-width canvases must preserve the input
+    // aspect ratio. Exercise the real gallery, including a fresh start.
+    await hit('btn.title.world_canvas');
+    await hit('btn.canvas.library');
+    await hit('btn.canvas.library.new');
+    const floor = await hit('toggle.canvas.ground');
+    if (!floor.nodes['toggle.canvas.ground']?.selected) throw Error('Floor toggle did not select');
+    for (const [w,h] of [[256,512],[1024,256]]) {
+      if (w === 1024) {
+        await hit('btn.canvas.library');
+        await hit('btn.canvas.library.new');
+        await hit('toggle.canvas.ground');
+      }
+      for(const [axis,value] of [['width',w],['height',h]]) {
+        await runStep({do:'type',id:'input.canvas.'+axis,text:String(value)});
+        checkLayout(await ui('snapshot'));
+      }
+      const made=await hit('btn.canvas.size.accept');
+      const grid=made.nodes['canvas.canvas.level'];
+      const box=grid?.bounds;
+      if (!grid?.label.includes(w+'×'+h) || !box || Math.abs(box.w/box.h/(w/h)-1)>0.035) {
+        throw Error('Wrong shape for '+w+'×'+h+' in World Canvas, got '+JSON.stringify(box));
+      }
+      if (made.nodes['badge.canvas.validator']?.value!=='pass' || made.nodes['btn.canvas.save']?.label!=='Save') {
+        throw Error('New map is not a fresh, playable draft');
+      }
+      if(shotDir){
+        const {data}=await send('Page.captureScreenshot',{format:'png'});
+        await writeFile(join(shotDir,'canvas-'+w+'x'+h+'-'+W+'x'+H+'.png'),Buffer.from(data,'base64'));
+      }
+    }
+    const prior=await hit('btn.canvas.undo');
+    if(prior.nodes['canvas.canvas.level']?.label!=='Level 256×512') throw Error('Undo lost map dimensions');
+    await hit('btn.canvas.exit');
+    if((await hit('btn.discard.confirm')).active_screen!=='screen.title') throw Error('Map size leaked a modal');
     const missed=(await ui('coverage')).unactivated.filter(id=>tiles.includes(id));
     if (missed.length) throw Error('Unactivated map tiles '+missed.join(', '));
-    console.log('pass World Canvas library (10 starter thumbnails, final 11 materials, explicit copy and discard, '+((Date.now()-started)/1000).toFixed(1)+'s)');
+    console.log('pass World Canvas library (10 starter thumbnails, final 11 materials, copies, tall and wide maps, '+((Date.now()-started)/1000).toFixed(1)+'s)');
   } catch (e) {
     failed++;
     failure=e.message;

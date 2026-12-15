@@ -144,7 +144,10 @@ in rooms and replays, as stated on both preview and edit screens.
 (`panel.mobile.editor_gate`) with Back, Maps and Paint. When a draft
 exists, Continue returns to it. Back never saves a draft. Maps offers
 a blank canvas, a copy of any starter or saved map and explicit editing
-of a saved slot. Cancelling the picker returns to the previous view.
+of a saved slot. New map and Resize open a size picker. The three preset
+buttons, custom pixel counts, terrain preview and phone guidance fit the
+landscape safe area. The size picker can be cancelled without changing
+the map. Cancelling Maps returns to the previous view.
 
 The landscape editor uses the same model as desktop. The top bar holds
 Exit, Maps, history, physics test and reset, Party, import, export and

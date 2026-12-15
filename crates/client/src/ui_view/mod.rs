@@ -318,6 +318,12 @@ fn sync(
             .any(|m| m.as_str() == "modal.post_match");
         let sudden_death = crate::play::sudden_death_active();
         let new_image = preview_created
+            | canvases.arena.update(
+                &c.shell.model,
+                c.shell.rooms.received_level(),
+                &theme,
+                &mut images,
+            )
             | canvases.update(&c.shell.model, &c.shell.sim, &snap, &theme, &mut images)
             | anvil_textures.update(&c.shell.model, &snap, &mut images);
         let model = &c.shell.model;

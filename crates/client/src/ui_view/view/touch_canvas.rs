@@ -283,6 +283,16 @@ fn top_bar(
     }
 }
 
+pub(super) fn status(doc: &UiNode) -> String {
+    let text = doc.value.as_deref().unwrap_or_default();
+    for suffix in ["density ", "physics ticks "] {
+        if let Some((mode, info)) = text.rsplit_once(&format!(" · {suffix}")) {
+            return format!("{mode}\n{suffix}{info}");
+        }
+    }
+    text.to_owned()
+}
+
 fn drawing_area(
     p: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -314,12 +324,12 @@ fn drawing_area(
     }
     p.spawn(line()).with_children(|bar| {
         bar.spawn((
-            Text::new(doc.value.clone().unwrap_or_default()),
+            Text::new(status(doc)),
             t.body_font_px(13.),
             TextColor(t.parchment),
             Bind {
                 id,
-                part: Part::Value,
+                part: Part::CanvasStatus,
             },
             Node {
                 min_width: Val::Px(0.),

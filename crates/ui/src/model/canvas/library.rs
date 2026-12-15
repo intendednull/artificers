@@ -26,6 +26,7 @@ impl UiModel {
     /// read-only. Only a player's own saved entries can be edited in place.
     pub fn canvas_shelf(&self) -> Vec<&LevelDoc> {
         match self.modals.last() {
+            Some(Modal::CanvasSize) => self.size_preview().into_iter().collect(),
             Some(Modal::CanvasLibrary) if !self.canvas.library.saved => self
                 .cat
                 .arenas
@@ -50,7 +51,7 @@ impl UiModel {
                 .on(!self.maps.is_empty())
                 .sel(state.saved),
         );
-        v.put(BTN_CANVAS_LIBRARY_NEW, UiNode::new(Role::Button, "Blank"));
+        v.put(BTN_CANVAS_LIBRARY_NEW, UiNode::new(Role::Button, "New map"));
         v.put(
             BTN_CANVAS_LIBRARY_CANCEL,
             UiNode::new(Role::Button, "Cancel"),
@@ -81,6 +82,19 @@ impl UiModel {
                 .on(chosen.is_some())
                 .tip("A separate blueprint. Save will use a new slot or ask which map to replace."),
         );
+        v.put(
+            BTN_CANVAS_RESIZE,
+            UiNode::new(
+                Role::Button,
+                if chosen.is_some() {
+                    "Resize copy"
+                } else {
+                    "Resize draft"
+                },
+            )
+            .on(state.pick.is_none() || chosen.is_some())
+            .tip("Make a copy at a different size. Your original keeps its own slot."),
+        );
         if state.saved {
             v.put(
                 BTN_CANVAS_LIBRARY_EDIT,
@@ -94,7 +108,7 @@ impl UiModel {
         }
     }
 
-    fn take_blueprint(&mut self, doc: LevelDoc, slot: Option<usize>) -> Vec<UiEffect> {
+    pub(super) fn take_blueprint(&mut self, doc: LevelDoc, slot: Option<usize>) -> Vec<UiEffect> {
         let c = &mut self.canvas;
         let testing = c.physics;
         let dirty = c.dirty;
@@ -143,7 +157,21 @@ impl UiModel {
             self.canvas.library = Default::default();
             self.close(Modal::CanvasLibrary);
         } else if *id == BTN_CANVAS_LIBRARY_NEW.id() {
-            return self.take_blueprint(LevelDoc::empty(), None);
+            self.start_canvas_size(None);
+        } else if *id == BTN_CANVAS_RESIZE.id() {
+            let doc = if let Some((index, ref picked)) = self.canvas.library.pick {
+                if !self
+                    .canvas_shelf()
+                    .get(index)
+                    .is_some_and(|current| **current == *picked)
+                {
+                    return Vec::new();
+                }
+                picked
+            } else {
+                self.canvas.pre_test.as_ref().unwrap_or(&self.canvas.doc)
+            };
+            self.start_canvas_size(Some(doc.clone()));
         } else if (*id == BTN_CANVAS_LIBRARY_EDIT.id() || *id == BTN_CANVAS_LIBRARY_COPY.id())
             && let Some((index, mut doc)) = self.canvas.library.pick.take()
             && self

@@ -622,16 +622,25 @@ struct Factory {
     recorded_start: Rc<RefCell<Option<crate::replay::RecordedStart>>>,
 }
 
+fn checked_level(hash: BlobHash, bytes: &[u8], tables: &Tables) -> Option<content::LevelData> {
+    if BlobHash::of(bytes) != hash {
+        return None;
+    }
+    let level = content::LevelData::from_blob(bytes).ok()?;
+    (level.cells.iter().all(|m| tables.mat(*m).is_some()) && level.validate(tables).ok())
+        .then_some(level)
+}
+
+fn verified_level_doc(hash: BlobHash, bytes: &[u8], tables: &Tables) -> Option<LevelDoc> {
+    let level = checked_level(hash, bytes, tables)?;
+    let mut doc = LevelDoc::from_level_data(&level);
+    doc.name.retain(|ch| !ch.is_control());
+    Some(doc)
+}
+
 impl MatchFactory<RoomSim> for Factory {
     fn check_level(&mut self, hash: BlobHash, bytes: &[u8]) -> bool {
-        if BlobHash::of(bytes) != hash {
-            return false;
-        }
-        let Ok(level) = content::LevelData::from_blob(bytes) else {
-            return false;
-        };
-        level.cells.iter().all(|m| self.tables.mat(*m).is_some())
-            && level.validate(&self.tables).ok()
+        checked_level(hash, bytes, &self.tables).is_some()
     }
 
     fn build(&mut self, start: &MatchStart, blobs: &BlobStore) -> Result<RoomSim, String> {
@@ -2611,8 +2620,9 @@ pub struct ClientRooms {
     name: String,
     /// Cached custom levels (`doc_hash` → canonical `LevelBlob`) for uploads and local rematches.
     custom_levels: Vec<(BlobHash, Vec<u8>)>,
-    /// Last remote custom level title announced to the UI model.
-    announced_level_name: Option<(BlobHash, String)>,
+    /// The current custom level already received for this lobby. Kept
+    /// locally for the guest preview only, never added to the player's maps.
+    received_level: Option<(BlobHash, BlobHash, LevelDoc)>,
 }
 
 /// Which online transport backs an [`OnlineRoom`].
@@ -2695,7 +2705,7 @@ impl ClientRooms {
             preserve_storage: false,
             name: String::new(),
             custom_levels: Vec::new(),
-            announced_level_name: None,
+            received_level: None,
         }
     }
 
@@ -2707,27 +2717,34 @@ impl ClientRooms {
         NET.with(|n| *n.borrow_mut() = Some(net));
     }
 
-    /// Emits `UiAction::LevelName` once a non-starter custom level blob has arrived so guests see
-    /// the host's custom map title in `select.lobby.map`.
+    /// An accepted custom map can arrive after the lobby's level hash.
+    /// Associate it with the hash the UI sees. Never match a map by name.
+    pub(crate) fn received_level(&self) -> Option<(BlobHash, &LevelDoc)> {
+        self.received_level
+            .as_ref()
+            .map(|(_, ui_hash, doc)| (*ui_hash, doc))
+    }
+
+    /// Decode once on receipt, not on every subsequent lobby poll.
     fn level_name_action(&mut self) -> Option<UiAction> {
-        let info = with_net(|n| {
+        let (raw, hash, doc) = with_net(|n| {
             let raw = n.session.lobby()?.level?;
-            if level_table().iter().any(|(_, b)| BlobHash::of(b) == raw) {
+            if self
+                .received_level
+                .as_ref()
+                .is_some_and(|(known, ..)| *known == raw)
+                || level_table().iter().any(|(_, b)| BlobHash::of(b) == raw)
+            {
                 return None;
             }
             let bytes = n.session.blobs().get(raw)?;
-            let level = content::LevelData::from_blob(bytes).ok()?;
-            Some((n.model_level_hash(raw), level.meta.title))
+            let doc = verified_level_doc(raw, bytes, &n.tables)?;
+            Some((raw, n.model_level_hash(raw), doc))
         })
         .flatten()?;
-        if self.announced_level_name.as_ref() == Some(&info) {
-            return None;
-        }
-        self.announced_level_name = Some(info.clone());
-        Some(UiAction::LevelName {
-            hash: info.0,
-            name: info.1,
-        })
+        let name = doc.name.clone();
+        self.received_level = Some((raw, hash, doc));
+        Some(UiAction::LevelName { hash, name })
     }
 
     fn changed(&mut self) -> Vec<UiAction> {
@@ -2828,7 +2845,7 @@ impl ClientRooms {
         self.online = None;
         self.lobby = None;
         self.rematch = None;
-        self.announced_level_name = None;
+        self.received_level = None;
     }
 
     /// Rejoins a relay room using a stored seat token (reloaded tab). Never opens a modal on
@@ -6037,6 +6054,29 @@ mod tests {
             !hl.contains("Cold Feet"),
             "KO match must never claim Cold Feet, got: {hl}"
         );
+    }
+
+    #[test]
+    fn lobby_preview_uses_the_validated_map_and_never_a_matching_name() {
+        let cat = real_catalog();
+        let original = &cat.arenas[0].1;
+        let bytes = original.to_level_blob().unwrap();
+        let hash = BlobHash::of(&bytes);
+        assert!(verified_level_doc(BlobHash(0), &bytes, &cat.tables).is_none());
+        assert_eq!(
+            verified_level_doc(hash, &bytes, &cat.tables).as_ref(),
+            Some(original)
+        );
+        let mut variant = original.clone();
+        variant.spawns.clear();
+        let bad = variant.to_level_blob().unwrap();
+        assert!(verified_level_doc(BlobHash::of(&bad), &bad, &cat.tables).is_none());
+        let mut variant = original.clone();
+        variant.set(0, 0, cat.material_count());
+        let unknown = variant.to_level_blob().unwrap();
+        assert!(verified_level_doc(BlobHash::of(&unknown), &unknown, &cat.tables).is_none());
+        let raw = b"not a map";
+        assert!(verified_level_doc(BlobHash::of(raw), raw, &cat.tables).is_none());
     }
 
     #[test]

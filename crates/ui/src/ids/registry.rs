@@ -18,6 +18,7 @@ pub const MODAL_SETTINGS: FixedId = FixedId("modal.settings");
 pub const MODAL_POST_MATCH: FixedId = FixedId("modal.post_match");
 pub const MODAL_SHARE_CODE: FixedId = FixedId("modal.share_code");
 pub const MODAL_IMPORT_CODE: FixedId = FixedId("modal.import_code");
+pub const MODAL_CANVAS_SIZE: FixedId = FixedId("modal.canvas.size");
 pub const MODAL_CANVAS_LIBRARY: FixedId = FixedId("modal.canvas.library");
 pub const MODAL_CANVAS_REPLACE: FixedId = FixedId("modal.canvas.replace");
 pub const MODAL_CONFIRM_DISCARD: FixedId = FixedId("modal.confirm_discard");
@@ -155,6 +156,17 @@ pub const TAB_CANVAS_TOOLS: FixedId = FixedId("tab.canvas.tools");
 pub const TAB_CANVAS_MATTER: FixedId = FixedId("tab.canvas.matter");
 pub const TAB_CANVAS_STAMPS: FixedId = FixedId("tab.canvas.stamps");
 pub const TAB_CANVAS_WORLD: FixedId = FixedId("tab.canvas.world");
+pub const BTN_CANVAS_RESIZE: FixedId = FixedId("btn.canvas.resize");
+pub const BTN_CANVAS_SIZE_CANCEL: FixedId = FixedId("btn.canvas.size.cancel");
+pub const BTN_CANVAS_SIZE_ACCEPT: FixedId = FixedId("btn.canvas.size.accept");
+pub const BTN_CANVAS_SIZE_SMALL: FixedId = FixedId("btn.canvas.size.small");
+pub const BTN_CANVAS_SIZE_MEDIUM: FixedId = FixedId("btn.canvas.size.medium");
+pub const BTN_CANVAS_SIZE_LARGE: FixedId = FixedId("btn.canvas.size.large");
+pub const TOGGLE_CANVAS_GROUND: FixedId = FixedId("toggle.canvas.ground");
+pub const INPUT_CANVAS_WIDTH: FixedId = FixedId("input.canvas.width");
+pub const INPUT_CANVAS_HEIGHT: FixedId = FixedId("input.canvas.height");
+pub const READOUT_CANVAS_DIMENSIONS: FixedId = FixedId("readout.canvas.dimensions");
+pub const ERR_CANVAS_DIMENSIONS: FixedId = FixedId("err.canvas.dimensions");
 pub const BTN_CANVAS_LIBRARY: FixedId = FixedId("btn.canvas.library");
 pub const TAB_CANVAS_ARENAS: FixedId = FixedId("tab.canvas.arenas");
 pub const TAB_CANVAS_SAVED: FixedId = FixedId("tab.canvas.saved");
@@ -597,6 +609,7 @@ pub const FIXED: &[FixedId] = &[
     MODAL_POST_MATCH,
     MODAL_SHARE_CODE,
     MODAL_IMPORT_CODE,
+    MODAL_CANVAS_SIZE,
     MODAL_CANVAS_LIBRARY,
     MODAL_CANVAS_REPLACE,
     MODAL_CONFIRM_DISCARD,
@@ -727,6 +740,17 @@ pub const FIXED: &[FixedId] = &[
     TAB_CANVAS_MATTER,
     TAB_CANVAS_STAMPS,
     TAB_CANVAS_WORLD,
+    BTN_CANVAS_RESIZE,
+    BTN_CANVAS_SIZE_CANCEL,
+    BTN_CANVAS_SIZE_ACCEPT,
+    BTN_CANVAS_SIZE_SMALL,
+    BTN_CANVAS_SIZE_MEDIUM,
+    BTN_CANVAS_SIZE_LARGE,
+    TOGGLE_CANVAS_GROUND,
+    INPUT_CANVAS_WIDTH,
+    INPUT_CANVAS_HEIGHT,
+    READOUT_CANVAS_DIMENSIONS,
+    ERR_CANVAS_DIMENSIONS,
     BTN_CANVAS_LIBRARY,
     TAB_CANVAS_ARENAS,
     TAB_CANVAS_SAVED,
