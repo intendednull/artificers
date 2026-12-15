@@ -121,10 +121,12 @@ impl Span {
         y1: 0,
     };
 
+    #[inline]
     pub fn is_empty(self) -> bool {
         self.x0 > self.x1
     }
 
+    #[inline]
     fn include(&mut self, x0: u8, y0: u8, x1: u8, y1: u8) {
         if self.is_empty() {
             *self = Span { x0, y0, x1, y1 };
@@ -136,6 +138,7 @@ impl Span {
         }
     }
 
+    #[inline]
     fn contains(self, lx: u8, ly: u8) -> bool {
         lx >= self.x0 && lx <= self.x1 && ly >= self.y0 && ly <= self.y1
     }
@@ -221,6 +224,7 @@ pub(super) fn mat_infos(t: &Tables) -> std::sync::Arc<[MatInfo]> {
     v.into()
 }
 
+#[inline]
 const fn bit(m: MatId) -> u64 {
     if m.0 < 64 { 1u64 << m.0 } else { 0 }
 }
@@ -304,6 +308,9 @@ fn neighbour(x: u16, y: u16, d: u64, w: u16, h: u16) -> Option<(u16, u16)> {
 /// What a flagged cell stands in for in reaction lookups.
 #[inline]
 fn stand_in(c: Cell, t: &Tables) -> Option<(MatId, CellFlags)> {
+    if !c.flags.intersects(CellFlags::BURNING | CellFlags::CHARGED) {
+        return None;
+    }
     if c.flags.contains(CellFlags::BURNING) && t.flags.burning_as != MatId::AIR {
         Some((t.flags.burning_as, CellFlags::BURNING))
     } else if c.flags.contains(CellFlags::CHARGED) && t.flags.charged_as != MatId::AIR {
@@ -314,6 +321,18 @@ fn stand_in(c: Cell, t: &Tables) -> Option<(MatId, CellFlags)> {
 }
 
 type Via = Option<(MatId, CellFlags)>;
+
+/// The reaction-row bitmask of a cell including its flag stand-in (if any).
+#[inline]
+fn cell_bits(c: Cell, t: &Tables) -> u64 {
+    let mut bits = bit(c.mat);
+    if c.flags.intersects(CellFlags::BURNING | CellFlags::CHARGED)
+        && let Some((s, _)) = stand_in(c, t)
+    {
+        bits |= bit(s);
+    }
+    bits
+}
 
 fn via_charged(v: Via) -> bool {
     v.is_some_and(|(_, f)| f == CellFlags::CHARGED)
@@ -393,8 +412,21 @@ impl Sim {
     /// Marks the cells `x0..=x1 × y0..=y1` (on the grid) dirty for the next tick.
     #[inline]
     fn wake_rect(&mut self, x0: u16, y0: u16, x1: u16, y1: u16) {
-        for cy in (y0 / CHUNK)..=(y1 / CHUNK) {
-            for cx in (x0 / CHUNK)..=(x1 / CHUNK) {
+        let (cx0, cy0, cx1, cy1) = (x0 / CHUNK, y0 / CHUNK, x1 / CHUNK, y1 / CHUNK);
+        if cx0 == cx1 && cy0 == cy1 {
+            let bx = cx0 * CHUNK;
+            let by = cy0 * CHUNK;
+            let ci = usize::from(cy0) * usize::from(self.cw) + usize::from(cx0);
+            self.state.awake[ci].include(
+                (x0 - bx) as u8,
+                (y0 - by) as u8,
+                (x1 - bx) as u8,
+                (y1 - by) as u8,
+            );
+            return;
+        }
+        for cy in cy0..=cy1 {
+            for cx in cx0..=cx1 {
                 let (bx, by) = (cx * CHUNK, cy * CHUNK);
                 let ci = usize::from(cy) * usize::from(self.cw) + usize::from(cx);
                 self.state.awake[ci].include(
@@ -431,19 +463,28 @@ impl Sim {
         );
     }
 
+    #[inline]
     fn keep_awake(&mut self, x: u16, y: u16) {
-        self.wake_rect(x, y, x, y);
+        let lx = (x % CHUNK) as u8;
+        let ly = (y % CHUNK) as u8;
+        let ci = self.chunk_of(x, y);
+        self.state.awake[ci].include(lx, ly, lx, ly);
     }
 
     /// Whether the scan still reaches `(x, y)` this tick.
+    #[inline]
     fn ahead(&self, x: u16, y: u16) -> bool {
         let Some(p) = self.scan else {
             return false;
         };
         let later = y < p.y || (y == p.y && if p.ltr { x > p.x } else { x < p.x });
-        later && self.cur[self.chunk_of(x, y)].contains((x % CHUNK) as u8, (y % CHUNK) as u8)
+        if !later {
+            return false;
+        }
+        self.cur[self.chunk_of(x, y)].contains((x % CHUNK) as u8, (y % CHUNK) as u8)
     }
 
+    #[inline]
     fn mark_changed(&mut self, x: u16, y: u16) {
         let ci = self.chunk_of(x, y);
         self.chunk_dirty[ci] = true;
@@ -460,11 +501,15 @@ impl Sim {
     /// Writes `cell` in place at the scan position (a timer tick): keeps only this cell awake.
     fn set_here(&mut self, x: u16, y: u16, cell: Cell) {
         let i = self.idx(x, y);
+        let ci = self.chunk_of(x, y);
         if self.state.cells[i] != cell {
             self.state.cells[i] = cell;
-            self.mark_changed(x, y);
+            self.chunk_dirty[ci] = true;
+            self.render_dirty[ci] = true;
         }
-        self.keep_awake(x, y);
+        let lx = (x % CHUNK) as u8;
+        let ly = (y % CHUNK) as u8;
+        self.state.awake[ci].include(lx, ly, lx, ly);
     }
 
     /// Writes without waking; the caller wakes.
@@ -654,7 +699,7 @@ impl Sim {
         }
 
         // 2. Reaction.
-        if self.react(t, x, y, r) {
+        if (info.row != 0 || flagged) && self.react(t, x, y, r, info.row) {
             return;
         }
 
@@ -662,14 +707,18 @@ impl Sim {
         let c = self.state.cells[i];
         let moved = match info.phase {
             Phase::Solid => false,
-            Phase::Powder => self.fall(c, x, y, r, false),
-            Phase::Liquid => self.fall(c, x, y, r, true),
+            Phase::Powder => self.fall(info, x, y, r, false),
+            Phase::Liquid => self.fall(info, x, y, r, true),
             Phase::Gas => self.rise(info, x, y, r),
             Phase::Energy => info.density > 0 && (r >> 51) & 3 == 0 && self.rise(info, x, y, r),
         };
 
         // 4. Keep-awake.
-        if !moved && (timer || self.reactive_neighbour(t, x, y)) {
+        if !moved
+            && (timer
+                || ((info.row != 0 || flagged)
+                    && self.reactive_neighbour(t, x, y, info.row, c)))
+        {
             self.keep_awake(x, y);
         }
     }
@@ -700,28 +749,38 @@ impl Sim {
         }
     }
 
-    fn reactive_neighbour(&self, t: &Tables, x: u16, y: u16) -> bool {
-        let c = self.state.cells[self.idx(x, y)];
-        let mut mask = self.info(c.mat).row;
-        if let Some((s, _)) = stand_in(c, t) {
+    fn reactive_neighbour(&self, t: &Tables, x: u16, y: u16, row: u64, c: Cell) -> bool {
+        let mut mask = row;
+        if c.flags.intersects(CellFlags::BURNING | CellFlags::CHARGED)
+            && let Some((s, _)) = stand_in(c, t)
+        {
             mask |= self.info(s).row;
         }
         if mask == 0 {
             return false;
         }
         let (w, h) = (self.state.w, self.state.h);
-        (0..4).any(|d| {
-            neighbour(x, y, d, w, h).is_some_and(|(nx, ny)| {
-                let n = self.state.cells[self.idx(nx, ny)];
-                let bits = bit(n.mat) | stand_in(n, t).map_or(0, |(s, _)| bit(s));
-                mask & bits != 0
-            })
-        })
+        let cells = &self.state.cells;
+        let wu = usize::from(w);
+        let i = usize::from(y) * wu + usize::from(x);
+        if y > 0 && mask & cell_bits(cells[i - wu], t) != 0 {
+            return true;
+        }
+        if x + 1 < w && mask & cell_bits(cells[i + 1], t) != 0 {
+            return true;
+        }
+        if y + 1 < h && mask & cell_bits(cells[i + wu], t) != 0 {
+            return true;
+        }
+        if x > 0 && mask & cell_bits(cells[i - 1], t) != 0 {
+            return true;
+        }
+        false
     }
 
     /// Samples one neighbour and applies its reaction. Returns whether the cell's material
     /// changed (then the update stops).
-    fn react(&mut self, t: &Tables, x: u16, y: u16, r: u64) -> bool {
+    fn react(&mut self, t: &Tables, x: u16, y: u16, r: u64, row_a: u64) -> bool {
         let (w, h) = (self.state.w, self.state.h);
         let Some((nx, ny)) = neighbour(x, y, r, w, h) else {
             return false;
@@ -729,9 +788,17 @@ impl Sim {
         let a = self.state.cells[self.idx(x, y)];
         let b = self.state.cells[self.idx(nx, ny)];
         // Fast path: no rule for any combination of the pair and its stand-ins.
-        let sa = stand_in(a, t).map_or(0, |(s, _)| self.info(s).row);
-        let sb = stand_in(b, t).map_or(0, |(s, _)| bit(s));
-        if (self.info(a.mat).row | sa) & (bit(b.mat) | sb) == 0 {
+        let sa = if a.flags.intersects(CellFlags::BURNING | CellFlags::CHARGED) {
+            stand_in(a, t).map_or(0, |(s, _)| self.info(s).row)
+        } else {
+            0
+        };
+        let sb = if b.flags.intersects(CellFlags::BURNING | CellFlags::CHARGED) {
+            stand_in(b, t).map_or(0, |(s, _)| bit(s))
+        } else {
+            0
+        };
+        if (row_a | sa) & (bit(b.mat) | sb) == 0 {
             return false;
         }
         let Some((rule, av, bv)) = lookup(t, a, b) else {
@@ -870,14 +937,15 @@ impl Sim {
     }
 
     /// Whether a powder or liquid `mover` may swap into `(x, y)`.
-    fn displaces(&self, mover: Cell, x: u16, y: u16) -> bool {
+    #[inline]
+    fn displaces(&self, mover_density: u8, x: u16, y: u16) -> bool {
         let tc = self.state.cells[self.idx(x, y)];
         if tc.mat == MatId::AIR {
             return true;
         }
         let ti = self.info(tc.mat);
         matches!(ti.phase, Phase::Liquid | Phase::Gas | Phase::Energy)
-            && ti.density < self.info(mover.mat).density
+            && ti.density < mover_density
     }
 
     fn delete(&mut self, x: u16, y: u16, r: u64) {
@@ -886,13 +954,14 @@ impl Sim {
     }
 
     /// Powders and liquids: down, then diagonally down, then (liquids) sideways.
-    fn fall(&mut self, c: Cell, x: u16, y: u16, r: u64, liquid: bool) -> bool {
+    fn fall(&mut self, info: MatInfo, x: u16, y: u16, r: u64, liquid: bool) -> bool {
         let (w, h) = (self.state.w, self.state.h);
         if y + 1 == h {
             self.delete(x, y, r);
             return true;
         }
-        if self.displaces(c, x, y + 1) {
+        let density = info.density;
+        if self.displaces(density, x, y + 1) {
             self.swap(x, y, x, y + 1);
             return true;
         }
@@ -903,7 +972,7 @@ impl Sim {
                 continue;
             }
             let nx = nx as u16;
-            if self.displaces(c, nx, y + 1) && self.displaces(c, nx, y) {
+            if self.displaces(density, nx, y + 1) && self.displaces(density, nx, y) {
                 self.swap(x, y, nx, y + 1);
                 return true;
             }
@@ -911,7 +980,6 @@ impl Sim {
         if !liquid {
             return false;
         }
-        let info = self.info(c.mat);
         let first = self.drift(info, first, r);
         for s in [first, -first] {
             let mut best: Option<u16> = None;
@@ -926,11 +994,11 @@ impl Sim {
                     break;
                 }
                 let nx = nx as u16;
-                if !self.displaces(c, nx, y) {
+                if !self.displaces(density, nx, y) {
                     break;
                 }
                 best = Some(nx);
-                if self.displaces(c, nx, y + 1) {
+                if self.displaces(density, nx, y + 1) {
                     break;
                 }
             }
