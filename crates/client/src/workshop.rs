@@ -9,7 +9,23 @@ use proto::{ActivityKind, ErrorCode, RoomCode};
 use sim::{SeatId, Sim, SimEvent, TickInput, TurnView};
 
 const HIDDEN_LEAVE_MS: u64 = 30_000;
-const ANNOUNCE_RETRY_MS: u64 = 3_000;
+const ANNOUNCE_TIMEOUT_MS: u64 = 12_000;
+
+/// An offer is single use. Even if the acknowledgement is delayed, no
+/// second copy can cross a kick and restore an abandoned room code.
+#[derive(Default)]
+struct Offer(Option<u64>);
+
+impl Offer {
+    fn pending(&mut self, now: u64, send: impl FnOnce() -> bool) -> bool {
+        if let Some(until) = self.0 {
+            return now < until;
+        }
+        self.0 = Some(now.saturating_add(ANNOUNCE_TIMEOUT_MS));
+        send()
+    }
+}
+
 const REOPEN_MS: u64 = 12_000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -43,7 +59,7 @@ enum Route {
     /// Creation is local to this tab until the party confirms a winner.
     Offering {
         room: RoomCode,
-        retry_at: u64,
+        offer: Offer,
     },
     Following,
     Unavailable {
@@ -145,7 +161,7 @@ impl Link {
         self.route = if host {
             Route::Offering {
                 room,
-                retry_at: now,
+                offer: Offer::default(),
             }
         } else {
             Route::Following
@@ -156,7 +172,15 @@ impl Link {
     /// Preserve the socket when the winning code is our own.
     fn observe(&mut self, ticket: WorkshopTicket, now: u64) {
         let changed = self.ticket.slot != ticket.slot;
+        let renamed = self.config.name != ticket.name;
         self.ticket = ticket;
+        if renamed {
+            // A room name travels only with Hello. A fresh connection
+            // reclaims a free seat without editing the canonical room.
+            self.config.name.clone_from(&self.ticket.name);
+            self.connect(now);
+            return;
+        }
         if changed {
             if matches!(&self.route, Route::Offering {room,..} if Some(room) == self.ticket.slot.as_ref())
             {
@@ -224,12 +248,12 @@ impl Link {
                 _ => {}
             }
         }
-        if let Route::Offering { room, retry_at } = &mut self.route
+        if let Route::Offering { room, offer } = &mut self.route
             && world.is_ready()
-            && now >= *retry_at
+            && !offer.pending(now, || self.ticket.announce(room.clone()))
         {
-            self.ticket.announce(room.clone());
-            *retry_at = now.saturating_add(ANNOUNCE_RETRY_MS);
+            self.unavailable(now, false);
+            return;
         }
         if world.local_seat().is_some() {
             self.full = false;
@@ -268,14 +292,28 @@ impl Workshop {
         if hidden {
             self.hidden_since.get_or_insert(now);
         }
-        if self
-            .hidden_since
-            .is_some_and(|since| now.saturating_sub(since) >= HIDDEN_LEAVE_MS)
-            || party::is_suspended()
-        {
+        if let Some(since) = self.hidden_since {
+            let keep = now.saturating_sub(since) < HIDDEN_LEAVE_MS
+                && self.link.as_ref().is_some_and(|link| {
+                    matches!(link.route, Route::Following)
+                        && WorkshopTicket::current(link.ticket.kind).is_some_and(|member| {
+                            member.same_member(&link.ticket)
+                                && member.slot == link.ticket.slot
+                                && member.name == link.config.name
+                        })
+                });
+            if !keep {
+                self.link = None;
+            } else if let Some(world) = self.link.as_mut().and_then(|l| l.world.as_mut()) {
+                world.set_tab_hidden(hidden);
+                if hidden {
+                    // Keep pings and deterministic checkpoint votes flowing
+                    // during the seat grace. A hidden session emits no inputs.
+                    world.step(now, None);
+                }
+            }
+        } else if party::is_suspended() {
             self.link = None;
-        } else if let Some(world) = self.link.as_mut().and_then(|l| l.world.as_mut()) {
-            world.set_tab_hidden(hidden);
         }
         if !hidden {
             self.hidden_since = None;
@@ -443,4 +481,31 @@ pub(crate) fn local_turn(t: &mut TurnView, actors: &[sim::ArtificerView], seat: 
             .find(|a| a.seat == Some(id) && a.alive)
             .map(|a| a.id)
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delayed_ack_cannot_republish_a_hangout_after_a_kick() {
+        for kind in [ActivityKind::Lab, ActivityKind::Practice] {
+            let mut offer = Offer::default();
+            let mut slot = None;
+            assert!(offer.pending(100, || {
+                slot = Some(kind);
+                true
+            }));
+            assert_eq!(slot, Some(kind));
+            slot = None; // party kicked someone while State was in transit
+            for now in [3100, 6100, 9100, 12100, 15100] {
+                let pending = offer.pending(now, || {
+                    slot = Some(kind);
+                    true
+                });
+                assert_eq!(pending, now < 12100);
+                assert!(slot.is_none());
+            }
+        }
+    }
 }

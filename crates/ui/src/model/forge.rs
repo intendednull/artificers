@@ -46,6 +46,18 @@ pub struct ForgeState {
     last_custom: u8,
 }
 
+impl ForgeState {
+    /// Until Save commits the draft, even a different *saved* tab is
+    /// private to this editor. A reconnect must keep the original loadout.
+    pub(super) fn equipped(&self) -> BookSel {
+        if self.work.is_some() {
+            self.on_entry.0
+        } else {
+            self.sel
+        }
+    }
+}
+
 impl Default for ForgeState {
     fn default() -> Self {
         ForgeState {

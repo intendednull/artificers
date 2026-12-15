@@ -762,12 +762,13 @@ fn sigterm_hands_off_running_match_to_sibling_and_converges() {
     let log_a = std::fs::read_to_string(dir.join("relay-m-a.log")).unwrap();
     let log_b = std::fs::read_to_string(dir.join("relay-m-b.log")).unwrap();
     assert!(
-        log_a.contains(&format!("room={code} outcome=handed_off")),
-        "missing handed_off log on A:\n{log_a}"
+        log_a.contains("outcome=handed_off"),
+        "missing handoff event"
     );
+    assert!(log_b.contains("outcome=adopted"), "missing adoption event");
     assert!(
-        log_b.contains(&format!("room={code} outcome=adopted")),
-        "missing adopted log on B:\n{log_b}"
+        !log_a.contains(&code) && !log_b.contains(&code),
+        "room address in handoff logs"
     );
     for tok in &tokens {
         assert!(!log_a.contains(tok), "relay A log leaked seat token!");

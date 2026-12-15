@@ -1600,14 +1600,22 @@ mod tests {
         room.run(120);
         assert_eq!(room.peers[1].local_seat(), Some(SeatId(1)));
         room.peers[1].set_tab_hidden(true);
-        room.run(120 * 29);
+        // The browser's hidden worker runs every 250 ms. It must keep the
+        // seat past the relay's 10 s heartbeat deadline without sending acts.
+        let sent = room.traces[1].borrow().samples;
+        room.periods[1] = 30;
+        room.run(120 * 12);
+        assert_eq!(room.peers[1].local_seat(), Some(SeatId(1)));
+        assert_eq!(room.traces[1].borrow().samples, sent);
+        room.run(120 * 17);
         assert_eq!(room.peers[1].local_seat(), Some(SeatId(1)));
         room.peers[1].set_tab_hidden(true);
-        room.run(120 * 3);
+        room.run(120 * 2);
         assert!(room.peers[1].local_seat().is_none());
         assert_eq!(room.peers[0].sim().unwrap().artificers().len(), 2);
         assert_eq!(room.traces[1].borrow().enters, 1);
         assert!(!room.peers[1].queue_act(Act::Swift { power: 60 }));
+        room.periods[1] = 4;
         room.peers[1].set_tab_hidden(false);
         room.run(360);
         assert_eq!(room.peers[1].local_seat(), Some(SeatId(1)));

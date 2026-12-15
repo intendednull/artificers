@@ -2594,7 +2594,9 @@ impl Net {
             "active_seat": seat.map(|s| s.0),
             "active_wizard": t.active_artificer.map(|w| w.0),
             "driver": driver,
-            "your_seats": m.map(|m| m.local.iter().map(|s| s.0).collect::<Vec<_>>()),
+            "your_seats": if self.sandbox.is_some() {
+                Some(self.local_human_seat().into_iter().map(|s|s.0).collect::<Vec<_>>())
+            } else { m.map(|m| m.local.iter().map(|s| s.0).collect::<Vec<_>>()) },
             "outcome": self.session.lockstep().and_then(|ls|ls.outcome()).map(|o| match o {
                 Outcome::Win(team) => json!({"win": team.0}),
                 Outcome::Draw => json!("draw"),

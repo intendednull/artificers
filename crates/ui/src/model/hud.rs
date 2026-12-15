@@ -121,6 +121,14 @@ impl UiModel {
     /// The seat the HUD speaks for: the active seat when it is a human seat this client owns
     /// (hot-seat: control passes on each turn), else this client's own seat.
     pub fn hud_seat(&self) -> Option<sim::SeatId> {
+        if self.hud.sandbox {
+            let f = &self.hud.facts;
+            return f.active_seat.filter(|&seat| {
+                f.artificers
+                    .iter()
+                    .any(|w| w.seat == Some(seat) && w.is_local)
+            });
+        }
         let r = self.room.as_ref()?;
         let me = r.seat?;
         let owner = r.lobby.seats.get(usize::from(me.0))?.owner;
@@ -331,7 +339,7 @@ impl UiModel {
 
     pub fn my_turn(&self) -> bool {
         if self.hud.sandbox {
-            return true;
+            return self.hud.facts.phase.is_none() || self.hud_seat().is_some();
         }
         if self.hud.facts.catching_up {
             return false;
@@ -359,7 +367,11 @@ impl UiModel {
 
     fn turn_banner(&self, phase: Option<TurnPhase>, mine: bool) -> String {
         if phase == Some(TurnPhase::Sandbox) {
-            return "Practice".into();
+            return if mine {
+                "Practice".into()
+            } else {
+                "Watching".into()
+            };
         }
         if self.hud.facts.catching_up {
             return "Catching up...".into();
@@ -698,7 +710,7 @@ impl UiModel {
     }
 
     fn world_paint(&mut self, pts: &[(i32, i32)]) -> Vec<UiEffect> {
-        if !self.hud.sandbox {
+        if !self.hud.sandbox || !self.my_turn() {
             return Vec::new();
         }
         let mut cells = Vec::new();
@@ -732,7 +744,7 @@ impl UiModel {
         if let Some(r) = &h.readout {
             world = world.val(r.clone());
         }
-        v.put(ids::CANVAS_HUD_WORLD, world);
+        v.put(ids::CANVAS_HUD_WORLD, world.on(!sandbox || self.my_turn()));
         v.put(
             ids::HUD_PHASE,
             UiNode::new(Role::Hud, "Phase").val(phase_name(phase)),
@@ -1030,7 +1042,9 @@ impl UiModel {
             );
             v.put(
                 ids::TOGGLE_SANDBOX_NO_COOLDOWNS,
-                UiNode::new(Role::Toggle, "No Cooldowns").sel(h.no_cooldowns),
+                UiNode::new(Role::Toggle, "No Cooldowns")
+                    .sel(h.no_cooldowns)
+                    .on(mine),
             );
             let mat = self
                 .cat
@@ -1039,7 +1053,7 @@ impl UiModel {
                 .map_or(String::new(), |p| p.name.clone());
             v.put(
                 ids::SELECT_SANDBOX_PAINT_MAT,
-                UiNode::new(Role::Select, "Live Paint Material")
+                UiNode::new(Role::Select, "Live Paint Material").on(mine)
                     .val(mat)
                     .tip_full(
                         "Live Paint Material",
@@ -1050,11 +1064,11 @@ impl UiModel {
             );
             v.put(
                 ids::BTN_SANDBOX_SPAWN_DUMMY,
-                UiNode::new(Role::Button, "Spawn Dummy"),
+                UiNode::new(Role::Button, "Spawn Dummy").on(mine),
             );
             v.put(
                 ids::BTN_SANDBOX_RESET,
-                UiNode::new(Role::Button, "Reset Terrain"),
+                UiNode::new(Role::Button, "Reset Terrain").on(mine),
             );
             v.put(
                 ids::BTN_SANDBOX_CRAFT,
@@ -1955,6 +1969,47 @@ mod tests {
             )),
             "refresh must preserve current no_cooldowns toggle"
         );
+    }
+
+    #[test]
+    fn practice_follows_the_owned_seat_and_disables_spectator_tools() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+        m.start_sandbox();
+        let mut f = HudFacts {
+            phase: Some(TurnPhase::Sandbox),
+            active_seat: Some(SeatId(4)),
+            artificers: vec![HudArtificer {
+                id: ArtificerId(2),
+                team: TeamId(4),
+                hp: 120,
+                hover: 80,
+                stain: None,
+                danger: false,
+                name: "Reed".into(),
+                seat: Some(SeatId(4)),
+                is_local: true,
+                is_active: true,
+            }],
+            ..HudFacts::default()
+        };
+        for owned in [true, false, true] {
+            f.active_seat = owned.then_some(SeatId(4));
+            f.artificers[0].is_local = owned;
+            m.update(UiAction::HudFacts(Box::new(f.clone())));
+            assert_eq!(m.hud_seat(), f.active_seat);
+            assert_eq!(m.can_move(), owned);
+            let snap = m.view();
+            for id in [
+                ids::BTN_HUD_SPELL.at(0).unwrap(),
+                ids::BTN_SANDBOX_SPAWN_DUMMY.id(),
+                ids::TOGGLE_SANDBOX_NO_COOLDOWNS.id(),
+                ids::BTN_SANDBOX_RESET.id(),
+                ids::CANVAS_HUD_WORLD.id(),
+            ] {
+                assert_eq!(snap.nodes[&id].enabled, owned, "{id:?}");
+            }
+            assert!(snap.nodes[&ids::BTN_HUD_PAUSE.id()].enabled);
+        }
     }
 
     #[test]

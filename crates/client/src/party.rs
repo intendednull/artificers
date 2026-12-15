@@ -1098,32 +1098,34 @@ mod web {
 
     pub fn init() {
         let on_hidden = Closure::<dyn FnMut(f64) -> bool>::new(|ts: f64| {
-            super::workshop_visibility(true, ts);
-            PARTY
+            let active = PARTY
                 .try_with(|p| {
                     p.try_borrow_mut()
                         .map(|mut p| p.on_hidden(ts.max(0.0) as u64))
                         .unwrap_or(false)
                 })
-                .unwrap_or(false)
+                .unwrap_or(false);
+            super::workshop_visibility(true, ts);
+            active
         });
         let on_visible = Closure::<dyn FnMut(f64)>::new(|ts: f64| {
-            super::workshop_visibility(false, ts);
             let _ = PARTY.try_with(|p| {
                 if let Ok(mut p) = p.try_borrow_mut() {
                     p.on_visible(ts.max(0.0) as u64);
                 }
             });
+            super::workshop_visibility(false, ts);
         });
         let on_timer_tick = Closure::<dyn FnMut(f64) -> bool>::new(|ts: f64| {
-            super::workshop_visibility(party_is_hidden(), ts);
-            PARTY
+            let stop = PARTY
                 .try_with(|p| {
                     p.try_borrow_mut()
                         .map(|mut p| p.pump(ts.max(0.0) as u64))
                         .unwrap_or(true)
                 })
-                .unwrap_or(true)
+                .unwrap_or(true);
+            super::workshop_visibility(party_is_hidden(), ts);
+            stop
         });
         let on_page_hide = Closure::<dyn FnMut(f64)>::new(|ts: f64| {
             crate::hub::shared::disconnect();

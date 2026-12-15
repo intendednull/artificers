@@ -144,7 +144,9 @@ function fireHeartbeatTick() {
 
 function startHiddenHeartbeat() {
   if (dbg.worker_active) return;
-  const period = idleOverrideMs < 3000 ? Math.max(100, Math.floor(idleOverrideMs / 4)) : 1500;
+  // Open rooms run at 60 Hz during the first 30 seconds of hidden
+  // time. Fifteen ticks per wake fit the bounded catch-up slice.
+  const period = Math.min(250, Math.max(100, Math.floor(idleOverrideMs / 4)));
   workerPeriodMs = period;
 
   // Prefer a dedicated inline Blob Web Worker so background-tab rAF suspension and main-thread
