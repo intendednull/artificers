@@ -38,7 +38,7 @@ function diag(s) {
 // Run inside each isolated browser context. Keep credential comparisons in the
 // tab and return only booleans. Suppress invite and credential values even in
 // verbose CDP output. Keep no transcript of original console arguments.
-function installAudit() {
+export function installAudit() {
   let leaked = false;
   const credential = /(?:^|[^\da-f])[\da-f]{32}(?![\da-f])/i;
   const codes = /\b(?:[0-9A-HJKMNP-TV-Z]{6}|[0-9A-HJKMNP-TV-Z]{13})\b/g;
@@ -77,7 +77,7 @@ function installAudit() {
 }
 
 // Cover the on-screen invite and lobby codes before taking any optional screenshot.
-function coverCodes() {
+export function coverCodes() {
   const ui = window.__runebreak_ui.snapshot();
   // The active modal omits the underlying screen's bounds. A translucent
   // backdrop can still show its invite, so never capture a modal.
