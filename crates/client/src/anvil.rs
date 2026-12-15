@@ -29,6 +29,7 @@ pub struct AnvilTextures {
     items: [Option<Handle<Image>>; sim::SLOTS],
     equipped: Option<content::ItemLooks>,
     selected: usize,
+    presets: [Option<Handle<Image>>; ui::model::anvil::STARTER_PRESETS.len()],
     grid: Option<Handle<Image>>,
     preview: Option<Handle<Image>>,
     key: Option<(u32, [u8; ITEM_PIXEL_COUNT], CustomPalette)>,
@@ -37,6 +38,10 @@ pub struct AnvilTextures {
 impl AnvilTextures {
     pub fn item(&self, slot: usize) -> Option<&Handle<Image>> {
         self.items.get(slot)?.as_ref()
+    }
+
+    pub fn preset(&self, index: usize) -> Option<&Handle<Image>> {
+        self.presets.get(index)?.as_ref()
     }
 
     pub fn selected_item(&self) -> Option<&Handle<Image>> {
@@ -90,6 +95,21 @@ impl AnvilTextures {
         let open = snap.open_modals.iter().any(|m| m.as_str() == "modal.anvil");
         if !open {
             return created;
+        }
+        if self.presets[0].is_none()
+            && snap
+                .nodes
+                .get(&ui::ids::TAB_ANVIL_SHAPES.id())
+                .is_some_and(|n| n.selected)
+        {
+            for (handle, preset) in self
+                .presets
+                .iter_mut()
+                .zip(ui::model::anvil::STARTER_PRESETS.iter())
+            {
+                let rgba = rasterize_anvil_rgba(&preset.pixels, &Default::default(), false);
+                created |= put_image(handle, images, ITEM_WIDTH as u32, ITEM_HEIGHT as u32, rgba);
+            }
         }
         let st = model.anvil_state();
         let key = (st.rev, st.pixels, st.custom);

@@ -643,7 +643,7 @@ async function maybeShot(snap, suiteTag, i) {
   if (!shotDir) return;
   const errs = Object.keys(snap.nodes).filter((k) => k.startsWith('err.')).sort();
   const top = snap.open_modals.at(-1) ?? snap.active_screen;
-  const tabs = Object.entries(snap.nodes).filter(([k, n]) => n.role === 'Tab' && n.selected && /^tab\.(settings|wardrobe)\./.test(k)).map(([k]) => k.split('.').pop());
+  const tabs = Object.entries(snap.nodes).filter(([k, n]) => n.role === 'Tab' && n.selected && /^tab\.(settings|wardrobe|anvil)\./.test(k)).map(([k]) => k.split('.').pop());
   const key = `${top}|${errs.join(',')}|${tabs.join(',')}`;
   if (shotKeys.has(key)) return;
   shotKeys.add(key);

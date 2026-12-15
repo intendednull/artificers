@@ -7,6 +7,7 @@ file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units 
 QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **Phone Anvil** — Check all three shelves with the screen insets enabled. Paint from the bottom left pixel through the bottom right. One Undo should erase the whole stroke. Cancel must discard the draft and a saved icon should reappear on the same spell after reload.
 - **Anvil ink isolation** — Save one icon using black, then import a second using the same index for blue. The first used to turn blue. Verify both colours after reload and after changing a third icon. With seven distinct inks already used by other icons, a new eighth colour must leave the draft available to export or revise.
 - **Session-only edits** — A cold phone run on the Large preset had an unavailable browser store. The session-only notice appeared after Save. Reload correctly found no persisted map. With storage available the same export survived a reload. The title and editor entries now warn before guests rely on a save. Check denied storage separately from grid sizes.
 - **First-turn guidance** — A fixed launch angle could work in one arena and miss completely in another. Recheck the Attack card on Gallows Bridges, both low-gravity arenas and the Foundry. Never carry an angle over to a different room map just because its title matches. The aim stays manual.

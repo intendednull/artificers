@@ -521,6 +521,7 @@ const FORGE_COMPACT: ScreenLayout = ScreenLayout {
         p("btn.craft.duel", "top"),
         p("btn.craft.save_back", "top"),
         p("tab.craft.spell.", "left"),
+        p("btn.craft.paint_item", "left"),
         p("slot.craft.rune.", "left"),
         p("btn.craft.util.", "left"),
         p("meter.craft.", "left"),

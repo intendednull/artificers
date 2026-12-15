@@ -10,6 +10,7 @@ mod lobby;
 mod map_size;
 mod map_slots;
 mod pocket;
+mod touch_anvil;
 mod touch_canvas;
 pub(super) use lobby::LobbyGuide;
 
@@ -319,6 +320,7 @@ pub fn structure_key(
                     | "btn.craft.paint_item"
                     | "btn.anvil.save"
                     | "select.anvil.template"
+                    | "input.anvil.hex"
                     | "readout.lobby.opening"
                     | "badge.canvas.validator"
                     | "readout.canvas.dimensions"
@@ -509,6 +511,11 @@ pub fn value_text(id: &QaId, n: &UiNode) -> String {
         "select.sandbox.paint_mat" | "select.craft.mat_param" => {
             ui::keywords::material_display(&v).to_owned()
         }
+        "badge.anvil.validator" => v
+            .strip_prefix("pass · ")
+            .or_else(|| v.strip_prefix("fail: "))
+            .unwrap_or(&v)
+            .to_owned(),
         "badge.title.profile_preview" => compact_profile(&v),
         "hud.timer.turn" => compact_timer(&v),
         "hud.round.counter" => compact_round(&v),
@@ -2544,6 +2551,28 @@ fn spawn_forge_left_compact(
         .with_children(|grid| {
             for (_, id, n) in books {
                 spawn_forge_compact_book_tab(grid, ctx, id, n, live);
+            }
+            if let Some((_, id, n)) = items
+                .iter()
+                .find(|(_, id, _)| **id == ui::ids::BTN_CRAFT_PAINT_ITEM.id())
+            {
+                let hidden = n.value.as_deref() == Some("Newer art hidden");
+                let label = if hidden {
+                    "Newer art hidden"
+                } else {
+                    "Paint icon"
+                };
+                grid.spawn(pocket::line()).with_children(|row| {
+                    pocket::button(
+                        row,
+                        ctx,
+                        id,
+                        n,
+                        live,
+                        label,
+                        ctx.anvil_textures.selected_item(),
+                    );
+                });
             }
         });
 
@@ -4937,6 +4966,10 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
         LAYER_MODAL,
     ))
     .with_children(|scrim| {
+        if compact && modal == &ui::ids::MODAL_ANVIL.id() {
+            touch_anvil::render(scrim, ctx, snap);
+            return;
+        }
         if modal == &ui::ids::MODAL_CANVAS_SIZE.id() {
             map_size::render(scrim, ctx, snap);
             return;

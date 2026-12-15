@@ -298,6 +298,7 @@ The [seven-spell workshop](rune-redesign.md) puts starter and custom books on th
 | `tab.craft.utility` | Tab | `Q` | Opens the 5-option **Swift Utility** selector (`btn.craft.util.<name>`) | — |
 | `btn.craft.clear_spell` | Button | — | **Clear spell** removes every rune on the current rail. **Undo clear** restores the cleared spell and any custom book overwritten by a preset copy | Undo stays available on that tab until the next edit or exit. Disabled on an empty rail without undo |
 | `btn.craft.paint_item` | Button | — | Opens the selected spell’s 16×16 icon in the Anvil | A book has seven custom inks. Saving remaps an ink if another icon needs its original colour. |
+| `tab.anvil.palette`, `tab.anvil.inks`, `tab.anvil.shapes` | Tabs | Touch | Colours, Custom and Shapes in the landscape Anvil | The 16×16 grid, previews and tool controls stay visible. |
 | `btn.anvil.export` | Button | — | Copies one icon through the share panel | Its `rbi1.` code includes only the custom colours used on this icon. Export remains available if all seven book inks are taken. |
 | `slot.craft.rune.<0..4>` | Drag/Click Slot | — | Click to select, click again to remove, drag to reorder. Shows the rune glyph and name with any bound material | Unpaired runes show **Idle** and add zero weight |
 | `filter.craft.category.<cat>` | Filter Tabs | — | `all` / `delivery` / `modifier` / `fork` / `trigger` / `ultimate` | Fork groups every fan. Apex includes high-energy runes of every role. |

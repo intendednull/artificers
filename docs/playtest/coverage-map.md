@@ -9,6 +9,7 @@ Owner: PM; every QA unit updates it in its report commit. State as of main `34a8
 
 | Area | Covered by | Notes |
 | :--- | :--- | :--- |
+| Anvil on a phone | Suite Z, touch shelf and grid layout tests | 24 curated colours, seven book inks, five presets, template select, hex editing, mirrored strokes, edge cells, Undo and Redo, sharing, staging, saving and Cancel. Switch layouts without changing the draft. |
 | Anvil ink isolation | `every_pair_of_usage_masks_preserves_exact_colours_or_refuses_overflow`, `importing_an_icon_keeps_other_inks_including_black_after_reload`, future-art and full-palette tests | All 16,384 pairs of palette masks. Hidden artwork keeps its indices and RGB. Item codes include only the inks their pixels use. |
 | Browser session warning | Profile model tests and `--profile` | A refused store advertises temporary mode before the first edit. Title and all three workshop entry points are checked. On a successful reload the badge clears and the last good copy is intact. |
 | Arena-specific first shot | [Guide audit](opening-guides.md), `opening_study --lobby`, `opening_tips` and `duel_angles_require_the_shipped_layout_and_its_physics` | Eleven maps × four real books, altered gravity, non-duel, look-alike map and independent test seeds. |

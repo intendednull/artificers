@@ -159,6 +159,13 @@ struct ActiveAnvilStroke {
     undo_pushed: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shelf {
+    Palette,
+    Inks,
+    Shapes,
+}
+
 /// State of the 16×16 Anvil Item Painter modal.
 #[derive(Clone, Debug)]
 pub struct AnvilState {
@@ -179,6 +186,7 @@ pub struct AnvilState {
     undo: Vec<AnvilSnapshot>,
     redo: Vec<AnvilSnapshot>,
     active_stroke: Option<ActiveAnvilStroke>,
+    shelf: Shelf,
 }
 
 impl Default for AnvilState {
@@ -201,6 +209,7 @@ impl Default for AnvilState {
             undo: Vec::new(),
             redo: Vec::new(),
             active_stroke: None,
+            shelf: Shelf::Palette,
         }
     }
 }
@@ -244,6 +253,7 @@ impl AnvilState {
             undo: Vec::new(),
             redo: Vec::new(),
             active_stroke: None,
+            shelf: Shelf::Palette,
         }
     }
 
@@ -966,11 +976,8 @@ impl UiModel {
                 .is_some_and(|mask| mask & (1 << slot) != 0)
     }
 
-    /// Entry button on Desktop `screen.spellcraft` (`btn.craft.paint_item`).
+    /// Entry button on `screen.spellcraft` (`btn.craft.paint_item`).
     pub(super) fn view_anvil_entry(&self, v: &mut View) {
-        if self.layout != crate::LayoutMode::Desktop {
-            return;
-        }
         let slot = self.forge.spell.min((sim::SLOTS - 1) as u8);
         let looks = self.looks_for_book(self.forge.sel);
         let look = &looks.items[usize::from(slot)];
@@ -1092,6 +1099,9 @@ impl UiModel {
             return Vec::new();
         }
         match s {
+            "tab.anvil.palette" => self.anvil.shelf = Shelf::Palette,
+            "tab.anvil.inks" => self.anvil.shelf = Shelf::Inks,
+            "tab.anvil.shapes" => self.anvil.shelf = Shelf::Shapes,
             "tool.anvil.pencil" => self.anvil.tool = AnvilTool::Pencil,
             "tool.anvil.eraser" => self.anvil.tool = AnvilTool::Eraser,
             "tool.anvil.fill" => self.anvil.tool = AnvilTool::Fill,
@@ -1335,8 +1345,10 @@ impl UiModel {
                 Role::Badge,
                 if full {
                     "7 inks per book"
+                } else if valid {
+                    "Icon ready"
                 } else {
-                    "Icon Check"
+                    "Keep painting"
                 },
             )
             .val(if full {
@@ -1366,6 +1378,28 @@ impl UiModel {
         );
         v.put(ids::BTN_ANVIL_IMPORT, UiNode::new(Role::Button, "Import"));
         v.put(ids::BTN_ANVIL_CANCEL, UiNode::new(Role::Button, "Cancel"));
+        if self.layout == crate::LayoutMode::CompactTouch {
+            for (id, label, pane) in [
+                (ids::TAB_ANVIL_PALETTE, "Colours", Shelf::Palette),
+                (ids::TAB_ANVIL_INKS, "Custom", Shelf::Inks),
+                (ids::TAB_ANVIL_SHAPES, "Shapes", Shelf::Shapes),
+            ] {
+                v.put(id, UiNode::new(Role::Tab, label).sel(a.shelf == pane));
+            }
+            v.nodes.retain(|id, _| {
+                let key = id.as_str();
+                if key.starts_with("palette.anvil.color.") {
+                    return a.shelf == Shelf::Palette;
+                }
+                if key.starts_with("palette.anvil.custom.") || key == "input.anvil.hex" {
+                    return a.shelf == Shelf::Inks;
+                }
+                if key.starts_with("list.anvil.preset.") || key == "select.anvil.template" {
+                    return a.shelf == Shelf::Shapes;
+                }
+                true
+            });
+        }
         v.put(
             ids::BTN_ANVIL_SAVE,
             UiNode::new(
@@ -1734,6 +1768,49 @@ mod tests {
         );
         sh.act(UiAction::Click(ids::BTN_ANVIL_SAVE.id()));
         assert!(!sh.model.newer_icon(BookSel::Custom(0), 1));
+    }
+
+    #[test]
+    fn touch_shelves_and_layout_switch_keep_draft_only_until_save() {
+        let mut sh = HeadlessShell::stub();
+        sh.set_layout(LayoutMode::CompactTouch);
+        sh.act(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        sh.act(UiAction::Click(ids::BTN_CRAFT_PAINT_ITEM.id()));
+        sh.act(UiAction::Click(ids::TAB_ANVIL_SHAPES.id()));
+        sh.act(UiAction::Click(
+            ids::LIST_ANVIL_PRESET.named("acid_flask").unwrap(),
+        ));
+        sh.act(UiAction::Click(ids::TAB_ANVIL_INKS.id()));
+        sh.act(UiAction::Type {
+            id: ids::INPUT_ANVIL_HEX.id(),
+            text: "#164FC8".into(),
+        });
+        sh.act(UiAction::Canvas {
+            id: ids::CANVAS_ANVIL_GRID.id(),
+            op: CanvasOp::ClickAt { x: 15, y: 0 },
+        });
+        let before = sh.model.anvil.snapshot();
+        sh.set_layout(LayoutMode::Desktop);
+        assert!(
+            sh.snapshot()
+                .nodes
+                .contains_key(&ids::SELECT_ANVIL_TEMPLATE.id())
+        );
+        assert!(!sh.snapshot().nodes.contains_key(&ids::TAB_ANVIL_INKS.id()));
+        sh.set_layout(LayoutMode::CompactTouch);
+        assert!(sh.snapshot().nodes[&ids::TAB_ANVIL_INKS.id()].selected);
+        assert!(
+            !sh.snapshot()
+                .nodes
+                .contains_key(&ids::SELECT_ANVIL_TEMPLATE.id())
+        );
+        assert_eq!(before, sh.model.anvil.snapshot());
+        sh.act(UiAction::Click(ids::BTN_ANVIL_CANCEL.id()));
+        assert!(sh.model.custom_item_looks()[0].is_default());
+        assert!(!sh.storage.0.contains_key("looks.0"));
+        sh.act(UiAction::Click(ids::BTN_CRAFT_PAINT_ITEM.id()));
+        assert!(sh.snapshot().nodes[&ids::TAB_ANVIL_PALETTE.id()].selected);
+        assert!(!sh.model.anvil.can_undo());
     }
 
     #[test]

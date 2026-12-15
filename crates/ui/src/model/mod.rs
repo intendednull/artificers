@@ -1747,6 +1747,9 @@ impl UiModel {
                     Modal::Anvil if matches!(self.anvil.book_sel, forge::BookSel::Preset(_)) => {
                         "Preset art · Export the book to keep this icon"
                     }
+                    Modal::Anvil if self.layout == crate::LayoutMode::CompactTouch => {
+                        "Item Anvil · 16×16"
+                    }
                     Modal::ImportCode if self.importing_replay() => "Replays",
                     Modal::ShareCode if self.share.starts_with("rbrp1.") => "Export Replay",
                     _ => modal_label(m),
