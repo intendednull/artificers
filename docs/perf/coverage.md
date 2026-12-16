@@ -114,6 +114,7 @@ benchmarks (correctness is covered by CA fixtures and golden replays).
 | Browser client frame breakdown outside the sim (V8 profile + trace + rAF/GL + renderer main CPU) | `scripts/perf-frame.mjs` on title/spellcraft/match/trial/chaos/bench-storm/bench-starter (`docs/perf/breakdown-client.md`); `bench_scene` isolates one bench map | M (SwiftShader CPU deltas) |
 | UI layout, input, screens, visual parity | `scripts/ui-walk.mjs`, `cargo nextest -p client`, UI suites | G |
 | Audio synthesis/cache/music streaming | client tests, browser audio-cache script; not in timing benchmarks | G/— |
+| Release WASM size / cold-load timeline | `scripts/check-wasm-size.sh`, `scripts/perf-load.mjs` (unthrottled + `--throttle-kbps`; fresh context, `.br` serving); `docs/perf/2026-12-16-phase6.md` | M |
 
 ## 9. Known remaining gaps / next scenarios
 

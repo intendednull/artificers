@@ -102,8 +102,8 @@
     <!-- wasm-opt runs in release builds only. Rust's wasm32 target emits these features by
          default; binaryen must be told, or it rejects the module. -->
     <link data-trunk rel="rust" href="../crates/client/Cargo.toml" data-bin="client"
-          data-wasm-opt="s"
-          data-wasm-opt-params="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-reference-types --enable-multivalue --enable-mutable-globals" />
+          data-wasm-opt="z"
+          data-wasm-opt-params="--converge --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-reference-types --enable-multivalue --enable-mutable-globals" />
     <link data-trunk rel="copy-dir" href="music" />
     <link data-trunk rel="copy-dir" href="feedback" />
     <link data-trunk rel="copy-file" href="../content/fonts/PixelifySans-Variable.ttf" />

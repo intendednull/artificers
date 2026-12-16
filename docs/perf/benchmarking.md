@@ -252,6 +252,21 @@ nix develop --command node scripts/perf-frame.mjs --dist dist \
 under SwiftShader. `scripts/perf-chaos.mjs` and the F9 inspector remain the manual
 chaos/real-device tools (`node scripts/perf-summary.mjs *.json` for collected F9 reports).
 
+Cold-load timeline and WASM size: `scripts/perf-load.mjs` measures fresh-context download,
+`WebAssembly.instantiateStreaming` duration, first rAF and title-ready time (serves `.br` siblings
+when present; `--throttle-kbps 10000` emulates a link):
+
+```sh
+nix develop --command node scripts/perf-load.mjs --dist dist --runs 5 --out tests/out/load.json
+nix develop --command node scripts/perf-load.mjs --dist dist --runs 3 --throttle-kbps 10000 --out tests/out/load-10m.json
+```
+
+Release size gate: `trunk build --release --cargo-profile web && scripts/check-wasm-size.sh
+dist/*.wasm` (budget 5.5 MB brotli; operator decision 2026-12-16: keep sim opt-level 3, never
+trade runtime speed for bytes, raise budget with a PR note if a speed win needs it). Size/load
+history and hash-changing sim backlog: `docs/perf/2026-12-16-phase6.md`,
+`docs/perf/backlog.md`.
+
 ## 6. Optimization loop (what to do for each change)
 
 1. **Pick a workload and a hypothesis.** Use the scenario table; profile before guessing.

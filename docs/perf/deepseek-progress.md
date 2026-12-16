@@ -83,6 +83,21 @@ Branch: `perf/deepseek-sim` (PR #2, not merged). Last updated 2026-12-15.
    (6,367 B headroom). Full CI + ui-walk green (P0B transient flake passed on targeted rerun);
    nextest ui+client 461 passed. Next: commit/push/PR #2 update, teardown Fly, final report.
 
+## Phase 6 — in progress (WASM size/load)
+1. Baseline release (b44f1f9, Sprite): raw 29,896,197 B, brotli 5,492,293 B (7,707 B headroom).
+   Sections final: code 22.49 MB (86.7%), data 3.15 MB (12.2%), elem 192 KB; embedded assets
+   ~310 KB raw (fonts 198 KB, RON 78 KB, PNG 35 KB); `twiggy` top items in phase6 doc.
+2. Kept: removed unused Bevy `ui_picking` (−127,696 B brotli local; release UI walk green, Mob-3
+   parley panic did not reproduce with profile.web opt s); wasm-opt `-Oz --converge` (−18,759 B
+   brotli / −2.79 MB raw local). Final Sprite: raw 25,935,589 B, brotli 5,349,646 B, headroom
+   150,354 B. Cold-load `perf-load.mjs`: unthrottled ready 1089→1098 ms (noise), compile/instantiate
+   133.7→134.6 ms, first frame 512→499 ms; 10 Mbps ready 7009→6898 ms, wasm_ci 5903.7→5817.5 ms,
+   first frame 6410→6307 ms.
+3. Operator decisions: keep sim opt-level 3 (150 KB headroom comfortable, ~50 KB cost; no budget
+   raise needed); hash-changing sim candidates documented in `docs/perf/backlog.md`, not
+   implemented. Release UI walk all green on Sprite; full CI (`scripts/ci.sh`) all green on
+   final code on Fly Sprite. Next: commit/push/PR #2, backlog link, teardown, final report.
+
 ## Current tooling notes / gotchas
 - Fly: `--json` must come before `--` on `compute exec`; long shell loops work via `compute exec`
   or a pushed script, not raw `compute run` commands.
