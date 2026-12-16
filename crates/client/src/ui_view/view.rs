@@ -1390,7 +1390,7 @@ fn configure_compact_region(screen: &str, region: &str, rnode: &mut Node) -> boo
             rnode.left = Val::Auto;
             rnode.right = Val::Px(6.0);
             rnode.top = Val::Px(56.0);
-            rnode.width = Val::Px(224.0);
+            rnode.width = Val::Px(PRACTICE_TOOLS_WIDTH);
             rnode.height = Val::Auto;
             rnode.padding = UiRect::all(Val::Px(5.0));
             rnode.row_gap = Val::Px(4.0);
@@ -3361,6 +3361,9 @@ fn spawn_hud_actions_compact(
         });
     }
 }
+
+/// Used by the default phone framing to keep the reservoir tappable.
+pub(crate) const PRACTICE_TOOLS_WIDTH: f32 = 184.0;
 
 /// CompactTouch Trial Lab sandbox bar: fits above bottom-right `Pass`/`Swift` with zero overlap.
 fn spawn_hud_sandbox_compact(

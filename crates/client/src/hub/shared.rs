@@ -1,6 +1,6 @@
 //! Render a confirmed party world through the same dirty-rectangle mirror as
 //! a match. While the party agrees on a room, the local Lab still works.
-use super::{DUMMY, Lab, core};
+use super::{Lab, core};
 use crate::game::SimClock;
 use crate::hub_session::{HubConfig, HubLoadout};
 use crate::input::LocalInput;
@@ -55,7 +55,10 @@ impl Lab {
                     return false;
                 }
                 let on_floor = model.screen() == Screen::Title;
-                let movement = on_floor && !model.feedback_active() && model.modals().is_empty() && model.pending().is_none();
+                let movement = on_floor
+                    && !model.feedback_active()
+                    && model.modals().is_empty()
+                    && model.pending().is_none();
                 let feet = self
                     .state
                     .feet
@@ -70,7 +73,7 @@ impl Lab {
                             skin: core.shell.storage.skin.get(),
                         },
                         spawn_at: feet,
-                        dummy_at: Some(DUMMY),
+                        dummy_at: None,
                         no_cooldowns: true,
                     })
                 });
@@ -90,7 +93,7 @@ impl Lab {
                     }
                 }
                 let was_active = live.active() && self.shared;
-                let human = (movement && was_active).then(|| input.take_tick_input());
+                let human = (movement && was_active).then(|| Lab::walking(input.take_tick_input()));
                 live.step(human);
                 self.state.connection = live.state();
                 if !live.active() {
@@ -147,20 +150,6 @@ impl Lab {
                     view.sync(sim, local, repaint);
                     if let Some(turn) = &mut view.turn {
                         workshop::local_turn(turn, &view.artificers, local);
-                    }
-                }
-                // The Lab supplies a permanent target, unlike the hand-
-                // placed dummies in Practice. A failed request is bounded
-                // to one retry per 90 ticks and never steals a player cast.
-                if changed || !world.can_restore_target()
-                    || matches!(source,WorldSource::Match(v) if v.artificers.iter().any(|a|a.seat.is_none() && a.alive))
-                {
-                    self.shared_dummy_at=None;
-                } else if let Some(now) = world.live_tick() {
-                    let due = self.shared_dummy_at.get_or_insert(now.saturating_add(90));
-                    if now >= *due {
-                        world.queue_act(sim::Act::Sandbox(sim::SandboxOp::SpawnDummy{x:DUMMY.0,y:DUMMY.1}));
-                        *due=now.saturating_add(90);
                     }
                 }
                 let records = live.records();

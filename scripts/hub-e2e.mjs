@@ -83,10 +83,11 @@ export async function runHubWalk({
       await sleep(24);
     }
   }
+  let lastHit;
   async function screen(id, modal) {
     await synced();
     const s = await ui('snapshot');
-    assert.equal(s.active_screen, id, 'Wrong screen');
+    assert.equal(s.active_screen, id, 'Wrong screen after ' + lastHit);
     assert.deepEqual(s.open_modals, modal ? [modal] : [], 'Unexpected overlay');
     if (id === HOME && !modal) {
       assertLabHome(s);
@@ -115,8 +116,18 @@ export async function runHubWalk({
     return n.bounds;
   }
   async function hit(id, dx = 0, dy = 0) {
+    lastHit = id;
     const p = center(bounds(await ui('snapshot'), id));
-    await click({ x: p.x + dx, y: p.y + dy });
+    const point = { x: p.x + dx, y: p.y + dy };
+    if (!mobile) return click(point);
+    // On a busy phone waiting for a layout round-trip while the finger
+    // is down can turn a tap into a 350 ms tooltip hold. Dispatch the
+    // release on the next frame, then wait for the resulting layout.
+    const finger = { id: nextFinger(), ...point };
+    await touchDispatch('touchStart', [finger]);
+    await evaluate('new Promise(done => requestAnimationFrame(() => done(true)))');
+    await touchDispatch('touchEnd', [finger]);
+    await synced();
   }
   async function closeStation([name, , target, close]) {
     const s = await screen(target, name === 'simulator' ? SIMULATOR : undefined);
@@ -199,7 +210,7 @@ export async function runHubWalk({
     console.log('hub: held desktop cast in ' + where + ' at power ' + shot.power);
   }
 
-  const boot = await until(view, v => ready(v) && v.hub.dummy_alive, 'Lab and live dummy on boot');
+  const boot = await until(view, v => ready(v) && !v.hub.dummy_alive, 'quiet Lab on boot');
   assert.equal(boot.manual_clock, false, 'The guest clock must run unattended');
   assert.equal(boot.layout, mobile ? 'compact_touch' : 'desktop');
   if (mobile) assert.deepEqual(boot.safe_area, safeArea, 'Unexpected phone safe area');
@@ -258,7 +269,7 @@ export async function runHubWalk({
     });
     assert(!(await view()).joystick, 'Joystick stayed held after touchEnd');
   } else {
-    // Number keys select Lab spells. W must hover without opening World Canvas.
+    // Number keys must be harmless. W still hovers without opening World Canvas.
     await press('Digit7');
     await press('Digit1');
     await hold('KeyW', h => h.player_pos[1] < spawnY - 2, 'upward motion on W');
@@ -278,18 +289,40 @@ export async function runHubWalk({
   const aim = { x: W * 0.73, y: H * 0.33 };
   if (mobile) await drag(aim, { x: aim.x - 64, y: aim.y + 24 });
   else await click(aim);
-  const cast = await until(view, v => ready(v) && v.hub.casts > moved.hub.casts, 'live Lab cast');
+  await press('KeyQ');
+  const quiet = await until(view, v => ready(v) && v.frame >= moved.frame + 6, 'Lab after cast attempt');
+  assert.equal(quiet.hub.casts, 0, 'Workshop cast reached the world');
   await press('Escape');
   await screen(HOME, MENU);
   await hit('btn.hub.back');
   await home();
   await options();
   await hit('btn.hub.reset_lab');
-  await until(view, v => ready(v) && v.hub.resets > cast.hub.resets && v.hub.dummy_alive
+  await until(view, v => ready(v) && v.hub.resets > quiet.hub.resets && !v.hub.dummy_alive
     && v.hub.nearest_station === 'simulator' && !v.hub.moved_from_spawn
-    && v.hub.player_pos[0] === spawnX, 'Reset Lab to restore the guest and dummy');
+    && v.hub.player_pos[0] === spawnX, 'Reset Lab to restore the guest');
   await home();
-  console.log('hub: movement, casting and reset');
+  console.log('hub: workshop movement, suppressed casts and reset');
+
+  const across = async (dir, reached) => {
+    if (mobile) {
+      const x = safeArea.left + (W - safeArea.left - safeArea.right) * 0.22;
+      const y = safeArea.top + (H - safeArea.top - safeArea.bottom) * 0.50;
+      return drag({ x, y }, { x: x + dir * 49, y }, reached);
+    }
+    const key = dir > 0 ? 'KeyD' : 'KeyA';
+    await keyEvent('keyDown', key);
+    try { await reached(); } finally { await keyEvent('keyUp', key); }
+  };
+  await across(1, () => until(game, g => g?.running && g.sandbox && g.player_alive, 'walk east to the Sluice', 30000));
+  await until(view, v => v.hub.sluice_drawn && !v.hub.active, 'dry artwork with live materials');
+  await screen('screen.match_hud');
+  const water = await game();
+  assert.equal(water.cast_seq, 0, 'entering Practice caused a cast');
+  assert(water.sluice_water > 2000 && water.sluice_sand > 1600, 'Expected real cells in both basins');
+  await across(-1, () => until(view, ready, 'walk west to the Lab', 20000));
+  await home();
+  console.log('hub: east and west crossings, real water and sand, no cast leakage');
 
   await hit('station.hub.simulator');
   await screen(HOME, SIMULATOR);

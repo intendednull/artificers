@@ -212,6 +212,13 @@ pub fn add_platform_plugins(app: &mut App, cfg: &Config) {
             }),
             ..default()
         });
+        // The browser serves finished assets. Probing for sidecar metadata
+        // would add a failing request on every visit to the Lab.
+        #[cfg(target_arch = "wasm32")]
+        let plugins = plugins.set(AssetPlugin {
+            meta_check: bevy::asset::AssetMetaCheck::Never,
+            ..default()
+        });
         // Speaker safety (native-spec §3.1): `DefaultPlugins` must never open an audio device
         // implicitly; `audio::AudioPlugin` adds `bevy::audio::AudioPlugin` only outside silent mode.
         #[cfg(not(target_arch = "wasm32"))]
@@ -522,6 +529,25 @@ fn drive_camera(
         rig.last_phase = phase;
     }
 
+    // The phone dock used to hide the whole sand bed while the tools
+    // covered the pool. Frame the static room at fit, leaving manual
+    // zoom, combat cameras and the player’s aim alone.
+    if rig.zoom == 1.0
+        && ui_present
+        && crate::play::in_practice()
+        && let Some(safe) = crate::ui_view::core::with(|c| {
+            (c.shell.model.layout() == ui::LayoutMode::CompactTouch).then_some(c.safe_area)
+        })
+    {
+        let (centre, scale) = practice_fit(view, safe);
+        rig.center = centre;
+        rig.vel = Vec2::ZERO;
+        rig.ppc = scale;
+        rig.last_phase = actors.turn.map(|t| t.phase);
+        rig.last_active = actors.active().map(|a| a.id);
+        return;
+    }
+
     // Pixels per cell: fit the whole arena (plus border) at 1×, then zoom.
     let fit = (view.x / (gw + 2.0)).min(view.y / (gh + 2.0));
     let mut ppc = fit * rig.zoom;
@@ -579,6 +605,26 @@ fn drive_camera(
     if cfg.int_scale {
         rig.center = (rig.center * ppc).round() / ppc;
     }
+}
+
+/// Keep both basins clear of the tools at right and the charge strip
+/// above the dock. The last 36 rows are decorative foundation stone.
+fn practice_fit(view: Vec2, safe: crate::shell::SafeAreaInsets) -> (Vec2, f32) {
+    let left = safe.left + 4.0;
+    let right = view.x - safe.right - crate::ui_view::view::PRACTICE_TOOLS_WIDTH - 10.0;
+    let bottom = view.y - safe.bottom - 92.0;
+    let h = 252.0;
+    let fit = ((right - left) / crate::hub::WIDTH)
+        .min((bottom - safe.top) / h)
+        .max(0.25);
+    let scale = if (1.0..1.10).contains(&fit) { 1.0 } else { fit };
+    let centre_x = (left + right) * 0.5;
+    let top = safe.top + (bottom - safe.top - h * scale) * 0.5;
+    let shift = Vec2::new(
+        view.x * 0.5 - centre_x,
+        top + crate::hub::HEIGHT * 0.5 * scale - view.y * 0.5,
+    );
+    (shift.round() / scale, scale)
 }
 
 /// Applies one frame of two-finger pinch-zoom and midpoint pan to [`CameraRig`] (mobile spec §3.4).
@@ -692,6 +738,38 @@ fn place_world(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn practice_pool_and_sand_are_clear_of_phone_tools_and_hit_test_at_the_same_cells() {
+        for (w, h) in [(800., 360.), (844., 390.), (960., 412.)] {
+            let view = Vec2::new(w, h);
+            let safe = crate::shell::SafeAreaInsets {
+                left: 44.,
+                right: 44.,
+                top: 0.,
+                bottom: 16.,
+            };
+            let (center, ppc) = practice_fit(view, safe);
+            let rig = rig(center, ppc, view);
+            for cell in [
+                IVec2::new(452, 170),
+                IVec2::new(490, 192),
+                IVec2::new(218, 236),
+                IVec2::new(192, 251),
+                IVec2::new(59, 171),
+            ] {
+                let delta = cell_to_world(cell.as_vec2() + Vec2::splat(0.5), (512, 288)) - center;
+                let screen = view * 0.5 + Vec2::new(delta.x, -delta.y) * ppc;
+                assert!(
+                    screen.x > safe.left
+                        && screen.x
+                            < w - safe.right - crate::ui_view::view::PRACTICE_TOOLS_WIDTH - 6.
+                );
+                assert!(screen.y < h - safe.bottom - 89.);
+                assert_eq!(rig.screen_to_cell(screen, (512, 288)), Some(cell));
+            }
+        }
+    }
 
     fn rig(center: Vec2, ppc: f32, view: Vec2) -> CameraRig {
         CameraRig {

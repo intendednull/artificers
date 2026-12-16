@@ -464,6 +464,11 @@ pub fn match_running() -> bool {
     with_net(|n| n.m.as_ref().is_some_and(|m| !m.over_sent)).unwrap_or(false)
 }
 
+/// Active sandbox, including the time spent in a Practice editor.
+pub(crate) fn in_practice() -> bool {
+    with_net(|n| n.sandbox.is_some()).unwrap_or(false)
+}
+
 /// Whether Sudden Death is currently active in the running match (for persistent HUD alerts).
 pub fn sudden_death_active() -> bool {
     with_net(|n| n.sandbox.is_none() && n.sim().is_some_and(|s| s.turn().sudden_death))
@@ -1084,21 +1089,10 @@ impl Net {
     /// with cooldowns OFF by default, instant respawn on death, and an initial target dummy.
     fn open_sandbox(start: &sim::MatchStart, blobs: &[Vec<u8>]) -> Result<Net, String> {
         let tables = real_catalog().tables.clone();
-        let level_blob = level_table()
-            .iter()
-            .find(|(doc_hash, _)| *doc_hash == start.level)
-            .map(|(_, b)| b.as_slice())
-            .or_else(|| {
-                blobs
-                    .iter()
-                    .find(|b| {
-                        BlobHash::of(b) == start.level && content::LevelData::from_blob(b).is_ok()
-                    })
-                    .map(Vec::as_slice)
-            })
-            .or_else(|| level_table().first().map(|(_, b)| b.as_slice()))
-            .ok_or_else(|| "no built-in arena for Trial Lab".to_owned())?;
-        let level_hash = BlobHash::of(level_blob);
+        let level_blob = crate::hub::sluice::level()
+            .to_blob()
+            .map_err(|e| format!("Practice level: {e:?}"))?;
+        let level_hash = BlobHash::of(&level_blob);
         let mut resolved_start = start.clone();
         resolved_start.config.mode = MatchMode::Sandbox;
         resolved_start.level = level_hash;
@@ -1112,7 +1106,7 @@ impl Net {
             });
         }
         let mut map = content::Blobs::new();
-        map.insert(level_hash, level_blob.to_vec());
+        map.insert(level_hash, level_blob);
         for b in blobs {
             map.insert(BlobHash::of(b), b.clone());
         }
@@ -2582,6 +2576,8 @@ impl Net {
             "sandbox": self.sandbox.is_some(),
             "no_cooldowns": self.sandbox.as_ref().map(|s| s.no_cooldowns),
             "paint_ops": self.sandbox.as_ref().map(|s| s.paint_ops),
+            "sluice_water": self.sandbox.as_ref().map(|s| s.live_sim().cells().iter().filter(|c| c.mat == sim::MatId(15)).count()),
+            "sluice_sand": self.sandbox.as_ref().map(|s| s.live_sim().cells().iter().filter(|c| c.mat == sim::MatId(9)).count()),
             "paint_mat_cells": self.sandbox.as_ref().map(|s| {
                 s.live_sim().cells().iter().filter(|c| c.mat == s.paint_mat).count()
             }),

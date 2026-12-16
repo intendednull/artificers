@@ -517,12 +517,6 @@ impl HubSession {
         }
     }
 
-    /// One designated room member can restore the Lab target. Never
-    /// create targets in the background for a guest still catching up.
-    pub(crate) fn can_restore_target(&self) -> bool {
-        self.session.is_admin() && self.local_seat().is_some() && !self.hidden
-    }
-
     pub fn reset(&mut self) -> bool {
         !self.hidden && self.local_seat().is_some() && self.session.reset_epoch().is_ok()
     }

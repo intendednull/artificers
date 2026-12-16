@@ -261,7 +261,7 @@ impl Default for LocalInput {
 }
 
 impl LocalInput {
-    fn cancel_for_feedback(&mut self) {
+    fn cancel_actions(&mut self) {
         self.charging = None;
         self.slingshot_power = None;
         self.buttons = 0;
@@ -338,7 +338,7 @@ pub(crate) fn read_input(
     _main: bevy::ecs::system::NonSendMarker,
 ) {
     if gate.feedback_captured {
-        input.cancel_for_feedback();
+        input.cancel_actions();
         return;
     }
     // When running without `UiViewPlugin` (`--headless` / `--bench`), keep `Pointer::mouse` synced.
@@ -389,7 +389,7 @@ pub(crate) fn read_input(
             // When `UiViewPlugin` is present, `ui_view::input` already routes spell selection and
             // Swift keys through `UiModel::hud_key` / `hud_mouse` in `PreUpdate`; avoid double-firing
             // Swift or overriding a disabled cooling slot here.
-            if !ui_present || in_lab {
+            if !ui_present && !in_lab {
                 for i in 0..sim::SLOTS as u8 {
                     if let Some(act) = KeyAction::for_spell_slot(i)
                         && action_just_pressed(binds, act, &keys, &mouse)
@@ -418,6 +418,16 @@ pub(crate) fn read_input(
         0
     };
     b = combine_held_buttons(b, model_held | pointer.joystick_buttons());
+
+    if in_lab {
+        // The workshop accepts movement only. Consume any charge or release
+        // here, before it can survive the crossing into the range.
+        input.cancel_actions();
+        pointer.abort_slingshot();
+        let _ = pointer.take_slingshot_release();
+        input.buttons = b & !buttons::CHARGE;
+        return;
+    }
 
     // Freehand Terrain Paint owns drag/release while a ready Paint spell is selected.
     let paint_mode = paint.as_ref().is_some_and(|p| p.paint_mode);
@@ -588,7 +598,7 @@ mod tests {
             pending: Some(Act::Cast { slot: 2, power: 90 }),
             ..Default::default()
         };
-        input.cancel_for_feedback();
+        input.cancel_actions();
         assert_eq!((input.buttons, input.wand, input.aim), (0, 2, 145));
         assert_eq!((input.charging, input.slingshot_power), (None, None));
         assert!(input.pending_take().is_none());

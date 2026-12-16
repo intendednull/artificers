@@ -9,8 +9,9 @@ the suggested guest name. Returning players with a name go straight into the Lab
 
 Build on the current game and its editors. Reuse the station coordinates and interaction
 ideas from the earlier local Lab prototype. Keep the level separate from the match map
-catalogue. Give it six legal spawn points, a solid floor, four animated stations and a dummy
-in a sand basin. Local play starts without a network request.
+catalogue. Give it six legal spawn points, a solid floor, four animated stations and an eastern
+exit. The live target, water and sand belong to the Sleeping Sluice. Local play
+uses the game assets without joining a service.
 
 | Where | What opens |
 | --- | --- |
@@ -45,7 +46,7 @@ Six people can occupy bodies at once. Additional party members can watch until a
 
 ## 3. Step into Practice and come back
 
-Practice is inside the Simulator. Party members can enter and leave independently,
+Walking east or choosing Practice in the Simulator enters the Sleeping Sluice. Party members can enter and leave independently,
 without a ready check. Editing in Practice steps your character out and brings it back
 at a safe spot. Reset, dummy, material paint and cooldown controls use the existing
 sandbox. A real match has its own setup, and returning from it takes the player home.

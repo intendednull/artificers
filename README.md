@@ -5,7 +5,15 @@ on fire, or tunnel through the floor to escape your own chain reaction.
 
 Choose a display name or keep the guest name, then enter the Artificer Lab.
 Follow the tree’s glowing sap to the **Runic Simulator** for **Quick Duel** or Practice.
-You can also create a room or join friends. **Lab options** lives inside the Simulator.
+You can also create a room or join friends.
+
+The workshop is a quiet space. **Walk right past the World Table** to enter the
+Sleeping Sluice, or choose Practice in the Simulator. Try a spell on the brass
+target, disturb the sand or freeze the pool below the wheel. Reset Arena brings
+back the first pour of water. Walk left through the entrance or use Return to Lab
+to go home. Friends can stay behind and keep practicing.
+
+**Lab options** lives inside the Simulator.
 Pressing **Esc** also opens it.
 Walk up to the **Runic Anvil** and press **E**, or tap it from across the room. Combine
 runes into a book of seven spells. Try swapping two runes to see what fires first.
@@ -44,6 +52,8 @@ and [native release guide](docs/handoff/native-spec.md).
 
 - The Lab, engraved controls and Spellcraft bench use original pixel art drawn in Rust.
   The source modules record the authors and the dual license.
+- The dry Sleeping Sluice backdrop was created with OpenAI Image Generation using the
+  original Lab as reference. The game draws the moving actors, water and sand.
 - A co-developer composed five original pieces for Artificers. The Lab plays
   *Moonlit Tower*, the editors play *Spellcraft Workshop*, and rooms play
   *Match Lobby Tension*. *Ancient Ruin Triumph* plays once on victory,

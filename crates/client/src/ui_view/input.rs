@@ -585,13 +585,12 @@ pub fn pointer_and_keys(
                     && c.shell.model.can_move()));
         let joy_zone = joystick_zone(viewport, c.safe_area);
         let can_slingshot = !modal
-            && (lab
-                || in_match
-                    && c.shell.model.my_turn()
-                    && matches!(
-                        c.shell.model.hud_facts().phase,
-                        Some(sim::TurnPhase::Action | sim::TurnPhase::Sandbox)
-                    ));
+            && in_match
+            && c.shell.model.my_turn()
+            && matches!(
+                c.shell.model.hud_facts().phase,
+                Some(sim::TurnPhase::Action | sim::TurnPhase::Sandbox)
+            );
         let role_of = |id: &QaId| snap.nodes.get(id).map(|n| n.role);
 
         // Visible enabled `Role::Hold` pads for touch hold ownership and slide-to-steer.

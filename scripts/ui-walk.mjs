@@ -123,6 +123,7 @@ const mime = {
   '.ttf': 'font/ttf',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
+  '.png': 'image/png',
 };
 const feedbackTest = opt.feedback || checkWelcome
   ? await import('./feedback-e2e.mjs') : null;
