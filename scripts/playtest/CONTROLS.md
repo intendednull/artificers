@@ -3,6 +3,8 @@
 You control a real headless Chromium browser playing live at `https://artificers.fly.dev`.
 Never edit game code, never inspect `crates/` or `docs/` (play like a real player!), and never join rooms our team didn't create.
 
+> **CRITICAL TOOL RULE (Antigravity ACP):** Always pass `WaitMsBeforeAsync: 10000` when calling `seat-ctl.mjs`. If a command ever backgrounds into a task, **NEVER end your turn to wait** — ACP sessions do not wake for background jobs! Immediately poll `manage_task` (`action: "status"`) until `DONE` so you keep driving within your turn.
+
 ## Commands
 
 Run from the workspace root (`/home/intendednull/.paseo/worktrees/00nu2e9d/agent-playtest`):
