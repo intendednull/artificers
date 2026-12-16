@@ -1,17 +1,16 @@
 //! Universal lightweight tooltip & mobile inspect-strip renderer (`UX-0`).
 //!
 //! - **Desktop (`LayoutMode::Desktop`):** hovering any `UiNode` with `tooltip: Some(...)` opens a
-//!   crisp floating Runic Artifice card (`GlobalZIndex(25)`, `Pickable::IGNORE`) after `<= 60 ms`
+//!   crisp floating Runic Artifice card (`GlobalZIndex(25)`, outside the UI hit tree) after `<= 60 ms`
 //!   hover (instant while warm-scrubbing), clamped inside the viewport so it never overflows.
 //! - **Mobile (`LayoutMode::CompactTouch`):** long-pressing (`>= 350 ms`) any tooltip-bearing node
-//!   shows a compact non-blocking top/bottom inspect strip (`Pickable::IGNORE`) that auto-dismisses
+//!   shows a compact non-blocking top/bottom inspect strip (outside the UI hit tree) that auto-dismisses
 //!   on the next tap or after 4 s.
 //! - **Zero UI tree rebuilds on hover:** one persistent [`TooltipRoot`] entity lives outside
 //!   `UiRoot` and updates in place.
 
 use std::collections::BTreeSet;
 
-use bevy::picking::Pickable;
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, UiScale};
 use bevy::window::PrimaryWindow;
@@ -151,7 +150,6 @@ pub fn setup(mut commands: Commands) {
         BackgroundColor(Color::srgba_u8(12, 15, 21, 255)),
         BorderColor::all(Color::srgb_u8(0xC4, 0x9A, 0x54)),
         GlobalZIndex(25),
-        Pickable::IGNORE,
         Visibility::Hidden,
     ));
 }
@@ -195,7 +193,7 @@ pub fn update(
     let ui_vp = win_vp / ui_scale;
 
     let (layout, safe_area, open_select, desired) = core::with(|c| {
-        let snap = c.shell.snapshot();
+        let snap = c.shell.snapshot_arc();
         let layout = snap.layout;
         let safe_area = c.safe_area;
         let open_select = c.open_select.is_some();
@@ -373,7 +371,7 @@ pub fn update(
                     );
                 }
                 if key.starts_with("slot.craft.rune.") || key.starts_with("card.craft.rune.") {
-                    let snap = c.shell.snapshot();
+                    let snap = c.shell.snapshot_arc();
                     let node = snap.nodes.get(&id)?;
                     return Some(theme.rune_icon(&node.label, node.value.as_deref()));
                 }
@@ -501,36 +499,31 @@ fn build_tooltip_contents(
     compact: bool,
     icon: Option<Handle<Image>>,
 ) {
-    card.spawn((
-        Node {
-            width: Val::Percent(100.0),
-            flex_shrink: 0.0,
-            align_items: AlignItems::Center,
-            column_gap: Val::Px(6.0),
-            ..default()
-        },
-        Pickable::IGNORE,
-    ))
-    .with_children(|row| {
-        if let Some(handle) = icon {
+    card.spawn((Node {
+        width: Val::Percent(100.0),
+        flex_shrink: 0.0,
+        align_items: AlignItems::Center,
+        column_gap: Val::Px(6.0),
+        ..default()
+    },))
+        .with_children(|row| {
+            if let Some(handle) = icon {
+                row.spawn((
+                    Node {
+                        width: Val::Px(24.0),
+                        height: Val::Px(24.0),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    ImageNode::new(handle),
+                ));
+            }
             row.spawn((
-                Node {
-                    width: Val::Px(24.0),
-                    height: Val::Px(24.0),
-                    flex_shrink: 0.0,
-                    ..default()
-                },
-                ImageNode::new(handle),
-                Pickable::IGNORE,
+                Text::new(tip.title.clone()),
+                t.body_font_px(if compact { 14.0 } else { 17.0 }),
+                TextColor(t.brass_bright),
             ));
-        }
-        row.spawn((
-            Text::new(tip.title.clone()),
-            t.body_font_px(if compact { 14.0 } else { 17.0 }),
-            TextColor(t.brass_bright),
-            Pickable::IGNORE,
-        ));
-    });
+        });
     if !tip.summary.is_empty() {
         card.spawn((
             Node {
@@ -541,49 +534,43 @@ fn build_tooltip_contents(
             Text::new(mono_ascii(&tip.summary)),
             t.mono_font(if compact { 11.0 } else { 12.0 }),
             TextColor(t.parchment),
-            Pickable::IGNORE,
         ));
     }
 
     // Tier 2: Compact mechanical stat / role / cost / hazard chips.
     if !tip.chips.is_empty() {
-        card.spawn((
-            Node {
-                width: Val::Percent(100.0),
-                flex_direction: FlexDirection::Row,
-                flex_wrap: FlexWrap::Wrap,
-                flex_shrink: 0.0,
-                column_gap: Val::Px(5.0),
-                row_gap: Val::Px(4.0),
-                margin: UiRect::top(Val::Px(1.0)),
-                ..default()
-            },
-            Pickable::IGNORE,
-        ))
-        .with_children(|row| {
-            for chip in &tip.chips {
-                let col = chip_color(t, chip);
-                row.spawn((
-                    Node {
-                        padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
-                        border: UiRect::all(Val::Px(1.0)),
-                        flex_shrink: 0.0,
-                        ..default()
-                    },
-                    BackgroundColor(t.slate_panel),
-                    BorderColor::all(col.with_alpha(0.55)),
-                    Pickable::IGNORE,
-                ))
-                .with_children(|pill| {
-                    pill.spawn((
-                        Text::new(mono_ascii(chip)),
-                        t.mono_font(if compact { 9.5 } else { 10.5 }),
-                        TextColor(col),
-                        Pickable::IGNORE,
-                    ));
-                });
-            }
-        });
+        card.spawn((Node {
+            width: Val::Percent(100.0),
+            flex_direction: FlexDirection::Row,
+            flex_wrap: FlexWrap::Wrap,
+            flex_shrink: 0.0,
+            column_gap: Val::Px(5.0),
+            row_gap: Val::Px(4.0),
+            margin: UiRect::top(Val::Px(1.0)),
+            ..default()
+        },))
+            .with_children(|row| {
+                for chip in &tip.chips {
+                    let col = chip_color(t, chip);
+                    row.spawn((
+                        Node {
+                            padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
+                            border: UiRect::all(Val::Px(1.0)),
+                            flex_shrink: 0.0,
+                            ..default()
+                        },
+                        BackgroundColor(t.slate_panel),
+                        BorderColor::all(col.with_alpha(0.55)),
+                    ))
+                    .with_children(|pill| {
+                        pill.spawn((
+                            Text::new(mono_ascii(chip)),
+                            t.mono_font(if compact { 9.5 } else { 10.5 }),
+                            TextColor(col),
+                        ));
+                    });
+                }
+            });
     }
 
     // Keyword glossary 1-liners.
@@ -607,7 +594,6 @@ fn build_tooltip_contents(
                 ..default()
             },
             BorderColor::all(t.ink_border),
-            Pickable::IGNORE,
         ))
         .with_children(|kw_box| {
             for (k, def) in expanded {
@@ -620,7 +606,6 @@ fn build_tooltip_contents(
                     Text::new(mono_ascii(&format!("{k}: {def}"))),
                     t.mono_font(if compact { 9.5 } else { 10.5 }),
                     TextColor(t.ash),
-                    Pickable::IGNORE,
                 ));
             }
         });
@@ -705,7 +690,7 @@ mod tests {
             *c = core::Core::with_mode(crate::play::Mode::Stub);
             c.shell.set_layout(LayoutMode::CompactTouch);
             c.act(ui::UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
-            let snap = c.shell.snapshot();
+            let snap = c.shell.snapshot_arc();
             assert!(
                 snap.nodes
                     .get(&target_id)
@@ -827,7 +812,7 @@ mod tests {
             "inspect strip stays visible after releasing the long-press finger"
         );
         core::with(|c| {
-            let snap = c.shell.snapshot();
+            let snap = c.shell.snapshot_arc();
             assert_eq!(
                 snap.nodes.get(&next_slot_id).map(|n| n.label.as_str()),
                 Some("(empty)"),
@@ -866,7 +851,7 @@ mod tests {
         app.update();
 
         core::with(|c| {
-            let snap = c.shell.snapshot();
+            let snap = c.shell.snapshot_arc();
             assert_eq!(
                 snap.nodes.get(&next_slot_id).map(|n| n.label.as_str()),
                 Some("spark_bolt"),

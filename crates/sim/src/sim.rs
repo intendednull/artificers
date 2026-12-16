@@ -48,13 +48,18 @@ const MAX_W: u16 = 1024;
 const MAX_H: u16 = 576;
 const MAX_SEATS: usize = 6;
 
+/// Phase indices for the optional `profile` feature tick breakdown
+/// `(input, artificers, bodies, effects, ca, contact, turn, other)`.
+#[cfg(feature = "profile")]
+pub const PROFILE_PHASES: usize = 8;
+
 /// The whole simulation: plain data, `Clone`; a clone is a snapshot (tech §2.3).
 #[derive(Clone, Debug)]
 pub struct Sim {
     state: State,
     tables: Arc<Tables>,
     /// Per-material properties decoded for the automaton, 256 entries. Not state.
-    mats: Arc<[MatInfo]>,
+    mats: Arc<[MatInfo; 256]>,
     /// Chunks per row. Not state.
     cw: u16,
     /// Cached per-chunk hashes, row-major over chunks. Not state.
@@ -71,6 +76,15 @@ pub struct Sim {
     flood: Vec<(u16, u16)>,
     /// Continuous activity of the last tick. Not state.
     stats: TickStats,
+    /// Optional non-state phase profiler clock (nanoseconds from the harness).
+    #[cfg(feature = "profile")]
+    prof_clock: Option<fn() -> u64>,
+    #[cfg(feature = "profile")]
+    prof_totals: [u64; PROFILE_PHASES],
+    #[cfg(feature = "profile")]
+    prof_last: u64,
+    #[cfg(feature = "profile")]
+    prof_ticks: u32,
 }
 
 /// A rectangle of cells, in cell coordinates, whose contents changed (tech §2.8). The client
@@ -124,6 +138,15 @@ struct Snapshot {
     sim_version: u32,
     content_hash: u64,
     state: State,
+}
+
+/// Borrowed serialisation envelope: identical postcard bytes to [`Snapshot`] without cloning
+/// the grid and non-grid state just to serialize it.
+#[derive(Serialize)]
+struct SnapshotRef<'a> {
+    sim_version: u32,
+    content_hash: u64,
+    state: &'a State,
 }
 
 impl Sim {
@@ -368,7 +391,61 @@ impl Sim {
             scan: None,
             flood: Vec::new(),
             stats: TickStats::default(),
+            #[cfg(feature = "profile")]
+            prof_clock: None,
+            #[cfg(feature = "profile")]
+            prof_totals: [0; PROFILE_PHASES],
+            #[cfg(feature = "profile")]
+            prof_last: 0,
+            #[cfg(feature = "profile")]
+            prof_ticks: 0,
         }
+    }
+
+    /// Enables/disables non-state phase timing (only with the `profile` feature).
+    #[cfg(feature = "profile")]
+    pub fn set_profiler(&mut self, clock: Option<fn() -> u64>) {
+        self.prof_clock = clock;
+        self.prof_totals = [0; PROFILE_PHASES];
+        self.prof_last = 0;
+        self.prof_ticks = 0;
+    }
+
+    /// Accumulated nanoseconds per phase since `set_profiler` / last reset.
+    #[cfg(feature = "profile")]
+    pub fn profile_totals(&self) -> [u64; PROFILE_PHASES] {
+        self.prof_totals
+    }
+
+    /// Number of timed ticks since `set_profiler` / last reset.
+    #[cfg(feature = "profile")]
+    pub fn profile_ticks(&self) -> u32 {
+        self.prof_ticks
+    }
+
+    #[cfg(feature = "profile")]
+    #[inline]
+    pub(super) fn prof_start(&mut self) {
+        if let Some(f) = self.prof_clock {
+            self.prof_last = f();
+        }
+    }
+
+    #[cfg(feature = "profile")]
+    #[inline]
+    pub(super) fn prof_mark(&mut self, phase: usize) {
+        if let Some(f) = self.prof_clock {
+            let now = f();
+            self.prof_totals[phase] =
+                self.prof_totals[phase].saturating_add(now.saturating_sub(self.prof_last));
+            self.prof_last = now;
+        }
+    }
+
+    #[cfg(feature = "profile")]
+    #[inline]
+    pub(super) fn prof_end(&mut self) {
+        self.prof_ticks = self.prof_ticks.saturating_add(1);
     }
 
     /// What the next tick needs (tech §4.2): the active seat's input in `Action`, `Retreat`
@@ -391,6 +468,8 @@ impl Sim {
             return;
         }
         self.stats = TickStats::default();
+        #[cfg(feature = "profile")]
+        self.prof_start();
         self.announce(out);
 
         // 1. Input: applied only on interactive ticks.
@@ -398,6 +477,8 @@ impl Sim {
             Needs::Input(_) => self.apply_input(&input, out),
             _ => 0,
         };
+        #[cfg(feature = "profile")]
+        self.prof_mark(0);
         let active = match self.state.turn.phase {
             TurnPhase::Action | TurnPhase::Retreat | TurnPhase::Sandbox => {
                 Some(self.state.turn.active_artificer).filter(|&w| w != NONE)
@@ -409,13 +490,27 @@ impl Sim {
         // 2. Artificers; 3. bodies; 4. effects, up to budget; 5. the automaton (its reactions queue
         // effects for next tick); 6. artificer–world contact; 7. the turn machine.
         self.step_artificers(active, intent, panic, out);
+        #[cfg(feature = "profile")]
+        self.prof_mark(1);
         self.step_bodies(out);
+        #[cfg(feature = "profile")]
+        self.prof_mark(2);
         self.run_effects(out);
+        #[cfg(feature = "profile")]
+        self.prof_mark(3);
         self.ca_step();
+        #[cfg(feature = "profile")]
+        self.prof_mark(4);
         self.contact_artificers(out);
+        #[cfg(feature = "profile")]
+        self.prof_mark(5);
         self.step_turn(out);
+        #[cfg(feature = "profile")]
+        self.prof_mark(6);
 
         self.state.tick = self.state.tick.wrapping_add(1);
+        #[cfg(feature = "profile")]
+        self.prof_end();
     }
 
     /// Advances one multi-seat tick (`live-and-wego-spec.md` §1): one input per seat (indexed by
@@ -494,12 +589,12 @@ impl Sim {
 
     /// Canonical `postcard` snapshot (tech §2.2 rule 8). Tables are identified by hash only.
     pub fn snapshot(&self) -> Vec<u8> {
-        let snap = Snapshot {
+        let snap = SnapshotRef {
             sim_version: SIM_VERSION,
             content_hash: self.tables.content_hash,
-            state: self.state.clone(),
+            state: &self.state,
         };
-        // Serialising plain owned data into a Vec cannot fail.
+        // Serialising plain borrowed data into a Vec cannot fail.
         postcard::to_allocvec(&snap).unwrap_or_default()
     }
 
@@ -889,6 +984,21 @@ mod tests {
     }
 
     /// INV-3: `restore(snapshot(s))` hashes equal to `s`, and continues identically.
+    #[test]
+    fn snapshot_ref_bytes_match_owned_snapshot() {
+        let tables = Arc::new(Tables::phase1_stub());
+        let init = MatchInit::duel(1, &tables);
+        let sim = Sim::new(tables, &init).unwrap();
+        let borrowed = sim.snapshot();
+        let owned = postcard::to_allocvec(&Snapshot {
+            sim_version: SIM_VERSION,
+            content_hash: sim.tables.content_hash,
+            state: sim.state.clone(),
+        })
+        .unwrap();
+        assert_eq!(borrowed, owned);
+    }
+
     #[test]
     fn inv3_snapshot_round_trip() {
         let tables = Arc::new(Tables::minimal());

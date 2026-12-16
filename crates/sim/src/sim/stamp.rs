@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::Sim;
 use super::ca::cell_rng;
 use crate::rng::mix64;
-use crate::trig::Q14;
+use crate::trig::{Q14, isqrt};
 use crate::{ARTIFICER_H, ARTIFICER_W, MatId, Phase, Px, SimEvent, StampKind};
 
 /// Minimum INV-6 guard margin around any living Artificer's hitbox for Solid `Fill` / `Transmute`.
@@ -169,8 +169,8 @@ impl Sim {
         if cur == MatId::AIR {
             return true;
         }
-        let cur_phase = self.info(cur).phase;
-        match self.info(mat).phase {
+        let cur_phase = self.mats[usize::from(cur.0)].phase;
+        match self.mats[usize::from(mat.0)].phase {
             Phase::Solid | Phase::Powder => matches!(cur_phase, Phase::Gas | Phase::Liquid),
             Phase::Liquid => cur_phase == Phase::Gas,
             Phase::Gas | Phase::Energy => false,
@@ -181,10 +181,10 @@ impl Sim {
     #[inline]
     pub(super) fn apply_shatter_cell(&mut self, ux: u16, uy: u16, rr: u64) {
         let cur = self.state.cells[self.idx(ux, uy)].mat;
-        let info = self.info(cur);
-        if info.phase == Phase::Solid
-            && info.hardness < u8::MAX
-            && let Some(rubble) = info.rubble
+        let ci = usize::from(cur.0);
+        if self.mats[ci].phase == Phase::Solid
+            && self.mats[ci].hardness < u8::MAX
+            && let Some(rubble) = self.mats[ci].rubble
         {
             // 30% Air cracks, 70% live falling rubble (§2).
             let next = if (rr % 10) < 3 { MatId::AIR } else { rubble };
@@ -205,42 +205,59 @@ impl Sim {
         key: u64,
     ) {
         let cur = self.state.cells[self.idx(ux, uy)].mat;
-        let cur_info = self.info(cur);
         match rule {
             StampRule::Fill { mat, caster_team } => {
-                if !self.info(mat).valid || !self.fill_cell_open(mat, cur) {
+                let mi = usize::from(mat.0);
+                if !self.mats[mi].valid {
                     return;
                 }
-                let mat_info = self.info(mat);
-                if mat_info.phase == Phase::Solid
-                    && self.solid_guarded(
+                let mat_phase = self.mats[mi].phase;
+                if cur != MatId::AIR {
+                    let cur_phase = self.mats[usize::from(cur.0)].phase;
+                    let open = match mat_phase {
+                        Phase::Solid | Phase::Powder => {
+                            matches!(cur_phase, Phase::Gas | Phase::Liquid)
+                        }
+                        Phase::Liquid => cur_phase == Phase::Gas,
+                        Phase::Gas | Phase::Energy => false,
+                    };
+                    if !open {
+                        return;
+                    }
+                }
+                if mat_phase == Phase::Solid {
+                    let keep_out = self.mats[mi].keep_out;
+                    if self.solid_guarded(
                         i32::from(ux),
                         i32::from(uy),
-                        mat_info.keep_out,
+                        keep_out,
                         caster_team,
                         rider_mask,
-                    )
-                {
-                    return;
+                    ) {
+                        return;
+                    }
                 }
                 let fresh = self.new_cell(mat, cell_rng(key, ux, uy));
                 self.put(ux, uy, fresh);
             }
             StampRule::Erase { power } => {
-                if cur != MatId::AIR
-                    && matches!(cur_info.phase, Phase::Solid | Phase::Powder)
-                    && cur_info.hardness < u8::MAX
-                    && cur_info.hardness <= power
-                {
-                    let air = self.new_cell(MatId::AIR, cell_rng(key, ux, uy));
-                    self.put(ux, uy, air);
+                if cur != MatId::AIR {
+                    let ci = usize::from(cur.0);
+                    if matches!(self.mats[ci].phase, Phase::Solid | Phase::Powder)
+                        && self.mats[ci].hardness < u8::MAX
+                        && self.mats[ci].hardness <= power
+                    {
+                        let air = self.new_cell(MatId::AIR, cell_rng(key, ux, uy));
+                        self.put(ux, uy, air);
+                    }
                 }
             }
             StampRule::Shatter { power } => {
-                if cur_info.phase == Phase::Solid
-                    && cur_info.hardness < u8::MAX
-                    && cur_info.hardness <= power
-                    && cur_info.rubble.is_some()
+                let ci = usize::from(cur.0);
+                if self.mats[ci].phase == Phase::Solid
+                    && self.mats[ci].hardness < u8::MAX
+                    && self.mats[ci].hardness <= power
+                    && self.mats[ci].rubble.is_some()
                 {
                     let rr = cell_rng(key, ux, uy);
                     self.apply_shatter_cell(ux, uy, rr);
@@ -249,18 +266,21 @@ impl Sim {
                 }
             }
             StampRule::Transmute { mat } => {
-                if !self.info(mat).valid || cur == MatId::AIR || cur == mat {
+                let mi = usize::from(mat.0);
+                if !self.mats[mi].valid || cur == MatId::AIR || cur == mat {
                     return;
                 }
-                if cur_info.hardness == u8::MAX
-                    || !matches!(cur_info.phase, Phase::Solid | Phase::Powder | Phase::Liquid)
+                let ci = usize::from(cur.0);
+                let cur_phase = self.mats[ci].phase;
+                if self.mats[ci].hardness == u8::MAX
+                    || !matches!(cur_phase, Phase::Solid | Phase::Powder | Phase::Liquid)
                 {
                     return;
                 }
                 // §2 + §3.3: 2 px INV-6 guard when turning non-solid cells into Solid; keep-out
                 // does not apply to Transmute. Existing Solids stay transmutable even near feet.
-                if self.info(mat).phase == Phase::Solid
-                    && cur_info.phase != Phase::Solid
+                if self.mats[mi].phase == Phase::Solid
+                    && cur_phase != Phase::Solid
                     && self.solid_guarded(i32::from(ux), i32::from(uy), 0, None, 0)
                 {
                     return;
@@ -269,6 +289,22 @@ impl Sim {
                 self.put(ux, uy, fresh);
             }
         }
+    }
+
+    /// One stamped cell with a Fill fast path: filling a cell that already has the fill
+    /// material is a no-op in `apply_stamp_cell`, so skip the call and its checks.
+    #[inline]
+    fn stamp_cell(&mut self, x: u16, y: u16, rule: StampRule, rider_mask: u16, key: u64) {
+        // Filling a cell with the same non-air material is a no-op (fill_cell_open rejects
+        // every phase when cur == mat). Air is special: filling Air onto Air still rewrites
+        // the cell via new_cell/put, so never skip mat == Air.
+        if let StampRule::Fill { mat, .. } = rule
+            && mat != MatId::AIR
+            && self.state.cells[self.idx(x, y)].mat == mat
+        {
+            return;
+        }
+        self.apply_stamp_cell(x, y, rule, rider_mask, key);
     }
 
     /// Executes one hole-free stamp (`shape × rule`) over the grid via an exact-integer
@@ -283,11 +319,13 @@ impl Sim {
                 let (y0, y1) = ((cy - rad).max(0), (cy + rad).min(gh - 1));
                 for y in y0..=y1 {
                     let dy = i64::from(y - cy);
-                    for x in x0..=x1 {
-                        let dx = i64::from(x - cx);
-                        if dx * dx + dy * dy <= r2 {
-                            self.apply_stamp_cell(x as u16, y as u16, rule, 0, key);
-                        }
+                    let rem = r2 - dy * dy;
+                    if rem < 0 {
+                        continue;
+                    }
+                    let lim = isqrt(rem as u64) as i32;
+                    for x in (cx - lim).max(x0)..=(cx + lim).min(x1) {
+                        self.stamp_cell(x as u16, y as u16, rule, 0, key);
                     }
                 }
             }
@@ -299,10 +337,15 @@ impl Sim {
                 let (y0, y1) = ((cy - rad).max(0), (cy + rad).min(gh - 1));
                 for y in y0..=y1 {
                     let ry = i64::from(y - cy);
-                    for x in x0..=x1 {
+                    let rem = r2 - ry * ry;
+                    if rem < 0 {
+                        continue;
+                    }
+                    let lim = isqrt(rem as u64) as i32;
+                    for x in (cx - lim).max(x0)..=(cx + lim).min(x1) {
                         let rx = i64::from(x - cx);
-                        if rx * rx + ry * ry <= r2 && rx * ux + ry * uy <= 0 {
-                            self.apply_stamp_cell(x as u16, y as u16, rule, 0, key);
+                        if rx * ux + ry * uy <= 0 {
+                            self.stamp_cell(x as u16, y as u16, rule, 0, key);
                         }
                     }
                 }
@@ -321,11 +364,19 @@ impl Sim {
                 let (y0, y1) = ((cy - ro).max(0), (cy + ro).min(gh - 1));
                 for y in y0..=y1 {
                     let dy = i64::from(y - cy);
-                    for x in x0..=x1 {
+                    let rem = ro2 - dy * dy;
+                    if rem < 0 {
+                        continue;
+                    }
+                    let lim = isqrt(rem as u64) as i32;
+                    for x in (cx - lim).max(x0)..=(cx + lim).min(x1) {
+                        if ri == 0 {
+                            self.stamp_cell(x as u16, y as u16, rule, 0, key);
+                            continue;
+                        }
                         let dx = i64::from(x - cx);
-                        let d2 = dx * dx + dy * dy;
-                        if d2 <= ro2 && (ri == 0 || d2 > ri2) {
-                            self.apply_stamp_cell(x as u16, y as u16, rule, 0, key);
+                        if dx * dx + dy * dy > ri2 {
+                            self.stamp_cell(x as u16, y as u16, rule, 0, key);
                         }
                     }
                 }
@@ -352,7 +403,7 @@ impl Sim {
                 for y in y0..=y1 {
                     for x in x0..=x1 {
                         if corridor_contains((ox, oy), (dx, dy), len, width, (x, y)) {
-                            self.apply_stamp_cell(x as u16, y as u16, rule, 0, key);
+                            self.stamp_cell(x as u16, y as u16, rule, 0, key);
                         }
                     }
                 }
@@ -367,7 +418,7 @@ impl Sim {
                 let (y0, y1) = (y_top.max(0), y_bot.min(gh - 1));
                 for y in y0..=y1 {
                     for x in x0..=x1 {
-                        self.apply_stamp_cell(x as u16, y as u16, rule, 0, key);
+                        self.stamp_cell(x as u16, y as u16, rule, 0, key);
                     }
                 }
             }
@@ -386,7 +437,7 @@ impl Sim {
                     let x0 = (row_cx - half_lo).max(0);
                     let x1 = (row_cx + half_hi).min(gw - 1);
                     for x in x0..=x1 {
-                        self.apply_stamp_cell(x as u16, y as u16, rule, 0, key);
+                        self.stamp_cell(x as u16, y as u16, rule, 0, key);
                     }
                 }
             }
@@ -458,5 +509,44 @@ impl Sim {
             size,
             mat,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{MatchInit, Tables};
+    use std::sync::Arc;
+
+    /// Filling Air onto Air rewrites cells (new shade/flags) exactly like calling
+    /// `apply_stamp_cell` for every disc cell; `stamp_cell` must not skip mat == Air.
+    #[test]
+    fn fill_air_on_air_matches_apply_stamp_cell() {
+        let tables = Arc::new(Tables::phase1_stub());
+        let init = MatchInit::duel(7, &tables);
+        let base = Sim::new(tables, &init).unwrap();
+        let mut stamped = base.clone();
+        let mut direct = base;
+        let shape = StampShape::Disc {
+            cx: 20,
+            cy: 20,
+            r: 2,
+        };
+        let rule = StampRule::Fill {
+            mat: MatId::AIR,
+            caster_team: None,
+        };
+        let key = 12_345;
+        stamped.stamp(shape, rule, key);
+        for y in 18..=22u16 {
+            for x in 18..=22u16 {
+                let (dx, dy) = (i32::from(x) - 20, i32::from(y) - 20);
+                if dx * dx + dy * dy <= 4 {
+                    direct.apply_stamp_cell(x, y, rule, 0, key);
+                }
+            }
+        }
+        assert_eq!(stamped.cells(), direct.cells());
+        assert_eq!(stamped.state_hash(), direct.state_hash());
     }
 }

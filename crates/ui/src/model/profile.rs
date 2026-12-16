@@ -56,8 +56,12 @@ impl UiModel {
     /// Host capability, never serialized. The browser can lose or regain
     /// write access while a workshop is already open.
     pub fn set_save_notice(&mut self, temporary: bool, needs_update: bool) {
-        self.profile.session_only = temporary;
-        self.profile.needs_update = temporary && needs_update;
+        let next = temporary && needs_update;
+        if self.profile.session_only != temporary || self.profile.needs_update != next {
+            self.profile.session_only = temporary;
+            self.profile.needs_update = next;
+            self.bump_view();
+        }
     }
 
     /// Name used by explicit party joins and invite links. Title badges can

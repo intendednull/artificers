@@ -58,7 +58,10 @@ impl Plugin for BenchPlugin {
     fn build(&self, app: &mut App) {
         let cfg = app.world().resource::<Config>().clone();
         let scenes = if cfg.bench {
-            SCENES.to_vec()
+            match cfg.bench_scene {
+                Some(s) => vec![s],
+                None => SCENES.to_vec(),
+            }
         } else {
             vec![cfg.scene]
         };

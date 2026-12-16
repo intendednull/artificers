@@ -1,0 +1,141 @@
+# Performance coverage matrix
+
+What the benchmarks and gates actually exercise, and what remains uncovered. Legend:
+**M** = directly measured by a timing benchmark (`perf-bench` / `perf-client` / `time_net_paths`);
+**E** = exercised inside a measured scenario or test (may affect the number, but not isolated);
+**G** = covered only by correctness gates (golden replays, INV-2, UI walk, P2P/E2E);
+**—** = not covered by a performance benchmark yet.
+
+## 1. Scenarios and modes
+
+| Workload | churn | flood | liquids | fire | blast | spells | volley | react | paint | dig | runes | live | alchemy |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Solo Sandbox CA (unbudgeted) | M | M | M | M | M | — | — | M | — | — | — | — | — |
+| Open Sandbox six seats | — | — | — | — | — | M | M | — | M | M | M | — | M |
+| Live Trial (`MatchMode::Live`) | — | — | — | — | — | — | — | — | — | — | — | M | — |
+| Turn-based duel / phase machine | E/G | E/G | E/G | E/G | E/G | — | — | — | — | — | — | — | — |
+| Budgeted CA (`ca_step_budgeted`) | — | — | — | — | — | M | M | — | M | M | M | M | M |
+| Normal live cooldowns | — | — | — | — | — | M | — | — | — | — | — | M | — |
+| NoCooldowns / sandbox tools | — | — | — | — | — | — | M | — | M | M | M | — | M |
+| Map sizes S/M/L | M | M | M | M | M | M | M | M | M | M | M | M | M |
+| WASM (`wasm32-wasip1`) | M | M | M | M | M | M | M | M | M | M | M | M | M |
+| Golden replays / INV-2 | G | G | G | G | G | G | G | G | G | G | G | G | G |
+
+`XS`, `WIDE` (1024×256) and `TALL` (256×512) are accepted by `--size` and covered by
+`hash_trail_sized`/map-size tests, not by the default S/M/L timing matrix. Turn-based matches
+are covered by golden replays and `time_net_paths` (a turn-based replay), not by a dedicated
+scripted turn-phase benchmark.
+
+## 2. Materials (all 28 shipped ids)
+
+| Material | Scenarios exercising it | Notes |
+| :--- | :--- | :--- |
+| Air | all | empty cells, gases move into it |
+| Bedrock | all levels | borders/floor |
+| Stone, Dirt, Wood, Metal, Ice, Gunpowder | churn, flood, spells, volley, liquids, fire, blast, react, dig, runes, paint, live, alchemy | terrain, structures, reactions, blast hardness tiers, corrosion |
+| Crystal, BouncyShroom, Sand, Snow, Brimstone, Ash, Slime, ArcaneFlux, HexOoze, ToxicGas, OilVapor | react, runes, alchemy, paint (material list), dig/runes constructs/transmutes | added in phase 2; all 26 non-air materials appear in `react` |
+| Water, Oil, Acid, Lava | liquids (heavy flow), react, fire, blast, runes, alchemy, paint | density/displacement, acid corrosion, lava/water, sand/lava |
+| Ember, Smoke, Steam, Fire, Electricity | fire, blast, react, runes, alchemy, churn/flood | timers, ignition, gas flash, conduction |
+
+## 3. Reaction families (`content/reactions.ron`)
+
+| Reaction family | Covered by | Status |
+| :--- | :--- | :---: |
+| Acid corrodes Stone/Dirt/Wood/Ice/Metal (smoke, toxic gas) | react, liquids, alchemy, runes | E |
+| Lava + Water → Stone + Steam (both sides) | liquids, react, runes | E |
+| Water/Fire, Ember/Water, Fire/Snow quench | react, fire, runes | E |
+| Wood/Oil/BouncyShroom/Brimstone ignite from Igniter; fire spreads | fire, react, blast, runes | E |
+| Ice/Snow melt near Fire/Ember/Lava; Steam condenses on Ice | react, liquids, runes | E |
+| Gunpowder chain Explode (all igniters + electricity) | blast, react, flood, runes, alchemy | E |
+| Electricity Conduct through conductive tag (Water/Metal) | react, flood, runes, alchemy | E |
+| ToxicGas/OilVapor FlashFill (gas flash) | react, runes, alchemy | E |
+| Slime + ArcaneFlux/Electricity Explode (slime_flux) | react, runes, alchemy | E |
+| Brimstone + Water (steam/toxic gas) | react, runes | E |
+| Sand + Lava → Crystal (Glassblower) | react, runes | E |
+
+All 20 shipped reaction rules are exercised; exact per-rule event counts are not asserted by the
+benchmarks (correctness is covered by CA fixtures and golden replays).
+
+## 4. Cell features, timers, flags, effects
+
+| Feature | Covered by | Status |
+| :--- | :--- | :---: |
+| `MOVED` scan flag, dirty spans/chunks, render dirty rects | all CA scenarios, client `MatchView::sync`/`pack` | M |
+| `AuxRole::Lifetime` (fire/ember/electricity), `Decay` (smoke/steam/gases), `Budget` (acid) | fire, react, flood, runes | E |
+| `BURNING` flag/stand-in, burn emission | fire, react, blast, runes | E |
+| `CHARGED` flag/stand-in, conduction flood (radius/cap) | react, flood, runes, alchemy | E |
+| `DECAL` tombstone flag | live (only if deaths occur), UI walk correctness | —/G |
+| Effects: Explode, ShatterWave, Stamp, Conduct | blast, react, dig, runes, paint, alchemy, volley | E |
+| Effect queue cap / 16-per-tick drain | react, blast, volley, alchemy (mean queue near cap) | E |
+
+## 5. Spells, runes, spellbooks, utilities, statuses
+
+| Category | Coverage | Status |
+| :--- | :--- | :---: |
+| Starter books Ignis/Volta/Vial/Geoclast | spells, volley (normal + no-cooldown scripted casts) | M |
+| Every shipped module (all 54: 12 delivery kinds, triggers OnImpact/Timer/Apex/OnBounce, modifiers, behaviours Trail/Cryo/Dig/Homing/PhaseStep/Boomerang/ShedEcho/Vortex/Burrow, all ultimate-only Apex/Tier1/Tier2/Terrain-Flux/Paint runes) | `runes` crafted six-seat books cover every module at least once; cast in 42-tick slot cycle | M |
+| Paint delivery / `CastStroke` / pen strokes / brush streams | `paint` (CastStroke Runic Painter + Worldforge Citadel), `runes` (paint modules) | M |
+| Dig/carve/shatter/fault/transmute/constructs/durability tiers | `dig` (Geoclast/Volta aimed down), `runes`, `blast`, `paint` | M |
+| All six swift utilities (Blink, Bridge Wood/Ice, Grapple, Gust, Cleanse) | `runes` (one per seat, scripted Swift), `live` | E |
+| Statuses Wet/Oiled/Burning/Corroding/Choking/Chilled | contact stains in `alchemy` (painted hazards on spawns), `live`, `runes`; Cryo in `runes`/`live` | E |
+| Trigger chains / secondary casts | `runes` trigger+delivery pairs; starter books in spells/volley | E |
+| Body modes Fly/Brush/Pillar/Pen/Marker/Stuck | runes, dig, paint, spells, volley, alchemy | E |
+| Many projectiles/body cap, many artificers (SpawnDummy up to 16) | volley, runes, alchemy, live | M/E |
+
+## 6. Calamities and match rules
+
+| Feature | Coverage | Status |
+| :--- | :--- | :---: |
+| Sudden death LavaTide | `tide` (turn-based short phases, start_round=1, high HP: tide rows and turn machine active in a default 60/300 run); `live` can also reach it with a long warmup | M |
+| Round limit / outcome / forfeit / remove_seat | golden replays, CI, P2P/E2E; not in tick benchmarks | G |
+| Live timers, status DoT period, contact caps, respawns | `live`, `alchemy` | E |
+| Open Sandbox dynamic seat ops: NoCooldowns, Paint, SpawnDummy | `volley`/`paint`/`dig`/`runes`/`alchemy`; `Control` is refused in open sessions | E |
+
+## 7. Networking / lockstep / replay path
+
+| Feature | Coverage | Status |
+| :--- | :--- | :---: |
+| Sim tick inside a real turn-based replay | `time_net_paths` (golden replay, 600 ticks) | M |
+| Periodic `state_hash` (turn/snapshot checkpoints) | `time_net_paths` | M |
+| `Sim::snapshot` (canonical postcard) | `time_net_paths` (590,684-byte snapshot) | M |
+| `Sim::restore` validation/rebuild | `time_net_paths` | M |
+| Lockstep speculation + rollback/resimulation (real `proto::Lockstep` Forfeit mismatch → snapshot restore + log replay + respeculation) | `time_net_paths` `net rollback median` | M |
+| Golden replay trail verification, INV-2 native vs wasm | `scripts/ci.sh`, `artificers-cli replay verify` | G |
+| Lockstep rollback on resync, donor snapshot chunk transfer, relay/P2P transport | relay/P2P/E2E tests and UI walks; no timing benchmark | G/— |
+
+## 8. Client / render / upload path
+
+| Feature | Coverage | Status |
+| :--- | :--- | :---: |
+| Cell upload packing (full grid, row runs, 32×32 chunk; S/M/L) | `perf-client` `time_cell_pack` | M |
+| `MatchView::sync` sim→client shadow + dirty rects (idle/edit; S/M/L) | `perf-client` `time_match_sync` | M |
+| Native headless frame benchmark (sim ticks, pack/write, CPU frame time, dirty chunks) | `scripts/perf-render.mjs --modes native` (runs native client `--headless --bench`, repeated, JSON); needs a GPU driver (headless Fly Sprite has no Vulkan) | M (GPU host) |
+| Browser rendered frames, draw calls, uniforms, WASM heap, F9 inspector | `scripts/perf-render.mjs --modes browser` (wraps `web-bench.mjs --query bench=1`, repeated, JSON; verified on SwiftShader Sprite); `scripts/perf-chaos.mjs` / F9 for chaos/real-device (manual) | M (bench) / manual (chaos) |
+| Browser client frame breakdown outside the sim (V8 profile + trace + rAF/GL + renderer main CPU) | `scripts/perf-frame.mjs` on title/spellcraft/match/trial/chaos/bench-storm/bench-starter (`docs/perf/breakdown-client.md`); `bench_scene` isolates one bench map | M (SwiftShader CPU deltas) |
+| UI layout, input, screens, visual parity | `scripts/ui-walk.mjs`, `cargo nextest -p client`, UI suites | G |
+| Audio synthesis/cache/music streaming | client tests, browser audio-cache script; not in timing benchmarks | G/— |
+| Release WASM size / cold-load timeline | `scripts/check-wasm-size.sh`, `scripts/perf-load.mjs` (unthrottled + `--throttle-kbps`; fresh context, `.br` serving); `docs/perf/2026-12-16-phase6.md` | M |
+
+## 9. Known remaining gaps / next scenarios
+
+1. **Lockstep resync and donor snapshot chunk transfer** — rollback/resimulation is measured by
+   `time_net_paths`; resync and snapshot chunk assembly/compression remain correctness-tested but
+   not timed. The expensive parts (`Sim::snapshot`/`restore`/`state_hash`) are measured.
+2. **Chaos browser runs / real-device mobile** — `scripts/perf-render.mjs` automates the client
+   BENCH scenes in native headless and browser SwiftShader; `scripts/perf-chaos.mjs` (Ultimates,
+   draw counts, F9 report) and real-device mobile F9 reports remain manual by design. `scripts/perf-frame.mjs` covers the client frame outside the sim on representative screens/maps; real-GPU absolute frame rates remain manual.
+3. **Per-system tick breakdown** — now measured natively and in wasm via the non-default
+   `profile` feature (`docs/perf/breakdown.md`); `sim` stays integer-only with a harness clock
+   callback, compiled out unless enabled. Fine-grained reaction/movement timing inside CA still
+   relies on callgrind function/line attribution.
+4. **`DECAL` / tombstone rendering** — correctness covered, not a perf scenario.
+5. **Browser matrix on real GPUs** — SwiftShader deltas only; `--gpu`/real-device runs remain
+   operator-driven.
+
+## 10. How to extend
+
+Add a `Scene` in `crates/harness/src/arena.rs` (`parse`, `name`, `is_spell_scene`, level
+generator), a sim builder/input policy in `crates/harness/src/lib.rs`, add the name to
+`ALL_SCENES` in `scripts/perf-bench.mjs`, and add it to the determinism/invariant test in
+`crates/harness/src/lib.rs`. Keep inputs deterministic and pure functions of `(scene, seed, tick,
+w, h)`.

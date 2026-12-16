@@ -30,6 +30,7 @@ impl UiModel {
         if !named || invite {
             self.open(Modal::Welcome);
         }
+        self.bump_view();
     }
 
     pub fn waiting_for_name(&self) -> bool {

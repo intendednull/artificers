@@ -565,7 +565,7 @@ pub fn pointer_and_keys(
         if c.shell.model.feedback_active() {
             c.shell.model.set_feedback_active(false);
         }
-        let snap = c.shell.snapshot();
+        let snap = c.shell.snapshot_arc();
         if editor_guard.observe(&snap.active_screen, now_secs) {
             // Drop any in-flight press that started before entering the new screen so it can
             // never bleed onto an editor canvas (QA-Edge-Recovery P2-1).
@@ -960,7 +960,7 @@ pub fn pointer_and_keys(
                                     if is_copy {
                                         maybe_share_room_link(c);
                                     }
-                                    let post_screen = c.shell.snapshot().active_screen;
+                                    let post_screen = c.shell.snapshot_arc().active_screen.clone();
                                     if editor_guard.observe(&post_screen, now_secs) {
                                         *press = Press::default();
                                         touch_presses.clear();
@@ -1327,7 +1327,7 @@ pub fn pointer_and_keys(
                         if is_copy {
                             maybe_share_room_link(c);
                         }
-                        let post_screen = c.shell.snapshot().active_screen;
+                        let post_screen = c.shell.snapshot_arc().active_screen.clone();
                         if editor_guard.observe(&post_screen, now_secs) {
                             *press = Press::default();
                             touch_presses.clear();
@@ -1363,7 +1363,7 @@ pub fn pointer_and_keys(
             {
                 continue;
             }
-            let cur_snap = c.shell.snapshot();
+            let cur_snap = c.shell.snapshot_arc();
             let focus_is_text_input = c.focus.as_ref().is_some_and(|fid| {
                 cur_snap
                     .nodes
@@ -1664,7 +1664,7 @@ pub fn pointer_and_keys(
                                     if is_copy {
                                         maybe_share_room_link(c);
                                     }
-                                    let after = c.shell.snapshot();
+                                    let after = c.shell.snapshot_arc();
                                     if !after.nodes.get(&fid).is_some_and(is_focusable_node) {
                                         c.focus = None;
                                     }
@@ -1697,10 +1697,13 @@ pub fn pointer_and_keys(
             } else {
                 c.act(UiAction::Key(combo));
             }
-            if c.focus
-                .as_ref()
-                .is_some_and(|fid| !c.shell.snapshot().nodes.get(fid).is_some_and(|n| n.enabled))
-            {
+            if c.focus.as_ref().is_some_and(|fid| {
+                !c.shell
+                    .snapshot_arc()
+                    .nodes
+                    .get(fid)
+                    .is_some_and(|n| n.enabled)
+            }) {
                 c.focus = None;
             }
         }
@@ -1878,7 +1881,7 @@ mod tests {
     #[test]
     fn tab_and_shift_tab_cycle_focus_deterministically() {
         let mut core = core::Core::with_mode(crate::play::Mode::Stub);
-        let snap = core.shell.snapshot();
+        let snap = core.shell.snapshot_arc();
         // Only the four in-world stations participate in Lab tab order.
         let order = focusable_order(&snap, &BTreeMap::new());
         assert_eq!(order.len(), crate::hub::STATIONS.len());
@@ -1904,7 +1907,7 @@ mod tests {
 
         // Open Settings modal -> focusable_order only includes modal controls (not title buttons).
         core.act(UiAction::Key("Comma".into()));
-        let modal_snap = core.shell.snapshot();
+        let modal_snap = core.shell.snapshot_arc();
         let modal_order = focusable_order(&modal_snap, &BTreeMap::new());
         assert!(modal_order.contains(&ui::ids::TAB_SETTINGS_AUDIO.id()));
         assert!(modal_order.contains(&ui::ids::SLIDER_SETTINGS_MASTER.id()));
@@ -2032,7 +2035,7 @@ mod tests {
         let gp_before = count_gp();
         let casts_before = cast_seq();
         let world_id = ui::ids::CANVAS_HUD_WORLD.id();
-        let snap = c.shell.snapshot();
+        let snap = c.shell.snapshot_arc();
 
         // 1. Non-Shift click on canvas.hud.world in real Trial Lab still defers to C2 cast input.
         let normal_press = Press {

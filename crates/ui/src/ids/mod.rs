@@ -10,18 +10,20 @@ mod registry;
 
 pub use registry::*;
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
 /// A validated, dot-delimited UI QA id such as `btn.title.quick_duel` or `btn.hud.spell.2`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-pub struct QaId(String);
+pub struct QaId(Arc<str>);
 
 impl QaId {
     /// Parses and validates against the registry.
     pub fn parse(s: &str) -> Option<QaId> {
         if FIXED.iter().any(|f| f.0 == s) || FAMILIES.iter().any(|f| f.matches(s)) {
-            Some(QaId(s.to_owned()))
+            Some(QaId(Arc::from(s)))
         } else {
             None
         }
@@ -52,7 +54,7 @@ impl TryFrom<String> for QaId {
 
 impl From<QaId> for String {
     fn from(id: QaId) -> String {
-        id.0
+        id.0.to_string()
     }
 }
 
@@ -72,7 +74,7 @@ pub struct FixedId(pub &'static str);
 
 impl FixedId {
     pub fn id(self) -> QaId {
-        QaId(self.0.to_owned())
+        QaId(Arc::from(self.0))
     }
 
     pub fn scope(self) -> crate::Scope {
@@ -136,14 +138,14 @@ impl FamilyId {
             Family::Named(names) => format!("<{}>", names.join("|")),
             Family::Open => "<id>".to_owned(),
         };
-        self.build(&slot).0
+        self.build(&slot).0.to_string()
     }
 
     fn build(self, slot: &str) -> QaId {
         if self.suffix.is_empty() {
-            QaId(format!("{}.{slot}", self.prefix))
+            QaId(Arc::from(format!("{}.{slot}", self.prefix)))
         } else {
-            QaId(format!("{}.{slot}.{}", self.prefix, self.suffix))
+            QaId(Arc::from(format!("{}.{slot}.{}", self.prefix, self.suffix)))
         }
     }
 
@@ -215,7 +217,7 @@ mod tests {
         }
         for fam in FAMILIES {
             for id in fam.all() {
-                assert!(seen.insert(id.0.clone()), "duplicate id {id}");
+                assert!(seen.insert(id.as_str().to_owned()), "duplicate id {id}");
             }
         }
     }

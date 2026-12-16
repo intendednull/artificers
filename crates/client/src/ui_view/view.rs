@@ -7322,6 +7322,7 @@ fn readout<'a>(
 }
 
 /// Updates bound texts and meter fills from the snapshot (no structural change).
+#[allow(clippy::too_many_arguments)]
 pub fn refresh(
     snap: &UiSnapshot,
     focus: Option<&QaId>,
@@ -7330,11 +7331,13 @@ pub fn refresh(
     retreat_ticks: u32,
     texts: &mut Query<(&Bind, &mut Text)>,
     fills: &mut Query<(&Bind, &mut Node), Without<Text>>,
+    override_node: Option<(&QaId, &str, Option<&str>)>,
 ) {
     for (b, mut text) in texts.iter_mut() {
         let Some(n) = snap.nodes.get(&b.id) else {
             continue;
         };
+        let over = override_node.filter(|(id, _, _)| *id == &b.id);
         let want = match b.part {
             Part::Label => {
                 if redundant(&n.label, n.value.as_deref()) {
@@ -7347,13 +7350,19 @@ pub fn refresh(
             }
             Part::Value => value_text(&b.id, n),
             Part::CanvasStatus => touch_canvas::status(n),
-            Part::LabelValue => match (&n.value, n.role) {
-                (Some(v), Role::Canvas) => format!("{} · {v}", n.label),
-                (Some(v), Role::Meter) => format!("{}: {v}", n.label),
-                (Some(v), _) => format!("{}  {v}", n.label).to_uppercase(),
-                (None, Role::List | Role::Panel) => n.label.to_uppercase(),
-                (None, _) => n.label.clone(),
-            },
+            Part::LabelValue => {
+                let (label, value) = match over {
+                    Some((_, label, value)) => (label, value),
+                    None => (n.label.as_str(), n.value.as_deref()),
+                };
+                match (value, n.role) {
+                    (Some(v), Role::Canvas) => format!("{label} · {v}"),
+                    (Some(v), Role::Meter) => format!("{label}: {v}"),
+                    (Some(v), _) => format!("{label}  {v}").to_uppercase(),
+                    (None, Role::List | Role::Panel) => label.to_uppercase(),
+                    (None, _) => label.to_owned(),
+                }
+            }
             Part::Error => n.error_text.clone().unwrap_or_else(|| n.label.clone()),
             Part::Input => input_text(n.value.as_deref().unwrap_or(""), focus == Some(&b.id)),
             Part::MeterFill | Part::ChargeFill | Part::RetreatFill | Part::ArtificerHpFill => {

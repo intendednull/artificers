@@ -14,6 +14,7 @@
 //! | `zoom` | initial zoom, `1`–`3` | `1` |
 //! | `input` | `0`, `1`: feed local keyboard/mouse into the local `Sim` | `1` |
 //! | `bench` | `1`: cycle the benchmark scenarios, one `BENCH` line each | off |
+//! | `bench_scene` | run only this `scene` in `bench=1` (e.g. `storm`), for profiling one map | all four |
 //! | `secs` | measured seconds per scenario or report (after 1 s warm-up) | `3` |
 //! | `headless` | native only: no window, render offscreen, wait for the GPU each frame | off |
 //! | `no-audio` | native only: silent mode — do not add the audio output plugin or open a device | off |
@@ -118,6 +119,8 @@ pub struct Config {
     /// Exercise the UI fallback with the workshop simulation and artwork disabled.
     pub lab_ui_only: bool,
     pub bench: bool,
+    /// Optional single scene for `bench=1` (profiling one map at a time).
+    pub bench_scene: Option<Scene>,
     pub secs: f32,
     pub headless: bool,
     /// Native silent mode (`--no-audio`): do not add the audio output plugin (native-spec §3.1).
@@ -209,6 +212,7 @@ impl Config {
             local_input: true,
             lab_ui_only: false,
             bench: false,
+            bench_scene: None,
             secs: 3.0,
             headless: false,
             no_audio: false,
@@ -244,6 +248,7 @@ impl Config {
                 "zoom" => c.zoom = v.parse::<f32>().unwrap_or(c.zoom).clamp(1.0, 3.0),
                 "input" => c.local_input = on(&v),
                 "bench" => c.bench = on(&v),
+                "bench_scene" => c.bench_scene = Scene::parse(&v),
                 "secs" => c.secs = v.parse().unwrap_or(c.secs),
                 "headless" => c.headless = on(&v),
                 "no-audio" => c.no_audio = on(&v),

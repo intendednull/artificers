@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# Non-default profiling instrumentation: integer-only phase timing via a harness clock callback.
+profile = []
+
 [dependencies]
 serde.workspace = true
 postcard.workspace = true

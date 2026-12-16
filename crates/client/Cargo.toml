@@ -30,7 +30,6 @@ bevy = { workspace = true, features = [
     "default_app",
     "2d_bevy_render",
     "ui_bevy_render",
-    "ui_picking",
     "default_font",
     "png",
     "bevy_winit",

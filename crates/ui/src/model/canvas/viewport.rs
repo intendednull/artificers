@@ -229,6 +229,7 @@ impl UiModel {
             return;
         }
         c.viewport.zoom(into, (x, y), &c.doc);
+        self.bump_view();
     }
 }
 

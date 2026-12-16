@@ -130,7 +130,10 @@ pub fn format_cast_log_panel(
 impl UiModel {
     /// Platforms without a native file chooser retain code import and export.
     pub fn set_replay_file_support(&mut self, supported: bool) {
-        self.replay.allow_files = supported;
+        if self.replay.allow_files != supported {
+            self.replay.allow_files = supported;
+            self.bump_view();
+        }
     }
 
     /// Read access to the replay state (for Bevy view styling and tests).

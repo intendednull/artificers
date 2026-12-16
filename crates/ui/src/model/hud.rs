@@ -29,7 +29,7 @@ pub struct HudState {
     /// Why the last cast was refused (shown on `badge.hud.cast_warn`).
     warn: Option<String>,
     /// Remaining ms on the 2-tap `Pass?` confirmation window (`CompactTouch`).
-    pass_confirm_ms: u32,
+    pub(super) pass_confirm_ms: u32,
     /// True while the previous `HudFacts` update was already in our own `Action` phase.
     prev_my_action: bool,
 }
@@ -114,8 +114,12 @@ impl UiModel {
 
     /// Sets the HUD's selected spell slot (`0..=6`), keeping client input and HUD dock in lockstep.
     pub fn set_selected_spell(&mut self, slot: u8) {
-        self.hud.selected_spell = slot.min((sim::SLOTS - 1) as u8);
-        self.hud.warn = None;
+        let next = slot.min((sim::SLOTS - 1) as u8);
+        if self.hud.selected_spell != next || self.hud.warn.is_some() {
+            self.hud.selected_spell = next;
+            self.hud.warn = None;
+            self.bump_view();
+        }
     }
 
     /// The seat the HUD speaks for: the active seat when it is a human seat this client owns

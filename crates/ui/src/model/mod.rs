@@ -24,6 +24,7 @@ mod wardrobe;
 mod welcome;
 pub use welcome::usable_name;
 
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -277,6 +278,10 @@ pub struct UiModel {
     last_clipboard: Option<ClipboardOp>,
     /// Global persistent party layer (`Party-2`, hub-spec §4).
     party: PartyUiState,
+    /// Bumped by every mutating method; keys the cached view snapshots.
+    view_gen: Cell<u64>,
+    view_cache: RefCell<Option<(u64, Arc<UiSnapshot>)>>,
+    screen_cache: RefCell<Option<(u64, Arc<UiSnapshot>)>>,
 }
 
 impl UiModel {
@@ -336,7 +341,14 @@ impl UiModel {
             last_clipboard: None,
             party: PartyUiState::default(),
             cat,
+            view_gen: Cell::new(0),
+            view_cache: RefCell::new(None),
+            screen_cache: RefCell::new(None),
         }
+    }
+
+    fn bump_view(&mut self) {
+        self.view_gen.set(self.view_gen.get().wrapping_add(1));
     }
 
     /// Effects to run once at startup: load persisted settings and documents.
@@ -369,7 +381,10 @@ impl UiModel {
         if active && !self.feedback_active {
             self.holds = 0;
         }
-        self.feedback_active = active;
+        if self.feedback_active != active {
+            self.feedback_active = active;
+            self.bump_view();
+        }
     }
 
     pub fn feedback_active(&self) -> bool {
@@ -392,6 +407,7 @@ impl UiModel {
         &self.keybinds
     }
     pub fn keybinds_mut(&mut self) -> &mut KeyBinds {
+        self.bump_view();
         &mut self.keybinds
     }
     /// The `(action, slot)` currently awaiting a key/mouse press in Settings → Controls, if any.
@@ -401,6 +417,7 @@ impl UiModel {
     /// Loads persisted `artificers.keys.v1` overrides JSON into the active binding table. Never
     /// fails; conflict notices are surfaced on `err.controls.conflict`.
     pub fn load_keybinds_json(&mut self, raw: &str) {
+        self.bump_view();
         let (binds, notices) = KeyBinds::from_json_overrides(raw);
         self.keybinds = binds;
         self.capturing = None;
@@ -414,10 +431,12 @@ impl UiModel {
     /// Tolerantly loads persisted `artificers.audio.v1` JSON into the active audio settings.
     pub fn load_audio_json(&mut self, raw: &str) {
         self.settings.apply_audio_json(raw);
+        self.bump_view();
     }
     /// Tolerantly loads persisted `artificers.visuals.v1` JSON into the active visuals/a11y settings.
     pub fn load_visuals_json(&mut self, raw: &str) {
         self.settings.apply_visuals_json(raw);
+        self.bump_view();
     }
     pub fn room(&self) -> Option<&RoomState> {
         self.room.as_ref()
@@ -542,6 +561,12 @@ impl UiModel {
 
     /// The only way state changes (tech §10.1).
     pub fn update(&mut self, action: UiAction) -> Vec<UiEffect> {
+        // A no-op Tick (no toasts, pending request, pass confirm or party countdown) leaves the
+        // snapshot identical; `tick` bumps only when it changes something.
+        let is_tick = matches!(action, UiAction::Tick { .. });
+        if !is_tick {
+            self.bump_view();
+        }
         self.last_rejection = None;
         let screen_before = self.screen;
         let out = match action {
@@ -698,6 +723,9 @@ impl UiModel {
             }
         };
         let mut out = out;
+        if !is_tick {
+            self.bump_view();
+        }
         if self.screen != screen_before {
             if self.profile.session_only
                 && matches!(
@@ -745,6 +773,13 @@ impl UiModel {
     }
 
     fn tick(&mut self, dt: u32) -> Vec<UiEffect> {
+        let changed = !self.toasts.is_empty()
+            || self.hud.pass_confirm_ms > 0
+            || self.pending.is_some()
+            || self.party.follow.is_some();
+        if changed {
+            self.bump_view();
+        }
         for t in &mut self.toasts {
             t.2 = t.2.saturating_sub(dt);
         }
@@ -757,6 +792,9 @@ impl UiModel {
             if waited >= PENDING_TIMEOUT_MS {
                 out.extend(self.pending_timed_out(p));
             }
+        }
+        if changed {
+            self.bump_view();
         }
         out
     }
@@ -1774,9 +1812,23 @@ impl UiModel {
     // ---------------------------------------------------------------------------------------
     // view
 
-    /// The snapshot (tech §10.1). Pure.
+    /// The snapshot (tech §10.1). Pure and always freshly built (tests and bridges may mutate
+    /// model state directly); hot client paths use [`UiModel::view_arc`] instead.
     pub fn view(&self) -> UiSnapshot {
         self.build_view(self.modals.last().copied())
+    }
+
+    /// Shared snapshot for the current model generation (cheap to clone).
+    pub fn view_arc(&self) -> Arc<UiSnapshot> {
+        let cur_gen = self.view_gen.get();
+        if let Some((g, snap)) = self.view_cache.borrow().as_ref()
+            && *g == cur_gen
+        {
+            return Arc::clone(snap);
+        }
+        let snap = Arc::new(self.build_view(self.modals.last().copied()));
+        *self.view_cache.borrow_mut() = Some((cur_gen, Arc::clone(&snap)));
+        snap
     }
 
     /// Snapshot of the underlying screen without any modal overlay, always derived from the
@@ -1784,6 +1836,19 @@ impl UiModel {
     /// on the match-ending tick).
     pub fn view_screen(&self) -> UiSnapshot {
         self.build_view(None)
+    }
+
+    /// Shared no-modal snapshot for the current model generation.
+    pub fn view_screen_arc(&self) -> Arc<UiSnapshot> {
+        let cur_gen = self.view_gen.get();
+        if let Some((g, snap)) = self.screen_cache.borrow().as_ref()
+            && *g == cur_gen
+        {
+            return Arc::clone(snap);
+        }
+        let snap = Arc::new(self.build_view(None));
+        *self.screen_cache.borrow_mut() = Some((cur_gen, Arc::clone(&snap)));
+        snap
     }
 
     fn build_view(&self, modal: Option<Modal>) -> UiSnapshot {
@@ -1893,6 +1958,7 @@ impl UiModel {
     pub fn set_layout(&mut self, layout: crate::LayoutMode) {
         self.layout = layout;
         self.holds = 0;
+        self.bump_view();
     }
 
     pub fn layout(&self) -> crate::LayoutMode {
@@ -1910,11 +1976,15 @@ impl UiModel {
         if mode != crate::TouchControlMode::Buttons {
             self.holds = 0;
         }
+        self.bump_view();
     }
 
     /// Releases every active `Role::Hold` touch control (e.g. on window blur).
     pub fn release_holds(&mut self) {
-        self.holds = 0;
+        if self.holds != 0 {
+            self.holds = 0;
+            self.bump_view();
+        }
     }
 
     /// `sim::buttons` bits of the `Role::Hold` nodes currently held; the client ORs them into its
