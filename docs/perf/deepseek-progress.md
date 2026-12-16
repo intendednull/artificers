@@ -104,8 +104,11 @@ Branch: `perf/deepseek-sim` (PR #2, not merged). Last updated 2026-12-15.
   + `prev_rain`, resize dirty, regression test; updated harness USAGE + benchmarking.md scenes.
   Audited other phase-5 change guards (material writes compare current values; skyline image
   compares full skyline; UI generation cache includes zoom bump) — no other stale pattern.
-- Next: commit fix, merge origin/main (9eab89f etc), resolve conflicts no behavior change, rerun
-  full CI + INV-2/goldens + ui-walk + release wasm size, push, report to concierge and wait.
+- Done: committed fix (`45c9c27`), merged origin/main `9eab89f` (`1cb470c`; resolved paint.rs
+  taking main's early gate and web/index.html keeping assets copy + our wasm-opt flags), reran
+  full CI + INV-2/goldens + ui-walk on merged result (all green, P0B passed), merged release
+  size 25,940,648 B raw / 5,349,720 B brotli / 150,280 B headroom (check-wasm-size ok).
+  Next: push, update PR #2, report to concierge and wait for QA re-check/go.
 
 ## Current tooling notes / gotchas
 - Fly: `--json` must come before `--` on `compute exec`; long shell loops work via `compute exec`
