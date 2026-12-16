@@ -69,13 +69,6 @@ six-seat open Sandbox (respawns, no win condition) with scripted deterministic c
 | `live` | Six-seat Live Trial (`MatchMode::Live`) with casts, movement/hover and swifts | Live timers, rotation, statuses, win/death paths, normal cooldowns. |
 | `alchemy` | Six-seat open Sandbox using `SandboxOp::Paint` (all 28 materials on spawns), `SpawnDummy`, casts | Alchemy Lab paint/erase, up to 16 artificers, contact statuses, effects chains. |
 | `tide` | Turn-based duel, short phases, `start_round=1` LavaTide, high HP | Rising Lava Tide row writes + turn machine over a default 60/300 run. |
-| `react` | Every shipped material/reaction family mixed above the terrain | Acid corrosion, lava/water, ice/snow, gas flash, slime+flux/electricity, brimstone/water, sand/lava, conduction, gunpowder chains. |
-| `paint` | Six Geoclast seats sending scripted `CastStroke` polylines | Runic Painter / Worldforge Citadel paint/pen path, overlapping Fill discs. |
-| `dig` | Six Geoclast/Volta seats aiming digging/carving/shatter/fault/boulder/transmute casts down into terrain | Durability tiers, stamps, shatter waves, carving. |
-| `runes` | Six seats with crafted books covering every shipped module at least once + all six swift utilities | All deliveries/triggers/modifiers/behaviours/Ultimates, swifts, body/effect mix. |
-| `live` | Six-seat Live Trial (`MatchMode::Live`) with casts, movement/hover and swifts | Live timers, rotation, statuses, win/death paths, normal cooldowns. |
-| `alchemy` | Six-seat open Sandbox using `SandboxOp::Paint` (all 28 materials on spawns), `SpawnDummy`, casts | Alchemy Lab paint/erase, up to 16 artificers, contact statuses, effects chains. |
-| `tide` | Turn-based duel, short phases, `start_round=1` LavaTide, high HP | Rising Lava Tide row writes + turn machine over a default 60/300 run. |
 
 Default run: seed `1`, warmup `60`, ticks `300`. Map sizes: `S` 512×288, `M` 768×432, `L`
 1024×576. `--json` emits `artificers.bench.v1` with per-tick samples, pooled stats, awake chunks,
