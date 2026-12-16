@@ -179,6 +179,8 @@ pub struct Core {
     pub active_tooltip: Option<String>,
     /// Live renderer visuals & accessibility config mirrored each frame.
     pub runtime_visuals: RuntimeVisuals,
+    /// Last snapshot observed for UI-2 coverage (skip repeated identical snapshots).
+    last_observed: Option<std::sync::Arc<UiSnapshot>>,
 }
 
 static CORE: Mutex<Option<Core>> = Mutex::new(None);
@@ -205,7 +207,7 @@ impl Core {
         let shell = new_shell(mode, true);
         let effects_seen = shell.effects.len();
         let mut coverage = Coverage::default();
-        coverage.observe(&shell.snapshot());
+        coverage.observe(&shell.snapshot_arc());
         Core {
             hub: Default::default(),
             #[cfg(target_arch = "wasm32")]
@@ -238,6 +240,7 @@ impl Core {
             scroll_offsets: BTreeMap::new(),
             active_tooltip: None,
             runtime_visuals: RuntimeVisuals::default(),
+            last_observed: None,
         }
     }
 
@@ -317,7 +320,7 @@ impl Core {
     /// Applies an action from real input or the bridge, counting activations as the headless
     /// walker does (UI-2).
     pub fn act(&mut self, action: UiAction) {
-        let snap = self.shell.snapshot();
+        let snap = self.shell.snapshot_arc();
         let usable = |id: &QaId| snap.nodes.get(id).is_some_and(|n| n.enabled);
         let activated = match &action {
             UiAction::Click(id) | UiAction::Type { id, .. } | UiAction::Select { id, .. } => {
@@ -364,7 +367,7 @@ impl Core {
             self.cancel_cast_pending = true;
         }
         self.shell.act(action);
-        let next_snap = self.shell.snapshot();
+        let next_snap = self.shell.snapshot_arc();
         #[cfg(target_arch = "wasm32")]
         if modals.contains(&ui::ids::MODAL_IMPORT_CODE.id()) && !self.shell.model.importing_replay()
         {
@@ -507,7 +510,7 @@ impl Core {
                     };
                     let cur = self
                         .shell
-                        .snapshot()
+                        .snapshot_arc()
                         .nodes
                         .get(&fid)
                         .and_then(|n| n.value.clone())
@@ -596,14 +599,21 @@ impl Core {
     }
 
     fn observe(&mut self) {
-        let snap = self.shell.snapshot();
-        self.coverage.observe(&snap);
+        let snap = self.shell.snapshot_arc();
+        if !self
+            .last_observed
+            .as_ref()
+            .is_some_and(|prev| std::sync::Arc::ptr_eq(prev, &snap))
+        {
+            self.coverage.observe(&snap);
+            self.last_observed = Some(snap);
+        }
         self.synced = false;
     }
 
     /// The snapshot with `bounds` filled from the last layout.
     pub fn snapshot(&self) -> UiSnapshot {
-        let mut s = self.shell.snapshot();
+        let mut s = (*self.shell.snapshot_arc()).clone();
         for (id, n) in &mut s.nodes {
             n.bounds = self.bounds.get(id).copied();
         }

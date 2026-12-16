@@ -92,13 +92,18 @@ impl QuadBatch {
         } else {
             rot.sin_cos()
         };
-        for (dx, dy) in [(-h.x, -h.y), (h.x, -h.y), (h.x, h.y), (-h.x, h.y)] {
-            self.pos
-                .push([center.x + dx * c - dy * s, center.y + dx * s + dy * c, 0.0]);
+        let mut corners = [[0.0f32; 3]; 4];
+        for (dst, (dx, dy)) in
+            corners
+                .iter_mut()
+                .zip([(-h.x, -h.y), (h.x, -h.y), (h.x, h.y), (-h.x, h.y)])
+        {
+            *dst = [center.x + dx * c - dy * s, center.y + dx * s + dy * c, 0.0];
         }
+        self.pos.extend_from_slice(&corners);
         self.uv.extend_from_slice(&QUAD_UV);
-        self.col
-            .extend_from_slice(&[color.to_linear().to_f32_array(); 4]);
+        let linear = color.to_linear().to_f32_array();
+        self.col.extend_from_slice(&[linear; 4]);
         self.idx
             .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }

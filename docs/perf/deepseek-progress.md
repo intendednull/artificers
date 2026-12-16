@@ -68,6 +68,21 @@ Branch: `perf/deepseek-sim` (PR #2, not merged). Last updated 2026-12-15.
    golden replays/INV-2 identical, ui-walk 10 suites + P0B/UI-2/UI-8/UI-10 green.
    Next: push, update PR #2, tear down Fly, final report.
 
+## Phase 5 — in progress (client side)
+1. Tooling: `scripts/perf-frame.mjs` (V8 profile + Chrome trace + rAF/GL counters + `/proc`
+   renderer main CPU) on title/spellcraft/match/trial/chaos/bench-storm/bench-starter; bench-only
+   `?bench_scene=<scene>`. Breakdown in `docs/perf/breakdown-client.md`: WASM Bevy/wgpu dominate,
+   JS glue small, DOM paint/GC tiny, SwiftShader GPU excluded from client CPU numbers.
+2. Kept: UI snapshot Arc cache + no-op Tick reuse + sync refresh skip + testbox override without
+   per-frame clone; QaId `Arc<str>`; Coverage observe dedupe; post emit/post material and skyline
+   image guards + row-major dirty skyline; QuadBatch linear colour once. Caught/fixed
+   `zoom_canvas_at` missing view bump (World Canvas wheel zoom).
+3. Measured (3 interleaved rounds × 4 s, Fly Sprite): renderer main CPU −4.6% title, −5.6%
+   spellcraft, −11.5% match, −6.8% trial, −9.5% chaos, −3.4% storm, −6.1% starter; V8 WASM
+   −16.2/−13.7/−15.1/−10.6/−11.0/−1.4/−0.5%. Release wasm brotli 5,493,633 / 5,500,000 B
+   (6,367 B headroom). Full CI + ui-walk green (P0B transient flake passed on targeted rerun);
+   nextest ui+client 461 passed. Next: commit/push/PR #2 update, teardown Fly, final report.
+
 ## Current tooling notes / gotchas
 - Fly: `--json` must come before `--` on `compute exec`; long shell loops work via `compute exec`
   or a pushed script, not raw `compute run` commands.

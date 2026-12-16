@@ -1319,6 +1319,11 @@ impl<R: RoomService, S: Storage, M: SimService, P: PartyService> HeadlessShell<R
         self.model.view()
     }
 
+    /// Shared snapshot for the current model generation (cheap to clone).
+    pub fn snapshot_arc(&self) -> Arc<UiSnapshot> {
+        self.model.view_arc()
+    }
+
     /// See [`UiModel::set_layout`]. A shell setter, not a `UiAction`, so crawlers never toggle it.
     pub fn set_layout(&mut self, layout: crate::LayoutMode) {
         self.model.set_layout(layout);

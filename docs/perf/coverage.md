@@ -111,6 +111,7 @@ benchmarks (correctness is covered by CA fixtures and golden replays).
 | `MatchView::sync` sim→client shadow + dirty rects (idle/edit; S/M/L) | `perf-client` `time_match_sync` | M |
 | Native headless frame benchmark (sim ticks, pack/write, CPU frame time, dirty chunks) | `scripts/perf-render.mjs --modes native` (runs native client `--headless --bench`, repeated, JSON); needs a GPU driver (headless Fly Sprite has no Vulkan) | M (GPU host) |
 | Browser rendered frames, draw calls, uniforms, WASM heap, F9 inspector | `scripts/perf-render.mjs --modes browser` (wraps `web-bench.mjs --query bench=1`, repeated, JSON; verified on SwiftShader Sprite); `scripts/perf-chaos.mjs` / F9 for chaos/real-device (manual) | M (bench) / manual (chaos) |
+| Browser client frame breakdown outside the sim (V8 profile + trace + rAF/GL + renderer main CPU) | `scripts/perf-frame.mjs` on title/spellcraft/match/trial/chaos/bench-storm/bench-starter (`docs/perf/breakdown-client.md`); `bench_scene` isolates one bench map | M (SwiftShader CPU deltas) |
 | UI layout, input, screens, visual parity | `scripts/ui-walk.mjs`, `cargo nextest -p client`, UI suites | G |
 | Audio synthesis/cache/music streaming | client tests, browser audio-cache script; not in timing benchmarks | G/— |
 
@@ -121,7 +122,7 @@ benchmarks (correctness is covered by CA fixtures and golden replays).
    not timed. The expensive parts (`Sim::snapshot`/`restore`/`state_hash`) are measured.
 2. **Chaos browser runs / real-device mobile** — `scripts/perf-render.mjs` automates the client
    BENCH scenes in native headless and browser SwiftShader; `scripts/perf-chaos.mjs` (Ultimates,
-   draw counts, F9 report) and real-device mobile F9 reports remain manual by design.
+   draw counts, F9 report) and real-device mobile F9 reports remain manual by design. `scripts/perf-frame.mjs` covers the client frame outside the sim on representative screens/maps; real-GPU absolute frame rates remain manual.
 3. **Per-system tick breakdown** — now measured natively and in wasm via the non-default
    `profile` feature (`docs/perf/breakdown.md`); `sim` stays integer-only with a harness clock
    callback, compiled out unless enabled. Fine-grained reaction/movement timing inside CA still

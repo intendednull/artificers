@@ -96,6 +96,10 @@ struct Synced {
     key: String,
     /// Real milliseconds not yet ticked.
     carry_ms: f32,
+    /// Snapshot whose texts were last refreshed into the current tree.
+    snap: Option<std::sync::Arc<ui::UiSnapshot>>,
+    /// Last live testbox override (`label\0status`) refreshed into the tree.
+    testbox: String,
 }
 
 fn setup(
@@ -133,7 +137,7 @@ fn setup(
 /// The match HUD's selected spell (`btn.hud.spell.N` with `selected`), if a match is shown.
 pub fn selected_spell() -> Option<u8> {
     core::with(|c| {
-        let snap = c.shell.snapshot();
+        let snap = c.shell.snapshot_arc();
         (0..sim::SLOTS as u8).find(|&i| {
             ui::ids::BTN_HUD_SPELL
                 .at(u16::from(i))
@@ -279,9 +283,10 @@ fn sync(
 ) {
     let viewport = Vec2::new(window.width(), window.height());
     core::with(|c| {
-        let mut snap = c.shell.snapshot();
+        let snap = c.shell.snapshot_arc();
         let op = c.shell.sim.preview_op.take();
         let mut preview_created = false;
+        let mut testbox_override: Option<(ui::QaId, String, String)> = None;
         if c.mode == crate::play::Mode::Real && snap.active_screen.as_str() == "screen.spellcraft" {
             if snap.open_modals.is_empty() {
                 let dt = if c.manual_clock {
@@ -293,17 +298,22 @@ fn sync(
                     canvases
                         .testbox
                         .update(&c.shell.model, op, dt, &theme, &mut images);
-                if let Some(node) = snap.nodes.get_mut(&ui::ids::CANVAS_CRAFT_TESTBOX.id()) {
-                    node.label = "Practice".into();
-                    node.value = Some(canvases.testbox.status().into());
-                }
+                testbox_override = Some((
+                    ui::ids::CANVAS_CRAFT_TESTBOX.id(),
+                    "Practice".to_owned(),
+                    canvases.testbox.status().to_owned(),
+                ));
             }
         } else if canvases.testbox.image().is_some() {
             canvases.testbox = default();
         }
+        let testbox_key = testbox_override
+            .as_ref()
+            .map(|(_, l, v)| format!("{l}\0{v}"))
+            .unwrap_or_default();
         // Always derive the dimmed backdrop directly from the latest model state so match-ending
         // HP (`0 HP` on KO) and post-match timer state never freeze on a stale pre-modal frame.
-        let behind = (!snap.open_modals.is_empty()).then(|| c.shell.model.view_screen());
+        let behind = (!snap.open_modals.is_empty()).then(|| c.shell.model.view_screen_arc());
         let match_over = snap
             .open_modals
             .iter()
@@ -345,7 +355,7 @@ fn sync(
         };
         let mut key = view::structure_key(
             &snap,
-            behind.as_ref(),
+            behind.as_deref(),
             c.focus.as_ref(),
             c.open_select.as_ref(),
             c.generation,
@@ -385,15 +395,27 @@ fn sync(
                     image.rect = canvases.level_region;
                 }
             }
-            view::refresh(
-                &snap,
-                c.focus.as_ref(),
-                hud,
-                max_hp,
-                retreat_ticks,
-                &mut texts,
-                &mut fills,
-            );
+            if !synced
+                .snap
+                .as_ref()
+                .is_some_and(|prev| std::sync::Arc::ptr_eq(prev, &snap))
+                || synced.testbox != testbox_key
+            {
+                view::refresh(
+                    &snap,
+                    c.focus.as_ref(),
+                    hud,
+                    max_hp,
+                    retreat_ticks,
+                    &mut texts,
+                    &mut fills,
+                    testbox_override
+                        .as_ref()
+                        .map(|(id, label, value)| (id, label.as_str(), Some(value.as_str()))),
+                );
+                synced.snap = Some(std::sync::Arc::clone(&snap));
+                synced.testbox = testbox_key;
+            }
             return;
         }
         // Rects of the last layout, in UI logical px (anchor for the dropdown).
@@ -443,7 +465,18 @@ fn sync(
             match_over,
             sudden_death,
         };
-        view::build(&mut commands, &ctx, &snap, behind.as_ref());
+        let mut snap_owned;
+        let snap_view: &ui::UiSnapshot = if let Some((id, label, value)) = &testbox_override {
+            snap_owned = (*snap).clone();
+            if let Some(node) = snap_owned.nodes.get_mut(id) {
+                node.label = label.clone();
+                node.value = Some(value.clone());
+            }
+            &snap_owned
+        } else {
+            &snap
+        };
+        view::build(&mut commands, &ctx, snap_view, behind.as_deref());
         // The dropdown anchors on last frame's rect; rebuild once more after layout if it was
         // missing.
         let anchored = c
@@ -451,6 +484,8 @@ fn sync(
             .as_ref()
             .is_none_or(|s| ui_rects.contains_key(s));
         synced.key = if anchored { key } else { String::new() };
+        synced.snap = Some(std::sync::Arc::clone(&snap));
+        synced.testbox = testbox_key;
         c.synced = false;
         let _ = scale;
     });
@@ -702,7 +737,7 @@ fn measure(
         false
     };
     core::with(|c| {
-        let snap = c.shell.snapshot();
+        let snap = c.shell.snapshot_arc();
         let mut bounds = BTreeMap::new();
         let mut sizes = BTreeMap::new();
         for (entity, tag, node, xf, vis, _) in &tags {

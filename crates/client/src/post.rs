@@ -40,7 +40,7 @@ use crate::config::{Config, ShowStage};
 use crate::game::{Actors, GameSet};
 use crate::palette::hex_linear;
 use crate::scene::{GameData, WorldSource};
-use crate::world_render::CellTexture;
+use crate::world_render::{CellFeed, CellTexture};
 
 /// Extra cells of light buffer around the world target on each side.
 pub const MARGIN: u32 = 32;
@@ -223,14 +223,23 @@ pub fn rain_blockers(set: &ContentSet) -> [bool; 256] {
 }
 
 /// First blocking row of each column (`h` when open to the floor).
+/// Scans rows left to right so cell reads stay contiguous; resolved columns are skipped.
 pub fn skyline(cells: &[sim::Cell], w: u16, h: u16, blocks: &[bool; 256], out: &mut Vec<u16>) {
-    out.clear();
     let (w, hh) = (usize::from(w), usize::from(h));
-    for x in 0..w {
-        let y = (0..hh)
-            .find(|&y| blocks[usize::from(cells[y * w + x].mat.0)])
-            .unwrap_or(hh);
-        out.push(y as u16);
+    out.clear();
+    out.resize(w, h);
+    let mut remaining = w;
+    for y in 0..hh {
+        let row = &cells[y * w..(y + 1) * w];
+        for (x, cell) in row.iter().enumerate() {
+            if out[x] == h && blocks[usize::from(cell.mat.0)] {
+                out[x] = y as u16;
+                remaining -= 1;
+            }
+        }
+        if remaining == 0 {
+            break;
+        }
     }
 }
 
@@ -555,7 +564,11 @@ fn update(
     cfg: Res<Config>,
     data: Res<GameData>,
     actors: Res<Actors>,
-    stage: (Res<WorldSource>, Option<Res<crate::hub::Lab>>),
+    stage: (
+        Res<WorldSource>,
+        Option<Res<crate::hub::Lab>>,
+        Option<Res<CellFeed>>,
+    ),
     impact: Option<Res<PostImpact>>,
     mut lights: ResMut<Lights>,
     mut images: ResMut<Assets<Image>>,
@@ -568,7 +581,7 @@ fn update(
     blit_meshes: Query<&MeshMaterial2d<ColorMaterial>, With<WorldBlit>>,
     mut pass_cams: Query<(&PassCamera, &mut RenderTarget, &mut Camera), Without<WorldCamera>>,
 ) {
-    let (source, lab) = stage;
+    let (source, lab, feed) = stage;
     // Look out from the dry gallery. The ordinary weather preference
     // still applies as soon as a player enters Practice or a match.
     let rain = cfg.fx.rain && !lab.is_some_and(|lab| lab.visible);
@@ -617,12 +630,17 @@ fn update(
         f32::from(gh) / 2.0 - (whole.y + size.y as f32 / 2.0),
     );
 
-    // Skyline: every 4th frame is plenty for rain.
-    if rain && (post.frame % 4 == 1 || post.skyline.is_empty()) {
+    // Skyline: every 4th frame is plenty for rain. Only rescan when the cell feed has pending
+    // changes (or on the first frame / resize), and only touch the image asset when it changed,
+    // so a static skyline does not re-upload its texture every 4 frames.
+    let cells_dirty = feed.as_deref().is_none_or(|f| !f.dirty.is_empty());
+    if rain && (post.skyline.is_empty() || (post.frame % 4 == 1 && cells_dirty)) {
         let (w, h) = source.size();
+        let prev = post.skyline.clone();
         let mut sky = std::mem::take(&mut post.skyline);
         skyline(source.cells(), w, h, &post.blocks, &mut sky);
-        if let Some(mut img) = images.get_mut(&post.skyline_img)
+        if sky != prev
+            && let Some(mut img) = images.get_mut(&post.skyline_img)
             && let Some(data) = img.data.as_mut()
         {
             for (px, &y) in data.chunks_exact_mut(4).zip(&sky) {
@@ -675,10 +693,26 @@ fn update(
             }
         }
 
-        if let Some(mut m) = emits.get_mut(&post.emit) {
-            let o = origin - Vec2::splat(MARGIN as f32);
-            let n = lights.0.len().min(MAX_LIGHTS);
-            m.params.origin = Vec4::new(o.x, o.y, ds, n as f32);
+        let o = origin - Vec2::splat(MARGIN as f32);
+        let n = lights.0.len().min(MAX_LIGHTS);
+        let want_origin = Vec4::new(o.x, o.y, ds, n as f32);
+        let mut emit_changed = false;
+        if let Some(m) = emits.get(&post.emit) {
+            if m.params.origin != want_origin {
+                emit_changed = true;
+            } else {
+                for (i, l) in lights.0.iter().take(MAX_LIGHTS).enumerate() {
+                    if m.params.lights[2 * i] != l.cell.extend(0.0).extend(l.radius)
+                        || m.params.lights[2 * i + 1] != l.color.extend(1.0)
+                    {
+                        emit_changed = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if emit_changed && let Some(mut m) = emits.get_mut(&post.emit) {
+            m.params.origin = want_origin;
             for (i, l) in lights.0.iter().take(MAX_LIGHTS).enumerate() {
                 m.params.lights[2 * i] = l.cell.extend(0.0).extend(l.radius);
                 m.params.lights[2 * i + 1] = l.color.extend(1.0);
@@ -712,42 +746,62 @@ fn update(
         }
     }
 
-    if let Some(mut m) = posts.get_mut(&post.post) {
-        if post.world_rt.as_ref() != Some(&world_rt.handle) {
+    let mut feats = 0u32;
+    for (on, bit) in [
+        (cfg.fx.light, PostParams::LIGHT),
+        (rain, PostParams::RAIN),
+        (cfg.fx.vignette, PostParams::VIGNETTE),
+        (cfg.fx.grain, PostParams::GRAIN),
+    ] {
+        if on {
+            feats |= bit;
+        }
+    }
+    let want_target = Vec4::new(size.x as f32, size.y as f32, origin.x, origin.y);
+    let raw_imp = impact.as_deref().copied().unwrap_or_default();
+    let imp = sanitize_post_impact(raw_imp, cfg.fx.reduced_flash);
+    let r = &data.present.render;
+    let base_gain = lighting(r).gain;
+    let want_shade_x = base_gain + imp.exposure_boost * 1.4;
+    let want_shade_y = r.bloom_strength + imp.bloom_boost;
+    let want_impact = imp.flash_rgb.extend(imp.exposure_boost);
+    let rain_cfg = &r.rain;
+    let wind = f32::from(actors.turn.map_or(0, |t| t.wind)) / 100.0;
+    let want_rain_z = (rain_cfg.angle_deg + wind * rain_cfg.wind_deg)
+        .to_radians()
+        .tan();
+    let world_changed = post.world_rt.as_ref() != Some(&world_rt.handle);
+    let light_changed = fresh[2].is_some();
+    let params_changed = posts.get(&post.post).is_some_and(|m| {
+        m.params.grid.z != feats as f32
+            || m.params.grid.w != f32::from(cfg.fx.colorblind.min(3))
+            || m.params.target != want_target
+            || m.params.light.z != lsize.x as f32
+            || m.params.light.w != lsize.y as f32
+            || m.params.shade.x != want_shade_x
+            || m.params.shade.y != want_shade_y
+            || m.params.impact_flash != want_impact
+            || m.params.rain.z != want_rain_z
+    });
+    if (world_changed || light_changed || params_changed)
+        && let Some(mut m) = posts.get_mut(&post.post)
+    {
+        if world_changed {
             post.world_rt = Some(world_rt.handle.clone());
             m.world = world_rt.handle.clone();
         }
         if let Some(h) = &fresh[2] {
             m.light = h.clone();
         }
-        let mut feats = 0u32;
-        for (on, bit) in [
-            (cfg.fx.light, PostParams::LIGHT),
-            (rain, PostParams::RAIN),
-            (cfg.fx.vignette, PostParams::VIGNETTE),
-            (cfg.fx.grain, PostParams::GRAIN),
-        ] {
-            if on {
-                feats |= bit;
-            }
-        }
         m.params.grid.z = feats as f32;
         m.params.grid.w = f32::from(cfg.fx.colorblind.min(3));
-        m.params.target = Vec4::new(size.x as f32, size.y as f32, origin.x, origin.y);
+        m.params.target = want_target;
         m.params.light.z = lsize.x as f32;
         m.params.light.w = lsize.y as f32;
-        // Dynamic bloom & full-screen impact flash spike from juice (strictly capped under reduced_flash).
-        let raw_imp = impact.as_deref().copied().unwrap_or_default();
-        let imp = sanitize_post_impact(raw_imp, cfg.fx.reduced_flash);
-        let r = &data.present.render;
-        let base_gain = lighting(r).gain;
-        m.params.shade.x = base_gain + imp.exposure_boost * 1.4;
-        m.params.shade.y = r.bloom_strength + imp.bloom_boost;
-        m.params.impact_flash = imp.flash_rgb.extend(imp.exposure_boost);
-        // Wind leans the rain up to ±wind_deg.
-        let rain = &r.rain;
-        let wind = f32::from(actors.turn.map_or(0, |t| t.wind)) / 100.0;
-        m.params.rain.z = (rain.angle_deg + wind * rain.wind_deg).to_radians().tan();
+        m.params.shade.x = want_shade_x;
+        m.params.shade.y = want_shade_y;
+        m.params.impact_flash = want_impact;
+        m.params.rain.z = want_rain_z;
     }
 }
 

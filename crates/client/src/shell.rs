@@ -403,7 +403,7 @@ mod web {
         let on_layout = Closure::<dyn FnMut(String)>::new(|layout_name: String| {
             let mode = parse_layout_str(&layout_name);
             crate::ui_view::core::with(|c| {
-                if c.shell.snapshot().layout != mode {
+                if c.shell.snapshot_arc().layout != mode {
                     c.shell.set_layout(mode);
                     c.synced = false;
                 }
@@ -450,13 +450,13 @@ mod web {
                     c.safe_area = next_insets;
                     c.synced = false;
                 }
-                if c.shell.snapshot().layout != mode {
+                if c.shell.snapshot_arc().layout != mode {
                     c.shell.set_layout(mode);
                     c.synced = false;
                 }
                 // If the keyboard bar is open for an input that is no longer visible, close it.
                 if kb_open {
-                    let snap = c.shell.snapshot();
+                    let snap = c.shell.snapshot_arc();
                     let still_visible = c.focus.as_ref().is_some_and(|fid| {
                         snap.nodes
                             .get(fid)
@@ -592,7 +592,7 @@ mod web {
             )
         };
         let payload = crate::ui_view::core::with(|c| {
-            let snap = c.shell.snapshot();
+            let snap = c.shell.snapshot_arc();
             let mut inputs = Vec::new();
             for (id, node) in &snap.nodes {
                 if node.role == Role::TextInput

@@ -235,8 +235,22 @@ It parses the client's `BENCH scene=... upload=... dt_ms=... dt_p95=... cpu_ms=.
 cpu_p95=... sim_us=... tick_us=... pack_us=... write_us=...` lines from native headless
 (`--headless --bench`) and browser `web-bench.mjs --query bench=1` (headless Chromium,
 SwiftShader by default), repeats them, and emits `artificers.perf.v1` timing metrics in µs.
-`scripts/perf-chaos.mjs` and the F9 inspector remain the manual chaos/real-device tools
-(`node scripts/perf-summary.mjs *.json` for collected F9 reports).
+Browser client frame breakdown (outside the sim) uses `scripts/perf-frame.mjs` (raw CDP over the
+Playwright Chromium plumbing): V8 sampling profile, Chrome trace, rAF/WebGL/WASM-heap counters
+and Linux `/proc` renderer main-thread CPU (excluding SwiftShader GPU-process CPU) over isolated
+pages:
+
+```sh
+# full flake; dist/ from trunk build
+nix develop --command node scripts/perf-frame.mjs --dist dist \
+  --out tests/out/frame.json --secs 4 \
+  --scenarios title,spellcraft,match,trial,chaos,bench-storm,bench-starter
+```
+
+`?bench=1&bench_scene=<scene>` runs one benchmark scene in isolation (e.g. `storm`). See
+`docs/perf/breakdown-client.md` for the scenario list, columns and which numbers are trustworthy
+under SwiftShader. `scripts/perf-chaos.mjs` and the F9 inspector remain the manual
+chaos/real-device tools (`node scripts/perf-summary.mjs *.json` for collected F9 reports).
 
 ## 6. Optimization loop (what to do for each change)
 

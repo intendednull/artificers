@@ -170,10 +170,14 @@ pub struct Coverage {
 
 impl Coverage {
     pub fn observe(&mut self, snap: &UiSnapshot) {
-        self.visible.insert(snap.active_screen.clone());
+        if !self.visible.contains(&snap.active_screen) {
+            self.visible.insert(snap.active_screen.clone());
+        }
         for (id, n) in &snap.nodes {
-            self.visible.insert(id.clone());
-            if n.enabled && is_actionable(id, n.role) {
+            if !self.visible.contains(id) {
+                self.visible.insert(id.clone());
+            }
+            if n.enabled && is_actionable(id, n.role) && !self.actionable.contains(id) {
                 self.actionable.insert(id.clone());
             }
         }

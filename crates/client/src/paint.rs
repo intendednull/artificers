@@ -614,7 +614,7 @@ fn paint_input(
 
     let (ui_in_match, ui_modal, safe_area) = if has_ui.is_some() {
         crate::ui_view::core::with(|c| {
-            let snap = c.shell.snapshot();
+            let snap = c.shell.snapshot_arc();
             (
                 snap.active_screen.as_str() == "screen.match_hud",
                 !snap.open_modals.is_empty(),

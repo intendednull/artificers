@@ -195,7 +195,7 @@ pub fn update(
     let ui_vp = win_vp / ui_scale;
 
     let (layout, safe_area, open_select, desired) = core::with(|c| {
-        let snap = c.shell.snapshot();
+        let snap = c.shell.snapshot_arc();
         let layout = snap.layout;
         let safe_area = c.safe_area;
         let open_select = c.open_select.is_some();
@@ -373,7 +373,7 @@ pub fn update(
                     );
                 }
                 if key.starts_with("slot.craft.rune.") || key.starts_with("card.craft.rune.") {
-                    let snap = c.shell.snapshot();
+                    let snap = c.shell.snapshot_arc();
                     let node = snap.nodes.get(&id)?;
                     return Some(theme.rune_icon(&node.label, node.value.as_deref()));
                 }
@@ -705,7 +705,7 @@ mod tests {
             *c = core::Core::with_mode(crate::play::Mode::Stub);
             c.shell.set_layout(LayoutMode::CompactTouch);
             c.act(ui::UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
-            let snap = c.shell.snapshot();
+            let snap = c.shell.snapshot_arc();
             assert!(
                 snap.nodes
                     .get(&target_id)
@@ -827,7 +827,7 @@ mod tests {
             "inspect strip stays visible after releasing the long-press finger"
         );
         core::with(|c| {
-            let snap = c.shell.snapshot();
+            let snap = c.shell.snapshot_arc();
             assert_eq!(
                 snap.nodes.get(&next_slot_id).map(|n| n.label.as_str()),
                 Some("(empty)"),
@@ -866,7 +866,7 @@ mod tests {
         app.update();
 
         core::with(|c| {
-            let snap = c.shell.snapshot();
+            let snap = c.shell.snapshot_arc();
             assert_eq!(
                 snap.nodes.get(&next_slot_id).map(|n| n.label.as_str()),
                 Some("spark_bolt"),
