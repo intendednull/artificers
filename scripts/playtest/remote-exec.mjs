@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Runs on the browser host (Sprite or local): sends one or more JSON commands to a playtest-seat
-// directory, waits for monotonic acks, and prints the acks + updated ui.md.
+// directory, waits for monotonic acks, writes full output to last_out.txt, and prints output.
 
-import { appendFile, readdir, readFile } from 'node:fs/promises';
+import { appendFile, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -74,6 +74,16 @@ async function statusAll(rootDir) {
   console.log(JSON.stringify(rows, null, 2));
 }
 
+async function emitWithOverflow(seatDir, fullText) {
+  if (fullText.length <= 1850) {
+    process.stdout.write(fullText);
+    return;
+  }
+  const outPath = join(seatDir, 'last_out.txt');
+  await writeFile(outPath, fullText, 'utf8');
+  console.log(`@@PULL_FILE:${outPath}:${fullText.length}`);
+}
+
 async function main() {
   const [, , mode, rootDir, seatName, b64Payload, timeoutArg] = process.argv;
   if (mode === 'status') {
@@ -83,17 +93,15 @@ async function main() {
   const seatDir = join(rootDir, seatName);
   if (mode === 'read') {
     const ui = await readFile(join(seatDir, 'ui.md'), 'utf8');
-    process.stdout.write(ui);
+    await emitWithOverflow(seatDir, ui);
     return;
   }
   if (mode === 'do') {
     const cmds = JSON.parse(Buffer.from(b64Payload, 'base64').toString('utf8'));
     const timeoutMs = Number(timeoutArg ?? 75_000);
     const { acks, ui } = await sendBatch(seatDir, cmds, timeoutMs);
-    console.log('=== ACKS ===');
-    for (const a of acks) console.log(JSON.stringify(a));
-    console.log('=== UI ===');
-    process.stdout.write(ui);
+    const out = ['=== ACKS ===', ...acks.map((a) => JSON.stringify(a)), '=== UI ===', ui].join('\n');
+    await emitWithOverflow(seatDir, out);
     return;
   }
   throw new Error(`unknown mode: ${mode}`);

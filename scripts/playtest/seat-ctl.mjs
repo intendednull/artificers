@@ -1,16 +1,12 @@
 #!/usr/bin/env node
 // Local CLI controller for Artificers agent playtesters.
-// Routes seats transparently across Fly Sprites (3 seats per 16 GB Sprite) or local dirs.
-//
-// Usage:
-//   node scripts/playtest/seat-ctl.mjs status
-//   node scripts/playtest/seat-ctl.mjs read <seat>
-//   node scripts/playtest/seat-ctl.mjs do <seat> '<json-cmd>' ['<json-cmd2>' ...]
-//   node scripts/playtest/seat-ctl.mjs feedback <seat> --kind <bug|idea|other> --persona <Name> --session <S1> --message "[agent playtest] ..."
+// Routes seats transparently across Fly Sprites (3 seats per 16 GB Sprite) or local dirs,
+// automatically pulling full output whenever ui.md exceeds compute exec's 2000-char stdout_tail.
 
 import { execFile } from 'node:child_process';
-import { appendFile, mkdir, readFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { appendFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -35,6 +31,20 @@ function jobForSeat(seat) {
   return SEAT_JOBS[seat] ?? 'art-playtest-1';
 }
 
+async function pullRemoteFile(job, hostKey, remotePath) {
+  const dir = await mkdtemp(join(tmpdir(), 'seat-pull-'));
+  try {
+    await execFileAsync(
+      'fly-dispatch',
+      ['compute', 'pull', '--job', job, remotePath, dir, '--json'],
+      { maxBuffer: 8 * 1024 * 1024, timeout: 45_000 },
+    );
+    return await readFile(join(dir, hostKey, basename(remotePath)), 'utf8');
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 async function runOnJob(job, args, timeoutSec = 90) {
   if (LOCAL_ROOT) {
     const { stdout, stderr } = await execFileAsync(
@@ -42,6 +52,10 @@ async function runOnJob(job, args, timeoutSec = 90) {
       [join(REPO, 'scripts/playtest/remote-exec.mjs'), ...args],
       { maxBuffer: 8 * 1024 * 1024, timeout: timeoutSec * 1000 },
     );
+    const pullMatch = stdout.match(/^@@PULL_FILE:([^:]+):(\d+)/m);
+    if (pullMatch) {
+      return { stdout: await readFile(pullMatch[1], 'utf8'), stderr };
+    }
     return { stdout, stderr };
   }
   const escaped = args.map((a) => `'${String(a).replace(/'/g, `'\\''`)}'`).join(' ');
@@ -56,17 +70,12 @@ async function runOnJob(job, args, timeoutSec = 90) {
   const h = env.data?.hosts?.[hostKey];
   if (!h) throw new Error(`no host result in fly-dispatch output (${job})`);
   let fullOut = h.stdout_tail ?? '';
-  if (env.data?.results_dir && hostKey) {
-    for (const fname of ['stdout.txt', 'stdout', 'cmd.log']) {
-      const saved = await readFile(join(env.data.results_dir, hostKey, fname), 'utf8').catch(() => null);
-      if (saved !== null) {
-        fullOut = saved;
-        break;
-      }
-    }
-  }
   if (!h.ok || h.exit_code !== 0) {
     throw new Error(`remote command failed on ${job} (exit=${h.exit_code}): ${h.stderr_tail || h.error || fullOut}`);
+  }
+  const pullMatch = fullOut.match(/@@PULL_FILE:([^:]+):(\d+)/);
+  if (pullMatch) {
+    fullOut = await pullRemoteFile(job, hostKey, pullMatch[1]);
   }
   return { stdout: fullOut, stderr: h.stderr_tail ?? '' };
 }
