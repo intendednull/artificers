@@ -5,7 +5,7 @@
 //! ```text
 //! artificers-cli version                                       SIM_VERSION, PROTO_VERSION, build target
 //! artificers-cli hash-trail [--seed N] [--ticks N] [--every N] one "tick hash" line per sample
-//! artificers-cli bench [--scene churn|flood|liquids|fire|blast|spells|volley]
+//! artificers-cli bench [--scene churn|flood|liquids|fire|blast|spells|volley|react|paint|dig|runes|live|alchemy|tide]
 //!                      [--seed N] [--warmup N] [--ticks N] [--size S|M|L|XS|WIDE|TALL|WxH]
 //!                      [--json]
 //!                                                  tick-time statistics (tech §2.9)
@@ -30,7 +30,7 @@
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: artificers-cli version | artificers-cli hash-trail [--seed N] [--ticks N] [--every N] [--size S|M|L|XS|WIDE|TALL|WxH] \
-                     | artificers-cli bench [--scene churn|flood|liquids|fire|blast|spells|volley] [--seed N] [--warmup N] [--ticks N] [--size S|M|L|XS|WIDE|TALL|WxH] [--json] \
+                     | artificers-cli bench [--scene churn|flood|liquids|fire|blast|spells|volley|react|paint|dig|runes|live|alchemy|tide] [--seed N] [--warmup N] [--ticks N] [--size S|M|L|XS|WIDE|TALL|WxH] [--json] \
                      | artificers-cli replay trail FILE | artificers-cli replay verify FILE... \
                      | artificers-cli replay record-corpus DIR | artificers-cli ui walk [suite.json ...] | artificers-cli ui crawl [--seed N] [--steps N] \
                      | artificers-cli run [--map M] [--seed N] [--p1 K] [--p2 K] [--books B,B] [--max-ticks N] [--quiet] \

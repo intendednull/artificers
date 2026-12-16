@@ -34,7 +34,7 @@ Rules for all benchmarks:
 
 | Tool | What it measures | Notes |
 | :--- | :--- | :--- |
-| `artificers-cli bench` | Sim tick time for synthetic arenas | Now supports `churn`, `flood`, `liquids`, `fire`, `blast`, `spells`, `volley`, sizes `S`/`M`/`L`/`XS`/`WIDE`/`TALL`/`WxH`, and `--json`. |
+| `artificers-cli bench` | Sim tick time for synthetic arenas | Now supports `churn`, `flood`, `liquids`, `fire`, `blast`, `spells`, `volley`, `react`, `paint`, `dig`, `runes`, `live`, `alchemy`, `tide`, sizes `S`/`M`/`L`/`XS`/`WIDE`/`TALL`/`WxH`, and `--json`. |
 | `scripts/perf-bench.mjs` | Multi-run native + WASM sim benchmarking, statistics, A/B comparison | New; wraps the CLI above. |
 | `scripts/perf-client.mjs` | Client CPU costs (upload packing, MatchView sync) and lockstep/net paths (`--tests net`) | Wraps the ignored tests below; emits the same schema as `perf-bench`. |
 | `crates/client` ignored tests | `time_cell_pack` (upload packing), `time_match_sync` (sim → client copy) | Run with `cargo test -p client --locked <name> -- --ignored --nocapture` in the full flake. |
@@ -62,6 +62,13 @@ six-seat open Sandbox (respawns, no win condition) with scripted deterministic c
 | `blast` | Powder-keg blocks on wood shelves, scattered igniters | Gunpowder chain explosions, crater carving, halo ignition. |
 | `spells` | Six seats, shipped spellbooks, scripted casts on normal live cooldowns | Projectiles, standard spells and Ultimates, terrain changes, CA reacting. |
 | `volley` | Six seats, `NoCooldowns(true)`, one scripted cast per tick cycling all 7 slots | Many simultaneous projectiles and large Ultimate effects up to the body cap; effects queue pressure. |
+| `react` | Every shipped material/reaction family mixed above the terrain | Acid corrosion, lava/water, ice/snow, gas flash, slime+flux/electricity, brimstone/water, sand/lava, conduction, gunpowder chains. |
+| `paint` | Six Geoclast seats sending scripted `CastStroke` polylines | Runic Painter / Worldforge Citadel paint/pen path, overlapping Fill discs. |
+| `dig` | Six Geoclast/Volta seats aiming digging/carving/shatter/fault/boulder/transmute casts down into terrain | Durability tiers, stamps, shatter waves, carving. |
+| `runes` | Six seats with crafted books covering every shipped module at least once + all six swift utilities | All deliveries/triggers/modifiers/behaviours/Ultimates, swifts, body/effect mix. |
+| `live` | Six-seat Live Trial (`MatchMode::Live`) with casts, movement/hover and swifts | Live timers, rotation, statuses, win/death paths, normal cooldowns. |
+| `alchemy` | Six-seat open Sandbox using `SandboxOp::Paint` (all 28 materials on spawns), `SpawnDummy`, casts | Alchemy Lab paint/erase, up to 16 artificers, contact statuses, effects chains. |
+| `tide` | Turn-based duel, short phases, `start_round=1` LavaTide, high HP | Rising Lava Tide row writes + turn machine over a default 60/300 run. |
 | `react` | Every shipped material/reaction family mixed above the terrain | Acid corrosion, lava/water, ice/snow, gas flash, slime+flux/electricity, brimstone/water, sand/lava, conduction, gunpowder chains. |
 | `paint` | Six Geoclast seats sending scripted `CastStroke` polylines | Runic Painter / Worldforge Citadel paint/pen path, overlapping Fill discs. |
 | `dig` | Six Geoclast/Volta seats aiming digging/carving/shatter/fault/boulder/transmute casts down into terrain | Durability tiers, stamps, shatter waves, carving. |

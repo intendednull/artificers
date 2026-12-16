@@ -98,6 +98,15 @@ Branch: `perf/deepseek-sim` (PR #2, not merged). Last updated 2026-12-15.
    implemented. Release UI walk all green on Sprite; full CI (`scripts/ci.sh`) all green on
    final code on Fly Sprite. Next: commit/push/PR #2, backlog link, teardown, final report.
 
+## QA fix + main merge (in progress)
+- Neon QA found P1 stale rain-occlusion skyline from phase 5 guard (`feed.dirty` drained every
+  frame; rain-off not latched) and P2 help/doc drift. Fixed `post.rs` with latched `skyline_dirty`
+  + `prev_rain`, resize dirty, regression test; updated harness USAGE + benchmarking.md scenes.
+  Audited other phase-5 change guards (material writes compare current values; skyline image
+  compares full skyline; UI generation cache includes zoom bump) — no other stale pattern.
+- Next: commit fix, merge origin/main (9eab89f etc), resolve conflicts no behavior change, rerun
+  full CI + INV-2/goldens + ui-walk + release wasm size, push, report to concierge and wait.
+
 ## Current tooling notes / gotchas
 - Fly: `--json` must come before `--` on `compute exec`; long shell loops work via `compute exec`
   or a pushed script, not raw `compute run` commands.

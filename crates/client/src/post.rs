@@ -252,6 +252,10 @@ struct Post {
     skyline_img: Handle<Image>,
     blocks: [bool; 256],
     skyline: Vec<u16>,
+    /// A cell changed since the last skyline scan (dirty rects may be drained on non-scan frames).
+    skyline_dirty: bool,
+    /// Rain was enabled on the previous frame (resuming rain must rescan the skyline).
+    prev_rain: bool,
     /// Light buffer size in texels.
     lsize: UVec2,
     /// Final blurred light buffer (`BLUR_V` target), for `?show=light`.
@@ -262,6 +266,16 @@ struct Post {
     out_size: UVec2,
     out_int_scale: bool,
     frame: u32,
+}
+
+impl Post {
+    /// Latches dirty cells and rain resumption, then reports whether this frame should rescan the
+    /// rain skyline (first frame/resize, or every 4th frame after any dirty/resumed frame).
+    fn skyline_scan_due(&mut self, rain: bool, cells_dirty: bool) -> bool {
+        self.skyline_dirty |= cells_dirty || (rain && !self.prev_rain);
+        self.prev_rain = rain;
+        rain && (self.skyline.is_empty() || (self.frame % 4 == 1 && self.skyline_dirty))
+    }
 }
 
 #[derive(Component)]
@@ -380,6 +394,7 @@ fn resize_grid(
     emit.params.grid.x = f32::from(w);
     emit.params.grid.y = f32::from(h);
     post.skyline.clear();
+    post.skyline_dirty = true;
     post.skyline_img = new_skyline(&mut images, w);
     if let Some(mut composite) = posts.get_mut(&post.post) {
         composite.skyline = post.skyline_img.clone();
@@ -548,6 +563,8 @@ fn setup(
         skyline_img,
         blocks: rain_blockers(&data.set),
         skyline: Vec::new(),
+        skyline_dirty: false,
+        prev_rain: false,
         lsize,
         light_out,
         world_rt: None,
@@ -630,11 +647,11 @@ fn update(
         f32::from(gh) / 2.0 - (whole.y + size.y as f32 / 2.0),
     );
 
-    // Skyline: every 4th frame is plenty for rain. Only rescan when the cell feed has pending
-    // changes (or on the first frame / resize), and only touch the image asset when it changed,
-    // so a static skyline does not re-upload its texture every 4 frames.
+    // Skyline: every 4th frame is plenty for rain. Accumulate whether cells changed since the
+    // last scan (dirty rects are drained every frame, not only on scan frames), rescan when due,
+    // and only touch the image asset when the skyline actually changed.
     let cells_dirty = feed.as_deref().is_none_or(|f| !f.dirty.is_empty());
-    if rain && (post.skyline.is_empty() || (post.frame % 4 == 1 && cells_dirty)) {
+    if post.skyline_scan_due(rain, cells_dirty) {
         let (w, h) = source.size();
         let prev = post.skyline.clone();
         let mut sky = std::mem::take(&mut post.skyline);
@@ -649,6 +666,7 @@ fn update(
             }
         }
         post.skyline = sky;
+        post.skyline_dirty = false;
     }
 
     let ds = posts
@@ -876,6 +894,53 @@ mod tests {
                 u32::from(w)
             );
         }
+    }
+
+    #[test]
+    fn skyline_rescans_after_dirty_frame_between_scan_frames() {
+        let mut p = Post {
+            emit: Handle::default(),
+            blur_h: Handle::default(),
+            blur_v: Handle::default(),
+            post: Handle::default(),
+            skyline_img: Handle::default(),
+            blocks: [false; 256],
+            skyline: vec![4, 4],
+            skyline_dirty: false,
+            prev_rain: false,
+            lsize: UVec2::splat(2),
+            light_out: Handle::default(),
+            world_rt: None,
+            out: Handle::default(),
+            out_size: UVec2::splat(2),
+            out_int_scale: true,
+            frame: 2,
+        };
+        // Dirty on a non-scan frame is remembered, not lost when the feed drains.
+        assert!(!p.skyline_scan_due(true, true));
+        assert!(p.skyline_dirty);
+        // The next 4th frame rescans even though the current frame has no fresh dirty rects.
+        p.frame = 5;
+        assert!(p.skyline_scan_due(true, false));
+        p.skyline_dirty = false;
+        // A clean static skyline does not rescan every 4th frame.
+        p.frame = 9;
+        assert!(!p.skyline_scan_due(true, false));
+        // Dirtiness while rain is off is latched; resuming rain scans at the next scan frame.
+        p.frame = 2;
+        assert!(!p.skyline_scan_due(false, true));
+        assert!(p.skyline_dirty);
+        p.skyline_dirty = false;
+        assert!(!p.skyline_scan_due(true, false));
+        assert!(p.skyline_dirty);
+        p.frame = 5;
+        assert!(p.skyline_scan_due(true, false));
+        p.skyline_dirty = false;
+        // First frame / resize always scans; rain-off never scans.
+        p.skyline.clear();
+        assert!(p.skyline_scan_due(true, false));
+        p.skyline = vec![0];
+        assert!(!p.skyline_scan_due(false, true));
     }
 
     #[test]
