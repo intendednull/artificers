@@ -52,4 +52,4 @@ Every message MUST begin with `[agent playtest] <YourName> (<role>): ` and be <=
 - To cast on desktop: select spell (`Digit1`..`Digit7` or click dock button), optionally move (`hold KeyA/KeyD/Space`), then `click_at` toward target `(sx, sy)` (or higher `y` for lobbed arcs over cover!) with `hold_ms` between `150` (short lob) and `750` (full power).
 - Right after casting, you get a short **Retreat** window (`turn_phase: retreat`) — batch a move (`{"op":"wait","ms":150}`, `{"op":"hold","key":"KeyA","ms":450}`) so you actually take cover after firing!
 - Keep screenshots off unless truly needed; rely on `ui.md` and arena numbers.
-- Record a detailed personal playtest journal entry after each session in `playtest-logs/journal-<seat>.md` (append, never commit).
+- Record a detailed personal playtest journal entry after each session in `playtest-logs/round2/journal-<seat>.md` (append, never commit).
