@@ -1756,7 +1756,9 @@ async function runMain() {
     '--mute-audio',
     '--remote-debugging-port=0',
     `--user-data-dir=${profile}`,
-    `--window-size=${maxW},${maxH}`,
+    // Headless=new reserves ~140px of window height for browser UI chrome; pad outer window
+    // so Emulation.setDeviceMetricsOverride + Page.startScreencast capture the full viewport.
+    `--window-size=${maxW + 64},${maxH + 220}`,
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-background-timer-throttling',
