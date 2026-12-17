@@ -13,16 +13,17 @@ import { promisify } from 'node:util';
 const execFileAsync = promisify(execFile);
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const REMOTE_ROOT = process.env.PLAYTEST_REMOTE_ROOT ?? '/home/sprite/playtest/seats';
+const REMOTE_REC_ROOT = process.env.PLAYTEST_REMOTE_REC_ROOT ?? '/home/sprite/playtest/recordings';
 const LOCAL_ROOT = process.env.PLAYTEST_LOCAL_ROOT ?? null;
-const LOCAL_LEDGER = resolve(REPO, 'playtest-logs/feedback-ledger.jsonl');
+const LOCAL_LEDGER = resolve(REPO, process.env.PLAYTEST_LEDGER ?? 'playtest-logs/round2/feedback-ledger.jsonl');
 
 const SEAT_JOBS = {
-  sora: 'art-playtest-1',
-  vex: 'art-playtest-1',
-  pip: 'art-playtest-1',
-  bram: 'art-playtest-2',
-  jinx: 'art-playtest-2',
-  sora2: 'art-playtest-2',
+  sora: 'art-r2-1',
+  pip: 'art-r2-1',
+  vex: 'art-r2-2',
+  bram: 'art-r2-2',
+  jinx: 'art-r2-3',
+  sora2: 'art-r2-3',
 };
 const ALL_JOBS = [...new Set(Object.values(SEAT_JOBS))];
 
@@ -173,7 +174,93 @@ async function main() {
     return;
   }
 
-  throw new Error('usage: seat-ctl.mjs <status|read|do|feedback> ...');
+  if (cmd === 'record-start') {
+    const [seat, name, ...flags] = rest;
+    if (!seat || !name) throw new Error('usage: seat-ctl.mjs record-start <seat> <name> [--quality 82]');
+    let quality = 82;
+    for (let i = 0; i < flags.length; i++) {
+      if (flags[i] === '--quality') quality = Number(flags[++i]);
+    }
+    const payload = [{ op: 'record_start', name, quality }];
+    const b64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64');
+    const { stdout } = await runOnJob(jobForSeat(seat), ['do', root, seat, b64, '30000'], 45);
+    process.stdout.write(stdout);
+    return;
+  }
+
+  if (cmd === 'record-stop') {
+    const [seat] = rest;
+    if (!seat) throw new Error('usage: seat-ctl.mjs record-stop <seat>');
+    const payload = [{ op: 'record_stop' }];
+    const b64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64');
+    const { stdout } = await runOnJob(jobForSeat(seat), ['do', root, seat, b64, '45000'], 60);
+    process.stdout.write(stdout);
+    return;
+  }
+
+  if (cmd === 'save-replay') {
+    const [seat, name] = rest;
+    if (!seat || !name) throw new Error('usage: seat-ctl.mjs save-replay <seat> <name>');
+    const payload = [{ op: 'save_replay', name }];
+    const b64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64');
+    const { stdout } = await runOnJob(jobForSeat(seat), ['do', root, seat, b64, '30000'], 45);
+    process.stdout.write(stdout);
+    return;
+  }
+
+  if (cmd === 'record-encode') {
+    const [seat, name] = rest;
+    if (!seat || !name) throw new Error('usage: seat-ctl.mjs record-encode <seat> <name>');
+    const job = jobForSeat(seat);
+    const recDir = `${REMOTE_REC_ROOT}/${name}`;
+    const remoteCmd = `. /home/sprite/playtest/env.sh && "$NODE_BIN" /home/sprite/playtest/scripts/playtest/encode-recording.mjs '${recDir}'`;
+    const { stdout } = await execFileAsync(
+      'fly-dispatch',
+      ['compute', 'exec', '--job', job, '--timeout', '300', '--json', '--', remoteCmd],
+      { maxBuffer: 8 * 1024 * 1024, timeout: 320_000 },
+    );
+    const env = JSON.parse(stdout);
+    const hostKey = Object.keys(env.data?.hosts ?? {})[0];
+    const h = env.data?.hosts?.[hostKey];
+    if (!h || !h.ok || h.exit_code !== 0) {
+      throw new Error(`encode failed on ${job}: ${h?.stderr_tail || h?.error || h?.stdout_tail || 'unknown'}`);
+    }
+    process.stdout.write(h.stdout_tail ?? '');
+    return;
+  }
+
+  if (cmd === 'record-pull') {
+    const [seat, name, destDir] = rest;
+    if (!seat || !name || !destDir) throw new Error('usage: seat-ctl.mjs record-pull <seat> <name> <dest-dir>');
+    const job = jobForSeat(seat);
+    const outRoot = resolve(destDir);
+    await mkdir(outRoot, { recursive: true });
+    const files = [
+      `${name}.mp4`,
+      'encode-report.json',
+      'summary.json',
+      'meta.json',
+      'events.jsonl',
+      'replay-code.txt',
+      'thumb_start.png',
+      'thumb_mid.png',
+      'thumb_end.png',
+    ];
+    for (const f of files) {
+      const remotePath = `${REMOTE_REC_ROOT}/${name}/${f}`;
+      await execFileAsync(
+        'fly-dispatch',
+        ['compute', 'pull', '--job', job, remotePath, outRoot, '--json'],
+        { maxBuffer: 8 * 1024 * 1024, timeout: 180_000 },
+      ).catch((e) => {
+        if (f === `${name}.mp4`) throw e;
+      });
+    }
+    console.log(`pulled ${name} into ${outRoot}`);
+    return;
+  }
+
+  throw new Error('usage: seat-ctl.mjs <status|read|do|feedback|record-start|record-stop|save-replay|record-encode|record-pull> ...');
 }
 
 main().catch((err) => {

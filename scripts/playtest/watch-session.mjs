@@ -36,7 +36,7 @@ async function seatStatus() {
 }
 
 async function ledgerCount() {
-  const raw = await readFile(join(REPO, 'playtest-logs/feedback-ledger.jsonl'), 'utf8').catch(() => '');
+  const raw = await readFile(join(REPO, process.env.PLAYTEST_LEDGER ?? 'playtest-logs/round2/feedback-ledger.jsonl'), 'utf8').catch(() => '');
   return raw.split('\n').filter((l) => l.trim().length > 0).length;
 }
 
@@ -55,7 +55,10 @@ async function main() {
     const ts = new Date().toISOString().slice(11, 19);
     const summary = seats
       .filter((s) => s.seat && s.seat !== 'sora2')
-      .map((s) => `${s.seat}:${s.screen.replace('screen.', '')}/${s.modals !== 'none' ? s.modals.replace('modal.', '') : s.phase}(${s.round},${s.whose_turn},e=${s.errors})`)
+      .map((s) => {
+        const rec = s.recording ? `,REC=${s.recording.frames}f/${s.recording.elapsed_s}s` : '';
+        return `${s.seat}:${s.screen.replace('screen.', '')}/${s.modals !== 'none' ? s.modals.replace('modal.', '') : s.phase}(${s.round},${s.whose_turn},e=${s.errors}${rec})`;
+      })
       .join(' | ');
     console.log(`[${ts}] box=${bs} fb=${fbCount} | ${summary}`);
     if (bs.toLowerCase().includes('gaming')) {

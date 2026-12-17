@@ -69,6 +69,7 @@ async function statusAll(rootDir) {
       whose_turn: get('whose_turn'),
       round: get('round'),
       errors: meta?.console_errors?.length ?? 0,
+      recording: meta?.recording ?? null,
     });
   }
   console.log(JSON.stringify(rows, null, 2));

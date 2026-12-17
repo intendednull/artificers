@@ -280,6 +280,7 @@ class PlaytestSeat {
     this.events = [];
     this.prevState = null;
     this.configuredRooms = new Set();
+    this.recording = null;
     this.closed = false;
     this.ready = false;
     this.busy = false;
@@ -289,11 +290,51 @@ class PlaytestSeat {
     if (this.verbose) console.log(`[seat:${this.name}] ${msg}`);
   }
 
+  recordEvent(line) {
+    const rec = this.recording;
+    if (!rec || rec.stopping) return;
+    const now = Date.now();
+    const row = JSON.stringify({
+      elapsed_s: Number(((now - rec.startedWallMs) / 1000).toFixed(3)),
+      wall_ms: now,
+      text: line,
+    }) + '\n';
+    const p = appendFile(rec.eventsPath, row).catch(() => {});
+    rec.pendingWrites.add(p);
+    p.finally(() => rec.pendingWrites.delete(p));
+  }
+
+  onScreencastFrame(params) {
+    // Acknowledge immediately so Chromium keeps emitting compositor frames.
+    this.send('Page.screencastFrameAck', { sessionId: params.sessionId }, this.sid).catch(() => {});
+    const rec = this.recording;
+    if (!rec || rec.stopping) return;
+    const idx = ++rec.frameCount;
+    const wallMs = Date.now();
+    const elapsedS = Number(((wallMs - rec.startedWallMs) / 1000).toFixed(3));
+    const cdpTs = typeof params.metadata?.timestamp === 'number' ? params.metadata.timestamp : null;
+    const ext = rec.format === 'png' ? 'png' : 'jpg';
+    const file = `f_${String(idx).padStart(6, '0')}.${ext}`;
+    const buf = Buffer.from(params.data, 'base64');
+    const p = (async () => {
+      await writeFile(join(rec.framesDir, file), buf);
+      await appendFile(
+        rec.framesLogPath,
+        JSON.stringify({ idx, file, wall_ms: wallMs, elapsed_s: elapsedS, cdp_ts: cdpTs }) + '\n',
+      );
+    })().catch((e) => {
+      this.log(`screencast frame #${idx} write failed: ${e.message}`);
+    });
+    rec.pendingWrites.add(p);
+    p.finally(() => rec.pendingWrites.delete(p));
+  }
+
   pushEvent(line) {
     const entry = `[${nowTime()}] ${line}`;
     if (this.events.length > 0 && this.events.at(-1).slice(15) === line) return;
     this.events.push(entry);
     while (this.events.length > this.maxEvents) this.events.shift();
+    this.recordEvent(line);
   }
 
   onConsoleError(text) {
@@ -707,6 +748,13 @@ class PlaytestSeat {
           modals: snap.open_modals,
           seq: this.seq,
           console_errors: this.consoleErrors,
+          recording: this.recording
+            ? {
+                name: this.recording.name,
+                frames: this.recording.frameCount,
+                elapsed_s: Number(((Date.now() - this.recording.startedWallMs) / 1000).toFixed(1)),
+              }
+            : null,
           updated_at: new Date().toISOString(),
         },
         null,
@@ -1328,6 +1376,139 @@ class PlaytestSeat {
     }
   }
 
+  async doRecordStart(cmd) {
+    if (this.recording) {
+      await this.doRecordStop();
+    }
+    const rawName = String(cmd.name ?? `rec-${Date.now()}`);
+    const name = rawName.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const recRoot = cmd.root ? resolve(cmd.root) : resolve(this.dir, '../../recordings');
+    const recDir = join(recRoot, name);
+    const framesDir = join(recDir, 'frames');
+    await rm(recDir, { recursive: true, force: true }).catch(() => {});
+    await mkdir(framesDir, { recursive: true });
+    const framesLogPath = join(recDir, 'frames.jsonl');
+    const eventsPath = join(recDir, 'events.jsonl');
+    await writeFile(framesLogPath, '');
+    await writeFile(eventsPath, '');
+    const format = cmd.format === 'png' ? 'png' : 'jpeg';
+    const quality = Math.max(40, Math.min(100, Number(cmd.quality ?? 82)));
+    const everyNthFrame = Math.max(1, Math.min(10, Number(cmd.every_nth_frame ?? 1)));
+    const startedWallMs = Date.now();
+    await writeFile(
+      join(recDir, 'meta.json'),
+      JSON.stringify(
+        {
+          name,
+          seat: this.name,
+          viewport: `${this.w}x${this.h}`,
+          touch: this.touch,
+          format,
+          quality,
+          every_nth_frame: everyNthFrame,
+          note: cmd.note ?? '',
+          started_at: new Date(startedWallMs).toISOString(),
+        },
+        null,
+        2,
+      ) + '\n',
+    );
+    this.recording = {
+      name,
+      dir: recDir,
+      framesDir,
+      framesLogPath,
+      eventsPath,
+      startedWallMs,
+      frameCount: 0,
+      stopping: false,
+      pendingWrites: new Set(),
+      format,
+      quality,
+      everyNthFrame,
+    };
+    await this.send(
+      'Page.startScreencast',
+      {
+        format,
+        quality,
+        maxWidth: this.w,
+        maxHeight: this.h,
+        everyNthFrame,
+      },
+      this.sid,
+    );
+    this.pushEvent(`record_start: ${name} (${this.w}x${this.h})`);
+  }
+
+  async doRecordStop() {
+    const rec = this.recording;
+    if (!rec) return;
+    rec.stopping = true;
+    await this.send('Page.stopScreencast', {}, this.sid).catch(() => {});
+    await Promise.allSettled([...rec.pendingWrites]);
+    const endedWallMs = Date.now();
+    const durationS = Number(((endedWallMs - rec.startedWallMs) / 1000).toFixed(3));
+    const avgFps = durationS > 0 ? Number((rec.frameCount / durationS).toFixed(2)) : 0;
+    await writeFile(
+      join(rec.dir, 'summary.json'),
+      JSON.stringify(
+        {
+          name: rec.name,
+          seat: this.name,
+          started_at: new Date(rec.startedWallMs).toISOString(),
+          ended_at: new Date(endedWallMs).toISOString(),
+          duration_s: durationS,
+          frame_count: rec.frameCount,
+          avg_fps: avgFps,
+        },
+        null,
+        2,
+      ) + '\n',
+    );
+    this.recording = null;
+    this.pushEvent(`record_stop: ${rec.name} (${rec.frameCount} frames, ${durationS}s, ~${avgFps}fps)`);
+  }
+
+  async doSaveReplay(cmd) {
+    const rawName = String(cmd.name ?? `rec-${Date.now()}`);
+    const name = rawName.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const recRoot = cmd.root ? resolve(cmd.root) : resolve(this.dir, '../../recordings');
+    const recDir = join(recRoot, name);
+    await mkdir(recDir, { recursive: true });
+
+    let snap = await this.snapshot();
+    if (!(snap.open_modals ?? []).includes('modal.share_code')) {
+      const exportId = snap.nodes?.['btn.post.export_replay']
+        ? 'btn.post.export_replay'
+        : snap.nodes?.['btn.replay.export']
+          ? 'btn.replay.export'
+          : null;
+      if (!exportId) {
+        throw new Error(`no Export Replay button visible (screen=${snap.active_screen}, modals=${JSON.stringify(snap.open_modals)})`);
+      }
+      await this.pointerClick(centerOf(snap.nodes[exportId].bounds));
+      const t0 = Date.now();
+      while (Date.now() - t0 < 10_000) {
+        snap = await this.snapshot();
+        if ((snap.open_modals ?? []).includes('modal.share_code') && snap.nodes?.['readout.share.code']?.value) {
+          break;
+        }
+        await sleep(80);
+      }
+    }
+    const code = snap.nodes?.['readout.share.code']?.value ?? '';
+    if (!code.startsWith('arrp1.')) {
+      throw new Error(`replay share code not found in readout.share.code (got ${JSON.stringify(code.slice(0, 60))})`);
+    }
+    await writeFile(join(recDir, 'replay-code.txt'), code + '\n', 'utf8');
+    if (snap.nodes?.['btn.share.close']?.bounds) {
+      await this.pointerClick(centerOf(snap.nodes['btn.share.close'].bounds));
+      await this.synced().catch(() => {});
+    }
+    this.pushEvent(`replay_saved: ${name} (${code.length} chars)`);
+  }
+
   async executeCommand(cmd) {
     const op = cmd.op ?? cmd.do ?? cmd.cmd;
     if (!op) throw new Error('command missing "op" field');
@@ -1443,7 +1624,17 @@ class PlaytestSeat {
         await this.send('Page.reload', {}, this.sid);
         await assertNoWelcome({ send: this.send, evaluate: this.evaluate, sid: this.sid, mobile: this.touch });
         return {};
+      case 'record_start':
+        await this.doRecordStart(cmd);
+        return {};
+      case 'record_stop':
+        await this.doRecordStop();
+        return {};
+      case 'save_replay':
+        await this.doSaveReplay(cmd);
+        return {};
       case 'quit':
+        if (this.recording) await this.doRecordStop().catch(() => {});
         this.closed = true;
         return {};
       default:
@@ -1534,6 +1725,9 @@ class PlaytestSeat {
   }
 
   async dispose() {
+    if (this.recording) {
+      await this.doRecordStop().catch(() => {});
+    }
     if (this.browserContextId) {
       await this.send('Target.disposeBrowserContext', { browserContextId: this.browserContextId }, '').catch(() => {});
       this.browserContextId = null;
@@ -1633,6 +1827,8 @@ async function runMain() {
         const clipped = `exception: ${text}`.slice(0, 400);
         if (seat) seat.onConsoleError(clipped);
       }
+    } else if (msg.method === 'Page.screencastFrame') {
+      if (seat) seat.onScreencastFrame(msg.params);
     }
   });
 
