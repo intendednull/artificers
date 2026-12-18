@@ -491,62 +491,6 @@ fn kicked_member_and_rotated_code_cannot_resurrect_an_offered_room() {
 }
 
 #[test]
-fn code_rotation_preserves_a_following_practice_session() {
-    scenario(|s| {
-        s.seated(Practice);
-        let generation = s.workshop.generation();
-        let session = s.workshop.session().unwrap() as *const _;
-        let before = s.workshop.report().unwrap();
-        let old = WorkshopTicket::current(Practice).unwrap();
-        assert_eq!(old.slot, Some(room(A)));
-
-        let secret = PartySecret([8; 16]);
-        let rotated = derive_party_code(&secret);
-        s.roster.code = rotated.clone();
-        deliver(
-            &mut s.party,
-            PartyServerMsg::CodeRotated {
-                code: rotated,
-                secret,
-            },
-        );
-        // The rotated roster keeps the same member and canonical Practice slot.
-        s.state();
-        let current = WorkshopTicket::current(Practice).unwrap();
-        assert!(!old.same_member(&current));
-        assert!(old.same_member_across_code(&current));
-        assert_eq!(current.slot, Some(room(A)));
-
-        s.follow(Practice);
-        s.advance(68);
-        assert_eq!(s.workshop.generation(), generation);
-        assert_eq!(s.workshop.state(), State::Seated);
-        assert!(std::ptr::eq(
-            session,
-            s.workshop.session().unwrap() as *const _
-        ));
-        assert_eq!(connection_count(A), 1);
-        assert_eq!(wire(|w| w.dials.clone()), [A]);
-        let link = s.workshop.link.as_ref().unwrap();
-        assert!(link.ticket.same_member(&current));
-        assert!(!link.ticket.same_member(&old));
-        let after = s.workshop.report().unwrap();
-        assert_eq!(after["dummy_count"], before["dummy_count"]);
-        assert_eq!(after["epoch"], before["epoch"]);
-        assert_eq!(after["snapshot_joins"], before["snapshot_joins"]);
-
-        // A kicked member still drops the socket and cannot republish the old room.
-        deliver(&mut s.party, PartyServerMsg::Kicked);
-        assert!(!old.announce(room(A)));
-        s.follow(Practice);
-        pump(s.now);
-        assert_eq!(s.workshop.state(), State::Solo);
-        assert!(s.workshop.world().is_none());
-        assert_eq!(connection_count(A), 0);
-    });
-}
-
-#[test]
 fn publication_rechecks_membership_and_the_replaced_slot_after_the_last_follow() {
     for changed in ["member", "slot", "offline", "draining"] {
         scenario(move |s| {

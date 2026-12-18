@@ -9,7 +9,6 @@ QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
 ## §1 Recently fixed: re-verify with a rotated seat
 - **Round 2 scoring** — Overkill Burn/Lava ticks must no longer inflate `env`/`self` damage or Heaviest Hand: a 391 Burn tick on an 81-HP target credits 81, post-KO ticks credit 0. Self-KOs and friendly-fire teammate KOs must not increment `KOs` in the stats table or Cast Log; the Post-Match Cast Log shows every cast in its scrollable panel. Check a 3v3 friendly-fire KO and a self RingOut.
 - **Round 2 loadout and Anvil** — New rooms keep the Hub-equipped custom Codex instead of resetting to a seat-index preset; Save + Duel equips only its local duel lobby. Rune cards/slots and category tabs use Title Case, combos say Codex, and Save & Back disables on an invalid draft. Recheck Quick Duel after a Save + Duel preset, then a custom Codex in a new relay room.
-- **Round 2 Practice rotation** — A party code rotation must keep a following Party Practice/Lab session, dummy HP and epoch intact (no reconnect/reset), while a kicked member still drops. Recheck a Practice dummy at partial HP across a kick-driven code rotation.
 - **Round 2 playtest harness** — Replay capture saves the full `.artreplay` download (not the truncated preview), writes `replay-info.json`, and `replay-index.mjs` flags legacy previews; duplicate seat daemons fail fast; touch feedback typing uses real touch events. Re-verify a captured `.artreplay` opens and reports Verified in the Replay Viewer.
 - **Held Enter** — After accepting a name, a key repeat must leave an invited player at the prefilled form and a solo player in the Lab. The welcome walk sends a real repeated keydown across the transition on both layouts.
 - **Swift selection** — At 1280×720, selecting Blink Step must change the utility without clearing the spell or opening the Anvil. C checks the click and the layout walk checks the controls for overlap.
@@ -85,6 +84,14 @@ QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
 | **P0 black world / invisible sprites on Adreno 650 WebGL2** (Firefox + Chrome on Android): Bevy 0.20.1's shared sprite quad uses compressed `Unorm16x2` UVs that unpack to 0 on that GPU | P0 fix (`sprite_fix.rs`: uncompressed sprite quad; `Mesh2d` world blit default) | Operator's phone on plain artificers.fly.dev and `?probe=sprites` (four crisp quadrants per square). Regression test `sprite_fix::tests::sprite_quads_get_float32x2_uvs`. **Re-check on every Bevy upgrade.** |
 
 ## §2 Known open
+
+- **Party kick retires shared Lab/Practice hangouts (Round 2)** — Kicking a member rotates the
+  party code and intentionally retires both hangout slots (`PartyCore::kick` clears `lab` and
+  `practice`); open sessions admit players by room code, so remaining members reallocate fresh
+  rooms and the Practice dummy state resets. The Round 2 report recommends keeping local Practice
+  state across rotation; doing that safely needs server-side hangout rebinding plus evicting the
+  kicked member from the old room (party/relay security design decision), not a client-only
+  follow change. Until that decision, expect a fresh Practice room after a kick.
 
 - **Feedback after a network failure** — A timeout may mean the store accepted a note but
   the reply never arrived. The form makes no automatic retry. Choosing Try again may create
