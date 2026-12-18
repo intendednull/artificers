@@ -568,6 +568,7 @@ impl RoomSim {
         }
         let score = Scorecard {
             stats: vec![RowStats::default(); init.seats.len()],
+            teams: init.seats.iter().map(|s| s.team).collect(),
             turn_seat: world.turn().active_seat.map(|s| usize::from(s.0)),
             turn_cast: false,
             artificer_hp: hp,
@@ -806,6 +807,8 @@ pub struct Match {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Scorecard {
     stats: Vec<RowStats>,
+    /// Team per seat (indexed by `SeatId`) for opponent-only KO credit.
+    teams: Vec<sim::TeamId>,
     /// Active seat for the currently resolving turn (updated on `TurnBegan` / `Cast`).
     turn_seat: Option<usize>,
     /// Whether the active seat has cast a spell or swift utility this turn.
@@ -819,6 +822,16 @@ struct Scorecard {
 struct RecordedTickFlags {
     turn_began: Option<SeatId>,
     sudden_death_began: bool,
+}
+
+/// Whether `by` may be credited with a KO of `victim`: never the victim, and in team
+/// modes never a teammate.
+fn credited_opponent(teams: &[sim::TeamId], by: usize, victim: usize) -> bool {
+    by != victim
+        && match (teams.get(by), teams.get(victim)) {
+            (Some(a), Some(b)) => a != b,
+            _ => true,
+        }
 }
 
 /// Applies one tick's `SimEvent`s to `Match` combat stats (`dealt`, `env`, `self_dmg`, `kos`,
@@ -874,8 +887,14 @@ fn apply_match_events(
                 ..
             } => {
                 let ai = usize::from(artificer.0);
+                // Credit only the HP the target actually had left before this hit/tick.
+                let remaining = m.artificer_hp.get(ai).copied().unwrap_or(0);
+                let credited = amount.min(remaining);
                 if ai < m.artificer_hp.len() {
                     m.artificer_hp[ai] = m.artificer_hp[ai].saturating_sub(amount);
+                }
+                if credited == 0 {
+                    continue;
                 }
                 let victim = seat_of(artificer);
                 let explicit_by = by.map(|s| usize::from(s.0)).filter(|&b| b < m.stats.len());
@@ -890,7 +909,7 @@ fn apply_match_events(
                     cause,
                     sim::DamageCause::Hit | sim::DamageCause::Blast | sim::DamageCause::Arc
                 );
-                let dmg = u32::from(amount);
+                let dmg = u32::from(credited);
                 if let Some(b) = explicit_by {
                     if victim == Some(b) {
                         m.stats[b].self_dmg += dmg;
@@ -941,8 +960,8 @@ fn apply_match_events(
                         .filter(|&b| b < m.stats.len());
                     let killer = m.stats[v]
                         .last_by
-                        .filter(|&b| b != v && b < m.stats.len())
-                        .or_else(|| active.filter(|&a| a != v));
+                        .filter(|&b| b < m.stats.len() && credited_opponent(&m.teams, b, v))
+                        .or_else(|| active.filter(|&a| credited_opponent(&m.teams, a, v)));
                     if let Some(by) = killer {
                         m.stats[by].kos = m.stats[by].kos.saturating_add(1);
                     }
@@ -957,8 +976,12 @@ fn apply_match_events(
                         .or(fallback_active_seat)
                         .filter(|&b| b < m.stats.len());
                     let killer = active
-                        .filter(|&a| a != v)
-                        .or_else(|| m.stats[v].last_by.filter(|&b| b != v && b < m.stats.len()));
+                        .filter(|&a| credited_opponent(&m.teams, a, v))
+                        .or_else(|| {
+                            m.stats[v]
+                                .last_by
+                                .filter(|&b| b < m.stats.len() && credited_opponent(&m.teams, b, v))
+                        });
                     if let Some(by) = killer {
                         m.stats[by].env += u32::from(lost);
                         m.stats[by].kos = m.stats[by].kos.saturating_add(1);
@@ -5947,6 +5970,9 @@ mod tests {
     fn test_match(names: &[&str], hp: u16) -> Scorecard {
         Scorecard {
             stats: vec![RowStats::default(); names.len()],
+            teams: (0..names.len())
+                .map(|i| sim::TeamId(u8::try_from(i).unwrap_or(u8::MAX)))
+                .collect(),
             turn_seat: Some(0),
             turn_cast: false,
             artificer_hp: vec![hp; names.len()],
@@ -6102,6 +6128,270 @@ mod tests {
             highlight(&rows_of(&m, 300), &[]),
             "Heaviest Hand: Player · 120 damage"
         );
+    }
+
+    #[test]
+    fn overkill_and_post_ko_damage_credit_only_remaining_hp() {
+        let seat_map = [Some(0usize), Some(1usize)];
+        let px = sim::Px { x: 100, y: 100 };
+
+        let mut m = test_match(&["Player", "Easy Bot"], 120);
+        let ev = vec![
+            SimEvent::TurnBegan {
+                seat: SeatId(0),
+                artificer: ArtificerId(0),
+            },
+            // 39 direct damage leaves Easy Bot at 81 HP.
+            SimEvent::Damage {
+                artificer: ArtificerId(1),
+                amount: 39,
+                kind: sim::DamageKind::Impact,
+                at: px,
+                cause: sim::DamageCause::Hit,
+                by: Some(SeatId(0)),
+            },
+            // An overkill Burn tick credits only the 81 HP left, not 391.
+            SimEvent::Damage {
+                artificer: ArtificerId(1),
+                amount: 391,
+                kind: sim::DamageKind::Burn,
+                at: px,
+                cause: sim::DamageCause::Status { stain: 0 },
+                by: None,
+            },
+            SimEvent::Knockout {
+                artificer: ArtificerId(1),
+                at: px,
+            },
+            // Repeated post-KO hits and self-damage credit zero and never move last_by.
+            SimEvent::Damage {
+                artificer: ArtificerId(1),
+                amount: 60,
+                kind: sim::DamageKind::Impact,
+                at: px,
+                cause: sim::DamageCause::Contact { mat: sim::MatId(0) },
+                by: None,
+            },
+            SimEvent::Damage {
+                artificer: ArtificerId(1),
+                amount: 25,
+                kind: sim::DamageKind::Impact,
+                at: px,
+                cause: sim::DamageCause::Hit,
+                by: Some(SeatId(0)),
+            },
+            SimEvent::Damage {
+                artificer: ArtificerId(1),
+                amount: 50,
+                kind: sim::DamageKind::Impact,
+                at: px,
+                cause: sim::DamageCause::Hit,
+                by: Some(SeatId(1)),
+            },
+        ];
+        apply_match_events(&mut m, &ev, &seat_map, Some(0), 400);
+        assert_eq!(m.stats[0].dealt, 39);
+        assert_eq!(m.stats[0].env, 81);
+        assert_eq!(m.stats[0].self_dmg, 0);
+        assert_eq!(m.stats[0].kos, 1);
+        assert_eq!(m.stats[1].self_dmg, 0);
+        assert_eq!(m.stats[1].last_by, Some(0));
+        assert_eq!(m.stats[1].out_at, Some(400));
+        assert_eq!(m.artificer_hp[1], 0);
+        assert_eq!(
+            highlight(&rows_of(&m, 400), &[]),
+            "Heaviest Hand: Player · 120 damage"
+        );
+
+        // RingOut already credits remaining HP; later damage in the same tick credits zero.
+        let mut m = test_match(&["Player", "Easy Bot"], 120);
+        let ev = vec![
+            SimEvent::TurnBegan {
+                seat: SeatId(0),
+                artificer: ArtificerId(0),
+            },
+            SimEvent::Damage {
+                artificer: ArtificerId(1),
+                amount: 20,
+                kind: sim::DamageKind::Impact,
+                at: px,
+                cause: sim::DamageCause::Hit,
+                by: Some(SeatId(0)),
+            },
+            SimEvent::RingOut {
+                artificer: ArtificerId(1),
+                at: px,
+            },
+            SimEvent::Damage {
+                artificer: ArtificerId(1),
+                amount: 391,
+                kind: sim::DamageKind::Burn,
+                at: px,
+                cause: sim::DamageCause::Status { stain: 0 },
+                by: None,
+            },
+            SimEvent::Damage {
+                artificer: ArtificerId(1),
+                amount: 15,
+                kind: sim::DamageKind::Impact,
+                at: px,
+                cause: sim::DamageCause::Hit,
+                by: Some(SeatId(0)),
+            },
+        ];
+        apply_match_events(&mut m, &ev, &seat_map, Some(0), 500);
+        assert_eq!(m.stats[0].dealt, 20);
+        assert_eq!(m.stats[0].env, 100);
+        assert_eq!(m.stats[0].kos, 1);
+        assert_eq!(m.artificer_hp[1], 0);
+    }
+
+    #[test]
+    fn self_and_teammate_kos_are_not_credited() {
+        let seat_map = [Some(0usize), Some(1usize), Some(2usize)];
+        let duel_map = [Some(0usize), Some(1usize)];
+        let px = sim::Px { x: 100, y: 100 };
+
+        // Duel self-ring-out: no opponent killer, victim takes the fall as self-damage.
+        let mut m = test_match(&["Player", "Easy Bot"], 120);
+        apply_match_events(
+            &mut m,
+            &[
+                SimEvent::TurnBegan {
+                    seat: SeatId(0),
+                    artificer: ArtificerId(0),
+                },
+                SimEvent::RingOut {
+                    artificer: ArtificerId(0),
+                    at: px,
+                },
+            ],
+            &duel_map,
+            Some(0),
+            100,
+        );
+        assert_eq!(m.stats[0].self_dmg, 120);
+        assert_eq!(m.stats[0].kos, 0);
+        assert_eq!(m.stats[1].kos, 0);
+
+        // Self-inflicted knockout (e.g. own Alchemical Singularity) is not a KO for the caster.
+        let mut m = test_match(&["Player", "Easy Bot"], 120);
+        apply_match_events(
+            &mut m,
+            &[
+                SimEvent::TurnBegan {
+                    seat: SeatId(0),
+                    artificer: ArtificerId(0),
+                },
+                SimEvent::Damage {
+                    artificer: ArtificerId(0),
+                    amount: 120,
+                    kind: sim::DamageKind::Blast,
+                    at: px,
+                    cause: sim::DamageCause::Blast,
+                    by: Some(SeatId(0)),
+                },
+                SimEvent::Knockout {
+                    artificer: ArtificerId(0),
+                    at: px,
+                },
+            ],
+            &duel_map,
+            Some(0),
+            200,
+        );
+        assert_eq!(m.stats[0].self_dmg, 120);
+        assert_eq!(m.stats[0].kos, 0);
+        assert_eq!(m.stats[1].kos, 0);
+
+        // 3-seat match: seats 0 and 2 share team 0, seat 1 is team 1.
+        let mut m = test_match(&["Player", "Rival", "Ally"], 120);
+        m.teams = vec![sim::TeamId(0), sim::TeamId(1), sim::TeamId(0)];
+        m.turn_seat = Some(0);
+        apply_match_events(
+            &mut m,
+            &[
+                SimEvent::Damage {
+                    artificer: ArtificerId(2),
+                    amount: 120,
+                    kind: sim::DamageKind::Blast,
+                    at: px,
+                    cause: sim::DamageCause::Blast,
+                    by: Some(SeatId(0)),
+                },
+                SimEvent::Knockout {
+                    artificer: ArtificerId(2),
+                    at: px,
+                },
+            ],
+            &seat_map,
+            Some(0),
+            300,
+        );
+        assert_eq!(m.stats[0].dealt, 120);
+        assert_eq!(m.stats[0].kos, 0, "friendly-fire KO must not count");
+        assert_eq!(m.stats[2].out_at, Some(300));
+
+        // Killing an opponent still credits the KO.
+        apply_match_events(
+            &mut m,
+            &[
+                SimEvent::Damage {
+                    artificer: ArtificerId(1),
+                    amount: 120,
+                    kind: sim::DamageKind::Blast,
+                    at: px,
+                    cause: sim::DamageCause::Blast,
+                    by: Some(SeatId(0)),
+                },
+                SimEvent::Knockout {
+                    artificer: ArtificerId(1),
+                    at: px,
+                },
+            ],
+            &seat_map,
+            Some(0),
+            400,
+        );
+        assert_eq!(m.stats[0].dealt, 240);
+        assert_eq!(m.stats[0].kos, 1);
+        assert_eq!(m.stats[1].out_at, Some(400));
+
+        // Environmental RingOut of a teammate with no enemy killer credits no KO.
+        let mut m = test_match(&["Player", "Rival", "Ally"], 120);
+        m.teams = vec![sim::TeamId(0), sim::TeamId(1), sim::TeamId(0)];
+        m.turn_seat = Some(0);
+        apply_match_events(
+            &mut m,
+            &[SimEvent::RingOut {
+                artificer: ArtificerId(2),
+                at: px,
+            }],
+            &seat_map,
+            Some(0),
+            500,
+        );
+        assert_eq!(m.stats[0].kos, 0);
+        assert_eq!(m.stats[2].self_dmg, 120);
+        assert_eq!(m.stats[2].out_at, Some(500));
+
+        // Ring-out of an opponent by the active player still credits env + KO.
+        let mut m = test_match(&["Player", "Rival", "Ally"], 120);
+        m.teams = vec![sim::TeamId(0), sim::TeamId(1), sim::TeamId(0)];
+        m.turn_seat = Some(0);
+        apply_match_events(
+            &mut m,
+            &[SimEvent::RingOut {
+                artificer: ArtificerId(1),
+                at: px,
+            }],
+            &seat_map,
+            Some(0),
+            600,
+        );
+        assert_eq!(m.stats[0].env, 120);
+        assert_eq!(m.stats[0].kos, 1);
+        assert_eq!(m.stats[1].out_at, Some(600));
     }
 
     #[test]

@@ -262,7 +262,15 @@ pub fn spell_name_and_chain(tables: &Tables, book: &Spellbook, slot: u8) -> (Str
             lead = Some(name.clone());
         }
         let mut label = if let Some(mat) = rune.material.and_then(|m| tables.mat(m)) {
-            format!("{} {name}", ui::keywords::material_display(&mat.name))
+            let mat_name = ui::keywords::material_display(&mat.name);
+            let already_prefixed = name
+                .strip_prefix(mat_name)
+                .is_some_and(|rest| rest.chars().next().is_none_or(|c| !c.is_alphanumeric()));
+            if already_prefixed {
+                name
+            } else {
+                format!("{mat_name} {name}")
+            }
         } else {
             name
         };
@@ -378,8 +386,12 @@ impl CastLogRecorder {
                         p.damage = p.damage.saturating_add(u32::from(amount));
                     }
                 }
-                SimEvent::Knockout { .. } | SimEvent::RingOut { .. } => {
-                    if let Some(p) = &mut self.pending {
+                SimEvent::Knockout { artificer, .. } | SimEvent::RingOut { artificer, .. } => {
+                    let caster = self.pending.as_ref().map(|p| p.seat);
+                    if let Some(caster) = caster
+                        && is_opponent_ko(sim, caster, artificer)
+                        && let Some(p) = &mut self.pending
+                    {
                         p.knockouts = p.knockouts.saturating_add(1);
                     }
                 }
@@ -471,6 +483,29 @@ fn artificer_seat(sim: &Sim, id: ArtificerId) -> Option<SeatId> {
         .into_iter()
         .find(|a| a.id == id)
         .and_then(|a| a.seat)
+}
+
+/// Whether a knockout/ring-out of `victim` counts as an opponent KO for `caster` in the
+/// Cast Log, matching the scorecard rule: never self, never a teammate when teams are known.
+fn is_opponent_ko(sim: &Sim, caster: SeatId, victim: ArtificerId) -> bool {
+    let actors = sim.artificers();
+    let Some(victim_view) = actors.iter().find(|a| a.id == victim) else {
+        return false;
+    };
+    let Some(victim_seat) = victim_view.seat else {
+        return false;
+    };
+    if victim_seat == caster {
+        return false;
+    }
+    match actors
+        .iter()
+        .find(|a| a.seat == Some(caster))
+        .map(|a| a.team)
+    {
+        Some(caster_team) => caster_team != victim_view.team,
+        None => true,
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1812,6 +1847,87 @@ mod tests {
         let row = &recorder.snapshot(&t)[0];
         assert_eq!(row.damage, 50);
         assert!(row.is_ultimate && !row.is_local);
+    }
+
+    #[test]
+    fn rune_chain_does_not_repeat_material_prefix_already_in_module_name() {
+        let t = crate::play::real_catalog().tables.clone();
+        let presets =
+            content::spellbooks(&crate::scene::GameData::load().unwrap().set, &t).expect("presets");
+        let vial = presets.iter().find(|b| b.name == "Vial").expect("Vial");
+        let (name, chain) = spell_name_and_chain(&t, vial, 1);
+        assert_eq!(name, "Acid Geyser");
+        assert_eq!(
+            chain, "Acid Geyser",
+            "material prefix must not repeat the module name"
+        );
+        // Modules whose human name does not start with the material still get the prefix.
+        let (_, chain) = spell_name_and_chain(&t, vial, 6);
+        assert!(chain.contains("Acid Alchemical Deluge"), "got: {chain}");
+    }
+
+    #[test]
+    fn cast_log_knockouts_count_only_opponents() {
+        let t = crate::play::real_catalog().tables.clone();
+        let mut init = sim::MatchInit::duel(42, &t);
+        let ally = init.seats[0].clone();
+        init.seats.push(ally);
+        init.level.spawns.push((384, 200));
+        let sim = Sim::new(t.clone(), &init).expect("sim");
+        let books: Vec<Spellbook> = init.seats.iter().map(|s| s.spellbook.clone()).collect();
+        let mut recorder =
+            CastLogRecorder::new(vec!["Ash".into(), "Bo".into(), "Cy".into()], books, vec![]);
+        let mut pending = PendingCast {
+            tick: 1,
+            round: 1,
+            turn: 0,
+            seat: SeatId(0),
+            slot: 0,
+            damage: 0,
+            chain: 0,
+            knockouts: 0,
+        };
+        let px = sim::Px { x: 1, y: 2 };
+        // Seats: 0 (team 0) cast, 1 (team 1) is an opponent, 2 (team 0) is a teammate.
+        recorder.pending = Some(pending.clone());
+        recorder.observe(
+            &t,
+            &sim,
+            &[
+                SimEvent::Knockout {
+                    artificer: ArtificerId(0),
+                    at: px,
+                },
+                SimEvent::RingOut {
+                    artificer: ArtificerId(2),
+                    at: px,
+                },
+                SimEvent::Knockout {
+                    artificer: ArtificerId(1),
+                    at: px,
+                },
+            ],
+        );
+        assert_eq!(recorder.snapshot(&t).last().unwrap().knockouts, 1);
+
+        // Opponent RingOut also counts; self RingOut does not.
+        pending.tick = 2;
+        recorder.pending = Some(pending);
+        recorder.observe(
+            &t,
+            &sim,
+            &[
+                SimEvent::RingOut {
+                    artificer: ArtificerId(0),
+                    at: px,
+                },
+                SimEvent::RingOut {
+                    artificer: ArtificerId(1),
+                    at: px,
+                },
+            ],
+        );
+        assert_eq!(recorder.snapshot(&t).last().unwrap().knockouts, 1);
     }
 
     #[test]
