@@ -62,11 +62,13 @@ At `modal.post_match` (or inside the Replay Viewer), save the full downloadable 
 node scripts/playtest/seat-ctl.mjs save-replay <seat> <match-name>
 ```
 
-This clicks `Export Replay` → `Save .artreplay` through CDP download interception and writes
-`recordings/<match-name>/<match-name>.artreplay` plus `replay-info.json` (byte count, ARRP
-header fields, SHA-256). It no longer writes the truncated `arrp1.` preview from
-`readout.share.code`. Pull the recording, replay and summary together with
-`record-pull <seat> <match-name> <dest-dir>`, then build the artifact index:
+ This clicks `Export Replay` → `Save .artreplay` through CDP download interception and writes
+ `recordings/<match-name>/<match-name>.artreplay` plus `replay-info.json` (byte count, ARRP
+ header fields, SHA-256). It no longer writes the truncated `arrp1.` preview from
+ `readout.share.code`. **Capture replays from timed matches only**: the game disables
+ `Export Replay` for `Unlimited` turn-timer matches (they stay local); `save-replay` now fails
+ fast with that explanation instead of waiting for the modal. Pull the recording, replay and
+ summary together with `record-pull <seat> <match-name> <dest-dir>`, then build the artifact index:
 
 ```bash
 node scripts/playtest/replay-index.mjs <recordings-dir>

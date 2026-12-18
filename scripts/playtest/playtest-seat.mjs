@@ -1596,6 +1596,12 @@ class PlaytestSeat {
       if (!exportId) {
         throw new Error(`no Export Replay button visible (screen=${snap.active_screen}, modals=${JSON.stringify(snap.open_modals)})`);
       }
+      if (snap.nodes[exportId].enabled === false) {
+        throw new Error(
+          'Export Replay is disabled for Unlimited turn-timer matches (they stay local). ' +
+            'Use a timed match (e.g. --turn-timer 20s) to capture a .artreplay file.',
+        );
+      }
       await this.pointerClick(centerOf(snap.nodes[exportId].bounds));
       const t0 = Date.now();
       while (Date.now() - t0 < 10_000) {
