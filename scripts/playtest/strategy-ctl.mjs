@@ -978,6 +978,7 @@ async function cmdBrowser(argv) {
       const doRes = await execProcess(process.execPath, doArgs, { timeout: 120_000 });
       const duration = Date.now() - at0;
       const castBatch = ops.some((o) => o.op === 'click_at' || o.op === 'drag');
+      const ackFailed = /"ok"\s*:\s*false/.test(doRes.stdout ?? '');
       const rec = {
         ts: new Date().toISOString(),
         seat,
@@ -992,6 +993,7 @@ async function cmdBrowser(argv) {
         warnings,
         cast_batch: castBatch,
         exit_code: doRes.code,
+        ack_failed: ackFailed,
         duration_ms: duration,
         output_tail: (doRes.stdout ?? '').slice(-2000),
         stderr_tail: (doRes.stderr ?? '').slice(-1000),
@@ -1003,7 +1005,7 @@ async function cmdBrowser(argv) {
       );
       if (castBatch) acted++;
       if (once || acted >= maxTurns) break;
-      if (doRes.code !== 0) {
+      if (doRes.code !== 0 || ackFailed) {
         failures++;
         if (failures >= 3) {
           throw new Error(
@@ -1571,7 +1573,7 @@ ${htmlRows}
 
   console.log('');
   console.log(mdText);
-  return runs.length ? 0 : 1;
+  return createdDirs.length ? 0 : 1;
 }
 
 // ---------------------------------------------------------------------------- list

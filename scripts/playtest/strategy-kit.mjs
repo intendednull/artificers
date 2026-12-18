@@ -435,6 +435,7 @@ export function parsePreview(text) {
     slot: null,
     aim_deg: null,
     power: null,
+    power_pct: null,
     from: null,
     airburst: null,
     timedFuse: null,
@@ -445,7 +446,8 @@ export function parsePreview(text) {
   if ((m = raw.match(/preview slot (\d+)(?: \[ULT\])? at (-?[\d.]+)° power (\d+)% from \[(-?\d+), (-?\d+)\]/))) {
     out.slot = Number(m[1]);
     out.aim_deg = Number(m[2]);
-    out.power = Number(m[3]);
+    out.power = Number(m[3]) / 100;
+    out.power_pct = Number(m[3]);
     out.from = [Number(m[4]), Number(m[5])];
   }
   if ((m = raw.match(/cannot preview:\s*(.+)/))) {
@@ -1229,12 +1231,18 @@ export function browserPassOps(ui) {
     ui?.nodes?.['btn.hud.touch.pass'] ??
     ui?.nodes?.['btn.hud.pass'] ??
     Object.values(ui?.nodes ?? {}).find((n) => String(n.id).endsWith('.pass') && n.enabled);
-  if (!node || !node.enabled || !node.bounds) return [];
-  return [
-    { op: 'click', id: node.id },
-    { op: 'wait', ms: 120 },
-    { op: 'click', id: node.id },
-  ];
+  if (node && node.enabled && node.bounds) {
+    return [
+      { op: 'click', id: node.id },
+      { op: 'wait', ms: 120 },
+      { op: 'click', id: node.id },
+    ];
+  }
+  // Desktop Pass has no HUD button: it is the PassTurn keybinding (Enter by default).
+  if (!ui?.viewport?.touch) {
+    return [{ op: 'key', key: 'Enter' }];
+  }
+  return [];
 }
 
 function browserMoveOps(ui, fromPos, toPos) {
