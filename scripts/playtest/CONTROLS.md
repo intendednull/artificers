@@ -7,7 +7,7 @@ Never edit game code, never inspect `crates/` or `docs/` (play like a real playe
 
 ## Commands
 
-Run from the workspace root (`/home/intendednull/.paseo/worktrees/00nu2e9d/agent-playtest`):
+Run from the repository root (the playtest worktree root):
 
 - **Check all seats:**
   `node scripts/playtest/seat-ctl.mjs status`

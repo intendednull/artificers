@@ -12,8 +12,11 @@ import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const REMOTE_ROOT = process.env.PLAYTEST_REMOTE_ROOT ?? '/home/sprite/playtest/seats';
-const REMOTE_REC_ROOT = process.env.PLAYTEST_REMOTE_REC_ROOT ?? '/home/sprite/playtest/recordings';
+// Remote mode paths come from the caller's environment (never hard-coded host paths):
+// PLAYTEST_REMOTE_HOME is the playtest checkout root on the remote host.
+const REMOTE_HOME = process.env.PLAYTEST_REMOTE_HOME ?? null;
+const REMOTE_ROOT = process.env.PLAYTEST_REMOTE_ROOT ?? (REMOTE_HOME ? `${REMOTE_HOME}/seats` : null);
+const REMOTE_REC_ROOT = process.env.PLAYTEST_REMOTE_REC_ROOT ?? (REMOTE_HOME ? `${REMOTE_HOME}/recordings` : null);
 const LOCAL_ROOT = process.env.PLAYTEST_LOCAL_ROOT ?? null;
 const LOCAL_LEDGER = resolve(REPO, process.env.PLAYTEST_LEDGER ?? 'playtest-logs/round2/feedback-ledger.jsonl');
 
@@ -59,8 +62,14 @@ async function runOnJob(job, args, timeoutSec = 90) {
     }
     return { stdout, stderr };
   }
+  if (!REMOTE_HOME) {
+    throw new Error(
+      'remote mode needs PLAYTEST_REMOTE_HOME (the playtest checkout root on the remote host); set PLAYTEST_LOCAL_ROOT for local seats',
+    );
+  }
   const escaped = args.map((a) => `'${String(a).replace(/'/g, `'\\''`)}'`).join(' ');
-  const remoteCmd = `. /home/sprite/playtest/env.sh && "$NODE_BIN" /home/sprite/playtest/scripts/playtest/remote-exec.mjs ${escaped}`;
+  const home = `'${REMOTE_HOME.replace(/'/g, `'\\''`)}'`;
+  const remoteCmd = `. ${home}/env.sh && "$NODE_BIN" ${home}/scripts/playtest/remote-exec.mjs ${escaped}`;
   const { stdout } = await execFileAsync(
     'fly-dispatch',
     ['compute', 'exec', '--job', job, '--timeout', String(timeoutSec), '--json', '--', remoteCmd],
@@ -211,9 +220,13 @@ async function main() {
   if (cmd === 'record-encode') {
     const [seat, name] = rest;
     if (!seat || !name) throw new Error('usage: seat-ctl.mjs record-encode <seat> <name>');
+    if (!REMOTE_HOME || !REMOTE_REC_ROOT) {
+      throw new Error('record-encode needs PLAYTEST_REMOTE_HOME (and optional PLAYTEST_REMOTE_REC_ROOT)');
+    }
     const job = jobForSeat(seat);
     const recDir = `${REMOTE_REC_ROOT}/${name}`;
-    const remoteCmd = `. /home/sprite/playtest/env.sh && "$NODE_BIN" /home/sprite/playtest/scripts/playtest/encode-recording.mjs '${recDir}'`;
+    const home = `'${REMOTE_HOME.replace(/'/g, `'\\''`)}'`;
+    const remoteCmd = `. ${home}/env.sh && "$NODE_BIN" ${home}/scripts/playtest/encode-recording.mjs '${recDir}'`;
     const { stdout } = await execFileAsync(
       'fly-dispatch',
       ['compute', 'exec', '--job', job, '--timeout', '300', '--json', '--', remoteCmd],
@@ -232,6 +245,9 @@ async function main() {
   if (cmd === 'record-pull') {
     const [seat, name, destDir] = rest;
     if (!seat || !name || !destDir) throw new Error('usage: seat-ctl.mjs record-pull <seat> <name> <dest-dir>');
+    if (!REMOTE_REC_ROOT) {
+      throw new Error('record-pull needs PLAYTEST_REMOTE_HOME or PLAYTEST_REMOTE_REC_ROOT');
+    }
     const job = jobForSeat(seat);
     const outRoot = resolve(destDir);
     await mkdir(outRoot, { recursive: true });
