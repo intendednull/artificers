@@ -53,3 +53,28 @@ Every message MUST begin with `[agent playtest] <YourName> (<role>): ` and be <=
 - Right after casting, you get a short **Retreat** window (`turn_phase: retreat`) — batch a move (`{"op":"wait","ms":150}`, `{"op":"hold","key":"KeyA","ms":450}`) so you actually take cover after firing!
 - Keep screenshots off unless truly needed; rely on `ui.md` and arena numbers.
 - Record a detailed personal playtest journal entry after each session in `playtest-logs/round2/journal-<seat>.md` (append, never commit).
+
+## Replay capture (ops / lead)
+
+At `modal.post_match` (or inside the Replay Viewer), save the full downloadable replay file:
+
+```bash
+node scripts/playtest/seat-ctl.mjs save-replay <seat> <match-name>
+```
+
+This clicks `Export Replay` → `Save .artreplay` through CDP download interception and writes
+`recordings/<match-name>/<match-name>.artreplay` plus `replay-info.json` (byte count, ARRP
+header fields, SHA-256). It no longer writes the truncated `arrp1.` preview from
+`readout.share.code`. Pull the recording, replay and summary together with
+`record-pull <seat> <match-name> <dest-dir>`, then build the artifact index:
+
+```bash
+node scripts/playtest/replay-index.mjs <recordings-dir>
+```
+
+That writes `replay-index.json` and a self-contained `replay-index.html` linking every MP4 and
+`.artreplay` download (legacy Round 2 previews are flagged as not playable). Verify a captured
+file opens and verifies in the game with `scripts/ui-walk.mjs --replay` against a local build.
+`playtest-seat.mjs` now also refuses to start a second daemon on the same seat directory
+(`.playtest-seat.lock` with PID liveness check) and formats hazard bounding boxes correctly in
+`ui.md`.

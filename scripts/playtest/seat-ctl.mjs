@@ -237,6 +237,8 @@ async function main() {
     await mkdir(outRoot, { recursive: true });
     const files = [
       `${name}.mp4`,
+      `${name}.artreplay`,
+      'replay-info.json',
       'encode-report.json',
       'summary.json',
       'meta.json',
@@ -257,6 +259,7 @@ async function main() {
       });
     }
     console.log(`pulled ${name} into ${outRoot}`);
+    console.log(`next: node scripts/playtest/replay-index.mjs ${outRoot}`);
     return;
   }
 

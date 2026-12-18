@@ -11,10 +11,12 @@
 // - Adds `navigate`, `screenshot`, `resize`, and `keep-welcome` support.
 
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   appendFile,
   mkdir,
   open,
+  readFile,
   readdir,
   rename,
   rm,
@@ -242,6 +244,79 @@ function centerOf(b) {
 
 function nowTime() {
   return new Date().toISOString().slice(11, 23);
+}
+
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e?.code === 'EPERM';
+  }
+}
+
+// One daemon per seat directory. A duplicate daemon would truncate commands.jsonl/acks.jsonl and
+// bind the same live seat twice; fail fast with a clear message instead (Round 2 startup glitch).
+async function acquireSeatLocks(configs) {
+  const locks = [];
+  const seen = new Set();
+  try {
+    for (const cfg of configs) {
+      await mkdir(cfg.dir, { recursive: true });
+      const lockPath = join(cfg.dir, '.playtest-seat.lock');
+      if (seen.has(lockPath)) {
+        throw new Error(`seat ${cfg.name}: duplicate seat directory ${cfg.dir} in one daemon`);
+      }
+      seen.add(lockPath);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const fh = await open(lockPath, 'wx');
+          await fh.writeFile(
+            JSON.stringify({ pid: process.pid, seat: cfg.name, started_at: new Date().toISOString() }) + '\n',
+          );
+          await fh.close();
+          locks.push(lockPath);
+          break;
+        } catch (e) {
+          if (e?.code !== 'EEXIST') throw e;
+          let info = null;
+          try {
+            info = JSON.parse(await readFile(lockPath, 'utf8'));
+          } catch {}
+          const owner = Number(info?.pid);
+          if (owner && owner !== process.pid && pidAlive(owner)) {
+            throw new Error(
+              `seat ${cfg.name}: another playtest-seat daemon (pid ${owner}) is already using ${cfg.dir}; ` +
+                'stop it or use a different seat directory',
+            );
+          }
+          await rm(lockPath, { force: true }).catch(() => {});
+        }
+      }
+    }
+    return locks;
+  } catch (e) {
+    for (const p of locks) await rm(p, { force: true }).catch(() => {});
+    throw e;
+  }
+}
+
+function validateArrp(bytes) {
+  if (bytes.length < 20) throw new Error(`replay download too short (${bytes.length} bytes)`);
+  if (bytes.length > 4 * 1024 * 1024) throw new Error(`replay download exceeds 4 MiB (${bytes.length} bytes)`);
+  if (bytes.subarray(0, 4).toString('ascii') !== 'ARRP') {
+    throw new Error(`replay download lacks ARRP magic (got ${JSON.stringify(bytes.subarray(0, 4).toString('latin1'))})`);
+  }
+  const format = bytes.readUInt16LE(4);
+  const flags = bytes.readUInt16LE(6);
+  const bodyLen = bytes.readUInt32LE(8);
+  if (format !== 1) throw new Error(`unsupported ARRP format ${format}`);
+  if (flags !== 0) throw new Error(`unexpected ARRP flags ${flags}`);
+  if (bytes.length !== 12 + bodyLen + 8) {
+    throw new Error(`ARRP length mismatch: file ${bytes.length}, header expects ${12 + bodyLen + 8}`);
+  }
+  return { format, flags, body_len: bodyLen };
 }
 
 class PlaytestSeat {
@@ -621,7 +696,24 @@ class PlaytestSeat {
         out.push('');
       }
       if (Array.isArray(obs.hazards) && obs.hazards.length > 0) {
-        out.push('- hazards: ' + obs.hazards.slice(0, 8).map((h) => `${h.kind ?? h.mat ?? 'haz'}@(${h.pos?.[0]},${h.pos?.[1]})`).join(', '));
+        out.push(
+          '- hazards: ' +
+            obs.hazards
+              .slice(0, 8)
+              .map((h) => {
+                const bbox = Array.isArray(h.bbox)
+                  ? `[${h.bbox.join(',')}]`
+                  : h.pos
+                    ? `(${h.pos[0]},${h.pos[1]})`
+                    : '?';
+                const extra = [
+                  h.cells != null ? `${h.cells} cells` : null,
+                  h.near ? `near ${h.near}` : null,
+                ].filter(Boolean);
+                return `${h.mat ?? h.kind ?? 'haz'}@${bbox}${extra.length ? ` ${extra.join(', ')}` : ''}`;
+              })
+              .join('; '),
+        );
       }
       if (Array.isArray(obs.events) && obs.events.length > 0) {
         out.push('- recent_sim_events:');
@@ -962,13 +1054,17 @@ class PlaytestSeat {
     );
     if (!pt) throw new Error(`feedback iframe element ${selector} not visible`);
     if (this.touch) {
+      // Use real touch events (not Input.synthesizeTapGesture): the gesture API does not focus
+      // inputs inside the feedback iframe, which caused the Round 2 "chars=0" mobile repro.
+      const id = this.nextTouchId++;
+      const tap = { id, x: Math.round(pt.x), y: Math.round(pt.y), radiusX: 1, radiusY: 1, force: 1 };
+      await this.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [tap] }, this.sid);
+      await sleep(50);
       await this.send(
-        'Input.synthesizeTapGesture',
-        { x: Math.round(pt.x), y: Math.round(pt.y), duration: 50, tapCount: 1, gestureSourceType: 'touch' },
+        'Input.dispatchTouchEvent',
+        { type: 'touchEnd', touchPoints: [{ ...tap, force: 0 }] },
         this.sid,
-      ).catch(async () => {
-        await this.pointerClick(pt);
-      });
+      );
     } else {
       await this.mouseEvent('mouseMoved', pt);
       await sleep(30);
@@ -1470,6 +1566,19 @@ class PlaytestSeat {
     this.pushEvent(`record_stop: ${rec.name} (${rec.frameCount} frames, ${durationS}s, ~${avgFps}fps)`);
   }
 
+  async setDownloadBehavior(behavior, downloadPath) {
+    const params = { behavior, browserContextId: this.browserContextId, eventsEnabled: true };
+    if (downloadPath) params.downloadPath = downloadPath;
+    try {
+      await this.send('Browser.setDownloadBehavior', params, '');
+      return;
+    } catch (e) {
+      if (!downloadPath) throw e;
+      // Fallback for older Chromium: page-scoped download path.
+      await this.send('Page.setDownloadBehavior', { behavior, downloadPath }, this.sid);
+    }
+  }
+
   async doSaveReplay(cmd) {
     const rawName = String(cmd.name ?? `rec-${Date.now()}`);
     const name = rawName.replace(/[^a-zA-Z0-9._-]/g, '_');
@@ -1491,22 +1600,78 @@ class PlaytestSeat {
       const t0 = Date.now();
       while (Date.now() - t0 < 10_000) {
         snap = await this.snapshot();
-        if ((snap.open_modals ?? []).includes('modal.share_code') && snap.nodes?.['readout.share.code']?.value) {
+        if ((snap.open_modals ?? []).includes('modal.share_code') && snap.nodes?.['btn.share.replay_file']) {
           break;
         }
         await sleep(80);
       }
     }
-    const code = snap.nodes?.['readout.share.code']?.value ?? '';
-    if (!code.startsWith('arrp1.')) {
-      throw new Error(`replay share code not found in readout.share.code (got ${JSON.stringify(code.slice(0, 60))})`);
+    const fileBtn = snap.nodes?.['btn.share.replay_file'];
+    if (!fileBtn?.bounds) {
+      throw new Error(
+        `Save .artreplay button not available (modal=${JSON.stringify(snap.open_modals)}, ` +
+          `nodes=${Object.keys(snap.nodes ?? {}).filter((id) => id.startsWith('btn.share.')).join(',')})`,
+      );
     }
-    await writeFile(join(recDir, 'replay-code.txt'), code + '\n', 'utf8');
-    if (snap.nodes?.['btn.share.close']?.bounds) {
+
+    // Download the real ARRP file through the browser's own "Save .artreplay" link. The visible
+    // share-code readout is a bounded preview, so never write that string as a replay.
+    const dlDir = join(recDir, '.download');
+    await rm(dlDir, { recursive: true, force: true });
+    await mkdir(dlDir, { recursive: true });
+    await this.setDownloadBehavior('allow', dlDir);
+    try {
+      await this.pointerClick(centerOf(fileBtn.bounds));
+      const t0 = Date.now();
+      let found = null;
+      while (Date.now() - t0 < 20_000) {
+        const names = await readdir(dlDir).catch(() => []);
+        const partial = names.some((n) => n.endsWith('.crdownload'));
+        const art = names.filter((n) => n.endsWith('.artreplay'));
+        if (art.length === 1 && !partial) {
+          const p = join(dlDir, art[0]);
+          const st = await stat(p).catch(() => null);
+          if (st && st.size >= 20) {
+            found = p;
+            break;
+          }
+        }
+        await sleep(80);
+      }
+      if (!found) {
+        const names = await readdir(dlDir).catch(() => []);
+        throw new Error(`Save .artreplay download did not produce a file (saw ${JSON.stringify(names)})`);
+      }
+      const bytes = await readFile(found);
+      const header = validateArrp(bytes);
+      const sha256 = createHash('sha256').update(bytes).digest('hex');
+      const outPath = join(recDir, `${name}.artreplay`);
+      await rm(outPath, { force: true });
+      await rename(found, outPath);
+      const info = {
+        name,
+        file: `${name}.artreplay`,
+        bytes: bytes.length,
+        sha256,
+        magic: 'ARRP',
+        ...header,
+        saved_at: new Date().toISOString(),
+        source: 'btn.share.replay_file',
+      };
+      await writeFile(join(recDir, 'replay-info.json'), JSON.stringify(info, null, 2) + '\n', 'utf8');
+      // Never leave the old truncated preview next to a real replay.
+      await rm(join(recDir, 'replay-code.txt'), { force: true }).catch(() => {});
+      this.pushEvent(`replay_saved: ${name} (${bytes.length} bytes .artreplay, sha256 ${sha256.slice(0, 12)})`);
+    } finally {
+      await this.setDownloadBehavior('default').catch(() => {});
+      await rm(dlDir, { recursive: true, force: true }).catch(() => {});
+    }
+
+    snap = await this.snapshot().catch(() => null);
+    if (snap?.nodes?.['btn.share.close']?.bounds) {
       await this.pointerClick(centerOf(snap.nodes['btn.share.close'].bounds));
       await this.synced().catch(() => {});
     }
-    this.pushEvent(`replay_saved: ${name} (${code.length} chars)`);
   }
 
   async executeCommand(cmd) {
@@ -1748,6 +1913,7 @@ async function runMain() {
   const chrome = join(browsers, dir, 'chrome-linux64', 'chrome');
   const profile = join(tmpdir(), `playtest-seat-${process.pid}-${Date.now().toString(36)}`);
   await mkdir(profile, { recursive: true });
+  const lockPaths = await acquireSeatLocks(seatConfigs);
 
   const maxW = Math.max(...seatConfigs.map((s) => s.w));
   const maxH = Math.max(...seatConfigs.map((s) => s.h));
@@ -1779,6 +1945,9 @@ async function runMain() {
     cleaned = true;
     try { process.kill(-proc.pid, 'SIGKILL'); } catch {}
     try { rmSync(profile, { recursive: true, force: true }); } catch {}
+    for (const lockPath of lockPaths) {
+      try { rmSync(lockPath, { force: true }); } catch {}
+    }
   };
   process.on('exit', cleanup);
   process.on('uncaughtException', (err) => { console.error(err); cleanup(); process.exit(1); });
