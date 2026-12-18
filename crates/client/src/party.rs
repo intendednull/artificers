@@ -247,6 +247,12 @@ impl WorkshopTicket {
         self.party == other.party && self.member == other.member && self.kind == other.kind
     }
 
+    /// The same authenticated member on the same activity after the party code rotated.
+    /// Publication and hidden-tab checks still require `same_member` (including code).
+    pub fn same_member_across_code(&self, other: &Self) -> bool {
+        self.member == other.member && self.kind == other.kind
+    }
+
     /// Compare with the latest membership *again* at the point of publishing.
     /// A late HTTP / websocket result never replaces another party's room.
     pub fn announce(&self, room: proto::RoomCode) -> bool {

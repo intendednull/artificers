@@ -88,6 +88,8 @@ pub struct Theme {
     pub rune_apex: Handle<Image>,
     pub(super) wardrobe_icons: BTreeMap<String, Handle<Image>>,
     rune_icons: BTreeMap<&'static str, BTreeMap<&'static str, Handle<Image>>>,
+    /// Humanized rune label (`"Spark Bolt"`) → raw module id (`"spark_bolt"`).
+    rune_labels: BTreeMap<String, &'static str>,
 }
 
 /// Builds a crisp nearest-sampled white 1-bit pixel icon image, tinted via `ImageNode::with_color`.
@@ -334,8 +336,12 @@ pub fn hex(s: &str) -> Option<Color> {
 
 impl Theme {
     pub fn rune_icon(&self, id: &str, material: Option<&str>) -> Handle<Image> {
-        self.rune_icons
-            .get(id)
+        let key = self
+            .rune_icons
+            .get_key_value(id)
+            .map(|(k, _)| *k)
+            .or_else(|| self.rune_labels.get(id).copied());
+        key.and_then(|key| self.rune_icons.get(key))
             .and_then(|variants| {
                 variants
                     .get(material.unwrap_or(""))
@@ -416,6 +422,7 @@ impl Theme {
         // Bake only legal bindings once. A material stamp never changes the saved recipe.
         let cat = crate::play::real_catalog();
         let mut rune_icons = BTreeMap::new();
+        let mut rune_labels = BTreeMap::new();
         for &(id, role, path) in glyph::SIGNS {
             let Some(module) = cat.tables.modules.iter().find(|m| m.id == id) else {
                 continue;
@@ -443,6 +450,7 @@ impl Theme {
                 variants.insert(mat, images.add(image));
             }
             rune_icons.insert(id, variants);
+            rune_labels.entry(ui::human_id(id)).or_insert(id);
         }
         let wardrobe_icons = cat
             .skins
@@ -493,6 +501,7 @@ impl Theme {
             touch_right: images.add(touch_right_image()),
             touch_up: images.add(touch_up_image()),
             rune_icons,
+            rune_labels,
             wardrobe_icons,
             rune_delivery: images.add(rune_delivery_image()),
             rune_trigger: images.add(rune_trigger_image()),

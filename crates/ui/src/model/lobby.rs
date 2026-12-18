@@ -546,6 +546,7 @@ impl UiModel {
 
     pub(super) fn create_failed(&mut self) -> Vec<UiEffect> {
         self.pending = None;
+        self.forge.duel_book = None;
         self.lobby.creating = None;
         if self.lobby.create_name.is_empty() {
             self.lobby.create_name = self.profile_name.clone();
@@ -663,13 +664,48 @@ impl UiModel {
         };
         let quick = matches!(pending, Some(Pending::QuickDuel | Pending::CraftDuel));
         let mut out = Vec::new();
-        // Consume this launch intent just once. Regular Quick Duel and
-        // subsequent relay joins keep their ordinary loadout selection.
-        if pending == Some(Pending::CraftDuel) && !lobby.started && seat == Some(lobby.admin) {
+        let mut booked = Vec::new();
+        // Consume this launch intent just once: Save + Duel equips the saved draft, not
+        // the previous selection. Regular rooms fall through to the player's Codex loadout.
+        let craft_duel = pending == Some(Pending::CraftDuel);
+        let duel_book = if craft_duel {
+            self.forge.duel_book.take()
+        } else {
+            self.forge.duel_book = None;
+            None
+        };
+        if craft_duel && !lobby.started && seat == Some(lobby.admin) {
             out.push(UiEffect::Lobby(LobbyOp::SetSpellbook {
                 seat: lobby.admin,
-                spellbook: self.active_book(),
+                spellbook: duel_book.unwrap_or_else(|| self.active_book()),
             }));
+            booked.push(lobby.admin);
+        }
+        // A new room otherwise starts empty, and the client's fill_spellbooks would assign
+        // a seat-index preset. Equip our Codex book on every Human seat we own instead;
+        // never overwrite bot seats' presets or another player's seat.
+        if !lobby.started
+            && let Some(primary) = seat
+        {
+            let owner = lobby
+                .seats
+                .get(usize::from(primary.0))
+                .and_then(|s| s.owner);
+            let book = self.lab_book().clone();
+            for (i, s) in lobby.seats.iter().enumerate() {
+                let id = SeatId(i as u8); // < MAX_SEATS
+                if s.kind != SeatKind::Human || booked.contains(&id) {
+                    continue;
+                }
+                let ours = id == primary || (owner.is_some() && s.owner == owner);
+                if ours {
+                    out.push(UiEffect::Lobby(LobbyOp::SetSpellbook {
+                        seat: id,
+                        spellbook: book.clone(),
+                    }));
+                    booked.push(id);
+                }
+            }
         }
         if quick && lobby.seats.len() < 2 {
             out.push(UiEffect::Lobby(LobbyOp::AddBot(BotKind::Easy)));
@@ -2020,5 +2056,64 @@ mod tests {
             .expect("coming soon tooltip");
         assert!(tip.summary.contains("Coming Soon"));
         assert!(tip.chips.iter().any(|c| c.contains("Coming Soon")));
+    }
+
+    #[test]
+    fn new_room_equips_the_players_codex_and_leaves_bots_and_peers_alone() {
+        let cat = std::sync::Arc::new(Catalog::stub());
+        let mut m = UiModel::new(cat, 1);
+        m.books[0].name = "Nightbird".into();
+        m.forge.sel = crate::model::forge::BookSel::Custom(0);
+        let wanted = m.lab_book().clone();
+        assert_eq!(wanted.name, "Nightbird");
+        let seat = |name: &str, kind: SeatKind, owner: Option<ConnId>, i: u8| LobbySeat {
+            name: name.into(),
+            kind,
+            team: sim::TeamId(i % 2),
+            ready: false,
+            spellbook: None,
+            skin: None,
+            tombstone: sim::TombstoneMask::SOLID,
+            owner,
+            level_ack: LevelAck::Ok,
+        };
+        let lobby = LobbyState {
+            room: RoomCode("ABC234".into()),
+            admin: SeatId(0),
+            config: MatchConfig::duel(),
+            level: None,
+            llm_think_s: 120,
+            seats: vec![
+                seat("Morgana", SeatKind::Human, Some(ConnId(1)), 0),
+                seat("Easy Bot", SeatKind::Bot(BotKind::Easy), Some(ConnId(1)), 1),
+                seat("Hecate", SeatKind::Human, Some(ConnId(2)), 2),
+                seat("Morgana 2", SeatKind::Human, Some(ConnId(1)), 3),
+            ],
+            started: false,
+        };
+        let effects = m.update(UiAction::RoomJoined {
+            lobby: Box::new(lobby),
+            seat: Some(SeatId(0)),
+        });
+        let books: Vec<(SeatId, sim::Spellbook)> = effects
+            .iter()
+            .filter_map(|e| match e {
+                crate::UiEffect::Lobby(proto::LobbyOp::SetSpellbook { seat, spellbook }) => {
+                    Some((*seat, spellbook.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            books.iter().map(|(s, _)| *s).collect::<Vec<_>>(),
+            vec![SeatId(0), SeatId(3)],
+            "owned Human seats get the Codex; bots and other players do not"
+        );
+        assert!(books.iter().all(|(_, b)| *b == wanted));
+        assert_ne!(
+            books[0].1,
+            m.catalog().presets[0],
+            "must not fall back to the seat-index preset"
+        );
     }
 }

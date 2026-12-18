@@ -334,10 +334,12 @@ impl Workshop {
             self.link = None;
             return;
         };
-        if self
-            .link
-            .as_ref()
-            .is_some_and(|l| !ticket.same_member(&l.ticket))
+        if let Some(link) = &self.link
+            && !ticket.same_member(&link.ticket)
+            && !(matches!(link.route, Route::Following)
+                && ticket.same_member_across_code(&link.ticket)
+                && ticket.slot == link.ticket.slot
+                && ticket.name == link.ticket.name)
         {
             self.link = None;
         }
