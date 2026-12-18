@@ -681,9 +681,10 @@ impl UiModel {
             }));
             booked.push(lobby.admin);
         }
-        // A new room otherwise starts empty, and the client's fill_spellbooks would assign
-        // a seat-index preset. Equip our Codex book on every Human seat we own instead;
-        // never overwrite bot seats' presets or another player's seat.
+        // A new room starts with empty seat books, and the client's fill_spellbooks would
+        // assign a seat-index preset. Equip our Codex book on every empty Human seat we own
+        // instead; never overwrite bot seats, another player's seat, or a book already chosen
+        // in the lobby (e.g. on RoomJoined after a reload/rejoin).
         if !lobby.started
             && let Some(primary) = seat
         {
@@ -694,7 +695,7 @@ impl UiModel {
             let book = self.lab_book().clone();
             for (i, s) in lobby.seats.iter().enumerate() {
                 let id = SeatId(i as u8); // < MAX_SEATS
-                if s.kind != SeatKind::Human || booked.contains(&id) {
+                if s.kind != SeatKind::Human || s.spellbook.is_some() || booked.contains(&id) {
                     continue;
                 }
                 let ours = id == primary || (owner.is_some() && s.owner == owner);
@@ -2092,7 +2093,7 @@ mod tests {
             started: false,
         };
         let effects = m.update(UiAction::RoomJoined {
-            lobby: Box::new(lobby),
+            lobby: Box::new(lobby.clone()),
             seat: Some(SeatId(0)),
         });
         let books: Vec<(SeatId, sim::Spellbook)> = effects
@@ -2114,6 +2115,27 @@ mod tests {
             books[0].1,
             m.catalog().presets[0],
             "must not fall back to the seat-index preset"
+        );
+
+        // A RoomJoined rejoin carries the lobby's chosen books. Never overwrite them with the
+        // Hub Codex; only empty seats are filled.
+        let mut rejoined = lobby;
+        let lobby_pick = sim::Spellbook {
+            name: "Lobby Pick".into(),
+            ..wanted.clone()
+        };
+        rejoined.seats[0].spellbook = Some(lobby_pick.clone());
+        rejoined.seats[3].spellbook = Some(lobby_pick.clone());
+        let effects = m.update(UiAction::RoomJoined {
+            lobby: Box::new(rejoined),
+            seat: Some(SeatId(0)),
+        });
+        assert!(
+            !effects.iter().any(|e| matches!(
+                e,
+                crate::UiEffect::Lobby(proto::LobbyOp::SetSpellbook { .. })
+            )),
+            "rejoin must keep the lobby-selected spellbooks"
         );
     }
 }
