@@ -794,6 +794,19 @@ async function cmdRun(argv) {
 
 // ---------------------------------------------------------------------------- browser
 
+function bareEndTurnPlan(raw) {
+  let value = raw;
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return false;
+    }
+  }
+  const steps = kit.planSteps(value);
+  return steps.length === 1 && steps[0] && typeof steps[0] === 'object' && 'end_turn' in steps[0];
+}
+
 function normalizeBrowserOps(ui, raw) {
   if (raw == null) return { ops: [], warnings: ['strategy returned nothing'] };
   if (Array.isArray(raw)) {
@@ -879,7 +892,23 @@ async function cmdBrowser(argv) {
       return normalizeBrowserOps(ui, raw);
     }
     if (planFn) {
-      const raw = await planFn(observation, ctx);
+      let raw = await planFn(observation, ctx);
+      // CLI strategies commonly return a bare end_turn when !your_turn. In browser mode that
+      // would fall through to the generic safe default and ignore the strategy's own spell and
+      // aim, so ask the strategy to plan as if it were our turn; browserPlanToOps still prefixes
+      // the batched wait-for-turn before the chosen cast.
+      if (!mod.browser && !ctx.myTurn && bareEndTurnPlan(raw)) {
+        const forced = { ...observation, your_turn: true, phase: 'action' };
+        raw = await planFn(forced, {
+          ...ctx,
+          observation: forced,
+          myTurn: true,
+          yourTurn: true,
+          my_turn: true,
+          phase: 'action',
+          turnPhase: 'action',
+        });
+      }
       return normalizeBrowserOps(ui, raw);
     }
     const raw = await mod.decide(ctx);
