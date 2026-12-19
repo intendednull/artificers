@@ -2,9 +2,12 @@
 //! whole answer to stdout (errors to stderr) and exits 0 on success, 1 on a rejected plan or a
 //! failed check, 2 on bad usage.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
 
 use agent::{Detail, TurnPlan};
 use serde_json::Value;
@@ -32,34 +35,30 @@ artificers-cli match status DIR [--wait SECS]    whose turn, HP, result (--wait:
                                      block until it is your turn or the match is over)
 artificers-cli match replay-check DIR            replay the log and compare the hash trail
 artificers-cli match summarize DIR...            one table over several matches
+artificers-cli match serve                       persistent stdio JSON-Lines daemon mode
 Seats are numbered from 1 (seat 1 plays W1).";
 
 /// Runs `artificers-cli match <args>`; returns the process exit code.
 pub fn main(args: &[String]) -> u8 {
+    if args.first().map(String::as_str) == Some("serve") {
+        if args.len() > 1 {
+            eprintln!("artificers-cli match serve: takes no arguments\n{USAGE}");
+            return 2;
+        }
+        return cmd_serve();
+    }
     let r = match args.first().map(String::as_str) {
         Some("rules") => {
             println!("{RULES}");
             Ok(0)
         }
-        Some("new") => cmd_new(&args[1..]),
-        Some("observe") => cmd_observe(&args[1..]),
-        Some("preview") => cmd_preview(&args[1..]),
-        Some("act") => cmd_act(&args[1..]),
-        Some("status") => cmd_status(&args[1..]),
-        Some("replay-check") => with_dir(&args[1..], |live, _| match live.replay_check() {
-            Ok(n) => {
-                println!(
-                    "replay-check ok: the log ({} entries) replays to the same {n} turn hashes",
-                    live_log_len(&live)
-                );
-                Ok(0)
-            }
-            Err(e) => {
-                println!("replay-check FAILED: {e}");
-                Ok(1)
-            }
-        }),
-        Some("summarize") => cmd_summarize(&args[1..]),
+        Some("new") => cmd_new(&args[1..], None).map(print_out),
+        Some("observe") => cmd_observe(&args[1..], None).map(print_out),
+        Some("preview") => cmd_preview(&args[1..], None).map(print_out),
+        Some("act") => cmd_act(&args[1..], None).map(print_out),
+        Some("status") => cmd_status(&args[1..], None).map(print_out),
+        Some("replay-check") => cmd_replay_check(&args[1..], None).map(print_out),
+        Some("summarize") => cmd_summarize(&args[1..]).map(print_out),
         _ => Err(Usage(String::new())),
     };
     match r {
@@ -74,7 +73,13 @@ pub fn main(args: &[String]) -> u8 {
     }
 }
 
+fn print_out((code, out): (u8, String)) -> u8 {
+    print!("{out}");
+    code
+}
+
 /// A usage or load error (exit 2).
+#[derive(Debug)]
 struct Usage(String);
 
 impl From<String> for Usage {
@@ -126,13 +131,35 @@ fn flag<'a>(flags: &'a [(String, String)], name: &str) -> Option<&'a str> {
         .map(|(_, v)| v.as_str())
 }
 
-fn with_dir(
+fn cmd_replay_check(
     args: &[String],
-    f: impl FnOnce(Live, &[(String, String)]) -> Result<u8, Usage>,
-) -> Result<u8, Usage> {
-    let (dir, flags) = parse(args, &[])?;
-    let live = Live::load(&dir)?;
-    f(live, &flags)
+    cache: Option<&mut ServeState>,
+) -> Result<(u8, String), Usage> {
+    let (dir, _) = parse(args, &[])?;
+    let res = match cache {
+        Some(state) => {
+            let live = state.get_or_load(&dir)?;
+            replay_check_output(live)
+        }
+        None => {
+            let live = Live::load(&dir)?;
+            replay_check_output(&live)
+        }
+    };
+    Ok(res)
+}
+
+fn replay_check_output(live: &Live) -> (u8, String) {
+    match live.replay_check() {
+        Ok(n) => (
+            0,
+            format!(
+                "replay-check ok: the log ({} entries) replays to the same {n} turn hashes\n",
+                live_log_len(live)
+            ),
+        ),
+        Err(e) => (1, format!("replay-check FAILED: {e}\n")),
+    }
 }
 
 fn live_log_len(live: &Live) -> usize {
@@ -252,7 +279,7 @@ fn joined_next(live: &Live) -> String {
 
 /// `artificers-cli match status DIR [--wait SECS]`: with `--wait` on a joined DIR, blocks until it is our
 /// turn, the match is over, or SECS pass.
-fn cmd_status(args: &[String]) -> Result<u8, Usage> {
+fn cmd_status(args: &[String], cache: Option<&mut ServeState>) -> Result<(u8, String), Usage> {
     let (dir, flags) = parse(args, &["--wait"])?;
     if let Some(w) = flag(&flags, "--wait") {
         let secs: u64 = w
@@ -270,9 +297,14 @@ fn cmd_status(args: &[String]) -> Result<u8, Usage> {
     } else if dir.join("join.json").exists() {
         join_state(&dir)?;
     }
-    let live = Live::load(&dir)?;
-    println!("{}", status(&live));
-    Ok(0)
+    let out = match cache {
+        Some(state) => format!("{}\n", status(state.get_or_load(&dir)?)),
+        None => {
+            let live = Live::load(&dir)?;
+            format!("{}\n", status(&live))
+        }
+    };
+    Ok((0, out))
 }
 
 fn status(live: &Live) -> String {
@@ -318,7 +350,7 @@ fn status(live: &Live) -> String {
 
 // ----------------------------------------------------------------------------------- new
 
-fn cmd_new(args: &[String]) -> Result<u8, Usage> {
+fn cmd_new(args: &[String], cache: Option<&mut ServeState>) -> Result<(u8, String), Usage> {
     let (dir, flags) = parse(
         args,
         &[
@@ -369,8 +401,10 @@ fn cmd_new(args: &[String]) -> Result<u8, Usage> {
     out.push_str(&status(&live));
     out.push_str("\nNew to the game? Run: artificers-cli match rules\n");
     live.transcript(&format!("## new\n\n```\n{out}```\n\n"));
-    print!("{out}");
-    Ok(0)
+    if let Some(state) = cache {
+        state.insert(dir, live);
+    }
+    Ok((0, out))
 }
 
 // ------------------------------------------------------------------------------- observe
@@ -392,7 +426,7 @@ fn viewer(live: &Live, flags: &[(String, String)]) -> Result<SeatId, Usage> {
         .ok_or_else(|| Usage("no llm seat in this match; pass --seat N".into()))
 }
 
-fn cmd_observe(args: &[String]) -> Result<u8, Usage> {
+fn cmd_observe(args: &[String], cache: Option<&mut ServeState>) -> Result<(u8, String), Usage> {
     let (dir, flags) = parse(args, &["--seat", "--detail", "--driver"])?;
     let file_driver = match flag(&flags, "--driver") {
         None | Some("shell") => false,
@@ -407,21 +441,27 @@ fn cmd_observe(args: &[String]) -> Result<u8, Usage> {
             ))
         })?,
     };
-    let live = Live::load(&dir)?;
-    let seat = viewer(&live, &flags)?;
+    let owned;
+    let live: &Live = match cache {
+        Some(state) => state.get_or_load(&dir)?,
+        None => {
+            owned = Live::load(&dir)?;
+            &owned
+        }
+    };
+    let seat = viewer(live, &flags)?;
     let out = if live.sim().turn().outcome.is_some() {
         // After MATCH OVER there is nothing to decide: the result only.
-        format!("{}\n", next_line(&live))
+        format!("{}\n", next_line(live))
     } else {
-        observe_text(&live, seat, detail, file_driver)
+        observe_text(live, seat, detail, file_driver)
     };
     live.transcript(&format!(
         "## observe seat {} (turn {})\n\n```\n{out}```\n\n",
         seat.0 + 1,
         live.sim().turn().turn + 1
     ));
-    print!("{out}");
-    Ok(0)
+    Ok((0, out))
 }
 
 /// The observation for `seat`: JSON facts, maps as text grids, then the options block.
@@ -671,7 +711,7 @@ fn example_aim(bearing: i32) -> i32 {
 
 // ------------------------------------------------------------------------------- preview
 
-fn cmd_preview(args: &[String]) -> Result<u8, Usage> {
+fn cmd_preview(args: &[String], cache: Option<&mut ServeState>) -> Result<(u8, String), Usage> {
     let (dir, flags) = parse(
         args,
         &[
@@ -684,8 +724,15 @@ fn cmd_preview(args: &[String]) -> Result<u8, Usage> {
             "--ticks",
         ],
     )?;
-    let live = Live::load(&dir)?;
-    let seat = viewer(&live, &flags)?;
+    let owned;
+    let live: &Live = match cache {
+        Some(state) => state.get_or_load(&dir)?,
+        None => {
+            owned = Live::load(&dir)?;
+            &owned
+        }
+    };
+    let seat = viewer(live, &flags)?;
     let ticks = match flag(&flags, "--ticks") {
         None => agent::aim::HUD_TICKS,
         Some(t) => t
@@ -722,8 +769,7 @@ fn cmd_preview(args: &[String]) -> Result<u8, Usage> {
         let plan = match TurnPlan::from_json(&text) {
             Ok(p) => p,
             Err(e) => {
-                println!("cannot preview this plan: {e}");
-                return Ok(1);
+                return Ok((1, format!("cannot preview this plan: {e}\n")));
             }
         };
         for st in &plan.steps {
@@ -769,10 +815,9 @@ fn cmd_preview(args: &[String]) -> Result<u8, Usage> {
             "give --slot/--aim/--power, or a plan with a cast step".into(),
         ));
     };
-    let out = preview_text(&live, seat, &steps, shot, ticks);
+    let out = preview_text(live, seat, &steps, shot, ticks);
     live.transcript(&format!("## preview\n\n```\n{out}```\n\n"));
-    print!("{out}");
-    Ok(0)
+    Ok((0, out))
 }
 
 fn preview_text(
@@ -1084,7 +1129,7 @@ fn preview_fall_risk(sim: &sim::Sim, id: sim::ArtificerId) -> (u16, bool, Option
 
 // ----------------------------------------------------------------------------------- act
 
-fn cmd_act(args: &[String]) -> Result<u8, Usage> {
+fn cmd_act(args: &[String], mut cache: Option<&mut ServeState>) -> Result<(u8, String), Usage> {
     let (dir, flags) = parse(args, &["--seat", "--plan", "--plan-file"])?;
     let text = match (flag(&flags, "--plan"), flag(&flags, "--plan-file")) {
         (Some(p), None) => p.to_string(),
@@ -1097,14 +1142,20 @@ fn cmd_act(args: &[String]) -> Result<u8, Usage> {
             ));
         }
     };
-    let mut live = Live::load(&dir)?;
+    let mut live = match cache.as_deref_mut() {
+        Some(state) => state.take_or_load(&dir)?,
+        None => Live::load(&dir)?,
+    };
     let claimed = seat_flag(&flags, live.file.seats.len())?;
     let Some(seat) = live.deciding() else {
-        println!("REJECTED: nobody can act now. {}", next_line(&live));
-        return Ok(1);
+        let out = format!("REJECTED: nobody can act now. {}\n", next_line(&live));
+        if let Some(state) = cache.as_deref_mut() {
+            state.insert(dir, live);
+        }
+        return Ok((1, out));
     };
     let n_llm = live.file.seats.iter().filter(|s| *s == "llm").count();
-    let reject = |live: &mut Live, who: SeatId, why: String| -> Result<u8, Usage> {
+    let reject = |live: &mut Live, who: SeatId, why: String| -> Result<(u8, String), Usage> {
         let i = usize::from(who.0);
         if let Some(r) = live.meta.rejected.get_mut(i) {
             *r += 1;
@@ -1119,8 +1170,7 @@ fn cmd_act(args: &[String]) -> Result<u8, Usage> {
             who.0 + 1,
             text.trim()
         ));
-        print!("{out}");
-        Ok(1)
+        Ok((1, out))
     };
     match claimed {
         Some(c) if c != seat => {
@@ -1130,10 +1180,14 @@ fn cmd_act(args: &[String]) -> Result<u8, Usage> {
                 c.0 + 1,
                 dir.display()
             );
-            return reject(&mut live, c, why);
+            let res = reject(&mut live, c, why);
+            if let Some(state) = cache.as_deref_mut() {
+                state.insert(dir, live);
+            }
+            return res;
         }
         None if n_llm > 1 => {
-            return reject(
+            let res = reject(
                 &mut live,
                 seat,
                 format!(
@@ -1141,17 +1195,31 @@ fn cmd_act(args: &[String]) -> Result<u8, Usage> {
                     seat.0 + 1
                 ),
             );
+            if let Some(state) = cache.as_deref_mut() {
+                state.insert(dir, live);
+            }
+            return res;
         }
         _ => {}
     }
     let Some(me) = wiz(live.sim(), seat) else {
-        return reject(&mut live, seat, "you have no artificer".into());
+        let res = reject(&mut live, seat, "you have no artificer".into());
+        if let Some(state) = cache.as_deref_mut() {
+            state.insert(dir, live);
+        }
+        return res;
     };
     let plan = match TurnPlan::from_json(&text)
         .and_then(|p| p.check(live.sim(), &live.info, me.id).map(|()| p))
     {
         Ok(p) => p,
-        Err(e) => return reject(&mut live, seat, e.to_string()),
+        Err(e) => {
+            let res = reject(&mut live, seat, e.to_string());
+            if let Some(state) = cache.as_deref_mut() {
+                state.insert(dir, live);
+            }
+            return res;
+        }
     };
     let i = usize::from(seat.0);
     let turn = live.sim().turn().turn;
@@ -1197,8 +1265,10 @@ fn cmd_act(args: &[String]) -> Result<u8, Usage> {
                 "## act seat {} ERROR\n\n```\n{out}```\n\n",
                 seat.0 + 1
             ));
-            print!("{out}");
-            return Ok(1);
+            if let Some(state) = cache.as_deref_mut() {
+                state.insert(dir, fresh);
+            }
+            return Ok((1, out));
         }
     };
     live.save()?;
@@ -1220,8 +1290,10 @@ fn cmd_act(args: &[String]) -> Result<u8, Usage> {
         turn + 1,
         plan.to_json()
     ));
-    print!("{out}");
-    Ok(0)
+    if let Some(state) = cache {
+        state.insert(dir, live);
+    }
+    Ok((0, out))
 }
 
 /// One line per step report (`act`'s "your steps").
@@ -1368,7 +1440,7 @@ fn act_joined(
     me: sim::ArtificerId,
     hp_before: Vec<(String, u16)>,
     from: usize,
-) -> Result<u8, Usage> {
+) -> Result<(u8, String), Usage> {
     join_state(dir)?;
     live.save_meta()?;
     let req = serde_json::json!({"turn": turn, "seat": seat.0, "plan": plan.to_json()});
@@ -1421,21 +1493,25 @@ fn act_joined(
         turn + 1,
         plan.to_json()
     ));
-    print!("{out}");
-    Ok(0)
+    Ok((0, out))
 }
 
 // ----------------------------------------------------------------------------- summarize
 
-fn cmd_summarize(args: &[String]) -> Result<u8, Usage> {
+fn cmd_summarize(args: &[String]) -> Result<(u8, String), Usage> {
     if args.is_empty() {
         return Err(Usage("summarize needs one or more DIRs".into()));
     }
-    println!(
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
         "| match | map seed | seats | result | turns | plans | rejected | failed steps | \
          violations | errors | replay |"
     );
-    println!("| :--- | :--- | :--- | :--- | ---: | :--- | :--- | :--- | ---: | ---: | :--- |");
+    let _ = writeln!(
+        out,
+        "| :--- | :--- | :--- | :--- | ---: | :--- | :--- | :--- | ---: | ---: | :--- |"
+    );
     let mut bad = 0;
     for d in args {
         let row = match Live::load(Path::new(d)) {
@@ -1474,10 +1550,10 @@ fn cmd_summarize(args: &[String]) -> Result<u8, Usage> {
                 )
             }
         };
-        println!("{row}");
+        let _ = writeln!(out, "{row}");
     }
     // Who hurt whom (the sim's damage attribution; environment = hazards, chains, falls, DoT).
-    println!("\nDamage taken, by source:");
+    out.push_str("\nDamage taken, by source:\n");
     for d in args {
         if let Ok(live) = Live::load(Path::new(d)) {
             let mut ws: Vec<sim::ArtificerId> = live.damage.iter().map(|x| x.0).collect();
@@ -1499,7 +1575,8 @@ fn cmd_summarize(args: &[String]) -> Result<u8, Usage> {
                     )
                 })
                 .collect();
-            println!(
+            let _ = writeln!(
+                out,
                 "- {d}: {}",
                 if parts.is_empty() {
                     "none".into()
@@ -1509,5 +1586,614 @@ fn cmd_summarize(args: &[String]) -> Result<u8, Usage> {
             );
         }
     }
-    Ok(u8::from(bad > 0))
+    Ok((u8::from(bad > 0), out))
+}
+
+// --------------------------------------------------------------------------------- serve
+
+/// Maximum number of live matches retained simultaneously in `match serve`'s memory cache.
+const MAX_SERVE_CACHE: usize = 16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FileSig {
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+impl FileSig {
+    fn of(path: &Path) -> Option<FileSig> {
+        let meta = std::fs::metadata(path).ok()?;
+        Some(FileSig {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+        })
+    }
+}
+
+/// On-disk fingerprint of a match dir so external edits invalidate the daemon cache.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DiskSig {
+    match_json: Option<FileSig>,
+    log_jsonl: Option<FileSig>,
+    meta_json: Option<FileSig>,
+    trail_jsonl: Option<FileSig>,
+}
+
+impl DiskSig {
+    fn of(dir: &Path) -> DiskSig {
+        DiskSig {
+            match_json: FileSig::of(&dir.join("match.json")),
+            log_jsonl: FileSig::of(&dir.join("log.jsonl")),
+            meta_json: FileSig::of(&dir.join("meta.json")),
+            trail_jsonl: FileSig::of(&dir.join("trail.jsonl")),
+        }
+    }
+}
+
+struct CachedMatch {
+    live: Live,
+    sig: DiskSig,
+    last_used: u64,
+}
+
+/// Persistent state for `artificers-cli match serve`: holds pre-compiled `Tables` and starter
+/// spellbooks in memory across requests plus a bounded LRU cache of live matches.
+pub struct ServeState {
+    #[allow(dead_code)]
+    tables: Arc<sim::Tables>,
+    #[allow(dead_code)]
+    books: Vec<sim::Spellbook>,
+    cache: BTreeMap<PathBuf, CachedMatch>,
+    clock: u64,
+}
+
+impl ServeState {
+    pub fn new() -> Result<ServeState, String> {
+        let (tables, books) = crate::play::content()?;
+        Ok(ServeState {
+            tables,
+            books,
+            cache: BTreeMap::new(),
+            clock: 0,
+        })
+    }
+
+    fn cache_key(dir: &Path) -> PathBuf {
+        std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
+    }
+
+    fn touch(&mut self) -> u64 {
+        self.clock = self.clock.wrapping_add(1);
+        self.clock
+    }
+
+    fn insert(&mut self, dir: PathBuf, live: Live) {
+        if live.is_joined() {
+            return;
+        }
+        let key = Self::cache_key(&dir);
+        let sig = DiskSig::of(&dir);
+        let last_used = self.touch();
+        self.cache.insert(
+            key,
+            CachedMatch {
+                live,
+                sig,
+                last_used,
+            },
+        );
+        while self.cache.len() > MAX_SERVE_CACHE {
+            if let Some(evict) = self
+                .cache
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(k, _)| k.clone())
+            {
+                self.cache.remove(&evict);
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn take_or_load(&mut self, dir: &Path) -> Result<Live, String> {
+        let key = Self::cache_key(dir);
+        if let Some(entry) = self.cache.remove(&key)
+            && !entry.live.is_joined()
+            && entry.live.dir == dir
+            && entry.sig == DiskSig::of(dir)
+        {
+            return Ok(entry.live);
+        }
+        Live::load(dir)
+    }
+
+    fn get_or_load(&mut self, dir: &Path) -> Result<&Live, String> {
+        let key = Self::cache_key(dir);
+        let fresh = self.cache.get(&key).is_some_and(|entry| {
+            !entry.live.is_joined() && entry.live.dir == dir && entry.sig == DiskSig::of(dir)
+        });
+        if !fresh {
+            self.cache.remove(&key);
+            let live = Live::load(dir)?;
+            if !live.is_joined() {
+                let sig = DiskSig::of(dir);
+                let last_used = self.touch();
+                self.cache.insert(
+                    key.clone(),
+                    CachedMatch {
+                        live,
+                        sig,
+                        last_used,
+                    },
+                );
+            } else {
+                return Err(
+                    "joined match directories are always read fresh; unexpected cache call".into(),
+                );
+            }
+        } else {
+            let last_used = self.touch();
+            if let Some(entry) = self.cache.get_mut(&key) {
+                entry.last_used = last_used;
+            }
+        }
+        Ok(&self.cache[&key].live)
+    }
+
+    fn handle_json(&mut self, req: &Value) -> (Value, bool) {
+        let id = req.get("id").cloned().unwrap_or(Value::Null);
+        let Some(cmd) = req.get("cmd").and_then(Value::as_str) else {
+            return (
+                serve_reply(id, 2, "", "missing string field \"cmd\""),
+                false,
+            );
+        };
+        if cmd == "quit" {
+            return (serve_reply(id, 0, "bye\n", ""), true);
+        }
+        let args = match request_to_args(cmd, req) {
+            Ok(a) => a,
+            Err(Usage(msg)) => {
+                let err = if msg.is_empty() {
+                    format!("unknown command {cmd:?}")
+                } else {
+                    msg
+                };
+                return (serve_reply(id, 2, "", &err), false);
+            }
+        };
+        let is_joined = |a: &[String]| {
+            a.first()
+                .is_some_and(|d| Path::new(d).join("join.json").exists())
+        };
+        let res = match cmd {
+            "rules" => Ok((0, format!("{RULES}\n"))),
+            "new" => cmd_new(&args, Some(self)),
+            "observe" => {
+                let cache = (!is_joined(&args)).then_some(&mut *self);
+                cmd_observe(&args, cache)
+            }
+            "preview" => {
+                let cache = (!is_joined(&args)).then_some(&mut *self);
+                cmd_preview(&args, cache)
+            }
+            "act" => {
+                let cache = (!is_joined(&args)).then_some(&mut *self);
+                cmd_act(&args, cache)
+            }
+            "status" => {
+                let cache = (!is_joined(&args)).then_some(&mut *self);
+                cmd_status(&args, cache)
+            }
+            "replay-check" => {
+                let cache = (!is_joined(&args)).then_some(&mut *self);
+                cmd_replay_check(&args, cache)
+            }
+            "summarize" => cmd_summarize(&args),
+            _ => Err(Usage(format!("unknown command {cmd:?}"))),
+        };
+        match res {
+            Ok((code, stdout)) => (serve_reply(id, code, &stdout, ""), false),
+            Err(Usage(err)) => (serve_reply(id, 2, "", &err), false),
+        }
+    }
+}
+
+fn serve_reply(id: Value, exit: u8, stdout: &str, stderr: &str) -> Value {
+    serde_json::json!({
+        "id": id,
+        "ok": exit == 0,
+        "exit": exit,
+        "stdout": stdout,
+        "stderr": stderr,
+    })
+}
+
+fn json_string(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
+fn json_csv(v: &Value) -> Option<String> {
+    match v {
+        Value::Array(arr) => {
+            let parts: Vec<String> = arr
+                .iter()
+                .map(|x| match x {
+                    Value::Null => "default".to_string(),
+                    other => json_string(other).unwrap_or_else(|| other.to_string()),
+                })
+                .collect();
+            Some(parts.join(","))
+        }
+        other => json_string(other),
+    }
+}
+
+/// Converts a JSON-Lines daemon request into the exact CLI argument list used by `cmd_*`.
+fn request_to_args(cmd: &str, req: &Value) -> Result<Vec<String>, Usage> {
+    if let Some(arr) = req.get("args").and_then(Value::as_array) {
+        return arr
+            .iter()
+            .map(|v| {
+                json_string(v).ok_or_else(|| Usage("args entries must be strings/numbers".into()))
+            })
+            .collect();
+    }
+    let mut args = Vec::new();
+    let push_opt = |args: &mut Vec<String>, flag: &str, key: &str, csv: bool| {
+        if let Some(v) = req.get(key).filter(|v| !v.is_null()) {
+            let s = if csv {
+                json_csv(v)
+            } else if key == "plan" && (v.is_object() || v.is_array()) {
+                Some(v.to_string())
+            } else {
+                json_string(v)
+            };
+            if let Some(s) = s {
+                args.push(flag.to_string());
+                args.push(s);
+            }
+        }
+    };
+    if cmd == "rules" {
+        return Ok(args);
+    }
+    if cmd == "summarize" {
+        if let Some(arr) = req.get("dirs").and_then(Value::as_array) {
+            for v in arr {
+                if let Some(s) = json_string(v) {
+                    args.push(s);
+                }
+            }
+            return Ok(args);
+        }
+        if let Some(d) = req.get("dir").and_then(json_string) {
+            args.push(d);
+        }
+        return Ok(args);
+    }
+    let dir = req
+        .get("dir")
+        .and_then(json_string)
+        .ok_or_else(|| Usage(format!("{cmd}: missing \"dir\"")))?;
+    args.push(dir);
+    match cmd {
+        "new" => {
+            push_opt(&mut args, "--map", "map", false);
+            push_opt(&mut args, "--seed", "seed", false);
+            push_opt(&mut args, "--seats", "seats", true);
+            push_opt(&mut args, "--books", "books", true);
+            push_opt(&mut args, "--hp", "hp", false);
+            push_opt(&mut args, "--max-ticks", "max_ticks", false);
+        }
+        "observe" => {
+            push_opt(&mut args, "--seat", "seat", false);
+            push_opt(&mut args, "--detail", "detail", false);
+            push_opt(&mut args, "--driver", "driver", false);
+        }
+        "preview" => {
+            push_opt(&mut args, "--seat", "seat", false);
+            push_opt(&mut args, "--slot", "slot", false);
+            if req.get("aim").is_some() {
+                push_opt(&mut args, "--aim", "aim", false);
+            } else {
+                push_opt(&mut args, "--aim", "aim_deg", false);
+            }
+            push_opt(&mut args, "--power", "power", false);
+            push_opt(&mut args, "--plan", "plan", false);
+            push_opt(&mut args, "--plan-file", "plan_file", false);
+            push_opt(&mut args, "--ticks", "ticks", false);
+        }
+        "act" => {
+            push_opt(&mut args, "--seat", "seat", false);
+            push_opt(&mut args, "--plan", "plan", false);
+            push_opt(&mut args, "--plan-file", "plan_file", false);
+        }
+        "status" => {
+            push_opt(&mut args, "--wait", "wait", false);
+        }
+        "replay-check" => {}
+        _ => return Err(Usage(format!("unknown command {cmd:?}"))),
+    }
+    Ok(args)
+}
+
+/// Runs the JSON-Lines daemon loop over arbitrary reader/writer streams (used by `cmd_serve` and
+/// integration tests).
+pub fn serve_io<R: BufRead, W: Write>(
+    state: &mut ServeState,
+    reader: &mut R,
+    writer: &mut W,
+) -> Result<(), String> {
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let n = reader
+            .read_line(&mut line)
+            .map_err(|e| format!("stdin read: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let (reply, should_quit) = match serde_json::from_str::<Value>(trimmed) {
+            Ok(req) if req.is_object() => state.handle_json(&req),
+            Ok(_) => (
+                serve_reply(Value::Null, 2, "", "request must be a JSON object"),
+                false,
+            ),
+            Err(e) => (
+                serve_reply(Value::Null, 2, "", &format!("invalid JSON request: {e}")),
+                false,
+            ),
+        };
+        serde_json::to_writer(&mut *writer, &reply).map_err(|e| format!("stdout write: {e}"))?;
+        writer
+            .write_all(b"\n")
+            .map_err(|e| format!("stdout write: {e}"))?;
+        writer.flush().map_err(|e| format!("stdout flush: {e}"))?;
+        if should_quit {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn cmd_serve() -> u8 {
+    let mut state = match ServeState::new() {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("artificers-cli match serve: failed to load content: {e}");
+            return 2;
+        }
+    };
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    let mut reader = std::io::BufReader::new(stdin.lock());
+    let mut writer = std::io::BufWriter::new(stdout.lock());
+    match serve_io(&mut state, &mut reader, &mut writer) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("artificers-cli match serve: {e}");
+            1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let id = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "artificers-matchcmd-{label}-{}-{id}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn normalize_dir(s: &str, dir: &Path) -> String {
+        s.replace(&dir.display().to_string(), "<DIR>")
+    }
+
+    #[test]
+    fn match_serve_matches_cli_bit_exact() {
+        let d_cli = temp_dir("cli");
+        let d_srv = temp_dir("srv");
+        let _ = std::fs::create_dir_all(d_cli.parent().unwrap());
+
+        let new_args = [
+            d_cli.display().to_string(),
+            "--map".into(),
+            "drowned_apothecary".into(),
+            "--seed".into(),
+            "2".into(),
+            "--seats".into(),
+            "llm,bot:tactical".into(),
+            "--books".into(),
+            "ignis,volta".into(),
+        ];
+        let (c_new, o_new) = cmd_new(&new_args, None).unwrap();
+        assert_eq!(c_new, 0);
+
+        let obs_args = [
+            d_cli.display().to_string(),
+            "--seat".into(),
+            "1".into(),
+            "--detail".into(),
+            "brief".into(),
+        ];
+        let (c_obs, o_obs) = cmd_observe(&obs_args, None).unwrap();
+        assert_eq!(c_obs, 0);
+
+        let plan = r#"{"steps":[{"cast":{"slot":1,"aim_deg":40,"power":0.6,"retreat":"flee","allow_self_blast":true}}]}"#;
+        let prev_args = [
+            d_cli.display().to_string(),
+            "--seat".into(),
+            "1".into(),
+            "--plan".into(),
+            plan.into(),
+            "--ticks".into(),
+            "30".into(),
+        ];
+        let (c_prev, o_prev) = cmd_preview(&prev_args, None).unwrap();
+        assert_eq!(c_prev, 0);
+
+        let act_args = [
+            d_cli.display().to_string(),
+            "--seat".into(),
+            "1".into(),
+            "--plan".into(),
+            plan.into(),
+        ];
+        let (c_act, o_act) = cmd_act(&act_args, None).unwrap();
+        assert_eq!(c_act, 0);
+
+        let rc_args = [d_cli.display().to_string()];
+        let (c_rc, o_rc) = cmd_replay_check(&rc_args, None).unwrap();
+        assert_eq!(c_rc, 0);
+
+        let requests = [
+            serde_json::json!({
+                "id": 1,
+                "cmd": "new",
+                "dir": d_srv.display().to_string(),
+                "map": "drowned_apothecary",
+                "seed": 2,
+                "seats": "llm,bot:tactical",
+                "books": "ignis,volta",
+            }),
+            serde_json::json!({
+                "id": 2,
+                "cmd": "observe",
+                "dir": d_srv.display().to_string(),
+                "seat": 1,
+                "detail": "brief",
+            }),
+            serde_json::json!({
+                "id": 3,
+                "cmd": "preview",
+                "dir": d_srv.display().to_string(),
+                "seat": 1,
+                "plan": serde_json::from_str::<Value>(plan).unwrap(),
+                "ticks": 30,
+            }),
+            serde_json::json!({
+                "id": 4,
+                "cmd": "act",
+                "dir": d_srv.display().to_string(),
+                "seat": 1,
+                "plan": plan,
+            }),
+            serde_json::json!({
+                "id": 5,
+                "cmd": "replay-check",
+                "dir": d_srv.display().to_string(),
+            }),
+            serde_json::json!({"id": 6, "cmd": "quit"}),
+        ];
+        let mut input = String::new();
+        input.push_str("{not valid json\n");
+        for r in &requests {
+            input.push_str(&r.to_string());
+            input.push('\n');
+        }
+        // Trailing request after quit must not execute.
+        input.push_str(r#"{"id":7,"cmd":"rules"}"#);
+        input.push('\n');
+
+        let mut state = ServeState::new().unwrap();
+        let mut reader = Cursor::new(input.into_bytes());
+        let mut out_bytes = Vec::new();
+        serve_io(&mut state, &mut reader, &mut out_bytes).unwrap();
+        let out_str = String::from_utf8(out_bytes).unwrap();
+        let replies: Vec<Value> = out_str
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(
+            replies.len(),
+            7,
+            "invalid JSON + 6 requests; stopped at quit"
+        );
+        assert_eq!(replies[0]["ok"], Value::Bool(false));
+        assert_eq!(replies[0]["exit"], 2);
+
+        let pairs = [
+            (1, o_new, "new"),
+            (2, o_obs, "observe"),
+            (3, o_prev, "preview"),
+            (4, o_act, "act"),
+            (5, o_rc, "replay-check"),
+        ];
+        for (idx, expected, label) in pairs {
+            assert_eq!(replies[idx]["id"], idx, "{label} id");
+            assert_eq!(
+                replies[idx]["ok"],
+                Value::Bool(true),
+                "{label} ok: {}",
+                replies[idx]
+            );
+            assert_eq!(replies[idx]["stderr"], "", "{label} stderr");
+            let got = replies[idx]["stdout"].as_str().unwrap();
+            assert_eq!(
+                normalize_dir(got, &d_srv),
+                normalize_dir(&expected, &d_cli),
+                "{label} stdout mismatch"
+            );
+        }
+        assert_eq!(replies[6]["id"], 6);
+        assert_eq!(replies[6]["ok"], Value::Bool(true));
+
+        let _ = std::fs::remove_dir_all(&d_cli);
+        let _ = std::fs::remove_dir_all(&d_srv);
+    }
+
+    #[test]
+    fn match_serve_invalidates_cache_on_external_disk_change() {
+        let dir = temp_dir("invalidate");
+        let mut state = ServeState::new().unwrap();
+        let (code, _) = cmd_new(
+            &[
+                dir.display().to_string(),
+                "--map".into(),
+                "drowned_apothecary".into(),
+                "--seed".into(),
+                "1".into(),
+                "--seats".into(),
+                "llm,bot:easy".into(),
+            ],
+            Some(&mut state),
+        )
+        .unwrap();
+        assert_eq!(code, 0);
+        // External mutation to meta.json bumps rejected count.
+        let meta_path = dir.join("meta.json");
+        let mut meta: Value =
+            serde_json::from_str(&std::fs::read_to_string(&meta_path).unwrap()).unwrap();
+        meta["rejected"] = serde_json::json!([7, 0]);
+        std::fs::write(&meta_path, serde_json::to_string_pretty(&meta).unwrap()).unwrap();
+
+        let (sc, status_out) = cmd_status(&[dir.display().to_string()], Some(&mut state)).unwrap();
+        assert_eq!(sc, 0);
+        assert!(
+            status_out.contains("rejected [7, 0]"),
+            "expected reloaded meta.json in status, got: {status_out}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

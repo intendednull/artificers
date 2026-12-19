@@ -13,6 +13,7 @@
 //! | `intscale` | `0`, `1`: integer pixel scaling (Settings toggle, UA §3.9) | `1` |
 //! | `zoom` | initial zoom, `1`–`3` | `1` |
 //! | `input` | `0`, `1`: feed local keyboard/mouse into the local `Sim` | `1` |
+//! | `timescale` | `1`–`16`: local/sandbox fast-forward multiplier (always `1` online) | `1` |
 //! | `bench` | `1`: cycle the benchmark scenarios, one `BENCH` line each | off |
 //! | `bench_scene` | run only this `scene` in `bench=1` (e.g. `storm`), for profiling one map | all four |
 //! | `secs` | measured seconds per scenario or report (after 1 s warm-up) | `3` |
@@ -116,6 +117,8 @@ pub struct Config {
     pub int_scale: bool,
     pub zoom: f32,
     pub local_input: bool,
+    /// Local-only sim fast-forward multiplier (`1..=16`; ignored online).
+    pub timescale: u32,
     /// Exercise the UI fallback with the workshop simulation and artwork disabled.
     pub lab_ui_only: bool,
     pub bench: bool,
@@ -214,6 +217,7 @@ impl Config {
             int_scale: true,
             zoom: 1.0,
             local_input: true,
+            timescale: 1,
             lab_ui_only: false,
             bench: false,
             bench_scene: None,
@@ -253,6 +257,7 @@ impl Config {
                 "intscale" => c.int_scale = on(&v),
                 "zoom" => c.zoom = v.parse::<f32>().unwrap_or(c.zoom).clamp(1.0, 3.0),
                 "input" => c.local_input = on(&v),
+                "timescale" => c.timescale = parse_timescale(&v),
                 "bench" => c.bench = on(&v),
                 "bench_scene" => c.bench_scene = Scene::parse(&v),
                 "secs" => c.secs = v.parse().unwrap_or(c.secs),
@@ -319,6 +324,14 @@ impl Config {
         }
         c
     }
+}
+
+/// Maximum allowed local simulation fast-forward multiplier (`?timescale=` / `--timescale`).
+pub const MAX_TIMESCALE: u32 = 16;
+
+/// Parses a `timescale` launch option, defaulting invalid values to `1` and clamping to `1..=16`.
+pub fn parse_timescale(v: &str) -> u32 {
+    v.parse::<u32>().unwrap_or(1).clamp(1, MAX_TIMESCALE)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -393,5 +406,17 @@ mod tests {
     fn fx_off_disables_post_pipeline() {
         assert!(Fx::ON.post());
         assert!(!Fx::OFF.post());
+    }
+
+    #[test]
+    fn timescale_parses_and_clamps() {
+        assert_eq!(Config::defaults().timescale, 1);
+        assert_eq!(parse_timescale("0"), 1);
+        assert_eq!(parse_timescale("1"), 1);
+        assert_eq!(parse_timescale("4"), 4);
+        assert_eq!(parse_timescale("16"), 16);
+        assert_eq!(parse_timescale("99"), MAX_TIMESCALE);
+        assert_eq!(parse_timescale("-3"), 1);
+        assert_eq!(parse_timescale("fast"), 1);
     }
 }

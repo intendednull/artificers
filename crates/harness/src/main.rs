@@ -22,7 +22,7 @@
 //! artificers-cli join URL --room CODE --dir D [--token HEX] [--bot easy|tactical]
 //! artificers-cli host URL --dir D [--bot …] [--llm-slots N] [--map M] [--hp N] [--llm-think S]
 //!                                                  live relay rooms (feature `online`, I2c)
-//! artificers-cli match new|rules|observe|preview|act|status|replay-check|summarize …
+//! artificers-cli match new|rules|observe|preview|act|status|replay-check|summarize|serve …
 //!                                                  turn-file matches for LLM seats (E2;
 //!                                                  `artificers-cli match` alone prints its usage)
 //! ```
