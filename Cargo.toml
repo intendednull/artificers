@@ -43,6 +43,7 @@ js-sys = "0.3"
 # Same pin as crates/client (scripts/check-wasm-bindgen.sh checks the client against the flake).
 wasm-bindgen = "=0.2.126"
 axum = { version = "0.8", default-features = false }
+futures-core = { version = "0.3", default-features = false }
 reqwest = { version = "0.13", default-features = false }
 bevy = { version = "=0.20.1", default-features = false }
 

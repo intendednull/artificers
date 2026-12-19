@@ -2,10 +2,42 @@
 //! precompressed `.br` siblings served when the client accepts brotli.
 
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::task::{Context, Poll};
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
+use futures_core::Stream;
+use tokio::io::{AsyncRead, ReadBuf};
+
+const STREAM_CHUNK_BYTES: usize = 64 * 1024;
+
+struct FileStream {
+    file: tokio::fs::File,
+}
+
+impl Stream for FileStream {
+    type Item = Result<Bytes, std::io::Error>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let mut buf = vec![0u8; STREAM_CHUNK_BYTES];
+        let mut read_buf = ReadBuf::new(&mut buf);
+        match Pin::new(&mut self.file).poll_read(cx, &mut read_buf) {
+            Poll::Pending => Poll::Pending,
+            Poll::Ready(Ok(())) => {
+                let n = read_buf.filled().len();
+                if n == 0 {
+                    Poll::Ready(None)
+                } else {
+                    buf.truncate(n);
+                    Poll::Ready(Some(Ok(Bytes::from(buf))))
+                }
+            }
+            Poll::Ready(Err(e)) => Poll::Ready(Some(Err(e))),
+        }
+    }
+}
 
 /// Maps a request path to a file under `root`, refusing anything that could escape it.
 pub fn resolve(root: &Path, path: &str) -> Option<PathBuf> {
@@ -127,8 +159,13 @@ pub async fn serve(root: &Path, method: &Method, uri: &Uri, headers: &HeaderMap)
     let (len, body) = if method == Method::HEAD {
         (meta_len, Body::empty())
     } else {
-        match tokio::fs::read(&file_path).await {
-            Ok(bytes) => (bytes.len() as u64, Body::from(bytes)),
+        match tokio::fs::File::open(&file_path).await {
+            Ok(file) => match file.metadata().await {
+                Ok(meta) if meta.is_file() => {
+                    (meta.len(), Body::from_stream(FileStream { file }))
+                }
+                _ => return StatusCode::NOT_FOUND.into_response(),
+            },
             Err(_) => return StatusCode::NOT_FOUND.into_response(),
         }
     };
