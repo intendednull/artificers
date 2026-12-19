@@ -71,9 +71,18 @@ const STAIN_BURNING: usize = 2;
 const CHAIN_WINDOW_S: f32 = 0.95;
 /// Hard caps on cosmetic sprite pools so FPS stays smooth on desktop and mobile.
 const MAX_RING_PIXELS: usize = 1200;
+const MAX_RINGS: usize = 64;
+const MAX_FLASHES: usize = crate::post::MAX_LIGHTS;
 const MAX_SCORCHES: usize = 72;
 const MAX_CORE_FLASHES: usize = 40;
 const MAX_PARTICLE_CAP: usize = 1536;
+/// Maximum explosions per frame that receive full multi-layer VFX (subsequent blasts in the
+/// same frame emit a compact spark pulse instead of overwriting the particle ring buffer).
+const MAX_FULL_EXPLOSIONS_PER_FRAME: u32 = 3;
+/// Hit-stop cooldown during sustained explosion chains so repeated blasts punch without freezing.
+const CHAIN_HITSTOP_COOLDOWN_S: f32 = 0.55;
+/// Slow-mo cooldown so sustained chains get a crisp dramatic beat instead of staying in 0.46x.
+const SLOMO_COOLDOWN_S: f32 = 1.2;
 /// Concentric identity ring pulse on match start and local TurnIntro (U1 §2).
 const TURN_PULSE_S: f32 = 1.0;
 const TURN_PULSE_FROM_PX: f32 = 10.0;
@@ -417,11 +426,14 @@ struct Juice {
     /// Ring-buffer cursor once `parts` is full.
     next: usize,
     rings: Vec<Ring>,
+    ring_next: usize,
     core_flashes: Vec<CoreFlash>,
+    core_next: usize,
     scorches: Vec<ScorchDecal>,
     scorch_next: usize,
     preview: ShotPreview,
     flashes: Vec<Flash>,
+    flash_next: usize,
     /// Decaying full-screen impact flash & dynamic bloom/exposure spike.
     impact_flash_rgb: Vec3,
     impact_bloom: f32,
@@ -431,6 +443,8 @@ struct Juice {
     chain_timer: f32,
     /// Short cooldown preventing rapid chain pops from stutter-freezing repeatedly.
     hitstop_cooldown: f32,
+    /// Cooldown preventing sustained chains from staying locked in slow-mo.
+    slomo_cooldown: f32,
     floaters: Vec<Floater>,
     turn: TurnStats,
     /// Last spell cast per artificer id (projectile colour).
@@ -485,10 +499,13 @@ impl Juice {
         self.next = 0;
         self.trail.clear();
         self.rings.clear();
+        self.ring_next = 0;
         self.core_flashes.clear();
+        self.core_next = 0;
         self.scorches.clear();
         self.scorch_next = 0;
         self.flashes.clear();
+        self.flash_next = 0;
         self.turn = TurnStats::default();
         self.spell_of.fill(0);
         self.last.clear();
@@ -499,6 +516,7 @@ impl Juice {
         self.impact_exposure = 0.0;
         self.impact_bloom = 0.0;
         self.hitstop_cooldown = 0.0;
+        self.slomo_cooldown = 0.0;
         self.chain_timer = 0.0;
         self.chain_blasts = 0;
     }
@@ -584,11 +602,24 @@ impl Juice {
         }
     }
 
-    fn push_core_flash(&mut self, cf: CoreFlash) {
-        if self.core_flashes.len() >= MAX_CORE_FLASHES {
-            self.core_flashes.remove(0);
+    fn push_ring(&mut self, ring: Ring) {
+        if self.rings.len() < MAX_RINGS {
+            self.rings.push(ring);
+        } else {
+            let i = self.ring_next % MAX_RINGS;
+            self.rings[i] = ring;
+            self.ring_next = i + 1;
         }
-        self.core_flashes.push(cf);
+    }
+
+    fn push_core_flash(&mut self, cf: CoreFlash) {
+        if self.core_flashes.len() < MAX_CORE_FLASHES {
+            self.core_flashes.push(cf);
+        } else {
+            let i = self.core_next % MAX_CORE_FLASHES;
+            self.core_flashes[i] = cf;
+            self.core_next = i + 1;
+        }
     }
 
     fn spike_impact(&mut self, rgb: Vec3, bloom: f32, exposure: f32, reduced: bool) {
@@ -699,13 +730,20 @@ impl Juice {
             strength
         };
         let secs = secs.max(1.0 / 60.0);
-        self.flashes.push(Flash {
+        let flash = Flash {
             cell,
             color: color * s,
             radius,
             life: secs,
             max: secs,
-        });
+        };
+        if self.flashes.len() < MAX_FLASHES {
+            self.flashes.push(flash);
+        } else {
+            let i = self.flash_next % MAX_FLASHES;
+            self.flashes[i] = flash;
+            self.flash_next = i + 1;
+        }
     }
 }
 
@@ -789,17 +827,21 @@ fn setup(
         parts: Vec::new(),
         next: 0,
         rings: Vec::new(),
+        ring_next: 0,
         core_flashes: Vec::new(),
+        core_next: 0,
         scorches: Vec::new(),
         scorch_next: 0,
         preview: ShotPreview::default(),
         flashes: Vec::new(),
+        flash_next: 0,
         impact_flash_rgb: Vec3::ZERO,
         impact_bloom: 0.0,
         impact_exposure: 0.0,
         chain_blasts: 0,
         chain_timer: 0.0,
         hitstop_cooldown: 0.0,
+        slomo_cooldown: 0.0,
         floaters: Vec::new(),
         turn: TurnStats::default(),
         spell_of: [0; 64],
@@ -1208,6 +1250,8 @@ fn events(
     };
     let j = &mut *juice;
     j.hitstop_cooldown = (j.hitstop_cooldown - raw_dt).max(0.0);
+    j.slomo_cooldown = (j.slomo_cooldown - raw_dt).max(0.0);
+    let mut frame_explosions: u32 = 0;
     if j.chain_timer > 0.0 {
         j.chain_timer = (j.chain_timer - raw_dt).max(0.0);
         if j.chain_timer == 0.0 {
@@ -1252,7 +1296,7 @@ fn events(
                 .filter(|w| w.alive && w.seat == Some(local_seat))
             {
                 let c = seat_color(usize::from(local_seat.0), &j.seat_colors);
-                j.rings.push(Ring {
+                j.push_ring(Ring {
                     cell: px(w.pos),
                     from: TURN_PULSE_FROM_PX,
                     to: TURN_PULSE_TO_PX,
@@ -1280,7 +1324,7 @@ fn events(
                     && let Some(w) = wiz(artificer).filter(|w| w.alive)
                 {
                     let c = seat_color(usize::from(seat.0), &j.seat_colors);
-                    j.rings.push(Ring {
+                    j.push_ring(Ring {
                         cell: px(w.pos),
                         from: TURN_PULSE_FROM_PX,
                         to: TURN_PULSE_TO_PX,
@@ -1371,7 +1415,7 @@ fn events(
                             rot: flash_rot,
                         });
                         // Chunky expanding cast flare ring at staff tip.
-                        j.rings.push(Ring {
+                        j.push_ring(Ring {
                             cell: tip,
                             from: 2.0,
                             to: if is_ult { 24.0 } else { 16.0 },
@@ -1401,7 +1445,7 @@ fn events(
                                 1.5,
                                 8.0,
                             );
-                            j.rings.push(Ring {
+                            j.push_ring(Ring {
                                 cell: px(w.pos),
                                 from: 4.0,
                                 to: 42.0,
@@ -1414,7 +1458,7 @@ fn events(
                                 ease_out: true,
                                 follow: None,
                             });
-                            j.rings.push(Ring {
+                            j.push_ring(Ring {
                                 cell: px(w.pos),
                                 from: 2.0,
                                 to: 30.0,
@@ -1427,7 +1471,7 @@ fn events(
                                 ease_out: true,
                                 follow: None,
                             });
-                            j.rings.push(Ring {
+                            j.push_ring(Ring {
                                 cell: px(w.pos),
                                 from: 8.0,
                                 to: 54.0,
@@ -1492,7 +1536,7 @@ fn events(
                         2.0,
                         0.0,
                     );
-                    j.rings.push(Ring {
+                    j.push_ring(Ring {
                         cell: at,
                         from: 3.0,
                         to: 16.0,
@@ -1515,10 +1559,37 @@ fn events(
                 j.chain_timer = CHAIN_WINDOW_S;
                 let chain_n = j.chain_blasts;
                 let big = radius >= 9 || is_ult || chain_n >= 3;
+                let full_vfx = frame_explosions < MAX_FULL_EXPLOSIONS_PER_FRAME;
+                frame_explosions = frame_explosions.saturating_add(1);
                 let accent = j
                     .turn
                     .last_cast_color
                     .unwrap_or_else(|| color_of("#FF8C24"));
+                if !full_vfx {
+                    // Compact pulse for overflow chain blasts in the same frame so the particle
+                    // ring buffer and scorch/ring pools stay lively without overwriting 2.6x/tick.
+                    if fx.juice {
+                        let spark_cols = [Color::WHITE, color_of(GOLD_HOT), accent];
+                        j.burst_sized(
+                            at,
+                            4,
+                            (36.0, r * 7.0 + 70.0),
+                            0.45,
+                            (0.24, 0.48),
+                            &spark_cols,
+                            true,
+                            80.0,
+                            (2.4, 1.0),
+                            1.7,
+                            0.0,
+                        );
+                    }
+                    load.blasts = load.blasts.wrapping_add(1);
+                    if is_ult {
+                        load.ultimate_blasts = load.ultimate_blasts.wrapping_add(1);
+                    }
+                    continue;
+                }
                 if fx.juice {
                     // 1. MASSIVE blazing fireball sparks (white-hot → gold → crimson → dark smoke).
                     let spark_n =
@@ -1606,7 +1677,7 @@ fn events(
                         rot: rot_inner,
                     });
                     // 5. BIG multi-layered chunky expanding shockwave rings (3–4 layers!).
-                    j.rings.push(Ring {
+                    j.push_ring(Ring {
                         cell: at,
                         from: 2.0,
                         to: r * 1.65 + 12.0,
@@ -1619,7 +1690,7 @@ fn events(
                         ease_out: true,
                         follow: None,
                     });
-                    j.rings.push(Ring {
+                    j.push_ring(Ring {
                         cell: at,
                         from: 4.0,
                         to: r * 2.75 + 22.0,
@@ -1632,7 +1703,7 @@ fn events(
                         ease_out: true,
                         follow: None,
                     });
-                    j.rings.push(Ring {
+                    j.push_ring(Ring {
                         cell: at,
                         from: 6.0,
                         to: r * 3.6 + 28.0,
@@ -1646,7 +1717,7 @@ fn events(
                         follow: None,
                     });
                     if big {
-                        j.rings.push(Ring {
+                        j.push_ring(Ring {
                             cell: at,
                             from: 10.0,
                             to: r * 4.5 + 36.0,
@@ -1764,19 +1835,25 @@ fn events(
                     fx.shake,
                     fx.reduced_flash,
                 );
-                // Crisp hit-stop (rate-limited on tiny chain pops so chains feel fluid, not stuttery).
+                // Crisp hit-stop (rate-limited on sustained chains so chains feel punchy, not frozen).
                 let blast_hs = blast_hitstop_ms(radius, chain_n, is_ult, fx.reduced_flash);
-                if blast_hs > 0 && (big || j.hitstop_cooldown <= 0.0) {
+                let opening_blast = chain_n <= 2;
+                if blast_hs > 0 && ((big && opening_blast) || j.hitstop_cooldown <= 0.0) {
                     hold_ms = hold_ms.max(blast_hs);
-                    if big {
+                    if big && opening_blast {
                         urgent_hold = true;
                     }
                 }
-                // Presentation-only slow-mo on chain-reaction peaks (>= 3 blasts) or Ultimate blasts.
-                if chain_n >= 3 {
-                    time_scale.trigger(0.46, 0.40, slow_mo_enabled);
-                } else if is_ult && radius >= 8 {
-                    time_scale.trigger(0.48, 0.36, slow_mo_enabled);
+                // Presentation-only slow-mo on the opening Ultimate blast or chain peak (cooldown-gated
+                // so a sustained monolith chain gets one crisp beat instead of staying at 0.46x).
+                if j.slomo_cooldown <= 0.0 {
+                    if chain_n == 3 {
+                        time_scale.trigger(0.46, 0.40, slow_mo_enabled);
+                        j.slomo_cooldown = SLOMO_COOLDOWN_S;
+                    } else if is_ult && radius >= 8 && opening_blast {
+                        time_scale.trigger(0.48, 0.36, slow_mo_enabled);
+                        j.slomo_cooldown = SLOMO_COOLDOWN_S;
+                    }
                 }
                 // FLOOR GONE!: an artificer standing within reach of the blast's lower half.
                 for &(id, grounded, p) in &j.last {
@@ -1819,7 +1896,7 @@ fn events(
                         1.8,
                         0.0,
                     );
-                    j.rings.push(Ring {
+                    j.push_ring(Ring {
                         cell: at,
                         from: 2.0,
                         to: 10.0,
@@ -2063,7 +2140,7 @@ fn events(
                         color_cool: c,
                         rot: 0.0,
                     });
-                    j.rings.push(Ring {
+                    j.push_ring(Ring {
                         cell: at,
                         from: 4.0,
                         to: 36.0,
@@ -2076,7 +2153,7 @@ fn events(
                         ease_out: true,
                         follow: None,
                     });
-                    j.rings.push(Ring {
+                    j.push_ring(Ring {
                         cell: at,
                         from: 6.0,
                         to: 48.0,
@@ -2190,7 +2267,7 @@ fn events(
                                         0.0,
                                     );
                                     if k % 3 == 0 {
-                                        j.rings.push(Ring {
+                                        j.push_ring(Ring {
                                             cell: pt,
                                             from: 3.0,
                                             to: sz * 2.1 + 14.0,
@@ -2264,7 +2341,7 @@ fn events(
                                     color_cool: color_of(GOLD_HOT),
                                     rot: flash_rot,
                                 });
-                                j.rings.push(Ring {
+                                j.push_ring(Ring {
                                     cell: at_v,
                                     from: 4.0,
                                     to: sz * 1.45 + 14.0,
@@ -2277,7 +2354,7 @@ fn events(
                                     ease_out: true,
                                     follow: None,
                                 });
-                                j.rings.push(Ring {
+                                j.push_ring(Ring {
                                     cell: at_v,
                                     from: 8.0,
                                     to: sz * 2.15 + 22.0,
@@ -2290,7 +2367,7 @@ fn events(
                                     ease_out: true,
                                     follow: None,
                                 });
-                                j.rings.push(Ring {
+                                j.push_ring(Ring {
                                     cell: at_v,
                                     from: 12.0,
                                     to: sz * 2.8 + 30.0,
@@ -2411,7 +2488,7 @@ fn events(
                                     }
                                 }
                                 for end_pt in [at_v, to_v] {
-                                    j.rings.push(Ring {
+                                    j.push_ring(Ring {
                                         cell: end_pt,
                                         from: 3.0,
                                         to: sz * 1.9 + 16.0,
@@ -2530,7 +2607,7 @@ fn events(
                                     );
                                 }
                                 for end_pt in [at_v, to_v] {
-                                    j.rings.push(Ring {
+                                    j.push_ring(Ring {
                                         cell: end_pt,
                                         from: 3.0,
                                         to: sz * 1.45 + 14.0,
@@ -2545,7 +2622,7 @@ fn events(
                                     });
                                 }
                                 if huge {
-                                    j.rings.push(Ring {
+                                    j.push_ring(Ring {
                                         cell: at_v,
                                         from: 6.0,
                                         to: sz * 2.2 + 24.0,
@@ -2599,7 +2676,7 @@ fn events(
                                     color_cool: mat_accent,
                                     rot: flash_rot,
                                 });
-                                j.rings.push(Ring {
+                                j.push_ring(Ring {
                                     cell: at_v,
                                     from: 4.0,
                                     to: sz * 1.35 + 12.0,
@@ -2612,7 +2689,7 @@ fn events(
                                     ease_out: true,
                                     follow: None,
                                 });
-                                j.rings.push(Ring {
+                                j.push_ring(Ring {
                                     cell: at_v,
                                     from: 6.0,
                                     to: sz * 2.1 + 18.0,
@@ -2673,7 +2750,7 @@ fn events(
                                 1.5,
                                 14.0,
                             );
-                            j.rings.push(Ring {
+                            j.push_ring(Ring {
                                 cell: at_v,
                                 from: 3.0,
                                 to: sz * 1.25 + 10.0,
@@ -2686,7 +2763,7 @@ fn events(
                                 ease_out: true,
                                 follow: None,
                             });
-                            j.rings.push(Ring {
+                            j.push_ring(Ring {
                                 cell: at_v,
                                 from: 5.0,
                                 to: sz * 1.9 + 16.0,
@@ -2757,7 +2834,11 @@ fn events(
     if fx.hitstop && hold_ms > 0 {
         clock.hold = clock.hold.max(f32::from(hold_ms) / 1000.0);
         if !urgent_hold {
-            j.hitstop_cooldown = 0.14;
+            j.hitstop_cooldown = if j.chain_blasts >= 3 {
+                CHAIN_HITSTOP_COOLDOWN_S
+            } else {
+                0.14
+            };
         }
     }
 
@@ -3137,6 +3218,9 @@ fn simulate(
         }
         true
     });
+    if j.ring_next > j.rings.len() {
+        j.ring_next = 0;
+    }
     let quad = |pos: Vec2| cell_to_world(pos.floor() + Vec2::splat(0.5), actors.size);
     batches.parts.clear();
     for p in &j.parts {
@@ -3163,6 +3247,9 @@ fn simulate(
         cf.age += dt;
         cf.age < cf.max
     });
+    if j.core_next > j.core_flashes.len() {
+        j.core_next = 0;
+    }
     batches.core.clear();
     for cf in &j.core_flashes {
         let t = (cf.age / cf.max.max(0.001)).clamp(0.0, 1.0);
@@ -3586,7 +3673,7 @@ fn push_lights(
     let l = &j.light;
     j.flashes.retain_mut(|f| {
         f.life -= dt;
-        if f.life > 0.0 {
+        if f.life > 0.0 && lights.0.len() < crate::post::MAX_LIGHTS {
             let frac = (f.life / f.max).clamp(0.0, 1.0);
             lights.0.push(Light {
                 cell: f.cell,
@@ -3596,6 +3683,9 @@ fn push_lights(
         }
         f.life > 0.0
     });
+    if j.flash_next > j.flashes.len() {
+        j.flash_next = 0;
+    }
     let (rmin, rmax, ps) = l.projectile;
     for (i, b) in actors.bodies.iter().enumerate() {
         let (el, _) = actors.body_style(b, tables);
@@ -4086,17 +4176,21 @@ mod tests {
             parts: Vec::new(),
             next: 0,
             rings: Vec::new(),
+            ring_next: 0,
             core_flashes: Vec::new(),
+            core_next: 0,
             scorches: Vec::new(),
             scorch_next: 0,
             preview: ShotPreview::default(),
             flashes: Vec::new(),
+            flash_next: 0,
             impact_flash_rgb: Vec3::ZERO,
             impact_bloom: 0.0,
             impact_exposure: 0.0,
             chain_blasts: 0,
             chain_timer: 0.0,
             hitstop_cooldown: 0.0,
+            slomo_cooldown: 0.0,
             floaters: Vec::new(),
             turn: TurnStats::default(),
             spell_of: [0; 64],
@@ -4238,17 +4332,21 @@ mod tests {
             parts: Vec::new(),
             next: 0,
             rings: Vec::new(),
+            ring_next: 0,
             core_flashes: Vec::new(),
+            core_next: 0,
             scorches: Vec::new(),
             scorch_next: 0,
             preview: ShotPreview::default(),
             flashes: Vec::new(),
+            flash_next: 0,
             impact_flash_rgb: Vec3::ZERO,
             impact_bloom: 0.0,
             impact_exposure: 0.0,
             chain_blasts: 0,
             chain_timer: 0.0,
             hitstop_cooldown: 0.0,
+            slomo_cooldown: 0.0,
             floaters: Vec::new(),
             turn: TurnStats::default(),
             spell_of: [0; 64],
@@ -4380,17 +4478,21 @@ mod tests {
             parts: Vec::new(),
             next: 0,
             rings: Vec::new(),
+            ring_next: 0,
             core_flashes: Vec::new(),
+            core_next: 0,
             scorches: Vec::new(),
             scorch_next: 0,
             preview: ShotPreview::default(),
             flashes: Vec::new(),
+            flash_next: 0,
             impact_flash_rgb: Vec3::ZERO,
             impact_bloom: 0.0,
             impact_exposure: 0.0,
             chain_blasts: 0,
             chain_timer: 0.0,
             hitstop_cooldown: 0.0,
+            slomo_cooldown: 0.0,
             floaters: Vec::new(),
             turn: TurnStats::default(),
             spell_of: [0; 64],
@@ -4446,10 +4548,26 @@ mod tests {
                 color_cool: Color::BLACK,
                 rot: 0.0,
             });
+            j.push_ring(Ring {
+                cell: Vec2::ZERO,
+                from: 1.0,
+                to: 10.0,
+                age: 0.0,
+                max: 0.2,
+                color: Color::WHITE,
+                alpha_from: 1.0,
+                alpha_to: 0.0,
+                thickness: 1.0,
+                ease_out: true,
+                follow: None,
+            });
+            j.flash_secs(Vec2::ZERO, Vec3::ONE, 2.0, 32.0, 0.2, false);
         }
         assert!(j.parts.len() <= MAX_PARTICLE_CAP);
         assert_eq!(j.scorches.len(), MAX_SCORCHES);
         assert_eq!(j.core_flashes.len(), MAX_CORE_FLASHES);
+        assert_eq!(j.rings.len(), MAX_RINGS);
+        assert_eq!(j.flashes.len(), MAX_FLASHES);
     }
 
     #[test]
@@ -4460,5 +4578,346 @@ mod tests {
         assert!((settled - 1.4).abs() < 1e-4);
         assert!(damage_rise_curve(0.35) >= 0.99);
         assert!(damage_rise_curve(0.72) > damage_rise_curve(0.35));
+    }
+
+    #[test]
+    #[ignore = "perf benchmark: replay recorded Volcanic Monolith explosions through real juice::events + juice::simulate"]
+    fn bench_monolith_juice() {
+        use std::collections::BTreeMap;
+        use std::time::{Duration, Instant};
+
+        fn load_events(path: &str) -> (u32, u32, BTreeMap<u32, Vec<SimEvent>>) {
+            let text = std::fs::read_to_string(path).unwrap_or_else(|e| {
+                panic!("missing {path} (run harness monolith_bench first): {e}")
+            });
+            let mut by_tick: BTreeMap<u32, Vec<SimEvent>> = BTreeMap::new();
+            let mut min_t = u32::MAX;
+            let mut max_t = 0u32;
+            for line in text.lines().skip(1) {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let mut it = line.split(',');
+                let t: u32 = it.next().unwrap().parse().unwrap();
+                let x: i32 = it.next().unwrap().parse().unwrap();
+                let y: i32 = it.next().unwrap().parse().unwrap();
+                let radius: u16 = it.next().unwrap().parse().unwrap();
+                min_t = min_t.min(t);
+                max_t = max_t.max(t);
+                by_tick.entry(t).or_default().push(SimEvent::Explosion {
+                    at: sim::Px { x, y },
+                    radius,
+                });
+            }
+            (min_t, max_t, by_tick)
+        }
+
+        fn pct(sorted: &[u64], num: usize, den: usize) -> u64 {
+            if sorted.is_empty() {
+                return 0;
+            }
+            sorted[((sorted.len() - 1) * num) / den]
+        }
+
+        fn run_case(label: &str, path: &str, hitstop: bool, tail_frames: u32) {
+            let (min_t, max_t, by_tick) = load_events(path);
+            let total_explosions: usize = by_tick.values().map(Vec::len).sum();
+            let data = GameData::load().expect("load GameData");
+            let mut cfg = Config::defaults();
+            cfg.fx.juice = true;
+            cfg.fx.light = true;
+            cfg.fx.hitstop = hitstop;
+            cfg.fx.shake = 1.0;
+            cfg.fx.reduced_flash = false;
+
+            let mut level = sim::Level::flat(512, 288);
+            // Fill the lower arena with stone so the debris check loop hits solid terrain.
+            let stone_id = data
+                .tables
+                .materials
+                .iter()
+                .enumerate()
+                .find(|(_, m)| m.name.eq_ignore_ascii_case("Stone"))
+                .map(|(i, _)| sim::MatId(i as u8))
+                .unwrap_or(sim::MatId(1));
+            for y in 120..288u16 {
+                for x in 0..512u16 {
+                    level.cells[usize::from(y) * 512 + usize::from(x)] = stone_id;
+                }
+            }
+            let init = sim::MatchInit {
+                seed: 1,
+                level,
+                seats: vec![sim::SeatInit {
+                    team: sim::TeamId(0),
+                    artificers: 1,
+                    spellbook: data.tables.default_spellbook.clone(),
+                    tombstone: sim::TombstoneMask::SOLID,
+                }],
+                config: sim::MatchConfig {
+                    mode: sim::MatchMode::Sandbox,
+                    ..sim::MatchConfig::duel()
+                },
+            };
+            let sim_inst = sim::Sim::new(data.tables.clone(), &init).expect("Sim::new");
+
+            let r = &data.present.render;
+            let mut tones = vec![[Color::BLACK; 3]; 256];
+            for m in &data.set.materials {
+                let p = &m.render.palette;
+                let pick =
+                    |i: usize| color_of(p.get(i).or(p.last()).map_or("#444444", |s| s.as_str()));
+                tones[usize::from(m.id)] = [pick(0), pick(1), pick(2)];
+            }
+            let tune = r.juice.clone().unwrap_or_else(default_juice);
+            let mut ramp = vec![color_of("#FFF9E0")];
+            ramp.extend(tune.ember_ramp.iter().map(|c| color_of(c)));
+            let light_cfg = lighting(r);
+            let blocks = rain_blockers(&data.set);
+            let seat_colors = r.player_colors.iter().map(|c| color_of(c)).collect();
+            let default_book = data.tables.default_spellbook.clone();
+
+            let mut app = App::new();
+            app.add_plugins((
+                bevy::app::TaskPoolPlugin::default(),
+                bevy::asset::AssetPlugin::default(),
+                bevy::time::TimePlugin,
+            ));
+            app.init_asset::<Mesh>();
+            app.init_asset::<ColorMaterial>();
+            app.init_asset::<Image>();
+            app.init_asset::<Font>();
+            app.add_message::<Callout>();
+            app.insert_resource(cfg);
+            app.insert_resource(data);
+            app.insert_resource(SimClock::default());
+            let mut actors = Actors::default();
+            actors.size = (512, 288);
+            app.insert_resource(actors);
+            app.insert_resource(WorldSource::Sim {
+                sim: Box::new(sim_inst),
+                spawns: vec![(160, 232)],
+                books: vec![default_book],
+            });
+            app.insert_resource(CameraRig::for_test(
+                Vec2::ZERO,
+                2.5,
+                Vec2::new(1280.0, 720.0),
+            ));
+            app.insert_resource(CameraKick::default());
+            app.insert_resource(PresentationTimeScale::default());
+            app.insert_resource(PostImpact::default());
+            app.insert_resource(Lights::default());
+            app.insert_resource(FxLoad::default());
+            app.insert_resource(LocalInput::default());
+            app.insert_resource(Pointer::default());
+
+            let mut j = Juice {
+                tune,
+                light: light_cfg,
+                rng: 0x9E37_79B9,
+                trauma: 0.0,
+                dir: Vec2::Y,
+                frame: 0,
+                parts: Vec::new(),
+                next: 0,
+                rings: Vec::new(),
+                ring_next: 0,
+                core_flashes: Vec::new(),
+                core_next: 0,
+                scorches: Vec::new(),
+                scorch_next: 0,
+                preview: ShotPreview::default(),
+                flashes: Vec::new(),
+                flash_next: 0,
+                impact_flash_rgb: Vec3::ZERO,
+                impact_bloom: 0.0,
+                impact_exposure: 0.0,
+                chain_blasts: 0,
+                chain_timer: 0.0,
+                hitstop_cooldown: 0.0,
+                slomo_cooldown: 0.0,
+                floaters: Vec::new(),
+                turn: TurnStats::default(),
+                spell_of: [0; 64],
+                trail: Vec::new(),
+                last: Vec::new(),
+                floor_watch: Vec::new(),
+                retreat: None,
+                blocks,
+                tones,
+                seat_colors,
+                colorblind_mode: 0,
+                ramp,
+                body_font: Handle::default(),
+                head_font: Handle::default(),
+                hud_callouts: false,
+                font_ppc: 0.0,
+                you_chevron: Handle::default(),
+                you_markers: Vec::new(),
+                last_match_gen: 0,
+                slingshot_ring_img: Handle::default(),
+                slingshot_ring: None,
+                slingshot_cancel: None,
+                aim_readout: None,
+            };
+            j.turn.last_cast_ultimate = true;
+            app.insert_resource(j);
+
+            {
+                let world = app.world_mut();
+                let mut meshes = world.remove_resource::<Assets<Mesh>>().unwrap();
+                let mut mats = world.remove_resource::<Assets<ColorMaterial>>().unwrap();
+                let mut cmds = world.commands();
+                let batches = FxBatches {
+                    parts: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_PARTICLE),
+                    core: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_CORE_FLASH),
+                    scorch: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_SCORCH),
+                    arc: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_ARC),
+                };
+                world.insert_resource(meshes);
+                world.insert_resource(mats);
+                world.insert_resource(batches);
+                world.flush();
+            }
+
+            let mut ev_sched = Schedule::default();
+            ev_sched.add_systems(events);
+            let mut sim_sched = Schedule::default();
+            sim_sched.add_systems(simulate);
+
+            let mut ev_us: Vec<u64> = Vec::new();
+            let mut sim_us: Vec<u64> = Vec::new();
+            let mut peak_rings = 0usize;
+            let mut peak_flashes = 0usize;
+            let mut peak_parts = 0usize;
+            let mut peak_core = 0usize;
+            let mut peak_scorch = 0usize;
+            let mut peak_lights = 0usize;
+            let mut frozen_frames = 0u32;
+            let mut slomo_frames = 0u32;
+            let mut min_scale = 1.0f32;
+            let mut max_total_us = 0u64;
+            let mut max_total_frame = 0u32;
+            let mut peak_rings_frame = 0u32;
+            let mut peak_flashes_frame = 0u32;
+
+            let dt = Duration::from_secs_f64(1.0 / 60.0);
+            let start_tick = min_t.saturating_sub(1);
+            let end_tick = max_t.saturating_add(tail_frames);
+            for t in start_tick..=end_tick {
+                {
+                    let mut time = app.world_mut().resource_mut::<Time<Real>>();
+                    time.advance_by(dt);
+                }
+                {
+                    let mut clock = app.world_mut().resource_mut::<SimClock>();
+                    clock.hold = (clock.hold - (1.0 / 60.0)).max(0.0);
+                    clock.frame_events.clear();
+                    if let Some(ev) = by_tick.get(&t) {
+                        clock.frame_events.extend_from_slice(ev);
+                    }
+                    clock.ticks_last_frame = 1;
+                }
+                app.world_mut().resource_mut::<Lights>().0.clear();
+
+                let t0 = Instant::now();
+                ev_sched.run(app.world_mut());
+                let e_us = t0.elapsed().as_nanos() as u64 / 1000;
+
+                let t1 = Instant::now();
+                sim_sched.run(app.world_mut());
+                let s_us = t1.elapsed().as_nanos() as u64 / 1000;
+
+                ev_us.push(e_us);
+                sim_us.push(s_us);
+                let tot = e_us + s_us;
+                if tot > max_total_us {
+                    max_total_us = tot;
+                    max_total_frame = t;
+                }
+                let j = app.world().resource::<Juice>();
+                if j.rings.len() > peak_rings {
+                    peak_rings = j.rings.len();
+                    peak_rings_frame = t;
+                }
+                if j.flashes.len() > peak_flashes {
+                    peak_flashes = j.flashes.len();
+                    peak_flashes_frame = t;
+                }
+                peak_parts = peak_parts.max(j.parts.len());
+                peak_core = peak_core.max(j.core_flashes.len());
+                peak_scorch = peak_scorch.max(j.scorches.len());
+                peak_lights = peak_lights.max(app.world().resource::<Lights>().0.len());
+                if app.world().resource::<SimClock>().hold > 0.0 {
+                    frozen_frames += 1;
+                }
+                let sc = app.world().resource::<PresentationTimeScale>().scale;
+                if sc < 0.99 {
+                    slomo_frames += 1;
+                }
+                min_scale = min_scale.min(sc);
+            }
+            let total_frames = ev_us.len() as u32;
+            let mut ev_s = ev_us.clone();
+            let mut sim_s = sim_us.clone();
+            let mut tot_s: Vec<u64> = ev_us.iter().zip(&sim_us).map(|(a, b)| a + b).collect();
+            ev_s.sort_unstable();
+            sim_s.sort_unstable();
+            tot_s.sort_unstable();
+            let tot_ms: f64 = tot_s.iter().sum::<u64>() as f64 / 1000.0;
+            println!(
+                "\n=== Juice Bench: {label} (hitstop={hitstop}, explosions={total_explosions}, frames={total_frames}) ==="
+            );
+            println!(
+                "  events_us:   p50={:5} p95={:5} p99={:5} max={:6} sum_ms={:.2}",
+                pct(&ev_s, 50, 100),
+                pct(&ev_s, 95, 100),
+                pct(&ev_s, 99, 100),
+                ev_s.last().copied().unwrap_or(0),
+                ev_s.iter().sum::<u64>() as f64 / 1000.0
+            );
+            println!(
+                "  simulate_us: p50={:5} p95={:5} p99={:5} max={:6} sum_ms={:.2}",
+                pct(&sim_s, 50, 100),
+                pct(&sim_s, 95, 100),
+                pct(&sim_s, 99, 100),
+                sim_s.last().copied().unwrap_or(0),
+                sim_s.iter().sum::<u64>() as f64 / 1000.0
+            );
+            println!(
+                "  combined_us: p50={:5} p95={:5} p99={:5} max={:6} (at t={max_total_frame}) sum_ms={tot_ms:.2}",
+                pct(&tot_s, 50, 100),
+                pct(&tot_s, 95, 100),
+                pct(&tot_s, 99, 100),
+                tot_s.last().copied().unwrap_or(0),
+            );
+            println!(
+                "  peaks: rings={peak_rings} (t={peak_rings_frame}) flashes={peak_flashes} (t={peak_flashes_frame}) lights_pushed={peak_lights} parts={peak_parts} core={peak_core} scorch={peak_scorch}"
+            );
+            println!(
+                "  feel: frozen_frames={frozen_frames}/{total_frames} ({:.1}%) slomo_frames={slomo_frames}/{total_frames} ({:.1}%) min_time_scale={min_scale:.2}",
+                frozen_frames as f64 * 100.0 / total_frames as f64,
+                slomo_frames as f64 * 100.0 / total_frames as f64,
+            );
+            let j = app.world().resource::<Juice>();
+            println!(
+                "  after_{tail_frames}_tail_frames: rings={} flashes={} parts={}",
+                j.rings.len(),
+                j.flashes.len(),
+                j.parts.len()
+            );
+        }
+
+        let dir = std::env::var("MONOLITH_CSV_DIR").unwrap_or_else(|_| "/tmp".into());
+        for (label, file) in [
+            ("drowned_apothecary", "monolith_events_drowned.csv"),
+            ("powder_mill", "monolith_events_powder_mill.csv"),
+            ("flat_512x288", "monolith_events_flat.csv"),
+        ] {
+            let path = format!("{dir}/{file}");
+            run_case(label, &path, true, 60);
+            run_case(label, &path, false, 60);
+        }
     }
 }

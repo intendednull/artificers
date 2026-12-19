@@ -1002,14 +1002,7 @@ impl Sim {
         }
         match rule.effect {
             Some(ReactionEffect::Explode { blast } | ReactionEffect::FlashFill { blast }) => {
-                self.enqueue(Effect::Explode {
-                    x,
-                    y,
-                    blast,
-                    impulse_pct: 100,
-                    crater_pct: 100,
-                    by: super::actors::NO_SEAT,
-                });
+                self.enqueue_chain_explode(x, y, blast, super::actors::NO_SEAT);
             }
             // A charge never re-seeds a flood: only a real current source (an Electricity cell)
             // conducts, or a charged pool would recharge itself forever.
@@ -1273,6 +1266,44 @@ impl Sim {
         }
     }
 
+    /// Enqueues a sympathetic chain/reaction explosion unless the effect queue already holds a
+    /// substantial backlog (>= 24 entries) with the same blast queued within Chebyshev distance
+    /// 8 px (bounded at the latest 512 entries). Small kegs, thin fuses, and multi-stage rigs
+    /// keep their full chaotic ignition, while dense solid gunpowder (e.g. a 56x220 monolith)
+    /// never snowballs into thousands of overlapping empty-air explosions.
+    /// Direct spell impacts still use [`Self::enqueue`] directly.
+    fn enqueue_chain_explode(&mut self, x: u16, y: u16, blast: u8, by: u8) {
+        if self.state.effects.len() >= EFFECT_QUEUE_CAP {
+            return;
+        }
+        if self.state.effects.len() >= 24 {
+            let already_queued = self.state.effects.iter().rev().take(512).any(|e| match *e {
+                Effect::Explode {
+                    x: ex,
+                    y: ey,
+                    blast: eb,
+                    ..
+                } => {
+                    eb == blast
+                        && (i32::from(ex) - i32::from(x)).abs() <= 8
+                        && (i32::from(ey) - i32::from(y)).abs() <= 8
+                }
+                _ => false,
+            });
+            if already_queued {
+                return;
+            }
+        }
+        self.state.effects.push_back(Effect::Explode {
+            x,
+            y,
+            blast,
+            impulse_pct: 100,
+            crater_pct: 100,
+            by,
+        });
+    }
+
     /// Tech §2.6 step 4: up to [`EFFECTS_PER_TICK`] effects, first-in first-out.
     /// Shatter wave continuations are deferred until the end of the tick so waves expand at
     /// strictly [`SHATTER_WAVE_STEP`] (8 px) per tick (`terrain-flux-spec.md` §4.4).
@@ -1461,6 +1492,24 @@ impl Sim {
             tick_key(self.state.seed, self.state.tick, SALT_BLAST)
                 ^ (u64::from(x) << 16 | u64::from(y)),
         );
+        // Deterministic spatial dedup for sympathetic chain/flash blasts once the queue builds up.
+        let bx0 = (i32::from(x) - outer).max(0) >> 3;
+        let by0 = (i32::from(y) - outer).max(0) >> 3;
+        let mut chain_buckets: u64 = 0;
+        let mut enqueue_chain = |s: &mut Sim, xx: u16, yy: u16, chain: u8, by: u8| {
+            if s.state.effects.len() >= 24 {
+                let bx = (i32::from(xx) >> 3) - bx0;
+                let by_b = (i32::from(yy) >> 3) - by0;
+                if (0..8).contains(&bx) && (0..8).contains(&by_b) {
+                    let bit = 1u64 << ((by_b * 8 + bx) as u32);
+                    if (chain_buckets & bit) != 0 {
+                        return;
+                    }
+                    chain_buckets |= bit;
+                }
+            }
+            s.enqueue_chain_explode(xx, yy, chain, by);
+        };
         for dy in -outer..=outer {
             let yy = i32::from(y) + dy;
             if yy < 0 || yy >= h {
@@ -1498,28 +1547,14 @@ impl Sim {
                         if (rr >> 10).is_multiple_of(3)
                             && let Some(chain) = t.flags.chain_blast
                         {
-                            self.enqueue(Effect::Explode {
-                                x: xx,
-                                y: yy,
-                                blast: chain,
-                                impulse_pct: 100,
-                                crater_pct: 100,
-                                by,
-                            });
+                            enqueue_chain(self, xx, yy, chain, by);
                         }
                         t.flags.burning_as
                     } else if info.phase == Phase::Gas
                         && let Some(fb) = flash_blast(c.mat)
                     {
                         if (rr >> 16).is_multiple_of(12) {
-                            self.enqueue(Effect::Explode {
-                                x: xx,
-                                y: yy,
-                                blast: fb,
-                                impulse_pct: 100,
-                                crater_pct: 100,
-                                by,
-                            });
+                            enqueue_chain(self, xx, yy, fb, by);
                         }
                         t.flags.burning_as
                     } else if rr.is_multiple_of(4) {
@@ -1549,14 +1584,7 @@ impl Sim {
                             if ((rr >> 10) & 1) == 0
                                 && let Some(chain) = t.flags.chain_blast
                             {
-                                self.enqueue(Effect::Explode {
-                                    x: xx,
-                                    y: yy,
-                                    blast: chain,
-                                    impulse_pct: 100,
-                                    crater_pct: 100,
-                                    by,
-                                });
+                                enqueue_chain(self, xx, yy, chain, by);
                             }
                             let fresh = self.new_cell(t.flags.burning_as, rr);
                             self.put(xx, yy, fresh);
@@ -1564,14 +1592,7 @@ impl Sim {
                             && let Some(fb) = flash_blast(c.mat)
                         {
                             if (rr >> 16).is_multiple_of(10) {
-                                self.enqueue(Effect::Explode {
-                                    x: xx,
-                                    y: yy,
-                                    blast: fb,
-                                    impulse_pct: 100,
-                                    crater_pct: 100,
-                                    by,
-                                });
+                                enqueue_chain(self, xx, yy, fb, by);
                             }
                             let fresh = self.new_cell(t.flags.burning_as, rr);
                             self.put(xx, yy, fresh);
