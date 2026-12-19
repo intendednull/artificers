@@ -131,3 +131,35 @@ All 6 were committed locally as `"wip(...): WIP, ungated, parked 2026-12-14"` wi
 - **Technical Designer (Fable):** `b08eb958-bded-49d2-ae13-568da6902fff` — architecture/security reviews (`Party-1-Hardening` & `Party-2` both signed off; nothing currently owed).
 - **Concierge:** `30835b7b-da59-470f-b618-5a079c710fbf` — escalations, gaming mode announcements, operator relays.
 - **Opus Perf Engineer:** `760c145c-4053-4d49-a67d-e7f1d546813c` — owns `perf-*` and `fix-wasm-memory` (`juice.rs`, `sprites.rs`, `quad_batch.rs`, `audio.js`, `relay/statics.rs`). Do not backfill.
+
+---
+
+## 7. Workstream Lead Log (2026-12-18)
+
+All changes merged to `main` via standard merge-commit PRs (no force-push; `SIM_VERSION = 19` and `PROTO_VERSION = 6` unchanged).
+
+### Phase 1 — Reviewed, Integrated CI Green, and Merged (`21b5636` -> `96a795e`)
+Integrated all four local branches cleanly in `int/phase1-merge` (`2159644`) and ran full `scripts/ci.sh` (`rustc 1.97.1`, `CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CI_JOBS=4`): `=== ci: all green` (fmt, deps, license-audit 643/643 + hygiene ok, wasm-bindgen pin, storage/kb/audio node tests, clippy `-D warnings` native/wss/wasm32, headless + wss + `join_e2e` + native client tests, trunk build, `p2p-proof` 20 turns Draw 0 errors, INV-2 seeds 1/7/42 + all 3 golden replays identical).
+
+- **PR #11** (`docs-feedback-inbox` -> `96a4db1`): Feedback key layout, JSON schema, and owner-only reader docs (`docs/handoff/feedback.md`, `README.md`, `docs/playtest/llm-playtest.md`).
+- **PR #12** (`playtest/replay-capture` -> `c499639`): Browser playtest seat harness + real `.artreplay` download capture, `replay-index.mjs`, PID seat lock, hazard bbox formatting, real touch events for the feedback iframe, Unlimited fail-fast, local paths removed.
+- **PR #13** (`playtest/strategy-tooling` -> `522bae7`): CLI/browser strategy runner, kit, examples, docs, QA S-1..S-4 fixes, `!your_turn` re-plan.
+- **PR #14** (`fix/playtest-round2-mechanical` -> `96a795e`): Round 2 scoring/overkill/KO attribution (already includes `fix/playtest-round2-scoring` @ `a79d16e` via `bccc802`), full scrollable Cast Log, material-prefix dedupe, Hub Codex loadout & rejoin preservation, Title Case Anvil labels, invalid-draft Save & Back disabled, P0B walk update, unreachable Practice-rotation client hack reverted to `known-issues.md` §2.
+
+### Phase 2 — Inbox Triage & Targeted Fixes (`96a795e` -> `4057271`)
+Checked private feedback inbox via `scripts/feedback-inbox.py` (41 notes total: 36 agent playtest notes from Dec 16–17 and 5 non-agent notes from Dec 17 on build `bb94757a6c3a2be2`; raw snapshot kept strictly outside the repository).
+
+Merged fixes (verified on `int/phase2-merge` with `cargo fmt --check`, `scripts/license-audit.sh --check`, `node --check scripts/party-e2e.mjs`, `clippy -p ui -p client --all-targets -- -D warnings`, `ui` 172 passed, `client` 300 passed / 2 ignored):
+- **PR #15** (`fix/lab-keybind-overlap` -> `e3fb617`): Added `KeyBinds::is_movement_key`; `Screen::Title` Lab shortcuts (e.g. `KeyF`) and Lab `KeyE` station interact now yield to remapped movement keys (fixes ESDF/custom layout overlap).
+- **PR #16** (`fix/blast-chain-shake` -> `7639830`): Added chain-count damping and trauma cap (`blast_chain_shake_scale`, `blast_chain_trauma_cap`, `Juice::kick_blast`) so opening blasts keep full punch while long chains (e.g. a Gunpowder monolith) settle smoothly into a readable rumble.
+- **PR #17** (`fix/party-e2e-idle-timeout` -> `4057271`): Keeps `seat2`'s 300s visible-idle timer fresh between visitor stages in `scripts/party-e2e.mjs` with trusted alternating `mouseMoved` nudges, without weakening either idle-disconnect assertion.
+
+### Open / Deferred (Decision, Security Review, or `SIM_VERSION` Bump)
+- **Solo Sandbox hover recovery:** `step_live_hover` only runs when `self.state.live.is_some()`, so solo Practice never refills hover fuel. Fixing in `crates/sim` changes deterministic sim behavior (`SIM_VERSION` bump).
+- **Volcanic Monolith performance:** Reported on build `bb94757a6c3a2be2`, which predates PR #2 (`perf/deepseek-sim`); re-benchmark on current `main` before further sim optimization.
+- **Default starter builds:** Idea to fill all slots in default spellbooks (design/content decision for Creative Lead; updates starter RONs and golden replays).
+- **Party Practice rotation on kick (`known-issues.md` §2):** Requires server-side hangout rebinding and evicting kicked members from old rooms (relay/party security review).
+- **Friendly-fire damage accounting:** Clamped teammate damage still accrues to `dealt`/`env` while KO credit excludes teammates (needs design call).
+- **2v2v2 Skyforge spawns:** Spawn-order/map change affects sim init (needs design call + likely `SIM_VERSION` bump).
+- **Odd-seed turn-1 KO:** Under Rule 12, burst KOs are intentional; keep an eye on unseeded test flakes only.
+- **Minor harness polish (non-blocking):** `seat-ctl.mjs` `record-encode` shell-escaping for `name`; leading space in `CONTROLS.md` paragraph; `replay-index.mjs` labeling invalid `.artreplay` files as `missing-replay` (QA V-2).
