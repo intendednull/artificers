@@ -25,6 +25,7 @@ fn attack_tip(book: &str, arena: Option<&str>) -> &'static str {
             "Volta" => "Bank off a wall",
             "Vial" => "Lob past cover",
             "Geoclast" => "Bury a route",
+            "Zephyr" => "Ignite a cloud",
             _ => "Aim at a ledge",
         };
     };
@@ -88,6 +89,19 @@ fn first_moves(name: &str, arena: Option<&str>) -> Option<[OpeningMove; 3]> {
             } else {
                 "Crack a ledge"
             }),
+        ],
+        "Zephyr" => [
+            OpeningMove {
+                slot: 0,
+                role: "Gas",
+                tip: "Fuse & ignite Miasma",
+            },
+            OpeningMove {
+                slot: 1,
+                role: "Mist",
+                tip: "Sink a Brine pit",
+            },
+            breach("Blast through cover"),
         ],
         _ => return None,
     })

@@ -16,7 +16,7 @@ fn starters() -> (Arc<Tables>, Vec<Spellbook>) {
     let set = content::load(&content::builtin::files()).unwrap();
     let t = Arc::new(content::compile(&set).unwrap());
     let books = content::spellbooks(&set, &t).unwrap();
-    for name in ["Ignis", "Volta", "Vial", "Geoclast"] {
+    for name in ["Ignis", "Volta", "Vial", "Geoclast", "Zephyr"] {
         assert!(books.iter().any(|b| b.name == name), "missing {name}");
     }
     (t, books)
@@ -132,7 +132,21 @@ fn ignis_fuse_keeps_counting_after_landing_and_restores_mid_wait() {
 
 // A frozen-world preview describes the opening flight. Later copies can
 // hit fresh terrain and trigger payloads aren't part of the lead path.
+#[derive(Default)]
+struct GasPeaks {
+    miasma: u64,
+    brine: u64,
+    ether: u64,
+    steam: u64,
+    flame: u64,
+    gust: u64,
+}
+
 fn shoot(sim: &mut Sim, number: u8, degrees: u16) -> Vec<(u16, DamageCause)> {
+    shoot_with_gas(sim, number, degrees).0
+}
+
+fn shoot_with_gas(sim: &mut Sim, number: u8, degrees: u16) -> (Vec<(u16, DamageCause)>, GasPeaks) {
     let slot = number - 1;
     let aim = degrees * 182;
     let mut preview = ShotPreview::default();
@@ -140,6 +154,7 @@ fn shoot(sim: &mut Sim, number: u8, degrees: u16) -> Vec<(u16, DamageCause)> {
         .unwrap();
     assert!(!preview.path.is_empty(), "slot {number}");
     let mut damage = Vec::new();
+    let mut gas = GasPeaks::default();
     for tick in 1..=120 {
         let events = step(
             sim,
@@ -162,6 +177,15 @@ fn shoot(sim: &mut Sim, number: u8, degrees: u16) -> Vec<(u16, DamageCause)> {
                 );
             }
         }
+        if let Some(s) = sim.gas_snapshot() {
+            let sum = |v: &[u16]| v.iter().map(|&d| u64::from(d)).sum::<u64>();
+            gas.miasma = gas.miasma.max(sum(&s.miasma));
+            gas.brine = gas.brine.max(sum(&s.brine));
+            gas.ether = gas.ether.max(sum(&s.ether));
+            gas.steam = gas.steam.max(sum(&s.steam));
+            gas.flame = gas.flame.max(sum(&s.flame));
+            gas.gust = gas.gust.max(sum(&s.gust));
+        }
         for event in events {
             if let SimEvent::Damage {
                 artificer: ArtificerId(1),
@@ -175,7 +199,7 @@ fn shoot(sim: &mut Sim, number: u8, degrees: u16) -> Vec<(u16, DamageCause)> {
     }
     sim.check_actors().unwrap();
     sim.check_cells().unwrap();
-    damage
+    (damage, gas)
 }
 
 #[test]
@@ -228,7 +252,7 @@ fn all_slots_preview_and_deliver_their_roles() {
             let mut sim = arena(&t, &book, Lane::Target);
             let role = (book.name.as_str(), number);
             let angle = if role == ("Geoclast", 3) { 10 } else { 0 };
-            let damage = shoot(&mut sim, number, angle);
+            let (damage, gas) = shoot_with_gas(&mut sim, number, angle);
             let dealt = |cause| damage.iter().any(|&(_, c)| c == cause);
             let made = |name| {
                 let mat = material(&t, name);
@@ -270,8 +294,21 @@ fn all_slots_preview_and_deliver_their_roles() {
                 ("Geoclast", 3) => made("Sand") >= 500 && dealt(Blast),
                 ("Geoclast", 4) => dealt(Blast),
                 ("Geoclast", 6) => made("Metal") >= 500,
+                ("Zephyr", 1) => gas.miasma > 0 && gas.flame > 0,
+                ("Zephyr", 2) => gas.brine > 0,
+                ("Zephyr", 3) => gas.ether > 0 && made("Snow") > 0,
+                ("Zephyr", 4) => dealt(Blast),
+                ("Zephyr", 5) => gas.brine > 0 && gas.gust > 0,
+                ("Zephyr", 6) => gas.steam > 0,
+                ("Zephyr", 7) => gas.steam > 0 && gas.miasma > 0,
                 _ => panic!("unreviewed {label}"),
             };
+            if book.name == "Zephyr" {
+                println!(
+                    "Zephyr {number}: miasma={} brine={} ether={} steam={} flame={} gust={} snow={} dmg={damage:?}",
+                    gas.miasma, gas.brine, gas.ether, gas.steam, gas.flame, gas.gust, made("Snow")
+                );
+            }
             assert!(
                 effective,
                 "{label} missed its role, target damage {damage:?}"

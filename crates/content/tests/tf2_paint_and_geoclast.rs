@@ -277,10 +277,10 @@ fn tf2_runes_52_53_and_geoclast_validation() {
     assert_eq!(costs[0].pts, 9);
     assert_eq!(costs[5].pts, 1);
 
-    // All 4 shipped starter books validate, including Geoclast!
+    // All 5 shipped starter books validate, including Geoclast and Zephyr!
     let set = content::load(&content::builtin::files()).expect("content loads");
-    let books = content::spellbooks(&set, &t).expect("all 4 starter books compile");
-    assert_eq!(books.len(), 4);
+    let books = content::spellbooks(&set, &t).expect("all 5 starter books compile");
+    assert_eq!(books.len(), 5);
     for b in &books {
         validate_spellbook(&t, b).unwrap_or_else(|e| panic!("{} failed: {e:?}", b.name));
     }

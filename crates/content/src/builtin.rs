@@ -9,7 +9,7 @@ macro_rules! embed {
     };
 }
 
-const FILES: [(&str, &str); 16] = embed![
+const FILES: [(&str, &str); 17] = embed![
     "flags.ron",
     "materials.ron",
     "reactions.ron",
@@ -26,6 +26,7 @@ const FILES: [(&str, &str); 16] = embed![
     "spellbooks/ignis.ron",
     "spellbooks/vial.ron",
     "spellbooks/volta.ron",
+    "spellbooks/zephyr.ron",
 ];
 
 /// Every shipped content file, by path relative to `content/`.

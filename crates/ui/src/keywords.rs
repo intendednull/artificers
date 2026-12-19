@@ -207,6 +207,7 @@ pub(crate) fn breach_hint(name: &str) -> Option<&'static str> {
         "Thunder Cleaver" => "Hit the shelf under a rival to cut a shaft and drop them.",
         "Mole Acid" => "Lob slightly upward to reach a wall and eat through it with acid.",
         "Mole Shatter" => "Aim level at stone to turn it into a falling pile of sand.",
+        "Gale Breach" => "Lob at stone cover to blast open a firing lane and ignite nearby clouds.",
         _ => return None,
     })
 }
