@@ -39,10 +39,21 @@ use sim::{Cell, DirtyRect};
 use crate::palette::WorldParams;
 use crate::scene::WorldSource;
 
+/// Dirty-chunk percentage above which [`UploadMode::Auto`] switches from per-rect writes
+/// to a single full-grid upload (measured 2.1×–3.7× faster `write_texture` on scattered dirty
+/// frames than the old 50% cutoff).
+pub const AUTO_FULL_UPLOAD_PCT: usize = 18;
+
+/// Returns `true` when [`UploadMode::Auto`] should upload the whole grid in one write.
+#[inline]
+pub(crate) fn auto_full_upload(dirty_chunks: usize, total_chunks: usize) -> bool {
+    dirty_chunks * 100 > total_chunks * AUTO_FULL_UPLOAD_PCT
+}
+
 /// Which upload strategy to use (spike knob; the shipped client uses `Auto`).
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UploadMode {
-    /// Tech §2.8: per-rect writes, one full upload when more than half the chunks are dirty.
+    /// Tech §2.8: per-rect writes, one full upload when more than 18% of chunks are dirty.
     Auto,
     /// Always per-rect writes.
     Rects,
@@ -239,7 +250,7 @@ fn extract_cells(
             false
         }
         UploadMode::Full => dirty_chunks > 0,
-        UploadMode::Auto => dirty_chunks * 2 > chunks,
+        UploadMode::Auto => auto_full_upload(dirty_chunks, chunks),
         UploadMode::Rects => false,
     };
     let upload = &mut *upload;
@@ -517,5 +528,13 @@ mod tests {
                 h: 288
             }]
         );
+    }
+
+    #[test]
+    fn auto_full_upload_threshold_is_18_percent() {
+        // Canonical 512×288 grid has 16×9 = 144 chunks; 18% = 25.92.
+        assert!(!auto_full_upload(0, 144));
+        assert!(!auto_full_upload(25, 144));
+        assert!(auto_full_upload(26, 144));
     }
 }

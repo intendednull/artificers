@@ -21,6 +21,7 @@ struct GasParams {
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var cells: texture_2d<u32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var lut: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var<uniform> params: GasParams;
+@group(constants::MATERIAL_BIND_GROUP) @binding(5) var gas_sampler: sampler;
 
 const F_SHADED: u32 = 1u;
 const F_LIQUID: u32 = 4u;
@@ -45,6 +46,12 @@ fn value_noise(p: vec2<f32>) -> f32 {
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
+fn fbm2(p: vec2<f32>) -> f32 {
+    let n1 = value_noise(p);
+    let n2 = value_noise(p * 2.03 + vec2(11.7, 3.1));
+    return n1 * 0.65 + n2 * 0.35;
+}
+
 fn fbm3(p: vec2<f32>) -> f32 {
     let n1 = value_noise(p);
     let n2 = value_noise(p * 2.03 + vec2(11.7, 3.1));
@@ -52,69 +59,39 @@ fn fbm3(p: vec2<f32>) -> f32 {
     return n1 * 0.56 + n2 * 0.29 + n3 * 0.15;
 }
 
+fn cell_flags(p: vec2<i32>, size: vec2<i32>) -> u32 {
+    let cp = clamp(p, vec2(0), size - vec2(1));
+    let m = textureLoad(cells, cp, 0).r;
+    if m == 0u {
+        return 0u;
+    }
+    return u32(round(textureLoad(lut, vec2<i32>(i32(m), 4), 0).g * 255.0));
+}
+
 fn is_solid(p: vec2<i32>, size: vec2<i32>) -> bool {
-    let cp = clamp(p, vec2(0), size - vec2(1));
-    let m = textureLoad(cells, cp, 0).r;
-    if m == 0u {
-        return false;
-    }
-    let flags = u32(round(textureLoad(lut, vec2<i32>(i32(m), 4), 0).g * 255.0));
-    return (flags & F_SHADED) != 0u;
+    return (cell_flags(p, size) & F_SHADED) != 0u;
 }
 
-fn is_liquid(p: vec2<i32>, size: vec2<i32>) -> bool {
-    let cp = clamp(p, vec2(0), size - vec2(1));
-    let m = textureLoad(cells, cp, 0).r;
-    if m == 0u {
-        return false;
-    }
-    let flags = u32(round(textureLoad(lut, vec2<i32>(i32(m), 4), 0).g * 255.0));
-    return (flags & F_LIQUID) != 0u;
+fn sample_dens_uv(uv: vec2<f32>) -> vec4<f32> {
+    return textureSampleLevel(gas_dens, gas_sampler, uv, 0.0);
 }
 
-fn catmull_rom(p0: vec4<f32>, p1: vec4<f32>, p2: vec4<f32>, p3: vec4<f32>, t: f32) -> vec4<f32> {
-    let t2 = t * t;
-    let t3 = t2 * t;
-    return 0.5 * (
-        (2.0 * p1)
-        + (-p0 + p2) * t
-        + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
-        + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3
-    );
+fn sample_vel_uv(uv: vec2<f32>) -> vec4<f32> {
+    return textureSampleLevel(gas_vel, gas_sampler, uv, 0.0);
 }
 
-fn load_dens(cx: i32, cy: i32, gs: vec2<i32>) -> vec4<f32> {
-    let p = clamp(vec2(cx, cy), vec2(0), gs - vec2(1));
-    return textureLoad(gas_dens, p, 0);
-}
-
-fn sample_dens_bicubic(gpos: vec2<f32>, gs: vec2<i32>) -> vec4<f32> {
-    let gp = clamp(gpos, vec2(0.0), vec2<f32>(gs) - vec2(1.0));
-    let ip = vec2<i32>(floor(gp));
-    let f = gp - vec2<f32>(ip);
-    var rows: array<vec4<f32>, 4>;
-    for (var r = 0; r < 4; r++) {
-        let ty = ip.y - 1 + r;
-        rows[r] = catmull_rom(
-            load_dens(ip.x - 1, ty, gs),
-            load_dens(ip.x, ty, gs),
-            load_dens(ip.x + 1, ty, gs),
-            load_dens(ip.x + 2, ty, gs),
-            f.x,
-        );
-    }
-    return max(catmull_rom(rows[0], rows[1], rows[2], rows[3], f.y), vec4(0.0));
-}
-
-fn sample_vel_bilinear(gpos: vec2<f32>, gs: vec2<i32>) -> vec4<f32> {
-    let gp = clamp(gpos, vec2(0.0), vec2<f32>(gs) - vec2(1.001));
-    let ip = vec2<i32>(floor(gp));
-    let f = gp - vec2<f32>(ip);
-    let v00 = textureLoad(gas_vel, ip, 0);
-    let v10 = textureLoad(gas_vel, clamp(ip + vec2(1, 0), vec2(0), gs - vec2(1)), 0);
-    let v01 = textureLoad(gas_vel, clamp(ip + vec2(0, 1), vec2(0), gs - vec2(1)), 0);
-    let v11 = textureLoad(gas_vel, clamp(ip + vec2(1, 1), vec2(0), gs - vec2(1)), 0);
-    return mix(mix(v00, v10, f.x), mix(v01, v11, f.x), f.y);
+fn fire_halo(uv: vec2<f32>, inv_gs: vec2<f32>) -> f32 {
+    let rad_a = 0.9;
+    let rad_b = 1.343;
+    var h = sample_dens_uv(uv + vec2(rad_a, 0.0) * inv_gs).g
+        + sample_dens_uv(uv - vec2(rad_a, 0.0) * inv_gs).g
+        + sample_dens_uv(uv + vec2(0.0, rad_a) * inv_gs).g
+        + sample_dens_uv(uv - vec2(0.0, rad_a) * inv_gs).g;
+    h += (sample_dens_uv(uv + vec2(rad_b, rad_b) * inv_gs).g
+        + sample_dens_uv(uv + vec2(-rad_b, rad_b) * inv_gs).g
+        + sample_dens_uv(uv + vec2(rad_b, -rad_b) * inv_gs).g
+        + sample_dens_uv(uv + vec2(-rad_b, -rad_b) * inv_gs).g) * 0.65;
+    return h / 6.6;
 }
 
 @fragment
@@ -126,13 +103,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let world_f = vec2<f32>(world_size);
     let px = in.uv * world_f;
     let ipx = vec2<i32>(floor(px));
-    let gs = vec2<i32>(i32(params.cfg.z), i32(params.cfg.w));
-    let g_base = in.uv * vec2<f32>(gs) - vec2(0.5);
+    let gs_f = vec2<f32>(params.cfg.z, params.cfg.w);
+    let gs = vec2<i32>(gs_f);
+    let inv_gs = vec2(1.0) / gs_f;
 
-    let solid = is_solid(ipx, world_size);
-    if is_liquid(ipx, world_size) {
+    let flags = cell_flags(ipx, world_size);
+    if (flags & F_LIQUID) != 0u {
         discard;
     }
+    let solid = (flags & F_SHADED) != 0u;
     if solid {
         // Subtle warm fire rim light cast onto the exposed stone edge facing active flames!
         if params.cfg.y > 0.5 {
@@ -145,7 +124,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if !open_edge {
             discard;
         }
-        let d_rim = sample_dens_bicubic(g_base, gs);
+        let d_rim = sample_dens_uv(in.uv);
         let f_rim = d_rim.g;
         let m_rim = d_rim.r;
         let glow_f = clamp(f_rim * 1.4, 0.0, 1.0);
@@ -215,36 +194,40 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // ------------------------------------------------------------------ ENHANCED CLIENT PASS
     let t = globals.time;
-    let vel_raw = sample_vel_bilinear(g_base, gs);
+    let d_base = sample_dens_uv(in.uv);
+    let vel_raw = sample_vel_uv(in.uv);
     let vel = (vel_raw.rg - vec2(0.5)) * 8.0; // coarse cells/tick
     let speed = length(vel);
 
-    // Early-out before bicubic taps and fBM when a pixel is outside any gas/wind cloud (S8).
-    let gp_lo = clamp(vec2<i32>(floor(g_base)), vec2(0), gs - vec2(1));
-    let gp_hi = clamp(gp_lo + vec2(1, 1), vec2(0), gs - vec2(1));
-    let c0 = textureLoad(gas_dens, gp_lo, 0);
-    let c1 = textureLoad(gas_dens, vec2(gp_hi.x, gp_lo.y), 0);
-    let c2 = textureLoad(gas_dens, vec2(gp_lo.x, gp_hi.y), 0);
-    let c3 = textureLoad(gas_dens, gp_hi, 0);
-    let dmax = max(max(c0, c1), max(c2, c3));
-    let bemax = max(
-        max(textureLoad(gas_vel, gp_lo, 0).ba, textureLoad(gas_vel, vec2(gp_hi.x, gp_lo.y), 0).ba),
-        max(textureLoad(gas_vel, vec2(gp_lo.x, gp_hi.y), 0).ba, textureLoad(gas_vel, gp_hi, 0).ba),
-    );
-    // Allow a small margin for halo/warp outside flame edges.
-    if max(max(max(dmax.r, dmax.g), max(dmax.b, dmax.a)), max(bemax.x, bemax.y)) < 0.008 && speed < 0.55 {
-        discard;
+    // Early-out before noise/warp when a pixel is outside any gas/wind cloud (S8).
+    let dmax = max(max(d_base.r, d_base.g), max(d_base.b, d_base.a));
+    let bemax = max(vel_raw.b, vel_raw.a);
+    if max(dmax, bemax) < 0.008 && speed < 0.55 {
+        // Check whether a nearby flame still casts a halo onto this empty cell.
+        let probe_f = sample_dens_uv(in.uv + vec2(1.35, 0.0) * inv_gs).g
+            + sample_dens_uv(in.uv - vec2(1.35, 0.0) * inv_gs).g
+            + sample_dens_uv(in.uv + vec2(0.0, 1.35) * inv_gs).g
+            + sample_dens_uv(in.uv - vec2(0.0, 1.35) * inv_gs).g;
+        if probe_f <= 0.01 {
+            discard;
+        }
+        let halo_only = fire_halo(in.uv, inv_gs);
+        if halo_only <= 0.02 {
+            discard;
+        }
+        let b_a = clamp(halo_only * 0.52, 0.0, 0.55);
+        return vec4(vec3(0.95, 0.24, 0.03) * b_a * params.extra.x, clamp(b_a * 0.78, 0.0, 1.0));
     }
 
     // Sub-cell velocity-warped curl/fBM displacement (gives silky billowing tendrils!).
     let w_uv = px * 0.032 - vel * 0.14 + vec2(-t * 0.42, t * 0.18);
-    let na = fbm3(w_uv) - 0.5;
-    let nb = fbm3(w_uv + vec2(19.2, 7.4)) - 0.5;
+    let na = fbm2(w_uv) - 0.5;
+    let nb = fbm2(w_uv + vec2(19.2, 7.4)) - 0.5;
     let warp_amp = 0.52 + min(speed, 2.2) * 0.18;
-    let g_warped = g_base + vec2(na, nb) * warp_amp;
+    let uv_warped = in.uv + vec2(na, nb) * (warp_amp * inv_gs);
 
-    let d_raw = sample_dens_bicubic(g_warped, gs);
-    let be_raw = sample_vel_bilinear(g_warped, gs).ba;
+    let d_raw = sample_dens_uv(uv_warped);
+    let be_raw = sample_vel_uv(uv_warped).ba;
     let wisp = fbm3(px * 0.068 - vel * 0.24 + vec2(t * 0.28, -t * 0.22));
 
     var m = d_raw.r;
@@ -270,19 +253,19 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         s = clamp(s + (wisp - 0.43) * 0.32 * s, 0.0, 1.15);
     }
 
-    // Fast 8-tap radial halo for atmospheric fire bloom (zero extra render target!).
+    // Flame-gated 8-tap radial halo for atmospheric fire bloom (zero extra render target!).
     var halo_f = 0.0;
-    let rad_a = 0.9;
-    let rad_b = 1.9;
-    halo_f += sample_dens_bicubic(g_base + vec2(rad_a, 0.0), gs).g;
-    halo_f += sample_dens_bicubic(g_base - vec2(rad_a, 0.0), gs).g;
-    halo_f += sample_dens_bicubic(g_base + vec2(0.0, rad_a), gs).g;
-    halo_f += sample_dens_bicubic(g_base - vec2(0.0, rad_a), gs).g;
-    halo_f += sample_dens_bicubic(g_base + vec2(rad_b, rad_b) * 0.707, gs).g * 0.65;
-    halo_f += sample_dens_bicubic(g_base + vec2(-rad_b, rad_b) * 0.707, gs).g * 0.65;
-    halo_f += sample_dens_bicubic(g_base + vec2(rad_b, -rad_b) * 0.707, gs).g * 0.65;
-    halo_f += sample_dens_bicubic(g_base + vec2(-rad_b, -rad_b) * 0.707, gs).g * 0.65;
-    halo_f = halo_f / 6.6;
+    if d_base.g > 0.004 || f > 0.004 {
+        halo_f = fire_halo(in.uv, inv_gs);
+    } else {
+        let probe_f = sample_dens_uv(in.uv + vec2(1.35, 0.0) * inv_gs).g
+            + sample_dens_uv(in.uv - vec2(1.35, 0.0) * inv_gs).g
+            + sample_dens_uv(in.uv + vec2(0.0, 1.35) * inv_gs).g
+            + sample_dens_uv(in.uv - vec2(0.0, 1.35) * inv_gs).g;
+        if probe_f > 0.01 {
+            halo_f = fire_halo(in.uv, inv_gs);
+        }
+    }
 
     var col = vec3(0.0);
     var alpha = 0.0;
@@ -343,10 +326,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // 3. Swirling alchemical Miasma (colourblind-safe vivid violet-magenta, distinct from lime Brine!).
     if m > 0.02 {
-        let dx = sample_dens_bicubic(g_warped + vec2(0.35, 0.0), gs).r
-            - sample_dens_bicubic(g_warped - vec2(0.35, 0.0), gs).r;
-        let dy = sample_dens_bicubic(g_warped + vec2(0.0, 0.35), gs).r
-            - sample_dens_bicubic(g_warped - vec2(0.0, 0.35), gs).r;
+        let dx = (sample_dens_uv(uv_warped + vec2(0.35, 0.0) * inv_gs).r - d_raw.r) * 2.0;
+        let dy = (sample_dens_uv(uv_warped + vec2(0.0, 0.35) * inv_gs).r - d_raw.r) * 2.0;
         let grad = sqrt(dx * dx + dy * dy);
         let edge_glow = clamp(grad * 4.5, 0.0, 1.0);
         let shade = clamp((dx * -0.45 + dy * -0.75) * 3.0, -0.22, 0.26);
