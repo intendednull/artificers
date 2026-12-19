@@ -4,9 +4,11 @@ Living document (AGENTS rule 13). QA briefings point playtesters here so known i
 re-reported, and so recently fixed items are re-verified by a *different* seat or archetype than the
 one that found them. (The "firewalled naive first-timer" archetype is deliberately **not** given this
 file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units update it.
-QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
+QA5 baseline from 2026-12-12. Refreshed 2026-12-19 (`SIM_VERSION = 22`, `PROTO_VERSION = 6`, 58 runes, 5 starter books incl. `Zephyr`).
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **Wave 5 relay / UI / tooling fixes** — RQA-1 (`btn.join.confirm` double-submit and duplicate `WS /ws?room=...` socket guard in `lobby.rs` and `play.rs`), RQA-2 (keep `artificers.seat.v1` alive across transient `SessionEvent::Reconnecting` and `Failure::GaveUp` during reload rejoin; clear only on definitive refusal/terminal failure or explicit leave), mobile Anvil toolbar gap so `btn.anvil.clear` no longer collides with centered `btn.feedback.open` at `844×390`/`800×360`, and F2 `pickHighGround()` roof/ceiling & hover-reach filtering in `strategy-kit.mjs`. Re-verify with a live two-tab relay join, transient mid-reload disconnect, `ui-walk.mjs --runes --mobile`, and `example-aggressive` strategy run.
+- **PR #19–#30 wave** — Volcanic Monolith hitstop/pool/chain perf (PR #19), gas & fluid runes to 58 total (PR #20), feedback asset/pill/modal & hammer rework plus auto-deploy (PR #21/#22/#26/#28), `match serve` daemon + parallel bench shards + gas polish (PR #23/#24), DeepSeek QA tooling polish S-1/S-2/S-3/S-4/V-1/V-2 (PR #25), gas clouds in match observe + bot gas awareness (PR #27), solo sandbox hover recovery + F8 modifier/modal guards + Spellcraft save error tips (PR #29), and `Zephyr` 5th starter spellbook showcasing gas runes (PR #30).
 - **Round 2 scoring** — Overkill Burn/Lava ticks must no longer inflate `env`/`self` damage or Heaviest Hand: a 391 Burn tick on an 81-HP target credits 81, post-KO ticks credit 0. Self-KOs and friendly-fire teammate KOs must not increment `KOs` in the stats table or Cast Log; the Post-Match Cast Log shows every cast in its scrollable panel. Check a 3v3 friendly-fire KO and a self RingOut.
 - **Round 2 loadout and Anvil** — New rooms keep the Hub-equipped custom Codex instead of resetting to a seat-index preset; Save + Duel equips only its local duel lobby. Rune cards/slots and category tabs use Title Case, combos say Codex, and Save & Back disables on an invalid draft. Recheck Quick Duel after a Save + Duel preset, then a custom Codex in a new relay room.
 - **Round 2 playtest harness** — Replay capture saves the full `.artreplay` download (not the truncated preview), writes `replay-info.json`, and `replay-index.mjs` flags legacy previews; duplicate seat daemons fail fast; touch feedback typing uses real touch events. Re-verify a captured `.artreplay` opens and reports Verified in the Replay Viewer.
@@ -84,6 +86,12 @@ QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
 | **P0 black world / invisible sprites on Adreno 650 WebGL2** (Firefox + Chrome on Android): Bevy 0.20.1's shared sprite quad uses compressed `Unorm16x2` UVs that unpack to 0 on that GPU | P0 fix (`sprite_fix.rs`: uncompressed sprite quad; `Mesh2d` world blit default) | Operator's phone on plain artificers.fly.dev and `?probe=sprites` (four crisp quadrants per square). Regression test `sprite_fix::tests::sprite_quads_get_float32x2_uvs`. **Re-check on every Bevy upgrade.** |
 
 ## §2 Known open
+
+- **RQA-3 (relay QA follow-up)** — Tracked from relay QA Wave 5 alongside RQA-1 and RQA-2 (fixed on `fix/relay-rqa-anvil-kit-docs`). Verify end-to-end against live relay once deployed.
+- **Gas cloud longevity (F3)** — Playtest observation that gas clouds persist longer than expected in some matches; tune after live post-Zephyr rounds.
+- **`bot:tactical` `vial`/`zephyr` pass-stalling (F4)** — Tactical bot sometimes stalls by passing with `Vial` or `Zephyr` ready spellbooks instead of firing gas/fluid setups.
+- **`match new` map gravity/wind (F5)** — CLI `match new` does not consistently reflect per-map gravity/wind settings when initializing matches.
+- **Relay `statics.rs` RSS** — Static asset serving memory footprint tracked for backend perf follow-up.
 
 - **Party kick retires shared Lab/Practice hangouts (Round 2)** — Kicking a member rotates the
   party code and intentionally retires both hangout slots (`PartyCore::kick` clears `lab` and
