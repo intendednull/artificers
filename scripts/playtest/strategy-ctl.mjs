@@ -11,7 +11,7 @@
 //   list [--json]
 //   init <name> [--force]
 
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -135,6 +135,165 @@ function execProcess(cmd, args, opts = {}) {
 function runCli(cli, args, opts = {}) {
   const inv = cliInvocation(cli, args);
   return execProcess(inv.cmd, inv.args, opts);
+}
+
+/**
+ * Persistent stdio JSON-Lines client for `artificers-cli match serve`.
+ * Keeps compiled content and active `Live` matches in memory across calls.
+ */
+class MatchDaemon {
+  constructor(cli) {
+    this.cli = cli;
+    this.proc = null;
+    this.buffer = '';
+    this.nextId = 1;
+    this.pending = new Map();
+    this.stderrTail = '';
+    this.closed = false;
+  }
+
+  ensureStarted() {
+    if (this.proc) return;
+    if (this.closed) throw new Error('match daemon is closed');
+    const inv = cliInvocation(this.cli, ['match', 'serve']);
+    const child = spawn(inv.cmd, inv.args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    this.proc = child;
+    this.buffer = '';
+    this.stderrTail = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => this._onStdout(chunk));
+    child.stderr.on('data', (chunk) => {
+      this.stderrTail = (this.stderrTail + chunk).slice(-2000);
+    });
+    child.on('error', (err) => {
+      this._failAll(`match daemon error: ${err.message}`);
+      this.proc = null;
+    });
+    child.on('close', (code, signal) => {
+      const reason = this.stderrTail.trim()
+        ? `match daemon exited (${code ?? signal}): ${firstLine(this.stderrTail)}`
+        : `match daemon exited (${code ?? signal})`;
+      this._failAll(reason);
+      this.proc = null;
+    });
+    child.stdin.on('error', () => {
+      // Handled by close listener.
+    });
+  }
+
+  _onStdout(chunk) {
+    this.buffer += chunk;
+    let nl;
+    while ((nl = this.buffer.indexOf('\n')) >= 0) {
+      const line = this.buffer.slice(0, nl).trim();
+      this.buffer = this.buffer.slice(nl + 1);
+      if (!line) continue;
+      const reply = tryParseJson(line);
+      if (!reply || typeof reply !== 'object') continue;
+      const entry = this.pending.get(reply.id);
+      if (!entry) continue;
+      this.pending.delete(reply.id);
+      if (entry.timer) clearTimeout(entry.timer);
+      const code = typeof reply.exit === 'number' ? reply.exit : reply.ok ? 0 : 1;
+      entry.resolve({
+        code,
+        stdout: String(reply.stdout ?? ''),
+        stderr: String(reply.stderr ?? ''),
+        timedOut: false,
+        error: null,
+        ok: Boolean(reply.ok),
+      });
+    }
+  }
+
+  _failAll(message) {
+    for (const [, entry] of this.pending) {
+      if (entry.timer) clearTimeout(entry.timer);
+      entry.resolve({
+        code: 1,
+        stdout: '',
+        stderr: this.stderrTail,
+        timedOut: false,
+        error: message,
+        ok: false,
+      });
+    }
+    this.pending.clear();
+  }
+
+  call(req, timeoutMs = 120_000) {
+    try {
+      this.ensureStarted();
+    } catch (e) {
+      return Promise.resolve({
+        code: 1,
+        stdout: '',
+        stderr: '',
+        timedOut: false,
+        error: e?.message ?? String(e),
+        ok: false,
+      });
+    }
+    const id = this.nextId++;
+    const payload = JSON.stringify({ ...req, id }) + '\n';
+    return new Promise((resolvePromise) => {
+      const timer = setTimeout(() => {
+        if (!this.pending.has(id)) return;
+        this.pending.delete(id);
+        resolvePromise({
+          code: 1,
+          stdout: '',
+          stderr: this.stderrTail,
+          timedOut: true,
+          error: `match daemon timed out after ${timeoutMs} ms`,
+          ok: false,
+        });
+      }, timeoutMs);
+      this.pending.set(id, { resolve: resolvePromise, timer });
+      try {
+        this.proc.stdin.write(payload, 'utf8');
+      } catch (e) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        resolvePromise({
+          code: 1,
+          stdout: '',
+          stderr: this.stderrTail,
+          timedOut: false,
+          error: `match daemon write failed: ${e?.message ?? e}`,
+          ok: false,
+        });
+      }
+    });
+  }
+
+  async close() {
+    if (this.closed) return;
+    this.closed = true;
+    const child = this.proc;
+    if (!child) return;
+    const exited = new Promise((res) => child.once('close', () => res()));
+    try {
+      await Promise.race([this.call({ cmd: 'quit' }, 2000), exited]);
+    } catch {
+      // Ignore shutdown errors.
+    }
+    try {
+      child.stdin.end();
+    } catch {
+      // Ignore.
+    }
+    const done = await Promise.race([exited.then(() => true), sleep(500).then(() => false)]);
+    if (!done && this.proc) {
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        // Ignore.
+      }
+    }
+    this.proc = null;
+  }
 }
 
 async function existsFile(p) {
@@ -299,22 +458,46 @@ function resolveSeat(matchFile, seatOpt) {
 async function cmdRun(argv) {
   const { pos, opts } = parseArgs(argv, {
     values: ['match', 'seat', 'detail', 'max-turns', 'retries', 'cli', 'preview-ticks', 'turn-wait'],
-    bools: ['fallback', 'no-fallback'],
+    bools: ['fallback', 'no-fallback', 'daemon', 'no-daemon'],
   });
   const strategySpec = pos[0];
   if (!strategySpec) throw new Error('usage: strategy-ctl.mjs run <strategy> --match DIR [--seat N]');
-  const matchDir = resolve(opts.match ?? '');
   if (!opts.match) throw new Error('run needs --match DIR');
   const detail = opts.detail ?? 'standard';
   if (!['brief', 'standard', 'full'].includes(detail)) {
     throw new Error(`--detail must be brief, standard or full, got ${detail}`);
   }
-  const maxTurns = Math.max(1, Math.round(numOpt(opts, 'max-turns', 200)));
-  const retries = Math.max(0, Math.round(numOpt(opts, 'retries', 2)));
-  const previewTicks = Math.min(180, Math.max(1, Math.round(numOpt(opts, 'preview-ticks', 180))));
-  const turnWaitMs = Math.max(1000, numOpt(opts, 'turn-wait', 180) * 1000);
-  const fallbackEnabled = boolOpt(opts, 'fallback', true);
-  const cli = opts.cli ?? process.env.ARTIFICERS_CLI ?? 'artificers-cli';
+  return runStrategyMatch({
+    strategySpec,
+    matchDir: resolve(opts.match),
+    seatOpt: opts.seat,
+    detail,
+    maxTurns: Math.max(1, Math.round(numOpt(opts, 'max-turns', 200))),
+    retries: Math.max(0, Math.round(numOpt(opts, 'retries', 2))),
+    previewTicks: Math.min(180, Math.max(1, Math.round(numOpt(opts, 'preview-ticks', 180)))),
+    turnWaitMs: Math.max(1000, numOpt(opts, 'turn-wait', 180) * 1000),
+    fallbackEnabled: boolOpt(opts, 'fallback', true),
+    cli: opts.cli ?? process.env.ARTIFICERS_CLI ?? 'artificers-cli',
+    useDaemon: boolOpt(opts, 'daemon', false),
+    daemon: null,
+  });
+}
+
+async function runStrategyMatch(params) {
+  const {
+    strategySpec,
+    matchDir,
+    seatOpt,
+    detail,
+    maxTurns,
+    retries,
+    previewTicks,
+    turnWaitMs,
+    fallbackEnabled,
+    cli,
+    useDaemon,
+    daemon: sharedDaemon,
+  } = params;
 
   const strategyPath = await resolveStrategyPath(strategySpec);
   const { mod, planFn } = await importStrategy(strategyPath);
@@ -325,11 +508,13 @@ async function cmdRun(argv) {
   }
   const name = strategyName(strategyPath, mod);
   const matchFile = await readMatchFile(matchDir);
-  const { seat, index, seats } = resolveSeat(matchFile, opts.seat);
+  const { seat, index, seats } = resolveSeat(matchFile, seatOpt);
   if (seats[index] !== 'llm') {
     throw new Error(`seat ${seat} is ${seats[index]}, not an llm seat`);
   }
   const joined = Boolean(matchFile.joined);
+  const ownsDaemon = !joined && !sharedDaemon && useDaemon;
+  const daemon = !joined ? (sharedDaemon ?? (ownsDaemon ? new MatchDaemon(cli) : null)) : null;
   const runLogPath = join(matchDir, 'strategy-run.jsonl');
   const tmpDir = await mkdtemp(join(tmpdir(), 'artificers-strategy-'));
   let tempSeq = 0;
@@ -340,22 +525,35 @@ async function cmdRun(argv) {
   };
 
   const observeOnce = async () => {
-    const res = await runCli(cli, ['match', 'observe', matchDir, '--seat', String(seat), '--detail', detail], {
-      timeout: 120_000,
-    });
+    const res = daemon
+      ? await daemon.call({ cmd: 'observe', dir: matchDir, seat, detail }, 120_000)
+      : await runCli(cli, ['match', 'observe', matchDir, '--seat', String(seat), '--detail', detail], {
+          timeout: 120_000,
+        });
     const observation = parseObservationText(res.stdout);
     const over = /MATCH OVER/i.test(res.stdout) || Boolean(observation?.outcome);
     return { ...res, observation, over };
   };
   const previewPlan = async (planValue, pOpts = {}) => {
     const planText = normalizePlanReturn(planValue);
-    const file = await writeTempPlan(planText);
     const ticks = Math.min(180, Math.max(1, Math.round(Number(pOpts.ticks ?? previewTicks))));
-    const res = await runCli(
-      cli,
-      ['match', 'preview', matchDir, '--seat', String(seat), '--plan-file', file, '--ticks', String(ticks)],
-      { timeout: 120_000 },
-    );
+    const res = daemon
+      ? await daemon.call({ cmd: 'preview', dir: matchDir, seat, plan: planText, ticks }, 120_000)
+      : await runCli(
+          cli,
+          [
+            'match',
+            'preview',
+            matchDir,
+            '--seat',
+            String(seat),
+            '--plan-file',
+            await writeTempPlan(planText),
+            '--ticks',
+            String(ticks),
+          ],
+          { timeout: 120_000 },
+        );
     const parsed = kit.parsePreview(res.stdout);
     parsed.code = res.code;
     parsed.stderr = res.stderr.trim();
@@ -364,6 +562,9 @@ async function cmdRun(argv) {
   };
   const actPlan = async (planValue) => {
     const planText = normalizePlanReturn(planValue);
+    if (daemon) {
+      return daemon.call({ cmd: 'act', dir: matchDir, seat, plan: planText }, 120_000);
+    }
     const file = await writeTempPlan(planText);
     return runCli(cli, ['match', 'act', matchDir, '--seat', String(seat), '--plan-file', file], {
       timeout: joined ? 330_000 : 120_000,
@@ -597,7 +798,9 @@ async function cmdRun(argv) {
             break;
           }
         } else {
-          const st = await runCli(cli, ['match', 'status', matchDir], { timeout: 60_000 });
+          const st = daemon
+            ? await daemon.call({ cmd: 'status', dir: matchDir }, 60_000)
+            : await runCli(cli, ['match', 'status', matchDir], { timeout: 60_000 });
           if (/MATCH OVER/i.test(st.stdout)) {
             matchOver = true;
             outcome = extractOutcome(st.stdout) ?? 'match over';
@@ -788,6 +991,7 @@ async function cmdRun(argv) {
     );
     return 0;
   } finally {
+    if (ownsDaemon && daemon) await daemon.close().catch(() => {});
     await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
 }
@@ -1143,9 +1347,9 @@ function escapeHtml(s) {
 
 async function cmdBench(argv) {
   const { opts } = parseArgs(argv, {
-    values: ['maps', 'seeds', 'vs', 'out', 'books', 'hp', 'max-turns', 'detail', 'cli', 'retries', 'timeout', 'turn-wait'],
+    values: ['maps', 'seeds', 'vs', 'out', 'books', 'hp', 'max-turns', 'detail', 'cli', 'retries', 'timeout', 'turn-wait', 'jobs'],
     multi: ['strategy'],
-    bools: ['fallback', 'no-fallback'],
+    bools: ['fallback', 'no-fallback', 'daemon', 'no-daemon'],
   });
   const rawStrategies = opts.strategy ?? [];
   if (!rawStrategies.length) {
@@ -1188,8 +1392,13 @@ async function cmdBench(argv) {
   const timeoutSec = Math.max(10, numOpt(opts, 'timeout', 600));
   const turnWaitSec = Math.max(5, numOpt(opts, 'turn-wait', 180));
   const fallbackEnabled = boolOpt(opts, 'fallback', true);
+  const daemonEnabled = boolOpt(opts, 'daemon', true);
+  const jobsRaw = Math.round(numOpt(opts, 'jobs', 1));
+  if (jobsRaw < 1) throw new Error(`--jobs must be >= 1, got ${jobsRaw}`);
+  const jobs = Math.min(8, jobsRaw);
   const books = opts.books ?? null;
   const hp = opts.hp ?? null;
+  const benchT0 = Date.now();
 
   const matchPlans = [];
   for (const map of maps) {
@@ -1222,12 +1431,23 @@ async function cmdBench(argv) {
     }
   }
 
-  const matches = [];
-  const runResults = [];
-  const createdDirs = [];
-  for (let mi = 0; mi < matchPlans.length; mi++) {
+  const matchesByIdx = new Array(matchPlans.length);
+  const runResultsByIdx = new Array(matchPlans.length);
+  const replayChecks = {};
+  let nextIdx = 0;
+
+  const runOneMatch = async (mi, workerDaemon) => {
     const mp = matchPlans[mi];
     const dir = join(matchesDir, `${String(mi + 1).padStart(2, '0')}-${mp.id}`);
+    const newReq = {
+      cmd: 'new',
+      dir,
+      map: mp.map,
+      seed: mp.seed,
+      seats: mp.seats.join(','),
+    };
+    if (books) newReq.books = books;
+    if (hp != null) newReq.hp = Number(hp);
     const newArgs = [
       'match',
       'new',
@@ -1241,7 +1461,9 @@ async function cmdBench(argv) {
     ];
     if (books) newArgs.push('--books', books);
     if (hp != null) newArgs.push('--hp', String(hp));
-    const created = await runCli(cli, newArgs, { timeout: 120_000 });
+    const created = workerDaemon
+      ? await workerDaemon.call(newReq, 120_000)
+      : await runCli(cli, newArgs, { timeout: 120_000 });
     const createOk = created.code === 0 && !created.error;
     const matchRec = {
       id: mp.id,
@@ -1257,30 +1479,49 @@ async function cmdBench(argv) {
       summarize_row: null,
       replay_check: null,
     };
-    matches.push(matchRec);
+    matchesByIdx[mi] = matchRec;
     if (!createOk) {
       console.log(`[bench] ${mp.id}: match new failed: ${matchRec.create_error}`);
-      for (const r of mp.runs) {
-        runResults.push({
-          match_id: mp.id,
-          match_dir: dir,
-          seat: r.seat,
-          strategy: r.strategy.name,
-          strategy_path: r.strategy.path,
-          opponent: r.opponent,
-          map: mp.map,
-          seed: mp.seed,
-          run_exit: null,
-          run_error: `match new failed: ${matchRec.create_error}`,
-          stdout: '',
-          stderr: '',
-          log_lines: [],
-        });
-      }
-      continue;
+      runResultsByIdx[mi] = mp.runs.map((r) => ({
+        match_id: mp.id,
+        match_dir: dir,
+        seat: r.seat,
+        strategy: r.strategy.name,
+        strategy_path: r.strategy.path,
+        opponent: r.opponent,
+        map: mp.map,
+        seed: mp.seed,
+        run_exit: null,
+        run_error: `match new failed: ${matchRec.create_error}`,
+        stdout_tail: '',
+        stderr_tail: '',
+        log_lines: [],
+      }));
+      return;
     }
-    createdDirs.push(dir);
-    const launchRun = (r) => {
+
+    const launchRun = async (r) => {
+      if (workerDaemon && vs !== 'llm') {
+        try {
+          const code = await runStrategyMatch({
+            strategySpec: r.strategy.path,
+            matchDir: dir,
+            seatOpt: r.seat,
+            detail,
+            maxTurns,
+            retries,
+            previewTicks: 180,
+            turnWaitMs: turnWaitSec * 1000,
+            fallbackEnabled,
+            cli,
+            useDaemon: true,
+            daemon: workerDaemon,
+          });
+          return { run: r, res: { code, stdout: '', stderr: '', error: null } };
+        } catch (e) {
+          return { run: r, res: { code: 1, stdout: '', stderr: e?.message ?? String(e), error: e?.message ?? String(e) } };
+        }
+      }
       const args = [
         SELF,
         'run',
@@ -1302,12 +1543,13 @@ async function cmdBench(argv) {
       ];
       if (fallbackEnabled) args.push('--fallback');
       else args.push('--no-fallback');
-      return execProcess(process.execPath, args, { timeout: timeoutSec * 1000 }).then((res) => ({
-        run: r,
-        res,
-      }));
+      if (daemonEnabled) args.push('--daemon');
+      else args.push('--no-daemon');
+      const res = await execProcess(process.execPath, args, { timeout: timeoutSec * 1000 });
+      return { run: r, res };
     };
     const settled = await Promise.all(mp.runs.map(launchRun));
+    const perMatchRuns = [];
     for (const { run: r, res } of settled) {
       const allLines = await readJsonl(join(dir, 'strategy-run.jsonl'));
       // Head-to-head seats share DIR/strategy-run.jsonl; count only this seat's turns.
@@ -1315,7 +1557,7 @@ async function cmdBench(argv) {
       const runError =
         res.error ??
         (res.code !== 0 ? firstLine(res.stderr || res.stdout) || `run exited ${res.code}` : null);
-      runResults.push({
+      perMatchRuns.push({
         match_id: mp.id,
         match_dir: dir,
         seat: r.seat,
@@ -1332,6 +1574,16 @@ async function cmdBench(argv) {
       });
       matchRec.runs.push({ seat: r.seat, strategy: r.strategy.name, exit: res.code, error: runError });
     }
+    runResultsByIdx[mi] = perMatchRuns;
+    if (workerDaemon) {
+      const rc = await workerDaemon.call({ cmd: 'replay-check', dir }, 120_000);
+      const ok = rc.code === 0 && /replay-check ok/i.test(rc.stdout) && !rc.error;
+      replayChecks[dir] = {
+        ok,
+        code: rc.code,
+        output: (rc.stdout || rc.stderr || rc.error || '').trim(),
+      };
+    }
     console.log(
       `[bench] ${mi + 1}/${matchPlans.length} ${mp.id}: ${mp.runs
         .map((r) => {
@@ -1340,9 +1592,33 @@ async function cmdBench(argv) {
         })
         .join(' ')}`,
     );
-  }
+  };
 
-  // Summarize + replay-check.
+  const workerCount = Math.min(jobs, matchPlans.length);
+  const workers = [];
+  for (let wi = 0; wi < workerCount; wi++) {
+    workers.push(
+      (async () => {
+        const workerDaemon = daemonEnabled && vs !== 'llm' ? new MatchDaemon(cli) : null;
+        try {
+          while (true) {
+            const mi = nextIdx++;
+            if (mi >= matchPlans.length) break;
+            await runOneMatch(mi, workerDaemon);
+          }
+        } finally {
+          if (workerDaemon) await workerDaemon.close().catch(() => {});
+        }
+      })(),
+    );
+  }
+  await Promise.all(workers);
+
+  const matches = matchesByIdx.filter(Boolean);
+  const runResults = runResultsByIdx.flat().filter(Boolean);
+  const createdDirs = matches.filter((m) => m.create_ok).map((m) => m.dir);
+
+  // Summarize + any replay-checks not already executed by worker daemons.
   let summarizeText = '';
   let summarizeCode = null;
   if (createdDirs.length) {
@@ -1352,8 +1628,8 @@ async function cmdBench(argv) {
     if (sum.error) summarizeText += `\n[summarize error] ${sum.error}\n`;
   }
   const summarizeRows = parseSummarizeTable(summarizeText);
-  const replayChecks = {};
   for (const dir of createdDirs) {
+    if (replayChecks[dir]) continue;
     const rc = await runCli(cli, ['match', 'replay-check', dir], { timeout: 120_000 });
     const ok = rc.code === 0 && /replay-check ok/i.test(rc.stdout) && !rc.error;
     replayChecks[dir] = {
@@ -1362,6 +1638,10 @@ async function cmdBench(argv) {
       output: (rc.stdout || rc.stderr || rc.error || '').trim(),
     };
   }
+  const elapsedMs = Date.now() - benchT0;
+  const succeededMatches = matches.filter(
+    (m) => m.create_ok && m.runs.length > 0 && m.runs.every((r) => r.exit === 0 && !r.error),
+  ).length;
 
   // Gather meta + metrics.
   const runs = [];
@@ -1482,12 +1762,16 @@ async function cmdBench(argv) {
     max_turns: maxTurns,
     detail,
     fallback: fallbackEnabled,
+    daemon: daemonEnabled,
+    jobs,
     retries,
     cli,
     out: outDir,
   };
   const bench = {
     generated_at: new Date().toISOString(),
+    elapsed_ms: elapsedMs,
+    succeeded_matches: succeededMatches,
     config,
     matches,
     runs,
@@ -1507,8 +1791,9 @@ async function cmdBench(argv) {
   md.push(
     `Config: maps=${maps.join(',')} seeds=${seeds.join(',')} vs=${vs} strategies=${strategies
       .map((s) => s.name)
-      .join(',')}${books ? ` books=${books}` : ''}${hp != null ? ` hp=${hp}` : ''} detail=${detail} fallback=${fallbackEnabled} retries=${retries}`,
+      .join(',')}${books ? ` books=${books}` : ''}${hp != null ? ` hp=${hp}` : ''} detail=${detail} fallback=${fallbackEnabled} retries=${retries} jobs=${jobs} daemon=${daemonEnabled}`,
   );
+  md.push(`Elapsed: ${(elapsedMs / 1000).toFixed(2)} s (${succeededMatches}/${matches.length} matches succeeded)`);
   md.push('');
   md.push('## Aggregate by strategy');
   md.push('');
@@ -1573,7 +1858,7 @@ ${htmlRows}
 
   console.log('');
   console.log(mdText);
-  return createdDirs.length ? 0 : 1;
+  return succeededMatches > 0 ? 0 : 1;
 }
 
 // ---------------------------------------------------------------------------- list
@@ -1707,7 +1992,7 @@ const HELP = `strategy-ctl.mjs — Artificers playtest strategies (Node stdlib o
 Usage:
   node scripts/playtest/strategy-ctl.mjs run <strategy-file-or-name> --match DIR
        [--seat N] [--detail standard] [--max-turns N] [--fallback|--no-fallback]
-       [--retries N] [--cli PATH] [--preview-ticks N] [--turn-wait SECS]
+       [--daemon|--no-daemon] [--retries N] [--cli PATH] [--preview-ticks N] [--turn-wait SECS]
        Drive a CLI match DIR (artificers-cli match observe/preview/act). Logs DIR/strategy-run.jsonl.
 
   node scripts/playtest/strategy-ctl.mjs browser <strategy-file-or-name> --seat SEAT
@@ -1718,8 +2003,10 @@ Usage:
   node scripts/playtest/strategy-ctl.mjs bench --strategy name=path [--strategy name2=path2]
        [--maps m1,m2] [--seeds 1,7] [--vs bot:tactical|bot:easy|pass|llm]
        [--out DIR] [--books ignis,volta] [--hp N] [--max-turns N] [--detail standard]
-       [--fallback|--no-fallback] [--retries N] [--timeout SECS] [--turn-wait SECS] [--cli PATH]
+       [--jobs N] [--daemon|--no-daemon] [--fallback|--no-fallback]
+       [--retries N] [--timeout SECS] [--turn-wait SECS] [--cli PATH]
        Compare strategies across maps/seeds/opponents. --vs llm takes exactly two strategies.
+       --jobs N (1-8, default 1) runs matches concurrently; daemon mode is enabled by default.
        Writes bench.json, summary.md and summary.html under --out (default target/playtest/bench-<ts>).
 
   node scripts/playtest/strategy-ctl.mjs list [--json]

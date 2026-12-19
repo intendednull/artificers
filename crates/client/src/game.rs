@@ -29,7 +29,19 @@ use crate::world_render::{CellFeed, CellMaterial, CellTexture};
 pub const TICK_HZ: f32 = 60.0;
 /// Catch-up cap per frame and its time slice (tech §2.8).
 const MAX_TICKS_PER_FRAME: u32 = 8;
+/// Hard per-frame tick ceiling when local `?timescale=` fast-forward is enabled.
+const MAX_FAST_FORWARD_TICKS_PER_FRAME: u32 = 64;
 const TICK_SLICE_MS: u128 = 10;
+
+/// Effective sim timescale: always `1` for online rooms (relay or P2P), otherwise clamped
+/// to `1..=MAX_TIMESCALE`.
+pub(crate) fn effective_timescale(online: bool, requested: u32) -> u32 {
+    if online {
+        1
+    } else {
+        requested.clamp(1, crate::config::MAX_TIMESCALE)
+    }
+}
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GameSet {
@@ -344,9 +356,14 @@ fn tick_world(
     }
     match &mut *source {
         WorldSource::Sim { sim, .. } => {
-            clock.acc = (clock.acc + dt).min(MAX_TICKS_PER_FRAME as f32 / TICK_HZ);
+            let online = crate::play::with_net(|n| n.is_remote()).unwrap_or(false);
+            let timescale = effective_timescale(online, cfg.timescale);
+            let max_ticks = MAX_TICKS_PER_FRAME
+                .saturating_mul(timescale)
+                .min(MAX_FAST_FORWARD_TICKS_PER_FRAME);
+            clock.acc = (clock.acc + dt * timescale as f32).min(max_ticks as f32 / TICK_HZ);
             while clock.acc >= 1.0 / TICK_HZ
-                && clock.ticks_last_frame < MAX_TICKS_PER_FRAME
+                && clock.ticks_last_frame < max_ticks
                 && t0.elapsed().as_millis() < TICK_SLICE_MS
             {
                 let mut tick_input = match sim.needs() {
@@ -795,5 +812,14 @@ mod tests {
         );
         let p = Vec2::new(123.5, 77.25);
         assert_eq!(world_to_cell(cell_to_world(p, size), size), p);
+    }
+
+    #[test]
+    fn effective_timescale_is_always_one_online() {
+        assert_eq!(effective_timescale(true, 1), 1);
+        assert_eq!(effective_timescale(true, 16), 1);
+        assert_eq!(effective_timescale(false, 0), 1);
+        assert_eq!(effective_timescale(false, 4), 4);
+        assert_eq!(effective_timescale(false, 99), crate::config::MAX_TIMESCALE);
     }
 }
