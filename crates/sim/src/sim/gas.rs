@@ -87,12 +87,10 @@ pub struct GasField {
     pub(super) owner: Vec<u8>,
 
     // Derived per-cell thermal / flammability markers refreshed inside `sync_mask` (Opus S4).
-    #[serde(skip)]
-    hot: Vec<u8>,
-    #[serde(skip)]
-    flam_x: Vec<u16>,
-    #[serde(skip)]
-    flam_y: Vec<u16>,
+    // Serialized and hashed so mid-cadence snapshot restores reproduce the exact next tick.
+    pub(super) hot: Vec<u8>,
+    pub(super) flam_x: Vec<u16>,
+    pub(super) flam_y: Vec<u16>,
 
     // Reusable scratch buffers (never serialized or hashed).
     #[serde(skip)]
@@ -129,6 +127,9 @@ impl PartialEq for GasField {
             && self.flame == o.flame
             && self.gust == o.gust
             && self.owner == o.owner
+            && self.hot == o.hot
+            && self.flam_x == o.flam_x
+            && self.flam_y == o.flam_y
     }
 }
 
@@ -378,6 +379,13 @@ impl GasField {
             out.extend_from_slice(&d.to_le_bytes());
         }
         out.extend_from_slice(&self.owner);
+        out.extend_from_slice(&self.hot);
+        for &fx in &self.flam_x {
+            out.extend_from_slice(&fx.to_le_bytes());
+        }
+        for &fy in &self.flam_y {
+            out.extend_from_slice(&fy.to_le_bytes());
+        }
     }
 
     /// Injects a cloud of `species` centered at `(wx, wy)` with coarse radius `rad_g` (`1..=8`).
@@ -1821,7 +1829,10 @@ pub(super) fn validate_gas_field(g: &GasField) -> Result<(), crate::RestoreError
         && g.steam.len() == GAS_N
         && g.flame.len() == GAS_N
         && g.gust.len() == GAS_N
-        && g.owner.len() == GAS_N;
+        && g.owner.len() == GAS_N
+        && g.hot.len() == GAS_N
+        && g.flam_x.len() == GAS_N
+        && g.flam_y.len() == GAS_N;
     if !ok_len {
         return Err(crate::RestoreError::Malformed);
     }
@@ -1838,6 +1849,7 @@ pub(super) fn validate_gas_field(g: &GasField) -> Result<(), crate::RestoreError
         }
     }
     if g.solid.iter().any(|&s| s > 1)
+        || g.hot.iter().any(|&h| h > 1)
         || g.owner
             .iter()
             .any(|&o| o != NO_SEAT && usize::from(o) >= MAX_SEATS)

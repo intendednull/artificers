@@ -205,7 +205,7 @@ impl Sim {
         let c = me.centre();
         let c = (c.x, c.y);
         let r = i32::from(range);
-        self.gas_gust_jet(c.0, c.1, dir.0, dir.1, (r / 8).clamp(4, 14), 3, 560, 2200);
+        self.gas_gust_jet(c.0, c.1, dir.0, dir.1, r, 24, 560, 2200);
         let push = |d: i32| GUST_IMPULSE * (r - d).max(0) / r.max(1);
         for i in 0..self.state.artificers.len() {
             let w = self.state.artificers[i];
