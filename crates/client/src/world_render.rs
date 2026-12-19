@@ -86,6 +86,25 @@ pub struct CellFeed {
     pub hold: bool,
 }
 
+/// While hitstop holds uploads (`feed.hold`), `game::tick_sim` keeps draining sim dirty rects
+/// into `feed.dirty` so the sim's internal flags stay cleared. Collapse to one full-grid rect
+/// once half the grid is dirty so `feed.dirty` never accumulates thousands of duplicate rects.
+pub(crate) fn coalesce_dirty_if_held(feed: &mut CellFeed) {
+    let already_full = feed
+        .dirty
+        .first()
+        .is_some_and(|r| r.x == 0 && r.y == 0 && r.w == feed.w && r.h == feed.h);
+    if feed.hold && (already_full || feed.dirty.len() * 2 > feed.chunks) {
+        feed.dirty.clear();
+        feed.dirty.push(DirtyRect {
+            x: 0,
+            y: 0,
+            w: feed.w,
+            h: feed.h,
+        });
+    }
+}
+
 /// Main world: the GPU cell texture.
 #[derive(Resource, Clone)]
 pub struct CellTexture(pub Handle<Image>);
@@ -469,5 +488,34 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn coalesce_dirty_if_held_caps_accumulated_rects() {
+        let mut feed = CellFeed {
+            w: 512,
+            h: 288,
+            chunks: 144,
+            dirty: Vec::new(),
+            hold: true,
+        };
+        for i in 0..500u16 {
+            feed.dirty.push(DirtyRect {
+                x: (i % 16) * 32,
+                y: 0,
+                w: 32,
+                h: 32,
+            });
+            coalesce_dirty_if_held(&mut feed);
+        }
+        assert_eq!(
+            feed.dirty,
+            vec![DirtyRect {
+                x: 0,
+                y: 0,
+                w: 512,
+                h: 288
+            }]
+        );
     }
 }

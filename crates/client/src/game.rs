@@ -328,6 +328,7 @@ fn tick_world(
     {
         source.drain_render_dirty(&mut feed.dirty);
         feed.hold = clock.hold > 0.0;
+        crate::world_render::coalesce_dirty_if_held(&mut feed);
         clock.sim_ns_last_frame = t0.elapsed().as_nanos() as u64;
         return;
     }
@@ -356,17 +357,21 @@ fn tick_world(
                 }
                 clock.events.clear();
                 sim.tick(tick_input, &mut clock.events);
+                let mut tick_explosions = 0u32;
                 for e in &clock.events {
-                    if matches!(
-                        e,
+                    match e {
+                        SimEvent::Explosion { .. } => tick_explosions += 1,
                         SimEvent::InputRejected { .. }
-                            | SimEvent::PhaseChanged { .. }
-                            | SimEvent::Cast { .. }
-                            | SimEvent::Explosion { .. }
-                            | SimEvent::Knockout { .. }
-                    ) {
-                        info!("sim t{}: {e:?}", sim.tick_count());
+                        | SimEvent::PhaseChanged { .. }
+                        | SimEvent::Cast { .. }
+                        | SimEvent::Knockout { .. } => {
+                            info!("sim t{}: {e:?}", sim.tick_count());
+                        }
+                        _ => {}
                     }
+                }
+                if tick_explosions > 0 {
+                    debug!("sim t{}: {tick_explosions} explosions", sim.tick_count());
                 }
                 clock.frame_events.extend_from_slice(&clock.events);
                 clock.frame_ticks.push((*sim.stats(), clock.events.clone()));
@@ -382,6 +387,7 @@ fn tick_world(
     }
     source.drain_render_dirty(&mut feed.dirty);
     feed.hold = clock.hold > 0.0;
+    crate::world_render::coalesce_dirty_if_held(&mut feed);
     clock.sim_ns_last_frame = t0.elapsed().as_nanos() as u64;
 }
 
