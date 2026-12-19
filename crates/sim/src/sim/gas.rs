@@ -1315,7 +1315,7 @@ impl GasField {
                     + i32::from(self.miasma[i - gw])
                     + i32::from(self.miasma[i + gw])
                     - 4 * fb;
-                let next = (adv + (lap >> 5)) * 254 / 256;
+                let next = (adv + (lap >> 5)) * 255 / 256;
                 self.d_tmp[i] = Self::clamp_dens(next - 1);
             }
         }
@@ -1335,7 +1335,7 @@ impl GasField {
                 let (x0, y0, fx, fy) = self.sample_back_cell(gx, gy);
                 let fb = i32::from(self.brine[i]);
                 let adv = Self::bilerp_u16(&self.brine, &self.solid, x0, y0, fx, fy, fb);
-                let next = adv * 255 / 256;
+                let next = adv * 511 / 512;
                 self.d_tmp[i] = Self::clamp_dens(next - 1);
             }
         }
@@ -1360,8 +1360,8 @@ impl GasField {
                     + i32::from(self.ether[i - gw])
                     + i32::from(self.ether[i + gw])
                     - 4 * fb;
-                let next = (adv + (lap >> 6)) * 254 / 256;
-                self.d_tmp[i] = Self::clamp_dens(next - 2);
+                let next = (adv + (lap >> 6)) * 255 / 256;
+                self.d_tmp[i] = Self::clamp_dens(next - 1);
             }
         }
         core::mem::swap(&mut self.ether, &mut self.d_tmp);
@@ -1385,8 +1385,8 @@ impl GasField {
                     + i32::from(self.steam[i - gw])
                     + i32::from(self.steam[i + gw])
                     - 4 * fb;
-                let next = (adv + (lap >> 4)) * 249 / 256;
-                self.d_tmp[i] = Self::clamp_dens(next - 6);
+                let next = (adv + (lap >> 4)) * 253 / 256;
+                self.d_tmp[i] = Self::clamp_dens(next - 2);
             }
         }
         core::mem::swap(&mut self.steam, &mut self.d_tmp);
@@ -1405,8 +1405,8 @@ impl GasField {
                 let (x0, y0, fx, fy) = self.sample_back_cell(gx, gy);
                 let fb = i32::from(self.flame[i]);
                 let adv = Self::bilerp_u16(&self.flame, &self.solid, x0, y0, fx, fy, fb);
-                let next = adv * 238 / 256;
-                self.d2_tmp[i] = Self::clamp_dens(next - 18);
+                let next = adv * 244 / 256;
+                self.d2_tmp[i] = Self::clamp_dens(next - 12);
             }
         }
         core::mem::swap(&mut self.flame, &mut self.d2_tmp);
@@ -1425,8 +1425,8 @@ impl GasField {
                 let (x0, y0, fx, fy) = self.sample_back_cell(gx, gy);
                 let fb = i32::from(self.gust[i]);
                 let adv = Self::bilerp_u16(&self.gust, &self.solid, x0, y0, fx, fy, fb);
-                let next = adv * 236 / 256;
-                self.d2_tmp[i] = Self::clamp_dens(next - 12);
+                let next = adv * 242 / 256;
+                self.d2_tmp[i] = Self::clamp_dens(next - 8);
             }
         }
         core::mem::swap(&mut self.gust, &mut self.d2_tmp);
@@ -2138,7 +2138,7 @@ mod tests {
 
         let mut out = Vec::new();
         let mut slept_at = None;
-        for t in 1..=400 {
+        for t in 1..=900 {
             sim.tick(TickInput::default(), &mut out);
             if sim.gas_snapshot().is_none() {
                 slept_at = Some(t);
@@ -2147,7 +2147,7 @@ mod tests {
         }
         assert!(
             slept_at.is_some(),
-            "lone Miasma cloud must sleep within 400 ticks (residual max_d={})",
+            "lone Miasma cloud must sleep within 900 ticks (residual max_d={})",
             sim.gas_snapshot()
                 .map(|s| s
                     .miasma

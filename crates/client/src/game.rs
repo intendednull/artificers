@@ -285,6 +285,7 @@ fn resize_world(
     source: Res<WorldSource>,
     mut feed: ResMut<CellFeed>,
     mut texture: ResMut<CellTexture>,
+    mut gas_refs: Option<ResMut<crate::gas_render::GasWorldRefs>>,
     mut clock: ResMut<SimClock>,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -301,6 +302,9 @@ fn resize_world(
         if let Some(mut m) = materials.get_mut(&material.0) {
             m.cells = image.clone();
         }
+    }
+    if let Some(refs) = gas_refs.as_deref_mut() {
+        refs.cells = image.clone();
     }
     texture.0 = image;
     feed.w = w;
@@ -718,6 +722,11 @@ mod tests {
             assert_eq!(world.resource::<SimClock>().hold, 0.);
             let image = world.resource::<CellTexture>().0.clone();
             assert_ne!(image, old);
+            assert_eq!(
+                world.resource::<crate::gas_render::GasWorldRefs>().cells,
+                image,
+                "GasWorldRefs.cells must rebind alongside CellTexture on map resize"
+            );
             let tex = world.resource::<Assets<Image>>().get(&image).unwrap();
             assert_eq!(tex.size(), UVec2::new(u32::from(w), u32::from(h)));
             let mut q = world.query::<&MeshMaterial2d<CellMaterial>>();
