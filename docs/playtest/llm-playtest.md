@@ -1,5 +1,11 @@
 # LLM playtest runbook (`artificers-cli match`)
 
+> **Where playtest feedback is filed:** in-game and browser Feedback notes go to the
+> private Tigris inbox at `feedback/v1/<submitted_at>-<nonce>.json`; the owner reads them
+> with `scripts/feedback-inbox.py`. See [Private playtest feedback](../handoff/feedback.md#quick-reference-where-feedback-is-filed)
+> for the exact key, JSON format, code locations and inbox procedure. A playtest report's
+> ledger is only a summary; the inbox is the raw record.
+
 Any agent that can run shell commands can play a full match: Claude subagents through Bash,
 Gemini (or any model) in a Paseo terminal. No API keys, no browser, no long-lived process: the
 match lives in a directory and each command is one short call whose stdout is the whole answer.

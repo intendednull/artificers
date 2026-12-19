@@ -29,7 +29,7 @@ Open **Lab options**, **Pause** or the match summary and choose **Feedback**.
 On a keyboard, press **F8** to write a note while editing or playing. You
 can also [use the private form](https://artificers.fly.dev/feedback/index.html).
 No player account is required. You choose whether to include the screen,
-layout and build. [How feedback is stored](docs/handoff/feedback.md).
+layout and build. [How feedback is filed, stored and read](docs/handoff/feedback.md).
 
 ## Run locally
 

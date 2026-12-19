@@ -1,5 +1,50 @@
 # Private playtest feedback
 
+## Quick reference: where feedback is filed
+
+- **Write path:** the browser posts to `POST /api/feedback` on the game origin. The relay
+  validates the request and writes one object to the private Tigris bucket
+  `artificers-feedback-<12 lowercase hex>`.
+- **Object key:** `feedback/v1/<submitted_at>-<nonce>.json`
+  - `submitted_at` is the relay's UTC Unix timestamp in seconds, zero-padded to 10 digits.
+  - `nonce` is 32 lowercase hex characters from 128 random bits.
+  - Example: `feedback/v1/1765971234-0123456789abcdef0123456789abcdef.json`
+  - Keys sort newest-first because the timestamp is the leading field. The short id shown
+    in the HTML inbox is the last 8 hex characters of the nonce.
+- **One object per submission:** the relay uses S3 create-only writes (`If-None-Match: *`),
+  so a key is never overwritten. The body is compact JSON with this shape:
+
+  ```json
+  {
+    "version": 1,
+    "submitted_at": 1765971234,
+    "note": {
+      "kind": "bug",
+      "message": "The text the player typed.",
+      "details": {
+        "area": "match",
+        "layout": "touch",
+        "build": "bb94757a6c3a2be2"
+      }
+    }
+  }
+  ```
+
+  `kind` is `bug`, `idea` or `other`. `details` is present only when the player leaves
+  **Include game details** checked; `area` is one of `lab`, `spellcraft`, `wardrobe`,
+  `canvas`, `lobby`, `practice`, `match`, `results`, `replay` or `other`; `layout` is
+  `desktop` or `touch`; `build` is optional and, when present, 6–16 hex characters.
+- **No public read path:** the relay has no list, read or delete endpoint. The bucket is
+  private. Reading requires the separate owner-only reader credentials and
+  `scripts/feedback-inbox.py` (see [Read the inbox](#read-the-inbox)).
+- **Where the code lives:** relay intake and rate limits in `crates/relay/src/feedback.rs`,
+  the Tigris writer and key format in `crates/relay/src/feedback/store.rs`, the browser form
+  in `web/feedback/`, the owner-only reader in `scripts/feedback-inbox.py`, and its tests in
+  `scripts/test-feedback-inbox.py` and `crates/relay/src/feedback/tests.rs`.
+- **Playtest use:** agent and human playtest submissions land in this same inbox. The
+  playtest report or ledger is a separate summary; this bucket is the raw record. Operator
+  credential paths and local snapshot paths belong outside this public repository.
+
 Players can send a bug, an idea or a general note from **Lab options**,
 **Pause** or **Match Summary**. Press **F8** while playing or editing to
 report the current screen. A standalone version lives at
@@ -45,8 +90,8 @@ A flood can temporarily prevent submissions. The game has its own separate
 limits for matches and parties.
 
 The relay assigns a timestamp and 128 random bits to each new key under
-`feedback/v1/`. S3 Signature V4 covers the contents and the create-only
-condition. The single HTTPS destination is Tigris. The writer disables proxy
+`feedback/v1/` in the form described in [Quick reference](#quick-reference-where-feedback-is-filed).
+S3 Signature V4 covers the contents and the create-only condition. The single HTTPS destination is Tigris. The writer disables proxy
 discovery, redirects and automatic retries. It verifies certificates against
 the bundled public roots and has an eight-second timeout. Errors return a
 generic status. Never log request bodies, store replies, keys or signatures.
@@ -65,8 +110,18 @@ The operator can check the count without printing report text or generate a
 searchable HTML snapshot outside the repository. The reader needs bucket list
 access and get access for the feedback prefix. Use an owner-only file with
 the bucket name, Tigris endpoint and read-only credentials in the provider's
-standard environment-file format. Use a private output directory. Never serve
-the output with the game, a public preview or a shared file server.
+standard environment-file format:
+
+```sh
+AWS_ENDPOINT_URL_S3=https://fly.storage.tigris.dev
+BUCKET_NAME=artificers-feedback-<12 lowercase hex>
+AWS_ACCESS_KEY_ID=<read-only key id>
+AWS_SECRET_ACCESS_KEY=<read-only secret>
+```
+
+The script rejects a credentials file inside the repository, a symlink, or a
+file readable by other users. Use a private output directory. Never serve the
+output with the game, a public preview or a shared file server.
 
 ```sh
 python3 scripts/feedback-inbox.py --credentials "$READER_FILE"
