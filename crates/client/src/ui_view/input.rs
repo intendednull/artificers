@@ -1486,6 +1486,7 @@ pub fn pointer_and_keys(
                 && !cur_modal
                 && cur_snap.active_screen.as_str() == "screen.title"
                 && ev.key_code == KeyCode::KeyE
+                && !c.shell.model.keybinds().is_movement_key("KeyE")
                 && !ev.repeat
                 && !alt
                 && !mod_cmd

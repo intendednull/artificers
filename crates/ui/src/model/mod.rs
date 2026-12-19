@@ -1313,16 +1313,22 @@ impl UiModel {
             };
         }
         match self.screen {
-            Screen::Title => match key {
-                "Enter" => Some(ids::STATION_HUB_SIMULATOR),
-                "KeyC" => Some(ids::BTN_TITLE_CREATE_ROOM),
-                "KeyJ" => Some(ids::BTN_TITLE_JOIN_ROOM),
-                "KeyF" => Some(ids::STATION_HUB_CRAFTING),
-                "KeyB" => Some(ids::STATION_HUB_WORLDS),
-                "KeyP" => Some(ids::STATION_HUB_CUSTOMIZE),
-                "KeyL" => Some(ids::BTN_TITLE_SANDBOX),
-                "Comma" => Some(ids::BTN_TITLE_SETTINGS),
-                _ => None,
+            Screen::Title => {
+                // Movement keys (e.g. ESDF remaps) take priority over Lab shortcuts.
+                if self.keybinds.is_movement_key(key) {
+                    return None;
+                }
+                match key {
+                    "Enter" => Some(ids::STATION_HUB_SIMULATOR),
+                    "KeyC" => Some(ids::BTN_TITLE_CREATE_ROOM),
+                    "KeyJ" => Some(ids::BTN_TITLE_JOIN_ROOM),
+                    "KeyF" => Some(ids::STATION_HUB_CRAFTING),
+                    "KeyB" => Some(ids::STATION_HUB_WORLDS),
+                    "KeyP" => Some(ids::STATION_HUB_CUSTOMIZE),
+                    "KeyL" => Some(ids::BTN_TITLE_SANDBOX),
+                    "Comma" => Some(ids::BTN_TITLE_SETTINGS),
+                    _ => None,
+                }
             }
             .map(FixedId::id),
             Screen::LobbyRoom => (key == "KeyR").then(|| ids::BTN_LOBBY_TOGGLE_READY.id()),
@@ -2865,6 +2871,33 @@ mod tests {
             s.nodes[&ids::HUD_ARTIFICER_DANGER.at(0).unwrap()]
                 .tooltip
                 .is_some()
+        );
+    }
+
+    #[test]
+    fn title_shortcuts_yield_to_remapped_movement_keys() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
+        assert_eq!(
+            m.key_target("KeyF"),
+            Some(ids::STATION_HUB_CRAFTING.id()),
+            "default binds keep KeyF as the Crafting shortcut"
+        );
+        m.keybinds_mut()
+            .rebind(KeyAction::MoveRight, 0, "key:KeyF".into())
+            .unwrap();
+        assert_eq!(
+            m.key_target("KeyF"),
+            None,
+            "remapped movement key must not open Crafting in the Lab"
+        );
+        m.keybinds_mut()
+            .rebind(KeyAction::Hover, 0, "key:KeyE".into())
+            .unwrap();
+        assert!(m.keybinds().is_movement_key("KeyE"));
+        assert_eq!(
+            m.key_target("KeyB"),
+            Some(ids::STATION_HUB_WORLDS.id()),
+            "unrelated Lab shortcuts continue to work"
         );
     }
 }
