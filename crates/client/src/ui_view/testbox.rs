@@ -566,6 +566,11 @@ impl LiveTestbox {
             px[o..o + 4].copy_from_slice(&col);
         }
 
+        // 2b. Reactive gas/fluid overlay clipped against solid CA cells (mirrors `gas.wesl`).
+        if let Some(gas) = sim.gas_snapshot() {
+            draw_gas_overlay(&mut px, sim.cells(), tables, &gas);
+        }
+
         if !self.reduced_flash
             && let Some(ring) = self
                 .rings
@@ -795,6 +800,118 @@ fn build_testbox_level(tables: &Tables, is_drill: bool) -> Level {
         h: H,
         cells,
         spawns: vec![(CASTER_X, FLOOR_Y - 1)],
+    }
+}
+
+fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &sim::GasSnapshot) {
+    let w = usize::from(W);
+    let h = usize::from(H);
+    let gw = i32::from(gas.w);
+    let gh = i32::from(gas.h);
+    let inv_d = 1.0 / f32::from(sim::GAS_DENS_MAX);
+    let bilerp = |field: &[u16], gx: f32, gy: f32| -> f32 {
+        let cx = gx.clamp(0.0, (gw - 1) as f32);
+        let cy = gy.clamp(0.0, (gh - 1) as f32);
+        let x0 = cx.floor() as i32;
+        let y0 = cy.floor() as i32;
+        let x1 = (x0 + 1).min(gw - 1);
+        let y1 = (y0 + 1).min(gh - 1);
+        let fx = cx - x0 as f32;
+        let fy = cy - y0 as f32;
+        let v = |x: i32, y: i32| f32::from(field[(y * gw + x) as usize]) * inv_d;
+        let top = v(x0, y0) * (1.0 - fx) + v(x1, y0) * fx;
+        let bot = v(x0, y1) * (1.0 - fx) + v(x1, y1) * fx;
+        top * (1.0 - fy) + bot * fy
+    };
+    let smooth = |lo: f32, hi: f32, x: f32| -> f32 {
+        let t = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let mix = |a: [f32; 3], b: [f32; 3], t: f32| -> [f32; 3] {
+        [
+            a[0] + (b[0] - a[0]) * t,
+            a[1] + (b[1] - a[1]) * t,
+            a[2] + (b[2] - a[2]) * t,
+        ]
+    };
+
+    for y in 0..h {
+        let gy = (y as f32 + 0.5) * (gh as f32 / h as f32) - 0.5;
+        for x in 0..w {
+            let idx = y * w + x;
+            let mat = cells[idx].mat;
+            if mat != MatId::AIR {
+                let info = &tables.materials[usize::from(mat.0)];
+                if info.phase == sim::Phase::Solid
+                    || info.phase == sim::Phase::Powder
+                    || info.phase == sim::Phase::Liquid
+                {
+                    continue;
+                }
+            }
+            let gx = (x as f32 + 0.5) * (gw as f32 / w as f32) - 0.5;
+            let m = bilerp(&gas.miasma, gx, gy);
+            let br = bilerp(&gas.brine, gx, gy);
+            let et = bilerp(&gas.ether, gx, gy);
+            let s = bilerp(&gas.steam, gx, gy);
+            let f = bilerp(&gas.flame, gx, gy);
+            let g = bilerp(&gas.gust, gx, gy);
+            if m.max(br).max(et).max(s).max(f).max(g) < 0.015 {
+                continue;
+            }
+            let mut col = [0.0f32; 3];
+            let mut alpha = 0.0f32;
+            if g > 0.025 {
+                let ga = (g * 0.42).clamp(0.0, 0.45);
+                col = [0.22 * ga, 0.68 * ga, 0.92 * ga];
+                alpha = ga;
+            }
+            if s > 0.015 {
+                let sa = smooth(0.015, 0.58, s) * 0.72;
+                let sc = mix([0.28, 0.27, 0.34], [0.58, 0.56, 0.64], s.min(1.0));
+                col = mix(col, sc, sa);
+                alpha = alpha.max(sa);
+            }
+            if br > 0.015 {
+                let ba = smooth(0.015, 0.34, br) * 0.90;
+                let bc = mix([0.18, 0.32, 0.04], [0.56, 0.86, 0.12], (br * 1.4).min(1.0));
+                col = mix(col, bc, ba);
+                alpha = alpha.max(ba);
+            }
+            if et > 0.015 {
+                let ea = smooth(0.015, 0.32, et) * 0.86;
+                let ec = mix([0.08, 0.34, 0.78], [0.56, 0.92, 1.0], et.min(1.0));
+                col = mix(col, ec, ea);
+                alpha = alpha.max(ea);
+            }
+            if m > 0.015 {
+                let ma = smooth(0.015, 0.36, m) * 0.92;
+                let mc = mix([0.34, 0.08, 0.56], [0.88, 0.36, 0.99], (m * 1.25).min(1.0));
+                col = mix(col, mc, ma);
+                alpha = alpha.max(ma);
+            }
+            if f > 0.015 {
+                let fa = smooth(0.015, 0.38, f) * 0.95;
+                let fc = if f < 0.45 {
+                    mix([0.95, 0.18, 0.02], [1.0, 0.62, 0.08], f / 0.45)
+                } else {
+                    mix([1.0, 0.62, 0.08], [1.0, 0.96, 0.68], ((f - 0.45) / 0.5).min(1.0))
+                };
+                col = mix(col, fc, fa);
+                alpha = alpha.max(fa);
+            }
+            if alpha < 0.01 {
+                continue;
+            }
+            let o = idx * 4;
+            let inv = 1.0 - alpha;
+            px[o] = (f32::from(px[o]) * inv + col[0] * 255.0 * alpha).clamp(0.0, 255.0) as u8;
+            px[o + 1] =
+                (f32::from(px[o + 1]) * inv + col[1] * 255.0 * alpha).clamp(0.0, 255.0) as u8;
+            px[o + 2] =
+                (f32::from(px[o + 2]) * inv + col[2] * 255.0 * alpha).clamp(0.0, 255.0) as u8;
+            px[o + 3] = 255;
+        }
     }
 }
 
@@ -1340,6 +1457,43 @@ mod tests {
                     book.name
                 );
             }
+        }
+    }
+
+    #[test]
+    fn testbox_renders_gas_clouds_for_zephyr() {
+        let cat = crate::play::real_catalog();
+        let mut fonts = Assets::<Font>::default();
+        let mut images = Assets::<Image>::default();
+        let theme = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
+        let zephyr = cat
+            .presets
+            .iter()
+            .find(|b| b.name == "Zephyr")
+            .expect("Zephyr preset");
+        for (slot, name) in [(1u8, "Brine Sinker"), (2u8, "Aether Frost")] {
+            let mut tb = LiveTestbox::default();
+            tb.reset(&cat.tables, zephyr, slot);
+            tb.cast_now(20, 65);
+            let mut saw_gas = false;
+            for _ in 0..80 {
+                tb.step_one_tick();
+                if tb.sim.as_ref().and_then(|s| s.gas_snapshot()).is_some() {
+                    saw_gas = true;
+                    break;
+                }
+            }
+            assert!(saw_gas, "{name} should produce an active GasSnapshot");
+            let px_with_gas = tb.render_rgba(&theme);
+            let mut px_no_gas = stage::backdrop().to_vec();
+            let sim = tb.sim.as_ref().unwrap();
+            let gas = sim.gas_snapshot().unwrap();
+            draw_gas_overlay(&mut px_no_gas, sim.cells(), sim.tables(), &gas);
+            assert!(
+                px_no_gas != stage::backdrop(),
+                "{name} draw_gas_overlay must visibly tint testbox pixels"
+            );
+            assert!(!px_with_gas.is_empty());
         }
     }
 

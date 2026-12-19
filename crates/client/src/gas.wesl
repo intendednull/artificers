@@ -309,7 +309,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let warm = clamp(halo_f * 1.4, 0.0, 1.0);
         let s_base = mix(vec3(0.08, 0.075, 0.11), vec3(0.38, 0.36, 0.42), min(s, 1.0));
         let s_lit = mix(s_base, vec3(0.68, 0.28, 0.10), warm * 0.62);
-        let sa = smoothstep(0.02, 0.72, s) * 0.68;
+        let sa = smoothstep(0.015, 0.58, s) * 0.78;
         col = mix(col, s_lit, sa);
         alpha = max(alpha, sa);
     }
@@ -321,7 +321,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let brine_rim = vec3(0.88, 1.0, 0.42);
         var bc = mix(brine_edge, brine_core, clamp(br * 1.45, 0.0, 1.0));
         bc = mix(bc, brine_rim, clamp(g * 0.7 + max(speed - 0.6, 0.0) * 0.25, 0.0, 0.55));
-        let ba = smoothstep(0.02, 0.42, br) * 0.90;
+        let ba = smoothstep(0.015, 0.34, br) * 0.94;
         col = mix(col, bc, ba);
         alpha = max(alpha, ba);
     }
@@ -336,7 +336,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             mix(eth_edge, eth_mid, et / 0.30),
             et < 0.30,
         );
-        let ea = smoothstep(0.02, 0.40, et) * 0.84;
+        let ea = smoothstep(0.015, 0.32, et) * 0.90;
         col = mix(col, ec, ea);
         alpha = max(alpha, ea);
     }
@@ -364,7 +364,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         mc = max(mc + vec3(shade * 0.22, shade * 0.08, shade * 0.28), vec3(0.0));
         mc = mix(mc, rim_lilac, edge_glow * 0.52);
 
-        let ma = smoothstep(0.02, 0.44, m) * 0.90;
+        let ma = smoothstep(0.015, 0.36, m) * 0.94;
         col = mix(col, mc, ma);
         alpha = max(alpha, ma);
     }

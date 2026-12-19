@@ -1764,10 +1764,26 @@ impl Sim {
         self.push_body(echo, out);
     }
 
+    fn maybe_vent_fuse_gas(&mut self, b: &Body) {
+        if !matches!(b.node.trigger, Some(TriggerKind::Timer { .. })) {
+            return;
+        }
+        let Some((species, amount, radius)) = b.node.gas_emit else {
+            return;
+        };
+        if b.age >= 6 && (b.age - 6) % 10 == 0 {
+            let (x, y) = b.px();
+            let gas_by = self.seat_byte(b.owner);
+            let puff = (amount / 2).max(1600).min(super::gas::GAS_DENS_MAX);
+            self.emit_gas(species, x, y, radius.clamp(2, 4), puff, gas_by);
+        }
+    }
+
     /// Applies a flight step's outcome. Returns whether the body lives on.
     fn after_step(&mut self, b: &mut Body, step: Step, out: &mut Vec<SimEvent>) -> bool {
         match step {
             Step::Flying => {
+                self.maybe_vent_fuse_gas(b);
                 self.maybe_shed_echo(b, out);
                 true
             }
@@ -1779,6 +1795,7 @@ impl Sim {
                     let dir = self.outward(free.0, free.1, in_v);
                     self.fire_child(b, free.0, free.1, dir, out);
                 }
+                self.maybe_vent_fuse_gas(b);
                 self.maybe_shed_echo(b, out);
                 true
             }
@@ -1801,6 +1818,7 @@ impl Sim {
                     b.hit = true;
                     self.direct_hit(b, wi, out);
                 }
+                self.maybe_vent_fuse_gas(b);
                 self.maybe_shed_echo(b, out);
                 true
             }

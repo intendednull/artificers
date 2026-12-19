@@ -239,8 +239,8 @@ impl Lab {
 }
 
 #[test]
-fn sim_version_is_23() {
-    assert_eq!(SIM_VERSION, 23);
+fn sim_version_is_24() {
+    assert_eq!(SIM_VERSION, 24);
 }
 
 // ========================================================================= Rank 1: CT-3 Homing
@@ -1355,6 +1355,58 @@ fn gas_polish_lightning_arc_conducts_mid_ray_brine() {
     assert!(
         lab.dmg_to(dummy) > 0,
         "dummy standing in mid-ray Brine pool must take Shock damage"
+    );
+}
+
+#[test]
+fn timed_fuse_gas_canister_vents_cloud_before_ignition() {
+    let t = tables();
+    let mut lv = flat_level(&t, W, H, vec![(100, 239)]);
+    fill_rect(&t, &mut lv, 0, 240, W - 1, H - 2, "Stone");
+    let book = make_book(
+        &t,
+        [
+            spell(
+                &t,
+                &[
+                    ("miasma_vent", None),
+                    ("timed_fuse", None),
+                    ("spark_bolt", None),
+                ],
+            ),
+            bolt(&t),
+            bolt(&t),
+            bolt(&t),
+            bolt(&t),
+        ],
+        [bolt(&t), bolt(&t)],
+        UtilityId(0),
+    );
+    let mut lab = Lab::new(&t, book, lv, 94);
+    lab.cast(0, deg(20), 55);
+    let mut saw_cloud_before_flame = false;
+    let mut saw_flame_eruption = false;
+    for _ in 0..160 {
+        lab.ticks(1);
+        if let Some(g) = lab.sim.gas_snapshot() {
+            let max_m = g.miasma.iter().copied().max().unwrap_or(0);
+            let max_f = g.flame.iter().copied().max().unwrap_or(0);
+            if max_m >= 1200 && max_f == 0 {
+                saw_cloud_before_flame = true;
+            }
+            if max_f >= 1500 {
+                saw_flame_eruption = true;
+                break;
+            }
+        }
+    }
+    assert!(
+        saw_cloud_before_flame,
+        "TimedFuse gas canister must visibly billow Miasma before fuse expires"
+    );
+    assert!(
+        saw_flame_eruption,
+        "Spark Bolt must erupt into a strong flame wave inside the vented Miasma cloud"
     );
 }
 
