@@ -100,7 +100,7 @@ jobs:
           set -euo pipefail
           env CARGO_ENCODED_RUSTFLAGS='' cargo build --locked --release --target x86_64-unknown-linux-musl -p relay
           web=target/web-release
-          env CARGO_ENCODED_RUSTFLAGS='' TRUNK_SKIP_VERSION_CHECK=true NO_COLOR= \
+          env -u NO_COLOR CARGO_ENCODED_RUSTFLAGS='' TRUNK_SKIP_VERSION_CHECK=true \
             trunk build --release --cargo-profile web --dist "$web"
           find "$web" -type f -name '*.br' -delete
           find "$web" -type f \( -name '*.wasm' -o -name '*.js' -o -name '*.html' -o -name '*.css' \
