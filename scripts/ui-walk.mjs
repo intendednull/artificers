@@ -1733,8 +1733,8 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
     await mouseClick(center((await node('tab.craft.custom.0')).bounds));
     const gold = n => n.tooltip?.chips?.some(chip => chip.startsWith('Ultimate')) ?? false;
     const edits = [
-      { slot: 0, rune: 'abyssal_drill', name: 'Abyssal Drill', weight: '9', wait: 'Wait 3 turns', ultimate: true },
-      { slot: 6, rune: 'canister', name: 'Canister', weight: '1', wait: 'Ready every turn', ultimate: false },
+      { slot: 0, rune: 'abyssal_drill', label: 'Abyssal Drill', name: 'Abyssal Drill', weight: '9', wait: 'Wait 3 turns', ultimate: true },
+      { slot: 6, rune: 'canister', label: 'Canister', name: 'Canister', weight: '1', wait: 'Ready every turn', ultimate: false },
     ];
     for (const edit of edits) {
       const tab = 'tab.craft.spell.' + edit.slot;
@@ -1743,7 +1743,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
       await waitLive(s => s.nodes['btn.craft.clear_spell']?.label === 'Undo clear'
         && s.nodes['slot.craft.rune.0']?.label === '(empty)', 'empty rail after Clear spell', 8000);
       await mouseClick(center((await node('card.craft.rune.' + edit.rune)).bounds));
-      const { nodes } = await waitLive(s => s.nodes['slot.craft.rune.0']?.label === edit.rune,
+      const { nodes } = await waitLive(s => s.nodes['slot.craft.rune.0']?.label === edit.label,
         'placed ' + edit.rune, 8000);
       if (nodes[tab].label !== 'Spell ' + (edit.slot + 1) || gold(nodes[tab]) !== edit.ultimate
           || nodes['meter.craft.spell_budget']?.value !== edit.weight

@@ -494,7 +494,7 @@ impl UiModel {
                 button("Next book")
                     .tip("Switch the local book for comparison. Nothing is saved here."),
             );
-            format!("Use A in Book {} · Spell {}", dest.book + 1, dest.slot + 1)
+            format!("Use A in Codex {} · Spell {}", dest.book + 1, dest.slot + 1)
         } else {
             let available = self
                 .book_on_rail()
@@ -518,7 +518,7 @@ impl UiModel {
                     }),
             );
             format!(
-                "Use {} in Book {} · Spell {}",
+                "Use {} in Codex {} · Spell {}",
                 if t.pick == 0 { "A" } else { "B" },
                 self.forge.last_custom + 1,
                 self.forge.spell + 1
@@ -720,5 +720,35 @@ mod tests {
         m.update(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(2).unwrap()));
         assert_eq!(m.active_book(), draft);
         assert!(m.forge.dirty[2]);
+    }
+
+    #[test]
+    fn combo_use_copy_names_the_codex() {
+        let mut m = create();
+        m.update(UiAction::Click(ids::BTN_CRAFT_COMBOS.id()));
+        assert_eq!(
+            m.view().nodes[&ids::BTN_COMBO_USE.id()].label,
+            "Use A in Codex 1 · Spell 1"
+        );
+        m.update(UiAction::Click(ids::BTN_COMBO_B.id()));
+        assert_eq!(
+            m.view().nodes[&ids::BTN_COMBO_USE.id()].label,
+            "Use B in Codex 1 · Spell 1"
+        );
+        m.update(UiAction::Click(ids::BTN_COMBO_BACK.id()));
+
+        let mut shared = UiModel::new(Arc::new(Catalog::stub()), 0);
+        shared.update(UiAction::TrySpell(
+            "#spell=1.triple_cast.spark_bolt.on_impact.lobbed_bomb".into(),
+        ));
+        assert_eq!(
+            shared.view().nodes[&ids::BTN_COMBO_USE.id()].label,
+            "Use A in Codex 1 · Spell 1"
+        );
+        shared.update(UiAction::Click(ids::BTN_COMBO_MINE.id()));
+        assert_eq!(
+            shared.view().nodes[&ids::BTN_COMBO_USE.id()].label,
+            "Use A in Codex 2 · Spell 1"
+        );
     }
 }

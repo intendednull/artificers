@@ -44,6 +44,8 @@ pub struct ForgeState {
     /// A cancelled draft cannot change the active book or shortcut.
     on_entry: (BookSel, u8, u8),
     last_custom: u8,
+    /// The chosen book for a pending Save + Duel lobby, kept apart from the Hub loadout.
+    pub(super) duel_book: Option<Spellbook>,
 }
 
 impl ForgeState {
@@ -74,6 +76,7 @@ impl Default for ForgeState {
             dirty: [false; 3],
             on_entry: (BookSel::Custom(0), 0, 0),
             last_custom: 0,
+            duel_book: None,
         }
     }
 }
@@ -225,8 +228,15 @@ pub(super) fn cast_summary(t: &sim::Tables, rail: &[ModuleRef], targets: &[Optio
                     }
                 }
                 if let Some(mat) = r.material.and_then(|id| t.mat(id)) {
-                    shot.push_str(crate::keywords::material_display(&mat.name));
-                    shot.push(' ');
+                    let material = crate::keywords::material_display(&mat.name);
+                    // e.g. Acid + "Acid Geyser" must not become "Acid Acid Geyser".
+                    let already_prefixed = name.strip_prefix(material).is_some_and(|rest| {
+                        rest.chars().next().is_none_or(|c| !c.is_alphanumeric())
+                    });
+                    if !already_prefixed {
+                        shot.push_str(material);
+                        shot.push(' ');
+                    }
                 }
                 shot.push_str(&name);
                 if let Some(mat) = trail {
@@ -303,6 +313,7 @@ fn err_for(e: &SpellbookError) -> Option<(Option<u8>, ids::FixedId, String)> {
 
 impl UiModel {
     pub(super) fn open_forge(&mut self, back: Screen) -> Vec<UiEffect> {
+        let hub_selection = (self.forge.sel, self.forge.last_custom, self.forge.spell);
         // Lobby selections are authoritative. A player can pick another
         // book there without ever opening the editor. Match the complete
         // recipe (including Swift), not just a possibly duplicated label.
@@ -343,7 +354,13 @@ impl UiModel {
         self.forge.work = Some(self.books.clone());
         self.forge.staged_looks = Default::default();
         self.forge.dirty = [false; 3];
-        self.forge.on_entry = (self.forge.sel, self.forge.last_custom, self.forge.spell);
+        // A lobby edit is temporary for the room; returning to the Lab keeps
+        // the book that was equipped on the Hub.
+        self.forge.on_entry = if back == Screen::LobbyRoom {
+            hub_selection
+        } else {
+            (self.forge.sel, self.forge.last_custom, self.forge.spell)
+        };
         self.forge.slot = None;
         self.forge.undo_clear = None;
         self.forge.util_open = false;
@@ -638,10 +655,16 @@ impl UiModel {
                 }
                 "btn.craft.import" => self.open_import(DocKind::Spellbook),
                 "btn.craft.duel" if self.return_to == Screen::Title && self.room.is_none() => {
+                    let chosen = self.active_book();
+                    let hub_selection = self.forge.on_entry;
                     let mut effects = self.forge_save_back();
                     // A failed save selects its incomplete slot and stays in
                     // Spellcraft. Never open a room over the recovery dialog.
                     if self.screen == Screen::Title && self.modals.is_empty() {
+                        // The duel lobby equips the chosen book, but ordinary
+                        // rooms keep the Hub loadout that was equipped before.
+                        self.forge.duel_book = Some(chosen);
+                        (self.forge.sel, self.forge.last_custom, self.forge.spell) = hub_selection;
                         effects.extend(self.local_duel(super::Pending::CraftDuel));
                     }
                     return effects;
@@ -821,6 +844,7 @@ impl UiModel {
                 seat,
                 spellbook: chosen,
             }));
+            (self.forge.sel, self.forge.last_custom, self.forge.spell) = self.forge.on_entry;
         } else if matches!(self.return_to, Screen::Match { sandbox: true }) {
             out.extend(self.refresh_sandbox_book(self.lab_book().clone()));
         }
@@ -1036,7 +1060,7 @@ impl UiModel {
         for (s, target) in targets.iter().enumerate() {
             let r = rail.get(s);
             let mod_props = r.and_then(|r| self.cat.tables.modules.get(usize::from(r.module)));
-            let label = mod_props.map_or("(empty)".to_owned(), |m| m.id.clone());
+            let label = mod_props.map_or("(empty)".to_owned(), |m| crate::human_id(&m.id));
             let mat = r
                 .and_then(|r| r.material)
                 .and_then(|m| self.cat.tables.mat(m))
@@ -1065,8 +1089,15 @@ impl UiModel {
             v.named(
                 ids::FILTER_CRAFT_CATEGORY,
                 name,
-                UiNode::new(Role::Tab, if *name == "ultimate" { "Apex" } else { *name })
-                    .sel(usize::from(f.filter) == i),
+                UiNode::new(
+                    Role::Tab,
+                    if *name == "ultimate" {
+                        "Apex".to_owned()
+                    } else {
+                        crate::human_id(name)
+                    },
+                )
+                .sel(usize::from(f.filter) == i),
             );
         }
         let show_fans = FILTERS.get(usize::from(f.filter)) == Some(&"fork");
@@ -1084,7 +1115,7 @@ impl UiModel {
             if !cat_ok {
                 continue;
             }
-            let mut card = UiNode::new(Role::Card, m.id.clone())
+            let mut card = UiNode::new(Role::Card, crate::human_id(&m.id))
                 .on(!full)
                 .val(m.pts.to_string());
             if show_fans && let Some(fan) = fan_label(m) {
@@ -1174,7 +1205,13 @@ impl UiModel {
                 } else {
                     "Save & Back"
                 },
-            ),
+            )
+            .on(errs.is_empty())
+            .tip(if errs.is_empty() {
+                "Save changes to your spellbook and go back."
+            } else {
+                "Finish each spell before saving."
+            }),
         );
     }
 }
@@ -1284,6 +1321,76 @@ mod tests {
     }
 
     #[test]
+    fn cast_summary_does_not_repeat_a_material_already_in_the_rune_name() {
+        let mut cat = Catalog::stub();
+        let t = Arc::make_mut(&mut cat.tables);
+        let acid = sim::MatId(
+            t.materials
+                .iter()
+                .position(|m| m.name == "Acid")
+                .unwrap()
+                .try_into()
+                .unwrap(),
+        );
+        let lava = sim::MatId(
+            t.materials
+                .iter()
+                .position(|m| m.name == "Lava")
+                .unwrap()
+                .try_into()
+                .unwrap(),
+        );
+        let idx = t
+            .modules
+            .iter()
+            .position(|m| m.id == "lobbed_bomb")
+            .unwrap();
+        t.modules[idx].id = "acid_geyser".into();
+        let tables: &sim::Tables = t;
+        let describe = |mat| {
+            let rail = vec![sim::ModuleRef {
+                module: idx as u8,
+                material: Some(mat),
+            }];
+            super::cast_summary(tables, &rail, &sim::rune_targets(tables, &rail))
+        };
+        assert_eq!(describe(acid), "Cast Acid Geyser");
+        assert_eq!(describe(lava), "Cast Lava Acid Geyser");
+    }
+
+    #[test]
+    fn rune_labels_and_filter_tabs_are_title_case() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
+        m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        let view = m.view();
+        for (key, label) in [
+            ("all", "All"),
+            ("delivery", "Delivery"),
+            ("trigger", "Trigger"),
+            ("modifier", "Modifier"),
+            ("ultimate", "Apex"),
+            ("fork", "Fork"),
+        ] {
+            assert_eq!(
+                view.nodes[&ids::FILTER_CRAFT_CATEGORY.named(key).unwrap()].label,
+                label
+            );
+        }
+        assert_eq!(
+            view.nodes[&ids::CARD_CRAFT_RUNE.named("spark_bolt").unwrap()].label,
+            "Spark Bolt"
+        );
+        assert_eq!(
+            view.nodes[&ids::CARD_CRAFT_RUNE.named("lobbed_bomb").unwrap()].label,
+            "Lobbed Bomb"
+        );
+        assert_eq!(
+            view.nodes[&ids::SLOT_CRAFT_RUNE.at(0).unwrap()].label,
+            "Spark Bolt"
+        );
+    }
+
+    #[test]
     fn taps_fit_modifiers_and_connect_shots_but_drag_is_literal() {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
         m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
@@ -1301,7 +1408,7 @@ mod tests {
         m.update(UiAction::Click(card("bouncy")));
         let view = m.view();
         assert!(!view.nodes.contains_key(&bad));
-        for (i, name) in ["spark_bolt", "on_impact", "bouncy", "lobbed_bomb"]
+        for (i, name) in ["Spark Bolt", "On Impact", "Bouncy", "Lobbed Bomb"]
             .iter()
             .enumerate()
         {
@@ -1313,7 +1420,7 @@ mod tests {
             "Cast Spark Bolt. On impact, cast Bouncy Lobbed Bomb"
         );
         m.forge_drag(&card("bouncy"), &slot(4));
-        assert_eq!(m.view().nodes[&slot(4)].label, "bouncy");
+        assert_eq!(m.view().nodes[&slot(4)].label, "Bouncy");
         assert!(!m.view().nodes.contains_key(&bad));
         assert_eq!(m.view().nodes[&slot(4)].value.as_deref(), Some("Idle"));
         assert_eq!(
@@ -1540,8 +1647,18 @@ mod tests {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
         m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         let duel = ids::BTN_CRAFT_DUEL.id();
+        let save_back = ids::BTN_CRAFT_SAVE_BACK.id();
         m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
         assert!(!m.view().nodes[&duel].enabled);
+        assert!(!m.view().nodes[&save_back].enabled);
+        assert!(
+            m.view().nodes[&save_back]
+                .tooltip
+                .as_ref()
+                .is_some_and(|tip| tip.summary.contains("Finish"))
+        );
+        assert!(m.update(UiAction::Click(save_back.clone())).is_empty());
+        assert_eq!(m.screen(), Screen::Spellcraft);
         assert!(m.update(UiAction::Click(duel.clone())).is_empty());
         m.update(UiAction::Click(ids::TAB_CRAFT_PRESET.at(1).unwrap()));
         let out = m.update(UiAction::Click(duel.clone()));

@@ -194,7 +194,9 @@ impl UiModel {
 
     /// Adds the Post-Match Cast Log panel and Watch / Export Replay buttons to `Modal::PostMatch`.
     pub(super) fn view_post_match_replay(&self, v: &mut View) {
-        let log_text = format_cast_log_panel(&self.replay.post_cast_log, CastLogFilter::All, 12);
+        // The panel scrolls, so show the whole log rather than hiding early casts/highlights.
+        let log_text =
+            format_cast_log_panel(&self.replay.post_cast_log, CastLogFilter::All, usize::MAX);
         let count = self.replay.post_cast_log.len();
         v.put(
             ids::PANEL_POST_CAST_LOG,
@@ -565,6 +567,33 @@ mod tests {
             "early highlight must never be evicted by ordinary lines"
         );
         assert!(log[0].is_highlight());
+    }
+
+    #[test]
+    fn post_match_cast_log_shows_every_entry_including_early_highlights() {
+        let entries: Vec<CastLogEntry> = std::iter::once(sample_entry(60, 0, true, 1, 3))
+            .chain((1..16u32).map(|i| sample_entry(60 + i * 30, 1, false, 0, 1)))
+            .collect();
+        let facts = PostMatchFacts {
+            outcome: Some(sim::Outcome::Win(sim::TeamId(0))),
+            rows: vec![],
+            highlight: None,
+            cast_log: entries.clone(),
+            has_replay: false,
+        };
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 42);
+        m.screen = Screen::Match { sandbox: false };
+        let _ = m.update(UiAction::MatchOver(Box::new(facts)));
+        let view = m.view();
+        let text = view.nodes[&ids::PANEL_POST_CAST_LOG.id()]
+            .value
+            .as_deref()
+            .expect("cast log panel text");
+        assert_eq!(text.lines().count(), entries.len());
+        assert!(
+            text.lines().next().unwrap().contains("Cataclysm"),
+            "earliest highlight must not be hidden: {text}"
+        );
     }
 
     #[test]

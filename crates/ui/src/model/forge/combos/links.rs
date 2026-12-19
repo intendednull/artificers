@@ -127,7 +127,7 @@ impl Trial {
         *book.slot_mut(preview_slot)?.0 = spells[0].clone();
         let display = Combo {
             title: format!(
-                "Book {} · Spell {}",
+                "Codex {} · Spell {}",
                 destination.book + 1,
                 destination.slot + 1
             ),
@@ -381,7 +381,7 @@ mod tests {
         click(&mut m, ids::BTN_COMBO_PREV);
         assert_eq!(
             m.view().nodes[&ids::READOUT_COMBO_RULE.id()].label,
-            "Book 2 · Spell 7"
+            "Codex 2 · Spell 7"
         );
         let shared = decode(&m.cat.tables, LINK).unwrap();
         click(&mut m, ids::BTN_COMBO_B);

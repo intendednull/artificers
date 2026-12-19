@@ -854,12 +854,12 @@ mod tests {
             let snap = c.shell.snapshot_arc();
             assert_eq!(
                 snap.nodes.get(&next_slot_id).map(|n| n.label.as_str()),
-                Some("spark_bolt"),
+                Some("Spark Bolt"),
                 "short tap (< 350 ms) must still fire UiAction::Click"
             );
             assert_eq!(
                 snap.nodes[&ui::ids::SLOT_CRAFT_RUNE.at(0).unwrap()].label,
-                "bouncy"
+                "Bouncy"
             );
             // Restore clean default core state for any other tests in the process.
             *c = core::Core::new();
