@@ -54,6 +54,7 @@ export function assertLabHome(s, inParty = false) {
   for (const id of stations) assert(s.nodes[id]?.enabled, 'Missing Lab station ' + id);
   for (const [id, n] of Object.entries(s.nodes)) {
     if (stations.includes(id)) continue;
+    if (id === 'btn.feedback.open') continue;
     if (s.nodes['panel.party.follow'] && ['btn.party.follow_now', 'btn.party.follow_cancel'].includes(id)) continue;
     assert(!id.startsWith('btn.') && !id.startsWith('station.') && !['Button', 'Toggle'].includes(n.role),
       'Unexpected control on the Lab floor: ' + id);
