@@ -73,7 +73,7 @@ use serde::{Deserialize, Serialize};
 /// Bumped on **any** change to simulation behaviour (tech §2.2 rule 9).
 ///
 /// Peers and replays with a different `sim_id` cannot play together.
-pub const SIM_VERSION: u32 = 21;
+pub const SIM_VERSION: u32 = 22;
 
 /// Pixels a grounded artificer walks per [`SimEvent::Footstep`].
 pub const FOOTSTEP_PX: u16 = 6;
