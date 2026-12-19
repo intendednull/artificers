@@ -762,8 +762,16 @@ pub fn build(
                 }
                 if let Some(m) = &modal {
                     modal_layer(frame, ctx, snap, m);
+                    let custom_without_header = m == &ui::ids::MODAL_WELCOME.id()
+                        || (compact && m == &ui::ids::MODAL_ANVIL.id())
+                        || m == &ui::ids::MODAL_CANVAS_SIZE.id()
+                        || m == &ui::ids::MODAL_CANVAS_REPLACE.id()
+                        || m == &ui::ids::MODAL_CANVAS_LIBRARY.id();
+                    if custom_without_header {
+                        hideout::top_feedback_pill(frame, ctx, snap, true);
+                    }
                 } else {
-                    hideout::top_feedback_pill(frame, ctx, snap);
+                    hideout::top_feedback_pill(frame, ctx, snap, false);
                 }
                 // Toasts float above everything.
                 let toasts: Vec<_> = snap

@@ -377,17 +377,18 @@ pub(super) fn feedback_button(row: &mut ChildSpawnerCommands, ctx: &BuildCtx, sn
     });
 }
 
-/// Persistent top-edge Feedback pill visible across screens when no modal header shows it.
+/// Persistent top-edge Feedback pill visible across screens and custom modals without a header button.
 pub(super) fn top_feedback_pill(
     frame: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
     snap: &UiSnapshot,
+    above_modal: bool,
 ) {
     if !snap.nodes.contains_key(&BTN_FEEDBACK_OPEN.id()) {
         return;
     }
     let compact = ctx.compact();
-    let is_hud = snap.active_screen.as_str() == "screen.match_hud";
+    let is_hud = !above_modal && snap.active_screen.as_str() == "screen.match_hud";
     let t = ctx.theme;
     let w = if compact { 68. } else { 96. };
     let h = if compact { 20. } else { 24. };
@@ -426,8 +427,12 @@ pub(super) fn top_feedback_pill(
             BorderColor::all(t.brass),
             Hit::Node(BTN_FEEDBACK_OPEN.id()),
             QaTag(BTN_FEEDBACK_OPEN.id()),
-            LAYER_SCREEN,
-            ZIndex(45),
+            if above_modal {
+                LAYER_MODAL
+            } else {
+                LAYER_SCREEN
+            },
+            ZIndex(if above_modal { 60 } else { 45 }),
         ))
         .with_children(|btn| {
             btn.spawn((
