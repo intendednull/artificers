@@ -445,7 +445,18 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     url.searchParams.set('party_visible_idle_ms', '4000');
     const visitor = await openPage('visitor', url.href, { displayName:'Visitor' });
     await visitPrivateRoom(visitor, seat1, seat2);
+    // Keep seat2's 300s visible-idle timer fresh on slow software-rendered hosts where the
+    // visitor privacy and idle checks can take several minutes before the launch/follow stage.
+    let nudge = 0;
+    const keepVisible = async (p) => {
+      nudge = (nudge + 1) % 2;
+      const x = nudge ? 24 : 12;
+      const y = nudge ? 18 : 12;
+      await send('Input.dispatchMouseEvent', { type:'mouseMoved', x, y, buttons:0 }, p.sid);
+    };
+    await keepVisible(seat2);
     await visibleIdle(visitor, seat1, partyCode);
+    await keepVisible(seat2);
     await namedInvite(visitor, seat1, partyCode);
 
     // 5. Launch Match Together (Quick Duel in a 2-seat party launches Relay room & broadcasts SetRoom)!
