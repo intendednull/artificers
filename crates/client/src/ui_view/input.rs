@@ -469,6 +469,57 @@ fn maybe_share_room_link(c: &core::Core) {
     }
 }
 
+#[derive(Default)]
+struct ModifierState {
+    ctrl_left: bool,
+    ctrl_right: bool,
+    alt_left: bool,
+    alt_right: bool,
+    meta_left: bool,
+    meta_right: bool,
+    shift_left: bool,
+    shift_right: bool,
+}
+
+impl ModifierState {
+    fn sync(&mut self, keys: &ButtonInput<KeyCode>) {
+        self.ctrl_left = keys.pressed(KeyCode::ControlLeft);
+        self.ctrl_right = keys.pressed(KeyCode::ControlRight);
+        self.alt_left = keys.pressed(KeyCode::AltLeft);
+        self.alt_right = keys.pressed(KeyCode::AltRight);
+        self.meta_left = keys.pressed(KeyCode::SuperLeft);
+        self.meta_right = keys.pressed(KeyCode::SuperRight);
+        self.shift_left = keys.pressed(KeyCode::ShiftLeft);
+        self.shift_right = keys.pressed(KeyCode::ShiftRight);
+    }
+
+    fn observe(&mut self, key_code: KeyCode, state: ButtonState) {
+        let down = state == ButtonState::Pressed;
+        match key_code {
+            KeyCode::ControlLeft => self.ctrl_left = down,
+            KeyCode::ControlRight => self.ctrl_right = down,
+            KeyCode::AltLeft => self.alt_left = down,
+            KeyCode::AltRight => self.alt_right = down,
+            KeyCode::SuperLeft => self.meta_left = down,
+            KeyCode::SuperRight => self.meta_right = down,
+            KeyCode::ShiftLeft => self.shift_left = down,
+            KeyCode::ShiftRight => self.shift_right = down,
+            _ => {}
+        }
+    }
+
+    fn any(&self) -> bool {
+        self.ctrl_left
+            || self.ctrl_right
+            || self.alt_left
+            || self.alt_right
+            || self.meta_left
+            || self.meta_right
+            || self.shift_left
+            || self.shift_right
+    }
+}
+
 /// Per-frame local state for [`pointer_and_keys`] (bundled to stay well under Bevy's 16-param limit).
 #[derive(Default)]
 pub struct InputLocals {
@@ -478,6 +529,7 @@ pub struct InputLocals {
     hovered: Option<QaId>,
     editor_guard: EditorCanvasGuard,
     map_wheel: f32,
+    mods: ModifierState,
 }
 
 /// Optional world/time/scroll context bundled for [`pointer_and_keys`] to stay well under Bevy's
@@ -523,6 +575,7 @@ pub fn pointer_and_keys(
         hovered,
         editor_guard,
         map_wheel,
+        mods,
     } = &mut *locals;
     pointer.begin_frame();
     gate.feedback_captured = false;
@@ -1347,6 +1400,9 @@ pub fn pointer_and_keys(
 
         // --- Keyboard.
         for ev in kb.read() {
+            // Track modifier transitions in exact event order so sub-frame chords
+            // (e.g. Ctrl+F8 pressed and released within one frame) never look bare.
+            mods.observe(ev.key_code, ev.state);
             if kb_bar_open {
                 continue;
             }
@@ -1461,10 +1517,9 @@ pub fn pointer_and_keys(
                 continue;
             }
             if ev.key_code == KeyCode::F8 {
+                let any_mod = mod_cmd || alt || shift || mods.any();
                 if !ev.repeat
-                    && !mod_cmd
-                    && !alt
-                    && !shift
+                    && !any_mod
                     && !press.live_stroke
                     && !pointer.mouse.left_pressed
                     && !pointer.touch_active()
@@ -1708,6 +1763,7 @@ pub fn pointer_and_keys(
                 c.focus = None;
             }
         }
+        mods.sync(&keys);
 
         let world = matches!(&under, Some((_, Hit::Node(id))) if id.as_str() == "canvas.hud.world");
         let sandbox_paint_active = in_sandbox
@@ -2210,5 +2266,98 @@ mod tests {
         assert_eq!(clamp_scroll_y(0.0, -160.0, 1.0, screen_scroll), 160.0);
         assert_eq!(clamp_scroll_y(300.0, -500.0, 1.0, screen_scroll), 420.0);
         assert_eq!(clamp_scroll_y(50.0, 200.0, 1.0, screen_scroll), 0.0);
+    }
+
+    #[test]
+    fn modifier_stream_blocks_subframe_f8_chords_and_allows_bare_f8() {
+        let eval_seq = |events: &[(KeyCode, ButtonState)], held: &[KeyCode]| -> Vec<bool> {
+            let mut keys = ButtonInput::<KeyCode>::default();
+            for &k in held {
+                keys.press(k);
+            }
+            let mut mods = ModifierState::default();
+            mods.sync(&keys);
+            let mut allowed = Vec::new();
+            for &(code, state) in events {
+                mods.observe(code, state);
+                if state == ButtonState::Pressed && code == KeyCode::F8 {
+                    let any_mod = keys.pressed(KeyCode::ControlLeft)
+                        || keys.pressed(KeyCode::ControlRight)
+                        || keys.pressed(KeyCode::AltLeft)
+                        || keys.pressed(KeyCode::AltRight)
+                        || keys.pressed(KeyCode::SuperLeft)
+                        || keys.pressed(KeyCode::SuperRight)
+                        || keys.pressed(KeyCode::ShiftLeft)
+                        || keys.pressed(KeyCode::ShiftRight)
+                        || mods.any();
+                    allowed.push(!any_mod);
+                }
+            }
+            mods.sync(&keys);
+            assert_eq!(mods.any(), !held.is_empty());
+            allowed
+        };
+
+        // Same-frame press + release chords (e.g. CDP keyPress("Ctrl+F8") or fast tap).
+        for m in [
+            KeyCode::ControlLeft,
+            KeyCode::ControlRight,
+            KeyCode::SuperLeft,
+            KeyCode::SuperRight,
+            KeyCode::AltLeft,
+            KeyCode::AltRight,
+            KeyCode::ShiftLeft,
+            KeyCode::ShiftRight,
+        ] {
+            let got = eval_seq(
+                &[
+                    (m, ButtonState::Pressed),
+                    (KeyCode::F8, ButtonState::Pressed),
+                    (KeyCode::F8, ButtonState::Released),
+                    (m, ButtonState::Released),
+                ],
+                &[],
+            );
+            assert_eq!(
+                got,
+                vec![false],
+                "modifier {m:?} + F8 must not open feedback"
+            );
+        }
+
+        // Cross-frame held Ctrl + F8.
+        assert_eq!(
+            eval_seq(
+                &[(KeyCode::F8, ButtonState::Pressed)],
+                &[KeyCode::ControlLeft]
+            ),
+            vec![false]
+        );
+
+        // Ctrl tapped and released BEFORE bare F8 in the same frame -> allowed.
+        assert_eq!(
+            eval_seq(
+                &[
+                    (KeyCode::ControlLeft, ButtonState::Pressed),
+                    (KeyCode::ControlLeft, ButtonState::Released),
+                    (KeyCode::F8, ButtonState::Pressed),
+                    (KeyCode::F8, ButtonState::Released),
+                ],
+                &[],
+            ),
+            vec![true]
+        );
+
+        // Bare F8 -> allowed.
+        assert_eq!(
+            eval_seq(
+                &[
+                    (KeyCode::F8, ButtonState::Pressed),
+                    (KeyCode::F8, ButtonState::Released),
+                ],
+                &[],
+            ),
+            vec![true]
+        );
     }
 }

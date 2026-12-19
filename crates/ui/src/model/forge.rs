@@ -906,13 +906,29 @@ impl UiModel {
     pub(super) fn forge_errors(&self, v: &mut View) {
         let book = self.active_book();
         if let Err(errs) = sim::validate_spellbook(&self.cat.tables, &book) {
+            let mut showed_any = false;
             for e in &errs {
                 let Some((w, id, msg)) = self.visible_error(&book, e) else {
                     continue;
                 };
                 if (w.is_none() || w == Some(self.forge.spell)) && !v.nodes.contains_key(&id.id()) {
                     v.error(id, &msg);
+                    showed_any = true;
                 }
+            }
+            // Even when browsing a valid spell tab, surface the first blocking error from another
+            // slot so the player sees why Save & Back / Save + Duel / Export are disabled.
+            if !showed_any
+                && let Some((w, id, msg)) = errs.iter().find_map(|e| self.visible_error(&book, e))
+                && !v.nodes.contains_key(&id.id())
+            {
+                let msg = match w {
+                    Some(slot) if !msg.starts_with(&spell_label(slot)) => {
+                        format!("{}: {msg}", spell_label(slot))
+                    }
+                    _ => msg,
+                };
+                v.error(id, &msg);
             }
         }
     }
@@ -1181,15 +1197,39 @@ impl UiModel {
             ids::BTN_CRAFT_TESTBOX_RESET,
             UiNode::new(Role::Button, "Reset Testbox"),
         );
+        let block_reason = (!errs.is_empty()).then(|| {
+            errs.iter()
+                .find_map(|e| {
+                    let (w, _, msg) = self.visible_error(&book, e)?;
+                    Some(match w {
+                        Some(slot) if !msg.starts_with(&spell_label(slot)) => {
+                            format!("{}: {msg}", spell_label(slot))
+                        }
+                        _ => msg,
+                    })
+                })
+                .unwrap_or_else(|| "Fill empty slot(s) or fix errors.".to_owned())
+        });
         v.put(
             ids::BTN_CRAFT_EXPORT,
-            UiNode::new(Role::Button, "Export").on(errs.is_empty()),
+            UiNode::new(Role::Button, "Export")
+                .on(errs.is_empty())
+                .tip(match &block_reason {
+                    Some(msg) => format!("Finish before exporting: {msg}"),
+                    None => "Export this spellbook as a share code.".to_owned(),
+                }),
         );
         v.put(ids::BTN_CRAFT_IMPORT, UiNode::new(Role::Button, "Import"));
         if self.return_to == Screen::Title && self.room.is_none() {
-            v.put(ids::BTN_CRAFT_DUEL,
-                UiNode::new(Role::Button,"Save + Duel").on(errs.is_empty())
-                    .tip(if errs.is_empty() {"Save and equip this book for a local duel against a bot. Choose a map before starting."}else{"Finish each spell before starting a duel."}));
+            v.put(
+                ids::BTN_CRAFT_DUEL,
+                UiNode::new(Role::Button, "Save + Duel")
+                    .on(errs.is_empty())
+                    .tip(match &block_reason {
+                        Some(msg) => format!("Finish before starting a duel: {msg}"),
+                        None => "Save and equip this book for a local duel against a bot. Choose a map before starting.".to_owned(),
+                    }),
+            );
         }
         v.put(
             ids::BTN_CRAFT_CANCEL,
@@ -1207,10 +1247,9 @@ impl UiModel {
                 },
             )
             .on(errs.is_empty())
-            .tip(if errs.is_empty() {
-                "Save changes to your spellbook and go back."
-            } else {
-                "Finish each spell before saving."
+            .tip(match &block_reason {
+                Some(msg) => format!("Finish before saving: {msg}"),
+                None => "Save changes to your spellbook and go back.".to_owned(),
             }),
         );
     }
@@ -1741,6 +1780,43 @@ mod tests {
         assert!(
             !s.nodes
                 .contains_key(&ids::ERR_IMPORT_INVALID_SPELLBOOK.id())
+        );
+    }
+
+    #[test]
+    fn disabled_save_and_duel_explain_first_blocking_error_across_tabs() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
+        m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        // Clear Spell 1 so the spellbook cannot be saved, exported, or duelled.
+        m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
+        // Switch to a valid Spell 2 tab: buttons remain disabled AND still explain why!
+        m.update(UiAction::Click(ids::TAB_CRAFT_SPELL.at(1).unwrap()));
+        let s = m.view();
+        for id in [
+            ids::BTN_CRAFT_SAVE_BACK.id(),
+            ids::BTN_CRAFT_DUEL.id(),
+            ids::BTN_CRAFT_EXPORT.id(),
+        ] {
+            let node = &s.nodes[&id];
+            assert!(
+                !node.enabled,
+                "{id} must be disabled while Spell 1 is empty"
+            );
+            let tip = node
+                .tooltip
+                .as_ref()
+                .unwrap_or_else(|| panic!("missing disabled tooltip on {id}"));
+            assert!(
+                tip.summary.contains("Spell 1 needs a shot"),
+                "expected blocking error reason in {id} tooltip, got: {:?}",
+                tip.summary
+            );
+        }
+        let err = &s.nodes[&ids::ERR_CRAFT_MISSING_DELIVERY.id()];
+        assert!(
+            err.label.contains("Spell 1 needs a shot"),
+            "expected inline error for Spell 1 while viewing Spell 2, got: {:?}",
+            err.label
         );
     }
 }
