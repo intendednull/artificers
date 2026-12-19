@@ -6,12 +6,149 @@ use sim::tables::{
     StatusKind,
 };
 use sim::{
-    ArtificerView, Calamity, CellFlags, MatId, ModuleRef, Phase, Px, Sim, Spellbook, Tables,
+    ArtificerView, Calamity, CellFlags, GAS_DENS_MAX, GasSnapshot, MatId, ModuleRef, Phase, Px,
+    Sim, Spellbook, Tables,
 };
 
 use crate::MatchInfo;
 use crate::aim::ShotParams;
 use crate::world::{self, Danger, blocks, dist, feet, mat_at, top_left};
+
+// Gas fluid hazard & synergy thresholds (mirroring `crates/sim/src/sim/gas.rs`).
+pub(crate) const GAS_DENSE_MIASMA: u16 = 300;
+pub(crate) const GAS_BRINE_CONDUCT: u16 = 350;
+pub(crate) const GAS_DENSE_BRINE: u16 = 1_100;
+pub(crate) const GAS_DENSE_FLAME: u16 = 1_400;
+/// Maximum gas-cloud scan radius (world px) around an enemy for tactical combos.
+const GAS_COMBO_RADIUS_PX: i32 = 40;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct GasSample {
+    pub miasma: u16,
+    pub brine: u16,
+    pub flame: u16,
+}
+
+#[inline]
+fn gas_idx(snap: &GasSnapshot, world_size: (u16, u16), wx: i32, wy: i32) -> Option<usize> {
+    let (ww, wh) = world_size;
+    if snap.w == 0 || snap.h == 0 || ww == 0 || wh == 0 {
+        return None;
+    }
+    let gw = i32::from(snap.w);
+    let gh = i32::from(snap.h);
+    let gx = (wx * gw / i32::from(ww)).clamp(0, gw - 1) as usize;
+    let gy = (wy * gh / i32::from(wh)).clamp(0, gh - 1) as usize;
+    let idx = gy * (gw as usize) + gx;
+    (idx < snap.miasma.len() && idx < snap.brine.len() && idx < snap.flame.len()).then_some(idx)
+}
+
+#[inline]
+fn gas_cell_world_center(gx: usize, gy: usize, snap: &GasSnapshot, world_size: (u16, u16)) -> Px {
+    let (ww, wh) = world_size;
+    let gw = i32::from(snap.w.max(1));
+    let gh = i32::from(snap.h.max(1));
+    let ww_i = i32::from(ww.max(1));
+    let wh_i = i32::from(wh.max(1));
+    Px {
+        x: ((gx as i32 * 2 + 1) * ww_i / (gw * 2)).clamp(0, ww_i - 1),
+        y: ((gy as i32 * 2 + 1) * wh_i / (gh * 2)).clamp(0, wh_i - 1),
+    }
+}
+
+/// Samples peak `miasma`/`brine`/`flame` across an artificer's head, centre, and feet
+/// (mirroring `Sim::step_gas`).
+pub(crate) fn gas_at_artificer(
+    snap: &GasSnapshot,
+    world_size: (u16, u16),
+    w: &ArtificerView,
+) -> GasSample {
+    let (_, py) = top_left(w);
+    let feet_y = (py + world::H - 1).min(i32::from(world_size.1).saturating_sub(1));
+    let mut out = GasSample::default();
+    for wy in [py, w.pos.y, feet_y] {
+        if let Some(i) = gas_idx(snap, world_size, w.pos.x, wy) {
+            out.miasma = out.miasma.max(snap.miasma[i].min(GAS_DENS_MAX));
+            out.brine = out.brine.max(snap.brine[i].min(GAS_DENS_MAX));
+            out.flame = out.flame.max(snap.flame[i].min(GAS_DENS_MAX));
+        }
+    }
+    out
+}
+
+/// Returns `true` when `w` is standing in dense damaging `Flame` or `Brine` gas.
+pub(crate) fn dense_gas_hazard_at(sim: &Sim, w: &ArtificerView) -> bool {
+    let Some(snap) = sim.gas_snapshot() else {
+        return false;
+    };
+    let gs = gas_at_artificer(&snap, sim.size(), w);
+    gs.flame >= GAS_DENSE_FLAME || gs.brine >= GAS_DENSE_BRINE
+}
+
+/// Finds `(peak_density, nearest_world_px)` for cells in `field` at or above `threshold`
+/// whose world centre lies within `radius_px` of `pos`. Bounded O(1) coarse-grid window.
+fn gas_cloud_near(
+    snap: &GasSnapshot,
+    world_size: (u16, u16),
+    pos: Px,
+    radius_px: i32,
+    field: &[u16],
+    threshold: u16,
+) -> Option<(u16, Px)> {
+    let (ww, wh) = world_size;
+    if snap.w == 0 || snap.h == 0 || ww == 0 || wh == 0 {
+        return None;
+    }
+    let gw = i32::from(snap.w);
+    let gh = i32::from(snap.h);
+    let expected = (gw as usize) * (gh as usize);
+    if field.len() < expected {
+        return None;
+    }
+    let gx0 = ((pos.x - radius_px) * gw / i32::from(ww)).clamp(0, gw - 1) as usize;
+    let gx1 = ((pos.x + radius_px) * gw / i32::from(ww)).clamp(0, gw - 1) as usize;
+    let gy0 = ((pos.y - radius_px) * gh / i32::from(wh)).clamp(0, gh - 1) as usize;
+    let gy1 = ((pos.y + radius_px) * gh / i32::from(wh)).clamp(0, gh - 1) as usize;
+    let mut peak = 0u16;
+    let mut best: Option<(i32, Px)> = None;
+    for gy in gy0..=gy1 {
+        let row = gy * (gw as usize);
+        for gx in gx0..=gx1 {
+            let d_val = field[row + gx].min(GAS_DENS_MAX);
+            if d_val < threshold {
+                continue;
+            }
+            let pt = gas_cell_world_center(gx, gy, snap, world_size);
+            let d = dist(pt.x - pos.x, pt.y - pos.y);
+            if d > radius_px {
+                continue;
+            }
+            peak = peak.max(d_val);
+            if best.is_none_or(|(bd, _)| d < bd) {
+                best = Some((d, pt));
+            }
+        }
+    }
+    best.map(|(_, pt)| (peak, pt))
+}
+
+/// Returns `true` if a `lightning_arc` ray passes through or ends in a conductive `Brine` cell
+/// within `115 px` of `foe_pos` (mirroring `Sim::gas_on_arc`).
+fn arc_touches_brine_near_foe(
+    snap: &GasSnapshot,
+    world_size: (u16, u16),
+    path: &[Px],
+    end: Px,
+    foe_pos: Px,
+) -> bool {
+    let touches = |p: Px| -> bool {
+        if dist(p.x - foe_pos.x, p.y - foe_pos.y) > 115 {
+            return false;
+        }
+        gas_idx(snap, world_size, p.x, p.y).is_some_and(|i| snap.brine[i] >= GAS_BRINE_CONDUCT)
+    };
+    touches(end) || path.iter().step_by(4).copied().any(touches)
+}
 
 // Bitflags for precomputed material roles (derived from `Tables`, zero hardcoded IDs).
 const R_FLAMMABLE_SOLID: u32 = 1 << 0;
@@ -802,6 +939,8 @@ pub(crate) struct EnemyIntel {
     pub brimstone: Option<(i32, Px)>,
     pub slime: Option<(i32, Px)>,
     pub conductive_near: Option<Px>,
+    pub miasma_cloud: Option<(u16, Px)>,
+    pub brine_cloud: Option<(u16, Px)>,
 }
 
 /// Precomputed battlefield intel for one planning position.
@@ -810,6 +949,7 @@ pub(crate) struct TacticalIntel {
     pub roles: MaterialRoles,
     pub book_caps: BookCapabilities,
     pub enemies: Vec<EnemyIntel>,
+    pub gas: Option<GasSnapshot>,
 }
 
 fn update_cluster(slot: &mut Option<(i32, Px)>, best_d: &mut i32, p: Px, ref_p: Px) {
@@ -829,7 +969,12 @@ fn update_cluster(slot: &mut Option<(i32, Px)>, best_d: &mut i32, p: Px, ref_p: 
     }
 }
 
-pub(crate) fn analyze_enemy(sim: &Sim, roles: &MaterialRoles, w: &ArtificerView) -> EnemyIntel {
+pub(crate) fn analyze_enemy(
+    sim: &Sim,
+    roles: &MaterialRoles,
+    gas: Option<&GasSnapshot>,
+    w: &ArtificerView,
+) -> EnemyIntel {
     let footing = analyze_footing(sim, roles, w);
     let ledge_left = ledge_hazard(sim, roles, w, -1);
     let ledge_right = ledge_hazard(sim, roles, w, 1);
@@ -897,6 +1042,31 @@ pub(crate) fn analyze_enemy(sim: &Sim, roles: &MaterialRoles, w: &ArtificerView)
         dy += 3;
     }
 
+    let (miasma_cloud, brine_cloud) = match gas {
+        Some(snap) => {
+            let sz = sim.size();
+            (
+                gas_cloud_near(
+                    snap,
+                    sz,
+                    w.pos,
+                    GAS_COMBO_RADIUS_PX,
+                    &snap.miasma,
+                    GAS_DENSE_MIASMA,
+                ),
+                gas_cloud_near(
+                    snap,
+                    sz,
+                    w.pos,
+                    GAS_COMBO_RADIUS_PX,
+                    &snap.brine,
+                    GAS_BRINE_CONDUCT,
+                ),
+            )
+        }
+        None => (None, None),
+    };
+
     EnemyIntel {
         view: *w,
         footing,
@@ -912,6 +1082,8 @@ pub(crate) fn analyze_enemy(sim: &Sim, roles: &MaterialRoles, w: &ArtificerView)
         brimstone,
         slime,
         conductive_near,
+        miasma_cloud,
+        brine_cloud,
     }
 }
 
@@ -927,11 +1099,16 @@ pub(crate) fn build_intel(
         .and_then(|s| info.book(s))
         .unwrap_or(&sim.tables().default_spellbook);
     let book_caps = BookCapabilities::of_book(sim.tables(), &roles, book);
-    let enemies = foes.iter().map(|w| analyze_enemy(sim, &roles, w)).collect();
+    let gas = sim.gas_snapshot();
+    let enemies = foes
+        .iter()
+        .map(|w| analyze_enemy(sim, &roles, gas.as_ref(), w))
+        .collect();
     TacticalIntel {
         roles,
         book_caps,
         enemies,
+        gas,
     }
 }
 
@@ -1059,6 +1236,9 @@ pub(crate) fn self_in_urgent_danger(
     me: &ArtificerView,
 ) -> bool {
     if matches!(world::danger(sim, me), Some(Danger::Hot { .. })) {
+        return true;
+    }
+    if dense_gas_hazard_at(sim, me) {
         return true;
     }
     let footing = analyze_footing(sim, roles, me);
@@ -1278,6 +1458,23 @@ pub(crate) fn candidate_terrain_bonus(
         {
             bonus += 45 + (cnt * 2).min(35);
         }
+        if let Some((peak, mp)) = foe.miasma_cloud
+            && (profile.fire_igniter || profile.max_blast_radius > 0)
+            && (dist(at.x - mp.x, at.y - mp.y) <= reach + 20
+                || path_passes_near(path, mp, drill_hit_r.max(16)))
+        {
+            bonus += 25 + i32::from(peak.saturating_sub(GAS_DENSE_MIASMA) / 180).min(20);
+        }
+        if profile.electric
+            && let Some((peak, bp)) = foe.brine_cloud
+            && (intel
+                .gas
+                .as_ref()
+                .is_some_and(|g| arc_touches_brine_near_foe(g, sim.size(), path, at, foe.view.pos))
+                || dist(at.x - bp.x, at.y - bp.y) <= reach + 24)
+        {
+            bonus += 30 + i32::from(peak.saturating_sub(GAS_BRINE_CONDUCT) / 200).min(18);
+        }
         if let Some((cnt, oil)) = foe.oil
             && profile.fire_igniter
             && (dist(at.x - oil.x, at.y - oil.y) <= reach + 12
@@ -1435,6 +1632,14 @@ pub(crate) fn targeted_bearings(
             if let Some((_, gas)) = foe.toxic_gas {
                 targets.push(gas);
             }
+            if let Some((_, mp)) = foe.miasma_cloud {
+                targets.push(mp);
+            }
+        }
+        if profile.electric
+            && let Some((_, bp)) = foe.brine_cloud
+        {
+            targets.push(bp);
         }
         if profile.fire_igniter {
             if let Some((_, oil)) = foe.oil {
@@ -1543,4 +1748,166 @@ pub(crate) fn angles_for_slot(
     grid.truncate(keep);
     grid.extend(extra);
     grid
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sim::{GAS_H, GAS_W, Needs, TurnPhase};
+    use std::sync::Arc;
+
+    fn make_snap(w: u16, h: u16) -> GasSnapshot {
+        let n = usize::from(w) * usize::from(h);
+        GasSnapshot {
+            w,
+            h,
+            tick: 1,
+            vx: vec![0; n],
+            vy: vec![0; n],
+            miasma: vec![0; n],
+            brine: vec![0; n],
+            ether: vec![0; n],
+            steam: vec![0; n],
+            flame: vec![0; n],
+            gust: vec![0; n],
+        }
+    }
+
+    fn setup_duel(book_a: &str, book_b: &str) -> (Sim, MatchInfo) {
+        let set = content::load(&content::builtin::files()).expect("content");
+        let tables = Arc::new(content::compile(&set).expect("compile"));
+        let books = content::spellbooks(&set, &tables).expect("books");
+        let levels = content::builtin::levels().expect("levels");
+        let level = &levels
+            .iter()
+            .find(|(id, _)| *id == "drowned_apothecary")
+            .expect("drowned_apothecary")
+            .1;
+        let find = |name: &str| {
+            books
+                .iter()
+                .find(|b| b.name.eq_ignore_ascii_case(name))
+                .expect("book")
+                .clone()
+        };
+        let seats = [
+            content::LocalSeat {
+                team: sim::TeamId(0),
+                spellbook: find(book_a),
+                skin: None,
+            },
+            content::LocalSeat {
+                team: sim::TeamId(1),
+                spellbook: find(book_b),
+                skin: None,
+            },
+        ];
+        let (start, blobs) =
+            content::local_start(1, sim::MatchConfig::duel(), level, &seats).expect("start");
+        let init = content::resolve(&start, &blobs, &tables).expect("resolve");
+        let mut sim = Sim::new(tables, &init).expect("sim");
+        let info = MatchInfo::from_init(&init);
+        let mut ev = Vec::new();
+        while sim.turn().phase != TurnPhase::Action || !matches!(sim.needs(), Needs::Input(_)) {
+            sim.tick(sim::TickInput::default(), &mut ev);
+            ev.clear();
+        }
+        (sim, info)
+    }
+
+    #[test]
+    fn gas_helpers_detect_hazards_and_score_miasma_and_brine_combos() {
+        let (sim, info) = setup_duel("Ignis", "Volta");
+        let arts = sim.artificers();
+        let me = arts[0];
+        let foe = arts[1];
+        let sz = sim.size();
+        let roles = MaterialRoles::from_tables(sim.tables());
+
+        // Empty snapshot: zero hazard, no clouds.
+        let empty = make_snap(GAS_W, GAS_H);
+        assert_eq!(gas_at_artificer(&empty, sz, &me), GasSample::default());
+        assert!(gas_cloud_near(&empty, sz, foe.pos, 40, &empty.miasma, GAS_DENSE_MIASMA).is_none());
+
+        // Place dense Miasma near foe (offset by 8 px) and dense Brine at foe.
+        let mut snap = make_snap(GAS_W, GAS_H);
+        let mi = gas_idx(&snap, sz, foe.pos.x + 8, foe.pos.y).expect("miasma idx");
+        snap.miasma[mi] = 3_400;
+        let bi = gas_idx(&snap, sz, foe.pos.x, foe.pos.y).expect("brine idx");
+        snap.brine[bi] = 3_600;
+        let fi = gas_idx(&snap, sz, me.pos.x, me.pos.y).expect("flame idx");
+        snap.flame[fi] = GAS_DENSE_FLAME;
+
+        let gs_me = gas_at_artificer(&snap, sz, &me);
+        assert_eq!(gs_me.flame, GAS_DENSE_FLAME);
+        let gs_foe = gas_at_artificer(&snap, sz, &foe);
+        assert_eq!(gs_foe.brine, 3_600);
+        assert!(arc_touches_brine_near_foe(
+            &snap,
+            sz,
+            &[me.pos, foe.pos],
+            foe.pos,
+            foe.pos
+        ));
+
+        let book_ignis = info.book(sim::SeatId(0)).expect("ignis");
+        let book_volta = info.book(sim::SeatId(1)).expect("volta");
+        let spark_prof = SpellProfile::of_spell(sim.tables(), &roles, 0, &book_ignis.spells[0].0)
+            .expect("spark_bolt");
+        // Find a Volta spell carrying `lightning_arc` (root or triggered payload: `electric`).
+        let arc_prof = (0..sim::SLOTS as u8)
+            .find_map(|slot| {
+                let (sp, _) = book_volta.slot(slot)?;
+                let p = SpellProfile::of_spell(sim.tables(), &roles, slot, &sp.0)?;
+                p.electric.then_some(p)
+            })
+            .expect("volta lightning_arc spell");
+
+        let base_intel = TacticalIntel {
+            roles,
+            book_caps: BookCapabilities::of_book(sim.tables(), &roles, book_ignis),
+            enemies: vec![analyze_enemy(&sim, &roles, None, &foe)],
+            gas: None,
+        };
+        let gas_intel = TacticalIntel {
+            roles,
+            book_caps: BookCapabilities::of_book(sim.tables(), &roles, book_ignis),
+            enemies: vec![analyze_enemy(&sim, &roles, Some(&snap), &foe)],
+            gas: Some(snap),
+        };
+        assert!(gas_intel.enemies[0].miasma_cloud.is_some());
+        assert!(gas_intel.enemies[0].brine_cloud.is_some());
+
+        // Miasma boosts spark/explosive score near foe.
+        let s_no_gas =
+            candidate_terrain_bonus(&sim, &me, &spark_prof, &base_intel, foe.pos, &[foe.pos]);
+        let s_with_gas =
+            candidate_terrain_bonus(&sim, &me, &spark_prof, &gas_intel, foe.pos, &[foe.pos]);
+        assert!(
+            s_with_gas > s_no_gas,
+            "expected Miasma ignition bonus: {s_with_gas} vs {s_no_gas}"
+        );
+
+        // Brine boosts lightning_arc score when ray passes through conductive Brine near foe.
+        let a_no_gas = candidate_terrain_bonus(
+            &sim,
+            &me,
+            &arc_prof,
+            &base_intel,
+            foe.pos,
+            &[me.pos, foe.pos],
+        );
+        let a_with_gas = candidate_terrain_bonus(
+            &sim,
+            &me,
+            &arc_prof,
+            &gas_intel,
+            foe.pos,
+            &[me.pos, foe.pos],
+        );
+        assert!(
+            a_with_gas > a_no_gas,
+            "expected Brine arc conductance bonus: {a_with_gas} vs {a_no_gas}"
+        );
+    }
 }

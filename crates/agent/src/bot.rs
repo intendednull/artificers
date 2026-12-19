@@ -32,9 +32,10 @@ use sim::{
 use crate::action::{Dir, Retreat, Step, TurnPlan, check_cast, check_cast_stroke, check_swift};
 use crate::aim::{ShotParams, is_ultimate};
 use crate::terrain::{
-    BookCapabilities, MaterialRoles, SpellProfile, TacticalIntel, analyze_footing, angle_diff,
-    angles_for_slot, build_intel, candidate_terrain_bonus, lava_tide_y, nearby_liquid_hazard,
-    nearest_igniter_near, path_passes_near, self_in_urgent_danger, volatile_cells_near,
+    BookCapabilities, GAS_DENSE_BRINE, GAS_DENSE_FLAME, MaterialRoles, SpellProfile, TacticalIntel,
+    analyze_footing, angle_diff, angles_for_slot, build_intel, candidate_terrain_bonus,
+    dense_gas_hazard_at, gas_at_artificer, lava_tide_y, nearby_liquid_hazard, nearest_igniter_near,
+    path_passes_near, self_in_urgent_danger, volatile_cells_near,
 };
 use crate::world::{self, Danger, blocks, dist, line_of_sight, walk_room};
 use crate::{Controller, MatchInfo, angle_from_decideg, decideg_from_angle};
@@ -742,8 +743,9 @@ fn choose_retreat(
         };
     }
 
-    // Standing in hot terrain: retreat briskly toward whichever side has walking room.
-    if matches!(world::danger(sim, me), Some(Danger::Hot { .. })) {
+    // Standing in hot terrain or dense Flame/Brine gas: retreat briskly toward whichever side has
+    // walking room.
+    if matches!(world::danger(sim, me), Some(Danger::Hot { .. })) || dense_gas_hazard_at(sim, me) {
         if room_l >= 16 && room_l >= room_r {
             return Retreat::Left;
         }
@@ -878,6 +880,14 @@ fn verify_plan_with_sim(
             if !ko {
                 if matches!(world::danger(&s, a), Some(Danger::Hot { .. })) {
                     score -= 150;
+                }
+                if let Some(gas) = s.gas_snapshot() {
+                    let gs = gas_at_artificer(&gas, s.size(), a);
+                    if gs.flame >= GAS_DENSE_FLAME {
+                        score -= 120;
+                    } else if gs.brine >= GAS_DENSE_BRINE {
+                        score -= 70;
+                    }
                 }
                 if a.stains[StatusKind::Burning as usize] >= 25
                     || a.stains[StatusKind::Corroding as usize] >= 25
@@ -1800,6 +1810,9 @@ fn is_safe_spot(
     if matches!(world::danger(sim, there), Some(Danger::Hot { .. })) {
         return false;
     }
+    if dense_gas_hazard_at(sim, there) {
+        return false;
+    }
     if there.standing_on.is_some_and(|m| world::dangerous(sim, m)) {
         return false;
     }
@@ -1835,7 +1848,8 @@ fn escape_danger(
         .map_or(1, |w| if w.pos.x >= me.pos.x { 1 } else { -1 });
     let tide_y = lava_tide_y(sim, info, roles);
     let climbing = tide_y.is_some_and(|ty| me.pos.y + 44 >= ty);
-    let hot_now = matches!(world::danger(sim, me), Some(Danger::Hot { .. }));
+    let hot_now =
+        matches!(world::danger(sim, me), Some(Danger::Hot { .. })) || dense_gas_hazard_at(sim, me);
     let dir_of = |d: i32| if d > 0 { Dir::Right } else { Dir::Left };
 
     let mut plans: Vec<Vec<Step>> = Vec::new();
