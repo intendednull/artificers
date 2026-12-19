@@ -454,6 +454,23 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             "Apex colossal freehand brush (380 px reach, 560 px ink) — paints huge walls, even armored Metal!",
             &["Apex", "Delivery", "Paint", "Create", "Durability"],
         ),
+        // Reactive Gas Fluid Runes (indices 54..=57)
+        "miasma_vent" => (
+            "Creeping Grave Miasma cloud (violet) that expands slowly and erupts into a chain-burning flame wave on spark, fire, or blast.",
+            &["Delivery", "Gas", "Burning"],
+        ),
+        "brine_sinker" => (
+            "Heavy caustic Brine mist (lime) that sinks into craters, wets and chokes foes, conducts lightning (can shock caster), and boils into steam.",
+            &["Delivery", "Gas", "Choking", "Shocked"],
+        ),
+        "aether_plume" => (
+            "Buoyant Aether haze (cyan) that floats to ceilings, lifts actors and projectiles upward, blasts downward when lit, and freezes into snow.",
+            &["Delivery", "Gas", "Frozen"],
+        ),
+        "tempest_burst" => (
+            "Apex gale canister that blasts pressurized scalding Steam and a radial wind wave, hurling clouds and projectiles around cover.",
+            &["Apex", "Delivery", "Gas"],
+        ),
         _ => ("Runic spell component.", &[]),
     }
 }
@@ -631,6 +648,10 @@ mod tests {
             "petrify_wave",
             "runic_painter",
             "world_brush",
+            "miasma_vent",
+            "brine_sinker",
+            "aether_plume",
+            "tempest_burst",
         ];
         for id in ids {
             let (summary, kws) = module_summary(id);

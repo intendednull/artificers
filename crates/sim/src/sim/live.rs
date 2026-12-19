@@ -571,6 +571,7 @@ impl Sim {
                 self.step_open_sandbox_respawns(out);
             }
         }
+        self.step_gas(out);
         #[cfg(feature = "profile")]
         self.prof_mark(6);
 

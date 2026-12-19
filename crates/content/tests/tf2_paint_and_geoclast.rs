@@ -216,8 +216,8 @@ fn tf2_runes_52_53_and_geoclast_validation() {
     let t = tables();
     assert_eq!(
         t.modules.len(),
-        54,
-        "52 prior + 2 TF-2 Paint runes (52..=53)"
+        58,
+        "52 prior + 2 TF-2 Paint runes (52..=53) + 4 Gas Fluid runes (54..=57)"
     );
     const { assert!(sim::SIM_VERSION >= 15) };
 

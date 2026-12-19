@@ -240,8 +240,8 @@ fn apex_runes_and_meteor_blast_match_artificer_spec() {
     let t = compile(&set).unwrap();
     assert_eq!(
         t.modules.len(),
-        54,
-        "20 standard + 6 Apex + 6 Tier 1 + 6 Tier 2 + 14 TF-1 + 2 TF-2 Paint Runes"
+        58,
+        "20 standard + 6 Apex + 6 Tier 1 + 6 Tier 2 + 14 TF-1 + 2 TF-2 Paint + 4 Gas Fluid Runes"
     );
     for (i, m) in t.modules[..20].iter().enumerate() {
         assert!(

@@ -1,0 +1,2083 @@
+//! Coarse-grid deterministic, integer-only 2D gas/fluid simulation.
+//!
+//! Strictly obeys `AGENTS.md` rule 1 / tech §2.2:
+//! - No floats (`f32`/`f64`), no `HashMap`/`HashSet`, no `std::time`, no `rand`, no threads.
+//! - Fixed `64×36` coarse grid (`1/8` of `512×288`), `FX_ONE = 256` fixed-point velocity,
+//!   12-bit densities (`0..=4096`), compact `i16`/`u16`/`u8` state (~46 KB while active).
+//! - Four distinct reactive gas species (`Miasma`, `Brine`, `Ether`, `Steam`) plus transient
+//!   `flame` combustion waves and `gust` wind tracers, each with its own buoyancy, diffusion,
+//!   decay, actor/projectile forces, status effects, and chain-reaction chemistry.
+//! - Optional `Option<GasField>` on `State`: completely `None` when idle so non-gas turns
+//!   pay zero CPU, zero snapshot bytes, and zero hash cost.
+
+use serde::{Deserialize, Serialize};
+
+use crate::cell::{Cell, CellFlags, Phase};
+use crate::fixed::FX_ONE;
+use crate::sim::actors::{NO_SEAT, clamp_speed, seat};
+use crate::sim::ca::{MatInfo, cell_rng, tick_key};
+use crate::sim::{MAX_SEATS, Sim, status};
+use crate::tables::{GasSpecies, StatusKind};
+use crate::{ARTIFICER_H, DamageCause, DamageKind, MatId, STATUS_KINDS, SeatId, SimEvent};
+
+/// Coarse fluid grid dimensions (`1/8` of `512×288`).
+pub const GAS_W: u16 = 64;
+pub const GAS_H: u16 = 36;
+pub const GAS_N: usize = 64 * 36;
+
+/// Density scale (`0..=4096`). Preserves thin wisps without integer-truncation fadeout.
+pub const GAS_DENS_MAX: u16 = 4096;
+/// Hard velocity clamp in fixed-point coarse cells/tick (`4.0` cells/tick).
+pub const MAX_VEL: i32 = 4 * FX_ONE;
+/// Hard pressure clamp (prevents runaway on extreme blasts).
+pub const MAX_PRESS: i32 = 64 * FX_ONE;
+/// Red-Black Gauss-Seidel pressure iterations per tick.
+const GS_ITERS: usize = 4;
+/// Vorticity confinement strength (integer fixed-point multiplier).
+const VORT_EPS: i32 = 42;
+/// Minimum peak density/velocity before the field goes back to sleep (`None`).
+const SLEEP_DENS: u16 = 10;
+const SLEEP_VEL: i32 = 4;
+/// Deterministic obstacle-mask refresh cadence (ticks) while gas is active (Opus S3).
+const MASK_RESYNC_TICKS: u32 = 8;
+/// Per-tick cap on CA ignitions / snow flakes spawned by gas reactions (bounded work).
+const MAX_CA_IGNITES_PER_TICK: usize = 16;
+const MAX_SNOW_SPAWNS_PER_TICK: usize = 24;
+/// Maximum cells visited during a single `Brine` lightning conductance wave.
+const BRINE_ARC_FLOOD_CAP: usize = 256;
+const SALT_GAS: u64 = 0x4741_535F_4649_454C;
+
+/// Read-only snapshot exposed to the client renderer (decoupled presentation layer).
+#[derive(Clone, Debug)]
+pub struct GasSnapshot {
+    pub w: u16,
+    pub h: u16,
+    pub tick: u32,
+    pub vx: Vec<i16>,
+    pub vy: Vec<i16>,
+    pub miasma: Vec<u16>,
+    pub brine: Vec<u16>,
+    pub ether: Vec<u16>,
+    pub steam: Vec<u16>,
+    pub flame: Vec<u16>,
+    pub gust: Vec<u16>,
+}
+
+/// Persistent integer-only gas simulation state + skipped reusable scratch buffers.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GasField {
+    pub demo: bool,
+    pub demo_tick: u32,
+    pub mask_dirty: bool,
+    pub last_world_w: u16,
+    pub last_world_h: u16,
+
+    // Compact persistent state (~46 KB at 64×36).
+    pub(super) solid: Vec<u8>,
+    pub(super) vx: Vec<i16>,
+    pub(super) vy: Vec<i16>,
+    pub(super) press: Vec<i16>,
+    pub(super) miasma: Vec<u16>,
+    pub(super) brine: Vec<u16>,
+    pub(super) ether: Vec<u16>,
+    pub(super) steam: Vec<u16>,
+    pub(super) flame: Vec<u16>,
+    pub(super) gust: Vec<u16>,
+    /// Seat id (`0..MAX_SEATS`) responsible for the dominant gas in each cell, or `NO_SEAT` (255).
+    pub(super) owner: Vec<u8>,
+
+    // Derived per-cell thermal / flammability markers refreshed inside `sync_mask` (Opus S4).
+    // Serialized and hashed so mid-cadence snapshot restores reproduce the exact next tick.
+    pub(super) hot: Vec<u8>,
+    pub(super) flam_x: Vec<u16>,
+    pub(super) flam_y: Vec<u16>,
+
+    // Reusable scratch buffers (never serialized or hashed).
+    #[serde(skip)]
+    vx_tmp: Vec<i16>,
+    #[serde(skip)]
+    vy_tmp: Vec<i16>,
+    #[serde(skip)]
+    div: Vec<i32>,
+    #[serde(skip)]
+    curl: Vec<i32>,
+    #[serde(skip)]
+    d_tmp: Vec<u16>,
+    #[serde(skip)]
+    d2_tmp: Vec<u16>,
+    #[serde(skip)]
+    o_tmp: Vec<u8>,
+}
+
+impl PartialEq for GasField {
+    fn eq(&self, o: &Self) -> bool {
+        self.demo == o.demo
+            && self.demo_tick == o.demo_tick
+            && self.mask_dirty == o.mask_dirty
+            && self.last_world_w == o.last_world_w
+            && self.last_world_h == o.last_world_h
+            && self.solid == o.solid
+            && self.vx == o.vx
+            && self.vy == o.vy
+            && self.press == o.press
+            && self.miasma == o.miasma
+            && self.brine == o.brine
+            && self.ether == o.ether
+            && self.steam == o.steam
+            && self.flame == o.flame
+            && self.gust == o.gust
+            && self.owner == o.owner
+            && self.hot == o.hot
+            && self.flam_x == o.flam_x
+            && self.flam_y == o.flam_y
+    }
+}
+
+impl Eq for GasField {}
+
+impl Default for GasField {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GasField {
+    pub fn new() -> Self {
+        Self {
+            demo: false,
+            demo_tick: 0,
+            mask_dirty: true,
+            last_world_w: 0,
+            last_world_h: 0,
+            solid: vec![0; GAS_N],
+            vx: vec![0; GAS_N],
+            vy: vec![0; GAS_N],
+            press: vec![0; GAS_N],
+            miasma: vec![0; GAS_N],
+            brine: vec![0; GAS_N],
+            ether: vec![0; GAS_N],
+            steam: vec![0; GAS_N],
+            flame: vec![0; GAS_N],
+            gust: vec![0; GAS_N],
+            owner: vec![NO_SEAT; GAS_N],
+            hot: vec![0; GAS_N],
+            flam_x: vec![u16::MAX; GAS_N],
+            flam_y: vec![u16::MAX; GAS_N],
+            vx_tmp: vec![0; GAS_N],
+            vy_tmp: vec![0; GAS_N],
+            div: vec![0; GAS_N],
+            curl: vec![0; GAS_N],
+            d_tmp: vec![0; GAS_N],
+            d2_tmp: vec![0; GAS_N],
+            o_tmp: vec![NO_SEAT; GAS_N],
+        }
+    }
+
+    #[inline]
+    fn ensure_scratch(&mut self) {
+        if self.vx_tmp.len() != GAS_N {
+            self.vx_tmp = vec![0; GAS_N];
+            self.vy_tmp = vec![0; GAS_N];
+            self.div = vec![0; GAS_N];
+            self.curl = vec![0; GAS_N];
+            self.d_tmp = vec![0; GAS_N];
+            self.d2_tmp = vec![0; GAS_N];
+            self.o_tmp = vec![NO_SEAT; GAS_N];
+        }
+        if self.hot.len() != GAS_N {
+            self.hot = vec![0; GAS_N];
+            self.flam_x = vec![u16::MAX; GAS_N];
+            self.flam_y = vec![u16::MAX; GAS_N];
+        }
+    }
+
+    #[inline]
+    pub fn idx(gx: usize, gy: usize) -> usize {
+        gy * usize::from(GAS_W) + gx
+    }
+
+    #[inline]
+    pub fn world_to_gas(wx: i32, wy: i32, world_w: u16, world_h: u16) -> (i32, i32) {
+        let gw = i32::from(GAS_W);
+        let gh = i32::from(GAS_H);
+        let ww = i32::from(world_w.max(1));
+        let wh = i32::from(world_h.max(1));
+        let gx = (wx * gw / ww).clamp(0, gw - 1);
+        let gy = (wy * gh / wh).clamp(0, gh - 1);
+        (gx, gy)
+    }
+
+    #[inline]
+    pub fn gas_to_world(gx: usize, gy: usize, world_w: u16, world_h: u16) -> (i32, i32) {
+        let gw = i32::from(GAS_W);
+        let gh = i32::from(GAS_H);
+        let ww = i32::from(world_w.max(1));
+        let wh = i32::from(world_h.max(1));
+        let wx = ((gx as i32 * 2 + 1) * ww / (gw * 2)).clamp(0, ww - 1);
+        let wy = ((gy as i32 * 2 + 1) * wh / (gh * 2)).clamp(0, wh - 1);
+        (wx, wy)
+    }
+
+    /// Converts a radius in world pixels to coarse gas cells, invariant across S/M/L maps (Opus S5).
+    #[inline]
+    pub fn world_radius_to_gas(rad_px: i32, world_w: u16, world_h: u16) -> i32 {
+        let cell_px = (i32::from(world_w).max(i32::from(world_h)) / i32::from(GAS_W)).max(1);
+        (rad_px + cell_px / 2) / cell_px
+    }
+
+    /// Scales a reference-512px coarse radius to match the current world width (Opus S5).
+    #[inline]
+    pub fn scale_ref_radius(ref_rad_g: i32, world_w: u16) -> i32 {
+        ((ref_rad_g * 512) / i32::from(world_w.max(1))).clamp(1, 8)
+    }
+
+    #[inline]
+    fn clamp_vel(v: i32) -> i16 {
+        v.clamp(-MAX_VEL, MAX_VEL) as i16
+    }
+
+    #[inline]
+    fn clamp_dens(d: i32) -> u16 {
+        d.clamp(0, i32::from(GAS_DENS_MAX)) as u16
+    }
+
+    /// Rebuilds the `64×36` obstacle mask AND records `hot` (Fire/Lava/BURNING) and one
+    /// `flammable` pixel per cell from the real world grid (Opus S3/S4).
+    pub fn sync_mask(
+        &mut self,
+        cells: &[Cell],
+        world_w: u16,
+        world_h: u16,
+        infos: &[MatInfo],
+        burning_as: MatId,
+        lava_mat: MatId,
+    ) {
+        self.ensure_scratch();
+        let gw = usize::from(GAS_W);
+        let gh = usize::from(GAS_H);
+        let ww = usize::from(world_w.max(1));
+        let wh = usize::from(world_h.max(1));
+        for gy in 0..gh {
+            let y0 = gy * wh / gh;
+            let y1 = ((gy + 1) * wh / gh).max(y0 + 1).min(wh);
+            for gx in 0..gw {
+                let x0 = gx * ww / gw;
+                let x1 = ((gx + 1) * ww / gw).max(x0 + 1).min(ww);
+                let mut total = 0u32;
+                let mut blocked = 0u32;
+                let mut is_hot = 0u8;
+                let mut fx = u16::MAX;
+                let mut fy = u16::MAX;
+                let sy = ((y1 - y0) / 3).max(1);
+                let sx = ((x1 - x0) / 3).max(1);
+                let mut y = y0;
+                while y < y1 {
+                    let row = y * ww;
+                    let mut x = x0;
+                    while x < x1 {
+                        total += 1;
+                        let cell = cells[row + x];
+                        let m = cell.mat;
+                        if m != MatId::AIR
+                            && let Some(info) = infos.get(usize::from(m.0))
+                        {
+                            if matches!(info.phase, Phase::Solid | Phase::Powder | Phase::Liquid) {
+                                blocked += 1;
+                            }
+                            if m == burning_as
+                                || (lava_mat != MatId::AIR && m == lava_mat)
+                                || cell.flags.contains(CellFlags::BURNING)
+                            {
+                                is_hot = 1;
+                            } else if fx == u16::MAX && (info.explosive || info.burn.is_some()) {
+                                fx = x as u16;
+                                fy = y as u16;
+                            }
+                        }
+                        x += sx;
+                    }
+                    y += sy;
+                }
+                let is_wall = gx == 0
+                    || gx + 1 == gw
+                    || gy == 0
+                    || gy + 1 == gh
+                    || blocked * 2 >= total.max(1);
+                let i = Self::idx(gx, gy);
+                self.solid[i] = u8::from(is_wall);
+                self.hot[i] = is_hot;
+                self.flam_x[i] = fx;
+                self.flam_y[i] = fy;
+                if is_wall {
+                    self.vx[i] = 0;
+                    self.vy[i] = 0;
+                    self.miasma[i] = 0;
+                    self.brine[i] = 0;
+                    self.ether[i] = 0;
+                    self.steam[i] = 0;
+                    self.flame[i] = 0;
+                    self.gust[i] = 0;
+                    self.owner[i] = NO_SEAT;
+                }
+            }
+        }
+        self.mask_dirty = false;
+        self.last_world_w = world_w;
+        self.last_world_h = world_h;
+    }
+
+    pub fn snapshot(&self, tick: u32) -> GasSnapshot {
+        GasSnapshot {
+            w: GAS_W,
+            h: GAS_H,
+            tick,
+            vx: self.vx.clone(),
+            vy: self.vy.clone(),
+            miasma: self.miasma.clone(),
+            brine: self.brine.clone(),
+            ether: self.ether.clone(),
+            steam: self.steam.clone(),
+            flame: self.flame.clone(),
+            gust: self.gust.clone(),
+        }
+    }
+
+    /// Appends canonical compact little-endian state bytes to `out` for `Sim::state_hash()`.
+    /// Includes `press`, `solid`, `mask_dirty`, and `demo`/`demo_tick` (Opus B2).
+    pub fn hash_into(&self, out: &mut Vec<u8>) {
+        out.push(u8::from(self.demo));
+        out.extend_from_slice(&self.demo_tick.to_le_bytes());
+        out.push(u8::from(self.mask_dirty));
+        out.extend_from_slice(&self.last_world_w.to_le_bytes());
+        out.extend_from_slice(&self.last_world_h.to_le_bytes());
+        out.extend_from_slice(&self.solid);
+        for &v in &self.vx {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for &v in &self.vy {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for &p in &self.press {
+            out.extend_from_slice(&p.to_le_bytes());
+        }
+        for &d in &self.miasma {
+            out.extend_from_slice(&d.to_le_bytes());
+        }
+        for &d in &self.brine {
+            out.extend_from_slice(&d.to_le_bytes());
+        }
+        for &d in &self.ether {
+            out.extend_from_slice(&d.to_le_bytes());
+        }
+        for &d in &self.steam {
+            out.extend_from_slice(&d.to_le_bytes());
+        }
+        for &d in &self.flame {
+            out.extend_from_slice(&d.to_le_bytes());
+        }
+        for &d in &self.gust {
+            out.extend_from_slice(&d.to_le_bytes());
+        }
+        out.extend_from_slice(&self.owner);
+        out.extend_from_slice(&self.hot);
+        for &fx in &self.flam_x {
+            out.extend_from_slice(&fx.to_le_bytes());
+        }
+        for &fy in &self.flam_y {
+            out.extend_from_slice(&fy.to_le_bytes());
+        }
+    }
+
+    /// Injects a cloud of `species` centered at `(wx, wy)` with coarse radius `rad_g` (`1..=8`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn emit_species(
+        &mut self,
+        species: GasSpecies,
+        wx: i32,
+        wy: i32,
+        world_w: u16,
+        world_h: u16,
+        rad_g: i32,
+        amount: u16,
+        by: u8,
+    ) {
+        let (cx, cy) = Self::world_to_gas(wx, wy, world_w, world_h);
+        let r = rad_g.clamp(1, 8);
+        let r2 = r * r;
+        let gw = i32::from(GAS_W);
+        let gh = i32::from(GAS_H);
+        let seat_by = if usize::from(by) < MAX_SEATS {
+            by
+        } else {
+            NO_SEAT
+        };
+        for dy in -r..=r {
+            let gy = cy + dy;
+            if gy <= 0 || gy >= gh - 1 {
+                continue;
+            }
+            for dx in -r..=r {
+                let d2 = dx * dx + dy * dy;
+                if d2 > r2 {
+                    continue;
+                }
+                let gx = cx + dx;
+                if gx <= 0 || gx >= gw - 1 {
+                    continue;
+                }
+                let i = Self::idx(gx as usize, gy as usize);
+                if self.solid[i] != 0 {
+                    continue;
+                }
+                let fall = (r2 + 1 - d2) * i32::from(amount) / (r2 + 1);
+                let prev_dom = self.dominant_density(i);
+                let target = match species {
+                    GasSpecies::Miasma => &mut self.miasma[i],
+                    GasSpecies::Brine => &mut self.brine[i],
+                    GasSpecies::Ether => &mut self.ether[i],
+                    GasSpecies::Steam => &mut self.steam[i],
+                };
+                *target = Self::clamp_dens(i32::from(*target) + fall);
+                if seat_by != NO_SEAT && fall >= prev_dom / 2 {
+                    self.owner[i] = seat_by;
+                }
+                match species {
+                    GasSpecies::Miasma => {
+                        self.vx[i] = Self::clamp_vel(i32::from(self.vx[i]) + dx * 36);
+                        self.vy[i] = Self::clamp_vel(i32::from(self.vy[i]) + dy * 28);
+                    }
+                    GasSpecies::Brine => {
+                        self.vy[i] = Self::clamp_vel(i32::from(self.vy[i]) + 110);
+                    }
+                    GasSpecies::Ether => {
+                        self.vy[i] = Self::clamp_vel(i32::from(self.vy[i]) - 130);
+                    }
+                    GasSpecies::Steam => {
+                        let dist = isqrt(d2.max(1) * 256).max(16);
+                        self.vx[i] = Self::clamp_vel(i32::from(self.vx[i]) + dx * 256 * 260 / dist);
+                        self.vy[i] =
+                            Self::clamp_vel(i32::from(self.vy[i]) + dy * 256 * 260 / dist - 40);
+                    }
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn dominant_density(&self, i: usize) -> i32 {
+        i32::from(
+            self.miasma[i]
+                .max(self.brine[i])
+                .max(self.ether[i])
+                .max(self.steam[i])
+                .max(self.flame[i]),
+        )
+    }
+
+    /// Injects a directional jet (e.g. `Gust Wave`) into the gas field.
+    #[allow(clippy::too_many_arguments)]
+    pub fn inject_jet(
+        &mut self,
+        wx: i32,
+        wy: i32,
+        world_w: u16,
+        world_h: u16,
+        dir_x_q14: i32,
+        dir_y_q14: i32,
+        len_g: i32,
+        rad_g: i32,
+        strength: i32,
+        gust_amt: u16,
+    ) {
+        let (sx, sy) = Self::world_to_gas(wx, wy, world_w, world_h);
+        let gw = i32::from(GAS_W);
+        let gh = i32::from(GAS_H);
+        let ivx = (dir_x_q14 * strength) >> 14;
+        let ivy = (dir_y_q14 * strength) >> 14;
+        let r = rad_g.clamp(1, 6);
+        let r2 = r * r;
+        let steps = len_g.clamp(1, 14);
+        for step in 0..=steps {
+            let cx = sx + ((dir_x_q14 * step) >> 14);
+            let cy = sy + ((dir_y_q14 * step) >> 14);
+            let taper = 100 - (step * 55 / steps.max(1));
+            for dy in -r..=r {
+                let gy = cy + dy;
+                if gy <= 0 || gy >= gh - 1 {
+                    continue;
+                }
+                for dx in -r..=r {
+                    let d2 = dx * dx + dy * dy;
+                    if d2 > r2 {
+                        continue;
+                    }
+                    let gx = cx + dx;
+                    if gx <= 0 || gx >= gw - 1 {
+                        continue;
+                    }
+                    let i = Self::idx(gx as usize, gy as usize);
+                    if self.solid[i] != 0 {
+                        continue;
+                    }
+                    let w = (r2 + 1 - d2) * taper / (r2 + 1);
+                    self.vx[i] = Self::clamp_vel(i32::from(self.vx[i]) + ivx * w / 100);
+                    self.vy[i] = Self::clamp_vel(i32::from(self.vy[i]) + ivy * w / 100);
+                    let g_add = (i32::from(gust_amt) * w / 100).max(0);
+                    self.gust[i] = Self::clamp_dens(i32::from(self.gust[i]) + g_add);
+                }
+            }
+        }
+    }
+
+    /// Injects a radial wind/pressure burst. When `convert_only` is true (ordinary explosions,
+    /// Opus S2), flame/steam are ONLY produced by igniting existing `miasma`/`ether` or boiling
+    /// existing `brine`, never conjured out of thin air on unrelated explosions across the map.
+    #[allow(clippy::too_many_arguments)]
+    pub fn inject_radial(
+        &mut self,
+        wx: i32,
+        wy: i32,
+        world_w: u16,
+        world_h: u16,
+        rad_g: i32,
+        strength: i32,
+        flame_amt: u16,
+        steam_amt: u16,
+        gust_amt: u16,
+        by: u8,
+        convert_only: bool,
+    ) {
+        let (cx, cy) = Self::world_to_gas(wx, wy, world_w, world_h);
+        let gw = i32::from(GAS_W);
+        let gh = i32::from(GAS_H);
+        let r = rad_g.clamp(1, 10);
+        let r2 = r * r;
+        let seat_by = if usize::from(by) < MAX_SEATS {
+            by
+        } else {
+            NO_SEAT
+        };
+        for dy in -r..=r {
+            let gy = cy + dy;
+            if gy <= 0 || gy >= gh - 1 {
+                continue;
+            }
+            for dx in -r..=r {
+                let d2 = dx * dx + dy * dy;
+                if d2 > r2 {
+                    continue;
+                }
+                let gx = cx + dx;
+                if gx <= 0 || gx >= gw - 1 {
+                    continue;
+                }
+                let i = Self::idx(gx as usize, gy as usize);
+                if self.solid[i] != 0 {
+                    continue;
+                }
+                let fall = (r2 + 1 - d2) * 256 / (r2 + 1);
+                if d2 > 0 {
+                    let dist = isqrt(d2 * 256).max(16);
+                    let push = strength * fall / 256;
+                    self.vx[i] = Self::clamp_vel(i32::from(self.vx[i]) + dx * 256 * push / dist);
+                    self.vy[i] = Self::clamp_vel(i32::from(self.vy[i]) + dy * 256 * push / dist);
+                }
+                let mut reacted = false;
+                if flame_amt > 0 && d2 <= (r * r / 2).max(1) {
+                    if !convert_only {
+                        let add = i32::from(flame_amt) * fall / 256;
+                        self.flame[i] = Self::clamp_dens(i32::from(self.flame[i]) + add);
+                        reacted = true;
+                    }
+                    // Ignite overlapping fuel or flash-boil Brine!
+                    if self.miasma[i] > 140 {
+                        let m = i32::from(self.miasma[i]);
+                        self.miasma[i] = 0;
+                        self.flame[i] = Self::clamp_dens(i32::from(self.flame[i]) + m + 420);
+                        reacted = true;
+                    }
+                    if self.ether[i] > 180 {
+                        let e = i32::from(self.ether[i]);
+                        self.ether[i] = 0;
+                        self.flame[i] = Self::clamp_dens(i32::from(self.flame[i]) + e + 320);
+                        self.vy[i] = Self::clamp_vel(i32::from(self.vy[i]) + 300);
+                        reacted = true;
+                    }
+                    if self.brine[i] > 240 {
+                        let b = i32::from(self.brine[i]) / 2;
+                        self.brine[i] = Self::clamp_dens(i32::from(self.brine[i]) - b);
+                        self.steam[i] = Self::clamp_dens(i32::from(self.steam[i]) + b + 480);
+                        reacted = true;
+                    }
+                }
+                if steam_amt > 0 && !convert_only {
+                    let add = i32::from(steam_amt) * fall / 256;
+                    self.steam[i] = Self::clamp_dens(i32::from(self.steam[i]) + add);
+                    reacted = true;
+                }
+                if gust_amt > 0 {
+                    let add = i32::from(gust_amt) * fall / 256;
+                    self.gust[i] = Self::clamp_dens(i32::from(self.gust[i]) + add);
+                }
+                if reacted && seat_by != NO_SEAT {
+                    self.owner[i] = seat_by;
+                }
+            }
+        }
+    }
+
+    /// Freezes buoyant `Ether` / `Steam` near `(wx, wy)` and returns world positions to seed `Snow`.
+    pub fn cryo_condense(
+        &mut self,
+        wx: i32,
+        wy: i32,
+        world_w: u16,
+        world_h: u16,
+        rad_g: i32,
+    ) -> Vec<(u16, u16)> {
+        let (cx, cy) = Self::world_to_gas(wx, wy, world_w, world_h);
+        let gw = i32::from(GAS_W);
+        let gh = i32::from(GAS_H);
+        let r = rad_g.clamp(1, 6);
+        let r2 = r * r;
+        let mut snow = Vec::new();
+        for dy in -r..=r {
+            let gy = cy + dy;
+            if gy <= 0 || gy >= gh - 1 {
+                continue;
+            }
+            for dx in -r..=r {
+                if dx * dx + dy * dy > r2 {
+                    continue;
+                }
+                let gx = cx + dx;
+                if gx <= 0 || gx >= gw - 1 {
+                    continue;
+                }
+                let i = Self::idx(gx as usize, gy as usize);
+                if self.ether[i] >= 350 && snow.len() < MAX_SNOW_SPAWNS_PER_TICK {
+                    self.ether[i] = self.ether[i].saturating_sub(900);
+                    let (px, py) = Self::gas_to_world(gx as usize, gy as usize, world_w, world_h);
+                    snow.push((px as u16, py as u16));
+                }
+                if self.steam[i] >= 400 && snow.len() < MAX_SNOW_SPAWNS_PER_TICK {
+                    self.steam[i] = self.steam[i].saturating_sub(800);
+                    let (px, py) = Self::gas_to_world(gx as usize, gy as usize, world_w, world_h);
+                    snow.push((px as u16, py as u16));
+                }
+            }
+        }
+        snow
+    }
+
+    /// Floods electricity through connected `Brine` cells starting near `(wx, wy)`.
+    pub fn arc_electrify_brine(
+        &mut self,
+        wx: i32,
+        wy: i32,
+        world_w: u16,
+        world_h: u16,
+    ) -> Vec<(i32, i32, u8)> {
+        let (sx, sy) = Self::world_to_gas(wx, wy, world_w, world_h);
+        let gw = i32::from(GAS_W);
+        let gh = i32::from(GAS_H);
+        let mut seed = None;
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let (gx, gy) = (sx + dx, sy + dy);
+                if gx > 0 && gx < gw - 1 && gy > 0 && gy < gh - 1 {
+                    let i = Self::idx(gx as usize, gy as usize);
+                    if self.brine[i] >= 350 {
+                        seed = Some((gx as usize, gy as usize));
+                        break;
+                    }
+                }
+            }
+            if seed.is_some() {
+                break;
+            }
+        }
+        let Some(start) = seed else {
+            return Vec::new();
+        };
+        let mut visited = [false; GAS_N];
+        let mut queue = std::collections::VecDeque::with_capacity(64);
+        let mut hits = Vec::new();
+        let si = Self::idx(start.0, start.1);
+        visited[si] = true;
+        queue.push_back(start);
+        while let Some((gx, gy)) = queue.pop_front() {
+            if hits.len() >= BRINE_ARC_FLOOD_CAP {
+                break;
+            }
+            let i = Self::idx(gx, gy);
+            let owner = self.owner[i];
+            self.gust[i] = Self::clamp_dens(i32::from(self.gust[i]) + 2200);
+            self.brine[i] = self.brine[i].saturating_sub(280);
+            let (px, py) = Self::gas_to_world(gx, gy, world_w, world_h);
+            hits.push((px, py, owner));
+            for (nx, ny) in [
+                (gx.wrapping_sub(1), gy),
+                (gx + 1, gy),
+                (gx, gy.wrapping_sub(1)),
+                (gx, gy + 1),
+            ] {
+                if nx == 0
+                    || nx + 1 >= usize::from(GAS_W)
+                    || ny == 0
+                    || ny + 1 >= usize::from(GAS_H)
+                {
+                    continue;
+                }
+                let ni = Self::idx(nx, ny);
+                if !visited[ni] && self.solid[ni] == 0 && self.brine[ni] >= 300 {
+                    visited[ni] = true;
+                    queue.push_back((nx, ny));
+                }
+            }
+        }
+        hits
+    }
+
+    /// Four-species showcase loop for `--gas-demo` (local preview only; rejected in `restore`).
+    fn step_demo(&mut self, world_w: u16, world_h: u16) {
+        if !self.demo {
+            return;
+        }
+        let t = self.demo_tick % 240;
+        self.demo_tick = self.demo_tick.wrapping_add(1);
+        if t < 65 {
+            self.emit_species(
+                GasSpecies::Brine,
+                148,
+                178,
+                world_w,
+                world_h,
+                2,
+                1250,
+                NO_SEAT,
+            );
+            self.emit_species(
+                GasSpecies::Ether,
+                256,
+                148,
+                world_w,
+                world_h,
+                2,
+                1300,
+                NO_SEAT,
+            );
+            self.emit_species(
+                GasSpecies::Miasma,
+                378,
+                128,
+                world_w,
+                world_h,
+                3,
+                1450,
+                NO_SEAT,
+            );
+        }
+        if (24..110).contains(&t) {
+            self.inject_jet(120, 120, world_w, world_h, 16384, -400, 10, 3, 440, 1800);
+        }
+        if (92..108).contains(&t) {
+            self.emit_species(
+                GasSpecies::Steam,
+                256,
+                170,
+                world_w,
+                world_h,
+                2,
+                1500,
+                NO_SEAT,
+            );
+        }
+        if (114..126).contains(&t) {
+            self.inject_radial(
+                320, 128, world_w, world_h, 3, 520, 3800, 0, 1100, NO_SEAT, false,
+            );
+            self.inject_radial(
+                256, 56, world_w, world_h, 2, 340, 2600, 0, 800, NO_SEAT, false,
+            );
+        }
+    }
+
+    /// Advances one deterministic, mirror-symmetric integer fluid tick (Opus B1, S4, S7).
+    pub fn step(&mut self, world_w: u16, world_h: u16) -> (bool, Vec<(i32, i32)>) {
+        self.ensure_scratch();
+        self.step_demo(world_w, world_h);
+
+        let gw = usize::from(GAS_W);
+        let gh = usize::from(GAS_H);
+
+        // Snapshot flame + clear neighbour velocity impulse accumulators so pass 1 is
+        // completely free of raster-order directional bias (Opus B1).
+        self.d2_tmp.copy_from_slice(&self.flame);
+        self.vx_tmp.fill(0);
+        self.vy_tmp.fill(0);
+
+        let mut ignites = Vec::new();
+        for gy in 1..gh - 1 {
+            for gx in 1..gw - 1 {
+                let i = Self::idx(gx, gy);
+                if self.solid[i] != 0 {
+                    continue;
+                }
+                let m = i32::from(self.miasma[i]);
+                let b = i32::from(self.brine[i]);
+                let e = i32::from(self.ether[i]);
+                let s = i32::from(self.steam[i]);
+                let f = i32::from(self.d2_tmp[i]);
+
+                // Hot CA cells (Fire, Lava, BURNING) ignite overlapping gas (Opus S4).
+                if self.hot[i] != 0 {
+                    if m > 140 {
+                        let burn = (m * 3 / 4).max(160);
+                        self.miasma[i] = Self::clamp_dens(i32::from(self.miasma[i]) - burn);
+                        self.flame[i] = Self::clamp_dens(i32::from(self.flame[i]) + burn + 420);
+                    }
+                    if e > 180 {
+                        let burn = (e * 2 / 3).max(180);
+                        self.ether[i] = Self::clamp_dens(i32::from(self.ether[i]) - burn);
+                        self.flame[i] = Self::clamp_dens(i32::from(self.flame[i]) + burn + 300);
+                        self.vy_tmp[i] = Self::clamp_vel(i32::from(self.vy_tmp[i]) + 280);
+                    }
+                    if b > 240 {
+                        let boil = (b / 2).max(180);
+                        self.brine[i] = Self::clamp_dens(i32::from(self.brine[i]) - boil);
+                        self.steam[i] = Self::clamp_dens(i32::from(self.steam[i]) + boil + 380);
+                    }
+                }
+
+                // Gentle drag + distinct species buoyancy.
+                let vx = i32::from(self.vx[i]) * 246 / 256;
+                let mut vy = i32::from(self.vy[i]) * 246 / 256;
+                vy += (m * 18 + b * 96 - e * 110 - s * 42 - f * 155) / i32::from(GAS_DENS_MAX);
+                self.vx[i] = Self::clamp_vel(vx);
+                self.vy[i] = Self::clamp_vel(vy);
+
+                // Symmetric radial expansion push accumulated in vx_tmp/vy_tmp.
+                if m > 300 || s > 400 {
+                    let push = m / 22 + s / 10;
+                    if push > 0 {
+                        if self.solid[i - 1] == 0 {
+                            self.vx_tmp[i - 1] =
+                                Self::clamp_vel(i32::from(self.vx_tmp[i - 1]) - push);
+                        }
+                        if self.solid[i + 1] == 0 {
+                            self.vx_tmp[i + 1] =
+                                Self::clamp_vel(i32::from(self.vx_tmp[i + 1]) + push);
+                        }
+                        if self.solid[i - gw] == 0 {
+                            self.vy_tmp[i - gw] =
+                                Self::clamp_vel(i32::from(self.vy_tmp[i - gw]) - push);
+                        }
+                        if self.solid[i + gw] == 0 {
+                            self.vy_tmp[i + gw] =
+                                Self::clamp_vel(i32::from(self.vy_tmp[i + gw]) + push);
+                        }
+                    }
+                }
+
+                // Propagating combustion & cross-species reactions (strictly reads snapshot `f`!).
+                if f > 280 {
+                    // Use the recorded flammable pixel inside this cell (Opus S4).
+                    if ignites.len() < MAX_CA_IGNITES_PER_TICK
+                        && f > 1400
+                        && self.flam_x[i] != u16::MAX
+                    {
+                        ignites.push((i32::from(self.flam_x[i]), i32::from(self.flam_y[i])));
+                    }
+                    let src_owner = self.owner[i];
+                    for (ni, dx, dy) in [
+                        (i - 1, -1i32, 0i32),
+                        (i + 1, 1, 0),
+                        (i - gw, 0, -1),
+                        (i + gw, 0, 1),
+                    ] {
+                        if self.solid[ni] != 0 {
+                            continue;
+                        }
+                        if self.miasma[ni] > 140 {
+                            let burn = (i32::from(self.miasma[ni]) * 3 / 4).max(160);
+                            self.miasma[ni] = Self::clamp_dens(i32::from(self.miasma[ni]) - burn);
+                            self.flame[ni] =
+                                Self::clamp_dens(i32::from(self.flame[ni]) + burn + 420);
+                            self.vx_tmp[ni] =
+                                Self::clamp_vel(i32::from(self.vx_tmp[ni]) + dx * 220);
+                            self.vy_tmp[ni] =
+                                Self::clamp_vel(i32::from(self.vy_tmp[ni]) + dy * 220 - 80);
+                            if src_owner != NO_SEAT {
+                                self.owner[ni] = src_owner;
+                            }
+                        } else if self.ether[ni] > 180 {
+                            let burn = (i32::from(self.ether[ni]) * 2 / 3).max(180);
+                            self.ether[ni] = Self::clamp_dens(i32::from(self.ether[ni]) - burn);
+                            self.flame[ni] =
+                                Self::clamp_dens(i32::from(self.flame[ni]) + burn + 300);
+                            self.vy_tmp[ni] = Self::clamp_vel(i32::from(self.vy_tmp[ni]) + 340);
+                            if src_owner != NO_SEAT {
+                                self.owner[ni] = src_owner;
+                            }
+                        } else if self.brine[ni] > 280 {
+                            let boil = (i32::from(self.brine[ni]) / 2).max(180);
+                            self.brine[ni] = Self::clamp_dens(i32::from(self.brine[ni]) - boil);
+                            self.steam[ni] =
+                                Self::clamp_dens(i32::from(self.steam[ni]) + boil + 380);
+                            self.flame[i] = Self::clamp_dens(i32::from(self.flame[i]) - 220);
+                            self.vy_tmp[ni] = Self::clamp_vel(i32::from(self.vy_tmp[ni]) - 150);
+                            if src_owner != NO_SEAT {
+                                self.owner[ni] = src_owner;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Apply accumulated symmetric impulses.
+        for i in 0..GAS_N {
+            if self.solid[i] == 0 {
+                self.vx[i] = Self::clamp_vel(i32::from(self.vx[i]) + i32::from(self.vx_tmp[i]));
+                self.vy[i] = Self::clamp_vel(i32::from(self.vy[i]) + i32::from(self.vy_tmp[i]));
+            }
+        }
+
+        // 2. Vorticity confinement.
+        for gy in 1..gh - 1 {
+            for gx in 1..gw - 1 {
+                let i = Self::idx(gx, gy);
+                if self.solid[i] != 0 {
+                    self.curl[i] = 0;
+                    continue;
+                }
+                let dv_y = i32::from(self.vy[i + 1]) - i32::from(self.vy[i - 1]);
+                let du_y = i32::from(self.vx[i + gw]) - i32::from(self.vx[i - gw]);
+                self.curl[i] = (dv_y - du_y) >> 1;
+            }
+        }
+        for gy in 2..gh - 2 {
+            for gx in 2..gw - 2 {
+                let i = Self::idx(gx, gy);
+                if self.solid[i] != 0 {
+                    continue;
+                }
+                let dw_dx = self.curl[i + 1].abs() - self.curl[i - 1].abs();
+                let dw_dy = self.curl[i + gw].abs() - self.curl[i - gw].abs();
+                let mag = dw_dx.abs() + dw_dy.abs();
+                if mag > 8 {
+                    let nx = dw_dx * 256 / mag;
+                    let ny = dw_dy * 256 / mag;
+                    let c = self.curl[i];
+                    let fx = (ny * c * VORT_EPS) >> 16;
+                    let fy = (-nx * c * VORT_EPS) >> 16;
+                    self.vx[i] = Self::clamp_vel(i32::from(self.vx[i]) + fx);
+                    self.vy[i] = Self::clamp_vel(i32::from(self.vy[i]) + fy);
+                }
+            }
+        }
+
+        // 3. Projection + velocity advection + re-projection.
+        self.project();
+        self.advect_vel();
+        core::mem::swap(&mut self.vx, &mut self.vx_tmp);
+        core::mem::swap(&mut self.vy, &mut self.vy_tmp);
+        self.project();
+
+        // 4. Advect owner ONCE from dominant species (Opus S7), then advect each species.
+        self.advect_owner_dominant();
+        self.advect_scalar_miasma();
+        self.advect_scalar_brine();
+        self.advect_scalar_ether();
+        self.advect_scalar_steam();
+        self.advect_scalar_flame();
+        self.advect_scalar_gust();
+
+        // 5. Sleep check.
+        let mut max_d = 0u16;
+        let mut max_v = 0i32;
+        for i in 0..GAS_N {
+            let d = self.miasma[i]
+                .max(self.brine[i])
+                .max(self.ether[i])
+                .max(self.steam[i])
+                .max(self.flame[i])
+                .max(self.gust[i]);
+            if d > max_d {
+                max_d = d;
+            }
+            let v = i32::from(self.vx[i]).abs().max(i32::from(self.vy[i]).abs());
+            if v > max_v {
+                max_v = v;
+            }
+        }
+        let still_active = self.demo || max_d >= SLEEP_DENS || max_v >= SLEEP_VEL;
+        (still_active, ignites)
+    }
+
+    fn project(&mut self) {
+        let gw = usize::from(GAS_W);
+        let gh = usize::from(GAS_H);
+        for gy in 1..gh - 1 {
+            for gx in 1..gw - 1 {
+                let i = Self::idx(gx, gy);
+                if self.solid[i] != 0 {
+                    self.div[i] = 0;
+                    self.press[i] = 0;
+                    continue;
+                }
+                let vx_l = if self.solid[i - 1] != 0 {
+                    0
+                } else {
+                    i32::from(self.vx[i - 1])
+                };
+                let vx_r = if self.solid[i + 1] != 0 {
+                    0
+                } else {
+                    i32::from(self.vx[i + 1])
+                };
+                let vy_u = if self.solid[i - gw] != 0 {
+                    0
+                } else {
+                    i32::from(self.vy[i - gw])
+                };
+                let vy_d = if self.solid[i + gw] != 0 {
+                    0
+                } else {
+                    i32::from(self.vy[i + gw])
+                };
+                self.div[i] = -((vx_r - vx_l) + (vy_d - vy_u)) >> 1;
+            }
+        }
+        for _ in 0..GS_ITERS {
+            for color in 0..2 {
+                for gy in 1..gh - 1 {
+                    let start_x = 1 + ((gy + color) & 1);
+                    let mut gx = start_x;
+                    while gx < gw - 1 {
+                        let i = Self::idx(gx, gy);
+                        if self.solid[i] == 0 {
+                            let s_l = self.solid[i - 1];
+                            let s_r = self.solid[i + 1];
+                            let s_u = self.solid[i - gw];
+                            let s_d = self.solid[i + gw];
+                            let p = if (s_l | s_r | s_u | s_d) == 0 {
+                                (self.div[i]
+                                    + i32::from(self.press[i - 1])
+                                    + i32::from(self.press[i + 1])
+                                    + i32::from(self.press[i - gw])
+                                    + i32::from(self.press[i + gw]))
+                                    >> 2
+                            } else {
+                                let mut sum = self.div[i];
+                                let mut cnt = 0i32;
+                                if s_l == 0 {
+                                    sum += i32::from(self.press[i - 1]);
+                                    cnt += 1;
+                                }
+                                if s_r == 0 {
+                                    sum += i32::from(self.press[i + 1]);
+                                    cnt += 1;
+                                }
+                                if s_u == 0 {
+                                    sum += i32::from(self.press[i - gw]);
+                                    cnt += 1;
+                                }
+                                if s_d == 0 {
+                                    sum += i32::from(self.press[i + gw]);
+                                    cnt += 1;
+                                }
+                                if cnt > 0 { sum / cnt } else { 0 }
+                            };
+                            self.press[i] = p.clamp(-MAX_PRESS, MAX_PRESS) as i16;
+                        }
+                        gx += 2;
+                    }
+                }
+            }
+        }
+        for gy in 1..gh - 1 {
+            for gx in 1..gw - 1 {
+                let i = Self::idx(gx, gy);
+                if self.solid[i] != 0 {
+                    self.vx[i] = 0;
+                    self.vy[i] = 0;
+                    continue;
+                }
+                let p_c = i32::from(self.press[i]);
+                let p_l = if self.solid[i - 1] != 0 {
+                    p_c
+                } else {
+                    i32::from(self.press[i - 1])
+                };
+                let p_r = if self.solid[i + 1] != 0 {
+                    p_c
+                } else {
+                    i32::from(self.press[i + 1])
+                };
+                let p_u = if self.solid[i - gw] != 0 {
+                    p_c
+                } else {
+                    i32::from(self.press[i - gw])
+                };
+                let p_d = if self.solid[i + gw] != 0 {
+                    p_c
+                } else {
+                    i32::from(self.press[i + gw])
+                };
+                self.vx[i] = Self::clamp_vel(i32::from(self.vx[i]) - ((p_r - p_l) >> 1));
+                self.vy[i] = Self::clamp_vel(i32::from(self.vy[i]) - ((p_d - p_u) >> 1));
+            }
+        }
+    }
+
+    #[inline]
+    fn sample_back_cell(&self, gx: usize, gy: usize) -> (usize, usize, i32, i32) {
+        let i = Self::idx(gx, gy);
+        let max_x = (i32::from(GAS_W) - 2) * FX_ONE + 128;
+        let max_y = (i32::from(GAS_H) - 2) * FX_ONE + 128;
+        let bx = (gx as i32 * FX_ONE - i32::from(self.vx[i])).clamp(FX_ONE, max_x);
+        let by = (gy as i32 * FX_ONE - i32::from(self.vy[i])).clamp(FX_ONE, max_y);
+        let x0 = (bx >> 8) as usize;
+        let y0 = (by >> 8) as usize;
+        let fx = bx & 0xFF;
+        let fy = by & 0xFF;
+        (x0, y0, fx, fy)
+    }
+
+    #[inline]
+    fn bilerp_i16(
+        field: &[i16],
+        solid: &[u8],
+        x0: usize,
+        y0: usize,
+        fx: i32,
+        fy: i32,
+        fb: i32,
+    ) -> i32 {
+        let gw = usize::from(GAS_W);
+        let i00 = y0 * gw + x0;
+        let i10 = i00 + 1;
+        let i01 = i00 + gw;
+        let i11 = i01 + 1;
+        let v00 = if solid[i00] != 0 {
+            fb
+        } else {
+            i32::from(field[i00])
+        };
+        let v10 = if solid[i10] != 0 {
+            fb
+        } else {
+            i32::from(field[i10])
+        };
+        let v01 = if solid[i01] != 0 {
+            fb
+        } else {
+            i32::from(field[i01])
+        };
+        let v11 = if solid[i11] != 0 {
+            fb
+        } else {
+            i32::from(field[i11])
+        };
+        let top = v00 * (256 - fx) + v10 * fx;
+        let bot = v01 * (256 - fx) + v11 * fx;
+        let num = top * (256 - fy) + bot * fy;
+        (num + 32768) >> 16
+    }
+
+    #[inline]
+    fn bilerp_u16(
+        field: &[u16],
+        solid: &[u8],
+        x0: usize,
+        y0: usize,
+        fx: i32,
+        fy: i32,
+        fb: i32,
+    ) -> i32 {
+        let gw = usize::from(GAS_W);
+        let i00 = y0 * gw + x0;
+        let i10 = i00 + 1;
+        let i01 = i00 + gw;
+        let i11 = i01 + 1;
+        let v00 = if solid[i00] != 0 {
+            fb
+        } else {
+            i32::from(field[i00])
+        };
+        let v10 = if solid[i10] != 0 {
+            fb
+        } else {
+            i32::from(field[i10])
+        };
+        let v01 = if solid[i01] != 0 {
+            fb
+        } else {
+            i32::from(field[i01])
+        };
+        let v11 = if solid[i11] != 0 {
+            fb
+        } else {
+            i32::from(field[i11])
+        };
+        let top = v00 * (256 - fx) + v10 * fx;
+        let bot = v01 * (256 - fx) + v11 * fx;
+        let num = top * (256 - fy) + bot * fy;
+        (num + 32768) >> 16
+    }
+
+    fn advect_vel(&mut self) {
+        let gw = usize::from(GAS_W);
+        let gh = usize::from(GAS_H);
+        for gy in 1..gh - 1 {
+            for gx in 1..gw - 1 {
+                let i = Self::idx(gx, gy);
+                if self.solid[i] != 0 {
+                    self.vx_tmp[i] = 0;
+                    self.vy_tmp[i] = 0;
+                    continue;
+                }
+                let (x0, y0, fx, fy) = self.sample_back_cell(gx, gy);
+                let nvx = Self::bilerp_i16(&self.vx, &self.solid, x0, y0, fx, fy, 0);
+                let nvy = Self::bilerp_i16(&self.vy, &self.solid, x0, y0, fx, fy, 0);
+                self.vx_tmp[i] = Self::clamp_vel(nvx);
+                self.vy_tmp[i] = Self::clamp_vel(nvy);
+            }
+        }
+    }
+
+    fn advect_owner_dominant(&mut self) {
+        let gw = usize::from(GAS_W);
+        let gh = usize::from(GAS_H);
+        self.o_tmp.copy_from_slice(&self.owner);
+        for gy in 1..gh - 1 {
+            for gx in 1..gw - 1 {
+                let i = Self::idx(gx, gy);
+                if self.solid[i] != 0 {
+                    self.o_tmp[i] = NO_SEAT;
+                    continue;
+                }
+                let (x0, y0, _fx, _fy) = self.sample_back_cell(gx, gy);
+                let src = Self::idx(x0, y0);
+                if self.solid[src] == 0
+                    && self.owner[src] != NO_SEAT
+                    && self.dominant_density(src) > self.dominant_density(i)
+                {
+                    self.o_tmp[i] = self.owner[src];
+                }
+            }
+        }
+        core::mem::swap(&mut self.owner, &mut self.o_tmp);
+    }
+
+    fn advect_scalar_miasma(&mut self) {
+        let gw = usize::from(GAS_W);
+        let gh = usize::from(GAS_H);
+        for gy in 1..gh - 1 {
+            for gx in 1..gw - 1 {
+                let i = Self::idx(gx, gy);
+                if self.solid[i] != 0 {
+                    self.d_tmp[i] = 0;
+                    continue;
+                }
+                let (x0, y0, fx, fy) = self.sample_back_cell(gx, gy);
+                let fb = i32::from(self.miasma[i]);
+                let adv = Self::bilerp_u16(&self.miasma, &self.solid, x0, y0, fx, fy, fb);
+                let lap = i32::from(self.miasma[i - 1])
+                    + i32::from(self.miasma[i + 1])
+                    + i32::from(self.miasma[i - gw])
+                    + i32::from(self.miasma[i + gw])
+                    - 4 * fb;
+                let next = (adv + (lap >> 5)) * 254 / 256;
+                self.d_tmp[i] = Self::clamp_dens(next - 1);
+            }
+        }
+        core::mem::swap(&mut self.miasma, &mut self.d_tmp);
+    }
+
+    fn advect_scalar_brine(&mut self) {
+        let gw = usize::from(GAS_W);
+        let gh = usize::from(GAS_H);
+        for gy in 1..gh - 1 {
+            for gx in 1..gw - 1 {
+                let i = Self::idx(gx, gy);
+                if self.solid[i] != 0 {
+                    self.d_tmp[i] = 0;
+                    continue;
+                }
+                let (x0, y0, fx, fy) = self.sample_back_cell(gx, gy);
+                let fb = i32::from(self.brine[i]);
+                let adv = Self::bilerp_u16(&self.brine, &self.solid, x0, y0, fx, fy, fb);
+                let next = adv * 255 / 256;
+                self.d_tmp[i] = Self::clamp_dens(next - 1);
+            }
+        }
+        core::mem::swap(&mut self.brine, &mut self.d_tmp);
+    }
+
+    fn advect_scalar_ether(&mut self) {
+        let gw = usize::from(GAS_W);
+        let gh = usize::from(GAS_H);
+        for gy in 1..gh - 1 {
+            for gx in 1..gw - 1 {
+                let i = Self::idx(gx, gy);
+                if self.solid[i] != 0 {
+                    self.d_tmp[i] = 0;
+                    continue;
+                }
+                let (x0, y0, fx, fy) = self.sample_back_cell(gx, gy);
+                let fb = i32::from(self.ether[i]);
+                let adv = Self::bilerp_u16(&self.ether, &self.solid, x0, y0, fx, fy, fb);
+                let lap = i32::from(self.ether[i - 1])
+                    + i32::from(self.ether[i + 1])
+                    + i32::from(self.ether[i - gw])
+                    + i32::from(self.ether[i + gw])
+                    - 4 * fb;
+                let next = (adv + (lap >> 6)) * 254 / 256;
+                self.d_tmp[i] = Self::clamp_dens(next - 2);
+            }
+        }
+        core::mem::swap(&mut self.ether, &mut self.d_tmp);
+    }
+
+    fn advect_scalar_steam(&mut self) {
+        let gw = usize::from(GAS_W);
+        let gh = usize::from(GAS_H);
+        for gy in 1..gh - 1 {
+            for gx in 1..gw - 1 {
+                let i = Self::idx(gx, gy);
+                if self.solid[i] != 0 {
+                    self.d_tmp[i] = 0;
+                    continue;
+                }
+                let (x0, y0, fx, fy) = self.sample_back_cell(gx, gy);
+                let fb = i32::from(self.steam[i]);
+                let adv = Self::bilerp_u16(&self.steam, &self.solid, x0, y0, fx, fy, fb);
+                let lap = i32::from(self.steam[i - 1])
+                    + i32::from(self.steam[i + 1])
+                    + i32::from(self.steam[i - gw])
+                    + i32::from(self.steam[i + gw])
+                    - 4 * fb;
+                let next = (adv + (lap >> 4)) * 249 / 256;
+                self.d_tmp[i] = Self::clamp_dens(next - 6);
+            }
+        }
+        core::mem::swap(&mut self.steam, &mut self.d_tmp);
+    }
+
+    fn advect_scalar_flame(&mut self) {
+        let gw = usize::from(GAS_W);
+        let gh = usize::from(GAS_H);
+        for gy in 1..gh - 1 {
+            for gx in 1..gw - 1 {
+                let i = Self::idx(gx, gy);
+                if self.solid[i] != 0 {
+                    self.d2_tmp[i] = 0;
+                    continue;
+                }
+                let (x0, y0, fx, fy) = self.sample_back_cell(gx, gy);
+                let fb = i32::from(self.flame[i]);
+                let adv = Self::bilerp_u16(&self.flame, &self.solid, x0, y0, fx, fy, fb);
+                let next = adv * 238 / 256;
+                self.d2_tmp[i] = Self::clamp_dens(next - 18);
+            }
+        }
+        core::mem::swap(&mut self.flame, &mut self.d2_tmp);
+    }
+
+    fn advect_scalar_gust(&mut self) {
+        let gw = usize::from(GAS_W);
+        let gh = usize::from(GAS_H);
+        for gy in 1..gh - 1 {
+            for gx in 1..gw - 1 {
+                let i = Self::idx(gx, gy);
+                if self.solid[i] != 0 {
+                    self.d2_tmp[i] = 0;
+                    continue;
+                }
+                let (x0, y0, fx, fy) = self.sample_back_cell(gx, gy);
+                let fb = i32::from(self.gust[i]);
+                let adv = Self::bilerp_u16(&self.gust, &self.solid, x0, y0, fx, fy, fb);
+                let next = adv * 236 / 256;
+                self.d2_tmp[i] = Self::clamp_dens(next - 12);
+            }
+        }
+        core::mem::swap(&mut self.gust, &mut self.d2_tmp);
+    }
+
+    /// Reads `(vx, vy, miasma, brine, ether, steam, flame, owner)` at world pixel `(wx, wy)`.
+    #[inline]
+    pub fn sample_world(
+        &self,
+        wx: i32,
+        wy: i32,
+        world_w: u16,
+        world_h: u16,
+    ) -> (i16, i16, u16, u16, u16, u16, u16, u8) {
+        let (gx, gy) = Self::world_to_gas(wx, wy, world_w, world_h);
+        let i = Self::idx(gx as usize, gy as usize);
+        (
+            self.vx[i],
+            self.vy[i],
+            self.miasma[i],
+            self.brine[i],
+            self.ether[i],
+            self.steam[i],
+            self.flame[i],
+            self.owner[i],
+        )
+    }
+}
+
+/// Deterministic integer square root (floor).
+#[inline]
+fn isqrt(n: i32) -> i32 {
+    if n <= 0 {
+        return 0;
+    }
+    let mut x = n;
+    let mut y = (x + 1) / 2;
+    while y < x {
+        x = y;
+        y = (x + n / x) / 2;
+    }
+    x
+}
+
+// -----------------------------------------------------------------------------
+// Sim integration helpers
+
+impl Sim {
+    /// Returns a read-only snapshot of the active gas fluid field, or `None` when idle.
+    pub fn gas_snapshot(&self) -> Option<GasSnapshot> {
+        self.state.gas.as_ref().map(|g| g.snapshot(self.state.tick))
+    }
+
+    /// Enables or disables the four-species gas showcase loop (used by local `--gas-demo` only).
+    pub fn set_gas_demo(&mut self, on: bool) {
+        if on {
+            let g = self.ensure_gas();
+            g.demo = true;
+            g.demo_tick = 0;
+        } else if let Some(g) = self.state.gas.as_mut() {
+            g.demo = false;
+            g.demo_tick = 0;
+        }
+    }
+
+    fn lava_mat_id(&self) -> MatId {
+        self.tables
+            .materials
+            .iter()
+            .position(|m| m.name == "Lava")
+            .and_then(|i| u8::try_from(i).ok())
+            .map_or(MatId::AIR, MatId)
+    }
+
+    /// Lazily allocates `State::gas` and refreshes its obstacle mask if needed.
+    pub(super) fn ensure_gas(&mut self) -> &mut GasField {
+        let (w, h) = (self.state.w, self.state.h);
+        let burn = self.tables.flags.burning_as;
+        let lava = self.lava_mat_id();
+        if self.state.gas.is_none() {
+            let mut g = GasField::new();
+            g.sync_mask(&self.state.cells, w, h, self.mats.as_ref(), burn, lava);
+            self.state.gas = Some(g);
+        }
+        let g = self.state.gas.as_mut().expect("gas allocated above");
+        if g.mask_dirty || g.last_world_w != w || g.last_world_h != h {
+            g.sync_mask(&self.state.cells, w, h, self.mats.as_ref(), burn, lava);
+        }
+        g
+    }
+
+    /// Flags the gas obstacle mask for refresh in `step_gas` (only if gas is active).
+    #[inline]
+    pub(super) fn mark_gas_mask_dirty(&mut self) {
+        if let Some(g) = self.state.gas.as_mut() {
+            g.mask_dirty = true;
+        }
+    }
+
+    /// Emits a gas fluid cloud from a spell rune or reaction.
+    pub(super) fn emit_gas(
+        &mut self,
+        species: GasSpecies,
+        wx: i32,
+        wy: i32,
+        rad_g: u8,
+        amount: u16,
+        by: u8,
+    ) {
+        let (w, h) = (self.state.w, self.state.h);
+        let scaled_r = GasField::scale_ref_radius(i32::from(rad_g), w);
+        self.ensure_gas()
+            .emit_species(species, wx, wy, w, h, scaled_r, amount, by);
+    }
+
+    /// Injects a radial wind/pressure impulse into the gas field (e.g. `tempest_burst`).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn gas_impulse_radial(
+        &mut self,
+        wx: i32,
+        wy: i32,
+        rad_g: u8,
+        strength: u16,
+        steam_amt: u16,
+        gust_amt: u16,
+        by: u8,
+    ) {
+        let (w, h) = (self.state.w, self.state.h);
+        let scaled_r = GasField::scale_ref_radius(i32::from(rad_g), w);
+        self.ensure_gas().inject_radial(
+            wx,
+            wy,
+            w,
+            h,
+            scaled_r,
+            i32::from(strength),
+            0,
+            steam_amt,
+            gust_amt,
+            by,
+            false,
+        );
+    }
+
+    /// Couples `Gust Wave` swift casts into an active gas field.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn gas_gust_jet(
+        &mut self,
+        wx: i32,
+        wy: i32,
+        dir_x_q14: i32,
+        dir_y_q14: i32,
+        len_px: i32,
+        rad_px: i32,
+        strength: i32,
+        gust_amt: u16,
+    ) {
+        let (w, h) = (self.state.w, self.state.h);
+        let Some(g) = self.state.gas.as_mut() else {
+            return;
+        };
+        let len_g = GasField::world_radius_to_gas(len_px, w, h).clamp(3, 14);
+        let rad_g = GasField::world_radius_to_gas(rad_px, w, h).clamp(2, 6);
+        g.inject_jet(
+            wx, wy, w, h, dir_x_q14, dir_y_q14, len_g, rad_g, strength, gust_amt,
+        );
+    }
+
+    /// Couples explosions into an active gas field WITHOUT forcing a synchronous full-grid
+    /// `sync_mask` inside `explode()` and WITHOUT spawning phantom flame/steam where there is no
+    /// fuel (Opus S2).
+    pub(super) fn gas_on_explosion(&mut self, wx: i32, wy: i32, radius: u16, by: u8) {
+        let (w, h) = (self.state.w, self.state.h);
+        let Some(g) = self.state.gas.as_mut() else {
+            return;
+        };
+        let rad_g = GasField::world_radius_to_gas(i32::from(radius) * 3 / 2, w, h).clamp(2, 6);
+        let strength = (i32::from(radius) * 42).clamp(260, 760);
+        g.inject_radial(wx, wy, w, h, rad_g, strength, 2400, 0, 1100, by, true);
+    }
+
+    /// Ignites overlapping volatile gas clouds from a `spark_burst` (Opus S4).
+    pub(super) fn gas_on_spark(&mut self, wx: i32, wy: i32, by: u8) {
+        let (w, h) = (self.state.w, self.state.h);
+        let Some(g) = self.state.gas.as_mut() else {
+            return;
+        };
+        let rad_g = GasField::world_radius_to_gas(16, w, h).clamp(1, 3);
+        g.inject_radial(wx, wy, w, h, rad_g, 240, 2200, 0, 400, by, true);
+    }
+
+    /// Condenses `Ether`/`Steam` into falling `Snow` CA flakes when hit by `Cryo`.
+    pub(super) fn gas_on_cryo(&mut self, wx: i32, wy: i32, radius: i32) {
+        let (w, h) = (self.state.w, self.state.h);
+        let Some(g) = self.state.gas.as_mut() else {
+            return;
+        };
+        let rad_g = GasField::world_radius_to_gas(radius, w, h).clamp(2, 5);
+        let pts = g.cryo_condense(wx, wy, w, h, rad_g);
+        let snow_mat = self
+            .tables
+            .materials
+            .iter()
+            .position(|m| m.name == "Snow")
+            .and_then(|i| u8::try_from(i).ok())
+            .map(MatId);
+        if let Some(snow) = snow_mat {
+            let key = tick_key(self.state.seed, self.state.tick, SALT_GAS ^ 1);
+            for (sx, sy) in pts {
+                if self.cell_mat(i32::from(sx), i32::from(sy)) == Some(MatId::AIR) {
+                    let c = self.new_cell(snow, cell_rng(key, sx, sy));
+                    self.put(sx, sy, c);
+                }
+            }
+        }
+    }
+
+    /// Discharges `lightning_arc` through any connected `Brine` pool, zapping Artificers inside
+    /// (using hitbox `centre()` per Opus S1).
+    pub(super) fn gas_on_arc(&mut self, wx: i32, wy: i32, caster: SeatId, out: &mut Vec<SimEvent>) {
+        let (w, h) = (self.state.w, self.state.h);
+        let Some(g) = self.state.gas.as_mut() else {
+            return;
+        };
+        let hits = g.arc_electrify_brine(wx, wy, w, h);
+        if hits.is_empty() {
+            return;
+        }
+        let shock_targets: Vec<usize> = self
+            .state
+            .artificers
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.standing())
+            .filter(|(_, a)| {
+                let c = a.centre();
+                hits.iter()
+                    .any(|&(hx, hy, _)| (hx - c.x).abs() <= 16 && (hy - c.y).abs() <= 18)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        let t = self.tables.clone();
+        for wi in shock_targets {
+            status::hurt(
+                &t,
+                &mut self.state.artificers[wi],
+                10,
+                DamageKind::Shock,
+                DamageCause::Arc,
+                Some(caster),
+                out,
+            );
+        }
+    }
+
+    /// Steps the gas field, refreshes its obstacle mask deterministically, applies species forces
+    /// & statuses using head/centre/feet sampling, and ignites flammable CA cells (Opus S1, S3, S4, S6).
+    pub(super) fn step_gas(&mut self, out: &mut Vec<SimEvent>) {
+        if self.state.gas.is_none() {
+            return;
+        }
+        let (w, h) = (self.state.w, self.state.h);
+        let tick = self.state.tick;
+        let burn_as = self.tables.flags.burning_as;
+        let lava = self.lava_mat_id();
+        let (still_active, ignites) = {
+            let g = self.state.gas.as_mut().expect("checked is_some");
+            if g.mask_dirty
+                || tick.is_multiple_of(MASK_RESYNC_TICKS)
+                || g.last_world_w != w
+                || g.last_world_h != h
+                || g.hot.len() != GAS_N
+            {
+                g.sync_mask(&self.state.cells, w, h, self.mats.as_ref(), burn_as, lava);
+            }
+            g.step(w, h)
+        };
+
+        // Ignite flammable CA cells recorded by `sync_mask` inside hot gas waves.
+        if !ignites.is_empty() && burn_as != MatId::AIR {
+            let key = tick_key(self.state.seed, tick, SALT_GAS ^ 2);
+            for (ix, iy) in ignites {
+                if let Some(m) = self.cell_mat(ix, iy)
+                    && m != MatId::AIR
+                {
+                    let info = self.info(m);
+                    if info.explosive || info.burn.is_some() {
+                        let rr = cell_rng(key, ix as u16, iy as u16);
+                        let c = self.new_cell(burn_as, rr);
+                        self.put(ix as u16, iy as u16, c);
+                    }
+                }
+            }
+        }
+
+        // Apply forces, statuses, and periodic hazards to Artificers & projectiles.
+        let t = self.tables.clone();
+        let mut dmg_queue: Vec<(usize, u16, DamageKind, DamageCause, Option<SeatId>)> = Vec::new();
+        let mut ignite_queue: Vec<usize> = Vec::new();
+        let mut brine_stain_queue: Vec<usize> = Vec::new();
+        {
+            let g = self.state.gas.as_ref().expect("checked is_some");
+            for (wi, a) in self.state.artificers.iter_mut().enumerate() {
+                if !a.standing() {
+                    continue;
+                }
+                let (_px, py) = a.px();
+                let c = a.centre();
+                let feet_y = (py + i32::from(ARTIFICER_H) - 1).min(i32::from(h) - 1);
+                let (vx_c, vy_c, _, brine_c, ether_c, steam_c, flame_c, owner_c) =
+                    g.sample_world(c.x, c.y, w, h);
+                let (_, _, _, brine_f, _, _, flame_f, owner_f) = g.sample_world(c.x, feet_y, w, h);
+                let (_, _, _, _, ether_h, _, flame_h, owner_h) = g.sample_world(c.x, py, w, h);
+
+                let brine = brine_c.max(brine_f);
+                let ether = ether_c.max(ether_h);
+                let steam = steam_c;
+                let flame = flame_c.max(flame_f).max(flame_h);
+                let by = seat(if owner_c != NO_SEAT {
+                    owner_c
+                } else if owner_f != NO_SEAT {
+                    owner_f
+                } else {
+                    owner_h
+                });
+
+                // Ether provides buoyant upward lift!
+                if ether >= 900 {
+                    let lift = (i32::from(ether) * 92 / i32::from(GAS_DENS_MAX)).max(24);
+                    a.vy = clamp_speed(a.vy - lift);
+                }
+                // Steam AND strong combustion waves shove Artificers outward (Rule 12!).
+                if steam >= 850 || flame >= 1400 {
+                    a.vx = clamp_speed(a.vx + i32::from(vx_c) / 3);
+                    a.vy = clamp_speed(a.vy + i32::from(vy_c) / 3);
+                }
+                if flame >= 1400 && tick.is_multiple_of(12) {
+                    ignite_queue.push(wi);
+                    dmg_queue.push((
+                        wi,
+                        5,
+                        DamageKind::Burn,
+                        DamageCause::Status {
+                            stain: StatusKind::Burning as u8,
+                        },
+                        by,
+                    ));
+                } else if brine >= 1100 && tick.is_multiple_of(20) {
+                    brine_stain_queue.push(wi);
+                    dmg_queue.push((
+                        wi,
+                        2,
+                        DamageKind::Choke,
+                        DamageCause::Status {
+                            stain: StatusKind::Choking as u8,
+                        },
+                        by,
+                    ));
+                } else if steam >= 1800 && tick.is_multiple_of(24) {
+                    dmg_queue.push((
+                        wi,
+                        1,
+                        DamageKind::Burn,
+                        DamageCause::Status {
+                            stain: StatusKind::Burning as u8,
+                        },
+                        by,
+                    ));
+                }
+            }
+            for b in &mut self.state.bodies {
+                if !b.live() {
+                    continue;
+                }
+                let (bx, by) = (b.x >> 8, b.y >> 8);
+                let (vx, vy, _m, _br, ether, steam, _fl, _own) = g.sample_world(bx, by, w, h);
+                if ether >= 900 {
+                    let lift = (i32::from(ether) * 72 / i32::from(GAS_DENS_MAX)).max(18);
+                    b.vy = clamp_speed(b.vy - lift);
+                }
+                if steam >= 850 || vx.abs() > 140 || vy.abs() > 140 {
+                    b.vx = clamp_speed(b.vx + i32::from(vx) / 5);
+                    b.vy = clamp_speed(b.vy + i32::from(vy) / 5);
+                }
+            }
+        }
+        for wi in ignite_queue {
+            status::ignite(&t, &mut self.state.artificers[wi], out);
+        }
+        let mut brine_rates = [0u8; STATUS_KINDS];
+        brine_rates[StatusKind::Wet as usize] = 35;
+        brine_rates[StatusKind::Choking as usize] = 25;
+        for wi in brine_stain_queue {
+            status::stain(&t, &mut self.state.artificers[wi], &brine_rates, out);
+        }
+        for (wi, amt, kind, cause, by) in dmg_queue {
+            status::hurt(
+                &t,
+                &mut self.state.artificers[wi],
+                amt,
+                kind,
+                cause,
+                by,
+                out,
+            );
+        }
+
+        if !still_active {
+            self.state.gas = None;
+        }
+    }
+}
+
+/// Validates an untrusted `GasField` inside a restored snapshot (Opus B2).
+pub(super) fn validate_gas_field(g: &GasField) -> Result<(), crate::RestoreError> {
+    if g.demo || g.demo_tick != 0 {
+        return Err(crate::RestoreError::Malformed);
+    }
+    let ok_len = g.solid.len() == GAS_N
+        && g.vx.len() == GAS_N
+        && g.vy.len() == GAS_N
+        && g.press.len() == GAS_N
+        && g.miasma.len() == GAS_N
+        && g.brine.len() == GAS_N
+        && g.ether.len() == GAS_N
+        && g.steam.len() == GAS_N
+        && g.flame.len() == GAS_N
+        && g.gust.len() == GAS_N
+        && g.owner.len() == GAS_N
+        && g.hot.len() == GAS_N
+        && g.flam_x.len() == GAS_N
+        && g.flam_y.len() == GAS_N;
+    if !ok_len {
+        return Err(crate::RestoreError::Malformed);
+    }
+    let gw = usize::from(GAS_W);
+    let gh = usize::from(GAS_H);
+    for gx in 0..gw {
+        if g.solid[gx] != 1 || g.solid[(gh - 1) * gw + gx] != 1 {
+            return Err(crate::RestoreError::Malformed);
+        }
+    }
+    for gy in 0..gh {
+        if g.solid[gy * gw] != 1 || g.solid[gy * gw + gw - 1] != 1 {
+            return Err(crate::RestoreError::Malformed);
+        }
+    }
+    if g.solid.iter().any(|&s| s > 1)
+        || g.hot.iter().any(|&h| h > 1)
+        || g.owner
+            .iter()
+            .any(|&o| o != NO_SEAT && usize::from(o) >= MAX_SEATS)
+        || g.vx.iter().any(|&v| i32::from(v).abs() > MAX_VEL)
+        || g.vy.iter().any(|&v| i32::from(v).abs() > MAX_VEL)
+        || g.press.iter().any(|&p| i32::from(p).abs() > MAX_PRESS)
+        || g.miasma.iter().any(|&d| d > GAS_DENS_MAX)
+        || g.brine.iter().any(|&d| d > GAS_DENS_MAX)
+        || g.ether.iter().any(|&d| d > GAS_DENS_MAX)
+        || g.steam.iter().any(|&d| d > GAS_DENS_MAX)
+        || g.flame.iter().any(|&d| d > GAS_DENS_MAX)
+        || g.gust.iter().any(|&d| d > GAS_DENS_MAX)
+    {
+        return Err(crate::RestoreError::Malformed);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{MatchInit, TickInput};
+    use std::sync::Arc;
+
+    fn test_sim() -> Sim {
+        let t = Arc::new(crate::Tables::phase1_stub());
+        let mut init = MatchInit::duel(7, &t);
+        init.config.mode = crate::MatchMode::Sandbox;
+        init.seats.truncate(1);
+        init.level.w = 512;
+        init.level.h = 288;
+        init.level.cells = vec![MatId::AIR; 512 * 288];
+        for x in 0..512 {
+            init.level.cells[280 * 512 + x] = MatId(1);
+        }
+        Sim::new(t, &init).expect("sim")
+    }
+
+    fn centroid_y(field: &[u16]) -> i64 {
+        let (mut num, mut den) = (0i64, 0i64);
+        for gy in 0..usize::from(GAS_H) {
+            for gx in 0..usize::from(GAS_W) {
+                let d = i64::from(field[gy * usize::from(GAS_W) + gx]);
+                num += d * gy as i64;
+                den += d;
+            }
+        }
+        if den == 0 { 0 } else { num * 100 / den }
+    }
+
+    #[test]
+    fn brine_sinks_while_ether_rises() {
+        let mut sim = test_sim();
+        sim.emit_gas(GasSpecies::Brine, 180, 140, 3, 3600, 0);
+        sim.emit_gas(GasSpecies::Ether, 330, 140, 3, 3600, 0);
+        let y0_b = centroid_y(&sim.gas_snapshot().unwrap().brine);
+        let y0_e = centroid_y(&sim.gas_snapshot().unwrap().ether);
+        let mut out = Vec::new();
+        for _ in 0..45 {
+            sim.tick(TickInput::default(), &mut out);
+        }
+        let snap = sim.gas_snapshot().unwrap();
+        let y1_b = centroid_y(&snap.brine);
+        let y1_e = centroid_y(&snap.ether);
+        assert!(y1_b > y0_b + 300, "Brine must sink: {y0_b} -> {y1_b}");
+        assert!(y1_e < y0_e - 300, "Ether must rise: {y0_e} -> {y1_e}");
+    }
+
+    #[test]
+    fn miasma_flame_wave_is_mirror_symmetric() {
+        // Opus B1 regression test: raster-order propagation previously flashed the entire right
+        // half in a single tick while burning left at 1 cell/tick.
+        let mut sim = test_sim();
+        let g = sim.ensure_gas();
+        let cy = 18usize;
+        for gx in 12..=52usize {
+            let i = GasField::idx(gx, cy);
+            g.miasma[i] = 2800;
+        }
+        let mid = GasField::idx(32, cy);
+        g.flame[mid] = 2500;
+        let mut out = Vec::new();
+        sim.tick(TickInput::default(), &mut out);
+        let snap = sim.gas_snapshot().unwrap();
+        let mut left_reach = 0usize;
+        let mut right_reach = 0usize;
+        for d in 1..=20usize {
+            if snap.flame[GasField::idx(32 - d, cy)] > 200 {
+                left_reach = d;
+            }
+            if snap.flame[GasField::idx(32 + d, cy)] > 200 {
+                right_reach = d;
+            }
+        }
+        assert_eq!(
+            left_reach, right_reach,
+            "flame wave must expand symmetrically (left={left_reach}, right={right_reach})"
+        );
+        assert!(
+            left_reach == 1,
+            "expected 1-cell wave front on tick 1, got {left_reach}"
+        );
+    }
+
+    #[test]
+    fn miasma_ignites_into_flame_and_brine_boils_to_steam() {
+        let mut sim = test_sim();
+        sim.emit_gas(GasSpecies::Miasma, 200, 140, 3, 3400, 0);
+        sim.emit_gas(GasSpecies::Brine, 340, 140, 3, 3400, 0);
+        sim.gas_on_explosion(200, 140, 12, 0);
+        sim.gas_on_explosion(340, 140, 12, 0);
+        let mut out = Vec::new();
+        for _ in 0..6 {
+            sim.tick(TickInput::default(), &mut out);
+        }
+        let snap = sim.gas_snapshot().unwrap();
+        let flame_sum: u64 = snap.flame.iter().map(|&v| u64::from(v)).sum();
+        let steam_sum: u64 = snap.steam.iter().map(|&v| u64::from(v)).sum();
+        assert!(
+            flame_sum > 5000,
+            "Miasma must ignite into flame wave: {flame_sum}"
+        );
+        assert!(
+            steam_sum > 4000,
+            "Brine must flash-boil into steam: {steam_sum}"
+        );
+    }
+
+    #[test]
+    fn brine_pit_chokes_grounded_actor_at_feet() {
+        // Opus S1 regression test: a thin Brine layer at feet height must still choke the actor
+        // even when head/centre cell has zero Brine.
+        let mut sim = test_sim();
+        // Stand cleanly on the y=280 floor: ay=266 -> head/centre in gy=33, feet_y=279 in gy=34.
+        sim.state.artificers[0].y = 266 << 8;
+        let (ax, ay) = sim.state.artificers[0].px();
+        let feet_y = ay + i32::from(ARTIFICER_H) - 1;
+        let hp0 = sim.state.artificers[0].hp;
+        let (gx, gy) = GasField::world_to_gas(ax + 4, feet_y, 512, 288);
+        assert_eq!(gy, 34, "feet must sit in open bottom row just above border");
+        let g = sim.ensure_gas();
+        g.brine[GasField::idx(gx as usize, gy as usize)] = 2800;
+        let mut out = Vec::new();
+        // Force tick 20 so hazard tick fires cleanly.
+        sim.state.tick = 20;
+        sim.step_gas(&mut out);
+        assert!(
+            sim.state.artificers[0].hp < hp0,
+            "grounded actor with Brine at feet must take Choking damage"
+        );
+    }
+
+    #[test]
+    fn brine_conducts_lightning_and_damages_artificer_in_pool() {
+        let mut sim = test_sim();
+        let (ax, ay) = sim.state.artificers[0].px();
+        let hp0 = sim.state.artificers[0].hp;
+        sim.emit_gas(GasSpecies::Brine, ax, ay, 4, 3400, 0);
+        let mut out = Vec::new();
+        sim.gas_on_arc(ax - 24, ay, SeatId(0), &mut out);
+        assert!(
+            sim.state.artificers[0].hp < hp0,
+            "lightning through Brine pool must shock Artificer inside"
+        );
+    }
+
+    #[test]
+    fn spark_ignites_miasma_and_painted_wall_syncs_mask() {
+        let mut sim = test_sim();
+        sim.emit_gas(GasSpecies::Miasma, 200, 140, 3, 3400, 0);
+        sim.gas_on_spark(200, 140, 0);
+        assert!(
+            sim.gas_snapshot().unwrap().flame.iter().any(|&f| f > 0),
+            "spark must ignite Miasma"
+        );
+        // Paint a solid wall and step past MASK_RESYNC_TICKS (8).
+        for y in 120..160usize {
+            for x in 248..264usize {
+                sim.state.cells[y * 512 + x] = crate::Cell {
+                    mat: MatId(1),
+                    ..crate::Cell::AIR
+                };
+            }
+        }
+        let mut out = Vec::new();
+        for _ in 0..10 {
+            sim.tick(TickInput::default(), &mut out);
+        }
+        let g = sim.state.gas.as_ref().unwrap();
+        let (gx, gy) = GasField::world_to_gas(256, 140, 512, 288);
+        assert_eq!(
+            g.solid[GasField::idx(gx as usize, gy as usize)],
+            1,
+            "painted wall must block gas after deterministic mask resync"
+        );
+    }
+
+    #[test]
+    fn snapshot_restore_round_trips_and_rejects_hostile_gas() {
+        let mut sim = test_sim();
+        assert!(sim.gas_snapshot().is_none(), "idle sim has no gas field");
+        sim.emit_gas(GasSpecies::Miasma, 256, 140, 3, 3000, 0);
+        let mut out = Vec::new();
+        sim.tick(TickInput::default(), &mut out);
+        let h1 = sim.state_hash();
+        let bytes = sim.snapshot();
+        let mut restored = Sim::restore(sim.tables.clone(), &bytes).expect("restore");
+        assert_eq!(
+            restored.state_hash(),
+            h1,
+            "active gas snapshot hash mismatch"
+        );
+
+        let base = sim.state.gas.clone().unwrap();
+        let mut bad_dens = base.clone();
+        bad_dens.miasma[100] = GAS_DENS_MAX + 50;
+        assert!(validate_gas_field(&bad_dens).is_err());
+
+        let mut bad_demo = base.clone();
+        bad_demo.demo = true;
+        assert!(validate_gas_field(&bad_demo).is_err());
+
+        let mut bad_owner = base.clone();
+        bad_owner.owner[100] = 200;
+        assert!(validate_gas_field(&bad_owner).is_err());
+
+        let mut bad_border = base;
+        bad_border.solid[5] = 0;
+        assert!(validate_gas_field(&bad_border).is_err());
+    }
+}

@@ -17,6 +17,7 @@ mod feedback;
 mod fonts;
 mod fuse;
 mod game;
+mod gas_render;
 mod hub;
 mod hub_net;
 pub mod hub_session;
@@ -68,6 +69,7 @@ fn main() {
     app.add_plugins((
         anvil::AnvilPlugin,
         game::GamePlugin,
+        gas_render::GasRenderPlugin,
         hub::LabPlugin,
         audio::AudioPlugin,
         play::PlayPlugin,

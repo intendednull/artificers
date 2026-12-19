@@ -606,6 +606,19 @@ pub enum StatMod {
     CellsPct(u16),
 }
 
+/// Closed set of simulated gas fluid species (`crates/sim/src/sim/gas.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GasSpecies {
+    /// Creeping volatile vapor: mild sink, slow expansion, explosive combustion wave when ignited.
+    Miasma,
+    /// Heavy caustic fog: strong sink into craters/trenches, conducts lightning, boils to steam.
+    Brine,
+    /// Buoyant arcane haze: strong rise to ceilings, lifts actors/projectiles, freezes to snow.
+    Ether,
+    /// Pressurized expanding steam: mild rise, strong outward knockback, mild scald.
+    Steam,
+}
+
 /// Closed set of behaviour modifiers (tech §3.4). `Trail` takes its material from the
 /// module's `ModuleRef.material`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -629,6 +642,17 @@ pub enum Behaviour {
         distance: u16,
         width: u16,
         power: u8,
+    },
+    /// Emits a gas fluid cloud of `species` on impact/detonation.
+    EmitGas {
+        species: GasSpecies,
+        amount: u16,
+        radius: u8,
+    },
+    /// Injects a radial wind/pressure burst into the gas field (carrying and dispersing clouds).
+    GasImpulse {
+        radius: u8,
+        strength: u16,
     },
 }
 

@@ -1318,8 +1318,8 @@ mod tests {
             "4 starter books must appear in canonical order with Geoclast 4th"
         );
 
-        // Every rune 0..=53 has a rich plain-English summary and valid keywords.
-        assert_eq!(cat.tables.modules.len(), 54, "expected 54 runes (0..=53)");
+        // Every rune 0..=57 has a rich plain-English summary and valid keywords.
+        assert_eq!(cat.tables.modules.len(), 58, "expected 58 runes (0..=57)");
         for (idx, m) in cat.tables.modules.iter().enumerate() {
             let (summary, kws) = ui::keywords::module_summary(&m.id);
             assert_ne!(

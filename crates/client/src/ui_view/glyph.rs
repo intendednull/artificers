@@ -67,6 +67,10 @@ pub const SIGNS: &[(&str, Role, &str)] = &[
     ("petrify_wave", Shot, "013405 416448 717991918271 7484"),
     ("runic_painter", Shot, "095871928409 3546 1839 5878"),
     ("world_brush", Shot, "1020718296171410 2474 2629 4649 6669 1727"),
+    ("miasma_vent", Shot, "172544537487 1838577897 44324062"),
+    ("brine_sinker", Shot, "1333537393 25456585 375777 5255"),
+    ("aether_plume", Shot, "5852 245184 1635547596 285688"),
+    ("tempest_burst", Shot, "0523528395 16447694 4248 2585 6281"),
 ];
 
 // Five-bit rows. Even in monochrome, liquid waves, angular mineral facets,

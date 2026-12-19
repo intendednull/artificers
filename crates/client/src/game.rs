@@ -213,6 +213,11 @@ fn setup_world(
 ) {
     let mut source = WorldSource::build(cfg.scene, cfg.seed, &data)
         .unwrap_or_else(|e| panic!("scene {}: {e}", cfg.scene.name()));
+    if cfg.gas_demo
+        && let WorldSource::Sim { sim, .. } = &mut source
+    {
+        sim.set_gas_demo(true);
+    }
     let (w, h) = source.size();
     let cell_tex = images.add(crate::world_render::cell_image(w, h, source.cells()));
     // The texture starts with the whole grid; discard the matching first full drain.
@@ -241,9 +246,14 @@ fn setup_world(
     if cfg.backdrop {
         features |= WorldParams::BACKDROP;
     }
+    let lut_tex = images.add(crate::palette::lut_image(&data.set, &data.present.render));
+    commands.insert_resource(crate::gas_render::GasWorldRefs {
+        cells: cell_tex.clone(),
+        lut: lut_tex.clone(),
+    });
     let material = materials.add(CellMaterial {
         cells: cell_tex,
-        lut: images.add(crate::palette::lut_image(&data.set, &data.present.render)),
+        lut: lut_tex,
         params: WorldParams::new(&data.present.render, border, features),
     });
     // One cell larger on each side: the 1 px arena border.

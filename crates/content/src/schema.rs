@@ -444,6 +444,15 @@ pub enum Behaviour {
         width: u16,
         power: u8,
     },
+    EmitGas {
+        species: sim::tables::GasSpecies,
+        amount: u16,
+        radius: u8,
+    },
+    GasImpulse {
+        radius: u8,
+        strength: u16,
+    },
 }
 
 /// One swift utility (CD §3.3 D). Its verb is a closed kind in code.
