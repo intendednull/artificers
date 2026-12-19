@@ -498,6 +498,9 @@ impl Sim {
         self.step_artificers(active, intent, panic, out);
         #[cfg(feature = "profile")]
         self.prof_mark(1);
+        if self.state.config.mode == MatchMode::Sandbox {
+            self.step_solo_sandbox_hover(active, intent);
+        }
         self.step_bodies(out);
         #[cfg(feature = "profile")]
         self.prof_mark(2);

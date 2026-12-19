@@ -936,6 +936,32 @@ impl Sim {
 
     // ---------------------------------------------------------------- per-tick updates
 
+    /// Stateless hover recovery for Solo Sandbox (`MatchMode::Sandbox` with `live == None`),
+    /// reusing the same grounded (65 u/s) and airborne (20 u/s) rates as [`Self::step_live_hover`]
+    /// without adding fields to `State` or touching Turn-Based / Live / open-Sandbox hashes.
+    pub(super) fn step_solo_sandbox_hover(&mut self, active: Option<u8>, intent: u8) {
+        if self.state.config.mode != MatchMode::Sandbox || self.state.live.is_some() {
+            return;
+        }
+        let hover_held = intent & crate::buttons::HOVER != 0;
+        let slot = self.state.tick % 60;
+        for w in &mut self.state.artificers {
+            if !w.standing() || w.hovering || w.hover >= HOVER_FULL {
+                continue;
+            }
+            if hover_held && active == Some(w.id) {
+                continue;
+            }
+            let rate = if w.grounded {
+                HOVER_RECHARGE_GROUNDED
+            } else {
+                HOVER_RECHARGE_AIRBORNE
+            };
+            let gain = ((slot + 1) * rate / 60 - slot * rate / 60) as u16;
+            w.hover = w.hover.saturating_add(gain).min(HOVER_FULL);
+        }
+    }
+
     fn step_live_hover(&mut self) {
         let Some(live) = &mut self.state.live else {
             return;
@@ -1177,5 +1203,94 @@ impl Sim {
                 fallback: true,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use crate::{MatchConfig, MatchInit, MatchMode, Sim, Tables, TickInput, TurnPhase, buttons};
+
+    #[test]
+    fn solo_sandbox_hover_regenerates_after_landing_and_turn_based_does_not() {
+        let tables = Arc::new(Tables::minimal());
+        let duel = MatchInit::duel(42, &tables);
+        let solo_init = MatchInit {
+            seed: 42,
+            level: duel.level.clone(),
+            seats: vec![duel.seats[0].clone()],
+            config: MatchConfig {
+                mode: MatchMode::Sandbox,
+                ..MatchConfig::duel()
+            },
+        };
+        let mut sim = Sim::new(tables.clone(), &solo_init).unwrap();
+        assert!(!sim.is_live(), "single-seat Sandbox stays in solo mode");
+        assert_eq!(sim.turn().phase, TurnPhase::Sandbox);
+
+        let mut ev = Vec::new();
+        let hover = TickInput {
+            buttons: buttons::HOVER,
+            ..TickInput::default()
+        };
+        // Burn the entire hover tank in solo Sandbox.
+        for _ in 0..140 {
+            sim.tick(hover, &mut ev);
+        }
+        assert_eq!(sim.artificers()[0].hover, 0);
+
+        // Continuing to hold HOVER while empty does not flicker fuel back up.
+        for _ in 0..10 {
+            sim.tick(hover, &mut ev);
+        }
+        assert_eq!(sim.artificers()[0].hover, 0);
+
+        // Release HOVER and let the artificer land: hover regenerates back to 100.
+        for _ in 0..200 {
+            sim.tick(TickInput::default(), &mut ev);
+        }
+        let landed = sim.artificers()[0];
+        assert!(landed.grounded, "expected artificer to land on floor");
+        assert_eq!(
+            landed.hover, 100,
+            "solo Sandbox hover must refill after landing"
+        );
+
+        // Sanity check: Turn-Based Duel must NOT recharge hover within the same turn.
+        let mut tb_init = duel;
+        tb_init.config.phase_ticks.intro = 1;
+        let mut tb = Sim::new(tables, &tb_init).unwrap();
+        for _ in 0..5 {
+            tb.tick(TickInput::default(), &mut ev);
+            if tb.turn().phase == TurnPhase::Action {
+                break;
+            }
+        }
+        assert_eq!(tb.turn().phase, TurnPhase::Action);
+        let active = tb.turn().active_artificer.unwrap();
+        for _ in 0..40 {
+            tb.tick(hover, &mut ev);
+        }
+        let after_burn = tb
+            .artificers()
+            .into_iter()
+            .find(|w| w.id == active)
+            .unwrap()
+            .hover;
+        assert!(after_burn < 100, "hover should drain during Action");
+        for _ in 0..60 {
+            tb.tick(TickInput::default(), &mut ev);
+        }
+        let after_wait = tb
+            .artificers()
+            .into_iter()
+            .find(|w| w.id == active)
+            .unwrap()
+            .hover;
+        assert_eq!(
+            after_wait, after_burn,
+            "Turn-Based Duel must not regenerate hover mid-turn"
+        );
     }
 }

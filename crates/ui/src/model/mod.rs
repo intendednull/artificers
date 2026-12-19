@@ -1191,14 +1191,7 @@ impl UiModel {
     }
 
     fn ask_feedback(&mut self) -> Vec<UiEffect> {
-        if self.feedback_active
-            || self.pending.is_some()
-            || self.capturing.is_some()
-            || !matches!(
-                self.modals.last(),
-                None | Some(Modal::HubMenu | Modal::Pause | Modal::PostMatch)
-            )
-        {
+        if self.feedback_active || self.pending.is_some() || self.capturing.is_some() {
             return Vec::new();
         }
         if cfg!(target_arch = "wasm32") {
@@ -2904,6 +2897,46 @@ mod tests {
             m.key_target("KeyB"),
             Some(ids::STATION_HUB_WORLDS.id()),
             "unrelated Lab shortcuts continue to work"
+        );
+    }
+
+    #[test]
+    fn modified_f8_never_opens_feedback_but_bare_f8_does() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
+        for combo in ["Ctrl+F8", "Cmd+F8", "Meta+F8", "Alt+F8", "Shift+F8"] {
+            assert!(
+                m.update(UiAction::Key(combo.into())).is_empty(),
+                "{combo} must not open feedback"
+            );
+            assert!(
+                !m.view().nodes.contains_key(&ids::TOAST_SHARE_COPIED.id()),
+                "{combo} must not emit feedback toast"
+            );
+        }
+        assert!(
+            !m.update(UiAction::Key("F8".into())).is_empty(),
+            "bare F8 must still open feedback"
+        );
+        // Feedback must also open on modals like Welcome (persistent top pill & F8).
+        m.open(Modal::Welcome);
+        assert!(
+            !m.update(UiAction::Click(ids::BTN_FEEDBACK_OPEN.id()))
+                .is_empty(),
+            "Feedback button must work on Modal::Welcome"
+        );
+        assert!(
+            !m.update(UiAction::Key("F8".into())).is_empty(),
+            "bare F8 must work on Modal::Welcome"
+        );
+        assert!(
+            m.update(UiAction::Key("Ctrl+F8".into())).is_empty(),
+            "Ctrl+F8 must remain blocked on Modal::Welcome"
+        );
+        m.set_feedback_active(true);
+        assert!(
+            m.update(UiAction::Click(ids::BTN_FEEDBACK_OPEN.id()))
+                .is_empty(),
+            "feedback_active guard must still block reopening"
         );
     }
 }
