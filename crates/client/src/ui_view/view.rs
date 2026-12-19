@@ -7603,7 +7603,7 @@ mod tests {
                 }
             }
             if filter == "all" {
-                assert_eq!(count, 54);
+                assert_eq!(count, 58);
             } else {
                 assert!(count >= 2);
             }
