@@ -20,8 +20,13 @@ h1,h2{font:normal clamp(30px,5.8vw,39px)/1.04 Jacquard,Georgia,serif;letter-spac
 button,fieldset label span{min-height:44px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:.45rem;font:17px/1.1 Pixel,system-ui,sans-serif;color:#eee6d1;box-shadow:inset 0 1px #384865,0 2px var(--ink);background:#1b293d;border:1px solid #566479;border-radius:4px;padding:.5rem .85rem;touch-action:manipulation}
 button:hover:not(:disabled),fieldset label span:hover{border-color:var(--gold);color:#fff}
 button:disabled{cursor:default;opacity:.48}
+#back{margin-left:auto;flex:0 0 auto;min-height:44px;display:inline-flex;align-items:center;padding:0 .55rem;font:14px/1 Pixel,system-ui,sans-serif;color:var(--soft);text-decoration:none;border-radius:4px;white-space:nowrap}
+#back:hover{color:var(--aqua)}
+#back:focus-visible{outline:2px solid var(--aqua);outline-offset:2px}
+body.embedded #back{display:none}
 #close{width:44px;flex:0 0 auto;margin-left:auto;font:26px/1 system-ui;padding:0}
 button.primary{margin-left:auto;min-width:9rem;background:linear-gradient(#ffce78,#e8a74b);color:#26180e;border:1px solid #e18f35;box-shadow:inset 0 0 0 2px #ffda93,0 2px #72452a}
+button.primary:disabled{opacity:1;background:#3a332a;color:#c9bda6;border-color:#685842;box-shadow:inset 0 1px #4f4435,0 2px var(--ink)}
 button.primary:hover:not(:disabled){color:#120e0c;background:#ffdb91}
 button:focus-visible,textarea:focus-visible,input:focus-visible,input:focus-visible+span{outline:2px solid var(--aqua);outline-offset:2px}
 fieldset{border:none;min-width:0;display:flex;gap:.45rem;padding:0;margin:0 0 1rem}

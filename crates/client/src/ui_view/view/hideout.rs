@@ -377,6 +377,63 @@ pub(super) fn feedback_button(row: &mut ChildSpawnerCommands, ctx: &BuildCtx, sn
     });
 }
 
+/// Inline Feedback pill matching top header rows on Spellcraft and Match HUD.
+pub(super) fn inline_feedback_pill(
+    row: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    snap: &UiSnapshot,
+    live: Option<Layer>,
+) {
+    if !snap.nodes.contains_key(&BTN_FEEDBACK_OPEN.id()) {
+        return;
+    }
+    let compact = ctx.compact();
+    let usable_w = ctx.usable_viewport().x;
+    let is_hud = snap.active_screen.as_str() == "screen.match_hud";
+    let t = ctx.theme;
+    let (h, pad_x, font_px) = if compact {
+        if is_hud {
+            (44.0, 8.0, 12.0)
+        } else if usable_w < 810.0 {
+            (44.0, 5.0, 11.0)
+        } else {
+            (44.0, 7.0, 12.0)
+        }
+    } else if is_hud {
+        (30.0, 10.0, 12.0)
+    } else {
+        (28.0, 10.0, 12.0)
+    };
+    let mut e = row.spawn((
+        Node {
+            min_width: Val::Px(if compact { 44.0 } else { 78.0 }),
+            height: Val::Px(h),
+            padding: UiRect::axes(Val::Px(pad_x), Val::Px(2.0)),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect::all(Val::Px(1.5)),
+            flex_shrink: 0.0,
+            ..default()
+        },
+        t.metal.plate(Finish::Ready),
+        BorderColor::all(t.brass),
+    ));
+    if let Some(layer) = live {
+        e.insert((
+            Hit::Node(BTN_FEEDBACK_OPEN.id()),
+            QaTag(BTN_FEEDBACK_OPEN.id()),
+            layer,
+        ));
+    }
+    e.with_children(|btn| {
+        btn.spawn((
+            Text::new("Feedback"),
+            t.body_font_px(font_px),
+            TextColor(t.brass_bright),
+        ));
+    });
+}
+
 /// Persistent top-edge Feedback pill visible across screens and custom modals without a header button.
 pub(super) fn top_feedback_pill(
     frame: &mut ChildSpawnerCommands,
@@ -388,41 +445,23 @@ pub(super) fn top_feedback_pill(
         return;
     }
     let compact = ctx.compact();
-    let is_hud = !above_modal && snap.active_screen.as_str() == "screen.match_hud";
     let t = ctx.theme;
-    let w = if compact { 68. } else { 96. };
-    let h = if compact { 20. } else { 24. };
-    // On Match HUD keep clear of the centred turn/timer pill and far-right Pause button;
-    // on every other screen float cleanly at top-centre.
-    let node = if is_hud {
-        Node {
-            position_type: PositionType::Absolute,
-            top: Val::Px(if compact { 2. } else { 6. }),
-            right: Val::Px(if compact { 62. } else { 148. }),
-            width: Val::Px(w),
-            height: Val::Px(h),
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-            border: UiRect::all(Val::Px(1.5)),
-            ..default()
-        }
-    } else {
-        Node {
-            position_type: PositionType::Absolute,
-            top: Val::Px(if compact { 2. } else { 4. }),
-            left: Val::Percent(50.),
-            margin: UiRect::left(Val::Px(-w * 0.5)),
-            width: Val::Px(w),
-            height: Val::Px(h),
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-            border: UiRect::all(Val::Px(1.5)),
-            ..default()
-        }
-    };
+    let w = if compact { 76. } else { 92. };
+    let h = if compact { 44. } else { 28. };
     frame
         .spawn((
-            node,
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(4.),
+                left: Val::Percent(50.),
+                margin: UiRect::left(Val::Px(-w * 0.5)),
+                width: Val::Px(w),
+                height: Val::Px(h),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                border: UiRect::all(Val::Px(1.5)),
+                ..default()
+            },
             t.metal.plate(Finish::Ready),
             BorderColor::all(t.brass),
             Hit::Node(BTN_FEEDBACK_OPEN.id()),
@@ -437,7 +476,7 @@ pub(super) fn top_feedback_pill(
         .with_children(|btn| {
             btn.spawn((
                 Text::new("Feedback"),
-                t.body_font_px(if compact { 10. } else { 12. }),
+                t.body_font_px(12.),
                 TextColor(t.brass_bright),
             ));
         });

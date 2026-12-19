@@ -771,7 +771,17 @@ pub fn build(
                         hideout::top_feedback_pill(frame, ctx, snap, true);
                     }
                 } else {
-                    hideout::top_feedback_pill(frame, ctx, snap, false);
+                    let comparing = screen == "screen.spellcraft"
+                        && snap.nodes.contains_key(&ui::ids::READOUT_COMBO_RULE.id());
+                    let inline_feedback = match screen {
+                        "screen.match_hud" | "screen.lobby_room" => true,
+                        "screen.spellcraft" => !comparing,
+                        "screen.pixel_wardrobe" | "screen.world_canvas" => !compact,
+                        _ => false,
+                    };
+                    if !inline_feedback {
+                        hideout::top_feedback_pill(frame, ctx, snap, false);
+                    }
                 }
                 // Toasts float above everything.
                 let toasts: Vec<_> = snap
@@ -943,7 +953,12 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                 scrollable = configure_compact_region(screen_str, r.name, &mut rnode);
             } else {
                 if is_match && r.name == "pause" {
+                    rnode.left = Val::Auto;
+                    rnode.right = Val::Px(12.0);
+                    rnode.width = Val::Auto;
                     rnode.justify_content = JustifyContent::FlexEnd;
+                    rnode.align_items = AlignItems::Center;
+                    rnode.column_gap = Val::Px(8.0);
                 }
                 if is_match && matches!(r.name, "bars" | "dock") {
                     // Anchor to the bottom on narrow and ultrawide displays alike.
@@ -1143,7 +1158,7 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                         return;
                     }
                     if is_forge && r.name == "top" {
-                        spawn_forge_top_compact(rg, ctx, &items, lay);
+                        spawn_forge_top_compact(rg, ctx, snap, &items, lay);
                         return;
                     }
                     if is_forge && r.name == "left" {
@@ -1159,7 +1174,7 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                         return;
                     }
                     if is_match && r.name == "pause" {
-                        spawn_hud_pause(rg, ctx, &items, lay);
+                        spawn_hud_pause(rg, ctx, snap, &items, lay);
                         return;
                     }
                     if is_match && r.name == "pad" {
@@ -1184,7 +1199,7 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                         return;
                     }
                     if is_match && r.name == "pause" {
-                        spawn_hud_pause(rg, ctx, &items, lay);
+                        spawn_hud_pause(rg, ctx, snap, &items, lay);
                         return;
                     }
                     if is_forge && r.name == "rail" {
@@ -1205,10 +1220,25 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                     }
                 }
                 let mut rows_done = rows.is_empty();
+                let mut feedback_placed = false;
+                let has_duel = items
+                    .iter()
+                    .any(|(_, id, _)| id.as_str() == "btn.craft.duel");
                 for (i, id, n) in plain {
                     if !rows_done && row_at.is_some_and(|r| r < i) {
                         spawn_rows(rg, ctx, &rows, lay);
                         rows_done = true;
+                    }
+                    if is_forge
+                        && !compact
+                        && r.name == "top"
+                        && !feedback_placed
+                        && lay.is_some()
+                        && (id.as_str() == "btn.craft.duel"
+                            || (id.as_str() == "btn.craft.save_back" && !has_duel))
+                    {
+                        hideout::inline_feedback_pill(rg, ctx, snap, lay);
+                        feedback_placed = true;
                     }
                     if id.as_str() == "readout.lobby.opening" {
                         lobby::opening(rg, ctx, id, lay);
@@ -1217,6 +1247,26 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                     } else {
                         widget_styled(rg, ctx, id, n, lay, dock_dim);
                     }
+                }
+                if is_forge && !compact && r.name == "top" && !feedback_placed && lay.is_some() {
+                    hideout::inline_feedback_pill(rg, ctx, snap, lay);
+                }
+                if !compact
+                    && r.name == "top"
+                    && lay.is_some()
+                    && matches!(
+                        screen_str,
+                        "screen.lobby_room" | "screen.pixel_wardrobe" | "screen.world_canvas"
+                    )
+                {
+                    rg.spawn(Node {
+                        margin: UiRect::left(Val::Auto),
+                        flex_shrink: 0.0,
+                        ..default()
+                    })
+                    .with_children(|r| {
+                        hideout::inline_feedback_pill(r, ctx, snap, lay);
+                    });
                 }
                 if !rows_done {
                     spawn_rows(rg, ctx, &rows, lay);
@@ -1335,7 +1385,7 @@ fn configure_compact_region(screen: &str, region: &str, rnode: &mut Node) -> boo
         }
         ("screen.match_hud", "top") => {
             rnode.left = Val::Px(160.0);
-            rnode.right = Val::Px(118.0);
+            rnode.right = Val::Px(156.0);
             rnode.top = Val::Px(6.0);
             rnode.width = Val::Auto;
             rnode.height = Val::Auto;
@@ -1348,7 +1398,8 @@ fn configure_compact_region(screen: &str, region: &str, rnode: &mut Node) -> boo
             rnode.width = Val::Auto;
             rnode.height = Val::Auto;
             rnode.justify_content = JustifyContent::FlexEnd;
-            rnode.column_gap = Val::Px(6.0);
+            rnode.align_items = AlignItems::Center;
+            rnode.column_gap = Val::Px(8.0);
         }
         ("screen.match_hud", "alerts") => {
             rnode.left = Val::Px(164.0);
@@ -1519,17 +1570,37 @@ fn spawn_lobby_top_compact(
             ..default()
         },
     ));
+    let mut feedback_placed = false;
     for (_, id, n) in items {
         if id.as_str() == "btn.lobby.add_bot" {
             rg.spawn(Node {
                 margin: UiRect::left(Val::Auto),
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(6.0),
                 flex_shrink: 0.0,
                 ..default()
             })
-            .with_children(|r| widget(r, ctx, id, n, live));
+            .with_children(|r| {
+                if live.is_some() && !feedback_placed {
+                    hideout::inline_feedback_pill(r, ctx, snap, live);
+                    feedback_placed = true;
+                }
+                widget(r, ctx, id, n, live);
+            });
         } else {
             widget(rg, ctx, id, n, live);
         }
+    }
+    if live.is_some() && !feedback_placed {
+        rg.spawn(Node {
+            margin: UiRect::left(Val::Auto),
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .with_children(|r| {
+            hideout::inline_feedback_pill(r, ctx, snap, live);
+        });
     }
 }
 
@@ -2022,12 +2093,23 @@ fn spawn_lobby_bottom_compact(
 fn spawn_forge_top_compact(
     rg: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
+    snap: &UiSnapshot,
     items: &[(Placement, &QaId, &UiNode)],
     live: Option<Layer>,
 ) {
     let t = ctx.theme;
+    let has_duel = items
+        .iter()
+        .any(|(_, id, _)| id.as_str() == "btn.craft.duel");
+    let mut feedback_placed = false;
     for (_, id, n) in items {
-        let short: Option<String> = match id.as_str() {
+        let s = id.as_str();
+        let is_save = s == "btn.craft.duel" || (s == "btn.craft.save_back" && !has_duel);
+        if is_save && !feedback_placed && live.is_some() {
+            hideout::inline_feedback_pill(rg, ctx, snap, live);
+            feedback_placed = true;
+        }
+        let short: Option<String> = match s {
             "tab.craft.utility" => Some("Swift".to_owned()),
             "btn.craft.clear_spell" => Some(
                 if n.label.starts_with("Undo") {
@@ -2048,12 +2130,6 @@ fn spawn_forge_top_compact(
             _ => None,
         };
         if let Some(lbl) = short {
-            let s = id.as_str();
-            let is_save = s == "btn.craft.duel"
-                || (s == "btn.craft.save_back"
-                    && !items
-                        .iter()
-                        .any(|(_, id, _)| id.as_str() == "btn.craft.duel"));
             let action = id.as_str() == "btn.craft.save_back" && n.enabled;
             let border = Color::NONE;
             let fill = if action {
@@ -3834,15 +3910,21 @@ fn spawn_hud_top_pill(
 }
 
 /// Top-right Match HUD corner (U2 §3): subtle `10 px` ash transport readout (hidden visually in
-/// `Local` while kept in `UiSnapshot`) beside the `Pause` button.
+/// `Local` while kept in `UiSnapshot`), optional `Lab` button, inline `Feedback` pill, and `Pause`.
 fn spawn_hud_pause(
     rg: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
+    snap: &UiSnapshot,
     items: &[(Placement, &QaId, &UiNode)],
     live: Option<Layer>,
 ) {
     let t = ctx.theme;
+    let mut pause_item: Option<(&QaId, &UiNode)> = None;
     for (_, id, n) in items {
+        if id.as_str() == "btn.hud.pause" {
+            pause_item = Some((*id, *n));
+            continue;
+        }
         if id.as_str() == "hud.net.transport" {
             if n.value.as_deref() == Some("Local") {
                 continue;
@@ -3870,6 +3952,12 @@ fn spawn_hud_pause(
             });
             continue;
         }
+        widget(rg, ctx, id, n, live);
+    }
+    if live.is_some() {
+        hideout::inline_feedback_pill(rg, ctx, snap, live);
+    }
+    if let Some((id, n)) = pause_item {
         widget(rg, ctx, id, n, live);
     }
 }

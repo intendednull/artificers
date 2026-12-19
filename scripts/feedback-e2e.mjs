@@ -38,8 +38,8 @@ export async function walk({ui,send,evaluate,mobile,sleep,click,press,center,syn
   const lab = () => ui('snapshot');
   const frame = 'document.querySelector("dialog[data-qa=\\"overlay.feedback\\"] iframe")';
   const form = expr => evaluate('(()=>{const f='+frame+';if(!f||!f.contentDocument?.getElementById("include"))return null;const d=f.contentDocument;const $=id=>d.getElementById(id);return ('+expr+');})()');
-  const until = async (test,why) => {
-    const deadline = Date.now()+16000;
+  const until = async (test,why,timeout=16000) => {
+    const deadline = Date.now()+timeout;
     while(Date.now()<deadline) {
       if(await test())return;
       await sleep(60);
@@ -53,17 +53,29 @@ export async function walk({ui,send,evaluate,mobile,sleep,click,press,center,syn
     assert(n?.enabled && n.bounds,'Missing feedback route '+id);
     return center(n.bounds);
   };
+  let nextFinger = 1;
+  const touchOrClick = async point => {
+    if (!mobile) return click(point);
+    // Avoid waiting for a layout round-trip while a finger is down; on busy
+    // mobile / software WebGL that can exceed the 350 ms tooltip long-press
+    // threshold and suppress the tap.
+    const pt = { id: nextFinger++, x: point.x, y: point.y };
+    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [pt] });
+    await evaluate('new Promise(done => requestAnimationFrame(() => done(true)))');
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [pt] });
+    await synced();
+  };
   const hit = async id => {
     // The header changes action at the same location. Leave time for a distinct tap.
     if (mobile || id === 'btn.feedback.open') await sleep(420);
     await synced();
-    await click(await inspect(id));
+    await touchOrClick(await inspect(id));
     await synced();
   };
   const tap = async selector=>{
     const point = await form('(()=>{const node=d.querySelector('+JSON.stringify(selector)+');node.scrollIntoView({block:"nearest"});const b=node.getBoundingClientRect(),p=f.getBoundingClientRect();return {x:p.x+b.x+b.width/2,y:p.y+b.y+b.height/2};})()');
     assert(point&&Number.isFinite(point.x)&&Number.isFinite(point.y),'Missing form control');
-    await click(point);
+    await touchOrClick(point);
     await sleep(90);
   };
   const capture = async label=>{
@@ -183,7 +195,10 @@ export async function walk({ui,send,evaluate,mobile,sleep,click,press,center,syn
   await waitButton('btn.hud.pause');
   await hit('btn.hud.pause');
   for(const [modal,stage] of [['modal.pause','Match'],['modal.post_match','Match results']]) {
-    await until(async()=>(await lab()).open_modals.at(-1)===modal,modal);
+    // When forfeiting during the bot's Retreat window, the sim finishes Retreat + Chaos +
+    // TurnResolve before emitting MatchOver (sim/turn.rs Retreat does not check match_decided);
+    // give software WebGL enough wall time for those phases without weakening the assertion.
+    await until(async()=>(await lab()).open_modals.at(-1)===modal,modal,modal==='modal.post_match'?35000:16000);
     await synced();
     await capture(modal);
     await hit('btn.feedback.open');
@@ -194,6 +209,7 @@ export async function walk({ui,send,evaluate,mobile,sleep,click,press,center,syn
     assert.equal((await lab()).open_modals.at(-1),modal);
     if (modal==='modal.pause') {
       await hit('btn.pause.forfeit');
+      await until(async()=>(await lab()).open_modals.at(-1)==='modal.confirm_forfeit','modal.confirm_forfeit');
       await hit('btn.forfeit.confirm');
     }
   }

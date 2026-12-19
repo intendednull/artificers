@@ -150,6 +150,7 @@ window.addEventListener('keydown', event => {
 window.addEventListener('pagehide', clear);
 if (embedded) {
   document.body.classList.add('embedded');
+  $('back').hidden = true;
   $('close').hidden = false;
   $('cancel').textContent = 'Cancel';
   $('done').textContent = 'Return to game';
