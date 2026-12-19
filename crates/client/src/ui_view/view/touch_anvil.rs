@@ -190,11 +190,41 @@ fn layout(area: Vec2) -> (f32, f32, f32, f32) {
     (width, left, right, side)
 }
 
+/// Reserved gap in the center of the compact Anvil toolbar so `hideout::top_feedback_pill`
+/// (76×44 px, centered at the top edge) never collides with `btn.anvil.clear` or neighbors.
+const FEEDBACK_SLOT_W: f32 = 88.;
+const SAVE_SLOT_W: f32 = 148.;
+
+#[cfg(test)]
+fn toolbar_half_width(panel: f32, has_feedback_pill: bool) -> f32 {
+    // 12 px panel padding + 4 px panel border.
+    let inner = panel - 16.;
+    if has_feedback_pill {
+        // Two 4 px gaps flank the centered spacer.
+        (inner - FEEDBACK_SLOT_W - 8.) * 0.5
+    } else {
+        inner * 0.5
+    }
+}
+
+fn side_group() -> Node {
+    Node {
+        flex_grow: 1.,
+        flex_basis: Val::Px(0.),
+        min_width: Val::Px(0.),
+        flex_direction: FlexDirection::Row,
+        align_items: AlignItems::Center,
+        column_gap: Val::Px(4.),
+        ..default()
+    }
+}
+
 pub(super) fn render(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapshot) {
     let t = ctx.theme;
     let (width, left, right, side) = layout(ctx.usable_viewport());
     let modal = MODAL_ANVIL.id();
     let title = &snap.nodes[&modal].label;
+    let has_feedback_pill = snap.nodes.contains_key(&BTN_FEEDBACK_OPEN.id());
     let panel = Node {
         width: Val::Px(width),
         flex_direction: FlexDirection::Column,
@@ -214,22 +244,36 @@ pub(super) fn render(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &Ui
         ))
         .with_children(|page| {
             page.spawn(line()).with_children(|row| {
-                for key in [
-                    BTN_ANVIL_CANCEL,
-                    BTN_ANVIL_UNDO,
-                    BTN_ANVIL_REDO,
-                    BTN_ANVIL_CLEAR,
-                    BTN_ANVIL_IMPORT,
-                    BTN_ANVIL_EXPORT,
-                ] {
-                    control(row, ctx, snap, key);
+                row.spawn(side_group()).with_children(|left_row| {
+                    for key in [
+                        BTN_ANVIL_CANCEL,
+                        BTN_ANVIL_UNDO,
+                        BTN_ANVIL_REDO,
+                        BTN_ANVIL_CLEAR,
+                    ] {
+                        control(left_row, ctx, snap, key);
+                    }
+                });
+                if has_feedback_pill {
+                    row.spawn(Node {
+                        width: Val::Px(FEEDBACK_SLOT_W),
+                        height: Val::Px(44.),
+                        flex_shrink: 0.,
+                        ..default()
+                    });
                 }
-                row.spawn(Node {
-                    width: Val::Px(148.),
-                    flex_shrink: 0.,
-                    ..default()
-                })
-                .with_children(|slot| control(slot, ctx, snap, BTN_ANVIL_SAVE));
+                row.spawn(side_group()).with_children(|right_row| {
+                    for key in [BTN_ANVIL_IMPORT, BTN_ANVIL_EXPORT] {
+                        control(right_row, ctx, snap, key);
+                    }
+                    right_row
+                        .spawn(Node {
+                            width: Val::Px(SAVE_SLOT_W),
+                            flex_shrink: 0.,
+                            ..default()
+                        })
+                        .with_children(|slot| control(slot, ctx, snap, BTN_ANVIL_SAVE));
+                });
             });
             page.spawn(Node {
                 height: Val::Px(18.),
@@ -289,6 +333,43 @@ mod tests {
             assert!(panel <= w && left >= 150. && right >= 6. * 44. + 5. * 4.);
             assert!(left + right + side + 40. <= panel && side % 16. == 0. && side >= 224.);
             assert!(side.max(236.) + 108. <= h);
+        }
+    }
+
+    #[test]
+    fn toolbar_clears_centered_feedback_pill_with_safe_touch_widths() {
+        const PILL_W: f32 = 76.;
+        const PILL_BOTTOM: f32 = 4. + 44.;
+        for (w, h) in [
+            (712., 344.),
+            (756., 374.),
+            (800., 360.),
+            (844., 390.),
+            (1024., 610.),
+        ] {
+            let (panel, _, _, side) = layout(Vec2::new(w, h));
+            let half = toolbar_half_width(panel, true);
+            // Left group: 4 equal buttons (Cancel, Undo, Redo, Clear) + 3 * 4px gaps.
+            let left_btn = (half - 12.) / 4.;
+            // Right group: 2 equal buttons (Import, Export) + Save slot + 2 * 4px gaps.
+            let right_btn = (half - SAVE_SLOT_W - 8.) / 2.;
+            assert!(
+                left_btn >= 44. && right_btn >= 44.,
+                "{w}x{h}: left={left_btn} right={right_btn}"
+            );
+            // Centered feedback pill spans [center - PILL_W/2, center + PILL_W/2]; our reserved
+            // slot spans [center - FEEDBACK_SLOT_W/2, center + FEEDBACK_SLOT_W/2].
+            const {
+                assert!(FEEDBACK_SLOT_W > PILL_W);
+            }
+            // Title row begins below toolbar (44 px) + gap (6 px) + top pad (6 px) + border (2 px).
+            let panel_h = 6. + 2. + 44. + 6. + 18. + 6. + (side.max(236.) + 8.) + 6. + 2.;
+            let panel_top = (h - panel_h) * 0.5;
+            let title_top = panel_top + 6. + 2. + 44. + 6.;
+            assert!(
+                title_top > PILL_BOTTOM,
+                "{w}x{h}: title_top={title_top} overlaps pill_bottom={PILL_BOTTOM}"
+            );
         }
     }
 }

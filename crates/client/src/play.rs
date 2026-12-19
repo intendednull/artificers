@@ -2707,6 +2707,8 @@ pub struct ClientRooms {
     local: bool,
     /// The current room is online (relay or P2P): where its handshake is.
     online: Option<OnlineRoom>,
+    /// Relay room code currently joining, rejoining, or active (for idempotent join guards).
+    online_room: Option<String>,
     /// The lobby as last handed to the model.
     lobby: Option<LobbyState>,
     /// Replays a finished room's seats into a fresh one before the next lobby action.
@@ -2800,6 +2802,7 @@ impl ClientRooms {
             stub: LoopbackRooms::new(level),
             local: false,
             online: None,
+            online_room: None,
             lobby: None,
             rematch: None,
             preserve_storage: false,
@@ -2965,6 +2968,7 @@ impl ClientRooms {
         }
         self.local = false;
         self.online = None;
+        self.online_room = None;
         self.lobby = None;
         self.rematch = None;
         self.clear_received_levels();
@@ -2994,6 +2998,7 @@ impl ClientRooms {
         let net = Net::connect_with_token(code, "Player", Some(token));
         self.install_net(net);
         self.local = true;
+        self.online_room = Some(code.to_owned());
         self.lobby = None;
         self.rematch = None;
         self.online = Some(OnlineRoom {
@@ -3070,6 +3075,7 @@ impl ClientRooms {
                     let net = Net::connect(&code, &self.name);
                     self.install_net(net);
                     self.local = true;
+                    self.online_room = Some(code);
                     r.phase = OnlinePhase::Joining { create: Some(mode) };
                 }
             }
@@ -3172,8 +3178,17 @@ impl ClientRooms {
                     self.preserve_storage = true;
                     return vec![UiAction::RoomReplacedInAnotherTab];
                 }
-                (OnlinePhase::Rejoining, SessionEvent::Failed(_) | SessionEvent::Reconnecting) => {
-                    self.close_room();
+                // RQA-2: keep the stored seat token alive across transient reconnects while
+                // `Session` retries inside `ROOM_IDLE_TTL_MS` / `away_grace_ms`.
+                (OnlinePhase::Rejoining, SessionEvent::Reconnecting) => {
+                    r.shown = Some(TransportState::Reconnecting);
+                }
+                (OnlinePhase::Rejoining, SessionEvent::Failed(f)) => {
+                    if should_clear_seat_on_rejoin_failure(&f) {
+                        self.close_room();
+                    } else {
+                        self.close_room_keeping_storage();
+                    }
                     return Vec::new();
                 }
                 (OnlinePhase::Joining { create }, SessionEvent::Failed(f)) => {
@@ -3281,6 +3296,15 @@ impl ClientRooms {
     }
 }
 
+/// Whether a failed reload-rejoin attempt should clear the stored relay seat token.
+///
+/// Definitive terminal failures (explicit room/token refusal, host departure, level resolve
+/// error) wipe storage. `Failure::GaveUp` (temporary unreachable relay / timeout without refusal)
+/// and `Failure::ReplacedInAnotherTab` keep `artificers.seat.v1` intact.
+fn should_clear_seat_on_rejoin_failure(f: &Failure) -> bool {
+    !matches!(f, Failure::GaveUp | Failure::ReplacedInAnotherTab)
+}
+
 impl RoomService for ClientRooms {
     fn create(&mut self, name: &str, mode: MatchMode, transport: RoomTransport) -> Vec<UiAction> {
         if self.mode == Mode::Stub {
@@ -3360,11 +3384,31 @@ impl RoomService for ClientRooms {
     }
 
     fn join(&mut self, code: &RoomCode, name: &str) -> Vec<UiAction> {
-        self.close_room();
         if self.mode == Mode::Stub {
+            self.close_room();
             return self.stub.join(code, name);
         }
+        // RQA-1: do not close an in-flight or active relay socket for the same room code and
+        // dial a duplicate WebSocket (which strands a ghost disconnected seat on the relay).
+        let already_targeting_room = self.online.as_ref().is_some_and(|r| {
+            r.kind == OnlineKind::Relay
+                && !r.over
+                && matches!(
+                    r.phase,
+                    OnlinePhase::Joining { create: None }
+                        | OnlinePhase::Rejoining
+                        | OnlinePhase::InRoom
+                )
+        }) && self
+            .online_room
+            .as_deref()
+            .is_some_and(|cur| cur.eq_ignore_ascii_case(&code.0));
+        if already_targeting_room {
+            return Vec::new();
+        }
+        self.close_room();
         self.name = name.to_owned();
+        self.online_room = Some(code.0.clone());
         let net = Net::connect(&code.0, name);
         self.install_net(net);
         self.local = true;
@@ -5966,6 +6010,107 @@ mod tests {
             .get(&QaId::parse("toast.lobby.host_left").unwrap())
             .expect("toast.lobby.host_left");
         assert_eq!(toast.label, "Room is open in another tab");
+    }
+
+    #[test]
+    fn join_ignores_duplicate_request_while_connecting_same_room() {
+        let mut c = Core::with_mode(Mode::Real);
+        let mut host = RoomHost::new(
+            RoomConfig::new(RoomCode("DUPJ01".into()), RoomKind::Relay),
+            entropy(),
+        );
+        let net = connect_relay_peer(&mut host, "DUPJ01", "Aria");
+        NET.with(|n| *n.borrow_mut() = Some(net));
+        c.shell.rooms.local = true;
+        c.shell.rooms.online_room = Some("DUPJ01".into());
+        c.shell.rooms.online = Some(OnlineRoom {
+            kind: OnlineKind::Relay,
+            phase: OnlinePhase::Joining { create: None },
+            shown: None,
+            waiting_since: None,
+            last_change: 0,
+            tokens: Vec::new(),
+            over: false,
+        });
+
+        let out = c.shell.rooms.join(&RoomCode("dupj01".into()), "Aria");
+        assert!(out.is_empty(), "duplicate join must be an idempotent no-op");
+        assert!(c.shell.rooms.local);
+        assert!(matches!(
+            c.shell.rooms.online.as_ref().map(|r| r.phase),
+            Some(OnlinePhase::Joining { create: None })
+        ));
+        // Original handshake still completes normally into the room with no ghost seat.
+        for _ in 0..16 {
+            host.pump(wall_ms());
+            c.tick(16);
+            if screen(&c) == "screen.lobby_room" {
+                break;
+            }
+        }
+        assert_eq!(screen(&c), "screen.lobby_room");
+        assert_eq!(
+            c.shell.model.room().map(|r| r.lobby.seats.len()),
+            Some(1),
+            "only one seat should exist after duplicate join attempt"
+        );
+    }
+
+    #[test]
+    fn rejoin_keeps_seat_alive_on_transient_reconnect_and_only_clears_on_terminal_failure() {
+        assert!(!should_clear_seat_on_rejoin_failure(&Failure::GaveUp));
+        assert!(!should_clear_seat_on_rejoin_failure(
+            &Failure::ReplacedInAnotherTab
+        ));
+        assert!(should_clear_seat_on_rejoin_failure(&Failure::Refused(
+            ErrorCode::RoomNotFound
+        )));
+        assert!(should_clear_seat_on_rejoin_failure(&Failure::Refused(
+            ErrorCode::BadToken
+        )));
+        assert!(should_clear_seat_on_rejoin_failure(&Failure::HostLeft));
+
+        let mut c = Core::with_mode(Mode::Real);
+        let mut host = RoomHost::new(
+            RoomConfig::new(RoomCode("REJN02".into()), RoomKind::Relay),
+            entropy(),
+        );
+        let net = connect_relay_peer(&mut host, "REJN02", "Aria");
+        NET.with(|n| *n.borrow_mut() = Some(net));
+        c.shell.rooms.local = true;
+        c.shell.rooms.online_room = Some("REJN02".into());
+        c.shell.rooms.online = Some(OnlineRoom {
+            kind: OnlineKind::Relay,
+            phase: OnlinePhase::Rejoining,
+            shown: None,
+            waiting_since: None,
+            last_change: 0,
+            tokens: Vec::new(),
+            over: false,
+        });
+
+        // A transient Reconnecting event must keep the room handle alive in Rejoining state.
+        with_net(|n| n.events.push(SessionEvent::Reconnecting));
+        c.tick(16);
+        assert!(c.shell.rooms.local);
+        let r = c
+            .shell
+            .rooms
+            .online
+            .as_ref()
+            .expect("rejoining room must remain open on Reconnecting");
+        assert_eq!(r.phase, OnlinePhase::Rejoining);
+        assert_eq!(r.shown, Some(TransportState::Reconnecting));
+
+        // The same connection still completes its Welcome cleanly into the lobby.
+        for _ in 0..16 {
+            host.pump(wall_ms());
+            c.tick(16);
+            if screen(&c) == "screen.lobby_room" {
+                break;
+            }
+        }
+        assert_eq!(screen(&c), "screen.lobby_room");
     }
 
     fn test_match(names: &[&str], hp: u16) -> Scorecard {

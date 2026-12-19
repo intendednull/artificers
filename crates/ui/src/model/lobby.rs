@@ -444,6 +444,11 @@ impl UiModel {
                 Vec::new()
             }
             "btn.join.confirm" => {
+                // Guard against rapid double-clicks / repeated Enter before the snapshot disables
+                // the button or Welcome arrives (RQA-1).
+                if self.pending.is_some() {
+                    return Vec::new();
+                }
                 self.clear_errs("err.join.");
                 let code = normalise_room_code(&self.lobby.join_code);
                 let name = self.lobby.join_name.trim().to_owned();
@@ -1912,6 +1917,47 @@ mod tests {
             .map(|id| id.as_str().to_owned())
             .collect();
         assert_eq!(errs, vec!["err.join.invalid_format"]);
+    }
+
+    #[test]
+    fn join_confirm_ignores_duplicate_submit_while_pending() {
+        let cat = std::sync::Arc::new(Catalog::stub());
+        let mut m = UiModel::new(cat, 1);
+        m.update(UiAction::Click(crate::ids::STATION_HUB_SIMULATOR.id()));
+        m.update(UiAction::Click(crate::ids::BTN_TITLE_JOIN_ROOM.id()));
+        m.update(UiAction::Type {
+            id: crate::ids::INPUT_JOIN_PLAYER_NAME.id(),
+            text: "Morgana".into(),
+        });
+        m.update(UiAction::Type {
+            id: crate::ids::INPUT_JOIN_ROOM_CODE.id(),
+            text: "ABCDEF".into(),
+        });
+        let first = m.update(UiAction::Click(crate::ids::BTN_JOIN_CONFIRM.id()));
+        assert_eq!(
+            first
+                .iter()
+                .filter(|e| matches!(e, crate::UiEffect::JoinRoom { .. }))
+                .count(),
+            1
+        );
+        let second = m.update(UiAction::Click(crate::ids::BTN_JOIN_CONFIRM.id()));
+        assert!(
+            !second
+                .iter()
+                .any(|e| matches!(e, crate::UiEffect::JoinRoom { .. })),
+            "duplicate join confirm while pending must not emit a second JoinRoom: {second:?}"
+        );
+        // After a refusal clears pending, retrying works normally.
+        m.update(UiAction::JoinFailed(proto::ErrorCode::RoomNotFound));
+        let retry = m.update(UiAction::Click(crate::ids::BTN_JOIN_CONFIRM.id()));
+        assert_eq!(
+            retry
+                .iter()
+                .filter(|e| matches!(e, crate::UiEffect::JoinRoom { .. }))
+                .count(),
+            1
+        );
     }
 
     #[test]

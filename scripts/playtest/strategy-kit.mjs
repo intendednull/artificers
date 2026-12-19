@@ -595,7 +595,24 @@ export function skylineAt(obs, x) {
   };
 }
 
-/** Highest reachable-looking surface column near you (from the observation's skyline). */
+function isOpenMapCell(map, x, y) {
+  if (!map || !Array.isArray(map.rows) || !map.rows.length) return true;
+  const scale = Number(map.scale ?? 8) || 8;
+  const ox = Number(map.origin?.[0] ?? 0);
+  const oy = Number(map.origin?.[1] ?? 0);
+  const c = Math.floor((x - ox) / scale);
+  const r = Math.floor((y - oy) / scale);
+  if (r < 0 || r >= map.rows.length) return true;
+  const row = String(map.rows[r] ?? '');
+  if (c < 0 || c >= row.length) return true;
+  const ch = row[c];
+  if (ch === ' ' || ch === '.' || (ch >= '1' && ch <= '9')) return true;
+  const label = String(map.legend?.[ch] ?? '');
+  if (!label) return true;
+  return /empty|air|steam|smoke|gas|vapor|fog|mist|cloud|miasma|aether/i.test(label);
+}
+
+/** Highest reachable surface column near you (from the observation's skyline). */
 export function pickHighGround(obs, opts = {}) {
   const me = myArtificer(obs);
   const mePos = pointOf(me);
@@ -605,15 +622,38 @@ export function pickHighGround(obs, opts = {}) {
   const maxDist = Number(opts.maxDist ?? 180);
   const minRise = Number(opts.minRise ?? 4);
   const preferX = opts.preferX != null ? Number(opts.preferX) : null;
+  // Filter out solid map roofs/top-border ledges (e.g. y=13, y=24) and keep headroom above y.
+  const minSurfaceY = Number(opts.minSurfaceY ?? 28);
+  const minHeadroom = Number(opts.minHeadroom ?? 16);
+  // Cap vertical climb by hover fuel (reserving margin for lateral drift and safe landing).
+  const hoverRaw = opts.hoverFuel ?? me?.hover;
+  const hoverFuel = hoverRaw != null && Number.isFinite(Number(hoverRaw))
+    ? Math.max(0, Number(hoverRaw))
+    : 100;
+  const defaultMaxRise = 16 + hoverFuel * 0.75;
+  const maxRise = Number(opts.maxRise ?? defaultMaxRise);
+  const map = obs?.map ?? null;
+  const mapScale = Number(map?.scale ?? step) || step;
   const cur = skylineAt(obs, mePos.x);
   if (!cur) return null;
+  // Measure climb against the artificer's actual position, not the skyline above them
+  // (when standing beneath a roof, `cur.y` is the roof top, not the floor).
+  const refY = mePos.y;
   let best = null;
   for (let i = 0; i < obs.skyline.length; i++) {
     const sy = Number(obs.skyline[i]);
     if (!Number.isFinite(sy) || sy >= arenaH - 1) continue; // abyss/empty column
-    if (sy > cur.y - minRise) continue;
+    if (sy < minSurfaceY) continue; // top-edge roof / ceiling band
+    const rise = refY - sy;
+    if (rise < minRise || rise > maxRise) continue;
     const x = i * step + step / 2;
     if (Math.abs(x - mePos.x) > maxDist) continue;
+    const landingY = Math.round(sy - 8);
+    if (landingY < minHeadroom) continue;
+    if (map) {
+      if (!isOpenMapCell(map, x, landingY)) continue;
+      if (landingY - mapScale >= 0 && !isOpenMapCell(map, x, landingY - mapScale)) continue;
+    }
     const score =
       sy +
       Math.abs(x - mePos.x) * 0.08 +
@@ -622,9 +662,9 @@ export function pickHighGround(obs, opts = {}) {
       best = {
         score,
         x: Math.round(x),
-        y: Math.round(Math.max(4, sy - 8)),
+        y: landingY,
         surface_y: sy,
-        rise: cur.y - sy,
+        rise,
       };
     }
   }

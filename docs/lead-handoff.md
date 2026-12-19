@@ -154,12 +154,35 @@ Merged fixes (verified on `int/phase2-merge` with `cargo fmt --check`, `scripts/
 - **PR #16** (`fix/blast-chain-shake` -> `7639830`): Added chain-count damping and trauma cap (`blast_chain_shake_scale`, `blast_chain_trauma_cap`, `Juice::kick_blast`) so opening blasts keep full punch while long chains (e.g. a Gunpowder monolith) settle smoothly into a readable rumble.
 - **PR #17** (`fix/party-e2e-idle-timeout` -> `4057271`): Keeps `seat2`'s 300s visible-idle timer fresh between visitor stages in `scripts/party-e2e.mjs` with trusted alternating `mouseMoved` nudges, without weakening either idle-disconnect assertion.
 
-### Open / Deferred (Decision, Security Review, or `SIM_VERSION` Bump)
-- **Solo Sandbox hover recovery:** `step_live_hover` only runs when `self.state.live.is_some()`, so solo Practice never refills hover fuel. Fixing in `crates/sim` changes deterministic sim behavior (`SIM_VERSION` bump).
-- **Volcanic Monolith performance:** Reported on build `bb94757a6c3a2be2`, which predates PR #2 (`perf/deepseek-sim`); re-benchmark on current `main` before further sim optimization.
+### Wave 3–4 — Merged PR #19–#30 (`e4e5ae8` -> `6276209`, `SIM_VERSION = 22`, `PROTO_VERSION = 6`, 58 runes, 5 starter books)
+- **PR #19** (`perf/volcanic-monolith` -> `4bf6c95`): Fixed Volcanic Monolith hitstop freeze, unbounded pools, and redundant chain blasts; added `monolith_bench`.
+- **PR #20** (`feat/gas-fluid-runes` -> `669dd79`): Gas & fluid runes (bringing the catalog to 58 runes).
+- **PR #21** (`fix/feedback-and-hammer` -> `7279449`): Fixed 404 assets, added persistent top Feedback pill, reworked anvil hammer, added auto-deploy workflow.
+- **PR #22** (`fix/feedback-noslash-and-modals` -> `1d09df3`): Root-relative `/feedback` assets and feedback pill on custom modals.
+- **PR #23** (`feat/fast-playtest-daemon` -> `a4f2186`): `match serve` daemon, parallel bench shards, local timescale, and reactive gas sleep/ignition/scaling/arc conductance/knockback/tooltip polish.
+- **PR #24** (`fix/gas-playtest-polish` -> `fa8757c`): Updated `SIM_VERSION` assertion 21 → 22 in `live1_lab1`.
+- **PR #25** (`fix/playtest-tooling-polish` -> `b4a8367`): Completed DeepSeek QA tooling polish (**S-1, S-2, S-3, S-4, V-1, V-2** — explicit `end_turn` marker, `parseDoAcks` + retry fallback, `parsePreview` power/power_pct, invalid `.artreplay` classification, `CONTROLS.md` cleanup).
+- **PR #26** (`fix/ci-deploy-nocolor` -> `d9fb66c`): Unset `NO_COLOR` cleanly for trunk in `deploy.yml`.
+- **PR #27** (`feat/gas-observe-and-bots` -> `0e1cde1`): Exposed gas clouds in match observe and added bot gas awareness.
+- **PR #28** (`fix/top-feedback-pill-layout` -> `68a347e`): Inline header feedback pill layout, 44px touch target, e2e & `/feedback` polish.
+- **PR #29** (`fix/solo-sandbox-hover-and-ctrl-f8` -> `ec492f7`): Solo sandbox hover recovery, F8 modifier/modal guards, and Spellcraft save error tips.
+- **PR #30** (`feat/gas-starter-spellbook` -> `6276209`): Added `Zephyr` 5th starter spellbook showcasing gas runes (5 total: Geoclast, Ignis, Vial, Volta, Zephyr).
+
+### Wave 5 — Fixed on Branch `fix/relay-rqa-anvil-kit-docs`
+- **RQA-1 (`P1`):** Idempotent in-flight join guard in `crates/ui/src/model/lobby.rs` (`btn.join.confirm`) and `crates/client/src/play.rs` (`ClientRooms::join`) preventing duplicate `WS /ws?room=...` sockets and ghost seats.
+- **RQA-2 (`P1`):** Preserved `artificers.seat.v1` on `SessionEvent::Reconnecting` and `Failure::GaveUp` during reload rejoin in `crates/client/src/play.rs`, clearing only on definitive refusals/terminal failures or explicit leave.
+- **Mobile Anvil overlap (`844×390`):** Reserved centered 88px gap in `crates/client/src/ui_view/view/touch_anvil.rs` toolbar so `btn.anvil.clear` never overlaps `btn.feedback.open`.
+- **F2 `pickHighGround()`:** Fixed ceiling/roof targeting and hover-fuel vertical reach bounds in `scripts/playtest/strategy-kit.mjs`.
+
+### Open / Deferred (Decision, Security Review, or Follow-Up)
+- **RQA-3:** Remaining relay QA follow-up item after RQA-1/RQA-2.
+- **Gas longevity (F3):** Tune gas cloud duration if live playtests find clouds lingering too long.
+- **`bot:tactical` `vial`/`zephyr` pass-stalling (F4):** Fix tactical bot choosing pass with ready `Vial`/`Zephyr` gas/fluid spells.
+- **`match new` map gravity/wind (F5):** Ensure CLI `match new` applies map gravity/wind consistently.
+- **`statics.rs` RSS:** Relay static-asset serving RSS follow-up.
+- **Volcanic Monolith performance:** Follow-up profiling beyond PR #19 if needed.
 - **Default starter builds:** Idea to fill all slots in default spellbooks (design/content decision for Creative Lead; updates starter RONs and golden replays).
 - **Party Practice rotation on kick (`known-issues.md` §2):** Requires server-side hangout rebinding and evicting kicked members from old rooms (relay/party security review).
 - **Friendly-fire damage accounting:** Clamped teammate damage still accrues to `dealt`/`env` while KO credit excludes teammates (needs design call).
 - **2v2v2 Skyforge spawns:** Spawn-order/map change affects sim init (needs design call + likely `SIM_VERSION` bump).
 - **Odd-seed turn-1 KO:** Under Rule 12, burst KOs are intentional; keep an eye on unseeded test flakes only.
-- **Minor harness polish (non-blocking):** `seat-ctl.mjs` `record-encode` shell-escaping for `name`; leading space in `CONTROLS.md` paragraph; `replay-index.mjs` labeling invalid `.artreplay` files as `missing-replay` (QA V-2).

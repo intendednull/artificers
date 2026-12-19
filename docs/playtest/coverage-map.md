@@ -3,7 +3,8 @@
 Living document (AGENTS rule 13). Each QA cycle widens it: move rows from **uncovered** to
 **covered**, and record which playtest findings became permanent automated regression tests.
 The PM and QA contributors update this table as they add coverage. The Lab runs
-with SIM_VERSION 19 and PROTO_VERSION 6.
+with SIM_VERSION 22 and PROTO_VERSION 6, 58 runes, and 5 starter spellbooks (Geoclast, Ignis,
+Vial, Volta, Zephyr).
 
 ## 1. Automated suites (run in `scripts/ci.sh` or the walker)
 
@@ -23,8 +24,8 @@ with SIM_VERSION 19 and PROTO_VERSION 6.
 | Live snapshot rejection | `restore_rejects_extreme_signed_motion_and_stamp_bounds_without_arithmetic` | Rejects extreme signed velocity, aim and shape bounds through the full restore path without changing legitimate ticks. |
 | Guest map changes | Native two-peer `lobby_preview_accepts_late_uploads_and_forgets_rejections_on_room_change`, `lobby_preview_releases_terrain_and_title_when_leaving` | Same title, new layout, local document identifiers sent as pending map hashes, delayed bytes, two invalid maps over 120 polls, valid reselect, direct room switch, texture and title disposal. |
 | Protected save badge | Profile warning tests and `--profile` | A newer container prompts a reload from the title. A denied read still shows the backup reminder. A late successful write cannot clear a more recent encoding failure. |
-| Phone rune labels | Client `every_touch_rune_name_and_weight_fits_at_the_minimum_safe_width` | Shapes all 54 rune names and role/weight captions, plus four fan descriptions, with Pixelify Sans through Bevy. Checks both axes at 800×360 with 44-pixel left and right insets. |
-| Anvil on a phone | Suite Z, touch shelf and grid layout tests | With both four and six starter books. 24 curated colours, seven book inks, five presets, template select, hex editing, mirrored strokes, edge cells, Undo and Redo, sharing, staging, saving and Cancel. Switch layouts without changing the draft. |
+| Phone rune labels | Client `every_touch_rune_name_and_weight_fits_at_the_minimum_safe_width` | Shapes all 58 rune names and role/weight captions, plus four fan descriptions, with Pixelify Sans through Bevy. Checks both axes at 800×360 with 44-pixel left and right insets. |
+| Anvil on a phone | Suite Z, touch shelf, grid layout and `toolbar_clears_centered_feedback_pill_with_safe_touch_widths` tests | With both four and six starter books. 24 curated colours, seven book inks, five presets, template select, hex editing, mirrored strokes, edge cells, Undo and Redo, sharing, staging, saving and Cancel. Switch layouts without changing the draft. Toolbar leaves a centered 88 px gap for `btn.feedback.open`. |
 | Anvil ink isolation | `every_pair_of_usage_masks_preserves_exact_colours_or_refuses_overflow`, `importing_an_icon_keeps_other_inks_including_black_after_reload`, future-art and full-palette tests | All 16,384 pairs of palette masks. Hidden artwork keeps its indices and RGB. Item codes include only the inks their pixels use. |
 | Browser session warning | Profile model tests and `--profile` | A refused store advertises temporary mode before the first edit. Title and all three workshop entry points are checked. On a successful reload the badge clears and the last good copy is intact. |
 | Arena-specific first shot | [Guide audit](opening-guides.md), `opening_study --lobby`, `opening_tips` and `duel_angles_require_the_shipped_layout_and_its_physics` | Eleven maps × four real books, altered gravity, non-duel, look-alike map and independent test seeds. |
@@ -61,7 +62,7 @@ with SIM_VERSION 19 and PROTO_VERSION 6.
 | Cast guide and aim paths | sim fan_counts and every_short_rail, content complete_volley_preview, UI cast_text_counts and dock_shows_the_emitted_recipe, client aim_marks and exit_chevrons | Trigger groups, all 3,905 short orders over five test runes, live flight of 1/3/5-ray fans, edge and contact markers |
 | SIM 18 replay on newer builds | harness replay_compat | Historical ARRP bytes, old-version notice and summary, highlights and builds available without executing the log |
 | Shipped Spellcraft library | ui-walk --runes and --runes --mobile | Activate each real card with the pointer, check slot and material, remove it and verify the recipe, weight and wait return unchanged |
-| SIM 19 seven equal shortcuts | content starter_roles, live1_lab1, UI C/F/G, agent OBS 6, client glyph tests | Active weight, all-heavy opener, idle Apex, Clear and Undo, seven keys, art for 54 runes and legal material bindings |
+| SIM 19–22 seven equal shortcuts & gas runes | content starter_roles, live1_lab1, UI C/F/G, agent OBS, client glyph tests | Active weight, all-heavy opener, idle Apex, Clear and Undo, seven keys, art for 58 runes, legal material bindings, gas clouds in observe, and 5th starter spellbook `Zephyr` (PR #20/#24/#27/#30) |
 | Six-seat lobby and HUD | six_seat_phone_tags_keep_the_identity_when_names_collide, hot_seat_passes_control_between_local_humans | Skyforge Aqueducts on 844×390 and Acid Catacombs on 1280×720 with three shared human seats, two easy bots and a tactical bot |
 | Seven custom colours | Suite E, custom_inks_preserve_earlier_layers, custom_ink_hole, painted_skin_roundtrip_only_shares_pigments_still_in_use | Cross-layer colour reuse, explicit replacement and undo, canonical and legacy codes, private discarded swatches |
 | Wardrobe visibility and paint | Suite E, UI wardrobe_coverage, wardrobe_guides, wardrobe_custom_holes and skin_presets, client wardrobe_grid, wardrobe_repair and painted_skin_relay_peers | All 97 core counts, overlapping layers, alpha, custom mask bit order, preset silhouettes, undo and redo, repair dots on editable cells only, desktop profile to phone preview transition and Back without saving |
@@ -140,3 +141,8 @@ flow end to end.
 | Round 2 Runic Anvil snake_case labels, tab casing, Book copy, invalid Save & Back | `crates/ui/src/model/forge.rs` `rune_labels_and_filter_tabs_are_title_case`, `taps_fit_modifiers_and_connect_shots_but_drag_is_literal`, `save_and_duel_never_launches_over_an_invalid_draft_or_over_trial`; `crates/ui/src/model/forge/combos.rs` `combo_use_copy_names_the_codex`; suites C/G; `crates/client/src/ui_view/tooltip.rs` |
 | Round 2 Party Practice hard-reset on party code rotation | Deferred design decision — see `docs/playtest/known-issues.md` §2 (server hangout rebinding + kicked-member eviction; existing security tests cover retirement) |
 | Round 2 mobile feedback chars=0 (harness touch gesture) | `scripts/playtest/playtest-seat.mjs` real touch events in `iframeTap`; verified on local build with 844×390 touch seat |
+| PR #25 playtest tooling polish (S-1/S-2/S-3/S-4/V-1/V-2) | `scripts/playtest/strategy-kit.mjs`, `strategy-ctl.mjs`, `replay-index.mjs`, `CONTROLS.md` |
+| PR #29 solo sandbox hover recovery & F8 modifier/modal guards | `crates/sim`, `crates/ui`, `crates/client` regression tests |
+| Wave 5 RQA-1 duplicate join WebSocket & RQA-2 transient rejoin token wipe | `crates/ui/src/model/lobby.rs` `join_confirm_ignores_duplicate_submit_while_pending`; `crates/client/src/play.rs` `join_ignores_duplicate_request_while_connecting_same_room`, `rejoin_keeps_seat_alive_on_transient_reconnect_and_only_clears_on_terminal_failure` |
+| Wave 5 mobile Anvil `btn.anvil.clear` vs `btn.feedback.open` overlap (`844×390`) | `crates/client/src/ui_view/view/touch_anvil.rs` `toolbar_clears_centered_feedback_pill_with_safe_touch_widths` |
+| Wave 5 F2 `pickHighGround()` targeting map ceilings / ignoring hover reach | `scripts/playtest/strategy-kit.mjs` `pickHighGround()` headroom, `minSurfaceY`, `obs.map`, and `hover`-bounded `maxRise` filters + Node unit test |
