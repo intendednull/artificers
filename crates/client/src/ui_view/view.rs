@@ -616,6 +616,10 @@ fn display_button_label(id: &QaId, n: &UiNode, compact: bool) -> String {
         return "Shot".to_owned();
     } else if s == "tab.craft.utility" {
         return "Swift:".to_owned();
+    } else if s == "btn.canvas.test_physics" {
+        return "Physics".to_owned();
+    } else if s == "btn.canvas.reset_blueprint" {
+        return "Reset".to_owned();
     } else if s.starts_with("btn.hud.spell.") || s == "btn.hud.utility" {
         return truncate_chars(&pretty(&n.label), 15);
     }
@@ -973,6 +977,11 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                 if is_lobby && r.name == "bottom" {
                     rnode.padding = UiRect::axes(Val::Px(12.0), Val::Px(8.0));
                 }
+                if screen_str == "screen.world_canvas" && r.name == "top" {
+                    // Keep controls, validator badge, Party, and inline Feedback on one row at 1280×720.
+                    rnode.column_gap = Val::Px(5.0);
+                    rnode.padding = UiRect::axes(Val::Px(8.0), Val::Px(6.0));
+                }
                 if screen_str == "screen.world_canvas" && r.name == "map_view" {
                     rnode.column_gap = Val::Px(4.);
                 }
@@ -1074,7 +1083,13 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                         t.header_font(px),
                         TextColor(t.brass_bright),
                         Node {
-                            margin: UiRect::right(Val::Px(16.0)),
+                            margin: UiRect::right(Val::Px(
+                                if screen_str == "screen.world_canvas" {
+                                    4.0
+                                } else {
+                                    16.0
+                                },
+                            )),
                             flex_shrink: 0.0,
                             ..default()
                         },
@@ -7198,6 +7213,7 @@ fn readout<'a>(
     let is_sandbox_banner = banner && n.value.as_deref() == Some("Practice");
     let is_your_turn_banner = banner && ctx.my_turn && !is_sandbox_banner;
     let is_profile = s == "badge.title.profile_preview";
+    let is_canvas_validator = s == "badge.canvas.validator";
     let is_transport = s == "badge.lobby.transport";
     let color = if s == "readout.craft.spell_stats" {
         t.cyan
@@ -7247,9 +7263,11 @@ fn readout<'a>(
             } else {
                 AlignItems::Center
             },
-            column_gap: Val::Px(6.0),
+            column_gap: Val::Px(if is_canvas_validator { 5.0 } else { 6.0 }),
             padding: if is_your_turn_callout || is_sudden_death_callout {
                 UiRect::axes(Val::Px(18.0), Val::Px(6.0))
+            } else if is_canvas_validator {
+                UiRect::axes(Val::Px(7.0), Val::Px(3.0))
             } else if badge {
                 UiRect::axes(Val::Px(8.0), Val::Px(3.0))
             } else if banner {
@@ -7258,6 +7276,11 @@ fn readout<'a>(
                 UiRect::axes(Val::Px(2.0), Val::Px(1.0))
             },
             border: UiRect::all(Val::Px(border_px)),
+            flex_shrink: if is_canvas_validator && !long {
+                0.0
+            } else {
+                1.0
+            },
             width: if s == "readout.wardrobe.inks" {
                 Val::Percent(100.0)
             } else {
@@ -7383,7 +7406,11 @@ fn readout<'a>(
         } else if ctx.compact() && is_profile {
             t.body_font_px(11.0)
         } else {
-            t.body_font(if long || is_profile { 0.75 } else { 1.0 })
+            t.body_font(if long || is_profile || is_canvas_validator {
+                0.75
+            } else {
+                1.0
+            })
         };
         c.spawn((
             Text::new(value_text(id, n)),

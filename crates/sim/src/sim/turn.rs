@@ -143,7 +143,7 @@ impl Sim {
         }
         match t.phase {
             TurnPhase::Sandbox => Needs::Input(SeatId(0)),
-            TurnPhase::Action if self.match_decided() => Needs::Nothing,
+            TurnPhase::Action | TurnPhase::Retreat if self.match_decided() => Needs::Nothing,
             TurnPhase::Action | TurnPhase::Retreat if t.removed & (1 << t.active_seat) == 0 => {
                 Needs::Input(SeatId(t.active_seat))
             }
@@ -364,7 +364,9 @@ impl Sim {
                 }
             }
             TurnPhase::Retreat => {
-                if active_gone || n >= pt.retreat {
+                if self.match_decided() {
+                    self.enter(TurnPhase::TurnResolve, out);
+                } else if active_gone || n >= pt.retreat {
                     self.enter(TurnPhase::Chaos, out);
                 }
             }
@@ -882,5 +884,88 @@ impl Sim {
             TurnPhase::Sandbox => None,
         };
         total.map(|n| n.saturating_sub(t.ticks_in_phase))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use crate::{
+        Act, MatchInit, Needs, Outcome, SeatId, Sim, SimEvent, Tables, TeamId, TickInput, TurnPhase,
+    };
+
+    #[test]
+    fn forfeit_during_retreat_ends_match_immediately() {
+        let tables = Arc::new(Tables::minimal());
+        let init = MatchInit::duel(7, &tables);
+        for forfeiter in [SeatId(0), SeatId(1)] {
+            let mut sim = Sim::new(tables.clone(), &init).expect("valid duel");
+            let mut ev = Vec::new();
+            for _ in 0..300 {
+                if sim.turn().phase == TurnPhase::Action {
+                    break;
+                }
+                sim.tick(TickInput::default(), &mut ev);
+            }
+            assert_eq!(sim.turn().phase, TurnPhase::Action);
+
+            // Cast slot 0 to enter Retreat (with a long retreat window so waiting would be obvious).
+            sim.tick(
+                TickInput {
+                    aim: 0,
+                    act: Some(Act::Cast {
+                        slot: 0,
+                        power: 100,
+                    }),
+                    ..TickInput::default()
+                },
+                &mut ev,
+            );
+            assert_eq!(sim.turn().phase, TurnPhase::Retreat);
+            let ticks_left = sim.turn().ticks_left.unwrap_or(0);
+            assert!(
+                ticks_left > 10,
+                "expected active retreat window, got {ticks_left}"
+            );
+
+            ev.clear();
+            sim.remove_seat(forfeiter);
+            assert_eq!(sim.needs(), Needs::Nothing);
+
+            // Next tick jumps straight to TurnResolve (skipping Retreat and Chaos).
+            sim.tick(TickInput::default(), &mut ev);
+            assert_eq!(sim.turn().phase, TurnPhase::TurnResolve);
+            let phases: Vec<TurnPhase> = ev
+                .iter()
+                .filter_map(|e| match e {
+                    SimEvent::PhaseChanged { phase, .. } => Some(*phase),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(phases, [TurnPhase::TurnResolve]);
+
+            let winner = if forfeiter == SeatId(0) {
+                TeamId(1)
+            } else {
+                TeamId(0)
+            };
+            let mut ended = false;
+            for _ in 0..200 {
+                ev.clear();
+                sim.tick(TickInput::default(), &mut ev);
+                if ev.contains(&SimEvent::MatchEnded {
+                    outcome: Outcome::Win(winner),
+                }) {
+                    ended = true;
+                    break;
+                }
+            }
+            assert!(
+                ended,
+                "forfeiting seat {forfeiter:?} during Retreat should end match immediately for {winner:?}"
+            );
+            assert_eq!(sim.needs(), Needs::Finished(Outcome::Win(winner)));
+        }
     }
 }

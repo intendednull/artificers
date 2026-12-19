@@ -88,10 +88,18 @@ pub struct SeatStats {
 
 /// The shipped content compiled, and its spellbooks.
 pub fn content() -> Result<(Arc<sim::Tables>, Vec<Spellbook>), String> {
-    let set = content::load(&content::builtin::files()).map_err(|e| format!("content: {e:?}"))?;
-    let tables = content::compile(&set).map_err(|e| format!("content: {e:?}"))?;
-    let books = content::spellbooks(&set, &tables).map_err(|e| format!("spellbooks: {e:?}"))?;
-    Ok((Arc::new(tables), books))
+    type Compiled = (Arc<sim::Tables>, Vec<Spellbook>);
+    static CACHE: std::sync::OnceLock<Result<Compiled, String>> = std::sync::OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            let set =
+                content::load(&content::builtin::files()).map_err(|e| format!("content: {e:?}"))?;
+            let tables = content::compile(&set).map_err(|e| format!("content: {e:?}"))?;
+            let books =
+                content::spellbooks(&set, &tables).map_err(|e| format!("spellbooks: {e:?}"))?;
+            Ok((Arc::new(tables), books))
+        })
+        .clone()
 }
 
 /// Builds the match the way a local game does.
