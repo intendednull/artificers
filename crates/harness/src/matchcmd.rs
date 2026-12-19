@@ -34,7 +34,8 @@ artificers-cli match act DIR (--plan JSON | --plan-file F) [--seat N]
 artificers-cli match status DIR [--wait SECS]    whose turn, HP, result (--wait: in a DIR made by artificers-cli join,
                                      block until it is your turn or the match is over)
 artificers-cli match replay-check DIR            replay the log and compare the hash trail
-artificers-cli match summarize DIR...            one table over several matches
+artificers-cli match summarize [--no-replay] DIR...
+                                     one table over several matches (--no-replay skips re-verifying the hash trail)
 artificers-cli match serve                       persistent stdio JSON-Lines daemon mode
 Seats are numbered from 1 (seat 1 plays W1).";
 
@@ -1827,7 +1828,18 @@ fn act_joined(
 // ----------------------------------------------------------------------------- summarize
 
 fn cmd_summarize(args: &[String]) -> Result<(u8, String), Usage> {
-    if args.is_empty() {
+    let mut no_replay = false;
+    let mut dirs: Vec<&str> = Vec::new();
+    for a in args {
+        if a == "--no-replay" {
+            no_replay = true;
+        } else if a.starts_with("--") {
+            return Err(Usage(format!("summarize: unknown flag {a:?}")));
+        } else {
+            dirs.push(a.as_str());
+        }
+    }
+    if dirs.is_empty() {
         return Err(Usage("summarize needs one or more DIRs".into()));
     }
     let mut out = String::new();
@@ -1841,7 +1853,8 @@ fn cmd_summarize(args: &[String]) -> Result<(u8, String), Usage> {
         "| :--- | :--- | :--- | :--- | ---: | :--- | :--- | :--- | ---: | ---: | :--- |"
     );
     let mut bad = 0;
-    for d in args {
+    let mut damage_lines: Vec<String> = Vec::with_capacity(dirs.len());
+    for d in dirs {
         let row = match Live::load(Path::new(d)) {
             Err(e) => {
                 bad += 1;
@@ -1853,17 +1866,48 @@ fn cmd_summarize(args: &[String]) -> Result<(u8, String), Usage> {
                     Some(o) => outcome_text(&live, o),
                     None => format!("in progress (turn {})", t.turn + 1),
                 };
-                let replay = match live.replay_check() {
-                    Ok(_) => "ok".to_string(),
-                    Err(e) => {
-                        bad += 1;
-                        format!("FAIL: {e}")
+                let replay = if no_replay {
+                    "skipped".to_string()
+                } else {
+                    match live.replay_check() {
+                        Ok(_) => "ok".to_string(),
+                        Err(e) => {
+                            bad += 1;
+                            format!("FAIL: {e}")
+                        }
                     }
                 };
                 let m = &live.meta;
                 if m.violation_total > 0 || !m.errors.is_empty() {
                     bad += 1;
                 }
+                let mut ws: Vec<sim::ArtificerId> = live.damage.iter().map(|x| x.0).collect();
+                ws.sort();
+                ws.dedup();
+                let parts: Vec<String> = ws
+                    .iter()
+                    .map(|w| {
+                        let mut src: Vec<&(sim::ArtificerId, String, u32)> =
+                            live.damage.iter().filter(|x| x.0 == *w).collect();
+                        src.sort_by(|a, b| b.2.cmp(&a.2).then(a.1.cmp(&b.1)));
+                        let total: u32 = src.iter().map(|x| x.2).sum();
+                        let list: Vec<String> =
+                            src.iter().map(|x| format!("{} {}", x.2, x.1)).collect();
+                        format!(
+                            "{} {total} ({})",
+                            agent::artificer_label(*w),
+                            list.join(", ")
+                        )
+                    })
+                    .collect();
+                damage_lines.push(format!(
+                    "- {d}: {}",
+                    if parts.is_empty() {
+                        "none".into()
+                    } else {
+                        parts.join("; ")
+                    }
+                ));
                 format!(
                     "| {d} | {} {} | {} | {result} | {} | {:?} | {:?} | {:?} | {} | {} | {replay} |",
                     live.file.map,
@@ -1882,37 +1926,8 @@ fn cmd_summarize(args: &[String]) -> Result<(u8, String), Usage> {
     }
     // Who hurt whom (the sim's damage attribution; environment = hazards, chains, falls, DoT).
     out.push_str("\nDamage taken, by source:\n");
-    for d in args {
-        if let Ok(live) = Live::load(Path::new(d)) {
-            let mut ws: Vec<sim::ArtificerId> = live.damage.iter().map(|x| x.0).collect();
-            ws.sort();
-            ws.dedup();
-            let parts: Vec<String> = ws
-                .iter()
-                .map(|w| {
-                    let mut src: Vec<&(sim::ArtificerId, String, u32)> =
-                        live.damage.iter().filter(|x| x.0 == *w).collect();
-                    src.sort_by(|a, b| b.2.cmp(&a.2).then(a.1.cmp(&b.1)));
-                    let total: u32 = src.iter().map(|x| x.2).sum();
-                    let list: Vec<String> =
-                        src.iter().map(|x| format!("{} {}", x.2, x.1)).collect();
-                    format!(
-                        "{} {total} ({})",
-                        agent::artificer_label(*w),
-                        list.join(", ")
-                    )
-                })
-                .collect();
-            let _ = writeln!(
-                out,
-                "- {d}: {}",
-                if parts.is_empty() {
-                    "none".into()
-                } else {
-                    parts.join("; ")
-                }
-            );
-        }
+    for line in damage_lines {
+        let _ = writeln!(out, "{line}");
     }
     Ok((u8::from(bad > 0), out))
 }

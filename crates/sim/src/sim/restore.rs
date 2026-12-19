@@ -12,12 +12,17 @@
 //!   (`bodies`/`strokes`/`effects` caps) compliance (plus Turn-Based `Action` INV-12 check;
 //!   `w.stuck` is a saturating counter and is intentionally not rejected on restore).
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use serde::Deserialize;
+use serde::de::DeserializeSeed;
 
+#[cfg(test)]
+use super::Snapshot;
 use super::actors::{HOVER_FULL, MAX_BODIES, MAX_SPEED, NO_SEAT};
-use super::ca::{EFFECT_QUEUE_CAP, Effect, SHATTER_RADIUS_CAP};
+use super::ca::{EFFECT_QUEUE_CAP, Effect, SHATTER_RADIUS_CAP, Span};
+use super::gas::GasField;
 use super::live::{
     GLOBAL_RECOVERY_TICKS, LiveKind, LiveState, MAX_INVULN_TICKS, MAX_LIVE_ACTORS,
     MAX_SLOT_CD_TICKS, MAX_SWIFT_CD_TICKS, SD_WARNING_TICKS, STATUS_PERIOD_TICKS,
@@ -29,14 +34,16 @@ use super::spell::{
     TRANSMUTE_RADIUS_CAP, ULTIMATE_DIRECT_CAP, VORTEX_MAX_RADIUS, VORTEX_MAX_STRENGTH,
 };
 use super::stamp::{StampRule, StampShape};
-use super::turn::{NONE, SANDBOX_MAX_ARTIFICERS};
-use super::{CHUNK, MAX_H, MAX_SEATS, MAX_W, Sim, Snapshot, State};
+use super::stroke::LiveStroke;
+use super::turn::{NONE, SANDBOX_MAX_ARTIFICERS, TurnState};
+use super::{CHUNK, MAX_H, MAX_SEATS, MAX_W, Sim, State};
 use crate::spellbook::{SPELL_MAX_MODULES, validate_spellbook};
 use crate::tables::{ConstructShape, DeliveryKind, ModuleKind, StatMod, TriggerKind};
 use crate::trig::Q14;
 use crate::{
-    ARTIFICER_H, ARTIFICER_W, FOOTSTEP_PX, MAX_COOLDOWN, MAX_LIVE_STROKES, MatchConfig, MatchMode,
-    RestoreError, SIM_VERSION, SLOTS, STROKE_MAX_INK, STROKE_MAX_RADIUS, Tables, TurnPhase,
+    ARTIFICER_H, ARTIFICER_W, Cell, FOOTSTEP_PX, MAX_COOLDOWN, MAX_LIVE_STROKES, MatchConfig,
+    MatchMode, RestoreError, SIM_VERSION, SLOTS, STROKE_MAX_INK, STROKE_MAX_RADIUS, Spellbook,
+    Tables, TurnPhase,
 };
 
 /// Bounded non-grid overhead above `w * h * 4` raw cell bytes (covers max awake spans, effects,
@@ -75,10 +82,72 @@ const CONFIG_SD_ROUND_MAX: u16 = 100;
 struct SnapshotPrefix {
     sim_version: u32,
     content_hash: u64,
-    _tick: u32,
-    _seed: u64,
+    tick: u32,
+    seed: u64,
     w: u16,
     h: u16,
+}
+
+/// Trailing fields of [`State`] immediately following `cells`, matching `State`'s canonical order.
+#[derive(Deserialize)]
+struct StateTail {
+    seats: u8,
+    wind: i8,
+    awake: Vec<Span>,
+    effects: VecDeque<Effect>,
+    config: MatchConfig,
+    books: Vec<Spellbook>,
+    artificers: Vec<super::actors::Artificer>,
+    bodies: Vec<Body>,
+    strokes: Vec<LiveStroke>,
+    next_body: u32,
+    turn: TurnState,
+    live: Option<LiveState>,
+    gas: Option<GasField>,
+}
+
+/// Pre-sizes `Vec<Cell>` to the exact validated grid size instead of letting `serde`'s 4096-capped
+/// hint double up to 4 MiB on Large maps.
+struct CellsSeed(usize);
+
+impl<'de> DeserializeSeed<'de> for CellsSeed {
+    type Value = Vec<Cell>;
+
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<Vec<Cell>, D::Error> {
+        struct Visitor(usize);
+
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = Vec<Cell>;
+
+            fn expecting(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                write!(f, "exactly {} cells", self.0)
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Vec<Cell>, A::Error> {
+                if let Some(hint) = seq.size_hint()
+                    && hint != self.0
+                {
+                    return Err(serde::de::Error::invalid_length(hint, &self));
+                }
+                let mut out = Vec::with_capacity(self.0);
+                while let Some(cell) = seq.next_element()? {
+                    if out.len() >= self.0 {
+                        return Err(serde::de::Error::invalid_length(self.0 + 1, &self));
+                    }
+                    out.push(cell);
+                }
+                if out.len() != self.0 {
+                    return Err(serde::de::Error::invalid_length(out.len(), &self));
+                }
+                Ok(out)
+            }
+        }
+
+        d.deserialize_seq(Visitor(self.0))
+    }
 }
 
 /// Content-table-derived upper bounds on modifier stacking (M3).
@@ -147,7 +216,7 @@ impl Sim {
         }
         // Pre-check header + grid dimensions with zero heap allocation so oversized payloads
         // targeting small maps are rejected before `postcard` decodes `cells` / `effects`.
-        let (prefix, _): (SnapshotPrefix, &[u8]) =
+        let (prefix, after_prefix): (SnapshotPrefix, &[u8]) =
             postcard::take_from_bytes(bytes).map_err(|_| RestoreError::Malformed)?;
         if prefix.sim_version != SIM_VERSION {
             return Err(RestoreError::SimVersion {
@@ -162,29 +231,44 @@ impl Sim {
         if prefix.w == 0 || prefix.h == 0 || prefix.w > MAX_W || prefix.h > MAX_H {
             return Err(RestoreError::Malformed);
         }
-        let max_for_grid = usize::from(prefix.w) * usize::from(prefix.h) * 4 + MAX_NON_GRID_BYTES;
-        if bytes.len() > max_for_grid {
+        let n_cells = usize::from(prefix.w) * usize::from(prefix.h);
+        let max_for_grid = n_cells * 4 + MAX_NON_GRID_BYTES;
+        if bytes.len() > max_for_grid || after_prefix.len() < n_cells * 4 {
             return Err(RestoreError::Malformed);
         }
 
-        let (snap, trailing): (Snapshot, &[u8]) =
-            postcard::take_from_bytes(bytes).map_err(|_| RestoreError::Malformed)?;
+        let mut de = postcard::Deserializer::from_bytes(after_prefix);
+        let cells = CellsSeed(n_cells)
+            .deserialize(&mut de)
+            .map_err(|_| RestoreError::Malformed)?;
+        let tail = StateTail::deserialize(&mut de).map_err(|_| RestoreError::Malformed)?;
+        let trailing = de.finalize().map_err(|_| RestoreError::Malformed)?;
         if !trailing.is_empty() {
             return Err(RestoreError::Malformed);
         }
-        if snap.sim_version != SIM_VERSION {
-            return Err(RestoreError::SimVersion {
-                found: snap.sim_version,
-            });
-        }
-        if snap.content_hash != tables.content_hash {
-            return Err(RestoreError::ContentHash {
-                found: snap.content_hash,
-            });
-        }
+        let state = State {
+            tick: prefix.tick,
+            seed: prefix.seed,
+            w: prefix.w,
+            h: prefix.h,
+            cells,
+            seats: tail.seats,
+            wind: tail.wind,
+            awake: tail.awake,
+            effects: tail.effects,
+            config: tail.config,
+            books: tail.books,
+            artificers: tail.artificers,
+            bodies: tail.bodies,
+            strokes: tail.strokes,
+            next_body: tail.next_body,
+            turn: tail.turn,
+            live: tail.live,
+            gas: tail.gas,
+        };
 
-        validate_state(&tables, &snap.state)?;
-        let sim = Sim::from_state(tables, snap.state);
+        validate_state(&tables, &state)?;
+        let sim = Sim::from_state(tables, state);
         if sim.check_cells().is_err()
             || !sim.spans_in_bounds()
             || sim.check_actors_for_restore().is_err()

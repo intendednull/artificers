@@ -1661,11 +1661,14 @@ async function cmdBench(argv) {
   const runResults = runResultsByIdx.flat().filter(Boolean);
   const createdDirs = matches.filter((m) => m.create_ok).map((m) => m.dir);
 
-  // Summarize + any replay-checks not already executed by worker daemons.
+  // Summarize (skipping redundant replay-check because every dir is verified by worker daemons or
+  // the fallback replay-check loop immediately below).
   let summarizeText = '';
   let summarizeCode = null;
   if (createdDirs.length) {
-    const sum = await runCli(cli, ['match', 'summarize', ...createdDirs], { timeout: 180_000 });
+    const sum = await runCli(cli, ['match', 'summarize', '--no-replay', ...createdDirs], {
+      timeout: 180_000,
+    });
     summarizeText = sum.stdout;
     summarizeCode = sum.code;
     if (sum.error) summarizeText += `\n[summarize error] ${sum.error}\n`;
