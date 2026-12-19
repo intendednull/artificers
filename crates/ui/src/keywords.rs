@@ -128,7 +128,7 @@ pub const GLOSSARY: &[KeywordEntry] = &[
     },
     KeywordEntry {
         key: "Gas",
-        summary: "Light vapor that rises, drifts with wind, and fades over time.",
+        summary: "Lingering reactive cloud or mist — some sink, some rise, and some expand; volatile clouds ignite on spark or blast, conduct arcs, or condense to snow.",
     },
     KeywordEntry {
         key: "Energy",
@@ -456,19 +456,19 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
         ),
         // Reactive Gas Fluid Runes (indices 54..=57)
         "miasma_vent" => (
-            "Creeping Grave Miasma cloud (violet) that expands slowly and erupts into a chain-burning flame wave on spark, fire, or blast.",
+            "Reactive Gas cloud (violet Grave Miasma): creeps outward and erupts into a chain-burning flame wave (blast-to-ignite on spark, fire, or blast).",
             &["Delivery", "Gas", "Burning"],
         ),
         "brine_sinker" => (
-            "Heavy caustic Brine mist (lime) that sinks into craters, wets and chokes foes, conducts lightning (can shock caster), and boils into steam.",
+            "Reactive Gas mist (lime caustic Brine): sinks into craters, wets and chokes foes, conducts lightning arcs (can shock caster), and boils into steam.",
             &["Delivery", "Gas", "Choking", "Shocked"],
         ),
         "aether_plume" => (
-            "Buoyant Aether haze (cyan) that floats to ceilings, lifts actors and projectiles upward, blasts downward when lit, and freezes into snow.",
+            "Reactive Gas cloud (cyan Aether haze): floats to ceilings, lifts actors and shots, blasts downward when lit, and condenses to snow under cold.",
             &["Delivery", "Gas", "Frozen"],
         ),
         "tempest_burst" => (
-            "Apex gale canister that blasts pressurized scalding Steam and a radial wind wave, hurling clouds and projectiles around cover.",
+            "Apex Gas gale canister: erupts into scalding Steam and a huge radial wind blast that launches artificers, clouds, and projectiles.",
             &["Apex", "Delivery", "Gas"],
         ),
         _ => ("Runic spell component.", &[]),
@@ -612,6 +612,31 @@ mod tests {
             module_summary("alchemical_deluge")
                 .0
                 .contains("640-cell flood")
+        );
+
+        // Verify gas delivery & glossary tooltips mention the core reactive gas verbs.
+        assert!(lookup("Gas").unwrap().contains("cloud"));
+        assert!(lookup("Gas").unwrap().contains("mist"));
+        assert!(lookup("Gas").unwrap().contains("some sink"));
+        assert!(lookup("Gas").unwrap().contains("some rise"));
+        assert!(module_summary("miasma_vent").0.contains("cloud"));
+        assert!(module_summary("miasma_vent").0.contains("blast-to-ignite"));
+        assert!(module_summary("brine_sinker").0.contains("mist"));
+        assert!(
+            module_summary("brine_sinker")
+                .0
+                .contains("conducts lightning arcs")
+        );
+        assert!(module_summary("aether_plume").0.contains("cloud"));
+        assert!(
+            module_summary("aether_plume")
+                .0
+                .contains("condenses to snow")
+        );
+        assert!(
+            module_summary("tempest_burst")
+                .0
+                .contains("launches artificers")
         );
     }
 

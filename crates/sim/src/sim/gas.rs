@@ -226,9 +226,13 @@ impl GasField {
     }
 
     /// Scales a reference-512px coarse radius to match the current world width (Opus S5).
+    /// Rounds to nearest and keeps a radius floor of 2 for `ref_rad_g >= 2` so clouds never
+    /// collapse into tiny 1-cell wisps on Medium (768) or Large (1024) maps.
     #[inline]
     pub fn scale_ref_radius(ref_rad_g: i32, world_w: u16) -> i32 {
-        ((ref_rad_g * 512) / i32::from(world_w.max(1))).clamp(1, 8)
+        let ww = i32::from(world_w.max(1));
+        let floor = if ref_rad_g >= 2 { 2 } else { 1 };
+        ((ref_rad_g * 512 + ww / 2) / ww).clamp(floor, 8)
     }
 
     #[inline]
@@ -1011,6 +1015,14 @@ impl GasField {
                 max_v = v;
             }
         }
+        if !self.demo && max_d == 0 {
+            // Clear lingering residual velocity/pressure so the field sleeps promptly once
+            // all visible gas and gust densities have decayed to zero.
+            self.vx.fill(0);
+            self.vy.fill(0);
+            self.press.fill(0);
+            return (false, ignites);
+        }
         let still_active = self.demo || max_d >= SLEEP_DENS || max_v >= SLEEP_VEL;
         (still_active, ignites)
     }
@@ -1511,9 +1523,15 @@ impl Sim {
         by: u8,
     ) {
         let (w, h) = (self.state.w, self.state.h);
-        let scaled_r = GasField::scale_ref_radius(i32::from(rad_g), w);
+        let ref_r = i32::from(rad_g).max(1);
+        let scaled_r = GasField::scale_ref_radius(ref_r, w);
+        let scaled_amt = if scaled_r < ref_r {
+            (u32::from(amount) * ref_r as u32 / scaled_r as u32).min(u32::from(GAS_DENS_MAX)) as u16
+        } else {
+            amount
+        };
         self.ensure_gas()
-            .emit_species(species, wx, wy, w, h, scaled_r, amount, by);
+            .emit_species(species, wx, wy, w, h, scaled_r, scaled_amt, by);
     }
 
     /// Injects a radial wind/pressure impulse into the gas field (e.g. `tempest_burst`).
@@ -1619,15 +1637,21 @@ impl Sim {
     }
 
     /// Discharges `lightning_arc` through any connected `Brine` pool, zapping Artificers inside
-    /// (using hitbox `centre()` per Opus S1).
-    pub(super) fn gas_on_arc(&mut self, wx: i32, wy: i32, caster: SeatId, out: &mut Vec<SimEvent>) {
+    /// (using hitbox `centre()` per Opus S1). Returns `true` if a Brine pool was discharged.
+    pub(super) fn gas_on_arc(
+        &mut self,
+        wx: i32,
+        wy: i32,
+        caster: SeatId,
+        out: &mut Vec<SimEvent>,
+    ) -> bool {
         let (w, h) = (self.state.w, self.state.h);
         let Some(g) = self.state.gas.as_mut() else {
-            return;
+            return false;
         };
         let hits = g.arc_electrify_brine(wx, wy, w, h);
         if hits.is_empty() {
-            return;
+            return false;
         }
         let shock_targets: Vec<usize> = self
             .state
@@ -1654,6 +1678,7 @@ impl Sim {
                 out,
             );
         }
+        true
     }
 
     /// Steps the gas field, refreshes its obstacle mask deterministically, applies species forces
@@ -1732,10 +1757,15 @@ impl Sim {
                     let lift = (i32::from(ether) * 92 / i32::from(GAS_DENS_MAX)).max(24);
                     a.vy = clamp_speed(a.vy - lift);
                 }
-                // Steam AND strong combustion waves shove Artificers outward (Rule 12!).
-                if steam >= 850 || flame >= 1400 {
-                    a.vx = clamp_speed(a.vx + i32::from(vx_c) / 3);
-                    a.vy = clamp_speed(a.vy + i32::from(vy_c) / 3);
+                // Steam, strong combustion waves, and intense gusts shove Artificers outward (Rule 12!).
+                let (cgx, cgy) = GasField::world_to_gas(c.x, c.y, w, h);
+                let gust_c = g.gust[GasField::idx(cgx as usize, cgy as usize)];
+                if steam >= 850 || flame >= 1400 || gust_c >= 900 {
+                    a.vx = clamp_speed(a.vx + i32::from(vx_c) / 2);
+                    a.vy = clamp_speed(a.vy + i32::from(vy_c) / 2);
+                    if vx_c.abs() >= 300 || vy_c.abs() >= 300 {
+                        a.grounded = false;
+                    }
                 }
                 if flame >= 1400 && tick.is_multiple_of(12) {
                     ignite_queue.push(wi);
@@ -2079,5 +2109,109 @@ mod tests {
         let mut bad_border = base;
         bad_border.solid[5] = 0;
         assert!(validate_gas_field(&bad_border).is_err());
+    }
+
+    #[test]
+    fn lone_emitted_cloud_sleeps_promptly() {
+        // Finding 1 regression: residual border velocity (`max_v=8..9`) must not keep the gas
+        // field awake once all species and gust densities decay to zero.
+        let mut sim = test_sim();
+        sim.emit_gas(GasSpecies::Miasma, 256, 140, 3, 3400, 0);
+        // Seed residual border-adjacent velocity as left behind by advection/projection.
+        let g = sim.ensure_gas();
+        g.vx[GasField::idx(1, 18)] = 9;
+        g.vy[GasField::idx(62, 18)] = -9;
+
+        let mut out = Vec::new();
+        let mut slept_at = None;
+        for t in 1..=400 {
+            sim.tick(TickInput::default(), &mut out);
+            if sim.gas_snapshot().is_none() {
+                slept_at = Some(t);
+                break;
+            }
+        }
+        assert!(
+            slept_at.is_some(),
+            "lone Miasma cloud must sleep within 400 ticks (residual max_d={})",
+            sim.gas_snapshot()
+                .map(|s| s
+                    .miasma
+                    .iter()
+                    .chain(&s.brine)
+                    .chain(&s.ether)
+                    .chain(&s.steam)
+                    .chain(&s.flame)
+                    .chain(&s.gust)
+                    .copied()
+                    .max()
+                    .unwrap_or(0))
+                .unwrap_or(0)
+        );
+    }
+
+    #[test]
+    fn zero_density_clears_residual_velocity_and_pressure() {
+        let mut g = GasField::new();
+        g.solid[GasField::idx(1, 1)] = 0;
+        g.vx[GasField::idx(1, 1)] = 12;
+        g.vy[GasField::idx(2, 2)] = -11;
+        g.press[GasField::idx(3, 3)] = 17;
+        let (still_active, _) = g.step(512, 288);
+        assert!(!still_active, "empty-density field must sleep immediately");
+        assert!(g.vx.iter().all(|&v| v == 0), "residual vx must be cleared");
+        assert!(g.vy.iter().all(|&v| v == 0), "residual vy must be cleared");
+        assert!(
+            g.press.iter().all(|&p| p == 0),
+            "residual pressure must be cleared"
+        );
+    }
+
+    fn test_sim_sized(w: u16, h: u16) -> Sim {
+        let t = Arc::new(crate::Tables::phase1_stub());
+        let mut init = MatchInit::duel(7, &t);
+        init.config.mode = crate::MatchMode::Sandbox;
+        init.seats.truncate(1);
+        init.level.w = w;
+        init.level.h = h;
+        init.level.cells = vec![MatId::AIR; usize::from(w) * usize::from(h)];
+        for x in 0..usize::from(w) {
+            init.level.cells[usize::from(h - 8) * usize::from(w) + x] = MatId(1);
+        }
+        init.level.spawns = vec![(w / 2, h - 24)];
+        Sim::new(t, &init).expect("sim")
+    }
+
+    #[test]
+    fn medium_and_large_maps_preserve_gas_mass() {
+        // Finding 3 regression: emitting on Medium (768x432) and Large (1024x576) must not
+        // collapse gas cloud mass 5x-19x compared to Small (512x288).
+        for (rad, amt, max_ratio) in [(3u8, 3400u16, 2u64), (5u8, 3800u16, 3u64)] {
+            let mut masses = Vec::new();
+            for (w, h) in [(512u16, 288u16), (768, 432), (1024, 576)] {
+                let mut sim = test_sim_sized(w, h);
+                sim.emit_gas(
+                    GasSpecies::Miasma,
+                    i32::from(w) / 2,
+                    i32::from(h) / 2,
+                    rad,
+                    amt,
+                    0,
+                );
+                let snap = sim.gas_snapshot().unwrap();
+                let mass: u64 = snap.miasma.iter().map(|&d| u64::from(d)).sum();
+                masses.push(mass);
+            }
+            let (s_mass, m_mass, l_mass) = (masses[0], masses[1], masses[2]);
+            assert!(
+                s_mass <= m_mass * max_ratio && s_mass <= l_mass * max_ratio,
+                "rad={rad} mass collapsed: small={s_mass}, med={m_mass}, large={l_mass}"
+            );
+            assert!(
+                GasField::scale_ref_radius(i32::from(rad), 768) >= 2
+                    && GasField::scale_ref_radius(i32::from(rad), 1024) >= 2,
+                "rad={rad} must stay >= 2 gas cells on Medium/Large"
+            );
+        }
     }
 }

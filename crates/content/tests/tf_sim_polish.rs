@@ -239,8 +239,8 @@ impl Lab {
 }
 
 #[test]
-fn sim_version_is_21() {
-    assert_eq!(SIM_VERSION, 21);
+fn sim_version_is_22() {
+    assert_eq!(SIM_VERSION, 22);
 }
 
 // ========================================================================= Rank 1: CT-3 Homing
@@ -1249,5 +1249,138 @@ fn rank8_projectiles_fire_and_electricity_still_hit_thin_solids() {
     assert!(
         max_charged_chain >= 20,
         "Electricity must conduct along a 2 px Metal chain, got only {max_charged_chain} charged cells"
+    );
+}
+
+// ========================================================================= Gas Playtest Polish
+
+#[test]
+fn gas_polish_stage0_spark_bolt_direct_hit_ignites_miasma() {
+    let t = tables();
+    let mut lv = flat_level(&t, W, H, vec![(100, 239)]);
+    fill_rect(&t, &mut lv, 0, 240, W - 1, H - 2, "Stone");
+    let book = make_book(
+        &t,
+        [
+            bolt(&t),
+            spell(&t, &[("miasma_vent", None)]),
+            bolt(&t),
+            bolt(&t),
+            bolt(&t),
+        ],
+        [bolt(&t), bolt(&t)],
+        UtilityId(0),
+    );
+    let mut lab = Lab::new(&t, book, lv, 91);
+    let dummy = lab.dummy(165, 239);
+    // Lob Miasma right onto the dummy and let it settle as a cloud.
+    lab.cast(1, deg(18), 55);
+    lab.ticks(30);
+    let miasma_before: u64 = lab
+        .sim
+        .gas_snapshot()
+        .expect("miasma cloud active")
+        .miasma
+        .iter()
+        .map(|&d| u64::from(d))
+        .sum();
+    assert!(miasma_before > 5000, "miasma cloud must exist before spark");
+
+    // Shoot a stage-0 spark_bolt straight into the dummy standing inside the cloud.
+    lab.cast(0, RIGHT, 100);
+    let mut max_flame = 0u64;
+    for _ in 0..20 {
+        lab.ticks(1);
+        if let Some(s) = lab.sim.gas_snapshot() {
+            let f: u64 = s.flame.iter().map(|&d| u64::from(d)).sum();
+            max_flame = max_flame.max(f);
+        }
+    }
+    assert!(
+        lab.dmg_to(dummy) > 0,
+        "stage-0 spark_bolt must hit dummy directly"
+    );
+    assert!(
+        max_flame > 0,
+        "stage-0 spark_bolt direct hit on Artificer in Miasma must ignite flame wave"
+    );
+}
+
+#[test]
+fn gas_polish_lightning_arc_conducts_mid_ray_brine() {
+    let t = tables();
+    let mut lv = flat_level(&t, W, H, vec![(100, 239)]);
+    fill_rect(&t, &mut lv, 0, 240, W - 1, H - 2, "Stone");
+    let book = make_book(
+        &t,
+        [
+            spell(&t, &[("lightning_arc", None)]),
+            spell(&t, &[("brine_sinker", None)]),
+            bolt(&t),
+            bolt(&t),
+            bolt(&t),
+        ],
+        [bolt(&t), bolt(&t)],
+        UtilityId(0),
+    );
+    let mut lab = Lab::new(&t, book, lv, 92);
+    // Place dummy mid-ray (~52 px away) while the arc extends 140 px beyond it.
+    // Put dummy on a slight step so the horizontal arc passes above their head through Brine,
+    // reaching the full 140 px endpoint well past the pool.
+    let dummy = lab.dummy(152, 239);
+    // Cast Brine directly in front of the caster (~150, 230) so it forms a mid-ray pool.
+    lab.cast(1, deg(24), 40);
+    lab.ticks(30);
+    let gust_before: u64 = lab
+        .sim
+        .gas_snapshot()
+        .expect("brine cloud active")
+        .gust
+        .iter()
+        .map(|&d| u64::from(d))
+        .sum();
+    // Aim slightly upward (8°) so the 140 px arc flies *through* the Brine cloud past the dummy.
+    lab.cast(0, deg(8), 100);
+    let gust_after: u64 = lab
+        .sim
+        .gas_snapshot()
+        .map(|s| s.gust.iter().map(|&d| u64::from(d)).sum())
+        .unwrap_or(0);
+    assert!(
+        gust_after > gust_before + 1000,
+        "lightning_arc passing through mid-ray Brine must electrify the pool (gust {gust_before} -> {gust_after})"
+    );
+    assert!(
+        lab.dmg_to(dummy) > 0,
+        "dummy standing in mid-ray Brine pool must take Shock damage"
+    );
+}
+
+#[test]
+fn gas_polish_tempest_burst_launches_artificer() {
+    let t = tables();
+    let mut lv = flat_level(&t, W, H, vec![(100, 239)]);
+    fill_rect(&t, &mut lv, 0, 240, W - 1, H - 2, "Stone");
+    let book = make_book(
+        &t,
+        [bolt(&t), bolt(&t), bolt(&t), bolt(&t), bolt(&t)],
+        [spell(&t, &[("tempest_burst", None)]), bolt(&t)],
+        UtilityId(0),
+    );
+    let mut lab = Lab::new(&t, book, lv, 93);
+    let dummy = lab.dummy(140, 239);
+    let start_pos = lab.sim.artificers()[dummy.0 as usize].pos;
+    // Aim slightly downward toward dummy so tempest_burst detonates right next to them.
+    lab.cast(5, deg(8), 32);
+    let mut max_disp = 0i32;
+    for _ in 0..80 {
+        lab.ticks(1);
+        let p = lab.sim.artificers()[dummy.0 as usize].pos;
+        let disp = (p.x - start_pos.x).abs() + (p.y - start_pos.y).abs();
+        max_disp = max_disp.max(disp);
+    }
+    assert!(
+        max_disp >= 45,
+        "tempest_burst wind cannon must dramatically launch nearby Artificer (max_disp={max_disp} px)"
     );
 }

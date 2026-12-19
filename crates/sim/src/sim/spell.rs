@@ -1944,13 +1944,16 @@ impl Sim {
         }
         // A point-blank cast spark bolt fizzles at its caster's feet (no self-immolation). A
         // trigger payload (Napalm Brush's fuse, painted Gunpowder + spark_bolt) still lights
-        // where it is set — even on a direct artificer hit where `terrain` is false.
-        if n.kind == DeliveryKind::Bolt
-            && b.sparks > 0
-            && (b.stage > 0 || (terrain && self.clear_of_owner(b.owner, x, y, TRAIL_GRACE_PX)))
-        {
-            self.spark_burst(x, y, key);
-            self.gas_on_spark(x, y, self.seat_byte(b.owner));
+        // where it is set — even on a direct artificer hit where `terrain` is false. Gas ignition
+        // also runs on direct artificer hits regardless of stage.
+        if n.kind == DeliveryKind::Bolt && b.sparks > 0 {
+            let clear = self.clear_of_owner(b.owner, x, y, TRAIL_GRACE_PX);
+            if b.stage > 0 || (terrain && clear) {
+                self.spark_burst(x, y, key);
+            }
+            if b.stage > 0 || !terrain || clear {
+                self.gas_on_spark(x, y, self.seat_byte(b.owner));
+            }
         }
         // Queue impact blast BEFORE queued terrain stamps so Boulder's knockback resolves before
         // its Fill disc is written (`terrain-flux-spec.md` §4.1).
@@ -1977,6 +1980,47 @@ impl Sim {
         }
         if let Some((radius, strength)) = n.gas_impulse {
             self.gas_impulse_radial(x, y, radius, strength, 1800, 3200, gas_by);
+            // Apex wind-cannon blast: directly launch nearby Artificers (Rule 12!) so the gale
+            // sends targets flying across the arena instead of dissipating in fluid projection.
+            let gale_r = i32::from(radius) * 9;
+            let gale_r2 = gale_r * gale_r;
+            let peak_imp = (i64::from(strength) * 2 * i64::from(n.impulse_pct) / 100)
+                .clamp(0, i64::from(MAX_SPEED) * 2);
+            for w in &mut self.state.artificers {
+                if !w.standing() {
+                    continue;
+                }
+                let c = w.centre();
+                let dx = c.x - x;
+                let dy = c.y - y;
+                let d2 = dx * dx + dy * dy;
+                if d2 > gale_r2 {
+                    continue;
+                }
+                let dist = isqrt(d2 as u64) as i32;
+                let fall = (gale_r - dist).max(0);
+                // Keep a 35% floor near the edge so outer gale hits still visibly kick targets.
+                let imp = (peak_imp * i64::from(fall * 65 / gale_r.max(1) + 35) / 100)
+                    .clamp(0, i64::from(MAX_SPEED));
+                let (ux, uy) = if dist > 0 {
+                    normalise((dx, dy))
+                } else {
+                    (0, -Q14)
+                };
+                let dvx = imp * i64::from(ux) / i64::from(Q14);
+                let dvy = imp * i64::from(uy) / i64::from(Q14) - imp * 2 / 5;
+                w.vx = clamp_speed(
+                    (i64::from(w.vx) + dvx).clamp(i64::from(-MAX_SPEED), i64::from(MAX_SPEED))
+                        as i32,
+                );
+                w.vy = clamp_speed(
+                    (i64::from(w.vy) + dvy).clamp(i64::from(-MAX_SPEED), i64::from(MAX_SPEED))
+                        as i32,
+                );
+                w.grounded = false;
+                w.hovering = false;
+                w.reel = 0;
+            }
         }
         match n.kind {
             DeliveryKind::Construct(ConstructShape::Boulder) => {
@@ -2922,8 +2966,22 @@ impl Sim {
             let c = self.new_cell(spark, cell_rng(key, end.0 as u16, end.1 as u16));
             self.put(end.0 as u16, end.1 as u16, c); // on the grid (cell_mat)
         }
-        if let Some(caster_seat) = by {
-            self.gas_on_arc(end.0, end.1, caster_seat, out);
+        if let Some(caster_seat) = by
+            && self.state.gas.is_some()
+        {
+            let max_k = i32::from(node.range);
+            let end_d2 = (end.0 - o.x) * (end.0 - o.x) + (end.1 - o.y) * (end.1 - o.y);
+            let mut k = 0i32;
+            loop {
+                let p = (o.x + dir.0 * k / Q14, o.y + dir.1 * k / Q14);
+                let cur_d2 = (p.0 - o.x) * (p.0 - o.x) + (p.1 - o.y) * (p.1 - o.y);
+                let at_end = cur_d2 >= end_d2 || k >= max_k;
+                let sample = if at_end { end } else { p };
+                if self.gas_on_arc(sample.0, sample.1, caster_seat, out) || at_end {
+                    break;
+                }
+                k += 8;
+            }
         }
         // Damage, knockback and Wet chaining.
         let mut struck: Vec<u8> = Vec::with_capacity(ARC_CHAIN_HOPS + 1);

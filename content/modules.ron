@@ -145,5 +145,5 @@
          behaviours: [EmitGas(species: Ether, amount: 3600, radius: 3)]),
   Module(id: "tempest_burst", kind: Delivery(Lob), pts: 4, ultimate_only: true,
          stats: (damage: 10, speed: 7.8, gravity_pct: 85, wind_pct: 100),
-         behaviours: [EmitGas(species: Steam, amount: 3800, radius: 5), GasImpulse(radius: 8, strength: 880)]),
+         behaviours: [EmitGas(species: Steam, amount: 3800, radius: 5), GasImpulse(radius: 8, strength: 1024)]),
 ]
