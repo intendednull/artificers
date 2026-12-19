@@ -10,7 +10,11 @@ use axum::response::{IntoResponse, Response};
 /// Maps a request path to a file under `root`, refusing anything that could escape it.
 pub fn resolve(root: &Path, path: &str) -> Option<PathBuf> {
     let path = path.trim_start_matches('/');
-    let path = if path.is_empty() { "index.html" } else { path };
+    let path = match path {
+        "" => "index.html",
+        "feedback" | "feedback/" => "feedback/index.html",
+        _ => path,
+    };
     let mut out = root.to_path_buf();
     for seg in path.split('/') {
         if seg.is_empty() || seg.starts_with('.') || seg.contains(['\\', '%', ':', '\0']) {
@@ -157,6 +161,18 @@ mod tests {
     fn paths_cannot_escape_the_root() {
         let root = Path::new("/srv/dist");
         assert_eq!(resolve(root, "/"), Some(root.join("index.html")));
+        assert_eq!(
+            resolve(root, "/feedback"),
+            Some(root.join("feedback/index.html"))
+        );
+        assert_eq!(
+            resolve(root, "/feedback/"),
+            Some(root.join("feedback/index.html"))
+        );
+        assert_eq!(
+            resolve(root, "/feedback/index.html"),
+            Some(root.join("feedback/index.html"))
+        );
         assert_eq!(resolve(root, "/a/b.js"), Some(root.join("a/b.js")));
         for bad in [
             "/../etc/passwd",

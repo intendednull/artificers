@@ -878,7 +878,10 @@ mod tests {
                             let layout = screen_layout_for(s.active_screen.as_str(), mode);
                             for nid in s.nodes.keys() {
                                 let st = nid.as_str();
-                                if st.starts_with("screen.") || st.starts_with("modal.") {
+                                if st.starts_with("screen.")
+                                    || st.starts_with("modal.")
+                                    || *nid == ui::ids::BTN_FEEDBACK_OPEN.id()
+                                {
                                     continue;
                                 }
                                 let pl = if s.open_modals.is_empty() {

@@ -1937,6 +1937,12 @@ impl UiModel {
                 }
             }
         }
+        // Always expose Feedback so the persistent top button works on every screen.
+        v.nodes
+            .entry(ids::BTN_FEEDBACK_OPEN.id())
+            .or_insert_with(|| {
+                UiNode::new(Role::Button, "Feedback").tip("Send a private playtest note (F8)")
+            });
         for (id, text, _) in &self.toasts {
             v.put(id.clone(), UiNode::new(Role::Toast, text.clone()));
         }

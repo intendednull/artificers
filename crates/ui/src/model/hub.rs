@@ -140,6 +140,7 @@ mod tests {
             assert_eq!(
                 controls,
                 [
+                    "btn.feedback.open",
                     "station.hub.crafting",
                     "station.hub.customize",
                     "station.hub.simulator",
@@ -159,20 +160,20 @@ mod tests {
     }
 
     #[test]
-    fn feedback_is_a_deliberate_action_and_not_a_floor_button() {
+    fn feedback_is_always_available_and_isolated_from_drafts() {
         for layout in [LayoutMode::Desktop, LayoutMode::CompactTouch] {
             let mut sh = HeadlessShell::stub();
             sh.set_layout(layout);
             let id = BTN_FEEDBACK_OPEN.id();
-            assert!(!sh.snapshot().nodes.contains_key(&id));
-            assert!(sh.model.update(UiAction::Click(id.clone())).is_empty());
-            sh.act(UiAction::Key("Escape".into()));
             assert!(sh.snapshot().nodes[&id].enabled);
-            let effect = sh.model.update(UiAction::Click(id));
+            let effect = sh.model.update(UiAction::Click(id.clone()));
             assert!(matches!(
                 effect.as_slice(),
                 [UiEffect::OpenFeedback] | [UiEffect::CopyToClipboard(_)]
             ));
+            sh.act(UiAction::Key("Escape".into()));
+            assert!(sh.snapshot().nodes[&id].enabled);
+            assert_eq!(sh.model.update(UiAction::Click(id)), effect);
             assert_eq!(sh.snapshot().open_modals, [MODAL_HUB_MENU.id()]);
             sh.model.set_feedback_active(true);
             assert!(sh.model.update(UiAction::Key("F8".into())).is_empty());
