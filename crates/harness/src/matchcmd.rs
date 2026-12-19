@@ -464,12 +464,309 @@ fn cmd_observe(args: &[String], cache: Option<&mut ServeState>) -> Result<(u8, S
     Ok((0, out))
 }
 
+/// Minimum coarse-grid gas density reported in `match observe`.
+const MIN_GAS_OBS_DENS: u16 = 100;
+/// Maximum gas cloud components included in `match observe` (keeps JSON concise).
+const MAX_GAS_CLOUDS: usize = 10;
+const MAX_GAS_CLOUDS_BRIEF: usize = 5;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct GasCloudObs {
+    species: &'static str,
+    /// `[x0, y0, x1, y1]`, inclusive world pixels.
+    bbox: [i32; 4],
+    peak: u16,
+    cells: u32,
+    nearest_dist: Option<i32>,
+    nearest: Option<String>,
+}
+
+impl GasCloudObs {
+    fn to_json(&self) -> Value {
+        let mut obj = serde_json::Map::new();
+        obj.insert("species".into(), Value::String(self.species.into()));
+        obj.insert("bbox".into(), serde_json::json!(self.bbox));
+        obj.insert("peak".into(), serde_json::json!(self.peak));
+        obj.insert("cells".into(), serde_json::json!(self.cells));
+        if let Some(d) = self.nearest_dist {
+            obj.insert("nearest_dist".into(), serde_json::json!(d));
+        }
+        if let Some(ref who) = self.nearest {
+            obj.insert("nearest".into(), Value::String(who.clone()));
+        }
+        Value::Object(obj)
+    }
+}
+
+fn gas_cell_bbox(gx: usize, gy: usize, gw: usize, gh: usize, ww: i32, wh: i32) -> [i32; 4] {
+    let x0 = (gx as i32 * ww / gw as i32).clamp(0, (ww - 1).max(0));
+    let x1 = (((gx + 1) as i32 * ww / gw as i32) - 1).clamp(x0, (ww - 1).max(0));
+    let y0 = (gy as i32 * wh / gh as i32).clamp(0, (wh - 1).max(0));
+    let y1 = (((gy + 1) as i32 * wh / gh as i32) - 1).clamp(y0, (wh - 1).max(0));
+    [x0, y0, x1, y1]
+}
+
+fn dist_to_bbox(px: i32, py: i32, b: [i32; 4]) -> i32 {
+    let dx = if px < b[0] {
+        b[0] - px
+    } else if px > b[2] {
+        px - b[2]
+    } else {
+        0
+    };
+    let dy = if py < b[1] {
+        b[1] - py
+    } else if py > b[3] {
+        py - b[3]
+    } else {
+        0
+    };
+    let d2 = i64::from(dx) * i64::from(dx) + i64::from(dy) * i64::from(dy);
+    i32::try_from(sim::trig::isqrt(d2.unsigned_abs())).unwrap_or(i32::MAX)
+}
+
+/// Computes compact connected-component gas cloud summaries per non-empty species
+/// (`Miasma`, `Brine`, `Ether`, `Steam`, `Flame`) using integer grid BFS.
+fn gas_clouds(sim: &sim::Sim, max: usize) -> Vec<GasCloudObs> {
+    let Some(snap) = sim.gas_snapshot() else {
+        return Vec::new();
+    };
+    let gw = usize::from(snap.w);
+    let gh = usize::from(snap.h);
+    let n = gw.saturating_mul(gh);
+    if gw == 0 || gh == 0 || max == 0 {
+        return Vec::new();
+    }
+    let (ww_u, wh_u) = sim.size();
+    let (ww, wh) = (i32::from(ww_u), i32::from(wh_u));
+    let actors: Vec<(String, i32, i32)> = sim
+        .artificers()
+        .into_iter()
+        .filter(|w| w.alive && w.hp > 0)
+        .map(|w| (agent::artificer_label(w.id), w.pos.x, w.pos.y))
+        .collect();
+
+    let species_fields: [(&'static str, &[u16]); 5] = [
+        ("Miasma", &snap.miasma),
+        ("Brine", &snap.brine),
+        ("Ether", &snap.ether),
+        ("Steam", &snap.steam),
+        ("Flame", &snap.flame),
+    ];
+
+    let mut out = Vec::new();
+    let mut visited = vec![false; n];
+    let mut queue = Vec::new();
+
+    for (species, field) in species_fields {
+        if field.len() < n {
+            continue;
+        }
+        visited.fill(false);
+        for sy in 0..gh {
+            for sx in 0..gw {
+                let si = sy * gw + sx;
+                if visited[si] || field[si] < MIN_GAS_OBS_DENS {
+                    continue;
+                }
+                visited[si] = true;
+                queue.clear();
+                queue.push((sx, sy));
+                let mut q_head = 0usize;
+                let mut peak = 0u16;
+                let mut cells = 0u32;
+                let mut bbox = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
+                let mut nearest: Option<(i32, usize)> = None;
+
+                while q_head < queue.len() {
+                    let (gx, gy) = queue[q_head];
+                    q_head += 1;
+                    let idx = gy * gw + gx;
+                    let val = field[idx].min(sim::GAS_DENS_MAX);
+                    peak = peak.max(val);
+                    cells = cells.saturating_add(1);
+                    let cb = gas_cell_bbox(gx, gy, gw, gh, ww, wh);
+                    bbox[0] = bbox[0].min(cb[0]);
+                    bbox[1] = bbox[1].min(cb[1]);
+                    bbox[2] = bbox[2].max(cb[2]);
+                    bbox[3] = bbox[3].max(cb[3]);
+                    for (ai, (_, ax, ay)) in actors.iter().enumerate() {
+                        let d = dist_to_bbox(*ax, *ay, cb);
+                        if nearest.is_none_or(|(bd, bi)| (d, ai) < (bd, bi)) {
+                            nearest = Some((d, ai));
+                        }
+                    }
+                    if gx > 0 {
+                        let ni = idx - 1;
+                        if !visited[ni] && field[ni] >= MIN_GAS_OBS_DENS {
+                            visited[ni] = true;
+                            queue.push((gx - 1, gy));
+                        }
+                    }
+                    if gx + 1 < gw {
+                        let ni = idx + 1;
+                        if !visited[ni] && field[ni] >= MIN_GAS_OBS_DENS {
+                            visited[ni] = true;
+                            queue.push((gx + 1, gy));
+                        }
+                    }
+                    if gy > 0 {
+                        let ni = idx - gw;
+                        if !visited[ni] && field[ni] >= MIN_GAS_OBS_DENS {
+                            visited[ni] = true;
+                            queue.push((gx, gy - 1));
+                        }
+                    }
+                    if gy + 1 < gh {
+                        let ni = idx + gw;
+                        if !visited[ni] && field[ni] >= MIN_GAS_OBS_DENS {
+                            visited[ni] = true;
+                            queue.push((gx, gy + 1));
+                        }
+                    }
+                }
+
+                let (nearest_dist, nearest_label) = match nearest {
+                    Some((d, ai)) => (Some(d), Some(actors[ai].0.clone())),
+                    None => (None, None),
+                };
+                out.push(GasCloudObs {
+                    species,
+                    bbox,
+                    peak,
+                    cells,
+                    nearest_dist,
+                    nearest: nearest_label,
+                });
+            }
+        }
+    }
+
+    // Prioritize the best (nearest/strongest) cloud of each active species so fragmented wisps
+    // from one species never crowd out another species when capped (especially in `brief` mode).
+    out.sort_by(|a, b| {
+        a.species
+            .cmp(b.species)
+            .then(b.peak.cmp(&a.peak))
+            .then(b.cells.cmp(&a.cells))
+            .then(
+                a.nearest_dist
+                    .unwrap_or(i32::MAX)
+                    .cmp(&b.nearest_dist.unwrap_or(i32::MAX)),
+            )
+            .then(a.bbox.cmp(&b.bbox))
+    });
+    let mut primary = Vec::new();
+    let mut rest = Vec::new();
+    let mut prev_species: Option<&'static str> = None;
+    for c in out {
+        if prev_species != Some(c.species) {
+            prev_species = Some(c.species);
+            primary.push(c);
+        } else {
+            rest.push(c);
+        }
+    }
+    let rank = |a: &GasCloudObs, b: &GasCloudObs| {
+        a.nearest_dist
+            .unwrap_or(i32::MAX)
+            .cmp(&b.nearest_dist.unwrap_or(i32::MAX))
+            .then(b.peak.cmp(&a.peak))
+            .then(b.cells.cmp(&a.cells))
+            .then(a.species.cmp(b.species))
+            .then(a.bbox.cmp(&b.bbox))
+    };
+    primary.sort_by(rank);
+    rest.sort_by(rank);
+    primary.extend(rest);
+    primary.truncate(max);
+    primary.sort_by(rank);
+    primary
+}
+
+fn gas_note(species: &str, peak: u16) -> &'static str {
+    match species {
+        "Miasma" => {
+            if peak > 140 {
+                "ignitable"
+            } else {
+                "faint"
+            }
+        }
+        "Brine" => {
+            if peak >= 1_100 {
+                "conductive/zappable, choking"
+            } else if peak >= 350 {
+                "conductive/zappable"
+            } else {
+                "faint"
+            }
+        }
+        "Ether" => {
+            if peak >= 900 {
+                "lifting, ignitable"
+            } else if peak > 180 {
+                "ignitable"
+            } else {
+                "faint"
+            }
+        }
+        "Steam" => {
+            if peak >= 1_800 {
+                "pushing, scalding"
+            } else if peak >= 850 {
+                "pushing"
+            } else {
+                "warm"
+            }
+        }
+        "Flame" => {
+            if peak >= 1_400 {
+                "active combustion"
+            } else if peak > 280 {
+                "burning"
+            } else {
+                "embers"
+            }
+        }
+        _ => "active",
+    }
+}
+
+fn format_gas_line(clouds: &[GasCloudObs]) -> String {
+    let parts: Vec<String> = clouds
+        .iter()
+        .map(|c| {
+            let note = gas_note(c.species, c.peak);
+            let near = match (c.nearest.as_deref(), c.nearest_dist) {
+                (Some(who), Some(d)) => format!(", nearest {who} {d}px"),
+                _ => String::new(),
+            };
+            format!(
+                "{} [{},{}..{},{}] ({}c peak {}{near}, {note})",
+                c.species, c.bbox[0], c.bbox[1], c.bbox[2], c.bbox[3], c.cells, c.peak
+            )
+        })
+        .collect();
+    format!("gas: {}\n", parts.join("; "))
+}
+
 /// The observation for `seat`: JSON facts, maps as text grids, then the options block.
 pub fn observe_text(live: &Live, seat: SeatId, detail: Detail, file_driver: bool) -> String {
+    observe_text_for(live, live.sim(), seat, detail, file_driver)
+}
+
+fn observe_text_for(
+    live: &Live,
+    sim: &sim::Sim,
+    seat: SeatId,
+    detail: Detail,
+    file_driver: bool,
+) -> String {
     let i = usize::from(seat.0);
     let cursor = live.meta.cursor.get(i).copied().unwrap_or(0) as usize;
     let events = live.events.since(cursor);
-    let obs = agent::obs::observe(live.sim(), &live.info, seat, detail, &events);
+    let obs = agent::obs::observe(sim, &live.info, seat, detail, &events);
     let mut facts = obs.clone();
     let maps: Vec<(&str, Value)> = [
         ("map", facts.map.take()),
@@ -479,7 +776,24 @@ pub fn observe_text(live: &Live, seat: SeatId, detail: Detail, file_driver: bool
     .into_iter()
     .filter_map(|(k, m)| Some((k, serde_json::to_value(m?).ok()?)))
     .collect();
-    let t = live.sim().turn();
+    let gas_cap = if detail == Detail::Brief {
+        MAX_GAS_CLOUDS_BRIEF
+    } else {
+        MAX_GAS_CLOUDS
+    };
+    let gas = gas_clouds(sim, gas_cap);
+    let gas_json_suffix = if gas.is_empty() {
+        String::new()
+    } else {
+        let arr = Value::Array(gas.iter().map(GasCloudObs::to_json).collect());
+        format!(",\"gas\":{arr}")
+    };
+    let gas_line = if gas.is_empty() {
+        String::new()
+    } else {
+        format_gas_line(&gas)
+    };
+    let t = sim.turn();
     let mut s = format!(
         "== seat {} observation, turn {} round {}: {} ==\n",
         seat.0 + 1,
@@ -498,14 +812,28 @@ pub fn observe_text(live: &Live, seat: SeatId, detail: Detail, file_driver: bool
         // stays within budget.
         let cap_chars = Detail::Brief.token_target() * 4;
         while !facts.events.is_empty()
-            && s.chars().count() + facts.to_json().chars().count() + 1 + opts.chars().count()
+            && s.chars().count()
+                + facts.to_json().chars().count()
+                + gas_json_suffix.chars().count()
+                + 1
+                + gas_line.chars().count()
+                + opts.chars().count()
                 > cap_chars
         {
             facts.events.remove(0);
         }
     }
-    s.push_str(&facts.to_json());
+    let mut facts_json = facts.to_json();
+    if !gas_json_suffix.is_empty() && facts_json.ends_with('}') {
+        facts_json.pop();
+        facts_json.push_str(&gas_json_suffix);
+        facts_json.push('}');
+    }
+    s.push_str(&facts_json);
     s.push('\n');
+    if !gas_line.is_empty() {
+        s.push_str(&gas_line);
+    }
     for (k, m) in maps {
         let scale = m.get("scale").and_then(Value::as_u64).unwrap_or(1);
         let origin = m.get("origin").map_or("[0,0]".into(), |o| o.to_string());
@@ -2194,6 +2522,123 @@ mod tests {
             status_out.contains("rejected [7, 0]"),
             "expected reloaded meta.json in status, got: {status_out}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn observe_reports_active_gas_clouds_and_omits_when_idle() {
+        let dir = temp_dir("gas-obs");
+        let file = MatchFile {
+            v: 1,
+            sim_version: sim::SIM_VERSION,
+            map: "drowned_apothecary".into(),
+            seed: 1,
+            seats: vec!["llm".into(), "bot:easy".into()],
+            books: vec![Some("ignis".into()), Some("volta".into())],
+            hp: sim::MatchConfig::duel().hp,
+            max_ticks: 400_000,
+            joined: None,
+        };
+        let (live, _) = Live::create(&dir, file).expect("create match");
+        assert!(live.sim().gas_snapshot().is_none());
+        assert!(gas_clouds(live.sim(), MAX_GAS_CLOUDS).is_empty());
+
+        let idle_text = observe_text(&live, SeatId(0), Detail::Standard, false);
+        assert!(
+            !idle_text.contains("\"gas\":"),
+            "idle sim must omit gas JSON field: {idle_text}"
+        );
+        assert!(
+            !idle_text.contains("\ngas: "),
+            "idle sim must omit gas summary line: {idle_text}"
+        );
+        let idle_json_line = idle_text.lines().nth(1).expect("json line");
+        let idle_val: Value = serde_json::from_str(idle_json_line).expect("valid idle json");
+        assert!(idle_val.get("gas").is_none());
+
+        // Populate a live simulation with real gas species via the sim's deterministic gas
+        // showcase loop:
+        // - tick 55: Miasma/Brine/Ether actively emitting (Ether peak >= 900 -> lifting)
+        // - tick 100: Steam plume active (pushing, scalding)
+        // - tick 120: Flame wave ignited at tick 114 (active combustion)
+        let mut gas_sim = live.sim().clone();
+        gas_sim.set_gas_demo(true);
+        let mut ev = Vec::new();
+        for _ in 0..55 {
+            gas_sim.tick(sim::TickInput::default(), &mut ev);
+            ev.clear();
+        }
+        let emit_clouds = gas_clouds(&gas_sim, MAX_GAS_CLOUDS);
+        assert!(!emit_clouds.is_empty(), "expected active clouds at tick 55");
+        let (ww, wh) = gas_sim.size();
+        for c in &emit_clouds {
+            assert!(c.cells > 0);
+            assert!(c.peak >= MIN_GAS_OBS_DENS);
+            assert!(c.bbox[0] >= 0 && c.bbox[0] <= c.bbox[2] && c.bbox[2] < i32::from(ww));
+            assert!(c.bbox[1] >= 0 && c.bbox[1] <= c.bbox[3] && c.bbox[3] < i32::from(wh));
+            assert!(c.nearest_dist.is_some());
+            assert!(c.nearest.is_some());
+        }
+        for sp in ["Miasma", "Brine", "Ether"] {
+            assert!(
+                emit_clouds.iter().any(|c| c.species == sp),
+                "expected species {sp} at tick 55 in {emit_clouds:?}"
+            );
+        }
+        let emit_text = observe_text_for(&live, &gas_sim, SeatId(0), Detail::Standard, false);
+        let emit_json_line = emit_text.lines().nth(1).expect("emit json line");
+        let emit_val: Value = serde_json::from_str(emit_json_line).expect("valid emit json");
+        let emit_arr = emit_val["gas"].as_array().expect("emit gas array");
+        assert_eq!(emit_arr.len(), emit_clouds.len());
+        let emit_line = emit_text.lines().nth(2).expect("emit gas text line");
+        assert!(emit_line.starts_with("gas: "), "got: {emit_line}");
+        assert!(emit_line.contains("ignitable"), "got: {emit_line}");
+        assert!(
+            emit_line.contains("conductive/zappable"),
+            "got: {emit_line}"
+        );
+        assert!(emit_line.contains("lifting"), "got: {emit_line}");
+        eprintln!("SAMPLE OBSERVE GAS LINE (tick 55):\n{emit_line}");
+        eprintln!("SAMPLE OBSERVE GAS JSON (tick 55):\n{}", emit_val["gas"]);
+
+        // Advance to tick 100: Steam plume is active.
+        for _ in 0..45 {
+            gas_sim.tick(sim::TickInput::default(), &mut ev);
+            ev.clear();
+        }
+        let steam_clouds = gas_clouds(&gas_sim, MAX_GAS_CLOUDS);
+        assert!(
+            steam_clouds.iter().any(|c| c.species == "Steam"),
+            "expected Steam at tick 100 in {steam_clouds:?}"
+        );
+        let steam_text = observe_text_for(&live, &gas_sim, SeatId(0), Detail::Standard, false);
+        let steam_line = steam_text.lines().nth(2).expect("steam gas text line");
+        assert!(steam_line.contains("pushing"), "got: {steam_line}");
+        eprintln!("SAMPLE OBSERVE GAS LINE (tick 100):\n{steam_line}");
+
+        // Advance to tick 120 (after ignition impulse at tick 114): active Flame wave appears.
+        for _ in 0..20 {
+            gas_sim.tick(sim::TickInput::default(), &mut ev);
+            ev.clear();
+        }
+        let post_clouds = gas_clouds(&gas_sim, MAX_GAS_CLOUDS);
+        assert!(
+            post_clouds.iter().any(|c| c.species == "Flame"),
+            "expected Flame wave at tick 120 in {post_clouds:?}"
+        );
+        let post_text = observe_text_for(&live, &gas_sim, SeatId(0), Detail::Standard, false);
+        let post_line = post_text.lines().nth(2).expect("post gas text line");
+        assert!(post_line.contains("active combustion"), "got: {post_line}");
+        eprintln!("SAMPLE OBSERVE GAS LINE (tick 120):\n{post_line}");
+
+        // Brief mode keeps valid JSON and stays concise with capped gas entries.
+        let brief_text = observe_text_for(&live, &gas_sim, SeatId(0), Detail::Brief, false);
+        let brief_json_line = brief_text.lines().nth(1).expect("brief json line");
+        let brief_val: Value = serde_json::from_str(brief_json_line).expect("valid brief json");
+        let brief_arr = brief_val["gas"].as_array().expect("brief gas array");
+        assert!(brief_arr.len() <= MAX_GAS_CLOUDS_BRIEF);
+        assert!(brief_text.contains("\ngas: "));
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
