@@ -1261,6 +1261,41 @@ function browserMoveOps(ui, fromPos, toPos) {
   return ops;
 }
 
+export function parseDoAcks(stdout) {
+  const lines = String(stdout ?? '').split(/\r?\n/);
+  const acks = [];
+  let inAcksSection = false;
+  let sawAcksHeader = false;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed === '=== ACKS ===') {
+      inAcksSection = true;
+      sawAcksHeader = true;
+      continue;
+    }
+    if (trimmed === '=== UI ===') {
+      if (inAcksSection) break;
+      continue;
+    }
+    if (!trimmed.startsWith('{')) continue;
+    if (!inAcksSection && sawAcksHeader) continue;
+    if (!inAcksSection && !trimmed.startsWith('{"seq":')) continue;
+    try {
+      const obj = JSON.parse(trimmed);
+      if (obj && typeof obj === 'object' && typeof obj.ok === 'boolean') {
+        acks.push(obj);
+      }
+    } catch {
+      // Ignore non-JSON or malformed lines.
+    }
+  }
+  return {
+    acks,
+    failed: acks.filter((a) => a.ok === false),
+    ok: acks.every((a) => a.ok !== false),
+  };
+}
+
 /**
  * Convert a TurnPlan (the same JSON shape CLI matches use) into batched seat-ctl ops.
  * Supports move_to, walk, hover, wait, cast and end_turn. cast_stroke/swift are skipped with a
@@ -1351,7 +1386,12 @@ export function browserPlanToOps(ui, plan, opts = {}) {
       break;
     }
     if ('end_turn' in step) {
-      ops.push(...browserPassOps(ui));
+      const passOps = browserPassOps(ui);
+      ops.push(...passOps);
+      ops.explicitEndTurn = true;
+      if (!passOps.length) {
+        warnings.push('end_turn requested but no pass button is available in this viewport');
+      }
       break;
     }
   }
