@@ -171,6 +171,10 @@ pub(super) struct Node {
     pub burrow_distance: u16,
     pub burrow_width: u16,
     pub burrow_power: u8,
+    /// Optional gas fluid emission on impact/detonation `(species, amount, coarse_radius)`.
+    pub gas_emit: Option<(crate::tables::GasSpecies, u16, u8)>,
+    /// Optional radial wind/pressure impulse on impact/detonation `(coarse_radius, strength)`.
+    pub gas_impulse: Option<(u8, u16)>,
     /// The trigger after this delivery; it fires the next node.
     pub trigger: Option<TriggerKind>,
 }
@@ -189,6 +193,8 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
     let (mut phase_step, mut boomerang, mut shed_echo, mut vortex_radius, mut vortex_strength) =
         (0u16, false, false, 0u16, 0u16);
     let (mut burrow_distance, mut burrow_width, mut burrow_power) = (0u16, 0u16, 0u8);
+    let mut gas_emit: Option<(crate::tables::GasSpecies, u16, u8)> = None;
+    let mut gas_impulse: Option<(u8, u16)> = None;
     let direct_cap = if ultimate {
         ULTIMATE_DIRECT_CAP
     } else {
@@ -247,6 +253,20 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                             burrow_width = burrow_width.max(width).min(BURROW_WIDTH_CAP);
                             burrow_power = burrow_power.max(power);
                         }
+                        Behaviour::EmitGas {
+                            species,
+                            amount,
+                            radius,
+                        } => {
+                            gas_emit = Some((
+                                species,
+                                amount.min(super::gas::GAS_DENS_MAX),
+                                radius.clamp(1, 8),
+                            ));
+                        }
+                        Behaviour::GasImpulse { radius, strength } => {
+                            gas_impulse = Some((radius.clamp(1, 10), strength.min(1024)));
+                        }
                     }
                 }
             }
@@ -282,6 +302,20 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                                 .min(BURROW_DIST_CAP);
                             burrow_width = burrow_width.max(width).min(BURROW_WIDTH_CAP);
                             burrow_power = burrow_power.max(power);
+                        }
+                        Behaviour::EmitGas {
+                            species,
+                            amount,
+                            radius,
+                        } => {
+                            gas_emit = Some((
+                                species,
+                                amount.min(super::gas::GAS_DENS_MAX),
+                                radius.clamp(1, 8),
+                            ));
+                        }
+                        Behaviour::GasImpulse { radius, strength } => {
+                            gas_impulse = Some((radius.clamp(1, 10), strength.min(1024)));
                         }
                     }
                 }
@@ -333,6 +367,8 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                     burrow_distance,
                     burrow_width,
                     burrow_power,
+                    gas_emit,
+                    gas_impulse,
                     trigger: None,
                 });
                 (dmg, imp, grav, crater, cells) = (100, 100, 100, 100, 100);
@@ -346,6 +382,8 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                     vortex_strength,
                 ) = (0, false, false, 0, 0);
                 (burrow_distance, burrow_width, burrow_power) = (0, 0, 0);
+                gas_emit = None;
+                gas_impulse = None;
             }
             ModuleKind::Trigger(k) => nodes.last_mut()?.trigger = Some(k),
         }
@@ -1925,6 +1963,20 @@ impl Sim {
                 by: self.seat_byte(b.owner),
             });
         }
+        let gas_by = self.seat_byte(b.owner);
+        if let Some((species, amount, radius)) = n.gas_emit {
+            self.emit_gas(
+                species,
+                x,
+                y,
+                radius,
+                amount.min(super::gas::GAS_DENS_MAX),
+                gas_by,
+            );
+        }
+        if let Some((radius, strength)) = n.gas_impulse {
+            self.gas_impulse_radial(x, y, radius, strength, 1800, 3200, gas_by);
+        }
         match n.kind {
             DeliveryKind::Construct(ConstructShape::Boulder) => {
                 if let Some(mat) = n.mat.filter(|m| self.tables.mat(*m).is_some()) {
@@ -2701,6 +2753,7 @@ impl Sim {
     /// liquids quench into what water turns them into (Water → Ice, Lava → Stone), flames go
     /// out, and artificers are Chilled. The mapping is derived from the reaction table.
     fn freeze(&mut self, x: i32, y: i32, r: u16, out: &mut Vec<SimEvent>) {
+        self.gas_on_cryo(x, y, i32::from(r));
         let t = self.tables.clone();
         let fire = t.flags.burning_as;
         let n = t.materials.len().min(64);
@@ -2867,6 +2920,9 @@ impl Sim {
             let key = tick_key(self.state.seed, self.state.tick, SALT_SPELL ^ u64::from(id));
             let c = self.new_cell(spark, cell_rng(key, end.0 as u16, end.1 as u16));
             self.put(end.0 as u16, end.1 as u16, c); // on the grid (cell_mat)
+        }
+        if let Some(caster_seat) = by {
+            self.gas_on_arc(end.0, end.1, caster_seat, out);
         }
         // Damage, knockback and Wet chaining.
         let mut struck: Vec<u8> = Vec::with_capacity(ARC_CHAIN_HOPS + 1);

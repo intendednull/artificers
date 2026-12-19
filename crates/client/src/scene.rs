@@ -132,6 +132,8 @@ pub struct MatchView {
     pub turn: Option<TurnView>,
     pub books: Vec<Spellbook>,
     pub local_seat: Option<SeatId>,
+    /// Active coarse-grid gas fluid snapshot, if any (`None` when idle).
+    pub gas: Option<sim::GasSnapshot>,
 }
 
 impl MatchView {
@@ -169,6 +171,7 @@ impl MatchView {
         self.fuses.clear();
         self.fuses.extend(sim.pending_fuses());
         self.turn = Some(sim.turn());
+        self.gas = sim.gas_snapshot();
     }
 
     /// Drain the simulator's renderer-only rectangles. Repaint an entire

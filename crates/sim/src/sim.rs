@@ -8,6 +8,7 @@
 mod actors;
 mod ca;
 pub mod fixture;
+mod gas;
 mod live;
 mod respawn;
 mod restore;
@@ -30,6 +31,8 @@ use crate::{
     SimEvent, Spellbook, Tables, TeamId, TickInput, TickStats, TurnPhase, TurnView,
 };
 
+use gas::GasField;
+pub use gas::{GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot};
 pub use live::LIVE_CELL_BUDGET;
 pub use respawn::RespawnSpot;
 pub use spell::{spell_blast_radius, spell_shot_counts};
@@ -130,6 +133,8 @@ struct State {
     /// Real-time / open-Sandbox machine state (`Live-1`, `Lab-1`). Always `None` in Turn-Based
     /// and solo Sandbox so Turn-Based `state_hash` stays bit-for-bit identical.
     live: Option<LiveState>,
+    /// Optional coarse-grid integer gas/fluid simulation (`None` when idle -> 0 bytes / 0 us).
+    gas: Option<GasField>,
 }
 
 /// Snapshot envelope.
@@ -361,6 +366,7 @@ impl Sim {
             next_body: 0,
             turn: TurnState::sandbox(),
             live: None,
+            gas: None,
         };
         let mut sim = Sim::from_state(tables, state);
         let key = ca::tick_key(seed, u32::MAX, ca::SALT_INIT);
@@ -505,6 +511,7 @@ impl Sim {
         #[cfg(feature = "profile")]
         self.prof_mark(5);
         self.step_turn(out);
+        self.step_gas(out);
         #[cfg(feature = "profile")]
         self.prof_mark(6);
 
@@ -582,6 +589,9 @@ impl Sim {
         if let Some(live) = &s.live {
             let live_bytes = postcard::to_allocvec(live).unwrap_or_default();
             buf.extend_from_slice(&live_bytes);
+        }
+        if let Some(gas) = &s.gas {
+            gas.hash_into(&mut buf);
         }
         buf.extend_from_slice(&s.tick.to_le_bytes());
         xxhash_rust::xxh3::xxh3_64(&buf)

@@ -299,6 +299,9 @@ fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
     if let Some(live) = &s.live {
         validate_live_state(live, s, chunks)?;
     }
+    if let Some(gas) = &s.gas {
+        super::gas::validate_gas_field(gas)?;
+    }
 
     // 7. Artificers.
     let max_art = if is_sandbox {
@@ -618,6 +621,10 @@ fn validate_node(tables: &Tables, caps: &TableCaps, n: &Node) -> Result<(), Rest
         || n.vortex_strength > VORTEX_MAX_STRENGTH
         || n.burrow_distance > BURROW_DIST_CAP
         || n.burrow_width > BURROW_WIDTH_CAP
+        || n.gas_emit
+            .is_some_and(|(_, amt, rad)| amt > super::gas::GAS_DENS_MAX || rad == 0 || rad > 8)
+        || n.gas_impulse
+            .is_some_and(|(rad, str_)| rad == 0 || rad > 10 || str_ > 1024)
     {
         return Err(RestoreError::Malformed);
     }

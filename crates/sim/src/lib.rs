@@ -53,8 +53,8 @@ pub use input::{
 #[cfg(feature = "profile")]
 pub use sim::PROFILE_PHASES;
 pub use sim::{
-    CellViolation, DirtyRect, LIVE_CELL_BUDGET, PlannedStroke, RespawnSpot, Sim, fixture,
-    plan_stroke, spell_blast_radius, spell_shot_counts,
+    CellViolation, DirtyRect, GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot, LIVE_CELL_BUDGET,
+    PlannedStroke, RespawnSpot, Sim, fixture, plan_stroke, spell_blast_radius, spell_shot_counts,
 };
 pub use spellbook::{
     BOOK_MAX_PTS, MAX_COOLDOWN, MAX_TRIGGERS, SPELL_MAX_MODULES, SPELL_MAX_PTS, SpellCost,
@@ -62,7 +62,7 @@ pub use spellbook::{
     validate_spellbook,
 };
 pub use start::{BlobHash, MatchStart, SeatStart, first_seat};
-pub use tables::{Burn, FlagRules, Tables};
+pub use tables::{Burn, FlagRules, GasSpecies, Tables};
 pub use view::{
     ARTIFICER_H, ARTIFICER_W, ArtificerView, BodyKind, BodyView, Facing, PreviewHit, PreviewImpact,
     STATUS_KINDS, ShotPreview, TurnView,
@@ -73,7 +73,7 @@ use serde::{Deserialize, Serialize};
 /// Bumped on **any** change to simulation behaviour (tech §2.2 rule 9).
 ///
 /// Peers and replays with a different `sim_id` cannot play together.
-pub const SIM_VERSION: u32 = 20;
+pub const SIM_VERSION: u32 = 21;
 
 /// Pixels a grounded artificer walks per [`SimEvent::Footstep`].
 pub const FOOTSTEP_PX: u16 = 6;

@@ -1612,6 +1612,8 @@ impl Sim {
             },
             radius,
         });
+        self.mark_gas_mask_dirty();
+        self.gas_on_explosion(i32::from(x), i32::from(y), radius, by);
         None
     }
 

@@ -806,6 +806,18 @@ impl Ctx {
                         width,
                         power,
                     },
+                    Behaviour::EmitGas {
+                        species,
+                        amount,
+                        radius,
+                    } => sim::tables::Behaviour::EmitGas {
+                        species,
+                        amount,
+                        radius,
+                    },
+                    Behaviour::GasImpulse { radius, strength } => {
+                        sim::tables::Behaviour::GasImpulse { radius, strength }
+                    }
                 })
                 .collect();
             use sim::tables::DeliveryKind as D;

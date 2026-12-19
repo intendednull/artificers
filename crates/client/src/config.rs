@@ -147,6 +147,10 @@ pub struct Config {
     pub fx_override: bool,
     /// True when `?light=` was explicitly supplied (disables auto quality tier & stored quality).
     pub light_override: bool,
+    /// Enable the in-game `drowned_apothecary` four-species gas/fluid demo (`--gas-demo` / `?gas_demo=1`).
+    pub gas_demo: bool,
+    /// Render the `64×36` integer gas grid raw (nearest-neighbor + cell outline) for comparison.
+    pub gas_raw: bool,
 }
 
 /// C3 effect switches. Each defaults on; `fx=0` turns them all off.
@@ -230,6 +234,8 @@ impl Config {
             dpr: None,
             fx_override: false,
             light_override: false,
+            gas_demo: false,
+            gas_raw: false,
         }
     }
 
@@ -285,6 +291,8 @@ impl Config {
                 "show" => c.show = ShowStage::parse(&v).unwrap_or(c.show),
                 "blit" => c.blit = BlitMode::parse(&v).unwrap_or(c.blit),
                 "probe" => c.probe_sprites = v == "sprites",
+                "gas-demo" | "gas_demo" => c.gas_demo = on(&v),
+                "gas-raw" | "gas_raw" => c.gas_raw = on(&v),
                 "dpr" => {
                     c.dpr = v
                         .parse::<f32>()
