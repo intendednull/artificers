@@ -1299,14 +1299,14 @@ mod tests {
     }
 
     /// Trial Lab Starter Sanity Check (TF-2-ui deliverable #4):
-    /// 1. All 4 starter books appear in canonical order [Ignis, Volta, Vial, Geoclast].
-    /// 2. Every shipped rune `0..=53` has a rich, non-generic tooltip in `ui::keywords` AND
+    /// 1. All 5 starter books appear in canonical order [Ignis, Volta, Vial, Geoclast, Zephyr].
+    /// 2. Every shipped rune `0..=57` has a rich, non-generic tooltip in `ui::keywords` AND
     ///    binds valid materials cleanly in Spellcraft (`UiModel`).
-    /// 3. Every single one of the 28 spells (7 slots × 4 starters) + 4 Swift utilities fires
+    /// 3. Every single one of the 35 spells (7 slots × 5 starters) + 5 Swift utilities fires
     ///    cleanly in a `MatchMode::Sandbox` `Sim` (including `Act::CastStroke` for Paint slots)
     ///    and matches its catalog display name & tooltip!
     #[test]
-    fn trial_lab_all_four_starters_fire_cleanly_and_match_tooltips() {
+    fn trial_lab_all_five_starters_fire_cleanly_and_match_tooltips() {
         use sim::{MatchConfig, MatchInit, MatchMode, Sim, SimEvent, TickInput};
         use ui::{UiAction, UiModel, ids};
 
@@ -1314,8 +1314,8 @@ mod tests {
         let names: Vec<&str> = cat.presets.iter().map(|b| b.name.as_str()).collect();
         assert_eq!(
             names,
-            vec!["Ignis", "Volta", "Vial", "Geoclast"],
-            "4 starter books must appear in canonical order with Geoclast 4th"
+            vec!["Ignis", "Volta", "Vial", "Geoclast", "Zephyr"],
+            "5 starter books must appear in canonical order with Geoclast 4th and Zephyr 5th"
         );
 
         // Every rune 0..=57 has a rich plain-English summary and valid keywords.

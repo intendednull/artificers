@@ -1,0 +1,17 @@
+// Zephyr, the Gale Alchemist (Reactive Gas 5+2 starter book).
+// Standard total: 25/35 pts (ladder 0/0/0/1/3); Ultimates: 9 (3 CD), 12 (4 CD).
+Spellbook(
+  name: "Zephyr",
+  spells: [
+    Spell(name: "Miasma Fuse",   slots: [Plain("miasma_vent"), Plain("timed_fuse"), Plain("spark_bolt")]),                                // 4 pt / 0 CD
+    Spell(name: "Brine Sinker",  slots: [Plain("brine_sinker")]),                                                                         // 2 pt / 0 CD
+    Spell(name: "Aether Frost",  slots: [Plain("cryo"), Plain("aether_plume")]),                                                          // 4 pt / 0 CD
+    Spell(name: "Gale Breach",   slots: [Plain("heavy_mortar"), Plain("lobbed_bomb")]),                                                   // 5 pt / 1 CD
+    Spell(name: "Brine Tempest", slots: [Plain("triple_cast"), Plain("brine_sinker"), Plain("on_impact"), Plain("lightning_arc")]),       // 10 pt / 3 CD
+  ],
+  ultimates: [
+    Spell(name: "Cyclone Nova",   slots: [Plain("cluster_nova"), Plain("tempest_burst")]),                                                // 9 pt / 3 CD
+    Spell(name: "Sovereign Gale", slots: [Plain("cataclysm_charge"), Plain("tempest_burst"), Plain("on_impact"), Plain("miasma_vent")]),  // 12 pt / 4 CD
+  ],
+  swift: "gust_wave",
+)

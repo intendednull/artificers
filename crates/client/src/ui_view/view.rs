@@ -7480,7 +7480,7 @@ mod tests {
         shell.act(ui::UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
         let fourth = ui::ids::TAB_CRAFT_SPELL.at(3).unwrap();
         shell.act(ui::UiAction::Click(fourth.clone()));
-        for i in 0..4 {
+        for i in 0..5 {
             shell.act(ui::UiAction::Click(
                 ui::ids::TAB_CRAFT_PRESET.at(i).unwrap(),
             ));

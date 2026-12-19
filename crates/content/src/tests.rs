@@ -218,6 +218,10 @@ fn every_shipped_spellbook_validates_with_cd_costs() {
             "Volta",
             [(4, 0), (3, 0), (4, 0), (8, 2), (10, 3), (13, 4), (14, 4)],
         ),
+        (
+            "Zephyr",
+            [(4, 0), (2, 0), (4, 0), (5, 1), (10, 3), (9, 3), (12, 4)],
+        ),
     ];
     assert_eq!(books.len(), expected.len());
     for (book, (name, slots)) in books.iter().zip(expected) {

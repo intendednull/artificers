@@ -304,6 +304,7 @@ pub(super) fn small_book(p: &mut ChildSpawnerCommands, t: &Theme, id: &str, n: &
         "Volta" => t.cyan,
         "Vial" => Color::srgb_u8(201, 151, 253),
         "Geoclast" => t.brass_bright,
+        "Zephyr" => Color::srgb_u8(126, 224, 210),
         _ if id.starts_with("tab.craft.custom.") => Color::srgb_u8(140, 193, 219),
         _ => t.ash,
     };

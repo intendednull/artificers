@@ -278,13 +278,14 @@ fn build_catalog() -> Result<Catalog, String> {
                 )
         })
         .collect();
-    // Canonical starter order: Ignis (1st / default), Volta (2nd), Vial (3rd), Geoclast (4th).
+    // Canonical starter order: Ignis (1st / default), Volta (2nd), Vial (3rd), Geoclast (4th), Zephyr (5th).
     c.presets.sort_by_key(|b| match b.name.as_str() {
         "Ignis" => (0u8, b.name.clone()),
         "Volta" => (1, b.name.clone()),
         "Vial" => (2, b.name.clone()),
         "Geoclast" => (3, b.name.clone()),
-        _ => (4, b.name.clone()),
+        "Zephyr" => (4, b.name.clone()),
+        _ => (5, b.name.clone()),
     });
     let levels = content::builtin::levels().map_err(|e| format!("levels: {e:?}"))?;
     c.arenas = levels
