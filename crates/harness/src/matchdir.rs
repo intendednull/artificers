@@ -584,29 +584,43 @@ impl Live {
             let mut acted = false;
             if let Some(seat) = self.ls.local_turn() {
                 let i = usize::from(seat.0);
-                let s = self.ls.sim().clone();
-                if ctls[i].wants_plan(&s) {
-                    let p = match self.file.seat(i) {
-                        Seat::Bot(k) => Bot::new(k, seat).plan(&s, &self.info),
-                        Seat::Remote => {
-                            return Err("a remote seat cannot be driven locally".into());
-                        }
-                        Seat::Pass => TurnPlan {
-                            steps: vec![agent::Step::EndTurn],
-                        },
-                        Seat::Llm => match plan.take_if(|(ps, _)| *ps == seat) {
-                            Some((_, p)) => p,
-                            None => {
-                                self.flush(&mut outbox)?;
-                                return Ok(Stop::Decision(seat));
+                let step = {
+                    let s = self.ls.sim();
+                    let mut stop = false;
+                    if ctls[i].wants_plan(s) {
+                        match self.file.seat(i) {
+                            Seat::Bot(k) => {
+                                let p = Bot::new(k, seat).plan(s, &self.info);
+                                ctls[i].set_plan(s, &p);
                             }
-                        },
-                    };
-                    ctls[i].set_plan(&s, &p);
-                }
-                // Count failures `input` reports (blocked moves) as well as sim rejections.
-                let failed_before = ctls[i].reports().iter().filter(|r| !r.ok).count();
-                let input = ctls[i].input(&s, &self.info);
+                            Seat::Remote => {
+                                return Err("a remote seat cannot be driven locally".into());
+                            }
+                            Seat::Pass => {
+                                let p = TurnPlan {
+                                    steps: vec![agent::Step::EndTurn],
+                                };
+                                ctls[i].set_plan(s, &p);
+                            }
+                            Seat::Llm => match plan.take_if(|(ps, _)| *ps == seat) {
+                                Some((_, p)) => ctls[i].set_plan(s, &p),
+                                None => stop = true,
+                            },
+                        }
+                    }
+                    if stop {
+                        None
+                    } else {
+                        // Count failures `input` reports (blocked moves) as well as sim rejections.
+                        let failed_before = ctls[i].reports().iter().filter(|r| !r.ok).count();
+                        let input = ctls[i].input(s, &self.info);
+                        Some((input, s.turn().turn, failed_before))
+                    }
+                };
+                let Some((input, turn, failed_before)) = step else {
+                    self.flush(&mut outbox)?;
+                    return Ok(Stop::Decision(seat));
+                };
                 events.clear();
                 if self.ls.push_local(input, &mut events) {
                     acted = true;
@@ -616,7 +630,7 @@ impl Live {
                     if self.file.seat(i) == Seat::Llm {
                         self.last_reports = ctls[i].reports().to_vec();
                     }
-                    self.record(s.turn().turn, &events);
+                    self.record(turn, &events);
                     self.check_tick();
                 }
             }

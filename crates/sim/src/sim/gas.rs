@@ -346,50 +346,64 @@ impl GasField {
         }
     }
 
-    /// Appends canonical compact little-endian state bytes to `out` for `Sim::state_hash()`.
+    /// Streams canonical compact little-endian state bytes into `hasher` for `Sim::state_hash()`.
     /// Includes `press`, `solid`, `mask_dirty`, and `demo`/`demo_tick` (Opus B2).
-    pub fn hash_into(&self, out: &mut Vec<u8>) {
-        out.push(u8::from(self.demo));
-        out.extend_from_slice(&self.demo_tick.to_le_bytes());
-        out.push(u8::from(self.mask_dirty));
-        out.extend_from_slice(&self.last_world_w.to_le_bytes());
-        out.extend_from_slice(&self.last_world_h.to_le_bytes());
-        out.extend_from_slice(&self.solid);
-        for &v in &self.vx {
-            out.extend_from_slice(&v.to_le_bytes());
+    pub fn hash_into(&self, hasher: &mut xxhash_rust::xxh3::Xxh3) {
+        #[inline]
+        fn hash_le_i16(hasher: &mut xxhash_rust::xxh3::Xxh3, vals: &[i16]) {
+            let mut buf = [0u8; 256];
+            let mut n = 0usize;
+            for &v in vals {
+                let b = v.to_le_bytes();
+                buf[n] = b[0];
+                buf[n + 1] = b[1];
+                n += 2;
+                if n == buf.len() {
+                    hasher.update(&buf);
+                    n = 0;
+                }
+            }
+            if n > 0 {
+                hasher.update(&buf[..n]);
+            }
         }
-        for &v in &self.vy {
-            out.extend_from_slice(&v.to_le_bytes());
+        #[inline]
+        fn hash_le_u16(hasher: &mut xxhash_rust::xxh3::Xxh3, vals: &[u16]) {
+            let mut buf = [0u8; 256];
+            let mut n = 0usize;
+            for &v in vals {
+                let b = v.to_le_bytes();
+                buf[n] = b[0];
+                buf[n + 1] = b[1];
+                n += 2;
+                if n == buf.len() {
+                    hasher.update(&buf);
+                    n = 0;
+                }
+            }
+            if n > 0 {
+                hasher.update(&buf[..n]);
+            }
         }
-        for &p in &self.press {
-            out.extend_from_slice(&p.to_le_bytes());
-        }
-        for &d in &self.miasma {
-            out.extend_from_slice(&d.to_le_bytes());
-        }
-        for &d in &self.brine {
-            out.extend_from_slice(&d.to_le_bytes());
-        }
-        for &d in &self.ether {
-            out.extend_from_slice(&d.to_le_bytes());
-        }
-        for &d in &self.steam {
-            out.extend_from_slice(&d.to_le_bytes());
-        }
-        for &d in &self.flame {
-            out.extend_from_slice(&d.to_le_bytes());
-        }
-        for &d in &self.gust {
-            out.extend_from_slice(&d.to_le_bytes());
-        }
-        out.extend_from_slice(&self.owner);
-        out.extend_from_slice(&self.hot);
-        for &fx in &self.flam_x {
-            out.extend_from_slice(&fx.to_le_bytes());
-        }
-        for &fy in &self.flam_y {
-            out.extend_from_slice(&fy.to_le_bytes());
-        }
+        hasher.update(&[u8::from(self.demo)]);
+        hasher.update(&self.demo_tick.to_le_bytes());
+        hasher.update(&[u8::from(self.mask_dirty)]);
+        hasher.update(&self.last_world_w.to_le_bytes());
+        hasher.update(&self.last_world_h.to_le_bytes());
+        hasher.update(&self.solid);
+        hash_le_i16(hasher, &self.vx);
+        hash_le_i16(hasher, &self.vy);
+        hash_le_i16(hasher, &self.press);
+        hash_le_u16(hasher, &self.miasma);
+        hash_le_u16(hasher, &self.brine);
+        hash_le_u16(hasher, &self.ether);
+        hash_le_u16(hasher, &self.steam);
+        hash_le_u16(hasher, &self.flame);
+        hash_le_u16(hasher, &self.gust);
+        hasher.update(&self.owner);
+        hasher.update(&self.hot);
+        hash_le_u16(hasher, &self.flam_x);
+        hash_le_u16(hasher, &self.flam_y);
     }
 
     /// Injects a cloud of `species` centered at `(wx, wy)` with coarse radius `rad_g` (`1..=8`).

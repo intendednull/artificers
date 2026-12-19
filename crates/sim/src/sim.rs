@@ -138,6 +138,7 @@ struct State {
 }
 
 /// Snapshot envelope.
+#[cfg(test)]
 #[derive(Serialize, Deserialize)]
 struct Snapshot {
     sim_version: u32,
@@ -152,6 +153,94 @@ struct SnapshotRef<'a> {
     sim_version: u32,
     content_hash: u64,
     state: &'a State,
+}
+
+/// Streaming `postcard` flavor that feeds bytes straight into an `Xxh3` hasher via a tiny stack
+/// buffer (zero heap allocation, bit-identical to hashing the contiguous byte buffer).
+struct Xxh3Flavor<'a> {
+    hasher: &'a mut xxhash_rust::xxh3::Xxh3,
+    buf: [u8; 256],
+    len: usize,
+}
+
+impl<'a> Xxh3Flavor<'a> {
+    #[inline]
+    fn new(hasher: &'a mut xxhash_rust::xxh3::Xxh3) -> Self {
+        Self {
+            hasher,
+            buf: [0u8; 256],
+            len: 0,
+        }
+    }
+
+    #[inline]
+    fn flush(&mut self) {
+        if self.len > 0 {
+            self.hasher.update(&self.buf[..self.len]);
+            self.len = 0;
+        }
+    }
+}
+
+impl postcard::ser_flavors::Flavor for Xxh3Flavor<'_> {
+    type Output = ();
+
+    #[inline]
+    fn try_push(&mut self, data: u8) -> postcard::Result<()> {
+        if self.len == self.buf.len() {
+            self.flush();
+        }
+        self.buf[self.len] = data;
+        self.len += 1;
+        Ok(())
+    }
+
+    #[inline]
+    fn try_extend(&mut self, data: &[u8]) -> postcard::Result<()> {
+        if self.len + data.len() <= self.buf.len() {
+            self.buf[self.len..self.len + data.len()].copy_from_slice(data);
+            self.len += data.len();
+        } else {
+            self.flush();
+            if data.len() >= self.buf.len() {
+                self.hasher.update(data);
+            } else {
+                self.buf[..data.len()].copy_from_slice(data);
+                self.len = data.len();
+            }
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn finalize(mut self) -> postcard::Result<()> {
+        self.flush();
+        Ok(())
+    }
+}
+
+/// `postcard` flavor backed by a pre-sized `Vec<u8>` using bulk `extend_from_slice`.
+struct VecFlavor(Vec<u8>);
+
+impl postcard::ser_flavors::Flavor for VecFlavor {
+    type Output = Vec<u8>;
+
+    #[inline]
+    fn try_push(&mut self, data: u8) -> postcard::Result<()> {
+        self.0.push(data);
+        Ok(())
+    }
+
+    #[inline]
+    fn try_extend(&mut self, data: &[u8]) -> postcard::Result<()> {
+        self.0.extend_from_slice(data);
+        Ok(())
+    }
+
+    #[inline]
+    fn finalize(self) -> postcard::Result<Vec<u8>> {
+        Ok(self.0)
+    }
 }
 
 impl Sim {
@@ -549,66 +638,83 @@ impl Sim {
         let s = &self.state;
         let cw = s.w.div_ceil(CHUNK);
         let ch = s.h.div_ceil(CHUNK);
-        let mut buf: Vec<u8> = Vec::with_capacity(usize::from(cw) * usize::from(ch) * 8 + 64);
-        let mut row_bytes: Vec<u8> =
-            Vec::with_capacity(usize::from(CHUNK) * usize::from(CHUNK) * 4);
+        let mut hasher = xxhash_rust::xxh3::Xxh3::new();
+        let mut row_bytes = [0u8; (CHUNK as usize) * 4];
         for cy in 0..ch {
             for cx in 0..cw {
                 let ci = usize::from(cy) * usize::from(cw) + usize::from(cx);
                 if self.chunk_dirty[ci] {
-                    row_bytes.clear();
+                    let mut ch_hasher = xxhash_rust::xxh3::Xxh3::new();
                     let x0 = cx * CHUNK;
                     let x1 = (x0 + CHUNK).min(s.w);
                     for y in (cy * CHUNK)..((cy * CHUNK + CHUNK).min(s.h)) {
                         let row = usize::from(y) * usize::from(s.w);
+                        let mut n = 0usize;
                         for c in &s.cells[row + usize::from(x0)..row + usize::from(x1)] {
-                            row_bytes.extend_from_slice(&c.to_bytes());
+                            row_bytes[n..n + 4].copy_from_slice(&c.to_bytes());
+                            n += 4;
                         }
+                        ch_hasher.update(&row_bytes[..n]);
                     }
-                    self.chunk_hash[ci] = xxhash_rust::xxh3::xxh3_64(&row_bytes);
+                    self.chunk_hash[ci] = ch_hasher.digest();
                     self.chunk_dirty[ci] = false;
                 }
-                buf.extend_from_slice(&self.chunk_hash[ci].to_le_bytes());
+                hasher.update(&self.chunk_hash[ci].to_le_bytes());
             }
         }
         // Non-grid state, in canonical order: bodies, artificers, effects, turn state, tick.
-        buf.extend_from_slice(&s.seed.to_le_bytes());
-        buf.push(s.seats);
-        buf.push(s.wind as u8);
-        // Serialising plain owned data into a Vec cannot fail.
-        let rest = postcard::to_allocvec(&(
-            &s.awake,
-            &s.bodies,
-            &s.strokes,
-            s.next_body,
-            &s.artificers,
-            &s.effects,
-            &s.turn,
-            &s.config,
-            &s.books,
-        ))
-        .unwrap_or_default();
-        buf.extend_from_slice(&rest);
+        hasher.update(&s.seed.to_le_bytes());
+        hasher.update(&[s.seats, s.wind as u8]);
+        // Serialising plain owned data directly into the hasher cannot fail.
+        let _ = postcard::serialize_with_flavor(
+            &(
+                &s.awake,
+                &s.bodies,
+                &s.strokes,
+                s.next_body,
+                &s.artificers,
+                &s.effects,
+                &s.turn,
+                &s.config,
+                &s.books,
+            ),
+            Xxh3Flavor::new(&mut hasher),
+        );
         if let Some(live) = &s.live {
-            let live_bytes = postcard::to_allocvec(live).unwrap_or_default();
-            buf.extend_from_slice(&live_bytes);
+            let _ = postcard::serialize_with_flavor(live, Xxh3Flavor::new(&mut hasher));
         }
         if let Some(gas) = &s.gas {
-            gas.hash_into(&mut buf);
+            gas.hash_into(&mut hasher);
         }
-        buf.extend_from_slice(&s.tick.to_le_bytes());
-        xxhash_rust::xxh3::xxh3_64(&buf)
+        hasher.update(&s.tick.to_le_bytes());
+        hasher.digest()
     }
 
     /// Canonical `postcard` snapshot (tech §2.2 rule 8). Tables are identified by hash only.
     pub fn snapshot(&self) -> Vec<u8> {
+        let s = &self.state;
+        // Exact size for the 4-byte cells plus bounded headroom for non-grid state so Large
+        // snapshots allocate once instead of doubling from 2 MiB to 4 MiB.
+        let stroke_bytes: usize = s.strokes.iter().map(|st| st.pts.len() * 4 + 32).sum();
+        let cap = 32
+            + s.cells.len() * 4
+            + s.awake.len() * 8
+            + s.effects.len() * 24
+            + s.books.len() * 512
+            + s.artificers.len() * 128
+            + s.bodies.len() * 128
+            + stroke_bytes
+            + if s.live.is_some() { 1024 } else { 0 }
+            + if s.gas.is_some() { 72 * 1024 } else { 0 }
+            + 1024;
         let snap = SnapshotRef {
             sim_version: SIM_VERSION,
             content_hash: self.tables.content_hash,
-            state: &self.state,
+            state: s,
         };
         // Serialising plain borrowed data into a Vec cannot fail.
-        postcard::to_allocvec(&snap).unwrap_or_default()
+        postcard::serialize_with_flavor(&snap, VecFlavor(Vec::with_capacity(cap)))
+            .unwrap_or_default()
     }
 
     /// Inverse of [`Sim::snapshot`]: `restore(snapshot(s))` hashes identically to `s` (INV-3).
@@ -1010,6 +1116,139 @@ mod tests {
         })
         .unwrap();
         assert_eq!(borrowed, owned);
+    }
+
+    #[test]
+    fn streaming_state_hash_matches_contiguous_reference() {
+        let tables = Arc::new(Tables::minimal());
+        let mut sim = Sim::new(tables.clone(), &init(7)).unwrap();
+        let mut out = Vec::new();
+        for t in 0..30 {
+            sim.tick(input_for(t), &mut out);
+        }
+        // Enable active gas state so both `Xxh3Flavor` and `GasField::hash_into` are exercised.
+        let mut gas = GasField::new();
+        gas.demo = true;
+        gas.demo_tick = 11;
+        gas.vx[5] = -321;
+        gas.vy[6] = 654;
+        gas.press[7] = -12;
+        gas.miasma[8] = 2048;
+        gas.flam_x[9] = 42;
+        gas.flam_y[10] = 21;
+        sim.state.gas = Some(gas);
+        let streamed = sim.state_hash();
+
+        let s = &sim.state;
+        let cw = s.w.div_ceil(CHUNK);
+        let ch = s.h.div_ceil(CHUNK);
+        let mut buf = Vec::new();
+        let mut row_bytes = Vec::new();
+        for cy in 0..ch {
+            for cx in 0..cw {
+                row_bytes.clear();
+                let x0 = cx * CHUNK;
+                let x1 = (x0 + CHUNK).min(s.w);
+                for y in (cy * CHUNK)..((cy * CHUNK + CHUNK).min(s.h)) {
+                    let row = usize::from(y) * usize::from(s.w);
+                    for c in &s.cells[row + usize::from(x0)..row + usize::from(x1)] {
+                        row_bytes.extend_from_slice(&c.to_bytes());
+                    }
+                }
+                buf.extend_from_slice(&xxhash_rust::xxh3::xxh3_64(&row_bytes).to_le_bytes());
+            }
+        }
+        buf.extend_from_slice(&s.seed.to_le_bytes());
+        buf.push(s.seats);
+        buf.push(s.wind as u8);
+        buf.extend_from_slice(
+            &postcard::to_allocvec(&(
+                &s.awake,
+                &s.bodies,
+                &s.strokes,
+                s.next_body,
+                &s.artificers,
+                &s.effects,
+                &s.turn,
+                &s.config,
+                &s.books,
+            ))
+            .unwrap(),
+        );
+        if let Some(live) = &s.live {
+            buf.extend_from_slice(&postcard::to_allocvec(live).unwrap());
+        }
+        if let Some(gas) = &s.gas {
+            buf.push(u8::from(gas.demo));
+            buf.extend_from_slice(&gas.demo_tick.to_le_bytes());
+            buf.push(u8::from(gas.mask_dirty));
+            buf.extend_from_slice(&gas.last_world_w.to_le_bytes());
+            buf.extend_from_slice(&gas.last_world_h.to_le_bytes());
+            buf.extend_from_slice(&gas.solid);
+            for v in &gas.vx {
+                buf.extend_from_slice(&v.to_le_bytes());
+            }
+            for v in &gas.vy {
+                buf.extend_from_slice(&v.to_le_bytes());
+            }
+            for p in &gas.press {
+                buf.extend_from_slice(&p.to_le_bytes());
+            }
+            for d in &gas.miasma {
+                buf.extend_from_slice(&d.to_le_bytes());
+            }
+            for d in &gas.brine {
+                buf.extend_from_slice(&d.to_le_bytes());
+            }
+            for d in &gas.ether {
+                buf.extend_from_slice(&d.to_le_bytes());
+            }
+            for d in &gas.steam {
+                buf.extend_from_slice(&d.to_le_bytes());
+            }
+            for d in &gas.flame {
+                buf.extend_from_slice(&d.to_le_bytes());
+            }
+            for d in &gas.gust {
+                buf.extend_from_slice(&d.to_le_bytes());
+            }
+            buf.extend_from_slice(&gas.owner);
+            buf.extend_from_slice(&gas.hot);
+            for fx in &gas.flam_x {
+                buf.extend_from_slice(&fx.to_le_bytes());
+            }
+            for fy in &gas.flam_y {
+                buf.extend_from_slice(&fy.to_le_bytes());
+            }
+        }
+        buf.extend_from_slice(&s.tick.to_le_bytes());
+        assert_eq!(streamed, xxhash_rust::xxh3::xxh3_64(&buf));
+    }
+
+    #[test]
+    fn snapshot_and_restore_presize_large_map_without_doubling() {
+        let tables = Arc::new(Tables::minimal());
+        let mut init = init(11);
+        init.level = crate::Level {
+            w: MAX_W,
+            h: MAX_H,
+            cells: vec![crate::MatId::AIR; usize::from(MAX_W) * usize::from(MAX_H)],
+            spawns: vec![(64, 64), (128, 64)],
+        };
+        let mut sim = Sim::new(tables.clone(), &init).unwrap();
+        let snap = sim.snapshot();
+        // Large map raw cells are 2.25 MiB; pre-sized buffer must stay well below 4 MiB doubling.
+        assert!(
+            snap.capacity() < 3 * 1024 * 1024,
+            "unexpected snapshot capacity {}",
+            snap.capacity()
+        );
+        let mut restored = Sim::restore(tables, &snap).unwrap();
+        assert_eq!(
+            restored.state.cells.capacity(),
+            usize::from(MAX_W) * usize::from(MAX_H)
+        );
+        assert_eq!(restored.state_hash(), sim.state_hash());
     }
 
     #[test]

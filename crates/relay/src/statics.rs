@@ -105,32 +105,42 @@ pub async fn serve(root: &Path, method: &Method, uri: &Uri, headers: &HeaderMap)
         .get(header::ACCEPT_ENCODING)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.split(',').any(|e| e.trim().starts_with("br")));
-    let mut encoded = None;
+    let mut selected: Option<(PathBuf, u64, bool)> = None;
     if br {
         let mut p = path.clone().into_os_string();
         p.push(".br");
-        if let Ok(bytes) = tokio::fs::read(&p).await {
-            encoded = Some(bytes);
+        let br_path = PathBuf::from(p);
+        if let Ok(meta) = tokio::fs::metadata(&br_path).await
+            && meta.is_file()
+        {
+            selected = Some((br_path, meta.len(), true));
         }
     }
-    let (bytes, is_br) = match encoded {
-        Some(b) => (b, true),
-        None => match tokio::fs::read(&path).await {
-            Ok(b) => (b, false),
-            Err(_) => return StatusCode::NOT_FOUND.into_response(),
+    let (file_path, meta_len, is_br) = match selected {
+        Some(s) => s,
+        None => match tokio::fs::metadata(&path).await {
+            Ok(meta) if meta.is_file() => (path.clone(), meta.len(), false),
+            _ => return StatusCode::NOT_FOUND.into_response(),
         },
     };
     let cache = cache_control(root, &path);
-    let mut res = Response::new(if method == Method::HEAD {
-        Body::empty()
+    let (len, body) = if method == Method::HEAD {
+        (meta_len, Body::empty())
     } else {
-        Body::from(bytes)
-    });
+        match tokio::fs::read(&file_path).await {
+            Ok(bytes) => (bytes.len() as u64, Body::from(bytes)),
+            Err(_) => return StatusCode::NOT_FOUND.into_response(),
+        }
+    };
+    let mut res = Response::new(body);
     let h = res.headers_mut();
     h.insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static(content_type(&path)),
     );
+    if let Ok(v) = HeaderValue::from_str(&len.to_string()) {
+        h.insert(header::CONTENT_LENGTH, v);
+    }
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
     h.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
     if path
@@ -370,6 +380,73 @@ mod tests {
         assert_eq!(
             br_res.headers().get(header::CACHE_CONTROL).unwrap(),
             "public, max-age=31536000, immutable"
+        );
+        assert_eq!(br_res.headers().get(header::CONTENT_LENGTH).unwrap(), "8");
+
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+    }
+
+    #[tokio::test]
+    async fn head_sets_content_length_with_empty_body_and_preserves_headers() {
+        let dir =
+            std::env::temp_dir().join(format!("artificers-relay-head-test-{}", std::process::id()));
+        let feedback = dir.join("feedback");
+        tokio::fs::create_dir_all(&feedback).await.unwrap();
+        tokio::fs::write(dir.join("app.wasm"), b"0123456789")
+            .await
+            .unwrap();
+        tokio::fs::write(dir.join("app.wasm.br"), b"12345")
+            .await
+            .unwrap();
+        tokio::fs::write(feedback.join("index.html"), b"<p>hi</p>")
+            .await
+            .unwrap();
+
+        let wasm_uri: Uri = "/app.wasm".parse().unwrap();
+        let res = serve(&dir, &Method::HEAD, &wasm_uri, &HeaderMap::new()).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers().get(header::CONTENT_LENGTH).unwrap(), "10");
+        assert_eq!(res.headers().get(header::VARY).unwrap(), "accept-encoding");
+        let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(body.is_empty());
+
+        let mut br_headers = HeaderMap::new();
+        br_headers.insert(header::ACCEPT_ENCODING, HeaderValue::from_static("br"));
+        let br_res = serve(&dir, &Method::HEAD, &wasm_uri, &br_headers).await;
+        assert_eq!(br_res.status(), StatusCode::OK);
+        assert_eq!(br_res.headers().get(header::CONTENT_LENGTH).unwrap(), "5");
+        assert_eq!(
+            br_res.headers().get(header::CONTENT_ENCODING).unwrap(),
+            "br"
+        );
+        let br_body = axum::body::to_bytes(br_res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(br_body.is_empty());
+
+        let fb_uri: Uri = "/feedback".parse().unwrap();
+        let fb_res = serve(&dir, &Method::HEAD, &fb_uri, &HeaderMap::new()).await;
+        assert_eq!(fb_res.status(), StatusCode::OK);
+        assert_eq!(fb_res.headers().get(header::CONTENT_LENGTH).unwrap(), "9");
+        assert_eq!(
+            fb_res
+                .headers()
+                .get(header::CONTENT_SECURITY_POLICY)
+                .unwrap(),
+            "frame-ancestors 'self'"
+        );
+        assert_eq!(
+            fb_res
+                .headers()
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .unwrap(),
+            "nosniff"
+        );
+        assert_eq!(
+            fb_res.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-cache"
         );
 
         let _ = tokio::fs::remove_dir_all(&dir).await;
