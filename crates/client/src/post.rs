@@ -123,15 +123,59 @@ impl Material2d for EmitMaterial {
     }
 }
 
+/// Max symmetric bilinear tap pairs on each side of the center tap (covers radius up to 12).
+pub const MAX_BLUR_PAIRS: usize = 6;
+
 #[derive(Clone, Copy, Debug, Default, ShaderType)]
 pub struct BlurParams {
-    /// xy step direction, z sigma (texels), w tap radius.
+    /// xy step direction (texels), z center weight, w pair count (0..=MAX_BLUR_PAIRS).
     pub dir: Vec4,
+    /// Precomputed symmetric bilinear taps: x = offset (texels), y = combined weight.
+    pub taps: [Vec4; MAX_BLUR_PAIRS],
+}
+
+/// Precomputes normalized symmetric bilinear Gaussian tap pairs so `blur.wesl` runs with
+/// zero `exp()` calls and roughly half the texture fetches (7 fetches for radius 6).
+pub fn blur_params(step: Vec2, sigma: f32, radius: i32) -> BlurParams {
+    let s = sigma.max(0.5);
+    let r = radius.clamp(0, (MAX_BLUR_PAIRS * 2) as i32) as usize;
+    let k = -0.5 / (s * s);
+    let mut w = [0.0f32; MAX_BLUR_PAIRS * 2 + 1];
+    w[0] = 1.0;
+    let mut wsum = 1.0f32;
+    for (i, wi) in w.iter_mut().enumerate().take(r + 1).skip(1) {
+        let v = ((i * i) as f32 * k).exp();
+        *wi = v;
+        wsum += 2.0 * v;
+    }
+    let inv = 1.0 / wsum;
+    let mut taps = [Vec4::ZERO; MAX_BLUR_PAIRS];
+    let mut count = 0usize;
+    let mut i = 1usize;
+    while i <= r && count < MAX_BLUR_PAIRS {
+        if i < r {
+            let wa = w[i] * inv;
+            let wb = w[i + 1] * inv;
+            let wp = wa + wb;
+            let op = (wa * i as f32 + wb * (i + 1) as f32) / wp;
+            taps[count] = Vec4::new(op, wp, 0.0, 0.0);
+            i += 2;
+        } else {
+            taps[count] = Vec4::new(i as f32, w[i] * inv, 0.0, 0.0);
+            i += 1;
+        }
+        count += 1;
+    }
+    BlurParams {
+        dir: Vec4::new(step.x, step.y, w[0] * inv, count as f32),
+        taps,
+    }
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
 pub struct BlurMaterial {
-    #[texture(0, sample_type = "float", filterable = false)]
+    #[texture(0)]
+    #[sampler(2)]
     pub src: Handle<Image>,
     #[uniform(1)]
     pub params: BlurParams,
@@ -252,6 +296,7 @@ struct Post {
     skyline_img: Handle<Image>,
     blocks: [bool; 256],
     skyline: Vec<u16>,
+    skyline_scratch: Vec<u16>,
     /// A cell changed since the last skyline scan (dirty rects may be drained on non-scan frames).
     skyline_dirty: bool,
     /// Rain was enabled on the previous frame (resuming rain must rescan the skyline).
@@ -436,18 +481,14 @@ fn setup(
         },
     });
     let sigma = r.bloom_radius.max(0.5);
-    let taps = (sigma * 2.0).ceil().min(12.0);
+    let taps = (sigma * 2.0).ceil().min((MAX_BLUR_PAIRS * 2) as f32) as i32;
     let blur_h = blurs.add(BlurMaterial {
         src: a.clone(),
-        params: BlurParams {
-            dir: Vec4::new(1.0, 0.0, sigma, taps),
-        },
+        params: blur_params(Vec2::X, sigma, taps),
     });
     let blur_v = blurs.add(BlurMaterial {
         src: b.clone(),
-        params: BlurParams {
-            dir: Vec4::new(0.0, 1.0, sigma, taps),
-        },
+        params: blur_params(Vec2::Y, sigma, taps),
     });
     let skyline_img = new_skyline(&mut images, gw);
     let fx = cfg.fx;
@@ -547,9 +588,15 @@ fn setup(
         RenderLayers::layer(BLUR_V_LAYER),
     ));
     // After the world camera (−2, camera.rs); C2's blit then shows `out` instead of the raw
-    // world target.
+    // world target whenever any post feature is active.
     let out = cell_target(&mut images, UVec2::splat(2), cfg.int_scale);
-    quad_camera(&mut commands, -1, COMPOSITE_LAYER, out.clone(), true);
+    quad_camera(
+        &mut commands,
+        -1,
+        COMPOSITE_LAYER,
+        out.clone(),
+        cfg.fx.post(),
+    );
     commands.spawn((
         Mesh2d(quad),
         MeshMaterial2d(post.clone()),
@@ -563,6 +610,7 @@ fn setup(
         skyline_img,
         blocks: rain_blockers(&data.set),
         skyline: Vec::new(),
+        skyline_scratch: Vec::new(),
         skyline_dirty: false,
         prev_rain: false,
         lsize,
@@ -602,6 +650,15 @@ fn update(
     // Look out from the dry gallery. The ordinary weather preference
     // still applies as soon as a player enters Practice or a match.
     let rain = cfg.fx.rain && !lab.is_some_and(|lab| lab.visible);
+    let raw_imp = impact.as_deref().copied().unwrap_or_default();
+    let imp = sanitize_post_impact(raw_imp, cfg.fx.reduced_flash);
+    let has_impact = imp.exposure_boost > 0.001 || imp.flash_rgb.length_squared() > 0.00001;
+    let post_active = cfg.fx.light
+        || rain
+        || cfg.fx.vignette
+        || cfg.fx.grain
+        || cfg.fx.colorblind > 0
+        || has_impact;
     let post = &mut *post;
     post.frame = post.frame.wrapping_add(1);
     let Ok((cam_tf, RenderTarget::Image(world_rt))) = world_cam.single() else {
@@ -614,30 +671,36 @@ fn update(
     };
     let (gw, gh) = actors.size;
     // The composite output tracks the world target's size and Pixel Scale sampler mode.
-    if size != post.out_size {
-        post.out_size = size;
-        post.out_int_scale = cfg.int_scale;
-        post.out = cell_target(&mut images, size, cfg.int_scale);
-        for (pc, mut target, _) in &mut pass_cams {
-            if pc.0 == COMPOSITE_LAYER {
-                *target = RenderTarget::Image(post.out.clone().into());
+    if post_active {
+        if size != post.out_size {
+            post.out_size = size;
+            post.out_int_scale = cfg.int_scale;
+            post.out = cell_target(&mut images, size, cfg.int_scale);
+            for (pc, mut target, _) in &mut pass_cams {
+                if pc.0 == COMPOSITE_LAYER {
+                    *target = RenderTarget::Image(post.out.clone().into());
+                }
+            }
+        } else if post.out_int_scale != cfg.int_scale {
+            post.out_int_scale = cfg.int_scale;
+            if let Some(mut img) = images.get_mut(&post.out) {
+                img.sampler = if cfg.int_scale {
+                    ImageSampler::nearest()
+                } else {
+                    ImageSampler::linear()
+                };
             }
         }
-    } else if post.out_int_scale != cfg.int_scale {
-        post.out_int_scale = cfg.int_scale;
-        if let Some(mut img) = images.get_mut(&post.out) {
-            img.sampler = if cfg.int_scale {
-                ImageSampler::nearest()
-            } else {
-                ImageSampler::linear()
-            };
-        }
     }
-    // Toggle the three offscreen light cameras at runtime (auto quality tier may switch `light=0`).
+    // Toggle offscreen light & composite cameras at runtime (skipping composite saves ~0.3 ms/frame).
     for (pc, _, mut cam) in &mut pass_cams {
-        if matches!(pc.0, EMIT_LAYER | BLUR_H_LAYER | BLUR_V_LAYER) && cam.is_active != cfg.fx.light
-        {
-            cam.is_active = cfg.fx.light;
+        let want = match pc.0 {
+            EMIT_LAYER | BLUR_H_LAYER | BLUR_V_LAYER => cfg.fx.light,
+            COMPOSITE_LAYER => post_active,
+            _ => continue,
+        };
+        if cam.is_active != want {
+            cam.is_active = want;
         }
     }
     // Grid cell of target texel (0, 0): the camera sits on whole world units.
@@ -648,24 +711,29 @@ fn update(
     );
 
     // Skyline: every 4th frame is plenty for rain. Accumulate whether cells changed since the
-    // last scan (dirty rects are drained every frame, not only on scan frames), rescan when due,
-    // and only touch the image asset when the skyline actually changed.
+    // last scan (dirty rects are drained every frame, not only on scan frames), rescan when due
+    // into the reusable scratch buffer, and only touch the image asset when it actually changed.
     let cells_dirty = feed.as_deref().is_none_or(|f| !f.dirty.is_empty());
     if post.skyline_scan_due(rain, cells_dirty) {
         let (w, h) = source.size();
-        let prev = post.skyline.clone();
-        let mut sky = std::mem::take(&mut post.skyline);
-        skyline(source.cells(), w, h, &post.blocks, &mut sky);
-        if sky != prev
-            && let Some(mut img) = images.get_mut(&post.skyline_img)
-            && let Some(data) = img.data.as_mut()
-        {
-            for (px, &y) in data.chunks_exact_mut(4).zip(&sky) {
-                px[0] = y as u8;
-                px[1] = (y >> 8) as u8;
+        skyline(
+            source.cells(),
+            w,
+            h,
+            &post.blocks,
+            &mut post.skyline_scratch,
+        );
+        if post.skyline_scratch != post.skyline {
+            if let Some(mut img) = images.get_mut(&post.skyline_img)
+                && let Some(data) = img.data.as_mut()
+            {
+                for (px, &y) in data.chunks_exact_mut(4).zip(&post.skyline_scratch) {
+                    px[0] = y as u8;
+                    px[1] = (y >> 8) as u8;
+                }
             }
+            std::mem::swap(&mut post.skyline, &mut post.skyline_scratch);
         }
-        post.skyline = sky;
         post.skyline_dirty = false;
     }
 
@@ -740,8 +808,8 @@ fn update(
     lights.0.clear();
 
     let blit_img = match cfg.show {
-        ShowStage::Out => &post.out,
-        ShowStage::World => &world_rt.handle,
+        ShowStage::Out if post_active => &post.out,
+        ShowStage::Out | ShowStage::World => &world_rt.handle,
         ShowStage::Light => &post.light_out,
     };
     let blit_size = images.get(blit_img).map(Image::size);
@@ -764,6 +832,9 @@ fn update(
         }
     }
 
+    if !post_active {
+        return;
+    }
     let mut feats = 0u32;
     for (on, bit) in [
         (cfg.fx.light, PostParams::LIGHT),
@@ -776,8 +847,6 @@ fn update(
         }
     }
     let want_target = Vec4::new(size.x as f32, size.y as f32, origin.x, origin.y);
-    let raw_imp = impact.as_deref().copied().unwrap_or_default();
-    let imp = sanitize_post_impact(raw_imp, cfg.fx.reduced_flash);
     let r = &data.present.render;
     let base_gain = lighting(r).gain;
     let want_shade_x = base_gain + imp.exposure_boost * 1.4;
@@ -906,6 +975,7 @@ mod tests {
             skyline_img: Handle::default(),
             blocks: [false; 256],
             skyline: vec![4, 4],
+            skyline_scratch: Vec::new(),
             skyline_dirty: false,
             prev_rain: false,
             lsize: UVec2::splat(2),
@@ -959,6 +1029,24 @@ mod tests {
         let mut out = Vec::new();
         skyline(&cells, w, h, &blocks, &mut out);
         assert_eq!(out, vec![2, 1, 4]);
+    }
+
+    #[test]
+    fn blur_params_pair_gaussian_weights_accurately() {
+        let p = blur_params(Vec2::X, 3.0, 6);
+        assert_eq!(p.dir.w, 3.0);
+        let mut total = p.dir.z;
+        for t in p.taps.iter().take(3) {
+            total += 2.0 * t.y;
+        }
+        assert!((total - 1.0).abs() < 1e-5, "weight sum = {total}");
+        // Verify first pair matches discrete (1, 2) taps on a linear ramp f(x) = x.
+        let k = -0.5f32 / 9.0;
+        let w = |i: i32| ((i * i) as f32 * k).exp();
+        let wsum = w(0) + 2.0 * (1..=6).map(w).sum::<f32>();
+        let want_weighted = (w(1) * 1.0 + w(2) * 2.0) / wsum;
+        let got_weighted = p.taps[0].x * p.taps[0].y;
+        assert!((got_weighted - want_weighted).abs() < 1e-5);
     }
 }
 

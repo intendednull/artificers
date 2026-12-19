@@ -90,6 +90,238 @@ impl Plugin for UiViewPlugin {
 /// A render layer nothing in the world uses: the UI camera's (UI nodes ignore render layers).
 const UI_ONLY_LAYER: usize = 26;
 
+/// Cached non-snapshot inputs to `view::structure_key` so idle frames can confirm an unchanged
+/// structure with `Arc::ptr_eq` and avoid allocating the ~4 KB key string every frame.
+#[derive(Default)]
+struct StructureInputs {
+    behind_ptr: usize,
+    focus: Option<QaId>,
+    open_select: Option<QaId>,
+    generation: u64,
+    active_screen: Option<QaId>,
+    max_hp: u16,
+    my_turn: bool,
+    local_seat: Option<sim::SeatId>,
+    spell_tips: [[u8; 3]; sim::SLOTS],
+    wind_sign: i8,
+    timer_low: bool,
+    artificers: Vec<(u8, Option<u8>, bool, bool, bool, bool)>,
+    viewport_px: (i32, i32),
+    safe_area_px: (i32, i32, i32, i32),
+    inspected_module: Option<QaId>,
+    match_over: bool,
+    sudden_death: bool,
+    title_hub: (
+        bool,
+        crate::workshop::State,
+        Option<&'static str>,
+        bool,
+        u32,
+        u32,
+        u32,
+    ),
+    party_header: Option<(
+        proto::PartyCode,
+        proto::MemberId,
+        bool,
+        bool,
+        Option<proto::MemberId>,
+    )>,
+    follow_secs: Option<u32>,
+    party_members: Vec<proto::PartyMember>,
+}
+
+impl StructureInputs {
+    #[allow(clippy::too_many_arguments)]
+    fn matches(
+        &self,
+        snap: &ui::UiSnapshot,
+        behind_ptr: usize,
+        focus: Option<&QaId>,
+        open_select: Option<&QaId>,
+        generation: u64,
+        hud: &ui::HudFacts,
+        max_hp: u16,
+        my_turn: bool,
+        local_seat: Option<sim::SeatId>,
+        spell_tips: [[u8; 3]; sim::SLOTS],
+        viewport: Vec2,
+        safe_area: SafeAreaInsets,
+        inspected_module: Option<&QaId>,
+        party: &party::PartyViewData<'_>,
+        match_over: bool,
+        sudden_death: bool,
+        hub: crate::hub::Status,
+        win_size: (f32, f32),
+        scale: f32,
+    ) -> bool {
+        if self.behind_ptr != behind_ptr
+            || self.generation != generation
+            || self.active_screen.as_ref() != Some(&snap.active_screen)
+            || self.focus.as_ref() != focus
+            || self.open_select.as_ref() != open_select
+            || self.match_over != match_over
+            || self.sudden_death != sudden_death
+            || self.follow_secs != party.follow_remaining_ms.map(|ms| ms.div_ceil(1000))
+        {
+            return false;
+        }
+        if snap.layout == ui::LayoutMode::CompactTouch {
+            let vp = (viewport.x.round() as i32, viewport.y.round() as i32);
+            let sa = (
+                safe_area.top.round() as i32,
+                safe_area.right.round() as i32,
+                safe_area.bottom.round() as i32,
+                safe_area.left.round() as i32,
+            );
+            if self.viewport_px != vp
+                || self.safe_area_px != sa
+                || self.inspected_module.as_ref() != inspected_module
+            {
+                return false;
+            }
+        }
+        if snap.active_screen.as_str() == "screen.match_hud" {
+            let timer_low = view::hud_timer_low(hud, match_over);
+            if self.max_hp != max_hp
+                || self.my_turn != my_turn
+                || self.local_seat != local_seat
+                || self.spell_tips != spell_tips
+                || self.wind_sign != hud.wind_pct.signum()
+                || self.timer_low != timer_low
+                || self.artificers.len() != hud.artificers.len()
+            {
+                return false;
+            }
+            for (cached, w) in self.artificers.iter().zip(&hud.artificers) {
+                let entry = (
+                    w.id.0,
+                    w.seat.map(|s| s.0),
+                    w.is_local,
+                    w.is_active,
+                    w.hp.saturating_mul(4) <= max_hp,
+                    w.hp == 0,
+                );
+                if *cached != entry {
+                    return false;
+                }
+            }
+        }
+        if snap.active_screen.as_str() == "screen.title" {
+            let th = (
+                hub.active && !hub.lab_loaded,
+                hub.connection,
+                hub.nearest,
+                hub.moved,
+                win_size.0.to_bits(),
+                win_size.1.to_bits(),
+                scale.to_bits(),
+            );
+            if self.title_hub != th {
+                return false;
+            }
+        }
+        let header_match = match (&self.party_header, party.state) {
+            (Some((code, leader, open, can_launch, me)), Some(p)) => {
+                *code == p.code
+                    && *leader == p.leader
+                    && *open == p.open
+                    && *can_launch == p.members_can_launch
+                    && *me == party.me
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        if !header_match {
+            return false;
+        }
+        match party.state {
+            None => self.party_members.is_empty(),
+            Some(p) => self.party_members == p.members,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record(
+        &mut self,
+        snap: &ui::UiSnapshot,
+        behind_ptr: usize,
+        focus: Option<&QaId>,
+        open_select: Option<&QaId>,
+        generation: u64,
+        hud: &ui::HudFacts,
+        max_hp: u16,
+        my_turn: bool,
+        local_seat: Option<sim::SeatId>,
+        spell_tips: [[u8; 3]; sim::SLOTS],
+        viewport: Vec2,
+        safe_area: SafeAreaInsets,
+        inspected_module: Option<&QaId>,
+        party: &party::PartyViewData<'_>,
+        match_over: bool,
+        sudden_death: bool,
+        hub: crate::hub::Status,
+        win_size: (f32, f32),
+        scale: f32,
+    ) {
+        self.behind_ptr = behind_ptr;
+        self.focus = focus.cloned();
+        self.open_select = open_select.cloned();
+        self.generation = generation;
+        self.active_screen = Some(snap.active_screen.clone());
+        self.max_hp = max_hp;
+        self.my_turn = my_turn;
+        self.local_seat = local_seat;
+        self.spell_tips = spell_tips;
+        self.wind_sign = hud.wind_pct.signum();
+        self.timer_low = view::hud_timer_low(hud, match_over);
+        self.artificers.clear();
+        for w in &hud.artificers {
+            self.artificers.push((
+                w.id.0,
+                w.seat.map(|s| s.0),
+                w.is_local,
+                w.is_active,
+                w.hp.saturating_mul(4) <= max_hp,
+                w.hp == 0,
+            ));
+        }
+        self.viewport_px = (viewport.x.round() as i32, viewport.y.round() as i32);
+        self.safe_area_px = (
+            safe_area.top.round() as i32,
+            safe_area.right.round() as i32,
+            safe_area.bottom.round() as i32,
+            safe_area.left.round() as i32,
+        );
+        self.inspected_module = inspected_module.cloned();
+        self.match_over = match_over;
+        self.sudden_death = sudden_death;
+        self.title_hub = (
+            hub.active && !hub.lab_loaded,
+            hub.connection,
+            hub.nearest,
+            hub.moved,
+            win_size.0.to_bits(),
+            win_size.1.to_bits(),
+            scale.to_bits(),
+        );
+        self.party_header = party.state.map(|p| {
+            (
+                p.code.clone(),
+                p.leader,
+                p.open,
+                p.members_can_launch,
+                party.me,
+            )
+        });
+        self.follow_secs = party.follow_remaining_ms.map(|ms| ms.div_ceil(1000));
+        self.party_members.clear();
+        if let Some(p) = party.state {
+            self.party_members.extend(p.members.iter().cloned());
+        }
+    }
+}
+
 /// What the current tree was built from.
 #[derive(Resource, Default)]
 struct Synced {
@@ -98,8 +330,16 @@ struct Synced {
     carry_ms: f32,
     /// Snapshot whose texts were last refreshed into the current tree.
     snap: Option<std::sync::Arc<ui::UiSnapshot>>,
+    /// Last backdrop snapshot pointer (kept alive while `key_inputs` references its address).
+    behind: Option<std::sync::Arc<ui::UiSnapshot>>,
     /// Last live testbox override (`label\0status`) refreshed into the tree.
     testbox: String,
+    /// Cached inputs to `view::structure_key` for zero-alloc `Arc::ptr_eq` short-circuiting.
+    key_inputs: Option<StructureInputs>,
+    /// True after a rebuild, text refresh, or initial boot so `measure()` runs.
+    measure_dirty: bool,
+    /// Last `(viewport_size_rounded, scale_factor_bits)` processed by `measure()`.
+    last_measure_win: (IVec2, u32),
 }
 
 fn setup(
@@ -353,6 +593,66 @@ fn sync(
             me: model.party_member_id(),
             follow_remaining_ms: model.party_follow_remaining_ms(),
         };
+        let behind_ptr = behind
+            .as_ref()
+            .map_or(0, |b| std::sync::Arc::as_ptr(b) as usize);
+        let snap_same = synced
+            .snap
+            .as_ref()
+            .is_some_and(|prev| std::sync::Arc::ptr_eq(prev, &snap));
+        let win_size = (window.width(), window.height());
+        // Gate `view::structure_key` (~4 KB String alloc) behind `Arc::ptr_eq` + cheap field checks.
+        if snap_same
+            && !new_image
+            && !roots.is_empty()
+            && !synced.key.is_empty()
+            && synced.key_inputs.as_ref().is_some_and(|ki| {
+                ki.matches(
+                    &snap,
+                    behind_ptr,
+                    c.focus.as_ref(),
+                    c.open_select.as_ref(),
+                    c.generation,
+                    hud,
+                    max_hp,
+                    my_turn,
+                    local_seat,
+                    spell_tips,
+                    viewport,
+                    c.safe_area,
+                    c.inspected_module.as_ref(),
+                    &party_view,
+                    match_over,
+                    sudden_death,
+                    c.hub,
+                    win_size,
+                    scale.0,
+                )
+            })
+        {
+            for mut image in &mut blueprints {
+                if image.rect != canvases.level_region {
+                    image.rect = canvases.level_region;
+                }
+            }
+            if synced.testbox != testbox_key {
+                view::refresh(
+                    &snap,
+                    c.focus.as_ref(),
+                    hud,
+                    max_hp,
+                    retreat_ticks,
+                    &mut texts,
+                    &mut fills,
+                    testbox_override
+                        .as_ref()
+                        .map(|(id, label, value)| (id, label.as_str(), Some(value.as_str()))),
+                );
+                synced.testbox = testbox_key;
+                synced.measure_dirty = true;
+            }
+            return;
+        }
         let mut key = view::structure_key(
             &snap,
             behind.as_deref(),
@@ -395,12 +695,7 @@ fn sync(
                     image.rect = canvases.level_region;
                 }
             }
-            if !synced
-                .snap
-                .as_ref()
-                .is_some_and(|prev| std::sync::Arc::ptr_eq(prev, &snap))
-                || synced.testbox != testbox_key
-            {
+            if !snap_same || synced.testbox != testbox_key {
                 view::refresh(
                     &snap,
                     c.focus.as_ref(),
@@ -415,7 +710,33 @@ fn sync(
                 );
                 synced.snap = Some(std::sync::Arc::clone(&snap));
                 synced.testbox = testbox_key;
+                synced.measure_dirty = true;
             }
+            synced.behind = behind;
+            synced
+                .key_inputs
+                .get_or_insert_with(StructureInputs::default)
+                .record(
+                    &snap,
+                    behind_ptr,
+                    c.focus.as_ref(),
+                    c.open_select.as_ref(),
+                    c.generation,
+                    hud,
+                    max_hp,
+                    my_turn,
+                    local_seat,
+                    spell_tips,
+                    viewport,
+                    c.safe_area,
+                    c.inspected_module.as_ref(),
+                    &party_view,
+                    match_over,
+                    sudden_death,
+                    c.hub,
+                    win_size,
+                    scale.0,
+                );
             return;
         }
         // Rects of the last layout, in UI logical px (anchor for the dropdown).
@@ -485,7 +806,37 @@ fn sync(
             .is_none_or(|s| ui_rects.contains_key(s));
         synced.key = if anchored { key } else { String::new() };
         synced.snap = Some(std::sync::Arc::clone(&snap));
+        synced.behind = behind;
         synced.testbox = testbox_key;
+        synced.measure_dirty = true;
+        if anchored {
+            synced
+                .key_inputs
+                .get_or_insert_with(StructureInputs::default)
+                .record(
+                    &snap,
+                    behind_ptr,
+                    c.focus.as_ref(),
+                    c.open_select.as_ref(),
+                    c.generation,
+                    hud,
+                    max_hp,
+                    my_turn,
+                    local_seat,
+                    spell_tips,
+                    viewport,
+                    c.safe_area,
+                    c.inspected_module.as_ref(),
+                    &party_view,
+                    match_over,
+                    sudden_death,
+                    c.hub,
+                    win_size,
+                    scale.0,
+                );
+        } else {
+            synced.key_inputs = None;
+        }
         c.synced = false;
         let _ = scale;
     });
@@ -674,6 +1025,20 @@ type MeasureTagsQuery<'w, 's> = Query<
     ),
 >;
 
+type ChangedLayoutQuery<'w, 's> = Query<
+    'w,
+    's,
+    (),
+    (
+        Or<(With<QaTag>, With<Hit>, With<ScrollClip>)>,
+        Or<(
+            Changed<ComputedNode>,
+            Changed<UiGlobalTransform>,
+            Changed<InheritedVisibility>,
+        )>,
+    ),
+>;
+
 /// After layout: node bounds (viewport px), canvas sizes, and hit list.
 /// `crate::shell::ShellPlugin` reads `c.bounds` in `Last` to publish visible `Role::TextInput`
 /// rects to `#artificers-kb-bar`.
@@ -694,7 +1059,31 @@ fn measure(
     mut hit_list: ResMut<HitList>,
     mut scroll_list: ResMut<ScrollList>,
     mut tooltip_targets: ResMut<tooltip::TooltipTargets>,
+    mut synced: ResMut<Synced>,
+    changed_layout: ChangedLayoutQuery,
 ) {
+    let win_key = (
+        IVec2::new(
+            window.width().round() as i32,
+            window.height().round() as i32,
+        ),
+        window.scale_factor().to_bits(),
+    );
+    let need_measure = core::with(|c| {
+        let dirty = synced.measure_dirty
+            || !c.synced
+            || synced.last_measure_win != win_key
+            || !changed_layout.is_empty();
+        if !dirty {
+            c.frame += 1;
+        }
+        dirty
+    });
+    if !need_measure {
+        return;
+    }
+    synced.measure_dirty = false;
+    synced.last_measure_win = win_key;
     let sf = window.scale_factor();
     let logical = |r: Rect| Rect::from_corners(r.min / sf, r.max / sf);
     let mut clip_rects: BTreeMap<Entity, Rect> = BTreeMap::new();

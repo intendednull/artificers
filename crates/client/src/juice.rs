@@ -3041,7 +3041,7 @@ fn emit(j: &mut Juice, actors: &Actors, tables: &sim::Tables, retreat: bool) {
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
-struct SimFx<'w> {
+struct SimFx<'w, 's> {
     time_scale: ResMut<'w, PresentationTimeScale>,
     post_impact: ResMut<'w, PostImpact>,
     juice: ResMut<'w, Juice>,
@@ -3049,6 +3049,7 @@ struct SimFx<'w> {
     batches: ResMut<'w, FxBatches>,
     meshes: ResMut<'w, Assets<Mesh>>,
     load: ResMut<'w, FxLoad>,
+    ring_px: Local<'s, Vec<(Vec2, Color, f32)>>,
 }
 
 /// One mesh per effect layer (`quad_batch.rs`): particles + shockwave rings, core flashes,
@@ -3147,8 +3148,8 @@ fn simulate(
     }
 
     // Particles.
-    let blocks = j.blocks;
-    let ramp = j.ramp.clone();
+    let blocks = &j.blocks;
+    let ramp = &j.ramp;
     let elapsed = time.elapsed_secs();
     j.parts.retain_mut(|p| {
         p.life -= dt;
@@ -3156,7 +3157,7 @@ fn simulate(
             return false;
         }
         if p.ramp {
-            p.color = ramp_color(&ramp, 1.0 - p.life / p.max);
+            p.color = ramp_color(ramp, 1.0 - p.life / p.max);
         }
         if !p.resting {
             p.vel.y += p.gravity * dt;
@@ -3165,8 +3166,8 @@ fn simulate(
             }
             p.vel *= 1.0 - (p.drag * dt).min(0.6);
             let next = p.pos + p.vel * dt;
-            if p.gravity > 0.0 && !p.glow && blocked(next, &blocks) {
-                if p.vel.y > 0.0 && !blocked(Vec2::new(next.x, p.pos.y), &blocks) {
+            if p.gravity > 0.0 && !p.glow && blocked(next, blocks) {
+                if p.vel.y > 0.0 && !blocked(Vec2::new(next.x, p.pos.y), blocks) {
                     p.resting = true;
                     p.pos.x = next.x;
                 } else {
@@ -3175,7 +3176,7 @@ fn simulate(
             } else {
                 p.pos = next;
             }
-        } else if !blocked(p.pos + Vec2::Y, &blocks) {
+        } else if !blocked(p.pos + Vec2::Y, blocks) {
             p.resting = false;
         }
         true
@@ -3184,7 +3185,8 @@ fn simulate(
         j.next = 0;
     }
     // Chunky multi-layered shockwave & identity pulse rings (bounded at MAX_RING_PIXELS).
-    let mut ring_px: Vec<(Vec2, Color, f32)> = Vec::new();
+    let ring_px = &mut *sim_fx.ring_px;
+    ring_px.clear();
     j.rings.retain_mut(|r| {
         r.age += dt;
         let t_lin = (r.age / r.max.max(0.001)).clamp(0.0, 1.0);
@@ -3236,7 +3238,7 @@ fn simulate(
             .parts
             .push(quad(p.pos), Vec2::splat(sz), 0.0, p.color.with_alpha(a));
     }
-    for &(pos, color, sz) in &ring_px {
+    for &(pos, color, sz) in ring_px.iter() {
         batches.parts.push(quad(pos), Vec2::splat(sz), 0.0, color);
     }
     batches.parts.commit(meshes);
@@ -3706,60 +3708,62 @@ fn push_lights(
     });
     let (tr, ts) = l.wand_tip;
     let (er, es) = l.eyes;
-    let mut eyes = Vec::new();
     let live_human_turn = if actors.match_generation > 0 {
         crate::play::with_net(|n| n.human_turn()).unwrap_or(false)
     } else {
         true
     };
     let local_human_turn = crate::sprites::is_local_human_turn(actors, live_human_turn);
-    for wz in actors.artificers.iter().filter(|w| w.alive) {
-        if active == Some(wz.id) {
-            let is_local_active = local_human_turn;
-            let charge = if is_local_active {
-                input.charge().unwrap_or(0.0)
-            } else {
-                0.0
-            };
-            let wand_slot = if is_local_active {
-                input.wand
-            } else {
-                actors.cast_spell[usize::from(wz.id.0 % 64)]
-            };
-            let tip_dir = if is_local_active {
-                input.aim_dir
-            } else if wz.facing == sim::Facing::Left {
-                Vec2::from_angle((-145.0f32).to_radians())
-            } else {
-                Vec2::from_angle((-35.0f32).to_radians())
-            };
-            let c = actors.spell_element(wz, wand_slot, tables).tip_color();
+    if let Some(wz) = actors
+        .artificers
+        .iter()
+        .find(|w| w.alive && active == Some(w.id))
+    {
+        let is_local_active = local_human_turn;
+        let charge = if is_local_active {
+            input.charge().unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        let wand_slot = if is_local_active {
+            input.wand
+        } else {
+            actors.cast_spell[usize::from(wz.id.0 % 64)]
+        };
+        let tip_dir = if is_local_active {
+            input.aim_dir
+        } else if wz.facing == sim::Facing::Left {
+            Vec2::from_angle((-145.0f32).to_radians())
+        } else {
+            Vec2::from_angle((-35.0f32).to_radians())
+        };
+        let c = actors.spell_element(wz, wand_slot, tables).tip_color();
+        lights.0.push(Light {
+            cell: focus_tip(wz, tip_dir),
+            color: linear(c) * ts * 1.6 * (1.0 + charge),
+            radius: f32::from(tr),
+        });
+        if acting_phase {
+            let seat = usize::from(wz.seat.map_or(wz.team.0, |s| s.0));
+            let sc = j
+                .seat_colors
+                .get(seat % j.seat_colors.len().max(1))
+                .copied()
+                .unwrap_or(Color::WHITE);
             lights.0.push(Light {
-                cell: focus_tip(wz, tip_dir),
-                color: linear(c) * ts * 1.6 * (1.0 + charge),
-                radius: f32::from(tr),
+                cell: px(wz.pos) + Vec2::new(0.0, 6.0),
+                color: linear(sc) * 0.40,
+                radius: 14.0,
             });
-            if acting_phase {
-                let seat = usize::from(wz.seat.map_or(wz.team.0, |s| s.0));
-                let sc = j
-                    .seat_colors
-                    .get(seat % j.seat_colors.len().max(1))
-                    .copied()
-                    .unwrap_or(Color::WHITE);
-                lights.0.push(Light {
-                    cell: px(wz.pos) + Vec2::new(0.0, 6.0),
-                    color: linear(sc) * 0.40,
-                    radius: 14.0,
-                });
-            }
         }
-        eyes.push(Light {
+    }
+    for wz in actors.artificers.iter().filter(|w| w.alive) {
+        lights.0.push(Light {
             cell: px(wz.pos) + Vec2::new(0.0, -5.0),
             color: Vec3::new(0.9, 0.75, 0.45) * es * 1.6,
             radius: f32::from(er),
         });
     }
-    lights.0.extend(eyes);
     for p in j.parts.iter().filter(|p| p.glow).take(14) {
         lights.0.push(Light {
             cell: p.pos,

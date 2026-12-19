@@ -208,7 +208,22 @@ impl MatchView {
                 }
             }
         }
-        self.refresh_actors(sim);
+        self.artificers = sim.artificers();
+        self.bodies = sim.bodies();
+        self.body_materials.clear();
+        self.body_materials.extend(sim.body_materials());
+        self.fuses.clear();
+        self.fuses.extend(sim.pending_fuses());
+        self.turn = Some(sim.turn());
+        // Skip cloning the ~37 KB GasSnapshot when the sim tick hasn't advanced.
+        if replaced
+            || !self
+                .gas
+                .as_ref()
+                .is_some_and(|g| g.tick == sim.tick_count())
+        {
+            self.gas = sim.gas_snapshot();
+        }
     }
 }
 

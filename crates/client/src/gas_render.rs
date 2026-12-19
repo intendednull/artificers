@@ -5,7 +5,7 @@
 //! against the live `cells` + `lut` solid mask.
 
 use bevy::asset::{AssetPath, RenderAssetUsages, embedded_asset, embedded_path};
-use bevy::image::Image;
+use bevy::image::{Image, ImageSampler};
 use bevy::platform::time::Instant;
 use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssets;
@@ -36,9 +36,10 @@ pub struct GasParams {
 
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
 pub struct GasMaterial {
-    #[texture(0, sample_type = "float", filterable = false)]
+    #[texture(0)]
+    #[sampler(5)]
     pub dens: Handle<Image>,
-    #[texture(1, sample_type = "float", filterable = false)]
+    #[texture(1)]
     pub vel: Handle<Image>,
     #[texture(2, sample_type = "u_int")]
     pub cells: Handle<Image>,
@@ -121,6 +122,7 @@ fn empty_gas_image(init_byte: u8) -> Image {
         TextureFormat::Rgba8Unorm,
         RenderAssetUsages::RENDER_WORLD,
     );
+    img.sampler = ImageSampler::linear();
     img.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
     img
 }
@@ -129,13 +131,13 @@ fn empty_gas_image(init_byte: u8) -> Image {
 fn sync_gas_overlay(
     mut commands: Commands,
     cfg: Res<Config>,
-    time: Res<Time>,
     source: Res<WorldSource>,
     refs: Option<Res<GasWorldRefs>>,
     mut feed: ResMut<GasFeed>,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<GasMaterial>>,
+    mut vis_q: Query<&mut Visibility>,
 ) {
     let Some(refs) = refs else {
         return;
@@ -171,6 +173,7 @@ fn sync_gas_overlay(
                 Mesh2d(meshes.add(Rectangle::new(f32::from(w), f32::from(h)))),
                 MeshMaterial2d(mh.clone()),
                 Transform::from_xyz(0.0, 0.0, Z_GAS),
+                Visibility::Hidden,
             ))
             .id();
         feed.mat_handle = Some(mh.clone());
@@ -188,22 +191,78 @@ fn sync_gas_overlay(
         feed.size = (w, h);
     }
 
-    let snap = match &*source {
-        WorldSource::Sim { sim, .. } => sim.gas_snapshot(),
-        WorldSource::Match(m) => m.gas.clone(),
+    // Check tick before snapshotting/cloning (GasSnapshot is ~37 KB).
+    let sim_unchanged = match &*source {
+        WorldSource::Sim { sim, .. } => {
+            feed.active && feed.last_uploaded_tick == Some(sim.tick_count())
+        }
+        WorldSource::Match(m) => {
+            feed.active
+                && m.gas
+                    .as_ref()
+                    .is_some_and(|g| feed.last_uploaded_tick == Some(g.tick))
+        }
+        WorldSource::Synthetic { .. } => false,
+    };
+
+    let want_mode = if cfg.gas_raw { 1.0 } else { 0.0 };
+    if sim_unchanged {
+        if let Some(e) = feed.mesh_entity
+            && let Ok(mut v) = vis_q.get_mut(e)
+            && *v != Visibility::Inherited
+        {
+            *v = Visibility::Inherited;
+        }
+        let mat_changed = materials.get(&mat_h).is_some_and(|mat| {
+            mat.cells != refs.cells
+                || mat.lut != refs.lut
+                || mat.params.cfg.y != want_mode
+                || mat.params.extra.y != 1.0
+        });
+        if mat_changed && let Some(mut mat) = materials.get_mut(&mat_h) {
+            mat.cells = refs.cells.clone();
+            mat.lut = refs.lut.clone();
+            mat.params.cfg.y = want_mode;
+            mat.params.extra.y = 1.0;
+        }
+        return;
+    }
+
+    let owned_snap;
+    let snap: Option<&sim::GasSnapshot> = match &*source {
+        WorldSource::Sim { sim, .. } => {
+            owned_snap = sim.gas_snapshot();
+            owned_snap.as_ref()
+        }
+        WorldSource::Match(m) => m.gas.as_ref(),
         WorldSource::Synthetic { .. } => None,
     };
 
-    if let Some(mut mat) = materials.get_mut(&mat_h) {
+    let want_active = if snap.is_some() { 1.0 } else { 0.0 };
+    let want_vis = if snap.is_some() {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    if let Some(e) = feed.mesh_entity
+        && let Ok(mut v) = vis_q.get_mut(e)
+        && *v != want_vis
+    {
+        *v = want_vis;
+    }
+
+    // Only mutate the material when mode/active/grid bindings actually change (shader reads globals.time).
+    let mat_changed = materials.get(&mat_h).is_some_and(|mat| {
+        mat.cells != refs.cells
+            || mat.lut != refs.lut
+            || mat.params.cfg.y != want_mode
+            || mat.params.extra.y != want_active
+    });
+    if mat_changed && let Some(mut mat) = materials.get_mut(&mat_h) {
         mat.cells = refs.cells.clone();
         mat.lut = refs.lut.clone();
-        mat.params.cfg = Vec4::new(
-            time.elapsed_secs(),
-            if cfg.gas_raw { 1.0 } else { 0.0 },
-            f32::from(GAS_W),
-            f32::from(GAS_H),
-        );
-        mat.params.extra.y = if snap.is_some() { 1.0 } else { 0.0 };
+        mat.params.cfg.y = want_mode;
+        mat.params.extra.y = want_active;
     }
 
     let Some(snap) = snap else {
