@@ -208,6 +208,29 @@ fn blast_camera_kick_cells(radius: u16, chain_count: u32, is_ultimate: bool) -> 
     ((base + chain) * ult).clamp(3.5, 21.0)
 }
 
+/// Taper factor applied to repeated blast shake and camera kick during long chain reactions.
+/// Early blasts keep full punch; sustained bursts (e.g. a Gunpowder monolith) settle to a
+/// readable rumble instead of slamming the viewport at full strength for seconds.
+fn blast_chain_shake_scale(chain_count: u32) -> f32 {
+    match chain_count {
+        0..=2 => 1.0,
+        3 => 0.72,
+        4 => 0.50,
+        n => (0.50 * 0.68_f32.powi((n - 4).min(8) as i32)).max(0.14),
+    }
+}
+
+/// Maximum upward trauma target allowed as a blast chain stretches on.
+/// Existing trauma above this cap decays smoothly instead of snapping down.
+fn blast_chain_trauma_cap(chain_count: u32) -> f32 {
+    match chain_count {
+        0..=3 => 1.0,
+        4..=6 => 0.76,
+        7..=12 => 0.58,
+        _ => 0.44,
+    }
+}
+
 /// Hit-stop duration in milliseconds scaled by blast size, chain peak, and Ultimate status.
 fn blast_hitstop_ms(radius: u16, chain_count: u32, is_ultimate: bool, reduced_flash: bool) -> u8 {
     let raw = if is_ultimate {
@@ -496,6 +519,21 @@ impl Juice {
 
     fn kick(&mut self, amount: f32, from: Option<Vec2>, center: Vec2) {
         self.trauma = (self.trauma + amount).min(1.0);
+        if let Some(f) = from {
+            let d = center - f;
+            if d.length_squared() > 1.0 {
+                // Screen space is y up; cells are y down.
+                self.dir = Vec2::new(d.x, -d.y).normalize();
+            }
+        }
+    }
+
+    fn kick_blast(&mut self, amount: f32, chain_count: u32, from: Option<Vec2>, center: Vec2) {
+        let scale = blast_chain_shake_scale(chain_count);
+        let cap = blast_chain_trauma_cap(chain_count);
+        if self.trauma < cap {
+            self.trauma = (self.trauma + amount * scale).min(cap);
+        }
         if let Some(f) = from {
             let d = center - f;
             if d.length_squared() > 1.0 {
@@ -1709,8 +1747,9 @@ fn events(
                 if is_ult {
                     load.ultimate_blasts = load.ultimate_blasts.wrapping_add(1);
                 }
+                let chain_shake = blast_chain_shake_scale(chain_n);
                 let trauma_kick = blast_trauma(radius, chain_n, is_ult);
-                j.kick(trauma_kick, Some(at), center_cell);
+                j.kick_blast(trauma_kick, chain_n, Some(at), center_cell);
                 let recoil = {
                     let d = center_cell - at;
                     if d.length_squared() > 1.0 {
@@ -1721,7 +1760,7 @@ fn events(
                 };
                 cam_kick.impulse(
                     recoil,
-                    blast_camera_kick_cells(radius, chain_n, is_ult),
+                    blast_camera_kick_cells(radius, chain_n, is_ult) * chain_shake,
                     fx.shake,
                     fx.reduced_flash,
                 );
@@ -4178,6 +4217,93 @@ mod tests {
         let k_ult = blast_camera_kick_cells(11, 1, true);
         assert!(k_bomb > k_small);
         assert!(k_ult > k_bomb);
+    }
+
+    #[test]
+    fn sustained_blast_chain_tapers_trauma_and_kick_without_muting_initial_hit() {
+        // Initial hit and early chain keep full punch.
+        assert_eq!(blast_chain_shake_scale(1), 1.0);
+        assert_eq!(blast_chain_shake_scale(2), 1.0);
+        assert!(blast_chain_shake_scale(3) < 1.0);
+        assert!(blast_chain_shake_scale(12) <= 0.20);
+
+        let data = GameData::load().unwrap();
+        let mut j = Juice {
+            tune: default_juice(),
+            light: lighting(&data.present.render),
+            rng: 1,
+            trauma: 0.0,
+            dir: Vec2::Y,
+            frame: 0,
+            parts: Vec::new(),
+            next: 0,
+            rings: Vec::new(),
+            core_flashes: Vec::new(),
+            scorches: Vec::new(),
+            scorch_next: 0,
+            preview: ShotPreview::default(),
+            flashes: Vec::new(),
+            impact_flash_rgb: Vec3::ZERO,
+            impact_bloom: 0.0,
+            impact_exposure: 0.0,
+            chain_blasts: 0,
+            chain_timer: 0.0,
+            hitstop_cooldown: 0.0,
+            floaters: Vec::new(),
+            turn: TurnStats::default(),
+            spell_of: [0; 64],
+            trail: Vec::new(),
+            last: Vec::new(),
+            floor_watch: Vec::new(),
+            retreat: None,
+            blocks: [false; 256],
+            tones: Vec::new(),
+            seat_colors: Vec::new(),
+            colorblind_mode: 0,
+            ramp: Vec::new(),
+            body_font: Handle::default(),
+            head_font: Handle::default(),
+            hud_callouts: false,
+            font_ppc: 0.0,
+            you_chevron: Handle::default(),
+            you_markers: Vec::new(),
+            last_match_gen: 0,
+            slingshot_ring_img: Handle::default(),
+            slingshot_ring: None,
+            slingshot_cancel: None,
+            aim_readout: None,
+        };
+        let decay = j.tune.trauma_decay * 0.78;
+        // Blast 1 (initial Ultimate monolith hit) reaches full peak trauma.
+        j.kick_blast(
+            blast_trauma(14, 1, true),
+            1,
+            Some(Vec2::ZERO),
+            Vec2::X * 20.0,
+        );
+        assert_eq!(j.trauma, 1.0);
+        // Simulate 25 chained gunpowder blasts spaced 0.1s apart (2.5s total).
+        for chain_n in 2..=25u32 {
+            j.trauma = (j.trauma - decay * 0.1).max(0.0);
+            j.kick_blast(
+                blast_trauma(12, chain_n, true),
+                chain_n,
+                Some(Vec2::ZERO),
+                Vec2::X * 20.0,
+            );
+        }
+        assert!(
+            j.trauma <= blast_chain_trauma_cap(25),
+            "sustained chain must settle to readable rumble cap, got {}",
+            j.trauma
+        );
+        // Repeated camera kick impulse shrinks sharply compared to the opening blast.
+        let opening_kick = blast_camera_kick_cells(14, 1, true) * blast_chain_shake_scale(1);
+        let late_kick = blast_camera_kick_cells(12, 20, true) * blast_chain_shake_scale(20);
+        assert!(
+            late_kick < opening_kick * 0.25,
+            "late kick {late_kick} should taper well below opening {opening_kick}"
+        );
     }
 
     #[test]
