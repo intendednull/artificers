@@ -54,6 +54,8 @@ rm -rf "$stage"
 mkdir -p "$stage"
 strip -o "$stage/relay" "$relay"
 cp -r "$web" "$stage/dist"
+# Distroless runs as nonroot: ensure every staged asset (feedback, music, sprites) is world-readable.
+chmod -R a+rX "$stage/dist"
 echo "stage: relay $(du -h "$stage/relay" | cut -f1) ($(file -b "$stage/relay" | cut -d, -f1-2,4))"
 for w in "$stage"/dist/*.wasm; do
   echo "stage: $(basename "$w") $(du -h "$w" | cut -f1), brotli $(du -h "$w.br" | cut -f1)"
@@ -123,6 +125,8 @@ fi
 fb=$(head_of "$base/feedback/index.html")
 check "feedback page" 200 "$(head -1 <<<"$fb" | cut -d' ' -f2)"
 check "feedback frame policy" "frame-ancestors 'self'" "$(hdr content-security-policy <<<"$fb")"
+check "feedback root alias" 200 "$(curl -s -o /dev/null -w '%{http_code}' "$base/feedback")"
+check "feedback slash alias" 200 "$(curl -s -o /dev/null -w '%{http_code}' "$base/feedback/")"
 check "feedback inbox has no public read method" 405 "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/feedback")"
 check "cross-site feedback refused" 403 "$(curl -s -o /dev/null -w '%{http_code}' -H 'Origin: https://example.invalid' -H 'X-Artificers-Feedback: 1' -H 'Content-Type: application/json' -d '{}' "$base/api/feedback")"
 

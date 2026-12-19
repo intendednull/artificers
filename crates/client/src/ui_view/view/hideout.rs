@@ -377,6 +377,67 @@ pub(super) fn feedback_button(row: &mut ChildSpawnerCommands, ctx: &BuildCtx, sn
     });
 }
 
+/// Persistent top-edge Feedback pill visible across screens when no modal header shows it.
+pub(super) fn top_feedback_pill(
+    frame: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    snap: &UiSnapshot,
+) {
+    if !snap.nodes.contains_key(&BTN_FEEDBACK_OPEN.id()) {
+        return;
+    }
+    let compact = ctx.compact();
+    let is_hud = snap.active_screen.as_str() == "screen.match_hud";
+    let t = ctx.theme;
+    let w = if compact { 68. } else { 96. };
+    let h = if compact { 20. } else { 24. };
+    // On Match HUD keep clear of the centred turn/timer pill and far-right Pause button;
+    // on every other screen float cleanly at top-centre.
+    let node = if is_hud {
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(if compact { 2. } else { 6. }),
+            right: Val::Px(if compact { 62. } else { 148. }),
+            width: Val::Px(w),
+            height: Val::Px(h),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect::all(Val::Px(1.5)),
+            ..default()
+        }
+    } else {
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(if compact { 2. } else { 4. }),
+            left: Val::Percent(50.),
+            margin: UiRect::left(Val::Px(-w * 0.5)),
+            width: Val::Px(w),
+            height: Val::Px(h),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect::all(Val::Px(1.5)),
+            ..default()
+        }
+    };
+    frame
+        .spawn((
+            node,
+            t.metal.plate(Finish::Ready),
+            BorderColor::all(t.brass),
+            Hit::Node(BTN_FEEDBACK_OPEN.id()),
+            QaTag(BTN_FEEDBACK_OPEN.id()),
+            LAYER_SCREEN,
+            ZIndex(45),
+        ))
+        .with_children(|btn| {
+            btn.spawn((
+                Text::new("Feedback"),
+                t.body_font_px(if compact { 10. } else { 12. }),
+                TextColor(t.brass_bright),
+            ));
+        });
+}
+
 pub(super) fn console(
     scrim: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,

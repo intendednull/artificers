@@ -1,0 +1,145 @@
+name: Deploy Artificers to Fly.io
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fly-deploy
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  ARTIFICERS_NO_AUDIO: '1'
+  FLY_APP: artificers
+  WASM_BINDGEN_VER: 0.2.126
+  TRUNK_VER: 0.21.14
+  BINARYEN_VER: version_129
+
+jobs:
+  deploy:
+    name: Build & Deploy (artificers.fly.dev)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check FLY_API_TOKEN secret
+        env:
+          HAS_TOKEN: ${{ secrets.FLY_API_TOKEN != '' }}
+        shell: bash
+        run: |
+          if [[ "$HAS_TOKEN" != "true" ]]; then
+            echo "::error::FLY_API_TOKEN repository secret is not configured. Add an app-scoped Fly token with: gh secret set FLY_API_TOKEN < \$TOKEN_PATH"
+            exit 1
+          fi
+
+      - name: License audit & Rule 10 hygiene
+        shell: bash
+        run: bash scripts/license-audit.sh --check
+
+      - name: Install system build deps (musl, brotli, file)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            musl-tools brotli file jq curl ca-certificates
+
+      - name: Set up Rust toolchain from rust-toolchain.toml
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup show active-toolchain
+          rustup target add x86_64-unknown-linux-musl wasm32-unknown-unknown
+          rustc --version
+          cargo --version
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: fly-deploy-web-musl
+
+      - name: Install pinned wasm-bindgen, trunk, and wasm-opt
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          if [[ ! -x "$HOME/.local/bin/wasm-bindgen" ]]; then
+            curl -fsSL "https://github.com/rustwasm/wasm-bindgen/releases/download/${WASM_BINDGEN_VER}/wasm-bindgen-${WASM_BINDGEN_VER}-x86_64-unknown-linux-musl.tar.gz" \
+              | tar -xz -C "$HOME/.local/bin" --strip-components=1 --wildcards '*/wasm-bindgen'
+          fi
+          if [[ ! -x "$HOME/.local/bin/trunk" ]]; then
+            curl -fsSL "https://github.com/trunk-rs/trunk/releases/download/v${TRUNK_VER}/trunk-x86_64-unknown-linux-gnu.tar.gz" \
+              | tar -xz -C "$HOME/.local/bin" trunk
+          fi
+          if [[ ! -x "$HOME/.local/bin/wasm-opt" ]]; then
+            curl -fsSL "https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN_VER}/binaryen-${BINARYEN_VER}-x86_64-linux.tar.gz" \
+              | tar -xz -C "$HOME/.local/bin" --strip-components=2 --wildcards '*/bin/wasm-opt'
+          fi
+          "$HOME/.local/bin/wasm-bindgen" --version
+          "$HOME/.local/bin/trunk" --version
+          "$HOME/.local/bin/wasm-opt" --version
+
+      - name: Quick relay & sim tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          env CARGO_ENCODED_RUSTFLAGS='' cargo test --locked -p relay -p sim --lib
+
+      - name: Stage static musl relay and release web build
+        shell: bash
+        run: |
+          set -euo pipefail
+          env CARGO_ENCODED_RUSTFLAGS='' cargo build --locked --release --target x86_64-unknown-linux-musl -p relay
+          web=target/web-release
+          env CARGO_ENCODED_RUSTFLAGS='' TRUNK_SKIP_VERSION_CHECK=true NO_COLOR= \
+            trunk build --release --cargo-profile web --dist "$web"
+          find "$web" -type f -name '*.br' -delete
+          find "$web" -type f \( -name '*.wasm' -o -name '*.js' -o -name '*.html' -o -name '*.css' \
+            -o -name '*.json' -o -name '*.svg' -o -name '*.ron' -o -name '*.txt' \) -print0 \
+            | xargs -0 -r brotli -q 11 -k -f
+          rm -rf deploy/stage
+          mkdir -p deploy/stage
+          strip -o deploy/stage/relay target/x86_64-unknown-linux-musl/release/relay
+          cp -r "$web" deploy/stage/dist
+          chmod -R a+rX deploy/stage/dist
+          for w in deploy/stage/dist/*.wasm; do
+            bash scripts/check-wasm-size.sh "$w"
+          done
+
+      - name: Set up flyctl
+        uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Deploy to Fly.io
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        shell: bash
+        working-directory: deploy
+        run: |
+          set -euo pipefail
+          for id in $(flyctl machines list --app "$FLY_APP" --json | jq -r '.[].id'); do
+            flyctl machine start "$id" --app "$FLY_APP" >/dev/null 2>&1 || true
+          done
+          flyctl deploy . --app "$FLY_APP" --config fly.toml --dockerfile Dockerfile \
+            --local-only --strategy rolling
+
+      - name: Smoke-check live endpoints
+        shell: bash
+        run: |
+          set -euo pipefail
+          for path in /healthz /feedback /feedback/ /feedback/index.html /music/manifest.json; do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' "https://artificers.fly.dev${path}")
+            echo "$path -> HTTP $code"
+            if [[ "$code" != "200" ]]; then
+              echo "::error::Post-deploy smoke check failed for ${path} (HTTP ${code})"
+              exit 1
+            fi
+          done

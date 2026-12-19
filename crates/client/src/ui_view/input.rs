@@ -1883,9 +1883,10 @@ mod tests {
     fn tab_and_shift_tab_cycle_focus_deterministically() {
         let mut core = core::Core::with_mode(crate::play::Mode::Stub);
         let snap = core.shell.snapshot_arc();
-        // Only the four in-world stations participate in Lab tab order.
+        // The four in-world stations plus the persistent top Feedback button participate in Lab tab order.
         let order = focusable_order(&snap, &BTreeMap::new());
-        assert_eq!(order.len(), crate::hub::STATIONS.len());
+        assert_eq!(order.len(), crate::hub::STATIONS.len() + 1);
+        assert!(order.contains(&ui::ids::BTN_FEEDBACK_OPEN.id()));
         for station in crate::hub::STATIONS {
             assert!(order.contains(&station.qa.id()));
         }

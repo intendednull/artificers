@@ -506,57 +506,119 @@ fn anvil(c: &mut Canvas, f: usize) {
     c.rect(22, 21, 19, 2, 0xdc3824);
     c.rect(25, 20, 12, 2, 0xff922c);
     c.rect(27, 20, 8, 1, 0xffffae);
-    // The hovering hammer swings down from the right, striking on frame four.
-    let (x, y, tilt) = [
-        (26, 9, 5),
-        (26, 8, 5),
-        (27, 9, 4),
-        (28, 12, 3),
-        (30, 15, 0),
-        (29, 13, 1),
-        (27, 11, 3),
-        (26, 10, 4),
+    // The enchanted hammer pivots from a fixed grip on the right, winds up smoothly,
+    // strikes squarely onto the hot ingot on frame four, then rebounds cleanly.
+    const PIVOT_X: i32 = 50;
+    const PIVOT_Y: i32 = 16;
+    const ARM: i32 = 19;
+    // (cos, sin) in Q8 (256 = 1.0) for angle above horizontal pointing left:
+    // f0 rest -> f1 wind-up -> f2 coiled peak -> f3 fast snap -> f4 IMPACT -> f5 rebound -> f6 lift -> f7 settle
+    let (cq, sq) = [
+        (237, 96),
+        (224, 124),
+        (220, 131),
+        (248, 62),
+        (256, 0),
+        (251, 49),
+        (244, 79),
+        (240, 89),
     ][f];
-    for i in 1..=20 {
-        let v = y - tilt * i / 12;
-        c.rect(x + i, v - 2, 1, 5, INK);
-        c.rect(x + i, v - 1, 1, 3, if i % 3 == 0 { COPPER } else { RUST });
-        c.dot(x + i, v - 1, BRASS);
+    let hx = PIVOT_X - (ARM * cq + 128) / 256;
+    let hy = PIVOT_Y - (ARM * sq + 128) / 256;
+    let impact = f == 4;
+    if impact {
+        c.rect(23, 19, 17, 2, 0xffffe0);
+        c.glow(31, 20, 15, 0xffd268, 125);
+        c.oval(31, 20, 11, 2, 0xffa842);
+        c.oval(31, 20, 7, 1, 0xffffe8);
+    } else if f == 5 {
+        c.glow(31, 20, 12, 0xff9a36, 78);
+    } else {
+        c.glow(31, 20, 10, 0xff7b28, 36 + PULSE[f] * 7);
     }
-    for j in -6..=5 {
-        let u = x + j * tilt / 10;
-        let w = if (-3..3).contains(&j) { 5 } else { 7 };
-        c.rect(u - w, y + j, 2 * w + 1, 1, INK);
-        if j != -6 && j != 5 {
-            c.rect(
-                u - w + 1,
-                y + j,
-                2 * w - 1,
-                1,
-                match j {
-                    -5 | 3 => GOLD,
-                    -4 | 4 => COPPER,
-                    _ => STEEL,
-                },
-            );
-            c.dot(u - w + 1, y + j, BRASS);
+    // Slight motion streak during the fast downward snap (frame 3).
+    if f == 3 {
+        for k in 1..=3 {
+            let ty = hy - k * 2;
+            c.rect(hx - 4, ty, 9, 1, mix(0xff9a36, 0xffec9c, 3 - k, 3));
         }
     }
-    bezel(c, x, y - 1, 4, hot);
-    c.glow(30, 21, 11, 0xff9a36, 48 + PULSE[f] * 14);
-    for i in 0..18 {
-        let age = (f as i32 + i) % 8;
-        let dx = if i % 2 == 0 { 1 } else { -1 };
-        let u = 30 + dx * (5 + age * 2 + fleck(i, 7, 5));
-        let v = 20 - age * (2 + i % 3) + age * age / 4;
-        if age < 7 {
-            c.rect(
-                u,
-                v,
-                1,
-                if age < 4 { 2 } else { 1 },
-                if age < 3 { GOLD } else { 0xff692e },
-            );
+    // Handle (fixed pivot -> hammer head centre) with two-pass outline + brass banding.
+    for pass in 0..2 {
+        for i in 0..=ARM {
+            let sx = PIVOT_X - (i * cq + 128) / 256;
+            let sy = PIVOT_Y - (i * sq + 128) / 256;
+            if pass == 0 {
+                c.rect(sx - 1, sy - 2, 3, 5, INK);
+            } else {
+                let col = if i % 4 == 0 { COPPER } else { RUST };
+                c.rect(sx, sy - 1, 1, 3, col);
+                c.dot(sx, sy - 1, BRASS);
+            }
+        }
+    }
+    // Ornate pivot pommel cap (anchored so the handle never floats).
+    bezel(c, PIVOT_X, PIVOT_Y, 3, if impact { 0xffffb8 } else { hot });
+    // True rotated hammer head: u along handle axis (-cq, -sq), v perpendicular (-sq, cq).
+    let head_px = |u: i32, v: i32| {
+        (
+            hx + (-u * cq - v * sq + 128 * (if -u * cq - v * sq >= 0 { 1 } else { -1 })) / 256,
+            hy + (-u * sq + v * cq + 128 * (if -u * sq + v * cq >= 0 { 1 } else { -1 })) / 256,
+        )
+    };
+    let head_half_u = |v: i32| if v.abs() >= 3 { 5 } else { 4 };
+    for v in -5..=5 {
+        let hu = head_half_u(v) + 1;
+        for u in -hu..=hu {
+            let (px, py) = head_px(u, v);
+            c.rect(px - 1, py - 1, 3, 3, INK);
+        }
+    }
+    for v in -4..=4 {
+        let hu = head_half_u(v);
+        for u in -hu..=hu {
+            let (px, py) = head_px(u, v);
+            let col = if v == 4 {
+                if impact { 0xffffd8 } else { GOLD }
+            } else if v == -4 || v == 3 {
+                GOLD
+            } else if v.abs() == 2 {
+                COPPER
+            } else if u == -hu {
+                0x7d8aa8
+            } else if u == hu {
+                0x31364c
+            } else {
+                STEEL
+            };
+            c.dot(px, py, col);
+        }
+    }
+    bezel(c, hx, hy, 3, if impact { 0xffffd0 } else { hot });
+    // Sparks burst outward on impact (frames 4..=7); gentle coals drift on wind-up (0..=3).
+    if f >= 4 {
+        let age = (f - 4) as i32; // 0 = impact, 1..3 = arc & fade
+        for i in 0..14 {
+            let dir = if i % 2 == 0 { 1 } else { -1 };
+            let spread = 3 + (i % 5);
+            let rise = 3 + (i % 4);
+            let u = 31 + dir * (7 + age * spread + fleck(i, 11, 3));
+            let v = 20 - age * rise + (age * age) - 1;
+            let col = match age {
+                0 => 0xffffc8,
+                1 => GOLD,
+                2 => 0xff8a30,
+                _ => 0xd94826,
+            };
+            let h = if age <= 1 { 2 } else { 1 };
+            c.rect(u, v, 1, h, col);
+        }
+    } else {
+        for i in 0..4 {
+            let phase = (f as i32 + i * 2) % 6;
+            let u = 26 + i * 4 + fleck(i, f as i32, 3) - 1;
+            let v = 19 - phase * 2;
+            c.dot(u, v, if phase < 2 { 0xff9a36 } else { 0xc84a2a });
         }
     }
 }

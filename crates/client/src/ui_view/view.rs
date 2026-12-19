@@ -762,6 +762,8 @@ pub fn build(
                 }
                 if let Some(m) = &modal {
                     modal_layer(frame, ctx, snap, m);
+                } else {
+                    hideout::top_feedback_pill(frame, ctx, snap);
                 }
                 // Toasts float above everything.
                 let toasts: Vec<_> = snap
@@ -829,6 +831,7 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
         if s.starts_with("screen.")
             || s.starts_with("modal.")
             || s.starts_with("toast.")
+            || *id == ui::ids::BTN_FEEDBACK_OPEN.id()
             || layout::QA_ONLY.contains(&s)
         {
             continue;

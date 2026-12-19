@@ -38,7 +38,7 @@ fn first_visits(layout: LayoutMode) -> Coverage {
             r#"[{"expect":{"modals":["modal.welcome"]}},
                    {"do":"type","id":"input.welcome.name","text":"Vesper"},
                    {"do":"click","id":"btn.welcome.enter"},
-                   {"expect":{"screen":"screen.title","modals":[],"absent":["btn.feedback.open"]}},
+                   {"expect":{"screen":"screen.title","modals":[],"node":"btn.feedback.open","enabled":true}},
                    {"do":"click","id":"station.hub.simulator"},
                    {"do":"click","id":"btn.hub.menu"},
                    {"expect":{"modals":["modal.hub_menu"],"node":"btn.feedback.open","enabled":true}},

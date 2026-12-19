@@ -82,7 +82,7 @@ export async function walk({ui,send,evaluate,mobile,sleep,click,press,center,syn
     await sleep(120);
   };
   assert.equal((await lab()).active_screen,'screen.title');
-  assert(!(await lab()).nodes['btn.feedback.open'],'Feedback must stay off the Lab floor');
+  assert((await lab()).nodes['btn.feedback.open']?.enabled,'Persistent top Feedback button must be enabled on the Lab floor');
   await hit('station.hub.simulator');
   await hit('btn.hub.menu');
   if(full)await capture('options');
