@@ -107,3 +107,19 @@ the DIR to bug reports; `DIR + turn` is a complete repro.
 | :--- | :--- | :--- | :--- | :--- | :--- |
 
 Paste `artificers-cli match summarize` output above the findings.
+
+## Strategy tooling (optional)
+
+To avoid passing/idling turns and to compare or share playtest scripts, use the strategy tooling:
+`scripts/playtest/strategy-ctl.mjs` (`run`, `browser`, `bench`, `list`, `init`) and the optional
+helpers in `scripts/playtest/strategy-kit.mjs`, with versioned sample strategies under
+`scripts/playtest/strategies/`. Example:
+
+```sh
+node scripts/playtest/strategy-ctl.mjs run example-aimed --match target/playtest/m1 --seat 1 --fallback
+node scripts/playtest/strategy-ctl.mjs bench --strategy a=example-aimed --strategy b=example-defensive \
+  --maps drowned_apothecary,gallows_bridges --seeds 1,7 --vs bot:tactical
+```
+
+See `docs/playtest/strategy-tooling.md` for the module contract, retry/fallback behaviour,
+browser-seat adapter and bench outputs (`target/playtest/` is git-ignored scratch).
