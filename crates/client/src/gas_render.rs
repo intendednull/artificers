@@ -78,6 +78,7 @@ pub struct GasFeed {
     pub dirty: bool,
     pub dens_bytes: Vec<u8>,
     pub vel_bytes: Vec<u8>,
+    pub last_uploaded_tick: Option<u32>,
     pub last_logged_tick: u32,
 }
 
@@ -207,8 +208,12 @@ fn sync_gas_overlay(
 
     let Some(snap) = snap else {
         feed.active = false;
+        feed.last_uploaded_tick = None;
         return;
     };
+    if feed.active && feed.last_uploaded_tick == Some(snap.tick) {
+        return;
+    }
 
     let t0 = Instant::now();
     let n = usize::from(snap.w) * usize::from(snap.h);
@@ -233,6 +238,7 @@ fn sync_gas_overlay(
     let pack_us = t0.elapsed().as_nanos() as f64 / 1000.0;
     feed.active = true;
     feed.dirty = true;
+    feed.last_uploaded_tick = Some(snap.tick);
 
     if cfg.gas_demo && snap.tick != feed.last_logged_tick && snap.tick % 30 == 0 {
         let sum_m: u64 = snap.miasma.iter().map(|&v| u64::from(v)).sum();

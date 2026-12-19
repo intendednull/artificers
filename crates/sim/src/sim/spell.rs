@@ -1950,6 +1950,7 @@ impl Sim {
             && (b.stage > 0 || (terrain && self.clear_of_owner(b.owner, x, y, TRAIL_GRACE_PX)))
         {
             self.spark_burst(x, y, key);
+            self.gas_on_spark(x, y, self.seat_byte(b.owner));
         }
         // Queue impact blast BEFORE queued terrain stamps so Boulder's knockback resolves before
         // its Fill disc is written (`terrain-flux-spec.md` §4.1).

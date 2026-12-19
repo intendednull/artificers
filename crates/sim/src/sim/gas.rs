@@ -6,17 +6,19 @@
 //!   12-bit densities (`0..=4096`), compact `i16`/`u16`/`u8` state (~46 KB while active).
 //! - Four distinct reactive gas species (`Miasma`, `Brine`, `Ether`, `Steam`) plus transient
 //!   `flame` combustion waves and `gust` wind tracers, each with its own buoyancy, diffusion,
-//!   decay, actor/projectile forces, and chain-reaction chemistry.
+//!   decay, actor/projectile forces, status effects, and chain-reaction chemistry.
 //! - Optional `Option<GasField>` on `State`: completely `None` when idle so non-gas turns
 //!   pay zero CPU, zero snapshot bytes, and zero hash cost.
 
 use serde::{Deserialize, Serialize};
 
-use crate::cell::{Cell, Phase};
+use crate::cell::{Cell, CellFlags, Phase};
 use crate::fixed::FX_ONE;
-use crate::sim::actors::NO_SEAT;
-use crate::sim::ca::MatInfo;
-use crate::tables::GasSpecies;
+use crate::sim::actors::{NO_SEAT, clamp_speed, seat};
+use crate::sim::ca::{MatInfo, cell_rng, tick_key};
+use crate::sim::{MAX_SEATS, Sim, status};
+use crate::tables::{GasSpecies, StatusKind};
+use crate::{ARTIFICER_H, DamageCause, DamageKind, MatId, STATUS_KINDS, SeatId, SimEvent};
 
 /// Coarse fluid grid dimensions (`1/8` of `512×288`).
 pub const GAS_W: u16 = 64;
@@ -36,11 +38,14 @@ const VORT_EPS: i32 = 42;
 /// Minimum peak density/velocity before the field goes back to sleep (`None`).
 const SLEEP_DENS: u16 = 10;
 const SLEEP_VEL: i32 = 4;
+/// Deterministic obstacle-mask refresh cadence (ticks) while gas is active (Opus S3).
+const MASK_RESYNC_TICKS: u32 = 8;
 /// Per-tick cap on CA ignitions / snow flakes spawned by gas reactions (bounded work).
 const MAX_CA_IGNITES_PER_TICK: usize = 16;
 const MAX_SNOW_SPAWNS_PER_TICK: usize = 24;
 /// Maximum cells visited during a single `Brine` lightning conductance wave.
 const BRINE_ARC_FLOOD_CAP: usize = 256;
+const SALT_GAS: u64 = 0x4741_535F_4649_454C;
 
 /// Read-only snapshot exposed to the client renderer (decoupled presentation layer).
 #[derive(Clone, Debug)]
@@ -78,8 +83,16 @@ pub struct GasField {
     pub(super) steam: Vec<u16>,
     pub(super) flame: Vec<u16>,
     pub(super) gust: Vec<u16>,
-    /// Seat id (`0..=5`) responsible for the dominant gas in each cell, or `NO_SEAT` (255).
+    /// Seat id (`0..MAX_SEATS`) responsible for the dominant gas in each cell, or `NO_SEAT` (255).
     pub(super) owner: Vec<u8>,
+
+    // Derived per-cell thermal / flammability markers refreshed inside `sync_mask` (Opus S4).
+    #[serde(skip)]
+    hot: Vec<u8>,
+    #[serde(skip)]
+    flam_x: Vec<u16>,
+    #[serde(skip)]
+    flam_y: Vec<u16>,
 
     // Reusable scratch buffers (never serialized or hashed).
     #[serde(skip)]
@@ -146,6 +159,9 @@ impl GasField {
             flame: vec![0; GAS_N],
             gust: vec![0; GAS_N],
             owner: vec![NO_SEAT; GAS_N],
+            hot: vec![0; GAS_N],
+            flam_x: vec![u16::MAX; GAS_N],
+            flam_y: vec![u16::MAX; GAS_N],
             vx_tmp: vec![0; GAS_N],
             vy_tmp: vec![0; GAS_N],
             div: vec![0; GAS_N],
@@ -166,6 +182,11 @@ impl GasField {
             self.d_tmp = vec![0; GAS_N];
             self.d2_tmp = vec![0; GAS_N];
             self.o_tmp = vec![NO_SEAT; GAS_N];
+        }
+        if self.hot.len() != GAS_N {
+            self.hot = vec![0; GAS_N];
+            self.flam_x = vec![u16::MAX; GAS_N];
+            self.flam_y = vec![u16::MAX; GAS_N];
         }
     }
 
@@ -196,6 +217,19 @@ impl GasField {
         (wx, wy)
     }
 
+    /// Converts a radius in world pixels to coarse gas cells, invariant across S/M/L maps (Opus S5).
+    #[inline]
+    pub fn world_radius_to_gas(rad_px: i32, world_w: u16, world_h: u16) -> i32 {
+        let cell_px = (i32::from(world_w).max(i32::from(world_h)) / i32::from(GAS_W)).max(1);
+        (rad_px + cell_px / 2) / cell_px
+    }
+
+    /// Scales a reference-512px coarse radius to match the current world width (Opus S5).
+    #[inline]
+    pub fn scale_ref_radius(ref_rad_g: i32, world_w: u16) -> i32 {
+        ((ref_rad_g * 512) / i32::from(world_w.max(1))).clamp(1, 8)
+    }
+
     #[inline]
     fn clamp_vel(v: i32) -> i16 {
         v.clamp(-MAX_VEL, MAX_VEL) as i16
@@ -206,10 +240,18 @@ impl GasField {
         d.clamp(0, i32::from(GAS_DENS_MAX)) as u16
     }
 
-    /// Rebuilds the `64×36` obstacle mask from the full world grid.
-    /// `Solid`, `Powder`, and `Liquid` block gas so fumes wrap cleanly around pillars and skim
-    /// across pools without sinking underwater.
-    pub fn sync_mask(&mut self, cells: &[Cell], world_w: u16, world_h: u16, infos: &[MatInfo]) {
+    /// Rebuilds the `64×36` obstacle mask AND records `hot` (Fire/Lava/BURNING) and one
+    /// `flammable` pixel per cell from the real world grid (Opus S3/S4).
+    pub fn sync_mask(
+        &mut self,
+        cells: &[Cell],
+        world_w: u16,
+        world_h: u16,
+        infos: &[MatInfo],
+        burning_as: MatId,
+        lava_mat: MatId,
+    ) {
+        self.ensure_scratch();
         let gw = usize::from(GAS_W);
         let gh = usize::from(GAS_H);
         let ww = usize::from(world_w.max(1));
@@ -222,6 +264,9 @@ impl GasField {
                 let x1 = ((gx + 1) * ww / gw).max(x0 + 1).min(ww);
                 let mut total = 0u32;
                 let mut blocked = 0u32;
+                let mut is_hot = 0u8;
+                let mut fx = u16::MAX;
+                let mut fy = u16::MAX;
                 let sy = ((y1 - y0) / 3).max(1);
                 let sx = ((x1 - x0) / 3).max(1);
                 let mut y = y0;
@@ -230,12 +275,23 @@ impl GasField {
                     let mut x = x0;
                     while x < x1 {
                         total += 1;
-                        let m = cells[row + x].mat.0;
-                        if m != 0
-                            && let Some(info) = infos.get(usize::from(m))
-                            && matches!(info.phase, Phase::Solid | Phase::Powder | Phase::Liquid)
+                        let cell = cells[row + x];
+                        let m = cell.mat;
+                        if m != MatId::AIR
+                            && let Some(info) = infos.get(usize::from(m.0))
                         {
-                            blocked += 1;
+                            if matches!(info.phase, Phase::Solid | Phase::Powder | Phase::Liquid) {
+                                blocked += 1;
+                            }
+                            if m == burning_as
+                                || (lava_mat != MatId::AIR && m == lava_mat)
+                                || cell.flags.contains(CellFlags::BURNING)
+                            {
+                                is_hot = 1;
+                            } else if fx == u16::MAX && (info.explosive || info.burn.is_some()) {
+                                fx = x as u16;
+                                fy = y as u16;
+                            }
                         }
                         x += sx;
                     }
@@ -248,6 +304,9 @@ impl GasField {
                     || blocked * 2 >= total.max(1);
                 let i = Self::idx(gx, gy);
                 self.solid[i] = u8::from(is_wall);
+                self.hot[i] = is_hot;
+                self.flam_x[i] = fx;
+                self.flam_y[i] = fy;
                 if is_wall {
                     self.vx[i] = 0;
                     self.vy[i] = 0;
@@ -283,12 +342,22 @@ impl GasField {
     }
 
     /// Appends canonical compact little-endian state bytes to `out` for `Sim::state_hash()`.
+    /// Includes `press`, `solid`, `mask_dirty`, and `demo`/`demo_tick` (Opus B2).
     pub fn hash_into(&self, out: &mut Vec<u8>) {
+        out.push(u8::from(self.demo));
+        out.extend_from_slice(&self.demo_tick.to_le_bytes());
+        out.push(u8::from(self.mask_dirty));
+        out.extend_from_slice(&self.last_world_w.to_le_bytes());
+        out.extend_from_slice(&self.last_world_h.to_le_bytes());
+        out.extend_from_slice(&self.solid);
         for &v in &self.vx {
             out.extend_from_slice(&v.to_le_bytes());
         }
         for &v in &self.vy {
             out.extend_from_slice(&v.to_le_bytes());
+        }
+        for &p in &self.press {
+            out.extend_from_slice(&p.to_le_bytes());
         }
         for &d in &self.miasma {
             out.extend_from_slice(&d.to_le_bytes());
@@ -312,6 +381,7 @@ impl GasField {
     }
 
     /// Injects a cloud of `species` centered at `(wx, wy)` with coarse radius `rad_g` (`1..=8`).
+    #[allow(clippy::too_many_arguments)]
     pub fn emit_species(
         &mut self,
         species: GasSpecies,
@@ -328,6 +398,11 @@ impl GasField {
         let r2 = r * r;
         let gw = i32::from(GAS_W);
         let gh = i32::from(GAS_H);
+        let seat_by = if usize::from(by) < MAX_SEATS {
+            by
+        } else {
+            NO_SEAT
+        };
         for dy in -r..=r {
             let gy = cy + dy;
             if gy <= 0 || gy >= gh - 1 {
@@ -347,6 +422,7 @@ impl GasField {
                     continue;
                 }
                 let fall = (r2 + 1 - d2) * i32::from(amount) / (r2 + 1);
+                let prev_dom = self.dominant_density(i);
                 let target = match species {
                     GasSpecies::Miasma => &mut self.miasma[i],
                     GasSpecies::Brine => &mut self.brine[i],
@@ -354,26 +430,21 @@ impl GasField {
                     GasSpecies::Steam => &mut self.steam[i],
                 };
                 *target = Self::clamp_dens(i32::from(*target) + fall);
-                if by != NO_SEAT {
-                    self.owner[i] = by;
+                if seat_by != NO_SEAT && fall >= prev_dom / 2 {
+                    self.owner[i] = seat_by;
                 }
-                // Give each species its signature initial kick!
                 match species {
                     GasSpecies::Miasma => {
-                        // Gentle outward creep.
                         self.vx[i] = Self::clamp_vel(i32::from(self.vx[i]) + dx * 36);
                         self.vy[i] = Self::clamp_vel(i32::from(self.vy[i]) + dy * 28);
                     }
                     GasSpecies::Brine => {
-                        // Heavy downward flop into craters/trenches.
                         self.vy[i] = Self::clamp_vel(i32::from(self.vy[i]) + 110);
                     }
                     GasSpecies::Ether => {
-                        // Buoyant upward lift burst.
                         self.vy[i] = Self::clamp_vel(i32::from(self.vy[i]) - 130);
                     }
                     GasSpecies::Steam => {
-                        // Pressurized radial expansion puff.
                         let dist = isqrt(d2.max(1) * 256).max(16);
                         self.vx[i] = Self::clamp_vel(i32::from(self.vx[i]) + dx * 256 * 260 / dist);
                         self.vy[i] =
@@ -384,7 +455,19 @@ impl GasField {
         }
     }
 
+    #[inline]
+    fn dominant_density(&self, i: usize) -> i32 {
+        i32::from(
+            self.miasma[i]
+                .max(self.brine[i])
+                .max(self.ether[i])
+                .max(self.steam[i])
+                .max(self.flame[i]),
+        )
+    }
+
     /// Injects a directional jet (e.g. `Gust Wave`) into the gas field.
+    #[allow(clippy::too_many_arguments)]
     pub fn inject_jet(
         &mut self,
         wx: i32,
@@ -438,7 +521,10 @@ impl GasField {
         }
     }
 
-    /// Injects a radial wind/pressure burst (explosions or `tempest_burst`).
+    /// Injects a radial wind/pressure burst. When `convert_only` is true (ordinary explosions,
+    /// Opus S2), flame/steam are ONLY produced by igniting existing `miasma`/`ether` or boiling
+    /// existing `brine`, never conjured out of thin air on unrelated explosions across the map.
+    #[allow(clippy::too_many_arguments)]
     pub fn inject_radial(
         &mut self,
         wx: i32,
@@ -451,12 +537,18 @@ impl GasField {
         steam_amt: u16,
         gust_amt: u16,
         by: u8,
+        convert_only: bool,
     ) {
         let (cx, cy) = Self::world_to_gas(wx, wy, world_w, world_h);
         let gw = i32::from(GAS_W);
         let gh = i32::from(GAS_H);
         let r = rad_g.clamp(1, 10);
         let r2 = r * r;
+        let seat_by = if usize::from(by) < MAX_SEATS {
+            by
+        } else {
+            NO_SEAT
+        };
         for dy in -r..=r {
             let gy = cy + dy;
             if gy <= 0 || gy >= gh - 1 {
@@ -482,44 +574,51 @@ impl GasField {
                     self.vx[i] = Self::clamp_vel(i32::from(self.vx[i]) + dx * 256 * push / dist);
                     self.vy[i] = Self::clamp_vel(i32::from(self.vy[i]) + dy * 256 * push / dist);
                 }
+                let mut reacted = false;
                 if flame_amt > 0 && d2 <= (r * r / 2).max(1) {
-                    let add = i32::from(flame_amt) * fall / 256;
-                    self.flame[i] = Self::clamp_dens(i32::from(self.flame[i]) + add);
-                    // Also ignite any overlapping volatile miasma/ether or flash-boil brine!
-                    if self.miasma[i] > 180 {
+                    if !convert_only {
+                        let add = i32::from(flame_amt) * fall / 256;
+                        self.flame[i] = Self::clamp_dens(i32::from(self.flame[i]) + add);
+                        reacted = true;
+                    }
+                    // Ignite overlapping fuel or flash-boil Brine!
+                    if self.miasma[i] > 140 {
                         let m = i32::from(self.miasma[i]);
                         self.miasma[i] = 0;
-                        self.flame[i] = Self::clamp_dens(i32::from(self.flame[i]) + m);
+                        self.flame[i] = Self::clamp_dens(i32::from(self.flame[i]) + m + 420);
+                        reacted = true;
                     }
-                    if self.ether[i] > 220 {
+                    if self.ether[i] > 180 {
                         let e = i32::from(self.ether[i]);
                         self.ether[i] = 0;
-                        self.flame[i] = Self::clamp_dens(i32::from(self.flame[i]) + e);
-                        // Overhead ceiling blast pushes downward!
-                        self.vy[i] = Self::clamp_vel(i32::from(self.vy[i]) + 280);
+                        self.flame[i] = Self::clamp_dens(i32::from(self.flame[i]) + e + 320);
+                        self.vy[i] = Self::clamp_vel(i32::from(self.vy[i]) + 300);
+                        reacted = true;
                     }
                     if self.brine[i] > 240 {
                         let b = i32::from(self.brine[i]) / 2;
                         self.brine[i] = Self::clamp_dens(i32::from(self.brine[i]) - b);
-                        self.steam[i] = Self::clamp_dens(i32::from(self.steam[i]) + b + 400);
+                        self.steam[i] = Self::clamp_dens(i32::from(self.steam[i]) + b + 480);
+                        reacted = true;
                     }
                 }
-                if steam_amt > 0 {
+                if steam_amt > 0 && !convert_only {
                     let add = i32::from(steam_amt) * fall / 256;
                     self.steam[i] = Self::clamp_dens(i32::from(self.steam[i]) + add);
+                    reacted = true;
                 }
                 if gust_amt > 0 {
                     let add = i32::from(gust_amt) * fall / 256;
                     self.gust[i] = Self::clamp_dens(i32::from(self.gust[i]) + add);
                 }
-                if by != NO_SEAT && (flame_amt > 0 || steam_amt > 0) {
-                    self.owner[i] = by;
+                if reacted && seat_by != NO_SEAT {
+                    self.owner[i] = seat_by;
                 }
             }
         }
     }
 
-    /// Freezes buoyant `Ether` near `(wx, wy)` and returns world positions to seed `Snow`.
+    /// Freezes buoyant `Ether` / `Steam` near `(wx, wy)` and returns world positions to seed `Snow`.
     pub fn cryo_condense(
         &mut self,
         wx: i32,
@@ -564,7 +663,6 @@ impl GasField {
     }
 
     /// Floods electricity through connected `Brine` cells starting near `(wx, wy)`.
-    /// Returns world coordinates of electrified brine cells (bounded by `BRINE_ARC_FLOOD_CAP`).
     pub fn arc_electrify_brine(
         &mut self,
         wx: i32,
@@ -606,7 +704,6 @@ impl GasField {
             }
             let i = Self::idx(gx, gy);
             let owner = self.owner[i];
-            // Electrifying brine flashes a bright gust/steam surge and weakens density slightly.
             self.gust[i] = Self::clamp_dens(i32::from(self.gust[i]) + 2200);
             self.brine[i] = self.brine[i].saturating_sub(280);
             let (px, py) = Self::gas_to_world(gx, gy, world_w, world_h);
@@ -634,11 +731,7 @@ impl GasField {
         hits
     }
 
-    /// Optional four-species showcase loop for `--gas-demo` on `drowned_apothecary`:
-    /// - Left basin: heavy `Brine` sinking and pooling above the water.
-    /// - Upper arches: buoyant `Ether` floating up under the ceiling rafters.
-    /// - Right->left: creeping `Miasma` split by `Gust` and sparked into an ignition wave.
-    /// - Periodic `Steam` puff from the central pedestal.
+    /// Four-species showcase loop for `--gas-demo` (local preview only; rejected in `restore`).
     fn step_demo(&mut self, world_w: u16, world_h: u16) {
         if !self.demo {
             return;
@@ -646,7 +739,6 @@ impl GasField {
         let t = self.demo_tick % 240;
         self.demo_tick = self.demo_tick.wrapping_add(1);
         if t < 65 {
-            // Sinking Brine mist pouring into the left canal pocket.
             self.emit_species(
                 GasSpecies::Brine,
                 148,
@@ -654,10 +746,9 @@ impl GasField {
                 world_w,
                 world_h,
                 2,
-                1100,
+                1250,
                 NO_SEAT,
             );
-            // Buoyant Ether plume rising toward the upper ceiling arch.
             self.emit_species(
                 GasSpecies::Ether,
                 256,
@@ -665,10 +756,9 @@ impl GasField {
                 world_w,
                 world_h,
                 2,
-                1050,
+                1300,
                 NO_SEAT,
             );
-            // Creeping Grave Miasma injected from the right ledge.
             self.emit_species(
                 GasSpecies::Miasma,
                 378,
@@ -676,12 +766,12 @@ impl GasField {
                 world_w,
                 world_h,
                 3,
-                1200,
+                1450,
                 NO_SEAT,
             );
         }
         if (24..110).contains(&t) {
-            self.inject_jet(120, 120, world_w, world_h, 16384, -400, 10, 3, 460, 1900);
+            self.inject_jet(120, 120, world_w, world_h, 16384, -400, 10, 3, 440, 1800);
         }
         if (92..108).contains(&t) {
             self.emit_species(
@@ -696,14 +786,16 @@ impl GasField {
             );
         }
         if (114..126).contains(&t) {
-            // Spark ignites both the creeping Miasma and overhead Ether!
-            self.inject_radial(320, 128, world_w, world_h, 3, 520, 3800, 0, 1100, NO_SEAT);
-            self.inject_radial(256, 56, world_w, world_h, 2, 340, 2600, 0, 800, NO_SEAT);
+            self.inject_radial(
+                320, 128, world_w, world_h, 3, 520, 3800, 0, 1100, NO_SEAT, false,
+            );
+            self.inject_radial(
+                256, 56, world_w, world_h, 2, 340, 2600, 0, 800, NO_SEAT, false,
+            );
         }
     }
 
-    /// Advances one deterministic integer fluid tick. Returns `(still_active, ignite_world_pts)`
-    /// where `ignite_world_pts` are hot `flame` sample cells to ignite CA terrain (`Wood`/`Oil`/`Gunpowder`).
+    /// Advances one deterministic, mirror-symmetric integer fluid tick (Opus B1, S4, S7).
     pub fn step(&mut self, world_w: u16, world_h: u16) -> (bool, Vec<(i32, i32)>) {
         self.ensure_scratch();
         self.step_demo(world_w, world_h);
@@ -711,7 +803,12 @@ impl GasField {
         let gw = usize::from(GAS_W);
         let gh = usize::from(GAS_H);
 
-        // 1. Species-specific buoyancy, viscous drag, and volatile combustion / flash-boil reactions!
+        // Snapshot flame + clear neighbour velocity impulse accumulators so pass 1 is
+        // completely free of raster-order directional bias (Opus B1).
+        self.d2_tmp.copy_from_slice(&self.flame);
+        self.vx_tmp.fill(0);
+        self.vy_tmp.fill(0);
+
         let mut ignites = Vec::new();
         for gy in 1..gh - 1 {
             for gx in 1..gw - 1 {
@@ -723,46 +820,74 @@ impl GasField {
                 let b = i32::from(self.brine[i]);
                 let e = i32::from(self.ether[i]);
                 let s = i32::from(self.steam[i]);
-                let f = i32::from(self.flame[i]);
+                let f = i32::from(self.d2_tmp[i]);
 
-                // Gentle drag (keeps gas energetic without runaway).
+                // Hot CA cells (Fire, Lava, BURNING) ignite overlapping gas (Opus S4).
+                if self.hot[i] != 0 {
+                    if m > 140 {
+                        let burn = (m * 3 / 4).max(160);
+                        self.miasma[i] = Self::clamp_dens(i32::from(self.miasma[i]) - burn);
+                        self.flame[i] = Self::clamp_dens(i32::from(self.flame[i]) + burn + 420);
+                    }
+                    if e > 180 {
+                        let burn = (e * 2 / 3).max(180);
+                        self.ether[i] = Self::clamp_dens(i32::from(self.ether[i]) - burn);
+                        self.flame[i] = Self::clamp_dens(i32::from(self.flame[i]) + burn + 300);
+                        self.vy_tmp[i] = Self::clamp_vel(i32::from(self.vy_tmp[i]) + 280);
+                    }
+                    if b > 240 {
+                        let boil = (b / 2).max(180);
+                        self.brine[i] = Self::clamp_dens(i32::from(self.brine[i]) - boil);
+                        self.steam[i] = Self::clamp_dens(i32::from(self.steam[i]) + boil + 380);
+                    }
+                }
+
+                // Gentle drag + distinct species buoyancy.
                 let vx = i32::from(self.vx[i]) * 246 / 256;
                 let mut vy = i32::from(self.vy[i]) * 246 / 256;
+                vy += (m * 18 + b * 96 - e * 110 - s * 42 - f * 155) / i32::from(GAS_DENS_MAX);
+                self.vx[i] = Self::clamp_vel(vx);
+                self.vy[i] = Self::clamp_vel(vy);
 
-                // Distinct gravity/buoyancy personality per species!
-                let buoyancy_vy =
-                    (m * 18 + b * 96 - e * 110 - s * 42 - f * 155) / i32::from(GAS_DENS_MAX);
-                vy += buoyancy_vy;
-
-                // Miasma & Steam slowly push outward into neighboring open cells (expansion!).
+                // Symmetric radial expansion push accumulated in vx_tmp/vy_tmp.
                 if m > 300 || s > 400 {
-                    let expand_m = m / 22;
-                    let expand_s = s / 10;
-                    let push = expand_m + expand_s;
+                    let push = m / 22 + s / 10;
                     if push > 0 {
                         if self.solid[i - 1] == 0 {
-                            self.vx[i - 1] = Self::clamp_vel(i32::from(self.vx[i - 1]) - push);
+                            self.vx_tmp[i - 1] =
+                                Self::clamp_vel(i32::from(self.vx_tmp[i - 1]) - push);
                         }
                         if self.solid[i + 1] == 0 {
-                            self.vx[i + 1] = Self::clamp_vel(i32::from(self.vx[i + 1]) + push);
+                            self.vx_tmp[i + 1] =
+                                Self::clamp_vel(i32::from(self.vx_tmp[i + 1]) + push);
                         }
                         if self.solid[i - gw] == 0 {
-                            self.vy[i - gw] = Self::clamp_vel(i32::from(self.vy[i - gw]) - push);
+                            self.vy_tmp[i - gw] =
+                                Self::clamp_vel(i32::from(self.vy_tmp[i - gw]) - push);
                         }
                         if self.solid[i + gw] == 0 {
-                            self.vy[i + gw] = Self::clamp_vel(i32::from(self.vy[i + gw]) + push);
+                            self.vy_tmp[i + gw] =
+                                Self::clamp_vel(i32::from(self.vy_tmp[i + gw]) + push);
                         }
                     }
                 }
 
-                // Propagating combustion & cross-species reactions!
+                // Propagating combustion & cross-species reactions (strictly reads snapshot `f`!).
                 if f > 280 {
-                    if ignites.len() < MAX_CA_IGNITES_PER_TICK && f > 1600 && ((gx + gy) & 1) == 0 {
-                        let (wx, wy) = Self::gas_to_world(gx, gy, world_w, world_h);
-                        ignites.push((wx, wy));
+                    // Use the recorded flammable pixel inside this cell (Opus S4).
+                    if ignites.len() < MAX_CA_IGNITES_PER_TICK
+                        && f > 1400
+                        && self.flam_x[i] != u16::MAX
+                    {
+                        ignites.push((i32::from(self.flam_x[i]), i32::from(self.flam_y[i])));
                     }
-                    // Ignite adjacent Miasma -> shape-following explosion wave!
-                    for ni in [i - 1, i + 1, i - gw, i + gw] {
+                    let src_owner = self.owner[i];
+                    for (ni, dx, dy) in [
+                        (i - 1, -1i32, 0i32),
+                        (i + 1, 1, 0),
+                        (i - gw, 0, -1),
+                        (i + gw, 0, 1),
+                    ] {
                         if self.solid[ni] != 0 {
                             continue;
                         }
@@ -771,35 +896,46 @@ impl GasField {
                             self.miasma[ni] = Self::clamp_dens(i32::from(self.miasma[ni]) - burn);
                             self.flame[ni] =
                                 Self::clamp_dens(i32::from(self.flame[ni]) + burn + 420);
-                            let dx = (ni % gw) as i32 - gx as i32;
-                            let dy = (ni / gw) as i32 - gy as i32;
-                            self.vx[ni] = Self::clamp_vel(i32::from(self.vx[ni]) + dx * 220);
-                            self.vy[ni] = Self::clamp_vel(i32::from(self.vy[ni]) + dy * 220 - 80);
+                            self.vx_tmp[ni] =
+                                Self::clamp_vel(i32::from(self.vx_tmp[ni]) + dx * 220);
+                            self.vy_tmp[ni] =
+                                Self::clamp_vel(i32::from(self.vy_tmp[ni]) + dy * 220 - 80);
+                            if src_owner != NO_SEAT {
+                                self.owner[ni] = src_owner;
+                            }
                         } else if self.ether[ni] > 180 {
-                            // Ether overhead blast pushes sharply DOWNWARD!
                             let burn = (i32::from(self.ether[ni]) * 2 / 3).max(180);
                             self.ether[ni] = Self::clamp_dens(i32::from(self.ether[ni]) - burn);
                             self.flame[ni] =
                                 Self::clamp_dens(i32::from(self.flame[ni]) + burn + 300);
-                            self.vy[ni] = Self::clamp_vel(i32::from(self.vy[ni]) + 340);
+                            self.vy_tmp[ni] = Self::clamp_vel(i32::from(self.vy_tmp[ni]) + 340);
+                            if src_owner != NO_SEAT {
+                                self.owner[ni] = src_owner;
+                            }
                         } else if self.brine[ni] > 280 {
-                            // Brine flash-boils into rising pressurized Steam!
                             let boil = (i32::from(self.brine[ni]) / 2).max(180);
                             self.brine[ni] = Self::clamp_dens(i32::from(self.brine[ni]) - boil);
                             self.steam[ni] =
                                 Self::clamp_dens(i32::from(self.steam[ni]) + boil + 380);
                             self.flame[i] = Self::clamp_dens(i32::from(self.flame[i]) - 220);
-                            self.vy[ni] = Self::clamp_vel(i32::from(self.vy[ni]) - 150);
+                            self.vy_tmp[ni] = Self::clamp_vel(i32::from(self.vy_tmp[ni]) - 150);
+                            if src_owner != NO_SEAT {
+                                self.owner[ni] = src_owner;
+                            }
                         }
                     }
                 }
-
-                self.vx[i] = Self::clamp_vel(vx);
-                self.vy[i] = Self::clamp_vel(vy);
+            }
+        }
+        // Apply accumulated symmetric impulses.
+        for i in 0..GAS_N {
+            if self.solid[i] == 0 {
+                self.vx[i] = Self::clamp_vel(i32::from(self.vx[i]) + i32::from(self.vx_tmp[i]));
+                self.vy[i] = Self::clamp_vel(i32::from(self.vy[i]) + i32::from(self.vy_tmp[i]));
             }
         }
 
-        // 2. Vorticity confinement (keeps pillar curls lush & alive).
+        // 2. Vorticity confinement.
         for gy in 1..gh - 1 {
             for gx in 1..gw - 1 {
                 let i = Self::idx(gx, gy);
@@ -833,17 +969,15 @@ impl GasField {
             }
         }
 
-        // 3. Incompressible projection (4 Red-Black Gauss-Seidel iters, branchless interior).
+        // 3. Projection + velocity advection + re-projection.
         self.project();
-
-        // 4. Semi-Lagrangian integer advection for velocity + all 6 density/tracer channels.
         self.advect_vel();
-        // Copy velocities to scratch? No, `vx_tmp`/`vy_tmp` now hold advected velocities; swap in!
         core::mem::swap(&mut self.vx, &mut self.vx_tmp);
         core::mem::swap(&mut self.vy, &mut self.vy_tmp);
         self.project();
 
-        // Each species gets its own diffusion & decay personality!
+        // 4. Advect owner ONCE from dominant species (Opus S7), then advect each species.
+        self.advect_owner_dominant();
         self.advect_scalar_miasma();
         self.advect_scalar_brine();
         self.advect_scalar_ether();
@@ -851,7 +985,7 @@ impl GasField {
         self.advect_scalar_flame();
         self.advect_scalar_gust();
 
-        // 5. Sleep check (keeps non-gas matches at 0 cost once clouds dissipate).
+        // 5. Sleep check.
         let mut max_d = 0u16;
         let mut max_v = 0i32;
         for i in 0..GAS_N {
@@ -1105,10 +1239,33 @@ impl GasField {
         }
     }
 
-    fn advect_scalar_miasma(&mut self) {
+    fn advect_owner_dominant(&mut self) {
         let gw = usize::from(GAS_W);
         let gh = usize::from(GAS_H);
         self.o_tmp.copy_from_slice(&self.owner);
+        for gy in 1..gh - 1 {
+            for gx in 1..gw - 1 {
+                let i = Self::idx(gx, gy);
+                if self.solid[i] != 0 {
+                    self.o_tmp[i] = NO_SEAT;
+                    continue;
+                }
+                let (x0, y0, _fx, _fy) = self.sample_back_cell(gx, gy);
+                let src = Self::idx(x0, y0);
+                if self.solid[src] == 0
+                    && self.owner[src] != NO_SEAT
+                    && self.dominant_density(src) > self.dominant_density(i)
+                {
+                    self.o_tmp[i] = self.owner[src];
+                }
+            }
+        }
+        core::mem::swap(&mut self.owner, &mut self.o_tmp);
+    }
+
+    fn advect_scalar_miasma(&mut self) {
+        let gw = usize::from(GAS_W);
+        let gh = usize::from(GAS_H);
         for gy in 1..gh - 1 {
             for gx in 1..gw - 1 {
                 let i = Self::idx(gx, gy);
@@ -1119,7 +1276,6 @@ impl GasField {
                 let (x0, y0, fx, fy) = self.sample_back_cell(gx, gy);
                 let fb = i32::from(self.miasma[i]);
                 let adv = Self::bilerp_u16(&self.miasma, &self.solid, x0, y0, fx, fy, fb);
-                // Slow outward creep diffusion + very low decay so rooms stay ominous.
                 let lap = i32::from(self.miasma[i - 1])
                     + i32::from(self.miasma[i + 1])
                     + i32::from(self.miasma[i - gw])
@@ -1127,20 +1283,14 @@ impl GasField {
                     - 4 * fb;
                 let next = (adv + (lap >> 5)) * 254 / 256;
                 self.d_tmp[i] = Self::clamp_dens(next - 1);
-                let src = Self::idx(x0, y0);
-                if self.miasma[src] > 180 && self.owner[src] != NO_SEAT {
-                    self.o_tmp[i] = self.owner[src];
-                }
             }
         }
         core::mem::swap(&mut self.miasma, &mut self.d_tmp);
-        core::mem::swap(&mut self.owner, &mut self.o_tmp);
     }
 
     fn advect_scalar_brine(&mut self) {
         let gw = usize::from(GAS_W);
         let gh = usize::from(GAS_H);
-        self.o_tmp.copy_from_slice(&self.owner);
         for gy in 1..gh - 1 {
             for gx in 1..gw - 1 {
                 let i = Self::idx(gx, gy);
@@ -1151,23 +1301,16 @@ impl GasField {
                 let (x0, y0, fx, fy) = self.sample_back_cell(gx, gy);
                 let fb = i32::from(self.brine[i]);
                 let adv = Self::bilerp_u16(&self.brine, &self.solid, x0, y0, fx, fy, fb);
-                // High cohesion (no lateral blur) + ultra-slow decay so pits stay poisoned!
                 let next = adv * 255 / 256;
                 self.d_tmp[i] = Self::clamp_dens(next - 1);
-                let src = Self::idx(x0, y0);
-                if self.brine[src] > 200 && self.owner[src] != NO_SEAT {
-                    self.o_tmp[i] = self.owner[src];
-                }
             }
         }
         core::mem::swap(&mut self.brine, &mut self.d_tmp);
-        core::mem::swap(&mut self.owner, &mut self.o_tmp);
     }
 
     fn advect_scalar_ether(&mut self) {
         let gw = usize::from(GAS_W);
         let gh = usize::from(GAS_H);
-        self.o_tmp.copy_from_slice(&self.owner);
         for gy in 1..gh - 1 {
             for gx in 1..gw - 1 {
                 let i = Self::idx(gx, gy);
@@ -1185,14 +1328,9 @@ impl GasField {
                     - 4 * fb;
                 let next = (adv + (lap >> 6)) * 254 / 256;
                 self.d_tmp[i] = Self::clamp_dens(next - 2);
-                let src = Self::idx(x0, y0);
-                if self.ether[src] > 180 && self.owner[src] != NO_SEAT {
-                    self.o_tmp[i] = self.owner[src];
-                }
             }
         }
         core::mem::swap(&mut self.ether, &mut self.d_tmp);
-        core::mem::swap(&mut self.owner, &mut self.o_tmp);
     }
 
     fn advect_scalar_steam(&mut self) {
@@ -1208,7 +1346,6 @@ impl GasField {
                 let (x0, y0, fx, fy) = self.sample_back_cell(gx, gy);
                 let fb = i32::from(self.steam[i]);
                 let adv = Self::bilerp_u16(&self.steam, &self.solid, x0, y0, fx, fy, fb);
-                // Billowing expansion + faster dissipation than miasma/brine.
                 let lap = i32::from(self.steam[i - 1])
                     + i32::from(self.steam[i + 1])
                     + i32::from(self.steam[i - gw])
@@ -1303,21 +1440,13 @@ fn isqrt(n: i32) -> i32 {
 // -----------------------------------------------------------------------------
 // Sim integration helpers
 
-use crate::sim::Sim;
-use crate::sim::actors::{clamp_speed, seat};
-use crate::sim::ca::{cell_rng, tick_key};
-use crate::tables::StatusKind;
-use crate::{DamageCause, SeatId, SimEvent};
-
-const SALT_GAS: u64 = 0x4741_535F_4649_454C;
-
 impl Sim {
     /// Returns a read-only snapshot of the active gas fluid field, or `None` when idle.
     pub fn gas_snapshot(&self) -> Option<GasSnapshot> {
         self.state.gas.as_ref().map(|g| g.snapshot(self.state.tick))
     }
 
-    /// Enables or disables the four-species gas showcase loop (used by `--gas-demo`).
+    /// Enables or disables the four-species gas showcase loop (used by local `--gas-demo` only).
     pub fn set_gas_demo(&mut self, on: bool) {
         if on {
             let g = self.ensure_gas();
@@ -1325,25 +1454,37 @@ impl Sim {
             g.demo_tick = 0;
         } else if let Some(g) = self.state.gas.as_mut() {
             g.demo = false;
+            g.demo_tick = 0;
         }
+    }
+
+    fn lava_mat_id(&self) -> MatId {
+        self.tables
+            .materials
+            .iter()
+            .position(|m| m.name == "Lava")
+            .and_then(|i| u8::try_from(i).ok())
+            .map_or(MatId::AIR, MatId)
     }
 
     /// Lazily allocates `State::gas` and refreshes its obstacle mask if needed.
     pub(super) fn ensure_gas(&mut self) -> &mut GasField {
         let (w, h) = (self.state.w, self.state.h);
+        let burn = self.tables.flags.burning_as;
+        let lava = self.lava_mat_id();
         if self.state.gas.is_none() {
             let mut g = GasField::new();
-            g.sync_mask(&self.state.cells, w, h, self.mats.as_ref());
+            g.sync_mask(&self.state.cells, w, h, self.mats.as_ref(), burn, lava);
             self.state.gas = Some(g);
         }
         let g = self.state.gas.as_mut().expect("gas allocated above");
         if g.mask_dirty || g.last_world_w != w || g.last_world_h != h {
-            g.sync_mask(&self.state.cells, w, h, self.mats.as_ref());
+            g.sync_mask(&self.state.cells, w, h, self.mats.as_ref(), burn, lava);
         }
         g
     }
 
-    /// Flags the gas obstacle mask for refresh when terrain changes (only if gas is active).
+    /// Flags the gas obstacle mask for refresh in `step_gas` (only if gas is active).
     #[inline]
     pub(super) fn mark_gas_mask_dirty(&mut self) {
         if let Some(g) = self.state.gas.as_mut() {
@@ -1362,11 +1503,13 @@ impl Sim {
         by: u8,
     ) {
         let (w, h) = (self.state.w, self.state.h);
+        let scaled_r = GasField::scale_ref_radius(i32::from(rad_g), w);
         self.ensure_gas()
-            .emit_species(species, wx, wy, w, h, i32::from(rad_g), amount, by);
+            .emit_species(species, wx, wy, w, h, scaled_r, amount, by);
     }
 
     /// Injects a radial wind/pressure impulse into the gas field (e.g. `tempest_burst`).
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn gas_impulse_radial(
         &mut self,
         wx: i32,
@@ -1378,22 +1521,23 @@ impl Sim {
         by: u8,
     ) {
         let (w, h) = (self.state.w, self.state.h);
+        let scaled_r = GasField::scale_ref_radius(i32::from(rad_g), w);
         self.ensure_gas().inject_radial(
             wx,
             wy,
             w,
             h,
-            i32::from(rad_g),
+            scaled_r,
             i32::from(strength),
             0,
             steam_amt,
             gust_amt,
             by,
+            false,
         );
     }
 
-    /// Couples `Gust Wave` swift casts into the gas field (only wakes gas if already active
-    /// OR keeps wind live briefly so players can immediately feel wind interaction).
+    /// Couples `Gust Wave` swift casts into an active gas field.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn gas_gust_jet(
         &mut self,
@@ -1401,51 +1545,64 @@ impl Sim {
         wy: i32,
         dir_x_q14: i32,
         dir_y_q14: i32,
-        len_g: i32,
-        rad_g: i32,
+        len_px: i32,
+        rad_px: i32,
         strength: i32,
         gust_amt: u16,
     ) {
-        if self.state.gas.is_none() {
-            return;
-        }
         let (w, h) = (self.state.w, self.state.h);
-        self.ensure_gas().inject_jet(
+        let Some(g) = self.state.gas.as_mut() else {
+            return;
+        };
+        let len_g = GasField::world_radius_to_gas(len_px, w, h).clamp(3, 14);
+        let rad_g = GasField::world_radius_to_gas(rad_px, w, h).clamp(2, 6);
+        g.inject_jet(
             wx, wy, w, h, dir_x_q14, dir_y_q14, len_g, rad_g, strength, gust_amt,
         );
     }
 
-    /// Couples explosions into active gas clouds (pressure blast + flame ignition + steam burst).
+    /// Couples explosions into an active gas field WITHOUT forcing a synchronous full-grid
+    /// `sync_mask` inside `explode()` and WITHOUT spawning phantom flame/steam where there is no
+    /// fuel (Opus S2).
     pub(super) fn gas_on_explosion(&mut self, wx: i32, wy: i32, radius: u16, by: u8) {
-        if self.state.gas.is_none() {
-            return;
-        }
         let (w, h) = (self.state.w, self.state.h);
-        let rad_g = (i32::from(radius) / 5).clamp(2, 6);
+        let Some(g) = self.state.gas.as_mut() else {
+            return;
+        };
+        let rad_g = GasField::world_radius_to_gas(i32::from(radius) * 3 / 2, w, h).clamp(2, 6);
         let strength = (i32::from(radius) * 42).clamp(260, 760);
-        self.ensure_gas()
-            .inject_radial(wx, wy, w, h, rad_g, strength, 2400, 900, 1200, by);
+        g.inject_radial(wx, wy, w, h, rad_g, strength, 2400, 0, 1100, by, true);
+    }
+
+    /// Ignites overlapping volatile gas clouds from a `spark_burst` (Opus S4).
+    pub(super) fn gas_on_spark(&mut self, wx: i32, wy: i32, by: u8) {
+        let (w, h) = (self.state.w, self.state.h);
+        let Some(g) = self.state.gas.as_mut() else {
+            return;
+        };
+        let rad_g = GasField::world_radius_to_gas(16, w, h).clamp(1, 3);
+        g.inject_radial(wx, wy, w, h, rad_g, 240, 2200, 0, 400, by, true);
     }
 
     /// Condenses `Ether`/`Steam` into falling `Snow` CA flakes when hit by `Cryo`.
     pub(super) fn gas_on_cryo(&mut self, wx: i32, wy: i32, radius: i32) {
-        if self.state.gas.is_none() {
+        let (w, h) = (self.state.w, self.state.h);
+        let Some(g) = self.state.gas.as_mut() else {
             return;
-        }
+        };
+        let rad_g = GasField::world_radius_to_gas(radius, w, h).clamp(2, 5);
+        let pts = g.cryo_condense(wx, wy, w, h, rad_g);
         let snow_mat = self
             .tables
             .materials
             .iter()
             .position(|m| m.name == "Snow")
             .and_then(|i| u8::try_from(i).ok())
-            .map(crate::MatId);
-        let (w, h) = (self.state.w, self.state.h);
-        let rad_g = (radius / 8).clamp(2, 5);
-        let pts = self.ensure_gas().cryo_condense(wx, wy, w, h, rad_g);
+            .map(MatId);
         if let Some(snow) = snow_mat {
             let key = tick_key(self.state.seed, self.state.tick, SALT_GAS ^ 1);
             for (sx, sy) in pts {
-                if self.cell_mat(i32::from(sx), i32::from(sy)) == Some(crate::MatId::AIR) {
+                if self.cell_mat(i32::from(sx), i32::from(sy)) == Some(MatId::AIR) {
                     let c = self.new_cell(snow, cell_rng(key, sx, sy));
                     self.put(sx, sy, c);
                 }
@@ -1453,13 +1610,14 @@ impl Sim {
         }
     }
 
-    /// Discharges `lightning_arc` through any connected `Brine` pool, zapping Artificers inside.
+    /// Discharges `lightning_arc` through any connected `Brine` pool, zapping Artificers inside
+    /// (using hitbox `centre()` per Opus S1).
     pub(super) fn gas_on_arc(&mut self, wx: i32, wy: i32, caster: SeatId, out: &mut Vec<SimEvent>) {
-        if self.state.gas.is_none() {
-            return;
-        }
         let (w, h) = (self.state.w, self.state.h);
-        let hits = self.ensure_gas().arc_electrify_brine(wx, wy, w, h);
+        let Some(g) = self.state.gas.as_mut() else {
+            return;
+        };
+        let hits = g.arc_electrify_brine(wx, wy, w, h);
         if hits.is_empty() {
             return;
         }
@@ -1470,19 +1628,19 @@ impl Sim {
             .enumerate()
             .filter(|(_, a)| a.standing())
             .filter(|(_, a)| {
-                let (ax, ay) = a.px();
+                let c = a.centre();
                 hits.iter()
-                    .any(|&(hx, hy, _)| (hx - ax).abs() <= 14 && (hy - ay).abs() <= 16)
+                    .any(|&(hx, hy, _)| (hx - c.x).abs() <= 16 && (hy - c.y).abs() <= 18)
             })
             .map(|(i, _)| i)
             .collect();
         let t = self.tables.clone();
         for wi in shock_targets {
-            super::status::hurt(
+            status::hurt(
                 &t,
                 &mut self.state.artificers[wi],
                 10,
-                crate::DamageKind::Shock,
+                DamageKind::Shock,
                 DamageCause::Arc,
                 Some(caster),
                 out,
@@ -1490,90 +1648,114 @@ impl Sim {
         }
     }
 
-    /// Steps the gas field, applies buoyancy/wind forces to Artificers and bodies, deals
-    /// periodic species-specific hazard ticks, and ignites CA terrain from hot `flame` waves.
+    /// Steps the gas field, refreshes its obstacle mask deterministically, applies species forces
+    /// & statuses using head/centre/feet sampling, and ignites flammable CA cells (Opus S1, S3, S4, S6).
     pub(super) fn step_gas(&mut self, out: &mut Vec<SimEvent>) {
         if self.state.gas.is_none() {
             return;
         }
         let (w, h) = (self.state.w, self.state.h);
+        let tick = self.state.tick;
+        let burn_as = self.tables.flags.burning_as;
+        let lava = self.lava_mat_id();
         let (still_active, ignites) = {
             let g = self.state.gas.as_mut().expect("checked is_some");
-            if g.mask_dirty || g.last_world_w != w || g.last_world_h != h {
-                g.sync_mask(&self.state.cells, w, h, self.mats.as_ref());
+            if g.mask_dirty
+                || tick.is_multiple_of(MASK_RESYNC_TICKS)
+                || g.last_world_w != w
+                || g.last_world_h != h
+                || g.hot.len() != GAS_N
+            {
+                g.sync_mask(&self.state.cells, w, h, self.mats.as_ref(), burn_as, lava);
             }
             g.step(w, h)
         };
 
-        // Ignite flammable CA cells touched by a hot gas combustion wave.
-        if !ignites.is_empty() {
-            let fire = self.tables.flags.burning_as;
-            let key = tick_key(self.state.seed, self.state.tick, SALT_GAS ^ 2);
+        // Ignite flammable CA cells recorded by `sync_mask` inside hot gas waves.
+        if !ignites.is_empty() && burn_as != MatId::AIR {
+            let key = tick_key(self.state.seed, tick, SALT_GAS ^ 2);
             for (ix, iy) in ignites {
-                if fire == crate::MatId::AIR {
-                    break;
-                }
                 if let Some(m) = self.cell_mat(ix, iy)
-                    && m != crate::MatId::AIR
+                    && m != MatId::AIR
                 {
                     let info = self.info(m);
                     if info.explosive || info.burn.is_some() {
                         let rr = cell_rng(key, ix as u16, iy as u16);
-                        let c = self.new_cell(fire, rr);
+                        let c = self.new_cell(burn_as, rr);
                         self.put(ix as u16, iy as u16, c);
                     }
                 }
             }
         }
 
-        // Apply gas forces & periodic species hazard ticks to Artificers and projectiles.
-        let tick = self.state.tick;
-        let mut dmg_queue: Vec<(usize, u16, DamageCause, Option<SeatId>)> = Vec::new();
+        // Apply forces, statuses, and periodic hazards to Artificers & projectiles.
+        let t = self.tables.clone();
+        let mut dmg_queue: Vec<(usize, u16, DamageKind, DamageCause, Option<SeatId>)> = Vec::new();
+        let mut ignite_queue: Vec<usize> = Vec::new();
+        let mut brine_stain_queue: Vec<usize> = Vec::new();
         {
             let g = self.state.gas.as_ref().expect("checked is_some");
             for (wi, a) in self.state.artificers.iter_mut().enumerate() {
                 if !a.standing() {
                     continue;
                 }
-                let (ax, ay) = a.px();
-                let (vx, vy, _miasma, brine, ether, steam, flame, owner) =
-                    g.sample_world(ax, ay, w, h);
-                let by = seat(owner);
+                let (_px, py) = a.px();
+                let c = a.centre();
+                let feet_y = (py + i32::from(ARTIFICER_H) - 1).min(i32::from(h) - 1);
+                let (vx_c, vy_c, _, brine_c, ether_c, steam_c, flame_c, owner_c) =
+                    g.sample_world(c.x, c.y, w, h);
+                let (_, _, _, brine_f, _, _, flame_f, owner_f) = g.sample_world(c.x, feet_y, w, h);
+                let (_, _, _, _, ether_h, _, flame_h, owner_h) = g.sample_world(c.x, py, w, h);
+
+                let brine = brine_c.max(brine_f);
+                let ether = ether_c.max(ether_h);
+                let steam = steam_c;
+                let flame = flame_c.max(flame_f).max(flame_h);
+                let by = seat(if owner_c != NO_SEAT {
+                    owner_c
+                } else if owner_f != NO_SEAT {
+                    owner_f
+                } else {
+                    owner_h
+                });
+
                 // Ether provides buoyant upward lift!
                 if ether >= 900 {
                     let lift = (i32::from(ether) * 92 / i32::from(GAS_DENS_MAX)).max(24);
                     a.vy = clamp_speed(a.vy - lift);
                 }
-                // Steam violently shoves Artificers outward along velocity!
-                if steam >= 850 {
-                    let sx = i32::from(vx) / 3;
-                    let sy = i32::from(vy) / 3;
-                    a.vx = clamp_speed(a.vx + sx);
-                    a.vy = clamp_speed(a.vy + sy);
+                // Steam AND strong combustion waves shove Artificers outward (Rule 12!).
+                if steam >= 850 || flame >= 1400 {
+                    a.vx = clamp_speed(a.vx + i32::from(vx_c) / 3);
+                    a.vy = clamp_speed(a.vy + i32::from(vy_c) / 3);
                 }
-                // Periodic species hazards (fairly bounded & attributed).
-                if flame >= 1500 && tick.is_multiple_of(12) {
+                if flame >= 1400 && tick.is_multiple_of(12) {
+                    ignite_queue.push(wi);
                     dmg_queue.push((
                         wi,
-                        4,
+                        5,
+                        DamageKind::Burn,
                         DamageCause::Status {
                             stain: StatusKind::Burning as u8,
                         },
                         by,
                     ));
-                } else if brine >= 1200 && tick.is_multiple_of(20) {
+                } else if brine >= 1100 && tick.is_multiple_of(20) {
+                    brine_stain_queue.push(wi);
                     dmg_queue.push((
                         wi,
                         2,
+                        DamageKind::Choke,
                         DamageCause::Status {
                             stain: StatusKind::Choking as u8,
                         },
                         by,
                     ));
-                } else if steam >= 1900 && tick.is_multiple_of(24) {
+                } else if steam >= 1800 && tick.is_multiple_of(24) {
                     dmg_queue.push((
                         wi,
                         1,
+                        DamageKind::Burn,
                         DamageCause::Status {
                             stain: StatusKind::Burning as u8,
                         },
@@ -1597,15 +1779,17 @@ impl Sim {
                 }
             }
         }
-        let t = self.tables.clone();
-        for (wi, amt, cause, by) in dmg_queue {
-            let kind = match cause {
-                DamageCause::Status { stain } if stain == StatusKind::Choking as u8 => {
-                    crate::DamageKind::Choke
-                }
-                _ => crate::DamageKind::Burn,
-            };
-            super::status::hurt(
+        for wi in ignite_queue {
+            status::ignite(&t, &mut self.state.artificers[wi], out);
+        }
+        let mut brine_rates = [0u8; STATUS_KINDS];
+        brine_rates[StatusKind::Wet as usize] = 35;
+        brine_rates[StatusKind::Choking as usize] = 25;
+        for wi in brine_stain_queue {
+            status::stain(&t, &mut self.state.artificers[wi], &brine_rates, out);
+        }
+        for (wi, amt, kind, cause, by) in dmg_queue {
+            status::hurt(
                 &t,
                 &mut self.state.artificers[wi],
                 amt,
@@ -1622,8 +1806,11 @@ impl Sim {
     }
 }
 
-/// Validates an untrusted `GasField` inside a restored snapshot.
+/// Validates an untrusted `GasField` inside a restored snapshot (Opus B2).
 pub(super) fn validate_gas_field(g: &GasField) -> Result<(), crate::RestoreError> {
+    if g.demo || g.demo_tick != 0 {
+        return Err(crate::RestoreError::Malformed);
+    }
     let ok_len = g.solid.len() == GAS_N
         && g.vx.len() == GAS_N
         && g.vy.len() == GAS_N
@@ -1638,7 +1825,22 @@ pub(super) fn validate_gas_field(g: &GasField) -> Result<(), crate::RestoreError
     if !ok_len {
         return Err(crate::RestoreError::Malformed);
     }
+    let gw = usize::from(GAS_W);
+    let gh = usize::from(GAS_H);
+    for gx in 0..gw {
+        if g.solid[gx] != 1 || g.solid[(gh - 1) * gw + gx] != 1 {
+            return Err(crate::RestoreError::Malformed);
+        }
+    }
+    for gy in 0..gh {
+        if g.solid[gy * gw] != 1 || g.solid[gy * gw + gw - 1] != 1 {
+            return Err(crate::RestoreError::Malformed);
+        }
+    }
     if g.solid.iter().any(|&s| s > 1)
+        || g.owner
+            .iter()
+            .any(|&o| o != NO_SEAT && usize::from(o) >= MAX_SEATS)
         || g.vx.iter().any(|&v| i32::from(v).abs() > MAX_VEL)
         || g.vy.iter().any(|&v| i32::from(v).abs() > MAX_VEL)
         || g.press.iter().any(|&p| i32::from(p).abs() > MAX_PRESS)
@@ -1657,19 +1859,19 @@ pub(super) fn validate_gas_field(g: &GasField) -> Result<(), crate::RestoreError
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{MatchInit, Tables, TickInput};
+    use crate::{MatchInit, TickInput};
     use std::sync::Arc;
 
     fn test_sim() -> Sim {
-        let t = Arc::new(Tables::phase1_stub());
+        let t = Arc::new(crate::Tables::phase1_stub());
         let mut init = MatchInit::duel(7, &t);
         init.config.mode = crate::MatchMode::Sandbox;
         init.seats.truncate(1);
         init.level.w = 512;
         init.level.h = 288;
-        init.level.cells = vec![crate::MatId::AIR; 512 * 288];
+        init.level.cells = vec![MatId::AIR; 512 * 288];
         for x in 0..512 {
-            init.level.cells[280 * 512 + x] = crate::MatId(1);
+            init.level.cells[280 * 512 + x] = MatId(1);
         }
         Sim::new(t, &init).expect("sim")
     }
@@ -1700,13 +1902,43 @@ mod tests {
         let snap = sim.gas_snapshot().unwrap();
         let y1_b = centroid_y(&snap.brine);
         let y1_e = centroid_y(&snap.ether);
-        assert!(
-            y1_b > y0_b + 300,
-            "Brine must sink noticeably: {y0_b} -> {y1_b}"
+        assert!(y1_b > y0_b + 300, "Brine must sink: {y0_b} -> {y1_b}");
+        assert!(y1_e < y0_e - 300, "Ether must rise: {y0_e} -> {y1_e}");
+    }
+
+    #[test]
+    fn miasma_flame_wave_is_mirror_symmetric() {
+        // Opus B1 regression test: raster-order propagation previously flashed the entire right
+        // half in a single tick while burning left at 1 cell/tick.
+        let mut sim = test_sim();
+        let g = sim.ensure_gas();
+        let cy = 18usize;
+        for gx in 12..=52usize {
+            let i = GasField::idx(gx, cy);
+            g.miasma[i] = 2800;
+        }
+        let mid = GasField::idx(32, cy);
+        g.flame[mid] = 2500;
+        let mut out = Vec::new();
+        sim.tick(TickInput::default(), &mut out);
+        let snap = sim.gas_snapshot().unwrap();
+        let mut left_reach = 0usize;
+        let mut right_reach = 0usize;
+        for d in 1..=20usize {
+            if snap.flame[GasField::idx(32 - d, cy)] > 200 {
+                left_reach = d;
+            }
+            if snap.flame[GasField::idx(32 + d, cy)] > 200 {
+                right_reach = d;
+            }
+        }
+        assert_eq!(
+            left_reach, right_reach,
+            "flame wave must expand symmetrically (left={left_reach}, right={right_reach})"
         );
         assert!(
-            y1_e < y0_e - 300,
-            "Ether must rise noticeably: {y0_e} -> {y1_e}"
+            left_reach == 1,
+            "expected 1-cell wave front on tick 1, got {left_reach}"
         );
     }
 
@@ -1735,6 +1967,30 @@ mod tests {
     }
 
     #[test]
+    fn brine_pit_chokes_grounded_actor_at_feet() {
+        // Opus S1 regression test: a thin Brine layer at feet height must still choke the actor
+        // even when head/centre cell has zero Brine.
+        let mut sim = test_sim();
+        // Stand cleanly on the y=280 floor: ay=266 -> head/centre in gy=33, feet_y=279 in gy=34.
+        sim.state.artificers[0].y = 266 << 8;
+        let (ax, ay) = sim.state.artificers[0].px();
+        let feet_y = ay + i32::from(ARTIFICER_H) - 1;
+        let hp0 = sim.state.artificers[0].hp;
+        let (gx, gy) = GasField::world_to_gas(ax + 4, feet_y, 512, 288);
+        assert_eq!(gy, 34, "feet must sit in open bottom row just above border");
+        let g = sim.ensure_gas();
+        g.brine[GasField::idx(gx as usize, gy as usize)] = 2800;
+        let mut out = Vec::new();
+        // Force tick 20 so hazard tick fires cleanly.
+        sim.state.tick = 20;
+        sim.step_gas(&mut out);
+        assert!(
+            sim.state.artificers[0].hp < hp0,
+            "grounded actor with Brine at feet must take Choking damage"
+        );
+    }
+
+    #[test]
     fn brine_conducts_lightning_and_damages_artificer_in_pool() {
         let mut sim = test_sim();
         let (ax, ay) = sim.state.artificers[0].px();
@@ -1749,7 +2005,38 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_restore_round_trips_active_gas_and_rejects_corrupt_gas() {
+    fn spark_ignites_miasma_and_painted_wall_syncs_mask() {
+        let mut sim = test_sim();
+        sim.emit_gas(GasSpecies::Miasma, 200, 140, 3, 3400, 0);
+        sim.gas_on_spark(200, 140, 0);
+        assert!(
+            sim.gas_snapshot().unwrap().flame.iter().any(|&f| f > 0),
+            "spark must ignite Miasma"
+        );
+        // Paint a solid wall and step past MASK_RESYNC_TICKS (8).
+        for y in 120..160usize {
+            for x in 248..264usize {
+                sim.state.cells[y * 512 + x] = crate::Cell {
+                    mat: MatId(1),
+                    ..crate::Cell::AIR
+                };
+            }
+        }
+        let mut out = Vec::new();
+        for _ in 0..10 {
+            sim.tick(TickInput::default(), &mut out);
+        }
+        let g = sim.state.gas.as_ref().unwrap();
+        let (gx, gy) = GasField::world_to_gas(256, 140, 512, 288);
+        assert_eq!(
+            g.solid[GasField::idx(gx as usize, gy as usize)],
+            1,
+            "painted wall must block gas after deterministic mask resync"
+        );
+    }
+
+    #[test]
+    fn snapshot_restore_round_trips_and_rejects_hostile_gas() {
         let mut sim = test_sim();
         assert!(sim.gas_snapshot().is_none(), "idle sim has no gas field");
         sim.emit_gas(GasSpecies::Miasma, 256, 140, 3, 3000, 0);
@@ -1764,9 +2051,21 @@ mod tests {
             "active gas snapshot hash mismatch"
         );
 
-        // Reject hostile out-of-range density.
-        let mut bad = sim.state.gas.clone().unwrap();
-        bad.miasma[100] = GAS_DENS_MAX + 50;
-        assert!(validate_gas_field(&bad).is_err());
+        let base = sim.state.gas.clone().unwrap();
+        let mut bad_dens = base.clone();
+        bad_dens.miasma[100] = GAS_DENS_MAX + 50;
+        assert!(validate_gas_field(&bad_dens).is_err());
+
+        let mut bad_demo = base.clone();
+        bad_demo.demo = true;
+        assert!(validate_gas_field(&bad_demo).is_err());
+
+        let mut bad_owner = base.clone();
+        bad_owner.owner[100] = 200;
+        assert!(validate_gas_field(&bad_owner).is_err());
+
+        let mut bad_border = base;
+        bad_border.solid[5] = 0;
+        assert!(validate_gas_field(&bad_border).is_err());
     }
 }

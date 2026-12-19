@@ -1612,8 +1612,10 @@ impl Sim {
             },
             radius,
         });
-        self.mark_gas_mask_dirty();
+        // Couple into any active gas cloud without triggering a synchronous full-grid mask rebuild
+        // inside explode() (step_gas refreshes the mask on a deterministic cadence).
         self.gas_on_explosion(i32::from(x), i32::from(y), radius, by);
+        self.mark_gas_mask_dirty();
         None
     }
 

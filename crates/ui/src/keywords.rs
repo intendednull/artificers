@@ -456,15 +456,15 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
         ),
         // Reactive Gas Fluid Runes (indices 54..=57)
         "miasma_vent" => (
-            "Creeping Grave Miasma cloud that expands slowly and erupts into a chain-burning flame wave on spark or blast.",
+            "Creeping Grave Miasma cloud (violet) that expands slowly and erupts into a chain-burning flame wave on spark, fire, or blast.",
             &["Delivery", "Gas", "Burning"],
         ),
         "brine_sinker" => (
-            "Heavy caustic Brine mist that sinks into craters, chokes foes, conducts lightning across the pool, and boils into steam.",
+            "Heavy caustic Brine mist (lime) that sinks into craters, wets and chokes foes, conducts lightning (can shock caster), and boils into steam.",
             &["Delivery", "Gas", "Choking", "Shocked"],
         ),
         "aether_plume" => (
-            "Buoyant Aether haze that floats to ceilings, lifts actors and projectiles upward, blasts downward when lit, and freezes into snow.",
+            "Buoyant Aether haze (cyan) that floats to ceilings, lifts actors and projectiles upward, blasts downward when lit, and freezes into snow.",
             &["Delivery", "Gas", "Frozen"],
         ),
         "tempest_burst" => (

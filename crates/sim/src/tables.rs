@@ -649,7 +649,7 @@ pub enum Behaviour {
         amount: u16,
         radius: u8,
     },
-    /// Injects a radial wind/pressure burst into the gas fluid field (and sparks volatile clouds).
+    /// Injects a radial wind/pressure burst into the gas field (carrying and dispersing clouds).
     GasImpulse {
         radius: u8,
         strength: u16,

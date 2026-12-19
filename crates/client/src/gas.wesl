@@ -192,7 +192,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         if m > 0.025 {
             let ma = clamp(m * 0.86, 0.0, 0.86);
-            col = mix(col, vec3(0.04, 0.72, 0.36), select(ma, 1.0, a < 0.05));
+            col = mix(col, vec3(0.68, 0.18, 0.90), select(ma, 1.0, a < 0.05));
             a = max(a, ma);
         }
         if f > 0.025 {
@@ -218,6 +218,23 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let vel_raw = sample_vel_bilinear(g_base, gs);
     let vel = (vel_raw.rg - vec2(0.5)) * 8.0; // coarse cells/tick
     let speed = length(vel);
+
+    // Early-out before bicubic taps and fBM when a pixel is outside any gas/wind cloud (S8).
+    let gp_lo = clamp(vec2<i32>(floor(g_base)), vec2(0), gs - vec2(1));
+    let gp_hi = clamp(gp_lo + vec2(1, 1), vec2(0), gs - vec2(1));
+    let c0 = textureLoad(gas_dens, gp_lo, 0);
+    let c1 = textureLoad(gas_dens, vec2(gp_hi.x, gp_lo.y), 0);
+    let c2 = textureLoad(gas_dens, vec2(gp_lo.x, gp_hi.y), 0);
+    let c3 = textureLoad(gas_dens, gp_hi, 0);
+    let dmax = max(max(c0, c1), max(c2, c3));
+    let bemax = max(
+        max(textureLoad(gas_vel, gp_lo, 0).ba, textureLoad(gas_vel, vec2(gp_hi.x, gp_lo.y), 0).ba),
+        max(textureLoad(gas_vel, vec2(gp_lo.x, gp_hi.y), 0).ba, textureLoad(gas_vel, gp_hi, 0).ba),
+    );
+    // Allow a small margin for halo/warp outside flame edges.
+    if max(max(max(dmax.r, dmax.g), max(dmax.b, dmax.a)), max(bemax.x, bemax.y)) < 0.008 && speed < 0.55 {
+        discard;
+    }
 
     // Sub-cell velocity-warped curl/fBM displacement (gives silky billowing tendrils!).
     let w_uv = px * 0.032 - vel * 0.14 + vec2(-t * 0.42, t * 0.18);
@@ -297,57 +314,57 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         alpha = max(alpha, sa);
     }
 
-    // 2b. Heavy sinking Choke Brine mist (dense chartreuse-olive pool hugging craters & ledges).
-    if br > 0.025 {
-        let brine_edge = vec3(0.11, 0.16, 0.03);
-        let brine_core = vec3(0.54, 0.76, 0.12);
-        let brine_rim = vec3(0.84, 1.0, 0.38);
-        var bc = mix(brine_edge, brine_core, clamp(br * 1.15, 0.0, 1.0));
-        bc = mix(bc, brine_rim, clamp(g * 0.8 + max(speed - 0.6, 0.0) * 0.25, 0.0, 0.6));
-        let ba = smoothstep(0.025, 0.56, br) * 0.88;
+    // 2b. Heavy sinking Choke Brine mist (vivid chartreuse-lime pool hugging craters & ledges).
+    if br > 0.02 {
+        let brine_edge = vec3(0.14, 0.22, 0.02);
+        let brine_core = vec3(0.56, 0.84, 0.10);
+        let brine_rim = vec3(0.88, 1.0, 0.42);
+        var bc = mix(brine_edge, brine_core, clamp(br * 1.45, 0.0, 1.0));
+        bc = mix(bc, brine_rim, clamp(g * 0.7 + max(speed - 0.6, 0.0) * 0.25, 0.0, 0.55));
+        let ba = smoothstep(0.02, 0.42, br) * 0.90;
         col = mix(col, bc, ba);
         alpha = max(alpha, ba);
     }
 
-    // 2c. Buoyant Aether Bloom haze (shimmering cerulean-indigo mist curling beneath ceilings).
-    if et > 0.025 {
-        let eth_edge = vec3(0.08, 0.06, 0.28);
-        let eth_mid = vec3(0.14, 0.42, 0.88);
-        let eth_core = vec3(0.56, 0.86, 1.0);
+    // 2c. Buoyant Aether Bloom haze (luminous cerulean-cyan mist curling beneath ceilings).
+    if et > 0.02 {
+        let eth_edge = vec3(0.05, 0.18, 0.42);
+        let eth_mid = vec3(0.12, 0.56, 0.96);
+        let eth_core = vec3(0.58, 0.92, 1.0);
         let ec = select(
-            mix(eth_mid, eth_core, clamp((et - 0.35) / 0.65, 0.0, 1.0)),
-            mix(eth_edge, eth_mid, et / 0.35),
-            et < 0.35,
+            mix(eth_mid, eth_core, clamp((et - 0.30) / 0.55, 0.0, 1.0)),
+            mix(eth_edge, eth_mid, et / 0.30),
+            et < 0.30,
         );
-        let ea = smoothstep(0.025, 0.58, et) * 0.78;
+        let ea = smoothstep(0.02, 0.40, et) * 0.84;
         col = mix(col, ec, ea);
         alpha = max(alpha, ea);
     }
 
-    // 3. Swirling alchemical Miasma: deep occult violet-indigo edge → emerald/jade core → bright rim!
-    if m > 0.025 {
+    // 3. Swirling alchemical Miasma (colourblind-safe vivid violet-magenta, distinct from lime Brine!).
+    if m > 0.02 {
         let dx = sample_dens_bicubic(g_warped + vec2(0.35, 0.0), gs).r
             - sample_dens_bicubic(g_warped - vec2(0.35, 0.0), gs).r;
         let dy = sample_dens_bicubic(g_warped + vec2(0.0, 0.35), gs).r
             - sample_dens_bicubic(g_warped - vec2(0.0, 0.35), gs).r;
         let grad = sqrt(dx * dx + dy * dy);
-        let edge_glow = clamp(grad * 4.2, 0.0, 1.0);
+        let edge_glow = clamp(grad * 4.5, 0.0, 1.0);
         let shade = clamp((dx * -0.45 + dy * -0.75) * 3.0, -0.22, 0.26);
 
-        let violet_edge = vec3(0.11, 0.032, 0.21);
-        let jade_mid = vec3(0.024, 0.34, 0.24);
-        let emerald_core = vec3(0.14, 0.88, 0.48);
-        let rim_mint = vec3(0.45, 1.0, 0.72);
+        let deep_plum = vec3(0.18, 0.03, 0.32);
+        let violet_mid = vec3(0.52, 0.14, 0.82);
+        let magenta_core = vec3(0.86, 0.34, 0.98);
+        let rim_lilac = vec3(0.98, 0.72, 1.0);
 
         var mc = select(
-            mix(jade_mid, emerald_core, clamp((m - 0.30) / 0.70, 0.0, 1.0)),
-            mix(violet_edge, jade_mid, m / 0.30),
-            m < 0.30,
+            mix(violet_mid, magenta_core, clamp((m - 0.28) / 0.60, 0.0, 1.0)),
+            mix(deep_plum, violet_mid, m / 0.28),
+            m < 0.28,
         );
-        mc = max(mc + vec3(shade * 0.14, shade * 0.28, shade * 0.18), vec3(0.0));
-        mc = mix(mc, rim_mint, edge_glow * 0.52);
+        mc = max(mc + vec3(shade * 0.22, shade * 0.08, shade * 0.28), vec3(0.0));
+        mc = mix(mc, rim_lilac, edge_glow * 0.52);
 
-        let ma = smoothstep(0.03, 0.62, m) * 0.88;
+        let ma = smoothstep(0.02, 0.44, m) * 0.90;
         col = mix(col, mc, ma);
         alpha = max(alpha, ma);
     }
