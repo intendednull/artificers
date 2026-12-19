@@ -620,6 +620,16 @@ impl KeyBinds {
         eq(a) || eq(b)
     }
 
+    /// Whether `dom_code` (a W3C `KeyboardEvent.code` such as `"KeyE"` or `"KeyF"`) is currently
+    /// bound to movement (`MoveLeft`, `MoveRight`, `Hover`, or `Down`). Used by the walkable Lab
+    /// so custom movement layouts (such as ESDF) never accidentally open stations or shortcuts.
+    pub fn is_movement_key(&self, dom_code: &str) -> bool {
+        self.matches_key(KeyAction::MoveLeft, dom_code)
+            || self.matches_key(KeyAction::MoveRight, dom_code)
+            || self.matches_key(KeyAction::Hover, dom_code)
+            || self.matches_key(KeyAction::Down, dom_code)
+    }
+
     /// Returns the flat spell slot (`0..=6`) bound to `dom_code`, if any.
     pub fn spell_slot_for_key(&self, dom_code: &str) -> Option<u8> {
         for slot in 0..sim::SLOTS as u8 {
@@ -1177,5 +1187,27 @@ mod tests {
             loaded.slots(KeyAction::Swift),
             [Some("key:KeyQ"), Some("key:KeyV")]
         );
+    }
+
+    #[test]
+    fn is_movement_key_tracks_default_and_esdf_remaps() {
+        let mut binds = KeyBinds::default();
+        assert!(binds.is_movement_key("KeyW"));
+        assert!(binds.is_movement_key("KeyA"));
+        assert!(binds.is_movement_key("KeyS"));
+        assert!(binds.is_movement_key("KeyD"));
+        assert!(!binds.is_movement_key("KeyE"));
+        assert!(!binds.is_movement_key("KeyF"));
+
+        binds
+            .rebind(KeyAction::Hover, 0, "key:KeyE".into())
+            .unwrap();
+        binds
+            .rebind(KeyAction::MoveRight, 0, "key:KeyF".into())
+            .unwrap();
+        assert!(binds.is_movement_key("KeyE"));
+        assert!(binds.is_movement_key("KeyF"));
+        assert!(!binds.is_movement_key("KeyW"));
+        assert!(!binds.is_movement_key("KeyD"));
     }
 }
