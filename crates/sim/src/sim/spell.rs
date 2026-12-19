@@ -1771,10 +1771,10 @@ impl Sim {
         let Some((species, amount, radius)) = b.node.gas_emit else {
             return;
         };
-        if b.age >= 6 && (b.age - 6) % 10 == 0 {
+        if b.age >= 6 && (b.age - 6).is_multiple_of(10) {
             let (x, y) = b.px();
             let gas_by = self.seat_byte(b.owner);
-            let puff = (amount / 2).max(1600).min(super::gas::GAS_DENS_MAX);
+            let puff = (amount / 2).clamp(1600, super::gas::GAS_DENS_MAX);
             self.emit_gas(species, x, y, radius.clamp(2, 4), puff, gas_by);
         }
     }
