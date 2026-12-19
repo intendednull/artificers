@@ -317,3 +317,89 @@ fn tactical_plays_all_7_slots_and_uses_ultimates() {
         );
     }
 }
+
+/// Tactical plays the reactive-gas `Zephyr` starter book cleanly: casts gas spells and Ultimates
+/// with zero invariant violations, zero rejected inputs, and matching replay trails.
+#[test]
+fn tactical_plays_zephyr_gas_and_ultimates() {
+    let (tables, books) = harness::play::content().unwrap();
+    let zephyr = books
+        .iter()
+        .find(|b| b.name == "Zephyr")
+        .expect("Zephyr starter book");
+    let mut gas_casts = 0u32;
+    let mut ult_casts = 0u32;
+    for (opponent, map, seed, zephyr_seat) in [
+        ("Ignis", "gallows_bridges", 2u64, 0usize),
+        ("Volta", "drowned_apothecary", 5u64, 1usize),
+        ("Vial", "gallows_bridges", 8u64, 0usize),
+        ("Geoclast", "drowned_apothecary", 11u64, 1usize),
+    ] {
+        let mut spec = MatchSpec::duel(map, seed, SeatKind::Bot(Tactical), SeatKind::Bot(Tactical));
+        spec.config.hp = 240;
+        spec.books = if zephyr_seat == 0 {
+            vec![Some("Zephyr".into()), Some(opponent.into())]
+        } else {
+            vec![Some(opponent.into()), Some("Zephyr".into())]
+        };
+        let mut slot_casts = [0u32; sim::SLOTS];
+        let r = run(&spec, |sim, ev, _| {
+            if let Err(e) = sim.check_actors() {
+                panic!(
+                    "Zephyr vs {opponent} seed {seed} tick {}: {e}",
+                    sim.tick_count()
+                );
+            }
+            for e in ev {
+                if let sim::SimEvent::Cast {
+                    artificer, slot, ..
+                } = *e
+                    && usize::from(artificer.0) == zephyr_seat
+                {
+                    let s = usize::from(slot);
+                    if s < sim::SLOTS {
+                        slot_casts[s] += 1;
+                    }
+                    if matches!(s, 0 | 1 | 2 | 4) {
+                        gas_casts += 1;
+                    }
+                    if agent::aim::is_ultimate(&tables, zephyr, slot) {
+                        ult_casts += 1;
+                    }
+                }
+            }
+            true
+        })
+        .unwrap_or_else(|e| panic!("Zephyr vs {opponent} seed {seed}: {e}"));
+        assert!(
+            r.outcome.is_some(),
+            "Zephyr vs {opponent} seed {seed}: no outcome"
+        );
+        assert!(
+            r.replay_matches,
+            "Zephyr vs {opponent} seed {seed}: replay diverged"
+        );
+        for (i, s) in r.seats.iter().enumerate() {
+            assert_eq!(
+                s.rejected_inputs, 0,
+                "Zephyr vs {opponent} seed {seed} seat {i}: {s:?}"
+            );
+            assert_eq!(
+                s.failed_steps, 0,
+                "Zephyr vs {opponent} seed {seed} seat {i}: {s:?}"
+            );
+        }
+        eprintln!(
+            "Zephyr vs {opponent} ({map} seed {seed}, seat {zephyr_seat}): outcome {:?}, turns {}, slot_casts {slot_casts:?}",
+            r.outcome, r.turns
+        );
+    }
+    assert!(
+        gas_casts >= 1,
+        "Zephyr never cast a gas rune spell across Tactical matches"
+    );
+    assert!(
+        ult_casts >= 1,
+        "Zephyr never cast an Ultimate across Tactical matches"
+    );
+}
