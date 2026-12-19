@@ -112,9 +112,11 @@ async function scanRecording(root, dirName) {
     legacy_note: legacyNote,
     status: replays.some((r) => r.status === 'ok')
       ? 'replay-ready'
-      : legacyNote
-        ? 'legacy-preview-only'
-        : 'missing-replay',
+      : replays.length > 0
+        ? 'invalid-replay'
+        : legacyNote
+          ? 'legacy-preview-only'
+          : 'missing-replay',
   };
 }
 
@@ -150,9 +152,11 @@ function renderHtml(index) {
       const pill =
         r.status === 'replay-ready'
           ? '<span class="pill ok">replay-ready</span>'
-          : r.status === 'legacy-preview-only'
-            ? '<span class="pill warn">legacy preview only</span>'
-            : '<span class="pill fail">missing replay</span>';
+          : r.status === 'invalid-replay'
+            ? '<span class="pill fail">invalid replay</span>'
+            : r.status === 'legacy-preview-only'
+              ? '<span class="pill warn">legacy preview only</span>'
+              : '<span class="pill fail">missing replay</span>';
       return `<tr>
 <td><strong>${esc(r.name)}</strong><br><span class="muted">${esc(r.seat ?? '')}${r.viewport ? ` · ${esc(r.viewport)}${r.touch ? ' touch' : ''}` : ''}</span></td>
 <td>${pill}</td>
@@ -212,6 +216,7 @@ async function main() {
     totals: {
       recordings: recordings.length,
       replay_ready: recordings.filter((r) => r.status === 'replay-ready').length,
+      invalid_replay: recordings.filter((r) => r.status === 'invalid-replay').length,
       legacy_preview_only: recordings.filter((r) => r.status === 'legacy-preview-only').length,
       missing_replay: recordings.filter((r) => r.status === 'missing-replay').length,
       replay_files: replayFiles.length,
@@ -225,8 +230,8 @@ async function main() {
   await writeFile(join(outDir, 'replay-index.html'), renderHtml(index), 'utf8');
   console.log(
     `replay-index: ${recordings.length} recordings (${index.totals.replay_ready} replay-ready, ` +
-      `${index.totals.legacy_preview_only} legacy-preview-only, ${index.totals.missing_replay} missing) -> ` +
-      `${join(outDir, 'replay-index.html')}`,
+      `${index.totals.invalid_replay} invalid, ${index.totals.legacy_preview_only} legacy-preview-only, ` +
+      `${index.totals.missing_replay} missing) -> ${join(outDir, 'replay-index.html')}`,
   );
 }
 

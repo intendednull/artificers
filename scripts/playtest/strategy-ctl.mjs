@@ -1012,21 +1012,33 @@ function bareEndTurnPlan(raw) {
 }
 
 function normalizeBrowserOps(ui, raw) {
-  if (raw == null) return { ops: [], warnings: ['strategy returned nothing'] };
+  if (raw == null) return { ops: [], warnings: ['strategy returned nothing'], explicitEndTurn: false };
   if (Array.isArray(raw)) {
     const ops = raw;
     const warnings = Array.isArray(raw.warnings) ? raw.warnings : [];
     if (ops.length === 0 || ops.every((o) => o && typeof o === 'object' && ('op' in o || 'do' in o || 'cmd' in o))) {
-      return { ops, warnings };
+      return { ops, warnings, explicitEndTurn: Boolean(ops.explicitEndTurn) };
     }
     const converted = kit.browserPlanToOps(ui, { steps: raw });
-    return { ops: converted, warnings: converted.warnings ?? warnings };
+    return {
+      ops: converted,
+      warnings: converted.warnings ?? warnings,
+      explicitEndTurn: Boolean(converted.explicitEndTurn),
+    };
   }
   if (typeof raw === 'object' && Array.isArray(raw.ops)) {
-    return { ops: raw.ops, warnings: Array.isArray(raw.warnings) ? raw.warnings : [] };
+    return {
+      ops: raw.ops,
+      warnings: Array.isArray(raw.warnings) ? raw.warnings : [],
+      explicitEndTurn: Boolean(raw.explicitEndTurn),
+    };
   }
   const ops = kit.browserPlanToOps(ui, raw);
-  return { ops, warnings: ops.warnings ?? [] };
+  return {
+    ops,
+    warnings: ops.warnings ?? [],
+    explicitEndTurn: Boolean(ops.explicitEndTurn),
+  };
 }
 
 async function cmdBrowser(argv) {
@@ -1122,6 +1134,7 @@ async function cmdBrowser(argv) {
   let acted = 0;
   let loops = 0;
   let failures = 0;
+  let safeFallbackTurnKey = null;
   try {
     while (loops < maxLoops) {
       loops++;
@@ -1136,18 +1149,31 @@ async function cmdBrowser(argv) {
         console.log(`[browser seat ${seat}] MATCH OVER (${JSON.stringify(ui.arena?.outcome ?? 'post_match')})`);
         break;
       }
+      const turnKey = `${ui.arena?.turn ?? ''}:${ui.phase ?? ''}:${Boolean(ui.myTurn)}`;
       let ops = [];
       let warnings = [];
       let strategyError = null;
+      let explicitEndTurn = false;
       let source = 'strategy';
-      try {
-        const got = await callStrategy(ui);
-        ops = got.ops;
-        warnings = got.warnings;
-      } catch (e) {
-        strategyError = `strategy error: ${e?.message ?? e}`;
+      if (safeFallbackTurnKey && safeFallbackTurnKey === turnKey) {
+        safeFallbackTurnKey = null;
+        const safe = kit.browserSafeOps(ui, { turnWaitMs });
+        if (safe.length > 0) {
+          ops = safe;
+          source = 'safe_default_after_ack_failure';
+        }
+      } else {
+        safeFallbackTurnKey = null;
+        try {
+          const got = await callStrategy(ui);
+          ops = got.ops;
+          warnings = got.warnings;
+          explicitEndTurn = Boolean(got.explicitEndTurn);
+        } catch (e) {
+          strategyError = `strategy error: ${e?.message ?? e}`;
+        }
       }
-      if (!ops || ops.length === 0) {
+      if ((!ops || ops.length === 0) && !explicitEndTurn) {
         const safe = kit.browserSafeOps(ui, { turnWaitMs });
         if (safe.length > 0) {
           ops = safe;
@@ -1155,6 +1181,7 @@ async function cmdBrowser(argv) {
         }
       }
       if (!ops.length) {
+        if (explicitEndTurn) source = 'strategy_end_turn';
         const rec = {
           ts: new Date().toISOString(),
           seat,
@@ -1167,11 +1194,15 @@ async function cmdBrowser(argv) {
           source,
           ops: [],
           warnings,
+          explicit_end_turn: explicitEndTurn,
           strategy_error: strategyError,
-          note: ui.over ? 'match over' : 'no ops',
+          note: ui.over ? 'match over' : explicitEndTurn ? 'explicit end_turn with no pass control' : 'no ops',
         };
         await appendJsonl(logPath, rec);
         if (strategyError) console.log(`[browser seat ${seat}] ${strategyError}; no safe ops`);
+        else if (explicitEndTurn && warnings.length) {
+          console.log(`[browser seat ${seat}] WARNING: ${warnings.join('; ')}`);
+        }
         if (once) break;
         if (ui.over) break;
         await sleep(Math.max(loopDelayMs, 250));
@@ -1182,7 +1213,12 @@ async function cmdBrowser(argv) {
       const doRes = await execProcess(process.execPath, doArgs, { timeout: 120_000 });
       const duration = Date.now() - at0;
       const castBatch = ops.some((o) => o.op === 'click_at' || o.op === 'drag');
-      const ackFailed = /"ok"\s*:\s*false/.test(doRes.stdout ?? '');
+      const parsedAcks = kit.parseDoAcks(doRes.stdout);
+      const failedAcks = parsedAcks.failed;
+      const ackFailed = failedAcks.length > 0;
+      const ackErrorSummary = failedAcks
+        .map((a) => `seq ${a.seq ?? '?'}: ${a.error ?? 'ok:false'}`)
+        .join('; ');
       const rec = {
         ts: new Date().toISOString(),
         seat,
@@ -1195,9 +1231,11 @@ async function cmdBrowser(argv) {
         source,
         ops,
         warnings,
+        explicit_end_turn: explicitEndTurn,
         cast_batch: castBatch,
         exit_code: doRes.code,
         ack_failed: ackFailed,
+        failed_acks: failedAcks,
         duration_ms: duration,
         output_tail: (doRes.stdout ?? '').slice(-2000),
         stderr_tail: (doRes.stderr ?? '').slice(-1000),
@@ -1205,16 +1243,21 @@ async function cmdBrowser(argv) {
       };
       await appendJsonl(logPath, rec);
       console.log(
-        `[browser seat ${seat}] loop ${loops} phase=${ui.phase ?? '?'} my_turn=${ui.myTurn} source=${source} ops=${ops.length}${castBatch ? ' cast' : ''} exit=${doRes.code} (${duration}ms)`,
+        `[browser seat ${seat}] loop ${loops} phase=${ui.phase ?? '?'} my_turn=${ui.myTurn} source=${source} ops=${ops.length}${castBatch ? ' cast' : ''} exit=${doRes.code}${ackFailed ? ` ack_failed=${failedAcks.length}` : ''} (${duration}ms)`,
       );
+      if (ackFailed) {
+        console.warn(`[browser seat ${seat}] WARNING: seat-ctl do reported ok:false ack(s): ${ackErrorSummary}`);
+      }
       if (castBatch) acted++;
       if (once || acted >= maxTurns) break;
       if (doRes.code !== 0 || ackFailed) {
         failures++;
+        if (ackFailed && source === 'strategy' && !explicitEndTurn && ui.myTurn && !ui.over) {
+          safeFallbackTurnKey = turnKey;
+        }
         if (failures >= 3) {
-          throw new Error(
-            `seat-ctl do failed ${failures} times: ${doRes.error ?? firstLine(doRes.stderr || doRes.stdout)}`,
-          );
+          const detail = ackErrorSummary || doRes.error || firstLine(doRes.stderr || doRes.stdout);
+          throw new Error(`seat-ctl do failed ${failures} times: ${detail}`);
         }
       } else {
         failures = 0;
