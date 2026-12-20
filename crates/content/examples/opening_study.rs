@@ -144,7 +144,19 @@ fn main() {
     let files = content::builtin::files();
     let set = content::load(&files).unwrap();
     let t = Arc::new(content::compile(&set).unwrap());
-    let books = content::spellbooks(&set, &t).unwrap();
+    // Apply current Attack hints to the workshop roster. Zephyr teaches
+    // Gas and Mist instead of a third-key attack. Preserve the historical
+    // comparisons for the earlier non-lobby studies.
+    let books = if lobby {
+        content::starter::books(&t)
+            .unwrap()
+            .into_iter()
+            .map(|(book, _)| book)
+            .filter(|book| book.name != "Zephyr")
+            .collect()
+    } else {
+        content::spellbooks(&set, &t).unwrap()
+    };
     let mut maps = content::builtin::levels().unwrap();
     if let Some(pos) = std::env::args().position(|arg| arg == "--arena") {
         let id = std::env::args()

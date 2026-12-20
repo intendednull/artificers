@@ -29,9 +29,10 @@ fn attack_tip(book: &str, arena: Option<&str>) -> &'static str {
             _ => "Aim at a ledge",
         };
     };
+    // The lob, bouncing arc, acid trail and Drill Bit have different
+    // trajectories. Recheck the real starter spells on any recipe change.
+    let arena = arena.strip_prefix("The ").unwrap_or(arena);
     match (arena, book) {
-        // Point at a useful landmark on the new terrain. Do not reuse a
-        // launch angle measured on a different arena.
         ("Mossfall Vale", "Geoclast") => "Drain the pond",
         ("Mossfall Vale", _) => "Aim down the slope",
         ("Helix Laboratory", "Volta") => "Arc through water",
@@ -40,26 +41,34 @@ fn attack_tip(book: &str, arena: Option<&str>) -> &'static str {
         ("Cinder Rail", _) => "Aim along the rail",
         ("Sunken Orchard", "Ignis") => "Burn a branch",
         ("Sunken Orchard", _) => "Aim low in low G",
-        ("Gallows Bridges", "Volta") => "Try 15° · 80%",
-        ("Gallows Bridges", "Geoclast") => "Try 50° · 100%",
-        ("Gallows Bridges", _) => "Try 60° · 100%",
-        (
-            "Crystal Conduit" | "Frozen Reliquary" | "Obsidian Spire" | "The Belltower Foundry",
-            "Volta",
-        ) => "Try 5° · 100%",
-        ("Alchemist's Cistern", "Volta") => "Try 20° · 55%",
-        ("Volcanic Forge", "Volta") => "Try 10° · 80%",
-        (_, "Volta") => "Try 25° · 55%",
-        ("The Powder Mill" | "Alchemist's Cistern", "Geoclast") => "Try 40° · 100%",
-        ("Volcanic Forge" | "Crystal Conduit", "Geoclast") => "Try 25° · 100%",
-        ("Frozen Reliquary", "Geoclast") => "Try 30° · 100%",
-        ("The Belltower Foundry", "Geoclast") => "Try 20° · 100%",
-        ("Obsidian Spire", "Geoclast") => "Try 25° · 90%",
-        ("Skyforge Aqueducts", "Vial") => "Step in · 45° full",
-        ("Skyforge Aqueducts", "Geoclast") => "Step in · 25° full",
-        ("Crystal Conduit", _) | ("Frozen Reliquary", "Vial") => "Try 20° · 100%",
-        ("Frozen Reliquary" | "Obsidian Spire" | "The Belltower Foundry", _) => "Try 25° · 100%",
-        _ => "Try 45° · 100%",
+        ("Drowned Apothecary", "Ignis") => "Try 42° · 100%",
+        ("Drowned Apothecary", "Volta") => "Try 27° · 100%",
+        ("Drowned Apothecary", "Vial") => "Try 20° · 100%",
+        ("Drowned Apothecary", _) => "Try 21° · 100%",
+        ("Gallows Bridges", "Ignis") => "Try 56° · 100%",
+        ("Gallows Bridges", "Volta") => "Try 55° · 75%",
+        ("Gallows Bridges", "Vial") => "Try 50° · 75%",
+        ("Gallows Bridges", _) => "Try 42° · 74%",
+        ("Powder Mill" | "Skyforge Aqueducts", "Ignis") => "Step in · 44° full",
+        ("Powder Mill", _) => "Try 25° · 95%",
+        ("Crystal Conduit", "Ignis") => "Try 20° · 100%",
+        ("Crystal Conduit", "Volta") => "Try 50° · 100%",
+        ("Crystal Conduit", _) => "Try 10° · 100%",
+        ("Alchemist's Cistern" | "Volcanic Forge" | "Acid Catacombs", "Ignis") => "Try 44° · 100%",
+        ("Alchemist's Cistern", _) | ("Volcanic Forge" | "Acid Catacombs", "Volta") => {
+            "Try 20° · 100%"
+        }
+        ("Skyforge Aqueducts", "Volta") => "Try 24° · 100%",
+        ("Frozen Reliquary", "Ignis") | ("Volcanic Forge" | "Skyforge Aqueducts", _) => {
+            "Try 23° · 100%"
+        }
+        ("Frozen Reliquary", _) => "Try 13° · 100%",
+        ("Acid Catacombs", _) => "Try 22° · 100%",
+        ("Obsidian Spire", "Ignis") => "Try 27° · 100%",
+        ("Obsidian Spire", _) => "Try 14° · 100%",
+        ("Belltower Foundry", "Ignis") => "Try 30° · 100%",
+        ("Belltower Foundry", _) => "Try 15° · 100%",
+        _ => attack_tip(book, None),
     }
 }
 
@@ -91,15 +100,7 @@ fn first_moves(name: &str, arena: Option<&str>) -> Option<[OpeningMove; 3]> {
             build(0, "Bounce off cover"),
             breach("Erode a surface"),
         ],
-        "Geoclast" => [
-            attack,
-            build(0, "Draw a wall"),
-            breach(if arena.is_some() {
-                "Try 40° · 100%"
-            } else {
-                "Crack a ledge"
-            }),
-        ],
+        "Geoclast" => [attack, build(0, "Draw a wall"), breach("Crack a ledge")],
         "Zephyr" => [
             OpeningMove {
                 slot: 0,
@@ -1708,7 +1709,7 @@ mod tests {
         book.name = "Ignis".into();
         lobby.seats[0].spellbook = Some(book.clone());
         sh.act(UiAction::LobbyChanged(Box::new(lobby.clone())));
-        assert_eq!(sh.model.lobby_openers().unwrap()[0].tip, "Try 25° · 55%");
+        assert_eq!(sh.model.lobby_openers().unwrap()[0].tip, "Try 27° · 100%");
         book.spells.swap(0, 1);
         lobby.seats[0].spellbook = Some(book);
         sh.act(UiAction::LobbyChanged(Box::new(lobby.clone())));

@@ -27,6 +27,35 @@ each map. It checks the cells after two seconds, including acid and water
 below their original containers and the consumption of gunpowder and wood.
 The lobby leaves the shot up to the player.
 
+## Workshop attack hints
+
+Stand still and face the opponent. Aim above the horizontal and use the
+listed power. On **Step**, walk briefly towards the middle and stop
+before casting. The test walks for 20 ticks and waits another six.
+Zephyr teaches gas placement with its first two shortcuts.
+
+| Arena | Ignis | Volta | Vial | Geoclast |
+| --- | --- | --- | --- | --- |
+| The Drowned Apothecary | 42° / 100% | 27° / 100% | 20° / 100% | 21° / 100% |
+| Gallows Bridges | 56° / 100% | 55° / 75% | 50° / 75% | 42° / 74% |
+| The Powder Mill | Step, 44° / 100% | 25° / 95% | 25° / 95% | 25° / 95% |
+| Crystal Conduit | 20° / 100% | 50° / 100% | 10° / 100% | 10° / 100% |
+| Alchemist's Cistern | 44° / 100% | 20° / 100% | 20° / 100% | 20° / 100% |
+| Volcanic Forge | 44° / 100% | 20° / 100% | 23° / 100% | 23° / 100% |
+| Frozen Reliquary | 23° / 100% | 13° / 100% | 13° / 100% | 13° / 100% |
+| The Acid Catacombs | 44° / 100% | 20° / 100% | 22° / 100% | 22° / 100% |
+| Skyforge Aqueducts | Step, 44° / 100% | 24° / 100% | 23° / 100% | 23° / 100% |
+| Obsidian Spire | 27° / 100% | 14° / 100% | 14° / 100% | 14° / 100% |
+| The Belltower Foundry | 30° / 100% | 15° / 100% | 15° / 100% | 15° / 100% |
+
+These are practice suggestions. A prior cast, wind, a step or a moving
+target can change where a ball lands. The tests run the actual workshop
+books from `content/workshop.json` and inspect the same tips shown in the
+room. Run `cargo test -p ui --example opening_tips` to check the numeric
+hints against a stationary target on seeds 7 and 42. Run
+`cargo test -p content --test starter_maps a_starter_can_trigger`
+to check the four landmarks.
+
 ## Earlier angle study
 
 These measurements used the SIM 19 books. The current [workshop

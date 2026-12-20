@@ -366,17 +366,17 @@ mod tests {
         sh.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
         for (map, book, expected) in [
-            ("The Drowned Apothecary", "Ignis", "Try 45° · 100%"),
-            ("Gallows Bridges", "Ignis", "Try 60° · 100%"),
-            ("The Belltower Foundry", "Ignis", "Try 25° · 100%"),
-            ("The Belltower Foundry", "Volta", "Try 5° · 100%"),
-            ("Skyforge Aqueducts", "Vial", "Step in · 45° full"),
-            ("Skyforge Aqueducts", "Geoclast", "Step in · 25° full"),
+            ("The Drowned Apothecary", "Ignis", "Try 42° · 100%"),
+            ("Gallows Bridges", "Ignis", "Try 56° · 100%"),
+            ("The Belltower Foundry", "Ignis", "Try 30° · 100%"),
+            ("The Belltower Foundry", "Volta", "Try 15° · 100%"),
+            ("Skyforge Aqueducts", "Vial", "Try 23° · 100%"),
+            ("Skyforge Aqueducts", "Geoclast", "Try 23° · 100%"),
             ("Mossfall Vale", "Geoclast", "Drain the pond"),
             ("Helix Laboratory", "Vial", "Break a vessel"),
             ("Cinder Rail", "Ignis", "Ignite a wagon"),
             ("Sunken Orchard", "Ignis", "Burn a branch"),
-            ("Frozen Reliquary", "Geoclast", "Try 30° · 100%"),
+            ("Frozen Reliquary", "Geoclast", "Try 13° · 100%"),
         ] {
             sh.act(UiAction::Select {
                 id: ids::SELECT_LOBBY_MAP.id(),

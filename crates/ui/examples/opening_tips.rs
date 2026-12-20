@@ -4,6 +4,7 @@
 //! Run with `cargo run --locked -p ui --example opening_tips`.
 //! `--nearby` checks small manual aiming errors using separate seeds.
 //! `--smoke` checks the full roster with one seed per numeric setting.
+//! `--verify` requires each advertised shot to hit from either ledge.
 //! Landmark and technique tips go to stderr. They have no numeric aim.
 
 use sim::{Act, MatchConfig, Needs, Sim, SimEvent, TeamId, TickInput};
@@ -90,8 +91,16 @@ fn cast(sim: &Sim, degrees: i32, power: u8) -> (u32, u32, u32) {
 }
 
 fn main() {
-    let nearby = std::env::args().any(|v| v == "--nearby");
-    let smoke = std::env::args().any(|v| v == "--smoke");
+    measure(
+        std::env::args().any(|v| v == "--nearby"),
+        std::env::args().any(|v| v == "--smoke"),
+        std::env::args().any(|v| v == "--verify"),
+    );
+}
+
+fn measure(nearby: bool, smoke: bool, verify: bool) {
+    let mut checked = 0;
+    let mut misses = Vec::new();
     let set = content::load(&content::builtin::files()).unwrap();
     let t = Arc::new(content::compile(&set).unwrap());
     let books: Vec<_> = content::starter::books(&t)
@@ -138,16 +147,21 @@ fn main() {
             } else {
                 (45, 100)
             };
-            let seeds = if smoke {
-                620..621
+            let seeds = if verify {
+                vec![7, 42]
+            } else if smoke {
+                vec![620]
             } else if nearby {
-                500..502
+                vec![500, 501]
             } else {
-                620..640
+                (620..640).collect()
             };
             for seed in seeds {
                 let sim = opening(&t, level, book, seed, cfg.clone());
                 for (kind, (angle, power)) in [("book", old), ("arena", new)] {
+                    if verify && kind == "book" {
+                        continue;
+                    }
                     let walk = kind == "arena" && step;
                     let mut ready = sim.clone();
                     if walk {
@@ -183,6 +197,12 @@ fn main() {
                             continue;
                         }
                         let (them, us, blasts) = cast(&ready, angle + da, p);
+                        if verify && da == 0 && dp == 0 {
+                            checked += 1;
+                            if them == 0 || us > 0 {
+                                misses.push((id, &book.name, seed, them, us));
+                            }
+                        }
                         println!(
                             "{id},{},{seed},{kind},{angle},{power},{walk},{da},{dp},{them},{us},{blasts}",
                             book.name
@@ -192,4 +212,13 @@ fn main() {
             }
         }
     }
+    if verify {
+        assert_eq!(checked, 11 * 4 * 2, "numeric hints must stay covered");
+        assert!(misses.is_empty(), "missed or hurt the caster: {misses:?}");
+    }
+}
+
+#[test]
+fn numeric_tips_reach_a_stationary_target_from_both_ends() {
+    measure(false, false, true);
 }
