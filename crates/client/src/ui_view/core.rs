@@ -345,6 +345,10 @@ impl Core {
             _ => None,
         };
         let clicked = matches!(action, UiAction::Click(_)) && activated.is_some();
+        let choose_rune = clicked
+            && activated
+                .as_ref()
+                .is_some_and(|id| id.as_str().starts_with("card.craft.rune."));
         let cancel_cast = matches!(&action, UiAction::Click(id) if id.as_str() == "btn.hud.touch.cancel_cast")
             && activated.is_some();
         if let UiAction::Click(id) | UiAction::Hover(id) = &action
@@ -368,6 +372,17 @@ impl Core {
         }
         self.shell.act(action);
         let next_snap = self.shell.snapshot_arc();
+        if choose_rune
+            && next_snap
+                .nodes
+                .contains_key(&ui::ids::SELECT_CRAFT_MAT_PARAM.id())
+            && self.shell.model.rune_menu().is_some()
+        {
+            self.open_select = Some(ui::ids::SELECT_CRAFT_MAT_PARAM.id());
+            self.open_select_idx = None;
+            self.scroll_offsets.remove("dropdown");
+            self.synced = false;
+        }
         #[cfg(target_arch = "wasm32")]
         if modals.contains(&ui::ids::MODAL_IMPORT_CODE.id()) && !self.shell.model.importing_replay()
         {
@@ -857,12 +872,12 @@ mod tests {
     }
 
     #[test]
-    fn a_spell_link_can_round_trip_every_shipped_rune_and_material() {
+    fn a_spell_link_can_round_trip_every_workshop_rune_and_material() {
         use ui::ids;
         let cat = crate::play::real_catalog();
         let mut m = ui::UiModel::new(cat.clone(), 123);
         let mut count = 0;
-        for module in cat.tables.modules.iter().filter(|m| m.id != "stamp_row") {
+        for module in cat.tables.modules.iter().filter(|m| sim::workshop_rune(m)) {
             let mut forms = module
                 .materials
                 .iter()
@@ -874,7 +889,7 @@ mod tests {
             for suffix in forms {
                 // Always include a shot and put triggers between shots. The
                 // imported rail should retain duplicate runes as well.
-                let fragment = format!("#spell=1.spark_bolt.{}{suffix}.lobbed_bomb", module.id);
+                let fragment = format!("#spell=1.ball.{}{suffix}.line", module.id);
                 assert!(m.update(UiAction::TrySpell(fragment.clone())).is_empty());
                 assert!(m.combo().is_some_and(|c| c.shared), "{fragment}");
                 assert!(
@@ -894,7 +909,7 @@ mod tests {
                 count += 1;
             }
         }
-        assert!(count >= 120);
+        assert!(count >= 101);
     }
 
     #[test]

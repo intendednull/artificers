@@ -14,6 +14,16 @@ pub enum Role {
 
 #[rustfmt::skip]
 pub const SIGNS: &[(&str, Role, &str)] = &[
+    ("transmute", Change, "013104 319163 693909 973969 2143442121 6574876965"),
+    ("shatter", Change, "040232545197 322411 527191 455929 629486 1908"),
+    ("proximity", Change, "136122 718293 1928 8887 2443366424 4545 0989"),
+    ("straight", Change, "1393 1696 719373 0424 0929"),
+    ("lob", Change, "08142341527499 778999 4344"),
+    ("weightless", Change, "0936454333719072573946 2080 0525"),
+    ("repulsion", Change, "374556654736 02320224 608183 280858 689698"),
+    ("pulse", Link, "0191 0595 0989 2426 5456 8486"),
+    ("force_up", Change, "013405 417445 629476 1819 3643"),
+    ("power_up", Change, "090559957345416172 2161 4144 4858"),
     ("ball", Shot, "231363838668381623 3342 5655 0525"),
     ("line", Shot, "0494 629467 0211 0718 0585"),
     ("gas", Shot, "2949698786635443311124 3847463534 0969"),
@@ -111,6 +121,7 @@ pub const STAMPS: &[(&str, u32, [u8; 5])] = &[
     ("ArcaneFlux",0xff9efa,[4,14,27,14,4]), ("HexOoze",0xca8fff,[17,14,21,14,17]),
     ("BouncyShroom",0xff90ab,[14,31,21,4,14]), ("ToxicGas",0xb5db62,[2,5,10,20,8]),
     ("Lightning",0xffea67,[6,12,31,6,12]),
+    ("Electricity",0xffea67,[3,6,30,12,8]),
 ];
 
 pub fn pixels(role: Role, path: &str, stamp: Option<&str>) -> Vec<u8> {

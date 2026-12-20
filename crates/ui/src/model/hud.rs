@@ -1258,6 +1258,7 @@ fn short_cast(t: &sim::Tables, spell: &sim::SpellRef, limit: usize) -> Option<St
                     TriggerKind::Timer { ticks: 90 } => "1.5s".to_owned(),
                     TriggerKind::Timer { ticks } => format!("{ticks} ticks"),
                     TriggerKind::Apex => "peak".to_owned(),
+                    TriggerKind::OnImpact if m.id == "pulse" => "pulse".to_owned(),
                     TriggerKind::OnImpact => "impact".to_owned(),
                     TriggerKind::OnBounce => "bounce".to_owned(),
                 };

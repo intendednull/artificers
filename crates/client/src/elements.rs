@@ -105,6 +105,56 @@ fn c_shroom() -> ElementColors {
     ElementColors::from_hex("#4AE3C6", "#369188", "#D658A4")
 }
 
+/// Gas accents follow the vapor rather than the color of the source liquid.
+/// Neutral mist and flame have independent channels in the fluid field.
+pub fn gas_colors(species: Option<sim::GasSpecies>, burning: bool) -> ElementColors {
+    use sim::GasSpecies::{Brine, Ether, Miasma, Steam};
+    if burning {
+        return c_fire();
+    }
+    match species {
+        None => ElementColors::from_hex("#F3F6FF", "#CBDBEE", "#FFFFFF"),
+        Some(Miasma) => ElementColors::from_hex("#FFB02A", "#F58012", "#FFF397"),
+        Some(Brine) => ElementColors::from_hex("#89FF30", "#52CD1B", "#DBFF9C"),
+        Some(Ether) => ElementColors::from_hex("#55DBFF", "#21A3F6", "#DBFAFF"),
+        Some(Steam) => ElementColors::from_hex("#FFD2AA", "#CB9588", "#FFF4E1"),
+    }
+}
+
+pub fn gas_tip(tip: sim::view::BodyAdornments, tables: &Tables) -> Option<ElementColors> {
+    (tip.emitter == sim::view::EmitterHead::Gas).then(|| {
+        if (!tip.neutral_gas || tip.cryo)
+            && let Some(m) = tip.material.and_then(|id| tables.mat(id))
+        {
+            return gas_element(&m.name);
+        }
+        gas_colors(
+            if tip.neutral_gas { None } else { tip.gas },
+            tip.burning_gas,
+        )
+    })
+}
+
+fn gas_element(name: &str) -> ElementColors {
+    use sim::GasSpecies::{Brine, Ether, Miasma, Steam};
+    let species = match name {
+        "Acid" => Some(Brine),
+        "Slime" => return ElementColors::from_hex("#41F7B8", "#149576", "#BCFFE4"),
+        "HexOoze" => return c_hexooze(),
+        "Electricity" => return c_electric(),
+        "Ice" => return c_ice(),
+        "Snow" => return ElementColors::from_hex("#D5CBFF", "#9E96D3", "#FFFFFF"),
+        "Gunpowder" => return ElementColors::from_hex("#CA8B73", "#925245", "#FFDA84"),
+        "Brimstone" => return c_brimstone(),
+        "Lava" => return ElementColors::from_hex("#FF4D23", "#B01D04", "#FFCE4A"),
+        "Water" => Some(Steam),
+        "ArcaneFlux" => Some(Ether),
+        "Oil" => Some(Miasma),
+        _ => None,
+    };
+    gas_colors(species, matches!(name, "Fire" | "Lava"))
+}
+
 /// Element colours for a material by name (Neon V1 palette).
 pub fn material_colors(name: &str) -> ElementColors {
     match name {
@@ -131,6 +181,12 @@ pub fn material_colors(name: &str) -> ElementColors {
 
 /// Fallback element colours for a delivery module without an explicit material/element.
 pub fn module_fallback_colors(m: &ModuleProps) -> ElementColors {
+    if let Some(species) = m.behaviours.iter().find_map(|behavior| match behavior {
+        Behaviour::EmitGas { species, .. } => Some(*species),
+        _ => None,
+    }) {
+        return gas_colors(Some(species), false);
+    }
     match m.kind {
         ModuleKind::Delivery(DeliveryKind::Arc) => c_electric(),
         ModuleKind::Delivery(DeliveryKind::Lob) => c_gunpowder(),
@@ -265,6 +321,69 @@ fn resolve_stage(tables: &Tables, stage: &[ModuleRef]) -> ElementColors {
     c_generic_bolt()
 }
 
+/// New emitters own suffix modifiers. Consult the same target map as the
+/// compiler so a following element never leaks into the next projectile.
+fn emitter_colors(
+    t: &Tables,
+    rail: &[ModuleRef],
+    module: Option<u8>,
+    occurrence: usize,
+) -> Option<ElementColors> {
+    if !sim::uses_emitters(t, rail) {
+        return None;
+    }
+    let mut candidates = rail.iter().enumerate().filter(|(_, r)| {
+        module.is_none_or(|id| id == r.module)
+            && t.modules
+                .get(usize::from(r.module))
+                .is_some_and(|m| matches!(m.kind, ModuleKind::Delivery(_)))
+    });
+    let (index, carrier) = candidates
+        .clone()
+        .nth(occurrence)
+        .or_else(|| candidates.next_back())?;
+    let delivery = t.modules.get(usize::from(carrier.module))?;
+    let mut bound = carrier.material;
+    let mut vapor = None;
+    let mut accent = None;
+    let active = sim::rune_activity(t, rail);
+    for ((r, owner), enabled) in rail.iter().zip(sim::rune_targets(t, rail)).zip(active) {
+        if !enabled || owner.map(usize::from) != Some(index) {
+            continue;
+        }
+        let m = t.modules.get(usize::from(r.module))?;
+        if m.id == "element" && delivery.id == "gas" {
+            vapor = r
+                .material
+                .and_then(|id| t.mat(id))
+                .map(|m| gas_element(&m.name));
+        }
+        match m.id.as_str() {
+            "element" | "create_terrain" | "transmute" | "material_trail" => bound = r.material,
+            "lightning" => accent = Some(c_electric()),
+            "cryo" => accent = Some(c_ice()),
+            _ if delivery.id == "gas" && vapor.is_none() => {
+                // Stored legacy species remain playable after the palette change.
+                if let Some(species) = m.behaviours.iter().find_map(|behavior| match behavior {
+                    Behaviour::EmitGas { species, .. } => Some(*species),
+                    _ => None,
+                }) {
+                    vapor = Some(gas_colors(Some(species), false));
+                }
+            }
+            _ => {}
+        }
+    }
+    if delivery.id == "gas" {
+        return Some(vapor.unwrap_or_else(|| gas_colors(None, false)));
+    }
+    bound
+        .and_then(|m| t.mat(m))
+        .map(|m| material_colors(&m.name))
+        .or(accent)
+        .or_else(|| Some(module_fallback_colors(delivery)))
+}
+
 /// Resolves the spell's element colours following Neon's priority order:
 /// 1. Bound material on root Delivery or Modifier.
 /// 2. Explicit elemental Delivery/Modifier (`lightning_arc`, `cryo`, `lobbed_bomb`).
@@ -275,6 +394,9 @@ pub fn spell_element(tables: &Tables, book: &Spellbook, slot: u8) -> ElementColo
         return c_generic_bolt();
     };
     let slots = &spell.0;
+    if let Some(colors) = emitter_colors(tables, slots, None, 0) {
+        return colors;
+    }
     let st = stages(tables, slots);
     let Some(root) = st.first() else {
         return c_generic_bolt();
@@ -305,6 +427,9 @@ pub fn body_element(
     occurrence: usize,
 ) -> ElementColors {
     let slots = book.slot(slot).map_or(&[][..], |(s, _)| &s.0[..]);
+    if let Some(colors) = emitter_colors(tables, slots, Some(module), occurrence) {
+        return colors;
+    }
     let st = stages(tables, slots);
     let matching: Vec<(usize, &[ModuleRef])> = st
         .iter()
@@ -461,6 +586,28 @@ mod tests {
         assert_eq!(body_element(&t, &book, 0, bomb.module, 0), c_gunpowder());
         book.spells[0].0 = vec![bolt, rune("on_impact"), bomb];
         assert_eq!(body_element(&t, &book, 0, bolt.module, 0), c_gunpowder());
+    }
+
+    #[test]
+    fn composable_emitter_colours_follow_their_own_suffixes() {
+        let (t, _) = shipped();
+        let mut book = t.default_spellbook.clone();
+        let acid = sim::MatId(t.materials.iter().position(|m| m.name == "Acid").unwrap() as u8);
+        let part = |id, material| ModuleRef {
+            module: mod_id(&t, id),
+            material,
+        };
+        book.spells[0].0 = vec![
+            part("ball", None),
+            part("element", Some(acid)),
+            part("on_impact", None),
+            part("ball", None),
+            part("lightning", None),
+        ];
+        let ball = mod_id(&t, "ball");
+        assert_eq!(spell_element(&t, &book, 0), c_acid());
+        assert_eq!(body_element(&t, &book, 0, ball, 0), c_acid());
+        assert_eq!(body_element(&t, &book, 0, ball, 1), c_electric());
     }
 
     #[test]

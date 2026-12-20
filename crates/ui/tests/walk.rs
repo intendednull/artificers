@@ -108,10 +108,12 @@ fn emitter_workshop(layout: LayoutMode) -> Coverage {
     for (id, n) in &cards.nodes {
         if n.role == ui::Role::Card {
             act(&mut shell, &mut cov, id.clone());
-            assert_eq!(
-                shell.snapshot_arc().nodes[&SLOT_CRAFT_RUNE.at(1).unwrap()].label,
-                n.label
-            );
+            let snap = shell.snapshot_arc();
+            let slot = &snap.nodes[&SLOT_CRAFT_RUNE.at(1).unwrap()];
+            assert!(slot.selected);
+            let rail = &shell.model.forge_preview().0.spells[0].0;
+            let rune = &shell.model.catalog().tables.modules[usize::from(rail[1].module)];
+            assert_eq!(id.as_str(), format!("card.craft.rune.{}", rune.id));
             act(&mut shell, &mut cov, SLOT_CRAFT_RUNE.at(1).unwrap());
         }
     }

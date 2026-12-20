@@ -59,7 +59,7 @@ impl Catalog {
                     ball,
                     rune("on_impact", None)?,
                     gas,
-                    rune("brine", None)?,
+                    rune("element", Some(self.mat("Acid")?))?,
                 ]),
             ];
             sim::validate_spellbook(&self.tables, &book).ok()?;

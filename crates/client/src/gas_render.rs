@@ -1,8 +1,10 @@
 //! Decoupled gas/fluid presentation plugin (`gas.wesl`).
 //!
-//! Packs the tiny `64×36` integer [`sim::GasSnapshot`] into two `Rgba8Unorm` GPU textures
-//! (`gas_dens` + `gas_vel`, 9 KB each) and renders a smooth shader overlay clipped strictly
+//! Packs the `64×36` integer [`sim::GasSnapshot`] into two RGBA textures and
+//! one RG8 texture for neutral density and material identity. Renders a smooth shader overlay clipped strictly
 //! against the live `cells` + `lut` solid mask.
+
+pub(crate) mod flavor;
 
 use bevy::asset::{AssetPath, RenderAssetUsages, embedded_asset, embedded_path};
 use bevy::image::{Image, ImageSampler};
@@ -41,6 +43,8 @@ pub struct GasMaterial {
     pub dens: Handle<Image>,
     #[texture(1)]
     pub vel: Handle<Image>,
+    #[texture(6)]
+    pub neutral: Handle<Image>,
     #[texture(2, sample_type = "u_int")]
     pub cells: Handle<Image>,
     #[texture(3, sample_type = "float", filterable = false)]
@@ -72,6 +76,7 @@ pub struct GasWorldRefs {
 pub struct GasFeed {
     pub dens_handle: Option<Handle<Image>>,
     pub vel_handle: Option<Handle<Image>>,
+    pub neutral_handle: Option<Handle<Image>>,
     pub mat_handle: Option<Handle<GasMaterial>>,
     pub mesh_entity: Option<Entity>,
     pub size: (u16, u16),
@@ -79,6 +84,7 @@ pub struct GasFeed {
     pub dirty: bool,
     pub dens_bytes: Vec<u8>,
     pub vel_bytes: Vec<u8>,
+    pub neutral_bytes: Vec<u8>,
     pub last_uploaded_tick: Option<u32>,
     pub last_logged_tick: u32,
 }
@@ -87,8 +93,10 @@ pub struct GasFeed {
 struct GasUpload {
     dens_id: Option<AssetId<Image>>,
     vel_id: Option<AssetId<Image>>,
+    neutral_id: Option<AssetId<Image>>,
     dens_bytes: Vec<u8>,
     vel_bytes: Vec<u8>,
+    neutral_bytes: Vec<u8>,
 }
 
 pub struct GasRenderPlugin;
@@ -109,8 +117,13 @@ impl Plugin for GasRenderPlugin {
     }
 }
 
-fn empty_gas_image(init_byte: u8) -> Image {
-    let n = usize::from(GAS_W) * usize::from(GAS_H) * 4;
+fn empty_gas_image(init_byte: u8, format: TextureFormat) -> Image {
+    let channels = if format == TextureFormat::Rg8Unorm {
+        2
+    } else {
+        4
+    };
+    let n = usize::from(GAS_W) * usize::from(GAS_H) * channels;
     let mut img = Image::new(
         Extent3d {
             width: u32::from(GAS_W),
@@ -119,7 +132,7 @@ fn empty_gas_image(init_byte: u8) -> Image {
         },
         TextureDimension::D2,
         vec![init_byte; n],
-        TextureFormat::Rgba8Unorm,
+        format,
         RenderAssetUsages::RENDER_WORLD,
     );
     img.sampler = ImageSampler::linear();
@@ -132,6 +145,7 @@ fn sync_gas_overlay(
     mut commands: Commands,
     cfg: Res<Config>,
     source: Res<WorldSource>,
+    data: Res<crate::scene::GameData>,
     refs: Option<Res<GasWorldRefs>>,
     mut feed: ResMut<GasFeed>,
     mut images: ResMut<Assets<Image>>,
@@ -144,18 +158,21 @@ fn sync_gas_overlay(
     };
     let (w, h) = source.size();
     let dens_h = feed.dens_handle.clone().unwrap_or_else(|| {
-        let dh = images.add(empty_gas_image(0));
-        let vh = images.add(empty_gas_image(128));
+        let dh = images.add(empty_gas_image(0, TextureFormat::Rgba8Unorm));
+        let vh = images.add(empty_gas_image(128, TextureFormat::Rgba8Unorm));
+        feed.neutral_handle = Some(images.add(empty_gas_image(0, TextureFormat::Rg8Unorm)));
         feed.dens_handle = Some(dh.clone());
         feed.vel_handle = Some(vh);
         dh
     });
     let vel_h = feed.vel_handle.clone().expect("vel handle");
+    let neutral_h = feed.neutral_handle.clone().expect("neutral gas handle");
 
     let mat_h = feed.mat_handle.clone().unwrap_or_else(|| {
         let mh = materials.add(GasMaterial {
             dens: dens_h.clone(),
             vel: vel_h.clone(),
+            neutral: neutral_h.clone(),
             cells: refs.cells.clone(),
             lut: refs.lut.clone(),
             params: GasParams {
@@ -191,7 +208,7 @@ fn sync_gas_overlay(
         feed.size = (w, h);
     }
 
-    // Check tick before snapshotting/cloning (GasSnapshot is ~37 KB).
+    // Check tick before cloning the full gas grid.
     let sim_unchanged = match &*source {
         WorldSource::Sim { sim, .. } => {
             feed.active && feed.last_uploaded_tick == Some(sim.tick_count())
@@ -275,25 +292,7 @@ fn sync_gas_overlay(
     }
 
     let t0 = Instant::now();
-    let n = usize::from(snap.w) * usize::from(snap.h);
-    feed.dens_bytes.resize(n * 4, 0);
-    feed.vel_bytes.resize(n * 4, 128);
-    let inv_d = 255.0 / f32::from(GAS_DENS_MAX);
-    // Velocity stored in FX_ONE=256 units, clamp range ±4.0 cells/tick -> 0..=255.
-    for i in 0..n {
-        let o = i * 4;
-        feed.dens_bytes[o] = (f32::from(snap.miasma[i]) * inv_d).clamp(0.0, 255.0) as u8;
-        feed.dens_bytes[o + 1] = (f32::from(snap.flame[i]) * inv_d).clamp(0.0, 255.0) as u8;
-        feed.dens_bytes[o + 2] = (f32::from(snap.steam[i]) * inv_d).clamp(0.0, 255.0) as u8;
-        feed.dens_bytes[o + 3] = (f32::from(snap.gust[i]) * inv_d).clamp(0.0, 255.0) as u8;
-
-        let vx = (f32::from(snap.vx[i]) / 256.0 * 0.125 + 0.5).clamp(0.0, 1.0);
-        let vy = (f32::from(snap.vy[i]) / 256.0 * 0.125 + 0.5).clamp(0.0, 1.0);
-        feed.vel_bytes[o] = (vx * 255.0) as u8;
-        feed.vel_bytes[o + 1] = (vy * 255.0) as u8;
-        feed.vel_bytes[o + 2] = (f32::from(snap.brine[i]) * inv_d).clamp(0.0, 255.0) as u8;
-        feed.vel_bytes[o + 3] = (f32::from(snap.ether[i]) * inv_d).clamp(0.0, 255.0) as u8;
-    }
+    feed.pack(snap, &data.tables);
     let pack_us = t0.elapsed().as_nanos() as f64 / 1000.0;
     feed.active = true;
     feed.dirty = true;
@@ -310,6 +309,35 @@ fn sync_gas_overlay(
     }
 }
 
+impl GasFeed {
+    fn pack(&mut self, snap: &sim::GasSnapshot, tables: &sim::Tables) {
+        let palette = flavor::Flavor::field(tables, snap);
+        let n = usize::from(snap.w) * usize::from(snap.h);
+        self.dens_bytes.resize(n * 4, 0);
+        self.vel_bytes.resize(n * 4, 128);
+        self.neutral_bytes.resize(n * 2, 0);
+        let inv_d = 255.0 / f32::from(GAS_DENS_MAX);
+        // Velocity stored in FX_ONE=256 units, clamp range ±4.0 cells/tick -> 0..=255.
+        for (i, &flavor) in palette.iter().enumerate() {
+            let o = i * 4;
+            self.neutral_bytes[i * 2 + 1] = flavor as u8;
+            self.neutral_bytes[i * 2] =
+                (f32::from(snap.neutral[i]) * inv_d).clamp(0.0, 255.0) as u8;
+            self.dens_bytes[o] = (f32::from(snap.miasma[i]) * inv_d).clamp(0.0, 255.0) as u8;
+            self.dens_bytes[o + 1] = (f32::from(snap.flame[i]) * inv_d).clamp(0.0, 255.0) as u8;
+            self.dens_bytes[o + 2] = (f32::from(snap.steam[i]) * inv_d).clamp(0.0, 255.0) as u8;
+            self.dens_bytes[o + 3] = (f32::from(snap.gust[i]) * inv_d).clamp(0.0, 255.0) as u8;
+
+            let vx = (f32::from(snap.vx[i]) / 256.0 * 0.125 + 0.5).clamp(0.0, 1.0);
+            let vy = (f32::from(snap.vy[i]) / 256.0 * 0.125 + 0.5).clamp(0.0, 1.0);
+            self.vel_bytes[o] = (vx * 255.0) as u8;
+            self.vel_bytes[o + 1] = (vy * 255.0) as u8;
+            self.vel_bytes[o + 2] = (f32::from(snap.brine[i]) * inv_d).clamp(0.0, 255.0) as u8;
+            self.vel_bytes[o + 3] = (f32::from(snap.ether[i]) * inv_d).clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
 fn extract_gas(
     mut main: ResMut<MainWorld>,
     gpu_images: Res<RenderAssets<GpuImage>>,
@@ -317,20 +345,28 @@ fn extract_gas(
 ) {
     upload.dens_id = None;
     upload.vel_id = None;
+    upload.neutral_id = None;
     let Some(mut feed) = main.get_resource_mut::<GasFeed>() else {
         return;
     };
     if !feed.dirty || !feed.active {
         return;
     }
-    let (Some(dh), Some(vh)) = (feed.dens_handle.clone(), feed.vel_handle.clone()) else {
+    let (Some(dh), Some(vh), Some(nh)) =
+        (&feed.dens_handle, &feed.vel_handle, &feed.neutral_handle)
+    else {
         return;
     };
-    if gpu_images.get(dh.id()).is_none() || gpu_images.get(vh.id()).is_none() {
+    if [dh, vh, nh]
+        .iter()
+        .any(|h| gpu_images.get(h.id()).is_none())
+    {
         return;
     }
     upload.dens_id = Some(dh.id());
     upload.vel_id = Some(vh.id());
+    upload.neutral_id = Some(nh.id());
+    upload.neutral_bytes.clone_from(&feed.neutral_bytes);
     upload.dens_bytes.clear();
     upload.dens_bytes.extend_from_slice(&feed.dens_bytes);
     upload.vel_bytes.clear();
@@ -348,14 +384,14 @@ fn write_gas(
         height: u32::from(GAS_H),
         depth_or_array_layers: 1,
     };
-    let layout = TexelCopyBufferLayout {
-        offset: 0,
-        bytes_per_row: Some(u32::from(GAS_W) * 4),
-        rows_per_image: Some(u32::from(GAS_H)),
-    };
-    if let (Some(id), bytes) = (upload.dens_id, &upload.dens_bytes)
-        && let Some(gpu) = gpu_images.get(id)
-    {
+    for (id, bytes, channels) in [
+        (upload.dens_id, &upload.dens_bytes, 4),
+        (upload.vel_id, &upload.vel_bytes, 4),
+        (upload.neutral_id, &upload.neutral_bytes, 2),
+    ] {
+        let Some(gpu) = id.and_then(|id| gpu_images.get(id)) else {
+            continue;
+        };
         queue.write_texture(
             TexelCopyTextureInfo {
                 texture: &gpu.texture,
@@ -364,23 +400,58 @@ fn write_gas(
                 aspect: TextureAspect::All,
             },
             bytes,
-            layout,
+            TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(u32::from(GAS_W) * channels),
+                rows_per_image: Some(u32::from(GAS_H)),
+            },
             extent,
         );
     }
-    if let (Some(id), bytes) = (upload.vel_id, &upload.vel_bytes)
-        && let Some(gpu) = gpu_images.get(id)
-    {
-        queue.write_texture(
-            TexelCopyTextureInfo {
-                texture: &gpu.texture,
-                mip_level: 0,
-                origin: Origin3d::ZERO,
-                aspect: TextureAspect::All,
-            },
-            bytes,
-            layout,
-            extent,
-        );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn neutral_fuel_flame_and_steam_pack_into_independent_channels() {
+        let n = usize::from(GAS_W) * usize::from(GAS_H);
+        let mut snap = sim::GasSnapshot {
+            w: GAS_W,
+            h: GAS_H,
+            tick: 0,
+            vx: vec![0; n],
+            vy: vec![0; n],
+            neutral: vec![0; n],
+            flavor: vec![0; n],
+            miasma: vec![0; n],
+            brine: vec![0; n],
+            ether: vec![0; n],
+            steam: vec![0; n],
+            flame: vec![0; n],
+            gust: vec![0; n],
+        };
+        let mut feed = GasFeed::default();
+        let data = crate::scene::GameData::load().unwrap();
+        snap.flavor[2] = data.mat("Slime").0;
+        snap.flavor[3] = data.mat("HexOoze").0;
+        snap.neutral[1] = GAS_DENS_MAX;
+        feed.pack(&snap, &data.tables);
+        assert_eq!(feed.neutral_bytes.len(), n * 2);
+        assert_eq!(&feed.neutral_bytes[2..8], &[255, 0, 0, 2, 0, 3]);
+        assert!(feed.dens_bytes.iter().all(|&b| b == 0));
+        snap.neutral[1] = 0;
+        snap.miasma[1] = GAS_DENS_MAX;
+        snap.flame[1] = GAS_DENS_MAX / 2;
+        snap.steam[1] = GAS_DENS_MAX / 4;
+        snap.brine[1] = GAS_DENS_MAX / 8;
+        snap.ether[1] = GAS_DENS_MAX / 16;
+        feed.pack(&snap, &data.tables);
+        assert_eq!(feed.neutral_bytes[2], 0);
+        assert_eq!(&feed.dens_bytes[4..8], &[255, 127, 63, 0]);
+        assert_eq!(&feed.vel_bytes[6..8], &[31, 15]);
+        let image = empty_gas_image(0, TextureFormat::Rg8Unorm);
+        assert_eq!(image.data.unwrap().len(), n * 2);
     }
 }

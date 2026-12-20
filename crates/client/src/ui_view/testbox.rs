@@ -339,6 +339,12 @@ impl LiveTestbox {
             255,
         ];
         self.sweeps.step(1. / 60.);
+        self.sweeps.observe(&self.events, sim.tables(), |_, slot| {
+            self.spell_key
+                .as_ref()
+                .filter(|(key, _)| *key == slot)
+                .map(|(_, spell)| spell)
+        });
         for ev in &self.events {
             match *ev {
                 SimEvent::Stamp {
@@ -664,6 +670,7 @@ impl LiveTestbox {
 
         // 5. Glowing projectile trails & live bodies.
         let mut bindings = sim.body_materials().peekable();
+        let mut tips = sim.body_adornments().peekable();
         for b in sim.bodies() {
             let [r, g, blue] = bindings
                 .next_if(|(id, _)| *id == b.id)
@@ -671,6 +678,10 @@ impl LiveTestbox {
                 .map_or(self.element_rgb, |m| {
                     crate::elements::material_colors(&m.name).tip
                 });
+            let [r, g, blue] = tips
+                .next_if(|tip| tip.id == b.id.0)
+                .and_then(|tip| crate::elements::gas_tip(tip, tables))
+                .map_or([r, g, blue], |c| c.tip);
             let elem = [r, g, blue, 255];
             if let Some(trail) = self.trails.get(&b.id) {
                 let len = trail.len().max(1);
@@ -696,15 +707,16 @@ impl LiveTestbox {
             }
             let sim::BodyKind::Projectile { module } = b.kind;
             let props = tables.modules.get(usize::from(module));
-            if !props.is_some_and(|m| m.id == "ball") {
+            if !props.is_some_and(|m| matches!(m.id.as_str(), "ball" | "brush" | "gas" | "liquid"))
+            {
                 stage::shot(&mut px, bx, by, props, elem);
             }
         }
 
         let mut rect = |x, y, w, h, color| fill_rect(&mut px, x, y, w, h, color);
         self.sweeps.draw(self.reduced_flash, &mut rect);
-        for ball in sim.body_adornments() {
-            crate::spell_fx::ball(ball, tables, self.reduced_flash, &mut rect);
+        for tip in sim.body_adornments() {
+            crate::spell_fx::draw_tip(tip, tables, self.reduced_flash, &mut rect);
         }
 
         // 6. Expanding explosion / impact shockwave rings.
@@ -925,6 +937,7 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
         )
     };
     let t = gas.tick as f32 / 60.0;
+    let flavors = crate::gas_render::flavor::Flavor::field(tables, gas);
 
     for y in 0..h {
         let gy_base = (y as f32 + 0.5) * (gh as f32 / h as f32) - 0.5;
@@ -947,6 +960,7 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
             let speed = (vx * vx + vy * vy).sqrt();
             let dmax = base
                 .density(&gas.miasma)
+                .max(base.density(&gas.neutral))
                 .max(base.density(&gas.brine))
                 .max(base.density(&gas.ether))
                 .max(base.density(&gas.steam))
@@ -1002,24 +1016,35 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
             let light_tap = tap(gx - 0.29, gy - 0.39);
             let shade = |raw: f32, field: &[u16]| raw - light_tap.density(field);
             // sRGB ramps, back to front as in the linear GPU pass.
-            for (field, raw, shadow, mid, crest) in [
+            for (field, raw, ambient, shadow, mid, crest) in [
+                (
+                    &gas.neutral,
+                    warped.density(&gas.neutral),
+                    0.48,
+                    [0.42, 0.45, 0.49],
+                    [0.84, 0.87, 0.91],
+                    [1.0, 1.0, 1.0],
+                ),
                 (
                     &gas.steam,
                     warped.density(&gas.steam),
-                    [0.17, 0.14, 0.22],
-                    [0.66, 0.63, 0.66],
-                    [1.0, 0.97, 0.89],
+                    0.42,
+                    [0.26, 0.20, 0.24],
+                    [0.77, 0.64, 0.56],
+                    [1.0, 0.95, 0.84],
                 ),
                 (
                     &gas.brine,
                     warped.density(&gas.brine),
-                    [0.08, 0.15, 0.03],
-                    [0.48, 0.75, 0.10],
-                    [0.92, 1.0, 0.56],
+                    0.35,
+                    [0.04, 0.25, 0.07],
+                    [0.38, 0.82, 0.13],
+                    [0.80, 1.0, 0.51],
                 ),
                 (
                     &gas.ether,
                     warped.density(&gas.ether),
+                    0.35,
                     [0.04, 0.12, 0.32],
                     [0.19, 0.62, 0.94],
                     [0.82, 0.98, 1.0],
@@ -1027,15 +1052,16 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
                 (
                     &gas.miasma,
                     m,
-                    [0.15, 0.04, 0.28],
-                    [0.54, 0.22, 0.79],
-                    [0.97, 0.69, 1.0],
+                    0.35,
+                    [0.42, 0.21, 0.03],
+                    [0.95, 0.58, 0.08],
+                    [1.0, 0.89, 0.35],
                 ),
             ] {
                 if raw < 0.018 {
                     continue;
                 }
-                let light = 0.35
+                let light = ambient
                     + (lobe - 0.5) * 0.64
                     + lit * 0.72
                     + (shade(raw, field) * 1.65).clamp(-0.25, 0.28);
@@ -1075,6 +1101,12 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
             }
             if alpha < 0.01 {
                 continue;
+            }
+            let sample = usize::from(warped.fx >= 0.5) + 2 * usize::from(warped.fy >= 0.5);
+            let flavor = flavors[warped.indices[sample]];
+            let pattern = pos * 0.084 - drift * 0.18 + warp * 0.24;
+            if flame <= 0.015 || flavor == crate::gas_render::flavor::Flavor::Lava {
+                col = flavor.shade(col, pattern, fine, t);
             }
             let o = idx * 4;
             let inv = 1.0 - alpha;
@@ -1146,6 +1178,169 @@ fn draw_ring(px: &mut [u8], cx: i32, cy: i32, r: i32, c: [u8; 4]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spell_fx_render_composable_emitters_in_the_cavern() {
+        use std::io::Write;
+        let cat = crate::play::real_catalog();
+        let mut fonts = Assets::<Font>::default();
+        let mut images = Assets::<Image>::default();
+        let theme = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
+        let capture = std::env::var_os("SPELL_FX_FRAMES").map(std::path::PathBuf::from);
+        let mut frames = Vec::new();
+        for (name, recipe, age) in [
+            ("ball", "ball", 7),
+            ("acid", "ball element:Acid trail", 7),
+            ("dig", "ball dig element:Acid trail", 7),
+            (
+                "stack",
+                "ball dig element:Acid trail bounce size_up size_up explosive range_up cooldown_up on_impact gas element:Acid duration_up",
+                7,
+            ),
+            ("mine", "ball proximity explosive range_up", 33),
+            ("water", "liquid:Water range_up size_up size_up", 16),
+            ("gas", "gas", 15),
+            ("acid-mist", "gas element:Acid", 15),
+            ("fuel", "gas element:Oil", 15),
+            ("steam", "gas element:Water", 15),
+            ("aether", "gas element:ArcaneFlux", 15),
+            ("flame", "gas element:Fire", 15),
+            ("frost", "gas element:Ice", 15),
+            ("shock", "gas element:Electricity", 15),
+            ("slime", "gas element:Slime", 15),
+            ("hex", "gas element:HexOoze", 15),
+            ("powder", "gas element:Gunpowder", 15),
+            ("sulfur", "gas element:Brimstone", 15),
+            ("snow", "gas element:Snow", 15),
+            ("lava", "gas element:Lava", 15),
+            ("brush", "brush:Ice size_up size_up", 4),
+            ("line", "line", 3),
+            ("bore", "line dig", 4),
+            (
+                "volt",
+                "line dig element:Electricity size_up cooldown_up",
+                4,
+            ),
+            ("break", "line shatter size_up", 4),
+            ("turn", "ball transmute:Crystal element:Water", 7),
+            ("charge", "ball proximity shatter", 7),
+            ("cool", "ball explosive cooldown_up", 7),
+            ("range", "ball range_up", 7),
+            ("size", "ball size_up", 7),
+            ("time", "ball black_hole duration_up", 7),
+            ("rail", "ball straight", 7),
+            ("heavy", "ball lob", 7),
+            ("light", "ball weightless", 7),
+            ("echo", "ball phase_step shed_echo weightless", 5),
+            ("power", "ball power_up power_up", 7),
+            ("force", "ball force_up force_up", 7),
+            ("beat", "ball pulse ball", 7),
+            ("inward", "line dig black_hole duration_up", 20),
+            ("outward", "line dig repulsion duration_up", 20),
+            ("repel", "ball repulsion", 7),
+            (
+                "burst",
+                "ball element:Water pulse ball power_up force_up",
+                7,
+            ),
+        ] {
+            let mut book = cat.tables.default_spellbook.clone();
+            book.spells[0].0 = recipe
+                .split_whitespace()
+                .map(|item| {
+                    let (id, material) = item
+                        .split_once(':')
+                        .map_or((item, None), |(id, m)| (id, Some(cat.mat(m).unwrap())));
+                    ModuleRef {
+                        module: cat.module(id).unwrap(),
+                        material,
+                    }
+                })
+                .collect();
+            let mut tb = LiveTestbox {
+                caster: Some(stage::Caster::new(&ui::docs::SkinDoc::preset(0))),
+                ..Default::default()
+            };
+            tb.reset(&cat.tables, &book, 0);
+            assert!(tb.spell_valid, "{recipe}");
+            tb.cast_now(tb.last_aim, tb.last_power);
+            for _ in 1..age {
+                tb.step_one_tick();
+            }
+            let pixels = tb.render_rgba(&theme);
+            // The match mirrors the exact compiled layers the cavern draws,
+            // including stacked effects and the armed mine's sensing radius.
+            let sim = tb.sim.as_ref().unwrap();
+            let expected: Vec<_> = sim.body_adornments().collect();
+            let view = crate::scene::MatchView::new(1, sim, vec![book], None);
+            let source = crate::scene::WorldSource::Match(Box::new(view));
+            let mut mirrored = Vec::new();
+            source.for_each_emitter(|tip| mirrored.push(tip));
+            assert_eq!(mirrored, expected);
+            if name == "stack" {
+                let tip = mirrored.first().unwrap();
+                assert!(tip.drill && tip.explosive && tip.trail);
+                assert!(tip.bounces > 0 && tip.range_pct > 100 && tip.size_pct > 100);
+            }
+            if name == "mine" {
+                assert!(mirrored.iter().any(|tip| tip.planted && tip.range > 22));
+            }
+            if recipe.starts_with("gas") {
+                let tip = mirrored.first().copied().unwrap();
+                let color = crate::elements::gas_tip(tip, sim.tables()).unwrap();
+                assert_eq!(
+                    color.tip, tb.element_rgb,
+                    "{recipe} focus and plume disagree"
+                );
+                // Only sample the vapor itself. The wand and UI have their own accents.
+                let mut overlay = vec![0; usize::from(W) * usize::from(H) * 4];
+                let gas = sim.gas_snapshot().unwrap();
+                draw_gas_overlay(&mut overlay, sim.cells(), sim.tables(), &gas);
+                let visible = overlay
+                    .chunks_exact(4)
+                    .filter(|p| {
+                        let [r, g, b] = [i32::from(p[0]), i32::from(p[1]), i32::from(p[2])];
+                        match name {
+                            "gas" => r > 145 && (b - r).abs() < 24,
+                            "frost" => g > r + 55 && b > g + 12,
+                            "acid-mist" => g > r + 45 && g > b + 65,
+                            "shock" => b > g + 50 && b > r + 50,
+                            "slime" => b > r + 48 && g > b + 12,
+                            "hex" => r > b + 20 && b > g + 35,
+                            "powder" => r > b + 16 && g < 115,
+                            "sulfur" => g > b + 80 && r > g,
+                            "snow" => b > r + 18 && r > 90,
+                            "lava" => r > 130 && g < r / 2,
+                            "fuel" => r > g + 30 && g > b + 45,
+                            "steam" => r > 130 && r > b + 22 && b > 75,
+                            "aether" => b > r + 75 && g > r + 45,
+                            "flame" => r > 120 && r > g + 70,
+                            _ => false,
+                        }
+                    })
+                    .count();
+                assert!(visible >= 24, "{recipe} has only {visible} distinct pixels");
+            }
+            assert!(
+                frames.iter().all(|prev| prev != &pixels),
+                "indistinguishable effect for {name}"
+            );
+            if let Some(dir) = &capture {
+                std::fs::File::create_new(dir.join(format!("{name}.rgba")))
+                    .unwrap()
+                    .write_all(&pixels)
+                    .unwrap();
+            }
+            frames.push(pixels);
+            tb.reduced_flash = true;
+            let tick = tb.sim.as_ref().unwrap().tick_count();
+            assert_eq!(
+                tb.render_rgba(&theme).len(),
+                usize::from(W) * usize::from(H) * 4
+            );
+            assert_eq!(tb.sim.as_ref().unwrap().tick_count(), tick);
+        }
+    }
 
     #[test]
     fn saved_wardrobe_changes_the_practice_pixels_without_recasting() {
@@ -1229,7 +1424,7 @@ mod tests {
         let first = pixels(&tb, &images);
         assert_eq!(tb.ticks_since_fire, 0);
         shell.act(UiAction::Click(
-            ids::CARD_CRAFT_RUNE.named("bouncy").unwrap(),
+            ids::CARD_CRAFT_RUNE.named("bounce").unwrap(),
         ));
         tb.update(&shell.model, None, 0.05, &theme, &mut images);
         assert!(tb.spell_valid);
@@ -1460,14 +1655,16 @@ mod tests {
     fn custom_pair_fires_the_actual_unsaved_spell_and_preserves_aim() {
         use ui::{TestboxOp, UiAction, ids};
         let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
-        for id in [
-            ids::STATION_HUB_CRAFTING,
-            ids::BTN_CRAFT_COMBOS,
-            ids::BTN_COMBO_B,
-            ids::BTN_COMBO_USE,
-        ] {
-            shell.act(UiAction::Click(id.id()));
+        shell.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        shell.act(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(0).unwrap()));
+        shell.act(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
+        for id in ["ball", "ball", "twin_fork"] {
+            shell.act(UiAction::Click(ids::CARD_CRAFT_RUNE.named(id).unwrap()));
         }
+        shell.act(UiAction::Select {
+            id: ids::SELECT_CRAFT_MAT_PARAM.id(),
+            option: "triple_cast".into(),
+        });
         let (book, slot) = shell.model.forge_preview();
         let original = book.clone();
         shell.act(UiAction::Click(ids::BTN_CRAFT_COMBOS.id()));
@@ -1478,7 +1675,9 @@ mod tests {
         let theme = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
         let mut tb = LiveTestbox::default();
         tb.update(&shell.model, None, 0., &theme, &mut images);
-        assert_eq!(tb.sim.as_ref().unwrap().bodies().len(), 3);
+        // The fan follows one emitter. Reordering changes which Ball
+        // gets three rays, while its companion always keeps its own ray.
+        assert_eq!(tb.sim.as_ref().unwrap().bodies().len(), 4);
         let op = TestboxOp::Fire {
             spellbook: Box::new(shell.model.forge_preview().0.clone()),
             slot,
@@ -1488,7 +1687,7 @@ mod tests {
         tb.update(&shell.model, Some(op), 0., &theme, &mut images);
         let aim = (tb.last_aim, tb.last_power);
         let clean = tb.sim.as_mut().unwrap().state_hash();
-        for (key, n) in [(ids::BTN_COMBO_A, 4), (ids::BTN_COMBO_B, 3)] {
+        for (key, expected) in [(ids::BTN_COMBO_A, [1, 3]), (ids::BTN_COMBO_B, [3, 1])] {
             for _ in 0..55 {
                 tb.step_one_tick();
             }
@@ -1500,7 +1699,12 @@ mod tests {
                 &theme,
                 &mut images,
             );
-            assert_eq!(tb.sim.as_ref().unwrap().bodies().len(), n);
+            let (book, active) = shell.model.forge_preview();
+            let rail = &book.slot(active).unwrap().0.0;
+            let counts = sim::spell_shot_counts(&shell.model.catalog().tables, rail);
+            let launches: Vec<_> = counts.into_iter().filter(|&n| n > 0).collect();
+            assert_eq!(launches, expected);
+            assert_eq!(tb.sim.as_ref().unwrap().bodies().len(), 4);
             assert_eq!((tb.last_aim, tb.last_power), aim);
         }
         assert_eq!(tb.sim.as_mut().unwrap().state_hash(), clean);
@@ -1509,7 +1713,7 @@ mod tests {
     }
 
     #[test]
-    fn pair_courses_fire_the_same_ingredients_in_two_distinct_orders() {
+    fn emitter_lessons_fire_two_distinct_casts_from_the_same_aim() {
         use ui::{UiAction, ids};
         let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
         shell.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
@@ -1528,7 +1732,7 @@ mod tests {
         use std::io::Write;
         let capture = std::env::var_os("SPELL_PAIR_FRAMES").map(std::path::PathBuf::from);
         let mut seen = std::collections::BTreeSet::new();
-        for (index, counts) in [[3, 4], [3, 1], [1, 1], [1, 1]].into_iter().enumerate() {
+        for (index, counts) in [[0, 1], [1, 1], [2, 1], [2, 1]].into_iter().enumerate() {
             let pair = shell.model.combo().unwrap().clone();
             assert!(
                 seen.insert(pair.title.clone()),
@@ -1551,7 +1755,7 @@ mod tests {
                 assert!(targets.iter().take(rail.len()).all(Option::is_some));
                 if side == 0 {
                     bag = ingredients;
-                } else {
+                } else if pair.title == "Move the fork" {
                     assert_eq!(ingredients, bag);
                 }
                 assert_eq!(shell.sim.preview_op, Some(ui::TestboxOp::Retry));
@@ -1582,7 +1786,7 @@ mod tests {
                     stream
                 });
                 let mut max_material = 0;
-                let material = mat_id(t, if index == 2 { "Crystal" } else { "Lava" }, MatId::AIR);
+                let material = mat_id(t, "Water", MatId::AIR);
                 for tick in 1..=140 {
                     tb.step_one_tick();
                     if let Some(writer) = &mut stream {
@@ -1599,7 +1803,7 @@ mod tests {
                     "{} {side}   peak material cells {max_material}   dummy hp {}",
                     pair.title, tb.dummy_hp
                 );
-                if index >= 2 {
+                if pair.title == "Move the fork" {
                     assert!(max_material > 0, "{} {side} lacks its material", pair.title);
                 }
                 if let Some(mut writer) = stream {
@@ -1652,7 +1856,7 @@ mod tests {
         ] {
             let mut book = cat.tables.default_spellbook.clone();
             let recipe: &[&str] = if name == "fuse" {
-                &["gas", "miasma", "timed_fuse", "spark_bolt"]
+                &["gas", "element", "timed_fuse", "spark_bolt"]
             } else {
                 &[name]
             };
@@ -1660,7 +1864,7 @@ mod tests {
                 .iter()
                 .map(|id| ModuleRef {
                     module: cat.module(id).unwrap(),
-                    material: None,
+                    material: (*id == "element").then(|| cat.mat("Oil").unwrap()),
                 })
                 .collect();
             let mut tb = LiveTestbox {

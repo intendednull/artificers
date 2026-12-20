@@ -40,7 +40,10 @@ pub use anvil::{
     AnvilState, AnvilTool, ItemArt, ItemArtCodeError, decode_item_art_code, encode_item_art_code,
 };
 pub use canvas::{CanvasState, CanvasTool, LevelLinePreview};
-pub use forge::{Combo, ForgeState, Ingredient};
+pub use forge::{
+    Combo, ForgeState, Ingredient, RuneMenu, RuneOption, variant_name, workshop_card,
+    workshop_card_id, workshop_warnings,
+};
 pub use hud::HudState;
 pub use lobby::OpeningMove;
 pub use lobby::RoomState;
@@ -1415,16 +1418,15 @@ impl UiModel {
                 self.wardrobe = WardrobeState::new(s);
             }
         } else if let Some(i) = key.strip_prefix(keys::BOOK_PREFIX) {
-            if let (Ok(i), Ok(b)) = (i.parse::<usize>(), proto::decode::<sim::Spellbook>(bytes))
+            // Convert only the in-memory draft. Even a successful upgrade
+            // is persisted only after an explicit edit and save.
+            if let (Ok(i), Ok(mut b)) = (i.parse::<usize>(), proto::decode::<sim::Spellbook>(bytes))
                 && let Some(slot) = self.books.get_mut(i)
+                && content::upgrade_workshop_book(&self.cat.tables, &mut b).is_ok()
             {
-                if sim::validate_spellbook(&self.cat.tables, &b).is_ok() {
-                    *slot = b;
-                    if self.cat.module("ball").is_some() && self.screen == Screen::Title {
-                        self.forge.restore_codex(i as u8);
-                    }
-                } else {
-                    *slot = self.cat.fresh_book(i);
+                *slot = b;
+                if self.cat.module("ball").is_some() && self.screen == Screen::Title {
+                    self.forge.restore_codex(i as u8);
                 }
             }
         } else if let Some(i) = key.strip_prefix(keys::LOOKS_PREFIX) {

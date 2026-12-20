@@ -12,9 +12,37 @@ pub(crate) fn draw(
     let tick = if reduced_flash { 0 } else { field.tick };
     let ink = [13, 10, 31];
     let amethyst = [169, 105, 246];
-    let glow = [236, 206, 255];
+    let glow = if field.repulsion {
+        [178, 255, 243]
+    } else {
+        [236, 206, 255]
+    };
     let fire = [255, 152, 49];
-    if field.vortex_radius > 0 {
+    if field.vortex_radius > 0 && field.repulsion {
+        // Radial arrowheads leave a bright, square-cut core. Place the
+        // lifetime strip above the core just as for attraction.
+        let outer = f32::from(field.vortex_radius.min(36));
+        for spoke in 0..8 {
+            let angle = std::f32::consts::FRAC_PI_4 * spoke as f32;
+            let (dy, dx) = angle.sin_cos();
+            let phase = ((tick % 32 + (spoke % 2) * 16) % 32) as f32 / 32.;
+            let r = 8. + (outer - 8.) * phase;
+            for i in -2i32..=2 {
+                let radial = r - i.abs() as f32;
+                rect(
+                    x + (dx * radial - dy * i as f32).round() as i32,
+                    y + (dy * radial + dx * i as f32).round() as i32,
+                    1,
+                    1,
+                    if i == 0 { glow } else { [44, 215, 202] },
+                );
+            }
+        }
+        rect(x - 4, y - 4, 9, 9, ink);
+        rect(x - 3, y - 3, 7, 7, [38, 184, 174]);
+        rect(x - 1, y - 4, 3, 9, glow);
+        rect(x - 4, y - 1, 9, 3, glow);
+    } else if field.vortex_radius > 0 {
         // Three spiral arms contract to a dark eye. Limit their extent so the
         // marker never hides a character at the outer edge of the pull.
         let outer = f32::from(field.vortex_radius.min(36));
@@ -74,6 +102,7 @@ mod tests {
             at: sim::Px { x: 50, y: 50 },
             tick: 10,
             vortex_radius: 80,
+            repulsion: false,
             volcano: true,
             left: 2,
             total: 3,
@@ -88,5 +117,13 @@ mod tests {
         assert_eq!(first, render(field));
         field.left -= 1;
         assert_eq!(first.len(), render(field).len() + 1);
+        field.repulsion = true;
+        let outward = render(field);
+        assert_ne!(first, outward);
+        field.tick += 9;
+        assert_eq!(outward, render(field));
+        let mut arrows = Vec::new();
+        draw(field, false, |x, y, w, h, c| arrows.push((x, y, w, h, c)));
+        assert_ne!(outward, arrows);
     }
 }

@@ -99,7 +99,7 @@ fn decode(t: &sim::Tables, code: &str) -> Option<SpellRef> {
     // for a shot. An unrelated incomplete draft must not affect the verdict.
     let mut check = practice_book(t);
     check.spells[0] = SpellRef(rail);
-    sim::validate_spellbook(t, &check).ok()?;
+    content::upgrade_workshop_book(t, &mut check).ok()?;
     check.spells.into_iter().next()
 }
 
@@ -478,5 +478,26 @@ mod tests {
             assert_eq!(m.active_book(), draft);
             assert_eq!(m.books, saved);
         }
+    }
+}
+
+#[cfg(test)]
+mod workshop_migration {
+    use super::*;
+
+    #[test]
+    fn imported_legacy_links_share_only_modern_runes_and_keep_the_wall() {
+        let t = content::compile(&content::load(&content::builtin::files()).unwrap()).unwrap();
+        let modern =
+            "#spell=1.ball.explosive.on_impact.ball.create_terrain-Crystal~1818181818181818";
+        let imported = decode(&t, "#spell=1.lobbed_bomb.on_impact.earth_pillar-Crystal").unwrap();
+        assert_eq!(encode(&t, &imported).as_deref(), Some(modern));
+        assert_eq!(decode(&t, modern).unwrap(), imported);
+        let gas = decode(&t, "#spell=1.gas.aether").unwrap();
+        assert_eq!(
+            encode(&t, &gas).as_deref(),
+            Some("#spell=1.gas.element-ArcaneFlux")
+        );
+        assert!(decode(&t, "#spell=1.world_brush-Metal").is_none());
     }
 }

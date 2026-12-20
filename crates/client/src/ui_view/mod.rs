@@ -756,6 +756,11 @@ fn sync(
             theme: &theme,
             forge,
             combo: model.combo(),
+            rune_menu: c
+                .open_select
+                .as_ref()
+                .filter(|sel| **sel == ui::ids::SELECT_CRAFT_MAT_PARAM.id())
+                .and_then(|_| model.rune_menu()),
             opening: view::LobbyGuide::load(model, &theme),
             layout: snap.layout,
             focus: c.focus.as_ref(),

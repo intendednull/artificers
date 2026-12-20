@@ -1,0 +1,688 @@
+//! Describe a rune against the emission it actually modifies. Palette taps
+//! append to the current cast. Dragged runes use their new compiler target.
+use super::*;
+
+pub(super) struct Context<'a> {
+    pub t: &'a sim::Tables,
+    pub rail: &'a [ModuleRef],
+    pub targets: &'a [Option<u8>],
+    pub active: [bool; SPELL_MAX_MODULES],
+}
+
+fn one_per_emitter(key: &str) -> bool {
+    matches!(
+        key,
+        "dig"
+            | "shatter"
+            | "explosive"
+            | "proximity"
+            | "trail"
+            | "cryo"
+            | "lightning"
+            | "volcano"
+            | "shed_echo"
+            | "homing_drift"
+            | "boomerang"
+    )
+}
+
+impl Context<'_> {
+    fn has(&self, owner: usize, key: &str) -> bool {
+        self.rail
+            .iter()
+            .zip(self.targets)
+            .any(|(r, target)| *target == Some(owner as u8) && rail::id(self.t, r) == key)
+    }
+
+    pub(super) fn material(&self, owner: usize, key: &str) -> Option<&str> {
+        self.rail.iter().zip(self.targets).rev().find_map(|(r, t)| {
+            if *t != Some(owner as u8) || rail::id(self.t, r) != key {
+                return None;
+            }
+            r.material
+                .and_then(|id| self.t.mat(id))
+                .map(|m| m.name.as_str())
+        })
+    }
+
+    pub(super) fn base_material(&self, owner: usize) -> Option<&str> {
+        let emitter = rail::id(self.t, self.rail.get(owner)?);
+        let element = self.material(owner, "element");
+        let base = self.rail[owner]
+            .material
+            .and_then(|id| self.t.mat(id))
+            .map(|m| m.name.as_str());
+        if emitter == "liquid"
+            && let Some(name) = element
+            && crate::keywords::liquid_replacement(name)
+        {
+            return Some(name);
+        }
+        if emitter == "brush" {
+            if ["transmute", "shatter", "dig"]
+                .iter()
+                .any(|k| self.has(owner, k))
+            {
+                return None;
+            }
+            if let Some(mat) = self.material(owner, "create_terrain") {
+                return Some(mat);
+            }
+            if !self.has(owner, "trail") && element.is_some() {
+                return element;
+            }
+        }
+        base
+    }
+
+    pub(super) fn gas_caption(&self, owner: usize) -> Option<&'static str> {
+        if rail::id(self.t, self.rail.get(owner)?) != "gas" {
+            return None;
+        }
+        if let Some(name) = self.material(owner, "element") {
+            return Some(crate::keywords::gas_effect(name));
+        }
+        if ["miasma", "aether", "brine", "steam"]
+            .iter()
+            .any(|k| self.has(owner, k))
+        {
+            return None;
+        }
+        Some(crate::keywords::gas_effect(""))
+    }
+
+    /// A pending trigger leaves the next emitter open. Only a terminal
+    /// bounce fork can modify the previous Ball from across that boundary.
+    pub fn tap_target(&self, m: &sim::tables::ModuleProps) -> Option<usize> {
+        if matches!(m.kind, ModuleKind::Delivery(_)) {
+            return None;
+        }
+        if let Some(i) = choices::before_split(self.t, self.rail, m) {
+            return self.targets[i].map(usize::from);
+        }
+        let mut bounce = false;
+        for (i, r) in self.rail.iter().enumerate().rev() {
+            let previous = self.t.modules.get(usize::from(r.module))?;
+            match previous.kind {
+                ModuleKind::Delivery(_) => return Some(i),
+                ModuleKind::Trigger(_)
+                    if previous.id == "on_bounce"
+                        && !bounce
+                        && is_fork(m)
+                        && i + 1 == self.rail.len() =>
+                {
+                    bounce = true
+                }
+                ModuleKind::Trigger(_) => return None,
+                ModuleKind::Modifier => {}
+            }
+        }
+        None
+    }
+
+    pub fn conflict(&self, owner: usize, key: &str, index: Option<usize>) -> Option<&'static str> {
+        let emitter = rail::id(self.t, self.rail.get(owner)?);
+        if matches!(emitter, "line" | "gas" | "brush" | "liquid")
+            && matches!(
+                key,
+                "bounce"
+                    | "proximity"
+                    | "boomerang"
+                    | "homing_drift"
+                    | "float_rune"
+                    | "shed_echo"
+                    | "straight"
+                    | "lob"
+                    | "weightless"
+            )
+        {
+            return Some("Needs a Ball. Put this rune after Ball to use it.");
+        }
+        let has = |key| self.has(owner, key);
+        let element = self.material(owner, "element");
+        let well = has("black_hole") || has("repulsion") || has("vortex_core");
+        if key == "duration_up"
+            && emitter != "gas"
+            && !well
+            && !has("volcano")
+            && !["miasma", "steam", "aether", "brine"]
+                .iter()
+                .any(|k| has(k))
+        {
+            return Some("Duration needs Gas, Gravity Well or Volcano.");
+        }
+        let inert_cloud = emitter == "gas" && matches!(element, None | Some("Ice" | "Snow"));
+        if key == "force_up" && (emitter == "brush" || inert_cloud) && !well && !has("explosive") {
+            return Some("Add Explode or Gravity Well to give Force something to push.");
+        }
+        if key == "power_up" && !has("explosive") && (emitter == "brush" || inert_cloud) {
+            return Some("Power needs a damaging hit or blast. Try adding Explode.");
+        }
+        if key == "trail" && emitter == "line" && element.is_some() {
+            return Some("Element already fills the Line. Trail adds nothing here.");
+        }
+        if key == "trail"
+            && emitter == "liquid"
+            && matches!(
+                element,
+                Some("Fire" | "Gunpowder" | "Brimstone" | "Electricity")
+            )
+        {
+            return Some("This element already runs down the jet. Trail adds nothing here.");
+        }
+        if emitter == "gas"
+            && matches!(key, "miasma" | "steam" | "aether" | "brine")
+            && element.is_some()
+        {
+            return Some("Element chooses the cloud and replaces the old gas rune.");
+        }
+        if key == "element"
+            && emitter == "liquid"
+            && let Some(i) = index
+            && self.rail[i].material == self.rail[owner].material
+        {
+            return Some(
+                "This jet already uses that liquid. Choose a different element or remove the rune.",
+            );
+        }
+        let single_response = matches!(emitter, "line" | "brush" | "liquid" | "gas");
+        if (key == "shatter" || key == "dig" && single_response) && self.has(owner, "transmute") {
+            return Some("Transmute takes priority. Remove it to use this effect.");
+        }
+        if key == "dig" && single_response && self.has(owner, "shatter") {
+            return Some("Shatter takes priority. Remove it to dig.");
+        }
+        if emitter == "brush"
+            && (key == "create_terrain"
+                || key == "element"
+                    && !has("trail")
+                    && !matches!(element, Some("Ice" | "Electricity")))
+            && ["transmute", "shatter", "dig"]
+                .iter()
+                .any(|id| self.has(owner, id))
+        {
+            return Some(
+                "This Brush changes existing terrain. Remove its terrain effect to paint.",
+            );
+        }
+        if emitter == "brush"
+            && key == "element"
+            && self.has(owner, "create_terrain")
+            && !has("trail")
+            && !matches!(element, Some("Ice" | "Electricity"))
+        {
+            return Some("Create Terrain supplies the brush material. Remove it to use Element.");
+        }
+        if one_per_emitter(key)
+            && self
+                .rail
+                .iter()
+                .zip(self.targets)
+                .take(index.unwrap_or(self.rail.len()))
+                .any(|(r, target)| *target == Some(owner as u8) && rail::id(self.t, r) == key)
+        {
+            return Some("This emitter already has that effect. One copy is enough.");
+        }
+        if let Some(i) = index {
+            let later = self
+                .rail
+                .iter()
+                .zip(self.targets)
+                .skip(i + 1)
+                .filter(|(_, target)| **target == Some(owner as u8))
+                .map(|(r, _)| rail::id(self.t, r));
+            if matches!(workshop_card_id(key), "straight" | "black_hole")
+                && later
+                    .clone()
+                    .any(|k| workshop_card_id(k) == workshop_card_id(key))
+            {
+                return Some(
+                    "The last variant sets this behavior. Remove the earlier rune for a refund.",
+                );
+            }
+            if matches!(key, "miasma" | "aether" | "brine" | "steam")
+                && later
+                    .clone()
+                    .any(|name| matches!(name, "miasma" | "aether" | "brine" | "steam"))
+            {
+                return Some("A later gas replaces this one. Move this rune last to use it.");
+            }
+            if matches!(key, "element" | "transmute" | "create_terrain")
+                && later.clone().any(|name| name == key)
+            {
+                return Some("The last copy sets the material. Move this rune last to use it.");
+            }
+        }
+        None
+    }
+
+    pub fn active_level(&self, owner: usize, key: &str) -> usize {
+        self.rail
+            .iter()
+            .zip(self.targets)
+            .zip(&self.active)
+            .filter(|((r, target), active)| {
+                **active && **target == Some(owner as u8) && rail::id(self.t, r) == key
+            })
+            .count()
+    }
+
+    /// The sim owns activation. Only supply a reason for an actual idle rune.
+    pub fn idle_reason(&self, i: usize) -> Option<&'static str> {
+        if self.active.get(i).copied().unwrap_or(false) {
+            return None;
+        }
+        let r = self.rail.get(i)?;
+        let key = rail::id(self.t, r);
+        if key == "stamp_row" {
+            return None;
+        }
+        if choices::replaced_fork(self.t, self.rail, i) {
+            return Some("Another fork replaces this one.");
+        }
+        let Some(owner) = self.targets.get(i).copied().flatten().map(usize::from) else {
+            return Some(
+                if self
+                    .t
+                    .modules
+                    .get(usize::from(r.module))
+                    .is_some_and(|m| matches!(m.kind, ModuleKind::Trigger(_)))
+                {
+                    "Place this trigger between two emitters."
+                } else {
+                    "Place this rune after an emitter."
+                },
+            );
+        };
+        if key == "on_bounce" || i > 0 && rail::id(self.t, &self.rail[i - 1]) == "on_bounce" {
+            let trigger = if key == "on_bounce" { i } else { i - 1 };
+            if let Some(rail::Bounce::Missing(hint)) =
+                rail::bounce(self.t, self.rail, self.targets, trigger)
+            {
+                return Some(hint);
+            }
+        }
+        Some(self.conflict(owner, key, Some(i)).unwrap_or(match key {
+            "cooldown_up" => "This spell already recovers every turn.",
+            "duration_up" => "Duration has reached ten turns.",
+            "phase_step" => "Phase Step has reached 128 px.",
+            "element" => "The emitter already uses this material.",
+            _ => "This combination has no additional effect.",
+        }))
+    }
+
+    pub fn hint(&self, owner: usize, key: &str) -> Option<&'static str> {
+        let emitter = rail::id(self.t, self.rail.get(owner)?);
+        Some(match (emitter, key) {
+            ("ball", "dig") => {
+                "The Ball spins up on contact, bores through rock, then drops. Range extends the bore. Size widens it."
+            }
+            ("line", "dig") => {
+                "Cut a straight tunnel through stone up to the Line’s reach. Metal stops the cut."
+            }
+            ("gas", "dig") => "Erode exposed surfaces as the gas spreads around cover.",
+            ("liquid", "dig") => {
+                "Cut a tunnel with the liquid jet. The liquid flows through the opening."
+            }
+            ("brush", "dig") => {
+                "Drag through terrain to carve the path. A tap cuts a straight stroke."
+            }
+            ("ball", "create_terrain") => {
+                "Place a shape at impact. Select Shape to draw a wall, dome or your own design."
+            }
+            ("line", "create_terrain") => {
+                "Place a shape at the Line tip. Select Shape to change it."
+            }
+            ("liquid", "create_terrain") => {
+                "Coat both edges of the jet with the chosen material while the liquid flows through the middle."
+            }
+            ("gas", "create_terrain") => {
+                "Coat the surfaces touched by your cloud with the chosen material."
+            }
+            ("brush", "create_terrain") => {
+                "Paint with this material in place of the Brush’s original material."
+            }
+            ("line", "transmute") => {
+                "Convert existing terrain along the Line. For a wall across empty air, use Create Terrain instead."
+            }
+            ("brush", "transmute") => {
+                "Drag over terrain to change its material. Empty space stays empty."
+            }
+            ("gas" | "liquid", "transmute") => {
+                "Convert the surface wherever the flow makes contact."
+            }
+            ("ball", "transmute") => {
+                "Convert a disc of terrain at impact. Add Dig to bore through a wall first."
+            }
+            ("ball", "shatter") => {
+                "Break terrain into rubble at impact. Add Dig to get behind cover first."
+            }
+            ("brush", "shatter") => {
+                "Crumble terrain along the stroke. Drag across a ledge to drop it."
+            }
+            ("gas" | "liquid", "shatter") => {
+                "Turn exposed surfaces into rubble wherever the flow touches them."
+            }
+            ("line", "shatter") => {
+                "Cut along the Line, leaving loose rubble that can bury anything below."
+            }
+            ("ball", "on_impact") if self.has(owner, "proximity") => {
+                "Release the next emission when someone sets off the mine."
+            }
+            ("ball", "range_up") if self.has(owner, "proximity") => {
+                "Extend the mine’s detection radius by 20% of its base 22 px, up to 160 px."
+            }
+            ("ball", "range_up") if self.has(owner, "dig") => {
+                "Add 20% of the base bore distance, up to 260 px. Use Size for a wider tunnel."
+            }
+            ("ball", "range_up") => "Add 20% of base launch speed to send the Ball farther.",
+            ("liquid", "size_up") => {
+                "Thicken the jet up to 16 px. Range controls how far it projects."
+            }
+            ("gas", "size_up") => "Widen the plume. Use Range to push it farther past cover.",
+            ("brush", "size_up") => {
+                "Widen your stroke up to a 16 px radius. Range changes where you can draw."
+            }
+            ("line", "size_up") => {
+                "Widen the Line up to 36 px. Terrain shapes grow up to 128 px across."
+            }
+            ("ball", "size_up") if self.has(owner, "dig") => {
+                "Widen the bore up to 24 px. Range controls drilling distance."
+            }
+            ("ball", "trail") if !self.has(owner, "element") => {
+                "Leave fire behind the Ball. Add Element to change the trail material."
+            }
+            ("liquid", "trail")
+                if matches!(self.material(owner, "element"), Some("Snow" | "Ice")) =>
+            {
+                "Run cold crystals down the center of the chilled jet."
+            }
+            ("liquid", "trail") => {
+                "Thread fire through the liquid. Ice or Snow turns this into a cold trail."
+            }
+            ("brush", "trail") => {
+                "Add a second ink to the lower edge. Choose Element to change the default fire."
+            }
+            ("brush", "element") if self.has(owner, "trail") => {
+                "Change the ink on the lower edge. The main stroke keeps its own material."
+            }
+            ("brush", "element") => {
+                "Choose the paint material. Ice also chills and Electricity discharges at the endpoint."
+            }
+            ("gas", "trail") => "Deposit material at the moving tip of the plume.",
+            ("gas", "element") => {
+                "Choose a cloud. Acid makes corrosive fog, Water produces steam and Oil creates combustible vapor."
+            }
+            ("gas", "explosive") => {
+                "Blast the tip on the last pulse. Add Oil to ignite a wave through the plume."
+            }
+            ("liquid", "element") => {
+                "Choose a replacement liquid or infuse the original jet with heat, cold, electricity or powder."
+            }
+            ("ball", "pulse") if self.has(owner, "proximity") => {
+                "Release every 40 px. The final pulse waits for the mine to detonate. Range adds pulses up to eight."
+            }
+            (_, "pulse") => {
+                "Release every 40 px and at the end. Up to three releases, plus one per Range level, capped at eight. Short paths may release fewer."
+            }
+            ("line", "element") => {
+                "Lay the material along the Line immediately. Add Dig to cut through stone first."
+            }
+            ("ball", "element") => {
+                "Release the chosen material on impact. Add Trail to drop some during flight."
+            }
+            ("brush", "airburst") | ("line", "airburst") => {
+                "Release the next emission downward at the endpoint."
+            }
+            ("liquid" | "gas", "airburst" | "on_impact" | "on_bounce") => {
+                "Release the next emission when the stream ends."
+            }
+            ("line", "on_impact" | "on_bounce") => "Release the next emission at the Line tip.",
+            ("brush", "on_impact" | "on_bounce") => {
+                "Release the next emission at the end of the stroke."
+            }
+            _ => return None,
+        })
+    }
+
+    /// Report the first incompatibility on the rail as well as in the tooltip.
+    pub fn describe(
+        &self,
+        tip: &mut crate::Tooltip,
+        m: &sim::tables::ModuleProps,
+        owner: usize,
+        index: Option<usize>,
+    ) -> bool {
+        if let Some(msg) = index.map_or_else(
+            || self.conflict(owner, &m.id, None),
+            |raw| self.idle_reason(raw),
+        ) {
+            tip.summary = msg.into();
+            tip.chips.push("No effect".into());
+            return false;
+        }
+        if let Some(msg) = self.hint(owner, &m.id) {
+            tip.summary = msg.into();
+        }
+        if let Some(i) = index {
+            let emitter = rail::id(self.t, &self.rail[owner]);
+            if m.id == "element"
+                && let Some(mat) = self.material(owner, "element")
+            {
+                let text = crate::keywords::element_effect(emitter, mat);
+                if emitter != "brush" || !self.has(owner, "trail") {
+                    tip.summary = format!(
+                        "{} · {text}. Select Element to change this choice.",
+                        crate::keywords::material_display(mat)
+                    );
+                }
+            } else if i == owner {
+                if let Some(effect) = self.gas_caption(owner) {
+                    tip.summary = format!("{effect}. Select Element to change the gas.");
+                } else if let Some(mat) = self.base_material(owner)
+                    && self.rail[owner]
+                        .material
+                        .and_then(|id| self.t.mat(id))
+                        .is_some_and(|base| base.name != mat)
+                {
+                    tip.summary = format!(
+                        "{} replaces the original material. Remove the modifier to restore the original.",
+                        crate::keywords::material_display(mat)
+                    );
+                }
+            }
+        }
+        if matches!(m.id.as_str(), "power_up" | "explosive") {
+            let mut trial = self.rail.to_vec();
+            if index.is_none()
+                && let Some(id) = self.t.modules.iter().position(|p| p.id == m.id)
+            {
+                trial.push(ModuleRef {
+                    module: id as u8,
+                    material: None,
+                });
+            }
+            if let Some((direct, blast)) = sim::power_values(self.t, &trial, owner) {
+                let prefix = if index.is_none() {
+                    "After adding"
+                } else {
+                    "Current"
+                };
+                tip.summary.push_str(&format!(
+                    " {prefix} · {direct} direct, {blast} at blast center."
+                ));
+            }
+        }
+        true
+    }
+
+    /// Keep the emitter first and count repeated effects only once.
+    pub fn describe_cast(&self, owner: usize) -> String {
+        let mut names = Vec::new();
+        let emitter = rail::id(self.t, &self.rail[owner]);
+        if let Some(effect) = self.gas_caption(owner) {
+            let name = self.material(owner, "element").map_or_else(
+                || effect.to_owned(),
+                |m| format!("{} · {effect}", crate::keywords::material_display(m)),
+            );
+            names.push(name);
+        }
+        for (i, (r, target)) in self.rail.iter().zip(self.targets).enumerate() {
+            if *target != Some(owner as u8) {
+                continue;
+            }
+            let Some(m) = self.t.modules.get(usize::from(r.module)) else {
+                continue;
+            };
+            if m.kind != ModuleKind::Modifier || m.id == "stamp_row" || is_fork(m) {
+                continue;
+            }
+            if !self.active[i] {
+                continue;
+            }
+            if m.id == "element" {
+                if emitter == "gas" {
+                    continue;
+                }
+                if let Some(mat) = self.material(owner, "element") {
+                    if emitter == "liquid" && crate::keywords::liquid_replacement(mat) {
+                        continue;
+                    }
+                    if emitter == "brush"
+                        && !self.has(owner, "trail")
+                        && !matches!(mat, "Ice" | "Electricity")
+                    {
+                        continue;
+                    }
+                }
+            }
+            let material = r
+                .material
+                .and_then(|id| self.t.mat(id))
+                .map(|mat| crate::keywords::material_display(&mat.name));
+            let mut name = match (m.id.as_str(), material) {
+                ("element", Some(mat)) if emitter == "brush" && self.has(owner, "trail") => {
+                    format!("{mat} edge")
+                }
+                ("element", Some(mat)) => mat.to_owned(),
+                ("black_hole", _) => "Pull".into(),
+                ("repulsion", _) => "Push".into(),
+                ("create_terrain", Some(mat)) => format!("Build {mat}"),
+                ("transmute", Some(mat)) => format!("Turn to {mat}"),
+                (_, Some(mat)) => format!("{} {mat}", rail::label(&m.id)),
+                _ => rail::label(&m.id),
+            };
+            if one_per_emitter(&m.id)
+                || matches!(
+                    m.id.as_str(),
+                    "miasma"
+                        | "aether"
+                        | "brine"
+                        | "steam"
+                        | "element"
+                        | "create_terrain"
+                        | "transmute"
+                )
+            {
+                names.push(name);
+                continue;
+            }
+            if self.rail[..i]
+                .iter()
+                .zip(self.targets)
+                .any(|(p, t)| t == target && p == r)
+            {
+                continue;
+            }
+            let copies = self.active_level(owner, &m.id);
+            if rail::enhancement(&m.id) {
+                name.push_str(&format!(" {}", rail::bonus(&m.id, copies)));
+            } else if copies > 1 && m.materials.is_empty() {
+                name.push_str(&format!(" ×{copies}"));
+            }
+            names.push(name);
+        }
+        if (self.active_level(owner, "power_up") > 0 || self.has(owner, "explosive"))
+            && let Some((direct, blast)) = sim::power_values(self.t, self.rail, owner)
+        {
+            names.push(if blast > 0 {
+                format!("{direct} direct · {blast} center blast")
+            } else {
+                format!("{direct} direct")
+            });
+        }
+        if names.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", names.join(", "))
+        }
+    }
+
+    pub fn timing(&self, owner: usize, key: &str) -> Option<&'static str> {
+        let emitter = rail::id(self.t, self.rail.get(owner)?);
+        match (emitter, key) {
+            ("ball", "on_impact") if self.has(owner, "proximity") => Some("When the mine goes off"),
+            ("line", "on_impact") => Some("At the Line tip"),
+            ("brush", "on_impact") => Some("At the end of the stroke"),
+            ("line" | "brush", "airburst") => Some("At the endpoint"),
+            ("liquid" | "gas", "airburst" | "on_impact") => Some("When the stream ends"),
+            _ => None,
+        }
+    }
+}
+
+/// Non-blocking, human-readable diagnostics for the emitter workshop and
+/// recipe checks. Number visible ingredients, keeping stamps and levels grouped.
+pub fn workshop_warnings(t: &sim::Tables, rail: &[ModuleRef]) -> Vec<String> {
+    let targets = sim::rune_targets(t, rail);
+    let ctx = Context {
+        t,
+        rail,
+        targets: &targets,
+        active: sim::rune_activity(t, rail),
+    };
+    let mut warnings = Vec::new();
+    for (ordinal, span) in rail::groups(t, rail).iter().enumerate() {
+        let i = span.start;
+        let key = rail::id(t, &rail[i]);
+        let reason = span
+            .clone()
+            .find_map(|raw| ctx.idle_reason(raw))
+            .or_else(|| match targets.get(i).copied().flatten() {
+                None if choices::replaced_fork(t, rail, i) => {
+                    Some("Another fork replaces this one.")
+                }
+                None => Some("No emitter is connected to this rune."),
+                Some(owner)
+                    if key == "airburst"
+                        && matches!(
+                            rail::id(t, &rail[usize::from(owner)]),
+                            "line" | "gas" | "liquid" | "brush"
+                        ) =>
+                {
+                    Some("No flight arc. The next emission starts at the endpoint.")
+                }
+                Some(owner) if key == "on_bounce" => match rail::bounce(t, rail, &targets, i) {
+                    Some(rail::Bounce::Missing(hint)) => Some(hint),
+                    Some(rail::Bounce::Link(_))
+                        if matches!(
+                            rail::id(t, &rail[usize::from(owner)]),
+                            "line" | "gas" | "liquid" | "brush"
+                        ) =>
+                    {
+                        Some("No bounce. The next emission starts at the endpoint.")
+                    }
+                    _ => None,
+                },
+                Some(_) => None,
+            });
+        if let Some(reason) = reason {
+            warnings.push(format!(
+                "Rune {} ({}) · {reason}",
+                ordinal + 1,
+                rail::label(key)
+            ));
+        }
+    }
+    warnings
+}

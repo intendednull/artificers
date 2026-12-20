@@ -471,7 +471,8 @@ pub fn clamp_mobile_strip_pos(
 
 fn chip_color(t: &Theme, chip: &str) -> Color {
     let up = chip.to_ascii_uppercase();
-    if up.contains("APEX") || up.contains("LEGENDARY") || up.contains("ULT") {
+    if up == "ENHANCEMENT" || up.contains("APEX") || up.contains("LEGENDARY") || up.contains("ULT")
+    {
         t.brass_bright
     } else if up.contains("HAZARD")
         || up.contains("DANGER")
@@ -479,9 +480,15 @@ fn chip_color(t: &Theme, chip: &str) -> Color {
         || up.contains("OVER")
         || up.contains("EXPLOSIVE")
         || up.contains("CORROSIVE")
+        || up == "NO EFFECT"
+        || up == "IDLE"
     {
         t.amber
-    } else if up.contains("DELIVERY") || up.contains("SWIFT") || up.contains("CONDUCTIVE") {
+    } else if up == "EMITTER"
+        || up.contains("DELIVERY")
+        || up.contains("SWIFT")
+        || up.contains("CONDUCTIVE")
+    {
         t.cyan
     } else if up == "FORK" {
         Color::srgb_u8(255, 157, 103)

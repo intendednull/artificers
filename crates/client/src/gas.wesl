@@ -1,8 +1,9 @@
 // Decoupled gas/fluid presentation pass (Option A prototype).
 //
-// Consumes the tiny 64×36 integer-sim snapshot uploaded as two Rgba8Unorm textures:
-//   0 gas_dens: R = miasma, G = flame, B = steam, A = gust (0..1)
-//   1 gas_vel:  R = vx * 0.125 + 0.5, G = vy * 0.125 + 0.5 (velocity in coarse cells/tick)
+// The 64×36 integer snapshot arrives in two RGBA8 textures and one RG8 texture.
+//   0 gas_dens: R = combustible gas, G = flame, B = steam, A = gust (0..1)
+//   1 gas_vel:  RG = velocity * 0.125 + 0.5, B = acid mist, A = aether
+//   6 gas_neutral: R = neutral density, G = elemental identity (unfiltered)
 //   2 cells:    the real Rgba8Uint world cell texture (exact pixel-accurate terrain clip!)
 //   3 lut:      the real material LUT (row 4 .g bit 0 = F_SHADED for solid/powder)
 //   4 params:   GasParams uniform (time, mode: 0=enhanced / 1=raw, grid_w, grid_h)
@@ -22,6 +23,7 @@ struct GasParams {
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var lut: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var<uniform> params: GasParams;
 @group(constants::MATERIAL_BIND_GROUP) @binding(5) var gas_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(6) var gas_neutral: texture_2d<f32>;
 
 const F_SHADED: u32 = 1u;
 const F_LIQUID: u32 = 4u;
@@ -98,6 +100,46 @@ fn sample_vel_uv(uv: vec2<f32>) -> vec4<f32> {
     return textureSampleLevel(gas_vel, gas_sampler, uv, 0.0);
 }
 
+fn neutral_density(uv: vec2<f32>) -> f32 {
+    return textureSampleLevel(gas_neutral, gas_sampler, uv, 0.0).r;
+}
+
+// These IDs follow gas_render/flavor.rs. Read them without interpolation:
+// two overlapping materials must never blend into a third by accident.
+fn flavor_at(uv: vec2<f32>, size: vec2<i32>) -> u32 {
+    let p = clamp(vec2<i32>(floor(uv * vec2<f32>(size))), vec2(0), size - vec2(1));
+    return u32(round(textureLoad(gas_neutral, p, 0).g * 255.0));
+}
+
+fn stroke(dist: f32, width: f32) -> f32 {
+    return clamp(1.0 - abs(dist) / width, 0.0, 1.0);
+}
+
+// Match the practice renderer in linear color. A common billow forms the
+// moving volume. Element-specific rings, facets and arcs follow its folds.
+fn tint_cloud(base: vec3<f32>, id: u32, uv: vec2<f32>, fine: f32, time: f32) -> vec3<f32> {
+    if id == 0u || id == 10u { return base; }
+    let light = max(base.r, max(base.g, base.b));
+    let v = abs(fract(uv + vec2(0.14, 0.16) * time) - vec2(0.5));
+    let diamond = v.x + v.y;
+    let star = min(v.x, v.y);
+    switch id {
+        case 1u: { return mix(base, vec3(0.84, 1.0, 0.05), stroke(fine - 0.78, 0.055) * 0.58); }
+        case 2u: { return mix(light * vec3(0.015, 1.1, 0.61), vec3(0.51, 1.0, 0.65), stroke(length(v) - 0.30, 0.09) * 0.83); }
+        case 3u: { return mix(light * vec3(1.2, 0.015, 0.50), vec3(1.0, 0.54, 1.0), stroke(diamond - 0.32, 0.09)); }
+        case 4u: { return mix(light * vec3(0.12, 0.15, 1.2), vec3(0.88, 1.0, 0.23), stroke(v.y - 0.45 * v.x, 0.105)); }
+        case 5u: { return mix(base, vec3(1.0, 0.71, 0.07), stroke(fine - 0.5, 0.05) * 0.32); }
+        case 6u: { return mix(light * vec3(0.32, 0.13, 0.10), vec3(1.0, 0.38, 0.02), stroke(diamond, 0.25)); }
+        case 7u: { return mix(light * vec3(1.0, 0.79, 0.015), vec3(1.0, 1.0, 0.34), stroke(v.x - v.y, 0.095) * 0.63); }
+        case 8u: { return mix(base, vec3(1.0, 0.91, 0.71), stroke(fine - 0.68, 0.075) * 0.26); }
+        case 9u: { return mix(base, vec3(0.45, 1.0, 1.0), stroke(star, 0.07) * stroke(diamond, 0.45)); }
+        case 11u: { return mix(base * vec3(0.89, 0.11, 0.20), vec3(1.0, 0.27, 0.004), stroke(fine - 0.45, 0.055)); }
+        case 12u: { return mix(light * vec3(0.08, 0.69, 1.0), vec3(0.79, 1.0, 1.0), stroke(diamond - 0.40, 0.10) * 0.89); }
+        case 13u: { return mix(light * vec3(0.57, 0.54, 1.0), vec3(1.0), stroke(star, 0.11) * stroke(diamond, 0.52)); }
+        default: { return base; }
+    }
+}
+
 fn fire_halo(uv: vec2<f32>, inv_gs: vec2<f32>) -> f32 {
     let rad_a = 0.9;
     let rad_b = 1.343;
@@ -153,8 +195,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             discard;
         }
         let rim_col = vec3(1.0, 0.44, 0.08) * glow_f
-            + vec3(0.68, 0.18, 0.92) * glow_m
-            + vec3(0.45, 0.85, 0.10) * glow_b
+            + vec3(1.0, 0.46, 0.03) * glow_m
+            + vec3(0.16, 0.91, 0.04) * glow_b
             + vec3(0.24, 0.78, 1.0) * glow_e;
         return vec4(rim_col, rim_a);
     }
@@ -163,6 +205,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if params.cfg.y > 0.5 {
         let gp = clamp(vec2<i32>(floor(in.uv * vec2<f32>(gs))), vec2(0), gs - vec2(1));
         let d = textureLoad(gas_dens, gp, 0);
+        let white = textureLoad(gas_neutral, gp, 0).r;
         let vb = textureLoad(gas_vel, gp, 0);
         let m = d.r;
         let f = d.g;
@@ -176,9 +219,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             col = vec3(0.18, 0.62, 0.85);
             a = clamp(g * 0.42, 0.0, 0.48);
         }
+        if white > 0.03 {
+            let wa = clamp(white * 0.90, 0.0, 0.90);
+            col = mix(col, vec3(0.90, 0.94, 1.0), select(wa, 1.0, a < 0.05));
+            a = max(a, wa);
+        }
         if s > 0.03 {
             let sa = clamp(s * 0.55, 0.0, 0.58);
-            col = mix(col, vec3(0.32, 0.30, 0.36), sa);
+            col = mix(col, vec3(0.64, 0.44, 0.32), select(sa, 1.0, a < 0.05));
             a = max(a, sa);
         }
         if et > 0.03 {
@@ -188,12 +236,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         if br > 0.03 {
             let ba = clamp(br * 0.84, 0.0, 0.86);
-            col = mix(col, vec3(0.56, 0.72, 0.14), select(ba, 1.0, a < 0.05));
+            col = mix(col, vec3(0.17, 0.88, 0.02), select(ba, 1.0, a < 0.05));
             a = max(a, ba);
         }
         if m > 0.025 {
             let ma = clamp(m * 0.86, 0.0, 0.86);
-            col = mix(col, vec3(0.68, 0.18, 0.90), select(ma, 1.0, a < 0.05));
+            col = mix(col, vec3(1.0, 0.42, 0.02), select(ma, 1.0, a < 0.05));
             a = max(a, ma);
         }
         if f > 0.025 {
@@ -201,6 +249,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let fa = clamp(f * 1.05, 0.0, 0.96);
             col = mix(col, fc, select(fa, 1.0, a < 0.05));
             a = max(a, fa);
+        }
+        if f < 0.025 {
+            col = tint_cloud(col, flavor_at(in.uv, gs), vec2(0.25), 0.25, 0.0);
         }
         // Faint grid outline so exact 64×36 sim cells read clearly!
         let cell_f = fract(in.uv * vec2<f32>(gs));
@@ -223,7 +274,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Early-out before noise/warp when a pixel is outside any gas/wind cloud (S8).
     let dmax = max(max(d_base.r, d_base.g), max(d_base.b, d_base.a));
-    let bemax = max(vel_raw.b, vel_raw.a);
+    let bemax = max(max(vel_raw.b, vel_raw.a), neutral_density(in.uv));
     if max(dmax, bemax) < 0.008 && speed < 0.55 {
         // Check whether a nearby flame still casts a halo onto this empty cell.
         let probe_f = sample_dens_uv(in.uv + vec2(1.35, 0.0) * inv_gs).g
@@ -298,14 +349,27 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if alpha > 0.04 { col = vec3(0.70, 0.94, 1.0); }
     }
 
-    // 2. Thick billowing cream-pearl Steam puffs with deep charcoal valleys & warm fire bounce.
+    // A plain cast catches cool white light. Tinted layers can flow through it.
+    let white = neutral_density(uv_warped);
+    if white > 0.018 {
+        let shade = clamp((white - neutral_density(d_lit_uv)) * 1.65, -0.25, 0.28);
+        let light = clamp(0.48 + (lobe - 0.5) * 0.64 + puff_lit * 0.68 + shade, 0.0, 1.0);
+        let valley = vec3(0.15, 0.17, 0.21);
+        let pearl = vec3(0.68, 0.73, 0.80);
+        let wc = select(mix(pearl, vec3(1.0), light * 2.0 - 1.0), mix(valley, pearl, light * 2.0), light < 0.5);
+        let wa = smoothstep(0.018, 0.32, white * shape) * 0.95;
+        col = mix(col, wc, wa);
+        alpha = max(alpha, wa);
+    }
+
+    // Water casts warm, creamy steam, with firelight along the surface.
     if s > 0.02 {
         let macro_shade = clamp((d_raw.b - d_lit.b) * 2.8, -0.45, 0.50);
         let sl = clamp(0.42 + (lobe - 0.48) * 0.72 + puff_lit * 0.65 + macro_shade * 0.55, 0.0, 1.2);
         let warm = clamp(halo_f * 1.6, 0.0, 1.0);
-        let s_shadow = vec3(0.038, 0.024, 0.048);
-        let s_mid = vec3(0.32, 0.30, 0.36);
-        let s_crest = vec3(0.95, 0.89, 0.82);
+        let s_shadow = vec3(0.056, 0.033, 0.047);
+        let s_mid = vec3(0.55, 0.36, 0.27);
+        let s_crest = vec3(1.0, 0.89, 0.66);
         var sc = select(
             mix(s_mid, s_crest, clamp((sl - 0.52) / 0.55, 0.0, 1.0)),
             mix(s_shadow, s_mid, sl / 0.52),
@@ -317,19 +381,19 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         alpha = max(alpha, sa);
     }
 
-    // 2b. Heavy sinking Choke Brine billowing mist (dark olive troughs -> electric lime crests).
+    // Acid mist rolls downwards, from bottle green to luminous lime.
     if br > 0.02 {
         let macro_shade = clamp((be_raw.x - be_lit.x) * 3.0, -0.45, 0.50);
         let bl = clamp(0.34 + (lobe - 0.5) * 0.62 + puff_lit * 0.70 + macro_shade * 0.55, 0.0, 1.25);
-        let brine_shadow = vec3(0.012, 0.034, 0.008);
-        let brine_mid = vec3(0.20, 0.44, 0.025);
-        let brine_crest = vec3(0.86, 1.0, 0.34);
+        let brine_shadow = vec3(0.003, 0.052, 0.006);
+        let brine_mid = vec3(0.12, 0.64, 0.015);
+        let brine_crest = vec3(0.61, 1.0, 0.22);
         var bc = select(
             mix(brine_mid, brine_crest, clamp((bl - 0.52) / 0.52, 0.0, 1.0)),
             mix(brine_shadow, brine_mid, bl / 0.52),
             bl < 0.52,
         );
-        bc = mix(bc, vec3(0.94, 1.0, 0.55), clamp(g * 0.35 + max(speed - 0.9, 0.0) * 0.18, 0.0, 0.38));
+        bc = mix(bc, vec3(0.75, 1.0, 0.38), clamp(g * 0.35 + max(speed - 0.9, 0.0) * 0.18, 0.0, 0.38));
         let ba = smoothstep(0.018, 0.34, br) * 0.94;
         col = mix(col, bc, ba);
         alpha = max(alpha, ba);
@@ -352,23 +416,23 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         alpha = max(alpha, ea);
     }
 
-    // 3. Swirling Grave Miasma billows (moody indigo-plum hollows -> glowing magenta-lilac crests).
+    // Flammable gas stays amber until a red-orange flame front crosses it.
     if m > 0.02 {
         let macro_shade = clamp((d_raw.r - d_lit.r) * 3.2, -0.50, 0.55);
         let ml = clamp(0.33 + (lobe - 0.50) * 0.60 + puff_lit * 0.78 + macro_shade * 0.60, 0.0, 1.3);
         let rim_edge = clamp(abs(d_raw.r - d_lit.r) * 4.2 + max(puff_lit, 0.0) * 0.45, 0.0, 1.0);
 
-        let deep_plum = vec3(0.023, 0.005, 0.070);
-        let violet_mid = vec3(0.24, 0.047, 0.53);
-        let magenta_crest = vec3(0.73, 0.23, 1.0);
-        let rim_lilac = vec3(0.99, 0.76, 1.0);
+        let deep_amber = vec3(0.15, 0.037, 0.002);
+        let amber_mid = vec3(0.89, 0.29, 0.007);
+        let gold_crest = vec3(1.0, 0.76, 0.10);
+        let rim_gold = vec3(1.0, 0.91, 0.41);
 
         var mc = select(
-            mix(violet_mid, magenta_crest, clamp((ml - 0.50) / 0.50, 0.0, 1.0)),
-            mix(deep_plum, violet_mid, ml / 0.50),
+            mix(amber_mid, gold_crest, clamp((ml - 0.50) / 0.50, 0.0, 1.0)),
+            mix(deep_amber, amber_mid, ml / 0.50),
             ml < 0.50,
         );
-        mc = mix(mc, rim_lilac, rim_edge * 0.24 * smoothstep(0.12, 0.55, m));
+        mc = mix(mc, rim_gold, rim_edge * 0.24 * smoothstep(0.12, 0.55, m));
 
         let ma = smoothstep(0.015, 0.36, m) * 0.95;
         col = mix(col, mc, ma);
@@ -392,6 +456,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let fa = smoothstep(0.026, 0.22, f) * 0.99;
         col = mix(col, fc, fa);
         alpha = max(alpha, fa);
+    }
+    let id = flavor_at(uv_warped, gs);
+    if alpha > 0.01 && (f <= 0.015 || id == 11u) {
+        col = tint_cloud(col, id, px * 0.040 - drift * 0.18 + warp * 0.24, fine, t);
     }
     // Limit bounce light to the outskirts, keeping the soot valleys dark.
     let glow = min(halo_f * 0.82, 0.52) * (1.0 - smoothstep(0.04, 0.25, f));

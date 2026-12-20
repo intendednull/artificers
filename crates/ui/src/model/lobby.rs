@@ -94,12 +94,12 @@ fn first_moves(name: &str, arena: Option<&str>) -> Option<[OpeningMove; 3]> {
             OpeningMove {
                 slot: 0,
                 role: "Gas",
-                tip: "Electrify Brine",
+                tip: "Shock with charged fog",
             },
             OpeningMove {
                 slot: 1,
                 role: "Mist",
-                tip: "Lift with Aether",
+                tip: "Lift with Arcane Flux",
             },
             breach("Erode a surface"),
         ],

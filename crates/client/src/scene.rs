@@ -291,11 +291,23 @@ impl WorldSource {
         }
     }
 
-    pub fn for_each_ball(&self, draw: impl FnMut(sim::view::BodyAdornments)) {
+    pub fn for_each_emitter(&self, draw: impl FnMut(sim::view::BodyAdornments)) {
         match self {
             Self::Sim { sim, .. } => sim.body_adornments().for_each(draw),
             Self::Match(m) => m.adornments.iter().copied().for_each(draw),
             Self::Synthetic { .. } => {}
+        }
+    }
+
+    pub fn emitter(&self, id: sim::BodyId) -> Option<sim::view::BodyAdornments> {
+        match self {
+            Self::Sim { sim, .. } => sim.body_adornments().find(|tip| tip.id == id.0),
+            Self::Match(m) => m
+                .adornments
+                .binary_search_by_key(&id.0, |tip| tip.id)
+                .ok()
+                .map(|i| m.adornments[i]),
+            Self::Synthetic { .. } => None,
         }
     }
 

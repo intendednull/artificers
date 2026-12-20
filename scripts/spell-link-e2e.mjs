@@ -1,7 +1,10 @@
 // Single-spell links in the real client, using only the walker's
 // temporary browser profile, mock clipboard and local static server.
 import { assertNoWelcome } from './welcome-e2e.mjs';
+// Opening a legacy recipe should retain its material and the pillar shape.
+// Shares from that point forward contain only editable workshop ingredients.
 export const recipe = '#spell=1.lobbed_bomb.on_impact.earth_pillar-Crystal';
+const canonical = '#spell=1.ball.explosive.on_impact.ball.create_terrain-Crystal~1818181818181818';
 
 export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayout, sleep, pageUrl, checkpoint, safeArea, mobile}) {
   const page = new URL(pageUrl);
@@ -82,11 +85,11 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
   await checkpoint?.('preview');
   await evaluate('Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async s=>{window.__copiedSpell=s;}}})');
   await tap('btn.share.spell');
-  assert(await evaluate('window.__copiedSpell') === page.origin+'/'+recipe,'Link A copied the wrong row');
+  assert(await evaluate('window.__copiedSpell') === page.origin+'/'+canonical,'Link A copied the wrong row');
   await tap('btn.combo.b');
   await tap('btn.share.spell');
   const localLink=await evaluate('window.__copiedSpell');
-  assert(localLink.startsWith(page.origin+'/#spell=1.') && localLink!==page.origin+'/'+recipe,'Link B did not switch to the local spell');
+  assert(localLink.startsWith(page.origin+'/#spell=1.') && localLink!==page.origin+'/'+canonical,'Link B did not switch to the local spell');
   await tap('btn.combo.back');
   assert((await state()).active_screen === 'screen.title','Back did not return to Title');
   await tap('station.hub.crafting');
@@ -120,8 +123,8 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
   await checkpoint?.('destination');
   await tap('btn.combo.use');
   const changed = await book();
-  assert(changed!==before && changed.includes('Earth Pillar'),'Link did not enter the draft');
-  assert(await copy()===page.origin+'/'+recipe,'Link is not the canonical single recipe on this origin');
+  assert(changed!==before && changed.includes('Create Terrain'),'Link did not enter the draft');
+  assert(await copy()===page.origin+'/'+canonical,'Link is not the canonical single recipe on this origin');
   await tap('btn.craft.clear_spell');
   assert(await book()===before,'Undo did not restore the original shortcut');
   await runStep({do:'key',key:'Escape'});
@@ -133,7 +136,7 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
   await tap('tab.craft.custom.1');
   await tap('tab.craft.spell.6');
   await tap('btn.craft.import');
-  await runStep({do:'type',id:'input.import.code',text:page.origin+'/'+recipe});
+  await runStep({do:'type',id:'input.import.code',text:page.origin+'/'+canonical});
   await tap('btn.import.confirm');
   await tap('btn.combo.use');
   assert(await book()===changed,'Paste changed the shared recipe');
@@ -147,6 +150,6 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
   await tap('station.hub.crafting');
   await tap('tab.craft.custom.1');
   await tap('tab.craft.spell.6');
-  assert(await copy()===page.origin+'/'+recipe,'Saved order or material changed on reload');
+  assert(await copy()===page.origin+'/'+canonical,'Saved order or material changed on reload');
   await tap('btn.craft.save_back');
 }

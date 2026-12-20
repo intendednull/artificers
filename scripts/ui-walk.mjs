@@ -577,7 +577,7 @@ async function runStep(step) {
     }
     case 'select': {
       const n = await node(step.id);
-      if (n.role === 'Select') {
+      if (n.role === 'Select' && (await ui('view')).open_select !== step.id) {
         await click(center(n.bounds));
         const v = await ui('view');
         if (v.open_select !== step.id) throw new Error(`${step.id} dropdown did not open`);
@@ -1402,13 +1402,19 @@ async function walkEmitters() {
     if (cards.join() !== names.map(n => 'card.craft.rune.' + n).sort().join() ||
         cards.some(id => !nodes[id].bounds)) throw Error('Wrong rune palette or clipped card ' + cards.join());
   };
+  const palette = await check();
+  const names = Object.keys(palette).filter(id => id.startsWith('card.craft.rune.'));
+  if (names.length !== 33 || ['bouncy','abyssal_homing','stamp_row','abyssal_drill','triple_cast','cluster_nova','starburst_ring','timed_fuse','repulsion','lob','weightless','miasma','aether','brine','steam','cryo','lightning','cataclysm_charge','knockback_surge','rail_lens','heavy_mortar','float_rune'].some(name => names.includes('card.craft.rune.'+name)))
+    throw Error('Unexpected emitter palette '+names.join(', '));
   await tab('delivery');
   await expectCards(['ball','line','gas','brush','liquid']);
   await add('line');
   await tab('modifier');
   const mods = await check();
-  if (!mods['card.craft.rune.twin_fork']?.bounds || !mods['card.craft.rune.triple_cast'] ||
+  if (!mods['card.craft.rune.twin_fork']?.bounds || mods['card.craft.rune.twin_fork']?.label !== 'Fan' ||
       mods['filter.craft.category.fork']) throw Error('Forks must share the modifier palette');
+  if (!mods['card.craft.rune.proximity']?.tooltip?.summary.includes('Needs a Ball'))
+    throw Error('Line did not explain Proximity');
   await add('dig');
   await add('create_terrain');
   await runStep({do:'select',id:'select.craft.mat_param',option:'Dirt'});
@@ -1426,9 +1432,12 @@ async function walkEmitters() {
   if (moved['slot.craft.rune.1']?.value !== 'Dirt' || !moved['btn.craft.shape']?.label.includes('Custom'))
     throw Error('Moving a custom stamp lost its material or silhouette');
   await tab('enhancement');
-  await expectCards(['range_up','size_up','duration_up','cooldown_up']);
+  await expectCards(['range_up','size_up','duration_up','cooldown_up','power_up','force_up']);
   await add('size_up');
   const size = await check();
+  if (size['btn.craft.tune_up']?.value !== '38 to 44 px' ||
+      size['btn.craft.tune_down']?.value !== '38 to 32 px') throw Error('Size previews disagree with stamp footprint');
+  await workshopShot('tuning');
   const price = n => parseInt(n['meter.craft.spell_budget'].value,10);
   const left = n => parseInt(n['meter.craft.book_budget'].value,10);
   await hit('btn.craft.tune_up');
@@ -1459,10 +1468,107 @@ async function walkEmitters() {
   await add('on_bounce');
   await tab('modifier');
   await add('twin_fork');
+  const picker='select.craft.mat_param';
+  const pick=option=>runStep({do:'select',id:picker,option});
+  await pick('twin_fork');
   const chain = await check();
   if (!chain['readout.craft.spell_stats'].label.includes('split with Twin Fork')) throw Error('On Bounce did not inherit its fork');
   await runStep({do:'canvas',id:'canvas.craft.testbox',x:110,y:75});
   await workshopShot('cascade');
+
+  // One Element slot, including on a phone. The chooser must open on the
+  // first tap and every option must remain inside the usable viewport.
+  await hit('btn.craft.clear_spell');
+  await tab('delivery');
+  await add('gas');
+  const base = await check();
+  const summary = s => s['readout.craft.spell_stats'].label;
+  if (!summary(base).includes('Neutral white plume')) throw Error('Plain gas must be neutral');
+  await tab('modifier');
+  const gasChoices = {
+    Acid:'Corrosive conducting fog', Water:'Hot steam', Oil:'Combustible vapor',
+    Ice:'Freezing mist', Electricity:'Charged fog', ArcaneFlux:'Lifting cloud', Fire:'Burning vapor'
+  };
+  for (const [material,effect] of Object.entries(gasChoices)) {
+    await add('element');
+    if ((await ui('view')).open_select !== picker) throw Error('Element did not open its picker');
+    const options = await ui('options', picker);
+    if (options.length !== 13 || options.some(({rect:r}) => !r || r.x<reportedSafeArea.left-1 || r.y<reportedSafeArea.top-1 ||
+        r.x+r.w>W-reportedSafeArea.right+1 || r.y+r.h>H-reportedSafeArea.bottom+1 || (mobile && r.h<43)))
+      throw Error('Clipped Element options '+JSON.stringify(options));
+    if (material==='Acid') await workshopShot('gas-elements');
+    await pick(material);
+    const chosen = await check();
+    if (!summary(chosen).includes(effect) || price(chosen)!==price(base)+2 ||
+        chosen['slot.craft.rune.1']?.value !== material) throw Error('Gas flavor or price mismatch for '+material+' · '+summary(chosen));
+  }
+  await hit('slot.craft.rune.1');
+  if (price(await check())!==price(base)) throw Error('Element refund');
+  await add('bounce');
+  const idle = await check();
+  if (price(idle)!==price(base) || idle['slot.craft.rune.1']?.value!=='Idle' ||
+      !summary(idle).includes('0 pts')) throw Error('Gas cannot bounce. Idle components must be free.');
+  await hit('btn.craft.clear_spell');
+  await tab('delivery');
+  await add('ball');
+  await tab('modifier');
+  await add('explosive');
+  await tab('enhancement');
+  await add('power_up');
+  const power = await check();
+  if (!summary(power).includes('Power +20%') || !summary(power).includes('center blast') ||
+      !power['btn.craft.tune_up']?.value.includes('/')) throw Error('Power lost direct or blast damage');
+  await workshopShot('power');
+  await hit('btn.craft.clear_spell');
+  await tab('delivery');
+  await add('ball');
+  await tab('modifier');
+  await add('twin_fork');
+  await pick('cluster_nova');
+  const five = await check();
+  await add('twin_fork');
+  await pick('twin_fork');
+  const two = await check();
+  if (price(five)-price(two)!==2 || recipeSlots(await ui('snapshot')).length!==2) throw Error('Fan switch did not refund the difference');
+  await add('straight');
+  await pick('weightless');
+  await tab('trigger');
+  await add('short_fuse');
+  await pick('timed_fuse');
+  await tab('delivery');
+  await add('gas');
+  await tab('modifier');
+  await add('black_hole');
+  await pick('repulsion');
+  const staged = await check();
+  if (!summary(staged).includes('Push')) throw Error('Gravity Well did not switch to Push');
+  if (!staged['slot.craft.rune.2']?.tooltip?.chips.includes('Stage 1') ||
+      !staged['slot.craft.rune.4']?.tooltip?.chips.includes('Stage 2')) throw Error('Trigger rail lost a stage');
+  await workshopShot('trigger-stages');
+
+  // Lesson navigation must leave the draft untouched. Both recipes
+  // should stay directly playable with mouse and touch at every step.
+  const beforeLessons = recipeState(await ui('snapshot'));
+  await hit('btn.craft.combos');
+  const seen = new Set();
+  for (let i=0; i<16; i++) {
+    const lesson = await check();
+    const title = lesson['readout.combo.rule']?.label;
+    if (!title || seen.has(title)) throw Error('Missing or repeated lesson '+title);
+    seen.add(title);
+    await hit('btn.combo.b');
+    if (!(await node('btn.combo.b')).selected) throw Error('Cannot try B in '+title);
+    if (i===0) await workshopShot('lesson');
+    await hit('btn.combo.a');
+    if (!(await node('btn.combo.a')).selected) throw Error('Cannot replay A in '+title);
+    await hit('btn.combo.next');
+  }
+  for (const title of ['Through the wall','Shape the ruins','Set a trap','Split on bounce']) {
+    if (!seen.has(title)) throw Error('Missing lesson '+title);
+  }
+  if ((await node('readout.combo.rule')).label !== 'Through the wall') throw Error('Lesson navigation failed to wrap');
+  await hit('btn.combo.back');
+  if (recipeState(await ui('snapshot')) !== beforeLessons) throw Error('Lessons changed the unsaved spell');
 }
 
 async function walkRuneLibrary() {
@@ -1497,8 +1603,8 @@ async function walkRuneLibrary() {
     await click(center((await node('btn.anvil.cancel')).bounds));
     if (recipeState(await ui('snapshot')) !== original) throw new Error('opening the Anvil edited the recipe');
   }
-  if (before.nodes['card.craft.rune.triple_cast']?.bounds) {
-    throw new Error('expected triple_cast clipped before scrolling All');
+  if (before.nodes['card.craft.rune.phase_step']?.bounds) {
+    throw new Error('expected phase_step clipped before scrolling All');
   }
   const visible = (snap, id) => {
     const b = snap.nodes[id]?.bounds;
@@ -1513,11 +1619,16 @@ async function walkRuneLibrary() {
       const card = snap.nodes[id];
       if (!card.enabled) throw new Error(id + ' unexpectedly disabled in the starter recipe');
       await click(center(card.bounds));
+      if ((await ui('view')).open_select === 'select.craft.mat_param') {
+        const id='select.craft.mat_param';
+        await runStep({do:'select', id, option:(await node(id)).value});
+      }
       const placed = await ui('snapshot');
       checkLayout(placed);
       const slots = recipeSlots(placed);
       const chosen = slots.find(([, n]) => n.selected)?.[1];
-      if (slots.length !== size + 1 || chosen?.label !== card.label || !chosen.bounds) {
+      const expectedLabel = ({Fan:'Twin Fork', Fuse:'Short Fuse', Flight:'Straight', 'Gravity Well':'Black Hole'})[card.label] ?? card.label;
+      if (slots.length !== size + 1 || chosen?.label !== expectedLabel || !chosen.bounds) {
         throw new Error(id + ' failed to place its own rune in the selected slot: ' + recipeState(placed));
       }
       if (!placed.nodes['canvas.craft.testbox']?.enabled) {
@@ -1552,7 +1663,7 @@ async function walkRuneLibrary() {
     if (ids.filter(id => visible(snap, id)).join() === cards.join()) break;
   }
   if (pending.size) throw new Error('unreachable rune cards: ' + [...pending].join(', '));
-  for (const id of ['card.craft.rune.triple_cast', 'card.craft.rune.shed_echo']) {
+  for (const id of ['card.craft.rune.phase_step', 'card.craft.rune.shed_echo']) {
     if (!visible(snap, id)) throw new Error('missing final modifiers in All: ' + id);
   }
   const missed = (await ui('coverage')).unactivated.filter(id => ids.includes(id));
@@ -2172,9 +2283,9 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     const craftBefore = await ui('snapshot');
     const rail = recipeState;
     const railBefore = rail(craftBefore);
-    const hiddenBefore = !craftBefore.nodes['card.craft.rune.shed_echo']?.bounds || !craftBefore.nodes['card.craft.rune.triple_cast']?.bounds;
+    const hiddenBefore = !craftBefore.nodes['card.craft.rune.shed_echo']?.bounds || !craftBefore.nodes['card.craft.rune.phase_step']?.bounds;
     if (!hiddenBefore) {
-      throw new Error(`expected shed_echo or triple_cast clipped before scrolling Mod grid on ${W}x${H}`);
+      throw new Error(`expected shed_echo or phase_step clipped before scrolling Mod grid on ${W}x${H}`);
     }
     const visibleRune = Object.entries(craftBefore.nodes).find(([k, n]) => k.startsWith('card.craft.rune.') && n.bounds);
     if (!visibleRune) throw new Error('no visible rune card in Spellcraft Mod grid');
@@ -2193,7 +2304,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     if (railAfter !== railBefore) {
       throw new Error(`MF-P0-1 scroll drag changed the rune rail (${railBefore} -> ${railAfter})`);
     }
-    for (const rid of ['card.craft.rune.shed_echo', 'card.craft.rune.triple_cast']) {
+    for (const rid of ['card.craft.rune.shed_echo', 'card.craft.rune.phase_step']) {
       const b = craftAfter.nodes[rid]?.bounds;
       if (!b || b.y < 0 || b.y + b.h > H) {
         throw new Error(`MF-P0-1 ${rid} stayed hidden/clipped after touch scroll on ${W}x${H}: ${JSON.stringify(b)}`);

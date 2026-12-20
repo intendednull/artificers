@@ -53,7 +53,10 @@ pub(super) fn window_len(t: &sim::Tables, groups: &[Range<usize>]) -> usize {
 }
 
 pub(super) fn enhancement(name: &str) -> bool {
-    matches!(name, "range_up" | "size_up" | "duration_up" | "cooldown_up")
+    matches!(
+        name,
+        "range_up" | "size_up" | "duration_up" | "cooldown_up" | "force_up" | "power_up"
+    )
 }
 
 pub(super) fn label(id: &str) -> String {
@@ -63,6 +66,8 @@ pub(super) fn label(id: &str) -> String {
         "duration_up" => "Duration".into(),
         "cooldown_up" => "Cooldown".into(),
         "explosive" => "Explode".into(),
+        "power_up" => "Power".into(),
+        "force_up" => "Force".into(),
         _ => crate::human_id(id),
     }
 }
@@ -82,7 +87,7 @@ pub(super) fn level(
 
 pub(super) fn bonus(name: &str, levels: usize) -> String {
     match name {
-        "range_up" | "size_up" => format!("+{}%", 20 * levels),
+        "range_up" | "size_up" | "power_up" | "force_up" => format!("+{}%", 20 * levels),
         "duration_up" => format!("+{}%", 100 * levels.min(9)),
         "cooldown_up" => format!("-{levels} turn{}", if levels == 1 { "" } else { "s" }),
         _ => String::new(),
@@ -158,6 +163,9 @@ pub(super) fn launch_readout(
             stats.range, stats.width, stats.cells
         ),
         "line" | "gas" | "liquid" => format!("Reach {} px · width {} px", stats.range, stats.width),
+        "ball" if level(t, rail, targets, i, "proximity") > 0 => {
+            format!("Trigger radius {} px", stats.range)
+        }
         "ball" if level(t, rail, targets, i, "dig") > 0 => format!(
             "Bore {} px · width {} px",
             stats.range.min(260),

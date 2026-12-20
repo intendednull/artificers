@@ -610,12 +610,17 @@ fn refresh_actors(
                 actors.book_for(w, &data.tables.default_spellbook)
             });
         let colors = source
-            .body_material(b.id)
-            .and_then(|mat| data.tables.mat(mat))
-            .map_or_else(
-                || elements::body_element(&data.tables, book, wand, module, occ),
-                |mat| elements::material_colors(&mat.name),
-            );
+            .emitter(b.id)
+            .and_then(|tip| elements::gas_tip(tip, &data.tables))
+            .unwrap_or_else(|| {
+                source
+                    .body_material(b.id)
+                    .and_then(|mat| data.tables.mat(mat))
+                    .map_or_else(
+                        || elements::body_element(&data.tables, book, wand, module, occ),
+                        |mat| elements::material_colors(&mat.name),
+                    )
+            });
         let shape = elements::shape_for_module(&data.tables, module);
         actors.body_styles.insert(b.id, (colors, shape));
     }

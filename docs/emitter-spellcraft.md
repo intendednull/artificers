@@ -7,11 +7,61 @@ Design agreed for the next iteration, December 2026. This is the target for the 
 Start with how the spell enters the world. Put runes directly in the sequence by dragging or tapping, rearrange them and fire the result in the practice cavern. Keep the first useful cast one tap away. The player should discover interesting interactions by trying combinations.
 
 * **Emitters** define delivery. Ball launches one projectile, Line reaches instantly along the aim to a finite endpoint, Gas channels a rolling plume, Liquid projects a jet that falls and pools, and Brush follows a freehand stroke within reach of the caster.
-* **Modifiers** change behavior. This includes elements, material selection, Trail, Dig, Bounce, Explode, Create Terrain, attraction and forks. Fold the Fork tab into Modifiers. Preserve distinctive behaviors from the existing library. Canister is a carrier recipe. Miasma Vent and Aether Plume are Gas with different contents.
+* **Modifiers** change behavior. This includes elements, material selection, Trail, Dig, Bounce, Explode, Create Terrain, attraction and forks. Fold the Fork tab into Modifiers. Re-express distinctive behaviors from the existing library as single-purpose blocks, or cut them. Canister is a carrier recipe. Element is the only way to choose what a spell is made of, so there are no substance runes: Miasma Vent and Aether Plume are Gas with an Element, and Miasma is Gas with a flammable Element.
 * **Triggers** connect actions. Support impact, bounce, timers and the top of an arc. Show which emission each rune affects and when the next one fires. Test each event on each emitter, explaining physically inapplicable combinations in context.
-* **Enhancements** scale existing capabilities. Spend points directly on Range, Size, Duration and cooldown reduction. Show the cost and resulting value while adjusting. Small and spectacular investments use the same controls.
+* **Enhancements** scale existing capabilities without changing what they do. Spend points directly on Range, Size, Duration, Force (knockback and field strength), Power (damage) and cooldown reduction. Power is the one dial for how hard a spell hits: direct hits, blasts and every forked ray. Each purchase is a level, and buying many levels is how a spell becomes enormous. This replaces Apex runes. Show the cost and the before and after values while adjusting, for example "Range ×3 · 105 → 168 px". Small and spectacular investments use the same controls.
 
-A single book budget pays for every rune. Additional emitters are expensive. Players can spread points across many useful spells or concentrate them in a few enormous spells. Keep shortcuts equivalent. No reserved Ultimate slots, Apex privileges, separate cap per spell or fixed number of sockets. Start with positive prices and no extra socket fee. Leave room to experiment with empty shortcuts and ensure they cannot bypass cooldowns. Sim and transport limits must safely cover the most complicated affordable book.
+A single book budget pays for every rune. Additional emitters are expensive. Players can spread points across many useful spells or concentrate them in a few enormous spells. Keep shortcuts equivalent. No reserved Ultimate slots, Apex privileges, separate cap per spell or fixed number of sockets. No hidden thresholds either: a spell's total price must not unlock a higher damage cap or any other tier. Start with positive prices and no extra socket fee. Leave room to experiment with empty shortcuts and ensure they cannot bypass cooldowns. Sim and transport limits must safely cover the most complicated affordable book.
+
+## The library
+
+Build the library from the ground up as good-quality building blocks that make sense on their own and combine intuitively. Covering every possible use is not the goal. Broaden the library before tuning balance.
+
+* Each card answers one question a player asks: what the spell is made of, how it travels, what it does to terrain, what happens when it ends, how many there are, when the next emission fires, or how much. A choice that answers the same question lives inside one card, as Fan, Fuse, Flight and Gravity Well already do.
+* Every rune on the rail either changes the spell or shows Idle with a reason and costs nothing. This covers runes that are physically inapplicable to their emitter and runes overridden by a higher-precedence rune on the same surface.
+* Behavior choices carry no hidden damage, volume or cap changes. Potency comes from base stats and enhancements only.
+* The workshop, presets, starter books, the league runner and bots all use one library. A rune outside it does not compile in a new book. The redesign need not keep old recipes working: convert old substance and stat runes on import where they map cleanly, and drop the rest.
+
+### SIM 27 roster
+
+The workshop groups 40 choices into 33 cards. A material binding stays on its card. The simulator’s `workshop_rune` list defines current choices for the palette, the compiler used by [starter books](../content/workshop.json) and the automated draft checker. Archived module rows remain in the data for import and legacy replay fixtures. Changing a choice shows its effect on the total price, including any change to triggered payload cost.
+
+| Player choice | Card or setting | Base points | What changes |
+| --- | --- | --- | --- |
+| Delivery | Ball | 2 | One moving projectile |
+| Delivery | Line, Gas, Liquid, Brush | 3 each | A straight ray, flowing cloud, pouring jet or freehand stroke |
+| Substance | Element | 2 | Pick one of 13 materials. On Gas this defines the cloud itself. |
+| Motion | Flight | 1–2 | Lob adds gravity. Straight ignores wind and gravity. Weightless rises and drifts. |
+| Motion | Bounce | 1 per rebound | Spend a rebound each time a Ball splits on a bounce. |
+| Motion | Homing Drift, Boomerang | 2 each | Steer toward a rival or curve back toward the caster. |
+| Origin | Phase Step | 2 | Shift the start forward up to 48 px per purchase, capped at 128 px. Brush gains reach. |
+| Terrain | Dig, Shatter | 3 each | Cut a passage or leave falling rubble. |
+| Terrain | Transmute, Create Terrain | 4, 6 | Convert existing cells or place new material. |
+| Path | Trail | 2 | Apply ink as the emission travels. Brush keeps a separate core and edge. |
+| Impact | Explode | 3 | Create a blast at contact or at the end of a stroke or stream. |
+| Trap | Proximity | 2 | A Ball plants itself. The next turn, or after one second in practice, anyone approaching can activate its payload. Range changes the detection radius. |
+| Persistent effects | Gravity Well, Volcano | 6 each | Choose Pull or Push, or raise an erupting vent. |
+| Copies | Fan | 2–4 | Two in a V, three in a narrow spread, five in a wider spread or five around a ring. Every ray carries the same Power and volume. |
+| Copies | Shed Echo | 4 | Drop falling copies in flight, without duplicating the trigger. |
+| Timing | On Impact, On Bounce, At Peak | 2 each | Connect the next emission to contact, rebounds or the top of an arc. The editor describes endpoint substitutions. |
+| Timing | Fuse | 1 | Choose 0.5 or 1.5 seconds. |
+| Timing | Pulse | 4 | Release every 40 px and at the endpoint. Start with up to three releases. Each Range level adds one to the limit, up to eight. A shortened path can yield fewer. |
+| Strength | Range, Size, Duration, Force, Power, Cooldown | 1, 2, 2, 2, 2, 4 per level | Buy more of one property. A step shows its price and effect. |
+
+### Try three combinations
+
+* **Fault Seeds** uses Line → Pulse → Ball + Proximity + Shatter. A line of planted traps turns the floor into rubble when someone approaches.
+* **Thunderhead** uses a Weightless Ball → Pulse → Lobbed Ball + Electricity. The rising carrier releases arcing projectiles below it.
+* **Fuse Garden** uses Line + Transmute (Gunpowder) → Short Fuse → Gas + Element (Fire). Aim through rock to lay a powder fuse and ignite it. Open air provides no material to convert.
+
+### Ideas for a future pass
+
+These are advisor proposals for discussion. The current names and controls stay in place until the operator approves changes.
+
+* A trigger that senses nearby players could extend Proximity to a resting Ball, cloud, pool or tripwire stroke.
+* An expiry trigger could detonate a collapsing well or ignite a fading cloud.
+* A sticky Ball could attach to the first surface or player it hits and wait for a fuse.
+* A ray-count control could separate the number of copies from their spread. The present picker offers four patterns.
 
 ## Same modifier, different delivery
 
@@ -20,42 +70,70 @@ A single book budget pays for every rune. Additional emitters are expensive. Pla
 | Ball | Pause on contact, spin and throw chips, bore at fixed speed, lose forward momentum on exit, fall and bounce slightly. | Place the authored structure at impact. | Bore distance and diameter are independent. |
 | Line | Immediately cut a channel, with a visible traveling flash and debris. | Place the structure at the endpoint. | Reach and thickness. |
 | Gas | Erode exposed terrain broadly and shallowly as the cloud spreads. | Deposit the chosen material on surfaces the gas touches. | Plume reach and width. |
+| Liquid | Pressure-cut a channel through stone and pour into the opening. Metal or bedrock stops the jet. | Line the two sides of the jet with the chosen material. | Jet reach and thickness. |
 | Brush | Excavate along the stroke. | Paint the selected material directly. | Caster-relative reach and brush diameter. Show the boundary and test stroke length separately. |
 
 Abyssal Drill becomes a long Line with Dig. A moving Ball with Acid and Trail traces a curved Acid Geyser while a Line with Acid lays it down immediately. Preserve the rolling motion, combustion, buoyancy and conduction of the current gases. Include lightning in interaction tests.
 
-For Ball and Line, configure Create Terrain inside the rune. Pick material and a preset such as a disc, wall, platform or hollow dome, or draw a reusable custom silhouette on a small grid. Show the anchor and scaled footprint. Consider charging by filled area if solid blocks dominate. Brush and Gas need only the material picker. Bastion Dome becomes one recipe.
+For Ball and Line, configure Create Terrain inside the rune. Pick material and a preset such as a disc, wall, platform or hollow dome, or draw a reusable custom silhouette on a small grid. Show the anchor and scaled footprint. Consider charging by filled area if solid blocks dominate. Brush, Liquid and Gas need only the material picker. Bastion Dome becomes one recipe.
 
 ## Chains and duration
 
 A Ball can release Gas on impact. A bouncing Ball with On Bounce followed by Twin Fork splits the existing ball into two children. Each inherits the remaining bounces, including the same split behavior. With five bounces this can produce 32 final children. When the fork instead leads into another emitter, it launches copies of that next emission. No Repeat button, recursion setting or generation slider. Finite inherited resources and deterministic work limits must prevent infinite loops, even with nested fans.
 
-Duration can keep clouds and phenomena active across turns. Try a black hole pulling in nearby players and projectiles for up to ten turns or a volcano erupting periodically from the map. Make remaining lifetime readable. Persistent effects must allow turns to finish.
+Duration can keep clouds and phenomena active across turns. Try a black hole pulling in nearby players and projectiles for up to ten turns or a volcano erupting periodically from the map. Repulsion reverses the pull on nearby players and projectiles while the carrier travels and after the field settles. Make remaining lifetime readable. Persistent effects must allow turns to finish.
 
 ### Fluid exchange
 
-A Ball can hit a wall and release a Liquid jet there. Liquid uses the ordinary cells, flow and reactions of its selected material. A cosmetic layer adds moving highlights, surface edges and material-specific texture in practice and matches. Range controls jet reach and Size controls stream thickness. Further combinations, including what a drilling jet might do, are open.
+Bare Gas creates an inert white plume. It carries surface modifiers and follows currents, deals no damage, and cannot ignite. Element selects the vapor. Create Terrain separately chooses a coating for touched surfaces.
 
-Reactions that produce steam enter the same fluid field as a Steam rune. Newly produced Toxic Gas and Oil Vapor enter it as combustible Miasma. Ice can condense steam from either source into ordinary Water. Inert smoke and gas pixels authored into older maps still have their existing cellular behavior. This is the start of a shared vocabulary for changes of state. A complete reaction matrix remains future work.
+| Element | Plume |
+| --- | --- |
+| Acid | Heavy corrosive mist that attacks exposed corrodible cells |
+| Water | Scalding steam |
+| Oil, Gunpowder, Brimstone | Combustible vapor |
+| Fire, Lava | Burning vapor that lights nearby fuel |
+| Arcane Flux | Buoyant aether |
+| Ice, Snow | Cold white vapor that freezes liquids at the tip |
+| Electricity | Conductive mist that discharges at the end of the stream |
+| Slime, Hex Ooze | Heavy choking fog |
+
+The gas field carries the material with the moving cloud. Acid, Slime, Hex Ooze and Electricity share heavy flow, with distinct visuals and surface effects. Slime bubbles, Hex Ooze sparkles with diamonds and Electricity shows arcs. Gunpowder and Brimstone settle as dust. Slime and Hex Ooze leave thin films, Snow settles in flakes and Lava sheds embers. Create Terrain replaces that residue with an explicit coating.
+
+A Ball can hit a wall and release a Liquid jet there. Liquid uses the ordinary cells, flow and reactions of its selected material. A cosmetic layer adds moving highlights, surface edges and material-specific texture in practice and matches. Range controls jet reach and Size controls stream thickness. A jet can reach 1,024 px and span 16 px. Above 4,096 cells, the same volume spreads across the full width and reach. Thin cover inside the nozzle gap stops the stream. Trail changes the core of the jet or leaves material at the tip of a gas plume. A fire trail can ignite combustible vapor.
+
+Both Liquid and Gas work on exposed surfaces. Transmute converts touched cells into the chosen material. Shatter breaks susceptible solids into debris. When several such modifiers apply to one surface, Transmute takes precedence over Shatter, then Dig.
+
+Reactions that produce steam enter the same fluid field, with the same name and look, as Gas with Water. Newly produced Toxic Gas and Oil Vapor enter it as combustible vapor, the same as Gas with Oil. Players see one name and one look for each gas, whatever produced it. Ice can condense steam from either source into ordinary Water. Inert smoke and gas pixels authored into older maps still have their existing cellular behavior. This is the start of a shared vocabulary for changes of state. A complete reaction matrix remains future work.
 
 ### Current defaults for playtesting
 
-* The whole book has 100 points. Empty shortcuts provide a basic Ball. At least one recipe must be authored. Each additional emitter within a spell costs five extra points, plus one per extra incoming fork ray. All purchased runes count, including idle ones. Technical limits allow 192 encoded entries including the eight rows of each saved stencil. No legal purchase reaches that ceiling.
+* The whole book has 100 points. Empty shortcuts provide a basic Ball. At least one recipe must be authored. Each additional emitter within a spell costs five extra points, plus one per extra incoming fork ray. A dormant or overridden component is Idle and costs zero. The on-wire book fits 148 entries including stencil bytes. This holds even the most stencil-heavy 100-point purchase. The draft editor allows 192 entries in a sequence.
 * Put a modifier or enhancement after its emitter. Modifiers between a trigger and the next emitter apply to that next emitter. A terminal On Bounce and fork split the existing projectile. Up to 256 bodies and a per-tick launch budget bound work. The five visible rail positions scroll across a longer spell.
-* Each Range level adds 20% for one point. Each Size level adds 20% for two points. Each Duration level adds 100% for two points. Four points buy one turn of cooldown reduction. Caps differ by mechanic. These are initial settings for experimentation.
-
-
+* Each Range level adds 20% for one point. Each Size, Power or Force level adds 20% of its respective base for two points. Each Duration level adds 100% for two points. Four points buy one turn of cooldown reduction. Caps differ by mechanic. These are initial settings for experimentation.
 * Duration adds one turn per purchase to a vortex or volcano, counting the cast turn. The limit is ten turns. In real time, one turn is five seconds. A row of pips shows remaining life. The seventeenth simultaneous field replaces the oldest. Volcano vents erupt every 90 ticks.
 * Duration sustains gas at the nozzle or burst while the original species survives there. Currents carry its terrain effect around cover. Every six ticks, at most 32 exposed pixels across all clouds can change. A material stamp still respects protected space around players.
-* Size reaches a limit on Gas. The fluid grid is 64×36 at all map sizes. A channel can extend four coarse cells to either side, and the 160×120 practice cavern already reaches that width at the base setting. Check width in a full arena. Revisit the cap and size feedback between seasons.
+* The 64×36 fluid grid scales its nozzle to the map before applying Size. Enhanced plumes can reach twelve coarse cells to either side. Fractional edges let the first Size purchase affect the practice cavern too.
 
 ## Presentation and tuning
 
 Layer visual contributions from every component. Start with a recognizable emitter silhouette. Show element color and particles, drill rotation, an elastic bounce shell, a volatile core, trigger marks and growing intensity with investment. Let extravagant spells look extravagant. Preserve reduced-flash settings and readability of the aiming guide. Use the same interpretation, price and consequences in preview and play.
 
-Treat all prices, percentages and falloffs as tuning hypotheses. Show remaining book points, per-spell cost and cooldown during editing. Keep invalid drafts editable, with a clear reason before save. Preserve working saved recipes where possible.
+Treat all prices, percentages and falloffs as tuning hypotheses. Show remaining book points, per-spell cost and cooldown during editing. Keep invalid drafts editable, with a clear reason before save. Show where each emission begins and ends on the rail, and mark each trigger as the joint between two emissions.
 
-Have agents independently spend the same budget, fight across maps, sizes, seeds and seat orders, inspect results and revise builds. Record recipes, outcomes, match length, terrain loss, stalls and replay seeds. Reward absurd chain reactions and occasional one-turn knockouts. Investigate repeatable map wipes that consistently deny opponents a chance to play. Keep the behavior and art intact. Tune potency primarily through base stats and enhancement gains such as range, duration and size. Defer balance judgments until the broader spell library is playable. Check the results in rendered desktop and mobile playtests too.
+Have agents independently spend the same budget, fight across maps, sizes, seeds and seat orders, inspect results and revise builds. Record recipes, outcomes, match length, terrain loss, stalls and replay seeds. Reward absurd chain reactions and occasional one-turn knockouts. Investigate repeatable map wipes that consistently deny opponents a chance to play. Keep the behavior and art intact. Tune potency only through base stats and enhancement gains: Range, Size, Duration, Force, Power and cooldown. Defer balance judgments until the broader spell library is playable, and keep regular QA running while it grows. Check the results in rendered desktop and mobile playtests too.
+
+## Acceptance checks
+
+These checks hold this design to account. Each becomes an automated test.
+
+* The league catalog, the workshop library and every visible preset use the same runes. A new book containing a substance or stat rune from the old library is rejected or converted.
+* For every emitter and library rune pair, the compiled spell changes, or the rail shows Idle with a reason and charges nothing.
+* Gas with each Element shows one behavior and a distinct render. Steam from Lava and Water matches Gas with Water in field, look and scald.
+* Damage per ray depends only on base stats and Power. No total spell price changes a damage cap.
+* The values shown on enhancement steppers equal the compiled stats.
+* Pulse releases more emissions as Range grows, within the emission budget.
+* Duration stops at ten turns, and the seventeenth field replaces the oldest.
 
 ## Agent league and starter books
 

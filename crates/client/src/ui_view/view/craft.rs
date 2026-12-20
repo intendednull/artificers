@@ -204,6 +204,7 @@ pub(super) fn socket<'a>(
         BaseBorder::all(rim),
     ));
     slot.with_children(|b| {
+        stage_band(b, t, n, false);
         let colour = if empty {
             t.ash.with_alpha(0.6)
         } else {
@@ -511,4 +512,307 @@ pub(super) fn stamp_editor(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, sna
             });
         });
     });
+}
+
+/// Use the same picker for a bound Element or a family of related runes.
+/// Render without a previous anchor so the opening tap needs no second click.
+pub(super) fn rune_menu(
+    parent: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    sel: &QaId,
+    choice: &UiNode,
+    menu: &ui::RuneMenu,
+) {
+    let t = ctx.theme;
+    let compact = ctx.compact();
+    let available = ctx.usable_viewport();
+    let width = (available.x - 24.).min(if compact { 780. } else { 964. });
+    let gap = if compact { 4. } else { 8. };
+    let cols = menu.options.len().clamp(1, 4) as f32;
+    let tile = ((width - 24. - (cols - 1.) * gap) / cols).floor();
+    let height = if menu.material {
+        if compact { 52. } else { 68. }
+    } else if compact {
+        86.
+    } else {
+        104.
+    };
+    let mut panel = parent.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            width: Val::Percent(100.),
+            height: Val::Percent(100.),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        BackgroundColor(t.void.with_alpha(0.65)),
+        Hit::Blocker,
+        LAYER_DROPDOWN,
+        ZIndex(100),
+    ));
+    panel.with_children(|shade| {
+        shade
+            .spawn((
+                Node {
+                    width: Val::Px(width),
+                    padding: UiRect::all(Val::Px(10.)),
+                    border: UiRect::all(Val::Px(2.)),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(gap),
+                    ..default()
+                },
+                t.metal.plate(Finish::Panel),
+                BorderColor::all(t.brass),
+            ))
+            .with_children(|panel| {
+                panel
+                    .spawn(Node {
+                        width: Val::Percent(100.),
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::SpaceBetween,
+                        ..default()
+                    })
+                    .with_children(|head| {
+                        head.spawn((
+                            Text::new(menu.title.clone()),
+                            t.header_font_px(if compact { 20. } else { 28. }),
+                            TextColor(t.brass_bright),
+                        ));
+                        head.spawn((
+                            Text::new("Select an option or tap outside to keep this choice"),
+                            t.body_font_px(if compact { 12. } else { 15. }),
+                            TextColor(t.parchment),
+                        ));
+                    });
+                panel
+                    .spawn(Node {
+                        width: Val::Percent(100.),
+                        flex_direction: FlexDirection::Row,
+                        flex_wrap: FlexWrap::Wrap,
+                        column_gap: Val::Px(gap),
+                        row_gap: Val::Px(gap),
+                        ..default()
+                    })
+                    .with_children(|grid| {
+                        for option in &menu.options {
+                            let current = choice.value.as_deref() == Some(option.key.as_str());
+                            let edge = if current { t.cyan } else { t.ink_border };
+                            let fill = if current {
+                                t.slate_panel.mix(&t.cyan, 0.14)
+                            } else {
+                                t.void.with_alpha(0.8)
+                            };
+                            grid.spawn((
+                                Node {
+                                    width: Val::Px(tile),
+                                    height: Val::Px(height),
+                                    flex_direction: FlexDirection::Column,
+                                    justify_content: JustifyContent::Center,
+                                    row_gap: Val::Px(2.),
+                                    border: UiRect::all(Val::Px(1.)),
+                                    padding: UiRect::horizontal(Val::Px(7.)),
+                                    ..default()
+                                },
+                                BackgroundColor(fill),
+                                BorderColor::all(edge),
+                                BaseBorder::all(edge),
+                                Hit::Option {
+                                    select: sel.clone(),
+                                    option: option.key.clone(),
+                                },
+                                LAYER_DROPDOWN,
+                            ))
+                            .with_children(|cell| {
+                                cell.spawn(Node {
+                                    align_items: AlignItems::Center,
+                                    column_gap: Val::Px(6.),
+                                    ..default()
+                                })
+                                .with_children(|line| {
+                                    if menu.material {
+                                        line.spawn((
+                                            Node {
+                                                width: Val::Px(12.),
+                                                height: Val::Px(12.),
+                                                ..default()
+                                            },
+                                            BackgroundColor(t.material(&option.key)),
+                                        ));
+                                    } else {
+                                        item_image(line, &t.rune_icon(&option.key, None), 22., 1.);
+                                    }
+                                    line.spawn((
+                                        Text::new(if menu.material && !option.price.is_empty() {
+                                            format!("{}  {} pts", option.label, option.price)
+                                        } else {
+                                            option.label.clone()
+                                        }),
+                                        t.body_font_px(if compact { 13. } else { 16. }),
+                                        TextColor(if current { t.cyan } else { t.parchment }),
+                                    ));
+                                });
+                                cell.spawn((
+                                    Text::new(option.effect.clone()),
+                                    t.body_font_px(if compact { 10.5 } else { 13. }),
+                                    TextColor(t.ash),
+                                ));
+                                if !menu.material && !option.price.is_empty() {
+                                    cell.spawn((
+                                        Text::new(option.price.clone()),
+                                        t.body_font_px(if compact { 12. } else { 15. }),
+                                        TextColor(t.brass_bright),
+                                    ));
+                                }
+                            });
+                        }
+                        let text = match menu.refund.cmp(&0) {
+                            std::cmp::Ordering::Greater => format!(
+                                "Tap the selected rune again to remove it and refund {}.",
+                                ui::fmt_pts(menu.refund as u16)
+                            ),
+                            std::cmp::Ordering::Less => format!(
+                                "Removing this rune would reactivate others for {}.",
+                                ui::fmt_pts((-menu.refund) as u16)
+                            ),
+                            std::cmp::Ordering::Equal => {
+                                "Tap the selected rune again to remove it. No point change."
+                                    .to_owned()
+                            }
+                        };
+                        grid.spawn((
+                            Node {
+                                width: if menu.material {
+                                    Val::Px(tile * 3. + gap * 2.)
+                                } else {
+                                    Val::Percent(100.)
+                                },
+                                height: Val::Px(if menu.material { height } else { 34. }),
+                                align_items: AlignItems::Center,
+                                padding: UiRect::horizontal(Val::Px(8.)),
+                                ..default()
+                            },
+                            Text::new(text),
+                            t.body_font_px(if compact { 12. } else { 15. }),
+                            TextColor(t.parchment),
+                        ));
+                    });
+            });
+    });
+}
+
+fn stage(n: &UiNode) -> Option<usize> {
+    n.tooltip
+        .as_ref()?
+        .chips
+        .iter()
+        .find_map(|chip| chip.strip_prefix("Stage ")?.parse().ok())
+}
+
+pub(super) fn stage_color(t: &Theme, n: &UiNode) -> Option<Color> {
+    let index = stage(n)?;
+    let colors = [
+        t.cyan,
+        t.amber,
+        Color::srgb_u8(202, 168, 255),
+        t.acid,
+        Color::srgb_u8(255, 146, 178),
+    ];
+    Some(colors[index.saturating_sub(1) % colors.len()])
+}
+
+/// A band's color carries through the connectors. The stage number also
+/// remains readable on the desktop and in long-press inspection.
+pub(super) fn stage_band(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode, compact: bool) {
+    let Some(tint) = stage_color(t, n) else {
+        return;
+    };
+    parent.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(0.),
+            left: Val::Px(0.),
+            right: Val::Px(0.),
+            height: Val::Px(if compact { 2. } else { 3. }),
+            ..default()
+        },
+        BackgroundColor(tint),
+    ));
+    if !compact && let Some(i) = stage(n) {
+        parent.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                right: Val::Px(6.),
+                top: Val::Px(5.),
+                ..default()
+            },
+            Text::new(format!("S{i}")),
+            t.mono_font(10.),
+            TextColor(tint),
+        ));
+    }
+}
+
+pub(super) fn stepper<'a>(
+    p: &'a mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    n: &UiNode,
+) -> EntityCommands<'a> {
+    let t = ctx.theme;
+    let compact = ctx.compact();
+    let tint = if n.enabled { t.cyan } else { t.ash };
+    let mut e = p.spawn((
+        Node {
+            width: if compact { Val::Auto } else { Val::Px(135.) },
+            flex_grow: if compact { 1. } else { 0. },
+            flex_basis: if compact { Val::Px(0.) } else { Val::Auto },
+            height: Val::Px(44.),
+            flex_direction: FlexDirection::Column,
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            row_gap: Val::Px(1.),
+            ..default()
+        },
+        trim(t, n, false),
+        BaseBorder::all(Color::NONE),
+    ));
+    e.with_children(|cell| {
+        cell.spawn((
+            Text::new(n.label.clone()),
+            t.body_font_px(12.),
+            TextColor(t.brass_bright),
+        ));
+        let value = n.value.as_deref().unwrap_or_default();
+        cell.spawn(Node {
+            column_gap: Val::Px(5.),
+            align_items: AlignItems::Center,
+            ..default()
+        })
+        .with_children(|line| {
+            let after = if let Some((a, b)) = value.split_once(" to ") {
+                line.spawn((
+                    Text::new(a.to_owned()),
+                    t.body_font_px(12.),
+                    TextColor(t.ash),
+                ));
+                line.spawn((
+                    Node {
+                        width: Val::Px(6.),
+                        height: Val::Px(8.),
+                        ..default()
+                    },
+                    ImageNode::new(t.active_arrow.clone()).with_color(tint),
+                ));
+                b
+            } else {
+                value
+            };
+            line.spawn((
+                Text::new(after.to_owned()),
+                t.body_font_px(12.),
+                TextColor(tint),
+            ));
+        });
+    });
+    e
 }

@@ -1316,6 +1316,14 @@ fn events(
             }
         }
     }
+    for (_, tick) in &clock.frame_ticks {
+        j.sweeps.observe(tick, &data.tables, |id, slot| {
+            actors
+                .book_for(wiz(id)?, &data.tables.default_spellbook)
+                .slot(slot)
+                .map(|(spell, _)| spell)
+        });
+    }
     let slow_mo_enabled = fx.hitstop && !fx.reduced_flash;
     for e in &clock.frame_events {
         match *e {
@@ -3259,8 +3267,8 @@ fn simulate(
         );
     };
     j.sweeps.draw(fx.reduced_flash, &mut rect);
-    source.for_each_ball(|ball| {
-        crate::spell_fx::ball(ball, &data.tables, fx.reduced_flash, &mut rect);
+    source.for_each_emitter(|tip| {
+        crate::spell_fx::draw_tip(tip, &data.tables, fx.reduced_flash, &mut rect);
     });
     batches.parts.commit(meshes);
     sim_fx.load.particles = u32::try_from(j.parts.len() + ring_px.len()).unwrap_or(u32::MAX);

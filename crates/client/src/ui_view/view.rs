@@ -114,6 +114,7 @@ pub struct BuildCtx<'a> {
     pub theme: &'a Theme,
     pub forge: bool,
     pub combo: Option<&'a ui::model::Combo>,
+    pub rune_menu: Option<ui::RuneMenu>,
     pub(super) opening: Option<LobbyGuide>,
     pub layout: LayoutMode,
     pub focus: Option<&'a QaId>,
@@ -326,6 +327,7 @@ pub fn structure_key(
                 "readout.combo.rule"
                     | "panel.lobby.arena"
                     | "btn.craft.paint_item"
+                    | "select.craft.mat_param"
                     | "btn.craft.shape"
                     | "btn.craft.tune_down"
                     | "btn.craft.tune_up"
@@ -521,9 +523,10 @@ pub fn value_text(id: &QaId, n: &UiNode) -> String {
         "badge.lobby.transport" => compact_transport(&v),
         "select.lobby.sudden_death" => display_sudden_death(&v),
         s if s.starts_with("select.lobby.spellbook.") => compact_spellbook(&v),
-        "select.sandbox.paint_mat" | "select.craft.mat_param" => {
-            ui::keywords::material_display(&v).to_owned()
-        }
+        "select.sandbox.paint_mat" | "select.craft.mat_param" => ui::variant_name(&v).map_or_else(
+            || ui::keywords::material_display(&v).to_owned(),
+            str::to_owned,
+        ),
         "badge.anvil.validator" => v
             .strip_prefix("pass · ")
             .or_else(|| v.strip_prefix("fail: "))
@@ -2281,7 +2284,11 @@ fn spawn_forge_left_compact(
     if !controls.is_empty() {
         rg.spawn(pocket::line()).with_children(|row| {
             for (_, id, n) in controls {
-                pocket::button(row, ctx, id, n, live, &n.label, None);
+                if id.as_str().starts_with("btn.craft.tune_") {
+                    widget(row, ctx, id, n, live)
+                } else {
+                    pocket::button(row, ctx, id, n, live, &n.label, None)
+                }
             }
         });
     }
@@ -2790,6 +2797,7 @@ fn spawn_forge_compact_slot(
         }
     }
     e.with_children(|b| {
+        craft::stage_band(b, t, n, true);
         if !empty {
             b.spawn(Node {
                 align_items: AlignItems::Center,
@@ -4079,15 +4087,23 @@ fn rune_details(n: &UiNode, compact: bool) -> String {
         _ if compact => "Mod",
         _ => "Modifier",
     };
-    format!(
-        "{role} · {}",
-        ui::fmt_pts(
-            n.value
-                .as_deref()
-                .and_then(|s| s.parse().ok())
-                .unwrap_or_default()
-        )
-    )
+    let price = n
+        .value
+        .as_deref()
+        .and_then(|s| s.parse::<i32>().ok())
+        .unwrap_or_default();
+    if price < 0 {
+        return format!("Refund {}", ui::fmt_pts((-price) as u16));
+    }
+    if price == 0
+        && n.tooltip
+            .as_ref()
+            .is_some_and(|tip| tip.chips.iter().any(|chip| chip == "Edit choice"))
+    {
+        format!("{role} · Edit")
+    } else {
+        format!("{role} · {}", ui::fmt_pts(price as u16))
+    }
 }
 
 fn rune_icon(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode, px: f32) {
@@ -4188,7 +4204,12 @@ fn spawn_forge_rail_desktop(
                 if idx > 0 {
                     let prev_occ = !slots[idx - 1].2.label.starts_with('(');
                     let cur_occ = !n.label.starts_with('(');
-                    craft::bridge(row, t, circuit, prev_occ && cur_occ);
+                    craft::bridge(
+                        row,
+                        t,
+                        craft::stage_color(t, n).unwrap_or(circuit),
+                        prev_occ && cur_occ,
+                    );
                 }
                 widget_styled(row, ctx, id, n, live, false);
             }
@@ -5443,6 +5464,13 @@ fn spawn_controls_body(body: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &U
 fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: Option<&UiNode>) {
     let t = ctx.theme;
     let compact = ctx.compact();
+    if sel == &ui::ids::SELECT_CRAFT_MAT_PARAM.id()
+        && let Some(menu) = ctx.rune_menu.as_ref()
+        && let Some(choice) = node
+    {
+        craft::rune_menu(root, ctx, sel, choice, menu);
+        return;
+    }
     let Some(raw_anchor) = ctx.ui_rects.get(sel) else {
         return;
     };
@@ -5866,6 +5894,9 @@ fn button_like<'a>(
     let t = ctx.theme;
     let s = id.as_str();
     let compact = ctx.compact();
+    if s.starts_with("btn.craft.tune_") {
+        return craft::stepper(p, ctx, n);
+    }
     let is_forge = s.contains(".craft.");
     let on_bench = is_forge
         || s.starts_with("btn.combo.")
@@ -6570,6 +6601,7 @@ fn select<'a>(
             "select.lobby.sd_round" => "SD Round",
             "select.lobby.llm_think" => "LLM Think",
             "select.sandbox.paint_mat" => "Paint",
+            "select.craft.mat_param" if n.label != "Bound Material" => n.label.as_str(),
             "select.craft.mat_param" => "Material",
             _ => n.label.as_str(),
         };
@@ -7634,7 +7666,7 @@ mod tests {
             assert!(tip.chips.iter().any(|c| c == "Break terrain"));
         }
         shell.act(ui::UiAction::Click(
-            ui::ids::CARD_CRAFT_RUNE.named("bouncy").unwrap(),
+            ui::ids::CARD_CRAFT_RUNE.named("bounce").unwrap(),
         ));
         let nodes = shell.snapshot().nodes;
         let tip = nodes[&fourth].tooltip.as_ref().unwrap();
@@ -7660,7 +7692,7 @@ mod tests {
             ("liquid", "EMITTER"),
             ("twin_fork", "MODIFIER"),
             ("size_up", "ENHANCEMENT"),
-            ("bouncy", "MODIFIER"),
+            ("bounce", "MODIFIER"),
         ] {
             assert_eq!(
                 rune_role(&nodes[&ui::ids::CARD_CRAFT_RUNE.named(id).unwrap()]),

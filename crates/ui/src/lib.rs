@@ -60,7 +60,9 @@ pub mod walk;
 
 pub use catalog::Catalog;
 pub use keys::{KeyAction, KeyBinds, KeyContext};
-pub use model::UiModel;
+pub use model::{
+    RuneMenu, RuneOption, UiModel, variant_name, workshop_card, workshop_card_id, workshop_warnings,
+};
 
 use std::collections::BTreeMap;
 
@@ -138,6 +140,8 @@ impl Scope {
 
 /// Minimum size of an actionable node in compact touch layout, CSS px (mobile spec §2.1; UI-8).
 pub const MIN_TOUCH_TARGET: u32 = 44;
+
+pub use sim::workshop_rune;
 
 /// Formats a complexity point count with proper singular/plural (`"1 pt"`, `"3 pts"`).
 pub fn fmt_pts(n: u16) -> String {

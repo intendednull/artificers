@@ -68,6 +68,10 @@ pub const GLOSSARY: &[KeywordEntry] = &[
         summary: "Select an enhancement on the rail to spend or refund points one level at a time.",
     },
     KeywordEntry {
+        key: "Emitter",
+        summary: "An emitter shapes the cast. A modifier after it changes what happens.",
+    },
+    KeywordEntry {
         key: "Delivery",
         summary: "Choose a Ball, Line, Gas, Liquid or Brush, then add modifiers.",
     },
@@ -132,7 +136,7 @@ pub const GLOSSARY: &[KeywordEntry] = &[
     },
     KeywordEntry {
         key: "Gas",
-        summary: "Lingering reactive cloud or mist — some sink, some rise, and some expand; volatile clouds ignite on spark or blast, conduct arcs, or condense to snow.",
+        summary: "Plain gas is a neutral white cloud. Add Element for reactive mists. Some sink and some rise.",
     },
     KeywordEntry {
         key: "Energy",
@@ -238,39 +242,93 @@ pub fn material_display(name: &str) -> &str {
     if t.is_empty() { name } else { t }
 }
 
+/// Short captions shared by the Element picker, cast summary and inspectors.
+/// Raw material keys remain unchanged for links, saves, keyboard and QA.
+pub fn gas_effect(material: &str) -> &'static str {
+    match material {
+        "Oil" | "Gunpowder" | "Brimstone" => "Combustible vapor",
+        "Acid" => "Corrosive conducting fog",
+        "Slime" | "HexOoze" => "Choking conducting fog",
+        "Water" => "Hot steam",
+        "ArcaneFlux" => "Lifting cloud",
+        "Ice" | "Snow" => "Freezing mist",
+        "Electricity" => "Charged fog with lightning",
+        "Fire" | "Lava" => "Burning vapor",
+        _ => "Neutral white plume",
+    }
+}
+
+/// Residue is replaced by an explicit Create Terrain coating.
+pub fn gas_residue(material: &str) -> Option<&'static str> {
+    Some(match material {
+        "Slime" | "HexOoze" => "film",
+        "Gunpowder" | "Brimstone" | "Snow" => "grains",
+        "Lava" => "embers",
+        _ => return None,
+    })
+}
+
+pub fn liquid_replacement(material: &str) -> bool {
+    matches!(
+        material,
+        "Water" | "Oil" | "Acid" | "Slime" | "HexOoze" | "Lava" | "ArcaneFlux"
+    )
+}
+
+pub fn element_effect(emitter: &str, material: &str) -> &'static str {
+    if emitter == "gas" {
+        return gas_effect(material);
+    }
+    match (emitter, material) {
+        ("liquid", "Electricity") => "Electrify the jet",
+        ("liquid", "Ice" | "Snow") => "Chill the jet",
+        ("liquid", "Gunpowder" | "Brimstone") => "Powder down the center",
+        ("liquid", "Fire") => "Burning jet",
+        ("liquid", _) => "Replace the liquid",
+        ("brush", "Ice") => "Paint ice and chill",
+        ("brush", "Electricity") => "Paint and discharge",
+        (_, "Ice") => "Release ice and chill",
+        (_, "Electricity") => "Discharge lightning",
+        ("brush", _) => "Replace brush material",
+        ("line", _) => "Lay along the line",
+        ("ball", _) => "Spill on impact",
+        _ => "Choose an emitter",
+    }
+}
+
 /// Plain-English 1-line effect and related keyword keys for a Spellcraft rune id.
 pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
     match id {
         "ball" => (
             "Launch one projectile. Add Bounce for ricochets or Dig to bore through rock.",
-            &["Delivery"],
+            &["Emitter"],
         ),
         "line" => (
             "Reach straight along your aim. Dig cuts a channel. Create Terrain builds at the far end.",
-            &["Delivery"],
+            &["Emitter"],
         ),
         "gas" => (
-            "Channel a rolling plume. Choose Miasma, Aether, Brine or Steam to change how the cloud responds.",
-            &["Delivery", "Gas"],
+            "Channel a neutral white plume. Choose Element to make steam, acid fog, fuel vapor or other clouds.",
+            &["Emitter", "Gas"],
         ),
         "liquid" => (
             "Direct a stream of liquid. Select the material to spray. Try it after Ball and On Impact.",
-            &["Delivery", "Liquid"],
+            &["Emitter", "Liquid"],
         ),
         "brush" => (
             "Drag a stroke inside your reach. Select a material or add Dig to carve a path.",
-            &["Delivery", "Paint"],
+            &["Emitter", "Paint"],
         ),
         "dig" => (
-            "Bore through rock with a Ball, cut a Line, erode surfaces with Gas or carve with a Brush.",
+            "Cut through terrain. Try Ball for a moving drill or Line for an instant tunnel.",
             &["Dig"],
         ),
         "create_terrain" => (
-            "Choose material. Ball and Line also let you draw a shape centered on the impact or endpoint.",
+            "Build in empty space. Select the material and draw a shape for Ball or Line.",
             &["Create"],
         ),
         "element" => (
-            "Bind a material to this emission. Try Acid with Trail.",
+            "Choose the element for this emission. Ice chills and Electricity delivers a shock. Select again to change it for free.",
             &["Modifier"],
         ),
         "explosive" => ("Set off a blast at the point of contact.", &["Modifier"]),
@@ -311,20 +369,60 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             &["Modifier"],
         ),
         "range_up" => (
-            "Add 20% of base reach up to 1024 px. A drilling Ball bores up to 260 px.",
+            "Each level adds 20% of base reach. A drilling Ball can bore up to 260 px.",
             &["Enhancement"],
         ),
         "size_up" => (
-            "Add 20% of base size. Line width reaches 36 px, Ball tunnels 24 px, terrain stamps 128 px.",
+            "Add 20% of base size. Select an emitter to see the actual width.",
             &["Enhancement"],
         ),
         "duration_up" => (
-            "Add 100% of base duration for clouds, volcanoes or gravity wells up to 10×.",
+            "Sustain a cloud, volcano or gravity well for one more turn, up to ten.",
             &["Enhancement"],
         ),
         "cooldown_up" => (
-            "Reduce recovery by one turn, down to zero. Check your new wait beside the spell cost.",
+            "Shorten this spell’s wait by one turn, down to zero.",
             &["Enhancement"],
+        ),
+        "transmute" => (
+            "Turn existing terrain into a material you choose. Empty space stays empty.",
+            &["Modifier"],
+        ),
+        "shatter" => (
+            "Break terrain into loose rubble. Try it under a ledge.",
+            &["Collapse"],
+        ),
+        "straight" => (
+            "Fly straight. The Ball ignores wind and gravity.",
+            &["Modifier"],
+        ),
+        "weightless" => (
+            "Drift with the wind on a floating trajectory.",
+            &["Modifier"],
+        ),
+        "lob" => (
+            "Give the Ball a heavier arc with 150% gravity.",
+            &["Modifier"],
+        ),
+        "repulsion" => (
+            "Push nearby players and projectiles away. Duration keeps the field active.",
+            &["Modifier"],
+        ),
+        "pulse" => (
+            "Release every 40 px and at the end. Up to three pulses, plus one per Range level, capped at eight. Short paths may release fewer.",
+            &["Trigger"],
+        ),
+        "force_up" => (
+            "Add 20% knockback or increase a gravity field’s pull or push by 20%.",
+            &["Enhancement"],
+        ),
+        "power_up" => (
+            "Add 20% direct and blast damage. Terrain and environmental reactions keep their own damage.",
+            &["Enhancement"],
+        ),
+        "proximity" => (
+            "Turn a Ball into a mine. It arms next turn or after 1s in practice. Anyone nearby can set it off, including you.",
+            &["Modifier"],
         ),
         // Deliveries
         "spark_bolt" => (
@@ -365,20 +463,17 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
         ),
         // Triggers
         "on_impact" => (
-            "Fires the next group of shots the moment the delivery hits terrain or an artificer.",
+            "Start another emission where this one lands or ends.",
             &["Trigger"],
         ),
-        "timed_fuse" => (
-            "Fires the next group of shots after a 1.5s fuse delay.",
-            &["Trigger"],
-        ),
+        "timed_fuse" => ("Release the next emission after a 1.5s fuse.", &["Trigger"]),
         "airburst" => (
-            "Fires the next group of shots at the top of the projectile's arc.",
+            "Release the next emission at the top of a Ball’s arc.",
             &["Trigger"],
         ),
         // Modifiers
         "triple_cast" => (
-            "Fans the next shots across 3 rays. With one shot, fires it three times.",
+            "Spread a cast across three rays in a narrow fan.",
             &["Fork"],
         ),
         "bouncy" => (
@@ -409,9 +504,9 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             "Gently curves the projectile toward nearby artificers within 85 px.",
             &["Modifier"],
         ),
-        // Apex runes (weight floor 9)
+        // Multiple rays, force and archived recipes
         "cluster_nova" | "apex_nova" => (
-            "Fans the next shots across 5 rays in a 36-degree barrage.",
+            "Send five rays through a 36-degree fan.",
             &["Modifier", "Fork"],
         ),
         "cataclysm_charge" => (
@@ -435,15 +530,12 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             &["Apex", "Delivery", "Ultimate"],
         ),
         // Tier 1 Noita Runes (`Juice-2` / `SB-4`, indices 26..=31)
-        "short_fuse" => ("Fires the next group of shots after 0.5s.", &["Trigger"]),
+        "short_fuse" => ("Release the next emission after a 0.5s fuse.", &["Trigger"]),
         "rail_lens" => (
             "Flattens gravity to 10% and boosts direct damage (+20%) for laser-straight snipes.",
             &["Modifier"],
         ),
-        "twin_fork" => (
-            "Fires two different shots in a wide V. With one shot, fires it twice.",
-            &["Fork"],
-        ),
+        "twin_fork" => ("Split one cast into two rays in a wide V.", &["Fork"]),
         "float_rune" | "float" => (
             "Removes gravity and adds 2 wall bounces so shots glide cleanly through tunnels.",
             &["Modifier"],
@@ -453,20 +545,20 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             &["Apex", "Delivery", "Dig", "Durability"],
         ),
         "starburst_ring" => (
-            "Fires the next shots in a 5-ray ring around the cast point.",
+            "Fire five rays evenly around the cast point.",
             &["Modifier", "Fork"],
         ),
         // Tier 2 Noita Runes (`Juice-2` / `SB-5`, indices 32..=37)
         "on_bounce" => (
-            "Fires the next group of shots every time the projectile bounces off terrain or emerges from a burrow.",
+            "Release a payload on bounce. End with a fork to split a bouncing Ball instead.",
             &["Trigger"],
         ),
         "phase_step" => (
-            "Warps the cast origin 48 px forward through walls (or extends Paint reach by +48 px).",
+            "Shift the launch point forward by 48 px, up to 128 px. Brush gains that much reach.",
             &["Modifier", "Paint"],
         ),
         "boomerang" => (
-            "Curves the projectile back toward you after apex for trickshots around cover.",
+            "Curve the Ball back toward you after the top of its arc.",
             &["Modifier"],
         ),
         "transmute_orb" => (
@@ -478,7 +570,7 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             &["Modifier"],
         ),
         "shed_echo" => (
-            "Drops copies of the projectile along its flight path.",
+            "Drop falling copies of a Ball along its flight path.",
             &["Modifier"],
         ),
         // Terrain-Flux Runes (indices 38..=51)
@@ -710,7 +802,7 @@ mod tests {
         // Verify gas delivery & glossary tooltips mention the core reactive gas verbs.
         assert!(lookup("Gas").unwrap().contains("cloud"));
         assert!(lookup("Gas").unwrap().contains("mist"));
-        assert!(lookup("Gas").unwrap().contains("some sink"));
+        assert!(lookup("Gas").unwrap().to_lowercase().contains("some sink"));
         assert!(lookup("Gas").unwrap().contains("some rise"));
         assert!(module_summary("miasma_vent").0.contains("cloud"));
         assert!(module_summary("miasma_vent").0.contains("blast-to-ignite"));

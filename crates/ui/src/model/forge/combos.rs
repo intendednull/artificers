@@ -1,5 +1,5 @@
-//! Reversible comparisons in the practice cavern. Examples and personal
-//! orders use one set of runes. A received spell plays against the chosen
+//! Reversible comparisons in the practice cavern. Examples teach one change
+//! at a time. Personal comparisons reorder the same runes. Links use a chosen
 //! destination before it touches the draft.
 mod links;
 use super::*;
@@ -19,16 +19,12 @@ const BOLT: ExampleRune = rune("spark_bolt");
 const BOMB: ExampleRune = rune("lobbed_bomb");
 const FAN: ExampleRune = rune("triple_cast");
 const HIT: ExampleRune = rune("on_impact");
-const FUSE: ExampleRune = rune("short_fuse");
-const VESSEL: ExampleRune = rune("canister");
-const WALL: ExampleRune = ExampleRune {
-    id: "earth_pillar",
-    material: Some("Crystal"),
-};
-const LAVA: ExampleRune = ExampleRune {
-    id: "brimstone_wake",
-    material: Some("Lava"),
-};
+const fn bound(id: &'static str, material: &'static str) -> ExampleRune {
+    ExampleRune {
+        id,
+        material: Some(material),
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 struct Example {
@@ -62,77 +58,188 @@ const PAIRS: &[Example] = &[
         ],
         recipes: [&[FAN, BOLT, HIT, BOMB], &[BOLT, HIT, FAN, BOMB]],
     },
+];
+
+const BALL: ExampleRune = rune("ball");
+const LINE: ExampleRune = rune("line");
+const GAS: ExampleRune = rune("gas");
+const DIG: ExampleRune = rune("dig");
+const BOUNCE: ExampleRune = rune("bounce");
+const TWIN: ExampleRune = rune("twin_fork");
+const FLUX: ExampleRune = bound("element", "ArcaneFlux");
+const WATER: ExampleRune = bound("liquid", "Water");
+const CRYSTAL: ExampleRune = bound("create_terrain", "Crystal");
+const ACID: ExampleRune = bound("element", "Acid");
+const RANGE: ExampleRune = rune("range_up");
+
+/// The cards shown here are selectable from the same palette as the editor.
+/// Keep each comparison short enough to see the complete recipe on a phone.
+const LESSONS: &[Example] = &[
     Example {
-        title: "Raise the ruins",
-        launch: (1, 90),
-        rule: "Earth Pillar raises a wall of crystal. Try it first or last.",
-        result: [
-            "Grow crystal, then launch a bomb.",
-            "Blast a crater, then grow crystal.",
-        ],
-        recipes: [&[WALL, HIT, BOMB], &[BOMB, HIT, WALL]],
-    },
-    Example {
-        title: "Light the fuse",
-        launch: (49, 88),
-        rule: "Brimstone Wake coats the next shot in lava. The fuse lasts 0.5s.",
-        result: [
-            "Trail lava with the canister.",
-            "Trail lava with the delayed bomb.",
-        ],
-        recipes: [&[LAVA, VESSEL, FUSE, BOMB], &[VESSEL, FUSE, LAVA, BOMB]],
-    },
-    Example {
-        title: "Cut through cover",
+        title: "Through the wall",
         launch: (2, 92),
-        rule: "Dig follows its emitter. Compare the speed and shape of the cut.",
+        rule: "Dig follows its emitter. Aim both at the stone slab.",
         result: [
-            "Cut a straight channel.",
-            "Bore through the first wall you hit.",
+            "Cut a channel instantly.",
+            "Watch the Ball drill through, then drop.",
         ],
-        recipes: [
-            &[rune("line"), rune("dig"), rune("range_up")],
-            &[rune("ball"), rune("dig"), rune("range_up")],
-        ],
+        recipes: [&[LINE, DIG, RANGE], &[BALL, DIG, RANGE]],
     },
     Example {
         title: "Send in the mist",
-        launch: (12, 85),
-        rule: "Place a gas plume at the caster or at a projectile's impact.",
+        launch: (5, 90),
+        rule: "On Impact starts the next emission where the Ball lands.",
         result: [
-            "Breathe rising Aether.",
-            "Launch a Ball that releases Aether.",
+            "Lift targets with Arcane Flux.",
+            "Carry the plume past cover.",
+        ],
+        recipes: [&[GAS, FLUX], &[BALL, HIT, GAS, FLUX]],
+    },
+    Example {
+        title: "Move the fork",
+        launch: (8, 90),
+        rule: "Choose Twin Fork in Fan. Move it across On Impact.",
+        result: [
+            "Fire two Balls that each spray water.",
+            "One Ball releases two water jets.",
+        ],
+        recipes: [&[BALL, TWIN, HIT, WATER], &[BALL, HIT, WATER, TWIN]],
+    },
+    Example {
+        title: "Split on bounce",
+        launch: (1, 82),
+        rule: "Put Fan after On Bounce. Each child keeps the remaining bounces.",
+        result: [
+            "Launch a pair right away.",
+            "Split on the first and second bounce.",
         ],
         recipes: [
-            &[rune("gas"), rune("aether")],
-            &[rune("ball"), HIT, rune("gas"), rune("aether")],
+            &[BALL, BOUNCE, BOUNCE, TWIN],
+            &[BALL, BOUNCE, BOUNCE, rune("on_bounce"), TWIN],
         ],
     },
     Example {
-        title: "Split on contact",
-        launch: (12, 84),
-        rule: "Move Twin Fork across On Bounce to split the first cast or its children.",
+        title: "Build or carve",
+        launch: (1, 95),
+        rule: "Try aiming into the floor. In a match, drag to draw a freehand path.",
         result: [
-            "Start with two bouncing balls.",
-            "Split on each remaining bounce.",
+            "Paint an ice bridge.",
+            "Carve a tunnel with the same brush.",
+        ],
+        recipes: [&[bound("brush", "Ice")], &[bound("brush", "Ice"), DIG]],
+    },
+    Example {
+        title: "Shape the ruins",
+        launch: (0, 85),
+        rule: "Create Terrain fills empty space. Transmute changes existing terrain.",
+        result: [
+            "Build crystal at the Line tip.",
+            "Turn the wall into crystal.",
+        ],
+        recipes: [&[LINE, CRYSTAL], &[LINE, bound("transmute", "Crystal")]],
+    },
+    Example {
+        title: "Cut or collapse",
+        launch: (0, 90),
+        rule: "Try two ways through the same stone slab.",
+        result: ["Dig a clean passage.", "Shatter stone into loose rubble."],
+        recipes: [&[LINE, DIG], &[LINE, rune("shatter")]],
+    },
+    Example {
+        title: "Leave a trail",
+        launch: (11, 83),
+        rule: "Trail releases the chosen element as the Ball travels.",
+        result: ["Spill acid at impact.", "Drip acid along the arc too."],
+        recipes: [&[BALL, ACID], &[BALL, ACID, rune("trail")]],
+    },
+    Example {
+        title: "Set a trap",
+        launch: (2, 80),
+        rule: "Proximity arms a Ball on landing. Try aiming near the dummy.",
+        result: ["Release Acid on contact.", "Wait for someone to approach."],
+        recipes: [&[BALL, ACID], &[BALL, rune("proximity"), ACID]],
+    },
+    Example {
+        title: "Chase the spark",
+        launch: (20, 60),
+        rule: "Move the fire across a fuse to change which Ball leaves the trail.",
+        result: [
+            "Start the trail immediately.",
+            "Leave a trail after half a second.",
         ],
         recipes: [
+            &[BALL, rune("trail"), rune("short_fuse"), BALL],
+            &[BALL, rune("short_fuse"), BALL, rune("trail")],
+        ],
+    },
+    Example {
+        title: "Steam or acid",
+        launch: (3, 90),
+        rule: "Element changes the plume itself. Try both from the same spot.",
+        result: [
+            "Water rises as hot steam.",
+            "Acid makes corrosive, conducting fog.",
+        ],
+        recipes: [&[GAS, bound("element", "Water")], &[GAS, ACID]],
+    },
+    Example {
+        title: "Ignite the cloud",
+        launch: (4, 90),
+        rule: "Oil makes combustible vapor. Explode lights it at the tip.",
+        result: ["Send out fuel vapor.", "Light a wave through the vapor."],
+        recipes: [
+            &[GAS, bound("element", "Oil")],
+            &[GAS, bound("element", "Oil"), rune("explosive")],
+        ],
+    },
+    Example {
+        title: "Gravity Well",
+        launch: (4, 92),
+        rule: "Choose Pull or Push. Aim at the floor beside the dummy.",
+        result: ["Draw players and shots in.", "Drive them away."],
+        recipes: [&[BALL, rune("black_hole")], &[BALL, rune("repulsion")]],
+    },
+    Example {
+        title: "Pick a flight",
+        launch: (8, 87),
+        rule: "Flight sets the path of the Ball. Compare the same launch.",
+        result: ["Fly straight through wind.", "Follow a heavy arc."],
+        recipes: [&[BALL, rune("straight")], &[BALL, rune("lob")]],
+    },
+    Example {
+        title: "Along the way",
+        launch: (2, 92),
+        rule: "Pulse releases every 40 px and at the end. Range adds pulses.",
+        result: [
+            "Drop water at the Line tip.",
+            "Release water along the Line.",
+        ],
+        recipes: [&[LINE, DIG, HIT, WATER], &[LINE, DIG, rune("pulse"), WATER]],
+    },
+    Example {
+        title: "Hold the vortex",
+        launch: (4, 92),
+        rule: "Each Duration level adds one turn to a Gravity Well.",
+        result: ["Pull for one turn.", "Keep pulling for three turns."],
+        recipes: [
+            &[BALL, rune("black_hole")],
             &[
-                rune("ball"),
-                rune("bounce"),
-                rune("bounce"),
-                rune("twin_fork"),
-            ],
-            &[
-                rune("ball"),
-                rune("bounce"),
-                rune("bounce"),
-                rune("on_bounce"),
-                rune("twin_fork"),
+                BALL,
+                rune("black_hole"),
+                rune("duration_up"),
+                rune("duration_up"),
             ],
         ],
     },
 ];
+
+fn lessons(t: &sim::Tables) -> &'static [Example] {
+    if t.modules.iter().any(|m| m.id == "ball") {
+        LESSONS
+    } else {
+        PAIRS
+    }
+}
 
 impl Example {
     fn resolve(&self, t: &sim::Tables, choice: usize) -> Option<SpellRef> {
@@ -182,14 +289,21 @@ pub struct Combo {
 }
 
 fn glyphs(t: &sim::Tables, spell: &SpellRef) -> Vec<Ingredient> {
-    let targets = sim::rune_targets(t, &spell.0);
+    let active = sim::rune_activity(t, &spell.0);
     rail::groups(t, &spell.0)
         .into_iter()
         .filter_map(|group| {
             let r = &spell.0[group.start];
-            let target = targets[group.start];
+            let enabled = active[group.start];
             let m = t.modules.get(usize::from(r.module))?;
-            let mut label = rail::label(&m.id);
+            let mut label = if m.id == "element" {
+                r.material.and_then(|id| t.mat(id)).map_or_else(
+                    || "Element".to_owned(),
+                    |mat| crate::keywords::material_display(&mat.name).to_owned(),
+                )
+            } else {
+                rail::label(&m.id)
+            };
             if rail::enhancement(&m.id) && group.len() > 1 {
                 label.push_str(&format!(" ×{}", group.len()));
             }
@@ -197,7 +311,7 @@ fn glyphs(t: &sim::Tables, spell: &SpellRef) -> Vec<Ingredient> {
                 id: m.id.clone(),
                 material: r.material.and_then(|id| t.mat(id)).map(|m| m.name.clone()),
                 label,
-                idle: target.is_none(),
+                idle: !enabled,
             })
         })
         .collect()
@@ -295,6 +409,7 @@ fn cadence(t: &sim::Tables, spell: &SpellRef) -> String {
         };
         if let ModuleKind::Trigger(kind) = m.kind {
             let when = match kind {
+                TriggerKind::OnImpact if m.id == "pulse" => "per pulse",
                 TriggerKind::OnImpact => "per impact",
                 TriggerKind::OnBounce => match rail::bounce(t, &spell.0, &targets, i) {
                     Some(rail::Bounce::Link(when)) => when,
@@ -367,7 +482,7 @@ fn practice_book(t: &sim::Tables) -> Spellbook {
 
 impl Trial {
     fn build(t: &sim::Tables, slot: u8, pair: usize) -> Option<Self> {
-        let demo = PAIRS.get(pair)?;
+        let demo = lessons(t).get(pair)?;
         let spells = [demo.resolve(t, 0)?, demo.resolve(t, 1)?];
         let mut book = practice_book(t);
         // Reject stale examples instead of guessing at renamed ingredients.
@@ -481,8 +596,9 @@ impl UiModel {
                 Source::Link(_) => return self.move_destination(0, dir),
             },
         };
-        for k in 1..=PAIRS.len() {
-            let index = (start + dir * k as isize).rem_euclid(PAIRS.len() as isize) as usize;
+        let count = lessons(&self.cat.tables).len();
+        for k in 1..=count {
+            let index = (start + dir * k as isize).rem_euclid(count as isize) as usize;
             if let Some(trial) = Trial::build(&self.cat.tables, self.forge.spell, index) {
                 self.forge.trial = Some(trial);
                 self.forge.testbox_readout = None;
@@ -621,7 +737,7 @@ impl UiModel {
                     .tip(if pair.personal {
                         "Return to the last example. Your draft is unchanged."
                     } else {
-                        "Include a shot and a different rune to try new orders for your spell."
+                        "Add an emitter and a different rune to compare their order."
                     }),
             );
             format!(
@@ -690,6 +806,35 @@ mod tests {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 0);
         m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         m
+    }
+
+    #[test]
+    fn real_lessons_wrap_and_every_recipe_can_be_built_from_visible_cards() {
+        let mut m = super::super::tests::workshop();
+        let library = m.view();
+        m.update(UiAction::Click(ids::BTN_CRAFT_COMBOS.id()));
+        for demo in LESSONS {
+            let pair = m.combo().unwrap();
+            assert_eq!(pair.title, demo.title);
+            for side in &pair.recipes {
+                assert!(side.len() <= 5, "{}", demo.title);
+                for r in side {
+                    assert!(!r.idle, "{} has an unused {}", demo.title, r.id);
+                    assert!(
+                        library.nodes.contains_key(
+                            &ids::CARD_CRAFT_RUNE
+                                .named(crate::workshop_card_id(&r.id))
+                                .unwrap()
+                        ),
+                        "{} references a hidden rune {}",
+                        demo.title,
+                        r.id
+                    );
+                }
+            }
+            m.update(UiAction::Click(ids::BTN_COMBO_NEXT.id()));
+        }
+        assert_eq!(m.combo().unwrap().title, LESSONS[0].title);
     }
 
     #[test]

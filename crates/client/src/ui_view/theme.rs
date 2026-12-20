@@ -436,7 +436,19 @@ impl Theme {
             }
             rune_icons.insert(id, variants);
             rune_labels.entry(ui::human_id(id)).or_insert(id);
-            if matches!(id, "range_up" | "size_up" | "duration_up" | "cooldown_up") {
+            if let Some(alias) = match id {
+                "straight" => Some("Flight"),
+                "twin_fork" => Some("Fan"),
+                "short_fuse" => Some("Fuse"),
+                "black_hole" => Some("Gravity Well"),
+                _ => None,
+            } {
+                rune_labels.insert(alias.into(), id);
+            }
+            if matches!(
+                id,
+                "range_up" | "size_up" | "duration_up" | "cooldown_up" | "force_up" | "power_up"
+            ) {
                 rune_labels.insert(ui::human_id(id.trim_end_matches("_up")), id);
             } else if id == "explosive" {
                 rune_labels.insert("Explode".to_owned(), id);

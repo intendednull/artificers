@@ -7,6 +7,8 @@ file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units 
 QA5 baseline from 2026-12-12. Refreshed 2026-12-19 (`SIM_VERSION = 22`, `PROTO_VERSION = 6`, 58 runes, 5 starter books incl. `Zephyr`).
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **Neutral Gas** — An unmodified plume used to emit purple fuel. Check that Gas stays white through a Timed Fuse and leaves a target unharmed. An Acid plume should corrode the surface without painting liquid acid. Check Fire and Lava against a second cloud of Oil vapor.
+- **Gas width and liquid reach** — Size used to saturate the nozzle in the 160×120 cavern and shorten a wide jet once it hit the cell cap. Recheck Gas with one Size purchase in practice and a very long 16-pixel Liquid jet in a large arena. Check that a thin wall next to the caster blocks the stream and Dig can cut through Stone.
 - **Fixed in SIM 26 — reaction vapor at the map boundary.** A restored match could diverge after one tick because the scalar buffer border survived a swap on the uninterrupted peer. Ignore gas writes into the outer wall and clear scratch before scalar advection. Keep `reaction_at_the_gas_boundary_cannot_become_miasma_after_restore` and the all-module open sandbox restore test.
 - **Terrain editor on small screens** — The Feedback button overlapped the top edge of the 8×8 drawing surface at 800×360. Check the first and last rows against both the Feedback button and any session notice. The focused touch walk covers the diagonal stroke and checks the layout.
 - **Enhancement effects** — Size on an elemental Ball must increase its material volume. Buying cooldown reduction should leave direct damage alone. Empty shortcuts use the same free Ball cooldown in live play.
@@ -96,7 +98,6 @@ QA5 baseline from 2026-12-12. Refreshed 2026-12-19 (`SIM_VERSION = 22`, `PROTO_V
 ## §2 Known open
 
 - **RQA-3 (relay QA follow-up)** — Tracked from relay QA Wave 5 alongside RQA-1 and RQA-2 (fixed on `fix/relay-rqa-anvil-kit-docs`). Verify end-to-end against live relay once deployed.
-- **Gas width in Spellcraft** — The practice cavern reaches the four-cell nozzle half-width cap even at base Size. Compare a bare Gas rune and three Size purchases in a full arena before judging width. Revisit scaling and price feedback after the first league season.
 - **Gas cloud longevity (F3)** — Playtest observation that gas clouds persist longer than expected in some matches; tune after live post-Zephyr rounds.
 - **`bot:tactical` `vial`/`zephyr` pass-stalling (F4)** — Tactical bot sometimes stalls by passing with `Vial` or `Zephyr` ready spellbooks instead of firing gas/fluid setups.
 - **`match new` map gravity/wind (F5)** — CLI `match new` does not consistently reflect per-map gravity/wind settings when initializing matches.

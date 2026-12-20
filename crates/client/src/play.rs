@@ -292,115 +292,15 @@ fn build_catalog() -> Result<Catalog, String> {
             }
         }
     }
-    // Default lessons cover each emitter and leave points for experimentation.
-    for (name, recipes) in [
-        (
-            "Ignis",
-            [
-                ("Ember Dart", "ball element:Fire"),
-                ("Stone Screen", "brush:Stone"),
-                ("Firebomb", "ball explosive"),
-                ("Fire Drill", "ball dig trail"),
-                ("Burning Veil", "gas miasma explosive"),
-                ("Crater Fan", "ball triple_cast explosive size_up"),
-                ("Caldera", "ball on_impact line volcano duration_up"),
-            ],
-        ),
-        (
-            "Volta",
-            [
-                ("Ice Pen", "brush:Ice"),
-                ("Flood", "liquid:Water range_up"),
-                ("Arc", "ball lightning bounce"),
-                ("Wire Cutter", "line dig range_up"),
-                ("Shock Flask", "ball on_impact gas brine lightning"),
-                (
-                    "Chain Fork",
-                    "ball bounce bounce bounce lightning on_bounce twin_fork",
-                ),
-                (
-                    "Gravity Well",
-                    "ball black_hole duration_up duration_up size_up",
-                ),
-            ],
-        ),
-        (
-            "Vial",
-            [
-                ("Springboard", "brush:BouncyShroom"),
-                ("Acid Drop", "ball element:Acid"),
-                ("Acid Trail", "ball element:Acid trail"),
-                ("Solvent", "gas dig range_up"),
-                ("Geyser", "ball on_impact liquid:Acid"),
-                ("Cavern Mist", "ball dig on_impact gas aether"),
-                (
-                    "Floodgate",
-                    "liquid:Water size_up size_up size_up range_up range_up",
-                ),
-            ],
-        ),
-        (
-            "Geoclast",
-            [
-                ("Stone Brush", "brush:Stone"),
-                ("Ice Rampart", "line create_terrain:Ice"),
-                ("Drill Bit", "ball dig"),
-                ("Breach", "line dig range_up range_up"),
-                ("Sandfall", "gas create_terrain:Sand"),
-                ("Chisel", "brush:Stone dig size_up"),
-                ("Bastion", "ball create_terrain:Stone size_up size_up"),
-            ],
-        ),
-        (
-            "Zephyr",
-            [
-                ("Shock Fog", "gas brine lightning"),
-                ("Updraft", "gas aether"),
-                ("High Tide", "liquid:Water range_up"),
-                ("Scouring Mist", "gas dig"),
-                ("Acid Geyser", "line element:Acid"),
-                ("Steam Engine", "ball on_impact gas steam size_up"),
-                ("Ember Rift", "line volcano duration_up"),
-            ],
-        ),
-    ] {
-        if agent::league_bots_enabled() && matches!(name, "Ignis" | "Volta" | "Vial") {
-            continue;
-        }
-        let mut book = c.tables.default_spellbook.clone();
-        book.name = name.into();
-        if let Some(template) = data.set.spellbooks.iter().find(|b| b.name == name)
-            && let Some(i) = c
-                .tables
-                .utilities
+    let skip = if agent::league_bots_enabled() { 3 } else { 0 };
+    for (book, labels) in content::starter::books(&c.tables)?.into_iter().skip(skip) {
+        c.spell_names.extend(
+            book.spells
                 .iter()
-                .position(|u| u.id == template.swift)
-        {
-            book.swift = sim::UtilityId(i as u8);
-        }
-        for (i, (label, recipe)) in recipes.iter().enumerate() {
-            let spell = book.slot_mut(i as u8).unwrap().0;
-            spell.0.clear();
-            for token in recipe.split_whitespace() {
-                let (id, material) = match token.split_once(':') {
-                    Some((id, m)) => (
-                        id,
-                        Some(c.mat(m).ok_or_else(|| format!("Unknown material {m}"))?),
-                    ),
-                    None => (token, None),
-                };
-                spell.0.push(sim::ModuleRef {
-                    module: c.module(id).ok_or_else(|| format!("Unknown rune {id}"))?,
-                    material,
-                });
-            }
-            if *label == "Bastion" || *label == "Ice Rampart" {
-                let shape = if *label == "Bastion" { 3 } else { 1 };
-                sim::set_terrain_stamp(&c.tables, &mut spell.0, 1, sim::STAMP_PRESETS[shape].1);
-            }
-            c.spell_names.push((spell.clone(), label.to_string()));
-        }
-        sim::validate_spellbook(&c.tables, &book).map_err(|e| format!("{name}: {e:?}"))?;
+                .chain(&book.ultimates)
+                .cloned()
+                .zip(labels),
+        );
         c.presets.push(book);
     }
     let levels = content::builtin::levels().map_err(|e| format!("levels: {e:?}"))?;
@@ -4573,10 +4473,7 @@ mod tests {
                 Some("Ember Dart")
             );
         }
-        assert_eq!(
-            cat.spell_name_at(&cat.presets[3], 0),
-            Some("Stone Brush")
-        );
+        assert_eq!(cat.spell_name_at(&cat.presets[3], 0), Some("Stone Brush"));
         assert_eq!(cat.spell_name(&sim::SpellRef(Vec::new())), None);
     }
 
