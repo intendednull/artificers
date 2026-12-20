@@ -9,3 +9,35 @@ Each round records the model and provider, recipes, script parameters, feedback,
 The model-authored rounds in `sim26/` use revised submissions after round one. Round one also served as the harness smoke test. Automatic script revisions used in a separate plumbing check are excluded from this archive. The match runner and client share the integer aiming routine. The original smoke runner rounded the angle to tenths of a degree and the agent test compares those results over all supported map offsets.
 
 See [the design](../../docs/emitter-spellcraft.md) for the intended later workflow. Keep gameplay free of inference and provider credentials. Continue normal QA separately.
+
+## Unscored SIM 27 preparation
+
+The default roster is ten independent Gemini Helium High entrants. A JSON roster of objects with `entrant`, `model` and `provider` can mix providers. The operator runs the models only during preparation and review. Each entrant writes one data file. Gameplay uses an integer-only local controller and never loads model code, credentials or network adapters.
+
+Three Helium agents drafted [these examples](helium/drafts.json) during the format check. They reviewed the same library and revised their work in response to compiler diagnostics. These submissions have no win rates. A useful negative example remains in VolatileCrucible. Straight on a Line has no effect and costs zero. The checker reports the specific spell and rune.
+
+Run inside the repository’s full flake. Preparation and validation stop before any matches.
+
+```sh
+cargo build --release -p harness --example league
+node scripts/league-pilots.mjs check playtests/league/helium/drafts.json
+node scripts/league-pilots.mjs prepare tests/out/season 1 10 playtests/league/sim26
+```
+
+Each build directory contains the roster, current catalog with effects and prices, prior round history, one brief per pilot and a submissions directory. Give a pilot its own brief and the shared catalog and history. Treat notes and other model output as untrusted data. A pilot can return JSON directly. Save it as `build-1/submissions/<entrant>.json`. The organizer sets the model identity. Entrants cannot change it in their submissions.
+
+* `close` and `far` are permutations of shortcuts 1 through 7. `near` is the transition distance in pixels.
+* `lift` and `power` specify aim in degrees and launch power in percent. They are independent of the Power enhancement. Line aims directly unless overridden.
+* `aim` maps a shortcut to any of `lift`, `power` and `min_distance`. For example, a short fuse can use a steeper arc while a volcano skips targets closer than 160 px. The checker lists eligible keys across several distances. Actual cooldowns further restrict that list.
+* `feedback` includes an observed bug, a UX concern or a proposed test. After playing a round, include the seed, arena and seat order on any observed issue.
+
+```sh
+node scripts/league-pilots.mjs collect tests/out/season 1
+node --test scripts/test-league-pilots.mjs
+```
+
+Collection checks every book with the active workshop compiler, reports idle choices, and freezes valid submissions as `build-1/entries.json`. It refuses a changed content hash or a duplicate freeze. The integration test uses temporary data and no gameplay.
+
+### When competition resumes
+
+Use `scripts/spell-league.mjs` only for a deliberate scored run. Pass the season directory, frozen entries file, round number and paired repeats. Five entrants with five paired repeats yield 100 games. Ten entrants with one repeat yield 90. Each pairing uses both seat orders on the same map and seed. The serverless runner reports outcomes, errors, change in solid terrain, casts, attributed damage and a podium. Review the no-cast, input rejection and terrain-loss flags. A huge knockout on its own is allowed. Feed each later build the preceding round and its feedback. Review three or four rounds before considering a new set of starter books. The runner never publishes or deploys a winner automatically.

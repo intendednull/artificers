@@ -1,6 +1,6 @@
 //! One frozen round of the local spell league. See playtests/league/README.md.
 use serde_json::{Value, json};
-use sim::{MatchInit, ModuleRef, Needs, Outcome, Sim, Spellbook, Tables, TickInput};
+use sim::{MatchInit, Needs, Outcome, Sim, Spellbook, Tables, TickInput};
 use std::sync::Arc;
 
 struct Entry {
@@ -8,41 +8,48 @@ struct Entry {
     script: agent::LeagueStrategy,
 }
 
-fn parse(t: &Tables, v: &Value) -> Entry {
+fn dictionary(t: &Tables) -> Value {
+    let runes=t.modules.iter().filter(|m|ui::workshop_rune(m)).map(|m|{
+        let materials=m.materials.iter().filter_map(|mat|t.mat(*mat).map(|p|p.name.as_str())).collect::<Vec<_>>();
+        json!({"rune":m.id,"card":ui::workshop_card_id(&m.id),"price":m.pts,"materials":materials,"effect":ui::keywords::module_summary(&m.id).0})
+    }).collect::<Vec<_>>();
+    json!({"sim":sim::SIM_VERSION,"content":format!("{:016x}",t.content_hash),"points":sim::BOOK_MAX_PTS,"runes":runes})
+}
+
+fn parse(t: &Tables, v: &Value) -> Result<Entry, String> {
     let mut book = t.default_spellbook.clone();
-    book.name = v["name"].as_str().expect("name").to_owned();
-    let recipes = v["spells"].as_array().expect("spells");
-    assert_eq!(recipes.len(), 7);
+    let name = v["name"].as_str().ok_or("missing name")?;
+    if name.trim().is_empty()
+        || name.chars().count() > 20
+        || name.len() > 64
+        || name.chars().any(char::is_control)
+    {
+        return Err("invalid book name".into());
+    }
+    book.name = name.to_owned();
+    let recipes = v["spells"]
+        .as_array()
+        .filter(|a| a.len() == sim::SLOTS)
+        .ok_or("expected seven recipes")?;
     for (i, recipe) in recipes.iter().enumerate() {
-        let spell = book.slot_mut(i as u8).unwrap().0;
-        spell.0.clear();
-        let recipe = recipe.as_str().unwrap();
-        for token in recipe.split_whitespace() {
-            let (id, mat) = token
-                .split_once(':')
-                .map_or((token, None), |(a, b)| (a, Some(b)));
-            let module = t
-                .modules
-                .iter()
-                .position(|m| m.id == id)
-                .unwrap_or_else(|| panic!("unknown {id}")) as u8;
-            let material = mat.map(|s| {
-                sim::MatId(
-                    t.materials
-                        .iter()
-                        .position(|m| m.name == s)
-                        .expect("material") as u8,
-                )
-            });
-            spell.0.push(ModuleRef { module, material });
-        }
-        assert!(sim::uses_emitters(t, &spell.0));
+        *book.slot_mut(i as u8).ok_or("missing shortcut")?.0 =
+            content::starter::recipe(t, i, recipe.as_str().ok_or("recipe must be text")?)?;
     }
-    sim::validate_spellbook(t, &book).unwrap_or_else(|e| panic!("{}: {e:?}", book.name));
-    Entry {
+    sim::validate_spellbook(t, &book).map_err(|e| format!("{name}: {e:?}"))?;
+    Ok(Entry {
         book,
-        script: agent::LeagueStrategy::from_json(v).expect("invalid league strategy"),
-    }
+        script: agent::LeagueStrategy::from_json(v)
+            .ok_or("invalid priorities, power or aim overrides")?,
+    })
+}
+
+fn report(t: &Tables, e: &Entry) -> Value {
+    let spells=e.book.spells.iter().chain(&e.book.ultimates).map(|s|{
+        let rail=&s.0;
+        json!({"points":sim::spell_points(t,rail),"wait":sim::spell_cooldown(sim::spell_weight(t,rail)),
+        "warnings":ui::workshop_warnings(t,rail)})
+    }).collect::<Vec<_>>();
+    json!({"name":e.book.name,"points":sim::book_points(t,&e.book),"code":content::spellbook_code(&e.book),"spells":spells})
 }
 
 fn duel(t: &Arc<Tables>, map: &str, level: &sim::Level, seed: u64, players: [&Entry; 2]) -> Value {
@@ -108,19 +115,52 @@ fn duel(t: &Arc<Tables>, map: &str, level: &sim::Level, seed: u64, players: [&En
         "solid_loss_pct":100*before.saturating_sub(terrain(&sim))/before.max(1)})
 }
 
-fn main() {
+fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args().collect();
-    let entrants: Vec<Value> = serde_json::from_slice(&std::fs::read(&args[1]).unwrap()).unwrap();
-    let round: u64 = args[2].parse().unwrap();
-    let repeats: usize = args[3].parse().unwrap();
-    let (t, _) = harness::play::content().unwrap();
-    let entries: Vec<_> = entrants.iter().map(|v| parse(&t, v)).collect();
-    let levels = content::builtin::levels().unwrap();
+    let (t, _) = harness::play::content()?;
+    let input = args
+        .get(1)
+        .ok_or("use --catalog, --check FILE or FILE ROUND REPEATS")?;
+    if input == "--catalog" {
+        println!("{}", dictionary(&t));
+        return Ok(());
+    }
+    let check = input == "--check";
+    let path = if check {
+        args.get(2).ok_or("expected draft file")?
+    } else {
+        input
+    };
+    let entrants: Vec<Value> =
+        serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+    let entries = entrants
+        .iter()
+        .enumerate()
+        .map(|(i, v)| parse(&t, v).map_err(|e| format!("entry {}: {e}", i + 1)))
+        .collect::<Result<Vec<_>, _>>()?;
+    let round = if check {
+        0
+    } else {
+        args.get(2)
+            .and_then(|s| s.parse::<u64>().ok())
+            .filter(|n| (1..=99).contains(n))
+            .ok_or("invalid round")?
+    };
     println!(
         "{}",
         json!({"sim":sim::SIM_VERSION,"content":format!("{:016x}",t.content_hash),
-        "round":round,"books":entries.iter().map(|e|json!({"name":e.book.name,"points":sim::book_points(&t,&e.book),"code":content::spellbook_code(&e.book)})).collect::<Vec<_>>()})
+        "round":round,"books":entries.iter().map(|e|report(&t,e)).collect::<Vec<_>>()})
     );
+    if check {
+        return Ok(());
+    }
+    let repeats = args
+        .get(3)
+        .and_then(|s| s.parse::<usize>().ok())
+        .filter(|n| (1..=99).contains(n))
+        .ok_or("invalid repeats")?;
+    let levels = content::builtin::levels().map_err(|e| format!("{e:?}"))?;
     let mut jobs = Vec::new();
     for i in 0..entries.len() {
         for j in 0..i {
@@ -148,4 +188,5 @@ fn main() {
             }
         });
     }
+    Ok(())
 }

@@ -4,6 +4,13 @@
 
 use sim::{Act, SLOTS, Sim, Spellbook, Tables, TickInput, TurnPhase};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Aim {
+    lift: Option<i16>,
+    power: Option<u8>,
+    min_distance: u16,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LeagueStrategy {
     near: u16,
@@ -11,6 +18,7 @@ pub struct LeagueStrategy {
     far: [u8; SLOTS],
     lift: i16,
     power: u8,
+    aim: [Aim; SLOTS],
 }
 
 impl LeagueStrategy {
@@ -30,11 +38,50 @@ impl LeagueStrategy {
         if !(1..=100).contains(&power) {
             return None;
         }
+        let lift = i16::try_from(entry.get("lift")?.as_i64()?).ok()?;
+        let near = u16::try_from(entry.get("near")?.as_u64()?).ok()?;
+        if !(-180..=180).contains(&lift) || near > 2048 {
+            return None;
+        }
+        let mut aim = [Aim::default(); SLOTS];
+        if let Some(overrides) = entry.get("aim") {
+            for (key, rule) in overrides.as_object()? {
+                let slot = key.parse::<usize>().ok()?;
+                if slot.to_string() != *key {
+                    return None;
+                }
+                let target = aim.get_mut(slot.checked_sub(1)?)?;
+                for (field, value) in rule.as_object()? {
+                    match field.as_str() {
+                        "lift" => {
+                            target.lift = Some(
+                                i16::try_from(value.as_i64()?)
+                                    .ok()
+                                    .filter(|v| (-180..=180).contains(v))?,
+                            )
+                        }
+                        "power" => {
+                            target.power = Some(
+                                u8::try_from(value.as_u64()?)
+                                    .ok()
+                                    .filter(|v| (1..=100).contains(v))?,
+                            )
+                        }
+                        "min_distance" => {
+                            target.min_distance =
+                                u16::try_from(value.as_u64()?).ok().filter(|v| *v <= 2048)?
+                        }
+                        _ => return None,
+                    }
+                }
+            }
+        }
         Some(Self {
-            near: u16::try_from(entry.get("near")?.as_u64()?).ok()?,
+            near,
+            aim,
             close: priority("close")?,
             far: priority("far")?,
-            lift: i16::try_from(entry.get("lift")?.as_i64()?).ok()?,
+            lift,
             power,
         })
     }
@@ -65,10 +112,10 @@ impl LeagueStrategy {
         } else {
             self.far
         };
-        let Some(slot) = priority
-            .into_iter()
-            .find(|i| me.cooldowns[usize::from(*i)] == 0)
-        else {
+        let Some(slot) = priority.into_iter().find(|i| {
+            me.cooldowns[usize::from(*i)] == 0
+                && d2 >= i64::from(self.aim[usize::from(*i)].min_distance).pow(2)
+        }) else {
             return pass;
         };
         let line = book
@@ -76,16 +123,14 @@ impl LeagueStrategy {
             .and_then(|(spell, _)| spell.0.first())
             .and_then(|r| sim.tables().modules.get(usize::from(r.module)))
             .is_some_and(|m| m.id == "line");
-        let lift = if line {
-            0
-        } else {
-            10 * i32::from(self.lift) * dx.signum()
-        };
+        let profile = self.aim[usize::from(slot)];
+        let lift =
+            10 * i32::from(profile.lift.unwrap_or(if line { 0 } else { self.lift })) * dx.signum();
         TickInput {
             aim: crate::angle_from_decideg(bearing(dx, dy) + lift),
             act: Some(Act::Cast {
                 slot,
-                power: self.power,
+                power: profile.power.unwrap_or(self.power),
             }),
             buttons: 0,
         }
@@ -176,7 +221,7 @@ fn bearing(dx: i32, dy: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sim::{MatchInit, Needs};
+    use sim::{MatchInit, Needs, Tables};
     use std::sync::Arc;
 
     #[test]
@@ -203,6 +248,31 @@ mod tests {
         entry["power"] = 70.into();
         entry["close"][0] = 4.into();
         assert!(LeagueStrategy::from_json(&entry).is_none());
+    }
+
+    #[test]
+    fn slot_overrides_avoid_close_hazards_and_aim_independently() {
+        let t = Arc::new(Tables::minimal());
+        let mut init = MatchInit::duel(4, &t);
+        init.config.phase_ticks.intro = 1;
+        let book = init.seats[0].spellbook.clone();
+        let mut sim = Sim::new(t, &init).unwrap();
+        sim.tick(TickInput::default(), &mut vec![]);
+        let mut entry = serde_json::json!({"near":100,"close":[1,2,3,4,5,6,7],"far":[1,2,3,4,5,6,7],"power":90,"lift":0,
+            "aim":{"1":{"min_distance":300},"2":{"lift":12,"power":65}}});
+        let s = LeagueStrategy::from_json(&entry).unwrap();
+        let input = s.input(&sim, &book);
+        assert_eq!(input.act, Some(Act::Cast { slot: 1, power: 65 }));
+        assert_eq!(input.aim, crate::angle_from_decideg(120));
+        for bad in [
+            serde_json::json!({"8":{"lift":1}}),
+            serde_json::json!({"0":{}}),
+            serde_json::json!({"1":{"power":0}}),
+            serde_json::json!({"2":{"script":"invalid"}}),
+        ] {
+            entry["aim"] = bad;
+            assert!(LeagueStrategy::from_json(&entry).is_none());
+        }
     }
 
     #[test]

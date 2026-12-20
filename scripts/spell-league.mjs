@@ -25,7 +25,7 @@ if(round>1 && JSON.stringify(identities(entries))!==JSON.stringify(identities(re
   throw Error('Changing entrants requires a new season.');
 if (existsSync(prefix+'-entries.json')) throw Error('That round is already archived');
 mkdirSync(directory,{recursive:true});
-const runner=join(process.env.CARGO_TARGET_DIR || 'target','release','examples','league');
+const runner=process.env.LEAGUE_RUNNER || join(process.env.CARGO_TARGET_DIR || 'target','release','examples','league');
 const log=execFileSync(runner,[file,String(round),repeats],{encoding:'utf8',maxBuffer:64<<20});
 const [header,...games]=log.trim().split('\n').map(line=>JSON.parse(line));
 if (games.length!==entries.length*(entries.length-1)*Number(repeats)) throw Error('Incomplete round');
@@ -42,8 +42,9 @@ for(const game of games) {
       if(game.winner===seat) spell.winningCasts+=game.casts[seat][slot];
     });
   });
-  if(game.denied || game.solid_loss_pct>=80)
-    feedback.push({review:'Check rejected input or widespread terrain loss',game});
+  if(game.denied) feedback.push({review:'Rejected input',game});
+  if(game.solid_loss_pct>=80) feedback.push({review:'Large terrain change',game});
+  if(game.casts.some(slots=>slots.every(n=>n===0))) feedback.push({review:'One side never cast',game});
 }
 table.sort((a,b)=>2*(b.wins-a.wins)+b.draws-a.draws || a.name.localeCompare(b.name,'en'));
 save(prefix+'-entries.json',entries);
@@ -51,7 +52,7 @@ writeFileSync(prefix+'.jsonl',log,{flag:'wx'});
 save(prefix+'-table.json',table);
 save(prefix+'-feedback.json',feedback);
 save(prefix+'-podium.json',table.slice(0,3).map(({name})=>{
-  const {model,provider,entrant,near,close,far,lift,power}=entries.find(e=>e.name===name);
-  return {name,model,provider,entrant,round,near,close,far,lift,power,code:header.books.find(b=>b.name===name).code};
+  const {model,provider,entrant,near,close,far,lift,power,aim}=entries.find(e=>e.name===name);
+  return {name,model,provider,entrant,round,near,close,far,lift,power,aim,code:header.books.find(b=>b.name===name).code};
 }));
 console.log('Round',round,games.length,'duels',table.map(e=>e.name+' '+[e.wins,e.losses,e.draws].join('/')).join(', '));
