@@ -783,7 +783,8 @@ pub fn build(
                     }
                 } else {
                     let inline_feedback = match screen {
-                        "screen.match_hud" | "screen.lobby_room" | "screen.spellcraft" => true,
+                        "screen.match_hud" | "screen.lobby_room" | "screen.spellcraft"
+                        | "screen.replay" => true,
                         "screen.pixel_wardrobe" | "screen.world_canvas" => !compact,
                         _ => false,
                     };
@@ -1234,6 +1235,11 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                     if !rows_done && row_at.is_some_and(|r| r < i) {
                         spawn_rows(rg, ctx, &rows, lay);
                         rows_done = true;
+                    }
+                    // Both active replays and archived summaries have Exit.
+                    // Use the toolbar's spacing instead of covering Cast Log.
+                    if id.as_str() == "btn.replay.exit" && lay.is_some() {
+                        hideout::inline_feedback_pill(rg, ctx, snap, lay);
                     }
                     if is_forge
                         && !compact

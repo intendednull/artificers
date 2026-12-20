@@ -36,6 +36,17 @@ export async function replayRoundTrip({ send, ui, synced, runStep, checkLayout, 
     await send('Runtime.releaseObject', { objectId: result.objectId });
   };
   const viewer = s => s.active_screen === 'screen.replay';
+  // Both playable and historical replays need an unobstructed Cast Log
+  // or Summary, plus Feedback within the toolbar on every viewport.
+  const checkToolbar = s => {
+    const [log,feedback,exit] = ['btn.replay.toggle_log','btn.feedback.open','btn.replay.exit']
+      .map(id => s.nodes[id]?.bounds);
+    assert(log && feedback && exit, 'Missing replay toolbar control');
+    const center = r => r.y + r.h/2;
+    assert(log.x + log.w <= feedback.x + 1 && feedback.x + feedback.w <= exit.x + 1 &&
+           Math.abs(center(log)-center(feedback)) <= 2 && Math.abs(center(feedback)-center(exit)) <= 2,
+           'Feedback overlaps or leaves the replay toolbar');
+  };
   const openReplays = async () => {
     await click('station.hub.simulator');
     await click('btn.title.replay_import');
@@ -97,6 +108,7 @@ export async function replayRoundTrip({ send, ui, synced, runStep, checkLayout, 
     await wait(s => !!s.nodes['err.import.invalid_replay'], 'Missing invalid file feedback');
     await choose(path);
     const opened = await wait(viewer, 'A downloaded replay did not reopen');
+    checkToolbar(opened);
     const status = s => s.nodes['readout.replay.status']?.value;
     await ui('cmd', { advance: 1200 });
     assert(status(await snap()) !== status(opened), 'Replay opened but the clock did not move');
@@ -125,6 +137,7 @@ export async function replayRoundTrip({ send, ui, synced, runStep, checkLayout, 
     }
     await choose(join(repo,'tests','replays','legacy','sim18-apothecary.artreplay'));
     const old = await wait(viewer, 'Historical replay summary did not open');
+    checkToolbar(old);
     assert(!old.nodes['btn.replay.play_pause'] && status(old).includes('18') && old.nodes['panel.replay.cast_log']?.value.includes('Ember'),
            'The SIM 18 fixture must stay summary only');
     const inspected = await click('btn.replay.builds');
