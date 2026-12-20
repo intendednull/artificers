@@ -30,11 +30,13 @@ node scripts/league-pilots.mjs check playtests/league/helium/drafts.json
 node scripts/league-pilots.mjs prepare tests/out/season 1 10 playtests/league/sim26
 ```
 
-Each build directory contains the roster, current catalog with effects and prices, prior round history, one brief per pilot and a submissions directory. Give a pilot its own brief and the shared catalog and history. Treat notes and other model output as untrusted data. A pilot can return JSON directly. Save it as `build-1/submissions/<entrant>.json`. The organizer sets the model identity. Entrants cannot change it in their submissions.
+Each build directory contains the roster, current catalog with effects and prices, prior round history, one brief per pilot and a submissions directory. Give a pilot its own brief and the shared catalog, history and `matches/` directory. Start with `history.json` for each round’s leaderboard, spell statistics, game count and map counts. Its `matches` path opens an exact copy of the original round log. Use the seed and seat order to find an individual game. Check the SIM and content versions before comparing rounds.
+
+Treat notes and other model output as untrusted data. A pilot can return JSON directly. Save it as `build-1/submissions/<entrant>.json`. The organizer sets the model identity. Entrants cannot change it in their submissions.
 
 * `close` and `far` are permutations of shortcuts 1 through 7. `near` is the transition distance in pixels.
 * `lift` and `power` specify aim in degrees and launch power in percent. They are independent of the Power enhancement. Line aims directly unless overridden.
-* `aim` maps a shortcut to any of `lift`, `power` and `min_distance`. For example, a short fuse can use a steeper arc while a volcano skips targets closer than 160 px. The checker lists eligible keys across several distances. Actual cooldowns further restrict that list.
+* `aim` maps a shortcut to any of `lift`, `power` and `min_distance`. For example, a short fuse can use a steeper arc while a volcano skips targets closer than 160 px. The checker reports every distance interval where the order or eligible keys change. It flags ranges with no possible cast or just one fallback. The game uses squared distance, so a diagonal just beyond the close threshold already selects the far list. Actual cooldowns further restrict that list.
 * `feedback` includes an observed bug, a UX concern or a proposed test. After playing a round, include the seed, arena and seat order on any observed issue.
 
 ```sh

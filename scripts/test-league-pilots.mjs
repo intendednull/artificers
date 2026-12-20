@@ -35,7 +35,15 @@ test('Helium authors use the current catalog and the actual book compiler',()=>{
   try{
     invoke('prepare',dir,'1','3','playtests/league/sim26');
     const build=join(dir,'build-1');
-    assert.equal(read(join(build,'history.json')).length,3);
+    const history=read(join(build,'history.json'));
+    assert.equal(history.length,3);
+    for(const [i,round] of history.entries()){
+      assert.equal(round.round,i+1);
+      assert.equal(round.games,100);
+      assert.equal(Object.values(round.maps).reduce((a,b)=>a+b),round.games);
+      assert.equal(readFileSync(join(build,round.matches),'utf8'),
+        readFileSync('playtests/league/sim26/round-'+round.round+'.jsonl','utf8'));
+    }
     const catalog=read(join(build,'catalog.json'));
     assert.equal(catalog.runes.length,39);
     assert.equal(new Set(catalog.runes.map(r=>r.card)).size,34);
@@ -62,5 +70,41 @@ test('Helium authors use the current catalog and the actual book compiler',()=>{
       assert.equal(JSON.parse(e.stdout).filter(v=>v.error).length,3);
       return true;
     });
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('guards cover exact cutoffs, diagonals and the gap before a second key is available',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'artificers-aim-'));
+  try{
+    const [draft]=read(sample);
+    const aim=Object.fromEntries([1,2,3,4,5,6,7].map(slot=>[slot,{min_distance:slot===1?10:slot===2?56:80}]));
+    const file=join(dir,'guarded.json');
+    writeFileSync(file,JSON.stringify([{...draft,near:55,aim}]));
+    const [report]=JSON.parse(invoke('check',file));
+    assert.deepEqual(report.choices.map(c=>c.distanceSquared),[0,100,55**2+1,56**2,80**2]);
+    assert.deepEqual(report.choices.map(c=>c.order),['close','close','far','far','far']);
+    assert.deepEqual(report.choices.map(c=>c.slots),[[],[1],[1],draft.far.filter(s=>s<=2),draft.far]);
+    assert.equal(report.choices[2].range,'d > 55 and d < 56 px');
+    assert.match(report.warnings.join(' '),/All seven actions blocked.*Only shortcut 1 can fire/);
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('preparation accepts mixed providers and cannot replace one model with another',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'artificers-mixed-'));
+  try{
+    const roster=join(dir,'models.json');
+    const pair=[{entrant:'a',model:'model-one',provider:'provider-one'},
+      {entrant:'b',model:'model-two',provider:'provider-two'}];
+    writeFileSync(roster,JSON.stringify(pair));
+    invoke('prepare',dir,'1',roster);
+    const build=join(dir,'build-1');
+    const drafts=read(sample);
+    for(const [index,entry] of pair.entries()) {
+      writeFileSync(join(build,'submissions',entry.entrant+'.json'),JSON.stringify(drafts[index]));
+    }
+    invoke('collect',dir,'1');
+    const frozen=read(join(build,'entries.json'));
+    assert.deepEqual(frozen.map(({entrant,provider,model})=>({entrant,provider,model})),pair);
+    assert.equal(existsSync(join(dir,'round-1.jsonl')),false);
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
