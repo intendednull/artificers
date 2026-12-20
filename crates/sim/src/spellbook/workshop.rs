@@ -2,7 +2,7 @@
 //! Obsolete table rows retain stable numeric addresses for reading old data.
 use super::{SPELL_MAX_MODULES, id, rune_targets, uses_emitters};
 use crate::tables::{ModuleKind, ModuleProps, StatMod};
-use crate::{ModuleRef, Tables};
+use crate::{ModuleRef, Spellbook, Tables};
 
 /// Deliberately opt in new behavior. A helper row or old bundled spell
 /// cannot accidentally become a purchasable card by being appended to data.
@@ -50,6 +50,32 @@ pub fn workshop_rune(m: &ModuleProps) -> bool {
             | "duration_up"
             | "cooldown_up"
     )
+}
+
+/// Vocabulary check only. The ordinary validator still owns shape, material,
+/// stencil and price checks, including when reading archived recipes.
+pub fn workshop_book(t: &Tables, book: &Spellbook) -> bool {
+    !t.modules.iter().any(|m| m.id == "ball")
+        || book
+            .spells
+            .iter()
+            .chain(&book.ultimates)
+            .flat_map(|s| &s.0)
+            .all(|r| {
+                t.modules
+                    .get(usize::from(r.module))
+                    .is_some_and(|m| workshop_rune(m) || m.id == "stamp_row")
+            })
+}
+
+/// Apply the same deterministic fallback at match start, late join and
+/// in the roster. Conversion is an editor action, before the match log.
+pub fn match_book<'a>(t: &'a Tables, book: &'a Spellbook) -> &'a Spellbook {
+    if super::validate_spellbook(t, book).is_ok() && workshop_book(t, book) {
+        book
+    } else {
+        &t.default_spellbook
+    }
 }
 
 fn family(key: &str) -> &str {
@@ -103,6 +129,16 @@ pub(super) fn activity(
             .rev()
             .find(|(_, m)| id(t, **m) == "element")
             .and_then(|(_, m)| m.material);
+        let grows = || {
+            let prior = owned().filter(|(j, m)| *j < i && id(t, **m) == key).count() as u16;
+            crate::sim::enhancement_grows(t, rail[usize::from(owner)], key, prior, has)
+        };
+        let replaces_paint = || {
+            owned()
+                .rev()
+                .find(|(_, m)| id(t, **m) == "create_terrain")
+                .is_some_and(|(_, m)| m.material != rail[usize::from(owner)].material)
+        };
         let substance = element
             .and_then(|m| t.mat(m))
             .map_or("", |m| m.name.as_str());
@@ -123,13 +159,14 @@ pub(super) fn activity(
             "vapor" if emitter == "gas" && element.is_some() => false,
             "shatter" if has("transmute") => false,
             "dig" if emitter != "ball" && (has("transmute") || has("shatter")) => false,
-            "create_terrain" if emitter == "brush" && cut => false,
+            "create_terrain" if emitter == "brush" && (cut || !replaces_paint()) => false,
+            "element" if emitter == "brush" && has("trail") && substance == "Fire" => false,
             "element"
                 if emitter == "brush"
                     && !has("trail")
                     && !matches!(substance, "Ice" | "Electricity")
                     && (cut
-                        || has("create_terrain")
+                        || replaces_paint()
                         || element == rail[usize::from(owner)].material) =>
             {
                 false
@@ -154,11 +191,12 @@ pub(super) fn activity(
                     || owned().any(|(_, m)| family(id(t, *m)) == "vapor"))
                     && owned().filter(|(j, m)| *j < i && id(t, **m) == key).count() < 9
             }
+            "range_up" | "size_up" => grows(),
             "force_up" => {
                 !matches!(emitter, "brush" | "gas")
                     || has("explosive")
-                    || well
                     || emitter == "gas" && !matches!(substance, "" | "Ice" | "Snow")
+                    || well && grows()
             }
             "power_up" => {
                 has("explosive")

@@ -426,7 +426,7 @@ fn digging_jets_cut_cover_and_coated_jets_leave_a_wet_channel() {
 #[test]
 fn liquid_and_gas_transmute_or_shatter_the_first_surface_and_restore() {
     let t = tables();
-    for emitter in ["gas brine", "liquid:Water"] {
+    for emitter in ["gas element:Acid", "liquid:Water"] {
         for (effect, product) in [
             ("transmute:Ice shatter dig", "Ice"),
             ("shatter dig", "Sand"),
@@ -489,7 +489,10 @@ fn proximity_holds_its_payload_and_link_across_restore() {
     for y in 0..119 {
         init.level.cells[y * 160 + 88] = mat(&t, "Stone");
     }
-    init.seats[0].spellbook = recipe(&t, "ball proximity brine on_impact gas aether");
+    init.seats[0].spellbook = recipe(
+        &t,
+        "ball proximity element:Acid on_impact gas element:ArcaneFlux",
+    );
     let mut s = Sim::new(t.clone(), &init).unwrap();
     let mut events = Vec::new();
     s.tick(
@@ -505,16 +508,16 @@ fn proximity_holds_its_payload_and_link_across_restore() {
     assert_eq!(s.bodies().len(), 1);
     assert!(s.gas_snapshot().is_none());
     let mut copy = Sim::restore(t, &s.snapshot()).unwrap();
-    let (mut brine, mut ether) = (false, false);
+    let (mut acid, mut ether) = (false, false);
     for _ in 0..80 {
         s.tick(TickInput::default(), &mut events);
         copy.tick(TickInput::default(), &mut Vec::new());
+        acid |= count(&s, "Acid") > 0;
         if let Some(g) = s.gas_snapshot() {
-            brine |= g.brine.iter().any(|&d| d > 0);
             ether |= g.ether.iter().any(|&d| d > 0);
         }
     }
-    assert!(brine && ether, "stored payload={brine}, linked gas={ether}");
+    assert!(acid && ether, "stored payload={acid}, linked gas={ether}");
     assert_eq!(s.state_hash(), copy.state_hash());
 }
 
@@ -560,9 +563,10 @@ fn a_thin_wall_in_the_nozzle_gap_stops_liquid_unless_it_can_be_cut() {
 }
 
 #[test]
-fn fire_trail_lights_miasma_while_the_plume_is_still_advancing() {
+fn fire_trail_lights_oil_vapor_while_the_plume_is_still_advancing() {
     let t = tables();
-    let mut s = cast(&recipe(&t, "gas miasma trail"), false, shot());
+    // Oil's own Trail deposits Oil. The second stream supplies a fire trail.
+    let mut s = cast(&recipe(&t, "gas element:Oil gas trail"), false, shot());
     for _ in 0..10 {
         s.tick(TickInput::default(), &mut vec![]);
         if s.gas_snapshot()
@@ -747,6 +751,8 @@ fn inactive_choices_and_shadowed_materials_neither_apply_nor_charge() {
         ("line transmute:Ice", "shatter"),
         ("line element:Oil", "trail"),
         ("liquid:Water", "element:Water"),
+        ("brush:Stone", "create_terrain:Stone"),
+        ("brush:Wood trail", "element:Fire"),
         ("ball", "on_bounce twin_fork"),
     ] {
         let full = format!("{base} {extra}");
@@ -763,15 +769,164 @@ fn inactive_choices_and_shadowed_materials_neither_apply_nor_charge() {
             "{full}"
         );
     }
-    let full = recipe(&t, "line dig shatter");
-    let mut s = cast(&full, true, shot());
-    assert!(count(&s, "Sand") > 0);
-    let mut clean = cast(&recipe(&t, "line shatter"), true, shot());
-    for _ in 0..15 {
-        s.tick(TickInput::default(), &mut vec![]);
-        clean.tick(TickInput::default(), &mut vec![]);
+}
+
+#[test]
+fn enhancements_stop_charging_only_when_all_affected_stats_have_capped() {
+    let t = tables();
+    for (base, key, limit) in [
+        ("ball", "range_up", 3),
+        ("ball dig", "range_up", 16),
+        ("ball proximity", "range_up", 32),
+        ("line", "range_up", 44),
+        ("gas", "range_up", 40),
+        ("brush:Stone", "range_up", 42),
+        ("liquid:Water", "range_up", 42),
+        ("ball", "size_up", 10),
+        ("ball create_terrain:Ice", "size_up", 15),
+        ("ball element:Water", "size_up", 45),
+        ("line", "size_up", 18),
+        ("gas", "size_up", 32),
+        ("brush:Stone", "size_up", 11),
+        ("liquid:Water", "size_up", 15),
+        ("gas repulsion", "force_up", 9),
+        ("brush:Stone black_hole", "force_up", 9),
+        ("gas", "duration_up", 9),
+    ] {
+        let text = format!("{base} {}", format!("{key} ").repeat(limit));
+        let full = recipe(&t, &text);
+        let more = recipe(&t, &format!("{text}{key}"));
+        let a = &full.spells[0].0;
+        let b = &more.spells[0].0;
+        let active = sim::rune_activity(&t, b);
+        assert!(
+            active[a.len() - 1] && !active[a.len()],
+            "{base} {key} × {limit}"
+        );
+        assert_eq!(sim::fixture::same_cast(&t, a, b), Some(true), "{base}");
+        assert_eq!(sim::spell_weight(&t, a), sim::spell_weight(&t, b), "{base}");
+        assert_eq!(sim::spell_points(&t, a), sim::spell_points(&t, b), "{base}");
     }
-    assert_eq!(s.cells(), clean.cells());
+    let pulse = recipe(
+        &t,
+        "ball range_up range_up range_up range_up range_up range_up pulse line",
+    );
+    assert_eq!(
+        &sim::rune_activity(&t, &pulse.spells[0].0)[1..7],
+        &[true, true, true, true, true, false]
+    );
+    let mut previous = 0;
+    for steps in 0..=15 {
+        let b = recipe(&t, &format!("liquid:Water {}", "size_up ".repeat(steps)));
+        let cells = sim::emitter_stats(&t, &b.spells[0].0, 0).unwrap().cells;
+        assert!(cells > previous, "jet volume stalled on Size {steps}");
+        previous = cells;
+    }
+}
+
+#[test]
+fn every_power_purchase_on_a_stream_increases_the_actual_hit() {
+    let t = tables();
+    for base in ["gas element:Water", "liquid:Water"] {
+        for levels in 0..=5 {
+            let mut init = MatchInit::duel(98, &t);
+            init.config.mode = MatchMode::Sandbox;
+            init.config.wind = WindPreset::Calm;
+            init.level = Level::flat(160, 120);
+            init.level.spawns = vec![(32, 118), (65, 118)];
+            let b = recipe(&t, &format!("{base} {}", "power_up ".repeat(levels)));
+            let expected = 5 + levels as u16;
+            assert_eq!(
+                sim::power_values(&t, &b.spells[0].0, 0),
+                Some((expected, 0))
+            );
+            init.seats[0].spellbook = b;
+            let mut s = Sim::new(t.clone(), &init).unwrap();
+            let mut events = vec![];
+            for tick in 0..42 {
+                s.tick(
+                    TickInput {
+                        act: (tick == 0).then(shot),
+                        ..Default::default()
+                    },
+                    &mut events,
+                );
+            }
+            let hits: Vec<_> = events
+                .iter()
+                .filter_map(|event| match event {
+                    SimEvent::Damage {
+                        artificer: sim::ArtificerId(1),
+                        cause: sim::DamageCause::Hit,
+                        amount,
+                        ..
+                    } => Some(*amount),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(hits, [expected], "{base} Power × {levels}");
+        }
+    }
+}
+
+#[test]
+fn one_surface_prefers_transmute_then_shatter_then_dig_in_any_order() {
+    let t = tables();
+    // Ball's bore and its impact are two separate surfaces. The other
+    // emitters perform just one operation where they touch this stone wall.
+    for emitter in ["line", "brush:Wood", "liquid:Water", "gas"] {
+        let wall = |book: &Spellbook| {
+            let mut s = cast(book, true, shot());
+            // Include all 42 ticks of the jet and the next gas contact.
+            for _ in 0..46 {
+                s.tick(TickInput::default(), &mut vec![]);
+            }
+            s
+        };
+        for (winner, product, orders) in [
+            ("shatter", "Sand", &["dig shatter", "shatter dig"][..]),
+            (
+                "transmute:Ice",
+                "Ice",
+                &[
+                    "dig shatter transmute:Ice",
+                    "dig transmute:Ice shatter",
+                    "shatter dig transmute:Ice",
+                    "shatter transmute:Ice dig",
+                    "transmute:Ice dig shatter",
+                    "transmute:Ice shatter dig",
+                ][..],
+            ),
+        ] {
+            let plain = recipe(&t, &format!("{emitter} {winner}"));
+            let expected = wall(&plain);
+            assert!(count(&expected, product) > 0, "{emitter} {winner}");
+            for order in orders {
+                let text = format!("{emitter} {order}");
+                let book = recipe(&t, &text);
+                let rail = &book.spells[0].0;
+                assert_eq!(
+                    sim::book_points(&t, &book),
+                    sim::book_points(&t, &plain),
+                    "{text}"
+                );
+                assert_eq!(
+                    sim::fixture::same_cast(&t, rail, &plain.spells[0].0),
+                    Some(true),
+                    "{text}"
+                );
+                let active = sim::rune_activity(&t, rail);
+                for (i, name) in order.split_whitespace().enumerate() {
+                    assert_eq!(active[i + 1], name == winner, "{text}");
+                }
+                let actual = wall(&book);
+                assert!(
+                    actual.cells() == expected.cells(),
+                    "{text} altered the wall"
+                );
+            }
+        }
+    }
 }
 
 #[test]

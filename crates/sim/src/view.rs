@@ -15,6 +15,22 @@ pub const ARTIFICER_H: u16 = 14;
 /// `crate::tables::StatusKind as usize`.
 pub const STATUS_KINDS: usize = 9;
 
+/// Presentation data for an instantaneous Line. Its body has already
+/// vanished by the time the renderer sees the spawn and impact events.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineFlash {
+    pub body: BodyId,
+    pub width: u16,
+    pub ink: Option<MatId>,
+    pub transmute: Option<MatId>,
+    pub deposit: Option<MatId>,
+    pub shatter: bool,
+    pub lightning: bool,
+    pub force_pct: u16,
+    pub power_pct: u16,
+    pub pulse: bool,
+}
+
 /// Which way a artificer faces.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Facing {

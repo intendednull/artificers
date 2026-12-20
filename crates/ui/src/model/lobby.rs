@@ -1354,9 +1354,10 @@ impl UiModel {
             ids::BTN_LOBBY_OPEN_WARDROBE,
             UiNode::new(Role::Button, "Edit Artificer"),
         );
-        let book_ok = self
-            .lobby_book()
-            .is_none_or(|book| sim::validate_spellbook(&self.cat.tables, book).is_ok());
+        let book_ok = self.lobby_book().is_none_or(|book| {
+            sim::workshop_book(&self.cat.tables, book)
+                && sim::validate_spellbook(&self.cat.tables, book).is_ok()
+        });
         let ready = r.my_seat().is_some_and(|s| s.ready);
         v.put(
             ids::BTN_LOBBY_TOGGLE_READY,

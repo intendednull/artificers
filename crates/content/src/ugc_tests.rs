@@ -17,7 +17,7 @@ use crate::skin::{
 };
 use crate::{
     Blobs, LocalSeat, ResolveError, Tables, builtin, compile, level_palette, load, local_start,
-    resolve, spellbooks,
+    resolve,
 };
 
 const AIR: u8 = 0;
@@ -883,14 +883,19 @@ fn pixel_grid_public_api_item_16x16_smoke_test() {
 fn shipped_spellbooks_round_trip_through_share_codes() {
     let set = load(&builtin::files()).unwrap();
     let t = compile(&set).unwrap();
-    for book in spellbooks(&set, &t).unwrap() {
+    for (book, _) in crate::starter::books(&t).unwrap() {
         let bytes = crate::spellbook_bytes(&book);
         assert_eq!(bytes[0], crate::SPELLBOOK_FORMAT);
         assert_eq!(crate::spellbook_from_bytes(&bytes, &t), Ok(book.clone()));
 
         let code = spellbook_code(&book);
         assert!(code.starts_with("arb2."), "{}: {code}", book.name);
-        assert!(code.len() < 300, "{}: {} chars", book.name, code.len());
+        assert!(
+            code.len() <= crate::share::SPELLBOOK_CODE_MAX,
+            "{}: {} chars",
+            book.name,
+            code.len()
+        );
         assert!(
             code["arb2.".len()..]
                 .bytes()
@@ -904,7 +909,7 @@ fn shipped_spellbooks_round_trip_through_share_codes() {
 }
 
 #[test]
-fn share_codes_preserve_apex_openers_and_light_final_spells() {
+fn share_codes_upgrade_retired_openers_without_moving_light_final_spells() {
     let t = tables();
     // Both storage arrays carry the same seven slots through the public share codec.
     let mut mixed = t.default_spellbook.clone();
@@ -914,9 +919,10 @@ fn share_codes_preserve_apex_openers_and_light_final_spells() {
         material: None,
     }]);
     let decoded = decode_spellbook_code(&spellbook_code(&mixed), &t).unwrap();
+    mixed.spells[0] = crate::starter::recipe(&t, 0, "ball explosive size_up power_up").unwrap();
     assert_eq!(decoded, mixed);
     let costs = sim::validate_spellbook(&t, &decoded).unwrap();
-    assert_eq!((costs[0].pts, costs[6].pts), (9, 3));
+    assert_eq!((costs[0].pts, costs[6].pts), (9, 4));
 }
 
 #[test]
@@ -1019,12 +1025,12 @@ fn invalid_book(t: &Tables) -> Spellbook {
 #[test]
 fn resolve_builds_the_match_init() {
     let t = tables();
-    let set = load(&builtin::files()).unwrap();
-    let volta = spellbooks(&set, &t)
+    let volta = crate::starter::books(&t)
         .unwrap()
         .into_iter()
-        .find(|b| b.name == "Volta")
-        .unwrap();
+        .find(|(b, _)| b.name == "Volta")
+        .unwrap()
+        .0;
     let level = arena();
     let (start, blobs) = local_start(
         42,

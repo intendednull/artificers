@@ -10,6 +10,12 @@ The model-authored rounds in `sim26/` use revised submissions after round one. R
 
 See [the design](../../docs/emitter-spellcraft.md) for the intended later workflow. Keep gameplay free of inference and provider credentials. Continue normal QA separately.
 
+## Workshop versions of archived bots
+
+The opt-in client uses [unscored conversions](workshop-podium.json) of the three SIM 26 finalists. Their original records and scripts stay in `sim26/`. The scripts, including slot order, distance and aim, are unchanged. Never assign the old win rates to the converted recipes.
+
+SIM 28 uses Element Electricity for electrical hits and charged fog. The old lens becomes Straight on a Ball and one Power level on a Line. Each four-point charge buys two levels, alternating Power and Force, Size and Power, then Force and Size. The three books cost 99, 95 and 96 points in podium order. The pilot test recompiles all three and compares each share code with the client bundle, without running matches.
+
 ## Unscored SIM 27 preparation
 
 The default roster is ten independent Gemini Helium High entrants. A JSON roster of objects with `entrant`, `model` and `provider` can mix providers. The operator runs the models only during preparation and review. Each entrant writes one data file. Gameplay uses an integer-only local controller and never loads model code, credentials or network adapters.

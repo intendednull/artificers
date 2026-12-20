@@ -19,6 +19,36 @@ const RUBBER: Rgba = [78, 244, 189, 255];
 const MAGMA: Rgba = [255, 90, 33, 255];
 const RUNE: Rgba = [218, 164, 255, 255];
 
+/// One moving spark per actual purchase. A stencil is part of its parent,
+/// and a dormant rune cannot change the look of a cast.
+fn cast_sparks(t: &Tables, spell: &SpellRef) -> Vec<Rgba> {
+    spell
+        .0
+        .iter()
+        .zip(sim::rune_activity(t, &spell.0))
+        .filter_map(|(r, active)| {
+            let m = t.modules.get(usize::from(r.module))?;
+            if !active || m.id == "stamp_row" {
+                return None;
+            }
+            if let Some(mat) = r.material.and_then(|id| t.mat(id)) {
+                let [r, g, b] = crate::elements::material_colors(&mat.name).tip;
+                return Some([r, g, b, 255]);
+            }
+            Some(match m.id.as_str() {
+                "explosive" | "power_up" | "volcano" => MAGMA,
+                "range_up" | "force_up" | "cooldown_up" => ARC,
+                "size_up" | "bounce" | "boomerang" => RUBBER,
+                "dig" | "shatter" => BRASS,
+                _ if matches!(m.kind, sim::tables::ModuleKind::Trigger(_)) => RUNE,
+                _ => GOLD,
+            })
+        })
+        .skip(1)
+        .take(20)
+        .collect()
+}
+
 fn point(p: Px) -> Vec2 {
     Vec2::new(p.x as f32, p.y as f32)
 }
@@ -35,7 +65,7 @@ pub fn draw_tip(b: BodyAdornments, tables: &Tables, reduced: bool, rect: &mut Re
     let side = dir.perp();
     let t = f32::from(b.age);
     let radius = match b.emitter {
-        EmitterHead::Ball => (3 + i32::from(b.size_pct.saturating_sub(100).div_ceil(30))).min(9),
+        EmitterHead::Ball => i32::from((b.size_pct.min(300) * 3).div_ceil(100)),
         EmitterHead::Brush | EmitterHead::Liquid => i32::from(b.width / 2).clamp(2, 16),
         EmitterHead::Gas => i32::from(b.width / 6).clamp(3, 9),
     };
@@ -377,6 +407,7 @@ pub struct Sweeps {
     cuts: Vec<Sweep>,
     beams: Vec<Beam>,
     recovery: Vec<(Vec2, u8, f32)>,
+    sparks: Vec<(Vec2, Vec<Rgba>, f32)>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -385,10 +416,37 @@ struct LineStyle {
     tint: Option<Rgba>,
     electric: bool,
     shatter: bool,
-    transmute: bool,
+    transmute: Option<Rgba>,
+    deposit: Option<Rgba>,
     force: u16,
     power: u16,
     pulse: bool,
+}
+
+impl LineStyle {
+    fn from_flash(t: &Tables, flash: sim::view::LineFlash) -> Self {
+        let tint = |id| {
+            t.mat(id).map(|m| {
+                let [r, g, b] = crate::elements::material_colors(&m.name).tip;
+                [r, g, b, 255]
+            })
+        };
+        Self {
+            width: flash.width,
+            tint: flash
+                .ink
+                .or(flash.transmute)
+                .or(flash.deposit)
+                .and_then(tint),
+            electric: flash.lightning,
+            shatter: flash.shatter,
+            transmute: flash.transmute.and_then(tint),
+            deposit: flash.deposit.and_then(tint),
+            force: flash.force_pct.saturating_sub(100),
+            power: flash.power_pct.saturating_sub(100),
+            pulse: flash.pulse,
+        }
+    }
 }
 
 struct Beam {
@@ -411,6 +469,7 @@ impl Sweeps {
         self.cuts.clear();
         self.beams.clear();
         self.recovery.clear();
+        self.sparks.clear();
     }
 
     /// Instantaneous beams have no BodyView. Match spawn and impact by ID
@@ -419,71 +478,45 @@ impl Sweeps {
         &mut self,
         events: &[SimEvent],
         t: &Tables,
+        line: impl Fn(sim::BodyId) -> Option<sim::view::LineFlash>,
         spell: impl Fn(ArtificerId, u8) -> Option<&'a SpellRef>,
     ) {
         let mut births = Vec::new();
         let mut recovery = 0;
-        let mut style = LineStyle::default();
+        let mut sparks = Vec::new();
         for event in events {
             match *event {
                 SimEvent::Cast {
                     artificer, slot, ..
                 } => {
-                    recovery = 0;
-                    style = LineStyle::default();
-                    let Some(spell) = spell(artificer, slot) else {
-                        continue;
-                    };
-                    let targets = sim::rune_targets(t, &spell.0);
-                    let line = spell.0.iter().position(|r| {
-                        t.modules
-                            .get(usize::from(r.module))
-                            .is_some_and(|m| m.id == "line")
+                    sparks = spell(artificer, slot)
+                        .map(|s| cast_sparks(t, s))
+                        .unwrap_or_default();
+                    recovery = spell(artificer, slot).map_or(0, |spell| {
+                        spell
+                            .0
+                            .iter()
+                            .zip(sim::rune_activity(t, &spell.0))
+                            .filter(|(r, active)| {
+                                *active && t.modules[usize::from(r.module)].id == "cooldown_up"
+                            })
+                            .take(5)
+                            .count() as u8
                     });
-                    let active = sim::rune_activity(t, &spell.0);
-                    for ((r, target), enabled) in spell.0.iter().zip(targets).zip(active) {
-                        if !enabled {
-                            continue;
-                        }
-                        let Some(m) = t.modules.get(usize::from(r.module)) else {
-                            continue;
-                        };
-                        if m.id == "cooldown_up" && target.is_some() {
-                            recovery = (recovery + 1).min(5);
-                        }
-                        if line.is_none() || target.map(usize::from) != line {
-                            continue;
-                        }
-                        match m.id.as_str() {
-                            "element" | "transmute" | "create_terrain" => {
-                                style.transmute |= m.id == "transmute";
-                                if let Some(mat) = r.material.and_then(|id| t.mat(id)) {
-                                    style.electric |= mat.name == "Electricity";
-                                    let [r, g, b] = crate::elements::material_colors(&mat.name).tip;
-                                    style.tint = Some([r, g, b, 255]);
-                                }
-                            }
-                            "lightning" => style.electric = true,
-                            "force_up" => style.force += 20,
-                            "power_up" => style.power += 20,
-                            "pulse" => style.pulse = true,
-                            "shatter" => style.shatter = true,
-                            _ => {}
-                        }
-                    }
-                    if line.is_some()
-                        && let Some((r, stats, _, _)) = sim::opening_shot(t, &spell.0)
-                        && t.modules[usize::from(r.module)].id == "line"
-                    {
-                        style.width = stats.width;
-                    }
                 }
                 SimEvent::BodySpawned { body, at } => {
+                    if !sparks.is_empty() && self.sparks.len() < 16 {
+                        self.sparks
+                            .push((point(at), std::mem::take(&mut sparks), 0.));
+                    }
                     if recovery > 0 && self.recovery.len() < 16 {
                         self.recovery.push((point(at), recovery, 0.));
                         recovery = 0;
                     }
                     if births.len() < 64 {
+                        let style = line(body)
+                            .map(|flash| LineStyle::from_flash(t, flash))
+                            .unwrap_or_default();
                         births.push((body, point(at), style));
                     }
                 }
@@ -520,6 +553,10 @@ impl Sweeps {
     }
 
     pub fn step(&mut self, seconds: f32) {
+        self.sparks.retain_mut(|(_, _, age)| {
+            *age += seconds;
+            *age < 0.32
+        });
         self.beams.retain_mut(|b| {
             b.age += seconds;
             b.age < 0.25
@@ -535,6 +572,26 @@ impl Sweeps {
     }
 
     pub fn draw(&self, reduced: bool, rect: &mut Rect<'_>) {
+        for (origin, sparks, age) in &self.sparks {
+            let p = *age / 0.32;
+            for (i, &color) in sparks.iter().enumerate() {
+                let offset = std::f32::consts::TAU * (i as f32 + 0.25) / sparks.len() as f32;
+                let turn = if reduced {
+                    0.
+                } else if i % 2 == 0 {
+                    p
+                } else {
+                    -p
+                };
+                let d = Vec2::from_angle(offset + turn);
+                let radius = 6. + p * (2. - p) * (7. + (i % 4) as f32 + sparks.len() as f32 * 0.42);
+                let mut c = color;
+                c[3] = ((1. - p) * if reduced { 108. } else { 215. }) as u8;
+                dot(rect, *origin + d * radius, if reduced { 1 } else { 2 }, c);
+                c[3] /= 2;
+                dot(rect, *origin + d * (radius - 2.), 1, c);
+            }
+        }
         for b in &self.beams {
             let delta = b.to - b.from;
             let side = delta.normalize_or(Vec2::X).perp();
@@ -556,6 +613,21 @@ impl Sweeps {
             if b.style.pulse {
                 marks::pulse(b.to, b.age * 4., reduced, rect);
             }
+            if let Some(mut material) = b.style.deposit {
+                // Four short corners frame the stamp anchor. The core
+                // retains the ink color even when the stamp is different.
+                material[3] = tint[3];
+                let arm = width.clamp(5., 12.) * (1.3 - b.age);
+                for x in [-1., 1.] {
+                    for y in [-1., 1.] {
+                        let p = b.to + Vec2::new(x, y) * arm;
+                        for k in 0..4 {
+                            dot(rect, p - Vec2::X * x * k as f32, 1, material);
+                            dot(rect, p - Vec2::Y * y * k as f32, 1, material);
+                        }
+                    }
+                }
+            }
             for i in 0..=steps {
                 let f = i as f32 / steps.max(1) as f32;
                 let p = b.from + delta * f;
@@ -568,11 +640,11 @@ impl Sweeps {
                     dot(rect, p + side * zig, if steps > 200 { 2 } else { 1 }, tint);
                 }
                 if i % 4 == 0 && i > 5 {
-                    let col = if b.style.transmute {
-                        [RUNE[0], RUNE[1], RUNE[2], tint[3]]
-                    } else {
-                        tint
-                    };
+                    let mut col = b
+                        .style
+                        .transmute
+                        .map_or(tint, |color| if i % 8 == 0 { color } else { RUNE });
+                    col[3] = tint[3];
                     for sign in [-1., 1.] {
                         let edge = p + side
                             * sign
@@ -649,6 +721,88 @@ impl Sweeps {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn simultaneous_and_fused_lines_keep_their_own_width_color_and_marks() {
+        use sim::{Act, Level, MatchInit, MatchMode, Sim, TickInput, WindPreset};
+        let data = crate::scene::GameData::load().unwrap();
+        let t = &data.tables;
+        let mut init = MatchInit::duel(33, t);
+        init.config.mode = MatchMode::Sandbox;
+        init.config.wind = WindPreset::Calm;
+        init.level = Level::flat(512, 288);
+        init.level.spawns = vec![(32, 180)];
+        init.seats.truncate(1);
+        let book = &mut init.seats[0].spellbook;
+        for slot in book.spells.iter_mut().chain(&mut book.ultimates) {
+            slot.0.clear();
+        }
+        let spell = content::starter::recipe(t, 0,
+            "line element:Water line element:Oil size_up force_up short_fuse line element:Acid size_up size_up power_up"
+        ).unwrap();
+        book.spells[0] = spell.clone();
+        let mut sim = Sim::new(t.clone(), &init).unwrap();
+        let mut sweeps = Sweeps::default();
+        let mut styles = vec![];
+        for tick in 0..40 {
+            let mut events = vec![];
+            sim.tick(
+                TickInput {
+                    act: (tick == 0).then_some(Act::Cast {
+                        slot: 0,
+                        power: 100,
+                    }),
+                    ..Default::default()
+                },
+                &mut events,
+            );
+            sweeps.observe(
+                &events,
+                t,
+                |id| sim.recent_lines().find(|l| l.body == id),
+                |_, _| Some(&spell),
+            );
+            styles.extend(sweeps.beams.drain(..).map(|b| b.style));
+            if tick == 0 {
+                assert_eq!(styles.len(), 2);
+                let mut restored = Sim::restore(t.clone(), &sim.snapshot()).unwrap();
+                assert_eq!(restored.recent_lines().count(), 0);
+                assert_eq!(sim.state_hash(), restored.state_hash());
+                sim = restored;
+            }
+        }
+        assert_eq!(styles.len(), 3);
+        for (style, (name, width, force, power)) in
+            styles
+                .iter()
+                .zip([("Water", 8, 0, 0), ("Oil", 9, 20, 0), ("Acid", 11, 0, 20)])
+        {
+            let [r, g, b] = crate::elements::material_colors(name).tip;
+            assert_eq!(style.tint, Some([r, g, b, 255]));
+            assert_eq!(
+                (style.width, style.force, style.power),
+                (width, force, power)
+            );
+        }
+    }
+
+    #[test]
+    fn launch_sparks_follow_active_components_not_stencil_bytes_or_idle_runes() {
+        let data = crate::scene::GameData::load().unwrap();
+        let sparks = |text| {
+            cast_sparks(
+                &data.tables,
+                &content::starter::recipe(&data.tables, 0, text).unwrap(),
+            )
+        };
+        assert!(sparks("gas bounce").is_empty());
+        assert_eq!(
+            sparks("ball create_terrain:Ice"),
+            sparks("ball create_terrain:Ice~1818181818181818")
+        );
+        assert_eq!(sparks("ball bounce power_up force_up").len(), 3);
+        assert_eq!(sparks(&format!("ball {}", "bounce ".repeat(24))).len(), 20);
+    }
 
     #[test]
     fn spin_and_component_marks_remain_visible_with_reduced_flash() {

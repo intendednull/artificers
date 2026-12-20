@@ -339,12 +339,17 @@ impl LiveTestbox {
             255,
         ];
         self.sweeps.step(1. / 60.);
-        self.sweeps.observe(&self.events, sim.tables(), |_, slot| {
-            self.spell_key
-                .as_ref()
-                .filter(|(key, _)| *key == slot)
-                .map(|(_, spell)| spell)
-        });
+        self.sweeps.observe(
+            &self.events,
+            sim.tables(),
+            |id| sim.recent_lines().find(|l| l.body == id),
+            |_, slot| {
+                self.spell_key
+                    .as_ref()
+                    .filter(|(key, _)| *key == slot)
+                    .map(|(_, spell)| spell)
+            },
+        );
         for ev in &self.events {
             match *ev {
                 SimEvent::Stamp {

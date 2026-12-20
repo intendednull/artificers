@@ -415,6 +415,78 @@ mod tests {
     use super::*;
 
     #[test]
+    fn quenched_lava_and_water_gas_share_channel_tint_and_scald() {
+        use sim::{
+            Act, ArtificerId, DamageCause, DamageKind, Level, MatchInit, MatchMode, Sim, SimEvent,
+            TickInput, WindPreset,
+        };
+        let data = crate::scene::GameData::load().unwrap();
+        let t = &data.tables;
+        let sample = |cast: bool| {
+            let mut init = MatchInit::duel(51, t);
+            init.config.mode = MatchMode::Sandbox;
+            init.config.wind = WindPreset::Calm;
+            init.level = Level::flat(512, 288);
+            init.level.spawns = vec![(24, 228), (108, 228)];
+            // A thin platform keeps both targets dry. Wet halves burn
+            // damage, which would otherwise mask the scald comparison.
+            init.level.cells[229 * 512..230 * 512].fill(data.mat("Bedrock"));
+            init.level.cells[232 * 512..].fill(data.mat("Bedrock"));
+            init.seats[0].spellbook = content::starter::books(t).unwrap().remove(0).0;
+            init.seats[0].spellbook.spells[0] =
+                content::starter::recipe(t, 0, "gas element:Water").unwrap();
+            if !cast {
+                for (y, name) in [(230, "Water"), (231, "Lava")] {
+                    init.level.cells[y * 512 + 76..y * 512 + 160].fill(data.mat(name));
+                }
+            }
+            let mut sim = Sim::new(t.clone(), &init).unwrap();
+            let mut events = Vec::new();
+            for tick in 0..60 {
+                events.clear();
+                sim.tick(
+                    TickInput {
+                        act: (cast && tick == 0).then_some(Act::Cast {
+                            slot: 0,
+                            power: 100,
+                        }),
+                        ..Default::default()
+                    },
+                    &mut events,
+                );
+                let Some(amount) = events.iter().find_map(|event| match event {
+                    SimEvent::Damage {
+                        artificer: ArtificerId(1),
+                        kind: DamageKind::Burn,
+                        cause: DamageCause::Status { .. },
+                        amount,
+                        ..
+                    } => Some(*amount),
+                    _ => None,
+                }) else {
+                    continue;
+                };
+                let gas = sim.gas_snapshot().unwrap();
+                let at = sim.artificers()[1].pos;
+                let i = (at.y as usize / 8) * usize::from(GAS_W) + at.x as usize / 8;
+                assert!(gas.steam[i] >= 1100 && gas.flame[i] == 0);
+                let mut feed = GasFeed::default();
+                feed.pack(&gas, t);
+                assert_ne!(feed.dens_bytes[4 * i + 2], 0, "missing GPU steam density");
+                let tone = flavor::Flavor::field(t, &gas)[i];
+                assert_eq!(tone, flavor::Flavor::Water);
+                assert_eq!(feed.neutral_bytes[2 * i + 1], tone as u8);
+                let color = tone.shade([0.77, 0.64, 0.56], Vec2::ZERO, 0.68, 0.);
+                return (amount, color);
+            }
+            panic!("no scald on the target (cast={cast})");
+        };
+        let reaction = sample(false);
+        assert_eq!(reaction.0, 6);
+        assert_eq!(reaction, sample(true));
+    }
+
+    #[test]
     fn neutral_fuel_flame_and_steam_pack_into_independent_channels() {
         let n = usize::from(GAS_W) * usize::from(GAS_H);
         let mut snap = sim::GasSnapshot {

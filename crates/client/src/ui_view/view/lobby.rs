@@ -23,7 +23,7 @@ impl LobbyGuide {
         });
         let gold = std::array::from_fn(|i| {
             book.slot(i as u8)
-                .is_some_and(|(s, _)| sim::is_ultimate(sim::spell_weight(&cat.tables, &s.0)))
+                .is_some_and(|(s, _)| sim::legacy_ultimate(&cat.tables, &s.0))
         });
         Some(Self {
             actions,

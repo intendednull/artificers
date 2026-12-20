@@ -31,11 +31,7 @@ pub const LIVE_CELL_BUDGET: u32 = 24_576;
 pub(super) const ROTATION_PERIOD_TICKS: u32 = 60;
 /// Global cast recovery in ticks after any primary cast (`live-and-wego-spec.md` §2.2).
 pub(super) const GLOBAL_RECOVERY_TICKS: u16 = 36;
-/// Standard spell tick cooldowns for turn-CD 0 / 1 / 2 / 3 (`live-and-wego-spec.md` §2.2).
-pub(super) const STD_CD_TICKS: [u16; 4] = [72, 240, 420, 660];
-/// Ultimate spell tick cooldowns for turn-CD 3 / 4 / 5 (`live-and-wego-spec.md` §2.2).
-pub(super) const ULT_CD_TICKS: [u16; 3] = [900, 1200, 1500];
-/// Opening cooldown in Live Trial for every Ultimate (`live-and-wego-spec.md` §2.2).
+/// Opening cooldown in Live Trial for archived Ultimate recipes.
 pub(super) const ULT_OPENING_CD_TICKS: u16 = 900;
 /// Swift utility tick cooldowns for turn-CD 1 / 2 (`live-and-wego-spec.md` §2.2).
 pub(super) const SWIFT_CD_TICKS: [u16; 2] = [300, 480];
@@ -113,20 +109,15 @@ pub(super) struct LiveState {
 
 // ------------------------------------------------------------------------ helpers
 
-pub(super) const fn live_slot_cd(turn_cd: u8, ultimate: bool) -> u16 {
-    if ultimate {
-        match turn_cd {
-            0..=3 => ULT_CD_TICKS[0],
-            4 => ULT_CD_TICKS[1],
-            _ => ULT_CD_TICKS[2],
-        }
-    } else {
-        match turn_cd {
-            0 => STD_CD_TICKS[0],
-            1 => STD_CD_TICKS[1],
-            2 => STD_CD_TICKS[2],
-            _ => STD_CD_TICKS[3],
-        }
+/// Same post-cast recovery on every shortcut, by displayed turn cooldown.
+const fn live_slot_cd(turn_cd: u8) -> u16 {
+    match turn_cd {
+        0 => 72,
+        1 => 240,
+        2 => 420,
+        3 => 900,
+        4 => 1200,
+        _ => 1500,
     }
 }
 
@@ -260,7 +251,7 @@ impl Sim {
         };
 
         if kind == LiveKind::LiveTrial {
-            // Heavy recipes warm up on any key. The lightest is always available.
+            // Workshop recipes always open ready, just as in a duel.
             for w in &mut self.state.artificers {
                 if usize::from(w.id) >= MAX_LIVE_ACTORS {
                     continue;
@@ -269,8 +260,8 @@ impl Sim {
                 if let Some(book) = self.state.books.get(usize::from(w.seat))
                     && let Ok(costs) = validate_spellbook(&self.tables, book)
                 {
-                    for (slot, cost) in costs.iter().enumerate() {
-                        let open = if crate::is_ultimate(cost.pts) {
+                    for (slot, spell) in book.spells.iter().chain(&book.ultimates).enumerate() {
+                        let open = if crate::legacy_ultimate(&self.tables, &spell.0) {
                             ULT_OPENING_CD_TICKS
                         } else {
                             0
@@ -689,7 +680,6 @@ impl Sim {
             .ok_or(RejectReason::CannotCast)?;
         let costs = validate_spellbook(&self.tables, book).map_err(|_| RejectReason::BadSpell)?;
         let cost = costs[usize::from(slot)];
-        let ultimate = crate::is_ultimate(cost.pts);
         let shots = self.root_group(&w, slot).ok_or(RejectReason::BadSpell)?;
         if self.state.bodies.len() >= MAX_BODIES
             || self.seat_live_bodies(seat) >= self.seat_body_cap()
@@ -700,7 +690,7 @@ impl Sim {
         let cd_ticks = if no_cd {
             0
         } else {
-            live_slot_cd(spell_cooldown(cost.pts), ultimate)
+            live_slot_cd(spell_cooldown(cost.pts))
         };
         let recovery = if no_cd { 0 } else { GLOBAL_RECOVERY_TICKS };
         // All blank keys invoke the same free Ball. Keep their exact timers
@@ -790,7 +780,6 @@ impl Sim {
             .ok_or(RejectReason::CannotCast)?;
         let costs = validate_spellbook(&self.tables, book).map_err(|_| RejectReason::BadSpell)?;
         let cost = costs[usize::from(slot)];
-        let ultimate = crate::is_ultimate(cost.pts);
         let shots = self.root_group(&w, slot).ok_or(RejectReason::BadSpell)?;
         if shots
             .first()
@@ -808,7 +797,7 @@ impl Sim {
         let cd_ticks = if no_cd {
             0
         } else {
-            live_slot_cd(spell_cooldown(cost.pts), ultimate)
+            live_slot_cd(spell_cooldown(cost.pts))
         };
         let recovery = if no_cd { 0 } else { GLOBAL_RECOVERY_TICKS };
         let c = w.centre();
@@ -1183,9 +1172,7 @@ impl Sim {
                 no_cd
                     || book
                         .and_then(|book| book.slot(s as u8))
-                        .is_none_or(|(spell, _)| {
-                            !crate::is_ultimate(crate::spell_weight(&self.tables, &spell.0))
-                        })
+                        .is_none_or(|(spell, _)| !crate::legacy_ultimate(&self.tables, &spell.0))
             });
             for (cd, clear) in w.cooldowns.iter_mut().zip(reset) {
                 if clear {

@@ -8,7 +8,7 @@
 mod workshop;
 use crate::tables::ModuleKind;
 use crate::{ModuleRef, SLOTS, Spellbook, Tables};
-pub use workshop::{rune_activity, workshop_rune};
+pub use workshop::{match_book, rune_activity, workshop_book, workshop_rune};
 
 /// Transport ceiling, including hidden 8-byte stencils. A 100 point book
 /// can hold at most 16 stencils (144 entries) and four 1-point runes.
@@ -187,7 +187,13 @@ fn active_weight(tables: &Tables, rail: &[ModuleRef]) -> (u16, u8) {
 
 /// Cooldown reductions must leave the direct damage ceiling unchanged.
 pub(crate) fn high_damage_cap(tables: &Tables, rail: &[ModuleRef]) -> bool {
-    is_ultimate(active_weight(tables, rail).0)
+    !uses_emitters(tables, rail) && is_ultimate(active_weight(tables, rail).0)
+}
+
+/// Old fixtures may still carry an Ultimate marker. No purchase in a
+/// workshop recipe grants a tier, an opening lock or special respawn rules.
+pub fn legacy_ultimate(tables: &Tables, rail: &[ModuleRef]) -> bool {
+    !uses_emitters(tables, rail) && is_ultimate(spell_weight(tables, rail))
 }
 
 /// Effective weight for cooldowns, including any purchased reductions.

@@ -458,7 +458,7 @@ impl SpellProfile {
         spell: &[ModuleRef],
     ) -> Option<SpellProfile> {
         let shot = ShotParams::of_spell(t, spell)?;
-        let is_ultimate = sim::is_ultimate(sim::spell_weight(t, spell));
+        let is_ultimate = sim::legacy_ultimate(t, spell);
         let is_instant = matches!(
             shot.kind,
             DeliveryKind::Arc
@@ -504,8 +504,12 @@ impl SpellProfile {
         let mut places_hazard = false;
         let mut places_solid = false;
 
-        for (mref, target) in spell.iter().zip(sim::rune_targets(t, spell)) {
-            if target.is_none() {
+        for ((mref, target), active) in spell
+            .iter()
+            .zip(sim::rune_targets(t, spell))
+            .zip(sim::rune_activity(t, spell))
+        {
+            if !active {
                 continue;
             }
             let Some(m) = t.modules.get(usize::from(mref.module)) else {
@@ -1811,7 +1815,11 @@ mod tests {
     fn setup_duel(book_a: &str, book_b: &str) -> (Sim, MatchInfo) {
         let set = content::load(&content::builtin::files()).expect("content");
         let tables = Arc::new(content::compile(&set).expect("compile"));
-        let books = content::spellbooks(&set, &tables).expect("books");
+        let books: Vec<_> = content::starter::books(&tables)
+            .expect("books")
+            .into_iter()
+            .map(|(b, _)| b)
+            .collect();
         let levels = content::builtin::levels().expect("levels");
         let level = &levels
             .iter()
@@ -1888,15 +1896,15 @@ mod tests {
         let book_ignis = info.book(sim::SeatId(0)).expect("ignis");
         let book_volta = info.book(sim::SeatId(1)).expect("volta");
         let spark_prof = SpellProfile::of_spell(sim.tables(), &roles, 0, &book_ignis.spells[0].0)
-            .expect("spark_bolt");
-        // Find a Volta spell carrying `lightning_arc` (root or triggered payload: `electric`).
+            .expect("Ignis fire spell");
+        // Find an electrical Volta spell, including a triggered payload.
         let arc_prof = (0..sim::SLOTS as u8)
             .find_map(|slot| {
                 let (sp, _) = book_volta.slot(slot)?;
                 let p = SpellProfile::of_spell(sim.tables(), &roles, slot, &sp.0)?;
                 p.electric.then_some(p)
             })
-            .expect("volta lightning_arc spell");
+            .expect("Volta electrical spell");
 
         let base_intel = TacticalIntel {
             roles,

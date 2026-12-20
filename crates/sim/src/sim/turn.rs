@@ -110,15 +110,18 @@ impl Sim {
             }
             return;
         }
-        // Q4-1: heavy spells (base cooldown >= 3, which includes every Ultimate) start on cd 1
-        // in non-Sandbox matches so Turn 1 cannot open with an uncontested haymaker; they are
-        // ready on each artificer's second turn (end_turn ticks down by 1).
+        // Only archived recipes have an opening lock. All workshop keys
+        // start ready, with their ordinary recovery applied after casting.
         for w in &mut self.state.artificers {
             if let Some(book) = self.state.books.get(usize::from(w.seat))
                 && let Ok(costs) = validate_spellbook(&self.tables, book)
             {
-                for (cd, cost) in w.cooldowns.iter_mut().zip(costs.iter()) {
-                    *cd = u8::from(crate::is_ultimate(cost.pts));
+                for (cd, spell) in w
+                    .cooldowns
+                    .iter_mut()
+                    .zip(book.spells.iter().chain(&book.ultimates))
+                {
+                    *cd = u8::from(crate::legacy_ultimate(&self.tables, &spell.0));
                 }
                 w.cooldowns[crate::spellbook::opener(&costs)] = 0;
             }

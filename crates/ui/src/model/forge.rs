@@ -888,16 +888,12 @@ impl UiModel {
                 .then_some(())
                 .ok_or(BookCodeError::Invalid);
         }
-        let report = content::decode_spellbook_doc_code_lenient(text, &self.cat.tables).map_err(
-            |e| match e {
+        let (report, upgraded) = content::import_spellbook_doc_code(text, &self.cat.tables)
+            .map_err(|e| match e {
                 content::ItemCodecError::OldCode => BookCodeError::OldFormat,
                 _ => BookCodeError::Invalid,
-            },
-        )?;
-        let mut book = report.doc.book;
-        let upgraded = content::upgrade_workshop_book(&self.cat.tables, &mut book)
-            .map_err(|_| BookCodeError::Invalid)?;
-        *self.edit_book() = book;
+            })?;
+        *self.edit_book() = report.doc.book;
         // A plain second import cancels an earlier staged icon set but
         // preserves art already saved in the destination book. Strip any
         // colours a third-party code included without using on an item.
@@ -1701,7 +1697,11 @@ mod tests {
         let mut cat = Catalog::stub();
         let set = content::load(&content::builtin::files()).unwrap();
         let tables = content::compile(&set).unwrap();
-        cat.presets = content::spellbooks(&set, &tables).unwrap();
+        cat.presets = content::starter::books(&tables)
+            .unwrap()
+            .into_iter()
+            .map(|(b, _)| b)
+            .collect();
         cat.tables = Arc::new(tables);
         let mut m = UiModel::new(Arc::new(cat), 7);
         m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
@@ -2120,6 +2120,12 @@ mod tests {
         assert_eq!(m.view().nodes[&slot(4)].label, "Range");
         for _ in 0..72 {
             m.update(UiAction::Click(card("range_up")));
+        }
+        // The plume has reached its limit. Surplus Range is free, while
+        // more Power still raises the total beyond the book's budget.
+        assert!(!m.view().nodes.contains_key(&ids::ERR_CRAFT_BUDGET.id()));
+        for _ in 0..20 {
+            m.update(UiAction::Click(card("power_up")));
         }
         let view = m.view();
         assert!(view.nodes.contains_key(&ids::ERR_CRAFT_BUDGET.id()));

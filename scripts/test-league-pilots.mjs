@@ -10,6 +10,26 @@ const invoke=(...args)=>execFileSync(process.execPath,['scripts/league-pilots.mj
   {encoding:'utf8',stdio:['ignore','pipe','pipe']});
 const sample='playtests/league/helium/drafts.json';
 const read=file=>JSON.parse(readFileSync(file,'utf8'));
+test('opt-in archived scripts are paired with legal workshop versions of their books',()=>{
+  const file='playtests/league/workshop-podium.json';
+  const adapted=read(file);
+  const archived=read('playtests/league/sim26/round-3-podium.json');
+  const bundled=read('content/league.json');
+  const runner=process.env.LEAGUE_RUNNER || join(process.env.CARGO_TARGET_DIR || 'target','release','examples','league');
+  const {books}=JSON.parse(execFileSync(runner,['--check',file],{encoding:'utf8'}));
+  assert.equal(books.length,3);
+  books.forEach((b,i)=>{
+    const {code,source_sim,adapted_for_sim,...pilot}=bundled[i];
+    const {code:old,...original}=archived[i];
+    const {spells,...authored}=adapted[i];
+    assert.deepEqual(pilot,original);
+    assert.deepEqual(authored,original);
+    assert.equal(code,b.code);
+    assert.equal(source_sim,26);
+    assert.ok(adapted_for_sim>source_sim && b.points<=100);
+    assert.deepEqual(b.spells.flatMap(s=>s.warnings),[]);
+  });
+});
 test('Helium authors use the current catalog and the actual book compiler',()=>{
   const dir=mkdtempSync(join(tmpdir(),'artificers-briefs-'));
   try{

@@ -11,7 +11,10 @@
 //! total, 12 px of sweep per body per tick, fixed caps on every cell write (trail, brush, flask,
 //! drill, cryo), at most two `Conduct` effects per arc.
 
+mod growth;
 mod liquid;
+pub(crate) use growth::enhancement_grows;
+use growth::*;
 
 use serde::{Deserialize, Serialize};
 
@@ -216,6 +219,23 @@ pub fn opening_shot(
 ) -> Option<(ModuleRef, crate::tables::ModuleStats, u8, bool)> {
     let nodes = compile(t, rail, crate::spellbook::high_damage_cap(t, rail))?;
     let n = nodes.first()?;
+    let mut stats = node_stats(t, n)?;
+    stats.blast = nodes
+        .iter()
+        .filter_map(|s| s.blast)
+        .max_by_key(|&idx| (t.blasts.get(usize::from(idx)).map_or(0, |b| b.damage), idx));
+    Some((
+        ModuleRef {
+            module: n.module,
+            material: n.mat,
+        },
+        stats,
+        n.copies,
+        n.trigger.is_some() || n.split > 0,
+    ))
+}
+
+fn node_stats(t: &Tables, n: &Node) -> Option<crate::tables::ModuleStats> {
     let mut stats = t.modules.get(usize::from(n.module))?.stats;
     stats.speed = n.speed;
     stats.damage = n.damage;
@@ -224,10 +244,7 @@ pub fn opening_shot(
     stats.cells = n.cells;
     stats.range = n.range;
     stats.width = n.width;
-    stats.blast = nodes
-        .iter()
-        .filter_map(|s| s.blast)
-        .max_by_key(|&idx| (t.blasts.get(usize::from(idx)).map_or(0, |b| b.damage), idx));
+    stats.blast = n.blast;
     match n.kind {
         DeliveryKind::Paint => {
             stats.range = n.range.saturating_add(n.phase_step);
@@ -240,20 +257,10 @@ pub fn opening_shot(
         }
         _ => {}
     }
-    Some((
-        ModuleRef {
-            module: n.module,
-            material: n.mat,
-        },
-        stats,
-        n.copies,
-        n.trigger.is_some() || n.split > 0,
-    ))
+    Some(stats)
 }
 
-/// Direct hit and center-of-blast damage for one emitter, per ray.
-/// The blast uses the same integer rounding as actor damage before falloff.
-pub fn power_values(t: &Tables, rail: &[ModuleRef], owner: usize) -> Option<(u16, u16)> {
+fn emitter_at(t: &Tables, rail: &[ModuleRef], owner: usize) -> Option<Node> {
     let emitter = |r: &ModuleRef| {
         t.modules
             .get(usize::from(r.module))
@@ -264,7 +271,31 @@ pub fn power_values(t: &Tables, rail: &[ModuleRef], owner: usize) -> Option<(u16
     }
     let rank = rail[..owner].iter().filter(|r| emitter(r)).count();
     let nodes = compile(t, rail, crate::spellbook::high_damage_cap(t, rail))?;
-    let n = nodes.get(rank)?;
+    nodes.get(rank).copied()
+}
+
+/// Effective values for the selected emitter, including a triggered payload.
+/// Unlike the opening-shot summary, report only this emitter's own blast.
+pub fn emitter_stats(
+    t: &Tables,
+    rail: &[ModuleRef],
+    owner: usize,
+) -> Option<crate::tables::ModuleStats> {
+    let n = emitter_at(t, rail, owner)?;
+    let mut stats = node_stats(t, &n)?;
+    if n.ball && n.burrow_distance > 0 {
+        if n.kind != DeliveryKind::Mine {
+            stats.range = n.burrow_distance;
+        }
+        stats.width = n.burrow_width;
+    }
+    Some(stats)
+}
+
+/// Direct hit and center-of-blast damage for one emitter, per ray.
+/// The blast uses the same integer rounding as actor damage before falloff.
+pub fn power_values(t: &Tables, rail: &[ModuleRef], owner: usize) -> Option<(u16, u16)> {
+    let n = emitter_at(t, rail, owner)?;
     let blast = n
         .blast
         .and_then(|id| t.blasts.get(usize::from(id)))
@@ -334,7 +365,7 @@ impl Components {
         n.repulsion = self.repulsion;
         n.power_pct = 100 + self.power;
         n.force_pct = 100 + self.force;
-        n.pulse_limit = (3 + self.reach / 20).min(8) as u8;
+        n.pulse_limit = (3 + self.reach / 20).min(PULSE_LIMIT) as u8;
         n.impulse_pct = scale(n.impulse_pct, n.force_pct);
         n.vortex_strength = scale(n.vortex_strength, n.force_pct).min(VORTEX_MAX_STRENGTH);
         if id == "line" && self.force > 0 {
@@ -369,11 +400,7 @@ impl Components {
         n.duration = (100 + self.duration).min(1000);
         n.size_pct = 100 + self.size;
         if self.explosive {
-            n.blast = t
-                .modules
-                .iter()
-                .find(|m| m.id == "lobbed_bomb")
-                .and_then(|m| m.stats.blast);
+            n.blast = workshop_blast(t);
         }
         if self.trail {
             n.trail = self
@@ -385,7 +412,7 @@ impl Components {
         n.crater_pct = scale(n.crater_pct, n.size_pct);
         n.vortex_radius = scale(n.vortex_radius, n.size_pct).min(VORTEX_MAX_RADIUS);
         if matches!(id, "ball" | "brush" | "gas" | "line" | "liquid") {
-            n.range = scale(n.range, 100 + self.reach).min(1024);
+            n.range = scale(n.range, 100 + self.reach).min(REACH_CAP);
         }
         if id == "liquid" {
             // The core must flow. A solid/energy element infuses the carrier
@@ -401,13 +428,15 @@ impl Components {
                 n.trail = self.element;
                 n.trail_radius = n.trail_radius.max(1);
             }
-            n.width = (u32::from(n.width) * u32::from(n.size_pct))
-                .div_ceil(100)
-                .clamp(2, 16) as u16;
-            n.cells = n.range.saturating_mul(n.width).min(4096);
+            // The edge lane can be partly filled. Use the unrounded width
+            // for volume so two Size purchases never buy the same jet.
+            let width = (u32::from(n.width) * u32::from(n.size_pct))
+                .clamp(200, u32::from(JET_WIDTH_CAP) * 100);
+            n.width = width.div_ceil(100) as u16;
+            n.cells = (u32::from(n.range) * width / 100).min(4096) as u16;
         }
         if id == "gas" {
-            n.width = scale(n.width, n.size_pct).min(160);
+            n.width = scale(n.width, n.size_pct).min(PLUME_WIDTH_CAP);
             use crate::GasSpecies::{Brine, Ether, Miasma, Steam};
             // Element chooses the gas itself. Only Create Terrain coats a
             // surface. Retain explicit pre-27 species on imported recipes.
@@ -452,7 +481,7 @@ impl Components {
             }
             if self.proximity {
                 n.kind = DeliveryKind::Mine;
-                n.range = scale(22, 100 + self.reach).min(160);
+                n.range = scale(MINE_REACH, 100 + self.reach).min(MINE_REACH_CAP);
             }
         }
     }
@@ -1075,11 +1104,13 @@ fn contacts_actor(node: &Node, w: &Artificer, x: i32, y: i32) -> bool {
     if !node.ball {
         return w.contains(x, y);
     }
-    let r = 3 + i32::from(node.size_pct.saturating_sub(100).div_ceil(30)).min(6);
+    // Keep fractional coverage until the final comparison. Rounding first
+    // made every third Size level do nothing to an unmodified Ball.
+    let radius = ball_radius_hundredths(node.size_pct);
     let (left, top) = w.px();
     let dx = x - x.clamp(left, left + i32::from(ARTIFICER_W) - 1);
     let dy = y - y.clamp(top, top + i32::from(ARTIFICER_H) - 1);
-    dx * dx + dy * dy <= r * r
+    dx * dx + dy * dy <= i32::from(radius).pow(2) / 10_000
 }
 
 /// Fan the reflected velocity using the selected launch pattern.
@@ -2632,7 +2663,7 @@ impl Sim {
             let shape = StampShape::Disc {
                 cx: x,
                 cy: y,
-                r: scaled_radius(18, n.size_pct).min(TRANSMUTE_RADIUS_CAP),
+                r: scaled_radius(TRANSFORM_RADIUS, n.size_pct).min(TRANSMUTE_RADIUS_CAP),
             };
             let rule = n
                 .transmute
@@ -2704,7 +2735,7 @@ impl Sim {
             && let Some(mat) = n.element
         {
             // Element volume is a cell count. The blast radius cap does not apply.
-            let volume = (64 * u32::from(n.size_pct) / 100).min(640) as u16;
+            let volume = element_volume(n.size_pct);
             self.release(mat, x, y, volume, key);
         }
         if (n.ball || n.kind == DeliveryKind::Drill)
@@ -2714,7 +2745,7 @@ impl Sim {
                 mat,
                 caster_team: self.caster_team(b.owner),
             };
-            let side = (32 * i32::from(n.size_pct) / 100).min(128);
+            let side = i32::from(stamp_side(n.size_pct));
             for row in 0..side {
                 let py = y + row - side / 2;
                 let bits = (n.imprint >> (8 * (row * 8 / side))) as u8;
@@ -4127,6 +4158,28 @@ impl Sim {
             u16::try_from(u32::from(base_w).saturating_mul(u32::from(node.crater_pct)) / 100)
                 .unwrap_or(u16::MAX)
                 .clamp(1, DRILL_WIDTH_CAP);
+        // The parent may have been cast many ticks ago, or another Line
+        // may be firing in parallel. Capture this exact ray before contact.
+        if node.emitter {
+            if self.line_flashes.len() == 64 {
+                self.line_flashes.pop_front();
+            }
+            self.line_flashes.push_back((
+                self.state.tick,
+                crate::view::LineFlash {
+                    body: BodyId(id),
+                    width,
+                    ink: node.element.or(node.trail),
+                    transmute: node.transmute,
+                    deposit: node.deposit,
+                    shatter: node.shatter,
+                    lightning: node.lightning,
+                    force_pct: node.force_pct,
+                    power_pct: node.power_pct,
+                    pulse: node.pulse,
+                },
+            ));
+        }
         let power = if node.power > 0 {
             node.power
         } else {

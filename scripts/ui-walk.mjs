@@ -1487,7 +1487,9 @@ async function walkEmitters() {
   await tab('modifier');
   const gasChoices = {
     Acid:'Corrosive conducting fog', Water:'Hot steam', Oil:'Combustible vapor',
-    Ice:'Freezing mist', Electricity:'Charged fog', ArcaneFlux:'Lifting cloud', Fire:'Burning vapor'
+    Ice:'Freezing mist', Electricity:'Charged fog', ArcaneFlux:'Lifting cloud', Fire:'Burning vapor',
+    Snow:'Freezing mist', Lava:'Burning vapor', Gunpowder:'Combustible vapor', Brimstone:'Combustible vapor',
+    Slime:'Choking conducting fog', HexOoze:'Choking conducting fog'
   };
   for (const [material,effect] of Object.entries(gasChoices)) {
     await add('element');
@@ -1519,6 +1521,18 @@ async function walkEmitters() {
   if (!summary(power).includes('Power +20%') || !summary(power).includes('center blast') ||
       !power['btn.craft.tune_up']?.value.includes('/')) throw Error('Power lost direct or blast damage');
   await workshopShot('power');
+  await add('range_up');
+  await hit('btn.craft.tune_up');
+  await hit('btn.craft.tune_up');
+  const capped = await check();
+  if (capped['btn.craft.tune_up']?.enabled || capped['btn.craft.tune_up']?.value !== 'At limit' ||
+      capped['btn.craft.tune_down']?.value !== '12.0 to 11.9 px/tick' ||
+      price(capped) !== price(power)+3) throw Error('Ball speed cap or price disagrees with compiler');
+  await workshopShot('range-limit');
+  await hit('btn.craft.tune_down');
+  const resumed = await check();
+  if (!resumed['btn.craft.tune_up']?.enabled || price(resumed) !== price(capped)-1)
+    throw Error('Refund failed to re-enable Range');
   await hit('btn.craft.clear_spell');
   await tab('delivery');
   await add('ball');

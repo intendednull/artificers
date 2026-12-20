@@ -137,7 +137,7 @@ impl Actors {
             .iter()
             .find(|a| a.id == id)
             .and_then(|a| self.book_for(a, &tables.default_spellbook).slot(slot))
-            .is_some_and(|(spell, _)| sim::is_ultimate(sim::spell_weight(tables, &spell.0)))
+            .is_some_and(|(spell, _)| sim::legacy_ultimate(tables, &spell.0))
     }
 
     pub fn spell_element(&self, w: &ArtificerView, wand: u8, tables: &Tables) -> ElementColors {

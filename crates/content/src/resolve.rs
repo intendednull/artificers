@@ -51,7 +51,7 @@ pub enum ResolveError {
 /// 1. fetch the level blob by hash and check the hash;
 /// 2. decode it into cells and spawns, check every material exists, validate the level rules;
 /// 3. check seat and artificer counts;
-/// 4. validate each seat's spellbook with [`validate_spellbook`] and replace an invalid one
+/// 4. check each seat with [`sim::match_book`] and replace an invalid or retired book
 ///    with `tables.default_spellbook` (deterministic: depends only on the inputs);
 /// 5. build the [`MatchInit`] (`team`, `artificers`, `tombstone` carried over; skins stay out of
 ///    the sim, so skin blobs are not needed here).
@@ -112,7 +112,9 @@ fn resolve_start(
         return Err(ResolveError::BadSeats);
     }
 
-    if validate_spellbook(tables, &tables.default_spellbook).is_err() {
+    if validate_spellbook(tables, &tables.default_spellbook).is_err()
+        || !sim::workshop_book(tables, &tables.default_spellbook)
+    {
         return Err(ResolveError::BadDefaultSpellbook);
     }
     let seats = start
@@ -121,11 +123,7 @@ fn resolve_start(
         .map(|s| SeatInit {
             team: s.team,
             artificers: s.artificers,
-            spellbook: if validate_spellbook(tables, &s.spellbook).is_ok() {
-                s.spellbook.clone()
-            } else {
-                tables.default_spellbook.clone()
-            },
+            spellbook: sim::match_book(tables, &s.spellbook).clone(),
             tombstone: s.tombstone,
         })
         .collect();

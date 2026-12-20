@@ -92,6 +92,24 @@ pub fn compile(set: &ContentSet) -> Result<Tables, Vec<ContentError>> {
             }]);
         }
     }
+    // The RON corpus also contains pre-emitter fixtures. The playable default
+    // must be the very same named book offered by the workshop, including on
+    // a peer that has to substitute an invalid seat.
+    if !sim::workshop_book(&tables, &tables.default_spellbook) {
+        let name = &tables.default_spellbook.name;
+        let invalid = |message| {
+            vec![ContentError::Invalid {
+                file: "workshop.json".into(),
+                item: name.clone(),
+                message,
+            }]
+        };
+        tables.default_spellbook = crate::starter::books(&tables)
+            .map_err(invalid)?
+            .into_iter()
+            .find_map(|(book, _)| (book.name == *name).then_some(book))
+            .ok_or_else(|| invalid("missing default workshop book".into()))?;
+    }
     tables.content_hash = tables.compute_content_hash();
     Ok(tables)
 }

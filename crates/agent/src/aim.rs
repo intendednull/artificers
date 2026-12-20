@@ -11,10 +11,10 @@ use sim::{
     Tables,
 };
 
-/// Whether this spell earns Ultimate power, independent of its storage position.
+/// Presentation marker for an archived spell, independent of storage position.
 pub fn is_ultimate(t: &Tables, book: &sim::Spellbook, slot: u8) -> bool {
     book.slot(slot)
-        .is_some_and(|(spell, _)| sim::is_ultimate(sim::spell_weight(t, &spell.0)))
+        .is_some_and(|(spell, _)| sim::legacy_ultimate(t, &spell.0))
 }
 
 /// The HUD arc: 0.6 s at 60 Hz (CD §5.2).

@@ -1,10 +1,7 @@
 //! Pixel reactions and spell emitters share the same moving gas field.
 use std::sync::Arc;
 
-use sim::{
-    Act, Level, MatId, MatchInit, MatchMode, ModuleRef, Sim, SpellRef, Tables, TickInput,
-    WindPreset,
-};
+use sim::{Act, Level, MatId, MatchInit, MatchMode, Sim, Tables, TickInput, WindPreset};
 
 const WIDTH: u16 = 256;
 const FLOOR: u16 = 116;
@@ -30,14 +27,7 @@ fn lane(setup: impl FnOnce(&Tables, &mut Level)) -> Sim {
         .iter_mut()
         .chain(&mut book.ultimates)
         .for_each(|s| s.0.clear());
-    book.spells[0] = SpellRef(
-        ["gas", "steam"]
-            .map(|id| ModuleRef {
-                module: t.modules.iter().position(|m| m.id == id).unwrap() as u8,
-                material: None,
-            })
-            .to_vec(),
-    );
+    book.spells[0] = content::starter::recipe(&t, 0, "gas element:Water").unwrap();
     let mut level = Level::flat(WIDTH, 144);
     level.spawns = vec![(24, FLOOR - 1)];
     level.cells[usize::from(FLOOR * WIDTH)..].fill(material(&t, "Bedrock"));

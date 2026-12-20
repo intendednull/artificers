@@ -1,5 +1,5 @@
 //! Presentation IDs for the material that moves with each cloud cell.
-//! Keep in sync with gas.wesl. Zero leaves an untyped or reacted plume alone.
+//! Keep in sync with gas.wesl. Uninfused vapor uses the identity of its channel.
 use bevy::math::Vec2;
 
 #[repr(u8)]
@@ -54,6 +54,18 @@ impl Flavor {
         let mut out = Vec::with_capacity(gas.flavor.len());
         for (i, &mat) in gas.flavor.iter().enumerate() {
             let mut tone = palette[usize::from(mat)];
+            // A reaction and the diffused fringe of a cast have no infusion.
+            // Use the dominant channel so a trace of steam cannot recolor a
+            // different plume. Give typed fuel dust priority over generic oil.
+            let dominant = gas.steam[i]
+                .max(gas.miasma[i])
+                .max(gas.neutral[i])
+                .max(gas.flame[i])
+                .max(gas.ether[i])
+                .max(gas.brine[i]);
+            if tone == Self::Plain && dominant > 0 && gas.steam[i] == dominant {
+                tone = Self::Water;
+            }
             if tone == Self::Plain && (gas.brine[i] > 0 || gas.miasma[i] > 0) {
                 let (x, y) = (i % width, i / width);
                 let mut best = 0;
@@ -78,6 +90,9 @@ impl Flavor {
                         }
                     }
                 }
+            }
+            if tone == Self::Plain && dominant > 0 && gas.miasma[i] == dominant {
+                tone = Self::Oil;
             }
             out.push(tone);
         }

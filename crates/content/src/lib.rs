@@ -50,7 +50,7 @@ pub use items::{
     SPELLBOOK_FORMAT_ITEMS, SpellbookDoc, SpellbookImportReport, decode_looks_blob,
     decode_spellbook_doc, decode_spellbook_doc_code, decode_spellbook_doc_code_lenient,
     decode_spellbook_doc_lenient, encode_looks_blob, encode_spellbook_doc,
-    encode_spellbook_doc_code, validate_item_looks,
+    encode_spellbook_doc_code, import_spellbook_doc_code, validate_item_looks,
 };
 pub use level::{
     LEVEL_ALIGN, LEVEL_MAX_H, LEVEL_MAX_W, LEVEL_MIN_H, LEVEL_MIN_W, LevelCodecError, LevelData,

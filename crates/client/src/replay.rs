@@ -292,7 +292,7 @@ pub fn spell_name_and_chain(tables: &Tables, book: &Spellbook, slot: u8) -> (Str
 
 fn earned_gold(tables: &Tables, book: &Spellbook, slot: u8) -> bool {
     book.slot(slot)
-        .is_some_and(|(spell, _)| sim::is_ultimate(sim::spell_weight(tables, &spell.0)))
+        .is_some_and(|(spell, _)| sim::legacy_ultimate(tables, &spell.0))
 }
 
 #[derive(Clone, Debug)]

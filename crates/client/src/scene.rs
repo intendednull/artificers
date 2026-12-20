@@ -128,6 +128,7 @@ pub struct MatchView {
     pub bodies: Vec<BodyView>,
     body_materials: Vec<(sim::BodyId, MatId)>,
     adornments: Vec<sim::view::BodyAdornments>,
+    lines: Vec<sim::view::LineFlash>,
     // Replace on each sync, including rollback, reconnect and replay seeks.
     fuses: Vec<(sim::Px, u16, u16)>,
     phenomena: Vec<sim::view::Phenomenon>,
@@ -172,6 +173,8 @@ impl MatchView {
         self.body_materials.extend(sim.body_materials());
         self.adornments.clear();
         self.adornments.extend(sim.body_adornments());
+        self.lines.clear();
+        self.lines.extend(sim.recent_lines());
         self.fuses.clear();
         self.fuses.extend(sim.pending_fuses());
         self.phenomena.clear();
@@ -220,6 +223,8 @@ impl MatchView {
         self.body_materials.extend(sim.body_materials());
         self.adornments.clear();
         self.adornments.extend(sim.body_adornments());
+        self.lines.clear();
+        self.lines.extend(sim.recent_lines());
         self.fuses.clear();
         self.fuses.extend(sim.pending_fuses());
         self.phenomena.clear();
@@ -307,6 +312,14 @@ impl WorldSource {
                 .binary_search_by_key(&id.0, |tip| tip.id)
                 .ok()
                 .map(|i| m.adornments[i]),
+            Self::Synthetic { .. } => None,
+        }
+    }
+
+    pub fn line_flash(&self, id: sim::BodyId) -> Option<sim::view::LineFlash> {
+        match self {
+            Self::Sim { sim, .. } => sim.recent_lines().find(|l| l.body == id),
+            Self::Match(m) => m.lines.iter().copied().find(|l| l.body == id),
             Self::Synthetic { .. } => None,
         }
     }

@@ -35,7 +35,10 @@ use gas::GasField;
 pub use gas::{GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot};
 pub use live::LIVE_CELL_BUDGET;
 pub use respawn::RespawnSpot;
-pub use spell::{brush_spec, opening_shot, power_values, spell_blast_radius, spell_shot_counts};
+pub(crate) use spell::enhancement_grows;
+pub use spell::{
+    brush_spec, emitter_stats, opening_shot, power_values, spell_blast_radius, spell_shot_counts,
+};
 pub use stroke::{PlannedStroke, plan_stroke};
 
 use actors::{Artificer, NO_SEAT};
@@ -79,6 +82,9 @@ pub struct Sim {
     flood: Vec<(u16, u16)>,
     /// Continuous activity of the last tick. Not state.
     stats: TickStats,
+    /// Recent Line styles keyed by the matching BodySpawned event. Like
+    /// render_dirty this is bounded presentation scratch, outside State.
+    line_flashes: VecDeque<(u32, crate::view::LineFlash)>,
     /// Tick-local work budget shared by all trigger chains.
     emissions_left: u16,
     /// Optional non-state phase profiler clock (nanoseconds from the harness).
@@ -488,6 +494,7 @@ impl Sim {
             scan: None,
             flood: Vec::new(),
             stats: TickStats::default(),
+            line_flashes: VecDeque::new(),
             emissions_left: 256,
             #[cfg(feature = "profile")]
             prof_clock: None,
@@ -634,6 +641,15 @@ impl Sim {
         out: &mut Vec<SimEvent>,
     ) -> Result<ArtificerId, RejectReason> {
         self.add_seat_impl(seat, start, at, out)
+    }
+
+    /// A late peer must not substitute its own recipes into a snapshot.
+    /// Restore already validated book structure and checked module indices.
+    pub fn workshop_books_only(&self) -> bool {
+        self.state
+            .books
+            .iter()
+            .all(|b| crate::workshop_book(&self.tables, b))
     }
 
     /// `xxh3_64` over chunk hashes (row-major), then the serialised non-grid state, then the
@@ -798,9 +814,17 @@ impl Sim {
             .books
             .get(usize::from(seat.0))
             .and_then(|book| book.slot(slot))
-            .is_some_and(|(spell, _)| {
-                crate::is_ultimate(crate::spell_weight(&self.tables, &spell.0))
-            })
+            .is_some_and(|(spell, _)| crate::legacy_ultimate(&self.tables, &spell.0))
+    }
+
+    /// Keep a short history for frames that span multiple simulation ticks.
+    /// No event is replayed here. A flash only draws on a matching body ID.
+    pub fn recent_lines(&self) -> impl Iterator<Item = crate::view::LineFlash> + '_ {
+        self.line_flashes
+            .iter()
+            .rev()
+            .take_while(|(tick, _)| self.state.tick.wrapping_sub(*tick) <= 16)
+            .map(|(_, line)| *line)
     }
 
     /// Renderer-only material bindings, in the same ascending id order as bodies().

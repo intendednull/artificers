@@ -28,7 +28,15 @@
 
 use std::sync::Arc;
 
-use crate::{MatId, Sim, SimEvent, Tables, TickInput};
+use crate::{MatId, ModuleRef, Sim, SimEvent, Tables, TickInput};
+
+/// Compare complete cast trees without exposing the simulation's private
+/// node format. Invalid recipes do not count as equivalent. Cooldown is a
+/// property of the book, so callers check it separately from the cast.
+pub fn same_cast(t: &Tables, left: &[ModuleRef], right: &[ModuleRef]) -> Option<bool> {
+    let nodes = |rail| super::spell::compile(t, rail, crate::spellbook::high_damage_cap(t, rail));
+    Some(nodes(left)? == nodes(right)?)
+}
 
 /// A fixture failure, with the 1-based source line it concerns (0 = the whole file).
 #[derive(Clone, Debug, PartialEq, Eq)]

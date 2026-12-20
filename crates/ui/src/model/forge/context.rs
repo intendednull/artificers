@@ -65,7 +65,9 @@ impl Context<'_> {
             {
                 return None;
             }
-            if let Some(mat) = self.material(owner, "create_terrain") {
+            if let Some(mat) = self.material(owner, "create_terrain")
+                && Some(mat) != base
+            {
                 return Some(mat);
             }
             if !self.has(owner, "trail") && element.is_some() {
@@ -205,9 +207,17 @@ impl Context<'_> {
                 "This Brush changes existing terrain. Remove its terrain effect to paint.",
             );
         }
+        if emitter == "brush" && key == "element" && has("trail") && element == Some("Fire") {
+            return Some("Trail already paints a fiery edge. Choose another Element to change it.");
+        }
         if emitter == "brush"
             && key == "element"
             && self.has(owner, "create_terrain")
+            && self.material(owner, "create_terrain")
+                != self.rail[owner]
+                    .material
+                    .and_then(|id| self.t.mat(id))
+                    .map(|m| m.name.as_str())
             && !has("trail")
             && !matches!(element, Some("Ice" | "Electricity"))
         {
@@ -305,6 +315,10 @@ impl Context<'_> {
         Some(self.conflict(owner, key, Some(i)).unwrap_or(match key {
             "cooldown_up" => "This spell already recovers every turn.",
             "duration_up" => "Duration has reached ten turns.",
+            "range_up" => "Range has reached this emission’s limit.",
+            "size_up" => "Size has reached this emission’s limit.",
+            "force_up" => "Gravity Well has reached maximum force.",
+            "create_terrain" => "This Brush already paints that material.",
             "phase_step" => "Phase Step has reached 128 px.",
             "element" => "The emitter already uses this material.",
             _ => "This combination has no additional effect.",

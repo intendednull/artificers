@@ -141,8 +141,8 @@ pub fn spellbook_code(book: &Spellbook) -> String {
 }
 
 /// Decodes a `arb2.<hex>` spellbook share code (whitespace ignored, hex and prefix
-/// case-insensitive) and validates it against `tables`. Any `bsb<digits>.` prefix is refused with
-/// [`SpellbookCodeError::OldFormat`].
+/// case-insensitive) into a playable workshop book. Unsupported legacy
+/// recipes and `bsb<digits>.` codes return [`SpellbookCodeError::OldFormat`].
 pub fn decode_spellbook_code(code: &str, tables: &Tables) -> Result<Spellbook, SpellbookCodeError> {
     if code.len() > SPELLBOOK_CODE_MAX {
         return Err(SpellbookCodeError::Malformed);
@@ -158,7 +158,9 @@ pub fn decode_spellbook_code(code: &str, tables: &Tables) -> Result<Spellbook, S
         return Err(SpellbookCodeError::Malformed);
     }
     let bytes = decode_hex(hex).ok_or(SpellbookCodeError::Malformed)?;
-    spellbook_from_bytes(&bytes, tables)
+    let mut book = spellbook_from_bytes(&bytes, tables)?;
+    crate::upgrade_workshop_book(tables, &mut book).map_err(|_| SpellbookCodeError::OldFormat)?;
+    Ok(book)
 }
 
 fn is_old_spellbook_prefix(prefix: &str) -> bool {

@@ -202,8 +202,9 @@ impl UiModel {
     fn spell_tooltip(&self, spell: &sim::SpellRef, name: &str, cd: u8) -> crate::Tooltip {
         let tables = &self.cat.tables;
         let pts = sim::spell_weight(tables, &spell.0);
-        let is_ult = sim::is_ultimate(pts);
+        let is_ult = sim::legacy_ultimate(tables, &spell.0);
         let targets = sim::rune_targets(tables, &spell.0);
+        let activity = sim::rune_activity(tables, &spell.0);
         let mut active = 0;
         let mut single = None;
         let mut kws: Vec<String> = Vec::new();
@@ -215,8 +216,8 @@ impl UiModel {
         if is_ult {
             push_kw("Ultimate");
         }
-        for (r, target) in spell.0.iter().zip(targets) {
-            if target.is_none() {
+        for (r, applies) in spell.0.iter().zip(activity) {
+            if !applies {
                 continue;
             }
             let Some(m) = tables.modules.get(usize::from(r.module)) else {

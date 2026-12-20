@@ -919,7 +919,7 @@ fn loadout(
         let castable = costs.is_some() && shot.is_some() && cd == 0;
         spells.push(SpellObs {
             slot: (i + 1) as u8, // 1..=7
-            ult: sim::is_ultimate(weight),
+            ult: sim::legacy_ultimate(t, &w.0),
             delivery: shot
                 .and_then(|s| t.modules.get(usize::from(s.module)))
                 .map_or("none".into(), |m| m.id.clone()),

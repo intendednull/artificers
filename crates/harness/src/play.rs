@@ -95,8 +95,10 @@ pub fn content() -> Result<(Arc<sim::Tables>, Vec<Spellbook>), String> {
             let set =
                 content::load(&content::builtin::files()).map_err(|e| format!("content: {e:?}"))?;
             let tables = content::compile(&set).map_err(|e| format!("content: {e:?}"))?;
-            let books =
-                content::spellbooks(&set, &tables).map_err(|e| format!("spellbooks: {e:?}"))?;
+            let books = content::starter::books(&tables)?
+                .into_iter()
+                .map(|(b, _)| b)
+                .collect();
             Ok((Arc::new(tables), books))
         })
         .clone()

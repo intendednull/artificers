@@ -153,14 +153,16 @@
          stats: (damage: 14, speed: 8.5, gravity_pct: 90, wind_pct: 65, range: 64, width: 8)),
   Module(id: "line", kind: Delivery(Drill), pts: 3,
          stats: (damage: 12, range: 105, width: 8, power: 130)),
+  // The smallest direct hit that gains a whole point per +20% Power level.
+  // Untyped and cold plumes still suppress the direct hit entirely.
   Module(id: "gas", kind: Delivery(Brush), pts: 3,
-         stats: (damage: 4, range: 116, width: 22, cells: 180)),
+         stats: (damage: 5, range: 116, width: 22, cells: 180)),
   Module(id: "brush", kind: Delivery(Paint), pts: 3,
          param: Material([Stone, Dirt, Wood, Ice, Crystal, BouncyShroom, Sand, Snow, Gunpowder, Brimstone, Water, Oil, Slime, Acid, Lava]),
          stats: (speed: 12.0, cells: 180, range: 110, width: 5)),
   Module(id: "liquid", kind: Delivery(Brush), pts: 3,
          param: Material([Water, Oil, Acid, Lava, Slime, HexOoze, ArcaneFlux]),
-         stats: (damage: 4, range: 110, width: 4, cells: 440)),
+         stats: (damage: 5, range: 110, width: 4, cells: 440)),
   Module(id: "dig", kind: Modifier, pts: 3),
   Module(id: "create_terrain", kind: Modifier, pts: 6,
          param: Material([Stone, Dirt, Wood, Ice, Crystal, BouncyShroom, Sand, Snow, Gunpowder, Brimstone, Water, Oil, Slime, Acid, Lava])),

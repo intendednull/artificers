@@ -490,6 +490,7 @@ fn candidates(
 
     let mut ready_easy: Vec<(u8, ShotParams)> = Vec::new();
     let mut ready_tactical: Vec<SpellProfile> = Vec::new();
+    let mut ready_recipes = Vec::new();
     for slot in 0..max_slots.min(sim::SLOTS as u8) {
         if check_cast(sim, info, me.id, slot).is_err() {
             continue;
@@ -497,6 +498,12 @@ fn candidates(
         let Some((spell, _)) = book.slot(slot) else {
             continue;
         };
+        // Only the first ready copy needs a trajectory search. A second
+        // shortcut is still eligible when the first is cooling down.
+        if ready_recipes.contains(&spell) {
+            continue;
+        }
+        ready_recipes.push(spell);
         if let Some(ref ti) = intel {
             if let Some(prof) = SpellProfile::of_spell(sim.tables(), &ti.roles, slot, &spell.0) {
                 // Tactical handles `DeliveryKind::Paint` with dedicated freehand `CastStroke`
@@ -2252,7 +2259,11 @@ mod tests {
 
         let set = content::load(&content::builtin::files()).expect("content");
         let tables = Arc::new(content::compile(&set).expect("compile"));
-        let books = content::spellbooks(&set, &tables).expect("books");
+        let books: Vec<_> = content::starter::books(&tables)
+            .expect("books")
+            .into_iter()
+            .map(|(b, _)| b)
+            .collect();
         let levels = content::builtin::levels().expect("levels");
 
         let round2_sim = |level: &content::LevelData, book: &sim::Spellbook, seed: u64| {
@@ -2271,6 +2282,10 @@ mod tests {
             let (start, blobs) =
                 content::local_start(seed, sim::MatchConfig::duel(), level, &seats).expect("start");
             let init = content::resolve(&start, &blobs, &tables).expect("resolve");
+            assert_eq!(
+                init.seats[0].spellbook, *book,
+                "benchmark used the fallback book"
+            );
             let mut sim = Sim::new(tables.clone(), &init).expect("sim");
             let info = MatchInfo::from_init(&init);
             let mut ev = Vec::new();

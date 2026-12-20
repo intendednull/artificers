@@ -89,7 +89,7 @@ fn payload(level: BlobHash, raw: &[u8]) -> Result<Vec<u8>, SnapshotError> {
 /// level pin inside the compressed stream.
 pub fn encode_open(sim: &Sim, level: BlobHash) -> Result<Vec<u8>, SnapshotError> {
     let (w, h) = sim.size();
-    if !sim.is_open_sandbox() || !crate::fits_open_session(w, h) {
+    if !sim.is_open_sandbox() || !crate::fits_open_session(w, h) || !sim.workshop_books_only() {
         return Err(SnapshotError::WrongWorld);
     }
     compress(&payload(level, &sim.snapshot())?, MAX_COMPRESSED_BYTES)
@@ -114,7 +114,7 @@ pub fn restore_open(
         return Err(SnapshotError::WrongWorld);
     }
     let world = Sim::restore(tables, raw).map_err(SnapshotError::Restore)?;
-    if !world.is_open_sandbox() || world.size() != expected_size {
+    if !world.is_open_sandbox() || world.size() != expected_size || !world.workshop_books_only() {
         return Err(SnapshotError::WrongWorld);
     }
     Ok(world)
@@ -145,6 +145,27 @@ mod tests {
                 tombstone: TombstoneMask::SOLID,
             }],
         }
+    }
+
+    #[test]
+    fn open_snapshots_refuse_retired_recipes_on_encode_and_restore() {
+        let set = crate::load(&crate::builtin::files()).unwrap();
+        let t = Arc::new(crate::compile(&set).unwrap());
+        let mut start = init(&t, MAP_SIZE_SMALL);
+        start.seats[0].spellbook = crate::spellbooks(&set, &t).unwrap().remove(0);
+        let sim = Sim::new_open_sandbox(t.clone(), &start).unwrap();
+        assert!(!sim.workshop_books_only());
+        assert_eq!(encode_open(&sim, LEVEL), Err(SnapshotError::WrongWorld));
+        // Emulate a donor that sent a structurally valid historical book.
+        let bytes = compress(
+            &payload(LEVEL, &sim.snapshot()).unwrap(),
+            MAX_COMPRESSED_BYTES,
+        )
+        .unwrap();
+        assert!(matches!(
+            restore_open(t, &bytes, LEVEL, MAP_SIZE_SMALL),
+            Err(SnapshotError::WrongWorld)
+        ));
     }
 
     #[test]

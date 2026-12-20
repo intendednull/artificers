@@ -420,6 +420,50 @@ fn live1_cooldowns_global_recovery_and_openings() {
 }
 
 #[test]
+fn workshop_spells_open_ready_on_every_key_and_recover_after_casting() {
+    let t = tables();
+    let mut book = t.default_spellbook.clone();
+    let big = content::starter::recipe(&t, 0, "ball explosive size_up power_up force_up").unwrap();
+    book.spells.fill(big.clone());
+    book.ultimates.fill(big);
+    assert_eq!(
+        validate_spellbook(&t, &book).unwrap().map(|c| c.pts),
+        [11; 7]
+    );
+    let mut init = MatchInit::duel(42, &t);
+    init.seats[0].spellbook = book;
+    let duel = Sim::new(t.clone(), &init).unwrap();
+    assert_eq!(duel.artificers()[0].cooldowns, [0; 7]);
+    init.config.mode = MatchMode::Live;
+    for slot in 0..7 {
+        assert!(!duel.ultimate_at(SeatId(0), slot));
+        let mut live = Sim::new(t.clone(), &init).unwrap();
+        let timers = |s: &Sim| s.live_cooldowns(ArtificerId(0)).unwrap().0;
+        assert_eq!(timers(&live), [0; 7]);
+        let mut events = vec![];
+        live.tick_multi(
+            &[
+                TickInput {
+                    aim: UP_RIGHT,
+                    act: Some(Act::Cast { slot, power: 100 }),
+                    ..Default::default()
+                },
+                TickInput::default(),
+            ],
+            &mut events,
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, SimEvent::Cast { slot: i, .. } if *i == slot))
+        );
+        let mut expected = [0; 7];
+        expected[usize::from(slot)] = 1199;
+        assert_eq!(timers(&live), expected);
+    }
+}
+
+#[test]
 fn heavy_books_open_the_leftmost_lightest_spell_in_duel_and_live() {
     let t = tables();
     let mut book = t.default_spellbook.clone();
@@ -1080,6 +1124,8 @@ fn lab1_stroke_timers_and_respawn_follow_weight_across_storage_arrays() {
     let t = tables();
     let mut book = t.default_spellbook.clone();
     book.spells[0] = spell(&t, &[("world_brush", Some("Metal"))]);
+    // Same recovery as the archived spell, with no tier-specific respawn lock.
+    book.spells[1] = content::starter::recipe(&t, 1, "brush:Ice size_up size_up size_up").unwrap();
     book.ultimates[1] = spell(&t, &[("runic_painter", Some("Stone"))]);
     let mut init = MatchInit::duel(19, &t);
     init.config.mode = MatchMode::Sandbox;
@@ -1090,7 +1136,7 @@ fn lab1_stroke_timers_and_respawn_follow_weight_across_storage_arrays() {
     }
 
     // Paint away from the hole so the caster falls through it before either timer expires.
-    for (slot, ticks) in [(0, 900), (6, 72)] {
+    for (slot, ticks) in [(0, 900), (1, 900), (6, 72)] {
         let mut sim = Sim::new(t.clone(), &init).unwrap();
         let mut ev = Vec::new();
         let cast = TickInput {
@@ -2964,7 +3010,7 @@ fn live1_lab1_inv2_determinism_trail() {
 
     let a = run_all();
     let b = run_all();
-    assert_eq!(SIM_VERSION, 27);
+    assert_eq!(SIM_VERSION, 28);
     assert_eq!(a, b, "INV-1: repeat runs must match");
     let line: Vec<String> = a.iter().map(|(k, h)| format!("{k}={h:016x}")).collect();
     eprintln!("INV2_TRAIL: sim_version={SIM_VERSION} {}", line.join(" "));

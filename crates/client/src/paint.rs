@@ -80,7 +80,7 @@ pub fn paint_slot_spec(tables: &Tables, book: &Spellbook, slot: u8) -> Option<Pa
         ink,
         brush_radius,
         mat,
-        ultimate: sim::is_ultimate(sim::spell_weight(tables, &spell.0)),
+        ultimate: sim::legacy_ultimate(tables, &spell.0),
     })
 }
 

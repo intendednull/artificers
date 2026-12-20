@@ -233,8 +233,13 @@ fn every_shipped_spellbook_validates_with_cd_costs() {
     }
     assert_eq!(t.default_spellbook.name, "Ignis");
     assert_eq!(
-        &t.default_spellbook,
-        books.iter().find(|b| b.name == "Ignis").unwrap()
+        t.default_spellbook,
+        crate::starter::books(&t)
+            .unwrap()
+            .into_iter()
+            .find(|(b, _)| b.name == "Ignis")
+            .unwrap()
+            .0
     );
 }
 

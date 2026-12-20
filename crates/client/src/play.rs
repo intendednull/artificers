@@ -666,7 +666,7 @@ impl proto::LockstepSim for RoomSim {
         at: Option<(u16, u16)>,
         out: &mut Vec<SimEvent>,
     ) -> bool {
-        self.world.add_seat(seat, start, at, out).is_ok()
+        proto::LockstepSim::add_seat(&mut self.world, seat, start, at, out)
     }
 }
 

@@ -1,5 +1,5 @@
-//! Convert old workshop recipes only at editor boundaries. Replays, profiles,
-//! and the raw share codecs continue to use the original module addresses.
+//! Convert retired recipes when importing share codes or editing old saves.
+//! Raw storage bytes keep the original module addresses.
 use sim::tables::ModuleKind;
 use sim::{MatId, ModuleRef, Spellbook, Tables, workshop_rune};
 
@@ -19,7 +19,7 @@ pub fn upgrade_workshop_book(
     book: &mut Spellbook,
 ) -> Result<bool, WorkshopUpgradeError> {
     sim::validate_spellbook(t, book).map_err(|_| Invalid)?;
-    if !t.modules.iter().any(|m| m.id == "ball") {
+    if sim::workshop_book(t, book) {
         return Ok(false);
     }
     let current = |r: &ModuleRef| {
@@ -71,10 +71,10 @@ pub fn upgrade_workshop_book(
         }
         spell.0 = next;
     }
-    if candidate == *book {
-        return Ok(false);
-    }
     sim::validate_spellbook(t, &candidate).map_err(|_| Invalid)?;
+    if !sim::workshop_book(t, &candidate) {
+        return Err(Unsupported);
+    }
     *book = candidate;
     Ok(true)
 }
@@ -251,10 +251,19 @@ mod tests {
         ] {
             let old = book(t, old);
             let code = crate::spellbook_code(&old);
+            assert_eq!(
+                crate::spellbook_from_bytes(&crate::spellbook_bytes(&old), t),
+                Ok(old)
+            );
             let mut upgraded = crate::decode_spellbook_code(&code, t).unwrap();
-            assert_eq!(upgraded, old);
-            assert_eq!(upgrade_workshop_book(t, &mut upgraded), Ok(true));
             assert_eq!(upgraded, book(t, new));
+            assert_eq!(
+                crate::decode_spellbook_doc_code(&code, t).unwrap().book,
+                upgraded
+            );
+            let (report, converted) = crate::import_spellbook_doc_code(&code, t).unwrap();
+            assert!(converted);
+            assert_eq!(report.doc.book, upgraded);
             assert_eq!(upgrade_workshop_book(t, &mut upgraded), Ok(false));
         }
     }
@@ -287,6 +296,10 @@ mod tests {
                 b.ultimates[1].0[0].module = u8::MAX;
             }
             let original = b.clone();
+            let code = crate::spellbook_code(&b);
+            assert!(crate::decode_spellbook_code(&code, t).is_err());
+            assert!(crate::decode_spellbook_doc_code(&code, t).is_err());
+            assert!(crate::decode_spellbook_doc_code_lenient(&code, t).is_err());
             assert!(upgrade_workshop_book(t, &mut b).is_err());
             assert_eq!(b, original);
         }

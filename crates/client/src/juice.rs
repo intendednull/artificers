@@ -1317,12 +1317,17 @@ fn events(
         }
     }
     for (_, tick) in &clock.frame_ticks {
-        j.sweeps.observe(tick, &data.tables, |id, slot| {
-            actors
-                .book_for(wiz(id)?, &data.tables.default_spellbook)
-                .slot(slot)
-                .map(|(spell, _)| spell)
-        });
+        j.sweeps.observe(
+            tick,
+            &data.tables,
+            |id| source.line_flash(id),
+            |id, slot| {
+                actors
+                    .book_for(wiz(id)?, &data.tables.default_spellbook)
+                    .slot(slot)
+                    .map(|(spell, _)| spell)
+            },
+        );
     }
     let slow_mo_enabled = fx.hitstop && !fx.reduced_flash;
     for e in &clock.frame_events {

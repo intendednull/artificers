@@ -133,94 +133,48 @@ fn ca_bench_sim(w: u16, h: u16, seed: u64, scene: arena::Scene) -> Result<Sim, S
     Sim::new(tables, &init).map_err(|e| format!("Sim::new: {e:?}"))
 }
 
-/// Crafted six-seat spellbooks covering every shipped module at least once and all six swift
-/// utilities: standard slots cycle standard deliveries/modifiers/triggers, Ultimate slots cycle
-/// all ultimate-only modules plus trigger+delivery pairs.
+/// Five real workshop books and a sixth exercising every remaining variant.
+/// Load the same recipes as the browser, including stencils and suffix ownership.
 fn runes_books(tables: &Tables) -> Result<Vec<sim::Spellbook>, String> {
-    use sim::tables::ModuleKind;
-    let mref = |idx: usize, n: usize| -> sim::ModuleRef {
-        let m = &tables.modules[idx];
-        let material = if m.materials.is_empty() {
-            None
-        } else {
-            Some(m.materials[n % m.materials.len()])
-        };
-        sim::ModuleRef {
-            module: idx as u8,
-            material,
-        }
-    };
-    let (mut sd, mut sm, mut st) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut ud, mut um) = (Vec::new(), Vec::new());
-    for (i, m) in tables.modules.iter().enumerate() {
-        if m.id == "stamp_row" {
-            continue;
-        }
-        match (m.ultimate_only, m.kind) {
-            (false, ModuleKind::Delivery(_)) => sd.push(i),
-            (false, ModuleKind::Modifier) => sm.push(i),
-            (false, ModuleKind::Trigger(_)) => st.push(i),
-            (true, ModuleKind::Delivery(_)) => ud.push(i),
-            (true, ModuleKind::Modifier) => um.push(i),
-            (true, ModuleKind::Trigger(_)) => {}
+    let mut books: Vec<_> = content::starter::books(tables)?
+        .into_iter()
+        .map(|(b, _)| b)
+        .collect();
+    let mut extra = tables.default_spellbook.clone();
+    extra.name = "Runes".into();
+    for (slot, recipe) in [
+        "ball straight power_up cooldown_up",
+        "ball homing_drift phase_step explosive",
+        "ball boomerang shed_echo element:Oil",
+        "ball cluster_nova bounce",
+        "ball lob airburst liquid:Lava",
+        "line timed_fuse gas element:Slime",
+        "ball starburst_ring element:Snow",
+    ]
+    .iter()
+    .enumerate()
+    {
+        *extra.slot_mut(slot as u8).ok_or("missing shortcut")?.0 =
+            content::starter::recipe(tables, slot, recipe)?;
+    }
+    books.push(extra);
+    if books.len() != 6 || tables.utilities.is_empty() {
+        return Err("expected six complete benchmark books".into());
+    }
+    let mut seen = vec![false; tables.modules.len()];
+    for (seat, book) in books.iter_mut().enumerate() {
+        book.swift = sim::UtilityId((seat % tables.utilities.len()) as u8);
+        sim::validate_spellbook(tables, book).map_err(|e| format!("{}: {e:?}", book.name))?;
+        for spell in book.spells.iter().chain(&book.ultimates) {
+            for (r, active) in spell.0.iter().zip(sim::rune_activity(tables, &spell.0)) {
+                seen[usize::from(r.module)] |= active;
+            }
         }
     }
-    if sd.is_empty() || ud.is_empty() {
-        return Err("content has no standard or ultimate delivery module".into());
-    }
-    let mut std_spells = Vec::with_capacity(30);
-    for i in 0..30usize {
-        let mut mods = Vec::new();
-        if !sm.is_empty() {
-            mods.push(mref(sm[i % sm.len()], i));
+    for (m, active) in tables.modules.iter().zip(seen) {
+        if sim::workshop_rune(m) && !active {
+            return Err(format!("unexercised workshop choice: {}", m.id));
         }
-        mods.push(mref(sd[i % sd.len()], i));
-        if !st.is_empty() && i % 2 == 0 {
-            mods.push(mref(st[i % st.len()], i));
-            mods.push(mref(sd[(i + 1) % sd.len()], i + 1));
-        }
-        std_spells.push(sim::SpellRef(mods));
-    }
-    let mut ult_spells = Vec::with_capacity(12);
-    for i in 0..12usize {
-        let mut mods = Vec::new();
-        if !um.is_empty() {
-            mods.push(mref(um[i % um.len()], i));
-        }
-        mods.push(mref(ud[i % ud.len()], i));
-        if !st.is_empty() && i % 2 == 0 {
-            mods.push(mref(st[(i + 2) % st.len()], i + 2));
-            mods.push(mref(ud[(i + 1) % ud.len()], i + 1));
-        }
-        ult_spells.push(sim::SpellRef(mods));
-    }
-    let mut books = Vec::with_capacity(6);
-    for seat in 0..6usize {
-        let mut spells: [sim::SpellRef; sim::STANDARD_SLOTS] =
-            core::array::from_fn(|_| sim::SpellRef(Vec::new()));
-        let mut ultimates: [sim::SpellRef; sim::ULTIMATE_SLOTS] =
-            core::array::from_fn(|_| sim::SpellRef(Vec::new()));
-        for (slot, s) in spells.iter_mut().enumerate() {
-            *s = std_spells[(seat * 5 + slot) % std_spells.len()].clone();
-        }
-        for (slot, s) in ultimates.iter_mut().enumerate() {
-            *s = ult_spells[(seat * 2 + slot) % ult_spells.len()].clone();
-        }
-        let util = if tables.utilities.is_empty() {
-            0
-        } else {
-            (seat % tables.utilities.len()) as u8
-        };
-        let book = sim::Spellbook {
-            name: format!("Runes {}", seat + 1),
-            spells,
-            ultimates,
-            swift: sim::UtilityId(util),
-        };
-        if let Err(e) = sim::validate_spellbook(tables, &book) {
-            return Err(format!("crafted runes book {seat} invalid: {e:?}"));
-        }
-        books.push(book);
     }
     Ok(books)
 }
@@ -305,7 +259,7 @@ fn spell_bench_sim(w: u16, h: u16, seed: u64, scene: arena::Scene) -> Result<Sim
         None
     };
     let live = scene == arena::Scene::Live;
-    let seats: Vec<content::LocalSeat> = (0..6)
+    let mut seats: Vec<content::LocalSeat> = (0..6)
         .map(|i| content::LocalSeat {
             team: sim::TeamId(if live { 0 } else { (i % 2) as u8 }),
             spellbook: match &custom {
@@ -315,6 +269,20 @@ fn spell_bench_sim(w: u16, h: u16, seed: u64, scene: arena::Scene) -> Result<Sim
             skin: None,
         })
         .collect();
+    if scene == arena::Scene::Paint {
+        // Geoclast's sixth shortcut is now Fault Seeds. Exercise a second
+        // real brush across the wire-array boundary in the stroke benchmark.
+        for seat in &mut seats {
+            seat.spellbook.ultimates[0] =
+                content::starter::recipe(&tables, 5, "brush:Ice size_up size_up range_up")?;
+        }
+    }
+    if seats
+        .iter()
+        .any(|s| sim::match_book(&tables, &s.spellbook) != &s.spellbook)
+    {
+        return Err("invalid benchmark spellbook would fall back to the default".into());
+    }
     let config = sim::MatchConfig {
         mode: if live {
             sim::MatchMode::Live
@@ -352,18 +320,13 @@ fn bench_inputs(
     inputs.resize(6, TickInput::default());
     match scene {
         arena::Scene::Spells => {
-            // Normal live cooldowns: each seat tries to cast every 36 ticks (staggered), cycling
-            // the five standard slots and firing an Ultimate periodically.
+            // Normal live cooldowns. Try every shortcut on each seat.
             for s in 0..6u32 {
                 if !(tick + s * 6).is_multiple_of(36) {
                     continue;
                 }
                 let r = sim::rng::rng(seed ^ 0x0053_5045_4C4C, tick, s as u16, 0, 7);
-                let slot = if (tick / 360 + s).is_multiple_of(4) && (tick + s).is_multiple_of(3) {
-                    5 + (s as u8 % 2)
-                } else {
-                    ((tick / 36 + s) % 5) as u8
-                };
+                let slot = ((tick / 36 + s) % sim::SLOTS as u32) as u8;
                 inputs[s as usize] = TickInput {
                     buttons: 0,
                     aim: ((r >> 12) % 28_000 + 2_000) as u16,
@@ -381,7 +344,7 @@ fn bench_inputs(
                     input.act = Some(Act::Sandbox(sim::SandboxOp::NoCooldowns(true)));
                 }
             } else {
-                // One seat casts per tick, cycling all seven slots including both Ultimates.
+                // One seat casts per tick, cycling all seven shortcuts.
                 let s = (tick as usize) % 6;
                 let r = sim::rng::rng(seed ^ 0x564F_4C4C_4559, tick, s as u16, 0, 8);
                 let slot = ((tick / 6 + s as u32) % sim::SLOTS as u32) as u8;
@@ -943,11 +906,9 @@ mod tests {
         let mut init = sim::MatchInit::duel(7, &tables);
         init.config.mode = sim::MatchMode::Sandbox;
         init.seats.truncate(1);
-        init.seats[0].spellbook = content::spellbooks(&set, &tables)
-            .unwrap()
-            .into_iter()
-            .find(|b| b.name == "Zephyr")
-            .unwrap();
+        init.seats[0].spellbook.spells[0] =
+            content::starter::recipe(&tables, 0, "gas element:Oil timed_fuse gas element:Fire")
+                .unwrap();
         init.level = sim::Level::flat(1024, 576);
         init.level.spawns = vec![(256, 440)];
         let mut live = sim::Sim::new(tables.clone(), &init).unwrap();

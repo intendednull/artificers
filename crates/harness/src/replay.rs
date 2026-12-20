@@ -46,8 +46,7 @@ pub struct Recipe {
 /// Plays `recipe` with the scripted bot and returns the replay file's JSON.
 pub fn record(recipe: &Recipe) -> Result<Value, String> {
     let t = shipped_tables()?;
-    let set = content::load(&content::builtin::files()).map_err(|e| format!("{e:?}"))?;
-    let books = content::spellbooks(&set, &t).map_err(|e| format!("{e:?}"))?;
+    let books = content::starter::books(&t)?;
     let levels = content::builtin::levels().map_err(|e| format!("{e:?}"))?;
     let (_, level) = levels
         .iter()
@@ -57,11 +56,11 @@ pub fn record(recipe: &Recipe) -> Result<Value, String> {
     for (i, name) in recipe.books.iter().enumerate() {
         let b = books
             .iter()
-            .find(|b| &b.name == name)
+            .find(|(b, _)| &b.name == name)
             .ok_or_else(|| format!("no spellbook {name}"))?;
         seats.push(content::LocalSeat {
             team: TeamId(u8::try_from(i).map_err(|_| "too many seats")?),
-            spellbook: b.clone(),
+            spellbook: b.0.clone(),
             skin: None,
         });
     }

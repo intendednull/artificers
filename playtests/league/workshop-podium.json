@@ -1,0 +1,113 @@
+[
+  {
+    "name": "Undertow",
+    "model": "GPT-6",
+    "provider": "OpenAI",
+    "entrant": "taxonomy",
+    "round": 3,
+    "near": 104,
+    "close": [
+      2,
+      4,
+      5,
+      3,
+      7,
+      6,
+      1
+    ],
+    "far": [
+      1,
+      2,
+      4,
+      5,
+      3,
+      6,
+      7
+    ],
+    "lift": 2,
+    "power": 100,
+    "spells": [
+      "line dig element:Electricity power_up force_up size_up power_up force_up size_up phase_step phase_step range_up range_up range_up range_up range_up range_up range_up range_up range_up cooldown_up cooldown_up cooldown_up line dig power_up force_up size_up power_up force_up size_up phase_step phase_step range_up range_up range_up range_up range_up range_up range_up range_up range_up",
+      "ball straight",
+      "liquid:Acid",
+      "gas",
+      "line",
+      "ball",
+      "brush:Ice"
+    ]
+  },
+  {
+    "name": "Fault Lantern",
+    "model": "GPT-6",
+    "provider": "OpenAI",
+    "entrant": "drill",
+    "round": 3,
+    "near": 115,
+    "close": [
+      1,
+      2,
+      4,
+      6,
+      3,
+      5,
+      7
+    ],
+    "far": [
+      1,
+      2,
+      3,
+      5,
+      7,
+      4,
+      6
+    ],
+    "lift": 2,
+    "power": 100,
+    "spells": [
+      "line dig element:Electricity range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up power_up force_up size_up power_up force_up size_up power_up cooldown_up cooldown_up cooldown_up",
+      "line dig element:Electricity range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up power_up force_up",
+      "ball straight explosive range_up",
+      "gas element:Electricity",
+      "ball straight",
+      "liquid:Lava",
+      "ball"
+    ]
+  },
+  {
+    "name": "Rift Tide",
+    "model": "GPT-6",
+    "provider": "OpenAI",
+    "entrant": "gas",
+    "round": 3,
+    "near": 110,
+    "close": [
+      1,
+      4,
+      3,
+      6,
+      2,
+      7,
+      5
+    ],
+    "far": [
+      1,
+      7,
+      2,
+      3,
+      5,
+      4,
+      6
+    ],
+    "lift": 1,
+    "power": 100,
+    "spells": [
+      "line dig element:Electricity power_up force_up size_up power_up force_up size_up power_up force_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up cooldown_up cooldown_up cooldown_up cooldown_up",
+      "ball straight explosive",
+      "ball homing_drift explosive",
+      "gas element:Electricity",
+      "line dig",
+      "liquid:Lava",
+      "ball straight black_hole range_up range_up"
+    ]
+  }
+]

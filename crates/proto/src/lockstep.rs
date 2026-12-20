@@ -117,6 +117,8 @@ impl LockstepSim for sim::Sim {
         at: Option<(u16, u16)>,
         out: &mut Vec<SimEvent>,
     ) -> bool {
+        let mut start = start;
+        start.spellbook = sim::match_book(self.tables(), &start.spellbook).clone();
         sim::Sim::add_seat(self, seat, start, at, out).is_ok()
     }
 }

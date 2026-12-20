@@ -1,5 +1,4 @@
-//! Show the real change in the same units as the preview wherever the
-//! opening shot supplies them. Later groups use their own base percentage.
+//! Show values from the selected emitter, including triggered payloads.
 use super::*;
 
 fn measurement(
@@ -15,29 +14,31 @@ fn measurement(
         );
     }
     let targets = sim::rune_targets(t, rail);
-    let count = rail::level(t, rail, &targets, owner, key);
+    let count = rail
+        .iter()
+        .zip(targets)
+        .zip(sim::rune_activity(t, rail))
+        .filter(|((r, target), active)| {
+            *active && *target == Some(owner as u8) && rail::id(t, r) == key
+        })
+        .count();
     let has = |id| rail::level(t, rail, &targets, owner, id) > 0;
     if key == "duration_up" {
         return ((1 + count).min(10), "turns");
     }
-    if targets.iter().flatten().min().copied() == Some(owner as u8)
-        && let Some((r, s, _, _)) = sim::opening_shot(t, rail)
-    {
-        let emitter = rail::id(t, &r);
+    if let Some(s) = sim::emitter_stats(t, rail, owner) {
+        let emitter = rail::id(t, &rail[owner]);
         let scale = 100 + 20 * count;
         match key {
-            "range_up" if emitter == "ball" && has("proximity") => {
-                return (usize::from(s.range), "px");
+            "range_up" if emitter == "ball" && !has("proximity") && !has("dig") => {
+                return (s.speed.max(0) as usize, "px/tick");
             }
-            "range_up" if emitter == "ball" && has("dig") => {
-                return (usize::from(s.range.min(260)), "px");
-            }
-            "range_up" if emitter != "ball" => return (usize::from(s.range), "px"),
+            "range_up" => return (usize::from(s.range), "px"),
             "size_up" if matches!(emitter, "line" | "ball") && has("create_terrain") => {
                 return ((32 * scale / 100).min(128), "px");
             }
             "size_up" if emitter == "ball" && has("dig") => {
-                return ((usize::from(s.width) * scale / 100).min(24), "px");
+                return (usize::from(s.width), "px");
             }
             "size_up" if emitter == "brush" => return (usize::from(s.width), "px radius"),
             "size_up" if matches!(emitter, "line" | "gas" | "liquid") => {
@@ -77,8 +78,11 @@ pub(super) fn stepper(v: &mut View, t: &sim::Tables, rail: &[ModuleRef], raw: us
         };
         let (after, _) = measurement(t, &trial, shifted, key);
         let next = sim::spell_points(t, &trial);
+        let capped = enabled && active && add && next == current;
         let change = if !enabled {
             "Rail full".to_owned()
+        } else if capped {
+            "At limit".to_owned()
         } else if !active {
             "Idle".to_owned()
         } else if key == "power_up"
@@ -89,6 +93,32 @@ pub(super) fn stepper(v: &mut View, t: &sim::Tables, rail: &[ModuleRef], raw: us
                 format!("{direct}/{blast} to {next_direct}/{next_blast}")
             } else {
                 format!("{direct} to {next_direct} direct")
+            }
+        } else if before == after && next != current && key == "range_up" {
+            // Ball speed can top out before its Pulse limit.
+            let pulses = |rs: &[ModuleRef], at| {
+                (3 + rail::level(t, rs, &sim::rune_targets(t, rs), at, "range_up")).min(8)
+            };
+            format!(
+                "{} to {} pulses",
+                pulses(rail, owner),
+                pulses(&trial, shifted)
+            )
+        } else if unit == "px/tick" {
+            let speed = |raw: usize| raw as f32 / sim::FX_ONE as f32;
+            format!("{:.1} to {:.1} {unit}", speed(before), speed(after))
+        } else if before == after && next != current && key == "size_up" {
+            // Fractional jet lanes can buy more liquid at the same visible
+            // width. A stamp and an explosion may also cap at different times.
+            let volume = |rs, at| sim::emitter_stats(t, rs, at).map_or(0, |s| s.cells);
+            let (a, b) = (volume(rail, owner), volume(&trial, shifted));
+            if a != b {
+                format!("{a} to {b} cells")
+            } else {
+                let scale = |rs: &[ModuleRef], at| {
+                    100 + 20 * rail::level(t, rs, &sim::rune_targets(t, rs), at, "size_up")
+                };
+                format!("{} to {} %", scale(rail, owner), scale(&trial, shifted))
             }
         } else {
             format!("{before} to {after} {unit}")
@@ -112,7 +142,7 @@ pub(super) fn stepper(v: &mut View, t: &sim::Tables, rail: &[ModuleRef], raw: us
         v.put(
             id,
             UiNode::new(Role::Button, label)
-                .on(enabled)
+                .on(enabled && !capped)
                 .val(&change)
                 .tip(format!(
                     "{} · {change}. Spell cost {}. {}",
@@ -221,6 +251,39 @@ mod tests {
                 .summary
                 .contains("direct / center blast")
         );
+    }
+
+    #[test]
+    fn a_triggered_emitter_previews_its_own_stats_and_stops_at_the_limit() {
+        let mut m = super::super::tests::workshop();
+        let up = ids::BTN_CRAFT_TUNE_UP.id();
+        let down = ids::BTN_CRAFT_TUNE_DOWN.id();
+        for key in ["ball", "on_impact", "line", "range_up"] {
+            tap(&mut m, key);
+        }
+        let view = m.view();
+        assert_eq!(view.nodes[&up].value.as_deref(), Some("126 to 147 px"));
+        assert_eq!(view.nodes[&down].value.as_deref(), Some("126 to 105 px"));
+
+        let mut m = super::super::tests::workshop();
+        tap(&mut m, "ball");
+        tap(&mut m, "range_up");
+        assert_eq!(
+            m.view().nodes[&down].value.as_deref(),
+            Some("10.2 to 8.5 px/tick")
+        );
+        for _ in 0..2 {
+            m.update(UiAction::Click(up.clone()));
+        }
+        let view = m.view();
+        assert!(!view.nodes[&up].enabled);
+        assert_eq!(view.nodes[&up].value.as_deref(), Some("At limit"));
+        assert_eq!(
+            view.nodes[&down].value.as_deref(),
+            Some("12.0 to 11.9 px/tick")
+        );
+        assert!(view.nodes[&down].enabled);
+        assert!(view.nodes[&down].label.contains("Refund 1 pt"));
     }
 
     #[test]

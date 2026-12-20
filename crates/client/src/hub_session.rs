@@ -109,7 +109,7 @@ struct Equipment {
 impl Equipment {
     fn prepare(loadout: HubLoadout, tables: &Tables) -> Result<Self, HubError> {
         let mut book = loadout.book;
-        if sim::validate_spellbook(tables, &book).is_err() {
+        if content::upgrade_workshop_book(tables, &mut book).is_err() {
             return Err(HubError::InvalidSpellbook);
         }
         // Room and snapshot limits count bytes, while the editor counts characters.
@@ -765,7 +765,8 @@ impl HubSession {
             let book = seat
                 .spellbook
                 .as_ref()
-                .filter(|book| occupied && sim::validate_spellbook(&self.tables, book).is_ok())
+                .filter(|_| occupied)
+                .map(|book| sim::match_book(&self.tables, book))
                 .unwrap_or(&self.tables.default_spellbook);
             let skin = seat
                 .skin

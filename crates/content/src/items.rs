@@ -676,7 +676,9 @@ pub fn decode_spellbook_doc_code(
     tables: &Tables,
 ) -> Result<SpellbookDoc, ItemCodecError> {
     let bytes = decode_spellbook_code_bytes(code)?;
-    decode_spellbook_doc(&bytes, tables)
+    let mut doc = decode_spellbook_doc(&bytes, tables)?;
+    crate::upgrade_workshop_book(tables, &mut doc.book).map_err(|_| ItemCodecError::OldCode)?;
+    Ok(doc)
 }
 
 /// Leniently decodes an `arb2.` or `arb3.` share code: keeps the validated spellbook and drops
@@ -686,8 +688,20 @@ pub fn decode_spellbook_doc_code_lenient(
     code: &str,
     tables: &Tables,
 ) -> Result<SpellbookImportReport, ItemCodecError> {
+    import_spellbook_doc_code(code, tables).map(|(report, _)| report)
+}
+
+/// As above, also signal when the workshop should tell the author to
+/// review converted recipes. Art belongs to the slot and stays attached.
+pub fn import_spellbook_doc_code(
+    code: &str,
+    tables: &Tables,
+) -> Result<(SpellbookImportReport, bool), ItemCodecError> {
     let bytes = decode_spellbook_code_bytes(code)?;
-    decode_spellbook_doc_lenient(&bytes, tables)
+    let mut report = decode_spellbook_doc_lenient(&bytes, tables)?;
+    let converted = crate::upgrade_workshop_book(tables, &mut report.doc.book)
+        .map_err(|_| ItemCodecError::OldCode)?;
+    Ok((report, converted))
 }
 
 // ------------------------------------------------------------------------- cosmetic match blob
@@ -1039,15 +1053,37 @@ const _: () = {
 mod tests {
     use super::*;
     use crate::pixel::{CURATED_PALETTE_LEN, CUSTOM_SLOT_START, MAX_PIXEL_INDEX, count_opaque};
-    use crate::{builtin, compile, load, spellbooks};
+    use crate::{builtin, compile, load};
     use sim::SpellRef;
 
     fn load_tables_and_book() -> (Tables, Spellbook) {
         let set = load(&builtin::files()).expect("builtin files load");
         let tables = compile(&set).expect("builtin tables compile");
-        let books = spellbooks(&set, &tables).expect("builtin books compile");
-        let book = books[0].clone();
+        let book = tables.default_spellbook.clone();
         (tables, book)
+    }
+
+    #[test]
+    fn converting_a_painted_book_moves_no_icons_or_shortcuts() {
+        let (tables, mut book) = load_tables_and_book();
+        book.ultimates[1] = crate::starter::recipe(&tables, 6, "gas").unwrap();
+        book.ultimates[1].0.push(sim::ModuleRef {
+            module: tables.modules.iter().position(|m| m.id == "steam").unwrap() as u8,
+            material: None,
+        });
+        let mut looks = ItemLooks::default_templates();
+        looks.custom = sample_custom_palette();
+        looks.items[6] = ItemLook::from_pixels(ItemKind::Brooch, painted_sprite(6)).unwrap();
+        let doc = SpellbookDoc::with_looks(book, looks);
+        let code = encode_spellbook_doc_code(&doc).unwrap();
+        assert!(code.starts_with("arb3."));
+        let (report, upgraded) = import_spellbook_doc_code(&code, &tables).unwrap();
+        assert!(upgraded && report.dropped_looks.is_none());
+        let mut expected = doc;
+        expected.book.ultimates[1] =
+            crate::starter::recipe(&tables, 6, "gas element:Water").unwrap();
+        assert_eq!(report.doc, expected);
+        assert_eq!(decode_spellbook_doc_code(&code, &tables).unwrap(), expected);
     }
 
     fn sample_custom_palette() -> CustomPalette {

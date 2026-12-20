@@ -180,16 +180,18 @@ impl Fixture {
     }
 }
 
-#[test]
-fn all_visible_workshop_bindings_cast_and_preview() {
-    let mut fixture = Fixture::new();
+struct Library {
+    emitters: Vec<ModuleRef>,
+    modifiers: Vec<ModuleRef>,
+    triggers: Vec<ModuleRef>,
+}
+
+fn library(t: &Tables) -> Library {
     let mut emitters = Vec::new();
     let mut modifiers = Vec::new();
     let mut triggers = Vec::new();
     let mut n_emitters = 0;
-    let mut n_modifiers = 0;
-    for (index, m) in fixture
-        .tables
+    for (index, m) in t
         .modules
         .iter()
         .enumerate()
@@ -200,10 +202,7 @@ fn all_visible_workshop_bindings_cast_and_preview() {
                 n_emitters += 1;
                 &mut emitters
             }
-            ModuleKind::Modifier => {
-                n_modifiers += 1;
-                &mut modifiers
-            }
+            ModuleKind::Modifier => &mut modifiers,
             ModuleKind::Trigger(_) => &mut triggers,
         };
         let module = u8::try_from(index).unwrap();
@@ -221,6 +220,220 @@ fn all_visible_workshop_bindings_cast_and_preview() {
     }
     assert_eq!(n_emitters, 5);
     assert_eq!(triggers.len(), 6);
+    Library {
+        emitters,
+        modifiers,
+        triggers,
+    }
+}
+
+#[test]
+fn raw_retired_books_cannot_bypass_the_workshop_at_start_or_late_join() {
+    let (t, books) = harness::play::content().unwrap();
+    let current: Vec<_> = content::starter::books(&t)
+        .unwrap()
+        .into_iter()
+        .map(|(b, _)| b)
+        .collect();
+    assert_eq!(books, current);
+    assert!(books.iter().all(|b| sim::workshop_book(&t, b)));
+    assert_eq!(t.default_spellbook, current[0]);
+    let mut old = current[1].clone();
+    let retired = t.modules.iter().position(|m| m.id == "brine").unwrap();
+    old.spells[0] = content::starter::recipe(&t, 0, "gas").unwrap();
+    old.spells[0].0.push(ModuleRef {
+        module: retired as u8,
+        material: None,
+    });
+    assert!(sim::validate_spellbook(&t, &old).is_ok());
+    assert!(!sim::workshop_book(&t, &old));
+    let converted = content::decode_spellbook_code(&content::spellbook_code(&old), &t).unwrap();
+    assert_eq!(
+        converted.spells[0],
+        content::starter::recipe(&t, 0, "gas element:Acid").unwrap()
+    );
+    let level = content::builtin::levels()
+        .unwrap()
+        .into_iter()
+        .find(|(id, _)| *id == "drowned_apothecary")
+        .unwrap()
+        .1;
+    let seats = [old, converted.clone()]
+        .into_iter()
+        .enumerate()
+        .map(|(i, spellbook)| content::LocalSeat {
+            team: sim::TeamId(i as u8),
+            spellbook,
+            skin: None,
+        })
+        .collect::<Vec<_>>();
+    let (mut start, blobs) =
+        content::local_start(7, sim::MatchConfig::duel(), &level, &seats).unwrap();
+    let init = content::resolve(&start, &blobs, &t).unwrap();
+    assert_eq!(init.seats[0].spellbook, t.default_spellbook);
+    assert_eq!(init.seats[1].spellbook, converted);
+    start.config.mode = MatchMode::Sandbox;
+    let mut open = content::resolve_open_sandbox(&start, &blobs, &t).unwrap();
+    assert_eq!(open.seats, init.seats);
+    open.seats.clear();
+    let mut received = Sim::new_open_sandbox(t, &open).unwrap();
+    let mut expected = received.clone();
+    for (i, seat) in start.seats.into_iter().enumerate() {
+        let id = sim::SeatId(i as u8);
+        let mut clean = seat.clone();
+        clean.spellbook = init.seats[i].spellbook.clone();
+        assert!(proto::LockstepSim::add_seat(
+            &mut received,
+            id,
+            seat,
+            None,
+            &mut vec![]
+        ));
+        expected.add_seat(id, clean, None, &mut vec![]).unwrap();
+        assert!(received.workshop_books_only());
+        assert_eq!(received.state_hash(), expected.state_hash());
+    }
+}
+
+#[test]
+fn every_binding_changes_the_cast_or_is_explained_and_free() {
+    let fixture = Fixture::new();
+    let t = &fixture.tables;
+    let Library {
+        emitters,
+        modifiers,
+        triggers,
+    } = library(t);
+    let cooldown = |rail: &[ModuleRef]| sim::spell_cooldown(sim::spell_weight(t, rail));
+    let mut paid = 0;
+    let mut idle = 0;
+    for &e in &emitters {
+        for &m in modifiers.iter().chain(&triggers).chain(&emitters) {
+            let rail = [e, m];
+            let why = || fixture.describe(&rail);
+            let active = sim::rune_activity(t, &rail)[1];
+            let same = sim::fixture::same_cast(t, &[e], &rail)
+                .unwrap_or_else(|| panic!("{}: no compiled cast", why()));
+            let delta = sim::spell_points(t, &rail) - sim::spell_points(t, &[e]);
+            if active {
+                paid += 1;
+                assert!(delta > 0, "{}: active choice was free", why());
+                if t.modules[usize::from(m.module)].id == "cooldown_up" {
+                    assert!(cooldown(&rail) < cooldown(&[e]), "{}", why());
+                } else {
+                    assert!(!same, "{}: paid for the same cast", why());
+                }
+            } else {
+                idle += 1;
+                assert_eq!(delta, 0, "{}: paid for an Idle rune", why());
+                assert!(same, "{}: Idle rune changed the cast", why());
+                assert_eq!(cooldown(&rail), cooldown(&[e]), "{}", why());
+                assert!(
+                    ui::workshop_warnings(t, &rail)
+                        .iter()
+                        .any(|w| w.starts_with("Rune 2 (")
+                            && w.split_once('·')
+                                .is_some_and(|(_, reason)| !reason.trim().is_empty())),
+                    "{}: Idle without a reason",
+                    why()
+                );
+            }
+        }
+        // An unfinished trigger is Idle above. Connecting the payload must
+        // compile an actual link, distinct from two simultaneous emissions.
+        for &trigger in &triggers {
+            for &payload in &emitters {
+                let linked = [e, trigger, payload];
+                assert!(
+                    sim::rune_activity(t, &linked)[1],
+                    "{}",
+                    fixture.describe(&linked)
+                );
+                assert_eq!(
+                    sim::fixture::same_cast(t, &linked, &[e, payload]),
+                    Some(false),
+                    "{}",
+                    fixture.describe(&linked)
+                );
+            }
+        }
+    }
+    eprintln!(
+        "{paid} paid bindings, {idle} explained free choices, {} connected triggers",
+        emitters.len().pow(2) * triggers.len()
+    );
+}
+
+#[test]
+fn ordered_modifiers_only_charge_for_effective_purchases() {
+    let fixture = Fixture::new();
+    let t = &fixture.tables;
+    let Library {
+        emitters,
+        modifiers,
+        ..
+    } = library(t);
+    for &e in &emitters {
+        for &a in &modifiers {
+            for &b in &modifiers {
+                let rail = [e, a, b];
+                let why = || fixture.describe(&rail);
+                // Compare with only the winning choices. Removing a winning
+                // variant from the full draft can revive a superseded one.
+                let active: Vec<_> = rail
+                    .into_iter()
+                    .zip(sim::rune_activity(t, &rail))
+                    .filter_map(|(r, on)| on.then_some(r))
+                    .collect();
+                if active.len() < rail.len() {
+                    assert_eq!(
+                        sim::fixture::same_cast(t, &active, &rail),
+                        Some(true),
+                        "{}",
+                        why()
+                    );
+                    assert_eq!(
+                        sim::spell_points(t, &rail),
+                        sim::spell_points(t, &active),
+                        "{}",
+                        why()
+                    );
+                    assert_eq!(
+                        sim::spell_weight(t, &rail),
+                        sim::spell_weight(t, &active),
+                        "{}",
+                        why()
+                    );
+                    assert!(!ui::workshop_warnings(t, &rail).is_empty(), "{}", why());
+                }
+                for i in 1..active.len() {
+                    let mut fewer = active.clone();
+                    let key = &t.modules[usize::from(fewer.remove(i).module)].id;
+                    if key == "cooldown_up" {
+                        let delay = |rs| sim::spell_cooldown(sim::spell_weight(t, rs));
+                        assert!(delay(&active) < delay(&fewer), "{}", why());
+                    } else {
+                        assert_eq!(
+                            sim::fixture::same_cast(t, &active, &fewer),
+                            Some(false),
+                            "{}: paid for {key}",
+                            why()
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn all_visible_workshop_bindings_cast_and_preview() {
+    let mut fixture = Fixture::new();
+    let Library {
+        emitters,
+        modifiers,
+        triggers,
+    } = library(&fixture.tables);
     let bounce = *modifiers
         .iter()
         .find(|m| fixture.tables.modules[usize::from(m.module)].id == "bounce")
@@ -254,7 +467,7 @@ fn all_visible_workshop_bindings_cast_and_preview() {
         }
     }
     eprintln!(
-        "Workshop: {n_emitters} emitters ({} bindings), {n_modifiers} modifiers ({} bindings), {} triggers. {} launch recipes, {} single modifiers, {pairs} ordered pairs, {chains} chains. {} casts, {} restores.",
+        "Workshop: {} emitter bindings, {} modifier bindings, {} triggers. {} launch recipes, {} single modifiers, {pairs} ordered pairs, {chains} chains. {} casts, {} restores.",
         emitters.len(),
         modifiers.len(),
         triggers.len(),
