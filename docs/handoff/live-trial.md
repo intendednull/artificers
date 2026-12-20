@@ -1,6 +1,9 @@
 # Live Trial: playable real-time matches (Live-3, Live-4 and Lives in Live)
 
-Author: Claude Opus 5.5 (Live Trial builder), 2026-12-20. Branch `feat/live-trial`.
+Author: Claude Opus 5.5 (Live Trial builder), 2026-12-20. Branch `feat/live-trial`, on main e3a36d45.
+`SIM_VERSION` 29 → 30: Live Trial lives and the Sticky detach on respawn. `PROTO_VERSION` stays 6: no wire
+change. Turn-Based and open Sandbox are bit-identical: the three golden replays re-record with every
+checkpoint unchanged.
 Contract: [live-and-wego-spec.md §2](live-and-wego-spec.md), [lives-spec.md §2](lives-spec.md).
 Built on Live-1 ([live1-lab1.md](live1-lab1.md)) and Live-2 ([live2-lab2.md](live2-lab2.md)).
 
@@ -100,3 +103,19 @@ this is reported, not tuned.
 **Rebased onto SIM 29** (`feat/spellcraft-library` 7638ff4e, throwaway branch `test/live-on-29`): one export
 conflict, resolved. `detach_lost_hosts()` now runs before a down Artificer is placed again. The Lives,
 `live1_lab1` and Live e2e tests pass (23 of 23). 4-seat Live Trials on three maps end with winners.
+
+**Rendered browser playtest** (`scripts/ui-walk.mjs`, headless Chromium with `--mute-audio`, 1280×720,
+`tests/ui/real/suite_f_live_trial.json` on the real services):
+- The player picks Live Trial in the lobby, adds two bots and starts a four-seat match.
+- The HUD reads Live Trial, 4 lives and the Sudden Death clock.
+- A real click casts at once, and the dock counts seconds.
+- The match plays to the post-match screen. 41 steps pass, with 0 console errors and 0 layout findings.
+
+The first browser runs found three bugs that native tests could not see. Each is fixed and now has a
+test:
+1. `std::time::Instant` panicked on wasm in the live driver.
+2. The post-match card and cast log were blind to Live ticks: `RoomSim::tick_multi` bypassed the
+   scorecard.
+3. Lives pips were missing from the Artificer cards.
+`live_trial_bots_move_cast_score_and_both_peers_agree` (native client, two relay peers, two host bots)
+now guards the driver, the bots, the scorecard and hash agreement.

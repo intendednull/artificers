@@ -102,7 +102,29 @@ impl Sim {
         }
     }
 
-    /// Captures shielded Artificers before anything this tick can hurt them.
+    /// Drops from `snap` every Artificer whose own accepted cast ended its shield this tick
+    /// (between [`Self::shield_capture`] and here only a cast changes `invuln`).
+    pub(super) fn shield_release_casters(&self, snap: &mut ShieldSnapshot) {
+        let Some(live) = &self.state.live else {
+            return;
+        };
+        let mut kept = 0;
+        for k in 0..snap.n {
+            let (id, ..) = snap.held[k];
+            if live
+                .actors
+                .get(usize::from(id))
+                .is_some_and(|a| a.invuln > 0)
+            {
+                snap.held[kept] = snap.held[k];
+                kept += 1;
+            }
+        }
+        snap.n = kept;
+    }
+
+    /// Captures shielded Artificers before anything this tick can hurt them. A shield with one
+    /// tick left still protects for this whole tick.
     pub(super) fn shield_capture(&self, out: &[SimEvent]) -> ShieldSnapshot {
         let mut snap = ShieldSnapshot {
             held: [(0, 0, [0; STATUS_KINDS]); MAX_LIVE_ACTORS],

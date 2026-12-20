@@ -500,6 +500,10 @@ impl Sim {
         };
         let rot = ((self.state.tick / ROTATION_PERIOD_TICKS) as usize) % n_slots;
 
+        // Spawn shields are captured before any input: an instant delivery (Line, Brush) deals
+        // its damage inside `apply_live_act`.
+        let mut shield = self.shield_capture(out);
+
         // 1. Apply each seat's input in rotating seat order.
         let mut intents = [0u8; MAX_SEATS];
         for k in 0..n_slots {
@@ -527,8 +531,9 @@ impl Sim {
             }
         }
 
-        // Spawn shields hold from here: a cast this tick already ended its caster's shield.
-        let shield = self.shield_capture(out);
+        // A cast this tick ended its caster's shield for the whole tick, while instant
+        // deliveries that already struck a shielded Artificer above are still undone.
+        self.shield_release_casters(&mut shield);
         #[cfg(feature = "profile")]
         self.prof_mark(0);
         // 2. Step artificers simultaneously + live hover recharge.
