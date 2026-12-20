@@ -143,10 +143,13 @@ export async function walkArenas({
   await buttons(page,'Back');
   assert.equal((await ui('view')).open_select,null);
   assert.equal(await current(),initial);
-  if (!mobile) {
-    const warm = Date.now();
-    await hit(mapId);
-    console.log('  Reopened gallery in ' + (Date.now()-warm) + 'ms');
+  const warm = Date.now();
+  await hit(mapId);
+  console.log('  Reopened gallery in ' + (Date.now()-warm) + 'ms');
+  if (mobile) {
+    await buttons(await chooser(),'Back');
+    assert.equal(await current(),initial);
+  } else {
     await press('End');
     assert.equal((await chooser()).focus,options.length-1);
     assert.equal(await current(),initial,'Keyboard browsing changed the lobby');
@@ -180,7 +183,18 @@ export async function walkArenas({
     maps.add(state.level_hash);
     const [p]=await sample(await shot('match-'+index),[{x:W*.28,y:H*.28,w:W*.44,h:H*.43}]);
     assert(p.colors>30 && p.bright>150, 'World did not draw for '+name);
-    console.log('  '+name+' started with '+p.colors+' colors in the playfield');
+    // A WebGL world can keep the previous sky even while the title,
+    // thumbnail, terrain and level hash all update. Sample broad color
+    // relationships so a change of device or spawn seat is harmless.
+    const [r,g,b]=p.mean;
+    const matchesScene=[
+      g>r+12 && g>b+2,              // Green forest terraces
+      b>r+24 && b>g+10,             // Cobalt laboratory
+      r>g+24 && r>b+24,             // Rust and firelight
+      g>r+7 && b>r+7 && b>=g-2,     // Deep teal canopy
+    ];
+    assert(matchesScene[index], name+' has the wrong scenery, mean RGB '+p.mean);
+    console.log('  '+name+' started with '+p.colors+' colors in the playfield, mean RGB '+p.mean);
     await hit('btn.hud.pause');
     await hit('btn.pause.forfeit');
     await hit('btn.forfeit.confirm');
@@ -193,7 +207,11 @@ export async function walkArenas({
   await hit('station.hub.worlds');
   await hit('btn.canvas.library');
   const shelf=await snapshot();
-  assert.equal(shelf.nodes['btn.canvas.library.item.14']?.value,additions[3]);
+  for (let i=0;i<15;i++) {
+    const tile=shelf.nodes['btn.canvas.library.item.'+i];
+    assert(tile?.bounds && inside(tile.bounds,safe), 'Editor tile outside safe area at '+i);
+    assert.equal(tile.value,options[i].label,'Editor and lobby disagree at tile '+i);
+  }
   await shot('canvas-library');
   await hit('btn.canvas.library.item.12');
   await hit('btn.canvas.library.copy');
