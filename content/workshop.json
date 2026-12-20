@@ -2,10 +2,10 @@
   {
     "name": "Ignis", "swift": "gust_wave",
     "spells": [
-      ["Ember Dart", "ball element:Fire"],
+      ["Ember Dart", "ball straight trail cooldown_up"],
       ["Stone Screen", "brush:Stone"],
-      ["Firebomb", "ball explosive"],
-      ["Fire Drill", "ball dig trail"],
+      ["Firebomb", "ball lob explosive size_up size_up"],
+      ["Fire Drill", "line dig element:Fire range_up range_up range_up range_up range_up"],
       ["Burning Veil", "gas element:Oil explosive"],
       ["Crater Fan", "ball split split explosive size_up"],
       ["Caldera", "ball lob on_impact line volcano duration_up"]
@@ -18,7 +18,7 @@
       ["Flood", "liquid:Water range_up"],
       ["Arc", "ball element:Electricity bounce"],
       ["Wire Cutter", "line dig range_up"],
-      ["Shock Flask", "ball on_impact gas element:Electricity"],
+      ["Shock Flask", "ball airburst gas element:Electricity"],
       ["Chain Fork", "ball bounce bounce bounce element:Electricity on_bounce split"],
       ["Thunderhead", "ball weightless pulse ball lob element:Electricity"]
     ]

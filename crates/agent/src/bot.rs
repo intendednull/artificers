@@ -537,6 +537,9 @@ fn candidates(
             }
             let powers: &[u8] = &[45, 60, 75, 90, 100];
             for (slot, shot) in ready_easy {
+                let Some(preview) = sim.lead_previewer(me.id, slot, HORIZON) else {
+                    continue;
+                };
                 let slot_powers: &[u8] = if matches!(
                     shot.kind,
                     DeliveryKind::Drill
@@ -551,12 +554,7 @@ fn candidates(
                 for &aim in &angles {
                     for &power in slot_powers {
                         let aim_a = angle_from_decideg(aim);
-                        if sim
-                            .preview_shot(me.id, slot, aim_a, power, HORIZON, &mut pv)
-                            .is_err()
-                        {
-                            continue;
-                        }
+                        preview(aim_a, power, &mut pv);
                         let end = pv.impact;
                         let at = match shot.kind {
                             DeliveryKind::Drill
@@ -607,8 +605,17 @@ fn candidates(
                 return Vec::new();
             }
             let all = sim.artificers();
-            let base_grid = tactical_angles(ready_tactical.len());
+            // Share the fixed search budget across actual rays and extra
+            // stages. Always preserve bearings aimed directly at a target.
+            let work = ready_tactical
+                .iter()
+                .map(|p| usize::from(p.shot.copies.max(1)) + usize::from(p.shot.has_trigger))
+                .sum();
+            let base_grid = tactical_angles(work);
             for prof in ready_tactical {
+                let Some(preview) = sim.lead_previewer(me.id, prof.slot, HORIZON) else {
+                    continue;
+                };
                 let angles = angles_for_slot(me, intel, &prof, &base_grid);
                 let powers: &[u8] = if prof.is_instant {
                     &INSTANT_POWERS
@@ -618,12 +625,7 @@ fn candidates(
                 for &aim in &angles {
                     for &power in powers {
                         let aim_a = angle_from_decideg(aim);
-                        if sim
-                            .preview_shot(me.id, prof.slot, aim_a, power, HORIZON, &mut pv)
-                            .is_err()
-                        {
-                            continue;
-                        }
+                        preview(aim_a, power, &mut pv);
                         let end = pv.impact;
                         let close_wall = matches!(
                             end,

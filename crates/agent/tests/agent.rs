@@ -202,8 +202,7 @@ fn controllers_run_movement_and_casts() {
 fn illegal_casts_are_reported_not_sent() {
     let (mut sim, info) = duel("gallows_bridges", 7, sim::WindPreset::Calm);
     let me = sim.turn().active_artificer.expect("w");
-    // Q4-1: Brimstone Mortar (Ignis slot 5, 9 pts -> 3 CD) starts on cd 1 on turn 1; advance one
-    // round so it is ready to test the self-blast guard and its full 3-turn post-cast cooldown.
+    // Test the guard both after a pass and after spending the Firebomb.
     for _ in 0..2 {
         run_plan(
             &mut sim,
@@ -216,12 +215,12 @@ fn illegal_casts_are_reported_not_sent() {
     }
     assert_eq!(sim.turn().active_artificer, Some(me));
     let mortar = TurnPlan::from_json(
-        r#"[{"cast": {"slot": 5, "aim_deg": 90, "power": 0.3, "retreat": "stay", "allow_self_blast": true}}]"#,
+        r#"[{"cast": {"slot": 3, "aim_deg": 90, "power": 0.3, "retreat": "stay", "allow_self_blast": true}}]"#,
     )
     .expect("parses");
     // Without the flag the self-blast guard refuses it: a lob straight up comes back down.
     let guarded = TurnPlan::from_json(
-        r#"[{"cast": {"slot": 5, "aim_deg": 90, "power": 0.3, "retreat": "stay"}}]"#,
+        r#"[{"cast": {"slot": 3, "aim_deg": 90, "power": 0.3, "retreat": "stay"}}]"#,
     )
     .expect("parses");
     let seat0 = sim.turn().active_seat.expect("seat");
@@ -255,7 +254,7 @@ fn illegal_casts_are_reported_not_sent() {
     }
     assert_eq!(sim.turn().active_artificer, Some(me));
     let e = mortar.check(&sim, &info, me).expect_err("on cooldown");
-    assert!(e.message.contains("slot 5 is on cooldown for"), "{e}");
+    assert!(e.message.contains("slot 3 is on cooldown for"), "{e}");
     // Run anyway (bypassing check): reported, not sent; then the plan passes.
     let seat = sim.turn().active_seat.expect("seat");
     let mut ctl = Controller::new(seat);
@@ -663,11 +662,11 @@ fn danger_flags_hot_terrain_within_eight_px() {
 }
 
 /// QA3 R4: observation's `blast_radius` matches the real detonation radius from the sim
-/// (`heavy_mortar` + `lobbed_bomb` = 25, not the unscaled 17).
+/// (two Size levels scale the Firebomb from 17 to 23 px).
 #[test]
 fn spell_blast_radius_matches_sim_explosion_radius() {
     let (mut sim, info) = duel("drowned_apothecary", 7, sim::WindPreset::Calm);
-    // Q4-1: advance one round so the 3-CD Brimstone Mortar (Ignis slot 5) is off cooldown.
+    // Exercise the same observation after both seats have passed.
     for _ in 0..2 {
         run_plan(
             &mut sim,
@@ -680,16 +679,16 @@ fn spell_blast_radius_matches_sim_explosion_radius() {
     }
     let seat = sim.turn().active_seat.expect("seat");
     let obs = observe(&sim, &info, seat, Detail::Brief, &[]);
-    let mortar = obs.spells.iter().find(|w| w.slot == 5).expect("slot 5");
+    let mortar = obs.spells.iter().find(|w| w.slot == 3).expect("slot 3");
     assert_eq!(
         mortar.blast_radius,
-        Some(25),
-        "heavy_mortar + lobbed_bomb scales r17 * 150% -> r25"
+        Some(23),
+        "Firebomb scales r17 * 140% -> r23"
     );
-    // Fire slot 5 (Brimstone Mortar) and confirm the sim emits Explosion { radius: 25 }.
+    // Check the actual explosion at the predicted radius.
     let mut ctl = Controller::new(seat);
     let plan = TurnPlan::from_json(
-        r#"[{"cast": {"slot": 5, "aim_deg": 45, "power": 0.6, "retreat": "stay", "allow_self_blast": true}}]"#,
+        r#"[{"cast": {"slot": 3, "aim_deg": 45, "power": 0.6, "retreat": "stay", "allow_self_blast": true}}]"#,
     )
     .expect("parses");
     ctl.set_plan(&sim, &plan);
@@ -911,20 +910,29 @@ fn observation_v6_schema_and_brief_elision() {
     for (i, row) in std_spells.iter().enumerate() {
         assert_eq!(row["slot"], (i + 1) as u64);
         assert!(row.get("modules").is_some(), "standard keeps full row");
-        if sim::is_ultimate(costs[i].pts) {
-            assert_eq!(
-                row.get("ult"),
-                Some(&serde_json::json!(true)),
-                "slot {}",
-                i + 1
-            );
-        } else {
-            assert!(row.get("ult").is_none(), "light spell {} omits ult", i + 1);
-        }
+        assert!(
+            row.get("ult").is_none(),
+            "no price tier on shortcut {}",
+            i + 1
+        );
+        assert_eq!(row["cd"], 0, "all workshop slots open ready");
     }
 
-    // Brief on turn 1: not-ready spells (cd > 0) serialize as `{slot, delivery, cd}` only;
-    // ready spells serialize full rows.
+    // Cast one spell and verify that only its row is elided in the brief.
+    let cast = TurnPlan::from_json(
+        r#"[{"cast":{"slot":3,"aim_deg":50,"power":1.0,"retreat":"stay","allow_self_blast":true}}]"#
+    ).unwrap();
+    run_plan(&mut sim, &info, &cast);
+    to_action(&mut sim);
+    run_plan(
+        &mut sim,
+        &info,
+        &TurnPlan {
+            steps: vec![Step::EndTurn],
+        },
+    );
+    to_action(&mut sim);
+    assert_eq!(sim.turn().active_seat, Some(seat));
     let brief_t1: serde_json::Value =
         serde_json::from_str(&observe(&sim, &info, seat, Detail::Brief, &[]).to_json())
             .expect("json");
@@ -950,14 +958,12 @@ fn observation_v6_schema_and_brief_elision() {
             assert!(obj.contains_key("modules") && obj.contains_key("ready"));
         }
     }
-    assert_eq!(
-        saw_elided,
-        costs.iter().filter(|c| sim::is_ultimate(c.pts)).count()
-    );
-    assert!(saw_full >= 1, "at least one spell is ready");
+    assert_eq!(saw_elided, 1);
+    assert_eq!(saw_full, sim::SLOTS - 1);
+    let delay = sim::spell_cooldown(costs[2].pts);
+    assert_eq!(brief_spells[2]["cd"], delay);
 
-    // After one round every spell is ready and brief emits full rows.
-    for _ in 0..2 {
+    for _ in 0..2 * delay {
         run_plan(
             &mut sim,
             &info,
@@ -967,19 +973,13 @@ fn observation_v6_schema_and_brief_elision() {
         );
         to_action(&mut sim);
     }
-    let seat = sim.turn().active_seat.expect("seat");
-    let brief_t2: serde_json::Value =
-        serde_json::from_str(&observe(&sim, &info, seat, Detail::Brief, &[]).to_json())
-            .expect("json");
-    for (i, row) in brief_t2["spells"].as_array().unwrap().iter().enumerate() {
-        assert_eq!(row["cd"], 0, "round 2 all slots ready");
+    let ready: serde_json::Value =
+        serde_json::from_str(&observe(&sim, &info, seat, Detail::Brief, &[]).to_json()).unwrap();
+    for row in ready["spells"].as_array().unwrap() {
+        assert_eq!(row["cd"], 0);
         assert_eq!(row["ready"], true);
         assert!(row.get("modules").is_some());
-        if sim::is_ultimate(costs[i].pts) {
-            assert_eq!(row.get("ult"), Some(&serde_json::json!(true)));
-        } else {
-            assert!(row.get("ult").is_none());
-        }
+        assert!(row.get("ult").is_none());
     }
 }
 

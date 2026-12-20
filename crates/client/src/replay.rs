@@ -253,14 +253,32 @@ pub fn spell_name_and_chain(tables: &Tables, book: &Spellbook, slot: u8) -> (Str
     let targets = sim::rune_targets(tables, &spell.0);
     let mut lead = None;
     let mut parts = Vec::new();
-    for (rune, target) in spell.0.iter().zip(targets) {
+    let active = sim::rune_activity(tables, &spell.0);
+    for ((rune, target), enabled) in spell.0.iter().zip(targets).zip(active) {
         let Some(module) = tables.modules.get(usize::from(rune.module)) else {
             continue;
         };
         if module.id == "stamp_row" {
             continue;
         }
-        let name = ui::human_id(&module.id);
+        let name = if module.id == "trail"
+            && enabled
+            && !spell
+                .0
+                .iter()
+                .zip(targets)
+                .zip(active)
+                .any(|((r, owner), on)| {
+                    on && owner == target
+                        && tables
+                            .modules
+                            .get(usize::from(r.module))
+                            .is_some_and(|p| p.id == "element")
+                }) {
+            "Fire Trail".to_owned()
+        } else {
+            ui::human_id(&module.id)
+        };
         if lead.is_none() && matches!(module.kind, sim::tables::ModuleKind::Delivery(_)) {
             lead = Some(name.clone());
         }
@@ -277,7 +295,7 @@ pub fn spell_name_and_chain(tables: &Tables, book: &Spellbook, slot: u8) -> (Str
         } else {
             name
         };
-        if target.is_none() {
+        if !enabled {
             label.push_str(" (idle)");
         }
         parts.push(label);
@@ -1813,7 +1831,7 @@ mod tests {
         let (t, file, _, _) = run_recorded_real_match();
         let mut book = crate::play::real_catalog().presets[0].clone();
         std::mem::swap(&mut book.spells[0], &mut book.ultimates[1]);
-        assert!(earned_gold(&t, &book, 0));
+        assert!(!earned_gold(&t, &book, 0));
         assert!(!earned_gold(&t, &book, 6));
         let (name, chain) = spell_name_and_chain(&t, &book, 6);
         assert_eq!(name, "Ember Dart");
@@ -1849,7 +1867,7 @@ mod tests {
         );
         let row = &recorder.snapshot(&t)[0];
         assert_eq!(row.damage, 50);
-        assert!(row.is_ultimate && !row.is_local);
+        assert!(!row.is_ultimate && !row.is_local);
     }
 
     #[test]

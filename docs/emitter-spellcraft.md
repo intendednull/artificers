@@ -22,7 +22,7 @@ Build the library from the ground up as good-quality building blocks that make s
 * Behavior choices carry no hidden damage, volume or cap changes. Potency comes from base stats and enhancements only.
 * The workshop, presets, starter books, the league runner and bots all use one library. A rune outside it does not compile in a new book. The redesign need not keep old recipes working: convert old substance and stat runes on import where they map cleanly, and drop the rest.
 
-### SIM 27 roster
+### SIM 28 roster
 
 The workshop groups 40 choices into 33 cards. A material binding stays on its card. The simulator’s `workshop_rune` list defines current choices for the palette, the compiler used by [starter books](../content/workshop.json) and the automated draft checker. Archived module rows remain in the data for import and legacy replay fixtures. Changing a choice shows its effect on the total price, including any change to triggered payload cost.
 
@@ -72,7 +72,7 @@ Create Terrain, Boomerang and all other names stay. Further renames go to the op
 * **Sticky** attaches a Ball to the first surface or player it hits. It pairs naturally with Fuse.
 * **Split** replaces Fan. Each level adds a ray, from two to five, at full Power, priced by the existing per-ray surcharge. A shape choice keeps the rays in a Fan or spreads them around a Ring.
 * **Shed Echo is cut.** Pulse followed by a Ball covers it with more control.
-* **Fuse gains a Turns choice** beside Short and Long. The charge waits until the start of its caster's next turn, and each Duration level adds a turn, up to a cap. Use it to plant several charges, especially with Sticky, and set them off together. A waiting charge shows its remaining turns as pips, counts against the body cap and never stops a turn from finishing. The card keeps the name Fuse. At Peak stays a separate trigger for the top of the arc.
+* **Fuse counts seconds since the cast**, in practice and in matches alike, with no conversion to turns for now. Short and Long stay as choices, and Duration levels lengthen the fuse, so long fuses can plant several charges, especially with Sticky, and set them off together. A fuse that outlasts the turn carries its remaining seconds into later turns. A waiting charge shows its remaining seconds, counts against the body cap and never holds a turn open. The card keeps the name Fuse. At Peak stays a separate trigger for the top of the arc.
 
 ## Same modifier, different delivery
 
@@ -118,6 +118,10 @@ Both Liquid and Gas work on exposed surfaces. Transmute converts touched cells i
 Reactions that produce steam enter the same fluid field, with the same name and look, as Gas with Water. Newly produced Toxic Gas and Oil Vapor enter it as combustible vapor, the same as Gas with Oil. Players see one name and one look for each gas, whatever produced it. Ice can condense steam from either source into ordinary Water. Inert smoke and gas pixels authored into older maps still have their existing cellular behavior. This is the start of a shared vocabulary for changes of state. [Element reactions across phases](element-reactions.md) defines the model that organizes every element by phase, with a small set of reaction verbs and a generated reaction map.
 
 ### Current defaults for playtesting
+
+* All seven shortcuts start ready. Recovery begins after casting. A workshop spell keeps the same rules after respawn regardless of price.
+* Share codes convert retired recipes before they enter a draft. Unsupported conversions fail without changing the open book. A raw match seat with retired components gets the same current Ignis book on each peer. A live snapshot containing an archived loadout is refused.
+* Each damaging stream hits for 5 before Power. Each Power level adds 1 to that stream’s direct hit. Neutral and cold Gas have no direct hit. When all effects of a purchase have reached their limit, the additional level is Idle and costs zero.
 
 * The whole book has 100 points. Empty shortcuts provide a basic Ball. At least one recipe must be authored. Each additional emitter within a spell costs five extra points, plus one per extra incoming fork ray. A dormant or overridden component is Idle and costs zero. The on-wire book fits 148 entries including stencil bytes. This holds even the most stencil-heavy 100-point purchase. The draft editor allows 192 entries in a sequence.
 * Put a modifier or enhancement after its emitter. Modifiers between a trigger and the next emitter apply to that next emitter. A terminal On Bounce and fork split the existing projectile. Up to 256 bodies and a per-tick launch budget bound work. The five visible rail positions scroll across a longer spell.

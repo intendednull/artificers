@@ -1089,12 +1089,12 @@ fn preview_matches_real_flight_for_every_shipped_spell() {
     assert!(checked >= 60, "checked {checked} flights");
 }
 
-/// P1: Ember Dart (Spark Bolt + Material Trail [Fire]) cast in any of 16 directions by a artificer
+/// P1: Ember Dart (Straight Ball with a fire Trail) cast in any of 16 directions by an artificer
 /// standing at either spawn of both starter maps never sets its caster Burning within 2 s.
 #[test]
 fn ember_dart_never_burns_its_caster_on_the_starter_maps() {
     let t = tables();
-    let ignis = book(&t, "Ignis");
+    let ignis = t.default_spellbook.clone();
     let levels = content::builtin::levels().expect("levels decode");
     assert!(levels.len() >= 2, "both starter maps");
     let mut failures = Vec::new();

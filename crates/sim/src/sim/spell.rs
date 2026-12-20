@@ -4527,6 +4527,57 @@ impl Sim {
 
     // -------------------------------------------------------------------- preview
 
+    /// Compile the same lead ray once for an aim search. Borrowing the
+    /// world prevents reuse after movement, a cast or a change of book.
+    /// Companions are deliberately omitted, the controller scores only the
+    /// lead path. Each sample still uses the live collision and flight code.
+    pub fn lead_previewer(
+        &self,
+        artificer: ArtificerId,
+        slot: u8,
+        max_ticks: u16,
+    ) -> Option<impl Fn(Angle, u8, &mut ShotPreview) + '_> {
+        let w = self
+            .state
+            .artificers
+            .get(self.artificer_index(artificer.0)?)?;
+        if !w.standing() {
+            return None;
+        }
+        let (node, offset) = *self.root_group(w, slot)?.first()?;
+        let c = w.centre();
+        Some(move |aim: Angle, power: u8, out: &mut ShotPreview| {
+            out.path.clear();
+            out.extra_paths.clear();
+            out.impact = None;
+            out.instant = false;
+            if !(1..=100).contains(&power) {
+                return;
+            }
+            let aim_d = rotate(aim_dir(aim), offset);
+            let (x, y) = if node.phase_step > 0 && node.kind != DeliveryKind::Paint {
+                self.phase_step_origin((c.x, c.y), aim_d, node.phase_step)
+            } else {
+                (c.x, c.y)
+            };
+            let o = Origin {
+                owner: w.id,
+                book: w.seat,
+                slot,
+                x,
+                y,
+            };
+            (out.instant, out.impact) = self.trace_preview_copy(
+                &o,
+                &node,
+                copy_dir(aim_d, &node, lead_copy(&node)),
+                power,
+                max_ticks,
+                &mut out.path,
+            );
+        })
+    }
+
     /// The aim preview (Fable's ruling; tech §2.3, §5.3): where artificer `artificer`'s `wand` would
     /// go at `aim` and `power`, in the world as it is now. Pure: runs the same launch code and
     /// the same per-tick step ([`Sim::advance`]) as the tick pipeline, but writes nothing.

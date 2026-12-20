@@ -1718,13 +1718,12 @@ fn duels_have_a_turn_one_shot() {
         let (sim, me, foe) = turn_one(&tables, &level);
         let mut p = ShotPreview::default();
         let mut best: Option<(i32, u8, i32, u8)> = None;
-        for wand in 0..4u8 {
-            for deg in (-30..=150i32).step_by(2) {
+        for wand in 0..sim::SLOTS as u8 {
+            let preview = sim.lead_previewer(me, wand, 600).expect("ready shortcut");
+            for deg in -30..=210i32 {
                 let aim = (deg.rem_euclid(360) * 65_536 / 360) as u16;
-                for power in [40u8, 55, 70, 85, 100] {
-                    if sim.preview_shot(me, wand, aim, power, 600, &mut p).is_err() {
-                        continue;
-                    }
+                for power in (40..=100u8).step_by(5) {
+                    preview(aim, power, &mut p);
                     let Some(i) = p.impact else { continue };
                     let d = match i.hit {
                         PreviewHit::Artificer(w) if w == foe.id => 0,
@@ -1788,7 +1787,7 @@ fn apothecary_mortar_reaches_the_opponent_on_turn_one() {
     for up in 40..=50i32 {
         let deg = if right { up } else { 180 - up };
         let aim = (deg * 65_536 / 360) as u16;
-        sim.preview_shot(me, 4, aim, 100, 900, &mut p).unwrap();
+        sim.preview_shot(me, 2, aim, 100, 900, &mut p).unwrap();
         let Some(i) = p.impact else { continue };
         let d = match i.hit {
             PreviewHit::Artificer(w) if w == foe.id => 0,

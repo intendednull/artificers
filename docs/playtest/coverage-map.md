@@ -187,3 +187,11 @@ With `rustc 1.97.1 (8bab26f4f 2026-07-14)` in the flake, `cargo test -p ui -p si
 * `cargo test -p content --test emitter_spellcraft --test gas_condensation` covers actual material and vapor behavior, Power per ray, blast scaling, inactive refunds, pulse spacing, freehand reach, delayed proximity detonation and saved stencils.
 * `cargo test -p ui` checks editor and palette prices, reasons for inactive runes, all gas options, the import boundary, and direct and blast numbers on later emitters.
 * `node --test scripts/test-league-pilots.mjs` checks the catalog, draft identities, diagnostics, round isolation and frozen submissions. Use the runner built as described in the league README. No live or simulated contest starts.
+
+### SIM 28 regression checks
+
+* `workshop_matrix` compares the complete compiled cast with and without each purchase. It checks 2,072 paid and 453 free bindings, 3,750 links and every ordered pair of modifiers. It also checks that a late peer and a fresh match agree on the fallback for retired components.
+* `one_surface_prefers_transmute_then_shatter_then_dig_in_any_order` checks 32 casts on the same wall. It compares every cell, every rune’s activation, the complete compiled spell and its cost against the winning effect alone.
+* `quenched_lava_and_water_gas_share_channel_tint_and_scald` uses real pixel reactions and real casts. It checks the fluid channel, GPU material tag, practice tint and damage against a dry target.
+* `prepared_aim_matches_the_first_live_preview_across_the_starter_library` compares the trajectory and impact of each starter recipe at four launch settings. The Tactical search compiles each ready recipe once per position.
+* `workshop_spells_open_ready_on_every_key_and_recover_after_casting` checks that every key starts ready in turn and live modes. `lab1_stroke_timers_and_respawn_follow_weight_across_storage_arrays` distinguishes the archived opening rule from the workshop behavior on respawn.
