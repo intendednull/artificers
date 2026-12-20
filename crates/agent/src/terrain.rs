@@ -17,8 +17,8 @@ use crate::world::{self, Danger, blocks, dist, feet, mat_at, top_left};
 // Gas fluid hazard & synergy thresholds (mirroring `crates/sim/src/sim/gas.rs`).
 pub(crate) const GAS_DENSE_MIASMA: u16 = 300;
 pub(crate) const GAS_BRINE_CONDUCT: u16 = 350;
-pub(crate) const GAS_DENSE_BRINE: u16 = 1_100;
-pub(crate) const GAS_DENSE_FLAME: u16 = 1_400;
+pub(crate) const GAS_DENSE_BRINE: u16 = 900;
+pub(crate) const GAS_DENSE_FLAME: u16 = 900;
 /// Maximum gas-cloud scan radius (world px) around an enemy for tactical combos.
 const GAS_COMBO_RADIUS_PX: i32 = 40;
 

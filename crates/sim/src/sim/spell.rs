@@ -497,7 +497,7 @@ pub(super) enum Mode {
     Fly,
     /// A Rune Mine stuck to terrain.
     Stuck,
-    /// A Material Brush stream; `left` ticks to go.
+    /// A material or gas brush stream; `left` ticks to go.
     Brush { left: u8 },
     /// A waiting point for a Timed Fuse after an instant delivery or a brush stream.
     Marker,
@@ -571,7 +571,7 @@ pub(super) struct Body {
     pub burrowing: bool,
     pub burrow_left: u16,
     pub burrow_used: bool,
-    /// Brush: origin (child streams; a root stream follows its caster) and direction (Q14),
+    /// Brush: fixed launch origin and direction (Q14),
     /// line length so far in px and cells placed.
     pub ox: i16,
     pub oy: i16,
@@ -1088,6 +1088,16 @@ impl Sim {
             x,
             y,
         };
+        // A spark born inside a gas stream lights the fuel at launch. Waiting for a
+        // terrain impact lets the bolt fly completely out of the cloud.
+        if b.node.kind == DeliveryKind::Brush
+            && b.node.gas_emit.is_some()
+            && child
+                .iter()
+                .any(|(node, _)| node.kind == DeliveryKind::Bolt && !node.cryo)
+        {
+            self.gas_on_spark(x, y, self.seat_byte(b.owner));
+        }
         self.launch_group(o, stage, &child, normalise(dir), TRIGGER_POWER, out);
     }
 
@@ -1626,16 +1636,22 @@ impl Sim {
                 Mode::Pen { .. } => self.step_pen(&mut b, out),
                 Mode::Marker => {
                     b.age = b.age.saturating_add(1);
+                    if b.node.kind == DeliveryKind::Brush && b.node.gas_emit.is_some() {
+                        // Keep a small pilot plume at the fuse as the leading cloud drifts.
+                        self.maybe_vent_fuse_gas(&b);
+                    }
                     match b.node.trigger {
                         Some(TriggerKind::Timer { ticks }) if b.age < ticks => true,
                         _ => {
                             let (x, y) = b.px();
-                            let dir =
-                                if b.node.kind == DeliveryKind::Paint && (b.dx != 0 || b.dy != 0) {
-                                    (i32::from(b.dx), i32::from(b.dy))
-                                } else {
-                                    (0, Q14)
-                                };
+                            let dir = if (b.node.kind == DeliveryKind::Paint
+                                || b.node.kind == DeliveryKind::Brush && b.node.gas_emit.is_some())
+                                && (b.dx != 0 || b.dy != 0)
+                            {
+                                (i32::from(b.dx), i32::from(b.dy))
+                            } else {
+                                (0, Q14)
+                            };
                             self.fire_child(&b, x, y, dir, out);
                             false
                         }
@@ -1771,11 +1787,11 @@ impl Sim {
         let Some((species, amount, radius)) = b.node.gas_emit else {
             return;
         };
-        if b.age >= 6 && (b.age - 6).is_multiple_of(10) {
+        if b.age >= 6 && (b.age - 6).is_multiple_of(8) {
             let (x, y) = b.px();
             let gas_by = self.seat_byte(b.owner);
-            let puff = (amount / 2).clamp(1600, super::gas::GAS_DENS_MAX);
-            self.emit_gas(species, x, y, radius.clamp(2, 4), puff, gas_by);
+            let puff = (amount * 3 / 4).clamp(2400, super::gas::GAS_DENS_MAX);
+            self.emit_gas(species, x, y, radius.clamp(3, 5), puff, gas_by);
         }
     }
 
@@ -2450,6 +2466,12 @@ impl Sim {
     fn step_brush(&mut self, b: &mut Body, left: u8, out: &mut Vec<SimEvent>) -> bool {
         b.age = b.age.saturating_add(1);
         let root = b.stage == 0;
+        if b.node.mat.is_none()
+            && let Some(gas) = b.node.gas_emit
+        {
+            let anchor = self.step_gas_brush(b, left, gas, out);
+            return self.finish_brush_tick(b, left, anchor, out);
+        }
         let Some(mat) = b.node.mat.filter(|m| self.tables.mat(*m).is_some()) else {
             return false;
         };
@@ -2525,6 +2547,16 @@ impl Sim {
             }
         }
         let (hx, hy) = point(i32::from(b.head));
+        self.finish_brush_tick(b, left, (hx, hy), out)
+    }
+
+    fn finish_brush_tick(
+        &mut self,
+        b: &mut Body,
+        left: u8,
+        (hx, hy): (i32, i32),
+        out: &mut Vec<SimEvent>,
+    ) -> bool {
         b.x = (hx << 8) | 0x80;
         b.y = (hy << 8) | 0x80;
         if left > 1 {
@@ -2538,11 +2570,64 @@ impl Sim {
                 true
             }
             Some(_) => {
-                self.fire_child(b, hx, hy, (dx, dy), out);
+                self.fire_child(b, hx, hy, (i32::from(b.dx), i32::from(b.dy)), out);
                 false
             }
             None => false,
         }
+    }
+
+    /// A gas brush channels from the cast position for the same duration as a material
+    /// brush. Trace from the origin (including the nozzle gap) just like the preview.
+    fn step_gas_brush(
+        &mut self,
+        b: &mut Body,
+        left: u8,
+        gas: (crate::tables::GasSpecies, u16, u8),
+        out: &mut Vec<SimEvent>,
+    ) -> (i32, i32) {
+        let dir = (i32::from(b.dx), i32::from(b.dy));
+        let origin = (i32::from(b.ox), i32::from(b.oy));
+        let reach = b.node.range.min(b.age.saturating_mul(10));
+        let (end, hit) = self.ray(origin, dir, reach, b.owner, None);
+        let by = self.seat_byte(b.owner);
+        // Start clear of the caster where possible, but never past the first hit.
+        let offset = if b.stage == 0 && b.node.phase_step == 0 {
+            12
+        } else {
+            0
+        };
+        let nozzle = |a: i32, b: i32, d: i32| (a + d * offset / Q14).clamp(a.min(b), a.max(b));
+        let from = (
+            nozzle(origin.0, end.0, dir.0),
+            nozzle(origin.1, end.1, dir.1),
+        );
+        self.ensure_gas()
+            .inject_gas_stream(gas, from, end, dir, by, b.age);
+        if b.node.cryo && left.is_multiple_of(8) {
+            self.freeze(end.0, end.1, 26, out);
+        }
+        if !b.hit
+            && let Some(PreviewHit::Artificer(id)) = hit
+            && let Some(wi) = self.artificer_index(id.0)
+        {
+            b.hit = true;
+            let w = &mut self.state.artificers[wi];
+            status::hurt(
+                &self.tables,
+                w,
+                b.node.damage,
+                DamageKind::Impact,
+                DamageCause::Hit,
+                super::actors::seat(by),
+                out,
+            );
+            w.vx = clamp_speed(w.vx + dir.0 * 180 / Q14);
+            w.vy = clamp_speed(w.vy + dir.1 * 180 / Q14 - 40);
+            w.grounded = false;
+        }
+        // Leave the trigger in the heart of the stream.
+        ((from.0 + end.0) / 2, (from.1 + end.1) / 2)
     }
 
     /// Frees a stroke from the side table when its `Mode::Pen` body finishes.
@@ -3487,7 +3572,11 @@ impl Sim {
             }
             DeliveryKind::Brush => {
                 let start = if node.phase_step == 0 { BRUSH_START } else { 0 };
-                let len = u16::try_from(i32::from(node.cells) / 2 + start).unwrap_or(0);
+                let len = if node.mat.is_none() && node.gas_emit.is_some() {
+                    node.range
+                } else {
+                    u16::try_from(i32::from(node.cells) / 2 + start).unwrap_or(0)
+                };
                 let (end, hit) = self.ray((o.x, o.y), dir, len, o.owner, Some(path));
                 let impact = hit.map(|hit| PreviewImpact {
                     tick: 0,

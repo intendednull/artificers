@@ -52,11 +52,29 @@ fn fbm2(p: vec2<f32>) -> f32 {
     return n1 * 0.65 + n2 * 0.35;
 }
 
-fn fbm3(p: vec2<f32>) -> f32 {
-    let n1 = value_noise(p);
-    let n2 = value_noise(p * 2.03 + vec2(11.7, 3.1));
-    let n3 = value_noise(p * 4.11 + vec2(27.3, 19.4));
-    return n1 * 0.56 + n2 * 0.29 + n3 * 0.15;
+// A warped layer of overlapping rounded puffs. The nearest two surfaces give
+// both the light-facing slope and a narrow occlusion valley at their join.
+fn billow(p: vec2<f32>) -> vec2<f32> {
+    let tile = vec2<i32>(floor(p));
+    let local = fract(p);
+    var nearest = 8.0;
+    var second = 8.0;
+    var slope = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let seed = hash2(tile.x + x, tile.y + y);
+            let center = vec2<f32>(f32(x), f32(y)) + vec2(0.03) + 0.94 * fract(vec2(seed, seed * 237.0));
+            let v = local - center;
+            let d = dot(v, v) + seed * 0.27;
+            second = min(second, max(d, nearest));
+            if d < nearest {
+                nearest = d;
+                slope = dot(v, vec2(-0.6, -0.8));
+            }
+        }
+    }
+    let seam = smoothstep(0.0, 0.44, second - nearest);
+    return vec2(1.0 - smoothstep(0.03, 0.64, nearest), slope * seam + 0.08 * (seam - 1.0));
 }
 
 fn cell_flags(p: vec2<i32>, size: vec2<i32>) -> u32 {
@@ -125,15 +143,19 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             discard;
         }
         let d_rim = sample_dens_uv(in.uv);
-        let f_rim = d_rim.g;
-        let m_rim = d_rim.r;
-        let glow_f = clamp(f_rim * 1.4, 0.0, 1.0);
-        let glow_m = clamp(m_rim * 0.55, 0.0, 1.0);
-        let rim_a = max(glow_f * 0.65, glow_m * 0.28);
+        let vb_rim = sample_vel_uv(in.uv);
+        let glow_f = clamp(d_rim.g * 1.65, 0.0, 1.0);
+        let glow_m = clamp(d_rim.r * 0.85, 0.0, 1.0);
+        let glow_b = clamp(vb_rim.b * 0.55, 0.0, 1.0);
+        let glow_e = clamp(vb_rim.a * 0.65, 0.0, 1.0);
+        let rim_a = max(max(glow_f * 0.72, glow_m * 0.42), max(glow_b * 0.28, glow_e * 0.34));
         if rim_a < 0.02 {
             discard;
         }
-        let rim_col = vec3(1.0, 0.40, 0.08) * glow_f + vec3(0.08, 0.65, 0.48) * glow_m;
+        let rim_col = vec3(1.0, 0.44, 0.08) * glow_f
+            + vec3(0.68, 0.18, 0.92) * glow_m
+            + vec3(0.45, 0.85, 0.10) * glow_b
+            + vec3(0.24, 0.78, 1.0) * glow_e;
         return vec4(rim_col, rim_a);
     }
 
@@ -219,39 +241,31 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         return vec4(vec3(0.95, 0.24, 0.03) * b_a * params.extra.x, clamp(b_a * 0.78, 0.0, 1.0));
     }
 
-    // Sub-cell velocity-warped curl/fBM displacement (gives silky billowing tendrils!).
-    let w_uv = px * 0.032 - vel * 0.14 + vec2(-t * 0.42, t * 0.18);
-    let na = fbm2(w_uv) - 0.5;
-    let nb = fbm2(w_uv + vec2(19.2, 7.4)) - 0.5;
-    let warp_amp = 0.52 + min(speed, 2.2) * 0.18;
-    let uv_warped = in.uv + vec2(na, nb) * (warp_amp * inv_gs);
-
+    // Low frequency displacement follows the flow. Keep the warp smaller than
+    // a cell so the silhouette stays attached to the simulated plume.
+    let drift = vel / (1.0 + speed * 0.7);
+    let w_uv = px * 0.04 - drift * 0.24 + vec2(-t * 0.38, t * 0.32);
+    let warp = vec2(fbm2(w_uv), fbm2(w_uv + vec2(19.2, 7.4))) - vec2(0.5);
+    let uv_warped = in.uv + warp * (1.15 * inv_gs);
     let d_raw = sample_dens_uv(uv_warped);
     let be_raw = sample_vel_uv(uv_warped).ba;
-    let wisp = fbm3(px * 0.068 - vel * 0.24 + vec2(t * 0.28, -t * 0.22));
+    let b_uv = px * 0.046 - drift * 0.32 + warp * 1.68 + vec2(t * 0.15, t * 0.34);
+    let puff = billow(b_uv);
+    let fine = fbm2(b_uv * 3.8 - warp * 2.2 + vec2(0.0, t * 0.78));
+    let fold = 1.0 - abs(2.0 * fine - 1.0);
+    let lobe = puff.x * 0.54 + (fold - 0.2) * 0.46;
+    let puff_lit = puff.y * 0.72 + (fine - 0.5) * 0.52;
+    let d_lit_uv = uv_warped - vec2(0.29, 0.39) * inv_gs;
+    let d_lit = sample_dens_uv(d_lit_uv);
+    let be_lit = sample_vel_uv(d_lit_uv).ba;
 
-    var m = d_raw.r;
-    var f = d_raw.g;
-    var s = d_raw.b;
+    let shape = 0.69 + lobe * 0.64;
+    let m = d_raw.r * shape;
+    let f = d_raw.g * shape;
+    let s = d_raw.b * shape;
     let g = d_raw.a;
-    var br = be_raw.x;
-    var et = be_raw.y;
-    if br > 0.002 {
-        br = clamp(br + (wisp - 0.42) * 0.26 * sqrt(br), 0.0, 1.25);
-    }
-    if et > 0.002 {
-        et = clamp(et + (wisp - 0.40) * 0.34 * sqrt(et), 0.0, 1.25);
-    }
-
-    if m > 0.002 {
-        m = clamp(m + (wisp - 0.39) * 0.36 * sqrt(m), 0.0, 1.35);
-    }
-    if f > 0.002 {
-        f = clamp(f + (wisp - 0.32) * 0.48 * sqrt(f), 0.0, 1.50);
-    }
-    if s > 0.002 {
-        s = clamp(s + (wisp - 0.43) * 0.32 * s, 0.0, 1.15);
-    }
+    let br = be_raw.x * shape;
+    let et = be_raw.y * shape;
 
     // Flame-gated 8-tap radial halo for atmospheric fire bloom (zero extra render target!).
     var halo_f = 0.0;
@@ -270,113 +284,119 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var col = vec3(0.0);
     var alpha = 0.0;
 
-    // 1. Smooth flow-aligned Gust wind ribbons (low-frequency stretched noise — zero moiré!).
-    if g > 0.025 || speed > 0.55 {
-        let dir = select(vec2(1.0, 0.0), vel / max(speed, 0.001), speed > 0.08);
-        let perp = vec2(-dir.y, dir.x);
-        // Sample smoothly with fixed world axes softly biased along velocity to prevent curl moiré.
-        let along = dot(px, mix(vec2(1.0, 0.0), dir, 0.45));
-        let across = dot(px, mix(vec2(0.0, 1.0), perp, 0.45));
-        let s1 = fbm3(vec2(along * 0.018 - t * 3.8, across * 0.068));
-        let s2 = value_noise(vec2(along * 0.012 - t * 2.4 + 9.0, across * 0.042 + 4.0));
-        let ribbon = clamp((s1 * 0.65 + s2 * 0.35 - 0.44) * 3.2, 0.0, 1.0);
-        let vis = clamp(g * 0.85 + max(speed - 0.55, 0.0) * 0.32, 0.0, 1.0);
-        let ga = vis * (0.08 + ribbon * 0.38);
-        let gcol = mix(vec3(0.08, 0.30, 0.52), vec3(0.55, 0.88, 1.0), ribbon);
-        col = gcol * ga;
-        alpha = ga;
+    // Orient short dashes in local coordinates. Rotating world coordinates by a
+    // per-pixel direction would smear them into spirals at every velocity change.
+    if g > 0.04 || speed > 0.48 {
+        let lane = floor(px / 11.0);
+        let seed = hash2(i32(lane.x), i32(lane.y));
+        let dir = vel / max(speed, 0.05);
+        let v = px - (lane + vec2(0.25) + fract(vec2(seed * 13.0, seed * 41.0)) * 0.5) * 11.0;
+        let across = dot(v, vec2(-dir.y, dir.x)) + (seed - 0.5) * 4.0;
+        let along = dot(v, dir) - (fract(seed * 7.0 + t * 2.0) - 0.5) * 10.0;
+        let dash = (1.0 - smoothstep(0.1, 0.85, abs(across))) * (1.0 - smoothstep(1.0, 3.7, abs(along)));
+        alpha = dash * smoothstep(0.48, 0.85, seed) * smoothstep(0.12, 0.85, speed) * min(0.67, g + 0.08);
+        if alpha > 0.04 { col = vec3(0.70, 0.94, 1.0); }
     }
 
-    // 2. Warm billowing steam / ash haze.
+    // 2. Thick billowing cream-pearl Steam puffs with deep charcoal valleys & warm fire bounce.
     if s > 0.02 {
-        let warm = clamp(halo_f * 1.4, 0.0, 1.0);
-        let s_base = mix(vec3(0.08, 0.075, 0.11), vec3(0.38, 0.36, 0.42), min(s, 1.0));
-        let s_lit = mix(s_base, vec3(0.68, 0.28, 0.10), warm * 0.62);
-        let sa = smoothstep(0.015, 0.58, s) * 0.78;
-        col = mix(col, s_lit, sa);
+        let macro_shade = clamp((d_raw.b - d_lit.b) * 2.8, -0.45, 0.50);
+        let sl = clamp(0.42 + (lobe - 0.48) * 0.72 + puff_lit * 0.65 + macro_shade * 0.55, 0.0, 1.2);
+        let warm = clamp(halo_f * 1.6, 0.0, 1.0);
+        let s_shadow = vec3(0.038, 0.024, 0.048);
+        let s_mid = vec3(0.32, 0.30, 0.36);
+        let s_crest = vec3(0.95, 0.89, 0.82);
+        var sc = select(
+            mix(s_mid, s_crest, clamp((sl - 0.52) / 0.55, 0.0, 1.0)),
+            mix(s_shadow, s_mid, sl / 0.52),
+            sl < 0.52,
+        );
+        sc = mix(sc, vec3(0.96, 0.46, 0.16), warm * 0.68);
+        let sa = smoothstep(0.02, 0.42, s) * 0.88;
+        col = mix(col, sc, sa);
         alpha = max(alpha, sa);
     }
 
-    // 2b. Heavy sinking Choke Brine mist (vivid chartreuse-lime pool hugging craters & ledges).
+    // 2b. Heavy sinking Choke Brine billowing mist (dark olive troughs -> electric lime crests).
     if br > 0.02 {
-        let brine_edge = vec3(0.14, 0.22, 0.02);
-        let brine_core = vec3(0.56, 0.84, 0.10);
-        let brine_rim = vec3(0.88, 1.0, 0.42);
-        var bc = mix(brine_edge, brine_core, clamp(br * 1.45, 0.0, 1.0));
-        bc = mix(bc, brine_rim, clamp(g * 0.7 + max(speed - 0.6, 0.0) * 0.25, 0.0, 0.55));
-        let ba = smoothstep(0.015, 0.34, br) * 0.94;
+        let macro_shade = clamp((be_raw.x - be_lit.x) * 3.0, -0.45, 0.50);
+        let bl = clamp(0.34 + (lobe - 0.5) * 0.62 + puff_lit * 0.70 + macro_shade * 0.55, 0.0, 1.25);
+        let brine_shadow = vec3(0.012, 0.034, 0.008);
+        let brine_mid = vec3(0.20, 0.44, 0.025);
+        let brine_crest = vec3(0.86, 1.0, 0.34);
+        var bc = select(
+            mix(brine_mid, brine_crest, clamp((bl - 0.52) / 0.52, 0.0, 1.0)),
+            mix(brine_shadow, brine_mid, bl / 0.52),
+            bl < 0.52,
+        );
+        bc = mix(bc, vec3(0.94, 1.0, 0.55), clamp(g * 0.35 + max(speed - 0.9, 0.0) * 0.18, 0.0, 0.38));
+        let ba = smoothstep(0.018, 0.34, br) * 0.94;
         col = mix(col, bc, ba);
         alpha = max(alpha, ba);
     }
 
-    // 2c. Buoyant Aether Bloom haze (luminous cerulean-cyan mist curling beneath ceilings).
+    // 2c. Buoyant Aether Bloom frost-vapor puffs (deep sapphire valleys -> icy cerulean crests).
     if et > 0.02 {
-        let eth_edge = vec3(0.05, 0.18, 0.42);
-        let eth_mid = vec3(0.12, 0.56, 0.96);
-        let eth_core = vec3(0.58, 0.92, 1.0);
+        let macro_shade = clamp((be_raw.y - be_lit.y) * 3.0, -0.45, 0.50);
+        let el = clamp(0.34 + (lobe - 0.5) * 0.62 + puff_lit * 0.72 + macro_shade * 0.55, 0.0, 1.25);
+        let eth_shadow = vec3(0.006, 0.025, 0.11);
+        let eth_mid = vec3(0.038, 0.39, 0.82);
+        let eth_crest = vec3(0.76, 0.96, 1.0);
         let ec = select(
-            mix(eth_mid, eth_core, clamp((et - 0.30) / 0.55, 0.0, 1.0)),
-            mix(eth_edge, eth_mid, et / 0.30),
-            et < 0.30,
+            mix(eth_mid, eth_crest, clamp((el - 0.52) / 0.52, 0.0, 1.0)),
+            mix(eth_shadow, eth_mid, el / 0.52),
+            el < 0.52,
         );
-        let ea = smoothstep(0.015, 0.32, et) * 0.90;
+        let ea = smoothstep(0.018, 0.32, et) * 0.92;
         col = mix(col, ec, ea);
         alpha = max(alpha, ea);
     }
 
-    // 3. Swirling alchemical Miasma (colourblind-safe vivid violet-magenta, distinct from lime Brine!).
+    // 3. Swirling Grave Miasma billows (moody indigo-plum hollows -> glowing magenta-lilac crests).
     if m > 0.02 {
-        let dx = (sample_dens_uv(uv_warped + vec2(0.35, 0.0) * inv_gs).r - d_raw.r) * 2.0;
-        let dy = (sample_dens_uv(uv_warped + vec2(0.0, 0.35) * inv_gs).r - d_raw.r) * 2.0;
-        let grad = sqrt(dx * dx + dy * dy);
-        let edge_glow = clamp(grad * 4.5, 0.0, 1.0);
-        let shade = clamp((dx * -0.45 + dy * -0.75) * 3.0, -0.22, 0.26);
+        let macro_shade = clamp((d_raw.r - d_lit.r) * 3.2, -0.50, 0.55);
+        let ml = clamp(0.33 + (lobe - 0.50) * 0.60 + puff_lit * 0.78 + macro_shade * 0.60, 0.0, 1.3);
+        let rim_edge = clamp(abs(d_raw.r - d_lit.r) * 4.2 + max(puff_lit, 0.0) * 0.45, 0.0, 1.0);
 
-        let deep_plum = vec3(0.18, 0.03, 0.32);
-        let violet_mid = vec3(0.52, 0.14, 0.82);
-        let magenta_core = vec3(0.86, 0.34, 0.98);
-        let rim_lilac = vec3(0.98, 0.72, 1.0);
+        let deep_plum = vec3(0.023, 0.005, 0.070);
+        let violet_mid = vec3(0.24, 0.047, 0.53);
+        let magenta_crest = vec3(0.73, 0.23, 1.0);
+        let rim_lilac = vec3(0.99, 0.76, 1.0);
 
         var mc = select(
-            mix(violet_mid, magenta_core, clamp((m - 0.28) / 0.60, 0.0, 1.0)),
-            mix(deep_plum, violet_mid, m / 0.28),
-            m < 0.28,
+            mix(violet_mid, magenta_crest, clamp((ml - 0.50) / 0.50, 0.0, 1.0)),
+            mix(deep_plum, violet_mid, ml / 0.50),
+            ml < 0.50,
         );
-        mc = max(mc + vec3(shade * 0.22, shade * 0.08, shade * 0.28), vec3(0.0));
-        mc = mix(mc, rim_lilac, edge_glow * 0.52);
+        mc = mix(mc, rim_lilac, rim_edge * 0.24 * smoothstep(0.12, 0.55, m));
 
-        let ma = smoothstep(0.015, 0.36, m) * 0.94;
+        let ma = smoothstep(0.015, 0.36, m) * 0.95;
         col = mix(col, mc, ma);
         alpha = max(alpha, ma);
     }
 
-    // 4. Shape-following Combustion Wave + incandescent white-gold ignition crest!
-    let ignition_front = clamp(f * m * 8.5, 0.0, 1.2);
+    // Fire shares the gas contours. A bright moving front, hot pockets and
+    // a thin gold rim surround the darker, already burnt interior.
     if f > 0.015 {
-        let crimson = vec3(0.32, 0.015, 0.008);
-        let amber = vec3(0.95, 0.14, 0.012);
-        let gold = vec3(1.0, 0.58, 0.07);
-        let white_hot = vec3(1.0, 0.96, 0.68);
-        let heat = clamp(f * 1.2 + ignition_front * 0.85, 0.0, 1.5);
-        var fc = white_hot;
-        if heat < 0.30 {
-            fc = mix(crimson, amber, heat / 0.30);
-        } else if heat < 0.68 {
-            fc = mix(amber, gold, (heat - 0.30) / 0.38);
-        } else {
-            fc = mix(gold, white_hot, clamp((heat - 0.68) / 0.52, 0.0, 1.0));
-        }
-        let fa = smoothstep(0.015, 0.42, f) * 0.96;
+        let front = min(1.0, f * m * 8.0);
+        let heat = smoothstep(0.04, 0.55, f);
+        let rim = smoothstep(0.08, 0.30, abs(d_raw.g - d_lit.g));
+        let boil = (fold - 0.15) * 0.33 + fine * 0.32 + puff.x * 0.54 + puff_lit * 0.68;
+        let temp = heat * 0.44 + boil * 1.04 + front * 0.21 + rim * 0.18 - 0.51;
+        var fc = mix(vec3(0.056, 0.002, 0.006), vec3(0.47, 0.022, 0.002), smoothstep(0.04, 0.32, temp));
+        fc = mix(fc, vec3(1.0, 0.205, 0.012), smoothstep(0.30, 0.55, temp));
+        fc = mix(fc, vec3(1.0, 0.72, 0.12), smoothstep(0.53, 0.78, temp));
+        fc = mix(fc, vec3(1.0, 0.98, 0.82), smoothstep(0.73, 0.91, temp));
+        let spark = hash2(ipx.x, ipx.y + i32(t * 24.0));
+        fc += vec3(1.0, 0.82, 0.36) * smoothstep(0.949, 0.999, spark) * heat;
+        let fa = smoothstep(0.026, 0.22, f) * 0.99;
         col = mix(col, fc, fa);
         alpha = max(alpha, fa);
     }
-
-    // 5. Additive fire halo (strictly outside solid terrain).
-    if halo_f > 0.02 {
-        let b_a = clamp(halo_f * 0.52, 0.0, 0.55);
-        col += vec3(0.95, 0.24, 0.03) * b_a;
-        alpha = max(alpha, b_a * 0.78);
-    }
+    // Limit bounce light to the outskirts, keeping the soot valleys dark.
+    let glow = min(halo_f * 0.82, 0.52) * (1.0 - smoothstep(0.04, 0.25, f));
+    col += vec3(1.0, 0.19, 0.012) * glow;
+    alpha = max(alpha, glow * 0.8);
 
     if alpha < 0.01 {
         discard;

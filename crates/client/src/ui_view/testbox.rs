@@ -803,25 +803,43 @@ fn build_testbox_level(tables: &Tables, is_drill: bool) -> Level {
     }
 }
 
+// Reuse the four texels and weights across all density and velocity channels.
+struct GasTap {
+    indices: [usize; 4],
+    fx: f32,
+    fy: f32,
+}
+
+impl GasTap {
+    fn sample<T: Copy + Into<f32>>(&self, field: &[T]) -> f32 {
+        let [a, b, c, d] = self.indices.map(|i| field[i].into());
+        let top = a * (1.0 - self.fx) + b * self.fx;
+        let bottom = c * (1.0 - self.fx) + d * self.fx;
+        top * (1.0 - self.fy) + bottom * self.fy
+    }
+
+    fn density(&self, field: &[u16]) -> f32 {
+        self.sample(field) / f32::from(sim::GAS_DENS_MAX)
+    }
+}
+
 fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &sim::GasSnapshot) {
     let w = usize::from(W);
     let h = usize::from(H);
     let gw = i32::from(gas.w);
     let gh = i32::from(gas.h);
-    let inv_d = 1.0 / f32::from(sim::GAS_DENS_MAX);
-    let bilerp = |field: &[u16], gx: f32, gy: f32| -> f32 {
+    let tap = |gx: f32, gy: f32| {
         let cx = gx.clamp(0.0, (gw - 1) as f32);
         let cy = gy.clamp(0.0, (gh - 1) as f32);
-        let x0 = cx.floor() as i32;
-        let y0 = cy.floor() as i32;
+        let x0 = cx as i32;
+        let y0 = cy as i32;
         let x1 = (x0 + 1).min(gw - 1);
         let y1 = (y0 + 1).min(gh - 1);
-        let fx = cx - x0 as f32;
-        let fy = cy - y0 as f32;
-        let v = |x: i32, y: i32| f32::from(field[(y * gw + x) as usize]) * inv_d;
-        let top = v(x0, y0) * (1.0 - fx) + v(x1, y0) * fx;
-        let bot = v(x0, y1) * (1.0 - fx) + v(x1, y1) * fx;
-        top * (1.0 - fy) + bot * fy
+        GasTap {
+            indices: [y0 * gw + x0, y0 * gw + x1, y1 * gw + x0, y1 * gw + x1].map(|i| i as usize),
+            fx: cx - x0 as f32,
+            fy: cy - y0 as f32,
+        }
     };
     let smooth = |lo: f32, hi: f32, x: f32| -> f32 {
         let t = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
@@ -834,9 +852,60 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
             a[2] + (b[2] - a[2]) * t,
         ]
     };
+    let hash2 = |ix: i32, iy: i32| -> f32 {
+        let mut h = (ix as u32)
+            .wrapping_mul(747_796_405)
+            .wrapping_add((iy as u32).wrapping_mul(2_891_336_453))
+            .wrapping_add(1_442_695_041);
+        h = ((h >> ((h >> 28) + 4)) ^ h).wrapping_mul(277_803_737);
+        h ^= h >> 22;
+        (h & 0xffff) as f32 / 65536.0
+    };
+    let vnoise = |px_: f32, py_: f32| -> f32 {
+        let ix = px_.floor() as i32;
+        let iy = py_.floor() as i32;
+        let fx = px_ - ix as f32;
+        let fy = py_ - iy as f32;
+        let ux = fx * fx * (3.0 - 2.0 * fx);
+        let uy = fy * fy * (3.0 - 2.0 * fy);
+        let a = hash2(ix, iy);
+        let b = hash2(ix + 1, iy);
+        let c = hash2(ix, iy + 1);
+        let d = hash2(ix + 1, iy + 1);
+        let top = a + (b - a) * ux;
+        let bot = c + (d - c) * ux;
+        top + (bot - top) * uy
+    };
+    // Mirror gas.wesl's warped surface and shadow at the smaller practice scale.
+    let billow = |p: Vec2| {
+        let cell = p.floor();
+        let local = p - cell;
+        let (mut nearest, mut second, mut slope) = (8.0f32, 8.0f32, 0.0);
+        for y in -1..=1 {
+            for x in -1..=1 {
+                let seed = hash2(cell.x as i32 + x, cell.y as i32 + y);
+                let center = Vec2::new(x as f32, y as f32)
+                    + Vec2::splat(0.03)
+                    + Vec2::new(seed, (seed * 237.0).fract()) * 0.94;
+                let v = local - center;
+                let d = v.length_squared() + seed * 0.27;
+                second = second.min(d.max(nearest));
+                if d < nearest {
+                    nearest = d;
+                    slope = v.dot(Vec2::new(-0.6, -0.8));
+                }
+            }
+        }
+        let seam = smooth(0.0, 0.44, second - nearest);
+        (
+            1.0 - smooth(0.03, 0.64, nearest),
+            slope * seam + 0.08 * (seam - 1.0),
+        )
+    };
+    let t = gas.tick as f32 / 60.0;
 
     for y in 0..h {
-        let gy = (y as f32 + 0.5) * (gh as f32 / h as f32) - 0.5;
+        let gy_base = (y as f32 + 0.5) * (gh as f32 / h as f32) - 0.5;
         for x in 0..w {
             let idx = y * w + x;
             let mat = cells[idx].mat;
@@ -849,54 +918,136 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
                     continue;
                 }
             }
-            let gx = (x as f32 + 0.5) * (gw as f32 / w as f32) - 0.5;
-            let m = bilerp(&gas.miasma, gx, gy);
-            let br = bilerp(&gas.brine, gx, gy);
-            let et = bilerp(&gas.ether, gx, gy);
-            let s = bilerp(&gas.steam, gx, gy);
-            let f = bilerp(&gas.flame, gx, gy);
-            let g = bilerp(&gas.gust, gx, gy);
-            if m.max(br).max(et).max(s).max(f).max(g) < 0.015 {
+            let gx_base = (x as f32 + 0.5) * (gw as f32 / w as f32) - 0.5;
+            let base = tap(gx_base, gy_base);
+            let vx = base.sample(&gas.vx) / 256.0;
+            let vy = base.sample(&gas.vy) / 256.0;
+            let speed = (vx * vx + vy * vy).sqrt();
+            let dmax = base
+                .density(&gas.miasma)
+                .max(base.density(&gas.brine))
+                .max(base.density(&gas.ether))
+                .max(base.density(&gas.steam))
+                .max(base.density(&gas.flame))
+                .max(base.density(&gas.gust));
+            if dmax < 0.008 && speed < 0.5 {
                 continue;
             }
+
+            let pos = Vec2::new(x as f32, y as f32);
+            let vel = Vec2::new(vx, vy);
+            let drift = vel / (1.0 + speed * 0.7);
+            let noise_uv = pos * 0.084 - drift * 0.24 + Vec2::new(-0.38, 0.32) * t;
+            let warp = Vec2::new(
+                vnoise(noise_uv.x, noise_uv.y),
+                vnoise(noise_uv.x + 19.2, noise_uv.y + 7.4),
+            ) - Vec2::splat(0.5);
+            let gx = gx_base + warp.x * 0.95;
+            let gy = gy_base + warp.y * 0.95;
+            let warped = tap(gx, gy);
+            let gust = warped.density(&gas.gust);
             let mut col = [0.0f32; 3];
             let mut alpha = 0.0f32;
-            if g > 0.025 {
-                let ga = (g * 0.42).clamp(0.0, 0.45);
-                col = [0.22 * ga, 0.68 * ga, 0.92 * ga];
-                alpha = ga;
+            if speed > 0.12 && (gust > 0.04 || speed > 0.48) {
+                let lane = (pos / 7.0).floor();
+                let seed = hash2(lane.x as i32, lane.y as i32);
+                let dir = vel / speed;
+                let jitter = Vec2::new((seed * 13.0).fract(), (seed * 41.0).fract());
+                let v = pos - (lane + Vec2::splat(0.25) + jitter * 0.5) * 7.0;
+                let across = v.dot(dir.perp()) + (seed - 0.5) * 2.0;
+                let along = v.dot(dir) - ((seed * 7.0 + t * 2.0).fract() - 0.5) * 6.0;
+                let dash =
+                    (1.0 - smooth(0.1, 0.82, across.abs())) * (1.0 - smooth(0.6, 2.5, along.abs()));
+                alpha = dash
+                    * smooth(0.48, 0.85, seed)
+                    * smooth(0.12, 0.85, speed)
+                    * (gust + 0.08).min(0.67);
+                if alpha > 0.04 {
+                    col = [0.78, 0.94, 1.0];
+                }
             }
-            if s > 0.015 {
-                let sa = smooth(0.015, 0.58, s) * 0.72;
-                let sc = mix([0.28, 0.27, 0.34], [0.58, 0.56, 0.64], s.min(1.0));
-                col = mix(col, sc, sa);
-                alpha = alpha.max(sa);
-            }
-            if br > 0.015 {
-                let ba = smooth(0.015, 0.34, br) * 0.90;
-                let bc = mix([0.18, 0.32, 0.04], [0.56, 0.86, 0.12], (br * 1.4).min(1.0));
-                col = mix(col, bc, ba);
-                alpha = alpha.max(ba);
-            }
-            if et > 0.015 {
-                let ea = smooth(0.015, 0.32, et) * 0.86;
-                let ec = mix([0.08, 0.34, 0.78], [0.56, 0.92, 1.0], et.min(1.0));
-                col = mix(col, ec, ea);
-                alpha = alpha.max(ea);
-            }
-            if m > 0.015 {
-                let ma = smooth(0.015, 0.36, m) * 0.92;
-                let mc = mix([0.34, 0.08, 0.56], [0.88, 0.36, 0.99], (m * 1.25).min(1.0));
-                col = mix(col, mc, ma);
-                alpha = alpha.max(ma);
-            }
-            if f > 0.015 {
-                let fa = smooth(0.015, 0.38, f) * 0.95;
-                let fc = if f < 0.45 {
-                    mix([0.95, 0.18, 0.02], [1.0, 0.62, 0.08], f / 0.45)
+
+            let uv = pos * 0.097 - drift * 0.32 + warp * 0.96 + Vec2::new(0.15, 0.34) * t;
+            let (height, slope) = billow(uv);
+            let detail = uv * 2.7 - warp * 1.6;
+            let fine = vnoise(detail.x, detail.y + t * 0.78);
+            let fold = 1.0 - (2.0 * fine - 1.0).abs();
+            let lobe = height * 0.54 + (fold - 0.2) * 0.46;
+            let lit = slope * 0.72 + (fine - 0.5) * 0.52;
+            let shape = 0.69 + lobe * 0.64;
+            let m = warped.density(&gas.miasma);
+            let flame = warped.density(&gas.flame);
+            let light_tap = tap(gx - 0.29, gy - 0.39);
+            let shade = |raw: f32, field: &[u16]| raw - light_tap.density(field);
+            // sRGB ramps, back to front as in the linear GPU pass.
+            for (field, raw, shadow, mid, crest) in [
+                (
+                    &gas.steam,
+                    warped.density(&gas.steam),
+                    [0.17, 0.14, 0.22],
+                    [0.66, 0.63, 0.66],
+                    [1.0, 0.97, 0.89],
+                ),
+                (
+                    &gas.brine,
+                    warped.density(&gas.brine),
+                    [0.08, 0.15, 0.03],
+                    [0.48, 0.75, 0.10],
+                    [0.92, 1.0, 0.56],
+                ),
+                (
+                    &gas.ether,
+                    warped.density(&gas.ether),
+                    [0.04, 0.12, 0.32],
+                    [0.19, 0.62, 0.94],
+                    [0.82, 0.98, 1.0],
+                ),
+                (
+                    &gas.miasma,
+                    m,
+                    [0.15, 0.04, 0.28],
+                    [0.54, 0.22, 0.79],
+                    [0.97, 0.69, 1.0],
+                ),
+            ] {
+                if raw < 0.018 {
+                    continue;
+                }
+                let light = 0.35
+                    + (lobe - 0.5) * 0.64
+                    + lit * 0.72
+                    + (shade(raw, field) * 1.65).clamp(-0.25, 0.28);
+                let color = if light < 0.5 {
+                    mix(shadow, mid, (light * 2.0).max(0.0))
                 } else {
-                    mix([1.0, 0.62, 0.08], [1.0, 0.96, 0.68], ((f - 0.45) / 0.5).min(1.0))
+                    mix(mid, crest, (light * 2.0 - 1.0).min(1.0))
                 };
+                let opacity = smooth(0.018, 0.32, raw * shape) * 0.95;
+                col = mix(col, color, opacity);
+                alpha = alpha.max(opacity);
+            }
+
+            if flame > 0.015 {
+                let f = flame * shape;
+                let heat = smooth(0.04, 0.55, f);
+                let front = (f * m * shape * 8.0).min(1.0);
+                let rim = smooth(0.08, 0.30, shade(flame, &gas.flame).abs());
+                let boil = (fold - 0.15) * 0.33 + fine * 0.32 + height * 0.54 + lit * 0.68;
+                let temp = heat * 0.44 + boil * 1.04 + front * 0.21 + rim * 0.18 - 0.51;
+                let mut fc = mix(
+                    [0.24, 0.02, 0.06],
+                    [0.73, 0.12, 0.01],
+                    smooth(0.04, 0.32, temp),
+                );
+                fc = mix(fc, [1.0, 0.46, 0.04], smooth(0.30, 0.55, temp));
+                fc = mix(fc, [1.0, 0.86, 0.28], smooth(0.53, 0.78, temp));
+                let spark = hash2(x as i32, y as i32 + (t * 24.0) as i32);
+                fc = mix(
+                    fc,
+                    [1.0, 0.98, 0.87],
+                    smooth(0.73, 0.91, temp).max(smooth(0.95, 0.999, spark) * heat),
+                );
+                let fa = smooth(0.026, 0.22, f) * 0.99;
                 col = mix(col, fc, fa);
                 alpha = alpha.max(fa);
             }
@@ -1461,39 +1612,112 @@ mod tests {
     }
 
     #[test]
-    fn testbox_renders_gas_clouds_for_zephyr() {
+    fn testbox_renders_gas_clouds_and_fuse_eruption() {
+        use std::io::Write;
+        let capture = std::env::var_os("GAS_TESTBOX_FRAMES").map(std::path::PathBuf::from);
         let cat = crate::play::real_catalog();
         let mut fonts = Assets::<Font>::default();
         let mut images = Assets::<Image>::default();
         let theme = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
-        let zephyr = cat
-            .presets
-            .iter()
-            .find(|b| b.name == "Zephyr")
-            .expect("Zephyr preset");
-        for (slot, name) in [(1u8, "Brine Sinker"), (2u8, "Aether Frost")] {
-            let mut tb = LiveTestbox::default();
-            tb.reset(&cat.tables, zephyr, slot);
-            tb.cast_now(20, 65);
-            let mut saw_gas = false;
-            for _ in 0..80 {
-                tb.step_one_tick();
-                if tb.sim.as_ref().and_then(|s| s.gas_snapshot()).is_some() {
-                    saw_gas = true;
-                    break;
+        let zephyr = cat.presets.iter().find(|b| b.name == "Zephyr").unwrap();
+        for (name, slot) in [
+            ("miasma_vent", 0),
+            ("brine_sinker", 1),
+            ("aether_plume", 2),
+            ("tempest_burst", 5),
+            ("fuse", 0),
+        ] {
+            let mut book = zephyr.clone();
+            if name != "fuse" {
+                let module = cat
+                    .tables
+                    .modules
+                    .iter()
+                    .position(|m| m.id == name)
+                    .unwrap() as u8;
+                let single = SpellRef(vec![ModuleRef {
+                    module,
+                    material: None,
+                }]);
+                if slot == 5 {
+                    book.ultimates[0] = single;
+                } else {
+                    book.spells[slot as usize] = single;
                 }
             }
-            assert!(saw_gas, "{name} should produce an active GasSnapshot");
-            let px_with_gas = tb.render_rgba(&theme);
-            let mut px_no_gas = stage::backdrop().to_vec();
-            let sim = tb.sim.as_ref().unwrap();
-            let gas = sim.gas_snapshot().unwrap();
-            draw_gas_overlay(&mut px_no_gas, sim.cells(), sim.tables(), &gas);
-            assert!(
-                px_no_gas != stage::backdrop(),
-                "{name} draw_gas_overlay must visibly tint testbox pixels"
-            );
-            assert!(!px_with_gas.is_empty());
+            let mut tb = LiveTestbox {
+                caster: Some(stage::Caster::new(&ui::docs::SkinDoc::preset(0))),
+                ..Default::default()
+            };
+            tb.reset(&cat.tables, &book, slot);
+            assert!(tb.spell_valid, "{name}");
+            tb.cast_now(tb.last_aim, tb.last_power);
+            let mut stream = capture.as_ref().map(|dir| {
+                let file = std::fs::File::create_new(dir.join(format!("{name}.rgba"))).unwrap();
+                std::io::BufWriter::new(file)
+            });
+            let mut peak = 0;
+            for _ in 1..=140 {
+                tb.step_one_tick();
+                if let Some(writer) = &mut stream {
+                    writer.write_all(&tb.render_rgba(&theme)).unwrap();
+                }
+                if peak >= 120 {
+                    if stream.is_none() {
+                        break;
+                    }
+                    continue;
+                }
+                let sim = tb.sim.as_ref().unwrap();
+                let Some(gas) = sim.gas_snapshot() else {
+                    continue;
+                };
+                let field = match name {
+                    "miasma_vent" => &gas.miasma,
+                    "brine_sinker" => &gas.brine,
+                    "aether_plume" => &gas.ether,
+                    "tempest_burst" => &gas.steam,
+                    _ => &gas.flame,
+                };
+                if field.iter().all(|&v| v < 600) {
+                    continue;
+                }
+                let mut overlay = stage::backdrop().to_vec();
+                draw_gas_overlay(&mut overlay, sim.cells(), sim.tables(), &gas);
+                let mut changed = 0;
+                for (i, (before, after)) in stage::backdrop()
+                    .chunks_exact(4)
+                    .zip(overlay.chunks_exact(4))
+                    .enumerate()
+                {
+                    if before != after {
+                        let phase = sim.tables().materials[usize::from(sim.cells()[i].mat.0)].phase;
+                        assert!(!matches!(
+                            phase,
+                            sim::Phase::Solid | sim::Phase::Powder | sim::Phase::Liquid
+                        ));
+                        changed += 1;
+                    }
+                }
+                peak = peak.max(changed);
+                if peak >= 120 {
+                    assert_eq!(tb.render_rgba(&theme).len(), overlay.len());
+                    // Put water beneath a visible part of the plume, then redraw. The
+                    // live cell mask must win even before a coarse obstacle refresh.
+                    let i = stage::backdrop()
+                        .chunks_exact(4)
+                        .zip(overlay.chunks_exact(4))
+                        .position(|(before, after)| before != after)
+                        .unwrap();
+                    let mut cells = sim.cells().to_vec();
+                    cells[i].mat = mat_id(sim.tables(), "Water", MatId::AIR);
+                    let mut wet = stage::backdrop().to_vec();
+                    draw_gas_overlay(&mut wet, &cells, sim.tables(), &gas);
+                    let pixel = 4 * i..4 * i + 4;
+                    assert_eq!(wet[pixel.clone()], stage::backdrop()[pixel]);
+                }
+            }
+            assert!(peak >= 120, "{name} visibly tinted just {peak} pixels");
         }
     }
 

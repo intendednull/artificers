@@ -821,24 +821,26 @@ impl Ctx {
                 })
                 .collect();
             use sim::tables::DeliveryKind as D;
-            let needs_material = matches!(
-                m.kind,
-                ModuleKind::Delivery(
-                    D::Flask | D::Brush | D::Transmute | D::Construct(_) | D::Paint
-                )
-            ) || behaviours.contains(&sim::tables::Behaviour::Trail);
+            // A gas brush channels its own species instead of painting a selected material.
+            let needs_material = match m.kind {
+                ModuleKind::Delivery(D::Brush) => !behaviours
+                    .iter()
+                    .any(|b| matches!(b, sim::tables::Behaviour::EmitGas { .. })),
+                ModuleKind::Delivery(D::Flask | D::Transmute | D::Construct(_) | D::Paint) => true,
+                _ => false,
+            } || behaviours.contains(&sim::tables::Behaviour::Trail);
             if needs_material && materials.is_empty() {
                 self.invalid(
                     F,
                     item,
-                    "Flask, Brush, Transmute, Construct, Paint and Trail modules need a Material([...]) param",
+                    "Flask, material Brush, Transmute, Construct, Paint and Trail modules need a Material([...]) param",
                 );
             }
             if !needs_material && m.param.is_some() {
                 self.invalid(
                     F,
                     item,
-                    "only Flask, Brush, Transmute, Construct, Paint and Trail modules take a material",
+                    "only Flask, material Brush, Transmute, Construct, Paint and Trail modules take a material",
                 );
             }
             if !matches!(m.kind, ModuleKind::Delivery(_)) && m.stats.is_some() {

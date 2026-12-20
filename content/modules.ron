@@ -134,16 +134,17 @@
          stats: (speed: 12.0, cells: 560, range: 380, width: 13)),
 
   // --- I. Reactive Gas Fluid Runes (indices 54..=57; `crates/sim/src/sim/gas.rs`) ---
-  Module(id: "miasma_vent", kind: Delivery(Lob), pts: 2,
-         stats: (damage: 4, speed: 7.4, gravity_pct: 95, wind_pct: 100),
-         behaviours: [EmitGas(species: Miasma, amount: 3900, radius: 4)]),
+  // Mixes flamethrower-style directional breath streams (`Brush`) with arcing crater bombs (`Lob`).
+  Module(id: "miasma_vent", kind: Delivery(Brush), pts: 2,
+         stats: (damage: 6, range: 116, width: 22, cells: 180),
+         behaviours: [EmitGas(species: Miasma, amount: 4096, radius: 5)]),
   Module(id: "brine_sinker", kind: Delivery(Lob), pts: 2,
-         stats: (damage: 4, speed: 7.2, gravity_pct: 115, wind_pct: 80),
-         behaviours: [EmitGas(species: Brine, amount: 4000, radius: 4)]),
-  Module(id: "aether_plume", kind: Delivery(Lob), pts: 2,
-         stats: (damage: 2, speed: 7.8, gravity_pct: 70, wind_pct: 110),
-         behaviours: [EmitGas(species: Ether, amount: 4000, radius: 4)]),
+         stats: (damage: 6, speed: 7.2, gravity_pct: 115, wind_pct: 80),
+         behaviours: [EmitGas(species: Brine, amount: 4096, radius: 5)]),
+  Module(id: "aether_plume", kind: Delivery(Brush), pts: 2,
+         stats: (damage: 4, range: 120, width: 24, cells: 192),
+         behaviours: [EmitGas(species: Ether, amount: 4096, radius: 5)]),
   Module(id: "tempest_burst", kind: Delivery(Lob), pts: 4, ultimate_only: true,
-         stats: (damage: 10, speed: 7.8, gravity_pct: 85, wind_pct: 100),
-         behaviours: [EmitGas(species: Steam, amount: 4096, radius: 6), GasImpulse(radius: 8, strength: 1024)]),
+         stats: (damage: 14, speed: 7.8, gravity_pct: 85, wind_pct: 100),
+         behaviours: [EmitGas(species: Steam, amount: 4096, radius: 7), GasImpulse(radius: 10, strength: 1024)]),
 ]
