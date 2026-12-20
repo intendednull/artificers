@@ -1,15 +1,34 @@
 # Element reactions across phases
 
-Direction agreed with the operator, December 2026. This is a design proposal. Nothing here has shipped. It extends the Fluid exchange section of [Spellcraft with emitters](emitter-spellcraft.md).
+The [interactive reaction map](element-map.html) extends [Spellcraft with emitters](emitter-spellcraft.md). Save the HTML and open it in a browser to use it offline. Select a source and a neighbor, reverse the direction, filter by a verb, or browse a family. A link from each vapor opens that recipe in Spellcraft.
+
+## What the map verifies
+
+The first pass preserves gameplay. The [family and verb data](../content/element-families.ron) independently generates the 63 active ordered cell contacts. The other 721 are inert in the pair table. The harness compiles both sets of rules, checks each outcome, rate, effect and audio class, compares the content hashes, and replays the stored matches with the generated table.
+
+The [vapor catalog](../content/vapor-forms.json) adds uninfused Gas and the 13 Element plumes. The harness casts all 14 in an empty lane to verify each material and flow channel. The map describes current field behavior separately. The fluid solver still owns that behavior. A symbol for a gas cell identifies a pixel stored in a map. An open circle marks vapor carried by the fluid simulation.
+
+In the matrix, the row samples the column. A rate applies to one sample. Swapping the forms can change both the outcome and its likelihood. Inert means no specific contact rule in that direction. Gravity, direct hits, residual films, explosions, and electrical or freezing spell events still apply independently.
+
+Run inside the repository's Nix environment.
+
+```sh
+cargo run -p harness --example reaction_map -- --write
+cargo run -p harness --example reaction_map -- --check
+cargo test -p content --lib elements
+cargo test -p harness --example reaction_map
+```
+
+Use `--json` for a machine-readable copy. Regenerate the HTML whenever the source data or simulation identity changes. The check rejects stale generated output, unknown references, duplicate claims, a mismatched plume or any changed replay trail.
 
 ## Why
 
-The game needs one coherent way to decide what happens when two things meet, in every phase. Today reactions live in two places that do not know about each other:
+The game needs one coherent way to decide what happens when two things meet, in every phase. Today two systems handle contact.
 
 * `content/reactions.ron` holds about 45 ordered pair rules between the 28 cell materials, some expanded through tags such as Igniter, Flammable and Conductive. Most of the 784 ordered pairs are unaddressed, and nothing shows which pairs are inert on purpose.
 * The fluid gas field hard-codes its own reactions in `crates/sim/src/sim/gas.rs` and `gas/reactions.rs`: Miasma ignites, Brine boils and conducts, Steam condenses. A one-way bridge moves Steam, Toxic Gas and Oil Vapor cells into the field.
 
-No data records that Ice, Snow, Water and Steam are the same substance in different phases. "The gas a reaction makes is the gas a spell emits" therefore holds only where someone wired it by hand.
+The family table connects Ice, Snow, Water and Steam while retaining the three different workshop choices. Existing reaction products enter the fluid field through the bridge. Steam uses the Water channel. Oil Vapor and Toxic Gas use the combustible channel shared with Oil. Aether also burns. A chilled spell can turn Aether or Steam into Snow. Passive condensation beside Ice produces Water.
 
 The goal is not to specify every interaction. It is a small model that produces consistent results, plus a map that shows every pair so designers can choose which gaps to fill.
 
@@ -81,13 +100,13 @@ A generated, never hand-edited map shows every form against every form. Each cel
 
 Ice, Snow and Water stay separate Element choices in the workshop (operator, 2026-12-20). The family table works either way, and separate choices are easier to read. Each choice maps to its family's form for the chosen emitter:
 
-* Gas uses the family's Gas form. Ice and Snow keep today's cold white vapor, which is a Chill source.
-* Liquid uses the Liquid form.
+* Gas uses the family's vapor. Ice and Snow remain distinct cold plumes. Their tip freezes liquids during emission. The drifting mist does not continuously freeze its surroundings.
+* Liquid uses the selected liquid or infuses its existing jet with the chosen material.
 * Ball, Line, Brush and Trail use the chosen material itself.
 
 ## Rollout
 
-1. **Data and map, no behavior change.** Add the family table and verb data. Generate the map. Derive the existing pair rules from verbs plus overrides and prove they match today's table exactly. Golden replays and state hashes stay identical.
+1. **Data and map.** Derive and verify the existing pair rules offline. This is the current pass. Golden replays and state hashes stay identical.
 2. **Switch the simulator to verbs.** Route pixel and field reactions through the same verb table. Extend the gas bridge to every gas form. Bump `SIM_VERSION`.
 3. **Fill gaps from the map.** Add the new ladder reactions one at a time, each with a fixture, and check them in rendered playtests.
 
