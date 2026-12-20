@@ -24,7 +24,13 @@ impl Sim {
                 // the source cell on the next obstacle mask refresh.
                 if (1..i32::from(GAS_H) - 1).contains(&row) {
                     let i = GasField::idx(gx as usize, row as usize);
-                    g.add_species(i, species, amount, NO_SEAT, Infusion::default());
+                    g.add_species(
+                        i,
+                        super::Vapor::Reactive(species),
+                        amount,
+                        NO_SEAT,
+                        Infusion::default(),
+                    );
                 }
             }
         }

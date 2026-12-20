@@ -11,6 +11,8 @@
 //! total, 12 px of sweep per body per tick, fixed caps on every cell write (trail, brush, flask,
 //! drill, cryo), at most two `Conduct` effects per arc.
 
+mod liquid;
+
 use serde::{Deserialize, Serialize};
 
 use super::Sim;
@@ -55,7 +57,7 @@ const PEN_SPEED: Fx = 12 * 256;
 /// Plain `Act::Cast` straight-stroke start offset clear of caster hitbox (px).
 const PAINT_CAST_START: i32 = 12;
 /// Direct-hit knockback for projectiles without a blast, Fx/tick (Juice-2: 1.0 → 3.0 px/tick).
-const HIT_IMPULSE: Fx = 3 * 256;
+pub(super) const HIT_IMPULSE: Fx = 3 * 256;
 /// Lightning Arc knockback, Fx/tick ("high shock knockback"; Juice-2: 3.0 → 6.0 [2x]); Wet 3/2.
 const ARC_IMPULSE: Fx = 6 * 256;
 /// Wet chaining: an arc that hits a Wet artificer jumps to the nearest other artificer this close.
@@ -175,13 +177,27 @@ pub(super) struct Node {
     pub burrow_power: u8,
     /// Optional gas fluid emission on impact/detonation `(species, amount, coarse_radius)`.
     pub gas_emit: Option<(crate::tables::GasSpecies, u16, u8)>,
+    // Neutral and burning streams use the same nozzle geometry, but write
+    // to their own fluid channels instead of any volatile gas species.
+    pub neutral_gas: bool,
+    pub burning_gas: bool,
     /// Optional radial wind/pressure impulse on impact/detonation `(coarse_radius, strength)`.
     pub gas_impulse: Option<(u8, u16)>,
     /// The trigger after this delivery; it fires the next node.
     pub trigger: Option<TriggerKind>,
     pub ball: bool,
+    pub emitter: bool,
+    pub split_spread: Angle,
+    pub repulsion: bool,
+    pub weightless: bool,
+    pub pulse: bool,
+    pub pulse_limit: u8,
+    pub power_pct: u16,
+    pub force_pct: u16,
     pub split: u8,
     pub erode: bool,
+    pub transmute: Option<MatId>,
+    pub shatter: bool,
     pub deposit: Option<MatId>,
     pub element: Option<MatId>,
     pub imprint: u64,
@@ -235,6 +251,27 @@ pub fn opening_shot(
     ))
 }
 
+/// Direct hit and center-of-blast damage for one emitter, per ray.
+/// The blast uses the same integer rounding as actor damage before falloff.
+pub fn power_values(t: &Tables, rail: &[ModuleRef], owner: usize) -> Option<(u16, u16)> {
+    let emitter = |r: &ModuleRef| {
+        t.modules
+            .get(usize::from(r.module))
+            .is_some_and(|m| matches!(m.kind, ModuleKind::Delivery(_)))
+    };
+    if !emitter(rail.get(owner)?) {
+        return None;
+    }
+    let rank = rail[..owner].iter().filter(|r| emitter(r)).count();
+    let nodes = compile(t, rail, crate::spellbook::high_damage_cap(t, rail))?;
+    let n = nodes.get(rank)?;
+    let blast = n
+        .blast
+        .and_then(|id| t.blasts.get(usize::from(id)))
+        .map_or(0, |b| super::actors::blast_damage(b.damage, n.power_pct));
+    Some((n.damage, blast))
+}
+
 /// Compiled brush values shared by the hand-drawn preview and the sim.
 pub fn brush_spec(t: &Tables, rail: &[ModuleRef]) -> Option<(u16, u16, u16, MatId)> {
     let (r, stats, _, _) = opening_shot(t, rail)?;
@@ -259,12 +296,26 @@ fn cast_order(t: &Tables, wand: &[ModuleRef], targets: &[Option<u8>]) -> Vec<usi
     order
 }
 
+#[derive(Clone, Copy)]
+enum Flight {
+    Straight,
+    Lob,
+    Weightless,
+}
+
 #[derive(Default)]
 struct Components {
     reach: u16,
+    power: u16,
+    force: u16,
+    repulsion: bool,
+    flight: Option<Flight>,
     size: u16,
     duration: u16,
     dig: bool,
+    transmute: Option<MatId>,
+    shatter: bool,
+    proximity: bool,
     trail: bool,
     lightning: bool,
     explosive: bool,
@@ -280,12 +331,41 @@ impl Components {
             |value: u16, pct: u16| (u32::from(value) * u32::from(pct) / 100).min(65535) as u16;
         let id = t.modules[usize::from(n.module)].id.as_str();
         n.ball = id == "ball";
-        n.lightning = self.lightning;
+        n.repulsion = self.repulsion;
+        n.power_pct = 100 + self.power;
+        n.force_pct = 100 + self.force;
+        n.pulse_limit = (3 + self.reach / 20).min(8) as u8;
+        n.impulse_pct = scale(n.impulse_pct, n.force_pct);
+        n.vortex_strength = scale(n.vortex_strength, n.force_pct).min(VORTEX_MAX_STRENGTH);
+        if id == "line" && self.force > 0 {
+            n.impulse = HIT_IMPULSE;
+        }
+        if n.ball
+            && let Some(flight) = self.flight
+        {
+            match flight {
+                Flight::Straight => {
+                    n.gravity_pct = 0;
+                    n.wind_pct = 0;
+                }
+                Flight::Lob => n.gravity_pct = 150,
+                Flight::Weightless => {
+                    n.gravity_pct = 0;
+                    n.weightless = true;
+                }
+            }
+        }
+        let element = self.element.and_then(|mat| t.mat(mat));
+        let name = element.map(|m| m.name.as_str());
+        n.lightning = self.lightning || name == Some("Electricity");
+        n.cryo |= name == Some("Ice");
         n.volcano = self.volcano;
         n.deposit = self.deposit;
         n.element = self.element;
         n.imprint = self.imprint;
         n.erode = self.dig;
+        n.transmute = self.transmute;
+        n.shatter = self.shatter;
         n.duration = (100 + self.duration).min(1000);
         n.size_pct = 100 + self.size;
         if self.explosive {
@@ -308,21 +388,58 @@ impl Components {
             n.range = scale(n.range, 100 + self.reach).min(1024);
         }
         if id == "liquid" {
-            n.mat = self.element.or(n.mat);
-            n.width = scale(n.width, n.size_pct).clamp(2, 16);
+            // The core must flow. A solid/energy element infuses the carrier
+            // instead of silently replacing a liquid with a wall or dust.
+            if element.is_some_and(|m| m.phase == Phase::Liquid) {
+                n.mat = self.element;
+                if self.trail {
+                    n.trail = Some(t.flags.burning_as).filter(|m| *m != MatId::AIR);
+                }
+            } else if matches!(name, Some("Snow" | "Ice")) {
+                n.cryo = true;
+            } else if self.element.is_some() {
+                n.trail = self.element;
+                n.trail_radius = n.trail_radius.max(1);
+            }
+            n.width = (u32::from(n.width) * u32::from(n.size_pct))
+                .div_ceil(100)
+                .clamp(2, 16) as u16;
             n.cells = n.range.saturating_mul(n.width).min(4096);
         }
         if id == "gas" {
             n.width = scale(n.width, n.size_pct).min(160);
-            n.gas_emit
-                .get_or_insert((crate::GasSpecies::Miasma, super::gas::GAS_DENS_MAX, 5));
-            n.deposit = self.deposit.or(self.element);
+            use crate::GasSpecies::{Brine, Ether, Miasma, Steam};
+            // Element chooses the gas itself. Only Create Terrain coats a
+            // surface. Retain explicit pre-27 species on imported recipes.
+            let species = match name {
+                Some("Acid" | "Slime" | "HexOoze" | "Electricity") => Brine,
+                Some("Water") => Steam,
+                Some("ArcaneFlux") => Ether,
+                Some("Oil" | "Brimstone" | "Gunpowder") => Miasma,
+                Some("Fire" | "Lava") => {
+                    n.burning_gas = true;
+                    Miasma
+                }
+                None if n.gas_emit.is_some() => n.gas_emit.map_or(Miasma, |g| g.0),
+                _ => {
+                    n.neutral_gas = true;
+                    n.cryo |= name == Some("Snow");
+                    Miasma
+                }
+            };
+            if n.neutral_gas {
+                n.damage = 0;
+            }
+            n.gas_emit = Some((species, super::gas::GAS_DENS_MAX, 5));
         }
         if let Some((_, _, r)) = &mut n.gas_emit {
             *r = scale(u16::from(*r), n.size_pct).min(8) as u8;
         }
         if id == "brush" {
-            n.mat = self.deposit.or(self.element).or(n.mat);
+            n.mat = self
+                .deposit
+                .or(if self.trail { None } else { self.element })
+                .or(n.mat);
         }
         if n.ball {
             if self.dig {
@@ -332,6 +449,10 @@ impl Components {
             } else {
                 n.speed = (i64::from(n.speed) * i64::from(100 + self.reach) / 100)
                     .min(i64::from(MAX_SPEED)) as Fx;
+            }
+            if self.proximity {
+                n.kind = DeliveryKind::Mine;
+                n.range = scale(22, 100 + self.reach).min(160);
             }
         }
     }
@@ -377,7 +498,15 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
     {
         return None;
     }
-    let targets = crate::rune_targets(t, wand);
+    let mut targets = crate::rune_targets(t, wand);
+    let modern = crate::uses_emitters(t, wand);
+    if modern {
+        for (target, on) in targets.iter_mut().zip(crate::rune_activity(t, wand)) {
+            if !on {
+                *target = None;
+            }
+        }
+    }
     let mut split = None;
     let last = targets.iter().flatten().copied().max();
     for i in cast_order(t, wand, &targets) {
@@ -397,13 +526,27 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                 }
             })
         {
-            split = Some(count.min(MAX_COPIES));
+            let angle = m
+                .mods
+                .iter()
+                .find_map(|m| {
+                    if let StatMod::Spread(a) = m {
+                        Some(*a)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(0);
+            split = Some((count.min(MAX_COPIES), angle));
             continue;
         }
         match m.kind {
             ModuleKind::Modifier => {
                 match m.id.as_str() {
                     "dig" => parts.dig = true,
+                    "transmute" => parts.transmute = mref.material,
+                    "shatter" => parts.shatter = true,
+                    "proximity" => parts.proximity = true,
                     "explosive" => parts.explosive = true,
                     "lightning" => parts.lightning = true,
                     "volcano" => parts.volcano = true,
@@ -413,12 +556,25 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                         parts.deposit = mref.material;
                         parts.imprint = crate::terrain_stamp(t, wand, i);
                     }
+                    "straight" => parts.flight = Some(Flight::Straight),
+                    "lob" => parts.flight = Some(Flight::Lob),
+                    "weightless" => parts.flight = Some(Flight::Weightless),
+                    "repulsion" => parts.repulsion = true,
+                    "black_hole" => parts.repulsion = false,
+                    "force_up" => parts.force += 20,
+                    "power_up" => parts.power += 20,
                     "range_up" => parts.reach += 20,
                     "size_up" => parts.size += 20,
                     "duration_up" => parts.duration += 100,
                     _ => {}
                 }
+                let fan = modern && m.mods.iter().any(|md| matches!(md, StatMod::Copies(_)));
                 for md in &m.mods {
+                    // Old data also adjusted damage and material volume.
+                    // A workshop fan changes only count and trajectory.
+                    if fan && !matches!(md, StatMod::Copies(_) | StatMod::Spread(_)) {
+                        continue;
+                    }
                     match *md {
                         StatMod::Copies(n) => copies = n.clamp(1, MAX_COPIES),
                         StatMod::Spread(a) => spread = a,
@@ -540,7 +696,14 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                     ) => BOLT_SPEED,
                     _ => LOB_SPEED,
                 };
-                let cap = direct_cap / u16::from(copies);
+                // The workshop has one safety ceiling independent of price,
+                // unrelated ingredients, slot, cooldown and fan size.
+                let emitter = crate::workshop_rune(m);
+                let cap = if emitter {
+                    255
+                } else {
+                    direct_cap / u16::from(copies)
+                };
                 nodes.push(Node {
                     module: mref.module,
                     kind,
@@ -548,7 +711,11 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                     speed: speed.min(MAX_SPEED),
                     gravity_pct: pct(u32::from(s.gravity_pct), grav),
                     wind_pct: s.wind_pct,
-                    damage: pct(u32::from(s.damage), dmg).min(cap),
+                    damage: pct(
+                        u32::from(s.damage),
+                        dmg.saturating_mul(100 + u32::from(parts.power)) / 100,
+                    )
+                    .min(cap),
                     blast: s.blast,
                     impulse_pct: pct(100, imp),
                     crater_pct: pct(100, crater),
@@ -575,11 +742,23 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                     burrow_width,
                     burrow_power,
                     gas_emit,
+                    neutral_gas: false,
+                    burning_gas: false,
                     gas_impulse,
                     trigger: None,
                     split: 0,
                     ball: false,
+                    emitter,
+                    split_spread: 0,
+                    repulsion: false,
+                    weightless: false,
+                    pulse: false,
+                    pulse_limit: 3,
+                    power_pct: 100,
+                    force_pct: 100,
                     erode: false,
+                    transmute: None,
+                    shatter: false,
                     deposit: None,
                     element: None,
                     imprint: 0,
@@ -605,9 +784,12 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                 gas_impulse = None;
             }
             ModuleKind::Trigger(k) => {
-                if let Some(count) = split.take() {
-                    nodes.last_mut()?.split = count
+                if let Some((count, angle)) = split.take() {
+                    let n = nodes.last_mut()?;
+                    n.split_spread = angle;
+                    n.split = count
                 } else {
+                    nodes.last_mut()?.pulse = m.id == "pulse";
                     nodes.last_mut()?.trigger = Some(k)
                 }
             }
@@ -621,6 +803,11 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
 fn fans(mut group: &[Node]) -> impl Iterator<Item = &[Node]> {
     std::iter::from_fn(move || {
         let first = group.first()?;
+        if first.emitter {
+            let (one, tail) = group.split_at(1);
+            group = tail;
+            return Some(one);
+        }
         let width = 1 + group[1..]
             .iter()
             .take(usize::from(first.copies.saturating_sub(1)))
@@ -798,6 +985,8 @@ pub(super) struct Body {
     pub burrow_used: bool,
     /// Remaining spin-up ticks on a digging Ball. The fuse keeps running.
     pub drill_pause: u8,
+    /// Distance traveled in sixteenths of a pixel, clamped at the last Pulse.
+    pub pulse_distance: u16,
     /// Brush: fixed launch origin and direction (Q14),
     /// line length so far in px and cells placed.
     pub ox: i16,
@@ -880,10 +1069,27 @@ fn rotate((x, y): (i32, i32), off: i32) -> (i32, i32) {
     ((x * c + y * s) / Q14, (-x * s + y * c) / Q14)
 }
 
-/// Fan the reflected velocity over 44 degrees, as Twin Fork does on launch.
+/// Apply the visible Ball radius to contacts with players, including
+/// launch arming. Terrain collision remains on the bore's centre line.
+fn contacts_actor(node: &Node, w: &Artificer, x: i32, y: i32) -> bool {
+    if !node.ball {
+        return w.contains(x, y);
+    }
+    let r = 3 + i32::from(node.size_pct.saturating_sub(100).div_ceil(30)).min(6);
+    let (left, top) = w.px();
+    let dx = x - x.clamp(left, left + i32::from(ARTIFICER_W) - 1);
+    let dy = y - y.clamp(top, top + i32::from(ARTIFICER_H) - 1);
+    dx * dx + dy * dy <= r * r
+}
+
+/// Fan the reflected velocity using the selected launch pattern.
 /// Keep the reflection speed and remaining flight time, including in previews.
 fn split_branch(mut b: Body, k: u8, branches: u8) -> Body {
-    let spread = 44 * 65536 / 360;
+    let spread = if b.node.split_spread == 0 {
+        44 * 65536 / 360
+    } else {
+        i32::from(b.node.split_spread)
+    };
     let off = spread * i32::from(k) / i32::from(branches.max(2) - 1) - spread / 2;
     let (vx, vy) = rotate((b.vx, b.vy), off);
     b.vx = clamp_speed(vx);
@@ -943,41 +1149,83 @@ pub(super) struct Origin {
 }
 
 impl Sim {
-    /// Visual layers on live Ball emitters, in ascending body order.
+    /// Visual layers on moving emitters and planted mines, in ascending body order.
     pub fn body_adornments(&self) -> impl Iterator<Item = crate::view::BodyAdornments> + '_ {
-        self.state
-            .bodies
-            .iter()
-            .filter(|b| b.node.ball && b.mode == Mode::Fly)
-            .map(|b| {
-                let n = &b.node;
-                let (x, y) = b.px();
-                crate::view::BodyAdornments {
-                    at: Px { x, y },
-                    heading: if b.burrowing || (b.vx == 0 && b.vy == 0) {
-                        (i32::from(b.dx), i32::from(b.dy))
+        use crate::view::EmitterHead;
+        self.state.bodies.iter().filter_map(|b| {
+            let n = &b.node;
+            let module = self.tables.modules.get(usize::from(n.module))?;
+            let emitter = match (module.id.as_str(), b.mode) {
+                ("ball", Mode::Fly | Mode::Stuck) => EmitterHead::Ball,
+                ("gas", Mode::Brush { .. }) => EmitterHead::Gas,
+                ("liquid", Mode::Brush { .. }) => EmitterHead::Liquid,
+                ("brush", Mode::Pen { .. }) => EmitterHead::Brush,
+                _ => return None,
+            };
+            let (x, y) = b.px();
+            Some(crate::view::BodyAdornments {
+                id: b.id,
+                neutral_gas: n.neutral_gas,
+                burning_gas: n.burning_gas,
+                origin: Px {
+                    x: i32::from(b.ox),
+                    y: i32::from(b.oy),
+                },
+                power_pct: n.power_pct,
+                force_pct: n.force_pct,
+                pulse: n.pulse,
+                weightless: n.weightless,
+                repulsion: n.repulsion,
+                emitter,
+                range: n.range,
+                range_pct: (u32::from(n.range) * 100
+                    / if n.kind == DeliveryKind::Mine {
+                        22
                     } else {
-                        (b.vx, b.vy)
-                    },
-                    age: b.age,
-                    size_pct: n.size_pct,
-                    material: n.element.or(n.trail).or(n.deposit),
-                    gas: n.gas_emit.map(|(species, _, _)| species),
-                    drill: b.burrowing || (!b.burrow_used && b.burrow_left > 0),
-                    burrowing: b.burrowing,
-                    bounces: b.bounces,
-                    trigger: n.trigger,
-                    split: n.split,
-                    explosive: n.blast.is_some(),
-                    lightning: n.lightning,
-                    homing: n.homing > 0,
-                    vortex: n.vortex_radius > 0,
-                    volcano: n.volcano,
-                    build: n.deposit.is_some(),
-                    cryo: n.cryo,
-                    trail: n.trail.is_some(),
-                }
+                        u32::from(module.stats.range.max(1))
+                    })
+                .min(65535) as u16,
+                duration_pct: n.duration,
+                gravity_pct: (n.ball && n.gravity_pct != module.stats.gravity_pct)
+                    .then_some(n.gravity_pct),
+                impulse_pct: n.impulse_pct,
+                phase_step: n.phase_step > 0,
+                width: match b.mode {
+                    Mode::Pen { radius, .. } => u16::from(radius) * 2,
+                    _ => n.width,
+                },
+                returning: n.boomerang,
+                echo: b.shed_left > 0,
+                mine: n.kind == DeliveryKind::Mine,
+                planted: b.mode == Mode::Stuck,
+                shatter: n.shatter,
+                transmute: n.transmute,
+                at: Px { x, y },
+                heading: if emitter != EmitterHead::Ball || b.burrowing || (b.vx == 0 && b.vy == 0)
+                {
+                    (i32::from(b.dx), i32::from(b.dy))
+                } else {
+                    (b.vx, b.vy)
+                },
+                age: b.age,
+                size_pct: n.size_pct,
+                material: n.element.or(n.trail).or(n.deposit).or(n.mat),
+                gas: n.gas_emit.map(|(species, _, _)| species),
+                drill: b.burrowing || (!b.burrow_used && b.burrow_left > 0) || (n.erode && !n.ball),
+                burrowing: b.burrowing,
+                bounces: b.bounces,
+                trigger: n.trigger,
+                split: n.split,
+                explosive: n.blast.is_some(),
+                lightning: n.lightning,
+                homing: n.homing > 0,
+                vortex: n.vortex_radius > 0,
+                volcano: n.volcano,
+                build: n.deposit.is_some(),
+                cryo: n.cryo,
+                trail: n.trail.is_some(),
             })
+        })
     }
 
     /// Active fuse positions, ticks remaining and original duration. A projectile
@@ -1114,6 +1362,7 @@ impl Sim {
             },
             burrow_used: false,
             drill_pause: 0,
+            pulse_distance: 0,
             ox: i16::try_from(o.x).unwrap_or(0),
             oy: i16::try_from(o.y).unwrap_or(0),
             dx,
@@ -1208,7 +1457,9 @@ impl Sim {
             self.emissions_left -= 1;
             let d = copy_dir(dir, node, k);
             match node.kind {
-                DeliveryKind::Arc => self.arc(&o, stage, node, d, out),
+                DeliveryKind::Arc => {
+                    self.arc(&o, stage, node, d, out);
+                }
                 DeliveryKind::Drill => self.drill(&o, stage, node, d, out),
                 DeliveryKind::Construct(ConstructShape::Bridge) => {
                     self.construct_bridge(&o, stage, node, d, out)
@@ -1388,6 +1639,34 @@ impl Sim {
         self.launch_group(o, stage, &child, normalise(dir), TRIGGER_POWER, out);
     }
 
+    /// Cross a release marker every 40 px. Defer an exact endpoint to the
+    /// next nonempty segment so the terminal release never fires twice.
+    fn pulse_segment(
+        &mut self,
+        b: &mut Body,
+        from: (i32, i32),
+        to: (i32, i32),
+        out: &mut Vec<SimEvent>,
+    ) {
+        const SPACING: u32 = 40 * 16;
+        if !b.node.pulse || from == to {
+            return;
+        }
+        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+        let length = isqrt(((i64::from(dx).pow(2) + i64::from(dy).pow(2)) * 256) as u64) as u32;
+        let start = u32::from(b.pulse_distance);
+        let end = start + length;
+        for k in 1..u32::from(b.node.pulse_limit.min(8)) {
+            let mark = k * SPACING;
+            if start <= mark && mark < end {
+                let travel =
+                    |v: i32| (i64::from(v) * i64::from(mark - start) / i64::from(length)) as i32;
+                self.fire_child(b, from.0 + travel(dx), from.1 + travel(dy), (dx, dy), out);
+            }
+        }
+        b.pulse_distance = end.min(8 * SPACING) as u16;
+    }
+
     // -------------------------------------------------------------------- flight (pure)
 
     /// One tick of flight for a `Mode::Fly` body against the current, unchanged world: forces,
@@ -1428,7 +1707,11 @@ impl Sim {
         let gravity = i64::from(GRAVITY) * i64::from(self.state.config.gravity.pct()) / 100;
         let wind = i64::from(self.state.wind);
         let vy0 = b.vy;
-        let dv_y = gravity * i64::from(n.gravity_pct) / 100;
+        let dv_y = if n.weightless {
+            -gravity / 4
+        } else {
+            gravity * i64::from(n.gravity_pct) / 100
+        };
         let dv_x = i64::from(WIND_ACCEL) * wind * i64::from(n.wind_pct) / 10_000;
         let (boom_ax, boom_ay) = if n.boomerang {
             (
@@ -1502,7 +1785,7 @@ impl Sim {
                     b.armed
                 };
                 let hit = self.state.artificers.iter().position(|w| {
-                    w.alive && (can_hit_owner || w.id != b.owner) && w.contains(cx, cy)
+                    w.alive && (can_hit_owner || w.id != b.owner) && contacts_actor(n, w, cx, cy)
                 });
                 if let Some(wi) = hit {
                     if waits {
@@ -1523,7 +1806,7 @@ impl Sim {
             }
             if !b.armed
                 && let Some(o) = self.state.artificers.iter().find(|w| w.id == b.owner)
-                && !o.contains(cx, cy)
+                && !contacts_actor(n, o, cx, cy)
             {
                 b.armed = true;
             }
@@ -1714,7 +1997,7 @@ impl Sim {
             if n.kind != DeliveryKind::Mine && !b.hit {
                 let can_hit_owner = b.armed;
                 let hit = self.state.artificers.iter().position(|w| {
-                    w.alive && (can_hit_owner || w.id != b.owner) && w.contains(cx, cy)
+                    w.alive && (can_hit_owner || w.id != b.owner) && contacts_actor(n, w, cx, cy)
                 });
                 if let Some(wi) = hit {
                     b.burrowing = false;
@@ -1723,7 +2006,7 @@ impl Sim {
             }
             if !b.armed
                 && let Some(o) = self.state.artificers.iter().find(|w| w.id == b.owner)
-                && !o.contains(cx, cy)
+                && !contacts_actor(n, o, cx, cy)
             {
                 b.armed = true;
             }
@@ -1845,19 +2128,27 @@ impl Sim {
 
     // -------------------------------------------------------------------- bodies (step 3)
 
-    /// `Behaviour::Vortex` (`artificer-spec.md` §14.2): pulls living Artificers and active flying
-    /// bodies toward every live Vortex carrier in reach, computed from one id-ordered snapshot per
-    /// tick (cells are not pulled in v1).
+    /// Moving and anchored vortexes pull or repel living Artificers and
+    /// flying projectiles. Sample all sources before moving any carrier.
     fn apply_vortexes(&mut self) {
         struct VortexSrc {
             id: u32,
             owner: u8,
-            pulls_owner: bool,
+            affects_owner: bool,
             x: i32,
             y: i32,
             radius: i64,
             strength: i64,
         }
+        // Sign the acceleration before summing sources. Equal attracting
+        // and repelling fields cancel even when a single source would clamp.
+        let signed_strength = |force: u16, repulsion: bool| {
+            if repulsion {
+                -i64::from(force)
+            } else {
+                i64::from(force)
+            }
+        };
         let sources: Vec<VortexSrc> = self
             .state
             .bodies
@@ -1868,30 +2159,30 @@ impl Sim {
                 VortexSrc {
                     id: b.id,
                     owner: b.owner,
-                    pulls_owner: b.armed || b.age >= 6,
+                    affects_owner: b.armed || b.age >= 6,
                     x,
                     y,
                     radius: i64::from(b.node.vortex_radius),
-                    strength: i64::from(b.node.vortex_strength),
+                    strength: signed_strength(b.node.vortex_strength, b.node.repulsion),
                 }
             })
             .chain(
                 self.anchored_vortexes()
-                    .map(|(at, radius, strength)| VortexSrc {
+                    .map(|(at, radius, strength, repulsion)| VortexSrc {
                         id: u32::MAX,
                         owner: NO_SEAT,
-                        pulls_owner: true,
+                        affects_owner: true,
                         x: at.x,
                         y: at.y,
                         radius: i64::from(radius),
-                        strength: i64::from(strength),
+                        strength: signed_strength(strength, repulsion),
                     }),
             )
             .collect();
         if sources.is_empty() {
             return;
         }
-        let pull = |tx: i32, ty: i32, src: &VortexSrc| -> Option<(i64, i64)> {
+        let force = |tx: i32, ty: i32, src: &VortexSrc| -> Option<(i64, i64)> {
             let dx = i64::from(src.x - tx);
             let dy = i64::from(src.y - ty);
             let d2 = dx * dx + dy * dy;
@@ -1918,10 +2209,10 @@ impl Sim {
             let (tx, ty) = art_pos[i];
             let (mut dvx, mut dvy) = (0i64, 0i64);
             for src in &sources {
-                if w.id == src.owner && !src.pulls_owner {
+                if w.id == src.owner && !src.affects_owner {
                     continue;
                 }
-                if let Some((px, py)) = pull(tx, ty, src) {
+                if let Some((px, py)) = force(tx, ty, src) {
                     dvx = dvx.saturating_add(px);
                     dvy = dvy.saturating_add(py);
                 }
@@ -1951,7 +2242,7 @@ impl Sim {
                 if b.id == src.id {
                     continue;
                 }
-                if let Some((px, py)) = pull(tx, ty, src) {
+                if let Some((px, py)) = force(tx, ty, src) {
                     dvx = dvx.saturating_add(px);
                     dvy = dvy.saturating_add(py);
                 }
@@ -1985,8 +2276,13 @@ impl Sim {
             let keep = match b.mode {
                 Mode::Fly => {
                     wr.clear();
+                    let from = b.px();
                     let step = self.advance(&mut b, &mut wr, &[]);
                     self.apply_writes(&b, &wr);
+                    if b.node.pulse && b.node.ball && !matches!(step, Step::Gone) {
+                        let to = b.px();
+                        self.pulse_segment(&mut b, from, to, out);
+                    }
                     self.after_step(&mut b, step, out)
                 }
                 Mode::Stuck => self.step_mine(&mut b, out),
@@ -2097,6 +2393,7 @@ impl Sim {
         b.shed_left -= 1;
         let mut echo_node = b.node;
         echo_node.trigger = None;
+        echo_node.pulse = false;
         echo_node.split = 0;
         echo_node.shed_echo = false;
         echo_node.copies = 1;
@@ -2151,7 +2448,11 @@ impl Sim {
             let (x, y) = b.px();
             let gas_by = self.seat_byte(b.owner);
             let puff = (amount * 3 / 4).clamp(2400, super::gas::GAS_DENS_MAX);
-            self.emit_gas(species, x, y, radius.clamp(3, 5), puff, gas_by);
+            let vent = Node {
+                gas_emit: Some((species, puff, radius.clamp(3, 5))),
+                ..b.node
+            };
+            self.emit_spell_gas(&vent, (x, y), gas_by);
         }
     }
 
@@ -2195,6 +2496,8 @@ impl Sim {
             }
             Step::Gone => false,
             Step::Stuck => {
+                // Dropping from a destroyed support cannot restart the pulse clock.
+                b.node.pulse = false;
                 b.mode = Mode::Stuck;
                 b.age = 0;
                 out.push(SimEvent::Impact {
@@ -2325,6 +2628,20 @@ impl Sim {
             self.state.tick,
             SALT_SPELL ^ u64::from(b.id) ^ 7,
         );
+        if n.ball && (n.shatter || n.transmute.is_some()) {
+            let shape = StampShape::Disc {
+                cx: x,
+                cy: y,
+                r: scaled_radius(18, n.size_pct).min(TRANSMUTE_RADIUS_CAP),
+            };
+            let rule = n
+                .transmute
+                .map_or(StampRule::Shatter { power: 130 }, |mat| {
+                    StampRule::Transmute { mat }
+                });
+            self.stamp(shape, rule, key);
+            self.emit_stamp_event(shape, rule, out);
+        }
         if n.kind == DeliveryKind::Flask
             && let Some(m) = n.mat
         {
@@ -2375,6 +2692,7 @@ impl Sim {
                 y: y.clamp(0, i32::from(self.state.h) - 1) as u16,
                 blast,
                 impulse_pct: n.impulse_pct,
+                power_pct: n.power_pct,
                 crater_pct: n.crater_pct,
                 by: self.seat_byte(b.owner),
             });
@@ -2900,8 +3218,10 @@ impl Sim {
         let Some(mat) = b.node.mat.filter(|m| self.tables.mat(*m).is_some()) else {
             return false;
         };
-        let liquid = self.tables.modules[usize::from(b.node.module)].id == "liquid";
-        let thickness = if liquid { b.node.width.clamp(2, 16) } else { 2 };
+        if self.tables.modules[usize::from(b.node.module)].id == "liquid" {
+            return self.step_liquid(b, left, mat, out);
+        }
+        let thickness = 2;
         let total = u32::from(b.node.cells);
         let k = u32::from(BRUSH_TICKS - left.min(BRUSH_TICKS));
         let n = total * (k + 1) / u32::from(BRUSH_TICKS) - total * k / u32::from(BRUSH_TICKS);
@@ -2984,6 +3304,7 @@ impl Sim {
         (hx, hy): (i32, i32),
         out: &mut Vec<SimEvent>,
     ) -> bool {
+        self.pulse_segment(b, b.px(), (hx, hy), out);
         b.x = (hx << 8) | 0x80;
         b.y = (hy << 8) | 0x80;
         if left > 1 {
@@ -3034,8 +3355,44 @@ impl Sim {
             nozzle(origin.1, end.1, dir.1),
         );
         let infusion = self.cloud_effect(&b.node);
-        self.ensure_gas()
-            .inject_gas_stream(gas, from, end, dir, (by, infusion), b.age);
+        self.ensure_gas().inject_gas_stream(
+            (
+                super::gas::Vapor::for_node(&b.node, gas.0),
+                gas.1,
+                gas.2,
+                b.node.size_pct,
+            ),
+            from,
+            end,
+            dir,
+            (by, infusion),
+            b.age,
+        );
+        // Trail follows the moving tip. A fire trail lights a volatile plume.
+        if let Some(mat) = b.node.trail
+            && b.age.is_multiple_of(TRAIL_CADENCE)
+            && self.on_grid(end.0, end.1)
+            && (b.stage > 0 || self.clear_of_owner(b.owner, end.0, end.1, TRAIL_GRACE_PX))
+        {
+            let key = tick_key(
+                self.state.seed,
+                self.state.tick,
+                SALT_SPELL ^ u64::from(b.id),
+            );
+            self.apply_stamp_cell(
+                end.0 as u16,
+                end.1 as u16,
+                StampRule::Fill {
+                    mat,
+                    caster_team: self.caster_team(b.owner),
+                },
+                0,
+                key,
+            );
+            if mat == self.tables.flags.burning_as {
+                self.gas_on_spark(end.0, end.1, by);
+            }
+        }
         // The last pulse discharges the plume along its existing channel.
         // Only finish_brush_tick can start the next stage, even on a fork.
         if left == 1 {
@@ -3064,15 +3421,17 @@ impl Sim {
                     blast,
                     by,
                     impulse_pct: b.node.impulse_pct,
+                    power_pct: b.node.power_pct,
                     crater_pct: b.node.crater_pct,
                 });
             }
             self.anchor_phenomenon(&b.node, end.0, end.1, by);
         }
-        if b.node.cryo && left.is_multiple_of(8) {
+        if b.node.cryo && (left.is_multiple_of(8) || left == 1) {
             self.freeze(end.0, end.1, 26, out);
         }
-        if !b.hit
+        if !b.node.neutral_gas
+            && !b.hit
             && let Some(PreviewHit::Artificer(id)) = hit
             && let Some(wi) = self.artificer_index(id.0)
         {
@@ -3087,9 +3446,13 @@ impl Sim {
                 super::actors::seat(by),
                 out,
             );
-            w.vx = clamp_speed(w.vx + dir.0 * 180 / Q14);
-            w.vy = clamp_speed(w.vy + dir.1 * 180 / Q14 - 40);
+            let push = 180 * i32::from(b.node.force_pct) / 100;
+            w.vx = clamp_speed(w.vx + dir.0 * push / Q14);
+            w.vy = clamp_speed(w.vy + dir.1 * push / Q14 - 40);
             w.grounded = false;
+        }
+        if b.node.pulse {
+            return end;
         }
         // Leave the trigger in the heart of the stream.
         ((from.0 + end.0) / 2, (from.1 + end.1) / 2)
@@ -3134,7 +3497,11 @@ impl Sim {
         }
 
         let caster_team = self.caster_team(b.owner);
-        let rule = if b.node.erode {
+        let rule = if let Some(mat) = b.node.transmute {
+            StampRule::Transmute { mat }
+        } else if b.node.shatter {
+            StampRule::Shatter { power: 130 }
+        } else if b.node.erode {
             StampRule::Erase { power: 130 }
         } else {
             StampRule::Fill { mat, caster_team }
@@ -3155,12 +3522,45 @@ impl Sim {
                 key,
             );
         }
+        // Trail carries its own ink along the lower edge. In a digging
+        // stroke put it just inside the tunnel so it can fall into the cut.
+        if let Some(ink) = b.node.trail
+            && self.tables.modules[usize::from(b.node.module)].id == "brush"
+        {
+            let dy = if matches!(rule, StampRule::Fill { .. }) {
+                i32::from(radius) + 1
+            } else {
+                i32::from(radius) - 1
+            };
+            for &(px, py) in &batch[..count] {
+                let y = i32::from(py) + dy;
+                if self.on_grid(i32::from(px), y) {
+                    self.apply_stamp_cell(
+                        px,
+                        y as u16,
+                        StampRule::Fill {
+                            mat: ink,
+                            caster_team,
+                        },
+                        0,
+                        key,
+                    );
+                }
+            }
+        }
         if count > 0 {
             let last = batch[count - 1];
             b.x = (i32::from(last.0) << 8) | 0x80;
             b.y = (i32::from(last.1) << 8) | 0x80;
         }
 
+        if b.node.pulse {
+            for index in start.max(1)..end {
+                let to_xy = |(x, y): (u16, u16)| (i32::from(x), i32::from(y));
+                let points = &self.state.strokes[sidx].pts;
+                self.pulse_segment(b, to_xy(points[index - 1]), to_xy(points[index]), out);
+            }
+        }
         if end < total {
             b.mode = Mode::Pen {
                 cursor: end as u16, // <= STROKE_MAX_INK + 1 (601)
@@ -3497,7 +3897,7 @@ impl Sim {
         node: &Node,
         dir: (i32, i32),
         out: &mut Vec<SimEvent>,
-    ) {
+    ) -> Vec<u8> {
         let t = self.tables.clone();
         let by = super::actors::seat(self.seat_byte(o.owner));
         let id = self.flash_id();
@@ -3626,6 +4026,7 @@ impl Sim {
             },
         });
         self.instant_child(o, stage, node, end, (-dir.0, -dir.1), out);
+        struck
     }
 
     fn conductive_at(&self, x: i32, y: i32) -> bool {
@@ -3731,7 +4132,10 @@ impl Sim {
         } else {
             DRILL_POWER
         };
-        let cutting = node.erode || self.tables.modules[usize::from(node.module)].id != "line";
+        let cutting = node.erode
+            || node.shatter
+            || node.transmute.is_some()
+            || self.tables.modules[usize::from(node.module)].id != "line";
         let len = self.drill_len((o.x, o.y), dir, node.range, if cutting { power } else { 0 });
         let len_u16 = u16::try_from(len.max(0)).unwrap_or(0);
         let key = tick_key(self.state.seed, self.state.tick, SALT_SPELL ^ u64::from(id));
@@ -3744,7 +4148,13 @@ impl Sim {
             width,
         };
         if cutting {
-            let rule = StampRule::Erase { power };
+            let rule = if let Some(mat) = node.transmute {
+                StampRule::Transmute { mat }
+            } else if node.shatter {
+                StampRule::Shatter { power }
+            } else {
+                StampRule::Erase { power }
+            };
             self.stamp(shape, rule, key);
             self.emit_stamp_event(shape, rule, out);
         }
@@ -3756,11 +4166,15 @@ impl Sim {
             self.stamp(shape, rule, key);
             self.emit_stamp_event(shape, rule, out);
         }
-        if node.lightning {
+        // One ray has one direct hit per actor. Electrical conduction
+        // and wet chaining still run, including after digging through cover.
+        let shocked = if node.lightning {
             let mut arc = *node;
             arc.trigger = None;
-            self.arc(o, stage, &arc, dir, out);
-        }
+            self.arc(o, stage, &arc, dir, out)
+        } else {
+            Vec::new()
+        };
 
         // Optional edge sparks (e.g. Embers in 1 of N Air cells within 2 px of the corridor, §4.2).
         if let Some((spark_mat, one_in)) = node.edge_spawn
@@ -3814,7 +4228,7 @@ impl Sim {
             .min(i64::from(MAX_SPEED) * 4);
         for i in 0..self.state.artificers.len() {
             let mut w = self.state.artificers[i];
-            if !w.alive || w.id == o.owner {
+            if !w.alive || w.id == o.owner || shocked.contains(&w.id) {
                 continue;
             }
             let c = w.centre();
@@ -3911,6 +4325,7 @@ impl Sim {
             return;
         };
         let mut b = self.new_body(o, stage, node, dir, 100);
+        self.pulse_segment(&mut b, (o.x, o.y), at, out);
         b.x = (at.0 << 8) | 0x80;
         b.y = (at.1 << 8) | 0x80;
         b.vx = 0;
@@ -4034,8 +4449,10 @@ impl Sim {
                 } else {
                     DRILL_POWER
                 };
-                let cutting =
-                    node.erode || self.tables.modules[usize::from(node.module)].id != "line";
+                let cutting = node.erode
+                    || node.shatter
+                    || node.transmute.is_some()
+                    || self.tables.modules[usize::from(node.module)].id != "line";
                 let len =
                     self.drill_len((o.x, o.y), dir, node.range, if cutting { power } else { 0 });
                 for k in 1..=len {
@@ -4064,6 +4481,9 @@ impl Sim {
                 return (true, None);
             }
             DeliveryKind::Brush => {
+                if self.tables.modules[usize::from(node.module)].id == "liquid" {
+                    return (true, self.preview_liquid(o, node, dir, path));
+                }
                 let start = if node.phase_step == 0 { BRUSH_START } else { 0 };
                 let len = if node.mat.is_none() && node.gas_emit.is_some() {
                     node.range

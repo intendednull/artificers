@@ -244,8 +244,8 @@ fn apex_runes_and_meteor_blast_match_artificer_spec() {
     let t = compile(&set).unwrap();
     assert_eq!(
         t.modules.len(),
-        81,
-        "58 original modules, 5 emitters, 13 modifiers, 4 enhancements and 1 stencil row"
+        91,
+        "58 original modules, 5 emitters, 20 modifiers, 6 enhancements, 1 trigger and 1 stencil row"
     );
     for (i, m) in t.modules[..20].iter().enumerate() {
         assert!(

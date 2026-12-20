@@ -5,8 +5,10 @@
 //! It lives in `sim` (re-exported by `content`) so that `Sim::new` can refuse an invalid book
 //! with `InitError::BadSpellbook` without depending on `content`.
 
+mod workshop;
 use crate::tables::ModuleKind;
 use crate::{ModuleRef, SLOTS, Spellbook, Tables};
+pub use workshop::{rune_activity, workshop_rune};
 
 /// Transport ceiling, including hidden 8-byte stencils. A 100 point book
 /// can hold at most 16 stencils (144 entries) and four 1-point runes.
@@ -15,6 +17,8 @@ pub const SPELL_MAX_MODULES: usize = 192;
 pub const SPELL_MAX_PTS: u16 = 10;
 pub const ULTIMATE_MAX_PTS: u16 = 20;
 pub const BOOK_MAX_PTS: u16 = 100;
+/// Includes any dormant draft runes and eight rows per shape.
+pub const BOOK_WIRE_MAX_MODULES: usize = BOOK_MAX_PTS as usize + 3 * (BOOK_MAX_PTS as usize / 6);
 pub const MAX_COOLDOWN: u8 = 5;
 /// Each link needs a trigger, a delivery and five points of extra delivery cost.
 pub const MAX_TRIGGERS: u8 = (BOOK_MAX_PTS / 7) as u8;
@@ -84,18 +88,34 @@ pub fn uses_emitters(t: &Tables, rail: &[ModuleRef]) -> bool {
         .any(|r| matches!(id(t, *r), "ball" | "line" | "gas" | "brush" | "liquid"))
 }
 
-/// Price every purchase, including dormant runes. Additional emitters pay
+/// Price active purchases. Additional emitters pay
 /// for the extra casts that upstream forks can produce at the same instant.
 pub fn spell_points(t: &Tables, rail: &[ModuleRef]) -> u16 {
     let mut cost = 0u16;
     let mut deliveries = 0;
     let mut rays = 1u16;
     let mut fan = 1;
-    for r in rail {
+    let targets = rune_targets(t, rail);
+    let active = workshop::activity(t, rail, &targets);
+    let modern = uses_emitters(t, rail)
+        || t.modules.iter().any(|m| m.id == "ball")
+            && !rail.iter().any(|r| {
+                t.modules
+                    .get(usize::from(r.module))
+                    .is_some_and(|m| matches!(m.kind, ModuleKind::Delivery(_)))
+            });
+    for (i, r) in rail.iter().enumerate() {
         let Some(m) = t.modules.get(usize::from(r.module)) else {
             continue;
         };
+        if modern && !active.get(i).copied().unwrap_or(false) {
+            continue;
+        }
         cost = cost.saturating_add(u16::from(m.pts));
+        if !matches!(m.kind, ModuleKind::Delivery(_)) && targets.get(i).is_none_or(Option::is_none)
+        {
+            continue;
+        }
         match m.kind {
             ModuleKind::Delivery(_) => {
                 if deliveries > 0 {
@@ -105,12 +125,21 @@ pub fn spell_points(t: &Tables, rail: &[ModuleRef]) -> u16 {
             }
             ModuleKind::Trigger(_) => {
                 rays = rays.saturating_mul(fan);
+                if m.id == "pulse" {
+                    let levels = rail
+                        .iter()
+                        .zip(targets)
+                        .filter(|(r, owner)| *owner == targets[i] && id(t, **r) == "range_up")
+                        .take(5)
+                        .count() as u16;
+                    rays = rays.saturating_mul(3 + levels);
+                }
                 fan = 1;
             }
             ModuleKind::Modifier => {
                 for stat in &m.mods {
                     if let crate::tables::StatMod::Copies(n) = stat {
-                        fan = fan.max(u16::from(*n));
+                        fan = fan.max(u16::from((*n).clamp(1, 5)));
                     }
                 }
             }
@@ -140,10 +169,8 @@ fn active_weight(tables: &Tables, rail: &[ModuleRef]) -> (u16, u8) {
     let mut apex = false;
     let mut recovery = 0u8;
     let modern = uses_emitters(tables, rail);
-    for (r, target) in rail.iter().zip(rune_targets(tables, rail)) {
-        if target.is_some()
-            && let Some(m) = tables.modules.get(usize::from(r.module))
-        {
+    for (r, active) in rail.iter().zip(rune_activity(tables, rail)) {
+        if active && let Some(m) = tables.modules.get(usize::from(r.module)) {
             if m.id == "cooldown_up" {
                 recovery = recovery.saturating_add(1);
                 continue;
@@ -280,6 +307,23 @@ pub fn rune_targets(tables: &Tables, rail: &[ModuleRef]) -> [Option<u8>; SPELL_M
             }
         }
     }
+    // A fan is a single shape. An earlier fan on the same emitter cannot
+    // keep reducing damage, volume or the price of downstream payloads.
+    // Resolve before attaching a terminal fork, which spends rebounds.
+    if modern {
+        let mut active = [None; SPELL_MAX_MODULES];
+        for (i, r) in rail.iter().take(SPELL_MAX_MODULES).enumerate() {
+            if let Some(owner) = targets[i]
+                && tables.modules[usize::from(r.module)]
+                    .mods
+                    .iter()
+                    .any(|s| matches!(s, crate::tables::StatMod::Copies(_)))
+                && let Some(old) = active[usize::from(owner)].replace(i)
+            {
+                targets[old] = None;
+            }
+        }
+    }
     // A fork after On Bounce without a new emitter splits the current
     // projectile. Its children retain the remaining bounce count.
     if modern
@@ -330,7 +374,7 @@ pub fn validate_spellbook(
             });
             continue;
         }
-        let targets = rune_targets(tables, mods);
+        let active = rune_activity(tables, mods);
         let mut has_delivery = false;
         let mut rows = 0;
         for (p, mref) in mods.iter().enumerate() {
@@ -365,7 +409,7 @@ pub fn validate_spellbook(
                 errors.push(SpellbookError::BadMaterial { slot, pos });
             }
             has_delivery |= matches!(m.kind, ModuleKind::Delivery(_));
-            if matches!(m.kind, ModuleKind::Trigger(_)) && targets[p].is_some() {
+            if matches!(m.kind, ModuleKind::Trigger(_)) && active[p] {
                 cost.triggers += 1;
             }
         }
@@ -381,6 +425,18 @@ pub fn validate_spellbook(
         cost.pts = spell_weight(tables, mods);
     }
 
+    let count = book
+        .spells
+        .iter()
+        .chain(&book.ultimates)
+        .map(|s| s.0.len())
+        .sum::<usize>();
+    if errors.is_empty() && count > BOOK_WIRE_MAX_MODULES {
+        errors.push(SpellbookError::ModuleCount {
+            slot: 0,
+            count: count.min(255) as u8,
+        });
+    }
     let pts = book_points(tables, book);
     if pts > BOOK_MAX_PTS {
         errors.push(SpellbookError::BookOverBudget { pts });

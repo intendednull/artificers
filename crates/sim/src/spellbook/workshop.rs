@@ -1,0 +1,202 @@
+//! Playable vocabulary shared by the editor, importers, bots and practice.
+//! Obsolete table rows retain stable numeric addresses for reading old data.
+use super::{SPELL_MAX_MODULES, id, rune_targets, uses_emitters};
+use crate::tables::{ModuleKind, ModuleProps, StatMod};
+use crate::{ModuleRef, Tables};
+
+/// Deliberately opt in new behavior. A helper row or old bundled spell
+/// cannot accidentally become a purchasable card by being appended to data.
+pub fn workshop_rune(m: &ModuleProps) -> bool {
+    matches!(
+        m.id.as_str(),
+        "ball"
+            | "line"
+            | "liquid"
+            | "gas"
+            | "brush"
+            | "on_impact"
+            | "on_bounce"
+            | "short_fuse"
+            | "timed_fuse"
+            | "airburst"
+            | "pulse"
+            | "element"
+            | "dig"
+            | "create_terrain"
+            | "shatter"
+            | "transmute"
+            | "trail"
+            | "explosive"
+            | "volcano"
+            | "black_hole"
+            | "repulsion"
+            | "proximity"
+            | "twin_fork"
+            | "triple_cast"
+            | "cluster_nova"
+            | "starburst_ring"
+            | "bounce"
+            | "straight"
+            | "lob"
+            | "weightless"
+            | "homing_drift"
+            | "phase_step"
+            | "boomerang"
+            | "shed_echo"
+            | "range_up"
+            | "size_up"
+            | "power_up"
+            | "force_up"
+            | "duration_up"
+            | "cooldown_up"
+    )
+}
+
+fn family(key: &str) -> &str {
+    match key {
+        "straight" | "lob" | "weightless" => "flight",
+        "black_hole" | "repulsion" => "well",
+        "miasma" | "aether" | "brine" | "steam" => "vapor",
+        other => other,
+    }
+}
+
+pub fn rune_activity(t: &Tables, rail: &[ModuleRef]) -> [bool; SPELL_MAX_MODULES] {
+    activity(t, rail, &rune_targets(t, rail))
+}
+
+/// Keep target positions for tooltips even when the rune is dormant.
+/// Compiler, cooldown and price all use the same activation mask.
+pub(super) fn activity(
+    t: &Tables,
+    rail: &[ModuleRef],
+    targets: &[Option<u8>; SPELL_MAX_MODULES],
+) -> [bool; SPELL_MAX_MODULES] {
+    let mut active = targets.map(|x| x.is_some());
+    if !uses_emitters(t, rail) {
+        return active;
+    }
+    let rail = &rail[..rail.len().min(SPELL_MAX_MODULES)];
+    let mut cooldowns = Vec::new();
+    for (i, r) in rail.iter().enumerate() {
+        let Some(owner) = targets[i] else { continue };
+        let Some(props) = t.modules.get(usize::from(r.module)) else {
+            continue;
+        };
+        let key = props.id.as_str();
+        if key == "cooldown_up" {
+            cooldowns.push(i);
+            continue;
+        }
+        if props.kind != ModuleKind::Modifier {
+            continue;
+        }
+        let emitter = id(t, rail[usize::from(owner)]);
+        let owned = || {
+            rail.iter()
+                .enumerate()
+                .filter(|(j, _)| targets[*j] == Some(owner))
+        };
+        let has = |k: &str| owned().any(|(_, m)| id(t, *m) == k);
+        let before = |k: &str| owned().any(|(j, m)| j < i && id(t, *m) == k);
+        let element = owned()
+            .rev()
+            .find(|(_, m)| id(t, **m) == "element")
+            .and_then(|(_, m)| m.material);
+        let substance = element
+            .and_then(|m| t.mat(m))
+            .map_or("", |m| m.name.as_str());
+        let well = has("black_hole") || has("repulsion") || has("vortex_core");
+        let cut = has("transmute") || has("shatter") || has("dig");
+        active[i] = match family(key) {
+            "stamp_row" => false,
+            "flight" | "well" | "element" | "create_terrain" | "transmute" | "vapor"
+                if owned().any(|(j, m)| j > i && family(id(t, *m)) == family(key)) =>
+            {
+                false
+            }
+            "proximity" | "flight" | "bounce" | "homing_drift" | "boomerang" | "shed_echo"
+                if emitter != "ball" =>
+            {
+                false
+            }
+            "vapor" if emitter == "gas" && element.is_some() => false,
+            "shatter" if has("transmute") => false,
+            "dig" if emitter != "ball" && (has("transmute") || has("shatter")) => false,
+            "create_terrain" if emitter == "brush" && cut => false,
+            "element"
+                if emitter == "brush"
+                    && !has("trail")
+                    && !matches!(substance, "Ice" | "Electricity")
+                    && (cut
+                        || has("create_terrain")
+                        || element == rail[usize::from(owner)].material) =>
+            {
+                false
+            }
+            "element" if emitter == "liquid" && element == rail[usize::from(owner)].material => {
+                false
+            }
+            "trail" if emitter == "line" && element.is_some() => false,
+            "trail"
+                if emitter == "liquid"
+                    && matches!(
+                        substance,
+                        "Fire" | "Gunpowder" | "Brimstone" | "Electricity"
+                    ) =>
+            {
+                false
+            }
+            "duration_up" => {
+                (emitter == "gas"
+                    || well
+                    || has("volcano")
+                    || owned().any(|(_, m)| family(id(t, *m)) == "vapor"))
+                    && owned().filter(|(j, m)| *j < i && id(t, **m) == key).count() < 9
+            }
+            "force_up" => {
+                !matches!(emitter, "brush" | "gas")
+                    || has("explosive")
+                    || well
+                    || emitter == "gas" && !matches!(substance, "" | "Ice" | "Snow")
+            }
+            "power_up" => {
+                has("explosive")
+                    || !(emitter == "brush"
+                        || emitter == "gas" && matches!(substance, "" | "Ice" | "Snow"))
+            }
+            "dig" | "shatter" | "explosive" | "proximity" | "trail" | "volcano" | "shed_echo"
+            | "homing_drift" | "boomerang" => !before(key),
+            "phase_step" => owned().filter(|(j, m)| *j < i && id(t, **m) == key).count() < 3,
+            _ => true,
+        };
+        // A terminal fan spends an existing rebound and cannot split
+        // instant or stationary emissions. Leave unfinished drafts editable.
+        if props.mods.iter().any(|s| matches!(s, StatMod::Copies(_)))
+            && i > 0
+            && id(t, rail[i - 1]) == "on_bounce"
+            && targets[i - 1] == Some(owner)
+            && (emitter != "ball"
+                || !has("bounce") && !has("bouncy") && !has("abyssal_homing") && !has("float_rune"))
+        {
+            active[i] = false;
+            active[i - 1] = false;
+        }
+    }
+    if !cooldowns.is_empty() {
+        let base = rail
+            .iter()
+            .enumerate()
+            .filter(|(i, r)| active[*i] && id(t, **r) != "cooldown_up")
+            .filter_map(|(_, r)| t.modules.get(usize::from(r.module)))
+            .map(|m| u16::from(m.pts))
+            .sum();
+        for i in cooldowns
+            .into_iter()
+            .skip(usize::from(super::spell_cooldown(base)))
+        {
+            active[i] = false;
+        }
+    }
+    active
+}

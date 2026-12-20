@@ -184,6 +184,10 @@ fn impact_damage(excess: i32, per: i32) -> u16 {
 
 // ------------------------------------------------------------------------ grid queries
 
+pub(super) fn blast_damage(base: u16, power_pct: u16) -> u16 {
+    ((u32::from(base) * u32::from(power_pct) / 100).min(u32::from(u16::MAX))) as u16
+}
+
 impl Sim {
     /// The cell at `(x, y)`, or `None` off the grid.
     pub(super) fn cell_mat(&self, x: i32, y: i32) -> Option<MatId> {
@@ -778,6 +782,7 @@ impl Sim {
         y: u16,
         blast: u8,
         impulse_pct: u16,
+        power_pct: u16,
         crater_pct: u16,
         by: u8,
         out: &mut Vec<SimEvent>,
@@ -829,7 +834,8 @@ impl Sim {
             }
             let c = w.centre();
             if let Some(fall) = push(&mut w.vx, &mut w.vy, c.x - x, c.y - y) {
-                let dmg = (i32::from(b.damage) * fall + reach - 1) / reach;
+                let base = i64::from(blast_damage(b.damage, power_pct));
+                let dmg = (base * i64::from(fall) + reach64 - 1) / reach64;
                 status::hurt(
                     &t,
                     &mut w,

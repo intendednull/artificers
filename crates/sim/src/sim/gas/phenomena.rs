@@ -1,7 +1,7 @@
 //! Persistent spell effects share the gas clock, rollback state and sleep rule.
 //! No projectile or queued effect is kept alive to hold a field open.
 
-use super::{GAS_N, GAS_W, GasField, SALT_GAS};
+use super::{GAS_N, GAS_W, GasField, SALT_GAS, Vapor};
 use crate::sim::Sim;
 use crate::sim::ca::{cell_rng, tick_key};
 use crate::sim::spell::{Node, VORTEX_MAX_RADIUS, VORTEX_MAX_STRENGTH};
@@ -22,23 +22,43 @@ const MAX_CONTACT_POWER: u8 = 130;
 /// downstream would multiply it, so only the contact effect travels.
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub(in crate::sim) struct Infusion {
-    species: Option<GasSpecies>,
+    species: Option<Vapor>,
+    /// Air means an untyped or legacy cloud.
+    element: MatId,
     deposit: Option<MatId>,
+    /// An elemental film settles more slowly than deliberate construction.
+    settles: bool,
     erode: bool,
+    shatter: bool,
+    transmute: Option<MatId>,
     hold: u16,
 }
 
 impl Infusion {
     fn travels(self) -> bool {
-        self.deposit.is_some() || self.erode
+        self.deposit.is_some()
+            || self.erode
+            || self.shatter
+            || self.transmute.is_some()
+            || self.element != MatId::AIR
+    }
+
+    pub(super) fn flavor(self, g: &GasField, i: usize) -> u8 {
+        if self.density(g, i) > 0 {
+            self.element.0
+        } else {
+            0
+        }
     }
 
     fn density(self, g: &GasField, i: usize) -> u16 {
         match self.species {
-            Some(GasSpecies::Miasma) => g.miasma[i],
-            Some(GasSpecies::Ether) => g.ether[i],
-            Some(GasSpecies::Brine) => g.brine[i],
-            Some(GasSpecies::Steam) => g.steam[i],
+            Some(Vapor::Neutral) => g.neutral[i],
+            Some(Vapor::Burning) => g.flame[i],
+            Some(Vapor::Reactive(GasSpecies::Miasma)) => g.miasma[i],
+            Some(Vapor::Reactive(GasSpecies::Ether)) => g.ether[i],
+            Some(Vapor::Reactive(GasSpecies::Brine)) => g.brine[i],
+            Some(Vapor::Reactive(GasSpecies::Steam)) => g.steam[i],
             None => 0,
         }
     }
@@ -49,6 +69,7 @@ struct Anchor {
     at: Px,
     radius: u16,
     strength: u16,
+    repulsion: bool,
     volcano: bool,
     by: u8,
     left: u16,
@@ -89,8 +110,11 @@ impl Phenomena {
             || (!self.clouds.is_empty() && self.clouds.len() != GAS_N)
             || self.clouds.iter().any(|c| {
                 c.hold > MAX_DURATION * TICKS_PER_TURN
-                    || c.deposit
-                        .is_some_and(|m| m == MatId::AIR || tables.mat(m).is_none())
+                    || tables.mat(c.element).is_none()
+                    || [c.deposit, c.transmute]
+                        .into_iter()
+                        .flatten()
+                        .any(|m| m == MatId::AIR || tables.mat(m).is_none())
             })
         {
             return Err(RestoreError::Malformed);
@@ -107,14 +131,17 @@ impl GasField {
             if c.hold == 0 {
                 continue;
             }
+            let burning = self.flame[i] > 200 && matches!(c.species, Some(Vapor::Reactive(_)));
             let d = match c.species {
-                Some(GasSpecies::Miasma) => &mut self.miasma[i],
-                Some(GasSpecies::Brine) => &mut self.brine[i],
-                Some(GasSpecies::Ether) => &mut self.ether[i],
-                Some(GasSpecies::Steam) => &mut self.steam[i],
+                Some(Vapor::Neutral) => &mut self.neutral[i],
+                Some(Vapor::Burning) => &mut self.flame[i],
+                Some(Vapor::Reactive(GasSpecies::Miasma)) => &mut self.miasma[i],
+                Some(Vapor::Reactive(GasSpecies::Brine)) => &mut self.brine[i],
+                Some(Vapor::Reactive(GasSpecies::Ether)) => &mut self.ether[i],
+                Some(Vapor::Reactive(GasSpecies::Steam)) => &mut self.steam[i],
                 None => continue,
             };
-            if self.solid[i] != 0 || self.flame[i] > 200 || *d == 0 {
+            if self.solid[i] != 0 || burning || *d == 0 {
                 *c = Infusion::default();
                 continue;
             }
@@ -123,7 +150,11 @@ impl GasField {
             }
             // Modest trickle, below direct steam damage. The natural flow can
             // still overwhelm the source or carry the charge around a corner.
-            *d = (*d).max(820);
+            *d = (*d).max(if c.species == Some(Vapor::Burning) {
+                1300
+            } else {
+                820
+            });
         }
     }
 
@@ -164,13 +195,38 @@ impl Sim {
         let Some((species, _, _)) = n.gas_emit else {
             return Infusion::default();
         };
-        if n.duration <= 100 && !n.erode && n.deposit.is_none() {
+        let element = n
+            .element
+            .and_then(|m| self.tables.mat(m))
+            .map(|m| m.name.as_str());
+        let deposit = n.deposit.or_else(|| match element {
+            Some("Slime" | "HexOoze" | "Gunpowder" | "Brimstone" | "Snow") => n.element,
+            Some("Lava") => self
+                .tables
+                .materials
+                .iter()
+                .position(|m| m.name == "Ember")
+                .and_then(|i| u8::try_from(i).ok())
+                .map(MatId),
+            _ => None,
+        });
+        if n.duration <= 100
+            && n.element.is_none()
+            && !n.erode
+            && deposit.is_none()
+            && !n.shatter
+            && n.transmute.is_none()
+        {
             return Infusion::default();
         }
         Infusion {
-            species: Some(species),
-            deposit: n.deposit,
+            species: Some(Vapor::for_node(n, species)),
+            element: n.element.unwrap_or(MatId::AIR),
+            deposit,
+            settles: n.deposit.is_none() && deposit.is_some(),
             erode: n.erode,
+            shatter: n.shatter,
+            transmute: n.transmute,
             hold: if n.duration <= 100 {
                 0
             } else if self.state.turn.phase == TurnPhase::Sandbox {
@@ -184,7 +240,14 @@ impl Sim {
 
     pub(in crate::sim) fn emit_spell_gas(&mut self, n: &Node, (x, y): (i32, i32), by: u8) {
         if let Some((species, amount, radius)) = n.gas_emit {
-            self.emit_cloud(species, x, y, radius, amount, (by, self.cloud_effect(n)));
+            self.emit_cloud(
+                Vapor::for_node(n, species),
+                x,
+                y,
+                radius,
+                amount,
+                (by, self.cloud_effect(n)),
+            );
         }
     }
 
@@ -197,6 +260,7 @@ impl Sim {
             at: Px { x, y },
             radius: n.vortex_radius,
             strength: n.vortex_strength,
+            repulsion: n.repulsion,
             volcano: n.volcano,
             by,
             left: total,
@@ -221,6 +285,7 @@ impl Sim {
             g.effects.anchors.iter().map(|a| crate::view::Phenomenon {
                 at: a.at,
                 vortex_radius: a.radius,
+                repulsion: a.repulsion,
                 volcano: a.volcano,
                 left: a.left,
                 total: a.total,
@@ -229,13 +294,15 @@ impl Sim {
         })
     }
 
-    pub(in crate::sim) fn anchored_vortexes(&self) -> impl Iterator<Item = (Px, u16, u16)> + '_ {
+    pub(in crate::sim) fn anchored_vortexes(
+        &self,
+    ) -> impl Iterator<Item = (Px, u16, u16, bool)> + '_ {
         self.state.gas.iter().flat_map(|g| {
             g.effects
                 .anchors
                 .iter()
                 .filter(|a| a.radius > 0 && a.strength > 0)
-                .map(|a| (a.at, a.radius, a.strength))
+                .map(|a| (a.at, a.radius, a.strength, a.repulsion))
         })
     }
 
@@ -320,6 +387,15 @@ impl Sim {
             if !c.travels() || c.density(g, i) < 170 || g.solid[i] != 0 {
                 continue;
             }
+            let corrosive = c.species == Some(Vapor::Reactive(GasSpecies::Brine))
+                && self
+                    .tables
+                    .mat(c.element)
+                    .is_some_and(|mat| mat.name == "Acid");
+            if !corrosive && !c.erode && !c.shatter && c.deposit.is_none() && c.transmute.is_none()
+            {
+                continue;
+            }
             let (cx, cy) = GasField::gas_to_world(i % stride, i / stride, w, h);
             let jitter = cell_rng(key, cx as u16, cy as u16);
             for (dx, dy, span, side) in [
@@ -341,16 +417,29 @@ impl Sim {
                     if m == MatId::AIR || matches!(self.info(m).phase, Phase::Gas | Phase::Energy) {
                         continue;
                     }
-                    if c.erode {
-                        changes.push((
-                            sx as u16,
-                            sy as u16,
-                            StampRule::Erase {
-                                power: MAX_CONTACT_POWER,
-                            },
-                        ));
+                    let action = if let Some(mat) = c.transmute {
+                        Some(StampRule::Transmute { mat })
+                    } else if c.shatter {
+                        (self.info(m).hardness <= MAX_CONTACT_POWER).then_some(StampRule::Shatter {
+                            power: MAX_CONTACT_POWER,
+                        })
+                    } else if c.erode
+                        || (corrosive
+                            && self.tables.mat(m).is_some_and(|m| {
+                                m.tags.contains(crate::tables::MatTags::CORRODIBLE)
+                            }))
+                    {
+                        Some(StampRule::Erase {
+                            power: MAX_CONTACT_POWER,
+                        })
+                    } else {
+                        None
+                    };
+                    if let Some(rule) = action {
+                        changes.push((sx as u16, sy as u16, rule));
                     }
                     if let Some(mat) = c.deposit
+                        && (!c.settles || tick.is_multiple_of(3 * CONTACT_CADENCE))
                         && changes.len() < MAX_CONTACTS
                         && self.cell_mat(sx - dx, sy - dy) == Some(MatId::AIR)
                     {
@@ -403,5 +492,59 @@ impl Sim {
         for a in erupt {
             self.erupt(a, lava);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hostile_transmutation_ids_are_rejected_before_a_cloud_touches_terrain() {
+        let tables = Tables::minimal();
+        let mut p = Phenomena::default();
+        p.clouds.resize(GAS_N, Infusion::default());
+        p.clouds[90].species = Some(Vapor::Reactive(GasSpecies::Brine));
+        for target in [MatId::AIR, MatId(u8::MAX)] {
+            p.clouds[90].transmute = Some(target);
+            assert_eq!(p.validate(&tables, 512, 288), Err(RestoreError::Malformed));
+        }
+        p.clouds[90].transmute = Some(MatId(1));
+        assert!(p.validate(&tables, 512, 288).is_ok());
+        p.clouds[90].element = MatId(u8::MAX);
+        assert_eq!(p.validate(&tables, 512, 288), Err(RestoreError::Malformed));
+    }
+
+    #[test]
+    fn ten_turn_limit_and_seventeenth_field_replaces_only_the_oldest() {
+        let t = std::sync::Arc::new(Tables::phase1_stub());
+        let mut init = crate::MatchInit::duel(8, &t);
+        init.config.phase_ticks.intro = 1;
+        init.config.phase_ticks.action = Some(2);
+        init.config.phase_ticks.resolve = 1;
+        let mut sim = Sim::new(t, &init).unwrap();
+        let mut n = sim.node_of(0, 0, 0).unwrap();
+        n.duration = u16::MAX;
+        n.vortex_radius = 40;
+        n.vortex_strength = 90;
+        for x in 200..217 {
+            sim.anchor_phenomenon(&n, x, 70, 0);
+        }
+        assert_eq!(
+            sim.active_phenomena().map(|a| a.at.x).collect::<Vec<_>>(),
+            (201..217).collect::<Vec<_>>()
+        );
+        for remaining in (1..=10).rev() {
+            assert_eq!(sim.active_phenomena().count(), 16);
+            assert!(
+                sim.active_phenomena()
+                    .all(|a| a.total == 10 && a.left == remaining)
+            );
+            for _ in 0..4 {
+                sim.tick(crate::TickInput::default(), &mut vec![]);
+            }
+        }
+        assert_eq!(sim.turn().turn, 10);
+        assert_eq!(sim.active_phenomena().count(), 0);
     }
 }

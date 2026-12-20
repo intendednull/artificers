@@ -78,6 +78,19 @@ impl ShotParams {
         let ModuleKind::Delivery(kind) = t.modules.get(usize::from(root.module))?.kind else {
             return None;
         };
+        let first = spell.iter().position(|r| r.module == root.module);
+        let mine = t.modules[usize::from(root.module)].id == "ball"
+            && spell
+                .iter()
+                .zip(sim::rune_targets(t, spell))
+                .any(|(r, target)| {
+                    target.is_some()
+                        && target.map(usize::from) == first
+                        && t.modules
+                            .get(usize::from(r.module))
+                            .is_some_and(|m| m.id == "proximity")
+                });
+        let kind = if mine { DeliveryKind::Mine } else { kind };
         Some(ShotParams {
             module: root.module,
             kind,

@@ -35,7 +35,7 @@ use gas::GasField;
 pub use gas::{GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot};
 pub use live::LIVE_CELL_BUDGET;
 pub use respawn::RespawnSpot;
-pub use spell::{brush_spec, opening_shot, spell_blast_radius, spell_shot_counts};
+pub use spell::{brush_spec, opening_shot, power_values, spell_blast_radius, spell_shot_counts};
 pub use stroke::{PlannedStroke, plan_stroke};
 
 use actors::{Artificer, NO_SEAT};
@@ -709,7 +709,7 @@ impl Sim {
             + s.bodies.len() * 128
             + stroke_bytes
             + if s.live.is_some() { 1024 } else { 0 }
-            + if s.gas.is_some() { 88 * 1024 } else { 0 }
+            + if s.gas.is_some() { 100 * 1024 } else { 0 }
             + 1024;
         let snap = SnapshotRef {
             sim_version: SIM_VERSION,
@@ -1142,6 +1142,7 @@ mod tests {
         gas.vy[6] = 654;
         gas.press[7] = -12;
         gas.miasma[8] = 2048;
+        gas.neutral[77] = 1400;
         gas.flam_x[9] = 42;
         gas.flam_y[10] = 21;
         sim.state.gas = Some(gas);
@@ -1201,6 +1202,9 @@ mod tests {
             }
             for p in &gas.press {
                 buf.extend_from_slice(&p.to_le_bytes());
+            }
+            for d in &gas.neutral {
+                buf.extend_from_slice(&d.to_le_bytes());
             }
             for d in &gas.miasma {
                 buf.extend_from_slice(&d.to_le_bytes());

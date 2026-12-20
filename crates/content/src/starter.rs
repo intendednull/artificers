@@ -1,0 +1,108 @@
+//! Canonical emitter recipes for new player books and scripted entrants.
+//! Legacy RON loadouts remain addressable by the compatibility and replay tests.
+use serde::Deserialize;
+use sim::{ModuleRef, SpellRef, Spellbook, Tables};
+
+#[derive(Deserialize)]
+struct Lesson {
+    name: String,
+    swift: String,
+    spells: [(String, String); sim::SLOTS],
+}
+
+pub fn books(t: &Tables) -> Result<Vec<(Spellbook, [String; sim::SLOTS])>, String> {
+    let lessons: Vec<Lesson> = serde_json::from_str(include_str!("../../../content/workshop.json"))
+        .map_err(|e| e.to_string())?;
+    lessons
+        .into_iter()
+        .map(|lesson| {
+            let mut book = t.default_spellbook.clone();
+            book.name = lesson.name;
+            book.swift = sim::UtilityId(
+                t.utilities
+                    .iter()
+                    .position(|u| u.id == lesson.swift)
+                    .ok_or("unknown Swift")? as u8,
+            );
+            for (slot, (_, text)) in lesson.spells.iter().enumerate() {
+                *book.slot_mut(slot as u8).ok_or("missing shortcut")?.0 = recipe(t, slot, text)?;
+            }
+            sim::validate_spellbook(t, &book).map_err(|e| format!("{}: {e:?}", book.name))?;
+            Ok((book, lesson.spells.map(|(name, _)| name)))
+        })
+        .collect()
+}
+
+/// Lower the small text format into the same typed recipe that drag-and-drop emits.
+pub fn recipe(t: &Tables, slot: usize, recipe: &str) -> Result<SpellRef, String> {
+    let mut spell = SpellRef(Vec::new());
+    for token in recipe.split_whitespace() {
+        let (rune, mask) = token
+            .split_once('~')
+            .map_or((token, None), |(r, bits)| (r, Some(bits)));
+        let (id, material) = rune
+            .split_once(':')
+            .map_or((rune, None), |(id, m)| (id, Some(m)));
+        let index = t
+            .modules
+            .iter()
+            .position(|m| m.id == id && sim::workshop_rune(m))
+            .ok_or_else(|| format!("spell {}: unavailable rune {id}", slot + 1))?;
+        let m = &t.modules[index];
+        let material = match material {
+            None if m.materials.is_empty() => None,
+            Some(name) => Some(
+                *m.materials
+                    .iter()
+                    .find(|id| t.mat(**id).is_some_and(|a| a.name == name))
+                    .ok_or_else(|| format!("spell {}: invalid binding {token}", slot + 1))?,
+            ),
+            _ => return Err(format!("spell {}: {id} requires a material", slot + 1)),
+        };
+        let pos = spell.0.len();
+        spell.0.push(ModuleRef {
+            module: index as u8,
+            material,
+        });
+        if let Some(bits) = mask {
+            if id != "create_terrain"
+                || bits.len() != 16
+                || pos + 9 > sim::SPELL_MAX_MODULES
+                || !bits.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                return Err(format!("bad terrain mask {token}"));
+            }
+            let stamp = u64::from_str_radix(bits, 16)
+                .ok()
+                .filter(|&n| n != 0)
+                .ok_or("empty terrain mask")?;
+            sim::set_terrain_stamp(t, &mut spell.0, pos, stamp);
+        }
+    }
+    Ok(spell)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn every_workshop_lesson_is_active_and_available_to_humans_and_bots() {
+        let t = crate::compile(&crate::load(&crate::builtin::files()).unwrap()).unwrap();
+        let catalog = books(&t).unwrap();
+        assert_eq!(catalog.len(), 5);
+        for (b, names) in catalog {
+            for (s, label) in b.spells.iter().chain(&b.ultimates).zip(names) {
+                let active = sim::rune_activity(&t, &s.0);
+                for (i, r) in s.0.iter().enumerate() {
+                    let m = &t.modules[usize::from(r.module)];
+                    if m.id != "stamp_row" {
+                        assert!(sim::workshop_rune(m) && active[i], "{label}: {}", m.id);
+                    }
+                }
+            }
+        }
+        assert!(recipe(&t, 0, "gas miasma").is_err());
+        assert!(recipe(&t, 0, "ball heavy_mortar").is_err());
+        assert!(recipe(&t, 0, "ball element:Air").is_err());
+    }
+}

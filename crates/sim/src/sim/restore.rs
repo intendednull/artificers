@@ -548,6 +548,7 @@ fn validate_body(
         || (b.book != NO_SEAT && usize::from(b.book) >= s.books.len())
         || usize::from(b.slot) >= SLOTS
         || b.stage > crate::MAX_TRIGGERS
+        || b.pulse_distance > 8 * 40 * 16
         || b.drill_pause > super::spell::DRILL_PAUSE
     {
         return Err(RestoreError::Malformed);
@@ -640,7 +641,9 @@ fn validate_node(tables: &Tables, caps: &TableCaps, n: &Node) -> Result<(), Rest
     let Some(m) = tables.modules.get(usize::from(n.module)) else {
         return Err(RestoreError::Malformed);
     };
-    if m.kind != ModuleKind::Delivery(n.kind) {
+    if m.kind != ModuleKind::Delivery(n.kind)
+        && !(m.id == "ball" && n.kind == DeliveryKind::Mine && n.range <= 160)
+    {
         return Err(RestoreError::Malformed);
     }
     let mat_ok = match n.mat {
@@ -692,22 +695,29 @@ fn validate_node(tables: &Tables, caps: &TableCaps, n: &Node) -> Result<(), Rest
         .and_then(|m| m.stats.blast);
     if (n.blast != m.stats.blast && (bomb.is_none() || n.blast != bomb))
         || n.ball != (m.id == "ball")
+        || (n.neutral_gas && n.burning_gas)
+        || ((n.neutral_gas || n.burning_gas) && (m.id != "gas" || n.gas_emit.is_none()))
+        || !(3..=8).contains(&n.pulse_limit)
         || n.split > MAX_COPIES
         || !(100..=1000).contains(&n.duration)
         || !(100..=2100).contains(&n.size_pct)
-        || [n.deposit, n.element]
+        || [n.deposit, n.element, n.transmute]
             .into_iter()
             .flatten()
             .any(|mat| mat == crate::MatId::AIR || tables.mat(mat).is_none())
         || n.blast
             .is_some_and(|bi| usize::from(bi) >= tables.blasts.len())
-        || n.wind_pct != m.stats.wind_pct
+        || !(100..=2100).contains(&n.power_pct)
+        || !(100..=2100).contains(&n.force_pct)
+        || (n.pulse && n.trigger != Some(TriggerKind::OnImpact))
+        || (n.wind_pct != m.stats.wind_pct && !(n.ball && n.wind_pct == 0))
         || n.range > max_range
         || (n.width != m.stats.width
             && !((m.id == "gas" && n.width <= 160)
                 || (m.id == "liquid" && (2..=16).contains(&n.width))))
         || n.power != m.stats.power
-        || n.impulse != m.stats.impulse
+        || (n.impulse != m.stats.impulse
+            && !(m.id == "line" && n.impulse == super::spell::HIT_IMPULSE))
         || n.edge_spawn != m.stats.edge_spawn
         || n.edge_spawn
             .is_some_and(|(mat, count)| tables.mat(mat).is_none() || count == 0)
@@ -715,7 +725,8 @@ fn validate_node(tables: &Tables, caps: &TableCaps, n: &Node) -> Result<(), Rest
         || n.speed < 0
         || n.speed > MAX_SPEED
         || n.gravity_pct > caps.max_gravity_pct
-        || n.damage > ULTIMATE_DIRECT_CAP
+        || n.emitter != crate::workshop_rune(m)
+        || n.damage > if n.emitter { 255 } else { ULTIMATE_DIRECT_CAP }
         || n.impulse_pct > caps.max_impulse_pct
         || n.crater_pct > caps.max_crater_pct
         || n.bounces > max_bounces
@@ -756,12 +767,14 @@ fn validate_effect(
             y,
             blast,
             impulse_pct,
+            power_pct,
             crater_pct,
             by,
         } => {
             if x >= w
                 || y >= h
                 || usize::from(blast) >= tables.blasts.len()
+                || !(100..=2100).contains(&power_pct)
                 || impulse_pct > caps.max_impulse_pct
                 || crater_pct > caps.max_crater_pct
                 || (by != NO_SEAT && usize::from(by) >= MAX_SEATS)
@@ -961,6 +974,7 @@ mod tests {
             burrow_left: 0,
             burrow_used: false,
             drill_pause: 0,
+            pulse_distance: 0,
             ox: 100,
             oy: 100,
             dx: Q14 as i16,
@@ -1247,6 +1261,7 @@ mod tests {
                     y: 10,
                     blast: 250,
                     impulse_pct: 100,
+                    power_pct: 100,
                     crater_pct: 100,
                     by: 0,
                 });

@@ -34,6 +34,9 @@ fn recipe(t: &Tables, text: &str) -> Spellbook {
 }
 
 fn cast(book: &Spellbook, wall: bool, act: Act) -> Sim {
+    cast_events(book, wall, act).0
+}
+fn cast_events(book: &Spellbook, wall: bool, act: Act) -> (Sim, Vec<SimEvent>) {
     let t = tables();
     let decoded = content::decode_spellbook_code(&content::spellbook_code(book), &t).unwrap();
     assert_eq!(decoded, *book);
@@ -64,7 +67,7 @@ fn cast(book: &Spellbook, wall: bool, act: Act) -> Sim {
             .any(|e| matches!(e, SimEvent::Cast { slot: 0, .. })),
         "{events:?}"
     );
-    s
+    (s, events)
 }
 fn shot() -> Act {
     Act::Cast {
@@ -80,7 +83,7 @@ fn count(s: &Sim, id: &str) -> usize {
 #[test]
 fn long_books_use_one_budget_and_recovery_only_changes_wait() {
     let t = tables();
-    let mut b = recipe(&t, &format!("ball {}", "range_up ".repeat(98)));
+    let mut b = recipe(&t, &format!("ball {}", "bounce ".repeat(98)));
     assert_eq!(sim::book_points(&t, &b), 100);
     assert!(sim::validate_spellbook(&t, &b).is_ok());
     b.ultimates[1] = recipe(&t, "ball").spells[0].clone();
@@ -207,12 +210,12 @@ fn ball_element_size_scales_the_released_volume() {
 #[test]
 fn faster_recovery_preserves_the_preview_and_direct_hit_damage() {
     let t = tables();
-    let base = "ball cataclysm_charge cataclysm_charge cataclysm_charge cataclysm_charge";
+    let base = "ball power_up power_up power_up power_up power_up power_up power_up";
     for (levels, cooldown) in [(0, 5), (3, 2)] {
         let book = recipe(&t, &format!("{base} {}", "cooldown_up ".repeat(levels)));
         let rail = &book.spells[0].0;
         assert_eq!(sim::spell_cooldown(sim::spell_weight(&t, rail)), cooldown);
-        assert_eq!(sim::opening_shot(&t, rail).unwrap().1.damage, 65);
+        assert_eq!(sim::opening_shot(&t, rail).unwrap().1.damage, 33);
         let mut init = MatchInit::duel(51, &t);
         init.config.mode = MatchMode::Sandbox;
         init.config.wind = WindPreset::Calm;
@@ -236,7 +239,7 @@ fn faster_recovery_preserves_the_preview_and_direct_hit_damage() {
                 event,
                 SimEvent::Damage {
                     artificer: sim::ArtificerId(1),
-                    amount: 65,
+                    amount: 33,
                     ..
                 }
             )),
@@ -289,4 +292,575 @@ fn blank_live_keys_share_one_ball_timer_and_leave_paid_spells_ready() {
             .iter()
             .any(|event| matches!(event, SimEvent::Cast { slot: 0, .. }))
     );
+}
+
+#[test]
+fn gas_size_widens_the_live_plume_even_in_the_practice_cavern() {
+    let t = tables();
+    for (w, h) in [(160, 120), (512, 288), (1024, 576)] {
+        let coverage = |steps: usize| {
+            let mut init = MatchInit::duel(67, &t);
+            init.seats.truncate(1);
+            init.config.mode = MatchMode::Sandbox;
+            init.config.wind = WindPreset::Calm;
+            init.level = Level::flat(w, h);
+            init.level.spawns = vec![(24, h / 2)];
+            init.seats[0].spellbook = recipe(&t, &format!("gas {}", "size_up ".repeat(steps)));
+            let mut s = Sim::new(t.clone(), &init).unwrap();
+            let mut events = Vec::new();
+            let mut covered = 0;
+            for i in 0..18 {
+                s.tick(
+                    TickInput {
+                        act: (i == 0).then(shot),
+                        ..Default::default()
+                    },
+                    &mut events,
+                );
+                let gas = s.gas_snapshot().unwrap();
+                covered += gas.neutral.iter().filter(|&&d| d >= 160).count();
+            }
+            covered
+        };
+        let checkpoints = [0, 1, 5].map(coverage);
+        assert!(
+            checkpoints.windows(2).all(|p| p[1] > p[0]),
+            "{w}x{h} plume coverage {checkpoints:?}"
+        );
+    }
+}
+
+#[test]
+fn the_liquid_front_tracks_range_even_when_the_jet_reaches_its_volume_cap() {
+    let t = tables();
+    let reach = |size: usize, range: usize| {
+        let book = recipe(
+            &t,
+            &format!(
+                "liquid:Water {} {}",
+                "size_up ".repeat(size),
+                "range_up ".repeat(range)
+            ),
+        );
+        let stats = sim::opening_shot(&t, &book.spells[0].0).unwrap().1;
+        let mut init = MatchInit::duel(51, &t);
+        init.config.mode = MatchMode::Sandbox;
+        init.seats.truncate(1);
+        init.seats[0].spellbook = book;
+        init.level = Level::flat(1024, 576);
+        init.level.spawns = vec![(32, 280)];
+        let mut s = Sim::new(t.clone(), &init).unwrap();
+        let mut preview = sim::ShotPreview::default();
+        let origin = s.artificers()[0].pos;
+        s.preview_shot(sim::ArtificerId(0), 0, 0, 100, 60, &mut preview)
+            .unwrap();
+        assert_eq!(
+            preview.path.last().unwrap().x - origin.x,
+            i32::from(stats.range)
+        );
+        let mut events = vec![];
+        for i in 0..41 {
+            s.tick(
+                TickInput {
+                    act: (i == 0).then(shot),
+                    ..Default::default()
+                },
+                &mut events,
+            );
+        }
+        let head = s.bodies()[0].pos.x - origin.x;
+        assert_eq!(head, i32::from(stats.range) * 41 / 42);
+        (stats.range, stats.width, stats.cells, count(&s, "Water"))
+    };
+    let base = reach(0, 0);
+    let wider = reach(1, 0);
+    let longer = reach(0, 1);
+    assert_eq!((base.0, base.1), (110, 4));
+    assert_eq!((wider.0, wider.1), (110, 5));
+    assert!(wider.3 > base.3);
+    assert_eq!((longer.0, longer.1), (132, 4));
+    let capped = reach(15, 20);
+    assert_eq!((capped.0, capped.1, capped.2), (550, 16, 4096));
+}
+
+#[test]
+fn digging_jets_cut_cover_and_coated_jets_leave_a_wet_channel() {
+    let t = tables();
+    for dig in [false, true] {
+        let b = recipe(
+            &t,
+            if dig {
+                "liquid:Water dig"
+            } else {
+                "liquid:Water"
+            },
+        );
+        let mut s = cast(&b, true, shot());
+        let mut preview = sim::ShotPreview::default();
+        s.preview_shot(sim::ArtificerId(0), 0, 0, 100, 60, &mut preview)
+            .unwrap();
+        assert_eq!(preview.path.last().unwrap().x > 120, dig);
+        for _ in 0..42 {
+            s.tick(TickInput::default(), &mut vec![]);
+        }
+        assert_eq!(count(&s, "Stone") < 25 * 179, dig);
+        assert_eq!(
+            s.cells()
+                .iter()
+                .enumerate()
+                .any(|(i, c)| i % 320 > 120 && c.mat == mat(&t, "Water")),
+            dig
+        );
+    }
+    let mut s = cast(
+        &recipe(&t, "liquid:Water create_terrain:Stone"),
+        false,
+        shot(),
+    );
+    for _ in 0..42 {
+        s.tick(TickInput::default(), &mut vec![]);
+    }
+    assert!(count(&s, "Stone") > 120 && count(&s, "Water") > 100);
+}
+
+#[test]
+fn liquid_and_gas_transmute_or_shatter_the_first_surface_and_restore() {
+    let t = tables();
+    for emitter in ["gas brine", "liquid:Water"] {
+        for (effect, product) in [
+            ("transmute:Ice shatter dig", "Ice"),
+            ("shatter dig", "Sand"),
+        ] {
+            let b = recipe(&t, &format!("{emitter} {effect}"));
+            let mut s = cast(&b, true, shot());
+            let mut events = Vec::new();
+            for _ in 0..12 {
+                s.tick(TickInput::default(), &mut events);
+            }
+            let mut resumed = Sim::restore(t.clone(), &s.snapshot()).unwrap();
+            for _ in 0..34 {
+                s.tick(TickInput::default(), &mut events);
+                resumed.tick(TickInput::default(), &mut events);
+            }
+            assert_eq!(s.state_hash(), resumed.state_hash());
+            assert!(
+                count(&s, product) > 0,
+                "{emitter} {effect} should yield {product}"
+            );
+        }
+    }
+}
+#[test]
+fn transform_and_shatter_follow_the_carrier_without_filling_empty_space() {
+    let t = tables();
+    for emitter in ["ball", "line", "brush:Stone"] {
+        for (modifier, product) in [("transmute:Ice", "Ice"), ("shatter", "Sand")] {
+            let b = recipe(&t, &format!("{emitter} {modifier}"));
+            let mut s = cast(&b, true, shot());
+            for _ in 0..15 {
+                s.tick(TickInput::default(), &mut Vec::new());
+            }
+            assert!(
+                count(&s, product) > 0,
+                "{emitter} {modifier} failed to transform Stone"
+            );
+            assert!(count(&s, "Stone") < 25 * 179);
+            let mut empty = cast(&b, false, shot());
+            for _ in 0..15 {
+                empty.tick(TickInput::default(), &mut Vec::new());
+            }
+            assert_eq!(
+                count(&empty, product),
+                0,
+                "{emitter} {modifier} created terrain from empty space"
+            );
+        }
+    }
+}
+
+#[test]
+fn proximity_holds_its_payload_and_link_across_restore() {
+    let t = tables();
+    let mut init = MatchInit::duel(401, &t);
+    init.config.mode = MatchMode::Sandbox;
+    init.config.wind = WindPreset::Calm;
+    init.level = Level::flat(160, 120);
+    init.level.spawns = vec![(32, 118), (74, 118)];
+    for y in 0..119 {
+        init.level.cells[y * 160 + 88] = mat(&t, "Stone");
+    }
+    init.seats[0].spellbook = recipe(&t, "ball proximity brine on_impact gas aether");
+    let mut s = Sim::new(t.clone(), &init).unwrap();
+    let mut events = Vec::new();
+    s.tick(
+        TickInput {
+            act: Some(shot()),
+            ..Default::default()
+        },
+        &mut events,
+    );
+    for _ in 0..30 {
+        s.tick(TickInput::default(), &mut events);
+    }
+    assert_eq!(s.bodies().len(), 1);
+    assert!(s.gas_snapshot().is_none());
+    let mut copy = Sim::restore(t, &s.snapshot()).unwrap();
+    let (mut brine, mut ether) = (false, false);
+    for _ in 0..80 {
+        s.tick(TickInput::default(), &mut events);
+        copy.tick(TickInput::default(), &mut Vec::new());
+        if let Some(g) = s.gas_snapshot() {
+            brine |= g.brine.iter().any(|&d| d > 0);
+            ether |= g.ether.iter().any(|&d| d > 0);
+        }
+    }
+    assert!(brine && ether, "stored payload={brine}, linked gas={ether}");
+    assert_eq!(s.state_hash(), copy.state_hash());
+}
+
+#[test]
+fn a_thin_wall_in_the_nozzle_gap_stops_liquid_unless_it_can_be_cut() {
+    let t = tables();
+    for (material, spell, opens) in [
+        ("Stone", "liquid:Water", false),
+        ("Metal", "liquid:Water dig", false),
+        ("Stone", "liquid:Water dig", true),
+    ] {
+        let mut init = MatchInit::duel(71, &t);
+        init.seats.truncate(1);
+        init.config.mode = MatchMode::Sandbox;
+        init.level = Level::flat(160, 120);
+        init.level.spawns = vec![(24, 70)];
+        for y in 0..119 {
+            init.level.cells[y * 160 + 37] = mat(&t, material);
+        }
+        init.seats[0].spellbook = recipe(&t, spell);
+        let mut s = Sim::new(t.clone(), &init).unwrap();
+        let mut preview = sim::ShotPreview::default();
+        s.preview_shot(sim::ArtificerId(0), 0, 0, 100, 60, &mut preview)
+            .unwrap();
+        assert_eq!(preview.path.last().unwrap().x > 37, opens);
+        for tick in 0..42 {
+            s.tick(
+                TickInput {
+                    act: (tick == 0).then(shot),
+                    ..Default::default()
+                },
+                &mut vec![],
+            );
+        }
+        let water = mat(&t, "Water");
+        let behind = s
+            .cells()
+            .iter()
+            .enumerate()
+            .any(|(i, c)| i % 160 > 37 && c.mat == water);
+        assert_eq!(behind, opens, "{material} vs {spell}");
+    }
+}
+
+#[test]
+fn fire_trail_lights_miasma_while_the_plume_is_still_advancing() {
+    let t = tables();
+    let mut s = cast(&recipe(&t, "gas miasma trail"), false, shot());
+    for _ in 0..10 {
+        s.tick(TickInput::default(), &mut vec![]);
+        if s.gas_snapshot()
+            .is_some_and(|g| g.flame.iter().any(|d| *d > 0))
+        {
+            return;
+        }
+    }
+    panic!("the advancing trail never ignited");
+}
+
+#[test]
+fn neutral_plume_has_no_hazard_and_never_becomes_fuel_during_the_fuse() {
+    let t = tables();
+    let mut init = MatchInit::duel(23, &t);
+    init.config.mode = MatchMode::Sandbox;
+    init.config.wind = WindPreset::Calm;
+    init.level = Level::flat(160, 120);
+    init.level.spawns = vec![(22, 118), (86, 118)];
+    init.seats[0].spellbook = recipe(&t, "gas duration_up timed_fuse ball");
+    let mut s = Sim::new(t.clone(), &init).unwrap();
+    let mut events = vec![];
+    let mut baseline = Sim::new(t.clone(), &init).unwrap();
+    for i in 0..86 {
+        s.tick(
+            TickInput {
+                act: (i == 0).then(shot),
+                ..Default::default()
+            },
+            &mut events,
+        );
+        baseline.tick(TickInput::default(), &mut events);
+        let gas = s.gas_snapshot().unwrap();
+        assert!(gas.neutral.iter().any(|&d| d > 0));
+        assert!(
+            gas.miasma
+                .iter()
+                .chain(&gas.brine)
+                .chain(&gas.ether)
+                .chain(&gas.steam)
+                .chain(&gas.flame)
+                .chain(&gas.gust)
+                .all(|&d| d == 0)
+        );
+        let target = &s.artificers()[1];
+        assert_eq!(target, &baseline.artificers()[1]);
+        if i == 52 {
+            let mut resumed = Sim::restore(t.clone(), &s.snapshot()).unwrap();
+            assert_eq!(s.state_hash(), resumed.state_hash());
+            s = resumed;
+        }
+    }
+}
+
+#[test]
+fn gas_elements_are_vapors_and_acid_erodes_without_leaving_raw_liquid() {
+    let t = tables();
+    let mut acid = cast(&recipe(&t, "gas element:Acid"), true, shot());
+    let mut neutral = cast(&recipe(&t, "gas"), true, shot());
+    let mut dig = cast(&recipe(&t, "gas dig"), true, shot());
+    for _ in 0..45 {
+        for s in [&mut acid, &mut neutral, &mut dig] {
+            s.tick(TickInput::default(), &mut vec![]);
+            assert_eq!(count(s, "Acid"), 0);
+        }
+    }
+    assert!(acid.gas_snapshot().unwrap().brine.iter().any(|&d| d > 0));
+    assert_eq!(count(&neutral, "Stone"), 25 * 179);
+    assert!(count(&acid, "Stone") < count(&neutral, "Stone"));
+    assert!(count(&dig, "Stone") < count(&neutral, "Stone"));
+    for material in ["Fire", "Lava"] {
+        let mut hot = cast(
+            &recipe(&t, &format!("gas element:{material}")),
+            false,
+            shot(),
+        );
+        for _ in 0..12 {
+            hot.tick(TickInput::default(), &mut vec![]);
+        }
+        let gas = hot.gas_snapshot().unwrap();
+        assert!(gas.flame.iter().any(|&d| d > 500), "{material}");
+        assert!(gas.miasma.iter().all(|&d| d == 0));
+        assert_eq!(count(&hot, material), 0);
+    }
+}
+
+#[test]
+fn the_cold_plume_freezes_the_pool_at_its_tip() {
+    let t = tables();
+    for material in ["Ice", "Snow"] {
+        let mut init = MatchInit::duel(90, &t);
+        init.config.mode = MatchMode::Sandbox;
+        init.seats.truncate(1);
+        init.level = Level::flat(192, 120);
+        init.level.spawns = vec![(24, 110)];
+        for y in 107..119 {
+            init.level.cells[y * 192 + 100..y * 192 + 174].fill(mat(&t, "Water"));
+        }
+        init.seats[0].spellbook = recipe(&t, &format!("gas element:{material}"));
+        let mut s = Sim::new(t.clone(), &init).unwrap();
+        for i in 0..42 {
+            s.tick(
+                TickInput {
+                    act: (i == 0).then(shot),
+                    ..Default::default()
+                },
+                &mut vec![],
+            );
+        }
+        assert!(
+            count(&s, "Ice") > 0,
+            "{material} infused plume never froze the pool"
+        );
+        let gas = s.gas_snapshot().unwrap();
+        assert!(gas.neutral.iter().any(|&d| d > 0) && gas.miasma.iter().all(|&d| d == 0));
+    }
+}
+
+#[test]
+fn a_pulse_follows_actual_distance_and_releases_more_as_range_grows() {
+    let t = tables();
+    for (levels, expected) in [
+        (0, vec![40, 80, 105]),
+        (1, vec![40, 80, 120, 126]),
+        (3, vec![40, 80, 120, 160, 168]),
+    ] {
+        let b = recipe(
+            &t,
+            &format!("line {}pulse ball straight", "range_up ".repeat(levels)),
+        );
+        for wall in [false, true] {
+            let (sim, events) = cast_events(&b, wall, shot());
+            let x = sim.artificers()[0].pos.x;
+            let offsets: Vec<_> = events
+                .iter()
+                .filter_map(|e| match e {
+                    SimEvent::BodySpawned { at, .. } if at.x != x => Some(at.x - x),
+                    _ => None,
+                })
+                .collect();
+            if wall {
+                assert_eq!(offsets.len(), 2)
+            } else {
+                assert_eq!(offsets, expected)
+            }
+        }
+    }
+    for r in [
+        "gas pulse ball",
+        "liquid:Water pulse ball",
+        "brush:Ice pulse ball",
+        "ball straight pulse ball",
+    ] {
+        let mut s = cast(&recipe(&t, r), false, shot());
+        let mut events = vec![];
+        let mut restored = Sim::restore(t.clone(), &s.snapshot()).unwrap();
+        for _ in 0..52 {
+            s.tick(TickInput::default(), &mut events);
+            restored.tick(TickInput::default(), &mut vec![]);
+        }
+        assert_eq!(s.state_hash(), restored.state_hash(), "{r}");
+        let emissions = events
+            .iter()
+            .filter(|e| matches!(e, SimEvent::BodySpawned { .. }))
+            .count();
+        assert!((2..=3).contains(&emissions), "{r} emitted {emissions}");
+    }
+}
+
+#[test]
+fn inactive_choices_and_shadowed_materials_neither_apply_nor_charge() {
+    let t = tables();
+    for (base, extra) in [
+        ("line", "proximity"),
+        ("gas", "bounce"),
+        ("ball", "duration_up"),
+        ("ball", "cooldown_up"),
+        ("brush:Ice", "straight"),
+        ("gas", "power_up"),
+        ("line", "on_impact"),
+        ("line shatter", "dig"),
+        ("line transmute:Ice", "shatter"),
+        ("line element:Oil", "trail"),
+        ("liquid:Water", "element:Water"),
+        ("ball", "on_bounce twin_fork"),
+    ] {
+        let full = format!("{base} {extra}");
+        let plain = recipe(&t, base);
+        let extended = recipe(&t, &full);
+        assert_eq!(
+            sim::book_points(&t, &plain),
+            sim::book_points(&t, &extended),
+            "{full}"
+        );
+        assert_eq!(
+            sim::opening_shot(&t, &plain.spells[0].0),
+            sim::opening_shot(&t, &extended.spells[0].0),
+            "{full}"
+        );
+    }
+    let full = recipe(&t, "line dig shatter");
+    let mut s = cast(&full, true, shot());
+    assert!(count(&s, "Sand") > 0);
+    let mut clean = cast(&recipe(&t, "line shatter"), true, shot());
+    for _ in 0..15 {
+        s.tick(TickInput::default(), &mut vec![]);
+        clean.tick(TickInput::default(), &mut vec![]);
+    }
+    assert_eq!(s.cells(), clean.cells());
+}
+
+#[test]
+fn fans_only_change_shape_and_count_with_no_hidden_damage_tier() {
+    let t = tables();
+    let spec = |r: &str| sim::opening_shot(&t, &recipe(&t, r).spells[0].0).unwrap();
+    for fan in ["twin_fork", "triple_cast", "cluster_nova", "starburst_ring"] {
+        for levels in [0, 1, 3, 6, 18, 30] {
+            let r = format!("ball {}", "power_up ".repeat(levels));
+            let stats = spec(&r).1;
+            assert_eq!(stats.damage, 14 * (100 + 20 * levels as u16) / 100);
+            assert_eq!(spec(&format!("{r}{fan}")).1.damage, stats.damage);
+            assert_eq!(
+                spec(&format!("{r}range_up bounce bounce")).1.damage,
+                stats.damage
+            );
+            assert_eq!(
+                spec(&format!("liquid:Water {fan}")).1.cells,
+                spec("liquid:Water").1.cells
+            );
+        }
+    }
+    let replaced = recipe(&t, "ball cluster_nova twin_fork on_impact gas");
+    let single = recipe(&t, "ball twin_fork on_impact gas");
+    assert_eq!(
+        sim::book_points(&t, &replaced),
+        sim::book_points(&t, &single)
+    );
+    assert_eq!(spec("ball cluster_nova twin_fork").2, 2);
+}
+
+#[test]
+fn brush_trail_uses_a_second_ink_and_does_not_replace_the_first() {
+    let t = tables();
+    let mut s = cast(
+        &recipe(&t, "brush:Stone trail element:Water"),
+        false,
+        shot(),
+    );
+    for _ in 0..9 {
+        s.tick(TickInput::default(), &mut vec![]);
+    }
+    assert!(count(&s, "Stone") > 0 && count(&s, "Water") > 0);
+}
+
+#[test]
+fn power_reaches_every_ray_and_the_blast_without_a_second_line_hit() {
+    let t = tables();
+    for fan in [
+        "",
+        "twin_fork",
+        "triple_cast",
+        "cluster_nova",
+        "starburst_ring",
+    ] {
+        for (levels, expected) in [(0, (14, 18)), (5, (28, 36)), (20, (70, 90))] {
+            let b = recipe(
+                &t,
+                &format!("ball {fan} explosive {}", "power_up ".repeat(levels)),
+            );
+            assert_eq!(sim::power_values(&t, &b.spells[0].0, 0), Some(expected));
+        }
+    }
+    let mut init = MatchInit::duel(98, &t);
+    init.config.mode = MatchMode::Sandbox;
+    init.config.wind = WindPreset::Calm;
+    init.level = Level::flat(160, 120);
+    init.level.spawns = vec![(32, 118), (65, 118)];
+    init.seats[0].spellbook = recipe(&t, "line dig element:Electricity power_up");
+    let mut s = Sim::new(t, &init).unwrap();
+    let mut events = vec![];
+    s.tick(
+        TickInput {
+            act: Some(shot()),
+            ..Default::default()
+        },
+        &mut events,
+    );
+    let hits: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            SimEvent::Damage {
+                artificer: sim::ArtificerId(1),
+                amount,
+                cause: sim::DamageCause::Hit | sim::DamageCause::Arc,
+                ..
+            } => Some(*amount),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(hits, [14]);
 }

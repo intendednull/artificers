@@ -541,6 +541,10 @@ impl SpellProfile {
                 _ => {}
             }
             if let Some(mat) = mref.material {
+                if m.id == "element" {
+                    electric |= mat == t.flags.charged_as;
+                    cryo |= t.mat(mat).is_some_and(|m| m.name == "Ice");
+                }
                 if roles.igniter(mat) || roles.flammable_powder(mat) {
                     fire_igniter = true;
                 }
@@ -1793,6 +1797,8 @@ mod tests {
             tick: 1,
             vx: vec![0; n],
             vy: vec![0; n],
+            flavor: vec![0; n],
+            neutral: vec![0; n],
             miasma: vec![0; n],
             brine: vec![0; n],
             ether: vec![0; n],

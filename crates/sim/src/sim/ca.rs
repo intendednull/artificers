@@ -79,6 +79,7 @@ pub(super) enum Effect {
         y: u16,
         blast: u8,
         impulse_pct: u16,
+        power_pct: u16,
         crater_pct: u16,
         /// The seat that set it off (damage attribution), `actors::NO_SEAT` for none.
         by: u8,
@@ -1311,6 +1312,7 @@ impl Sim {
             y,
             blast,
             impulse_pct: 100,
+            power_pct: 100,
             crater_pct: 100,
             by,
         });
@@ -1332,13 +1334,14 @@ impl Sim {
                     y,
                     blast,
                     impulse_pct,
+                    power_pct,
                     crater_pct,
                     by,
                 } => {
                     if let Some(cont) = self.explode(&tables, x, y, blast, crater_pct, by, out) {
                         next_tick.push(cont);
                     }
-                    self.blast_actors(x, y, blast, impulse_pct, crater_pct, by, out);
+                    self.blast_actors(x, y, blast, impulse_pct, power_pct, crater_pct, by, out);
                 }
                 Effect::ShatterWave {
                     x,

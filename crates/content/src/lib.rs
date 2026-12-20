@@ -35,10 +35,13 @@ pub mod schema;
 pub mod share;
 pub mod skin;
 pub mod snapshot;
+pub mod starter;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod ugc_tests;
+mod workshop;
+pub use workshop::{WorkshopUpgradeError, upgrade_workshop_book};
 
 pub use compile::{compile, spellbooks};
 pub use items::{

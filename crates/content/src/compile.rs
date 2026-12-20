@@ -832,7 +832,7 @@ impl Ctx {
                 ModuleKind::Delivery(D::Flask | D::Transmute | D::Construct(_) | D::Paint) => true,
                 _ => false,
             } || behaviours.contains(&sim::tables::Behaviour::Trail)
-                || matches!(item, "create_terrain" | "element");
+                || matches!(item, "create_terrain" | "element" | "transmute");
             if needs_material && materials.is_empty() {
                 self.invalid(
                     F,

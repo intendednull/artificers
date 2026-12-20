@@ -261,6 +261,7 @@ pub fn run(tables: Arc<Tables>, src: &str) -> Result<Report, FixtureError> {
                     y: *y,
                     blast: *blast,
                     impulse_pct: 100,
+                    power_pct: 100,
                     crater_pct: 100,
                     by: super::actors::NO_SEAT,
                 });

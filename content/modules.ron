@@ -165,7 +165,7 @@
   Module(id: "create_terrain", kind: Modifier, pts: 6,
          param: Material([Stone, Dirt, Wood, Ice, Crystal, BouncyShroom, Sand, Snow, Gunpowder, Brimstone, Water, Oil, Slime, Acid, Lava])),
   Module(id: "element", kind: Modifier, pts: 2,
-         param: Material([Acid, Water, Oil, Fire, Lava, Snow, Gunpowder, Slime, ArcaneFlux, HexOoze])),
+         param: Material([Acid, Water, Oil, Fire, Lava, Snow, Gunpowder, Slime, ArcaneFlux, HexOoze, Ice, Electricity, Brimstone])),
   Module(id: "explosive", kind: Modifier, pts: 3),
   Module(id: "trail", kind: Modifier, pts: 2),
   Module(id: "bounce", kind: Modifier, pts: 1, mods: [Bounces(1)]),
@@ -182,4 +182,20 @@
   Module(id: "cooldown_up", kind: Modifier, pts: 4),
   // Internal eight-byte Create Terrain bitmap. Never appears in the library.
   Module(id: "stamp_row", kind: Modifier, pts: 0),
+
+  // Shape transformations work on the emitter footprint. Proximity
+  // arms a moving carrier, keeping its elemental and triggered payloads.
+  Module(id: "transmute", kind: Modifier, pts: 4,
+         param: Material([Sand, Ice, Stone, Dirt, Wood, Crystal, BouncyShroom, Snow, Gunpowder, Brimstone, Water, Oil, Slime, Acid, Lava, HexOoze])),
+  Module(id: "shatter", kind: Modifier, pts: 3),
+  Module(id: "proximity", kind: Modifier, pts: 2),
+
+  // Flight and field variants change one behavior. Potency is purchased separately.
+  Module(id: "straight", kind: Modifier, pts: 2),
+  Module(id: "lob", kind: Modifier, pts: 1),
+  Module(id: "weightless", kind: Modifier, pts: 2),
+  Module(id: "repulsion", kind: Modifier, pts: 6, behaviours: [Vortex(radius: 88, strength: 96)]),
+  Module(id: "pulse", kind: Trigger(OnImpact), pts: 4),
+  Module(id: "force_up", kind: Modifier, pts: 2),
+  Module(id: "power_up", kind: Modifier, pts: 2),
 ]

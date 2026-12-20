@@ -216,8 +216,8 @@ fn tf2_runes_52_53_and_geoclast_validation() {
     let t = tables();
     assert_eq!(
         t.modules.len(),
-        81,
-        "58 original modules plus 23 emitter workshop entries"
+        91,
+        "58 original modules plus 33 emitter workshop entries"
     );
     const { assert!(sim::SIM_VERSION >= 15) };
 

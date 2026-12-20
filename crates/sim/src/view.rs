@@ -85,16 +85,51 @@ pub struct BodyView {
 pub struct Phenomenon {
     pub at: Px,
     pub vortex_radius: u16,
+    /// Outward impulse when true, inward otherwise.
+    pub repulsion: bool,
     pub volcano: bool,
     pub left: u16,
     pub total: u16,
     pub tick: u32,
 }
 
-/// Renderer-only layers for a Ball. These are derived from the actual flying
-/// body so they survive book edits, trigger chains, forks and replay seeks.
+/// Moving emitter tips. Instant Lines have only spawn and impact events.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EmitterHead {
+    #[default]
+    Ball,
+    Gas,
+    Liquid,
+    Brush,
+}
+
+/// Renderer-only layers derived from each live body, including triggered casts,
+/// fork children and restored bodies. These never enter state or the wire.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BodyAdornments {
+    pub id: u32,
+    pub neutral_gas: bool,
+    pub burning_gas: bool,
+    pub origin: Px,
+    pub power_pct: u16,
+    pub force_pct: u16,
+    pub pulse: bool,
+    pub weightless: bool,
+    pub repulsion: bool,
+    pub emitter: EmitterHead,
+    pub range: u16,
+    pub range_pct: u16,
+    pub duration_pct: u16,
+    pub gravity_pct: Option<u16>,
+    pub impulse_pct: u16,
+    pub phase_step: bool,
+    pub width: u16,
+    pub returning: bool,
+    pub echo: bool,
+    pub mine: bool,
+    pub planted: bool,
+    pub shatter: bool,
+    pub transmute: Option<MatId>,
     pub at: Px,
     pub heading: (Fx, Fx),
     pub age: u16,

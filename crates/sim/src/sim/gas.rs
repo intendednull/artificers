@@ -3,8 +3,8 @@
 //! Strictly obeys `AGENTS.md` rule 1 / tech §2.2:
 //! - No floats (`f32`/`f64`), no `HashMap`/`HashSet`, no `std::time`, no `rand`, no threads.
 //! - Fixed `64×36` coarse grid (`1/8` of `512×288`), `FX_ONE = 256` fixed-point velocity,
-//!   12-bit densities (`0..=4096`), compact `i16`/`u16`/`u8` state (~46 KB while active).
-//! - Four distinct reactive gas species (`Miasma`, `Brine`, `Ether`, `Steam`) plus transient
+//!   12-bit densities (`0..=4096`), compact `i16`/`u16`/`u8` state (~51 KB while active).
+//! - White inert vapor and four reactive gas species (`Miasma`, `Brine`, `Ether`, `Steam`) plus transient
 //!   `flame` combustion waves and `gust` wind tracers, each with its own buoyancy, diffusion,
 //!   decay, actor/projectile forces, status effects, and chain-reaction chemistry.
 //! - Optional `Option<GasField>` on `State`: completely `None` when idle so non-gas turns
@@ -50,6 +50,28 @@ const MAX_SNOW_SPAWNS_PER_TICK: usize = 24;
 const BRINE_ARC_FLOOD_CAP: usize = 256;
 const SALT_GAS: u64 = 0x4741_535F_4649_454C;
 
+/// Internal fluid channels. The old species are still used by legacy books
+/// and reactions. Neutral vapor has no fuel, while an active flame consumes
+/// any volatile species it encounters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum Vapor {
+    Reactive(GasSpecies),
+    Neutral,
+    Burning,
+}
+
+impl Vapor {
+    pub(super) fn for_node(node: &super::spell::Node, species: GasSpecies) -> Self {
+        if node.neutral_gas {
+            Self::Neutral
+        } else if node.burning_gas {
+            Self::Burning
+        } else {
+            Self::Reactive(species)
+        }
+    }
+}
+
 /// Read-only snapshot exposed to the client renderer (decoupled presentation layer).
 #[derive(Clone, Debug)]
 pub struct GasSnapshot {
@@ -58,6 +80,9 @@ pub struct GasSnapshot {
     pub tick: u32,
     pub vx: Vec<i16>,
     pub vy: Vec<i16>,
+    /// Material ID of the dominant infused plume, or zero.
+    pub flavor: Vec<u8>,
+    pub neutral: Vec<u16>,
     pub miasma: Vec<u16>,
     pub brine: Vec<u16>,
     pub ether: Vec<u16>,
@@ -75,11 +100,12 @@ pub struct GasField {
     pub last_world_w: u16,
     pub last_world_h: u16,
 
-    // Compact persistent state (~46 KB at 64×36).
+    // Compact persistent state (~51 KB at 64×36).
     pub(super) solid: Vec<u8>,
     pub(super) vx: Vec<i16>,
     pub(super) vy: Vec<i16>,
     pub(super) press: Vec<i16>,
+    pub(super) neutral: Vec<u16>,
     pub(super) miasma: Vec<u16>,
     pub(super) brine: Vec<u16>,
     pub(super) ether: Vec<u16>,
@@ -127,6 +153,7 @@ impl PartialEq for GasField {
             && self.vx == o.vx
             && self.vy == o.vy
             && self.press == o.press
+            && self.neutral == o.neutral
             && self.miasma == o.miasma
             && self.brine == o.brine
             && self.ether == o.ether
@@ -161,6 +188,7 @@ impl GasField {
             vx: vec![0; GAS_N],
             vy: vec![0; GAS_N],
             press: vec![0; GAS_N],
+            neutral: vec![0; GAS_N],
             miasma: vec![0; GAS_N],
             brine: vec![0; GAS_N],
             ether: vec![0; GAS_N],
@@ -329,6 +357,7 @@ impl GasField {
                 if is_wall {
                     self.vx[i] = 0;
                     self.vy[i] = 0;
+                    self.neutral[i] = 0;
                     self.miasma[i] = 0;
                     self.brine[i] = 0;
                     self.ether[i] = 0;
@@ -351,6 +380,17 @@ impl GasField {
             tick,
             vx: self.vx.clone(),
             vy: self.vy.clone(),
+            flavor: if self.effects.clouds.is_empty() {
+                vec![0; GAS_N]
+            } else {
+                self.effects
+                    .clouds
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| c.flavor(self, i))
+                    .collect()
+            },
+            neutral: self.neutral.clone(),
             miasma: self.miasma.clone(),
             brine: self.brine.clone(),
             ether: self.ether.clone(),
@@ -408,6 +448,7 @@ impl GasField {
         hash_le_i16(hasher, &self.vx);
         hash_le_i16(hasher, &self.vy);
         hash_le_i16(hasher, &self.press);
+        hash_le_u16(hasher, &self.neutral);
         hash_le_u16(hasher, &self.miasma);
         hash_le_u16(hasher, &self.brine);
         hash_le_u16(hasher, &self.ether);
@@ -425,7 +466,7 @@ impl GasField {
     #[allow(clippy::too_many_arguments)]
     fn emit_species(
         &mut self,
-        species: GasSpecies,
+        species: Vapor,
         wx: i32,
         wy: i32,
         world_w: u16,
@@ -465,19 +506,19 @@ impl GasField {
                 let fall = (r2 + 1 - d2) * i32::from(amount) / (r2 + 1);
                 self.add_species(i, species, fall, seat_by, infusion);
                 match species {
-                    GasSpecies::Miasma => {
+                    Vapor::Neutral | Vapor::Burning | Vapor::Reactive(GasSpecies::Miasma) => {
                         self.vx[i] = Self::clamp_vel(i32::from(self.vx[i]) + dx * 72);
                         self.vy[i] = Self::clamp_vel(i32::from(self.vy[i]) + dy * 58);
                     }
-                    GasSpecies::Brine => {
+                    Vapor::Reactive(GasSpecies::Brine) => {
                         self.vx[i] = Self::clamp_vel(i32::from(self.vx[i]) + dx * 16);
                         self.vy[i] = Self::clamp_vel(i32::from(self.vy[i]) + dy * 12 + 110);
                     }
-                    GasSpecies::Ether => {
+                    Vapor::Reactive(GasSpecies::Ether) => {
                         self.vx[i] = Self::clamp_vel(i32::from(self.vx[i]) + dx * 42);
                         self.vy[i] = Self::clamp_vel(i32::from(self.vy[i]) + dy * 28 - 190);
                     }
-                    GasSpecies::Steam => {
+                    Vapor::Reactive(GasSpecies::Steam) => {
                         let dist = isqrt(d2.max(1) * FX_ONE * FX_ONE);
                         self.vx[i] =
                             Self::clamp_vel(i32::from(self.vx[i]) + dx * FX_ONE * 380 / dist);
@@ -489,24 +530,19 @@ impl GasField {
         }
     }
 
-    fn add_species(
-        &mut self,
-        i: usize,
-        species: GasSpecies,
-        amount: i32,
-        by: u8,
-        infusion: Infusion,
-    ) {
+    fn add_species(&mut self, i: usize, species: Vapor, amount: i32, by: u8, infusion: Infusion) {
         let prev_dom = self.dominant_density(i);
         let target = match species {
-            GasSpecies::Miasma => &mut self.miasma[i],
-            GasSpecies::Brine => &mut self.brine[i],
-            GasSpecies::Ether => &mut self.ether[i],
-            GasSpecies::Steam => &mut self.steam[i],
+            Vapor::Neutral => &mut self.neutral[i],
+            Vapor::Burning => &mut self.flame[i],
+            Vapor::Reactive(GasSpecies::Miasma) => &mut self.miasma[i],
+            Vapor::Reactive(GasSpecies::Brine) => &mut self.brine[i],
+            Vapor::Reactive(GasSpecies::Ether) => &mut self.ether[i],
+            Vapor::Reactive(GasSpecies::Steam) => &mut self.steam[i],
         };
         *target = Self::clamp_dens(i32::from(*target) + amount);
         if amount >= prev_dom / 2 {
-            if by != NO_SEAT {
+            if by != NO_SEAT && species != Vapor::Neutral {
                 self.owner[i] = by;
             }
             if infusion != Infusion::default() && self.effects.clouds.is_empty() {
@@ -530,11 +566,11 @@ impl GasField {
     }
 
     /// Feed a narrow core along the open world-space ray. Deposit one cross section per
-    /// coarse step (at most 64 by 9 cells), never overlapping discs through the far wall.
+    /// coarse step (at most 64 by 25 cells), never overlapping discs through the far wall.
     /// The slight alternating cross-current sheds a pair of eddies behind the advancing tip.
     pub(super) fn inject_gas_stream(
         &mut self,
-        (species, amount, radius): (GasSpecies, u16, u8),
+        (species, amount, radius, size_pct): (Vapor, u16, u8, u16),
         from: (i32, i32),
         to: (i32, i32),
         (dx, dy): (i32, i32),
@@ -546,7 +582,13 @@ impl GasField {
         let (ex, ey) = Self::world_to_gas(to.0, to.1, w, h);
         let (rx, ry) = (ex - sx, ey - sy);
         let steps = rx.abs().max(ry.abs());
-        let width = Self::scale_ref_radius(i32::from(radius) / 2, w).clamp(1, 4);
+        // Scale the basic nozzle *after* converting its width to this map's
+        // grid. Scaling the burst radius first capped even a plain plume at
+        // four cells in the practice cavern. Keep fractional outer rings so
+        // one purchase changes coverage on both small and large maps.
+        let basic = Self::scale_ref_radius(2, w).clamp(1, 4);
+        let width_pct = (basic * i32::from(size_pct)).clamp(100, 1200);
+        let legacy_width = Self::scale_ref_radius(i32::from(radius) / 2, w).clamp(1, 4);
         let denom = steps.max(1);
         for step in 0..=steps {
             let cx = sx + rx * step / denom;
@@ -559,7 +601,12 @@ impl GasField {
                 }
                 break;
             }
-            let r = (step * width / denom).min(step / 2);
+            let radius_pct = if size_pct <= 100 {
+                (step * legacy_width / denom).min(step / 2) * 100
+            } else {
+                (step * width_pct / denom).min(step * 50)
+            };
+            let r = (radius_pct + 99) / 100;
             let taper = 100 - 60 * step / denom;
             let pulse = (i32::from(age) - step).rem_euclid(16);
             let wobble = ((pulse - 8).abs() - 4) * 24;
@@ -577,7 +624,10 @@ impl GasField {
                     if self.solid[i] != 0 {
                         break;
                     }
-                    let weight = taper * (r + 1 - offset) / (r + 1);
+                    let weight = taper * (radius_pct + 100 - offset * 100) / (radius_pct + 100);
+                    if weight == 0 {
+                        continue;
+                    }
                     let add = i32::from(amount) * weight / 240;
                     self.add_species(i, species, add, by, infusion);
                     let forward = 350 * weight / 100;
@@ -588,7 +638,9 @@ impl GasField {
                     self.vy[i] = Self::clamp_vel(
                         i32::from(self.vy[i]) + (dy * forward + dx * lateral) / 16384,
                     );
-                    self.gust[i] = Self::clamp_dens(i32::from(self.gust[i]) + 9 * weight);
+                    if species != Vapor::Neutral {
+                        self.gust[i] = Self::clamp_dens(i32::from(self.gust[i]) + 9 * weight);
+                    }
                 }
             }
         }
@@ -869,7 +921,7 @@ impl GasField {
         self.demo_tick = self.demo_tick.wrapping_add(1);
         if t < 65 {
             self.emit_species(
-                GasSpecies::Brine,
+                Vapor::Reactive(GasSpecies::Brine),
                 148,
                 178,
                 world_w,
@@ -879,7 +931,7 @@ impl GasField {
                 (NO_SEAT, Infusion::default()),
             );
             self.emit_species(
-                GasSpecies::Ether,
+                Vapor::Reactive(GasSpecies::Ether),
                 196,
                 144,
                 world_w,
@@ -891,7 +943,7 @@ impl GasField {
         }
         if t < 42 {
             self.inject_gas_stream(
-                (GasSpecies::Miasma, GAS_DENS_MAX, 5),
+                (Vapor::Reactive(GasSpecies::Miasma), GAS_DENS_MAX, 5, 100),
                 (384, 186),
                 (384 - ((t as i32 + 1) * 10).min(103), 186),
                 (-16384, 0),
@@ -909,7 +961,7 @@ impl GasField {
         }
         if (92..108).contains(&t) {
             self.emit_species(
-                GasSpecies::Steam,
+                Vapor::Reactive(GasSpecies::Steam),
                 256,
                 170,
                 world_w,
@@ -983,8 +1035,9 @@ impl GasField {
                 self.vy[i] = Self::clamp_vel(vy);
 
                 // Symmetric radial expansion push accumulated in vx_tmp/vy_tmp so clouds surge & billow.
-                if m > 220 || s > 260 || b > 320 || e > 320 {
-                    let push = m / 10 + s / 5 + b / 48 + e / 22;
+                let inert = i32::from(self.neutral[i]);
+                if m > 220 || s > 260 || b > 320 || e > 320 || inert > 220 {
+                    let push = m / 10 + s / 5 + b / 48 + e / 22 + inert / 10;
                     if push > 0 {
                         if self.solid[i - 1] == 0 {
                             self.vx_tmp[i - 1] =
@@ -1125,7 +1178,10 @@ impl GasField {
         // The scalar loops only overwrite interior cells. Clear the shared
         // scratch before the first swap so its border matches a fresh restore.
         self.d_tmp.fill(0);
-        self.advect_scalar_miasma();
+        self.advect_vapor(false);
+        if self.neutral.iter().any(|&d| d != 0) {
+            self.advect_vapor(true);
+        }
         self.advect_scalar_brine();
         self.advect_scalar_ether();
         self.advect_scalar_steam();
@@ -1137,6 +1193,7 @@ impl GasField {
         let mut max_v = 0i32;
         for i in 0..GAS_N {
             let d = self.miasma[i]
+                .max(self.neutral[i])
                 .max(self.brine[i])
                 .max(self.ether[i])
                 .max(self.steam[i])
@@ -1489,7 +1546,9 @@ impl GasField {
         core::mem::swap(&mut self.effects.clouds, &mut self.cloud_tmp);
     }
 
-    fn advect_scalar_miasma(&mut self) {
+    /// Neutral vapor and Miasma share transport and diffusion only.
+    fn advect_vapor(&mut self, neutral: bool) {
+        let field = if neutral { &self.neutral } else { &self.miasma };
         let gw = usize::from(GAS_W);
         let gh = usize::from(GAS_H);
         for gy in 1..gh - 1 {
@@ -1500,18 +1559,23 @@ impl GasField {
                     continue;
                 }
                 let (x0, y0, fx, fy) = self.sample_back_cell(gx, gy);
-                let fb = i32::from(self.miasma[i]);
-                let adv = Self::bilerp_u16(&self.miasma, &self.solid, x0, y0, fx, fy, fb);
-                let lap = i32::from(self.miasma[i - 1])
-                    + i32::from(self.miasma[i + 1])
-                    + i32::from(self.miasma[i - gw])
-                    + i32::from(self.miasma[i + gw])
+                let fb = i32::from(field[i]);
+                let adv = Self::bilerp_u16(field, &self.solid, x0, y0, fx, fy, fb);
+                let lap = i32::from(field[i - 1])
+                    + i32::from(field[i + 1])
+                    + i32::from(field[i - gw])
+                    + i32::from(field[i + gw])
                     - 4 * fb;
                 let next = (adv + (lap >> 6)) * 255 / 256;
                 self.d_tmp[i] = Self::clamp_dens(next - 1);
             }
         }
-        core::mem::swap(&mut self.miasma, &mut self.d_tmp);
+        let target = if neutral {
+            &mut self.neutral
+        } else {
+            &mut self.miasma
+        };
+        core::mem::swap(target, &mut self.d_tmp);
     }
 
     fn advect_scalar_brine(&mut self) {
@@ -1721,22 +1785,22 @@ impl Sim {
         }
     }
 
-    /// Emits a gas fluid cloud from a spell rune or reaction.
-    pub(super) fn emit_gas(
-        &mut self,
-        species: GasSpecies,
-        wx: i32,
-        wy: i32,
-        rad_g: u8,
-        amount: u16,
-        by: u8,
-    ) {
-        self.emit_cloud(species, wx, wy, rad_g, amount, (by, Infusion::default()));
+    /// Bare reactive burst fixture without a spell or terrain infusion.
+    #[cfg(test)]
+    fn emit_gas(&mut self, species: GasSpecies, wx: i32, wy: i32, rad_g: u8, amount: u16, by: u8) {
+        self.emit_cloud(
+            Vapor::Reactive(species),
+            wx,
+            wy,
+            rad_g,
+            amount,
+            (by, Infusion::default()),
+        );
     }
 
     fn emit_cloud(
         &mut self,
-        species: GasSpecies,
+        species: Vapor,
         wx: i32,
         wy: i32,
         rad_g: u8,
@@ -2038,12 +2102,17 @@ impl Sim {
                     continue;
                 }
                 let (bx, by) = (b.x >> 8, b.y >> 8);
-                let (vx, vy, _m, _br, ether, steam, _fl, _own) = g.sample_world(bx, by, w, h);
+                let (vx, vy, m, br, ether, steam, fl, _) = g.sample_world(bx, by, w, h);
                 if ether >= 700 {
                     let lift = (i32::from(ether) * 110 / i32::from(GAS_DENS_MAX)).max(28);
                     b.vy = clamp_speed(b.vy - lift);
                 }
-                if steam >= 650 || vx.abs() > 110 || vy.abs() > 110 {
+                let (gx, gy) = GasField::world_to_gas(bx, by, w, h);
+                let i = GasField::idx(gx as usize, gy as usize);
+                let medium = m.max(br).max(ether).max(steam).max(fl).max(g.gust[i]);
+                if steam >= 650
+                    || ((g.neutral[i] == 0 || medium > 0) && (vx.abs() > 110 || vy.abs() > 110))
+                {
                     b.vx = clamp_speed(b.vx + i32::from(vx) / 4);
                     b.vy = clamp_speed(b.vy + i32::from(vy) / 4);
                 }
@@ -2088,6 +2157,7 @@ pub(super) fn validate_gas_field(g: &GasField) -> Result<(), crate::RestoreError
         && g.vx.len() == GAS_N
         && g.vy.len() == GAS_N
         && g.press.len() == GAS_N
+        && g.neutral.len() == GAS_N
         && g.miasma.len() == GAS_N
         && g.brine.len() == GAS_N
         && g.ether.len() == GAS_N
@@ -2103,13 +2173,27 @@ pub(super) fn validate_gas_field(g: &GasField) -> Result<(), crate::RestoreError
     }
     let gw = usize::from(GAS_W);
     let gh = usize::from(GAS_H);
+    // The scalar advection pass only overwrites interior cells. Reject
+    // density on the permanent wall before it could enter shared scratch.
+    let boundary = |i: usize| {
+        g.solid[i] == 1
+            && [
+                g.neutral[i],
+                g.miasma[i],
+                g.brine[i],
+                g.ether[i],
+                g.steam[i],
+                g.flame[i],
+                g.gust[i],
+            ] == [0; 7]
+    };
     for gx in 0..gw {
-        if g.solid[gx] != 1 || g.solid[(gh - 1) * gw + gx] != 1 {
+        if !boundary(gx) || !boundary((gh - 1) * gw + gx) {
             return Err(crate::RestoreError::Malformed);
         }
     }
     for gy in 0..gh {
-        if g.solid[gy * gw] != 1 || g.solid[gy * gw + gw - 1] != 1 {
+        if !boundary(gy * gw) || !boundary(gy * gw + gw - 1) {
             return Err(crate::RestoreError::Malformed);
         }
     }
@@ -2121,6 +2205,7 @@ pub(super) fn validate_gas_field(g: &GasField) -> Result<(), crate::RestoreError
         || g.vx.iter().any(|&v| i32::from(v).abs() > MAX_VEL)
         || g.vy.iter().any(|&v| i32::from(v).abs() > MAX_VEL)
         || g.press.iter().any(|&p| i32::from(p).abs() > MAX_PRESS)
+        || g.neutral.iter().any(|&d| d > GAS_DENS_MAX)
         || g.miasma.iter().any(|&d| d > GAS_DENS_MAX)
         || g.brine.iter().any(|&d| d > GAS_DENS_MAX)
         || g.ether.iter().any(|&d| d > GAS_DENS_MAX)
@@ -2410,7 +2495,7 @@ mod tests {
         for tick in 1..=900 {
             if tick <= 42 {
                 sim.ensure_gas().inject_gas_stream(
-                    (GasSpecies::Miasma, GAS_DENS_MAX, 5),
+                    (Vapor::Reactive(GasSpecies::Miasma), GAS_DENS_MAX, 5, 100),
                     (140, 144),
                     (247, 144),
                     (16384, 0),
@@ -2466,7 +2551,7 @@ mod tests {
         g.solid[i - 1] = 1;
         g.vx[i] = MAX_VEL as i16;
         g.miasma[i - 4] = GAS_DENS_MAX;
-        g.advect_scalar_miasma();
+        g.advect_vapor(false);
         assert_eq!(g.miasma[i], 0);
     }
 
@@ -2738,5 +2823,76 @@ mod tests {
             restored.anchor_phenomenon(&n, x, 278, 0);
         }
         assert_eq!(restored.active_phenomena().count(), 16);
+    }
+
+    #[test]
+    fn sparks_cannot_ignite_a_neutral_pool_or_end_its_paid_duration() {
+        let mut s = test_sim();
+        let mut n = plume_node(&s);
+        n.neutral_gas = true;
+        n.duration = 400;
+        s.emit_spell_gas(&n, (256, 144), 0);
+        s.gas_on_spark(256, 144, 0);
+        let mut events = vec![];
+        for _ in 0..440 {
+            s.tick(TickInput::default(), &mut events);
+        }
+        let snap = s.gas_snapshot().unwrap();
+        assert!(snap.neutral.iter().any(|&d| d > 500));
+        assert!(snap.flame.iter().chain(&snap.miasma).all(|&d| d == 0));
+        s.ensure_gas().neutral[0] = 42;
+        assert!(Sim::restore(s.tables.clone(), &s.snapshot()).is_err());
+        s.ensure_gas().neutral[0] = 0;
+        s.ensure_gas().neutral[99] = GAS_DENS_MAX + 1;
+        assert!(Sim::restore(s.tables.clone(), &s.snapshot()).is_err());
+        s.ensure_gas().neutral.pop();
+        assert!(Sim::restore(s.tables.clone(), &s.snapshot()).is_err());
+    }
+
+    #[test]
+    fn repulsion_reverses_the_same_force_on_players_and_shots_before_and_after_landing() {
+        use crate::sim::spell::Origin;
+        let run = |repulsion: bool, landed: bool| {
+            let mut s = test_sim();
+            let mut n = s.node_of(0, 0, 0).unwrap();
+            let a = s.state.artificers[0].centre();
+            let origin = |x| Origin {
+                owner: 0,
+                book: 0,
+                slot: 0,
+                x,
+                y: a.y - 12,
+            };
+            let mut events = vec![];
+            let dir = (0, -crate::trig::Q14);
+            s.launch(origin(a.x + 10), 0, &n, dir, 60, &mut events);
+            n.vortex_radius = 88;
+            n.vortex_strength = 96;
+            n.repulsion = repulsion;
+            n.duration = 300;
+            let source = origin(a.x + 50);
+            if landed {
+                s.anchor_phenomenon(&n, source.x, source.y, 0);
+                let mut replay = Sim::restore(s.tables.clone(), &s.snapshot()).unwrap();
+                let marker = replay.active_phenomena().next().unwrap();
+                assert_eq!((marker.repulsion, marker.total), (repulsion, 900));
+                for _ in 0..10 {
+                    s.tick(TickInput::default(), &mut events);
+                    replay.tick(TickInput::default(), &mut events);
+                }
+                assert_eq!(s.state_hash(), replay.state_hash());
+            } else {
+                s.launch(source, 0, &n, dir, 60, &mut events);
+                s.state.bodies[1].age = 7;
+                s.step_bodies(&mut events);
+            }
+            (s.state.artificers[0].vx, s.state.bodies[0].vx)
+        };
+        for landed in [false, true] {
+            let pull = run(false, landed);
+            let push = run(true, landed);
+            assert!(pull.0 > 0 && pull.1 > 0, "pull {pull:?}");
+            assert!(push.0 < 0 && push.1 < 0, "push {push:?}");
+        }
     }
 }

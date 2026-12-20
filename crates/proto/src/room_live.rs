@@ -2264,8 +2264,7 @@ pub(crate) fn valid_spellbook_wire(book: &Spellbook) -> bool {
     // 100 points including up to sixteen six-point stamps. Each
     // stamp needs eight extra row bytes, so the worst expansion is
     // 16 * (1 + 8) + 4 = 148 entries across the entire book.
-    let budget = usize::from(sim::BOOK_MAX_PTS);
-    let max_entries = budget + 3 * (budget / 6);
+    let max_entries = sim::BOOK_WIRE_MAX_MODULES;
     book.spells
         .iter()
         .chain(&book.ultimates)
