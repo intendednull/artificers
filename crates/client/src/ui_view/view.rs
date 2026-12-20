@@ -991,6 +991,7 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                 if is_forge && r.name == "forge_extra" {
                     // Leave a full row for all six Swift choices on small desktops.
                     rnode.top = Val::Percent(if swift_open { 39. } else { 36. });
+                    rnode.column_gap = Val::Px(5.);
                 }
                 if is_forge && r.name == "filters" {
                     rnode.column_gap = Val::Px(5.);
@@ -6167,6 +6168,11 @@ fn button_like<'a>(
         if s == "btn.craft.duel" {
             node.margin = UiRect::left(Val::Auto);
         }
+        if s == "btn.craft.paint_item" {
+            // Allow a long custom icon name to wrap inside this button. Keep
+            // the Split picker, both steppers and Clear above the filter tabs.
+            node.max_width = Val::Px(210.);
+        }
         if s.starts_with("filter.craft.category.") {
             node.padding = UiRect::axes(Val::Px(8.), Val::Px(5.));
         } else if s.starts_with("tab.craft.spell.") || s == "tab.craft.utility" {
@@ -6603,7 +6609,8 @@ fn select<'a>(
         border = t.brass_bright;
     }
     let lobby_row = id.as_str().starts_with("select.lobby.spellbook.");
-    if compact {
+    let split = id.as_str() == "select.craft.mat_param" && n.label == "Split";
+    if compact || split {
         let short_label = match id.as_str() {
             "select.create.visibility" => "Visibility",
             "select.lobby.turn_timer" => "Turn",
@@ -6620,7 +6627,11 @@ fn select<'a>(
             Node {
                 min_width: Val::Px(if lobby_row { 54.0 } else { 88.0 }),
                 min_height: Val::Px(44.0),
-                width: Val::Percent(100.0),
+                width: if compact {
+                    Val::Percent(100.)
+                } else {
+                    Val::Px(94.)
+                },
                 flex_direction: FlexDirection::Column,
                 justify_content: JustifyContent::Center,
                 padding: UiRect::axes(Val::Px(if lobby_row { 4.0 } else { 7.0 }), Val::Px(2.0)),

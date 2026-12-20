@@ -352,6 +352,21 @@ impl Sim {
         }
     }
 
+    /// Remaining sustain time at the longest-lived cloud source. Like field
+    /// timers, this counts ticks in the practice cavern and turns in a duel.
+    /// Natural drifting wisps have no clock of their own.
+    pub fn plume_sustain_left(&self) -> Option<u16> {
+        self.state
+            .gas
+            .as_ref()?
+            .effects
+            .clouds
+            .iter()
+            .map(|c| c.hold)
+            .max()
+            .filter(|&left| left > 0)
+    }
+
     /// Read-only markers for the arena and workshop, in oldest-first order.
     /// Returns centre, vortex radius (0 if absent), volcanic vent, remaining
     /// and total lifetime in the same units (turns or live ticks).

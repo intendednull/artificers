@@ -1,5 +1,6 @@
-//! Shipped starter roles under free-order rune interpretation. See the 2026-12-14
-//! starter review for the aim choices. Slot numbers below are one-based.
+//! Archived free-order starter fixtures from the 2026-12-14 review.
+//! The current workshop recipes live in content/workshop.json. The tests
+//! here use the older RON data directly. Slot numbers below are one-based.
 use std::sync::Arc;
 
 use sim::{
@@ -306,7 +307,13 @@ fn all_slots_preview_and_deliver_their_roles() {
             if book.name == "Zephyr" {
                 println!(
                     "Zephyr {number}: miasma={} brine={} ether={} steam={} flame={} gust={} snow={} dmg={damage:?}",
-                    gas.miasma, gas.brine, gas.ether, gas.steam, gas.flame, gas.gust, made("Snow")
+                    gas.miasma,
+                    gas.brine,
+                    gas.ether,
+                    gas.steam,
+                    gas.flame,
+                    gas.gust,
+                    made("Snow")
                 );
             }
             assert!(

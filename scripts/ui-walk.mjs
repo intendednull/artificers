@@ -12,6 +12,7 @@
 //   scripts/ui-walk.mjs --welcome [--mobile]            first visit, saved name, invitation and temporary guest
 //   scripts/ui-walk.mjs --profile [--mobile]               local save, multi-tab merge, real backup and denied storage
 //   scripts/ui-walk.mjs --runes [focused] [--mobile]       emitter, tuning and shape workflow, plus the full palette unless focused
+//   scripts/ui-walk.mjs --runes PART [--mobile]            just rail, cascade, elements, split, timing, lessons or library
 //   scripts/ui-walk.mjs --replay [--mobile] [--replay-dir DIR]              local recording, browser file save, reload, seek and historical playback guard
 //   scripts/ui-walk.mjs --mobile [--size WxH] [--safe-area t,r,b,l]   mobile CompactTouch suites (844x390 & 800x360)
 //   scripts/ui-walk.mjs --map-slots                        ninth map, confirm, preservation after reload
@@ -30,6 +31,8 @@
 // end); both pages must end with the same outcome and confirmed turn hash.
 //
 // Needs `trunk build` first (dist/), and $PLAYWRIGHT_BROWSERS_PATH from the flake (`nix develop`).
+// For a bounded software renderer under a virtual X display use
+// UI_WALK_MESA=1 LP_NUM_THREADS=1 LIBGL_ALWAYS_SOFTWARE=1 with Xvfb.
 //
 // Time: the walker takes the model clock (`cmd({manual_clock: true})`) so `tick` and `wait`
 // advance simulated time exactly as the headless walker does; input is still real.
@@ -61,6 +64,9 @@ const STEP_TIMEOUT = Number(opt['step-timeout'] ?? 20) * 1000;
 const FRAME_MS = 16;
 const WAIT_TIMEOUT_MS = 5000;
 const mobile = !!opt.mobile;
+const runePart = ['1', 'focused'].includes(opt.runes ?? '1') ? null : opt.runes;
+if (runePart && !['rail','cascade','elements','split','timing','lessons','library'].includes(runePart))
+  throw Error('Unknown --runes section ' + runePart);
 const ACTIONABLE = new Set(['Button', 'Toggle', 'Tab', 'TextInput', 'Select', 'Slider', 'Slot', 'Card', 'Swatch', 'Tool', 'Canvas', 'Hold']);
 const MIN_TOUCH_TARGET = 44;
 const MIN_PAD_TARGET = 48;
@@ -173,12 +179,18 @@ if (!browsers) throw new Error('PLAYWRIGHT_BROWSERS_PATH unset: run inside `nix 
 const dir = (await readdir(browsers)).find((d) => d.startsWith('chromium-'));
 const chrome = join(browsers, dir, 'chrome-linux64', 'chrome');
 const profile = await mkdtemp(join(tmpdir(), 'ui-walk-'));
+const mesa = process.env.UI_WALK_MESA === '1';
+if (mesa && (!process.env.DISPLAY || process.env.LIBGL_ALWAYS_SOFTWARE !== '1'))
+  throw Error('UI_WALK_MESA needs a virtual X display and LIBGL_ALWAYS_SOFTWARE=1');
 const chromeArgs = [
-  '--headless=new', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+  '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
   `--window-size=${W},${H}`, '--no-first-run', '--no-default-browser-check',
   '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
   '--disable-backgrounding-occluded-windows',
-  '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
+  ...(mesa ? ['--ozone-platform=x11', '--use-gl=angle', '--use-angle=gl', '--enable-webgl',
+    '--ignore-gpu-blocklist', '--disable-software-rasterizer', '--disable-gpu-compositing',
+    '--num-raster-threads=1', '--renderer-process-limit=2'] :
+    ['--headless=new', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']),
 ];
 if (p2p && !opt.mdns) chromeArgs.push('--disable-features=WebRtcHideLocalIpsWithMdns');
 if (process.env.CHROME_HOST_RULES && !sharedLab) chromeArgs.push(`--host-resolver-rules=${process.env.CHROME_HOST_RULES}`);
@@ -1375,18 +1387,22 @@ async function openWorkshop() {
   await ui('cmd', { manual_clock: true });
   await synced();
   await click(center((await node('station.hub.crafting')).bounds));
+  // Advance the frozen clock through the ordinary two-second session
+  // notice before capturing the workshop and its bottom-line stat preview.
+  await runStep({do:'tick', ms:2100});
   await runStep({do:'click',id:'tab.craft.custom.0'});
   if (recipeSlots(await ui('snapshot')).length) await runStep({do:'click', id:'btn.craft.clear_spell'});
 }
 
 async function workshopShot(name) {
   if (!shotDir) return;
+  console.log('  workshop checkpoint ' + name);
   const {data} = await send('Page.captureScreenshot', {format:'png'});
   await mkdir(shotDir, {recursive:true});
   await writeFile(join(shotDir, `spellcraft-${name}-${W}x${H}.png`), Buffer.from(data,'base64'));
 }
 
-async function walkEmitters() {
+async function walkEmitters(part) {
   await openWorkshop();
   const hit = id => runStep({do:'click',id});
   const add = name => hit('card.craft.rune.' + name);
@@ -1426,306 +1442,323 @@ async function walkEmitters() {
         (!scrollable && cards.some(id => !nodes[id].bounds))) throw Error('Wrong rune palette or clipped card ' + cards.join());
     return nodes;
   };
-  const palette = await expectCards(Object.values(library).flat(), true);
-  for (const [key,name] of Object.entries({
-    split:'Split', short_fuse:'Fuse', homing_drift:'Seek', phase_step:'Blink', airburst:'At Peak',
-    cooldown_up:'Cooldown −1', sticky:'Sticky', when_near:'When Near', on_expire:'On Expire',
-  })) {
-    if (palette['card.craft.rune.'+key].label !== name) throw Error(key + ' should read ' + name);
-  }
-  await tab('delivery');
-  await expectCards(library.delivery);
-  await add('line');
-  await tab('modifier');
-  const mods = await expectCards(library.modifier, true);
-  if (!mods['card.craft.rune.split'].bounds || mods['filter.craft.category.fork'])
-    throw Error('Split must share the modifier palette');
-  if (!mods['card.craft.rune.sticky'].tooltip?.summary.includes('Needs a Ball'))
-    throw Error('Line did not explain why Sticky is idle');
-  await add('dig');
-  await add('create_terrain');
-  await runStep({do:'select',id:'select.craft.mat_param',option:'Dirt'});
-  await hit('btn.craft.shape');
-  const editor = await check();
-  if (!editor['canvas.stamp.grid']?.bounds) throw Error('Terrain editor did not open');
-  await hit('btn.stamp.preset.3');
-  await hit('btn.stamp.clear');
-  await runStep({do:'canvas',id:'canvas.stamp.grid',op:'drag_path',path:[[0,0],[3,3],[7,7]]});
-  if ((await node('canvas.stamp.grid')).value !== '8040201008040201') throw Error('Custom shape stroke missed its tiles');
-  await workshopShot('shape');
-  await hit('btn.stamp.apply');
-  await runStep({do:'drag',from:'slot.craft.rune.2',to:'slot.craft.rune.1'});
-  const moved = await check();
-  if (moved['slot.craft.rune.1']?.value !== 'Dirt' || !moved['btn.craft.shape']?.label.includes('Custom'))
-    throw Error('Moving a custom stamp lost its material or silhouette');
-  await tab('enhancement');
-  await expectCards(library.enhancement);
-  await add('size_up');
-  const size = await check();
-  if (size['btn.craft.tune_up']?.value !== '38 to 44 px' ||
-      size['btn.craft.tune_down']?.value !== '38 to 32 px') throw Error('Size previews disagree with stamp footprint');
-  await workshopShot('tuning');
-  await hit('btn.craft.tune_up');
-  const larger = await check();
-  if (price(larger) !== price(size)+2 || left(larger) !== Math.max(0,left(size)-2)
-      || !Object.values(larger).some(n => n.role === 'Slot' && n.selected && n.label === 'Size' && n.value === '+40%')) throw Error('Enhancement failed to update size or point totals');
-  await hit('btn.craft.tune_down');
-  if (price(await check()) !== price(size)) throw Error('Refund did not restore spell price');
-  await add('range_up');
-  await add('range_up');
-  await add('range_up');
-  const tuned = await check();
-  if (!Object.values(tuned).some(n => n.role === 'Slot' && n.selected && n.label === 'Range' && n.value === '+60%'))
-    throw Error('Stacked range did not show its total');
-  await add('cooldown_up');
-  await hit('btn.craft.rail_prev');
-  if ((await node('slot.craft.rune.0')).label !== 'Line') throw Error('Long rail lost its first emitter');
-  await hit('btn.craft.rail_next');
-  if (!recipeSlots(await ui('snapshot')).some(([,n]) => n.label === 'Cooldown −1')) throw Error('Long rail lost its final enhancement');
-  await workshopShot('rail');
-  await hit('btn.craft.clear_spell');
-  await tab('delivery');
-  await add('ball');
-  await tab('modifier');
-  await add('bounce');
-  await add('bounce');
-  await tab('trigger');
-  await expectCards(library.trigger);
-  await add('on_bounce');
-  await tab('modifier');
-  await add('split');
-  await expectPicker('Split',['split','split_ring']);
-  await pick('split');
-  const pair = await check();
-  if (!summary(pair).includes('split into 2 rays (Fan)') || pair[up]?.value !== '2 to 3 rays')
-    throw Error('On Bounce did not inherit a two-ray Fan');
-  await hit(up);
-  await add('split');
-  await pick('split_ring');
-  const chain = await check();
-  if (!summary(chain).includes('split into 3 rays (Ring)') || chain['slot.craft.rune.4']?.value !== 'Ring · 3 rays' ||
-      price(chain) !== price(pair)+1) throw Error('On Bounce lost its Split level, price or shape');
-  await runStep({do:'canvas',id:'canvas.craft.testbox',x:110,y:75});
-  await workshopShot('cascade');
 
-  // One Element slot, including on a phone. The chooser must open on the
-  // first tap and every option must remain inside the usable viewport.
-  await hit('btn.craft.clear_spell');
-  await tab('delivery');
-  await add('gas');
-  const base = await check();
-  if (!summary(base).includes('Neutral white plume')) throw Error('Plain gas must be neutral');
-  await tab('modifier');
-  const gasChoices = {
-    Acid:'Corrosive conducting fog', Water:'Hot steam', Oil:'Combustible vapor',
-    Ice:'Freezing mist', Electricity:'Charged fog', ArcaneFlux:'Lifting cloud', Fire:'Burning vapor',
-    Snow:'Freezing mist', Lava:'Burning vapor', Gunpowder:'Combustible vapor', Brimstone:'Combustible vapor',
-    Slime:'Choking conducting fog', HexOoze:'Choking conducting fog'
-  };
-  for (const [material,effect] of Object.entries(gasChoices)) {
-    await add('element');
-    if ((await ui('view')).open_select !== picker) throw Error('Element did not open its picker');
-    const options = await ui('options', picker);
-    if (options.length !== 13 || options.some(({rect:r}) => !r || r.x<reportedSafeArea.left-1 || r.y<reportedSafeArea.top-1 ||
-        r.x+r.w>W-reportedSafeArea.right+1 || r.y+r.h>H-reportedSafeArea.bottom+1 || (mobile && r.h<43)))
-      throw Error('Clipped Element options '+JSON.stringify(options));
-    if (material==='Acid') await workshopShot('gas-elements');
-    await pick(material);
-    const chosen = await check();
-    if (!summary(chosen).includes(effect) || price(chosen)!==price(base)+2 ||
-        chosen['slot.craft.rune.1']?.value !== material) throw Error('Gas flavor or price mismatch for '+material+' · '+summary(chosen));
+  if (!part || part === 'rail') {
+    const palette = await expectCards(Object.values(library).flat(), true);
+    for (const [key,name] of Object.entries({
+      split:'Split', short_fuse:'Fuse', homing_drift:'Seek', phase_step:'Blink', airburst:'At Peak',
+      cooldown_up:'Cooldown −1', sticky:'Sticky', when_near:'When Near', on_expire:'On Expire',
+    })) {
+      if (palette['card.craft.rune.'+key].label !== name) throw Error(key + ' should read ' + name);
+    }
+    await tab('delivery');
+    await expectCards(library.delivery);
+    await add('line');
+    await tab('modifier');
+    const mods = await expectCards(library.modifier, true);
+    if (!mods['card.craft.rune.split'].bounds || mods['filter.craft.category.fork'])
+      throw Error('Split must share the modifier palette');
+    if (!mods['card.craft.rune.sticky'].tooltip?.summary.includes('Needs a Ball'))
+      throw Error('Line did not explain why Sticky is idle');
+    await add('dig');
+    await add('create_terrain');
+    await runStep({do:'select',id:'select.craft.mat_param',option:'Dirt'});
+    await hit('btn.craft.shape');
+    const editor = await check();
+    if (!editor['canvas.stamp.grid']?.bounds) throw Error('Terrain editor did not open');
+    await hit('btn.stamp.preset.3');
+    await hit('btn.stamp.clear');
+    await runStep({do:'canvas',id:'canvas.stamp.grid',op:'drag_path',path:[[0,0],[3,3],[7,7]]});
+    if ((await node('canvas.stamp.grid')).value !== '8040201008040201') throw Error('Custom shape stroke missed its tiles');
+    await workshopShot('shape');
+    await hit('btn.stamp.apply');
+    await runStep({do:'drag',from:'slot.craft.rune.2',to:'slot.craft.rune.1'});
+    const moved = await check();
+    if (moved['slot.craft.rune.1']?.value !== 'Dirt' || !moved['btn.craft.shape']?.label.includes('Custom'))
+      throw Error('Moving a custom stamp lost its material or silhouette');
+    await tab('enhancement');
+    await expectCards(library.enhancement);
+    await add('size_up');
+    const size = await check();
+    if (size['btn.craft.tune_up']?.value !== '38 to 44 px' ||
+        size['btn.craft.tune_down']?.value !== '38 to 32 px') throw Error('Size previews disagree with stamp footprint');
+    await workshopShot('tuning');
+    await hit('btn.craft.tune_up');
+    const larger = await check();
+    if (price(larger) !== price(size)+2 || left(larger) !== Math.max(0,left(size)-2)
+        || !Object.values(larger).some(n => n.role === 'Slot' && n.selected && n.label === 'Size' && n.value === '+40%')) throw Error('Enhancement failed to update size or point totals');
+    await hit('btn.craft.tune_down');
+    if (price(await check()) !== price(size)) throw Error('Refund did not restore spell price');
+    await add('range_up');
+    await add('range_up');
+    await add('range_up');
+    const tuned = await check();
+    if (!Object.values(tuned).some(n => n.role === 'Slot' && n.selected && n.label === 'Range' && n.value === '+60%'))
+      throw Error('Stacked range did not show its total');
+    await add('cooldown_up');
+    await hit('btn.craft.rail_prev');
+    if ((await node('slot.craft.rune.0')).label !== 'Line') throw Error('Long rail lost its first emitter');
+    await hit('btn.craft.rail_next');
+    if (!recipeSlots(await ui('snapshot')).some(([,n]) => n.label === 'Cooldown −1')) throw Error('Long rail lost its final enhancement');
+    await workshopShot('rail');
   }
-  await hit('slot.craft.rune.1');
-  if (price(await check())!==price(base)) throw Error('Element refund');
-  await add('bounce');
-  const idle = await check();
-  if (price(idle)!==price(base) || idle['slot.craft.rune.1']?.value!=='Idle' ||
-      !summary(idle).includes('0 pts')) throw Error('Gas cannot bounce. Idle components must be free.');
-  await hit('btn.craft.clear_spell');
-  await tab('delivery');
-  await add('ball');
-  await tab('modifier');
-  await add('explosive');
-  await tab('enhancement');
-  await add('power_up');
-  const power = await check();
-  if (!summary(power).includes('Power +20%') || !summary(power).includes('center blast') ||
-      !power['btn.craft.tune_up']?.value.includes('/')) throw Error('Power lost direct or blast damage');
-  await workshopShot('power');
-  await add('range_up');
-  await hit('btn.craft.tune_up');
-  await hit('btn.craft.tune_up');
-  const capped = await check();
-  if (capped['btn.craft.tune_up']?.enabled || capped['btn.craft.tune_up']?.value !== 'At limit' ||
-      capped['btn.craft.tune_down']?.value !== '12.0 to 11.9 px/tick' ||
-      price(capped) !== price(power)+3) throw Error('Ball speed cap or price disagrees with compiler');
-  await workshopShot('range-limit');
-  await hit('btn.craft.tune_down');
-  const resumed = await check();
-  if (!resumed['btn.craft.tune_up']?.enabled || price(resumed) !== price(capped)-1)
-    throw Error('Refund failed to re-enable Range');
 
-  // The incoming ray surcharge starts once another emitter is attached.
-  // Changing a shape should preserve all levels and never add a rail slot.
-  await hit('btn.craft.clear_spell');
-  await tab('delivery');
-  await add('ball');
-  await tab('modifier');
-  await add('split');
-  await pick('split');
-  await tab('trigger');
-  await add('on_impact');
-  await tab('delivery');
-  await add('gas');
-  await hit('slot.craft.rune.1');
-  const two = await check();
-  for (let rays=2; rays<5; rays++) {
-    const level = await check();
-    if (level[up]?.value !== rays+' to '+(rays+1)+' rays' || !level[up]?.label.includes('2 pts') ||
-        price(level) !== price(two)+2*(rays-2)) throw Error('Split step did not include the extra incoming ray');
+  if (!part || part === 'cascade') {
+    if (!part) await hit('btn.craft.clear_spell');
+    await tab('delivery');
+    await add('ball');
+    await tab('modifier');
+    await add('bounce');
+    await add('bounce');
+    await tab('trigger');
+    await expectCards(library.trigger);
+    await add('on_bounce');
+    await tab('modifier');
+    await add('split');
+    await expectPicker('Split',['split','split_ring']);
+    await pick('split');
+    const pair = await check();
+    const row = [down,up,picker,...(mobile ? [] : ['btn.craft.clear_spell','btn.craft.paint_item'])].map(id => pair[id]?.bounds);
+    if (row.some(r => !r) || row.some(r => Math.abs(r.y+r.h/2-row[0].y-row[0].h/2) > 2))
+      throw Error('Split controls left the adjustment row ' + JSON.stringify(row));
+    if (!summary(pair).includes('split into 2 rays (Fan)') || pair[up]?.value !== '2 to 3 rays')
+      throw Error('On Bounce did not inherit a two-ray Fan');
     await hit(up);
+    await add('split');
+    await pick('split_ring');
+    const chain = await check();
+    if (!summary(chain).includes('split into 3 rays (Ring)') || chain['slot.craft.rune.4']?.value !== 'Ring · 3 rays' ||
+        price(chain) !== price(pair)+1) throw Error('On Bounce lost its Split level, price or shape');
+    await runStep({do:'canvas',id:'canvas.craft.testbox',x:110,y:75});
+    await workshopShot('cascade');
   }
-  await pick('split_ring');
-  const five = await check();
-  if (five[up]?.enabled || five[up]?.value !== 'At limit' || price(five) !== price(two)+6 ||
-      left(five) !== left(two)-6 || slots(five).length !== 4 || five['slot.craft.rune.1']?.value !== 'Ring · 5 rays')
-    throw Error('Ring did not preserve Split levels and price up to the five-ray cap');
-  await workshopShot('split-limit');
-  await hit(down);
-  const four = await check();
-  if (price(four) !== price(five)-2 || left(four) !== left(five)+2 || !four[up]?.enabled ||
-      four['slot.craft.rune.1']?.value !== 'Ring · 4 rays') throw Error('Split refund lost a level, point or shape');
-  await hit('slot.craft.rune.1');
-  const single = await check();
-  if (price(single) !== price(two)-2 || slots(single).length !== 3 || summary(single).includes('Ring'))
-    throw Error('Removing the Split stack did not restore the original cast');
 
-  // Sticky makes digging and bouncing idle on first contact.
-  await hit('btn.craft.clear_spell');
-  await tab('delivery');
-  await add('ball');
-  await tab('modifier');
-  await add('dig');
-  await add('bounce');
-  await add('sticky');
-  const stuck = await check();
-  if (price(stuck) !== 4 || [1,2].some(i => stuck['slot.craft.rune.'+i]?.value !== 'Idle' ||
-      !stuck['slot.craft.rune.'+i].tooltip?.summary.includes('Sticky'))) throw Error('Sticky did not override Dig and Bounce for free');
-
-  // Duration tapped while Fuse is waiting belongs to the carrier. Short and
-  // Long count seconds from cast, including the purchased five-second steps.
-  await hit('btn.craft.clear_spell');
-  await tab('delivery');
-  await add('ball');
-  await tab('modifier');
-  await add('sticky');
-  await tab('trigger');
-  await add('short_fuse');
-  await expectPicker('Fuse',['short_fuse','timed_fuse']);
-  await pick('short_fuse');
-  await tab('enhancement');
-  await add('duration_up');
-  await tab('delivery');
-  await add('gas');
-  const fuse = await check();
-  if (fuse['slot.craft.rune.3']?.label !== 'Short' || fuse['slot.craft.rune.3'].value !== '5.5s' ||
-      !summary(fuse).includes('After 5.5s')) throw Error('Short Fuse did not include Duration from cast');
-  await hit('slot.craft.rune.2');
-  const timing = await check();
-  if (timing[up]?.value !== '5.5s to 10.5s' || timing[down]?.value !== '5.5s to 0.5s')
-    throw Error('Duration did not preview both Fuse times in seconds');
-  await workshopShot('sticky-fuse');
-  await hit(up);
-  await hit('slot.craft.rune.3');
-  await pick('timed_fuse');
-  const longer = await check();
-  if (longer['slot.craft.rune.3']?.label !== 'Long' || longer['slot.craft.rune.3'].value !== '11.5s' ||
-      !summary(longer).includes('After 11.5s') || price(longer) !== price(fuse)+2)
-    throw Error('Long Fuse lost a Duration level or changed the price');
-
-  await hit('btn.craft.clear_spell');
-  await tab('delivery');
-  await add('brush');
-  await tab('enhancement');
-  await add('range_up');
-  await tab('trigger');
-  await add('when_near');
-  await tab('delivery');
-  await add('ball');
-  const wire = await check();
-  if (wire['slot.craft.rune.2']?.value !== '26 px' || !summary(wire).includes('within 26 px') ||
-      !wire['slot.craft.rune.2'].tooltip?.chips.includes('Sensor · 2 turns')) throw Error('When Near lost its Brush radius or lifetime');
-  await hit('slot.craft.rune.1');
-  if ((await node(down)).value !== '26 to 22 px radius') throw Error('Range did not preview the tripwire radius');
-  await workshopShot('tripwire');
-
-  // A plain Line has nothing to expire. Inserting a field before the
-  // trigger should reconnect the same payload without adding another one.
-  await hit('btn.craft.clear_spell');
-  await tab('delivery');
-  await add('line');
-  const line = await check();
-  await tab('trigger');
-  await add('on_expire');
-  await tab('delivery');
-  await add('gas');
-  const dormant = await check();
-  if (price(dormant) !== price(line) || [1,2].some(i => dormant['slot.craft.rune.'+i]?.value !== 'Idle'))
-    throw Error('A Line with no field charged for an unsupported On Expire branch');
-  await tab('modifier');
-  await runStep({do:'drag',from:'card.craft.rune.black_hole',to:'slot.craft.rune.1'});
-  const expiry = await check();
-  if (slots(expiry).length !== 4 || slots(expiry).some(([,n]) => n.value === 'Idle') ||
-      !summary(expiry).includes('When the field ends') || price(expiry) <= price(line))
-    throw Error('Adding a Gravity Well did not reconnect the On Expire branch');
-  await workshopShot('on-expire');
-
-  await hit('btn.craft.clear_spell');
-  await tab('delivery');
-  await add('ball');
-  await tab('modifier');
-  await add('split');
-  await pick('split');
-  await add('straight');
-  await pick('weightless');
-  await tab('trigger');
-  await add('short_fuse');
-  await pick('timed_fuse');
-  await tab('delivery');
-  await add('gas');
-  await tab('modifier');
-  await add('black_hole');
-  await pick('repulsion');
-  const staged = await check();
-  if (!summary(staged).includes('Push')) throw Error('Gravity Well did not switch to Push');
-  if (!staged['slot.craft.rune.2']?.tooltip?.chips.includes('Stage 1') ||
-      !staged['slot.craft.rune.4']?.tooltip?.chips.includes('Stage 2')) throw Error('Trigger rail lost a stage');
-  await workshopShot('trigger-stages');
-
-  // Lesson navigation must leave the draft untouched. Both recipes
-  // should stay directly playable with mouse and touch at every step.
-  const beforeLessons = recipeState(await ui('snapshot'));
-  await hit('btn.craft.combos');
-  const seen = new Set();
-  for (let i=0; i<20; i++) {
-    const lesson = await check();
-    const title = lesson['readout.combo.rule']?.label;
-    if (!title || seen.has(title)) throw Error('Missing or repeated lesson '+title);
-    seen.add(title);
-    await hit('btn.combo.b');
-    if (!(await node('btn.combo.b')).selected) throw Error('Cannot try B in '+title);
-    if (i===0) await workshopShot('lesson');
-    await hit('btn.combo.a');
-    if (!(await node('btn.combo.a')).selected) throw Error('Cannot replay A in '+title);
-    await hit('btn.combo.next');
+  if (!part || part === 'elements') {
+    // One Element slot, including on a phone. The chooser must open on the
+    // first tap and every option must remain inside the usable viewport.
+    if (!part) await hit('btn.craft.clear_spell');
+    await tab('delivery');
+    await add('gas');
+    const base = await check();
+    if (!summary(base).includes('Neutral white plume')) throw Error('Plain gas must be neutral');
+    await tab('modifier');
+    const gasChoices = {
+      Acid:'Corrosive conducting fog', Water:'Hot steam', Oil:'Combustible vapor',
+      Ice:'Freezing mist', Electricity:'Charged fog', ArcaneFlux:'Lifting cloud', Fire:'Burning vapor',
+      Snow:'Freezing mist', Lava:'Burning vapor', Gunpowder:'Combustible vapor', Brimstone:'Combustible vapor',
+      Slime:'Choking conducting fog', HexOoze:'Choking conducting fog'
+    };
+    for (const [material,effect] of Object.entries(gasChoices)) {
+      await add('element');
+      if ((await ui('view')).open_select !== picker) throw Error('Element did not open its picker');
+      const options = await ui('options', picker);
+      if (options.length !== 13 || options.some(({rect:r}) => !r || r.x<reportedSafeArea.left-1 || r.y<reportedSafeArea.top-1 ||
+          r.x+r.w>W-reportedSafeArea.right+1 || r.y+r.h>H-reportedSafeArea.bottom+1 || (mobile && r.h<43)))
+        throw Error('Clipped Element options '+JSON.stringify(options));
+      if (material==='Acid') await workshopShot('gas-elements');
+      await pick(material);
+      const chosen = await check();
+      if (!summary(chosen).includes(effect) || price(chosen)!==price(base)+2 ||
+          chosen['slot.craft.rune.1']?.value !== material) throw Error('Gas flavor or price mismatch for '+material+' · '+summary(chosen));
+    }
+    await hit('slot.craft.rune.1');
+    if (price(await check())!==price(base)) throw Error('Element refund');
+    await add('bounce');
+    const idle = await check();
+    if (price(idle)!==price(base) || idle['slot.craft.rune.1']?.value!=='Idle' ||
+        !summary(idle).includes('0 pts')) throw Error('Gas cannot bounce. Idle components must be free.');
+    await hit('btn.craft.clear_spell');
+    await tab('delivery');
+    await add('ball');
+    await tab('modifier');
+    await add('explosive');
+    await tab('enhancement');
+    await add('power_up');
+    const power = await check();
+    if (!summary(power).includes('Power +20%') || !summary(power).includes('center blast') ||
+        !power['btn.craft.tune_up']?.value.includes('/')) throw Error('Power lost direct or blast damage');
+    await workshopShot('power');
+    await add('range_up');
+    await hit('btn.craft.tune_up');
+    await hit('btn.craft.tune_up');
+    const capped = await check();
+    if (capped['btn.craft.tune_up']?.enabled || capped['btn.craft.tune_up']?.value !== 'At limit' ||
+        capped['btn.craft.tune_down']?.value !== '12.0 to 11.9 px/tick' ||
+        price(capped) !== price(power)+3) throw Error('Ball speed cap or price disagrees with compiler');
+    await workshopShot('range-limit');
+    await hit('btn.craft.tune_down');
+    const resumed = await check();
+    if (!resumed['btn.craft.tune_up']?.enabled || price(resumed) !== price(capped)-1)
+      throw Error('Refund failed to re-enable Range');
   }
-  for (const title of ['Through the wall','Shape the ruins','Set a trap','Move Split','Split on bounce',
-      'Fan or ring','Sticky charge','Longer fuse','On expiry']) {
-    if (!seen.has(title)) throw Error('Missing lesson '+title);
+
+  if (!part || part === 'split') {
+    // The incoming ray surcharge starts once another emitter is attached.
+    // Changing a shape should preserve all levels and never add a rail slot.
+    if (!part) await hit('btn.craft.clear_spell');
+    await tab('delivery');
+    await add('ball');
+    await tab('modifier');
+    await add('split');
+    await pick('split');
+    await tab('trigger');
+    await add('on_impact');
+    await tab('delivery');
+    await add('gas');
+    await hit('slot.craft.rune.1');
+    const two = await check();
+    for (let rays=2; rays<5; rays++) {
+      const level = await check();
+      if (level[up]?.value !== rays+' to '+(rays+1)+' rays' || !level[up]?.label.includes('2 pts') ||
+          price(level) !== price(two)+2*(rays-2)) throw Error('Split step did not include the extra incoming ray');
+      await hit(up);
+    }
+    await pick('split_ring');
+    const five = await check();
+    if (five[up]?.enabled || five[up]?.value !== 'At limit' || price(five) !== price(two)+6 ||
+        left(five) !== left(two)-6 || slots(five).length !== 4 || five['slot.craft.rune.1']?.value !== 'Ring · 5 rays')
+      throw Error('Ring did not preserve Split levels and price up to the five-ray cap');
+    await workshopShot('split-limit');
+    await hit(down);
+    const four = await check();
+    if (price(four) !== price(five)-2 || left(four) !== left(five)+2 || !four[up]?.enabled ||
+        four['slot.craft.rune.1']?.value !== 'Ring · 4 rays') throw Error('Split refund lost a level, point or shape');
+    await hit('slot.craft.rune.1');
+    const single = await check();
+    if (price(single) !== price(two)-2 || slots(single).length !== 3 || summary(single).includes('Ring'))
+      throw Error('Removing the Split stack did not restore the original cast');
   }
-  if ((await node('readout.combo.rule')).label !== 'Through the wall') throw Error('Lesson navigation failed to wrap');
-  await hit('btn.combo.back');
-  if (recipeState(await ui('snapshot')) !== beforeLessons) throw Error('Lessons changed the unsaved spell');
+
+  if (!part || part === 'timing') {
+    // Sticky makes digging and bouncing idle on first contact.
+    if (!part) await hit('btn.craft.clear_spell');
+    await tab('delivery');
+    await add('ball');
+    await tab('modifier');
+    await add('dig');
+    await add('bounce');
+    await add('sticky');
+    const stuck = await check();
+    if (price(stuck) !== 4 || [1,2].some(i => stuck['slot.craft.rune.'+i]?.value !== 'Idle' ||
+        !stuck['slot.craft.rune.'+i].tooltip?.summary.includes('Sticky'))) throw Error('Sticky did not override Dig and Bounce for free');
+
+    // Duration tapped while Fuse is waiting belongs to the carrier. Short and
+    // Long count seconds from cast, including the purchased five-second steps.
+    await hit('btn.craft.clear_spell');
+    await tab('delivery');
+    await add('ball');
+    await tab('modifier');
+    await add('sticky');
+    await tab('trigger');
+    await add('short_fuse');
+    await expectPicker('Fuse',['short_fuse','timed_fuse']);
+    await pick('short_fuse');
+    await tab('enhancement');
+    await add('duration_up');
+    await tab('delivery');
+    await add('gas');
+    const fuse = await check();
+    if (fuse['slot.craft.rune.3']?.label !== 'Short' || fuse['slot.craft.rune.3'].value !== '5.5s' ||
+        !summary(fuse).includes('After 5.5s')) throw Error('Short Fuse did not include Duration from cast');
+    await hit('slot.craft.rune.2');
+    const timing = await check();
+    if (timing[up]?.value !== '5.5s to 10.5s' || timing[down]?.value !== '5.5s to 0.5s')
+      throw Error('Duration did not preview both Fuse times in seconds');
+    await workshopShot('sticky-fuse');
+    await hit(up);
+    await hit('slot.craft.rune.3');
+    await pick('timed_fuse');
+    const longer = await check();
+    if (longer['slot.craft.rune.3']?.label !== 'Long' || longer['slot.craft.rune.3'].value !== '11.5s' ||
+        !summary(longer).includes('After 11.5s') || price(longer) !== price(fuse)+2)
+      throw Error('Long Fuse lost a Duration level or changed the price');
+
+    await hit('btn.craft.clear_spell');
+    await tab('delivery');
+    await add('brush');
+    await tab('enhancement');
+    await add('range_up');
+    await tab('trigger');
+    await add('when_near');
+    await tab('delivery');
+    await add('ball');
+    const wire = await check();
+    if (wire['slot.craft.rune.2']?.value !== '26 px' || !summary(wire).includes('within 26 px') ||
+        !wire['slot.craft.rune.2'].tooltip?.chips.includes('Sensor · 2 turns')) throw Error('When Near lost its Brush radius or lifetime');
+    await hit('slot.craft.rune.1');
+    if ((await node(down)).value !== '26 to 22 px radius') throw Error('Range did not preview the tripwire radius');
+    await workshopShot('tripwire');
+
+    // A plain Line has nothing to expire. Inserting a field before the
+    // trigger should reconnect the same payload without adding another one.
+    await hit('btn.craft.clear_spell');
+    await tab('delivery');
+    await add('line');
+    const line = await check();
+    await tab('trigger');
+    await add('on_expire');
+    await tab('delivery');
+    await add('gas');
+    const dormant = await check();
+    if (price(dormant) !== price(line) || [1,2].some(i => dormant['slot.craft.rune.'+i]?.value !== 'Idle'))
+      throw Error('A Line with no field charged for an unsupported On Expire branch');
+    await tab('modifier');
+    await runStep({do:'drag',from:'card.craft.rune.black_hole',to:'slot.craft.rune.1'});
+    const expiry = await check();
+    if (slots(expiry).length !== 4 || slots(expiry).some(([,n]) => n.value === 'Idle') ||
+        !summary(expiry).includes('When the field ends') || price(expiry) <= price(line))
+      throw Error('Adding a Gravity Well did not reconnect the On Expire branch');
+    await workshopShot('on-expire');
+  }
+
+  if (!part || part === 'lessons') {
+    if (!part) await hit('btn.craft.clear_spell');
+    await tab('delivery');
+    await add('ball');
+    await tab('modifier');
+    await add('split');
+    await pick('split');
+    await add('straight');
+    await pick('weightless');
+    await tab('trigger');
+    await add('short_fuse');
+    await pick('timed_fuse');
+    await tab('delivery');
+    await add('gas');
+    await tab('modifier');
+    await add('black_hole');
+    await pick('repulsion');
+    const staged = await check();
+    if (!summary(staged).includes('Push')) throw Error('Gravity Well did not switch to Push');
+    if (!staged['slot.craft.rune.2']?.tooltip?.chips.includes('Stage 1') ||
+        !staged['slot.craft.rune.4']?.tooltip?.chips.includes('Stage 2')) throw Error('Trigger rail lost a stage');
+    await workshopShot('trigger-stages');
+
+    // Lesson navigation must leave the draft untouched. Both recipes
+    // should stay directly playable with mouse and touch at every step.
+    const beforeLessons = recipeState(await ui('snapshot'));
+    await hit('btn.craft.combos');
+    const seen = new Set();
+    for (let i=0; i<20; i++) {
+      const lesson = await check();
+      const title = lesson['readout.combo.rule']?.label;
+      if (!title || seen.has(title)) throw Error('Missing or repeated lesson '+title);
+      seen.add(title);
+      await hit('btn.combo.b');
+      if (!(await node('btn.combo.b')).selected) throw Error('Cannot try B in '+title);
+      if (i===0) await workshopShot('lesson');
+      await hit('btn.combo.a');
+      if (!(await node('btn.combo.a')).selected) throw Error('Cannot replay A in '+title);
+      await hit('btn.combo.next');
+    }
+    for (const title of ['Through the wall','Shape the ruins','Set a trap','Move Split','Split on bounce',
+        'Fan or ring','Sticky charge','Longer fuse','On expiry']) {
+      if (!seen.has(title)) throw Error('Missing lesson '+title);
+    }
+    if ((await node('readout.combo.rule')).label !== 'Through the wall') throw Error('Lesson navigation failed to wrap');
+    await hit('btn.combo.back');
+    if (recipeState(await ui('snapshot')) !== beforeLessons) throw Error('Lessons changed the unsaved spell');
+  }
 }
 
 async function walkRuneLibrary() {
@@ -1833,8 +1866,8 @@ if (opt.runes || (!relay && !opt.replay && !opt.profile && !testingLinks && (mob
   let wheelFailure = null;
   let count = 0;
   try {
-    await walkEmitters();
-    if (opt.runes !== 'focused') {
+    if (runePart !== 'library') await walkEmitters(runePart);
+    if (runePart === 'library' || (!runePart && opt.runes !== 'focused')) {
       count = await walkRuneLibrary();
       await workshopShot('library-scrolled');
     }
@@ -1846,7 +1879,8 @@ if (opt.runes || (!relay && !opt.replay && !opt.profile && !testingLinks && (mob
     failed++;
     console.log(`FAIL Rune library (${secs}s): ${wheelFailure}`);
   } else {
-    console.log(`pass Emitter, shape, points, long rail, Split, Fuse, When Near, On Expire and 20 lessons (${count ? count+' cards placed and removed via' : 'focused'} ${mobile ? 'touch' : 'mouse'}, ${secs}s)`);
+    const coverage = runePart ?? 'Emitter, shape, points, long rail, Split, Fuse, When Near, On Expire and 20 lessons';
+    console.log(`pass ${coverage} (${count ? count+' cards placed and removed via' : 'focused'} ${mobile ? 'touch' : 'mouse'}, ${secs}s)`);
   }
   results.push({ suite: mobile ? 'mobile_rune_library' : 'desktop_wheel_scroll', pass: !wheelFailure, failure: wheelFailure });
 }

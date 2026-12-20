@@ -145,6 +145,7 @@ The SIM 29 checks cover the following behaviors. The [coverage map](playtest/cov
 | On one surface Transmute beats Shatter and Shatter beats Dig. | `one_surface_prefers_transmute_then_shatter_then_dig_in_any_order` compares the cost, active runes, compiled spell and every cell against each winner alone in 32 cases. |
 | Clouds, spills and tripwires use their actual footprints. A sensor fires once. | [Persistent trigger fixtures](../crates/content/tests/persistent_triggers.rs) cover moving material, owner grace, curved paths, removal and restoration. |
 | Sticky charges follow their host. Fuse survives turn changes without extending Chaos. | [Charge fixtures](../crates/content/tests/sticky_fuses.rs) also align two separate casts on the same release tick across a restore. |
+| Practice keeps running while long effects are active. Both casts in each lesson produce visibly different results. | `long_effects_finish_in_practice_without_a_trigger` and `emitter_lessons_fire_two_distinct_casts_from_the_same_aim` check the cavern lifetime and compare sampled frames for all 20 pairs. |
 
 ## Agent league and starter books
 

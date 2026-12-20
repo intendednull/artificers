@@ -1,7 +1,7 @@
 //! Exercise the shipped workshop through the public sim, including modifier
 //! orders with an idle or superseded rune that remain legal to enter by drag.
 //! The broad sweep runs through launch and first contact. Longer samples cover
-//! fuse expiry, channel completion, mines, echoes, and live snapshot restore.
+//! fuse expiry, channel completion, resting charges, and live snapshot restore.
 use sim::tables::ModuleKind;
 use sim::{
     Act, ArtificerId, Level, MatId, MatchInit, MatchMode, ModuleRef, ShotPreview, Sim, SimEvent,

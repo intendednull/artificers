@@ -81,7 +81,7 @@ pub struct LiveTestbox {
     image: Option<Handle<Image>>,
     tick_acc: f32,
     ticks_since_fire: u32,
-    /// Long fuses and persistent triggers keep the cavern awake until the last payload settles.
+    /// Long fuses, sustained fields and triggers keep the cavern awake until they settle.
     settle_until: u32,
     reduced_flash: bool,
     last_aim: u16,
@@ -339,6 +339,8 @@ impl LiveTestbox {
             .pending_fuses()
             .map(|(_, left, _)| left)
             .chain(sim.pending_triggers().map(|t| t.left))
+            .chain(sim.active_phenomena().map(|field| field.left))
+            .chain(sim.plume_sustain_left())
             .max()
         {
             // A naturally decaying cloud has zero clock. Each tick that it
@@ -1418,6 +1420,39 @@ mod tests {
     }
 
     #[test]
+    fn long_effects_finish_in_practice_without_a_trigger() {
+        let cat = crate::play::real_catalog();
+        for root in ["line black_hole", "line volcano", "gas"] {
+            let mut book = cat.tables.default_spellbook.clone();
+            let recipe = format!("{root} duration_up duration_up");
+            book.spells[0] = content::starter::recipe(&cat.tables, 0, &recipe).unwrap();
+            let mut tb = LiveTestbox::default();
+            tb.reset(&cat.tables, &book, 0);
+            tb.cast_now(tb.last_aim, tb.last_power);
+            let sim = tb.sim.as_ref().unwrap();
+            assert!(sim.pending_triggers().next().is_none());
+            assert!(sim.pending_fuses().next().is_none());
+            if root != "gas" {
+                assert_eq!(sim.active_phenomena().next().unwrap().total, 900);
+            }
+            // Respect the same sleep gate as update(). Without the field
+            // clock a long effect would be left frozen on screen at tick 360.
+            while tb.ticks_since_fire < tb.settle_until && tb.ticks_since_fire < 1500 {
+                tb.step_one_tick();
+            }
+            let lifetime = if root == "gas" { 600 } else { 900 };
+            assert!(
+                tb.ticks_since_fire >= lifetime,
+                "{recipe} went to sleep at {}",
+                tb.ticks_since_fire
+            );
+            assert!(tb.ticks_since_fire < 1500, "{recipe} never settled");
+            assert!(tb.sim.as_ref().unwrap().active_phenomena().next().is_none());
+            assert_eq!(tb.sim.as_ref().unwrap().plume_sustain_left(), None);
+        }
+    }
+
+    #[test]
     fn live_testbox_fires_at_dummy_and_resets_cleanly() {
         let cat = crate::play::real_catalog();
         let tables = &cat.tables;
@@ -1782,11 +1817,15 @@ mod tests {
         use std::io::Write;
         let capture = std::env::var_os("SPELL_PAIR_FRAMES").map(std::path::PathBuf::from);
         let mut seen = std::collections::BTreeSet::new();
-        for (index, counts) in [[0, 1], [1, 1], [2, 1], [2, 1]].into_iter().enumerate() {
+        // Check the initial body counts for the first four delivery lessons.
+        // Compare actual rendered frames for every lesson, including delayed releases.
+        let launch_counts = [[0, 1], [1, 1], [2, 1], [2, 1]];
+        for index in 0..20 {
             let pair = shell.model.combo().unwrap().clone();
             assert!(
                 seen.insert(pair.title.clone()),
-                "expected four playable pairs"
+                "repeated lesson {}",
+                pair.title
             );
             let mut bag = Vec::new();
             let mut traces = Vec::new();
@@ -1819,13 +1858,15 @@ mod tests {
                 launches.push((tb.last_aim, tb.last_power));
                 assert!(tb.spell_valid);
                 assert!(tb.events.iter().any(|e| matches!(e, SimEvent::Cast { .. })));
-                assert_eq!(
-                    tb.sim.as_ref().unwrap().bodies().len(),
-                    counts[side],
-                    "{} {}",
-                    pair.title,
-                    side
-                );
+                if let Some(counts) = launch_counts.get(index) {
+                    assert_eq!(
+                        tb.sim.as_ref().unwrap().bodies().len(),
+                        counts[side],
+                        "{} {}",
+                        pair.title,
+                        side
+                    );
+                }
                 let mut frames = Vec::new();
                 let mut stream = capture.as_ref().map(|dir| {
                     let file =
@@ -1837,12 +1878,16 @@ mod tests {
                 });
                 let mut max_material = 0;
                 let material = mat_id(t, "Water", MatId::AIR);
-                for tick in 1..=140 {
+                let end = match pair.title.as_str() {
+                    "On expiry" | "Longer fuse" | "Hold the vortex" => 360,
+                    _ => 140,
+                };
+                for tick in 1..=end {
                     tb.step_one_tick();
                     if let Some(writer) = &mut stream {
                         writer.write_all(&tb.render_rgba(&theme)).unwrap();
                     }
-                    if [4, 12, 25, 34, 52, 90, 140].contains(&tick) {
+                    if [4, 12, 25, 34, 52, 90, 140, 290, 318, 337, 360].contains(&tick) {
                         frames.push(tb.render_rgba(&theme));
                         let cells = tb.sim.as_ref().unwrap().cells();
                         max_material =
@@ -1865,6 +1910,7 @@ mod tests {
             assert!(traces[0] != traces[1], "{} looks identical", pair.title);
             shell.act(UiAction::Click(ids::BTN_COMBO_NEXT.id()));
         }
+        assert_eq!(shell.model.combo().unwrap().title, "Through the wall");
         shell.act(UiAction::Click(ids::BTN_COMBO_BACK.id()));
         assert_eq!(shell.model.forge_preview().0, &original);
     }
