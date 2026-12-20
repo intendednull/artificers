@@ -29,8 +29,18 @@ pub(super) fn ingredients(t: &sim::Tables, rail: &[ModuleRef]) -> Vec<Range<usiz
 
 pub(super) fn groups(t: &sim::Tables, rail: &[ModuleRef]) -> Vec<Range<usize>> {
     let mut result: Vec<Range<usize>> = Vec::new();
+    // Show excess purchases as a separate free Idle tile. Otherwise the
+    // first paid level masks the price and reason of the dormant levels.
+    let recovery = rail
+        .iter()
+        .any(|r| id(t, r) == "cooldown_up")
+        .then(|| sim::rune_activity(t, rail));
     for span in ingredients(t, rail) {
         if let Some(prev) = result.last_mut()
+            && !(id(t, &rail[span.start]) == "cooldown_up"
+                && recovery
+                    .as_ref()
+                    .is_some_and(|mask| mask.get(prev.start) != mask.get(span.start)))
             && ((rail[prev.start] == rail[span.start] && enhancement(id(t, &rail[span.start])))
                 || (split::is_level(id(t, &rail[prev.start]))
                     && split::is_level(id(t, &rail[span.start]))))

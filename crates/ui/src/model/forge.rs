@@ -146,11 +146,13 @@ fn spell_label(slot: u8) -> String {
     format!("Spell {}", slot + 1)
 }
 
-fn wait_label(weight: u16) -> String {
-    match sim::spell_cooldown(weight) {
-        0 => "Ready every turn".into(),
-        1 => "Wait 1 turn".into(),
-        turns => format!("Wait {turns} turns"),
+fn wait_label(t: &sim::Tables, rail: &[ModuleRef]) -> String {
+    let ticks = sim::spell_cooldown_ticks(t, rail);
+    let live = super::hud::live_seconds(ticks);
+    match sim::cooldown_turns(ticks) {
+        0 => format!("Every turn · {live} live"),
+        1 => format!("1 turn · {live} live"),
+        turns => format!("{turns} turns · {live} live"),
     }
 }
 
@@ -1167,7 +1169,6 @@ impl UiModel {
             let Some((spell, _)) = book.slot(w) else {
                 continue;
             };
-            let weight = sim::spell_weight(&self.cat.tables, &spell.0);
             let label = spell_label(w);
             let name = self.cat.spell_name_at(&book, w).unwrap_or(&label);
             let hint = crate::keywords::breach_hint(name);
@@ -1177,7 +1178,7 @@ impl UiModel {
                 &self.cat.tables,
                 &spell.0,
             )));
-            chips.push(wait_label(weight));
+            chips.push(wait_label(&self.cat.tables, &spell.0));
             if hint.is_some() {
                 chips.push("Break terrain".to_owned());
             }
@@ -1417,6 +1418,8 @@ impl UiModel {
                         && let Some(delay) = fuse::delay(t, rail, raw)
                     {
                         n = n.val(format!("Fuse {delay}"));
+                    } else if m.id == "cooldown_up" && ctx.active[s] {
+                        n = n.val(super::hud::live_seconds(sim::spell_cooldown_ticks(t, rail)));
                     } else if rail::enhancement(&m.id) && n.value.as_deref() != Some("Idle") {
                         let count = ctx.active_level(raw, &m.id);
                         n = n.val(rail::bonus(&m.id, count));
@@ -1552,7 +1555,6 @@ impl UiModel {
             }
             v.put(ids::SELECT_CRAFT_MAT_PARAM, selector);
         }
-        let weight = sim::spell_weight(&self.cat.tables, rail);
         if let Some((m, _)) = self.selected_module()
             && let Some(raw) = f.slot.map(usize::from)
         {
@@ -1622,7 +1624,7 @@ impl UiModel {
         };
         v.put(
             ids::READOUT_CRAFT_SPELL_STATS,
-            UiNode::new(Role::Readout, brief).val(wait_label(weight)),
+            UiNode::new(Role::Readout, brief).val(wait_label(t, rail)),
         );
         self.forge_errors(v);
         let mut tb = UiNode::new(Role::Canvas, "Testbox 160×120").on(!spell_bad(f.spell));
@@ -2431,7 +2433,7 @@ mod tests {
     }
 
     #[test]
-    fn any_shortcut_can_spend_points_and_idle_runes_are_charged() {
+    fn every_shortcut_charges_for_a_rune_only_when_it_applies() {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
         m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         let modifier = ids::CARD_CRAFT_RUNE.named("apex_nova").unwrap();
@@ -2451,7 +2453,7 @@ mod tests {
             });
             let view = m.view();
             assert_eq!(view.nodes[&tab].label, format!("Spell {}", i + 1));
-            assert_eq!(view.nodes[&meter].value, Some(format!("{} pts", cost + 4)));
+            assert_eq!(view.nodes[&meter].value, Some(crate::fmt_pts(cost)));
             assert_eq!(view.nodes[&slot].value.as_deref(), Some("Idle"));
             m.update(UiAction::Drag {
                 from: slot,

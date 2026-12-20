@@ -1,6 +1,6 @@
 //! Live-1 + Lab-1 integration, security/fuzzing, benchmark, and INV-2 determinism suite:
 //! - Live-1: `tick_multi` rotating seat order, `Needs::All`, `MatchMode::Live`, §2.2 tick rules
-//!   (36t recovery, 72/240/420 light CD, 900/1200/1500 heavy CD + 900 open, 300/480
+//!   (36t recovery, spell CDs from the shared price curve + 900 legacy opening, 300/480
 //!   swift CD, hover recharge after 24t at 65/s grounded / 20/s airborne, 120t status DoT +
 //!   20-HP contact cap window, S/M/L sudden death 90/120/150s + 30t warning + 8/12/16px every
 //!   180t, immediate death & win checks), deterministic `LIVE_CELL_BUDGET` rotating chunk scan,
@@ -96,6 +96,9 @@ fn seat_start(team: u8, book: Spellbook) -> SeatStart {
 }
 
 /// Exercise every Live timer, deliberately crossing the old storage boundary both ways.
+/// Live waits of `cd_test_book`'s slots for prices 1 / 5 / 8 / 9 / 13 / 1 / 17.
+const LIVE_CD_TICKS: [u16; 7] = [72, 150, 600, 750, 1_350, 72, 1_830];
+
 fn cd_test_book(t: &Tables, swift_id: &str) -> Spellbook {
     let bolt = ("spark_bolt", None);
     let lens = ("rail_lens", None);
@@ -115,10 +118,19 @@ fn cd_test_book(t: &Tables, swift_id: &str) -> Spellbook {
     };
     let costs = validate_spellbook(t, &book).unwrap();
     assert_eq!(costs.map(|c| c.pts), [1, 5, 8, 9, 13, 1, 17]);
-    assert_eq!(
-        costs.map(|c| sim::spell_cooldown(c.pts)),
-        [0, 1, 2, 3, 4, 0, 5]
-    );
+    // The shared curve (operator, 2026-12-20) on each spell's full price.
+    let rails: Vec<_> = book.spells.iter().chain(&book.ultimates).collect();
+    let ticks: Vec<u16> = rails
+        .iter()
+        .map(|s| sim::live_spell_cd_ticks(t, &s.0))
+        .collect();
+    assert_eq!(ticks, LIVE_CD_TICKS);
+    for (s, ticks) in rails.iter().zip(LIVE_CD_TICKS) {
+        assert_eq!(
+            sim::cooldown_ticks_for(sim::spell_points(t, &s.0), 0),
+            ticks
+        );
+    }
     book
 }
 
@@ -329,7 +341,7 @@ fn live1_cooldowns_global_recovery_and_openings() {
         }
     )));
 
-    // Wait 34 more ticks -> rec0 reaches 0 at tick 36; cast slot 1 (turn-CD 1 -> 240t).
+    // Wait 34 more ticks -> rec0 reaches 0 at tick 36; cast slot 1 (5 points -> 150t).
     for _ in 0..34 {
         sim.tick_multi(&[TickInput::default(), TickInput::default()], &mut ev);
     }
@@ -346,9 +358,9 @@ fn live1_cooldowns_global_recovery_and_openings() {
         &mut ev,
     );
     let (cds0, _, _) = sim.live_cooldowns(ArtificerId(0)).unwrap();
-    assert_eq!(cds0[1], 239, "std CD1 = 240 ticks");
+    assert_eq!(cds0[1], LIVE_CD_TICKS[1] - 1, "5 points = 150 ticks");
 
-    // Wait 36 ticks -> cast slot 2 (turn-CD 2 -> 420t).
+    // Wait 36 ticks -> cast slot 2 (8 points -> 600t).
     for _ in 0..35 {
         sim.tick_multi(&[TickInput::default(), TickInput::default()], &mut ev);
     }
@@ -364,7 +376,7 @@ fn live1_cooldowns_global_recovery_and_openings() {
         &mut ev,
     );
     let (cds0, _, _) = sim.live_cooldowns(ArtificerId(0)).unwrap();
-    assert_eq!(cds0[2], 419, "std CD2 = 420 ticks");
+    assert_eq!(cds0[2], LIVE_CD_TICKS[2] - 1, "8 points = 600 ticks");
 
     // Swift CD1 (300t) on seat 0, Swift CD2 (480t) on seat 1.
     sim.tick_multi(
@@ -414,13 +426,22 @@ fn live1_cooldowns_global_recovery_and_openings() {
         sim.tick_multi(&[TickInput::default(), TickInput::default()], &mut ev);
     }
     sim.tick_multi(&[cast(3), cast(6)], &mut ev);
-    assert_eq!(sim.live_cooldowns(ArtificerId(0)).unwrap().0[3], 899);
-    assert_eq!(sim.live_cooldowns(ArtificerId(1)).unwrap().0[6], 1499);
+    assert_eq!(
+        sim.live_cooldowns(ArtificerId(0)).unwrap().0[3],
+        LIVE_CD_TICKS[3] - 1
+    );
+    assert_eq!(
+        sim.live_cooldowns(ArtificerId(1)).unwrap().0[6],
+        LIVE_CD_TICKS[6] - 1
+    );
     while sim.tick_count() < 936 {
         sim.tick_multi(&[TickInput::default(), TickInput::default()], &mut ev);
     }
     sim.tick_multi(&[cast(4), TickInput::default()], &mut ev);
-    assert_eq!(sim.live_cooldowns(ArtificerId(0)).unwrap().0[4], 1199);
+    assert_eq!(
+        sim.live_cooldowns(ArtificerId(0)).unwrap().0[4],
+        LIVE_CD_TICKS[4] - 1
+    );
 }
 
 #[test]
@@ -510,7 +531,7 @@ fn workshop_spells_open_ready_on_every_key_and_recover_after_casting() {
                 .any(|e| matches!(e, SimEvent::Cast { slot: i, .. } if *i == slot))
         );
         let mut expected = [0; 7];
-        expected[usize::from(slot)] = 1199;
+        expected[usize::from(slot)] = 1_049; // 11 points, 17.5s, first tick elapsed.
         assert_eq!(timers(&live), expected);
     }
 }
@@ -519,7 +540,8 @@ fn workshop_spells_open_ready_on_every_key_and_recover_after_casting() {
 fn heavy_books_open_the_leftmost_lightest_spell_in_duel_and_live() {
     let t = tables();
     let mut book = t.default_spellbook.clone();
-    // Weight 10 and weight 9 have the same cooldown. Resolve ties by weight, then position.
+    // Archived opening locks use legacy weights. After the opener fires,
+    // the four actual points of Meteor Orb set its recovery.
     book.spells.fill(spell(
         &t,
         &[
@@ -556,7 +578,10 @@ fn heavy_books_open_the_leftmost_lightest_spell_in_duel_and_live() {
         ev.iter()
             .any(|e| matches!(e, SimEvent::Cast { slot: 5, .. }))
     );
-    assert_eq!(live.live_cooldowns(ArtificerId(0)).unwrap().0, [899; 7]);
+    assert_eq!(
+        live.live_cooldowns(ArtificerId(0)).unwrap().0,
+        [899, 899, 899, 899, 899, 71, 899]
+    );
 }
 
 #[test]
@@ -1212,14 +1237,21 @@ fn lab1_stroke_timers_and_respawn_follow_weight_across_storage_arrays() {
     book.ultimates[1] = spell(&t, &[("runic_painter", Some("Stone"))]);
     let mut init = MatchInit::duel(19, &t);
     init.config.mode = MatchMode::Sandbox;
-    init.seats[1].spellbook = book;
+    init.seats[1].spellbook = book.clone();
     init.level = flat_arena(&t, 512, 288, vec![(100, 250), (420, 250)]);
     for row in init.level.cells.chunks_mut(512).skip(258) {
         row[380..460].fill(MatId::AIR);
     }
 
     // Paint away from the hole so the caster falls through it before either timer expires.
-    for (slot, ticks) in [(0, 900), (1, 900), (6, 72)] {
+    // Each wait is the shared price curve on that slot's recipe.
+    let slots = [
+        (0, &book.spells[0]),
+        (1, &book.spells[1]),
+        (6, &book.ultimates[1]),
+    ];
+    let slots = slots.map(|(slot, spell)| (slot, sim::live_spell_cd_ticks(&t, &spell.0)));
+    for (slot, ticks) in slots {
         let mut sim = Sim::new(t.clone(), &init).unwrap();
         let mut ev = Vec::new();
         let cast = TickInput {
@@ -1248,7 +1280,7 @@ fn lab1_stroke_timers_and_respawn_follow_weight_across_storage_arrays() {
         assert_eq!(timer(&sim), remaining);
         assert_eq!(
             sim.artificers()[1].cooldowns[usize::from(slot)],
-            if slot == 0 { 3 } else { 0 }
+            remaining.div_ceil(300).min(u16::from(sim::MAX_COOLDOWN)) as u8
         );
     }
 }
@@ -3093,7 +3125,7 @@ fn live1_lab1_inv2_determinism_trail() {
 
     let a = run_all();
     let b = run_all();
-    assert_eq!(SIM_VERSION, 30);
+    assert_eq!(SIM_VERSION, 31);
     assert_eq!(a, b, "INV-1: repeat runs must match");
     let line: Vec<String> = a.iter().map(|(k, h)| format!("{k}={h:016x}")).collect();
     eprintln!("INV2_TRAIL: sim_version={SIM_VERSION} {}", line.join(" "));

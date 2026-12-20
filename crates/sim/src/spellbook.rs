@@ -19,7 +19,7 @@ pub const ULTIMATE_MAX_PTS: u16 = 20;
 pub const BOOK_MAX_PTS: u16 = 100;
 /// Includes any dormant draft runes and eight rows per shape.
 pub const BOOK_WIRE_MAX_MODULES: usize = BOOK_MAX_PTS as usize + 3 * (BOOK_MAX_PTS as usize / 6);
-pub const MAX_COOLDOWN: u8 = 5;
+pub const MAX_COOLDOWN: u8 = crate::cooldown_turns(crate::COOLDOWN_CAP_TICKS);
 /// Each link needs a trigger, a delivery and five points of extra delivery cost.
 pub const MAX_TRIGGERS: u8 = (BOOK_MAX_PTS / 7) as u8;
 
@@ -88,34 +88,40 @@ pub fn uses_emitters(t: &Tables, rail: &[ModuleRef]) -> bool {
         .any(|r| matches!(id(t, *r), "ball" | "line" | "gas" | "brush" | "liquid"))
 }
 
-/// Price active purchases. Additional emitters pay
-/// for the extra casts that upstream forks can produce at the same instant.
-pub fn spell_points(t: &Tables, rail: &[ModuleRef]) -> u16 {
+/// The subtotal includes every active effect and every extra-emission
+/// charge. Cooldown purchases only add to the book's total price.
+struct Price {
+    subtotal: u16,
+    total: u16,
+    levels: u8,
+}
+
+fn price(t: &Tables, rail: &[ModuleRef]) -> Price {
+    let targets = rune_targets(t, rail);
+    let mut active = workshop::candidates(t, rail, &targets);
+    price_purchases(t, rail, &targets, &mut active)
+}
+
+/// Price the active emission tree before counting Cooldown levels. Only
+/// levels that still reduce its exact wait are active and charge points.
+fn price_purchases(
+    t: &Tables,
+    rail: &[ModuleRef],
+    targets: &[Option<u8>; SPELL_MAX_MODULES],
+    active: &mut [bool; SPELL_MAX_MODULES],
+) -> Price {
     let mut cost = 0u16;
     let mut deliveries = 0;
     let mut rays = 1u16;
     let mut fan = [1u16; SPELL_MAX_MODULES];
-    let targets = rune_targets(t, rail);
-    let active = workshop::activity(t, rail, &targets);
-    let modern = uses_emitters(t, rail)
-        || t.modules.iter().any(|m| m.id == "ball")
-            && !rail.iter().any(|r| {
-                t.modules
-                    .get(usize::from(r.module))
-                    .is_some_and(|m| matches!(m.kind, ModuleKind::Delivery(_)))
-            });
-    for (i, r) in rail.iter().enumerate() {
+    for (i, r) in rail.iter().take(SPELL_MAX_MODULES).enumerate() {
         let Some(m) = t.modules.get(usize::from(r.module)) else {
             continue;
         };
-        if modern && !active.get(i).copied().unwrap_or(false) {
+        if !active[i] || m.id == "cooldown_up" {
             continue;
         }
         cost = cost.saturating_add(u16::from(m.pts));
-        if !matches!(m.kind, ModuleKind::Delivery(_)) && targets.get(i).is_none_or(Option::is_none)
-        {
-            continue;
-        }
         match m.kind {
             ModuleKind::Delivery(_) => {
                 if deliveries > 0 {
@@ -129,8 +135,11 @@ pub fn spell_points(t: &Tables, rail: &[ModuleRef]) -> u16 {
                 if m.id == "pulse" {
                     let levels = rail
                         .iter()
-                        .zip(targets)
-                        .filter(|(r, owner)| *owner == targets[i] && id(t, **r) == "range_up")
+                        .enumerate()
+                        .take(SPELL_MAX_MODULES)
+                        .filter(|(j, r)| {
+                            active[*j] && targets[*j] == targets[i] && id(t, **r) == "range_up"
+                        })
                         .take(5)
                         .count() as u16;
                     rays = rays.saturating_mul(3 + levels);
@@ -152,7 +161,39 @@ pub fn spell_points(t: &Tables, rail: &[ModuleRef]) -> u16 {
             }
         }
     }
-    cost
+    let mut price = Price {
+        subtotal: cost,
+        total: cost,
+        levels: 0,
+    };
+    let useful = crate::useful_cooldown_levels(cost);
+    for (r, on) in rail.iter().zip(active) {
+        if *on
+            && let Some(m) = t.modules.get(usize::from(r.module))
+            && m.id == "cooldown_up"
+        {
+            *on = price.levels < useful;
+            if *on {
+                price.levels += 1;
+                price.total = price.total.saturating_add(u16::from(m.pts));
+            }
+        }
+    }
+    price
+}
+
+pub fn spell_points(t: &Tables, rail: &[ModuleRef]) -> u16 {
+    price(t, rail).total
+}
+
+pub(crate) fn cooldown_inputs(t: &Tables, rail: &[ModuleRef]) -> (u16, u8) {
+    let price = price(t, rail);
+    (price.subtotal, price.levels)
+}
+
+/// Use this for a built spell. Rounding happens after the reduction in seconds.
+pub fn spell_cooldown_turns(t: &Tables, rail: &[ModuleRef]) -> u8 {
+    crate::cooldown_turns(crate::spell_cooldown_ticks(t, rail))
 }
 
 pub fn book_points(t: &Tables, book: &Spellbook) -> u16 {
@@ -162,8 +203,8 @@ pub fn book_points(t: &Tables, book: &Spellbook) -> u16 {
         .fold(0u16, |sum, s| sum.saturating_add(spell_points(t, &s.0)))
 }
 
-/// Active weight in pts. Cooldown is derived via [`spell_cooldown`],
-/// never stored (tech §3.4, `artificer-spec.md` §1).
+/// Active points before Cooldown purchases. Use [`spell_cooldown_turns`]
+/// or [`crate::spell_cooldown_ticks`] for a built spell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpellCost {
     pub pts: u16,
@@ -203,29 +244,23 @@ pub fn legacy_ultimate(tables: &Tables, rail: &[ModuleRef]) -> bool {
     !uses_emitters(tables, rail) && is_ultimate(spell_weight(tables, rail))
 }
 
-/// Effective weight for cooldowns, including any purchased reductions.
+/// Workshop price before Cooldown levels. Archived books retain their
+/// old weight for historical classifications only, never for recovery.
 pub fn spell_weight(tables: &Tables, rail: &[ModuleRef]) -> u16 {
-    let (weight, recovery) = active_weight(tables, rail);
-    if recovery == 0 {
-        return weight;
+    if uses_emitters(tables, rail) {
+        cooldown_inputs(tables, rail).0
+    } else {
+        active_weight(tables, rail).0
     }
-    [4, 6, 8, 10, 15, u16::MAX][usize::from(spell_cooldown(weight).saturating_sub(recovery))]
-        .min(weight)
 }
 
 pub const fn is_ultimate(weight: u16) -> bool {
     weight >= 9
 }
 
+/// Turn wait at a given price **before** any Cooldown purchases.
 pub const fn spell_cooldown(weight: u16) -> u8 {
-    match weight {
-        0..=4 => 0,
-        5..=6 => 1,
-        7..=8 => 2,
-        9..=10 => 3,
-        11..=15 => 4,
-        _ => 5,
-    }
+    crate::cooldown_turns(crate::cooldown_ticks_for(weight, 0))
 }
 
 /// All-heavy books still get a first turn. Ties use left-to-right order.
@@ -493,7 +528,7 @@ mod tests {
     fn cooldown_follows_active_weight() {
         assert_eq!(
             [0, 4, 5, 6, 7, 8, 9, 10, 11, 15, 16, 255].map(spell_cooldown),
-            [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5]
+            [0, 0, 1, 1, 2, 2, 3, 3, 4, 6, 6, 12]
         );
         let t = tables();
         assert_eq!(spell_weight(&t, &spell(&[DELIVERY, ULT_MOD]).0), 1);
@@ -630,7 +665,10 @@ mod tests {
                     slot: 0,
                     count: 193
                 },
-                SpellbookError::BookOverBudget { pts: 1159 }
+                // Charge the bounded prefix plus the six other spells.
+                SpellbookError::BookOverBudget {
+                    pts: 1 + 191 * 6 + 6
+                }
             ]
         );
     }

@@ -12,7 +12,7 @@ use super::spell::Origin;
 use super::status;
 use super::turn::{NONE, OPEN_SANDBOX_MAX_DUMMIES, SANDBOX_MAX_ARTIFICERS};
 use super::{MAX_H, MAX_SEATS, MAX_W};
-use crate::spellbook::{spell_cooldown, validate_spellbook};
+use crate::spellbook::validate_spellbook;
 use crate::tables::{CalamityProps, DeliveryKind, StatusKind, UtilityKind, UtilityProps};
 use crate::trig::{cos, sin};
 use crate::{
@@ -35,8 +35,8 @@ pub(super) const GLOBAL_RECOVERY_TICKS: u16 = 36;
 pub(super) const ULT_OPENING_CD_TICKS: u16 = 900;
 /// Swift utility tick cooldowns for turn-CD 1 / 2 (`live-and-wego-spec.md` §2.2).
 pub(super) const SWIFT_CD_TICKS: [u16; 2] = [300, 480];
-/// Maximum tick cooldown any slot can hold (for restore validation).
-pub(super) const MAX_SLOT_CD_TICKS: u16 = 1500;
+/// Maximum tick cooldown any slot can hold (for restore validation): the curve's cap.
+pub(super) const MAX_SLOT_CD_TICKS: u16 = crate::COOLDOWN_CAP_TICKS;
 /// Maximum tick cooldown Swift can hold.
 pub(super) const MAX_SWIFT_CD_TICKS: u16 = 480;
 /// Hover recharge delay after releasing hover (`live-and-wego-spec.md` §2.2).
@@ -113,22 +113,11 @@ pub(super) struct LiveState {
 
 // ------------------------------------------------------------------------ helpers
 
-/// Same post-cast recovery on every shortcut, by displayed turn cooldown.
-const fn live_slot_cd(turn_cd: u8) -> u16 {
-    match turn_cd {
-        0 => 72,
-        1 => 240,
-        2 => 420,
-        3 => 900,
-        4 => 1200,
-        _ => 1500,
-    }
-}
-
-/// Preview the exact recast delay, before the first tick elapses. The same
-/// active weight and timing table drive instant casts and painted strokes.
+/// The exact recast delay of a spell in Live Trial, in ticks: the shared cooldown curve on its
+/// full shown price (`sim::cooldown`). Instant casts and painted strokes both use it, and the
+/// HUD previews it before the first tick elapses.
 pub fn live_spell_cd_ticks(tables: &crate::Tables, rail: &[crate::ModuleRef]) -> u16 {
-    live_slot_cd(spell_cooldown(crate::spell_weight(tables, rail)))
+    crate::spell_cooldown_ticks(tables, rail)
 }
 
 /// Preview the Swift delay in ticks from its utility definition.
@@ -704,8 +693,10 @@ impl Sim {
             .books
             .get(usize::from(seat))
             .ok_or(RejectReason::CannotCast)?;
-        let costs = validate_spellbook(&self.tables, book).map_err(|_| RejectReason::BadSpell)?;
-        let cost = costs[usize::from(slot)];
+        validate_spellbook(&self.tables, book).map_err(|_| RejectReason::BadSpell)?;
+        let rail = book
+            .slot(slot)
+            .map_or(&[][..], |(spell, _)| spell.0.as_slice());
         let shots = self.root_group(&w, slot).ok_or(RejectReason::BadSpell)?;
         if self.state.bodies.len() >= MAX_BODIES
             || self.seat_live_bodies(seat) >= self.seat_body_cap()
@@ -716,7 +707,7 @@ impl Sim {
         let cd_ticks = if no_cd {
             0
         } else {
-            live_slot_cd(spell_cooldown(cost.pts))
+            live_spell_cd_ticks(&self.tables, rail)
         };
         let recovery = if no_cd { 0 } else { GLOBAL_RECOVERY_TICKS };
         // All blank keys invoke the same free Ball. Keep their exact timers
@@ -804,8 +795,10 @@ impl Sim {
             .books
             .get(usize::from(seat))
             .ok_or(RejectReason::CannotCast)?;
-        let costs = validate_spellbook(&self.tables, book).map_err(|_| RejectReason::BadSpell)?;
-        let cost = costs[usize::from(slot)];
+        validate_spellbook(&self.tables, book).map_err(|_| RejectReason::BadSpell)?;
+        let rail = book
+            .slot(slot)
+            .map_or(&[][..], |(spell, _)| spell.0.as_slice());
         let shots = self.root_group(&w, slot).ok_or(RejectReason::BadSpell)?;
         if shots
             .first()
@@ -823,7 +816,7 @@ impl Sim {
         let cd_ticks = if no_cd {
             0
         } else {
-            live_slot_cd(spell_cooldown(cost.pts))
+            live_spell_cd_ticks(&self.tables, rail)
         };
         let recovery = if no_cd { 0 } else { GLOBAL_RECOVERY_TICKS };
         let c = w.centre();

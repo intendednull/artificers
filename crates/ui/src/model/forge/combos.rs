@@ -854,8 +854,7 @@ impl UiModel {
         );
         for (i, id) in [ids::BTN_COMBO_A, ids::BTN_COMBO_B].into_iter().enumerate() {
             let rail = &t.spells[i].0;
-            let weight = sim::spell_weight(&self.cat.tables, rail);
-            let wait = wait_label(weight);
+            let wait = wait_label(&self.cat.tables, rail);
             let cost = sim::spell_points(&self.cat.tables, rail);
             v.put(
                 id,

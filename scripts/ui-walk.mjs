@@ -15,7 +15,7 @@
 //   scripts/ui-walk.mjs --mobile-input [gameplay]          phone DOM and gestures, or just the two duels, Pass and Trial Lab
 //   scripts/ui-walk.mjs --trial-casts                     desktop Trial Lab gestures, bindings, editing and bot isolation
 //   scripts/ui-walk.mjs --runes [focused] [--mobile]       emitter, tuning and shape workflow, plus the full palette unless focused
-//   scripts/ui-walk.mjs --runes PART [--mobile]            just rail, cascade, elements, split, timing, lessons or library
+//   scripts/ui-walk.mjs --runes PART [--mobile]            just rail, cascade, elements, split, timing, cooldown, lessons or library
 //   scripts/ui-walk.mjs --replay [--mobile] [--replay-dir DIR]              local recording, browser file save, reload, seek and historical playback guard
 //   scripts/ui-walk.mjs --mobile [--size WxH] [--safe-area t,r,b,l]   mobile CompactTouch suites (844x390 & 800x360)
 //   scripts/ui-walk.mjs --arenas [--mobile]               lobby gallery, custom level and four local matches
@@ -76,7 +76,7 @@ const STEP_TIMEOUT = Number(opt['step-timeout'] ?? 20) * 1000;
 const FRAME_MS = 16;
 const WAIT_TIMEOUT_MS = 5000;
 const runePart = ['1', 'focused'].includes(opt.runes ?? '1') ? null : opt.runes;
-if (runePart && !['rail','cascade','elements','split','timing','lessons','library'].includes(runePart))
+if (runePart && !['rail','cascade','elements','split','timing','cooldown','lessons','library'].includes(runePart))
   throw Error('Unknown --runes section ' + runePart);
 const ACTIONABLE = new Set(['Button', 'Toggle', 'Tab', 'TextInput', 'Select', 'Slider', 'Slot', 'Card', 'Swatch', 'Tool', 'Canvas', 'Hold']);
 const MIN_TOUCH_TARGET = 44;
@@ -1826,6 +1826,45 @@ async function walkEmitters(part) {
     await workshopShot('on-expire');
   }
 
+  if (!part || part === 'cooldown') {
+    if (!part) await hit('btn.craft.clear_spell');
+    await tab('delivery');
+    await add('ball');
+    await tab('trigger');
+    await add('on_impact');
+    await tab('delivery');
+    await add('liquid');
+    await pick('Acid');
+    const wait = async (points, label) => {
+      const n = await check();
+      const stats = n['readout.craft.spell_stats'];
+      if (!stats?.bounds || price(n) !== points || stats.value !== label)
+        throw Error('Wrong price or wait: ' + JSON.stringify({pts:price(n), wait:stats?.value, label}));
+      return n;
+    };
+    const base = await wait(12, '4 turns · 20s live');
+    await tab('enhancement');
+    await add('cooldown_up');
+    const one = await wait(16, '3 turns · 15s live');
+    if (one[up].value !== '15s to 10s' || one[down].value !== '15s to 20s' || left(one) !== left(base)-4)
+      throw Error('Cooldown stepper does not preview the whole spell');
+    await workshopShot('cooldown');
+    for(let level=2;level<=4;level++) await hit(up);
+    const floor = await wait(28, 'Every turn · 1.2s live');
+    if (floor[up].enabled || floor['card.craft.rune.cooldown_up'].value !== '0')
+      throw Error('Cooldown still charges at 1.2s');
+    await add('cooldown_up');
+    const idle = await wait(28, 'Every turn · 1.2s live');
+    if (left(floor)!==left(idle) || !slots(idle).some(([,n]) => n.value === 'Idle' &&
+        n.tooltip?.chips?.includes('0 pts') && n.tooltip.summary.includes('1.2s')))
+      throw Error('Excess Cooldown level must be visibly Idle and free');
+    await workshopShot('cooldown-floor');
+    await hit(down);
+    await hit('slot.craft.rune.3');
+    await hit(down);
+    await wait(24, '1 turn · 5s live');
+  }
+
   if (!part || part === 'lessons') {
     if (!part) await hit('btn.craft.clear_spell');
     await tab('delivery');
@@ -2217,8 +2256,8 @@ if (trialCasts || (!mobile && files.some((f) => basename(f) === 'suite_f_real_ma
     await mouseClick(center((await node('tab.craft.custom.0')).bounds));
     const gold = n => n.tooltip?.chips?.some(chip => chip.startsWith('Ultimate')) ?? false;
     const edits = [
-      { slot: 0, rune: 'line', label: 'Line', cost: '3 pts', wait: 'Ready every turn' },
-      { slot: 6, rune: 'gas', label: 'Gas', cost: '3 pts', wait: 'Ready every turn' },
+      { slot: 0, rune: 'line', label: 'Line', cost: '3 pts', wait: 'Every turn · 1.2s live' },
+      { slot: 6, rune: 'gas', label: 'Gas', cost: '3 pts', wait: 'Every turn · 1.2s live' },
     ];
     for (const edit of edits) {
       const tab = 'tab.craft.spell.' + edit.slot;

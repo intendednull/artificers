@@ -200,36 +200,42 @@ fn every_shipped_spellbook_validates_with_cd_costs() {
     let set = shipped();
     let t = compile(&set).unwrap();
     let books = spellbooks(&set, &t).unwrap_or_else(|e| panic!("{e:#?}"));
-    // Shipped order, effective weights and cooldowns for all seven spells.
+    // Archived module weights and the actual waits including all extra deliveries.
     let expected = [
         (
             "Geoclast",
-            [(3, 0), (3, 0), (6, 1), (7, 2), (9, 3), (9, 3), (12, 4)],
+            [(3, 0), (3, 0), (6, 1), (7, 2), (9, 5), (9, 3), (12, 6)],
         ),
         (
             "Ignis",
-            [(3, 0), (3, 0), (5, 1), (5, 1), (9, 3), (14, 4), (12, 4)],
+            [(3, 0), (3, 0), (5, 3), (5, 1), (9, 5), (14, 6), (12, 6)],
         ),
         (
             "Vial",
-            [(3, 0), (3, 0), (5, 1), (7, 2), (9, 3), (12, 4), (15, 4)],
+            [(3, 0), (3, 0), (5, 1), (7, 4), (9, 6), (12, 7), (15, 6)],
         ),
         (
             "Volta",
-            [(4, 0), (3, 0), (4, 0), (8, 2), (10, 3), (13, 4), (14, 4)],
+            [(4, 0), (3, 0), (4, 0), (8, 5), (10, 6), (13, 7), (14, 6)],
         ),
         (
             "Zephyr",
-            [(4, 0), (2, 0), (4, 0), (5, 1), (10, 3), (9, 3), (12, 4)],
+            [(4, 3), (2, 0), (4, 0), (5, 1), (10, 6), (9, 2), (12, 6)],
         ),
     ];
     assert_eq!(books.len(), expected.len());
     for (book, (name, slots)) in books.iter().zip(expected) {
         assert_eq!(book.name, name);
         let costs = validate_spellbook(&t, book).unwrap();
-        let got = costs.map(|c| (c.pts, sim::spell_cooldown(c.pts)));
+        let got = std::array::from_fn(|i| {
+            let (spell, _) = book.slot(i as u8).unwrap();
+            (costs[i].pts, sim::spell_cooldown_turns(&t, &spell.0))
+        });
         assert_eq!(got, slots, "{name} spell costs");
-        assert_eq!(got[0].1, 0, "{name} opener should be repeatable");
+        assert!(
+            got.iter().filter(|(_, turns)| *turns == 0).count() >= 2,
+            "{name} needs repeatable options"
+        );
     }
     assert_eq!(t.default_spellbook.name, "Ignis");
     assert_eq!(

@@ -914,7 +914,6 @@ fn loadout(
             })
         });
         let flies = shot.filter(|_| instant.is_none());
-        let weight = costs.as_ref().map_or(0, |c| c[i].pts);
         let cd = me.cooldowns[i];
         let castable = costs.is_some() && shot.is_some() && cd == 0;
         spells.push(SpellObs {
@@ -925,7 +924,7 @@ fn loadout(
                 .map_or("none".into(), |m| m.id.clone()),
             modules,
             instant,
-            cooldown: sim::spell_cooldown(weight),
+            cooldown: sim::spell_cooldown_turns(t, &w.0),
             cd,
             ready: castable,
             speed: flies.map(|s| f64::from(s.speed) / 256.0),

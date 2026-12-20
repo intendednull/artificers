@@ -385,7 +385,7 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             &["Enhancement"],
         ),
         "cooldown_up" => (
-            "Shorten this spell’s wait by one turn, down to zero.",
+            "Remove up to 5s of recovery per level, down to 1.2s. Extra levels are idle and free.",
             &["Enhancement"],
         ),
         "transmute" => (

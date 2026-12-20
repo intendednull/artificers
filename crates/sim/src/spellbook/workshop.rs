@@ -137,12 +137,29 @@ pub(super) fn activity(
     rail: &[ModuleRef],
     targets: &[Option<u8>; SPELL_MAX_MODULES],
 ) -> [bool; SPELL_MAX_MODULES] {
+    let mut active = candidates(t, rail, targets);
+    if rail
+        .iter()
+        .zip(active)
+        .any(|(r, on)| on && id(t, *r) == "cooldown_up")
+    {
+        super::price_purchases(t, rail, targets, &mut active);
+    }
+    active
+}
+
+/// Eligibility before the whole-spell cooldown floor is known. Pricing
+/// uses this pass directly, so neither pricing nor activity calls itself.
+pub(super) fn candidates(
+    t: &Tables,
+    rail: &[ModuleRef],
+    targets: &[Option<u8>; SPELL_MAX_MODULES],
+) -> [bool; SPELL_MAX_MODULES] {
     let mut active = targets.map(|x| x.is_some());
     if !uses_emitters(t, rail) {
         return active;
     }
     let rail = &rail[..rail.len().min(SPELL_MAX_MODULES)];
-    let mut cooldowns = Vec::new();
     for (i, r) in rail.iter().enumerate() {
         let Some(owner) = targets[i] else { continue };
         let Some(props) = t.modules.get(usize::from(r.module)) else {
@@ -150,7 +167,6 @@ pub(super) fn activity(
         };
         let key = props.id.as_str();
         if key == "cooldown_up" {
-            cooldowns.push(i);
             continue;
         }
         if props.kind != ModuleKind::Modifier && !matches!(key, "when_near" | "on_expire") {
@@ -309,21 +325,6 @@ pub(super) fn activity(
         {
             active[i] = false;
             active[i - 1] = false;
-        }
-    }
-    if !cooldowns.is_empty() {
-        let base = rail
-            .iter()
-            .enumerate()
-            .filter(|(i, r)| active[*i] && id(t, **r) != "cooldown_up")
-            .filter_map(|(_, r)| t.modules.get(usize::from(r.module)))
-            .map(|m| u16::from(m.pts))
-            .sum();
-        for i in cooldowns
-            .into_iter()
-            .skip(usize::from(super::spell_cooldown(base)))
-        {
-            active[i] = false;
         }
     }
     active

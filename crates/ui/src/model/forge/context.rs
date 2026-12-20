@@ -412,7 +412,7 @@ impl Context<'_> {
             }
         }
         Some(self.conflict(owner, key, Some(i)).unwrap_or(match key {
-            "cooldown_up" => "This spell already recovers every turn.",
+            "cooldown_up" => "Already at the 1.2s minimum. This level is free.",
             "split" | "split_ring" => {
                 "Split has reached five rays. Additional levels cost nothing."
             }
@@ -783,10 +783,20 @@ impl Context<'_> {
                 continue;
             } else if m.id == "cooldown_up" {
                 // Live recovery is priced once for the entire cast.
-                if live {
+                if live
+                    || self.rail[..i]
+                        .iter()
+                        .zip(&self.active)
+                        .any(|(prior, on)| *on && rail::id(self.t, prior) == "cooldown_up")
+                {
                     continue;
                 }
-                name = format!("Cooldown {}", rail::bonus(&m.id, copies));
+                let before = sim::spell_cooldown(sim::spell_weight(self.t, self.rail));
+                let after = sim::spell_cooldown_turns(self.t, self.rail);
+                name = format!(
+                    "Cooldown {}",
+                    rail::bonus(&m.id, usize::from(before.saturating_sub(after)))
+                );
             } else if rail::enhancement(&m.id) {
                 name.push_str(&format!(" {}", rail::bonus(&m.id, copies)));
             } else if copies > 1 && m.materials.is_empty() {

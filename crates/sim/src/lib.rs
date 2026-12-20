@@ -20,6 +20,7 @@
 
 pub mod cell;
 pub mod config;
+mod cooldown;
 pub mod event;
 pub mod fixed;
 pub mod init;
@@ -36,6 +37,10 @@ pub mod view;
 pub use cell::{Cell, CellFlags, MatId, Phase};
 pub use config::{
     Calamity, GravityPreset, MatchConfig, MatchMode, PhaseTicks, SuddenDeath, WindPreset,
+};
+pub use cooldown::{
+    COOLDOWN_CAP_TICKS, COOLDOWN_FLOOR_TICKS, COOLDOWN_LEVEL_TICKS, TICKS_PER_TURN,
+    cooldown_ticks_for, cooldown_turns, spell_cooldown_ticks, useful_cooldown_levels,
 };
 pub use event::{
     DamageCause, DamageKind, InitError, Needs, Outcome, RejectReason, RestoreError, SfxClass,
@@ -63,8 +68,8 @@ pub use spellbook::{
     BOOK_MAX_PTS, BOOK_WIRE_MAX_MODULES, MAX_COOLDOWN, MAX_TRIGGERS, SPELL_MAX_MODULES,
     SPELL_MAX_PTS, STAMP_PRESETS, SpellCost, SpellbookError, ULTIMATE_MAX_PTS, book_points,
     is_ultimate, legacy_ultimate, match_book, rune_activity, rune_targets, set_terrain_stamp,
-    spell_cooldown, spell_points, spell_weight, split_info, terrain_stamp, uses_emitters,
-    validate_spellbook, workshop_book, workshop_rune,
+    spell_cooldown, spell_cooldown_turns, spell_points, spell_weight, split_info, terrain_stamp,
+    uses_emitters, validate_spellbook, workshop_book, workshop_rune,
 };
 pub use start::{BlobHash, MatchStart, SeatStart, first_seat};
 pub use tables::{Burn, FlagRules, GasSpecies, Tables};
@@ -78,7 +83,7 @@ use serde::{Deserialize, Serialize};
 /// Bumped on **any** change to simulation behaviour (tech §2.2 rule 9).
 ///
 /// Peers and replays with a different `sim_id` cannot play together.
-pub const SIM_VERSION: u32 = 30;
+pub const SIM_VERSION: u32 = 31;
 
 /// Pixels a grounded artificer walks per [`SimEvent::Footstep`].
 pub const FOOTSTEP_PX: u16 = 6;

@@ -44,11 +44,17 @@ fn parse(t: &Tables, v: &Value) -> Result<Entry, String> {
 }
 
 fn report(t: &Tables, e: &Entry) -> Value {
-    let spells=e.book.spells.iter().chain(&e.book.ultimates).map(|s|{
-        let rail=&s.0;
-        json!({"points":sim::spell_points(t,rail),"wait":sim::spell_cooldown(sim::spell_weight(t,rail)),
+    let spells = e
+        .book
+        .spells
+        .iter()
+        .chain(&e.book.ultimates)
+        .map(|s| {
+            let rail = &s.0;
+            json!({"points":sim::spell_points(t,rail),"wait":sim::spell_cooldown_turns(t,rail),
         "warnings":ui::workshop_warnings(t,rail)})
-    }).collect::<Vec<_>>();
+        })
+        .collect::<Vec<_>>();
     json!({"name":e.book.name,"points":sim::book_points(t,&e.book),"code":content::spellbook_code(&e.book),"spells":spells})
 }
 

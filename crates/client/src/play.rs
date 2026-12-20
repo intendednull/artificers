@@ -5656,7 +5656,7 @@ mod tests {
         // Pick a spell slot that puts the opener on a multi-turn cooldown (a Round-1 ready slot
         // whose derived cooldown > 0).
         let first_book = first.books()[usize::from(opener.0)].clone();
-        let costs = sim::validate_spellbook(&first.tables, &first_book).expect("valid preset book");
+        sim::validate_spellbook(&first.tables, &first_book).expect("valid preset book");
         let cd_slot = (0..sim::SLOTS as u8)
             .find(|&slot| {
                 let Some(art) = first
@@ -5669,7 +5669,8 @@ mod tests {
                     return false;
                 };
                 art.cooldowns[usize::from(slot)] == 0
-                    && sim::spell_cooldown(costs[usize::from(slot)].pts) > 0
+                    && sim::spell_cooldown_turns(&first.tables, &first_book.slot(slot).unwrap().0.0)
+                        > 0
             })
             .expect("starter preset has a Round-1 ready spell with cooldown > 0");
 

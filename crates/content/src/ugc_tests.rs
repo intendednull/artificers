@@ -928,7 +928,10 @@ fn share_codes_upgrade_retired_openers_without_moving_light_final_spells() {
     mixed.spells[0] = crate::starter::recipe(&t, 0, "ball explosive size_up power_up").unwrap();
     assert_eq!(decoded, mixed);
     let costs = sim::validate_spellbook(&t, &decoded).unwrap();
-    assert_eq!((costs[0].pts, costs[6].pts), (9, 4));
+    // The last slot retains its paid recovery level. Its six points of
+    // other ingredients yield five seconds before reduction, 1.2s after.
+    assert_eq!((costs[0].pts, costs[6].pts), (9, 6));
+    assert_eq!(sim::spell_cooldown_ticks(&t, &decoded.ultimates[1].0), 72);
 }
 
 #[test]

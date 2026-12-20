@@ -321,7 +321,7 @@ fn every_binding_changes_the_cast_or_is_explained_and_free() {
         modifiers,
         triggers,
     } = library(t);
-    let cooldown = |rail: &[ModuleRef]| sim::spell_cooldown(sim::spell_weight(t, rail));
+    let cooldown = |rail: &[ModuleRef]| sim::spell_cooldown_ticks(t, rail);
     let mut paid = 0;
     let mut idle = 0;
     for &e in &emitters {
@@ -440,7 +440,7 @@ fn ordered_modifiers_only_charge_for_effective_purchases() {
                     let mut fewer = active.clone();
                     let key = &t.modules[usize::from(fewer.remove(i).module)].id;
                     if key == "cooldown_up" {
-                        let delay = |rs| sim::spell_cooldown(sim::spell_weight(t, rs));
+                        let delay = |rs| sim::spell_cooldown_ticks(t, rs);
                         assert!(delay(&active) < delay(&fewer), "{}", why());
                     } else {
                         assert_eq!(

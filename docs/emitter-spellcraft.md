@@ -111,15 +111,15 @@ Reactions that produce steam enter the same fluid field, with the same name and 
 ### Current defaults for playtesting
 
 * All seven shortcuts start ready. Recovery begins after casting. A workshop spell keeps the same rules after respawn regardless of price.
-* In Live Trial the dock and tooltips use seconds. The selected spell shows its full wait before and after active Cooldown purchases. Under the SIM 30 table, one purchase takes Ember Dart from 4s to 1.2s and a Ball with Explode and Size from 7s to 4s. Field duration uses five seconds per turn. A cloud shows the extra seconds its source is sustained, since the drifting vapor can outlast it.
+* [Spell cooldowns](spell-cooldowns.md) use the full active price including extra emitters and rays. Cooldown levels cost four points each but never increase the base wait. Each removes up to five seconds. A spell that already waits 1.2s cannot be shortened further. The additional level is Idle and free. Live Trial uses the resulting seconds and Turn-Based rounds once to the nearest five seconds, with halves rounding up.
 * Share codes convert retired recipes before they enter a draft. Unsupported conversions fail without changing the open book. A raw match seat with retired components gets the same current Ignis book on each peer. A live snapshot containing an archived loadout is refused.
 * Each damaging stream hits for 5 before Power. Each Power level adds 1 to that stream’s direct hit. Neutral and cold Gas have no direct hit. When all effects of a purchase have reached their limit, the additional level is Idle and costs zero.
 
 * The whole book has 100 points. Empty shortcuts provide a basic Ball. At least one recipe must be authored. Each additional emitter within a spell costs five extra points, plus one per extra incoming ray. A dormant or overridden component is Idle and costs zero. The on-wire book fits 148 entries including stencil bytes. This holds even the most stencil-heavy 100-point purchase. The draft editor allows 192 entries in a sequence.
 * Put a modifier or enhancement after its emitter. Modifiers between a trigger and the next emitter apply to that next emitter. A terminal On Bounce with Split divides the existing projectile. Up to 256 bodies and a per-tick launch budget bound work. The five visible rail positions scroll across a longer spell.
-* Each Range level adds 20% for one point. Each Size, Power or Force level adds 20% of its respective base for two points. Each Duration level adds 100% for two points. Four points buy one turn of cooldown reduction. Caps differ by mechanic. These are initial settings for experimentation.
+* Each Range level adds 20% for one point. Each Size, Power or Force level adds 20% of its respective base for two points. Each Duration level adds 100% for two points. Caps differ by mechanic. These are initial settings for experimentation.
 * Duration adds one turn per purchase to a vortex or volcano, counting the cast turn. The limit is ten turns. In real time, one turn is five seconds. A row of pips shows remaining life. The seventeenth simultaneous field replaces the oldest. Volcano vents erupt every 90 ticks.
-* Duration sustains gas at the nozzle or burst while the original species survives there. Currents carry its terrain effect around cover. Every six ticks, at most 32 exposed pixels across all clouds can change. A material stamp still respects protected space around players.
+* Duration sustains gas at the nozzle or burst while the original species survives there. The Live Trial readout shows the extra seconds of sustain. Drifting vapor can outlast its source. Currents carry its terrain effect around cover. Every six ticks, at most 32 exposed pixels across all clouds can change. A material stamp still respects protected space around players.
 * The 64×36 fluid grid scales its nozzle to the map before applying Size. Enhanced plumes can reach twelve coarse cells to either side. Fractional edges let the first Size purchase affect the practice cavern too.
 
 ## Presentation and tuning
@@ -132,13 +132,14 @@ Have agents independently spend the same budget, fight across maps, sizes, seeds
 
 ## Acceptance checks
 
-The SIM 29 checks cover the following behaviors. The [coverage map](playtest/coverage-map.md) lists the commands and remaining device checks.
+The following checks cover the emitter library and its SIM 31 cooldowns. The [coverage map](playtest/coverage-map.md) lists the commands and remaining device checks.
 
 | Behavior | Evidence |
 | --- | --- |
 | The workshop, presets and scripted books share one vocabulary. Codes convert or fail, and a seat cannot introduce retired runes. | `every_workshop_lesson_is_active_and_available_to_humans_and_bots`, `raw_retired_books_cannot_bypass_the_workshop_at_start_or_late_join`, `open_snapshots_refuse_retired_recipes_on_encode_and_restore` |
 | Each purchase changes the compiled cast or its recovery. Idle choices are explained and free. | `every_binding_changes_the_cast_or_is_explained_and_free` and `ordered_modifiers_only_charge_for_effective_purchases` compare complete casts, charges and timers. |
 | Every Element plume is distinct. Steam from Lava and Water and Gas with Water share the same field, tint and scald. | `spell_fx_render_composable_emitters_in_the_cavern` and `quenched_lava_and_water_gas_share_channel_tint_and_scald` |
+| Both modes price the same recipe and ignore excess Cooldown levels. | `price_counts_active_split_rays_and_charges_only_useful_levels`, `a_cast_and_a_brush_use_the_same_rounded_wait_as_the_preview_after_restore` and `cooldown_limits_accept_the_new_ceiling_and_reject_the_next_tick_or_turn` |
 | Power changes direct damage and blast damage on every ray. No price threshold grants a higher hit cap or locks a shortcut. | `power_reaches_every_ray_and_the_blast_without_a_second_line_hit`, `every_power_purchase_on_a_stream_increases_the_actual_hit`, `workshop_spells_open_ready_on_every_key_and_recover_after_casting` |
 | Steppers show the actual change on the chosen stage and stop charging at the ceiling. | `a_triggered_emitter_previews_its_own_stats_and_stops_at_the_limit` and `enhancements_stop_charging_only_when_all_affected_stats_have_capped` |
 | Pulse adds releases with Range. Opening and rebound Split purchases stay separate. | `a_pulse_follows_actual_distance_and_releases_more_as_range_grows`, `split_levels_follow_their_carrier_and_charge_each_released_ray`, `four_way_ring_starts_on_aim_and_the_live_rays_follow_preview` |

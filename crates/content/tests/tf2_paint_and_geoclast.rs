@@ -291,8 +291,8 @@ fn tf2_runes_52_53_and_geoclast_validation() {
     let costs = validate_spellbook(&t, geo).unwrap();
     assert_eq!(costs.map(|c| c.pts), [3, 3, 6, 7, 9, 9, 12]);
     assert_eq!(
-        costs.map(|c| sim::spell_cooldown(c.pts)),
-        [0, 0, 1, 2, 3, 3, 4]
+        std::array::from_fn(|i| sim::spell_cooldown_turns(&t, &geo.slot(i as u8).unwrap().0.0)),
+        [0, 0, 1, 2, 5, 3, 6]
     );
 }
 

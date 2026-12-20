@@ -124,10 +124,7 @@ fn long_books_use_one_budget_and_recovery_only_changes_wait() {
         sim::spell_blast_radius(&t, &a.spells[0].0),
         sim::spell_blast_radius(&t, &fast.spells[0].0)
     );
-    assert_eq!(
-        sim::spell_cooldown(sim::spell_weight(&t, &fast.spells[0].0)),
-        0
-    );
+    assert_eq!(sim::spell_cooldown_turns(&t, &fast.spells[0].0), 0);
 }
 
 #[test]
@@ -237,10 +234,10 @@ fn ball_element_size_scales_the_released_volume() {
 fn faster_recovery_preserves_the_preview_and_direct_hit_damage() {
     let t = tables();
     let base = "ball power_up power_up power_up power_up power_up power_up power_up";
-    for (levels, cooldown) in [(0, 5), (3, 2)] {
+    for (levels, cooldown) in [(0, 6), (3, 3)] {
         let book = recipe(&t, &format!("{base} {}", "cooldown_up ".repeat(levels)));
         let rail = &book.spells[0].0;
-        assert_eq!(sim::spell_cooldown(sim::spell_weight(&t, rail)), cooldown);
+        assert_eq!(sim::spell_cooldown_turns(&t, rail), cooldown);
         assert_eq!(sim::opening_shot(&t, rail).unwrap().1.damage, 33);
         let mut init = MatchInit::duel(51, &t);
         init.config.mode = MatchMode::Sandbox;

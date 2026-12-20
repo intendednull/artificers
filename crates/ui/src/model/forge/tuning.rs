@@ -8,10 +8,7 @@ fn measurement(
     key: &str,
 ) -> (usize, &'static str) {
     if key == "cooldown_up" {
-        return (
-            usize::from(sim::spell_cooldown(sim::spell_weight(t, rail))),
-            "turns",
-        );
+        return (usize::from(sim::spell_cooldown_turns(t, rail)), "turns");
     }
     let targets = sim::rune_targets(t, rail);
     let ctx = context::Context {
@@ -115,6 +112,10 @@ pub(super) fn stepper(v: &mut View, t: &sim::Tables, rail: &[ModuleRef], raw: us
             "At limit".to_owned()
         } else if !active {
             "Idle".to_owned()
+        } else if key == "cooldown_up" {
+            let seconds = |rs| super::super::hud::live_seconds(sim::spell_cooldown_ticks(t, rs));
+            extra = format!(" Turn wait {before} to {after}.");
+            format!("{} to {}", seconds(rail), seconds(&trial))
         } else if let Some((rays, _, terminal)) = split_info {
             let next_targets = sim::rune_targets(t, &trial);
             let following = trial
@@ -205,7 +206,7 @@ pub(super) fn stepper(v: &mut View, t: &sim::Tables, rail: &[ModuleRef], raw: us
                     "{} · {change}.{extra} Spell cost {}. {}",
                     name,
                     crate::fmt_pts(next),
-                    wait_label(sim::spell_weight(t, &trial))
+                    wait_label(t, &trial)
                 )),
         );
     }
@@ -277,6 +278,41 @@ mod tests {
         assert!(stage(0, "Stage 1"));
         assert!(stage(1, "Stage 2"));
         assert!(stage(2, "Stage 2"));
+    }
+
+    #[test]
+    fn cooldown_pricing_and_steppers_follow_the_active_chain_and_expose_free_levels() {
+        let mut m = super::super::tests::workshop();
+        for key in ["ball", "on_impact", "liquid"] {
+            tap(&mut m, key);
+        }
+        let price = ids::METER_CRAFT_SPELL_BUDGET.id();
+        let wait = ids::READOUT_CRAFT_SPELL_STATS.id();
+        let assert_state = |m: &UiModel, pts: &str, text: &str| {
+            let v = m.view();
+            assert_eq!(v.nodes[&price].value.as_deref(), Some(pts));
+            assert_eq!(v.nodes[&wait].value.as_deref(), Some(text));
+        };
+        assert_state(&m, "12 pts", "4 turns · 20s live");
+        tap(&mut m, "cooldown_up");
+        assert_state(&m, "16 pts", "3 turns · 15s live");
+        let up = ids::BTN_CRAFT_TUNE_UP.id();
+        let down = ids::BTN_CRAFT_TUNE_DOWN.id();
+        assert_eq!(m.view().nodes[&up].value.as_deref(), Some("15s to 10s"));
+        assert_eq!(m.view().nodes[&down].value.as_deref(), Some("15s to 20s"));
+        for _ in 0..3 {
+            m.update(UiAction::Click(up.clone()));
+        }
+        assert_state(&m, "28 pts", "Every turn · 1.2s live");
+        assert!(!m.view().nodes[&up].enabled);
+        tap(&mut m, "cooldown_up");
+        assert_state(&m, "28 pts", "Every turn · 1.2s live");
+        let v = m.view();
+        let idle = &v.nodes[&ids::SLOT_CRAFT_RUNE.at(4).unwrap()];
+        assert_eq!(idle.value.as_deref(), Some("Idle"));
+        let tip = idle.tooltip.as_ref().unwrap();
+        assert!(tip.chips.iter().any(|c| c == "0 pts"));
+        assert!(tip.summary.contains("1.2s"));
     }
 
     #[test]

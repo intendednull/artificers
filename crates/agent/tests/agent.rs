@@ -861,13 +861,13 @@ fn earned_power_follows_active_runes_in_observations_and_cast_lines() {
     let heavy = observe(&sim, &info, SeatId(0), Detail::Standard, &[]);
     for (i, spell) in heavy.spells.iter().enumerate() {
         assert!(spell.ult);
-        assert_eq!(spell.cooldown, 3);
+        assert_eq!(spell.cooldown, 1); // 5 points, independent of the archived opening lock.
         assert_eq!(spell.ready, i == 0);
         assert_eq!(spell.cd, u8::from(i != 0));
     }
     let light = observe(&sim, &info, SeatId(1), Detail::Brief, &[]);
     assert!(light.spells[1].ult);
-    assert_eq!(light.spells[1].cooldown, 5);
+    assert_eq!(light.spells[1].cooldown, 8); // 20 in modules and 20 for extra emitters.
     let last = &light.spells[6];
     assert!(last.ready && !last.ult);
     assert_eq!(last.cooldown, 0);
@@ -895,7 +895,8 @@ fn observation_v6_schema_and_brief_elision() {
     let (mut sim, info) = duel("drowned_apothecary", 7, sim::WindPreset::Calm);
     let seat = sim.turn().active_seat.expect("seat");
 
-    let costs = sim::validate_spellbook(sim.tables(), info.book(seat).unwrap()).unwrap();
+    let book = info.book(seat).unwrap();
+    sim::validate_spellbook(sim.tables(), book).unwrap();
     let std_json: serde_json::Value =
         serde_json::from_str(&observe(&sim, &info, seat, Detail::Standard, &[]).to_json())
             .expect("json");
@@ -960,7 +961,7 @@ fn observation_v6_schema_and_brief_elision() {
     }
     assert_eq!(saw_elided, 1);
     assert_eq!(saw_full, sim::SLOTS - 1);
-    let delay = sim::spell_cooldown(costs[2].pts);
+    let delay = sim::spell_cooldown_turns(sim.tables(), &book.spells[2].0);
     assert_eq!(brief_spells[2]["cd"], delay);
 
     for _ in 0..2 * delay {

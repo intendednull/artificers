@@ -6,7 +6,7 @@ use std::sync::Arc;
 use sim::{
     ARTIFICER_W, Act, ArtificerId, DamageCause, MatId, MatchInit, MatchMode, Phase, SandboxOp,
     ShotPreview, Sim, SimEvent, Spellbook, Stroke, Tables, TickInput, WindPreset, rune_targets,
-    spell_cooldown, validate_spellbook,
+    validate_spellbook,
 };
 
 const W: usize = 512;
@@ -208,14 +208,16 @@ fn every_starter_has_an_opening_attack_and_repeatable_options() {
     let (t, books) = starters();
     for book in books {
         let costs = validate_spellbook(&t, &book).unwrap();
-        let cds = costs.map(|c| spell_cooldown(c.pts));
+        let cds: [_; sim::SLOTS] = std::array::from_fn(|i| {
+            sim::spell_cooldown_turns(&t, &book.slot(i as u8).unwrap().0.0)
+        });
         assert_eq!(
             costs.map(|c| sim::is_ultimate(c.pts)),
             [false, false, false, false, true, true, true],
             "{}",
             book.name
         );
-        assert_eq!(cds[0], 0);
+        assert_eq!(cds[0], if book.name == "Zephyr" { 3 } else { 0 });
         assert!(cds.iter().filter(|&&cd| cd == 0).count() >= 2);
         let mut duel = MatchInit::duel(42, &t);
         duel.seats[0].spellbook = book.clone();

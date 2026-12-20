@@ -10,7 +10,7 @@ use super::actors::{Artificer, HOVER_FULL, MAX_BODIES, NO_SEAT, REST_SPEED};
 use super::spell::Origin;
 use super::status;
 use crate::rng::rng;
-use crate::spellbook::{spell_cooldown, validate_spellbook};
+use crate::spellbook::{spell_cooldown_turns, validate_spellbook};
 use crate::tables::{CalamityProps, DeliveryKind};
 use crate::{
     Act, ArtificerId, Calamity, MatchMode, Needs, Outcome, RejectReason, STROKE_MAX_PTS, SandboxOp,
@@ -643,8 +643,8 @@ impl Sim {
                 .get(usize::from(w.seat))
                 .ok_or(RejectReason::CannotCast)?
         };
-        let costs = validate_spellbook(&self.tables, book).map_err(|_| RejectReason::BadSpell)?;
-        let cost = costs[usize::from(slot)];
+        validate_spellbook(&self.tables, book).map_err(|_| RejectReason::BadSpell)?;
+        let (spell, _) = book.slot(slot).ok_or(RejectReason::BadSpell)?;
         let shots = self.root_group(&w, slot).ok_or(RejectReason::BadSpell)?;
         let no_cd = self.state.turn.no_cooldowns;
         let cd = w.cooldowns[usize::from(slot)];
@@ -658,7 +658,7 @@ impl Sim {
             let w = &mut self.state.artificers[wi];
             w.facing_left = crate::trig::cos(aim) < 0;
             if !no_cd {
-                w.cooldowns[usize::from(slot)] = spell_cooldown(cost.pts);
+                w.cooldowns[usize::from(slot)] = spell_cooldown_turns(&self.tables, &spell.0);
             }
         }
         out.push(SimEvent::Cast {
@@ -706,8 +706,8 @@ impl Sim {
                 .get(usize::from(w.seat))
                 .ok_or(RejectReason::CannotCast)?
         };
-        let costs = validate_spellbook(&self.tables, book).map_err(|_| RejectReason::BadSpell)?;
-        let cost = costs[usize::from(slot)];
+        validate_spellbook(&self.tables, book).map_err(|_| RejectReason::BadSpell)?;
+        let (spell, _) = book.slot(slot).ok_or(RejectReason::BadSpell)?;
         let shots = self.root_group(&w, slot).ok_or(RejectReason::BadSpell)?;
         if shots
             .first()
@@ -734,7 +734,7 @@ impl Sim {
             let w = &mut self.state.artificers[wi];
             w.facing_left = facing_left;
             if !no_cd {
-                w.cooldowns[usize::from(slot)] = spell_cooldown(cost.pts);
+                w.cooldowns[usize::from(slot)] = spell_cooldown_turns(&self.tables, &spell.0);
             }
         }
         out.push(SimEvent::Cast {

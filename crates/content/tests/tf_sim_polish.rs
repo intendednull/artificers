@@ -24,7 +24,7 @@ use sim::{
     Act, ArtificerId, CellFlags, DamageKind, Level, MatId, MatchConfig, MatchInit, MatchMode,
     ModuleRef, PreviewHit, SIM_VERSION, SandboxOp, SeatId, SeatInit, ShotPreview, Sim, SimEvent,
     SpellRef, Spellbook, Stroke, Tables, TeamId, TickInput, TombstoneMask, TurnPhase, UtilityId,
-    WindPreset, buttons, spell_cooldown, validate_spellbook,
+    WindPreset, buttons, spell_cooldown_turns, validate_spellbook,
 };
 
 const W: u16 = 512;
@@ -239,8 +239,8 @@ impl Lab {
 }
 
 #[test]
-fn sim_version_is_30() {
-    assert_eq!(SIM_VERSION, 30);
+fn sim_version_is_31() {
+    assert_eq!(SIM_VERSION, 31);
 }
 
 // ========================================================================= Rank 1: CT-3 Homing
@@ -627,15 +627,20 @@ fn rank3_and_rank6_all_5_starter_books_validate_and_match_ladders() {
     let ignis = shipped_book(&t, "Ignis");
     let zephyr = shipped_book(&t, "Zephyr");
     for (book, weights, waits) in [
-        (&vial, [3, 3, 5, 7, 9, 12, 15], [0, 0, 1, 2, 3, 4, 4]),
-        (&volta, [4, 3, 4, 8, 10, 13, 14], [0, 0, 0, 2, 3, 4, 4]),
-        (&geo, [3, 3, 6, 7, 9, 9, 12], [0, 0, 1, 2, 3, 3, 4]),
-        (&ignis, [3, 3, 5, 5, 9, 14, 12], [0, 0, 1, 1, 3, 4, 4]),
-        (&zephyr, [4, 2, 4, 5, 10, 9, 12], [0, 0, 0, 1, 3, 3, 4]),
+        (&vial, [3, 3, 5, 7, 9, 12, 15], [0, 0, 1, 4, 6, 7, 6]),
+        (&volta, [4, 3, 4, 8, 10, 13, 14], [0, 0, 0, 5, 6, 7, 6]),
+        (&geo, [3, 3, 6, 7, 9, 9, 12], [0, 0, 1, 2, 5, 3, 6]),
+        (&ignis, [3, 3, 5, 5, 9, 14, 12], [0, 0, 3, 1, 5, 6, 6]),
+        (&zephyr, [4, 2, 4, 5, 10, 9, 12], [3, 0, 0, 1, 6, 2, 6]),
     ] {
         let costs = validate_spellbook(&t, book).unwrap();
         assert_eq!(costs.map(|c| c.pts), weights, "{}", book.name);
-        assert_eq!(costs.map(|c| spell_cooldown(c.pts)), waits, "{}", book.name);
+        assert_eq!(
+            std::array::from_fn(|i| spell_cooldown_turns(&t, &book.slot(i as u8).unwrap().0.0)),
+            waits,
+            "{}",
+            book.name
+        );
     }
     let hex_ooze = mat(&t, "HexOoze");
     let short_fuse = module(&t, "short_fuse");

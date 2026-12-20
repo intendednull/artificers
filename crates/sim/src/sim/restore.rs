@@ -1051,6 +1051,29 @@ mod tests {
     }
 
     #[test]
+    fn cooldown_limits_accept_the_new_ceiling_and_reject_the_next_tick_or_turn() {
+        let tables = Arc::new(Tables::minimal());
+        assert_eq!(crate::MAX_COOLDOWN, 12);
+        let turn = base_duel(&tables);
+        let live = base_live(&tables);
+        for extra in [0, 1] {
+            let turn_state = round_trip_mutated(&tables, &turn, |s| {
+                s.state.artificers[0].cooldowns[0] = 12 + extra;
+            });
+            let live_state = round_trip_mutated(&tables, &live, |s| {
+                s.state.live.as_mut().unwrap().actors[0].slot_cd_ticks[0] = 3600 + u16::from(extra);
+            });
+            for state in [turn_state, live_state] {
+                if extra == 0 {
+                    state.unwrap().check_actors().unwrap();
+                } else {
+                    assert_eq!(state.unwrap_err(), RestoreError::Malformed);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn restore_rejects_extreme_signed_motion_and_stamp_bounds_without_arithmetic() {
         let tables = Arc::new(Tables::minimal());
         let sim = base_live(&tables);

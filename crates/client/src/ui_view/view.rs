@@ -7972,7 +7972,7 @@ mod tests {
             .tip("Cast Brimstone Boulder Drop. After 1.5s, cast Spark Bolt");
         let cue = "Brimstone Boulder Drop · 1.5s · Spark Bolt";
         assert_eq!(spell_caption(&fuse, Some(cue), 45), cue);
-        let timing = "Ball (Straight, Trail) · Cooldown 4s to 1.2s";
+        let timing = "Ball (Straight, Trail) · Cooldown 5s to 1.2s";
         let live = UiNode::new(Role::Button, "[1] Ember Dart").tip(format!("Cast {timing}"));
         assert_eq!(spell_caption(&live, None, 45), timing);
         let starter =

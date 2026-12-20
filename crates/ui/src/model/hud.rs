@@ -12,7 +12,15 @@ use crate::{
 };
 
 /// Display fractional live delays without turning the 72-tick minimum into 2s.
-fn live_seconds(ticks: u16) -> String {
+pub(super) fn live_seconds(ticks: u16) -> String {
+    // Prices above 40 advance in quarter-second steps.
+    let quarters = u32::from(ticks) * 4;
+    if quarters.is_multiple_of(sim::TICKS_PER_SECOND) {
+        let q = quarters / sim::TICKS_PER_SECOND;
+        if q % 2 == 1 {
+            return format!("{}.{}s", q / 4, q % 4 * 25);
+        }
+    }
     let tenths = (u32::from(ticks) * 10).div_ceil(sim::TICKS_PER_SECOND);
     if tenths.is_multiple_of(10) {
         format!("{}s", tenths / 10)
@@ -294,20 +302,8 @@ impl UiModel {
         if let Some(clock) = live {
             let delay = live_seconds(sim::live_spell_cd_ticks(tables, &spell.0));
             if reduced {
-                // A level steps down the live table. Its value depends on the
-                // whole recipe, including other active levels and triggers.
-                let base: Vec<_> = spell
-                    .0
-                    .iter()
-                    .copied()
-                    .filter(|r| {
-                        tables
-                            .modules
-                            .get(usize::from(r.module))
-                            .is_none_or(|m| m.id != "cooldown_up")
-                    })
-                    .collect();
-                let before = live_seconds(sim::live_spell_cd_ticks(tables, &base));
+                let price = sim::spell_weight(tables, &spell.0);
+                let before = live_seconds(sim::cooldown_ticks_for(price, 0));
                 summary.push_str(&format!(" · Cooldown {before} to {delay}"));
             } else {
                 chips.push(format!("Cooldown {delay}"));
@@ -327,7 +323,7 @@ impl UiModel {
                 if cd == 1 { "" } else { "s" }
             ));
         } else {
-            let base_cd = sim::spell_cooldown(sim::spell_weight(tables, &spell.0));
+            let base_cd = sim::spell_cooldown_turns(tables, &spell.0);
             chips.push(format!("{base_cd}-turn CD · Ready"));
         }
         let title = if is_ult {
@@ -1551,15 +1547,18 @@ mod tests {
             ..Default::default()
         });
         for (text, expected) in [
-            ("ball straight trail cooldown_up", "Cooldown 4s to 1.2s"),
-            ("ball explosive size_up cooldown_up", "Cooldown 7s to 4s"),
+            ("ball straight trail cooldown_up", "Cooldown 5s to 1.2s"),
+            (
+                "ball explosive size_up cooldown_up",
+                "Cooldown 7.5s to 2.5s",
+            ),
             (
                 "ball explosive size_up cooldown_up cooldown_up",
-                "Cooldown 7s to 1.2s",
+                "Cooldown 7.5s to 1.2s",
             ),
             (
                 "ball explosive black_hole size_up power_up force_up cooldown_up",
-                "Cooldown 25s to 20s",
+                "Cooldown 30.5s to 25.5s",
             ),
             ("gas duration_up", "Cloud +5s"),
             ("line volcano duration_up", "Field · 10s"),
