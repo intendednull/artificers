@@ -5,6 +5,7 @@
 //! selected / error state, focus, open dropdown) and updated in place otherwise (labels, values,
 //! meter fills), so HUD timers do not respawn the tree every frame.
 
+pub(super) mod arena_picker;
 mod casting;
 mod combos;
 mod craft;
@@ -48,6 +49,11 @@ pub enum Hit {
     Node(QaId),
     /// A row of an open select dropdown.
     Option { select: QaId, option: String },
+    /// View-only controls of the open map selector.
+    ArenaPage {
+        label: &'static str,
+        index: Option<usize>,
+    },
     /// A segment of a slider track.
     Segment { slider: QaId, option: String },
     /// A modal backdrop: swallows pointer input.
@@ -119,6 +125,7 @@ pub struct BuildCtx<'a> {
     pub layout: LayoutMode,
     pub focus: Option<&'a QaId>,
     pub open_select: Option<&'a QaId>,
+    pub(super) arena_grid: Option<arena_picker::Grid>,
     /// Rects of the last layout, in UI logical px (for anchoring the dropdown).
     pub ui_rects: &'a BTreeMap<QaId, Rect>,
     pub canvases: &'a CanvasImages,
@@ -5554,6 +5561,12 @@ fn spawn_controls_body(body: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &U
 fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: Option<&UiNode>) {
     let t = ctx.theme;
     let compact = ctx.compact();
+    if sel == &ui::ids::SELECT_LOBBY_MAP.id() {
+        if let Some(grid) = ctx.arena_grid {
+            arena_picker::show(root, ctx, sel, grid);
+        }
+        return;
+    }
     if sel == &ui::ids::SELECT_CRAFT_MAT_PARAM.id()
         && let Some(menu) = ctx.rune_menu.as_ref()
         && let Some(choice) = node

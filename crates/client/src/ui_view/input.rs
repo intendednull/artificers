@@ -820,7 +820,7 @@ pub fn pointer_and_keys(
                         });
                     }
                 }
-                let keep_open = matches!(&tp.hit, Some(Hit::Option { .. }))
+                let keep_open = matches!(&tp.hit, Some(Hit::Option { .. } | Hit::ArenaPage { .. }))
                     || in_dropdown_scroll
                     || matches!((&tp.hit, &c.open_select), (Some(Hit::Node(a)), Some(b)) if a == b);
                 if !keep_open {
@@ -994,6 +994,20 @@ pub fn pointer_and_keys(
                                 {
                                     release = Some(Hit::Node(id.clone()));
                                 }
+                                // A swipe over the pictures only browses. In particular,
+                                // releasing over the next map must not change the room.
+                                if let Some(grid) = c.arena_grid
+                                    && matches!(&p.hit, Some(Hit::Option { select, .. }) if *select == ui::ids::SELECT_LOBBY_MAP.id())
+                                    && pos.distance(p.start) > 14.
+                                {
+                                    let delta = pos - p.start;
+                                    if delta.x.abs() >= 42. && delta.x.abs() > delta.y.abs() {
+                                        c.open_select_idx = Some(grid.next_page(delta.x < 0.));
+                                        c.cue(core::CUE_PAGE);
+                                        c.synced = false;
+                                    }
+                                    continue;
+                                }
                                 let moved = pos.distance(p.start) > 8.0;
                                 if matches!(
                                     (&p.hit, &release),
@@ -1144,16 +1158,22 @@ pub fn pointer_and_keys(
                 && c.open_select.is_none()
                 && snap.nodes.contains_key(&ui::ids::BTN_CRAFT_RAIL_NEXT.id())
                 && matches!(&under,Some((_,Hit::Node(id))) if id.as_str().starts_with("slot.craft.rune.") || id.as_str().starts_with("btn.craft.rail_"));
-            if map_anchor.is_none() && !rail {
+            if map_anchor.is_none() && !rail && c.arena_grid.is_none() {
                 *map_wheel = 0.;
             }
             for ev in wheel.read() {
-                if rail {
+                if rail || c.arena_grid.is_some() {
                     *map_wheel += match ev.unit {
                         MouseScrollUnit::Line => ev.y - ev.x,
                         MouseScrollUnit::Pixel => (ev.y - ev.x) / 80.,
                     };
                     if map_wheel.abs() >= 1. {
+                        if let Some(grid) = c.arena_grid {
+                            c.open_select_idx = Some(grid.next_page(*map_wheel < 0.));
+                            c.synced = false;
+                            *map_wheel = 0.;
+                            continue;
+                        }
                         let id = if *map_wheel > 0. {
                             ui::ids::BTN_CRAFT_RAIL_PREV
                         } else {
@@ -1296,8 +1316,10 @@ pub fn pointer_and_keys(
                 }
                 // A press anywhere but the open dropdown or its select closes it; anywhere but the
                 // focused input blurs it.
-                let keep_open = matches!(&press.hit, Some(Hit::Option { .. }))
-                    || matches!((&press.hit, &c.open_select), (Some(Hit::Node(a)), Some(b)) if a == b);
+                let keep_open = matches!(
+                    &press.hit,
+                    Some(Hit::Option { .. } | Hit::ArenaPage { .. })
+                ) || matches!((&press.hit, &c.open_select), (Some(Hit::Node(a)), Some(b)) if a == b);
                 if !keep_open {
                     if c.open_select.take().is_some() {
                         c.scroll_offsets.remove("dropdown");
@@ -1613,6 +1635,36 @@ pub fn pointer_and_keys(
                 {
                     c.focus = None;
                 }
+                if let Some(mut grid) = c.arena_grid
+                    && let Some(sel) = c.open_select.as_ref()
+                    && *sel == ui::ids::SELECT_LOBBY_MAP.id()
+                {
+                    // Several key events can arrive before the next layout.
+                    grid.cursor = c.open_select_idx.unwrap_or(grid.cursor);
+                    if let Some(next) = grid.navigate(ev.key_code) {
+                        c.open_select_idx = Some(next);
+                        c.cue(core::CUE_HOVER);
+                        c.synced = false;
+                        continue;
+                    }
+                    if matches!(
+                        ev.key_code,
+                        KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space
+                    ) {
+                        let id = sel.clone();
+                        let options = c.shell.model.options(&id);
+                        c.open_select = None;
+                        c.open_select_idx = None;
+                        c.synced = false;
+                        if let Some((option, true)) = options.get(grid.cursor) {
+                            c.act(UiAction::Select {
+                                id,
+                                option: option.clone(),
+                            });
+                        }
+                        continue;
+                    }
+                }
                 match ev.key_code {
                     KeyCode::Tab => {
                         if c.open_select.take().is_some() {
@@ -1828,6 +1880,17 @@ fn release_action(
 ) -> Option<UiAction> {
     let role_of = |id: &QaId| snap.nodes.get(id).map(|n| n.role);
     match pressed? {
+        Hit::ArenaPage { label, index } => {
+            if !moved && release == Some(Hit::ArenaPage { label, index }) {
+                c.open_select_idx = index;
+                if index.is_none() {
+                    c.open_select = None;
+                }
+                c.cue(core::CUE_PAGE);
+                c.synced = false;
+            }
+            None
+        }
         Hit::Option { select, option } => {
             c.open_select = None;
             c.open_select_idx = None;
@@ -1897,6 +1960,7 @@ fn release_action(
                     }
                     Role::Select => {
                         c.scroll_offsets.remove("dropdown");
+                        c.open_select_idx = None;
                         c.open_select = if c.open_select.as_ref() == Some(&id) {
                             None
                         } else {

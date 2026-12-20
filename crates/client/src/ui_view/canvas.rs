@@ -20,6 +20,7 @@ pub struct CanvasImages {
     pub(super) level_region: Option<Rect>,
     pub(super) arena: super::lobby_art::Preview,
     pub(super) shelf: super::lobby_art::Shelf,
+    pub(super) choices: super::lobby_art::ArenaChoices,
     level: Option<Handle<Image>>,
     skin: Option<Handle<Image>>,
     pub(super) testbox: super::testbox::LiveTestbox,

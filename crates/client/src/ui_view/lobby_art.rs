@@ -498,7 +498,16 @@ impl Shelf {
             self.images.clear();
             return false;
         }
-        let docs = model.canvas_shelf();
+        self.populate(model, model.canvas_shelf(), theme, images)
+    }
+
+    fn populate(
+        &mut self,
+        model: &ui::UiModel,
+        docs: Vec<&LevelDoc>,
+        theme: &Theme,
+        images: &mut Assets<Image>,
+    ) -> bool {
         if self.docs.iter().eq(docs.iter().copied()) {
             return false;
         }
@@ -534,5 +543,124 @@ impl Shelf {
             self.images.push(handle.expect("just assigned"));
         }
         true
+    }
+}
+
+/// Only the chooser holds these handles. The committed room thumbnail
+/// continues to represent the last acknowledged level while browsing.
+#[derive(Default)]
+pub(super) struct ArenaChoices {
+    pub art: Shelf,
+    pub starters: usize,
+    pub selected: Option<usize>,
+    last_level: Option<sim::BlobHash>,
+}
+
+impl ArenaChoices {
+    pub fn doc(&self, index: usize) -> Option<&LevelDoc> {
+        self.art.docs.get(index)
+    }
+
+    pub fn len(&self) -> usize {
+        self.art.docs.len()
+    }
+
+    pub fn update(
+        &mut self,
+        open: bool,
+        model: &ui::UiModel,
+        theme: &Theme,
+        images: &mut Assets<Image>,
+    ) -> bool {
+        if !open {
+            if !self.art.docs.is_empty() {
+                *self = Self::default();
+                return true;
+            }
+            return false;
+        }
+        // Match UiModel::map_options exactly, including duplicate custom
+        // names. Neither sorting nor a lookup by display name is safe here.
+        let starters = &model.catalog().arenas;
+        let docs = starters
+            .iter()
+            .map(|(_, doc)| doc)
+            .chain(model.saved_maps())
+            .collect();
+        let changed = self.art.populate(model, docs, theme, images);
+        let level = model.room().and_then(|room| room.lobby.level);
+        if changed || self.last_level != level {
+            self.last_level = level;
+            self.starters = starters.len();
+            self.selected = level
+                .and_then(|hash| model.level_doc_by_hash(hash))
+                .and_then(|doc| self.art.docs.iter().position(|item| item == doc));
+            return true;
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod choice_tests {
+    use super::*;
+    use ui::{UiAction, ids, shell::HeadlessShell};
+
+    #[test]
+    fn chooser_follows_option_order_caches_art_and_never_changes_the_lobby() {
+        let cat = crate::play::real_catalog();
+        let mut sh = HeadlessShell::with_catalog(cat.clone());
+        for id in [
+            ids::STATION_HUB_WORLDS.id(),
+            ids::BTN_CANVAS_LIBRARY.id(),
+            ids::BTN_CANVAS_LIBRARY_ITEM.at(0).unwrap(),
+            ids::BTN_CANVAS_LIBRARY_COPY.id(),
+            ids::BTN_CANVAS_SAVE.id(),
+            ids::BTN_CANVAS_EXIT.id(),
+            ids::STATION_HUB_SIMULATOR.id(),
+            ids::BTN_TITLE_QUICK_DUEL.id(),
+        ] {
+            sh.act(UiAction::Click(id));
+        }
+        let saved = sh.model.saved_maps();
+        assert_eq!(saved.len(), 1);
+        let choices = sh.model.options(&ids::SELECT_LOBBY_MAP.id());
+        assert_eq!(choices.len(), cat.arenas.len() + saved.len());
+        let mut shelf = ArenaChoices::default();
+        let mut images = Assets::<Image>::default();
+        let mut fonts = Assets::<Font>::default();
+        let theme = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
+        let before = sh.model.room().unwrap().lobby.clone();
+        let assets = images.len();
+        assert!(shelf.update(true, &sh.model, &theme, &mut images));
+        assert_eq!(shelf.len(), choices.len());
+        assert_eq!(shelf.starters, cat.arenas.len());
+        assert_eq!(shelf.selected, Some(shelf.starters));
+        for (index, (name, _)) in choices.iter().enumerate() {
+            let doc = shelf.doc(index).unwrap();
+            if index < shelf.starters {
+                assert_eq!(name, &cat.arenas[index].0);
+                assert_eq!(doc, &cat.arenas[index].1);
+            } else {
+                assert_eq!(*name, format!("Custom 1: {}", doc.name));
+                assert_eq!(doc, &saved[0]);
+            }
+            let tex = images.get(shelf.art.get(index).unwrap()).unwrap();
+            assert_eq!(tex.size(), UVec2::new(240, 135));
+            assert!(
+                tex.data
+                    .as_ref()
+                    .unwrap()
+                    .chunks_exact(4)
+                    .any(|c| c[0] > 140)
+            );
+        }
+        assert!(!shelf.update(true, &sh.model, &theme, &mut images));
+        assert_eq!(images.len(), assets + choices.len());
+        assert_eq!(sh.model.room().unwrap().lobby, before);
+        assert!(shelf.update(false, &sh.model, &theme, &mut images));
+        assert_eq!(shelf.len(), 0);
+        assert!(shelf.art.get(0).is_none());
+        assert_eq!(shelf.selected, None);
     }
 }

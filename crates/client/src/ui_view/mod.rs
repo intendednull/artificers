@@ -559,7 +559,36 @@ fn sync(
             .iter()
             .any(|m| m.as_str() == "modal.post_match");
         let sudden_death = crate::play::sudden_death_active();
+        // The open map selector browses local documents. A level is sent
+        // to the room only when the player commits a specific map.
+        let map_id = ui::ids::SELECT_LOBBY_MAP.id();
+        if c.open_select.as_ref() == Some(&map_id)
+            && !snap.nodes.get(&map_id).is_some_and(|n| n.enabled)
+        {
+            c.open_select = None;
+            c.open_select_idx = None;
+        }
+        let choosing = c.open_select.as_ref() == Some(&map_id);
+        let changed = canvases
+            .choices
+            .update(choosing, &c.shell.model, &theme, &mut images);
+        let usable = viewport
+            - Vec2::new(
+                c.safe_area.left + c.safe_area.right,
+                c.safe_area.top + c.safe_area.bottom,
+            );
+        let grid = view::arena_picker::Grid::new(
+            snap.layout == ui::LayoutMode::CompactTouch,
+            usable,
+            canvases.choices.len(),
+            canvases.choices.selected,
+            c.open_select_idx,
+        );
+        let changed_grid = c.arena_grid != grid;
+        c.arena_grid = grid;
         let new_image = preview_created
+            | changed_grid
+            | changed
             | canvases.arena.update(
                 &c.shell.model,
                 c.shell.rooms.received_level(),
@@ -765,6 +794,7 @@ fn sync(
             layout: snap.layout,
             focus: c.focus.as_ref(),
             open_select: c.open_select.as_ref(),
+            arena_grid: c.arena_grid,
             ui_rects: &ui_rects,
             canvases: &canvases,
             anvil_textures: &anvil_textures,
@@ -1052,6 +1082,14 @@ fn measure(
     window: Single<&Window, With<PrimaryWindow>>,
     tags: MeasureTagsQuery,
     hits: Query<(&Hit, &ComputedNode, &UiGlobalTransform, Option<&Layer>)>,
+    thumbs: Query<
+        (
+            &view::arena_picker::Thumbnail,
+            &ComputedNode,
+            &UiGlobalTransform,
+        ),
+        With<ImageNode>,
+    >,
     clips: Query<(
         Entity,
         &ScrollClip,
@@ -1153,6 +1191,12 @@ fn measure(
         // Hit list & tooltip targets in paint order (UiStack), so later entries are on top.
         let mut list = Vec::new();
         let mut tip_list = Vec::new();
+        c.arena_controls.clear();
+        c.arena_thumbs.clear();
+        for (index, node, xf) in &thumbs {
+            c.arena_thumbs
+                .insert(index.0, to_qa_rect(logical(rect_of(node, xf))));
+        }
         let mut opts: BTreeMap<QaId, Vec<core::OptionRect>> = BTreeMap::new();
         for &e in &stack.uinodes {
             if let Ok((_, tag, node, xf, vis, layer)) = tags.get(e)
@@ -1176,6 +1220,9 @@ fn measure(
                 continue;
             }
             match hit {
+                Hit::ArenaPage { label, .. } => {
+                    c.arena_controls.insert(label, to_qa_rect(r));
+                }
                 Hit::Option { select, option }
                 | Hit::Segment {
                     slider: select,

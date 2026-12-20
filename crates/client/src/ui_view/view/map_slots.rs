@@ -9,7 +9,7 @@ pub(super) fn render(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &Ui
     let compact = ctx.compact() || available.y < 540.;
     let pad = if compact { 8. } else { 18. };
     let gap = if compact { 5. } else { 10. };
-    let width = (available.x - 22.).clamp(276., 910.);
+    let width = (available.x - 22.).clamp(276., if compact { 910. } else { 1060. });
     let library = snap.nodes.contains_key(&MODAL_CANVAS_LIBRARY.id());
     let (modal, tiles) = if library {
         (MODAL_CANVAS_LIBRARY.id(), BTN_CANVAS_LIBRARY_ITEM)
@@ -19,9 +19,15 @@ pub(super) fn render(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &Ui
     let count = (0..content::builtin::LEVELS.len() as u16)
         .take_while(|&i| tiles.at(i).is_some_and(|id| snap.nodes.contains_key(&id)))
         .count() as u16;
-    // Keep two rows in landscape, including when the Foundry is the
-    // eleventh starter. The eight saved destinations stay four across.
-    let columns = count.div_ceil(2).max(4);
+    // Keep the eight saved destinations four across. Desktop can give
+    // each arena a larger picture. Short phones need the footer in reach.
+    let columns = if compact {
+        count.div_ceil(2).max(4)
+    } else if count > 8 {
+        5
+    } else {
+        4
+    };
     let tile_w =
         ((width - 2. * pad - 4. - f32::from(columns - 1) * gap) / f32::from(columns)).floor();
     let image_w = (tile_w - 10.).min(if compact {
@@ -169,7 +175,9 @@ pub(super) fn render(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &Ui
                                     {
                                         truncate_chars(
                                             raw.strip_prefix("The ").unwrap_or(raw),
-                                            if tile_w < 122. {
+                                            if tile_w < 96. {
+                                                8
+                                            } else if tile_w < 122. {
                                                 13
                                             } else if compact || tile_w < 148. {
                                                 16

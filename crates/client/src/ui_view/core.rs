@@ -152,6 +152,9 @@ pub struct Core {
     pub open_select: Option<QaId>,
     /// Highlighted option index inside `open_select` during keyboard navigation.
     pub open_select_idx: Option<usize>,
+    pub(super) arena_grid: Option<super::view::arena_picker::Grid>,
+    pub(super) arena_controls: BTreeMap<&'static str, Rect>,
+    pub(super) arena_thumbs: BTreeMap<usize, Rect>,
     /// The widget (text input or keyboard-navigated control) with keyboard focus, if any.
     pub focus: Option<QaId>,
     /// True after Ctrl/Cmd+A on the focused text input: next edit or paste replaces the text.
@@ -227,6 +230,9 @@ impl Core {
             synced: false,
             open_select: None,
             open_select_idx: None,
+            arena_grid: None,
+            arena_controls: BTreeMap::new(),
+            arena_thumbs: BTreeMap::new(),
             focus: None,
             select_all: false,
             effects_seen,
@@ -670,6 +676,9 @@ impl Core {
         self.generation += 1;
         self.open_select = None;
         self.open_select_idx = None;
+        self.arena_grid = None;
+        self.arena_controls.clear();
+        self.arena_thumbs.clear();
         self.focus = None;
         self.select_all = false;
         self.cancel_cast_pending = false;
@@ -795,6 +804,10 @@ impl Core {
             "safe_area": self.safe_area.to_json(),
             "held": self.shell.held(),
             "open_select": self.open_select.as_ref().map(QaId::as_str),
+            "arena_picker": self.arena_grid.map(|grid| json!({
+                "focus": grid.cursor, "start": grid.start(), "page_size": grid.page_size(),
+                "controls": self.arena_controls, "images": self.arena_thumbs,
+            })),
             "focus": self.focus.as_ref().map(QaId::as_str),
             "canvas_sizes": sizes,
             "clipboard": self.shell.clipboard,
