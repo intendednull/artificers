@@ -161,3 +161,18 @@ flow end to end.
 * `node scripts/ui-walk.mjs --runes focused` exercises pointer placement, shape editing, page navigation, tuning and a terminal split. Repeat with `--mobile --size 800x360` for touch emulation. Actual device input and a full emitter by modifier matrix remain open.
 * `saved_codex_reopens_without_replacing_other_spells_with_a_preset`, `consecutive_levels_move_together_and_keep_their_price_and_link` and `bounce_hints_distinguish_terminal_splits_from_endpoint_releases` check stored drafts, tuning and contextual trigger hints.
 * `six_large_stencils_fit_start_and_join_batches_reserve_space_for_strokes` checks the 4 KiB wire budget for seven-recipe books with many stencil rows.
+
+#### Local verification for SIM 26
+
+The emitter pass used the flake with `rustc 1.97.1 (8bab26f4f 2026-07-14)`. These are targeted checks on the feature branch. The reference replays were re-recorded with `cargo run -p harness --bin artificers-cli -- replay record-corpus tests/replays` and verified with the harness.
+
+| Check inside the flake | Result |
+| --- | --- |
+| `cargo test -p proto -p sim -p content -p harness --no-fail-fast -- --skip lab1_restore_mutation_fuzzer_50000 --skip ten_thousand_random_legal_books_cast_in_flood_scene_hold_invariants` | 517 passed, 5 ignored, 2 filtered out |
+| `cargo test -p client -p ui --no-fail-fast -- --test-threads=1` | 503 passed, 3 ignored |
+| `cargo test -p agent` | 52 passed, 1 ignored |
+| `cargo clippy -p sim -p content -p proto -p agent -p ui --lib -- -D warnings` | Passed |
+| `node scripts/ui-walk.mjs --runes focused` at 1280×720 | Mouse workflow passed |
+| `node scripts/ui-walk.mjs --runes focused --mobile --size 800x360` | Touch workflow passed after reserving space above the stencil grid |
+
+The browser checks use muted headless Chromium. A full 50,000-case snapshot mutation run and a 70,000-cast flood remain outside this pass. A separate generator validates 10,000 complete books against the budget. Recheck real touch hardware and pairing with a remote client before release.

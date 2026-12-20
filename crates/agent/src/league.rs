@@ -216,6 +216,8 @@ mod tests {
             assert_eq!(book, published);
             let mut init = MatchInit::duel(9, &tables);
             init.config.phase_ticks.intro = 1;
+            // Keep the target alive so this fixture exercises retreat even on a direct hit.
+            init.config.hp = 1000;
             for s in &mut init.seats {
                 s.spellbook = book.clone();
             }
