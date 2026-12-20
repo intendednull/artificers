@@ -3,14 +3,14 @@
 Living document (AGENTS rule 13). Each QA cycle widens it: move rows from **uncovered** to
 **covered**, and record which playtest findings became permanent automated regression tests.
 The PM and QA contributors update this table as they add coverage. The Lab runs
-with SIM_VERSION 29 and PROTO_VERSION 6, 34 workshop cards and 5 starter spellbooks (Geoclast, Ignis,
+with SIM_VERSION 30 and PROTO_VERSION 6, 34 workshop cards and 5 starter spellbooks (Geoclast, Ignis,
 Vial, Volta, Zephyr).
 
 ## 1. Automated suites (run in `scripts/ci.sh` or the walker)
 
 | Area | Covered by | Notes |
 | :--- | :--- | :--- |
-| Private feedback | `--feedback`, `relay::feedback`, `scripts/test-feedback-inbox.py` | Real taps and F8, discard, private text, optional details, failed send and receipt. Reader fixtures test HTML escaping, pagination and file permissions. |
+| Private feedback | `--feedback`, `relay::feedback`, `scripts/test-feedback-inbox.py` | Real taps and F8, discard, private text, optional details, failed send and receipt. Open and cancel from Wardrobe, World Canvas and the map library while keeping each editor control reachable. Reader fixtures test HTML escaping, pagination and file permissions. |
 | Gold threads | `gold_threads_keep_an_open_sky_and_connect_to_the_moving_portal`, 8-frame station tests and both Lab walks | The two fungal patches and their lit joints stay outside the central opening. The moving portal always covers the end of the bronze pipe. |
 | Casting bar and Spellcraft | `narrow_names_keep_the_part_that_distinguishes_two_spells`, `focus_meter_tracks_actual_charge_and_bindings`, `walking_into_spellcraft_or_selecting_a_spell_requires_a_fresh_hover`, all 34 card metrics, C/F/G/H/K/Z | Distinct short spell names, charge and hover, untouched pointer after station entry, correct book glyphs and local icons, recipe order and safe-area targets |
 | Workshop artwork | `atlas_indices_and_interior_slices_are_stable`, `bench_is_opaque_and_highlights_stay_in_the_two_open_corners` | Center seams remain flat on stretched controls. The two illustrated corners remain outside the recipe and library. |
@@ -18,11 +18,15 @@ Vial, Volta, Zephyr).
 | Sleeping Sluice | `hub::sluice`, `--hub` desktop and phone, `--shared-lab` | Check a dry backdrop, real water and sand, fixed sill, movement-only workshop, both doorway crossings, Simulator access, independent party presence and reset. |
 | Station-only Lab | `an_idle_lab_exposes_only_stations_and_a_duel_requires_the_simulator`, Tab focus test, `assertLabHome`, A/G/H and `--hub` | Back, Escape, phone Options and Profile, Party from the Simulator and no permanent menu buttons. Quick Duel only opens inside the Simulator. |
 | Party wake-up | `frozen_ui_keeps_the_last_roster_deadline_rotation_and_revocation` and follow countdown tests | Roster bursts never hide a kick. Deliver current membership before advancing any pending launch countdown. |
-| Shared Lab and Practice | `--shared-lab`, `--long` and `--mobile`, coordinator tests and open-session simulations | Independent joins, late snapshots, shared changes during an edit, seat recovery and removal, presence, return from a match and a guarded party switch. |
+| Shared Lab and Practice | `--shared-lab`, `--long` and `--mobile`, coordinator tests and open-session simulations | Independent joins, late snapshots, shared changes during an edit, seat recovery and removal, presence, return from a match and a guarded party switch. The two `six_seats_` tests cover simultaneous and staggered seat requests. |
 | First visit | `--welcome` desktop and touch, headless welcome tests, party walk | Name by pointer and Enter, guest fallback, withheld invitations, declined party, storage refusal, reload and the Profile editor. |
 | Local Artificer Lab | A, G, `--hub` desktop and touch, client and UI hub tests | Each station by pointer and shortcut, A/D/W, E at the Anvil, the four in-world targets and absence of menu buttons, unobstructed station artwork, thumb movement, 56-pixel targets, suppressed casting and clean Reset Lab, uninterrupted local play with no service request, the world-disabled fallback and held mouse casts in real Practice and Quick Duel. The client test drops the player and 18 consecutive dummies through the floor and casts again after respawn. |
+| Mobile Quick Duel | `node --test scripts/test-walk-input.mjs`, `node scripts/ui-walk.mjs --mobile-input gameplay` | Delay input acknowledgements and map readiness, avoid toggling Ready twice, and fail at the missed transition. Start two duels. Use a slingshot in the first and confirm Pass in the second. Check aim, turn handoff and the absence of a player cast. |
 | Live Trial (real time) | sim `lives` tests, content `live1_immediate_death_and_win_check`, harness `real_sim_live_trial_reactive_bots_play_a_whole_match_over_the_sequencer`, `artificers-cli live`, suites L (desktop and CompactTouch), real `suite_f_live_trial.json`, `ui-walk --p2p --live`, `ui-walk --e2e --live` | Four lives, the down timer, fallback placement, the shield, snapshot restore while down, play-style choice, no hot seat, seconds on the dock, Sudden Death clock, bots playing 2–6 seats to a winner, and hash agreement across peers, the relay and P2P. Not covered yet: pick-anywhere respawn, the P2P host input delay, phones on real devices. |
+| Live Trial clock | Suite L on both layouts, real `suite_f_live_trial.json`, `suite_g_live_trial_phone.json` and `suite_l_live_clock_off.json` | Measure the timer between banner and lives inside the safe area. Check the transition from 1:30 to 1:28, the SD marker on Gallows Bridges and the infinity symbol with Sudden Death off. Live Trial leaves the phone’s Pass area clear for aiming. Practice keeps its untimed display. |
+| Live timing previews | `live_cooldown_preview_matches_the_first_cast_with_and_without_purchases`, `live1_cooldowns_global_recovery_and_openings`, `live_tooltips_compare_actual_delays_and_keep_the_turn_rail_intact`, real and scripted Live Trial walks | Compare eight real casts and both Swift delays with the preview. Check the active cooldown levels, first-tick decrement, shared recovery, field and sensor lifetimes, cloud extension and unchanged fuse timing. Inspect the seven spells and Swift in seconds. |
 | Live snapshot rejection | `restore_rejects_extreme_signed_motion_and_stamp_bounds_without_arithmetic` | Rejects extreme signed velocity, aim and shape bounds through the full restore path without changing legitimate ticks. |
+| Relay join timing | Native `relay_e2e` reconnect, reload and rematch tests | The host publishes the room before the guest joins. Each client must receive and acknowledge the expected arena before the game starts. |
 | Guest map changes | Native two-peer `lobby_preview_accepts_late_uploads_and_forgets_rejections_on_room_change`, `lobby_preview_releases_terrain_and_title_when_leaving` | Same title, new layout, local document identifiers sent as pending map hashes, delayed bytes, two invalid maps over 120 polls, valid reselect, direct room switch, texture and title disposal. |
 | Protected save badge | Profile warning tests and `--profile` | A newer container prompts a reload from the title. A denied read still shows the backup reminder. A late successful write cannot clear a more recent encoding failure. |
 | Phone rune labels | Client `every_touch_rune_name_and_weight_fits_at_the_minimum_safe_width` | Shapes the current card names and price captions with Pixelify Sans through Bevy. Checks both axes at 800×360 with 44-pixel left and right insets. |
@@ -236,3 +240,26 @@ Open a spare custom book in [Spellcraft](https://artificers.fly.dev/) and paste 
 | 7 | [Line with Dig](https://artificers.fly.dev/#spell=1.line.dig) | 6 | Cut the slab. Buy Range, then Size, to compare reach with thickness. |
 
 Run `node scripts/ui-walk.mjs tests/ui/real/examples/spellbench.json` against a local browser build. The 35-step desktop check imports into a spare Codex, checks all seven prices, casts every spell in practice and reopens the saved book. The full desktop rune walk at 1280×720 also placed and removed all 34 cards and tried both casts in all 20 lessons. Both runs reported zero layout findings and zero console errors.
+
+### SIM 30 mobile Quick Duel
+
+The original touch helper waited for a fresh view with the finger down. On the SIM 29 release at 844×390, Ready opened its long-press tooltip and stayed unselected. In a separate check with fourfold CPU slowdown, the old Start gesture opened its tooltip and stayed in the lobby. The revised gesture entered the match on the same build. The walker queues touch start and release in order before synchronizing. Drag, hold, pinch and the game's 350 ms inspection threshold are unchanged.
+
+Run these from the full flake with a local browser build.
+
+* `node --test scripts/test-walk-input.mjs` checks delayed input acknowledgements, map readiness, remeasurement, an already-ready player, a lost tap and a fast bot reply after Pass. The full CI script runs these tests.
+* `node scripts/ui-walk.mjs --mobile-input gameplay --size 844x390` starts the real-time input checks directly. The first duel exercises movement, controls and casting. The second starts with a fresh room and verifies two-tap Pass. Trial Lab then exercises spell slots and Swift. Omit `gameplay` to include the portrait gate, keyboard, menus and editor gestures.
+* The SIM 30 release passed the gameplay sequence at 800×360 with `--safe-area 0,44,16,44` and at 844×390 with Chromium CPU throttled fourfold during each lobby transition. The desktop `--trial-casts` check also passed at 1280×720. Each used a local copy of the deployed bundle with a temporary profile and reported zero layout or console errors. These are browser emulations. Hardware timing remains unmeasured.
+
+### Live Trial and mobile controls
+
+Run these against a browser build in the full flake. The first two commands exercise the scripted countdown, a four-player local game through Sudden Death and a duel with Sudden Death off. A timer reading in the model can pass even when nothing is drawn. The browser checks the measured rectangle between the banner and lives and saves a frame for each explicit timer check.
+
+```sh
+node scripts/ui-walk.mjs --suites-only tests/ui/suite_l_live_trial.json tests/ui/real/suite_f_live_trial.json tests/ui/real/suite_l_live_clock_off.json --shots tests/out/live-desktop
+node scripts/ui-walk.mjs --suites-only --mobile tests/ui/mobile/suite_l_phone_live.json tests/ui/real/suite_g_live_trial_phone.json tests/ui/real/suite_l_live_clock_off.json --size 800x360 --safe-area 0,44,16,44 --shots tests/out/live-phone
+node scripts/ui-walk.mjs --feedback --mobile --size 800x360 --safe-area 0,44,16,44
+node scripts/ui-walk.mjs --mobile --size 800x360 --safe-area 0,44,16,44
+```
+
+The Feedback check uses a loopback fixture. It opens and discards a note in each editor and the map picker, checks the same control after dismissal and verifies the request count. The full mobile walk also uses the party follow action, Eraser, Test Physics, Reset and Resize. Layout findings fail the walk even when a button's center still works.

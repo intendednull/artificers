@@ -54,9 +54,10 @@ else
   step "wasm-bindgen pin (tech §6)"
   scripts/check-wasm-bindgen.sh
 
-  step "browser storage, phone keyboard and audio cache"
+  step "browser storage, phone input, walker controls and audio cache"
   node scripts/test-party-storage.mjs
   node scripts/test-shell-kb.mjs
+  node --test scripts/test-walk-input.mjs
   node scripts/test-audio-cache.mjs
 
   step "clippy -D warnings (workspace, native client included)"

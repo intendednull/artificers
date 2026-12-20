@@ -142,7 +142,8 @@
   {
    "expect": {
     "node": "hud.round.counter",
-    "value": "4 lives"
+    "value": "4 lives",
+    "absent": ["btn.hud.touch.pass"]
    }
   },
   {

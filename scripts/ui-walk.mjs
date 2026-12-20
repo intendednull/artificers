@@ -6,11 +6,13 @@
 //
 //   scripts/ui-walk.mjs                                  all suites, 1280x720
 //   scripts/ui-walk.mjs --size 1920x1080 tests/ui/suite_a_title_settings.json
+//   scripts/ui-walk.mjs --suites-only --mobile tests/ui/mobile/suite_l_phone_live.json  selected JSON walks without supplemental checks
 //   scripts/ui-walk.mjs --shots tests/out/ui             screenshot every new screen/modal/error state
 //   scripts/ui-walk.mjs --feedback [--mobile]          private note, discarded draft and simulated failure + retry (loopback only)
 //   scripts/ui-walk.mjs --hub [--mobile]                walk the local Lab and enter live Practice from a fresh launch
 //   scripts/ui-walk.mjs --welcome [--mobile]            first visit, saved name, invitation and temporary guest
 //   scripts/ui-walk.mjs --profile [--mobile]               local save, multi-tab merge, real backup and denied storage
+//   scripts/ui-walk.mjs --mobile-input [gameplay]          phone DOM and gestures, or just the two duels, Pass and Trial Lab
 //   scripts/ui-walk.mjs --trial-casts                     desktop Trial Lab gestures, bindings, editing and bot isolation
 //   scripts/ui-walk.mjs --runes [focused] [--mobile]       emitter, tuning and shape workflow, plus the full palette unless focused
 //   scripts/ui-walk.mjs --runes PART [--mobile]            just rail, cascade, elements, split, timing, lessons or library
@@ -46,6 +48,7 @@ import { readFile, mkdtemp, writeFile, readdir, mkdir } from 'node:fs/promises';
 import { join, extname, dirname, basename } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { checkPassCasts, readyAndStart, tapTouch } from './walk-input.mjs';
 import { acceptWelcome, assertNoWelcome, mergeWelcomeCoverage, runWelcomeWalk } from './welcome-e2e.mjs';
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -55,17 +58,22 @@ const files = [];
 for (let i = 0; i < argv.length; i++) {
   if (argv[i].startsWith('--')) {
     const k = argv[i].slice(2);
-    const flag = ['hub', 'welcome', 'shared-lab', 'long', 'live'].includes(k);
+    const flag = ['hub', 'welcome', 'shared-lab', 'long', 'live', 'mobile', 'suites-only'].includes(k);
     const v = !flag && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : '1';
     opt[k] = v;
   } else files.push(argv[i]);
 }
-const [W, H] = (opt.size ?? (opt.mobile ? '844x390' : '1280x720')).split('x').map(Number);
+const suitesOnly = !!opt['suites-only'];
+if (suitesOnly && !files.length) throw Error('--suites-only requires at least one JSON walk');
+const mobileInput = opt['mobile-input'];
+if (mobileInput && !['1', 'gameplay'].includes(mobileInput))
+  throw Error('Use --mobile-input with no argument or with gameplay');
+const mobile = !!opt.mobile || !!mobileInput;
+const [W, H] = (opt.size ?? (mobile ? '844x390' : '1280x720')).split('x').map(Number);
 const shotDir = opt.shots ?? null;
 const STEP_TIMEOUT = Number(opt['step-timeout'] ?? 20) * 1000;
 const FRAME_MS = 16;
 const WAIT_TIMEOUT_MS = 5000;
-const mobile = !!opt.mobile;
 const runePart = ['1', 'focused'].includes(opt.runes ?? '1') ? null : opt.runes;
 if (runePart && !['rail','cascade','elements','split','timing','lessons','library'].includes(runePart))
   throw Error('Unknown --runes section ' + runePart);
@@ -101,7 +109,7 @@ const testingLinks = !!opt['spell-links'];
 const testingMaps = !!opt['map-slots'];
 const trialCasts = !!opt['trial-casts'];
 if (trialCasts && mobile) throw Error('--trial-casts uses desktop input');
-const localChecks = [trialCasts, opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
+const localChecks = [mobileInput, trialCasts, opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
 const checkWelcome = !!opt.welcome || (!files.length && !relay && !p2p && !localChecks.length && !opt.probe);
 if (testingMaps && mobile) throw Error('Map slots currently require desktop');
 if (localChecks.length) {
@@ -384,10 +392,7 @@ async function releaseStaleTouches(snap) {
 }
 async function touchTap(p) {
   const pt = { id: nextTouchId++, x: p.x, y: p.y };
-  await touchDispatch('touchStart', [pt]);
-  await synced();
-  await touchDispatch('touchEnd', [pt]);
-  await synced();
+  await tapTouch(pt, touchDispatch, synced);
 }
 async function touchPath(points) {
   const id = nextTouchId++;
@@ -422,6 +427,31 @@ async function click(p) {
   if (mobile) return touchTap(p);
   return mouseClick(p);
 }
+// Real-clock walks poll state, never advancing the model clock by hand.
+async function waitLive(pred, msg, timeoutMs = 45000) {
+  const start = Date.now();
+  let snap;
+  do {
+    snap = await ui('snapshot');
+    if (pred(snap)) return snap;
+    await sleep(32);
+  } while (Date.now() - start < timeoutMs);
+  const {nodes, active_screen} = snap;
+  const tip = (await ui('view')).tooltip?.split(':')[0];
+  const state = {
+    screen: active_screen, ready: nodes['btn.lobby.toggle_ready']?.selected,
+    start: nodes['btn.lobby.start_match']?.enabled, phase: nodes['hud.phase']?.value,
+    pass: nodes['btn.hud.touch.pass']?.enabled, tooltip: tip,
+  };
+  throw new Error('timed out waiting for ' + msg + ' ' + JSON.stringify(state));
+}
+
+async function startQuickDuel(label) {
+  await click(center((await node('station.hub.simulator')).bounds));
+  await click(center((await node('btn.title.quick_duel')).bounds));
+  await readyAndStart(waitLive, bounds => click(center(bounds)), label);
+}
+
 async function path(points) {
   if (mobile) return touchPath(points);
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: points[0].x, y: points[0].y });
@@ -542,13 +572,17 @@ async function runStep(step) {
   if (step.wait) {
     const w = step.wait;
     const timeout = w.timeout_ms ?? WAIT_TIMEOUT_MS;
-    for (let waited = 0; ; waited += FRAME_MS) {
+    // A result panel stays open until the next input. Batch bridge calls
+    // in long matches. Core::cmd still steps every 16 ms in order.
+    const longMatch = timeout >= 60_000 && w.until?.modals?.at(-1) === 'modal.post_match';
+    const stride = longMatch ? 30 * FRAME_MS : FRAME_MS;
+    for (let waited = 0; ; waited += stride) {
       const settledOk = !w.settled || (await ui('settled'));
       const until = w.until ? await ui('check', w.until) : { ok: true };
       // Let the view lay out what the advanced clock changed before the next step reads bounds.
       if (settledOk && until.ok) return waited > 0 ? synced() : undefined;
       if (waited >= timeout) throw new Error(`wait timed out after ${timeout} ms: ${until.error ?? 'not settled'}`);
-      await ui('cmd', { advance: FRAME_MS });
+      await ui('cmd', { advance: Math.min(stride, timeout - waited) });
     }
   }
   if (!step.do) return; // note only
@@ -690,9 +724,15 @@ async function runStep(step) {
       }
       return synced();
     }
-    case 'tick':
-      await ui('cmd', { advance: step.ms });
+    case 'tick': {
+      // Keep a 90-second Live Trial advance within the per-command timeout
+      // on slow renderers. Split only at exact model frame boundaries.
+      const batch = 250 * FRAME_MS;
+      for (let left = step.ms; left > 0; left -= batch) {
+        await ui('cmd', { advance: Math.min(left, batch) });
+      }
       return synced();
+    }
     case 'reload':
       await ui('cmd', { reload: true });
       return synced();
@@ -734,18 +774,49 @@ function inspectLayout(snap, width, height, insets, issues) {
     }
 }
 
-// --- Screenshots, one per distinct screen / modal / visible-error state.
+// Live Trial and practice share a sim phase. A model-only timer can pass
+// the value checks without ever appearing in the rendered top row.
+function checkLiveHud(snap) {
+  const [banner, timer, lives] = ['hud.banner.turn', 'hud.timer.turn', 'hud.round.counter']
+    .map(id => snap.nodes[id]?.bounds);
+  const { left, top, right, bottom } = reportedSafeArea;
+  if (!banner || !timer || !lives || timer.w <= 0 || timer.h <= 0 ||
+      timer.x < left - 1 || timer.x + timer.w > W - right + 1 ||
+      timer.y < top - 1 || timer.y + timer.h > H - bottom + 1 ||
+      timer.x < banner.x + banner.w - 1 || timer.x + timer.w > lives.x + 1 ||
+      timer.y >= lives.y + lives.h || timer.y + timer.h <= lives.y) {
+    throw Error('Live Trial clock missing or clipped ' + JSON.stringify({banner, timer, lives}));
+  }
+  // Include the inspect cards and selected cast description. A seconds
+  // countdown on the dock alone can hide a tooltip still quoting turns.
+  const ids = Array.from({ length: 7 }, (_, i) => 'btn.hud.spell.' + i);
+  for (const id of [...ids, 'btn.hud.utility']) {
+    const tip = snap.nodes[id]?.tooltip;
+    const labels = [tip?.summary, ...(tip?.chips ?? [])].join(' ');
+    if (!/\bCooldown \d+(?:\.\d+)?s\b/.test(labels) || /\b\d+[ -]turns?\b/.test(labels))
+      throw Error(id + ' lacks a live cooldown in seconds');
+  }
+}
+
+function checkPracticeHud(snap) {
+  checkLayout(snap);
+  if (snap.nodes['hud.timer.turn']?.bounds) throw Error('Practice unexpectedly shows a clock');
+  if (!snap.nodes['toggle.sandbox.no_cooldowns']?.selected)
+    throw Error('Trial Lab no-cooldowns toggle did not default to on');
+}
+
+// --- Screenshots, one per distinct screen, modal, visible error or explicit clock check.
 const shotKeys = new Set();
-async function maybeShot(snap, suiteTag, i) {
+async function maybeShot(snap, suiteTag, i, clock = false) {
   checkLayout(snap);
   if (!shotDir) return;
   const errs = Object.keys(snap.nodes).filter((k) => k.startsWith('err.')).sort();
   const top = snap.open_modals.at(-1) ?? snap.active_screen;
   const tabs = Object.entries(snap.nodes).filter(([k, n]) => n.role === 'Tab' && n.selected && /^tab\.(settings|wardrobe|anvil)\./.test(k)).map(([k]) => k.split('.').pop());
-  const key = `${top}|${errs.join(',')}|${tabs.join(',')}`;
+  const key = clock ? `${suiteTag}-timer-${i}` : `${top}|${errs.join(',')}|${tabs.join(',')}`;
   if (shotKeys.has(key)) return;
   shotKeys.add(key);
-  const name = `${top}${tabs.length ? '@' + tabs.join('+') : ''}${errs.length ? '--' + errs.join('+') : ''}`.replace(/[^a-z0-9_.+-]/gi, '_').slice(0, 150);
+  const name = (clock ? key : `${top}${tabs.length ? '@' + tabs.join('+') : ''}${errs.length ? '--' + errs.join('+') : ''}`).replace(/[^a-z0-9_.+-]/gi, '_').slice(0, 150);
   const { data } = await send('Page.captureScreenshot', { format: 'png' });
   await mkdir(join(shotDir, `${W}x${H}`), { recursive: true });
   await writeFile(join(shotDir, `${W}x${H}`, `${name}.png`), Buffer.from(data, 'base64'));
@@ -987,8 +1058,10 @@ for (const f of files) {
     try {
       await runStep(suite.steps[i]);
       const snap = await ui('snapshot');
+      const clock = suite.steps[i].expect?.node === 'hud.timer.turn';
+      if (clock) checkLiveHud(snap);
       if (mobile) await releaseStaleTouches(snap);
-      await maybeShot(snap, tag, i);
+      await maybeShot(snap, tag, i, clock);
       await sampleAudio(snap, real);
     } catch (e) {
       failure = { step: i, msg: e.message, def: suite.steps[i] };
@@ -1007,6 +1080,7 @@ for (const f of files) {
   } else console.log(`pass ${suite.name} (${suite.steps.length} steps, ${secs}s)`);
   results.push({ suite: tag, pass: !failure, failure });
 }
+if (suitesOnly) await finishWalk();
 const checkAudioPolish =
   files.some((f) => ['suite_a_title_settings.json', 'suite_f_real_match.json', 'suite_g_phone_play.json'].includes(basename(f)));
 if (checkAudioPolish) {
@@ -1109,20 +1183,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_a_title_settings.json') 
     await mouseClick(center((await node('btn.settings.close')).bounds));
 
     // 3. Start a real Quick Duel, verify HUD shows [V] on Swift, press KeyV, and confirm Swift cast!
-    const waitLive = async (pred, msg, timeoutMs = 45000) => {
-      const start = Date.now();
-      while (Date.now() - start < timeoutMs) {
-        const snap = await ui('snapshot');
-        if (pred(snap)) return snap;
-        await sleep(32);
-      }
-      throw new Error(`timed out waiting for ${msg}`);
-    };
-    await mouseClick(center((await node('station.hub.simulator')).bounds));
-    await mouseClick(center((await node('btn.title.quick_duel')).bounds));
-    await waitLive((s) => s.active_screen === 'screen.lobby_room' && !!s.nodes['btn.lobby.toggle_ready']?.bounds, 'Quick Duel lobby', 10000);
-    await mouseClick(center((await node('btn.lobby.toggle_ready')).bounds));
-    await mouseClick(center((await node('btn.lobby.start_match')).bounds));
+    await startQuickDuel('Quick Duel');
     const turnSnap = await waitLive(
       (s) => s.active_screen === 'screen.match_hud' && s.nodes['hud.phase']?.value === 'action' && s.nodes['hud.banner.turn']?.value === 'Your Turn',
       'live Quick Duel Your Turn action phase',
@@ -1877,7 +1938,7 @@ async function walkRuneLibrary() {
   return ids.length;
 }
 
-if (opt.runes || (!relay && !opt.replay && !opt.profile && !testingLinks && (mobile || files.some((f) => basename(f) === 'suite_c_spellforge.json')))) {
+if (opt.runes || (!mobileInput && !relay && !opt.replay && !opt.profile && !testingLinks && (mobile || files.some((f) => basename(f) === 'suite_c_spellforge.json')))) {
   const t0 = Date.now();
   let wheelFailure = null;
   let count = 0;
@@ -1917,15 +1978,6 @@ if (trialCasts || (!mobile && files.some((f) => basename(f) === 'suite_f_real_ma
     await ui('cmd', { manual_clock: false });
     await synced();
 
-    const waitLive = async (pred, msg, timeoutMs = 45000) => {
-      const start = Date.now();
-      while (Date.now() - start < timeoutMs) {
-        const snap = await ui('snapshot');
-        if (pred(snap)) return snap;
-        await sleep(32);
-      }
-      throw new Error(`timed out waiting for ${msg}`);
-    };
     const waitGame = async (pred, msg, timeoutMs = 15000) => {
       const start = Date.now();
       while (Date.now() - start < timeoutMs) {
@@ -2018,10 +2070,7 @@ if (trialCasts || (!mobile && files.some((f) => basename(f) === 'suite_f_real_ma
       'Trial Lab sandbox HUD',
       10000,
     );
-    checkLayout(labSnap);
-    if (!labSnap.nodes['toggle.sandbox.no_cooldowns']?.selected) {
-      throw new Error('Trial Lab toggle.sandbox.no_cooldowns did not default to selected=true');
-    }
+    checkPracticeHud(labSnap);
     const labRosterLabel = labSnap.nodes['hud.artificer.0.hp']?.label;
     if (labRosterLabel !== 'Artificer (You)') {
       throw new Error(`Trial Lab hud.artificer.0.hp expected "Artificer (You)", got ${JSON.stringify(labRosterLabel)}`);
@@ -2210,11 +2259,7 @@ if (trialCasts || (!mobile && files.some((f) => basename(f) === 'suite_f_real_ma
 
     // 3. Quick Duel opponent wand isolation: on Easy Bot's turn, sweeping mouse left <-> right
     //    must NEVER cause the bot's wand/facing to be locally controlled or track the cursor.
-    await mouseClick(center((await node('station.hub.simulator')).bounds));
-    await mouseClick(center((await node('btn.title.quick_duel')).bounds));
-    await waitLive((s) => s.active_screen === 'screen.lobby_room' && !!s.nodes['btn.lobby.toggle_ready']?.bounds, 'Quick Duel lobby', 10000);
-    await mouseClick(center((await node('btn.lobby.toggle_ready')).bounds));
-    await mouseClick(center((await node('btn.lobby.start_match')).bounds));
+    await startQuickDuel('Quick Duel');
     const duelSnap = await waitLive(
       (s) => s.active_screen === 'screen.match_hud' && s.nodes['hud.phase']?.value === 'action',
       'Quick Duel action phase',
@@ -2426,8 +2471,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_d_world_canvas.json')) {
 if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
   const t0 = Date.now();
   let mobFailure = null;
-  try {
-    await releaseAllTouches();
+  async function checkMobileDom() {
     // 1. Portrait gate (#artificers-portrait-gate): CSS-only overlay, never tears down WebGL/WASM.
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     await sleep(120);
@@ -2704,7 +2748,11 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     if (await evaluate(`document.getElementById('artificers-kb-bar')?.dataset.open === '1'`)) {
       throw new Error('#artificers-kb-bar did not close on Done after 220-char burst');
     }
+  }
 
+  try {
+    await releaseAllTouches();
+    if (mobileInput !== 'gameplay') await checkMobileDom();
     // 3. Real multi-touch gameplay on the live lockstep sim (Quick Duel vs Easy Bot):
     //    default floating virtual joystick (diagonal move + hover simultaneously), clean release,
     //    Settings toggle Joystick <-> Buttons (+ localStorage persistence & classic hold pad),
@@ -2712,20 +2760,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     await ui('cmd', { reset: { relay_down: false, real: true, layout: 'compact_touch' } });
     await ui('cmd', { manual_clock: false });
     await synced();
-    await touchTap(center((await node('station.hub.simulator')).bounds));
-    await touchTap(center((await node('btn.title.quick_duel')).bounds));
-    const waitLive = async (pred, msg, timeoutMs = 45000) => {
-      const start = Date.now();
-      while (Date.now() - start < timeoutMs) {
-        const snap = await ui('snapshot');
-        if (pred(snap)) return snap;
-        await sleep(32);
-      }
-      throw new Error(`timed out waiting for ${msg}`);
-    };
-    await waitLive((s) => s.active_screen === 'screen.lobby_room' && !!s.nodes['btn.lobby.toggle_ready']?.bounds, 'Quick Duel lobby', 10000);
-    await touchTap(center((await node('btn.lobby.toggle_ready')).bounds));
-    await touchTap(center((await node('btn.lobby.start_match')).bounds));
+    await startQuickDuel('Quick Duel (gestures)');
     await waitLive(
       (s) => s.active_screen === 'screen.match_hud' && s.nodes['hud.phase']?.value === 'action' && s.nodes['hud.banner.turn']?.value === 'Your Turn',
       'live Quick Duel Your Turn action phase',
@@ -2898,17 +2933,16 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     await ui('cmd', { reset: { relay_down: false, real: true, layout: 'compact_touch' } });
     await ui('cmd', { manual_clock: false });
     await synced();
-    await touchTap(center((await node('station.hub.simulator')).bounds));
-    await touchTap(center((await node('btn.title.quick_duel')).bounds));
-    await waitLive((s) => s.active_screen === 'screen.lobby_room' && !!s.nodes['btn.lobby.toggle_ready']?.bounds, 'Quick Duel lobby (Pass check)', 10000);
-    await touchTap(center((await node('btn.lobby.toggle_ready')).bounds));
-    await touchTap(center((await node('btn.lobby.start_match')).bounds));
+    await startQuickDuel('Quick Duel (Pass)');
     const passReadySnap = await waitLive(
-      (s) => s.active_screen === 'screen.match_hud' && s.nodes['hud.phase']?.value === 'action' && s.nodes['hud.banner.turn']?.value === 'Your Turn',
+      (s) => s.active_screen === 'screen.match_hud' && s.nodes['hud.phase']?.value === 'action'
+        && s.nodes['hud.banner.turn']?.value === 'Your Turn' && s.nodes['btn.hud.touch.pass']?.enabled
+        && s.nodes['btn.hud.touch.pass'].bounds && s.nodes['hud.aim.angle']?.value != null,
       'live Quick Duel Your Turn for Pass check',
     );
-    const angleBeforePass = passReadySnap.nodes['hud.aim.angle']?.value;
-    await touchTap(center((await node('btn.hud.touch.pass')).bounds));
+    const angleBeforePass = passReadySnap.nodes['hud.aim.angle'].value;
+    const beforePass = await evaluate('window.__artificers_game.state()');
+    await touchTap(center(passReadySnap.nodes['btn.hud.touch.pass'].bounds));
     const passArmedSnap = await ui('snapshot');
     if (!passArmedSnap.nodes['btn.hud.touch.pass']?.selected || !passArmedSnap.nodes['btn.hud.touch.pass']?.label.includes('Pass?')) {
       throw new Error(`first Pass tap did not arm Pass? (${JSON.stringify(passArmedSnap.nodes['btn.hud.touch.pass'])})`);
@@ -2916,8 +2950,13 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     if (passArmedSnap.nodes['hud.aim.angle']?.value !== angleBeforePass) {
       throw new Error(`tapping Pass leaked touch to canvas aim (${angleBeforePass} -> ${passArmedSnap.nodes['hud.aim.angle']?.value})`);
     }
-    await touchTap(center((await node('btn.hud.touch.pass')).bounds));
-    await waitLive((s) => s.nodes['hud.phase']?.value !== 'action', 'second Pass tap ending turn', 5000);
+    await touchTap(center(passArmedSnap.nodes['btn.hud.touch.pass'].bounds));
+    await waitLive(s => s.active_screen === 'screen.match_hud' &&
+      (['turn_resolve', 'turn_intro'].includes(s.nodes['hud.phase']?.value) ||
+        (s.nodes['hud.phase']?.value === 'action' && s.nodes['btn.hud.touch.pass']?.enabled === false)),
+      'second Pass tap ending turn', 5000);
+    const afterPass = await evaluate('window.__artificers_game.state()');
+    checkPassCasts(beforePass, afterPass);
 
     // 5. Mobile Trial Lab real-time slingshot & Swift cast check.
     await ui('cmd', { reset: { relay_down: false, real: true, layout: 'compact_touch' } });
@@ -2930,10 +2969,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
       'mobile Trial Lab sandbox HUD',
       10000,
     );
-    checkLayout(mobLabSnap);
-    if (!mobLabSnap.nodes['toggle.sandbox.no_cooldowns']?.selected) {
-      throw new Error('mobile Trial Lab toggle.sandbox.no_cooldowns did not default ON');
-    }
+    checkPracticeHud(mobLabSnap);
     const waitMobAlive = async (label) => {
       const t = Date.now();
       while (Date.now() - t < 4000) {
@@ -2986,13 +3022,19 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     await ui('cmd', { manual_clock: true });
   } catch (e) {
     mobFailure = e.message;
+    if (shotDir) {
+      const { data } = await send('Page.captureScreenshot', { format: 'png' });
+      await mkdir(shotDir, { recursive: true });
+      await writeFile(join(shotDir, 'FAIL-mobile-input.png'), Buffer.from(data, 'base64'));
+    }
   }
   const secs = ((Date.now() - t0) / 1000).toFixed(1);
   if (mobFailure) {
     failed++;
     console.log(`FAIL Mobile DOM & Multi-Touch Real Checks (${secs}s): ${mobFailure}`);
   } else {
-    console.log(`pass Mobile DOM & Multi-Touch Real Checks (portrait gate, #artificers-kb-bar, floating joystick diag move+hover, Settings Joystick<->Buttons, slingshot cancel/cast, 2-finger pinch, ${secs}s)`);
+    const parts = mobileInput === 'gameplay' ? '' : 'portrait gate, keyboard, ';
+    console.log(`pass Mobile DOM & Multi-Touch Real Checks (${parts}joystick, buttons, slingshot, pinch, two-tap Pass, Trial Lab, ${secs}s)`);
   }
   results.push({ suite: 'mobile_real_dom_touch', pass: !mobFailure, failure: mobFailure });
 }
@@ -3089,5 +3131,5 @@ async function finishWalk() {
   proc.kill();
   server.close();
   stopRelay();
-  process.exit(failed || consoleErrors.length ? 1 : 0);
+  process.exit(failed || layoutIssues.size || consoleErrors.length ? 1 : 0);
 }

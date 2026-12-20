@@ -53,29 +53,17 @@ export async function walk({ui,send,evaluate,mobile,sleep,click,press,center,syn
     assert(n?.enabled && n.bounds,'Missing feedback route '+id);
     return center(n.bounds);
   };
-  let nextFinger = 1;
-  const touchOrClick = async point => {
-    if (!mobile) return click(point);
-    // Avoid waiting for a layout round-trip while a finger is down; on busy
-    // mobile / software WebGL that can exceed the 350 ms tooltip long-press
-    // threshold and suppress the tap.
-    const pt = { id: nextFinger++, x: point.x, y: point.y };
-    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [pt] });
-    await evaluate('new Promise(done => requestAnimationFrame(() => done(true)))');
-    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [pt] });
-    await synced();
-  };
   const hit = async id => {
     // The header changes action at the same location. Leave time for a distinct tap.
     if (mobile || id === 'btn.feedback.open') await sleep(420);
     await synced();
-    await touchOrClick(await inspect(id));
+    await click(await inspect(id));
     await synced();
   };
   const tap = async selector=>{
     const point = await form('(()=>{const node=d.querySelector('+JSON.stringify(selector)+');node.scrollIntoView({block:"nearest"});const b=node.getBoundingClientRect(),p=f.getBoundingClientRect();return {x:p.x+b.x+b.width/2,y:p.y+b.y+b.height/2};})()');
     assert(point&&Number.isFinite(point.x)&&Number.isFinite(point.y),'Missing form control');
-    await touchOrClick(point);
+    await click(point);
     await sleep(90);
   };
   const capture = async label=>{
@@ -180,6 +168,35 @@ export async function walk({ui,send,evaluate,mobile,sleep,click,press,center,syn
   }else await hit('btn.hub.back');
   assert.equal((await lab()).active_screen,'screen.title');
   assert.deepEqual((await lab()).open_modals,[]);
+
+  // Check the real editor headers, including the map library's modal layer.
+  // Cancelling Feedback must return to the same tool and leave the draft alone.
+  const checkEditor = async (area, tool) => {
+    const before = await lab();
+    assert(before.nodes[tool]?.bounds, 'Missing editor control ' + tool);
+    await capture(tool);
+    await hit('btn.feedback.open');
+    await ready();
+    assert(await form('$("info").textContent.startsWith(' + JSON.stringify(area) + ')'), 'Wrong editor area');
+    await tap('#cancel');
+    await closed();
+    const after = await lab();
+    assert.deepEqual(after.open_modals, before.open_modals);
+    assert.equal(after.active_screen, before.active_screen);
+    assert.equal(after.nodes[tool].selected, before.nodes[tool].selected);
+    assert.equal(attempts, 2, 'Cancelling in an editor sent a note');
+  };
+  await hit('station.hub.customize');
+  if (mobile) await hit('btn.wardrobe.edit');
+  await checkEditor('Wardrobe', 'btn.wardrobe.eraser');
+  await hit('btn.wardrobe.cancel');
+  await hit('station.hub.worlds');
+  if (mobile) await hit('btn.canvas.edit');
+  await checkEditor('World Canvas', 'btn.canvas.test_physics');
+  await hit('btn.canvas.library');
+  await checkEditor('World Canvas', 'btn.canvas.resize');
+  await hit('btn.canvas.library.cancel');
+  await hit('btn.canvas.exit');
 
   // A report at the pause screen or results summary must restore that exact
   // panel. In particular, closing it must never click Forfeit or Rematch.

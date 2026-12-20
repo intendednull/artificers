@@ -139,7 +139,8 @@
   {
    "expect": {
     "node": "hud.round.counter",
-    "value": "4 lives"
+    "value": "4 lives",
+    "absent": ["btn.hud.touch.pass"]
    }
   },
   {
@@ -176,7 +177,17 @@
    }
   },
   {
-   "note": "Everyone keeps playing at once while the bots fight; the match ends with a winner."
+   "note": "The countdown becomes SD at 90 seconds on Gallows Bridges."
+  },
+  {
+   "do": "tick",
+   "ms": 91500
+  },
+  {
+   "expect": {
+    "node": "hud.timer.turn",
+    "value": "SD"
+   }
   },
   {
    "wait": {

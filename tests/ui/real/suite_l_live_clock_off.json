@@ -1,0 +1,24 @@
+{
+  "name": "Live Trial with Sudden Death disabled",
+  "description": "Use a real local Quick Duel on desktop or phone. The top bar keeps the infinity glyph between the banner and lives when the countdown is disabled.",
+  "steps": [
+    {"do": "click", "id": "station.hub.simulator"},
+    {"do": "click", "id": "btn.title.quick_duel"},
+    {"wait": {"settled": true}},
+    {"do": "select", "id": "select.lobby.play_style", "option": "Live Trial"},
+    {"wait": {"settled": true}},
+    {"do": "click", "id": "btn.lobby.toggle_rules"},
+    {"do": "select", "id": "select.lobby.sudden_death", "option": "Off"},
+    {"wait": {"settled": true}},
+    {"expect": {"node": "select.lobby.sudden_death", "value": "Off"}},
+    {"do": "click", "id": "btn.lobby.toggle_rules"},
+    {"do": "click", "id": "btn.lobby.toggle_ready"},
+    {"wait": {"until": {"node": "btn.lobby.start_match", "enabled": true}}},
+    {"do": "click", "id": "btn.lobby.start_match"},
+    {"wait": {"until": {"node": "hud.banner.turn", "value": "Live Trial"}}},
+    {"expect": {"node": "hud.round.counter", "value": "4 lives"}},
+    {"expect": {"node": "hud.timer.turn", "value": "∞"}},
+    {"do": "tick", "ms": 2000},
+    {"expect": {"node": "hud.timer.turn", "value": "∞"}}
+  ]
+}

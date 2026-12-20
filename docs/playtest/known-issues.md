@@ -4,9 +4,15 @@ Living document (AGENTS rule 13). QA briefings point playtesters here so known i
 re-reported, and so recently fixed items are re-verified by a *different* seat or archetype than the
 one that found them. (The "firewalled naive first-timer" archetype is deliberately **not** given this
 file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units update it.
-QA5 baseline from 2026-12-12. Refreshed 2026-12-20 (`SIM_VERSION = 29`, `PROTO_VERSION = 6`, 34 workshop cards, 5 starter books incl. `Zephyr`).
+QA5 baseline from 2026-12-12. Refreshed 2026-12-20 (`SIM_VERSION = 30`, `PROTO_VERSION = 6`, 34 workshop cards, 5 starter books incl. `Zephyr`).
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **Live Trial clock.** The model counted down while the renderer hid the timer in the shared continuous phase. Look between Live Trial and the lives count on desktop and phone. Expect a countdown, then `SD`, or `∞` when Sudden Death is off. Ordinary Practice stays untimed. The browser now checks the actual bounds. The phone also leaves the space above Swift free for aiming during Live Trial. Pass remains available in turn-based play.
+- **Live Trial cooldown labels.** A player could see a cooldown in seconds on the dock but in turns on the same spell’s inspect card. Check Ember Dart before firing, while it recharges and after recovery. Its Live Trial caption should show the reduction from 4s to 1.2s under SIM 30. The turn-based version keeps the unit in turns.
+- **Feedback over editor buttons.** On a phone, tapping Test Physics could open Feedback. The floating button also overlapped Reset, Eraser, Party, Resize and the party follow action. Check each with 44 px side insets. In Wardrobe, World Canvas and Maps, open and cancel Feedback, then check that the same tool or dialog is still active.
+- **Eight players in a six-seat Lab.** An early connection can finish replaying the map after a later connection. The simultaneous request test now lets all guests catch up before leaving Spellcraft together. A second test runs guests at 10, 30 and 60 Hz and checks six distinct owners, two waiting guests and matching simulation checkpoints across all eight players. Room admission rules are unchanged.
+- **Relay test map readiness.** A guest can be Ready before the lobby shows the map title. The native reconnect, reload and rematch tests now wait for the host to open the room and both clients to acknowledge the expected map. A missing map or mismatched title still fails the test.
+- **Ready and Start in mobile Quick Duel.** The browser walk could hold a tap across enough slow frames to open the 350 ms inspection tooltip. Ready then stayed unselected, or Start stayed in the lobby and the walk timed out waiting for the player's turn. Check both transitions after a previous slingshot cast. Each control gets a single tap. The first Pass tap must arm confirmation without changing aim and the second must end the turn without casting. `--mobile-input gameplay` repeats this sequence on the real game clock.
 - **Freehand input in the Trial Lab walk.** Ignis now has a Brush on shortcut 2. Holding still uses only the first dot of ink. The walker reads the actual spell's paint metadata, draws a bent stroke, and checks the ink gauge and single release. Use `--trial-casts` to repeat the seven casts, rebind and workshop edits in isolation.
 - **Feedback in replays.** The floating Feedback button could cover part of Cast Log at 1280×720. Check both a downloaded playable match and a historical summary. Feedback must be in the same row as Cast Log or Summary and Exit, with each target reachable.
 - **Phone screen cutouts in Spellcraft.** At 800×360 with 44 px side insets and a 16 px bottom inset, Save reached into the right margin and the terrain material picker had no tappable area. The rune walk checks the material and shape controls on one line, a visible Paint Icon button and a reachable Save. Repeat with a long Codex name and the largest supported insets.
@@ -117,9 +123,6 @@ QA5 baseline from 2026-12-12. Refreshed 2026-12-20 (`SIM_VERSION = 29`, `PROTO_V
   - Pick-anywhere respawn waits on operator approval of `Act::Respawn`.
   - P2P host input delay is not built.
   - Phone tick cost is unmeasured on a real device.
-- **Flake watch: `hub_session::tests::six_seats_full_guests_wait_for_vacancies_and_survive_reset_and_admin_exit`**
-  failed once in a parallel `cargo nextest run -p client` on 2026-12-20 under load. It passed 6 of 6 alone and in
-  the earlier full run. No Lab code changed. Re-run before treating a failure as a regression.
 
 - **RQA-3 (relay QA follow-up)** — Tracked from relay QA Wave 5 alongside RQA-1 and RQA-2 (fixed on `fix/relay-rqa-anvil-kit-docs`). Verify end-to-end against live relay once deployed.
 - **Gas cloud longevity (F3)** — Playtest observation that gas clouds persist longer than expected in some matches; tune after live post-Zephyr rounds.
