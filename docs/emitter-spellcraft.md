@@ -54,14 +54,25 @@ The workshop groups 40 choices into 33 cards. A material binding stays on its ca
 * **Thunderhead** uses a Weightless Ball → Pulse → Lobbed Ball + Electricity. The rising carrier releases arcing projectiles below it.
 * **Fuse Garden** uses Line + Transmute (Gunpowder) → Short Fuse → Gas + Element (Fire). Aim through rock to lay a powder fuse and ignite it. Open air provides no material to convert.
 
-### Ideas for a future pass
+### Approved for the next pass
 
-These are advisor proposals for discussion. The current names and controls stay in place until the operator approves changes.
+The operator approved these on 2026-12-20, together with these renames:
 
-* A trigger that senses nearby players could extend Proximity to a resting Ball, cloud, pool or tripwire stroke.
-* An expiry trigger could detonate a collapsing well or ignite a fading cloud.
-* A sticky Ball could attach to the first surface or player it hits and wait for a fuse.
-* A ray-count control could separate the number of copies from their spread. The present picker offers four patterns.
+* Airburst becomes **At Peak**.
+* The Fuse choices are **Short** and **Long**.
+* Homing Drift becomes **Seek**.
+* Phase Step becomes **Blink**.
+* Proximity becomes **When Near**.
+* The cooldown enhancement reads **Cooldown −1** per level.
+
+Create Terrain, Boomerang and all other names stay. Further renames go to the operator first.
+
+* **When Near** is a trigger that waits for a player near anything that persists: a resting Ball, a cloud, a pool or a Brush stroke used as a tripwire. It replaces the Ball-only Proximity modifier.
+* **On Expire** is a trigger that fires when a field or cloud ends, for example a collapsing well that detonates or a fading cloud that ignites.
+* **Sticky** attaches a Ball to the first surface or player it hits. It pairs naturally with Fuse.
+* **Split** replaces Fan. Each level adds a ray, from two to five, at full Power, priced by the existing per-ray surcharge. A shape choice keeps the rays in a Fan or spreads them around a Ring.
+* **Shed Echo is cut.** Pulse followed by a Ball covers it with more control.
+* **Fuse gains a Turns choice** beside Short and Long. The charge waits until the start of its caster's next turn, and each Duration level adds a turn, up to a cap. Use it to plant several charges, especially with Sticky, and set them off together. A waiting charge shows its remaining turns as pips, counts against the body cap and never stops a turn from finishing. The card keeps the name Fuse. At Peak stays a separate trigger for the top of the arc.
 
 ## Same modifier, different delivery
 
@@ -104,7 +115,7 @@ A Ball can hit a wall and release a Liquid jet there. Liquid uses the ordinary c
 
 Both Liquid and Gas work on exposed surfaces. Transmute converts touched cells into the chosen material. Shatter breaks susceptible solids into debris. When several such modifiers apply to one surface, Transmute takes precedence over Shatter, then Dig.
 
-Reactions that produce steam enter the same fluid field, with the same name and look, as Gas with Water. Newly produced Toxic Gas and Oil Vapor enter it as combustible vapor, the same as Gas with Oil. Players see one name and one look for each gas, whatever produced it. Ice can condense steam from either source into ordinary Water. Inert smoke and gas pixels authored into older maps still have their existing cellular behavior. This is the start of a shared vocabulary for changes of state. A complete reaction matrix remains future work.
+Reactions that produce steam enter the same fluid field, with the same name and look, as Gas with Water. Newly produced Toxic Gas and Oil Vapor enter it as combustible vapor, the same as Gas with Oil. Players see one name and one look for each gas, whatever produced it. Ice can condense steam from either source into ordinary Water. Inert smoke and gas pixels authored into older maps still have their existing cellular behavior. This is the start of a shared vocabulary for changes of state. [Element reactions across phases](element-reactions.md) defines the model that organizes every element by phase, with a small set of reaction verbs and a generated reaction map.
 
 ### Current defaults for playtesting
 
