@@ -11,6 +11,7 @@ impl Body {
         self.node.ball
             && self.node.sticky
             && (self.node.kind == DeliveryKind::Mine
+                || self.node.awaits_footprint()
                 || matches!(self.node.trigger, None | Some(TriggerKind::Timer { .. })))
     }
 

@@ -94,7 +94,10 @@ pub(super) fn is_split(key: &str) -> bool {
 /// Before another emitter the entire stack modifies that next emitter.
 fn bounce_joint(t: &Tables, rail: &[ModuleRef], owner: u8, i: usize) -> Option<usize> {
     let start = usize::from(owner) + 1;
-    rail.get(start..i)?.iter().position(|r| id(t, *r) == "on_bounce").map(|j| start + j)
+    rail.get(start..i)?
+        .iter()
+        .position(|r| id(t, *r) == "on_bounce")
+        .map(|j| start + j)
 }
 
 /// Active rays (including the original), Ring shape, and terminal rebound.
@@ -111,7 +114,9 @@ pub fn split_info(t: &Tables, rail: &[ModuleRef], index: usize) -> Option<(u8, b
     let mut rays = 1;
     let mut ring = id(t, rail[index]) == "split_ring";
     for (j, r) in rail.iter().enumerate().take(SPELL_MAX_MODULES) {
-        if active[j] && targets[j] == Some(owner) && is_split(id(t, *r))
+        if active[j]
+            && targets[j] == Some(owner)
+            && is_split(id(t, *r))
             && bounce_joint(t, rail, owner, j).is_some() == terminal
         {
             rays += 1;
@@ -163,9 +168,25 @@ pub(super) fn activity(
             .rev()
             .find(|(_, m)| id(t, **m) == "element")
             .and_then(|(_, m)| m.material);
+        // Instant release has already consumed the Ball at contact.
+        // A trailing rebound split without a payload is different: Sticky
+        // takes away its bounces, leaving a standalone adhesive charge.
+        let sticky = emitter == "ball"
+            && has("sticky")
+            && !owned().any(|(j, r)| {
+                matches!(id(t, *r), "on_impact" | "airburst" | "pulse")
+                    || id(t, *r) == "on_bounce"
+                        && rail[j + 1..].iter().any(|r| {
+                            t.modules
+                                .get(usize::from(r.module))
+                                .is_some_and(|m| matches!(m.kind, ModuleKind::Delivery(_)))
+                        })
+            });
         let grows = || {
             let prior = owned().filter(|(j, m)| *j < i && id(t, **m) == key).count() as u16;
-            crate::sim::enhancement_grows(t, rail[usize::from(owner)], key, prior, has)
+            crate::sim::enhancement_grows(t, rail[usize::from(owner)], key, prior, |k| {
+                if k == "sticky" { sticky } else { has(k) }
+            })
         };
         let replaces_paint = || {
             owned()
@@ -178,7 +199,9 @@ pub(super) fn activity(
             .map_or("", |m| m.name.as_str());
         let well = has("black_hole") || has("repulsion") || has("vortex_core");
         let field = well || has("volcano");
-        if (key == "on_expire" && emitter != "gas" || key == "when_near" && emitter == "line") && !field {
+        if (key == "on_expire" && emitter != "gas" || key == "when_near" && emitter == "line")
+            && !field
+        {
             // Dropping just the joint would fire its payload immediately.
             // Keep the entire unconnected branch editable and free instead.
             active[i..].fill(false);
@@ -187,10 +210,12 @@ pub(super) fn activity(
         if is_split(key) {
             let joint = bounce_joint(t, rail, owner, i);
             let first = joint.map_or(0, |j| j + 1);
-            let prior = owned().filter(|(j, m)| *j >= first && *j < i && is_split(id(t, **m))).count();
+            let prior = owned()
+                .filter(|(j, m)| *j >= first && *j < i && is_split(id(t, **m)))
+                .count();
             active[i] = prior < 4;
             if let Some(j) = joint
-                && (emitter != "ball" || !has("bounce") || has("sticky"))
+                && (emitter != "ball" || !has("bounce") || sticky)
             {
                 active[i] = false;
                 active[j] = false;
@@ -205,13 +230,15 @@ pub(super) fn activity(
             {
                 false
             }
-            "proximity" | "flight" | "bounce" | "homing_drift" | "boomerang" | "shed_echo" | "sticky"
+            "proximity" | "flight" | "bounce" | "homing_drift" | "boomerang" | "shed_echo"
+            | "sticky"
                 if emitter != "ball" =>
             {
                 false
             }
             "vapor" if emitter == "gas" && element.is_some() => false,
-            "dig" | "bounce" if emitter == "ball" && has("sticky") => false,
+            "sticky" if !sticky => false,
+            "dig" | "bounce" if sticky => false,
             "shatter" if has("transmute") => false,
             "dig" if emitter != "ball" && (has("transmute") || has("shatter")) => false,
             "create_terrain" if emitter == "brush" && (cut || !replaces_paint()) => false,
@@ -240,7 +267,10 @@ pub(super) fn activity(
                 false
             }
             "duration_up" => {
-                let limit = if emitter == "gas" || field || has("short_fuse") || has("timed_fuse")
+                let limit = if emitter == "gas"
+                    || field
+                    || has("short_fuse")
+                    || has("timed_fuse")
                     || owned().any(|(_, m)| family(id(t, *m)) == "vapor")
                 {
                     9

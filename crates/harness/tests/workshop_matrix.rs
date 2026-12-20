@@ -170,23 +170,27 @@ impl Fixture {
             } else if matches!(key, "when_near" | "on_expire") {
                 // A victim or the end of a field can be many turns away.
                 // The persistent_triggers suite drives both to completion.
-                assert!(launched >= 2 || sim.pending_triggers().next().is_some()
-                    || sim.body_adornments().any(|a| a.mine)
-                    || matches!(root.id.as_str(), "liquid" | "brush"),
-                    "{}: no persistent trigger or payload", why());
-            } else {
-            // A timed Line flashes immediately and spawns a separate marker.
-            // Neither of those spawn events is a triggered payload.
-            let marker = root.id == "line"
-                && matches!(
-                    t.modules[usize::from(rail[i].module)].kind,
-                    ModuleKind::Trigger(sim::tables::TriggerKind::Timer { .. })
+                assert!(
+                    launched >= 2
+                        || sim.pending_triggers().next().is_some()
+                        || sim.body_adornments().any(|a| a.mine)
+                        || matches!(root.id.as_str(), "liquid" | "brush"),
+                    "{}: no persistent trigger or payload",
+                    why()
                 );
-            assert!(
-                launched >= 2 + usize::from(marker),
-                "{}: no payload after {ticks} ticks",
-                why()
-            );
+            } else {
+                // A timed Line flashes immediately and spawns a separate marker.
+                // Neither of those spawn events is a triggered payload.
+                let marker = root.id == "line"
+                    && matches!(
+                        t.modules[usize::from(rail[i].module)].kind,
+                        ModuleKind::Trigger(sim::tables::TriggerKind::Timer { .. })
+                    );
+                assert!(
+                    launched >= 2 + usize::from(marker),
+                    "{}: no payload after {ticks} ticks",
+                    why()
+                );
             }
         }
         self.restores += restored;
@@ -364,8 +368,12 @@ fn every_binding_changes_the_cast_or_is_explained_and_free() {
                     "on_expire" => carrier == "gas",
                     _ => true,
                 };
-                assert_eq!(&sim::rune_activity(t, &linked)[1..3], &[expected; 2],
-                    "{}", fixture.describe(&linked));
+                assert_eq!(
+                    &sim::rune_activity(t, &linked)[1..3],
+                    &[expected; 2],
+                    "{}",
+                    fixture.describe(&linked)
+                );
                 if !expected {
                     assert_eq!(sim::fixture::same_cast(t, &linked, &[e]), Some(true));
                     assert_eq!(sim::spell_points(t, &linked), sim::spell_points(t, &[e]));

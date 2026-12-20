@@ -135,7 +135,11 @@ pub fn draw_tip(b: BodyAdornments, tables: &Tables, reduced: bool, rect: &mut Re
                     rect,
                     centre + p * f32::from(b.range),
                     1,
-                    if b.sensor_armed { [255, 119, 75, 228] } else { [237, 203, 137, 145] },
+                    if b.sensor_armed {
+                        [255, 119, 75, 228]
+                    } else {
+                        [237, 203, 137, 145]
+                    },
                 );
             }
         }
@@ -388,7 +392,11 @@ pub fn draw_tip(b: BodyAdornments, tables: &Tables, reduced: bool, rect: &mut Re
         });
         let edge = centre + axis * r;
         for i in -3i32..=3 {
-            let offset = if b.contact.is_some() { 0. } else { (i.abs() - 1) as f32 };
+            let offset = if b.contact.is_some() {
+                0.
+            } else {
+                (i.abs() - 1) as f32
+            };
             let p = edge + axis.perp() * i as f32 + axis * offset;
             dot(rect, p, 2, [245, 98, 147, 255]);
             if i.abs() == 3 {

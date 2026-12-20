@@ -2280,14 +2280,16 @@ fn spawn_forge_left_compact(
         .collect::<Vec<_>>();
     if !controls.is_empty() {
         rg.spawn(pocket::line()).with_children(|row| {
-            if let Some((_, id, n)) = items.iter().find(|(_, id, n)| {
-                id.as_str() == "select.craft.mat_param" && n.label == "Split"
-            }) {
+            if let Some((_, id, n)) = items
+                .iter()
+                .find(|(_, id, n)| id.as_str() == "select.craft.mat_param" && n.label == "Split")
+            {
                 row.spawn(Node {
                     width: Val::Px(94.),
                     flex_shrink: 0.,
                     ..default()
-                }).with_children(|picker| widget(picker, ctx, id, n, live));
+                })
+                .with_children(|picker| widget(picker, ctx, id, n, live));
             }
             for (_, id, n) in controls {
                 if id.as_str().starts_with("btn.craft.tune_") {

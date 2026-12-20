@@ -1227,7 +1227,11 @@ mod tests {
                 7,
             ),
             ("mine", "ball explosive range_up when_near line", 33),
-            ("sticky", "ball straight sticky duration_up duration_up timed_fuse line", 24),
+            (
+                "sticky",
+                "ball straight sticky duration_up duration_up timed_fuse line",
+                24,
+            ),
             ("water", "liquid:Water range_up size_up size_up", 16),
             ("gas", "gas", 15),
             ("acid-mist", "gas element:Acid", 15),
@@ -1316,9 +1320,18 @@ mod tests {
                 assert!(mirrored.iter().any(|tip| tip.planted && tip.range > 22));
             }
             if name == "sticky" {
-                assert!(mirrored.iter().any(|tip| tip.sticky && tip.contact.is_some()));
+                assert!(
+                    mirrored
+                        .iter()
+                        .any(|tip| tip.sticky && tip.contact.is_some())
+                );
                 assert!(tb.settle_until > SETTLE_TICKS + 600);
-                assert_eq!(sim.pending_fuses().next().map(|(_, left, total)| (left, total)), Some((666, 690)));
+                assert_eq!(
+                    sim.pending_fuses()
+                        .next()
+                        .map(|(_, left, total)| (left, total)),
+                    Some((666, 690))
+                );
                 assert!(pixels.chunks_exact(4).any(|px| px == [245, 98, 147, 255]));
             }
             if recipe.starts_with("gas") {

@@ -515,10 +515,7 @@ fn proximity_holds_its_payload_and_link_across_restore() {
     for y in 0..119 {
         init.level.cells[y * 160 + 88] = mat(&t, "Stone");
     }
-    init.seats[0].spellbook = recipe(
-        &t,
-        "ball element:Acid when_near gas element:ArcaneFlux",
-    );
+    init.seats[0].spellbook = recipe(&t, "ball element:Acid when_near gas element:ArcaneFlux");
     let mut s = Sim::new(t.clone(), &init).unwrap();
     let mut events = Vec::new();
     s.tick(
@@ -961,7 +958,13 @@ fn one_surface_prefers_transmute_then_shatter_then_dig_in_any_order() {
 fn fans_only_change_shape_and_count_with_no_hidden_damage_tier() {
     let t = tables();
     let spec = |r: &str| sim::opening_shot(&t, &recipe(&t, r).spells[0].0).unwrap();
-    for fan in ["split", "split split", "split split split", "split split split split", "split_ring split_ring split_ring split_ring"] {
+    for fan in [
+        "split",
+        "split split",
+        "split split split",
+        "split split split split",
+        "split_ring split_ring split_ring split_ring",
+    ] {
         for levels in [0, 1, 3, 6, 18, 30] {
             let r = format!("ball {}", "power_up ".repeat(levels));
             let stats = spec(&r).1;
@@ -984,7 +987,10 @@ fn fans_only_change_shape_and_count_with_no_hidden_damage_tier() {
         sim::book_points(&t, &single)
     );
     assert_eq!(spec("ball split split split split split_ring").2, 5);
-    assert_eq!(sim::split_info(&t, &replaced.spells[0].0, 1), Some((5, false, false)));
+    assert_eq!(
+        sim::split_info(&t, &replaced.spells[0].0, 1),
+        Some((5, false, false))
+    );
     assert!(!sim::rune_activity(&t, &replaced.spells[0].0)[5]);
 }
 
@@ -999,30 +1005,49 @@ fn split_levels_follow_their_carrier_and_charge_each_released_ray() {
             let direct = recipe(&t, &format!("ball straight {stack}on_impact gas"));
             let rail = &direct.spells[0].0;
             let active = sim::rune_activity(&t, rail);
-            assert_eq!(sim::split_info(&t, rail, 2), Some((rays, key == "split_ring", false)));
+            assert_eq!(
+                sim::split_info(&t, rail, 2),
+                Some((rays, key == "split_ring", false))
+            );
             assert_eq!(sim::spell_shot_counts(&t, rail)[0], rays);
             assert_eq!(active[levels + 1], levels <= 4);
             assert_eq!(sim::book_points(&t, &direct), 14 + 2 * paid as u16);
             let payload = recipe(&t, &format!("ball on_impact {stack}gas"));
             assert_eq!(sim::book_points(&t, &payload), 12 + paid as u16);
-            assert_eq!(sim::spell_shot_counts(&t, &payload.spells[0].0)[levels + 2], rays);
+            assert_eq!(
+                sim::spell_shot_counts(&t, &payload.spells[0].0)[levels + 2],
+                rays
+            );
 
             let rebound = recipe(&t, &format!("ball bounce split on_bounce {stack}"));
             let rail = &rebound.spells[0].0;
             assert_eq!(sim::split_info(&t, rail, 2), Some((2, false, false)));
-            assert_eq!(sim::split_info(&t, rail, 4), Some((rays, key == "split_ring", true)));
+            assert_eq!(
+                sim::split_info(&t, rail, 4),
+                Some((rays, key == "split_ring", true))
+            );
             assert_eq!(sim::spell_shot_counts(&t, rail)[0], 2);
             let s = cast(&rebound, false, shot());
             assert!(s.body_adornments().all(|b| b.split == rays));
         }
     }
     let mixed = recipe(&t, "ball split bounce split_ring");
-    assert_eq!(sim::split_info(&t, &mixed.spells[0].0, 1), Some((3, true, false)));
+    assert_eq!(
+        sim::split_info(&t, &mixed.spells[0].0, 1),
+        Some((3, true, false))
+    );
     let inactive = recipe(&t, "ball sticky bounce on_bounce split_ring split_ring");
-    assert_eq!(&sim::rune_activity(&t, &inactive.spells[0].0)[..6], &[true, true, false, false, false, false]);
+    assert_eq!(
+        &sim::rune_activity(&t, &inactive.spells[0].0)[..6],
+        &[true, true, false, false, false, false]
+    );
     assert_eq!(sim::book_points(&t, &inactive), 4);
     let simultaneous = recipe(&t, "ball split split ball on_impact gas");
-    assert_eq!(sim::book_points(&t, &simultaneous), 21, "an unrelated Split cannot multiply the next payload");
+    assert_eq!(
+        sim::book_points(&t, &simultaneous),
+        21,
+        "an unrelated Split cannot multiply the next payload"
+    );
 }
 
 #[test]
@@ -1034,20 +1059,37 @@ fn four_way_ring_starts_on_aim_and_the_live_rays_follow_preview() {
     init.level = Level::flat(320, 180);
     init.level.spawns = vec![(160, 96)];
     init.seats.truncate(1);
-    init.seats[0].spellbook = recipe(&t, "ball straight split_ring split_ring split_ring power_up");
+    init.seats[0].spellbook = recipe(
+        &t,
+        "ball straight split_ring split_ring split_ring power_up",
+    );
     let mut world = Sim::new(t, &init).unwrap();
     let origin = world.artificers()[0].pos;
     let mut preview = sim::ShotPreview::default();
-    world.preview_volley(sim::ArtificerId(0), 0, 0, 100, 3, &mut preview).unwrap();
+    world
+        .preview_volley(sim::ArtificerId(0), 0, 0, 100, 3, &mut preview)
+        .unwrap();
     assert_eq!(preview.extra_paths.len(), 3);
     assert!(preview.path[0].x > origin.x);
     let mut events = Vec::new();
-    world.tick(TickInput {act: Some(shot()), ..Default::default()}, &mut events);
+    world.tick(
+        TickInput {
+            act: Some(shot()),
+            ..Default::default()
+        },
+        &mut events,
+    );
     let bodies = world.bodies();
     assert_eq!(bodies.len(), 4);
-    let directions: Vec<_> = bodies.iter().map(|b| ((b.pos.x-origin.x).signum(), (b.pos.y-origin.y).signum())).collect();
-    assert_eq!(directions, [(1,0), (0,-1), (-1,0), (0,1)]);
-    for (body, path) in bodies.iter().zip(std::iter::once(&preview.path).chain(&preview.extra_paths)) {
+    let directions: Vec<_> = bodies
+        .iter()
+        .map(|b| ((b.pos.x - origin.x).signum(), (b.pos.y - origin.y).signum()))
+        .collect();
+    assert_eq!(directions, [(1, 0), (0, -1), (-1, 0), (0, 1)]);
+    for (body, path) in bodies
+        .iter()
+        .zip(std::iter::once(&preview.path).chain(&preview.extra_paths))
+    {
         assert_eq!(body.pos, path[0]);
     }
 }
@@ -1055,18 +1097,39 @@ fn four_way_ring_starts_on_aim_and_the_live_rays_follow_preview() {
 #[test]
 fn active_sensors_and_fuses_match_their_displayed_values() {
     let t = tables();
-    for emitter in ["ball", "liquid:Water", "gas", "brush:Stone", "line black_hole"] {
+    for emitter in [
+        "ball",
+        "liquid:Water",
+        "gas",
+        "brush:Stone",
+        "line black_hole",
+    ] {
         for n in [0, 1, 10, 32, 33] {
-            let b = recipe(&t, &format!("{emitter} {}when_near gas", "range_up ".repeat(n)));
-            assert_eq!(sim::near_radius(&t,&b.spells[0].0,0), Some(((22 * (100 + 20 * n)/100).min(160)) as u16));
+            let b = recipe(
+                &t,
+                &format!("{emitter} {}when_near gas", "range_up ".repeat(n)),
+            );
+            assert_eq!(
+                sim::near_radius(&t, &b.spells[0].0, 0),
+                Some(((22 * (100 + 20 * n) / 100).min(160)) as u16)
+            );
         }
     }
     for (timer, base) in [("short_fuse", 30), ("timed_fuse", 90)] {
         let plain = recipe(&t, &format!("ball {timer} line"));
         for n in 0..=10 {
-            let b = recipe(&t, &format!("ball {}{timer} line", "duration_up ".repeat(n)));
-            assert_eq!(sim::fuse_ticks(&t, &b.spells[0].0, 0), Some(base + 300 * n.min(9) as u16));
-            assert_eq!(sim::book_points(&t, &b), sim::book_points(&t, &plain) + 2*n.min(9) as u16);
+            let b = recipe(
+                &t,
+                &format!("ball {}{timer} line", "duration_up ".repeat(n)),
+            );
+            assert_eq!(
+                sim::fuse_ticks(&t, &b.spells[0].0, 0),
+                Some(base + 300 * n.min(9) as u16)
+            );
+            assert_eq!(
+                sim::book_points(&t, &b),
+                sim::book_points(&t, &plain) + 2 * n.min(9) as u16
+            );
         }
     }
 }

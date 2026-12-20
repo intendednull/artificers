@@ -176,7 +176,28 @@ impl Context<'_> {
                 "On Expire needs Gas, Gravity Well or Volcano. The following emissions wait for that effect.",
             );
         }
-        if matches!(key, "bounce" | "dig") && emitter == "ball" && has("sticky") {
+        if key == "sticky"
+            && (has("on_impact")
+                || has("airburst")
+                || has("pulse")
+                || has("on_bounce")
+                    && self.rail.iter().enumerate().any(|(j, r)| {
+                        j > owner
+                            && self
+                                .t
+                                .modules
+                                .get(usize::from(r.module))
+                                .is_some_and(|m| matches!(m.kind, ModuleKind::Delivery(_)))
+                    }))
+        {
+            return Some(
+                "This trigger releases the Ball before it can stick. Try Fuse or When Near.",
+            );
+        }
+        if matches!(key, "bounce" | "dig")
+            && emitter == "ball"
+            && self.active_level(owner, "sticky") > 0
+        {
             return Some(
                 "Sticky catches the Ball on first contact. Remove Sticky to bounce or drill.",
             );
@@ -478,9 +499,6 @@ impl Context<'_> {
             }
             ("ball", "sticky") => {
                 "Stick to the first surface or player. Hold for 0.3s by default. Add Fuse for a timed charge. Sticky overrides Dig and Bounce."
-            }
-            ("ball", "on_impact") if self.has(owner, "sticky") => {
-                "Release the next emission when the attached Ball detonates."
             }
             (_, "duration_up")
                 if self.has(owner, "short_fuse") || self.has(owner, "timed_fuse") =>
@@ -784,9 +802,6 @@ impl Context<'_> {
     pub fn timing(&self, owner: usize, key: &str) -> Option<&'static str> {
         let emitter = rail::id(self.t, self.rail.get(owner)?);
         match (emitter, key) {
-            ("ball", "on_impact") if self.has(owner, "sticky") => {
-                Some("When the stuck Ball detonates")
-            }
             (_, "on_expire") if self.field(owner) => Some("When the field ends"),
             ("gas", "on_expire") => Some("When the cloud ends"),
             ("line", "on_impact") => Some("At the Line tip"),

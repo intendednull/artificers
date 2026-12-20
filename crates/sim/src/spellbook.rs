@@ -137,7 +137,9 @@ pub fn spell_points(t: &Tables, rail: &[ModuleRef]) -> u16 {
                 }
             }
             ModuleKind::Modifier => {
-                let Some(owner) = targets.get(i).copied().flatten().map(usize::from) else { continue };
+                let Some(owner) = targets.get(i).copied().flatten().map(usize::from) else {
+                    continue;
+                };
                 if workshop::is_split(&m.id) {
                     fan[owner] = (fan[owner] + 1).min(5);
                     continue;

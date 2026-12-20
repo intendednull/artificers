@@ -40,24 +40,38 @@ pub fn upgrade_workshop_book(
             if modern {
                 // An earlier fixed fan could be shadowed. Do not resurrect it
                 // as extra levels when importing an old rail.
-                if matches!(m.id.as_str(), "twin_fork" | "triple_cast" | "cluster_nova" | "starburst_ring")
-                    && targets[i].is_none()
+                if matches!(
+                    m.id.as_str(),
+                    "twin_fork" | "triple_cast" | "cluster_nova" | "starburst_ring"
+                ) && targets[i].is_none()
                 {
                     continue;
                 }
-                let owns = |key: &str| targets[i].is_some() && original.iter().zip(targets).any(|(r, owner)| {
-                    owner == targets[i] && t.modules[usize::from(r.module)].id == key
-                });
+                let owns = |key: &str| {
+                    targets[i].is_some()
+                        && original.iter().zip(targets).any(|(r, owner)| {
+                            owner == targets[i] && t.modules[usize::from(r.module)].id == key
+                        })
+                };
                 if m.id == "proximity" {
                     if !owns("ball") || owns("on_impact") {
                         continue;
                     }
                     // Preserve ordinary mine recipes with a single surface
                     // payload. Do not guess how to join an existing chain.
-                    if original[i + 1..].iter().all(|v| matches!(
-                        t.modules[usize::from(v.module)].id.as_str(),
-                        "explosive" | "shatter" | "element" | "size_up" | "force_up" | "power_up" | "knockback_surge"
-                    )) && i + 1 < original.len() {
+                    if original[i + 1..].iter().all(|v| {
+                        matches!(
+                            t.modules[usize::from(v.module)].id.as_str(),
+                            "explosive"
+                                | "shatter"
+                                | "element"
+                                | "size_up"
+                                | "force_up"
+                                | "power_up"
+                                | "knockback_surge"
+                        )
+                    }) && i + 1 < original.len()
+                    {
                         append(t, &mut next, "when_near line", None)?;
                         continue;
                     }
@@ -67,9 +81,15 @@ pub fn upgrade_workshop_book(
                     append(t, &mut next, "when_near", None)?;
                     continue;
                 }
-                if m.id == "shed_echo" && original.iter().zip(targets).any(|(v, owner)| {
-                    owner == targets[i] && matches!(t.modules[usize::from(v.module)].kind, ModuleKind::Trigger(_))
-                }) {
+                if m.id == "shed_echo"
+                    && original.iter().zip(targets).any(|(v, owner)| {
+                        owner == targets[i]
+                            && matches!(
+                                t.modules[usize::from(v.module)].kind,
+                                ModuleKind::Trigger(_)
+                            )
+                    })
+                {
                     return Err(Unsupported);
                 }
             }
@@ -285,8 +305,14 @@ mod tests {
             ("gas miasma", "gas element:Oil"),
             ("ball twin_fork", "ball split"),
             ("ball cluster_nova triple_cast", "ball split split"),
-            ("ball starburst_ring", "ball split_ring split_ring split_ring split_ring"),
-            ("ball bounce on_bounce twin_fork", "ball bounce on_bounce split"),
+            (
+                "ball starburst_ring",
+                "ball split_ring split_ring split_ring split_ring",
+            ),
+            (
+                "ball bounce on_bounce twin_fork",
+                "ball bounce on_bounce split",
+            ),
             ("ball shed_echo", "ball pulse ball"),
             ("ball proximity shatter", "ball when_near line shatter"),
             ("ball proximity on_impact gas", "ball when_near gas"),

@@ -394,6 +394,8 @@ fn sticky_standalone_holds_briefly_and_on_impact_releases_immediately() {
             "ball sticky straight"
         };
         let mut sim = arena(spell, true, MatchMode::Sandbox, 300);
+        let recipe = content::starter::recipe(sim.tables(), 0, spell).unwrap();
+        assert_eq!(sim::rune_activity(sim.tables(), &recipe.0)[1], !immediate);
         let mut contact = None;
         let mut attached_ticks = 0;
         for tick in 1..=40 {

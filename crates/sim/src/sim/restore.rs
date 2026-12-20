@@ -557,7 +557,9 @@ fn validate_body(
         return Err(RestoreError::Malformed);
     }
     validate_node(tables, caps, &b.node)?;
-    if b.node.emitter && matches!(b.node.trigger, Some(TriggerKind::Timer { ticks }) if b.age >= ticks) {
+    if b.node.emitter
+        && matches!(b.node.trigger, Some(TriggerKind::Timer { ticks }) if b.age >= ticks)
+    {
         return Err(RestoreError::Malformed);
     }
 
@@ -590,7 +592,7 @@ fn validate_body(
 
     match b.mode {
         Mode::Fly | Mode::Marker => {}
-        Mode::Attached {host, dx, dy} => {
+        Mode::Attached { host, dx, dy } => {
             if !b.valid_attachment(&s.artificers, host, dx, dy) {
                 return Err(RestoreError::Malformed);
             }
@@ -688,7 +690,11 @@ fn validate_node(tables: &Tables, caps: &TableCaps, n: &Node) -> Result<(), Rest
     if let Some(trig) = n.trigger {
         let base = match trig {
             TriggerKind::Timer { ticks } => {
-                let extra = if n.emitter { super::spell::fuse_extension(n.duration) } else { 0 };
+                let extra = if n.emitter {
+                    super::spell::fuse_extension(n.duration)
+                } else {
+                    0
+                };
                 let Some(base @ 1..=600) = ticks.checked_sub(extra) else {
                     return Err(RestoreError::Malformed);
                 };
@@ -1020,10 +1026,15 @@ mod tests {
         let host = sim.state.artificers[1].centre();
         b.x = (host.x - 6) << 8;
         b.y = host.y << 8;
-        let restore = |host, dx, dy| round_trip_mutated(&tables, &sim, |s| {
-            s.state.bodies.push(Body { mode: Mode::Attached { host, dx, dy }, ..b });
-            s.state.next_body = 1;
-        });
+        let restore = |host, dx, dy| {
+            round_trip_mutated(&tables, &sim, |s| {
+                s.state.bodies.push(Body {
+                    mode: Mode::Attached { host, dx, dy },
+                    ..b
+                });
+                s.state.next_body = 1;
+            })
+        };
         assert!(restore(Some(1), -6, 0).is_ok());
         for (host, dx, dy) in [
             (Some(255), -6, 0),

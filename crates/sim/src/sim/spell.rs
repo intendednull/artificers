@@ -13,8 +13,8 @@
 
 mod growth;
 mod liquid;
-mod sticky;
 pub(super) mod persistent;
+mod sticky;
 pub(crate) use growth::enhancement_grows;
 use growth::*;
 
@@ -310,7 +310,7 @@ pub fn near_radius(t: &Tables, rail: &[ModuleRef], owner: usize) -> Option<u16> 
 /// Simulation ticks between launch and release of the chosen payload.
 pub fn fuse_ticks(t: &Tables, rail: &[ModuleRef], owner: usize) -> Option<u16> {
     match emitter_at(t, rail, owner)?.trigger? {
-        TriggerKind::Timer {ticks} => Some(ticks),
+        TriggerKind::Timer { ticks } => Some(ticks),
         _ => None,
     }
 }
@@ -568,11 +568,18 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
         let mref = &wand[i];
         let m = t.modules.get(usize::from(mref.module))?;
         if modern && matches!(m.id.as_str(), "split" | "split_ring") {
-            let terminal = targets[i] == last && last.is_some_and(|p| {
-                (usize::from(p)..i).any(|j| targets[j] == last
-                    && t.modules[usize::from(wand[j].module)].id == "on_bounce")
-            });
-            let prior = if terminal { split.map_or(1, |s| s.0) } else { copies };
+            let terminal = targets[i] == last
+                && last.is_some_and(|p| {
+                    (usize::from(p)..i).any(|j| {
+                        targets[j] == last
+                            && t.modules[usize::from(wand[j].module)].id == "on_bounce"
+                    })
+                });
+            let prior = if terminal {
+                split.map_or(1, |s| s.0)
+            } else {
+                copies
+            };
             let rays = (prior + 1).min(MAX_COPIES);
             let angle = if m.id == "split_ring" {
                 RING
@@ -1106,15 +1113,20 @@ pub(super) struct Body {
 impl Body {
     /// Free bodies can be moved by wind, gusts and explosions.
     pub(super) fn live(&self) -> bool {
-        !matches!(self.mode, Mode::Stuck | Mode::Attached { .. } | Mode::Marker)
+        !matches!(
+            self.mode,
+            Mode::Stuck | Mode::Attached { .. } | Mode::Marker
+        )
     }
 
     /// A resting fuse may outlast this turn. Do not wait for the projectile's
     /// sub-pixel gravity probes to line up with those of every other charge.
     pub(super) fn holds_turn(&self) -> bool {
-        self.live() && !(self.mode == Mode::Fly
-            && matches!(self.node.trigger, Some(TriggerKind::Timer { .. }))
-            && self.vx.abs() < 256 && self.vy.abs() < 256)
+        self.live()
+            && !(self.mode == Mode::Fly
+                && matches!(self.node.trigger, Some(TriggerKind::Timer { .. }))
+                && self.vx.abs() < 256
+                && self.vy.abs() < 256)
     }
 
     fn px(&self) -> (i32, i32) {
@@ -1250,7 +1262,11 @@ fn copy_dir(dir: (i32, i32), node: &Node, k: u8) -> (i32, i32) {
 
 /// Follow the centre of a Fan, or the Ring ray aligned with aim.
 fn lead_copy(node: &Node) -> u8 {
-    if node.spread == RING { 0 } else { node.copies.max(1) / 2 }
+    if node.spread == RING {
+        0
+    } else {
+        node.copies.max(1) / 2
+    }
 }
 
 /// Launch velocity for `dir` at `power` percent.
