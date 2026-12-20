@@ -580,7 +580,7 @@ fn sync(
         let grid = view::arena_picker::Grid::new(
             snap.layout == ui::LayoutMode::CompactTouch,
             usable,
-            canvases.choices.len(),
+            if choosing { canvases.choices.len() } else { 0 },
             canvases.choices.selected,
             c.open_select_idx,
         );

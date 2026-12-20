@@ -22,6 +22,8 @@ the initial Quick Duel wind. None of this changes aim, casts or AI.
 | Obsidian Spire | 25° / 100% | 5° / 100% | 25° / 100% | 25° / 90% |
 | The Belltower Foundry | 25° / 100% | 5° / 100% | 25° / 100% | 20° / 100% |
 
+The four additional arenas use landmark hints with the current starter books. On Mossfall Vale, Geoclast can drill under the pond. At Helix Laboratory a broken vessel releases its contents. On Cinder Rail, Ignis can set a freight car alight. Sunken Orchard has flammable branches and low gravity. The angles in the table were measured on the original maps.
+
 **Step** means walk a little toward the middle and stop before the box.
 The test holds the matching direction for 20 ticks and rests for six.
 Walking all the way into the obstacle failed in the Skyforge check.

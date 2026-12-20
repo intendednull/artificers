@@ -39,6 +39,19 @@ fn roll(x: i32, y: i32) -> i32 {
 impl Biome {
     pub fn new(name: &str, theme: u8) -> Self {
         use Skyline::*;
+        // World Canvas gives a new copy a different title. Preserve the
+        // source palette until its author picks another theme or name.
+        let source = name.trim_start_matches("Copy of ");
+        let name = if source != name
+            && crate::play::real_catalog()
+                .arenas
+                .iter()
+                .any(|(_, doc)| doc.name == source && doc.theme == theme)
+        {
+            source
+        } else {
+            name
+        };
         let (scene, sun, inks) = match name {
             "The Drowned Apothecary" => (
                 Vault,
@@ -402,5 +415,21 @@ impl Biome {
         }
         let [r, g, b] = color.map(|v| (i32::from(v) + shade).clamp(0, 255) as u8);
         [r, g, b, 255]
+    }
+}
+
+#[cfg(test)]
+mod copy_tests {
+    use super::*;
+
+    #[test]
+    fn new_copies_keep_the_art_until_the_player_changes_theme_or_title() {
+        for (_, doc) in &crate::play::real_catalog().arenas {
+            let copy = format!("Copy of {}", doc.name);
+            let original = Biome::new(&doc.name, doc.theme);
+            assert_eq!(Biome::new(&copy, doc.theme), original);
+            let theme = (doc.theme + 1) % 6;
+            assert_eq!(Biome::new(&copy, theme), Biome::new("Custom", theme));
+        }
     }
 }

@@ -372,6 +372,10 @@ mod tests {
             ("The Belltower Foundry", "Volta", "Try 5° · 100%"),
             ("Skyforge Aqueducts", "Vial", "Step in · 45° full"),
             ("Skyforge Aqueducts", "Geoclast", "Step in · 25° full"),
+            ("Mossfall Vale", "Geoclast", "Drain the pond"),
+            ("Helix Laboratory", "Vial", "Break a vessel"),
+            ("Cinder Rail", "Ignis", "Ignite a wagon"),
+            ("Sunken Orchard", "Ignis", "Burn a branch"),
             ("Frozen Reliquary", "Geoclast", "Try 30° · 100%"),
         ] {
             sh.act(UiAction::Select {
@@ -584,7 +588,9 @@ impl ArenaChoices {
         images: &mut Assets<Image>,
     ) -> bool {
         if !open {
-            if !self.art.docs.is_empty() {
+            // Reopening the menu in this room reuses the pictures. Do not
+            // pay for new textures on every change of the selected level.
+            if model.screen() != ui::model::Screen::LobbyRoom && !self.art.docs.is_empty() {
                 *self = Self::default();
                 return true;
             }
@@ -669,6 +675,17 @@ mod choice_tests {
         assert!(!shelf.update(true, &sh.model, &theme, &mut images));
         assert_eq!(images.len(), assets + choices.len());
         assert_eq!(sh.model.room().unwrap().lobby, before);
+        assert!(!shelf.update(false, &sh.model, &theme, &mut images));
+        let original = shelf.art.get(0).unwrap().clone();
+        sh.act(UiAction::Select {
+            id: ids::SELECT_LOBBY_MAP.id(),
+            option: choices[0].0.clone(),
+        });
+        assert!(shelf.update(true, &sh.model, &theme, &mut images));
+        assert_eq!(shelf.selected, Some(0));
+        assert_eq!(shelf.art.get(0), Some(&original));
+        assert_eq!(images.len(), assets + choices.len());
+        sh.act(UiAction::Click(ids::BTN_LOBBY_LEAVE.id()));
         assert!(shelf.update(false, &sh.model, &theme, &mut images));
         assert_eq!(shelf.len(), 0);
         assert!(shelf.art.get(0).is_none());

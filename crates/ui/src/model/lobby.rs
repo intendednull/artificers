@@ -30,6 +30,16 @@ fn attack_tip(book: &str, arena: Option<&str>) -> &'static str {
         };
     };
     match (arena, book) {
+        // Point at a useful landmark on the new terrain. Do not reuse a
+        // launch angle measured on a different arena.
+        ("Mossfall Vale", "Geoclast") => "Drain the pond",
+        ("Mossfall Vale", _) => "Aim down the slope",
+        ("Helix Laboratory", "Volta") => "Arc through water",
+        ("Helix Laboratory", _) => "Break a vessel",
+        ("Cinder Rail", "Ignis") => "Ignite a wagon",
+        ("Cinder Rail", _) => "Aim along the rail",
+        ("Sunken Orchard", "Ignis") => "Burn a branch",
+        ("Sunken Orchard", _) => "Aim low in low G",
         ("Gallows Bridges", "Volta") => "Try 15° · 80%",
         ("Gallows Bridges", "Geoclast") => "Try 50° · 100%",
         ("Gallows Bridges", _) => "Try 60° · 100%",

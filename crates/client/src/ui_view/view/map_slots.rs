@@ -21,7 +21,7 @@ pub(super) fn render(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &Ui
         .count() as u16;
     // Keep the eight saved destinations four across. Desktop can give
     // each arena a larger picture. Short phones need the footer in reach.
-    let columns = if compact {
+    let columns = if compact && available.y < 332. {
         count.div_ceil(2).max(4)
     } else if count > 8 {
         5
@@ -30,7 +30,11 @@ pub(super) fn render(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &Ui
     };
     let tile_w =
         ((width - 2. * pad - 4. - f32::from(columns - 1) * gap) / f32::from(columns)).floor();
-    let image_w = (tile_w - 10.).min(if compact {
+    let image_w = (tile_w - 10.).min(if compact && count.div_ceil(columns) == 3 {
+        // Leave the header, map name, three captions and actions in view.
+        // Five columns keep the map names legible at 800 × 360.
+        ((available.y - 244.) / 3.).floor() * 16. / 9.
+    } else if compact {
         (available.y - 215.).max(54.) * 8. / 9.
     } else {
         190.
@@ -179,7 +183,7 @@ pub(super) fn render(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &Ui
                                                 8
                                             } else if tile_w < 122. {
                                                 13
-                                            } else if compact || tile_w < 148. {
+                                            } else if tile_w < 128. {
                                                 16
                                             } else {
                                                 19
@@ -194,7 +198,13 @@ pub(super) fn render(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &Ui
                                     };
                                     cell.spawn((
                                         Text::new(label),
-                                        t.body_font_px(if compact { 12. } else { 14. }),
+                                        t.body_font_px(if compact && count > 8 {
+                                            11.
+                                        } else if compact {
+                                            12.
+                                        } else {
+                                            14.
+                                        }),
                                         TextColor(if n.selected {
                                             t.brass_bright
                                         } else {

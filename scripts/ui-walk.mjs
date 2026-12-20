@@ -18,6 +18,7 @@
 //   scripts/ui-walk.mjs --runes PART [--mobile]            just rail, cascade, elements, split, timing, lessons or library
 //   scripts/ui-walk.mjs --replay [--mobile] [--replay-dir DIR]              local recording, browser file save, reload, seek and historical playback guard
 //   scripts/ui-walk.mjs --mobile [--size WxH] [--safe-area t,r,b,l]   mobile CompactTouch suites (844x390 & 800x360)
+//   scripts/ui-walk.mjs --arenas [--mobile]               lobby gallery, custom level and four local matches
 //   scripts/ui-walk.mjs --map-slots                        ninth map, confirm, preservation after reload
 //   scripts/ui-walk.mjs --spell-links [--mobile]         incoming and copied single-spell links
 //   scripts/ui-walk.mjs --relay                          tests/ui/relay/ suites against the real relay
@@ -58,7 +59,7 @@ const files = [];
 for (let i = 0; i < argv.length; i++) {
   if (argv[i].startsWith('--')) {
     const k = argv[i].slice(2);
-    const flag = ['hub', 'welcome', 'shared-lab', 'long', 'live', 'mobile', 'suites-only'].includes(k);
+    const flag = ['hub', 'welcome', 'shared-lab', 'long', 'live', 'mobile', 'suites-only', 'arenas'].includes(k);
     const v = !flag && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : '1';
     opt[k] = v;
   } else files.push(argv[i]);
@@ -109,7 +110,7 @@ const testingLinks = !!opt['spell-links'];
 const testingMaps = !!opt['map-slots'];
 const trialCasts = !!opt['trial-casts'];
 if (trialCasts && mobile) throw Error('--trial-casts uses desktop input');
-const localChecks = [mobileInput, trialCasts, opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
+const localChecks = [opt.arenas, mobileInput, trialCasts, opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
 const checkWelcome = !!opt.welcome || (!files.length && !relay && !p2p && !localChecks.length && !opt.probe);
 if (testingMaps && mobile) throw Error('Map slots currently require desktop');
 if (localChecks.length) {
@@ -468,7 +469,7 @@ async function path(points) {
 const KEYS = {
   Escape: ['Escape', 27], Enter: ['Enter', 13], Space: [' ', 32], Comma: [',', 188], Period: ['.', 190],
   BracketLeft: ['[', 219], BracketRight: [']', 221], Backspace: ['Backspace', 8], Delete: ['Delete', 46],
-  Tab: ['Tab', 9],
+  Tab: ['Tab', 9], Home: ['Home', 36], End: ['End', 35], PageUp: ['PageUp', 33], PageDown: ['PageDown', 34],
   ArrowLeft: ['ArrowLeft', 37], ArrowUp: ['ArrowUp', 38], ArrowRight: ['ArrowRight', 39], ArrowDown: ['ArrowDown', 40],
   ShiftLeft: ['Shift', 16], ShiftRight: ['Shift', 16],
   ControlLeft: ['Control', 17], ControlRight: ['Control', 17],
@@ -632,7 +633,23 @@ async function runStep(step) {
         const v = await ui('view');
         if (v.open_select !== step.id) throw new Error(`${step.id} dropdown did not open`);
       }
-      const opts = await ui('options', step.id);
+      let opts = await ui('options', step.id);
+      const index = opts.findIndex(o => o.label === step.option);
+      // Use the same page buttons as a player. Off-page cards must never
+      // publish clickable rects, and browsing must leave the room alone.
+      if (index >= 0 && step.id === 'select.lobby.map') {
+        const visited = new Set();
+        while (!opts[index]?.rect) {
+          const p = (await ui('view')).arena_picker;
+          if (!p || visited.has(p.start)) throw Error('Map gallery cannot reach ' + step.option);
+          visited.add(p.start);
+          const control = p.controls[index < p.start ? 'Prev' : 'Next'];
+          if (!control) throw Error('Missing map page button');
+          await click(center(control));
+          if ((await node(step.id)).value !== n.value) throw Error('Paging changed the map');
+          opts = await ui('options', step.id);
+        }
+      }
       const o = opts.find((o) => o.label === step.option);
       if (!o) throw new Error(`${step.id} has no option ${JSON.stringify(step.option)} (has ${opts.map((o) => o.label).join(', ')})`);
       if (!o.enabled) throw new Error(`${step.id} option ${step.option} is disabled`);
@@ -1080,6 +1097,27 @@ for (const f of files) {
   } else console.log(`pass ${suite.name} (${suite.steps.length} steps, ${secs}s)`);
   results.push({ suite: tag, pass: !failure, failure });
 }
+if (opt.arenas) {
+  try {
+    const {walkArenas} = await import('./arena-e2e.mjs');
+    const count = await walkArenas({
+      ui, send, evaluate, runStep, synced, click, center, press, touchPath, checkLayout,
+      mobile, W, H, safeArea: reportedSafeArea, shotDir,
+    });
+    console.log('pass Arena picker (' + count + ' starter previews, 4 matches, back to Lab and saved map)');
+    results.push({suite:'arenas', pass:true});
+  } catch (error) {
+    failed++;
+    console.log('FAIL Arena picker: ' + error.stack);
+    results.push({suite:'arenas', pass:false, failure:error.message});
+    if (shotDir) {
+      const {data} = await send('Page.captureScreenshot', {format:'png'});
+      await mkdir(shotDir, {recursive:true});
+      await writeFile(join(shotDir,'FAIL-arenas.png'),Buffer.from(data,'base64'));
+    }
+  }
+  await finishWalk();
+}
 if (suitesOnly) await finishWalk();
 const checkAudioPolish =
   files.some((f) => ['suite_a_title_settings.json', 'suite_f_real_match.json', 'suite_g_phone_play.json'].includes(basename(f)));
@@ -1299,7 +1337,7 @@ if (!relay && files.some(f => ['suite_d_world_canvas.json','suite_y_touch_canvas
     let gallery = await hit('btn.canvas.library');
     const tiles = Object.keys(gallery.nodes).filter(id => id.startsWith('btn.canvas.library.item.'))
       .sort((a,b) => Number(a.split('.').at(-1))-Number(b.split('.').at(-1)));
-    if (tiles.length !== 11) throw Error('Expected eleven starter arenas, saw '+tiles.length);
+    if (tiles.length < 15) throw Error('Missing starter arena thumbnails, saw '+tiles.length);
     const foundry=gallery.nodes[tiles[10]];
     if(foundry.value!=='The Belltower Foundry'||!foundry.label.includes('768 × 432'))
       throw Error('Missing Medium Foundry tile');
@@ -1427,7 +1465,7 @@ if (!relay && files.some(f => ['suite_d_world_canvas.json','suite_y_touch_canvas
     if((await hit('btn.discard.confirm')).active_screen!=='screen.title') throw Error('Map size leaked a modal');
     const missed=(await ui('coverage')).unactivated.filter(id=>tiles.includes(id));
     if (missed.length) throw Error('Unactivated map tiles '+missed.join(', '));
-    console.log('pass World Canvas library (11 starter thumbnails, final 11 materials, copies, tall and wide maps, anchored zoom and Undo, '+((Date.now()-started)/1000).toFixed(1)+'s)');
+    console.log('pass World Canvas library (starter thumbnails, final 11 materials, copies, tall and wide maps, anchored zoom and Undo, '+((Date.now()-started)/1000).toFixed(1)+'s)');
   } catch (e) {
     failed++;
     failure=e.message;

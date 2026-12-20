@@ -166,6 +166,21 @@ pub(super) fn opening(
     });
 }
 
+/// The size estimate can exceed the six-seat room or a map's spawn
+/// count. Keep the lobby recommendation within the playable range.
+fn seat_hint(w: u16, h: u16, spawns: usize) -> String {
+    let (min, max) = content::level::suggested_players(w, h);
+    let available = spawns.min(usize::from(proto::MAX_SEATS)) as u8;
+    let max = max.min(available);
+    if min > max {
+        format!("Roomy for {max}")
+    } else if min == max {
+        format!("Suits {min}")
+    } else {
+        format!("Suits {min}–{max}")
+    }
+}
+
 pub(super) fn map(
     parent: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -178,30 +193,18 @@ pub(super) fn map(
     let compact = ctx.compact();
     let hint = art.size.map(|(w, h)| {
         let tier = content::MapSizeTier::of_dims(w, h);
-        let (min, max) = content::level::suggested_players(w, h);
-        let range = if min == max {
-            min.to_string()
-        } else {
-            format!("{min}–{max}")
-        };
+        let seats = seat_hint(w, h, art.spawns);
         let warning = match content::MobileMapAdvisory::of_dims(w, h) {
             content::MobileMapAdvisory::None => None,
             content::MobileMapAdvisory::Soft => Some("Floods can slow phones"),
             content::MobileMapAdvisory::Strong => Some("Heavy on phones"),
         };
         let detail = format!(
-            "{} {w}×{h} · {} spawns · Suits {range}",
+            "{} {w}×{h} · {} spawns · {seats}",
             tier.short_label(),
             art.spawns
         );
-        let note = warning.map(|warning| {
-            if max > proto::MAX_SEATS {
-                format!("{warning} · Room limit {}", proto::MAX_SEATS)
-            } else {
-                warning.into()
-            }
-        });
-        (detail, note)
+        (detail, warning)
     });
     let extra = if hint.as_ref().is_some_and(|(_, s)| s.is_some()) {
         20.
@@ -267,4 +270,17 @@ pub(super) fn map(
             );
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::seat_hint;
+
+    #[test]
+    fn lobby_never_suggests_more_players_than_can_join() {
+        assert_eq!(seat_hint(512, 288, 4), "Suits 2–4");
+        assert_eq!(seat_hint(512, 288, 2), "Suits 2");
+        assert_eq!(seat_hint(1024, 576, 6), "Roomy for 6");
+        assert_eq!(seat_hint(1024, 576, 12), "Roomy for 6");
+    }
 }

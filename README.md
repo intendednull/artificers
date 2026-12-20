@@ -1,11 +1,19 @@
 # Artificers
 
-[Play Artificers](https://artificers.fly.dev/) in a browser. It’s a free, turn-based game of spellcraft and falling sand. Duel a friend, set oil
+[Play Artificers](https://artificers.fly.dev/) in a browser. It’s a free game of spellcraft and falling sand with turn-based duels and real-time Live Trials. Duel a friend, set oil
 on fire, or tunnel through the floor to escape your own chain reaction.
 
 Choose a display name or keep the guest name, then enter the Artificer Lab.
 Follow the tree’s glowing sap to the **Runic Simulator** for **Quick Duel** or Practice.
 You can also create a room or join friends.
+
+Open **Map** in Match Setup to compare terrain, size and starting positions across
+15 arenas and your saved maps. Tap a preview to choose it. Swipe sideways or use
+**Next** to browse, or move with the arrow keys and press **Enter**. **Back**
+or **Esc** leaves the current arena in place.
+
+Try draining the pond in **Mossfall Vale**, breaking the crystal vessels in
+**Helix Laboratory**, or igniting a freight car on **Cinder Rail**. For more room, jump between the branches in **Sunken Orchard**, a large, low-gravity arena.
 
 The workshop is a quiet space. **Walk right past the World Table** to enter the
 Sleeping Sluice, or choose Practice in the Simulator. Try a spell on the brass
@@ -21,7 +29,7 @@ Gas, Liquid or Brush. Drag Dig onto a Ball to bore through a wall, or try it on 
 to cut a tunnel instantly. Try Ball → On Impact → Liquid to spray water where the ball lands.
 Use the + and − controls on an enhancement to spend or refund points. See the
 [Spellcraft guide](docs/emitter-spellcraft.md) for more combinations.
-Your custom icons appear on the casting bar, where an hourglass counts turns until a spell is ready.
+Your custom icons appear on the casting bar, which shows remaining turns or live seconds.
 
 Guest saves belong to this site on this device. Use **Lab options → Profile** to download a backup.
 A fresh browser starts with the built-in books and maps. Party members can share a Lab or enter
@@ -54,7 +62,7 @@ and [native release guide](docs/handoff/native-spec.md).
 
 ## Credits & Audio
 
-- The Lab, engraved controls and Spellcraft bench use original pixel art drawn in Rust.
+- The Lab, engraved controls, Spellcraft bench and arena skies use original pixel art drawn in Rust. The four newest arena layouts and their scenery were authored by GPT-6 under MIT OR Apache-2.0.
   The source modules record the authors and the dual license.
 - The dry Sleeping Sluice backdrop was created with OpenAI Image Generation using the
   original Lab as reference. The game draws the moving actors, water and sand.

@@ -387,6 +387,10 @@ impl Catalog {
             "Powder Mill",
             "Skyforge Aqueducts",
             "The Belltower Foundry",
+            "Mossfall Vale",
+            "Helix Laboratory",
+            "Cinder Rail",
+            "Sunken Orchard",
         ]
         .iter()
         .enumerate()
