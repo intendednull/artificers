@@ -62,3 +62,41 @@ post-match screen.
     alternates direction to climb out of pockets.
 - `crates/harness/src/live.rs` and `artificers-cli live`: headless Live Trials of reactive bots, with
   invariants checked every tick and a hash trail every 120 ticks.
+
+## Verification
+
+Toolchain `rustc 1.97.1 (8bab26f4f 2026-07-14)` from the flake. Each worktree has its own `CARGO_TARGET_DIR`.
+
+**Headless suites** (`nix develop .#headless`), on main 02701c72 (SIM 28):
+
+- `cargo nextest run -p sim -p content -p agent -p ui -p proto -p harness -E 'not test(lab1_restore_mutation_fuzzer_50000)'`:
+  814 run, 811 passed. Three failed, all from this branch, and all were fixed and re-run green:
+  - The new lives id was not yet covered by a headless suite.
+  - An e2e assertion counted events that `deliver_all` had already consumed.
+- `cargo nextest run -p ui --test walk -p harness --test live2_lab2_real_sim_e2e`: 7 passed. These include
+  `real_sim_live_trial_reactive_bots_play_a_whole_match_over_the_sequencer`: three peers, each with a
+  reactive bot sending `LiveInput` through `RoomCore`, play to one survivor with identical 120-tick hash
+  trails and no desync.
+- The 50,000-iteration restore mutation fuzzer passed with the new `LiveActor` fields:
+  `2058 s, 0 panics`, before the rebase onto SIM 28.
+- `live1_immediate_death_and_win_check` now asserts the Lives rule: a ring-out costs one of four lives,
+  the Artificer is placed back after 120 ticks with a shield, and the match goes on.
+
+**Headless Live Trials** (`artificers-cli live`, reactive bots, invariants every tick):
+
+| Map | Seats | Outcome | Length | Knockouts / respawns |
+| :--- | :---: | :--- | ---: | :--- |
+| drowned_apothecary, seeds 1–4 | 2 | a winner every time | 58–122 s | 4–7 / 3–5 |
+| gallows_bridges, powder_mill, volcanic_forge, obsidian_spire, belltower_foundry | 4 | a winner every time | 46–148 s | 14–15 / 11–12 |
+| crystal_conduit, skyforge_aqueducts | 6 | a winner every time | 46–169 s | 21–23 / 16–18 |
+
+Cost: a 6-seat Tactical match under continuous combat takes 20.6 s of wall time for 10,140 ticks
+in a native release build. That is about 2.0 ms per tick for the sim plus six bots; idle seats cost
+0.02 ms per tick. Phones are unmeasured.
+
+Matches run shorter than the spec's 2.5–4.5 minutes because bots trade blasts constantly. Under rule 12
+this is reported, not tuned.
+
+**Rebased onto SIM 29** (`feat/spellcraft-library` 7638ff4e, throwaway branch `test/live-on-29`): one export
+conflict, resolved. `detach_lost_hosts()` now runs before a down Artificer is placed again. The Lives,
+`live1_lab1` and Live e2e tests pass (23 of 23). 4-seat Live Trials on three maps end with winners.

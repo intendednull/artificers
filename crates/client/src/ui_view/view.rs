@@ -322,6 +322,7 @@ pub fn structure_key(
         ) || matches!(id.as_str(), "hud.banner.turn" | "hud.toast.callout")
             || (!catching_up && id.as_str() == "hud.phase")
             || id.as_str().starts_with("hud.artificer.") && id.as_str().ends_with(".stain")
+            || id.as_str().starts_with("hud.artificer.") && id.as_str().ends_with(".lives")
             || matches!(
                 id.as_str(),
                 "readout.combo.rule"
@@ -4376,6 +4377,7 @@ fn spawn_artificer_row(
     let danger_item = items
         .iter()
         .find(|(id, _)| id.as_str().ends_with(".danger"));
+    let lives_item = items.iter().find(|(id, _)| id.as_str().ends_with(".lives"));
     let hp = wz.map_or_else(
         || {
             hp_item
@@ -4571,6 +4573,34 @@ fn spawn_artificer_row(
                             part: Part::Value,
                         },
                     ));
+                });
+            }
+
+            // Live Trial lives: one square pip per life in the seat colour, spent ones dimmed.
+            if let Some((lives_id, _)) = lives_item {
+                let left = wz.and_then(|w| w.lives).unwrap_or(0);
+                let pip = if compact { 4.0 } else { 5.0 };
+                let mut e = stats.spawn(Node {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(2.0),
+                    ..default()
+                });
+                if let Some(layer) = live {
+                    e.insert((QaTag((*lives_id).clone()), layer));
+                }
+                e.with_children(|pips| {
+                    for k in 0..sim::LIVE_TRIAL_LIVES {
+                        pips.spawn((
+                            Node {
+                                width: Val::Px(pip),
+                                height: Val::Px(pip),
+                                flex_shrink: 0.0,
+                                ..default()
+                            },
+                            BackgroundColor(if k < left { pc } else { pc.with_alpha(0.18) }),
+                        ));
+                    }
                 });
             }
 

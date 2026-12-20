@@ -4,7 +4,7 @@
 //! adaptive jitter buffer. There is no speculation and no rollback, so the turn-based driver's
 //! `push_local` path is never used here.
 
-use std::time::Instant;
+use bevy::platform::time::Instant;
 
 use agent::LiveBot;
 use proto::{LobbyState, SeatKind};
@@ -75,6 +75,30 @@ pub(super) fn hud_live(
         shield_ticks: life.map_or(0, |l| l.shield),
         lives: life.map_or(0, |l| l.lives),
     })
+}
+
+/// Lives on the post-match card: a respawned Artificer has its full HP to lose again, and only
+/// an Artificer with no life left is out.
+pub(super) fn settle_lives(score: &mut super::Scorecard, sim: &Sim, events: &[sim::SimEvent]) {
+    for e in events {
+        if let sim::SimEvent::Respawned { artificer, .. } = *e
+            && let Some(hp) = score.artificer_hp.get_mut(usize::from(artificer.0))
+        {
+            *hp = sim
+                .artificers()
+                .iter()
+                .find(|w| w.id == artificer)
+                .map_or(0, |w| w.hp);
+        }
+    }
+    for w in sim.artificers() {
+        if let (Some(seat), Some(life)) = (w.seat, sim.live_life(w.id))
+            && life.lives > 0
+            && let Some(row) = score.stats.get_mut(usize::from(seat.0))
+        {
+            row.out_at = None;
+        }
+    }
 }
 
 /// Whether `sim` is a Live Trial (not the open Lab sandbox, which has its own driver).

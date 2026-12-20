@@ -211,6 +211,14 @@ pub enum RoomKind {
 
 /// Compact 1-line summary of the collapsible `Match Rules` drawer (U2).
 fn rules_summary(c: &sim::MatchConfig) -> String {
+    if c.mode == sim::MatchMode::Live {
+        let sd = if c.sudden_death.calamity.is_some() {
+            "Lava Tide after 1½–2½ min"
+        } else {
+            "Sudden Death Off"
+        };
+        return format!("Real time · {} lives · {sd}", sim::LIVE_TRIAL_LIVES);
+    }
     let turn = match c.phase_ticks.action {
         Some(t) => format!("{}s turn", t / sim::TICKS_PER_SECOND),
         None => "Unlimited turn".to_owned(),

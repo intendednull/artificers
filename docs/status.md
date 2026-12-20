@@ -373,6 +373,19 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Live Trial follow-ups** (Live Trial builder, 2026-12-20; see [live-trial.md](handoff/live-trial.md)):
+  - Pick-anywhere respawn needs `Act::Respawn { x, y }`, which waits on operator approval. Today a down
+    Artificer is placed by the fallback after 2 s.
+  - The shared points→seconds cooldown curve (`sim::cooldown`, local commit `83785495`) waits on the
+    operator's curve and weight decision. The live and turn sides switch together in one SIM bump.
+  - P2P host input delay (spec §2.1): the host's own inputs reach its sequencer with no delay. Measure
+    the guests' median round trip and hold the host's samples by that much.
+  - A lobby Lives control (`select.lobby.lives`). Lives are fixed at 4 in Live Trial.
+  - Phone tick cost and a real-device smoke check.
+  - The reactive bot does not paint Brush strokes; it skips Paint deliveries.
+  - Bot matches run 1–2.5 minutes, shorter than the spec's 2.5–4.5. Judge under rule 12 in playtests
+    before tuning.
+
 - <a id="lab-parallax"></a>**Lab parallax clips during movement** (open, reported 2026-12-15 on
   the walkable Lab). Walk from the central Simulator toward the anvil, then back past the
   portal toward the globe. Watch the distant ruins through the arches and along the room edges.

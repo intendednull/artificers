@@ -652,7 +652,6 @@ impl proto::LockstepSim for RoomSim {
         );
     }
 
-    // Multi-seat live playback has no turn-based scorecard.
     fn is_live(&self) -> bool {
         self.world.is_live()
     }
@@ -661,6 +660,24 @@ impl proto::LockstepSim for RoomSim {
     }
     fn tick_multi(&mut self, inputs: &[TickInput], out: &mut Vec<SimEvent>) {
         self.world.tick_multi(inputs, out);
+        // The open Lab keeps no score. A Live Trial keeps the same post-match card and cast
+        // log as a turn-based match.
+        self.flags = RecordedTickFlags::default();
+        if out.is_empty() || !live::is_live_trial(&self.world) {
+            return;
+        }
+        self.casts.observe(self.world.tables(), &self.world, out);
+        // Nobody holds the turn: environmental damage is credited only through `last_by`.
+        self.score.turn_seat = None;
+        self.flags = apply_match_events(
+            &mut self.score,
+            out,
+            &self.owners,
+            None,
+            self.world.tick_count(),
+        );
+        self.score.turn_seat = None;
+        live::settle_lives(&mut self.score, &self.world, out);
     }
     fn enable_open_sandbox(&mut self) {
         let _ = self.world.enable_open_sandbox();
@@ -1631,6 +1648,21 @@ impl Net {
                 }
                 None => {
                     *slot = None;
+                }
+            }
+        }
+        // Live Trial bots follow the same ownership, including after a host migration.
+        if m.info.config.mode == MatchMode::Live {
+            for (i, slot) in m.live_bots.iter_mut().enumerate() {
+                let seat = SeatId(i as u8); // ≤ MAX_SEATS
+                match owned_bots
+                    .iter()
+                    .find_map(|&(s, k)| (s == seat).then_some(k))
+                    .and_then(agent_bot_kind)
+                {
+                    Some(kind) if slot.is_none() => *slot = Some(agent::LiveBot::new(kind, seat)),
+                    Some(_) => {}
+                    None => *slot = None,
                 }
             }
         }
@@ -5057,6 +5089,108 @@ mod tests {
         let old = proto::encode(&(&doc.layers, [0u8; 4], &doc.epitaph));
         assert!(saved_skin(&old).is_none());
         assert!(decode_skin(&content::Skin::blank().to_canonical().unwrap()).is_none());
+    }
+
+    /// Live Trial on the real client driver (Live-3): two relay peers, the host driving an Easy
+    /// and a Tactical bot. Bots move and cast through `LiveInput`, the post-match card records
+    /// their damage, and both peers agree on every 120-tick live hash.
+    #[test]
+    fn live_trial_bots_move_cast_score_and_both_peers_agree() {
+        let mut room_host = RoomHost::new(
+            RoomConfig::new(RoomCode("LIVEQA".into()), RoomKind::Relay),
+            entropy(),
+        );
+        let mut host = connect_relay_peer(&mut room_host, "LIVEQA", "Morgana");
+        let mut guest = connect_relay_peer(&mut room_host, "LIVEQA", "Hecate");
+        pump_relay(&mut room_host, &mut [&mut host, &mut guest], 8);
+        let (_, blob) = level_table().first().expect("starter level").clone();
+        host.session.set_level(blob).unwrap();
+        let mut cfg = host.session.lobby().unwrap().config.clone();
+        cfg.mode = MatchMode::Live;
+        host.session.lobby_op(LobbyOp::SetConfig(cfg)).unwrap();
+        host.session
+            .lobby_op(LobbyOp::AddBot(BotKind::Easy))
+            .unwrap();
+        host.session
+            .lobby_op(LobbyOp::AddBot(BotKind::Tactical))
+            .unwrap();
+        pump_relay(&mut room_host, &mut [&mut host, &mut guest], 16);
+        host.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        guest.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        pump_relay(&mut room_host, &mut [&mut host, &mut guest], 8);
+        host.session.lobby_op(LobbyOp::Start).unwrap();
+        pump_relay(&mut room_host, &mut [&mut host, &mut guest], 16);
+        host.begin_match();
+        guest.begin_match();
+        assert!(host.is_live_match() && guest.is_live_match());
+        {
+            let hm = host.m.as_ref().unwrap();
+            assert!(hm.live_bots[2].is_some() && hm.live_bots[3].is_some());
+            assert!(hm.live_bots[0].is_none() && hm.live_bots[1].is_none());
+            assert!(
+                guest
+                    .m
+                    .as_ref()
+                    .unwrap()
+                    .live_bots
+                    .iter()
+                    .all(Option::is_none)
+            );
+        }
+        let start: Vec<i32> = host
+            .sim()
+            .unwrap()
+            .artificers()
+            .iter()
+            .map(|w| w.pos.x)
+            .collect();
+        let mut casts = [0u32; 4];
+        let mut now = wall_ms();
+        let mut human = HumanFrame::default();
+        let mut guest_human = HumanFrame::default();
+        let mut moved = [false; 4];
+        // 40 s of 60 Hz frames on the room's clock.
+        for _ in 0..(40 * 60) {
+            now += 16;
+            room_host.pump(now);
+            host.step(16, &mut human);
+            guest.step(16, &mut guest_human);
+            let sim = host.sim().unwrap();
+            for (i, w) in sim.artificers().iter().enumerate() {
+                moved[i] |= w.pos.x != start[i];
+            }
+            let seats: Vec<Option<SeatId>> = sim.artificers().iter().map(|w| w.seat).collect();
+            for (_, ev) in host.records.drain(..) {
+                for e in ev {
+                    if let SimEvent::Cast { artificer, .. } = e
+                        && let Some(Some(seat)) = seats.get(usize::from(artificer.0))
+                    {
+                        casts[usize::from(seat.0)] += 1;
+                    }
+                }
+            }
+            guest.records.clear();
+            if host.finished() {
+                break;
+            }
+        }
+        assert!(moved[2] && moved[3], "bots move: {moved:?}");
+        assert!(casts[2] > 0 && casts[3] > 0, "bots cast: {casts:?}");
+        assert_eq!(casts[0] + casts[1], 0, "idle humans never cast");
+        let score = &host.session.lockstep().unwrap().sim().score;
+        assert!(
+            score.stats[2].dealt + score.stats[3].dealt + score.stats[2].env + score.stats[3].env
+                > 0,
+            "the post-match card records bot damage: {:?}",
+            score.stats
+        );
+        let (h, g) = (
+            host.session.lockstep().unwrap().live_hash_trail().to_vec(),
+            guest.session.lockstep().unwrap().live_hash_trail().to_vec(),
+        );
+        assert!(h.len() >= 10, "live hashes: {}", h.len());
+        let n = h.len().min(g.len());
+        assert_eq!(h[..n], g[..n], "peers agree on every live hash");
     }
 
     #[test]
