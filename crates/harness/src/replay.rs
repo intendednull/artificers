@@ -305,13 +305,22 @@ mod tests {
                     .map_err(|v| format!("{name} tick {n}: INV-4 {v:?}"))?;
                 sim.check_actors()
                     .map_err(|v| format!("{name} tick {n}: {v}"))?;
-                if n.is_multiple_of(97) {
+                // Sample the first in-flight body explicitly. A quick cast
+                // may begin and end between every periodic checkpoint.
+                let airborne = !sim.bodies().is_empty();
+                if n.is_multiple_of(97) || with_bodies == 0 && airborne {
                     let mut back = sim::Sim::restore(tables.clone(), &sim.snapshot())
                         .map_err(|e| format!("{e:?}"))?;
                     if back.state_hash() != sim.state_hash() {
                         return Err(format!("{name} tick {n}: INV-3"));
                     }
-                    if !sim.bodies().is_empty() {
+                    if airborne {
+                        let mut live = sim.clone();
+                        live.tick(Default::default(), &mut Vec::new());
+                        back.tick(Default::default(), &mut Vec::new());
+                        if live.state_hash() != back.state_hash() {
+                            return Err(format!("{name} tick {n}: in-flight continuation diverged"));
+                        }
                         with_bodies += 1;
                     }
                 }
