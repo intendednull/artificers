@@ -13,6 +13,8 @@
 
 mod growth;
 mod liquid;
+mod sticky;
+pub(super) mod persistent;
 pub(crate) use growth::enhancement_grows;
 use growth::*;
 
@@ -44,6 +46,9 @@ const DIRECT_CAP: u16 = 45;
 pub(super) const ULTIMATE_DIRECT_CAP: u16 = 65;
 /// Maximum copies per cast (`artificer-spec.md` §2).
 pub(super) const MAX_COPIES: u8 = 5;
+/// Exact circular spacing, starting on the aim ray. This is outside the
+/// authored range of the old spread values.
+const RING: Angle = Angle::MAX;
 /// Launch power of a cast fired by a trigger, percent of its module speed.
 const TRIGGER_POWER: u8 = 60;
 /// Airburst fires at the apex or after this many ticks of flight (CD §3.3: 1.2 s).
@@ -194,6 +199,10 @@ pub(super) struct Node {
     pub repulsion: bool,
     pub weightless: bool,
     pub pulse: bool,
+    pub sticky: bool,
+    pub when_near: bool,
+    pub on_expire: bool,
+    pub near_radius: u16,
     pub pulse_limit: u8,
     pub power_pct: u16,
     pub force_pct: u16,
@@ -292,6 +301,20 @@ pub fn emitter_stats(
     Some(stats)
 }
 
+/// Sensor reach for a waiting payload, independent of its carrier's reach.
+pub fn near_radius(t: &Tables, rail: &[ModuleRef], owner: usize) -> Option<u16> {
+    let n = emitter_at(t, rail, owner)?;
+    n.when_near.then_some(n.near_radius)
+}
+
+/// Simulation ticks between launch and release of the chosen payload.
+pub fn fuse_ticks(t: &Tables, rail: &[ModuleRef], owner: usize) -> Option<u16> {
+    match emitter_at(t, rail, owner)?.trigger? {
+        TriggerKind::Timer {ticks} => Some(ticks),
+        _ => None,
+    }
+}
+
 /// Direct hit and center-of-blast damage for one emitter, per ray.
 /// The blast uses the same integer rounding as actor damage before falloff.
 pub fn power_values(t: &Tables, rail: &[ModuleRef], owner: usize) -> Option<(u16, u16)> {
@@ -347,6 +370,7 @@ struct Components {
     transmute: Option<MatId>,
     shatter: bool,
     proximity: bool,
+    sticky: bool,
     trail: bool,
     lightning: bool,
     explosive: bool,
@@ -362,6 +386,8 @@ impl Components {
             |value: u16, pct: u16| (u32::from(value) * u32::from(pct) / 100).min(65535) as u16;
         let id = t.modules[usize::from(n.module)].id.as_str();
         n.ball = id == "ball";
+        n.sticky = self.sticky && n.ball;
+        n.near_radius = scale(MINE_REACH, 100 + self.reach).min(MINE_REACH_CAP);
         n.repulsion = self.repulsion;
         n.power_pct = 100 + self.power;
         n.force_pct = 100 + self.force;
@@ -536,11 +562,32 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
             }
         }
     }
-    let mut split = None;
+    let mut split: Option<(u8, Angle)> = None;
     let last = targets.iter().flatten().copied().max();
     for i in cast_order(t, wand, &targets) {
         let mref = &wand[i];
         let m = t.modules.get(usize::from(mref.module))?;
+        if modern && matches!(m.id.as_str(), "split" | "split_ring") {
+            let terminal = targets[i] == last && last.is_some_and(|p| {
+                (usize::from(p)..i).any(|j| targets[j] == last
+                    && t.modules[usize::from(wand[j].module)].id == "on_bounce")
+            });
+            let prior = if terminal { split.map_or(1, |s| s.0) } else { copies };
+            let rays = (prior + 1).min(MAX_COPIES);
+            let angle = if m.id == "split_ring" {
+                RING
+            } else {
+                // V at two rays, widening to an 80-degree fan of five.
+                ((44 + 12 * u32::from(rays - 2)) * 65536 / 360) as Angle
+            };
+            if terminal {
+                split = Some((rays, angle));
+            } else {
+                copies = rays;
+                spread = angle;
+            }
+            continue;
+        }
         if targets[i] == last
             && last.is_some_and(|p| usize::from(p) < i)
             && matches!(m.kind, ModuleKind::Modifier)
@@ -576,6 +623,7 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                     "transmute" => parts.transmute = mref.material,
                     "shatter" => parts.shatter = true,
                     "proximity" => parts.proximity = true,
+                    "sticky" => parts.sticky = true,
                     "explosive" => parts.explosive = true,
                     "lightning" => parts.lightning = true,
                     "volcano" => parts.volcano = true,
@@ -782,6 +830,10 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                     repulsion: false,
                     weightless: false,
                     pulse: false,
+                    sticky: false,
+                    when_near: false,
+                    on_expire: false,
+                    near_radius: 0,
                     pulse_limit: 3,
                     power_pct: 100,
                     force_pct: 100,
@@ -818,13 +870,35 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                     n.split_spread = angle;
                     n.split = count
                 } else {
-                    nodes.last_mut()?.pulse = m.id == "pulse";
-                    nodes.last_mut()?.trigger = Some(k)
+                    let n = nodes.last_mut()?;
+                    n.pulse = m.id == "pulse";
+                    n.when_near = m.id == "when_near";
+                    n.on_expire = m.id == "on_expire";
+                    if n.when_near && n.ball && n.vortex_radius == 0 && !n.volcano {
+                        n.kind = DeliveryKind::Mine;
+                        n.range = n.near_radius;
+                    }
+                    n.trigger = Some(match k {
+                        TriggerKind::Timer { ticks } if n.emitter => TriggerKind::Timer {
+                            ticks: ticks.saturating_add(fuse_extension(n.duration)),
+                        },
+                        _ => k,
+                    });
                 }
             }
         }
     }
+    for n in &mut nodes {
+        if !n.when_near {
+            n.near_radius = 0;
+        }
+    }
     (!nodes.is_empty()).then_some(nodes)
+}
+
+/// Five seconds per Duration purchase, measured in simulation ticks.
+pub(super) fn fuse_extension(duration: u16) -> u16 {
+    300 * (duration.clamp(100, 1000) / 100 - 1)
 }
 
 /// A fork stops at the next fork or the end of its trigger stage. One
@@ -938,6 +1012,9 @@ pub(super) enum Mode {
     Fly,
     /// A Rune Mine stuck to terrain.
     Stuck,
+    /// A Sticky Ball. Player offsets are from the host's centre to the
+    /// charge. For a wall, the offsets point from the charge to its support.
+    Attached { host: Option<u8>, dx: i8, dy: i8 },
     /// A material or gas brush stream; `left` ticks to go.
     Brush { left: u8 },
     /// A waiting point for a Timed Fuse after an instant delivery or a brush stream.
@@ -1027,9 +1104,17 @@ pub(super) struct Body {
 }
 
 impl Body {
-    /// Counts for quiescence: everything but a mine lying in wait (tech §3.5).
+    /// Free bodies can be moved by wind, gusts and explosions.
     pub(super) fn live(&self) -> bool {
-        self.mode != Mode::Stuck
+        !matches!(self.mode, Mode::Stuck | Mode::Attached { .. } | Mode::Marker)
+    }
+
+    /// A resting fuse may outlast this turn. Do not wait for the projectile's
+    /// sub-pixel gravity probes to line up with those of every other charge.
+    pub(super) fn holds_turn(&self) -> bool {
+        self.live() && !(self.mode == Mode::Fly
+            && matches!(self.node.trigger, Some(TriggerKind::Timer { .. }))
+            && self.vx.abs() < 256 && self.vy.abs() < 256)
     }
 
     fn px(&self) -> (i32, i32) {
@@ -1121,7 +1206,7 @@ fn split_branch(mut b: Body, k: u8, branches: u8) -> Body {
     } else {
         i32::from(b.node.split_spread)
     };
-    let off = spread * i32::from(k) / i32::from(branches.max(2) - 1) - spread / 2;
+    let off = ray_angle(spread, k, branches);
     let (vx, vy) = rotate((b.vx, b.vy), off);
     b.vx = clamp_speed(vx);
     b.vy = clamp_speed(vy);
@@ -1144,11 +1229,17 @@ fn normalise((x, y): (i32, i32)) -> (i32, i32) {
 
 /// Fan angle offset for copy `k` of `n` across `spread`.
 fn copy_angle_offset(node: &Node, k: u8) -> i32 {
-    let n = node.copies.max(1);
-    if n == 1 {
+    ray_angle(i32::from(node.spread), k, node.copies)
+}
+
+fn ray_angle(spread: i32, k: u8, n: u8) -> i32 {
+    if n <= 1 {
         return 0;
     }
-    i32::from(node.spread) * i32::from(k) / i32::from(n - 1) - i32::from(node.spread) / 2
+    if spread == i32::from(RING) {
+        return 65536 * i32::from(k) / i32::from(n);
+    }
+    spread * i32::from(k) / i32::from(n - 1) - spread / 2
 }
 
 /// Direction of copy `k` of `n` across `spread`.
@@ -1157,9 +1248,9 @@ fn copy_dir(dir: (i32, i32), node: &Node, k: u8) -> (i32, i32) {
     if off == 0 { dir } else { rotate(dir, off) }
 }
 
-/// The copy whose path the preview follows: the centre one.
+/// Follow the centre of a Fan, or the Ring ray aligned with aim.
 fn lead_copy(node: &Node) -> u8 {
-    node.copies.max(1) / 2
+    if node.spread == RING { 0 } else { node.copies.max(1) / 2 }
 }
 
 /// Launch velocity for `dir` at `power` percent.
@@ -1187,7 +1278,7 @@ impl Sim {
             let n = &b.node;
             let module = self.tables.modules.get(usize::from(n.module))?;
             let emitter = match (module.id.as_str(), b.mode) {
-                ("ball", Mode::Fly | Mode::Stuck) => EmitterHead::Ball,
+                ("ball", Mode::Fly | Mode::Stuck | Mode::Attached { .. }) => EmitterHead::Ball,
                 ("gas", Mode::Brush { .. }) => EmitterHead::Gas,
                 ("liquid", Mode::Brush { .. }) => EmitterHead::Liquid,
                 ("brush", Mode::Pen { .. }) => EmitterHead::Brush,
@@ -1228,7 +1319,11 @@ impl Sim {
                 returning: n.boomerang,
                 echo: b.shed_left > 0,
                 mine: n.kind == DeliveryKind::Mine,
-                planted: b.mode == Mode::Stuck,
+                planted: b.mode == Mode::Stuck
+                    || n.kind == DeliveryKind::Mine && matches!(b.mode, Mode::Attached { .. }),
+                sticky: n.sticky,
+                contact: b.adhesive_contact(),
+                sensor_armed: n.kind == DeliveryKind::Mine && self.near_armed(b),
                 shatter: n.shatter,
                 transmute: n.transmute,
                 at: Px { x, y },
@@ -1261,11 +1356,10 @@ impl Sim {
 
     /// Active fuse positions, ticks remaining and original duration. A projectile
     /// resting on terrain continues counting down. A stuck mine is waiting for a
-    /// victim, and a moving brush/pen waits for its stroke to end, so neither is
-    /// shown as having a known release time until it actually becomes a marker.
+    /// victim. Streams count from the same launch tick as their endpoint marker.
     pub fn pending_fuses(&self) -> impl Iterator<Item = (Px, u16, u16)> + '_ {
         self.state.bodies.iter().filter_map(|b| {
-            if !matches!(b.mode, Mode::Fly | Mode::Marker) {
+            if matches!(b.mode, Mode::Stuck | Mode::Pillar { .. }) {
                 return None;
             }
             let TriggerKind::Timer { ticks } = b.node.trigger? else {
@@ -1576,10 +1670,13 @@ impl Sim {
         let origin_px = Px { x: o.x, y: o.y };
 
         for k in 0..node.copies.max(1) {
-            if self.state.strokes.len() >= MAX_LIVE_STROKES || self.state.bodies.len() >= MAX_BODIES
+            if self.emissions_left == 0
+                || self.state.strokes.len() >= MAX_LIVE_STROKES
+                || self.state.bodies.len() >= MAX_BODIES
             {
                 break;
             }
+            self.emissions_left -= 1;
             let off = copy_angle_offset(node, k);
             let copy_stroke = rotate_stroke(
                 self.state.w,
@@ -1640,7 +1737,7 @@ impl Sim {
 
     /// The trigger of `node` fired at `(x, y)`: launches the next cast of the spell.
     fn fire_child(&mut self, b: &Body, x: i32, y: i32, dir: (i32, i32), out: &mut Vec<SimEvent>) {
-        if b.node.trigger.is_none() {
+        if b.node.trigger.is_none() || b.node.awaits_footprint() {
             return;
         }
         if b.stage >= crate::MAX_TRIGGERS {
@@ -1768,7 +1865,7 @@ impl Sim {
             Some(TriggerKind::Timer { ticks }) if b.age >= ticks => return Step::Fuse,
             _ => {}
         }
-        if b.age >= BODY_LIFETIME {
+        if b.age >= BODY_LIFETIME && !matches!(n.trigger, Some(TriggerKind::Timer { .. })) {
             return Step::Expired;
         }
 
@@ -1809,7 +1906,7 @@ impl Sim {
                 return Step::Gone;
             }
             // Artificer hit test (ascending id). Mines fly through artificers.
-            if n.kind != DeliveryKind::Mine && !b.hit {
+            if (n.kind != DeliveryKind::Mine || n.sticky) && !b.hit {
                 let can_hit_owner = if n.kind == DeliveryKind::Saw {
                     b.bounced
                 } else {
@@ -1819,7 +1916,7 @@ impl Sim {
                     w.alive && (can_hit_owner || w.id != b.owner) && contacts_actor(n, w, cx, cy)
                 });
                 if let Some(wi) = hit {
-                    if waits {
+                    if waits && !n.sticky {
                         b.x = (lx << 8) | 0x80;
                         b.y = (ly << 8) | 0x80;
                         b.vx = 0;
@@ -1842,6 +1939,14 @@ impl Sim {
                 b.armed = true;
             }
             if blocked(cx, cy) {
+                // Adhesion beats even a free reflection from the surface.
+                if n.sticky {
+                    return Step::Impact {
+                        at: (cx, cy),
+                        free: (lx, ly),
+                        artificer: None,
+                    };
+                }
                 let mat = self.cell_mat(cx, cy).unwrap_or(MatId::AIR);
                 let soft = self.info_tags(mat).contains(MatTags::SOFT);
                 if soft && ((n.dig && !n.ball) || n.kind == DeliveryKind::Saw) {
@@ -1992,7 +2097,7 @@ impl Sim {
             b.burrowing = false;
             return Step::Fuse;
         }
-        if b.age >= BODY_LIFETIME {
+        if b.age >= BODY_LIFETIME && !matches!(n.trigger, Some(TriggerKind::Timer { .. })) {
             b.burrowing = false;
             return Step::Expired;
         }
@@ -2295,6 +2400,8 @@ impl Sim {
     pub(super) fn step_bodies(&mut self, out: &mut Vec<SimEvent>) {
         self.apply_vortexes();
         let first_new = self.state.next_body;
+        // Take the body cutoff before releasing any waiting payloads.
+        self.step_pending_triggers(out);
         let mut wr = Writes::default();
         let mut i = 0;
         while i < self.state.bodies.len() {
@@ -2317,6 +2424,7 @@ impl Sim {
                     self.after_step(&mut b, step, out)
                 }
                 Mode::Stuck => self.step_mine(&mut b, out),
+                Mode::Attached { host, dx, dy } => self.step_attached(&mut b, host, dx, dy, out),
                 Mode::Brush { left } => self.step_brush(&mut b, left, out),
                 Mode::Pillar { .. } => self.step_pillar(&mut b, out),
                 Mode::Pen { .. } => self.step_pen(&mut b, out),
@@ -2425,6 +2533,9 @@ impl Sim {
         let mut echo_node = b.node;
         echo_node.trigger = None;
         echo_node.pulse = false;
+        echo_node.when_near = false;
+        echo_node.on_expire = false;
+        echo_node.near_radius = 0;
         echo_node.split = 0;
         echo_node.shed_echo = false;
         echo_node.copies = 1;
@@ -2531,6 +2642,7 @@ impl Sim {
                 b.node.pulse = false;
                 b.mode = Mode::Stuck;
                 b.age = 0;
+                b.turn = self.state.turn.turn;
                 out.push(SimEvent::Impact {
                     body: BodyId(b.id),
                     at: Px {
@@ -2555,6 +2667,9 @@ impl Sim {
                 free,
                 artificer,
             } => {
+                if b.can_attach() {
+                    return self.attach_ball(b, at, free, artificer, out);
+                }
                 out.push(SimEvent::Impact {
                     body: BodyId(b.id),
                     at: Px { x: at.0, y: at.1 },
@@ -2730,7 +2845,7 @@ impl Sim {
         }
         let gas_by = self.seat_byte(b.owner);
         self.emit_spell_gas(&n, (x, y), gas_by);
-        self.anchor_phenomenon(&n, x, y, gas_by);
+        self.place_field(b, x, y, gas_by);
         if n.ball
             && let Some(mat) = n.element
         {
@@ -3200,12 +3315,20 @@ impl Sim {
             b.mode = Mode::Fly;
             return true;
         }
-        let armed = if self.state.turn.phase == crate::TurnPhase::Sandbox {
+        self.check_near(b, None, out)
+    }
+
+    fn near_armed(&self, b: &Body) -> bool {
+        if self.state.turn.phase == crate::TurnPhase::Sandbox {
             b.age >= MINE_ARM_TICKS
         } else {
             self.state.turn.turn != b.turn
-        };
-        if !armed {
+        }
+    }
+
+    fn check_near(&mut self, b: &Body, host: Option<u8>, out: &mut Vec<SimEvent>) -> bool {
+        let (x, y) = b.px();
+        if !self.near_armed(b) {
             return true;
         }
         let r = i64::from(b.node.range.max(1));
@@ -3213,7 +3336,7 @@ impl Sim {
             let c = w.centre();
             let dx = i64::from(c.x) - i64::from(x);
             let dy = i64::from(c.y) - i64::from(y);
-            w.standing() && dx * dx + dy * dy <= r * r
+            Some(w.id) != host && w.standing() && dx * dx + dy * dy <= r * r
         });
         let Some(wi) = victim else {
             return true;
@@ -3339,12 +3462,14 @@ impl Sim {
         b.x = (hx << 8) | 0x80;
         b.y = (hy << 8) | 0x80;
         if left > 1 {
+            self.check_stream_fuse(b, out);
             b.mode = Mode::Brush { left: left - 1 };
             return true;
         }
         if self.tables.modules[usize::from(b.node.module)].id == "liquid" {
             self.detonate(b, (hx, hy), false, out);
         }
+        self.arm_stream(b);
         // The stream is spent.
         match b.node.trigger {
             Some(TriggerKind::Timer { ticks }) if b.age < ticks => {
@@ -3385,7 +3510,10 @@ impl Sim {
             nozzle(origin.0, end.0, dir.0),
             nozzle(origin.1, end.1, dir.1),
         );
-        let infusion = self.cloud_effect(&b.node);
+        let mut infusion = self.cloud_effect(&b.node);
+        if b.node.watches_cloud() {
+            infusion.track(b.id, super::gas::Vapor::for_node(&b.node, gas.0));
+        }
         self.ensure_gas().inject_gas_stream(
             (
                 super::gas::Vapor::for_node(&b.node, gas.0),
@@ -3456,7 +3584,7 @@ impl Sim {
                     crater_pct: b.node.crater_pct,
                 });
             }
-            self.anchor_phenomenon(&b.node, end.0, end.1, by);
+            self.place_field(b, end.0, end.1, by);
         }
         if b.node.cryo && (left.is_multiple_of(8) || left == 1) {
             self.freeze(end.0, end.1, 26, out);
@@ -3593,6 +3721,7 @@ impl Sim {
             }
         }
         if end < total {
+            self.check_stream_fuse(b, out);
             b.mode = Mode::Pen {
                 cursor: end as u16, // <= STROKE_MAX_INK + 1 (601)
                 radius,
@@ -3600,6 +3729,7 @@ impl Sim {
             return true;
         }
 
+        self.arm_wire(b, sidx, radius);
         self.free_stroke(b.id);
         let (end_x, end_y) = b.px();
         if self.tables.modules[usize::from(b.node.module)].id == "brush" {

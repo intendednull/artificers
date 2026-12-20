@@ -81,11 +81,15 @@ pub const GLOSSARY: &[KeywordEntry] = &[
     },
     KeywordEntry {
         key: "Fork",
-        summary: "Splits a cast across several rays. Try Twin Fork after On Bounce.",
+        summary: "An older way to split a cast across several rays.",
+    },
+    KeywordEntry {
+        key: "Split",
+        summary: "Each level adds one ray at full Power. Choose Fan or Ring and adjust up to five rays.",
     },
     KeywordEntry {
         key: "Trigger",
-        summary: "Fires the next group on impact, bounce, timer expiry, or at the top of the arc.",
+        summary: "Connects this emission to the next one. Place the trigger between the two emitters.",
     },
     KeywordEntry {
         key: "Swift",
@@ -337,7 +341,7 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             &["Modifier"],
         ),
         "bounce" => (
-            "Add one bounce. Combine with On Bounce and Twin Fork for a cascade.",
+            "Add one rebound. End with On Bounce and Split for a cascade. Sticky prevents rebounds.",
             &["Modifier"],
         ),
         "miasma" => (
@@ -377,7 +381,7 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             &["Enhancement"],
         ),
         "duration_up" => (
-            "Sustain a cloud, volcano or gravity well for one more turn, up to ten.",
+            "Add one turn to a field or cloud, up to ten turns. Before Fuse, each level also adds 5s.",
             &["Enhancement"],
         ),
         "cooldown_up" => (
@@ -419,6 +423,22 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
         "power_up" => (
             "Add 20% direct and blast damage. Terrain and environmental reactions keep their own damage.",
             &["Enhancement"],
+        ),
+        "split" | "split_ring" => (
+            "Add one ray per level, up to five, each at full Power. Choose a Fan or Ring. Try Split after On Bounce.",
+            &["Modifier", "Split"],
+        ),
+        "sticky" => (
+            "Attach a Ball to the first surface or player for 0.3s. Pair it with Fuse for a timed charge. Sticky overrides Bounce and Dig.",
+            &["Modifier"],
+        ),
+        "when_near" => (
+            "Release the next emission when a player approaches a resting Ball, cloud, pool, stroke or field. Range extends detection.",
+            &["Trigger"],
+        ),
+        "on_expire" => (
+            "Release the next emission once when a cloud or field ends. A field takes priority over a cloud.",
+            &["Trigger"],
         ),
         "proximity" => (
             "Turn a Ball into a mine. It arms next turn or after 1s in practice. Anyone nearby can set it off, including you.",
@@ -466,7 +486,10 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             "Start another emission where this one lands or ends.",
             &["Trigger"],
         ),
-        "timed_fuse" => ("Release the next emission after a 1.5s fuse.", &["Trigger"]),
+        "timed_fuse" => (
+            "Long waits 1.5s from cast. Each Duration level before Fuse adds 5s.",
+            &["Trigger"],
+        ),
         "airburst" => (
             "Release the next emission at the top of a Ball’s arc.",
             &["Trigger"],
@@ -530,7 +553,10 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             &["Apex", "Delivery", "Ultimate"],
         ),
         // Tier 1 Noita Runes (`Juice-2` / `SB-4`, indices 26..=31)
-        "short_fuse" => ("Release the next emission after a 0.5s fuse.", &["Trigger"]),
+        "short_fuse" => (
+            "Short waits 0.5s from cast. Each Duration level before Fuse adds 5s.",
+            &["Trigger"],
+        ),
         "rail_lens" => (
             "Flattens gravity to 10% and boosts direct damage (+20%) for laser-straight snipes.",
             &["Modifier"],
@@ -550,7 +576,7 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
         ),
         // Tier 2 Noita Runes (`Juice-2` / `SB-5`, indices 32..=37)
         "on_bounce" => (
-            "Release a payload on bounce. End with a fork to split a bouncing Ball instead.",
+            "Release a payload on bounce. End with Split to divide the Ball at each rebound.",
             &["Trigger"],
         ),
         "phase_step" => (
@@ -761,7 +787,12 @@ mod tests {
                 .mods
                 .iter()
                 .any(|m| matches!(m, sim::tables::StatMod::Copies(n) if *n > 1));
-            assert_eq!(kws.contains(&"Fork"), is_fork, "{}", m.id);
+            assert_eq!(
+                kws.contains(&"Fork") || kws.contains(&"Split"),
+                is_fork,
+                "{}",
+                m.id
+            );
             for k in kws {
                 assert!(
                     lookup(k).is_some(),

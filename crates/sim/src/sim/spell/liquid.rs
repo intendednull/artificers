@@ -174,6 +174,12 @@ impl Sim {
                             mat
                         }
                     };
+                    // Record only this cast's successful liquid writes. A
+                    // jet passing through a pre-existing lake cannot arm it.
+                    let track = node.watches_pool()
+                        && material == mat
+                        && lane <= edge
+                        && self.cell_mat(p.x, p.y) != Some(mat);
                     self.apply_stamp_cell(
                         p.x as u16,
                         p.y as u16,
@@ -184,6 +190,9 @@ impl Sim {
                         0,
                         key,
                     );
+                    if track && self.cell_mat(p.x, p.y) == Some(mat) {
+                        self.track_liquid(b.id, p);
+                    }
                 }
             }
         }

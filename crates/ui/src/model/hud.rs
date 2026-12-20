@@ -1241,14 +1241,31 @@ fn short_cast(t: &sim::Tables, spell: &sim::SpellRef, limit: usize) -> Option<St
     use sim::tables::{ModuleKind, TriggerKind};
     let rail = &spell.0;
     let counts = sim::spell_shot_counts(t, rail);
-    if counts.iter().filter(|&&n| n > 0).count() < 2 {
+    // A terminal Split has no following emitter. Its shape and total ray
+    // count complete the bounce cue, even for a single Ball.
+    let rebound = rail
+        .iter()
+        .rposition(|r| {
+            t.modules
+                .get(usize::from(r.module))
+                .is_some_and(|m| m.id == "on_bounce")
+        })
+        .and_then(|i| {
+            let (rays, ring, terminal) = sim::split_info(t, rail, i + 1)?;
+            (terminal && rays > 1).then_some((i, rays, ring))
+        });
+    if rebound.is_none() && counts.iter().filter(|&&n| n > 0).count() < 2 {
         return None;
     }
     let targets = sim::rune_targets(t, rail);
+    let activity = sim::rune_activity(t, rail);
     let render = |materials: bool| {
         let mut text = String::new();
         let mut first = true;
         for (i, r) in rail.iter().enumerate() {
+            if activity.get(i) != Some(&true) {
+                continue;
+            }
             let Some(&Some(shot)) = targets.get(i) else {
                 continue;
             };
@@ -1263,12 +1280,19 @@ fn short_cast(t: &sim::Tables, spell: &sim::SpellRef, limit: usize) -> Option<St
                     TriggerKind::OnImpact => "impact".to_owned(),
                     TriggerKind::OnBounce => "bounce".to_owned(),
                 };
+                let cue =
+                    super::forge::release_cue(t, rail, usize::from(shot), &m.id).unwrap_or(cue);
                 let each = if counts[usize::from(shot)] > 1 {
                     " each"
                 } else {
                     ""
                 };
                 text.push_str(&format!(" · {cue}{each} · "));
+                if let Some((_, rays, ring)) = rebound.filter(|(at, ..)| *at == i) {
+                    let shape = if ring { "Ring" } else { "Fan" };
+                    text.push_str(&format!("{shape} ×{rays}"));
+                    break;
+                }
                 first = true;
             } else if counts[i] > 0 {
                 if !first {
@@ -1380,6 +1404,47 @@ mod tests {
         assert!(!first.summary.contains("On Impact"));
         let second = model.spell_tooltip(&mixed, "Spark Bolt", 0);
         assert_eq!(second.summary, "3 shots · 2x Spark Bolt + Lobbed Bomb");
+    }
+
+    #[test]
+    fn short_dock_names_terminal_splits_and_keeps_linked_bounces_distinct() {
+        let set = content::load(&content::builtin::files()).unwrap();
+        let t = content::compile(&set).unwrap();
+        let caption = |keys: &[&str]| {
+            let spell = sim::SpellRef(
+                keys.iter()
+                    .map(|&key| sim::ModuleRef {
+                        module: t.modules.iter().position(|m| m.id == key).unwrap() as u8,
+                        material: None,
+                    })
+                    .collect(),
+            );
+            super::short_cast(&t, &spell, 45).unwrap()
+        };
+        assert_eq!(
+            caption(&["ball", "bounce", "on_bounce", "split"]),
+            "Ball · bounce · Fan ×2"
+        );
+        assert_eq!(
+            caption(&[
+                "gas",
+                "on_impact",
+                "ball",
+                "bounce",
+                "on_bounce",
+                "split",
+                "split_ring"
+            ]),
+            "Gas · impact · Ball · bounce · Ring ×3"
+        );
+        assert_eq!(
+            caption(&["ball", "bounce", "on_bounce", "split", "gas"]),
+            "Ball · bounce · 2x Gas"
+        );
+        assert_eq!(
+            caption(&["ball", "duration_up", "short_fuse", "gas"]),
+            "Ball · 5.5s · Gas"
+        );
     }
 
     #[test]

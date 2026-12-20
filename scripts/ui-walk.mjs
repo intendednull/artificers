@@ -1391,30 +1391,57 @@ async function walkEmitters() {
   const hit = id => runStep({do:'click',id});
   const add = name => hit('card.craft.rune.' + name);
   const tab = name => hit('filter.craft.category.' + name);
+  const picker = 'select.craft.mat_param';
+  const pick = option => runStep({do:'select',id:picker,option});
+  const summary = n => n['readout.craft.spell_stats'].label;
+  const slots = n => recipeSlots({nodes:n});
+  const price = n => parseInt(n['meter.craft.spell_budget'].value,10);
+  const left = n => parseInt(n['meter.craft.book_budget'].value,10);
+  const up = 'btn.craft.tune_up', down = 'btn.craft.tune_down';
   const check = async () => {
     const snap = await ui('snapshot');
     checkLayout(snap);
     return snap.nodes;
   };
-  const expectCards = async names => {
+  const expectPicker = async (title, keys) => {
+    if ((await ui('view')).open_select !== picker || (await node(picker)).label !== title)
+      throw Error(title + ' did not open on the first tap');
+    const options = await ui('options', picker);
+    if (options.map(o => o.label).join() !== keys.join() || options.some(({enabled, rect:r}) =>
+        !enabled || !r || r.x < reportedSafeArea.left-1 || r.y < reportedSafeArea.top-1 ||
+        r.x+r.w > W-reportedSafeArea.right+1 || r.y+r.h > H-reportedSafeArea.bottom+1 || (mobile && r.h < 43)))
+      throw Error(title + ' picker has missing or clipped choices ' + JSON.stringify(options));
+  };
+  const library = {
+    delivery: ['ball','line','gas','brush','liquid'],
+    modifier: ['element','dig','create_terrain','bounce','explosive','trail','split','straight',
+      'black_hole','shatter','transmute','sticky','volcano','homing_drift','boomerang','phase_step'],
+    trigger: ['on_impact','on_bounce','short_fuse','pulse','airburst','when_near','on_expire'],
+    enhancement: ['range_up','size_up','duration_up','cooldown_up','power_up','force_up'],
+  };
+  const expectCards = async (names, scrollable = false) => {
     const nodes = await check();
     const cards = Object.keys(nodes).filter(k => k.startsWith('card.craft.rune.')).sort();
     if (cards.join() !== names.map(n => 'card.craft.rune.' + n).sort().join() ||
-        cards.some(id => !nodes[id].bounds)) throw Error('Wrong rune palette or clipped card ' + cards.join());
+        (!scrollable && cards.some(id => !nodes[id].bounds))) throw Error('Wrong rune palette or clipped card ' + cards.join());
+    return nodes;
   };
-  const palette = await check();
-  const names = Object.keys(palette).filter(id => id.startsWith('card.craft.rune.'));
-  if (names.length !== 33 || ['bouncy','abyssal_homing','stamp_row','abyssal_drill','triple_cast','cluster_nova','starburst_ring','timed_fuse','repulsion','lob','weightless','miasma','aether','brine','steam','cryo','lightning','cataclysm_charge','knockback_surge','rail_lens','heavy_mortar','float_rune'].some(name => names.includes('card.craft.rune.'+name)))
-    throw Error('Unexpected emitter palette '+names.join(', '));
+  const palette = await expectCards(Object.values(library).flat(), true);
+  for (const [key,name] of Object.entries({
+    split:'Split', short_fuse:'Fuse', homing_drift:'Seek', phase_step:'Blink', airburst:'At Peak',
+    cooldown_up:'Cooldown −1', sticky:'Sticky', when_near:'When Near', on_expire:'On Expire',
+  })) {
+    if (palette['card.craft.rune.'+key].label !== name) throw Error(key + ' should read ' + name);
+  }
   await tab('delivery');
-  await expectCards(['ball','line','gas','brush','liquid']);
+  await expectCards(library.delivery);
   await add('line');
   await tab('modifier');
-  const mods = await check();
-  if (!mods['card.craft.rune.twin_fork']?.bounds || mods['card.craft.rune.twin_fork']?.label !== 'Fan' ||
-      mods['filter.craft.category.fork']) throw Error('Forks must share the modifier palette');
-  if (!mods['card.craft.rune.proximity']?.tooltip?.summary.includes('Needs a Ball'))
-    throw Error('Line did not explain Proximity');
+  const mods = await expectCards(library.modifier, true);
+  if (!mods['card.craft.rune.split'].bounds || mods['filter.craft.category.fork'])
+    throw Error('Split must share the modifier palette');
+  if (!mods['card.craft.rune.sticky'].tooltip?.summary.includes('Needs a Ball'))
+    throw Error('Line did not explain why Sticky is idle');
   await add('dig');
   await add('create_terrain');
   await runStep({do:'select',id:'select.craft.mat_param',option:'Dirt'});
@@ -1432,14 +1459,12 @@ async function walkEmitters() {
   if (moved['slot.craft.rune.1']?.value !== 'Dirt' || !moved['btn.craft.shape']?.label.includes('Custom'))
     throw Error('Moving a custom stamp lost its material or silhouette');
   await tab('enhancement');
-  await expectCards(['range_up','size_up','duration_up','cooldown_up','power_up','force_up']);
+  await expectCards(library.enhancement);
   await add('size_up');
   const size = await check();
   if (size['btn.craft.tune_up']?.value !== '38 to 44 px' ||
       size['btn.craft.tune_down']?.value !== '38 to 32 px') throw Error('Size previews disagree with stamp footprint');
   await workshopShot('tuning');
-  const price = n => parseInt(n['meter.craft.spell_budget'].value,10);
-  const left = n => parseInt(n['meter.craft.book_budget'].value,10);
   await hit('btn.craft.tune_up');
   const larger = await check();
   if (price(larger) !== price(size)+2 || left(larger) !== Math.max(0,left(size)-2)
@@ -1456,7 +1481,7 @@ async function walkEmitters() {
   await hit('btn.craft.rail_prev');
   if ((await node('slot.craft.rune.0')).label !== 'Line') throw Error('Long rail lost its first emitter');
   await hit('btn.craft.rail_next');
-  if (!recipeSlots(await ui('snapshot')).some(([,n]) => n.label === 'Cooldown')) throw Error('Long rail lost its final enhancement');
+  if (!recipeSlots(await ui('snapshot')).some(([,n]) => n.label === 'Cooldown −1')) throw Error('Long rail lost its final enhancement');
   await workshopShot('rail');
   await hit('btn.craft.clear_spell');
   await tab('delivery');
@@ -1465,14 +1490,21 @@ async function walkEmitters() {
   await add('bounce');
   await add('bounce');
   await tab('trigger');
+  await expectCards(library.trigger);
   await add('on_bounce');
   await tab('modifier');
-  await add('twin_fork');
-  const picker='select.craft.mat_param';
-  const pick=option=>runStep({do:'select',id:picker,option});
-  await pick('twin_fork');
+  await add('split');
+  await expectPicker('Split',['split','split_ring']);
+  await pick('split');
+  const pair = await check();
+  if (!summary(pair).includes('split into 2 rays (Fan)') || pair[up]?.value !== '2 to 3 rays')
+    throw Error('On Bounce did not inherit a two-ray Fan');
+  await hit(up);
+  await add('split');
+  await pick('split_ring');
   const chain = await check();
-  if (!chain['readout.craft.spell_stats'].label.includes('split with Twin Fork')) throw Error('On Bounce did not inherit its fork');
+  if (!summary(chain).includes('split into 3 rays (Ring)') || chain['slot.craft.rune.4']?.value !== 'Ring · 3 rays' ||
+      price(chain) !== price(pair)+1) throw Error('On Bounce lost its Split level, price or shape');
   await runStep({do:'canvas',id:'canvas.craft.testbox',x:110,y:75});
   await workshopShot('cascade');
 
@@ -1482,7 +1514,6 @@ async function walkEmitters() {
   await tab('delivery');
   await add('gas');
   const base = await check();
-  const summary = s => s['readout.craft.spell_stats'].label;
   if (!summary(base).includes('Neutral white plume')) throw Error('Plain gas must be neutral');
   await tab('modifier');
   const gasChoices = {
@@ -1533,17 +1564,128 @@ async function walkEmitters() {
   const resumed = await check();
   if (!resumed['btn.craft.tune_up']?.enabled || price(resumed) !== price(capped)-1)
     throw Error('Refund failed to re-enable Range');
+
+  // The incoming ray surcharge starts once another emitter is attached.
+  // Changing a shape should preserve all levels and never add a rail slot.
   await hit('btn.craft.clear_spell');
   await tab('delivery');
   await add('ball');
   await tab('modifier');
-  await add('twin_fork');
-  await pick('cluster_nova');
-  const five = await check();
-  await add('twin_fork');
-  await pick('twin_fork');
+  await add('split');
+  await pick('split');
+  await tab('trigger');
+  await add('on_impact');
+  await tab('delivery');
+  await add('gas');
+  await hit('slot.craft.rune.1');
   const two = await check();
-  if (price(five)-price(two)!==2 || recipeSlots(await ui('snapshot')).length!==2) throw Error('Fan switch did not refund the difference');
+  for (let rays=2; rays<5; rays++) {
+    const level = await check();
+    if (level[up]?.value !== rays+' to '+(rays+1)+' rays' || !level[up]?.label.includes('2 pts') ||
+        price(level) !== price(two)+2*(rays-2)) throw Error('Split step did not include the extra incoming ray');
+    await hit(up);
+  }
+  await pick('split_ring');
+  const five = await check();
+  if (five[up]?.enabled || five[up]?.value !== 'At limit' || price(five) !== price(two)+6 ||
+      left(five) !== left(two)-6 || slots(five).length !== 4 || five['slot.craft.rune.1']?.value !== 'Ring · 5 rays')
+    throw Error('Ring did not preserve Split levels and price up to the five-ray cap');
+  await workshopShot('split-limit');
+  await hit(down);
+  const four = await check();
+  if (price(four) !== price(five)-2 || left(four) !== left(five)+2 || !four[up]?.enabled ||
+      four['slot.craft.rune.1']?.value !== 'Ring · 4 rays') throw Error('Split refund lost a level, point or shape');
+  await hit('slot.craft.rune.1');
+  const single = await check();
+  if (price(single) !== price(two)-2 || slots(single).length !== 3 || summary(single).includes('Ring'))
+    throw Error('Removing the Split stack did not restore the original cast');
+
+  // Sticky makes digging and bouncing idle on first contact.
+  await hit('btn.craft.clear_spell');
+  await tab('delivery');
+  await add('ball');
+  await tab('modifier');
+  await add('dig');
+  await add('bounce');
+  await add('sticky');
+  const stuck = await check();
+  if (price(stuck) !== 4 || [1,2].some(i => stuck['slot.craft.rune.'+i]?.value !== 'Idle' ||
+      !stuck['slot.craft.rune.'+i].tooltip?.summary.includes('Sticky'))) throw Error('Sticky did not override Dig and Bounce for free');
+
+  // Duration tapped while Fuse is waiting belongs to the carrier. Short and
+  // Long count seconds from cast, including the purchased five-second steps.
+  await hit('btn.craft.clear_spell');
+  await tab('delivery');
+  await add('ball');
+  await tab('modifier');
+  await add('sticky');
+  await tab('trigger');
+  await add('short_fuse');
+  await expectPicker('Fuse',['short_fuse','timed_fuse']);
+  await pick('short_fuse');
+  await tab('enhancement');
+  await add('duration_up');
+  await tab('delivery');
+  await add('gas');
+  const fuse = await check();
+  if (fuse['slot.craft.rune.3']?.label !== 'Short' || fuse['slot.craft.rune.3'].value !== '5.5s' ||
+      !summary(fuse).includes('After 5.5s')) throw Error('Short Fuse did not include Duration from cast');
+  await hit('slot.craft.rune.2');
+  const timing = await check();
+  if (timing[up]?.value !== '5.5s to 10.5s' || timing[down]?.value !== '5.5s to 0.5s')
+    throw Error('Duration did not preview both Fuse times in seconds');
+  await workshopShot('sticky-fuse');
+  await hit(up);
+  await hit('slot.craft.rune.3');
+  await pick('timed_fuse');
+  const longer = await check();
+  if (longer['slot.craft.rune.3']?.label !== 'Long' || longer['slot.craft.rune.3'].value !== '11.5s' ||
+      !summary(longer).includes('After 11.5s') || price(longer) !== price(fuse)+2)
+    throw Error('Long Fuse lost a Duration level or changed the price');
+
+  await hit('btn.craft.clear_spell');
+  await tab('delivery');
+  await add('brush');
+  await tab('enhancement');
+  await add('range_up');
+  await tab('trigger');
+  await add('when_near');
+  await tab('delivery');
+  await add('ball');
+  const wire = await check();
+  if (wire['slot.craft.rune.2']?.value !== '26 px' || !summary(wire).includes('within 26 px') ||
+      !wire['slot.craft.rune.2'].tooltip?.chips.includes('Sensor · 2 turns')) throw Error('When Near lost its Brush radius or lifetime');
+  await hit('slot.craft.rune.1');
+  if ((await node(down)).value !== '26 to 22 px radius') throw Error('Range did not preview the tripwire radius');
+  await workshopShot('tripwire');
+
+  // A plain Line has nothing to expire. Inserting a field before the
+  // trigger should reconnect the same payload without adding another one.
+  await hit('btn.craft.clear_spell');
+  await tab('delivery');
+  await add('line');
+  const line = await check();
+  await tab('trigger');
+  await add('on_expire');
+  await tab('delivery');
+  await add('gas');
+  const dormant = await check();
+  if (price(dormant) !== price(line) || [1,2].some(i => dormant['slot.craft.rune.'+i]?.value !== 'Idle'))
+    throw Error('A Line with no field charged for an unsupported On Expire branch');
+  await tab('modifier');
+  await runStep({do:'drag',from:'card.craft.rune.black_hole',to:'slot.craft.rune.1'});
+  const expiry = await check();
+  if (slots(expiry).length !== 4 || slots(expiry).some(([,n]) => n.value === 'Idle') ||
+      !summary(expiry).includes('When the field ends') || price(expiry) <= price(line))
+    throw Error('Adding a Gravity Well did not reconnect the On Expire branch');
+  await workshopShot('on-expire');
+
+  await hit('btn.craft.clear_spell');
+  await tab('delivery');
+  await add('ball');
+  await tab('modifier');
+  await add('split');
+  await pick('split');
   await add('straight');
   await pick('weightless');
   await tab('trigger');
@@ -1565,7 +1707,7 @@ async function walkEmitters() {
   const beforeLessons = recipeState(await ui('snapshot'));
   await hit('btn.craft.combos');
   const seen = new Set();
-  for (let i=0; i<16; i++) {
+  for (let i=0; i<20; i++) {
     const lesson = await check();
     const title = lesson['readout.combo.rule']?.label;
     if (!title || seen.has(title)) throw Error('Missing or repeated lesson '+title);
@@ -1577,7 +1719,8 @@ async function walkEmitters() {
     if (!(await node('btn.combo.a')).selected) throw Error('Cannot replay A in '+title);
     await hit('btn.combo.next');
   }
-  for (const title of ['Through the wall','Shape the ruins','Set a trap','Split on bounce']) {
+  for (const title of ['Through the wall','Shape the ruins','Set a trap','Move Split','Split on bounce',
+      'Fan or ring','Sticky charge','Longer fuse','On expiry']) {
     if (!seen.has(title)) throw Error('Missing lesson '+title);
   }
   if ((await node('readout.combo.rule')).label !== 'Through the wall') throw Error('Lesson navigation failed to wrap');
@@ -1617,8 +1760,8 @@ async function walkRuneLibrary() {
     await click(center((await node('btn.anvil.cancel')).bounds));
     if (recipeState(await ui('snapshot')) !== original) throw new Error('opening the Anvil edited the recipe');
   }
-  if (before.nodes['card.craft.rune.phase_step']?.bounds) {
-    throw new Error('expected phase_step clipped before scrolling All');
+  if (before.nodes['card.craft.rune.force_up']?.bounds) {
+    throw new Error('expected force_up clipped before scrolling All');
   }
   const visible = (snap, id) => {
     const b = snap.nodes[id]?.bounds;
@@ -1641,7 +1784,7 @@ async function walkRuneLibrary() {
       checkLayout(placed);
       const slots = recipeSlots(placed);
       const chosen = slots.find(([, n]) => n.selected)?.[1];
-      const expectedLabel = ({Fan:'Twin Fork', Fuse:'Short Fuse', Flight:'Straight', 'Gravity Well':'Black Hole'})[card.label] ?? card.label;
+      const expectedLabel = ({Fuse:'Short', Flight:'Straight', 'Gravity Well':'Black Hole'})[card.label] ?? card.label;
       if (slots.length !== size + 1 || chosen?.label !== expectedLabel || !chosen.bounds) {
         throw new Error(id + ' failed to place its own rune in the selected slot: ' + recipeState(placed));
       }
@@ -1677,8 +1820,8 @@ async function walkRuneLibrary() {
     if (ids.filter(id => visible(snap, id)).join() === cards.join()) break;
   }
   if (pending.size) throw new Error('unreachable rune cards: ' + [...pending].join(', '));
-  for (const id of ['card.craft.rune.phase_step', 'card.craft.rune.shed_echo']) {
-    if (!visible(snap, id)) throw new Error('missing final modifiers in All: ' + id);
+  for (const id of ['card.craft.rune.power_up', 'card.craft.rune.force_up']) {
+    if (!visible(snap, id)) throw new Error('missing final enhancements in All: ' + id);
   }
   const missed = (await ui('coverage')).unactivated.filter(id => ids.includes(id));
   if (missed.length) throw new Error('UI-2 did not record activations for ' + missed.join(', '));
@@ -1703,7 +1846,7 @@ if (opt.runes || (!relay && !opt.replay && !opt.profile && !testingLinks && (mob
     failed++;
     console.log(`FAIL Rune library (${secs}s): ${wheelFailure}`);
   } else {
-    console.log(`pass Emitter, shape, points, long rail and split checks (${count ? count+' cards placed and removed via' : 'focused'} ${mobile ? 'touch' : 'mouse'}, ${secs}s)`);
+    console.log(`pass Emitter, shape, points, long rail, Split, Fuse, When Near, On Expire and 20 lessons (${count ? count+' cards placed and removed via' : 'focused'} ${mobile ? 'touch' : 'mouse'}, ${secs}s)`);
   }
   results.push({ suite: mobile ? 'mobile_rune_library' : 'desktop_wheel_scroll', pass: !wheelFailure, failure: wheelFailure });
 }
@@ -2297,9 +2440,9 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     const craftBefore = await ui('snapshot');
     const rail = recipeState;
     const railBefore = rail(craftBefore);
-    const hiddenBefore = !craftBefore.nodes['card.craft.rune.shed_echo']?.bounds || !craftBefore.nodes['card.craft.rune.phase_step']?.bounds;
+    const hiddenBefore = !craftBefore.nodes['card.craft.rune.boomerang']?.bounds || !craftBefore.nodes['card.craft.rune.phase_step']?.bounds;
     if (!hiddenBefore) {
-      throw new Error(`expected shed_echo or phase_step clipped before scrolling Mod grid on ${W}x${H}`);
+      throw new Error(`expected boomerang or phase_step clipped before scrolling Mod grid on ${W}x${H}`);
     }
     const visibleRune = Object.entries(craftBefore.nodes).find(([k, n]) => k.startsWith('card.craft.rune.') && n.bounds);
     if (!visibleRune) throw new Error('no visible rune card in Spellcraft Mod grid');
@@ -2318,7 +2461,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     if (railAfter !== railBefore) {
       throw new Error(`MF-P0-1 scroll drag changed the rune rail (${railBefore} -> ${railAfter})`);
     }
-    for (const rid of ['card.craft.rune.shed_echo', 'card.craft.rune.phase_step']) {
+    for (const rid of ['card.craft.rune.boomerang', 'card.craft.rune.phase_step']) {
       const b = craftAfter.nodes[rid]?.bounds;
       if (!b || b.y < 0 || b.y + b.h > H) {
         throw new Error(`MF-P0-1 ${rid} stayed hidden/clipped after touch scroll on ${W}x${H}: ${JSON.stringify(b)}`);

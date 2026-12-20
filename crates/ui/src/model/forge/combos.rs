@@ -65,7 +65,7 @@ const LINE: ExampleRune = rune("line");
 const GAS: ExampleRune = rune("gas");
 const DIG: ExampleRune = rune("dig");
 const BOUNCE: ExampleRune = rune("bounce");
-const TWIN: ExampleRune = rune("twin_fork");
+const SPLIT: ExampleRune = rune("split");
 const FLUX: ExampleRune = bound("element", "ArcaneFlux");
 const WATER: ExampleRune = bound("liquid", "Water");
 const CRYSTAL: ExampleRune = bound("create_terrain", "Crystal");
@@ -96,26 +96,26 @@ const LESSONS: &[Example] = &[
         recipes: [&[GAS, FLUX], &[BALL, HIT, GAS, FLUX]],
     },
     Example {
-        title: "Move the fork",
+        title: "Move Split",
         launch: (8, 90),
-        rule: "Choose Twin Fork in Fan. Move it across On Impact.",
+        rule: "Move Split across On Impact to change which emitter fires twice.",
         result: [
             "Fire two Balls that each spray water.",
             "One Ball releases two water jets.",
         ],
-        recipes: [&[BALL, TWIN, HIT, WATER], &[BALL, HIT, WATER, TWIN]],
+        recipes: [&[BALL, SPLIT, HIT, WATER], &[BALL, HIT, WATER, SPLIT]],
     },
     Example {
         title: "Split on bounce",
         launch: (1, 82),
-        rule: "Put Fan after On Bounce. Each child keeps the remaining bounces.",
+        rule: "Put Split after On Bounce. Each child keeps the remaining bounces.",
         result: [
             "Launch a pair right away.",
             "Split on the first and second bounce.",
         ],
         recipes: [
-            &[BALL, BOUNCE, BOUNCE, TWIN],
-            &[BALL, BOUNCE, BOUNCE, rune("on_bounce"), TWIN],
+            &[BALL, BOUNCE, BOUNCE, SPLIT],
+            &[BALL, BOUNCE, BOUNCE, rune("on_bounce"), SPLIT],
         ],
     },
     Example {
@@ -155,14 +155,14 @@ const LESSONS: &[Example] = &[
     Example {
         title: "Set a trap",
         launch: (2, 80),
-        rule: "Proximity arms a Ball on landing. Try aiming near the dummy.",
-        result: ["Release Acid on contact.", "Wait for someone to approach."],
-        recipes: [&[BALL, ACID], &[BALL, rune("proximity"), ACID]],
+        rule: "Try When Near on a resting Ball. Aim just beside the dummy.",
+        result: ["Spray water at impact.", "Wait for a player to approach."],
+        recipes: [&[BALL, HIT, WATER], &[BALL, rune("when_near"), WATER]],
     },
     Example {
         title: "Chase the spark",
         launch: (20, 60),
-        rule: "Move the fire across a fuse to change which Ball leaves the trail.",
+        rule: "Move Trail across a Short fuse to change which Ball leaves fire.",
         result: [
             "Start the trail immediately.",
             "Leave a trail after half a second.",
@@ -231,6 +231,73 @@ const LESSONS: &[Example] = &[
             ],
         ],
     },
+    Example {
+        title: "Fan or ring",
+        launch: (12, 85),
+        rule: "Two Split levels give three full-power rays. Change only the shape.",
+        result: [
+            "Aim three rays forward.",
+            "Send three rays in all directions.",
+        ],
+        recipes: [
+            &[BALL, SPLIT, SPLIT],
+            &[BALL, rune("split_ring"), rune("split_ring")],
+        ],
+    },
+    Example {
+        title: "Sticky charge",
+        launch: (3, 82),
+        rule: "Sticky catches the first player or wall. Short counts 0.5s from cast.",
+        result: [
+            "Stick for the default 0.3s.",
+            "Use the fuse to time the blast.",
+        ],
+        recipes: [
+            &[BALL, rune("sticky"), rune("explosive")],
+            &[
+                BALL,
+                rune("sticky"),
+                rune("explosive"),
+                rune("short_fuse"),
+                GAS,
+            ],
+        ],
+    },
+    Example {
+        title: "Longer fuse",
+        launch: (2, 82),
+        rule: "Duration before Fuse adds 5s. The clock starts when you cast.",
+        result: ["Spray after 0.5s.", "Spray after 5.5s."],
+        recipes: [
+            &[BALL, rune("sticky"), rune("short_fuse"), WATER],
+            &[
+                BALL,
+                rune("sticky"),
+                rune("duration_up"),
+                rune("short_fuse"),
+                WATER,
+            ],
+        ],
+    },
+    Example {
+        title: "On expiry",
+        launch: (3, 95),
+        rule: "Release fire now or wait for the Gravity Well to end.",
+        result: [
+            "Ignite the landing site.",
+            "Ignite the site as the field ends.",
+        ],
+        recipes: [
+            &[BALL, rune("black_hole"), HIT, GAS, bound("element", "Fire")],
+            &[
+                BALL,
+                rune("black_hole"),
+                rune("on_expire"),
+                GAS,
+                bound("element", "Fire"),
+            ],
+        ],
+    },
 ];
 
 fn lessons(t: &sim::Tables) -> &'static [Example] {
@@ -290,6 +357,7 @@ pub struct Combo {
 
 fn glyphs(t: &sim::Tables, spell: &SpellRef) -> Vec<Ingredient> {
     let active = sim::rune_activity(t, &spell.0);
+    let targets = sim::rune_targets(t, &spell.0);
     rail::groups(t, &spell.0)
         .into_iter()
         .filter_map(|group| {
@@ -304,7 +372,16 @@ fn glyphs(t: &sim::Tables, spell: &SpellRef) -> Vec<Ingredient> {
             } else {
                 rail::label(&m.id)
             };
-            if rail::enhancement(&m.id) && group.len() > 1 {
+            if split::is_level(&m.id)
+                && let Some((rays, ring, _)) = sim::split_info(t, &spell.0, group.start)
+            {
+                label = format!("{} ×{rays}", split::shape(ring));
+            } else if fuse::is_fuse(&m.id)
+                && let Some(delay) = targets[group.start]
+                    .and_then(|owner| fuse::delay(t, &spell.0, usize::from(owner)))
+            {
+                label = format!("{label} {delay}");
+            } else if rail::enhancement(&m.id) && group.len() > 1 {
                 label.push_str(&format!(" ×{}", group.len()));
             }
             Some(Ingredient {
@@ -376,10 +453,10 @@ fn variations(t: &sim::Tables, source: &SpellRef) -> Vec<SpellRef> {
     // variant uses the same ingredients, including their material choices.
     let first = cadence(t, source);
     orders.sort_by_cached_key(|s| {
-        let idle = sim::rune_targets(t, &s.0)
+        let enabled = sim::rune_activity(t, &s.0);
+        let idle = rail::groups(t, &s.0)
             .iter()
-            .take(s.0.len())
-            .filter(|target| target.is_none())
+            .filter(|span| !enabled[span.start])
             .count();
         let moved = source.0.iter().zip(&s.0).filter(|(a, b)| a != b).count();
         (idle, cadence(t, s) == first, moved)
@@ -393,14 +470,15 @@ fn cadence(t: &sim::Tables, spell: &SpellRef) -> String {
     use sim::tables::TriggerKind;
     let targets = sim::rune_targets(t, &spell.0);
     let counts = sim::spell_shot_counts(t, &spell.0);
-    let mut stages = vec![("now", 0_u16)];
+    let active = sim::rune_activity(t, &spell.0);
+    let mut stages = vec![("now".to_string(), 0_u16)];
     let mut split = None;
     let mut idle = 0;
     for (i, r) in spell.0.iter().enumerate().take(SPELL_MAX_MODULES) {
         if rail::id(t, r) == "stamp_row" {
             continue;
         }
-        if targets[i].is_none() {
+        if !active[i] {
             idle += 1;
             continue;
         }
@@ -428,7 +506,9 @@ fn cadence(t: &sim::Tables, spell: &SpellRef) -> String {
                 TriggerKind::Timer { ticks: 90 } => "after 1.5s",
                 TriggerKind::Timer { .. } => "on timer",
             };
-            stages.push((when, 0));
+            let cue =
+                targets[i].and_then(|owner| release_cue(t, &spell.0, usize::from(owner), &m.id));
+            stages.push((cue.unwrap_or_else(|| when.to_owned()), 0));
         } else if let Some((_, count)) = stages.last_mut() {
             *count += u16::from(counts[i]);
         }

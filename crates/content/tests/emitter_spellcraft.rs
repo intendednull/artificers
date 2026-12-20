@@ -491,7 +491,7 @@ fn proximity_holds_its_payload_and_link_across_restore() {
     }
     init.seats[0].spellbook = recipe(
         &t,
-        "ball proximity element:Acid on_impact gas element:ArcaneFlux",
+        "ball element:Acid when_near gas element:ArcaneFlux",
     );
     let mut s = Sim::new(t.clone(), &init).unwrap();
     let mut events = Vec::new();
@@ -740,7 +740,10 @@ fn a_pulse_follows_actual_distance_and_releases_more_as_range_grows() {
 fn inactive_choices_and_shadowed_materials_neither_apply_nor_charge() {
     let t = tables();
     for (base, extra) in [
-        ("line", "proximity"),
+        ("line", "when_near gas"),
+        ("ball", "on_expire gas"),
+        ("ball sticky", "bounce"),
+        ("ball sticky", "dig"),
         ("gas", "bounce"),
         ("ball", "duration_up"),
         ("ball", "cooldown_up"),
@@ -753,7 +756,7 @@ fn inactive_choices_and_shadowed_materials_neither_apply_nor_charge() {
         ("liquid:Water", "element:Water"),
         ("brush:Stone", "create_terrain:Stone"),
         ("brush:Wood trail", "element:Fire"),
-        ("ball", "on_bounce twin_fork"),
+        ("ball", "on_bounce split"),
     ] {
         let full = format!("{base} {extra}");
         let plain = recipe(&t, base);
@@ -777,7 +780,6 @@ fn enhancements_stop_charging_only_when_all_affected_stats_have_capped() {
     for (base, key, limit) in [
         ("ball", "range_up", 3),
         ("ball dig", "range_up", 16),
-        ("ball proximity", "range_up", 32),
         ("line", "range_up", 44),
         ("gas", "range_up", 40),
         ("brush:Stone", "range_up", 42),
@@ -933,7 +935,7 @@ fn one_surface_prefers_transmute_then_shatter_then_dig_in_any_order() {
 fn fans_only_change_shape_and_count_with_no_hidden_damage_tier() {
     let t = tables();
     let spec = |r: &str| sim::opening_shot(&t, &recipe(&t, r).spells[0].0).unwrap();
-    for fan in ["twin_fork", "triple_cast", "cluster_nova", "starburst_ring"] {
+    for fan in ["split", "split split", "split split split", "split split split split", "split_ring split_ring split_ring split_ring"] {
         for levels in [0, 1, 3, 6, 18, 30] {
             let r = format!("ball {}", "power_up ".repeat(levels));
             let stats = spec(&r).1;
@@ -949,13 +951,98 @@ fn fans_only_change_shape_and_count_with_no_hidden_damage_tier() {
             );
         }
     }
-    let replaced = recipe(&t, "ball cluster_nova twin_fork on_impact gas");
-    let single = recipe(&t, "ball twin_fork on_impact gas");
+    let replaced = recipe(&t, "ball split split split split split_ring on_impact gas");
+    let single = recipe(&t, "ball split split split split on_impact gas");
     assert_eq!(
         sim::book_points(&t, &replaced),
         sim::book_points(&t, &single)
     );
-    assert_eq!(spec("ball cluster_nova twin_fork").2, 2);
+    assert_eq!(spec("ball split split split split split_ring").2, 5);
+    assert_eq!(sim::split_info(&t, &replaced.spells[0].0, 1), Some((5, false, false)));
+    assert!(!sim::rune_activity(&t, &replaced.spells[0].0)[5]);
+}
+
+#[test]
+fn split_levels_follow_their_carrier_and_charge_each_released_ray() {
+    let t = tables();
+    for key in ["split", "split_ring"] {
+        for levels in 1..=5 {
+            let paid = levels.min(4);
+            let rays = paid as u8 + 1;
+            let stack = format!("{key} ").repeat(levels);
+            let direct = recipe(&t, &format!("ball straight {stack}on_impact gas"));
+            let rail = &direct.spells[0].0;
+            let active = sim::rune_activity(&t, rail);
+            assert_eq!(sim::split_info(&t, rail, 2), Some((rays, key == "split_ring", false)));
+            assert_eq!(sim::spell_shot_counts(&t, rail)[0], rays);
+            assert_eq!(active[levels + 1], levels <= 4);
+            assert_eq!(sim::book_points(&t, &direct), 14 + 2 * paid as u16);
+            let payload = recipe(&t, &format!("ball on_impact {stack}gas"));
+            assert_eq!(sim::book_points(&t, &payload), 12 + paid as u16);
+            assert_eq!(sim::spell_shot_counts(&t, &payload.spells[0].0)[levels + 2], rays);
+
+            let rebound = recipe(&t, &format!("ball bounce split on_bounce {stack}"));
+            let rail = &rebound.spells[0].0;
+            assert_eq!(sim::split_info(&t, rail, 2), Some((2, false, false)));
+            assert_eq!(sim::split_info(&t, rail, 4), Some((rays, key == "split_ring", true)));
+            assert_eq!(sim::spell_shot_counts(&t, rail)[0], 2);
+            let s = cast(&rebound, false, shot());
+            assert!(s.body_adornments().all(|b| b.split == rays));
+        }
+    }
+    let mixed = recipe(&t, "ball split bounce split_ring");
+    assert_eq!(sim::split_info(&t, &mixed.spells[0].0, 1), Some((3, true, false)));
+    let inactive = recipe(&t, "ball sticky bounce on_bounce split_ring split_ring");
+    assert_eq!(&sim::rune_activity(&t, &inactive.spells[0].0)[..6], &[true, true, false, false, false, false]);
+    assert_eq!(sim::book_points(&t, &inactive), 4);
+    let simultaneous = recipe(&t, "ball split split ball on_impact gas");
+    assert_eq!(sim::book_points(&t, &simultaneous), 21, "an unrelated Split cannot multiply the next payload");
+}
+
+#[test]
+fn four_way_ring_starts_on_aim_and_the_live_rays_follow_preview() {
+    let t = tables();
+    let mut init = MatchInit::duel(55, &t);
+    init.config.mode = MatchMode::Sandbox;
+    init.config.wind = WindPreset::Calm;
+    init.level = Level::flat(320, 180);
+    init.level.spawns = vec![(160, 96)];
+    init.seats.truncate(1);
+    init.seats[0].spellbook = recipe(&t, "ball straight split_ring split_ring split_ring power_up");
+    let mut world = Sim::new(t, &init).unwrap();
+    let origin = world.artificers()[0].pos;
+    let mut preview = sim::ShotPreview::default();
+    world.preview_volley(sim::ArtificerId(0), 0, 0, 100, 3, &mut preview).unwrap();
+    assert_eq!(preview.extra_paths.len(), 3);
+    assert!(preview.path[0].x > origin.x);
+    let mut events = Vec::new();
+    world.tick(TickInput {act: Some(shot()), ..Default::default()}, &mut events);
+    let bodies = world.bodies();
+    assert_eq!(bodies.len(), 4);
+    let directions: Vec<_> = bodies.iter().map(|b| ((b.pos.x-origin.x).signum(), (b.pos.y-origin.y).signum())).collect();
+    assert_eq!(directions, [(1,0), (0,-1), (-1,0), (0,1)]);
+    for (body, path) in bodies.iter().zip(std::iter::once(&preview.path).chain(&preview.extra_paths)) {
+        assert_eq!(body.pos, path[0]);
+    }
+}
+
+#[test]
+fn active_sensors_and_fuses_match_their_displayed_values() {
+    let t = tables();
+    for emitter in ["ball", "liquid:Water", "gas", "brush:Stone", "line black_hole"] {
+        for n in [0, 1, 10, 32, 33] {
+            let b = recipe(&t, &format!("{emitter} {}when_near gas", "range_up ".repeat(n)));
+            assert_eq!(sim::near_radius(&t,&b.spells[0].0,0), Some(((22 * (100 + 20 * n)/100).min(160)) as u16));
+        }
+    }
+    for (timer, base) in [("short_fuse", 30), ("timed_fuse", 90)] {
+        let plain = recipe(&t, &format!("ball {timer} line"));
+        for n in 0..=10 {
+            let b = recipe(&t, &format!("ball {}{timer} line", "duration_up ".repeat(n)));
+            assert_eq!(sim::fuse_ticks(&t, &b.spells[0].0, 0), Some(base + 300 * n.min(9) as u16));
+            assert_eq!(sim::book_points(&t, &b), sim::book_points(&t, &plain) + 2*n.min(9) as u16);
+        }
+    }
 }
 
 #[test]
@@ -977,10 +1064,11 @@ fn power_reaches_every_ray_and_the_blast_without_a_second_line_hit() {
     let t = tables();
     for fan in [
         "",
-        "twin_fork",
-        "triple_cast",
-        "cluster_nova",
-        "starburst_ring",
+        "split",
+        "split split",
+        "split split split",
+        "split split split split",
+        "split_ring split_ring split_ring split_ring",
     ] {
         for (levels, expected) in [(0, (14, 18)), (5, (28, 36)), (20, (70, 90))] {
             let b = recipe(

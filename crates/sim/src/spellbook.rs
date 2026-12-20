@@ -8,7 +8,7 @@
 mod workshop;
 use crate::tables::ModuleKind;
 use crate::{ModuleRef, SLOTS, Spellbook, Tables};
-pub use workshop::{match_book, rune_activity, workshop_book, workshop_rune};
+pub use workshop::{match_book, rune_activity, split_info, workshop_book, workshop_rune};
 
 /// Transport ceiling, including hidden 8-byte stencils. A 100 point book
 /// can hold at most 16 stencils (144 entries) and four 1-point runes.
@@ -94,7 +94,7 @@ pub fn spell_points(t: &Tables, rail: &[ModuleRef]) -> u16 {
     let mut cost = 0u16;
     let mut deliveries = 0;
     let mut rays = 1u16;
-    let mut fan = 1;
+    let mut fan = [1u16; SPELL_MAX_MODULES];
     let targets = rune_targets(t, rail);
     let active = workshop::activity(t, rail, &targets);
     let modern = uses_emitters(t, rail)
@@ -124,7 +124,8 @@ pub fn spell_points(t: &Tables, rail: &[ModuleRef]) -> u16 {
                 deliveries += 1;
             }
             ModuleKind::Trigger(_) => {
-                rays = rays.saturating_mul(fan);
+                let owner = targets[i].map_or(i, usize::from);
+                rays = rays.saturating_mul(fan[owner]);
                 if m.id == "pulse" {
                     let levels = rail
                         .iter()
@@ -134,12 +135,16 @@ pub fn spell_points(t: &Tables, rail: &[ModuleRef]) -> u16 {
                         .count() as u16;
                     rays = rays.saturating_mul(3 + levels);
                 }
-                fan = 1;
             }
             ModuleKind::Modifier => {
+                let Some(owner) = targets.get(i).copied().flatten().map(usize::from) else { continue };
+                if workshop::is_split(&m.id) {
+                    fan[owner] = (fan[owner] + 1).min(5);
+                    continue;
+                }
                 for stat in &m.mods {
                     if let crate::tables::StatMod::Copies(n) = stat {
-                        fan = fan.max(u16::from((*n).clamp(1, 5)));
+                        fan[owner] = fan[owner].max(u16::from((*n).clamp(1, 5)));
                     }
                 }
             }
@@ -320,6 +325,7 @@ pub fn rune_targets(tables: &Tables, rail: &[ModuleRef]) -> [Option<u8>; SPELL_M
         let mut active = [None; SPELL_MAX_MODULES];
         for (i, r) in rail.iter().take(SPELL_MAX_MODULES).enumerate() {
             if let Some(owner) = targets[i]
+                && !workshop::is_split(id(tables, *r))
                 && tables.modules[usize::from(r.module)]
                     .mods
                     .iter()
@@ -341,7 +347,15 @@ pub fn rune_targets(tables: &Tables, rail: &[ModuleRef]) -> [Option<u8>; SPELL_M
             .any(|s| matches!(s, crate::tables::StatMod::Copies(_)))
     {
         targets[trigger] = previous;
-        targets[fork] = previous;
+        if workshop::is_split(id(tables, rail[fork])) {
+            for j in modifiers {
+                if workshop::is_split(id(tables, rail[j])) {
+                    targets[j] = previous;
+                }
+            }
+        } else {
+            targets[fork] = previous;
+        }
     }
     targets
 }

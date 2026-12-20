@@ -109,7 +109,7 @@ pub fn draw_tip(b: BodyAdornments, tables: &Tables, reduced: bool, rect: &mut Re
             }
         }
     }
-    if b.duration_pct > 100 {
+    if b.duration_pct > 100 && !matches!(b.trigger, Some(TriggerKind::Timer { .. })) {
         let ticks = (b.duration_pct / 100).min(10);
         let angle = if reduced { 0. } else { t * 0.07 };
         for k in 0..ticks {
@@ -135,7 +135,7 @@ pub fn draw_tip(b: BodyAdornments, tables: &Tables, reduced: bool, rect: &mut Re
                     rect,
                     centre + p * f32::from(b.range),
                     1,
-                    [255, 119, 75, 178],
+                    if b.sensor_armed { [255, 119, 75, 228] } else { [237, 203, 137, 145] },
                 );
             }
         }
@@ -379,6 +379,21 @@ pub fn draw_tip(b: BodyAdornments, tables: &Tables, reduced: bool, rect: &mut Re
                 2,
                 if c > 0. { shine } else { GOLD },
             );
+        }
+    }
+    if b.sticky {
+        // Outstretched pads in flight, a flattened band of resin on contact.
+        let axis = b.contact.map_or(dir, |(x, y)| {
+            Vec2::new(f32::from(x), f32::from(y)).normalize_or(dir)
+        });
+        let edge = centre + axis * r;
+        for i in -3i32..=3 {
+            let offset = if b.contact.is_some() { 0. } else { (i.abs() - 1) as f32 };
+            let p = edge + axis.perp() * i as f32 + axis * offset;
+            dot(rect, p, 2, [245, 98, 147, 255]);
+            if i.abs() == 3 {
+                dot(rect, p, 1, [255, 217, 224, 255]);
+            }
         }
     }
     if b.pulse {

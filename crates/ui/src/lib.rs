@@ -155,8 +155,24 @@ pub fn fmt_pts(n: u16) -> String {
 /// Formats a `snake_case` content identifier into human title case (`"gust_wave"` → `"Gust Wave"`,
 /// `"painters_bridge"` → `"Painter's Bridge"`).
 pub fn human_id(id: &str) -> String {
-    if id == "painters_bridge" {
-        return "Painter's Bridge".to_owned();
+    // Stable data IDs are shared by code, scripts and replays. Every
+    // player-facing list, including the match log, uses the workshop names.
+    match id {
+        "painters_bridge" => return "Painter's Bridge".into(),
+        "range_up" => return "Range".into(),
+        "size_up" => return "Size".into(),
+        "duration_up" => return "Duration".into(),
+        "cooldown_up" => return "Cooldown −1".into(),
+        "split" | "split_ring" => return "Split".into(),
+        "homing_drift" => return "Seek".into(),
+        "phase_step" => return "Blink".into(),
+        "airburst" => return "At Peak".into(),
+        "short_fuse" => return "Short".into(),
+        "timed_fuse" => return "Long".into(),
+        "explosive" => return "Explode".into(),
+        "power_up" => return "Power".into(),
+        "force_up" => return "Force".into(),
+        _ => {}
     }
     id.split('_')
         .filter(|w| !w.is_empty())

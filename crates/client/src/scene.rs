@@ -132,6 +132,7 @@ pub struct MatchView {
     // Replace on each sync, including rollback, reconnect and replay seeks.
     fuses: Vec<(sim::Px, u16, u16)>,
     phenomena: Vec<sim::view::Phenomenon>,
+    triggers: Vec<crate::phenomena::Signal>,
     pub turn: Option<TurnView>,
     pub books: Vec<Spellbook>,
     pub local_seat: Option<SeatId>,
@@ -179,6 +180,8 @@ impl MatchView {
         self.fuses.extend(sim.pending_fuses());
         self.phenomena.clear();
         self.phenomena.extend(sim.active_phenomena());
+        self.triggers.clear();
+        self.triggers.extend(crate::phenomena::pending(sim));
         self.turn = Some(sim.turn());
         self.gas = sim.gas_snapshot();
     }
@@ -229,6 +232,8 @@ impl MatchView {
         self.fuses.extend(sim.pending_fuses());
         self.phenomena.clear();
         self.phenomena.extend(sim.active_phenomena());
+        self.triggers.clear();
+        self.triggers.extend(crate::phenomena::pending(sim));
         self.turn = Some(sim.turn());
         // Skip cloning the ~37 KB GasSnapshot when the sim tick hasn't advanced.
         if replaced
@@ -342,6 +347,14 @@ impl WorldSource {
         match self {
             Self::Sim { sim, .. } => sim.active_phenomena().for_each(draw),
             Self::Match(m) => m.phenomena.iter().copied().for_each(draw),
+            Self::Synthetic { .. } => {}
+        }
+    }
+
+    pub(crate) fn for_each_trigger(&self, mut draw: impl FnMut(&crate::phenomena::Signal)) {
+        match self {
+            Self::Sim { sim, .. } => crate::phenomena::pending(sim).for_each(|t| draw(&t)),
+            Self::Match(m) => m.triggers.iter().for_each(draw),
             Self::Synthetic { .. } => {}
         }
     }

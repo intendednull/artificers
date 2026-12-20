@@ -200,4 +200,12 @@
   Module(id: "pulse", kind: Trigger(OnImpact), pts: 4),
   Module(id: "force_up", kind: Modifier, pts: 2),
   Module(id: "power_up", kind: Modifier, pts: 2),
+  // One purchase adds one ray. Spread is derived from the final count.
+  Module(id: "split", kind: Modifier, pts: 1, mods: [Copies(2), SpreadDeg(44)]),
+  Module(id: "split_ring", kind: Modifier, pts: 1, mods: [Copies(2), SpreadDeg(180)]),
+  Module(id: "sticky", kind: Modifier, pts: 2),
+  // Secondary events are distinguished by the compiled node. OnImpact
+  // supplies the existing grammar for a link between two emissions.
+  Module(id: "when_near", kind: Trigger(OnImpact), pts: 2),
+  Module(id: "on_expire", kind: Trigger(OnImpact), pts: 2),
 ]

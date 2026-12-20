@@ -2280,6 +2280,15 @@ fn spawn_forge_left_compact(
         .collect::<Vec<_>>();
     if !controls.is_empty() {
         rg.spawn(pocket::line()).with_children(|row| {
+            if let Some((_, id, n)) = items.iter().find(|(_, id, n)| {
+                id.as_str() == "select.craft.mat_param" && n.label == "Split"
+            }) {
+                row.spawn(Node {
+                    width: Val::Px(94.),
+                    flex_shrink: 0.,
+                    ..default()
+                }).with_children(|picker| widget(picker, ctx, id, n, live));
+            }
             for (_, id, n) in controls {
                 if id.as_str().starts_with("btn.craft.tune_") {
                     widget(row, ctx, id, n, live)
@@ -2439,7 +2448,7 @@ fn spawn_forge_left_compact(
         .find(|(_, id, _)| id.as_str() == "canvas.craft.testbox");
     let mat_param = items
         .iter()
-        .find(|(_, id, _)| id.as_str() == "select.craft.mat_param");
+        .find(|(_, id, n)| id.as_str() == "select.craft.mat_param" && n.label != "Split");
 
     let safe = ctx.safe_area;
     let available = ctx.viewport - Vec2::new(safe.left + safe.right, safe.top + safe.bottom);
@@ -2810,6 +2819,9 @@ fn spawn_forge_compact_slot(
                             "Gunpowder" => "Powder".to_owned(),
                             "Brimstone" => "Brim".to_owned(),
                             "ArcaneFlux" => "Flux".to_owned(),
+                            value if n.label == "Split" && value.ends_with(" rays") => {
+                                value.trim_end_matches(" rays").replace(" · ", "×")
+                            }
                             other => truncate_chars(other, 7),
                         }),
                         t.body_font_px(10.0),
@@ -7687,7 +7699,10 @@ mod tests {
             ("airburst", "TRIGGER"),
             ("ball", "EMITTER"),
             ("liquid", "EMITTER"),
-            ("twin_fork", "MODIFIER"),
+            ("split", "MODIFIER"),
+            ("sticky", "MODIFIER"),
+            ("when_near", "TRIGGER"),
+            ("on_expire", "TRIGGER"),
             ("size_up", "ENHANCEMENT"),
             ("bounce", "MODIFIER"),
         ] {

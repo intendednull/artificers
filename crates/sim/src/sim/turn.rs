@@ -186,7 +186,7 @@ impl Sim {
     /// grounded (or floating in a liquid) and below rest speed. Ambient CA activity does not
     /// count.
     fn quiescent(&self) -> bool {
-        !self.state.bodies.iter().any(|b| b.live())
+        !self.state.bodies.iter().any(|b| b.holds_turn())
             && self.state.effects.is_empty()
             && self.state.artificers.iter().filter(|w| w.alive).all(|w| {
                 w.grounded && w.vx.abs() < REST_SPEED && w.vy.abs() < REST_SPEED
@@ -853,6 +853,7 @@ impl Sim {
             return;
         }
         self.state.turn.removed |= 1 << (seat.0 & 7);
+        self.cancel_seat_triggers(seat.0);
     }
 
     /// First-tick announcement of the opening turn (built at `new`, where no event sink exists).

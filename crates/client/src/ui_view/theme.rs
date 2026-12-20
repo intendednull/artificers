@@ -438,7 +438,8 @@ impl Theme {
             rune_labels.entry(ui::human_id(id)).or_insert(id);
             if let Some(alias) = match id {
                 "straight" => Some("Flight"),
-                "twin_fork" => Some("Fan"),
+                "split" => Some("Fan"),
+                "split_ring" => Some("Ring"),
                 "short_fuse" => Some("Fuse"),
                 "black_hole" => Some("Gravity Well"),
                 _ => None,

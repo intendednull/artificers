@@ -23,6 +23,8 @@ const MAX_CONTACT_POWER: u8 = 130;
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub(in crate::sim) struct Infusion {
     species: Option<Vapor>,
+    // The dominant carrier travels with the same advection as its material.
+    watch: Option<u32>,
     /// Air means an untyped or legacy cloud.
     element: MatId,
     deposit: Option<MatId>,
@@ -35,8 +37,14 @@ pub(in crate::sim) struct Infusion {
 }
 
 impl Infusion {
+    pub(in crate::sim) fn track(&mut self, id: u32, vapor: Vapor) {
+        self.watch = Some(id);
+        self.species = Some(vapor);
+    }
+
     fn travels(self) -> bool {
-        self.deposit.is_some()
+        self.watch.is_some()
+            || self.deposit.is_some()
             || self.erode
             || self.shatter
             || self.transmute.is_some()
@@ -67,6 +75,7 @@ impl Infusion {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 struct Anchor {
     at: Px,
+    watch: Option<u32>,
     radius: u16,
     strength: u16,
     repulsion: bool,
@@ -124,6 +133,68 @@ impl Phenomena {
 }
 
 impl GasField {
+    pub(in crate::sim) fn detach_watch(&mut self, id: u32) {
+        for a in &mut self.effects.anchors {
+            if a.watch == Some(id) {
+                a.watch = None;
+            }
+        }
+        for c in &mut self.effects.clouds {
+            if c.watch == Some(id) {
+                c.watch = None;
+            }
+        }
+    }
+
+    pub(in crate::sim) fn attach_field(&mut self, id: u32) {
+        if let Some(a) = self.effects.anchors.last_mut() {
+            a.watch = Some(id);
+        }
+    }
+
+    pub(in crate::sim) fn field_clock(&self, id: u32) -> Option<(u16, u16)> {
+        self.effects
+            .anchors
+            .iter()
+            .find(|a| a.watch == Some(id))
+            .map(|a| (a.left, a.total))
+    }
+
+    pub(in crate::sim) fn watched_cloud(
+        &self,
+        id: u32,
+        w: u16,
+        h: u16,
+    ) -> impl Iterator<Item = (Px, u16)> + '_ {
+        self.effects
+            .clouds
+            .iter()
+            .enumerate()
+            .filter_map(move |(i, c)| {
+                if c.watch != Some(id) || self.solid[i] != 0 {
+                    return None;
+                }
+                let d = c.density(self, i);
+                if d == 0 {
+                    return None;
+                }
+                let stride = usize::from(GAS_W);
+                let (x, y) = Self::gas_to_world(i % stride, i / stride, w, h);
+                Some((Px { x, y }, d))
+            })
+    }
+
+    pub(in crate::sim) fn valid_watch_tags(&self, next_body: u32) -> bool {
+        self.effects
+            .anchors
+            .iter()
+            .all(|a| a.watch.is_none_or(|id| id < next_body))
+            && self.effects.clouds.iter().all(|c| {
+                c.watch
+                    .is_none_or(|id| id < next_body && c.species.is_some())
+            })
+    }
+
     /// Refresh only gas still present at the original nozzle or burst. Ignition,
     /// condensation, electrical boiling and new walls can consume the source.
     pub(super) fn sustain(&mut self, advance: bool) {
@@ -182,7 +253,7 @@ impl GasField {
 }
 
 impl Sim {
-    fn field_duration(&self, percentage: u16) -> u16 {
+    pub(in crate::sim) fn field_duration(&self, percentage: u16) -> u16 {
         let turns = (percentage / 100).clamp(1, MAX_DURATION);
         if self.state.turn.phase == TurnPhase::Sandbox {
             turns * TICKS_PER_TURN
@@ -221,6 +292,7 @@ impl Sim {
         }
         Infusion {
             species: Some(Vapor::for_node(n, species)),
+            watch: None,
             element: n.element.unwrap_or(MatId::AIR),
             deposit,
             settles: n.deposit.is_none() && deposit.is_some(),
@@ -258,6 +330,7 @@ impl Sim {
         let total = self.field_duration(n.duration);
         let anchor = Anchor {
             at: Px { x, y },
+            watch: None,
             radius: n.vortex_radius,
             strength: n.vortex_strength,
             repulsion: n.repulsion,
@@ -268,10 +341,12 @@ impl Sim {
             eruption: 0,
         };
         let anchors = &mut self.ensure_gas().effects.anchors;
-        if anchors.len() >= MAX_ANCHORS {
-            anchors.remove(0);
-        }
+        let evicted = (anchors.len() >= MAX_ANCHORS).then(|| anchors.remove(0));
         anchors.push(anchor);
+        if let Some(id) = evicted.and_then(|a| a.watch) {
+            // Capacity eviction is cancellation, never a recursive detonation.
+            self.cancel_watch(id);
+        }
         if n.volcano {
             self.raise_cone(x, y);
         }

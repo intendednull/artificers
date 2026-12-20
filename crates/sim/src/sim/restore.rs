@@ -100,6 +100,7 @@ struct StateTail {
     artificers: Vec<super::actors::Artificer>,
     bodies: Vec<Body>,
     strokes: Vec<LiveStroke>,
+    watches: super::spell::persistent::Watches,
     next_body: u32,
     turn: TurnState,
     live: Option<LiveState>,
@@ -261,6 +262,7 @@ impl Sim {
             artificers: tail.artificers,
             bodies: tail.bodies,
             strokes: tail.strokes,
+            watches: tail.watches,
             next_body: tail.next_body,
             turn: tail.turn,
             live: tail.live,
@@ -490,6 +492,7 @@ fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
     if matched_strokes != s.strokes.len() {
         return Err(RestoreError::Malformed);
     }
+    s.watches.validate(s, tables)?;
 
     // 10. Pending effect queue (bounded total length and bounded Stamp count).
     if s.effects.len() > EFFECT_QUEUE_CAP {
@@ -554,6 +557,9 @@ fn validate_body(
         return Err(RestoreError::Malformed);
     }
     validate_node(tables, caps, &b.node)?;
+    if b.node.emitter && matches!(b.node.trigger, Some(TriggerKind::Timer { ticks }) if b.age >= ticks) {
+        return Err(RestoreError::Malformed);
+    }
 
     let gw = i32::from(s.w);
     let gh = i32::from(s.h);
@@ -584,6 +590,11 @@ fn validate_body(
 
     match b.mode {
         Mode::Fly | Mode::Marker => {}
+        Mode::Attached {host, dx, dy} => {
+            if !b.valid_attachment(&s.artificers, host, dx, dy) {
+                return Err(RestoreError::Malformed);
+            }
+        }
         Mode::Stuck => {
             if b.node.kind != DeliveryKind::Mine {
                 return Err(RestoreError::Malformed);
@@ -672,17 +683,23 @@ fn validate_node(tables: &Tables, caps: &TableCaps, n: &Node) -> Result<(), Rest
             .unwrap_or(u16::MAX);
     let max_bounces = m.stats.bounces.saturating_add(caps.max_mod_bounces);
 
-    // Every trigger on a live node (including `Timer { ticks }`) must exist in `tables.modules`.
+    // A workshop timer stores the purchased delay. Subtract exactly its
+    // Duration levels before validating against an authored base timer.
     if let Some(trig) = n.trigger {
-        if let TriggerKind::Timer { ticks } = trig
-            && (ticks == 0 || ticks > 600)
-        {
-            return Err(RestoreError::Malformed);
-        }
+        let base = match trig {
+            TriggerKind::Timer { ticks } => {
+                let extra = if n.emitter { super::spell::fuse_extension(n.duration) } else { 0 };
+                let Some(base @ 1..=600) = ticks.checked_sub(extra) else {
+                    return Err(RestoreError::Malformed);
+                };
+                TriggerKind::Timer { ticks: base }
+            }
+            other => other,
+        };
         let exists = tables
             .modules
             .iter()
-            .any(|tm| tm.kind == ModuleKind::Trigger(trig));
+            .any(|tm| tm.kind == ModuleKind::Trigger(base));
         if !exists {
             return Err(RestoreError::Malformed);
         }
@@ -709,7 +726,12 @@ fn validate_node(tables: &Tables, caps: &TableCaps, n: &Node) -> Result<(), Rest
             .is_some_and(|bi| usize::from(bi) >= tables.blasts.len())
         || !(100..=2100).contains(&n.power_pct)
         || !(100..=2100).contains(&n.force_pct)
-        || (n.pulse && n.trigger != Some(TriggerKind::OnImpact))
+        || (n.sticky && !n.ball)
+        || (n.pulse || n.when_near || n.on_expire) && n.trigger != Some(TriggerKind::OnImpact)
+        || u8::from(n.pulse) + u8::from(n.when_near) + u8::from(n.on_expire) > 1
+        || (n.when_near && !(22..=160).contains(&n.near_radius))
+        || (!n.when_near && n.near_radius != 0)
+        || (n.on_expire && m.id != "gas" && !n.volcano && n.vortex_radius == 0)
         || (n.wind_pct != m.stats.wind_pct && !(n.ball && n.wind_pct == 0))
         || n.range > max_range
         || (n.width != m.stats.width
@@ -981,6 +1003,36 @@ mod tests {
             dy: 0,
             head: 0,
             placed: 0,
+        }
+    }
+
+    #[test]
+    fn sticky_restore_validates_contact_and_host_identity() {
+        let mut tables = Tables::minimal();
+        tables.modules[0].id = "ball".into();
+        tables.modules[0].kind = ModuleKind::Delivery(DeliveryKind::Lob);
+        let tables = Arc::new(tables);
+        let sim = base_duel(&tables);
+        let mut b = valid_body(&sim);
+        b.node.sticky = true;
+        b.hit = true;
+        b.armed = true;
+        let host = sim.state.artificers[1].centre();
+        b.x = (host.x - 6) << 8;
+        b.y = host.y << 8;
+        let restore = |host, dx, dy| round_trip_mutated(&tables, &sim, |s| {
+            s.state.bodies.push(Body { mode: Mode::Attached { host, dx, dy }, ..b });
+            s.state.next_body = 1;
+        });
+        assert!(restore(Some(1), -6, 0).is_ok());
+        for (host, dx, dy) in [
+            (Some(255), -6, 0),
+            (Some(1), i8::MIN, 0),
+            (Some(1), 0, i8::MAX),
+            (None, 0, 0),
+            (None, 0, 2),
+        ] {
+            assert_eq!(restore(host, dx, dy).unwrap_err(), RestoreError::Malformed);
         }
     }
 

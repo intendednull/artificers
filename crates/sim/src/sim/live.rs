@@ -411,6 +411,7 @@ impl Sim {
             return;
         }
         let mut removed_ids = 0u16;
+        self.cancel_seat_triggers(seat.0);
         self.state.artificers.retain(|w| {
             if w.seat == seat.0 {
                 if usize::from(w.id) < MAX_LIVE_ACTORS {
@@ -422,6 +423,7 @@ impl Sim {
             }
         });
         let mut removed_body_ids: Vec<u32> = Vec::new();
+        self.detach_lost_hosts();
         self.state.bodies.retain(|b| {
             let owned_by_seat = b.book == seat.0
                 || (usize::from(b.owner) < MAX_LIVE_ACTORS
@@ -564,6 +566,7 @@ impl Sim {
             }
         }
         self.step_gas(out);
+        self.detach_lost_hosts();
         #[cfg(feature = "profile")]
         self.prof_mark(6);
 
@@ -1138,6 +1141,9 @@ impl Sim {
                 self.state.turn.active_artificer =
                     self.state.artificers.first().map_or(NONE, |w| w.id);
             }
+        }
+        if !to_respawn.is_empty() || dead_dummy_ids != 0 {
+            self.detach_lost_hosts();
         }
         for (id, team) in to_respawn {
             let Some(i) = self.artificer_index(id) else {

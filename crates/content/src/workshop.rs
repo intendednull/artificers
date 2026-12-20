@@ -37,6 +37,42 @@ pub fn upgrade_workshop_book(
         let targets = sim::rune_targets(t, original);
         for (i, &r) in original.iter().enumerate() {
             let m = &t.modules[usize::from(r.module)];
+            if modern {
+                // An earlier fixed fan could be shadowed. Do not resurrect it
+                // as extra levels when importing an old rail.
+                if matches!(m.id.as_str(), "twin_fork" | "triple_cast" | "cluster_nova" | "starburst_ring")
+                    && targets[i].is_none()
+                {
+                    continue;
+                }
+                let owns = |key: &str| targets[i].is_some() && original.iter().zip(targets).any(|(r, owner)| {
+                    owner == targets[i] && t.modules[usize::from(r.module)].id == key
+                });
+                if m.id == "proximity" {
+                    if !owns("ball") || owns("on_impact") {
+                        continue;
+                    }
+                    // Preserve ordinary mine recipes with a single surface
+                    // payload. Do not guess how to join an existing chain.
+                    if original[i + 1..].iter().all(|v| matches!(
+                        t.modules[usize::from(v.module)].id.as_str(),
+                        "explosive" | "shatter" | "element" | "size_up" | "force_up" | "power_up" | "knockback_surge"
+                    )) && i + 1 < original.len() {
+                        append(t, &mut next, "when_near line", None)?;
+                        continue;
+                    }
+                    return Err(Unsupported);
+                }
+                if m.id == "on_impact" && owns("proximity") && owns("ball") {
+                    append(t, &mut next, "when_near", None)?;
+                    continue;
+                }
+                if m.id == "shed_echo" && original.iter().zip(targets).any(|(v, owner)| {
+                    owner == targets[i] && matches!(t.modules[usize::from(v.module)].kind, ModuleKind::Trigger(_))
+                }) {
+                    return Err(Unsupported);
+                }
+            }
             if !modern && m.kind == ModuleKind::Modifier {
                 // A dangling prefix would become active on the preceding
                 // emitter. Refuse this ambiguous interpretation.
@@ -134,7 +170,12 @@ fn expand(t: &Tables, out: &mut Vec<ModuleRef>, r: ModuleRef) -> Result<(), Work
         "fault_cleaver" => "ball shatter explosive",
         "meteor_orb" => "ball explosive size_up power_up",
         "singularity_collapse" => "ball black_hole explosive",
-        "rune_mine" => "ball proximity explosive",
+        "rune_mine" => "ball when_near line explosive",
+        "twin_fork" => "split",
+        "triple_cast" => "split split",
+        "cluster_nova" => "split split split split",
+        "starburst_ring" => "split_ring split_ring split_ring split_ring",
+        "shed_echo" => "pulse ball",
         "ricochet_saw" => "ball straight bounce bounce bounce",
         "tunnel_drill" => "line dig",
         "abyssal_drill" => "line dig range_up range_up",
@@ -242,6 +283,13 @@ mod tests {
                 "gas element:Acid on_impact gas element:ArcaneFlux",
             ),
             ("gas miasma", "gas element:Oil"),
+            ("ball twin_fork", "ball split"),
+            ("ball cluster_nova triple_cast", "ball split split"),
+            ("ball starburst_ring", "ball split_ring split_ring split_ring split_ring"),
+            ("ball bounce on_bounce twin_fork", "ball bounce on_bounce split"),
+            ("ball shed_echo", "ball pulse ball"),
+            ("ball proximity shatter", "ball when_near line shatter"),
+            ("ball proximity on_impact gas", "ball when_near gas"),
             ("ball cataclysm_charge", "ball power_up size_up force_up"),
             ("ball steam", "ball on_impact gas element:Water"),
             (

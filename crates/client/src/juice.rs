@@ -4020,8 +4020,12 @@ fn aim_arc(
     source.for_each_phenomenon(|field| {
         crate::phenomena::draw(field, cfg.fx.reduced_flash, &mut marker);
     });
+    source.for_each_trigger(|trigger| {
+        trigger.draw(actors.size, cfg.fx.reduced_flash, &mut marker);
+    });
+    let mut labels = crate::fuse::Labels::default();
     source.for_each_fuse(|at, left, total| {
-        crate::fuse::draw(at, left, total, actors.size, &mut marker);
+        labels.draw(at, left, total, actors.size, &mut marker);
     });
     arc.commit(&mut meshes);
 }

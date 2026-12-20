@@ -109,6 +109,28 @@ pub struct Phenomenon {
     pub tick: u32,
 }
 
+/// The persistent footprint carrying a one-shot trigger.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TriggerSource {
+    Cloud,
+    Pool,
+    Stroke,
+    Field,
+}
+
+/// A waiting trigger in the world. Zero total means natural cloud decay.
+/// Otherwise time is in turns or, in realtime, simulation ticks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PendingTrigger {
+    pub id: u32,
+    pub at: Px,
+    pub source: TriggerSource,
+    pub on_expire: bool,
+    pub radius: u16,
+    pub left: u16,
+    pub total: u16,
+}
+
 /// Moving emitter tips. Instant Lines have only spawn and impact events.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum EmitterHead {
@@ -144,6 +166,10 @@ pub struct BodyAdornments {
     pub echo: bool,
     pub mine: bool,
     pub planted: bool,
+    pub sensor_armed: bool,
+    pub sticky: bool,
+    /// Contact vector from the charge to its support or host.
+    pub contact: Option<(i8, i8)>,
     pub shatter: bool,
     pub transmute: Option<MatId>,
     pub at: Px,

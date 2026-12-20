@@ -4,7 +4,9 @@
 mod choices;
 mod combos;
 mod context;
+mod fuse;
 mod rail;
+mod split;
 mod stamp;
 mod tuning;
 mod variants;
@@ -153,9 +155,26 @@ fn wait_label(weight: u16) -> String {
 }
 
 fn is_fork(m: &sim::tables::ModuleProps) -> bool {
-    m.mods
-        .iter()
-        .any(|stat| matches!(stat, sim::tables::StatMod::Copies(n) if *n > 1))
+    split::is_level(&m.id)
+        || m.mods
+            .iter()
+            .any(|stat| matches!(stat, sim::tables::StatMod::Copies(n) if *n > 1))
+}
+
+/// Timer labels reflect the actual delay, including Duration purchases.
+pub(super) fn release_cue(
+    t: &sim::Tables,
+    rail: &[ModuleRef],
+    owner: usize,
+    key: &str,
+) -> Option<String> {
+    match key {
+        "short_fuse" | "timed_fuse" => fuse::delay(t, rail, owner),
+        "when_near" => Some("When Near".into()),
+        "on_expire" => Some("On Expire".into()),
+        "airburst" => Some("At Peak".into()),
+        _ => None,
+    }
 }
 
 /// Count one activation at a time. A timer may never fire, a bounce can
@@ -209,17 +228,16 @@ pub(super) fn cast_summary(t: &sim::Tables, rail: &[ModuleRef], targets: &[Optio
             continue;
         }
         let name = rail::label(&m.id);
+        if modern && !ctx.active.get(i).copied().unwrap_or(false) {
+            if matches!(m.kind, ModuleKind::Trigger(_))
+                && let Some(hint) = ctx.idle_reason(i)
+            {
+                idle.get_or_insert_with(|| format!("{name} is idle. {hint}"));
+            }
+            continue;
+        }
         if targets.get(i).is_none_or(Option::is_none) {
             idle.get_or_insert_with(|| match m.kind {
-                ModuleKind::Trigger(_) if modern => {
-                    format!("{name} is idle. Add another emitter after it.")
-                }
-                ModuleKind::Modifier if modern && choices::replaced_fork(t, rail, i) => {
-                    format!("{name} is idle. Another fork replaces it.")
-                }
-                ModuleKind::Modifier if modern => {
-                    format!("{name} is idle. Place it after an emitter.")
-                }
                 ModuleKind::Trigger(_) => format!("{name} is idle. Put it between two shots."),
                 _ => format!("{name} is idle. Move it before a shot."),
             });
@@ -230,9 +248,20 @@ pub(super) fn cast_summary(t: &sim::Tables, rail: &[ModuleRef], targets: &[Optio
                 use sim::tables::TriggerKind;
                 let each = targets[i].is_some_and(|shot| counts[usize::from(shot)] > 1);
                 let when = match kind {
-                    TriggerKind::Timer { ticks: 30 } => "After 0.5s".into(),
-                    TriggerKind::Timer { ticks: 90 } => "After 1.5s".into(),
-                    TriggerKind::Apex => "At the peak".into(),
+                    TriggerKind::Timer { ticks } => targets[i]
+                        .and_then(|owner| fuse::delay(t, rail, usize::from(owner)))
+                        .map_or_else(
+                            || format!("After {ticks} ticks"),
+                            |delay| format!("After {delay}"),
+                        ),
+                    TriggerKind::Apex => "At Peak".into(),
+                    TriggerKind::OnImpact if m.id == "when_near" => targets[i]
+                        .and_then(|owner| sim::near_radius(t, rail, usize::from(owner)))
+                        .map_or_else(
+                            || "When a player approaches".into(),
+                            |radius| format!("When a player comes within {radius} px"),
+                        ),
+                    TriggerKind::OnImpact if m.id == "on_expire" => "On Expire".into(),
                     TriggerKind::OnImpact if m.id == "pulse" => {
                         let limit = targets[i].map_or(3, |raw| {
                             (3 + ctx.active_level(usize::from(raw), "range_up")).min(8)
@@ -252,7 +281,6 @@ pub(super) fn cast_summary(t: &sim::Tables, rail: &[ModuleRef], targets: &[Optio
                         }
                         None => "On bounce".into(),
                     },
-                    TriggerKind::Timer { ticks } => format!("After {ticks} ticks"),
                 };
                 let when = targets[i]
                     .and_then(|raw| ctx.timing(usize::from(raw), &m.id))
@@ -1308,9 +1336,6 @@ impl UiModel {
                 } else if modern {
                     tip.summary = match m.kind {
                         ModuleKind::Trigger(_) => "Place this trigger between two emitters.".into(),
-                        ModuleKind::Modifier if choices::replaced_fork(t, rail, s) => {
-                            "Another fork replaces this one. Remove it to refund the points.".into()
-                        }
                         _ => "Place this rune after an emitter. Idle runes cost nothing.".into(),
                     };
                 }
@@ -1331,11 +1356,18 @@ impl UiModel {
                 {
                     tip.summary.push_str(&format!(" {detail}."));
                 }
-                if rail::enhancement(&m.id) {
+                if rail::enhancement(&m.id) || split::is_level(&m.id) {
                     let total = slots[ordinal].len();
                     let levels = slots[ordinal].clone().filter(|&i| ctx.active[i]).count();
                     tip.chips[1] = crate::fmt_pts(levels as u16 * u16::from(m.pts));
-                    tip.chips.push(format!("Level {levels}"));
+                    if split::is_level(&m.id)
+                        && let Some(value) = split::value(t, rail, s)
+                    {
+                        tip.chips.push(value.clone());
+                        n = n.val(value);
+                    } else {
+                        tip.chips.push(format!("Level {levels}"));
+                    }
                     if levels > 0
                         && levels < total
                         && let Some(reason) =
@@ -1364,7 +1396,19 @@ impl UiModel {
                             "On"
                         }
                     ));
-                    if rail::enhancement(&m.id) && n.value.as_deref() != Some("Idle") {
+                    if fuse::is_fuse(&m.id)
+                        && let Some(delay) = fuse::delay(t, rail, raw)
+                    {
+                        n = n.val(delay);
+                    } else if m.id == "when_near"
+                        && let Some(radius) = sim::near_radius(t, rail, raw)
+                    {
+                        n = n.val(format!("{radius} px"));
+                    } else if m.id == "duration_up"
+                        && let Some(delay) = fuse::delay(t, rail, raw)
+                    {
+                        n = n.val(format!("Fuse {delay}"));
+                    } else if rail::enhancement(&m.id) && n.value.as_deref() != Some("Idle") {
                         let count = ctx.active_level(raw, &m.id);
                         n = n.val(rail::bonus(&m.id, count));
                     } else if n.value.is_none() {
@@ -1465,7 +1509,11 @@ impl UiModel {
         {
             v.put(
                 ids::SELECT_CRAFT_MAT_PARAM,
-                UiNode::new(Role::Select, g.name).val(&m.id).tip(g.summary),
+                UiNode::new(Role::Select, g.name)
+                    .val(f.slot.map_or(m.id.as_str(), |i| {
+                        split::effective_id(t, rail, usize::from(i))
+                    }))
+                    .tip(g.summary),
             );
         } else if let Some((m, r)) = self.selected_module()
             && !m.materials.is_empty()
@@ -1499,7 +1547,7 @@ impl UiModel {
         if let Some((m, _)) = self.selected_module()
             && let Some(raw) = f.slot.map(usize::from)
         {
-            if rail::enhancement(&m.id) {
+            if rail::enhancement(&m.id) || split::is_level(&m.id) {
                 let active = ctx.active[raw];
                 tuning::stepper(v, t, rail, raw, active);
             }
@@ -1664,7 +1712,9 @@ fn rune_tooltip(m: &sim::tables::ModuleProps, idle: bool) -> crate::Tooltip {
     };
     let (summary, kws) = crate::keywords::module_summary(&m.id);
     let mut chips = vec![role_badge.to_owned(), crate::fmt_pts(u16::from(m.pts))];
-    if let Some(fan) = fan_label(m) {
+    if !split::is_level(&m.id)
+        && let Some(fan) = fan_label(m)
+    {
         chips.push(fan);
     }
     if idle {
@@ -1727,7 +1777,7 @@ mod tests {
                 .values()
                 .filter(|n| n.role == crate::Role::Card)
                 .count(),
-            33
+            34
         );
         for m in &m.cat.tables.modules {
             assert_eq!(
@@ -1753,29 +1803,38 @@ mod tests {
             "steam",
             "lightning",
             "cryo",
+            "twin_fork",
+            "triple_cast",
+            "cluster_nova",
+            "starburst_ring",
+            "proximity",
+            "shed_echo",
+            "split_ring",
         ] {
             assert!(!view.nodes.contains_key(&card(old)));
         }
         for new in [
             "transmute",
             "shatter",
-            "proximity",
+            "sticky",
             "homing_drift",
+            "when_near",
+            "on_expire",
             "bounce",
-            "twin_fork",
+            "split",
         ] {
             assert!(view.nodes.contains_key(&card(new)));
         }
         m.update(UiAction::Click(card("line")));
         assert!(
-            m.view().nodes[&card("proximity")]
+            m.view().nodes[&card("sticky")]
                 .tooltip
                 .as_ref()
                 .unwrap()
                 .summary
                 .contains("Needs a Ball")
         );
-        m.update(UiAction::Click(card("proximity")));
+        m.update(UiAction::Click(card("sticky")));
         assert_eq!(m.view().nodes[&slot(1)].value.as_deref(), Some("Idle"));
         assert!(
             m.view().nodes[&ids::READOUT_CRAFT_SPELL_STATS.id()]
@@ -1801,7 +1860,7 @@ mod tests {
                 .as_ref()
                 .unwrap()
                 .summary
-                .contains("mine")
+                .contains("attached")
         );
         m.update(UiAction::Click(card("on_impact")));
         m.update(UiAction::Click(card("gas")));
@@ -1816,7 +1875,7 @@ mod tests {
         assert!(
             m.view().nodes[&ids::READOUT_CRAFT_SPELL_STATS.id()]
                 .label
-                .contains("When the mine goes off")
+                .contains("When the stuck Ball detonates")
         );
     }
 
@@ -1884,8 +1943,8 @@ mod tests {
         assert!(warn(&["ball", "dig", "transmute"]).is_empty());
         assert!(warn(&["ball", "explosive", "explosive"])[0].contains("One copy"));
         assert!(warn(&["ball", "bounce", "bounce"]).is_empty());
-        assert!(warn(&["ball", "on_bounce", "twin_fork"])[0].contains("add Bounce"));
-        assert!(warn(&["ball", "bounce", "on_bounce", "twin_fork"]).is_empty());
+        assert!(warn(&["ball", "on_bounce", "split"])[0].contains("add Bounce"));
+        assert!(warn(&["ball", "bounce", "on_bounce", "split"]).is_empty());
         assert!(warn(&["ball", "brine", "on_impact", "gas", "aether"]).is_empty());
     }
 
@@ -2023,7 +2082,7 @@ mod tests {
             super::cast_summary(t, &rail, &sim::rune_targets(t, &rail))
         };
         for emitter in ["gas", "liquid", "brush", "line"] {
-            let split = describe(&[emitter, "on_bounce", "twin_fork"]);
+            let split = describe(&[emitter, "on_bounce", "split"]);
             assert!(split.contains("use Ball with Bounce"), "{split}");
             let linked = describe(&[emitter, "on_bounce", "ball"]);
             assert!(
@@ -2031,20 +2090,17 @@ mod tests {
                 "{linked}"
             );
         }
-        assert!(describe(&["ball", "on_bounce", "twin_fork"]).contains("add Bounce"));
-        for bounce in ["bounce", "bouncy", "abyssal_homing"] {
-            assert!(
-                describe(&["ball", bounce, "on_bounce", "twin_fork"])
-                    .contains("split with Twin Fork")
-            );
-        }
+        assert!(describe(&["ball", "on_bounce", "split"]).contains("add Bounce"));
+        assert!(
+            describe(&["ball", "bounce", "on_bounce", "split"]).contains("split into 2 rays (Fan)")
+        );
     }
 
     #[test]
     fn modifier_taps_keep_a_finished_bounce_split_together() {
         let mut m = workshop();
         let pick = |id| UiAction::Click(ids::CARD_CRAFT_RUNE.named(id).unwrap());
-        for id in ["ball", "bounce", "on_bounce", "twin_fork"] {
+        for id in ["ball", "bounce", "on_bounce", "split"] {
             m.update(pick(id));
         }
         let size = ids::CARD_CRAFT_RUNE.named("size_up").unwrap();
@@ -2055,7 +2111,7 @@ mod tests {
             r.iter()
                 .map(|v| super::rail::id(&m.cat.tables, v))
                 .collect::<Vec<_>>(),
-            ["ball", "bounce", "size_up", "on_bounce", "twin_fork"]
+            ["ball", "bounce", "size_up", "on_bounce", "split"]
         );
         assert!(
             sim::rune_activity(&m.cat.tables, r)[..r.len()]
@@ -2083,15 +2139,15 @@ mod tests {
         }
         m.update(UiAction::Click(card("ball")));
         m.update(UiAction::Click(filter("modifier")));
-        assert!(m.view().nodes.contains_key(&card("twin_fork")));
+        assert!(m.view().nodes.contains_key(&card("split")));
         m.update(UiAction::Click(card("bounce")));
         m.update(UiAction::Click(filter("all")));
         m.update(UiAction::Click(card("on_bounce")));
-        m.update(UiAction::Click(card("twin_fork")));
+        m.update(UiAction::Click(card("split")));
         assert!(
             m.view().nodes[&ids::READOUT_CRAFT_SPELL_STATS.id()]
                 .label
-                .contains("split with Twin Fork")
+                .contains("split into 2 rays (Fan)")
         );
         m.update(UiAction::Click(slot(3)));
         m.update(UiAction::Click(card("gas")));

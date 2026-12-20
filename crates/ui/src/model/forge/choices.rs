@@ -2,53 +2,24 @@
 //! so changing a later gas never replaces the carrier's element or its fan.
 use super::*;
 
-fn fork(t: &sim::Tables, r: &ModuleRef) -> bool {
-    t.modules.get(usize::from(r.module)).is_some_and(is_fork)
-}
-
-/// A split at the end of On Bounce acts on an existing projectile, in
-/// addition to any opening fan. Preserve both choices independently.
-fn split(t: &sim::Tables, rail: &[ModuleRef], i: usize) -> bool {
-    i > 0
-        && rail::id(t, &rail[i - 1]) == "on_bounce"
-        && !rail[i + 1..].iter().any(|r| {
-            t.modules
-                .get(usize::from(r.module))
-                .is_some_and(|m| matches!(m.kind, ModuleKind::Delivery(_)))
-        })
-}
-
-/// A terminal On Bounce + Fan is a complete expression. Further
-/// modifier taps belong on its carrier. Explicit drag positions stay literal.
+/// Additional modifiers target a finished bounce split's carrier. A
+/// trailing Fuse also accepts a Duration tap before the trigger. Explicit
+/// drag positions remain literal in both cases.
 pub(super) fn before_split(
     t: &sim::Tables,
     rail: &[ModuleRef],
     m: &sim::tables::ModuleProps,
 ) -> Option<usize> {
-    let i = rail.len().checked_sub(2)?;
-    (m.kind == ModuleKind::Modifier
-        && !is_fork(m)
-        && rail::id(t, &rail[i]) == "on_bounce"
-        && fork(t, &rail[i + 1]))
-    .then_some(i)
-}
-
-pub(super) fn replaced_fork(t: &sim::Tables, rail: &[ModuleRef], i: usize) -> bool {
-    if !fork(t, &rail[i]) || split(t, rail, i) {
-        return false;
+    if m.kind != ModuleKind::Modifier || is_fork(m) {
+        return None;
     }
-    for r in &rail[i + 1..] {
-        let Some(m) = t.modules.get(usize::from(r.module)) else {
-            return false;
-        };
-        if is_fork(m) {
-            return true;
-        }
-        if m.kind != ModuleKind::Modifier {
-            return false;
-        }
+    if m.id == "duration_up" && rail.last().is_some_and(|r| fuse::is_fuse(rail::id(t, r))) {
+        return rail.len().checked_sub(1);
     }
-    false
+    let i = rail
+        .iter()
+        .rposition(|r| !split::is_level(rail::id(t, r)))?;
+    (i + 1 < rail.len() && rail::id(t, &rail[i]) == "on_bounce").then_some(i)
 }
 
 /// The append destination on a tap. Use the compiler's current owners and

@@ -1,4 +1,4 @@
-//! One palette card per choice of fan, timing, trajectory or field direction.
+//! One palette card per choice of split shape, timing, trajectory or field direction.
 //! The variant stays a normal module on the rail, in links and in the sim.
 use super::*;
 
@@ -8,22 +8,20 @@ pub(super) struct Group {
     pub options: &'static [(&'static str, &'static str, &'static str)],
 }
 
-const FAN: Group = Group {
-    name: "Fan",
-    summary: "Choose the number and spread of rays. End a bouncing Ball with On Bounce and Fan to split it.",
+const SPLIT: Group = Group {
+    name: "Split",
+    summary: "Choose Fan or Ring. Use + for one more full-power ray, up to five. Put Split after On Bounce to split on each rebound.",
     options: &[
-        ("twin_fork", "Twin Fork", "2 rays · wide V"),
-        ("triple_cast", "Triple Cast", "3 rays · narrow fan"),
-        ("cluster_nova", "Cluster Nova", "5 rays · wide fan"),
-        ("starburst_ring", "Starburst Ring", "5 rays · all around"),
+        ("split", "Fan", "Spread across your aim"),
+        ("split_ring", "Ring", "Spread in all directions"),
     ],
 };
 const FUSE: Group = Group {
     name: "Fuse",
-    summary: "Wait half a second or a second and a half before releasing another emission.",
+    summary: "Short starts at 0.5s, Long at 1.5s. Both count from cast. Add Duration before Fuse for another 5s per level.",
     options: &[
-        ("short_fuse", "Short Fuse", "0.5 seconds"),
-        ("timed_fuse", "Timed Fuse", "1.5 seconds"),
+        ("short_fuse", "Short", "0.5s from cast"),
+        ("timed_fuse", "Long", "1.5s from cast"),
     ],
 };
 const FLIGHT: Group = Group {
@@ -45,7 +43,7 @@ const WELL: Group = Group {
 };
 
 pub(super) fn group(id: &str) -> Option<&'static Group> {
-    static GROUPS: [Group; 4] = [FAN, FUSE, FLIGHT, WELL];
+    static GROUPS: [Group; 4] = [SPLIT, FUSE, FLIGHT, WELL];
     GROUPS
         .iter()
         .find(|g| g.options.iter().any(|(key, ..)| *key == id))
@@ -88,19 +86,32 @@ impl UiModel {
             return false;
         };
         let Some(g) = group(&m.id) else { return false };
-        if !g.options.iter().any(|(id, ..)| *id == key) || m.id == key {
+        if !g.options.iter().any(|(id, ..)| *id == key) {
             return true;
         }
+        let Some(i) = self.forge.slot.map(usize::from) else {
+            return true;
+        };
         let w = self.forge.spell;
+        let Some((spell, _)) = self.book_on_rail().slot(w) else {
+            return true;
+        };
+        let current = split::effective_id(&self.cat.tables, &spell.0, i);
+        if current == key {
+            return true;
+        }
+        let t = self.cat.tables.clone();
         if let Some(module) = self.cat.module(key)
-            && let Some(i) = self.forge.slot.map(usize::from)
             && let Some((spell, _)) = self.edit_book().slot_mut(w)
-            && let Some(r) = spell.0.get_mut(i)
         {
-            *r = ModuleRef {
-                module,
-                material: None,
-            };
+            if split::is_level(key) {
+                split::set_shape(&t, &mut spell.0, i, module);
+            } else {
+                spell.0[i] = ModuleRef {
+                    module,
+                    material: None,
+                };
+            }
         }
         true
     }
@@ -120,7 +131,8 @@ impl UiModel {
         let m = t.modules.get(usize::from(rail.get(raw)?.module))?;
         let cost = sim::spell_points(t, rail);
         let mut trial = rail.clone();
-        trial.remove(raw);
+        let span = rail::groups(t, rail).into_iter().find(|g| g.start == raw)?;
+        trial.drain(span);
         let refund = i32::from(cost) - i32::from(sim::spell_points(t, &trial));
         if let Some(emitter) = self.element_picker() {
             let title = if emitter.is_empty() {
@@ -128,7 +140,7 @@ impl UiModel {
             } else {
                 format!("{} element", rail::label(emitter))
             };
-            trial.insert(raw, rail[raw]);
+            trial.clone_from(rail);
             let target = sim::rune_targets(t, rail);
             let ctx = context::Context {
                 t,
@@ -184,14 +196,44 @@ impl UiModel {
             });
         }
         let g = group(&m.id)?;
-        trial.insert(raw, rail[raw]);
+        trial.clone_from(rail);
+        let current = split::effective_id(t, rail, raw);
+        let selected = sim::split_info(t, rail, raw);
         let options = g
             .options
             .iter()
             .filter_map(|&(key, name, effect)| {
-                trial[raw].module = self.cat.module(key)?;
+                let module = self.cat.module(key)?;
+                if split::is_level(key) {
+                    split::set_shape(t, &mut trial, raw, module);
+                } else {
+                    trial[raw].module = module;
+                }
+                let effect = if let Some((1, _, _)) = selected {
+                    format!("Idle · {effect}")
+                } else if let Some((rays, _, _)) = selected {
+                    format!("{rays} rays · {effect}")
+                } else if fuse::is_fuse(key) {
+                    // A pending Fuse does not yet have a target. Preview it
+                    // with a temporary payload so Duration is counted now.
+                    let pending = raw + 1 == trial.len() && trial.len() < SPELL_MAX_MODULES;
+                    if pending {
+                        trial.push(ModuleRef {
+                            module: self.cat.module("ball")?,
+                            material: None,
+                        });
+                    }
+                    let duration = sim::rune_targets(t, &trial)[raw]
+                        .and_then(|owner| fuse::delay(t, &trial, usize::from(owner)));
+                    if pending {
+                        trial.pop();
+                    }
+                    duration.map_or_else(|| effect.to_owned(), |s| format!("{s} from cast"))
+                } else {
+                    effect.into()
+                };
                 let next = sim::spell_points(t, &trial);
-                let price = if key == m.id {
+                let price = if key == current {
                     "Selected".into()
                 } else if next == cost {
                     "Same cost".into()
@@ -203,7 +245,7 @@ impl UiModel {
                 Some(RuneOption {
                     key: key.to_owned(),
                     label: name.into(),
-                    effect: effect.into(),
+                    effect,
                     price,
                 })
             })
@@ -307,36 +349,103 @@ mod tests {
     }
 
     #[test]
-    fn fan_replacement_includes_payload_surcharge_and_keeps_terminal_fork_separate() {
+    fn split_tuning_preserves_shape_and_prices_the_extra_incoming_ray() {
         let mut m = super::super::tests::workshop();
-        for key in ["ball", "twin_fork", "on_impact", "gas"] {
+        for key in ["ball", "split", "on_impact", "gas"] {
             click(&mut m, key)
         }
         let base = price(&m);
-        m.update(UiAction::Click(ids::SLOT_CRAFT_RUNE.at(1).unwrap()));
-        let fan = m.rune_menu().unwrap();
-        assert_eq!(fan.options.len(), 4);
-        let delta = fan
-            .options
-            .iter()
-            .find(|v| v.key == "cluster_nova")
-            .unwrap();
-        assert_eq!(delta.price, "+5 pts");
-        choose(&mut m, "cluster_nova");
-        assert_eq!(price(&m), base + 5);
-        let fan = m.rune_menu().unwrap();
-        assert_eq!(fan.options[0].price, "Refund 5 pts");
-        choose(&mut m, "twin_fork");
-        assert_eq!(price(&m), base);
+        let slot = ids::SLOT_CRAFT_RUNE.at(1).unwrap();
+        let up = ids::BTN_CRAFT_TUNE_UP.id();
+        let down = ids::BTN_CRAFT_TUNE_DOWN.id();
+        m.update(UiAction::Click(slot.clone()));
+        assert_eq!(m.rune_menu().unwrap().options.len(), 2);
+        assert_eq!(m.view().nodes[&slot].value.as_deref(), Some("Fan · 2 rays"));
+        for rays in 2..5 {
+            let s = m.view();
+            assert_eq!(
+                s.nodes[&up].value,
+                Some(format!("{rays} to {} rays", rays + 1))
+            );
+            assert!(s.nodes[&up].label.contains("2 pts"));
+            m.update(UiAction::Click(up.clone()));
+            assert_eq!(price(&m), base + 2 * (rays - 1));
+        }
+        let capped = m.view();
+        assert!(!capped.nodes[&up].enabled);
+        assert_eq!(capped.nodes[&up].value.as_deref(), Some("At limit"));
+        choose(&mut m, "split_ring");
+        assert_eq!(
+            m.view().nodes[&slot].value.as_deref(),
+            Some("Ring · 5 rays")
+        );
+        assert_eq!(price(&m), base + 6);
+        assert_eq!(m.rune_menu().unwrap().refund, 8);
+        assert_eq!(m.forge_preview().0.spells[0].0.len(), 7);
+        m.update(UiAction::Click(down.clone()));
+        assert_eq!(price(&m), base + 4);
+        assert_eq!(
+            m.view().nodes[&slot].value.as_deref(),
+            Some("Ring · 4 rays")
+        );
+        m.update(UiAction::Click(slot));
+        assert_eq!(price(&m), base - 2);
+    }
+
+    #[test]
+    fn split_levels_keep_distinct_launch_and_rebound_controls() {
         let mut m = super::super::tests::workshop();
-        for key in ["ball", "twin_fork", "bounce", "on_bounce", "twin_fork"] {
+        for key in ["ball", "split", "bounce", "on_bounce", "split"] {
             click(&mut m, key)
         }
-        choose(&mut m, "triple_cast");
-        assert_eq!(m.forge_preview().0.spells[0].0.len(), 5);
-        assert!(text(&m).contains("2x Ball") && text(&m).contains("split with Triple Cast"));
-        click(&mut m, "twin_fork");
-        assert_eq!(m.forge_preview().0.spells[0].0.len(), 5);
+        m.update(UiAction::Click(ids::BTN_CRAFT_TUNE_UP.id()));
+        choose(&mut m, "split_ring");
+        click(&mut m, "split");
+        assert_eq!(m.forge_preview().0.spells[0].0.len(), 6);
+        assert!(
+            text(&m).contains("2x Ball") && text(&m).contains("split into 3 rays (Ring)"),
+            "{}",
+            text(&m)
+        );
+        click(&mut m, "size_up");
+        let rail = &m.forge_preview().0.spells[0].0;
+        let t = &m.cat.tables;
+        assert_eq!(super::rail::id(t, &rail[3]), "size_up");
+        assert_eq!(sim::split_info(t, rail, 1), Some((2, false, false)));
+        assert_eq!(sim::split_info(t, rail, 5), Some((3, true, true)));
+        assert_eq!(sim::split_info(t, rail, 6), Some((3, true, true)));
+        click(&mut m, "gas");
+        let rail = &m.forge_preview().0.spells[0].0;
+        assert_eq!(
+            sim::split_info(&m.cat.tables, rail, 5),
+            Some((3, true, false))
+        );
+        assert_eq!(sim::spell_shot_counts(&m.cat.tables, rail)[7], 3);
+    }
+
+    #[test]
+    fn separated_split_levels_edit_together_and_keep_their_positions() {
+        let mut m = super::super::tests::workshop();
+        for key in ["ball", "split", "bounce"] {
+            click(&mut m, key)
+        }
+        m.update(UiAction::Drag {
+            from: ids::CARD_CRAFT_RUNE.named("split").unwrap(),
+            to: ids::SLOT_CRAFT_RUNE.at(3).unwrap(),
+        });
+        let base = price(&m);
+        choose(&mut m, "split_ring");
+        let rail = &m.forge_preview().0.spells[0].0;
+        let ids = rail
+            .iter()
+            .map(|r| super::rail::id(&m.cat.tables, r))
+            .collect::<Vec<_>>();
+        assert_eq!(ids, ["ball", "split_ring", "bounce", "split_ring"]);
+        assert_eq!(price(&m), base);
+        assert_eq!(
+            sim::split_info(&m.cat.tables, rail, 1),
+            Some((3, true, false))
+        );
     }
 
     #[test]
@@ -456,7 +565,7 @@ mod tests {
             }
             m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
         }
-        assert_eq!(pairs, 165);
+        assert_eq!(pairs, 170);
     }
 
     #[test]
@@ -485,7 +594,7 @@ mod tests {
             &["brush", "power_up"],
             &["gas", "straight"],
             &["brush", "on_bounce", "ball"],
-            &["line", "twin_fork", "triple_cast"],
+            &["line", "split", "split", "split", "split", "split"],
         ] {
             assert!(!warn(keys).is_empty(), "missing warning for {keys:?}");
         }
@@ -494,7 +603,7 @@ mod tests {
             &["ball", "black_hole", "duration_up", "force_up"],
             &["gas", "explosive", "power_up"],
             &["brush", "trail", "element"],
-            &["ball", "twin_fork", "bounce", "on_bounce", "twin_fork"],
+            &["ball", "split", "bounce", "on_bounce", "split"],
         ] {
             assert!(warn(keys).is_empty(), "unexpected warning for {keys:?}");
         }

@@ -20,6 +20,8 @@ pub fn workshop_rune(m: &ModuleProps) -> bool {
             | "timed_fuse"
             | "airburst"
             | "pulse"
+            | "when_near"
+            | "on_expire"
             | "element"
             | "dig"
             | "create_terrain"
@@ -30,11 +32,9 @@ pub fn workshop_rune(m: &ModuleProps) -> bool {
             | "volcano"
             | "black_hole"
             | "repulsion"
-            | "proximity"
-            | "twin_fork"
-            | "triple_cast"
-            | "cluster_nova"
-            | "starburst_ring"
+            | "sticky"
+            | "split"
+            | "split_ring"
             | "bounce"
             | "straight"
             | "lob"
@@ -42,7 +42,6 @@ pub fn workshop_rune(m: &ModuleProps) -> bool {
             | "homing_drift"
             | "phase_step"
             | "boomerang"
-            | "shed_echo"
             | "range_up"
             | "size_up"
             | "power_up"
@@ -87,6 +86,41 @@ fn family(key: &str) -> &str {
     }
 }
 
+pub(super) fn is_split(key: &str) -> bool {
+    matches!(key, "split" | "split_ring")
+}
+
+/// Only a trailing On Bounce + Split loop belongs to the carrier.
+/// Before another emitter the entire stack modifies that next emitter.
+fn bounce_joint(t: &Tables, rail: &[ModuleRef], owner: u8, i: usize) -> Option<usize> {
+    let start = usize::from(owner) + 1;
+    rail.get(start..i)?.iter().position(|r| id(t, *r) == "on_bounce").map(|j| start + j)
+}
+
+/// Active rays (including the original), Ring shape, and terminal rebound.
+/// The last paid level sets the shape, even after drag-and-drop separated
+/// the levels. An Idle stack describes one original ray.
+pub fn split_info(t: &Tables, rail: &[ModuleRef], index: usize) -> Option<(u8, bool, bool)> {
+    if !is_split(id(t, *rail.get(index)?)) {
+        return None;
+    }
+    let targets = rune_targets(t, rail);
+    let owner = targets.get(index).copied().flatten()?;
+    let terminal = bounce_joint(t, rail, owner, index).is_some();
+    let active = activity(t, rail, &targets);
+    let mut rays = 1;
+    let mut ring = id(t, rail[index]) == "split_ring";
+    for (j, r) in rail.iter().enumerate().take(SPELL_MAX_MODULES) {
+        if active[j] && targets[j] == Some(owner) && is_split(id(t, *r))
+            && bounce_joint(t, rail, owner, j).is_some() == terminal
+        {
+            rays += 1;
+            ring = id(t, *r) == "split_ring";
+        }
+    }
+    Some((rays, ring, terminal))
+}
+
 pub fn rune_activity(t: &Tables, rail: &[ModuleRef]) -> [bool; SPELL_MAX_MODULES] {
     activity(t, rail, &rune_targets(t, rail))
 }
@@ -114,7 +148,7 @@ pub(super) fn activity(
             cooldowns.push(i);
             continue;
         }
-        if props.kind != ModuleKind::Modifier {
+        if props.kind != ModuleKind::Modifier && !matches!(key, "when_near" | "on_expire") {
             continue;
         }
         let emitter = id(t, rail[usize::from(owner)]);
@@ -143,6 +177,26 @@ pub(super) fn activity(
             .and_then(|m| t.mat(m))
             .map_or("", |m| m.name.as_str());
         let well = has("black_hole") || has("repulsion") || has("vortex_core");
+        let field = well || has("volcano");
+        if (key == "on_expire" && emitter != "gas" || key == "when_near" && emitter == "line") && !field {
+            // Dropping just the joint would fire its payload immediately.
+            // Keep the entire unconnected branch editable and free instead.
+            active[i..].fill(false);
+            break;
+        }
+        if is_split(key) {
+            let joint = bounce_joint(t, rail, owner, i);
+            let first = joint.map_or(0, |j| j + 1);
+            let prior = owned().filter(|(j, m)| *j >= first && *j < i && is_split(id(t, **m))).count();
+            active[i] = prior < 4;
+            if let Some(j) = joint
+                && (emitter != "ball" || !has("bounce") || has("sticky"))
+            {
+                active[i] = false;
+                active[j] = false;
+            }
+            continue;
+        }
         let cut = has("transmute") || has("shatter") || has("dig");
         active[i] = match family(key) {
             "stamp_row" => false,
@@ -151,12 +205,13 @@ pub(super) fn activity(
             {
                 false
             }
-            "proximity" | "flight" | "bounce" | "homing_drift" | "boomerang" | "shed_echo"
+            "proximity" | "flight" | "bounce" | "homing_drift" | "boomerang" | "shed_echo" | "sticky"
                 if emitter != "ball" =>
             {
                 false
             }
             "vapor" if emitter == "gas" && element.is_some() => false,
+            "dig" | "bounce" if emitter == "ball" && has("sticky") => false,
             "shatter" if has("transmute") => false,
             "dig" if emitter != "ball" && (has("transmute") || has("shatter")) => false,
             "create_terrain" if emitter == "brush" && (cut || !replaces_paint()) => false,
@@ -185,11 +240,16 @@ pub(super) fn activity(
                 false
             }
             "duration_up" => {
-                (emitter == "gas"
-                    || well
-                    || has("volcano")
-                    || owned().any(|(_, m)| family(id(t, *m)) == "vapor"))
-                    && owned().filter(|(j, m)| *j < i && id(t, **m) == key).count() < 9
+                let limit = if emitter == "gas" || field || has("short_fuse") || has("timed_fuse")
+                    || owned().any(|(_, m)| family(id(t, *m)) == "vapor")
+                {
+                    9
+                } else if matches!(emitter, "brush" | "liquid") && has("when_near") {
+                    8
+                } else {
+                    0
+                };
+                owned().filter(|(j, m)| *j < i && id(t, **m) == key).count() < limit
             }
             "range_up" | "size_up" => grows(),
             "force_up" => {
@@ -204,7 +264,7 @@ pub(super) fn activity(
                         || emitter == "gas" && matches!(substance, "" | "Ice" | "Snow"))
             }
             "dig" | "shatter" | "explosive" | "proximity" | "trail" | "volcano" | "shed_echo"
-            | "homing_drift" | "boomerang" => !before(key),
+            | "homing_drift" | "boomerang" | "sticky" => !before(key),
             "phase_step" => owned().filter(|(j, m)| *j < i && id(t, **m) == key).count() < 3,
             _ => true,
         };

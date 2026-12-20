@@ -520,6 +520,9 @@ impl Sim {
     fn set_here(&mut self, i: usize, x: u16, y: u16, cell: Cell) {
         let ci = self.chunk_of(x, y);
         if self.state.cells[i] != cell {
+            if self.state.cells[i].mat != cell.mat {
+                self.state.watches.forget_liquid(i);
+            }
             self.state.cells[i] = cell;
             self.chunk_dirty[ci] = true;
             self.render_dirty[ci] = true;
@@ -535,6 +538,9 @@ impl Sim {
         let i = self.idx(x, y);
         cell.flags.set(CellFlags::MOVED, self.ahead(x, y));
         if self.state.cells[i] != cell {
+            if self.state.cells[i].mat != cell.mat {
+                self.state.watches.forget_liquid(i);
+            }
             self.state.cells[i] = cell;
             self.mark_changed(x, y);
         }
@@ -545,6 +551,7 @@ impl Sim {
     /// gets MOVED (`ahead` is strict).
     #[inline(always)]
     fn swap_write(&mut self, i: usize, j: usize, ci0: usize, ci1: usize, moved_target: bool) {
+        self.state.watches.swap_liquid(i, j);
         let a = self.state.cells[i];
         let b = self.state.cells[j];
         let mut ca = a;

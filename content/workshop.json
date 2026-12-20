@@ -7,7 +7,7 @@
       ["Firebomb", "ball explosive"],
       ["Fire Drill", "ball dig trail"],
       ["Burning Veil", "gas element:Oil explosive"],
-      ["Crater Fan", "ball triple_cast explosive size_up"],
+      ["Crater Fan", "ball split split explosive size_up"],
       ["Caldera", "ball lob on_impact line volcano duration_up"]
     ]
   },
@@ -19,7 +19,7 @@
       ["Arc", "ball element:Electricity bounce"],
       ["Wire Cutter", "line dig range_up"],
       ["Shock Flask", "ball on_impact gas element:Electricity"],
-      ["Chain Fork", "ball bounce bounce bounce element:Electricity on_bounce twin_fork"],
+      ["Chain Fork", "ball bounce bounce bounce element:Electricity on_bounce split"],
       ["Thunderhead", "ball weightless pulse ball lob element:Electricity"]
     ]
   },
@@ -43,7 +43,7 @@
       ["Drill Bit", "ball dig"],
       ["Breach", "line dig range_up range_up"],
       ["Sandfall", "gas create_terrain:Sand"],
-      ["Fault Seeds", "line pulse ball proximity shatter"],
+      ["Fault Seeds", "line pulse ball when_near line shatter"],
       ["Bastion", "ball create_terrain:Stone~818181818142423c size_up size_up"]
     ]
   },

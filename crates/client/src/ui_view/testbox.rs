@@ -81,6 +81,8 @@ pub struct LiveTestbox {
     image: Option<Handle<Image>>,
     tick_acc: f32,
     ticks_since_fire: u32,
+    /// Long fuses and persistent triggers keep the cavern awake until the last payload settles.
+    settle_until: u32,
     reduced_flash: bool,
     last_aim: u16,
     last_power: u8,
@@ -168,10 +170,10 @@ impl LiveTestbox {
         if let Some(ui::TestboxOp::Fire { x, y, .. }) = op {
             self.fire_at(tables, book, slot, x, y);
         }
-        if self.spell_valid && self.ticks_since_fire < SETTLE_TICKS {
+        if self.spell_valid && self.ticks_since_fire < self.settle_until {
             self.tick_acc = (self.tick_acc + dt).min(0.05);
             let step = 1.0 / (sim::TICKS_PER_SECOND as f32);
-            while self.tick_acc >= step && self.ticks_since_fire < SETTLE_TICKS {
+            while self.tick_acc >= step && self.ticks_since_fire < self.settle_until {
                 self.tick_acc -= step;
                 self.step_one_tick();
             }
@@ -226,6 +228,7 @@ impl LiveTestbox {
         self.dummy_hp = DUMMY_HP;
         self.tick_acc = 0.0;
         self.ticks_since_fire = SETTLE_TICKS;
+        self.settle_until = SETTLE_TICKS;
         self.preview = ShotPreview::default();
         self.element_rgb = crate::elements::spell_element(tables, book, slot).tip;
         self.dirty_image = true;
@@ -317,6 +320,7 @@ impl LiveTestbox {
         self.last_aim = aim;
         self.last_power = power;
         self.ticks_since_fire = 0;
+        self.settle_until = SETTLE_TICKS;
         let slot = self.active_slot;
         self.step_sim_only(TickInput {
             buttons: 0,
@@ -331,6 +335,20 @@ impl LiveTestbox {
         };
         self.events.clear();
         sim.tick(input, &mut self.events);
+        if let Some(left) = sim
+            .pending_fuses()
+            .map(|(_, left, _)| left)
+            .chain(sim.pending_triggers().map(|t| t.left))
+            .max()
+        {
+            // A naturally decaying cloud has zero clock. Each tick that it
+            // persists renews the settling window for the eventual payload.
+            self.settle_until = self.settle_until.max(
+                self.ticks_since_fire
+                    .saturating_add(u32::from(left))
+                    .saturating_add(SETTLE_TICKS),
+            );
+        }
 
         let elem = [
             self.element_rgb[0],
@@ -738,8 +756,14 @@ impl LiveTestbox {
                 fill_rect(&mut px, x, y, w, h, [r, g, b, 255]);
             });
         }
+        for trigger in crate::phenomena::pending(sim) {
+            trigger.draw((W, H), self.reduced_flash, |x, y, w, h, [r, g, b]| {
+                fill_rect(&mut px, x, y, w, h, [r, g, b, 255]);
+            });
+        }
+        let mut labels = crate::fuse::Labels::default();
         for (at, left, total) in sim.pending_fuses() {
-            crate::fuse::draw(at, left, total, (W, H), |x, y, w, h, [r, g, b]| {
+            labels.draw(at, left, total, (W, H), |x, y, w, h, [r, g, b]| {
                 fill_rect(&mut px, x, y, w, h, [r, g, b, 255]);
             });
         }
@@ -1202,7 +1226,8 @@ mod tests {
                 "ball dig element:Acid trail bounce size_up size_up explosive range_up cooldown_up on_impact gas element:Acid duration_up",
                 7,
             ),
-            ("mine", "ball proximity explosive range_up", 33),
+            ("mine", "ball explosive range_up when_near line", 33),
+            ("sticky", "ball straight sticky duration_up duration_up timed_fuse line", 24),
             ("water", "liquid:Water range_up size_up size_up", 16),
             ("gas", "gas", 15),
             ("acid-mist", "gas element:Acid", 15),
@@ -1228,7 +1253,7 @@ mod tests {
             ),
             ("break", "line shatter size_up", 4),
             ("turn", "ball transmute:Crystal element:Water", 7),
-            ("charge", "ball proximity shatter", 7),
+            ("charge", "ball shatter when_near ball", 7),
             ("cool", "ball explosive cooldown_up", 7),
             ("range", "ball range_up", 7),
             ("size", "ball size_up", 7),
@@ -1236,7 +1261,7 @@ mod tests {
             ("rail", "ball straight", 7),
             ("heavy", "ball lob", 7),
             ("light", "ball weightless", 7),
-            ("echo", "ball phase_step shed_echo weightless", 5),
+            ("echo", "ball phase_step weightless pulse ball", 5),
             ("power", "ball power_up power_up", 7),
             ("force", "ball force_up force_up", 7),
             ("beat", "ball pulse ball", 7),
@@ -1289,6 +1314,12 @@ mod tests {
             }
             if name == "mine" {
                 assert!(mirrored.iter().any(|tip| tip.planted && tip.range > 22));
+            }
+            if name == "sticky" {
+                assert!(mirrored.iter().any(|tip| tip.sticky && tip.contact.is_some()));
+                assert!(tb.settle_until > SETTLE_TICKS + 600);
+                assert_eq!(sim.pending_fuses().next().map(|(_, left, total)| (left, total)), Some((666, 690)));
+                assert!(pixels.chunks_exact(4).any(|px| px == [245, 98, 147, 255]));
             }
             if recipe.starts_with("gas") {
                 let tip = mirrored.first().copied().unwrap();
@@ -1663,13 +1694,14 @@ mod tests {
         shell.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         shell.act(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(0).unwrap()));
         shell.act(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
-        for id in ["ball", "ball", "twin_fork"] {
+        for id in ["ball", "ball", "split"] {
             shell.act(UiAction::Click(ids::CARD_CRAFT_RUNE.named(id).unwrap()));
         }
         shell.act(UiAction::Select {
             id: ids::SELECT_CRAFT_MAT_PARAM.id(),
-            option: "triple_cast".into(),
+            option: "split".into(),
         });
+        shell.act(UiAction::Click(ids::BTN_CRAFT_TUNE_UP.id()));
         let (book, slot) = shell.model.forge_preview();
         let original = book.clone();
         shell.act(UiAction::Click(ids::BTN_CRAFT_COMBOS.id()));
@@ -1760,7 +1792,7 @@ mod tests {
                 assert!(targets.iter().take(rail.len()).all(Option::is_some));
                 if side == 0 {
                     bag = ingredients;
-                } else if pair.title == "Move the fork" {
+                } else if pair.title == "Move Split" {
                     assert_eq!(ingredients, bag);
                 }
                 assert_eq!(shell.sim.preview_op, Some(ui::TestboxOp::Retry));
@@ -1808,7 +1840,7 @@ mod tests {
                     "{} {side}   peak material cells {max_material}   dummy hp {}",
                     pair.title, tb.dummy_hp
                 );
-                if pair.title == "Move the fork" {
+                if pair.title == "Move Split" {
                     assert!(max_material > 0, "{} {side} lacks its material", pair.title);
                 }
                 if let Some(mut writer) = stream {

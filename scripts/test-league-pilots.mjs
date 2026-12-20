@@ -37,16 +37,16 @@ test('Helium authors use the current catalog and the actual book compiler',()=>{
     const build=join(dir,'build-1');
     assert.equal(read(join(build,'history.json')).length,3);
     const catalog=read(join(build,'catalog.json'));
-    assert.equal(catalog.runes.length,40);
-    assert.equal(new Set(catalog.runes.map(r=>r.card)).size,33);
-    assert.ok(catalog.runes.every(r=>!['miasma','brine','lightning','steam','aether','cryo'].includes(r.rune)));
+    assert.equal(catalog.runes.length,39);
+    assert.equal(new Set(catalog.runes.map(r=>r.card)).size,34);
+    assert.ok(catalog.runes.every(r=>!['miasma','brine','lightning','steam','aether','cryo','shed_echo','proximity','triple_cast','twin_fork','cluster_nova','starburst_ring'].includes(r.rune)));
     const rows=read(sample);
     for(const row of rows) {
       const file=join(build,'submissions',row.entrant+'.json');
       writeFileSync(file,JSON.stringify({...row,model:'cannot replace assigned identity'}));
     }
     const checked=JSON.parse(invoke('collect',dir,'1'));
-    assert.deepEqual(checked.map(b=>b.points),[81,85,81]);
+    assert.deepEqual(checked.map(b=>b.points),[89,92,97]);
     assert.match(checked[1].warnings.join(' '),/Needs a Ball/);
     assert.ok(checked.every(b=>b.choices[0].slots.length>=1));
     assert.deepEqual(read(join(build,'entries.json')),rows);

@@ -14,23 +14,28 @@ fn measurement(
         );
     }
     let targets = sim::rune_targets(t, rail);
-    let count = rail
-        .iter()
-        .zip(targets)
-        .zip(sim::rune_activity(t, rail))
-        .filter(|((r, target), active)| {
-            *active && *target == Some(owner as u8) && rail::id(t, r) == key
-        })
-        .count();
-    let has = |id| rail::level(t, rail, &targets, owner, id) > 0;
+    let ctx = context::Context {
+        t,
+        rail,
+        targets: &targets,
+        active: sim::rune_activity(t, rail),
+    };
+    let count = ctx.active_level(owner, key);
+    let has = |id| ctx.active_level(owner, id) > 0;
     if key == "duration_up" {
-        return ((1 + count).min(10), "turns");
+        let tripwire = has("when_near")
+            && matches!(rail::id(t, &rail[owner]), "liquid" | "brush")
+            && !has("black_hole")
+            && !has("repulsion")
+            && !has("volcano");
+        let base = if tripwire { 2 } else { 1 };
+        return ((base + count).min(10), "turns");
     }
     if let Some(s) = sim::emitter_stats(t, rail, owner) {
         let emitter = rail::id(t, &rail[owner]);
         let scale = 100 + 20 * count;
         match key {
-            "range_up" if emitter == "ball" && !has("proximity") && !has("dig") => {
+            "range_up" if emitter == "ball" && !has("when_near") && !has("dig") => {
                 return (s.speed.max(0) as usize, "px/tick");
             }
             "range_up" => return (usize::from(s.range), "px"),
@@ -58,7 +63,22 @@ pub(super) fn stepper(v: &mut View, t: &sim::Tables, rail: &[ModuleRef], raw: us
     let key = rail::id(t, r);
     let owner = sim::rune_targets(t, rail)[raw].map_or(raw, usize::from);
     let current = sim::spell_points(t, rail);
+    let split_info = if split::is_level(key) {
+        sim::split_info(t, rail, raw)
+    } else {
+        None
+    };
+    let fuse_delay = if key == "duration_up" {
+        fuse::delay(t, rail, owner)
+    } else {
+        None
+    };
     let (before, unit) = measurement(t, rail, owner, key);
+    let near = if key == "range_up" {
+        sim::near_radius(t, rail, owner)
+    } else {
+        None
+    };
     for (id, add) in [
         (ids::BTN_CRAFT_TUNE_DOWN, false),
         (ids::BTN_CRAFT_TUNE_UP, true),
@@ -66,25 +86,62 @@ pub(super) fn stepper(v: &mut View, t: &sim::Tables, rail: &[ModuleRef], raw: us
         let mut trial = rail.to_vec();
         let enabled = !add || rail.len() < SPELL_MAX_MODULES;
         if add && enabled {
-            trial.insert(raw + 1, *r)
+            let item = if split::is_level(key) {
+                split::next_level(t, rail, raw)
+            } else {
+                *r
+            };
+            trial.insert(raw + 1, item)
         }
         if !add {
             trial.remove(raw);
         }
-        let shifted = if !add && owner > raw {
+        let shifted = if add && owner > raw {
+            owner + 1
+        } else if !add && owner > raw {
             owner - 1
         } else {
             owner
         };
         let (after, _) = measurement(t, &trial, shifted, key);
         let next = sim::spell_points(t, &trial);
-        let capped = enabled && active && add && next == current;
+        let capped = enabled
+            && add
+            && (split_info.is_some_and(|(rays, _, _)| rays >= 5) || active && next == current);
+        let mut extra = String::new();
         let change = if !enabled {
             "Rail full".to_owned()
         } else if capped {
             "At limit".to_owned()
         } else if !active {
             "Idle".to_owned()
+        } else if let Some((rays, _, terminal)) = split_info {
+            let next_targets = sim::rune_targets(t, &trial);
+            let following = trial
+                .iter()
+                .enumerate()
+                .find_map(|(i, r)| {
+                    if !split::is_level(rail::id(t, r)) || next_targets[i] != Some(shifted as u8) {
+                        return None;
+                    }
+                    let (n, _, tail) = sim::split_info(t, &trial, i)?;
+                    (tail == terminal).then_some(n)
+                })
+                .unwrap_or(1);
+            let unit = if following == 1 { "ray" } else { "rays" };
+            format!("{rays} to {following} {unit}")
+        } else if let Some(first) = &fuse_delay
+            && let Some(last) = fuse::delay(t, &trial, shifted)
+        {
+            if fuse::field(t, rail, owner) {
+                extra = format!(" Field · {before} to {after} turns.")
+            }
+            format!("{first} to {last}")
+        } else if let Some(radius) = near
+            && let Some(changed) = sim::near_radius(t, &trial, shifted)
+            && changed != radius
+        {
+            format!("{radius} to {changed} px radius")
         } else if key == "power_up"
             && let Some((direct, blast)) = sim::power_values(t, rail, owner)
             && let Some((next_direct, next_blast)) = sim::power_values(t, &trial, shifted)
@@ -145,7 +202,7 @@ pub(super) fn stepper(v: &mut View, t: &sim::Tables, rail: &[ModuleRef], raw: us
                 .on(enabled && !capped)
                 .val(&change)
                 .tip(format!(
-                    "{} · {change}. Spell cost {}. {}",
+                    "{} · {change}.{extra} Spell cost {}. {}",
                     name,
                     crate::fmt_pts(next),
                     wait_label(sim::spell_weight(t, &trial))
@@ -220,6 +277,171 @@ mod tests {
         assert!(stage(0, "Stage 1"));
         assert!(stage(1, "Stage 2"));
         assert!(stage(2, "Stage 2"));
+    }
+
+    #[test]
+    fn fuse_seconds_and_field_turns_follow_the_same_duration_purchase() {
+        let mut m = super::super::tests::workshop();
+        for key in ["ball", "black_hole", "duration_up", "short_fuse", "gas"] {
+            tap(&mut m, key)
+        }
+        let slot = |n| ids::SLOT_CRAFT_RUNE.at(n).unwrap();
+        let stats = ids::READOUT_CRAFT_SPELL_STATS.id();
+        m.update(UiAction::Click(slot(2)));
+        let view = m.view();
+        let up = &view.nodes[&ids::BTN_CRAFT_TUNE_UP.id()];
+        assert_eq!(up.value.as_deref(), Some("5.5s to 10.5s"));
+        assert!(
+            up.tooltip
+                .as_ref()
+                .unwrap()
+                .summary
+                .contains("2 to 3 turns")
+        );
+        assert!(view.nodes[&stats].label.contains("5.5s"));
+        assert!(view.nodes[&stats].label.contains("2 turns"));
+        m.update(UiAction::Click(slot(3)));
+        let menu = m.rune_menu().unwrap();
+        assert_eq!(menu.options[0].label, "Short");
+        assert_eq!(menu.options[1].label, "Long");
+        assert_eq!(menu.options[1].effect, "6.5s from cast");
+        m.update(UiAction::Select {
+            id: ids::SELECT_CRAFT_MAT_PARAM.id(),
+            option: "timed_fuse".to_owned(),
+        });
+        assert!(m.view().nodes[&stats].label.contains("6.5s"));
+        assert_eq!(m.view().nodes[&slot(3)].value.as_deref(), Some("6.5s"));
+    }
+
+    #[test]
+    fn duration_tap_on_a_pending_fuse_stays_on_carrier_and_caps_at_nine_levels() {
+        for (choice, limit) in [("short_fuse", "45.5s"), ("timed_fuse", "46.5s")] {
+            let mut m = super::super::tests::workshop();
+            tap(&mut m, "ball");
+            tap(&mut m, "short_fuse");
+            m.update(UiAction::Select {
+                id: ids::SELECT_CRAFT_MAT_PARAM.id(),
+                option: choice.into(),
+            });
+            tap(&mut m, "duration_up");
+            tap(&mut m, "short_fuse");
+            let menu = m.rune_menu().unwrap();
+            assert_eq!(menu.options[0].effect, "5.5s from cast");
+            assert_eq!(menu.options[1].effect, "6.5s from cast");
+            tap(&mut m, "line");
+            m.update(UiAction::Click(ids::SLOT_CRAFT_RUNE.at(1).unwrap()));
+            let up = ids::BTN_CRAFT_TUNE_UP.id();
+            for _ in 1..9 {
+                m.update(UiAction::Click(up.clone()));
+            }
+            assert_eq!(
+                fuse::delay(&m.cat.tables, &m.forge_preview().0.spells[0].0, 0).as_deref(),
+                Some(limit)
+            );
+            assert!(!m.view().nodes[&up].enabled);
+        }
+    }
+
+    #[test]
+    fn unsupported_trigger_and_payload_are_free_until_the_field_is_added() {
+        for trigger in ["when_near", "on_expire"] {
+            let mut m = super::super::tests::workshop();
+            for key in ["line", trigger, "ball", "explosive"] {
+                tap(&mut m, key)
+            }
+            let slot = |n| ids::SLOT_CRAFT_RUNE.at(n).unwrap();
+            let view = m.view();
+            assert_eq!(
+                view.nodes[&ids::METER_CRAFT_SPELL_BUDGET.id()]
+                    .value
+                    .as_deref(),
+                Some("3 pts")
+            );
+            for n in 1..=3 {
+                let node = &view.nodes[&slot(n)];
+                assert_eq!(node.value.as_deref(), Some("Idle"));
+                assert!(node.tooltip.as_ref().unwrap().summary.contains("0 pts"));
+            }
+            m.update(UiAction::Drag {
+                from: ids::CARD_CRAFT_RUNE.named("black_hole").unwrap(),
+                to: slot(1),
+            });
+            let rail = &m.forge_preview().0.spells[0].0;
+            assert!(
+                sim::rune_activity(&m.cat.tables, rail)[..rail.len()]
+                    .iter()
+                    .all(|n| *n)
+            );
+        }
+    }
+
+    #[test]
+    fn sticky_overrides_bounce_and_dig_and_costs_only_for_the_held_ball() {
+        let mut m = super::super::tests::workshop();
+        for key in ["ball", "bounce", "dig", "sticky"] {
+            tap(&mut m, key)
+        }
+        let snap = m.view();
+        for n in [1, 2] {
+            let node = &snap.nodes[&ids::SLOT_CRAFT_RUNE.at(n).unwrap()];
+            assert_eq!(node.value.as_deref(), Some("Idle"));
+            assert!(node.tooltip.as_ref().unwrap().summary.contains("Sticky"));
+        }
+        assert_eq!(
+            snap.nodes[&ids::METER_CRAFT_SPELL_BUDGET.id()]
+                .value
+                .as_deref(),
+            Some("4 pts")
+        );
+    }
+
+    #[test]
+    fn sticky_removes_bore_readouts_and_range_governs_launch_speed() {
+        let mut m = super::super::tests::workshop();
+        for key in ["ball", "dig", "sticky", "range_up"] {
+            tap(&mut m, key);
+        }
+        let snapshot = m.view();
+        let tip = &snapshot.nodes[&ids::SLOT_CRAFT_RUNE.at(3).unwrap()]
+            .tooltip
+            .as_ref()
+            .unwrap()
+            .summary;
+        assert!(
+            tip.contains("launch speed") && tip.contains("px/tick"),
+            "{tip}"
+        );
+        assert!(!tip.contains("Bore"));
+        let change = &snapshot.nodes[&ids::BTN_CRAFT_TUNE_UP.id()].value;
+        assert!(change.as_deref().unwrap().contains("px/tick"));
+    }
+
+    #[test]
+    fn tripwires_preview_detection_radius_and_two_to_ten_turn_lifetime() {
+        for carrier in ["brush", "liquid"] {
+            let mut m = super::super::tests::workshop();
+            for key in [carrier, "duration_up", "range_up", "when_near", "gas"] {
+                tap(&mut m, key);
+            }
+            let slot = |i| ids::SLOT_CRAFT_RUNE.at(i).unwrap();
+            let up = ids::BTN_CRAFT_TUNE_UP.id();
+            let down = ids::BTN_CRAFT_TUNE_DOWN.id();
+            m.update(UiAction::Click(slot(2)));
+            let snap = m.view();
+            assert_eq!(snap.nodes[&slot(3)].value.as_deref(), Some("26 px"));
+            assert_eq!(
+                snap.nodes[&down].value.as_deref(),
+                Some("26 to 22 px radius")
+            );
+            m.update(UiAction::Click(slot(1)));
+            assert_eq!(m.view().nodes[&down].value.as_deref(), Some("3 to 2 turns"));
+            for _ in 1..8 {
+                m.update(UiAction::Click(up.clone()));
+            }
+            let snap = m.view();
+            assert_eq!(snap.nodes[&down].value.as_deref(), Some("10 to 9 turns"));
+            assert!(!snap.nodes[&up].enabled);
+        }
     }
 
     #[test]

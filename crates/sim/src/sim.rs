@@ -37,7 +37,7 @@ pub use live::LIVE_CELL_BUDGET;
 pub use respawn::RespawnSpot;
 pub(crate) use spell::enhancement_grows;
 pub use spell::{
-    brush_spec, emitter_stats, opening_shot, power_values, spell_blast_radius, spell_shot_counts,
+    brush_spec, emitter_stats, fuse_ticks, near_radius, opening_shot, power_values, spell_blast_radius, spell_shot_counts,
 };
 pub use stroke::{PlannedStroke, plan_stroke};
 
@@ -136,6 +136,7 @@ struct State {
     bodies: Vec<Body>,
     /// Active painted strokes (`Mode::Pen` side table, INV-8: at most 32; `terrain-flux-spec.md` §5.3).
     strokes: Vec<LiveStroke>,
+    watches: spell::persistent::Watches,
     next_body: u32,
     turn: TurnState,
     /// Real-time / open-Sandbox machine state (`Live-1`, `Lab-1`). Always `None` in Turn-Based
@@ -460,6 +461,7 @@ impl Sim {
             artificers: Vec::new(),
             bodies: Vec::new(),
             strokes: Vec::new(),
+            watches: Default::default(),
             next_body: 0,
             turn: TurnState::sandbox(),
             live: None,
@@ -615,6 +617,7 @@ impl Sim {
         self.prof_mark(5);
         self.step_turn(out);
         self.step_gas(out);
+        self.detach_lost_hosts();
         #[cfg(feature = "profile")]
         self.prof_mark(6);
 
@@ -691,6 +694,7 @@ impl Sim {
                 &s.awake,
                 &s.bodies,
                 &s.strokes,
+                &s.watches,
                 s.next_body,
                 &s.artificers,
                 &s.effects,
@@ -724,6 +728,7 @@ impl Sim {
             + s.artificers.len() * 128
             + s.bodies.len() * 128
             + stroke_bytes
+            + s.watches.snapshot_reserve()
             + if s.live.is_some() { 1024 } else { 0 }
             + if s.gas.is_some() { 100 * 1024 } else { 0 }
             + 1024;
@@ -1199,6 +1204,7 @@ mod tests {
                 &s.awake,
                 &s.bodies,
                 &s.strokes,
+                &s.watches,
                 s.next_body,
                 &s.artificers,
                 &s.effects,

@@ -1,0 +1,211 @@
+[
+  {
+    "entrant": "helium-01",
+    "provider": "Google",
+    "model": "gemini-helium-high",
+    "name": "HeliumBastion",
+    "spells": [
+      "ball element:Acid",
+      "line transmute:Sand size_up size_up range_up",
+      "brush:Stone size_up size_up range_up",
+      "ball proximity explosive force_up",
+      "ball on_impact gas element:Electricity duration_up",
+      "ball transmute:Gunpowder on_impact liquid:Lava size_up",
+      "ball lob volcano duration_up size_up range_up"
+    ],
+    "near": 150,
+    "close": [
+      1,
+      4,
+      2,
+      5,
+      3,
+      6,
+      7
+    ],
+    "far": [
+      1,
+      7,
+      6,
+      5,
+      2,
+      4,
+      3
+    ],
+    "lift": 6,
+    "power": 92,
+    "feedback": "With SIM 27 renaming heavy_mortar to lob and replacing gas brine lightning with gas element:Electricity, remaining risks are whether slot 7's lift 28 / power 98 profile still matches lob's new arc, whether electrified gas vapor feels readable and impactful without a separate lightning rune, and whether firing brush:Stone toward opponents blocks our own straight line transmute:Sand shots.",
+    "aim": {
+      "1": {
+        "lift": 5,
+        "power": 90
+      },
+      "2": {
+        "lift": 0,
+        "power": 100
+      },
+      "3": {
+        "min_distance": 55,
+        "power": 75
+      },
+      "4": {
+        "lift": 4,
+        "power": 72,
+        "min_distance": 50
+      },
+      "5": {
+        "lift": 12,
+        "power": 90,
+        "min_distance": 90
+      },
+      "6": {
+        "lift": 14,
+        "power": 92,
+        "min_distance": 140
+      },
+      "7": {
+        "lift": 28,
+        "power": 98,
+        "min_distance": 160
+      }
+    }
+  },
+  {
+    "entrant": "helium-02",
+    "provider": "Google",
+    "model": "gemini-helium-high",
+    "name": "VolatileCrucible",
+    "spells": [
+      "ball element:Acid",
+      "ball on_impact liquid:Oil size_up cooldown_up",
+      "ball on_impact gas element:Electricity duration_up",
+      "line straight transmute:Lava size_up",
+      "liquid:Lava twin_fork size_up range_up",
+      "ball proximity explosive element:Fire size_up",
+      "ball volcano duration_up size_up explosive cooldown_up"
+    ],
+    "near": 170,
+    "close": [
+      4,
+      2,
+      5,
+      6,
+      3,
+      1,
+      7
+    ],
+    "far": [
+      2,
+      7,
+      3,
+      4,
+      5,
+      6,
+      1
+    ],
+    "lift": 6,
+    "power": 95,
+    "feedback": "Remaining risks to test: verify duration_up and element:Electricity clearly bind to the triggered gas cloud in slot 3 rather than the carrier ball; check whether size_up on slot 6 scales the proximity arming radius alongside the blast and whether replacing steam with element:Fire adds self-ignition risk near the caster; and test whether slots 2-7 min_distance skips funnel point-blank turns exclusively into slot 1.",
+    "aim": {
+      "2": {
+        "lift": 10,
+        "power": 88,
+        "min_distance": 110
+      },
+      "3": {
+        "lift": 12,
+        "power": 92,
+        "min_distance": 150
+      },
+      "4": {
+        "power": 100,
+        "min_distance": 85
+      },
+      "5": {
+        "lift": 14,
+        "power": 82,
+        "min_distance": 75
+      },
+      "6": {
+        "lift": 16,
+        "power": 78,
+        "min_distance": 95
+      },
+      "7": {
+        "lift": 15,
+        "power": 90,
+        "min_distance": 190
+      }
+    }
+  },
+  {
+    "entrant": "helium-03",
+    "provider": "Google",
+    "model": "gemini-helium-high",
+    "name": "RicochetRift",
+    "spells": [
+      "ball bounce range_up",
+      "ball bounce bounce on_bounce twin_fork",
+      "line element:Electricity transmute:Gunpowder range_up size_up",
+      "ball bounce short_fuse gas element:Electricity duration_up size_up",
+      "ball bounce weightless proximity explosive force_up size_up",
+      "ball phase_step boomerang shed_echo element:Electricity",
+      "ball bounce black_hole duration_up size_up"
+    ],
+    "near": 160,
+    "close": [
+      4,
+      3,
+      5,
+      6,
+      2,
+      7,
+      1
+    ],
+    "far": [
+      1,
+      4,
+      6,
+      7,
+      2,
+      5,
+      3
+    ],
+    "lift": 12,
+    "power": 88,
+    "feedback": "Migrating lightning and brine onto element:Electricity makes Slots 3, 4, and 6 overlap heavily instead of separating conductive setup from detonation, while weightless may let the bouncing proximity mine drift past terrain rebounds and per-slot min_distance guards still lack preview feedback when close range falls back to Slot 1.",
+    "aim": {
+      "1": {
+        "lift": 8,
+        "power": 85
+      },
+      "2": {
+        "lift": 18,
+        "power": 96,
+        "min_distance": 60
+      },
+      "3": {
+        "min_distance": 75
+      },
+      "4": {
+        "lift": 26,
+        "power": 78,
+        "min_distance": 70
+      },
+      "5": {
+        "lift": 14,
+        "power": 65,
+        "min_distance": 65
+      },
+      "6": {
+        "lift": 0,
+        "power": 100
+      },
+      "7": {
+        "lift": 22,
+        "power": 82,
+        "min_distance": 90
+      }
+    }
+  }
+]

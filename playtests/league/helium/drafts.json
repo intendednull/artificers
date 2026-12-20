@@ -8,7 +8,7 @@
       "ball element:Acid",
       "line transmute:Sand size_up size_up range_up",
       "brush:Stone size_up size_up range_up",
-      "ball proximity explosive force_up",
+      "ball when_near line explosive force_up",
       "ball on_impact gas element:Electricity duration_up",
       "ball transmute:Gunpowder on_impact liquid:Lava size_up",
       "ball lob volcano duration_up size_up range_up"
@@ -80,8 +80,8 @@
       "ball on_impact liquid:Oil size_up cooldown_up",
       "ball on_impact gas element:Electricity duration_up",
       "line straight transmute:Lava size_up",
-      "liquid:Lava twin_fork size_up range_up",
-      "ball proximity explosive element:Fire size_up",
+      "liquid:Lava split size_up range_up",
+      "ball when_near line explosive element:Fire size_up",
       "ball volcano duration_up size_up explosive cooldown_up"
     ],
     "near": 170,
@@ -145,11 +145,11 @@
     "name": "RicochetRift",
     "spells": [
       "ball bounce range_up",
-      "ball bounce bounce on_bounce twin_fork",
+      "ball bounce bounce on_bounce split",
       "line element:Electricity transmute:Gunpowder range_up size_up",
       "ball bounce short_fuse gas element:Electricity duration_up size_up",
-      "ball bounce weightless proximity explosive force_up size_up",
-      "ball phase_step boomerang shed_echo element:Electricity",
+      "ball bounce weightless when_near line explosive force_up size_up",
+      "ball phase_step boomerang pulse ball element:Electricity",
       "ball bounce black_hole duration_up size_up"
     ],
     "near": 160,

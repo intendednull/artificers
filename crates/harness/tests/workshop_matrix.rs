@@ -72,11 +72,12 @@ impl Fixture {
         let targets = sim::rune_targets(t, rail);
         let root = &t.modules[usize::from(rail[0].module)];
         let counts = sim::spell_shot_counts(t, rail);
+        let active = sim::rune_activity(t, rail);
         let mut carrier = None;
         for (i, m) in rail.iter().enumerate() {
             match t.modules[usize::from(m.module)].kind {
                 ModuleKind::Delivery(_) => {
-                    assert!(counts[i] > 0, "{}: missing compiled emitter {i}", why());
+                    assert_eq!(counts[i] > 0, active[i], "{}: emitter {i} activity", why());
                     assert_eq!(targets[i], Some(i as u8), "{}", why());
                 }
                 ModuleKind::Trigger(_) => {
@@ -163,6 +164,17 @@ impl Fixture {
             why()
         );
         if let Some(i) = carrier {
+            let key = t.modules[usize::from(rail[i].module)].id.as_str();
+            if !active[i] {
+                assert_eq!(launched, 1, "{}: disabled branch launched", why());
+            } else if matches!(key, "when_near" | "on_expire") {
+                // A victim or the end of a field can be many turns away.
+                // The persistent_triggers suite drives both to completion.
+                assert!(launched >= 2 || sim.pending_triggers().next().is_some()
+                    || sim.body_adornments().any(|a| a.mine)
+                    || matches!(root.id.as_str(), "liquid" | "brush"),
+                    "{}: no persistent trigger or payload", why());
+            } else {
             // A timed Line flashes immediately and spawns a separate marker.
             // Neither of those spawn events is a triggered payload.
             let marker = root.id == "line"
@@ -175,6 +187,7 @@ impl Fixture {
                 "{}: no payload after {ticks} ticks",
                 why()
             );
+            }
         }
         self.restores += restored;
     }
@@ -219,7 +232,7 @@ fn library(t: &Tables) -> Library {
         }
     }
     assert_eq!(n_emitters, 5);
-    assert_eq!(triggers.len(), 6);
+    assert_eq!(triggers.len(), 8);
     Library {
         emitters,
         modifiers,
@@ -344,11 +357,20 @@ fn every_binding_changes_the_cast_or_is_explained_and_free() {
         for &trigger in &triggers {
             for &payload in &emitters {
                 let linked = [e, trigger, payload];
-                assert!(
-                    sim::rune_activity(t, &linked)[1],
-                    "{}",
-                    fixture.describe(&linked)
-                );
+                let carrier = t.modules[usize::from(e.module)].id.as_str();
+                let timing = t.modules[usize::from(trigger.module)].id.as_str();
+                let expected = match timing {
+                    "when_near" => carrier != "line",
+                    "on_expire" => carrier == "gas",
+                    _ => true,
+                };
+                assert_eq!(&sim::rune_activity(t, &linked)[1..3], &[expected; 2],
+                    "{}", fixture.describe(&linked));
+                if !expected {
+                    assert_eq!(sim::fixture::same_cast(t, &linked, &[e]), Some(true));
+                    assert_eq!(sim::spell_points(t, &linked), sim::spell_points(t, &[e]));
+                    assert!(!ui::workshop_warnings(t, &linked).is_empty());
+                }
                 assert_eq!(
                     sim::fixture::same_cast(t, &linked, &[e, payload]),
                     Some(false),

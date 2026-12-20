@@ -15,12 +15,11 @@ fn one_per_emitter(key: &str) -> bool {
         "dig"
             | "shatter"
             | "explosive"
-            | "proximity"
+            | "sticky"
             | "trail"
             | "cryo"
             | "lightning"
             | "volcano"
-            | "shed_echo"
             | "homing_drift"
             | "boomerang"
     )
@@ -32,6 +31,30 @@ impl Context<'_> {
             .iter()
             .zip(self.targets)
             .any(|(r, target)| *target == Some(owner as u8) && rail::id(self.t, r) == key)
+    }
+
+    fn field(&self, owner: usize) -> bool {
+        ["black_hole", "repulsion", "volcano"]
+            .iter()
+            .any(|key| self.has(owner, key))
+    }
+
+    pub(super) fn turns(&self, owner: usize) -> Option<String> {
+        let emitter = rail::id(self.t, self.rail.get(owner)?);
+        let (name, base) = if self.field(owner) {
+            ("Field", 1)
+        } else if emitter == "gas" {
+            ("Cloud", 1)
+        } else if matches!(emitter, "liquid" | "brush") && self.has(owner, "when_near") {
+            ("Sensor", 2)
+        } else {
+            return None;
+        };
+        let turns = (base + self.active_level(owner, "duration_up")).min(10);
+        Some(format!(
+            "{name} · {turns} turn{}",
+            if turns == 1 { "" } else { "s" }
+        ))
     }
 
     pub(super) fn material(&self, owner: usize, key: &str) -> Option<&str> {
@@ -128,11 +151,10 @@ impl Context<'_> {
             && matches!(
                 key,
                 "bounce"
-                    | "proximity"
+                    | "sticky"
                     | "boomerang"
                     | "homing_drift"
                     | "float_rune"
-                    | "shed_echo"
                     | "straight"
                     | "lob"
                     | "weightless"
@@ -143,15 +165,35 @@ impl Context<'_> {
         let has = |key| self.has(owner, key);
         let element = self.material(owner, "element");
         let well = has("black_hole") || has("repulsion") || has("vortex_core");
+        let field = well || has("volcano");
+        if key == "when_near" && emitter == "line" && !field {
+            return Some(
+                "When Near needs a resting Ball, cloud, pool, stroke or field. Add Gravity Well or Volcano to this Line.",
+            );
+        }
+        if key == "on_expire" && emitter != "gas" && !field {
+            return Some(
+                "On Expire needs Gas, Gravity Well or Volcano. The following emissions wait for that effect.",
+            );
+        }
+        if matches!(key, "bounce" | "dig") && emitter == "ball" && has("sticky") {
+            return Some(
+                "Sticky catches the Ball on first contact. Remove Sticky to bounce or drill.",
+            );
+        }
         if key == "duration_up"
             && emitter != "gas"
-            && !well
-            && !has("volcano")
+            && !field
+            && !has("short_fuse")
+            && !has("timed_fuse")
+            && !(matches!(emitter, "brush" | "liquid") && has("when_near"))
             && !["miasma", "steam", "aether", "brine"]
                 .iter()
                 .any(|k| has(k))
         {
-            return Some("Duration needs Gas, Gravity Well or Volcano.");
+            return Some(
+                "Duration needs a cloud, a field, a Fuse or a pool or stroke with When Near.",
+            );
         }
         let inert_cloud = emitter == "gas" && matches!(element, None | Some("Ice" | "Snow"));
         if key == "force_up" && (emitter == "brush" || inert_cloud) && !well && !has("explosive") {
@@ -247,7 +289,7 @@ impl Context<'_> {
                     .any(|k| workshop_card_id(k) == workshop_card_id(key))
             {
                 return Some(
-                    "The last variant sets this behavior. Remove the earlier rune for a refund.",
+                    "The last variant sets this behavior. The earlier choice costs nothing.",
                 );
             }
             if matches!(key, "miasma" | "aether" | "brine" | "steam")
@@ -287,8 +329,26 @@ impl Context<'_> {
         if key == "stamp_row" {
             return None;
         }
-        if choices::replaced_fork(self.t, self.rail, i) {
-            return Some("Another fork replaces this one.");
+        // A trigger without a valid sensor also disables everything it
+        // would have fired. Explain how to recover, even on a later page.
+        for (j, trigger) in self.rail.iter().enumerate().take(i) {
+            if self.active.get(j) == Some(&false)
+                && self.targets.get(j).is_some_and(Option::is_some)
+            {
+                match rail::id(self.t, trigger) {
+                    "when_near" => {
+                        return Some(
+                            "When Near is idle. Attach it to a resting Ball, cloud, pool, stroke or field.",
+                        );
+                    }
+                    "on_expire" => {
+                        return Some(
+                            "On Expire is idle. Attach it to Gas, Gravity Well or Volcano.",
+                        );
+                    }
+                    _ => {}
+                }
+            }
         }
         let Some(owner) = self.targets.get(i).copied().flatten().map(usize::from) else {
             return Some(
@@ -304,8 +364,16 @@ impl Context<'_> {
                 },
             );
         };
-        if key == "on_bounce" || i > 0 && rail::id(self.t, &self.rail[i - 1]) == "on_bounce" {
-            let trigger = if key == "on_bounce" { i } else { i - 1 };
+        if key == "on_bounce"
+            || split::is_level(key) && sim::split_info(self.t, self.rail, i).is_some_and(|x| x.2)
+        {
+            let trigger = if key == "on_bounce" {
+                i
+            } else {
+                self.rail[..i]
+                    .iter()
+                    .rposition(|r| rail::id(self.t, r) == "on_bounce")?
+            };
             if let Some(rail::Bounce::Missing(hint)) =
                 rail::bounce(self.t, self.rail, self.targets, trigger)
             {
@@ -314,12 +382,18 @@ impl Context<'_> {
         }
         Some(self.conflict(owner, key, Some(i)).unwrap_or(match key {
             "cooldown_up" => "This spell already recovers every turn.",
+            "split" | "split_ring" => {
+                "Split has reached five rays. Additional levels cost nothing."
+            }
+            "duration_up" if fuse::delay(self.t, self.rail, owner).is_some() => {
+                "This Fuse already has nine extra Duration levels."
+            }
             "duration_up" => "Duration has reached ten turns.",
             "range_up" => "Range has reached this emission’s limit.",
             "size_up" => "Size has reached this emission’s limit.",
             "force_up" => "Gravity Well has reached maximum force.",
             "create_terrain" => "This Brush already paints that material.",
-            "phase_step" => "Phase Step has reached 128 px.",
+            "phase_step" => "Blink has reached 128 px.",
             "element" => "The emitter already uses this material.",
             _ => "This combination has no additional effect.",
         }))
@@ -380,13 +454,40 @@ impl Context<'_> {
             ("line", "shatter") => {
                 "Cut along the Line, leaving loose rubble that can bury anything below."
             }
-            ("ball", "on_impact") if self.has(owner, "proximity") => {
-                "Release the next emission when someone sets off the mine."
+            (_, "when_near") if self.field(owner) => {
+                "Watch the field for a nearby player. A field takes priority over the carrier or cloud."
             }
-            ("ball", "range_up") if self.has(owner, "proximity") => {
-                "Extend the mine’s detection radius by 20% of its base 22 px, up to 160 px."
+            (_, "on_expire") if self.field(owner) => {
+                "Release the next emission once when the field ends. A field takes priority over a cloud."
             }
-            ("ball", "range_up") if self.has(owner, "dig") => {
+            ("gas", "on_expire") => "Release the next emission once when the cloud ends.",
+            ("gas", "when_near") => {
+                "Watch the cloud after the stream ends. The caster is immune to this trigger for one second."
+            }
+            ("liquid", "when_near") => {
+                "Watch the finished pool for two turns. Duration adds a turn, up to ten. The caster is immune for one second."
+            }
+            ("brush", "when_near") => {
+                "Draw a tripwire that lasts two turns. Duration adds a turn, up to ten. The caster is immune for one second."
+            }
+            ("ball", "when_near") => {
+                "Arm a resting Ball next turn or after 1s in practice. Anyone nearby can trigger the next emission."
+            }
+            (_, "range_up") if self.has(owner, "when_near") => {
+                "Range also increases the detection radius from 22 px up to 160 px."
+            }
+            ("ball", "sticky") => {
+                "Stick to the first surface or player. Hold for 0.3s by default. Add Fuse for a timed charge. Sticky overrides Dig and Bounce."
+            }
+            ("ball", "on_impact") if self.has(owner, "sticky") => {
+                "Release the next emission when the attached Ball detonates."
+            }
+            (_, "duration_up")
+                if self.has(owner, "short_fuse") || self.has(owner, "timed_fuse") =>
+            {
+                "Each level adds 5s to the Fuse, up to nine extra levels. Fields also gain one turn per level."
+            }
+            ("ball", "range_up") if self.active_level(owner, "dig") > 0 => {
                 "Add 20% of the base bore distance, up to 260 px. Use Size for a wider tunnel."
             }
             ("ball", "range_up") => "Add 20% of base launch speed to send the Ball farther.",
@@ -400,7 +501,7 @@ impl Context<'_> {
             ("line", "size_up") => {
                 "Widen the Line up to 36 px. Terrain shapes grow up to 128 px across."
             }
-            ("ball", "size_up") if self.has(owner, "dig") => {
+            ("ball", "size_up") if self.active_level(owner, "dig") > 0 => {
                 "Widen the bore up to 24 px. Range controls drilling distance."
             }
             ("ball", "trail") if !self.has(owner, "element") => {
@@ -432,9 +533,6 @@ impl Context<'_> {
             }
             ("liquid", "element") => {
                 "Choose a replacement liquid or infuse the original jet with heat, cold, electricity or powder."
-            }
-            ("ball", "pulse") if self.has(owner, "proximity") => {
-                "Release every 40 px. The final pulse waits for the mine to detonate. Range adds pulses up to eight."
             }
             (_, "pulse") => {
                 "Release every 40 px and at the end. Up to three releases, plus one per Range level, capped at eight. Short paths may release fewer."
@@ -506,6 +604,30 @@ impl Context<'_> {
                 }
             }
         }
+        if index.is_some()
+            && (fuse::is_fuse(&m.id) || m.id == "duration_up")
+            && let Some(delay) = fuse::delay(self.t, self.rail, owner)
+        {
+            tip.summary = format!(
+                "Release {delay} after cast. Each Duration level adds 5s, up to nine extra levels."
+            );
+            if let Some(turns) = self.turns(owner) {
+                tip.chips.push(turns)
+            }
+        }
+        if m.id == "when_near"
+            && let Some(radius) = sim::near_radius(self.t, self.rail, owner)
+        {
+            tip.chips.push(format!("Radius {radius} px"));
+            if let Some(turns) = self.turns(owner) {
+                tip.chips.push(turns)
+            }
+        }
+        if m.id == "on_expire"
+            && let Some(turns) = self.turns(owner)
+        {
+            tip.chips.push(turns);
+        }
         if matches!(m.id.as_str(), "power_up" | "explosive") {
             let mut trial = self.rail.to_vec();
             if index.is_none()
@@ -534,6 +656,19 @@ impl Context<'_> {
     pub fn describe_cast(&self, owner: usize) -> String {
         let mut names = Vec::new();
         let emitter = rail::id(self.t, &self.rail[owner]);
+        if let Some((_, ring, false)) = self
+            .rail
+            .iter()
+            .enumerate()
+            .filter(|(i, r)| {
+                self.targets.get(*i) == Some(&Some(owner as u8))
+                    && self.active.get(*i) == Some(&true)
+                    && split::is_level(rail::id(self.t, r))
+            })
+            .find_map(|(i, _)| sim::split_info(self.t, self.rail, i))
+        {
+            names.push(split::shape(ring).to_owned());
+        }
         if let Some(effect) = self.gas_caption(owner) {
             let name = self.material(owner, "element").map_or_else(
                 || effect.to_owned(),
@@ -609,12 +744,26 @@ impl Context<'_> {
                 continue;
             }
             let copies = self.active_level(owner, &m.id);
-            if rail::enhancement(&m.id) {
+            if m.id == "duration_up" {
+                // The trigger summary already states the full fuse delay.
+                if let Some(turns) = self.turns(owner) {
+                    names.push(turns);
+                }
+                continue;
+            } else if m.id == "cooldown_up" {
+                name = format!("Cooldown {}", rail::bonus(&m.id, copies));
+            } else if rail::enhancement(&m.id) {
                 name.push_str(&format!(" {}", rail::bonus(&m.id, copies)));
             } else if copies > 1 && m.materials.is_empty() {
                 name.push_str(&format!(" ×{copies}"));
             }
             names.push(name);
+        }
+        if self.active_level(owner, "duration_up") == 0
+            && fuse::delay(self.t, self.rail, owner).is_some()
+            && let Some(turns) = self.turns(owner)
+        {
+            names.push(turns);
         }
         if (self.active_level(owner, "power_up") > 0 || self.has(owner, "explosive"))
             && let Some((direct, blast)) = sim::power_values(self.t, self.rail, owner)
@@ -635,7 +784,11 @@ impl Context<'_> {
     pub fn timing(&self, owner: usize, key: &str) -> Option<&'static str> {
         let emitter = rail::id(self.t, self.rail.get(owner)?);
         match (emitter, key) {
-            ("ball", "on_impact") if self.has(owner, "proximity") => Some("When the mine goes off"),
+            ("ball", "on_impact") if self.has(owner, "sticky") => {
+                Some("When the stuck Ball detonates")
+            }
+            (_, "on_expire") if self.field(owner) => Some("When the field ends"),
+            ("gas", "on_expire") => Some("When the cloud ends"),
             ("line", "on_impact") => Some("At the Line tip"),
             ("brush", "on_impact") => Some("At the end of the stroke"),
             ("line" | "brush", "airburst") => Some("At the endpoint"),
@@ -663,9 +816,6 @@ pub fn workshop_warnings(t: &sim::Tables, rail: &[ModuleRef]) -> Vec<String> {
             .clone()
             .find_map(|raw| ctx.idle_reason(raw))
             .or_else(|| match targets.get(i).copied().flatten() {
-                None if choices::replaced_fork(t, rail, i) => {
-                    Some("Another fork replaces this one.")
-                }
                 None => Some("No emitter is connected to this rune."),
                 Some(owner)
                     if key == "airburst"

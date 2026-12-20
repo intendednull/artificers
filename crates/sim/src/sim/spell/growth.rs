@@ -48,11 +48,11 @@ pub(crate) fn enhancement_grows(
     match key {
         "range_up" if id == "ball" => {
             if has("pulse") && 3 + prior < PULSE_LIMIT
-                || has("proximity") && below(MINE_REACH, MINE_REACH_CAP)
+                || (has("proximity") || has("when_near")) && below(MINE_REACH, MINE_REACH_CAP)
             {
                 return true;
             }
-            if has("dig") {
+            if has("dig") && !has("sticky") {
                 below(s.range, BURROW_DIST_CAP)
             } else {
                 i64::from(s.speed) * i64::from(pct) / 100 < i64::from(MAX_SPEED)
@@ -62,7 +62,7 @@ pub(crate) fn enhancement_grows(
         "size_up" => {
             let grows = match id {
                 "ball" => ball_radius_hundredths(pct) != ball_radius_hundredths(pct + 20)
-                    || has("dig") && below(s.width, BURROW_WIDTH_CAP)
+                    || has("dig") && !has("sticky") && below(s.width, BURROW_WIDTH_CAP)
                     || (has("transmute") || has("shatter")) && below(TRANSFORM_RADIUS, TRANSMUTE_RADIUS_CAP)
                     || has("element") && element_volume(pct) != element_volume(pct + 20),
                 "brush" => below(s.width, STROKE_MAX_RADIUS),

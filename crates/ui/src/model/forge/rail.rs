@@ -31,8 +31,9 @@ pub(super) fn groups(t: &sim::Tables, rail: &[ModuleRef]) -> Vec<Range<usize>> {
     let mut result: Vec<Range<usize>> = Vec::new();
     for span in ingredients(t, rail) {
         if let Some(prev) = result.last_mut()
-            && rail[prev.start] == rail[span.start]
-            && enhancement(id(t, &rail[span.start]))
+            && ((rail[prev.start] == rail[span.start] && enhancement(id(t, &rail[span.start])))
+                || (split::is_level(id(t, &rail[prev.start]))
+                    && split::is_level(id(t, &rail[span.start]))))
         {
             prev.end = span.end;
         } else {
@@ -59,18 +60,7 @@ pub(super) fn enhancement(name: &str) -> bool {
     )
 }
 
-pub(super) fn label(id: &str) -> String {
-    match id {
-        "range_up" => "Range".into(),
-        "size_up" => "Size".into(),
-        "duration_up" => "Duration".into(),
-        "cooldown_up" => "Cooldown".into(),
-        "explosive" => "Explode".into(),
-        "power_up" => "Power".into(),
-        "force_up" => "Force".into(),
-        _ => crate::human_id(id),
-    }
-}
+pub(super) use crate::human_id as label;
 
 pub(super) fn level(
     t: &sim::Tables,
@@ -89,7 +79,7 @@ pub(super) fn bonus(name: &str, levels: usize) -> String {
     match name {
         "range_up" | "size_up" | "power_up" | "force_up" => format!("+{}%", 20 * levels),
         "duration_up" => format!("+{}%", 100 * levels.min(9)),
-        "cooldown_up" => format!("-{levels} turn{}", if levels == 1 { "" } else { "s" }),
+        "cooldown_up" => format!("−{levels} turn{}", if levels == 1 { "" } else { "s" }),
         _ => String::new(),
     }
 }
@@ -127,6 +117,19 @@ pub(super) fn bounce(
         if endpoint.is_some() {
             return Some(Bounce::Missing("To split on bounce, use Ball with Bounce."));
         }
+        if level(t, rail, targets, usize::from(owner), "sticky") > 0 {
+            return Some(Bounce::Missing(
+                "Sticky prevents bounces. Remove Sticky to split on bounce.",
+            ));
+        }
+        if let Some((rays, ring, true)) = sim::split_info(t, rail, i + 1)
+            && rays > 1
+        {
+            return Some(Bounce::Split(format!(
+                "On bounce, split into {rays} rays ({})",
+                split::shape(ring)
+            )));
+        }
         let purchased = receiver.stats.bounces > 0
             || rail.iter().zip(targets).any(|(r, target)| {
                 *target == Some(owner)
@@ -163,14 +166,16 @@ pub(super) fn launch_readout(
             stats.range, stats.width, stats.cells
         ),
         "line" | "gas" | "liquid" => format!("Reach {} px · width {} px", stats.range, stats.width),
-        "ball" if level(t, rail, targets, i, "proximity") > 0 => {
-            format!("Trigger radius {} px", stats.range)
+        "ball"
+            if level(t, rail, targets, i, "dig") > 0
+                && level(t, rail, targets, i, "sticky") == 0 =>
+        {
+            format!(
+                "Bore {} px · width {} px",
+                stats.range.min(260),
+                (usize::from(stats.width) * size / 100).min(24)
+            )
         }
-        "ball" if level(t, rail, targets, i, "dig") > 0 => format!(
-            "Bore {} px · width {} px",
-            stats.range.min(260),
-            (usize::from(stats.width) * size / 100).min(24)
-        ),
         "ball" => format!(
             "Full power {:.1} px/tick · bounces {}",
             stats.speed as f32 / sim::FX_ONE as f32,
@@ -244,19 +249,30 @@ impl UiModel {
         let Some((m, r)) = self.selected_module() else {
             return;
         };
-        if !enhancement(&m.id) {
+        let is_split = split::is_level(&m.id);
+        if !enhancement(&m.id) && !is_split {
             return;
         }
         let Some(raw) = self.forge.slot.map(usize::from) else {
             return;
         };
         if up {
-            self.add_module(r.module, Some(raw + 1));
+            let next =
+                if is_split && let Some((spell, _)) = self.book_on_rail().slot(self.forge.spell) {
+                    split::next_level(&self.cat.tables, &spell.0, raw)
+                } else {
+                    r
+                };
+            self.add_module(next.module, Some(raw + 1));
         } else {
             let w = self.forge.spell;
+            let grouped = self
+                .rail_groups()
+                .iter()
+                .any(|g| g.start == raw && g.len() > 1);
             if let Some((s, _)) = self.edit_book().slot_mut(w) {
                 s.0.remove(raw);
-                if s.0.get(raw) == Some(&r) {
+                if grouped {
                     self.focus_rune(raw);
                 } else {
                     self.forge.slot = None;

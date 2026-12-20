@@ -1,7 +1,150 @@
 //! Persistent spell markers shared by the cavern and arena. Each pip is a
 //! remaining turn. In real time the same strip drains smoothly over five seconds.
 
-use sim::view::Phenomenon;
+use sim::view::{PendingTrigger, Phenomenon, TriggerSource};
+use sim::{Px, Sim};
+
+/// A bounded copy of the simulator's actual stroke samples. Reuse the
+/// match's marker storage on sync, including after a rollback or seek.
+const WIRE_LIMIT: usize = 64;
+
+pub(crate) struct Signal {
+    trigger: PendingTrigger,
+    wire: [Px; WIRE_LIMIT],
+    len: usize,
+}
+
+pub(crate) fn pending(sim: &Sim) -> impl Iterator<Item = Signal> + '_ {
+    sim.pending_triggers()
+        .map(|trigger| Signal::new(trigger, sim.pending_wire(trigger.id)))
+}
+
+impl Signal {
+    fn new(trigger: PendingTrigger, samples: impl Iterator<Item = Px>) -> Self {
+        let mut wire = [Px::default(); WIRE_LIMIT];
+        let mut len = 0;
+        if trigger.source == TriggerSource::Stroke {
+            for (dst, p) in wire.iter_mut().zip(samples) {
+                *dst = p;
+                len += 1;
+            }
+        }
+        Self { trigger, wire, len }
+    }
+
+    pub(crate) fn draw(
+        &self,
+        size: (u16, u16),
+        reduced_flash: bool,
+        mut rect: impl FnMut(i32, i32, i32, i32, [u8; 3]),
+    ) {
+        let (w, h) = (i32::from(size.0), i32::from(size.1));
+        let mut mark = |x: i32, y: i32, dx: i32, dy: i32, rgb| {
+            let (x0, y0) = (x.max(0), y.max(0));
+            let (x1, y1) = ((x + dx).min(w), (y + dy).min(h));
+            if x1 > x0 && y1 > y0 {
+                rect(x0, y0, x1 - x0, y1 - y0, rgb);
+            }
+        };
+        let t = self.trigger;
+        let Px { x, y } = t.at;
+        let ink = [30, 21, 40];
+        let ember = if reduced_flash {
+            [202, 124, 93]
+        } else {
+            [255, 119, 75]
+        };
+        let gold = if reduced_flash {
+            [205, 167, 113]
+        } else {
+            [255, 218, 133]
+        };
+        if t.on_expire {
+            // Place the hourglass beside a well or vent, leaving the centre,
+            // movement and lifetime pips unobscured. Gas has no fixed clock.
+            let ice = if reduced_flash {
+                [115, 184, 180]
+            } else {
+                [123, 243, 227]
+            };
+            let x = x + if x + 14 < w { 10 } else { -10 };
+            let y = y.clamp(8, (h - 6).max(8));
+            mark(x - 4, y - 4, 9, 9, ink);
+            for d in [-1, 1] {
+                mark(x - 3, y + 3 * d, 7, 1, ice);
+                for i in -2..=2i32 {
+                    mark(x + i.abs() * d, y + i, 1, 1, ice);
+                }
+            }
+            if t.total == 0 {
+                // Dispersing motes instead of counting down an invented life.
+                for (dx, dy) in [(-4, -6), (-1, -8), (3, -6)] {
+                    mark(x + dx, y + dy, 1, 1, ice);
+                }
+            } else {
+                let top = (3 * i32::from(t.left) / i32::from(t.total)).min(3);
+                mark(x - 1, y - 2, top, 1, gold);
+                mark(x - 1 + top, y + 2, 3 - top, 1, gold);
+            }
+            return;
+        }
+        let radius = f32::from(t.radius);
+        if self.len > 1 {
+            // A stitched path with studs at both ends. Paired dots either
+            // side show reach along the path, never a circle at its midpoint.
+            let wire = &self.wire[..self.len];
+            let mut prev = None;
+            for (i, &p) in wire.iter().enumerate() {
+                if i.is_multiple_of(8) {
+                    let a = wire[i.saturating_sub(2)];
+                    let b = wire[(i + 2).min(wire.len() - 1)];
+                    let (dx, dy) = ((b.y - a.y) as f32, (a.x - b.x) as f32);
+                    let scale = radius / dx.hypot(dy).max(1.);
+                    for side in [-scale, scale] {
+                        mark(
+                            p.x + (dx * side).round() as i32,
+                            p.y + (dy * side).round() as i32,
+                            1,
+                            1,
+                            ember,
+                        );
+                    }
+                }
+                if prev.is_some_and(|a: Px| a.x.abs_diff(p.x) + a.y.abs_diff(p.y) < 4) {
+                    continue;
+                }
+                mark(p.x - 1, p.y - 1, 3, 3, ink);
+                mark(p.x, p.y, 1, 1, gold);
+                prev = Some(p);
+            }
+            for p in [wire[0], wire[wire.len() - 1]] {
+                mark(p.x - 2, p.y - 2, 5, 5, ink);
+                mark(p.x - 1, p.y - 1, 3, 3, ember);
+                mark(p.x, p.y, 1, 1, gold);
+            }
+            return;
+        }
+        // The simulation supplies the current concentration peak / moving
+        // liquid pixel. Keep the dotted radius in world pixels at any zoom.
+        for i in 0..24 {
+            let (dy, dx) = (std::f32::consts::TAU * i as f32 / 24.).sin_cos();
+            mark(
+                x + (dx * radius).round() as i32,
+                y + (dy * radius).round() as i32,
+                1,
+                1,
+                ember,
+            );
+        }
+        if t.source != TriggerSource::Field {
+            for d in [-1, 1] {
+                mark(x + 3 * d - 1, y - 2, 3, 5, ink);
+                mark(x + 3 * d, y - 1, 1, 3, gold);
+                mark(x + 2 * d, y, 1, 1, ember);
+            }
+        }
+    }
+}
 
 pub(crate) fn draw(
     field: Phenomenon,
@@ -95,6 +238,82 @@ pub(crate) fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sensor(source: TriggerSource) -> PendingTrigger {
+        PendingTrigger {
+            id: 1,
+            at: Px { x: 41, y: 31 },
+            source,
+            on_expire: false,
+            radius: 22,
+            left: 0,
+            total: 0,
+        }
+    }
+
+    fn marks(signal: &Signal, reduced: bool) -> Vec<(i32, i32, i32, i32, [u8; 3])> {
+        let mut frame = vec![];
+        signal.draw((128, 90), reduced, |x, y, w, h, rgb| {
+            assert!(x >= 0 && y >= 0 && x + w <= 128 && y + h <= 90);
+            assert!(w > 0 && h > 0);
+            frame.push((x, y, w, h, rgb));
+        });
+        frame
+    }
+
+    #[test]
+    fn radius_follows_the_marked_material_and_clips_at_the_world_edge() {
+        for source in [
+            TriggerSource::Pool,
+            TriggerSource::Cloud,
+            TriggerSource::Field,
+        ] {
+            let mut t = sensor(source);
+            for p in [t.at, Px { x: 0, y: 3 }] {
+                t.at = p;
+                let signal = Signal::new(t, std::iter::empty());
+                let frame = marks(&signal, false);
+                assert!(frame.contains(&(p.x + 22, p.y, 1, 1, [255, 119, 75])));
+                assert!(frame.contains(&(p.x, p.y + 22, 1, 1, [255, 119, 75])));
+                let dim = marks(&signal, true);
+                assert_eq!(dim.len(), frame.len());
+                assert!(dim.iter().all(|m| m.4[0] < 210));
+            }
+        }
+    }
+
+    #[test]
+    fn wire_follows_the_stroke_and_has_bounded_samples_and_two_end_studs() {
+        let signal = Signal::new(
+            sensor(TriggerSource::Stroke),
+            (0..).map(|x| Px {
+                x: x + 3,
+                y: 6 + (x - 32i32).abs(),
+            }),
+        );
+        let frame = marks(&signal, false);
+        assert_eq!(signal.len, WIRE_LIMIT);
+        assert!(frame.len() < 160);
+        assert!(frame.contains(&(2, 37, 3, 3, [255, 119, 75])));
+        assert!(frame.contains(&(65, 36, 3, 3, [255, 119, 75])));
+        assert!(frame.contains(&(35, 6, 1, 1, [255, 218, 133])));
+    }
+
+    #[test]
+    fn natural_expiry_has_motes_and_field_sand_follows_the_real_clock() {
+        let mut t = sensor(TriggerSource::Cloud);
+        t.on_expire = true;
+        let render = |t| marks(&Signal::new(t, std::iter::empty()), false);
+        let cloud = render(t);
+        assert!(cloud.contains(&(50, 23, 1, 1, [123, 243, 227])));
+        t.source = TriggerSource::Field;
+        t.total = 600;
+        t.left = 600;
+        let full = render(t);
+        assert_ne!(cloud, full);
+        t.left = 10;
+        assert_ne!(full, render(t));
+    }
 
     #[test]
     fn pips_follow_turns_and_reduced_flash_keeps_the_marker_still() {
