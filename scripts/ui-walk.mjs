@@ -11,6 +11,7 @@
 //   scripts/ui-walk.mjs --hub [--mobile]                walk the local Lab and enter live Practice from a fresh launch
 //   scripts/ui-walk.mjs --welcome [--mobile]            first visit, saved name, invitation and temporary guest
 //   scripts/ui-walk.mjs --profile [--mobile]               local save, multi-tab merge, real backup and denied storage
+//   scripts/ui-walk.mjs --trial-casts                     desktop Trial Lab gestures, bindings, editing and bot isolation
 //   scripts/ui-walk.mjs --runes [focused] [--mobile]       emitter, tuning and shape workflow, plus the full palette unless focused
 //   scripts/ui-walk.mjs --runes PART [--mobile]            just rail, cascade, elements, split, timing, lessons or library
 //   scripts/ui-walk.mjs --replay [--mobile] [--replay-dir DIR]              local recording, browser file save, reload, seek and historical playback guard
@@ -97,7 +98,9 @@ if (sharedLab) {
 
 const testingLinks = !!opt['spell-links'];
 const testingMaps = !!opt['map-slots'];
-const localChecks = [opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
+const trialCasts = !!opt['trial-casts'];
+if (trialCasts && mobile) throw Error('--trial-casts uses desktop input');
+const localChecks = [trialCasts, opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
 const checkWelcome = !!opt.welcome || (!files.length && !relay && !p2p && !localChecks.length && !opt.probe);
 if (testingMaps && mobile) throw Error('Map slots currently require desktop');
 if (localChecks.length) {
@@ -1904,7 +1907,7 @@ if (opt.runes || (!relay && !opt.replay && !opt.profile && !testingLinks && (mob
   }
   results.push({ suite: mobile ? 'mobile_rune_library' : 'desktop_wheel_scroll', pass: !wheelFailure, failure: wheelFailure });
 }
-if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
+if (trialCasts || (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json'))) {
   const t0 = Date.now();
   let p0bFailure = null;
   try {
@@ -1950,13 +1953,28 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
       await mouse('mouseMoved', arenaPt, { buttons: 0 });
       await synced();
       await waitGame(s => s.player_alive && s.driver === 'human', 'ready to cast ' + where, 5000);
+      // An equipped Brush reports ink spent instead of throw strength. Detect
+      // it from the actual delivery, including after a book edit or rebind.
+      const obs = await evaluate("window.__artificers_game.observe('brief')");
+      const spell = obs?.spells?.find(s => s.slot === expectedSlot + 1);
+      if (!spell) throw Error('No spell observation for ' + where);
+      const brush = !!spell.paint;
       const before = await sample();
       if (!before.alive || before.selected !== expectedSlot + 1 || before.power !== 0) {
         throw Error('Trial Lab precondition ' + where + ': ' + JSON.stringify(before));
       }
       let held;
+      let release = arenaPt;
       try {
         await mouse('mousePressed', arenaPt);
+        if (brush) {
+          await synced();
+          for (const [x,y] of [[0.55,0.48],[0.35,0.30]]) {
+            release = {x: Math.round(W*x), y: Math.round(H*y)};
+            await mouse('mouseMoved', release, {buttons:1});
+            await synced();
+          }
+        }
         // A fixed wall-clock sleep can send both events in one rendered
         // frame. Wait for the HUD and simulation to report a real charge.
         const start = Date.now();
@@ -1968,11 +1986,11 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
             throw Error('Trial Lab state changed while holding ' + where);
           }
         } while ((held.power < 8 || held.tick <= before.tick) && Date.now() - start < 4000);
-        if (held.power < 8 || held.tick <= before.tick) throw Error('Trial Lab did not charge ' + where);
+        if (held.power < 8 || held.tick <= before.tick) throw Error('Trial Lab did not ' + (brush ? 'use ink for ' : 'charge ') + where);
       } catch (error) {
         throw Error(error.message + ' ' + JSON.stringify({before,held}));
       } finally {
-        await mouse('mouseReleased', arenaPt);
+        await mouse('mouseReleased', release);
       }
       await synced();
       const st = await waitGame(
@@ -1984,11 +2002,11 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
       });
       const last = st.recent_casts.at(-1);
       if (!last || last.kind !== 'cast' || last.slot !== expectedSlot || last.power < 1
-          || last.artificer !== before.actor || st.cast_seq !== before.sequence + 1) {
+          || (brush && last.power !== 100) || last.artificer !== before.actor || st.cast_seq !== before.sequence + 1) {
         throw Error('Trial Lab cast mismatch ' + where + ' ' +
           JSON.stringify({before,held,after:await sample(),slot:last?.slot,power:last?.power}));
       }
-      console.log('P0B cast ' + where + ' held=' + held.power + ' released=' + last.power);
+      console.log('P0B cast ' + where + (brush ? ' ink=' : ' held=') + held.power + ' released=' + last.power);
     };
 
     // 1. Real-time Trial Lab: no_cooldowns defaults ON, cast all 7 slots (0..=6) + Swift (Q) in order.
