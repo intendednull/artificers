@@ -56,6 +56,21 @@ hints against a stationary target on seeds 7 and 42. Run
 `cargo test -p content --test starter_maps a_starter_can_trigger`
 to check the four landmarks.
 
+### Results with the current books
+
+The SIM 30 opening study used rustc 1.97.1 (8bab26f4f 2026-07-14). The
+`opening_tips` example with the new lobby settings reached the stationary
+target in 880 of 880 casts across seeds 620–639. The `--nearby` run on
+seeds 500 and 501 tested 88 exact settings and 276 single-axis deviations.
+All 364 hit. The deviations change the angle by one degree or the power
+by two points. Power cannot exceed 100%.
+
+Vial leaves real Acid along the flight path. On eight of the 880 exact
+shots the caster also took 1–5 HP of damage. Four were in the Drowned
+Apothecary, one in Crystal Conduit and three in Volcanic Forge. Stepping
+back during Retreat did not consistently avoid the drops. One of the 364
+nearby samples also splashed the caster. Check the ground after casting.
+
 ## Earlier angle study
 
 These measurements used the SIM 19 books. The current [workshop

@@ -268,3 +268,13 @@ node scripts/ui-walk.mjs --mobile --size 800x360 --safe-area 0,44,16,44
 ```
 
 The Feedback check uses a loopback fixture. It opens and discards a note in each editor and the map picker, checks the same control after dismissal and verifies the request count. The full mobile walk also uses the party follow action, Eraser, Test Physics, Reset and Resize. Layout findings fail the walk even when a button's center still works.
+
+
+### SIM 31 spell pricing and arena coverage
+
+These checks use rustc 1.97.1 (8bab26f4f 2026-07-14) inside the repository flake.
+
+* `cargo test -p content --test cooldown_curve` uses the published [starter waits](../spell-cooldowns.md) and the actual casting paths. It fires every shortcut in both modes, including freehand strokes. An extra inactive level cannot spend points or reduce the timer.
+* `cargo test -p ui --example opening_tips` checks each numeric guide from two spawn sides. The [guide audit](opening-guides.md) gives the longer trial and the Acid Trail caveat.
+* `cargo test -p harness --example league` tests the rotation and the physics of the selected level before any gameplay. For the [offline pilot checks](../../playtests/league/README.md), build the example and run `node --test scripts/test-league-pilots.mjs`. The three unscored Helium books cost 89, 92 and 97 points. No round ran.
+* `node scripts/ui-walk.mjs --runes cooldown` builds Ball → On Impact → Liquid with Acid, spends all useful Cooldown levels and refunds the last active level. Repeat with `--mobile --size 800x360 --safe-area 0,44,16,44`.
