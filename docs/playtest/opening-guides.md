@@ -8,6 +8,30 @@ match. Other modes, custom terrain, changed physics or a third player
 get general advice. The starting Apothecary has also been checked with
 the initial Quick Duel wind. None of this changes aim, casts or AI.
 
+## Four first-turn terrain interactions
+
+Use shortcut 3 at full power without moving. Angles are relative to the
+horizontal. Face the centre to shoot inward, or face the nearest edge
+to shoot outward. Standing on the opposite ledge mirrors the shot.
+
+| Arena | Book and spell | Aim | Visible result |
+| --- | --- | --- | --- |
+| Mossfall Vale | Geoclast · Drill Bit | Inward, 7° down | The pond drains through the thin floor. |
+| Helix Laboratory | Ignis · Firebomb | Outward, 15° up | Acid pours out of the upper crystal vessel. |
+| Cinder Rail | Ignis · Firebomb | Outward, 23° up | The powder wagon starts a chain of explosions. |
+| Sunken Orchard | Ignis · Firebomb | Inward, 25° up | Wood burns on the far side of the gap. |
+
+The `a_starter_can_trigger_each_landmark_from_either_side` test uses the
+shipped maps and workshop books, both opening seats and the gravity of
+each map. It checks the cells after two seconds, including acid and water
+below their original containers and the consumption of gunpowder and wood.
+The lobby leaves the shot up to the player.
+
+## Earlier angle study
+
+These measurements used the SIM 19 books. The current [workshop
+recipes](../emitter-spellcraft.md) have different payloads and trajectories.
+
 | Selected arena | Ignis | Volta | Vial | Geoclast |
 | --- | --- | --- | --- | --- |
 | The Drowned Apothecary | 45° / 100% | 25° / 55% | 45° / 100% | 45° / 100% |
@@ -22,15 +46,16 @@ the initial Quick Duel wind. None of this changes aim, casts or AI.
 | Obsidian Spire | 25° / 100% | 5° / 100% | 25° / 100% | 25° / 90% |
 | The Belltower Foundry | 25° / 100% | 5° / 100% | 25° / 100% | 20° / 100% |
 
-The four additional arenas use landmark hints with the current starter books. On Mossfall Vale, Geoclast can drill under the pond. At Helix Laboratory a broken vessel releases its contents. On Cinder Rail, Ignis can set a freight car alight. Sunken Orchard has flammable branches and low gravity. The angles in the table were measured on the original maps.
-
 **Step** means walk a little toward the middle and stop before the box.
 The test holds the matching direction for 20 ticks and rests for six.
 Walking all the way into the obstacle failed in the Skyforge check.
 
 ## Method
 
-Reproduce on SIM 19 with the pinned flake. These results used
+Use `cargo run --locked -p ui --example opening_tips -- --smoke` to check a
+single seed per numeric hint with the current roster. The example reports
+non-numeric hints separately. For the historical results, use the SIM 19
+revision with the pinned flake. These results used
 rustc 1.97.1 (8bab26f4f 2026-07-14).
 
 ```sh

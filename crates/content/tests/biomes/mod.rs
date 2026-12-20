@@ -327,3 +327,91 @@ fn every_roster_starts_safe_and_each_site_has_a_walk_out() {
         }
     }
 }
+
+/// Use the workshop presets and the map's own gravity. These interactions
+/// should be available on turn one from both sides, without a modified map.
+#[test]
+fn a_starter_can_trigger_each_landmark_from_either_side() {
+    use sim::{Act, SimEvent};
+
+    let t = Arc::new(tables_and_palette().0);
+    let books = content::starter::books(&t).unwrap();
+    let levels = content::builtin::levels().unwrap();
+    for (map, preset, degrees) in [
+        ("mossfall_vale", "Geoclast", -7i32),
+        ("helix_laboratory", "Ignis", 165),
+        ("cinder_rail", "Ignis", 157),
+        ("sunken_orchard", "Ignis", 25),
+    ] {
+        let (_, level) = levels.iter().find(|(name, _)| *name == map).unwrap();
+        let (book, names) = books.iter().find(|(b, _)| b.name == preset).unwrap();
+        let seats = [0, 1].map(|i| LocalSeat {
+            team: TeamId(i),
+            spellbook: book.clone(),
+            skin: None,
+        });
+        let mut sides = [false; 2];
+        for seed in [7, 42] {
+            let mut cfg = MatchConfig::duel();
+            cfg.gravity = level.meta.gravity().unwrap();
+            cfg.wind = level.meta.wind();
+            let (start, blobs) = local_start(seed, cfg, level, &seats).unwrap();
+            let init = resolve(&start, &blobs, &t).unwrap();
+            let mut world = Sim::new(t.clone(), &init).unwrap();
+            let mut events = Vec::new();
+            for _ in 0..180 {
+                if matches!(world.needs(), Needs::Input(_)) {
+                    break;
+                }
+                world.tick(TickInput::default(), &mut events);
+            }
+            let actor = world.turn().active_artificer.unwrap();
+            let art = &world.artificers()[usize::from(actor.0)];
+            let w = usize::from(world.size().0);
+            let right = art.pos.x > w as i32 / 2;
+            sides[usize::from(right)] = true;
+            let angle = if right { 180 - degrees } else { degrees };
+            let aim = (angle.rem_euclid(360) * 65_536 / 360) as u16;
+            let cells = |s: &Sim, mat: u8, below: usize| {
+                s.cells()[below * w..]
+                    .iter()
+                    .filter(|cell| cell.mat == MatId(mat))
+                    .count()
+            };
+            let wood = cells(&world, WOOD, 0);
+            let powder = cells(&world, GUNPOWDER, 0);
+            let mut blasts = 0;
+            for tick in 0..120 {
+                events.clear();
+                world.tick(
+                    TickInput {
+                        aim,
+                        act: (tick == 0).then_some(Act::Cast {
+                            slot: 2,
+                            power: 100,
+                        }),
+                        ..TickInput::default()
+                    },
+                    &mut events,
+                );
+                blasts += events
+                    .iter()
+                    .filter(|e| matches!(e, SimEvent::Explosion { .. }))
+                    .count();
+            }
+            let works = match map {
+                "mossfall_vale" => cells(&world, WATER, 191) >= 100,
+                "helix_laboratory" => cells(&world, ACID, 94) >= 100,
+                "cinder_rail" => blasts > 20 && cells(&world, GUNPOWDER, 0) + 500 < powder,
+                "sunken_orchard" => {
+                    cells(&world, WOOD, 0) + 100 < wood && cells(&world, EMBER, 0) > 0
+                }
+                _ => unreachable!(),
+            };
+            assert!(works, "{} on {map}, seed {seed} at {angle}°", names[2]);
+            world.check_cells().unwrap();
+            world.check_actors().unwrap();
+        }
+        assert_eq!(sides, [true, true], "test both sides of {map}");
+    }
+}
