@@ -193,6 +193,8 @@ impl Sim {
     /// Places a down Artificer at the fallback spot with full HP and hover and a spawn shield.
     /// Cooldowns keep counting through the knockout, so dying never recharges a spell.
     fn place_live_respawn(&mut self, id: u8, out: &mut Vec<SimEvent>) {
+        // Sticky payloads on the old body never ride along to the new spot.
+        self.detach_lost_hosts();
         let Some(i) = self.artificer_index(id) else {
             return;
         };
