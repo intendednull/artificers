@@ -97,6 +97,21 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
   await tap('tab.craft.spell.6');
   assert(await book() === before,'Back replaced a recipe');
   await tap('btn.craft.save_back');
+  // The public examples exercise a delayed carrier, a painted wire and a
+  // repeated Ring level. Opening or copying them must preserve the draft.
+  for (const [code,cost] of [
+    ['ball.sticky.duration_up.short_fuse.gas.element-Acid',17],
+    ['brush-Ice.when_near.gas.element-Electricity',15],
+    ['line.black_hole.on_expire.ball.split_ring.split_ring.explosive',23],
+  ]) {
+    const link='#spell=1.'+code;
+    const example=await pasted(link);
+    const row=example.nodes['btn.combo.a'];
+    assert(row?.selected && row.value?.startsWith(cost+' pts'), 'Incorrect preview for '+code);
+    await tap('btn.share.spell');
+    assert(await evaluate('window.__copiedSpell')===page.origin+'/'+link,'Lost a level or binding for '+code);
+    await tap('btn.combo.back');
+  }
   // A legal book can now include single spells longer than 256 characters.
   const longRecipe = '#spell=1.ball.dig' + '.range_up'.repeat(30);
   snap = await pasted(longRecipe);

@@ -211,5 +211,25 @@ Tested in the flake with `rustc 1.97.1 (8bab26f4f 2026-07-14)`.
 * The native and `wasm32-wasip1` CLI checks in `scripts/ci.sh` matched all 60 samples from seeds 1, 7 and 42 and all 215 golden replay samples with Wasmtime 45.0.2. `cargo test -p harness --test map_sizes_determinism inv2_native_vs_wasm_sml_and_extremes -- --ignored` also passed across XS, Tall, Small, Wide, Medium and Large maps.
 * `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `scripts/check-deps.sh`, `scripts/check-wasm-bindgen.sh` and `scripts/license-audit.sh --check` passed.
 * `node --test scripts/test-league-pilots.mjs` passed all four offline checks. The packet includes exact records of all 300 archived duels. Tests check the distance cutoffs for a single eligible key, mixed model identities and frozen submissions. No new round ran.
+* `cargo test -p harness --test bots --test tf2_geoclast_bot` passed all ten checks. The Geoclast fixtures verify Brush, Dig and authored stamps. These are controller and determinism tests, with no competition rankings.
 * The workshop has 34 cards, 39 raw variants and 20 practice comparisons. Use `node scripts/ui-walk.mjs --runes focused` with a local web build, then repeat with `--mobile --size 800x360`. Check all 13 elemental plumes, shape costs, Split controls, delayed trigger hints, the comparison buttons and bounds.
 * The same walk supports a targeted `--runes` section. Use `rail`, `cascade`, `elements`, `split`, `timing`, `lessons` or `library`. With no section it runs the complete workflow and places and removes every card.
+* `node scripts/ui-walk.mjs --spell-links` exercised a local copy of the production web bundle at 1280×720 and 844×390. The phone reserved 20 px at both sides and 12 px at the bottom. Both walks verified opening, copying and pricing the three example links for Sticky, When Near and On Expire, along with import, Undo, explicit save and reload. Both reported zero layout findings and console errors.
+* `node scripts/ui-walk.mjs --runes --mobile --size 800x360 --safe-area 0,44,16,44` placed and removed all 34 cards and checked both sides of every lesson, including the inline material and shape controls. `--runes rail --mobile --size 844x390 --safe-area 0,20,12,20` checked the taller layout. Zero layout findings and zero console errors on either walk. These checks used Chromium touch emulation. Physical device coverage remains open.
+* `cargo test --locked -p net` passed 56 checks across the transport, seat changes, duplicate tabs and session recovery.
+
+### SIM 29 hands-on checks
+
+Open a spare custom book in [Spellcraft](https://artificers.fly.dev/) and paste the [test book code](spellbench.txt) into Import. The draft costs 78 of 100 points. Save only if you want to replace that custom book. To try one spell without editing the book, use the link in the table from the title screen.
+
+| Key | Try this | Points | What to watch |
+| --- | --- | ---: | --- |
+| 1 | [Sticky acid](https://artificers.fly.dev/#spell=1.ball.sticky.duration_up.short_fuse.gas.element-Acid) | 17 | The timer starts at launch. After 5.5 seconds acid mist escapes where the charge ends up. |
+| 2 | [Ice tripwire](https://artificers.fly.dev/#spell=1.brush-Ice.when_near.gas.element-Electricity) | 15 | Draw across a path. A player approaching any part of the stroke releases charged fog. The caster gets one second to get clear. |
+| 3 | [Delayed Ring](https://artificers.fly.dev/#spell=1.line.black_hole.on_expire.ball.split_ring.split_ring.explosive) | 23 | When the Gravity Well ends, three explosive Balls spread around its center. |
+| 4 | [Rebound Split](https://artificers.fly.dev/#spell=1.ball.bounce.bounce.on_bounce.split) | 7 | Aim into a corner. Each generation gets fewer rebounds. |
+| 5 | [Steam](https://artificers.fly.dev/#spell=1.gas.element-Water) | 5 | Water produces hot, rising steam. |
+| 6 | [Acid mist](https://artificers.fly.dev/#spell=1.gas.element-Acid) | 5 | Keep the same aim. The plume changes color, motion and surface effect. |
+| 7 | [Line with Dig](https://artificers.fly.dev/#spell=1.line.dig) | 6 | Cut the slab. Buy Range, then Size, to compare reach with thickness. |
+
+Run `node scripts/ui-walk.mjs tests/ui/real/examples/spellbench.json` against a local browser build. The 35-step desktop check imports into a spare Codex, checks all seven prices, casts every spell in practice and reopens the saved book. The full desktop rune walk at 1280×720 also placed and removed all 34 cards and tried both casts in all 20 lessons. Both runs reported zero layout findings and zero console errors.
