@@ -3,6 +3,8 @@
 //! ticks toward the centre, then six ticks of rest before the cast.
 //! Run with `cargo run --locked -p ui --example opening_tips`.
 //! `--nearby` checks small manual aiming errors using separate seeds.
+//! `--smoke` checks the full roster with one seed per numeric setting.
+//! Landmark and technique tips go to stderr. They have no numeric aim.
 
 use sim::{Act, MatchConfig, Needs, Sim, SimEvent, TeamId, TickInput};
 use std::sync::Arc;
@@ -89,9 +91,14 @@ fn cast(sim: &Sim, degrees: i32, power: u8) -> (u32, u32, u32) {
 
 fn main() {
     let nearby = std::env::args().any(|v| v == "--nearby");
+    let smoke = std::env::args().any(|v| v == "--smoke");
     let set = content::load(&content::builtin::files()).unwrap();
     let t = Arc::new(content::compile(&set).unwrap());
-    let books = content::spellbooks(&set, &t).unwrap();
+    let books: Vec<_> = content::starter::books(&t)
+        .unwrap()
+        .into_iter()
+        .map(|(book, _)| book)
+        .collect();
     let levels = content::builtin::levels().unwrap();
     let mut catalog = Catalog::stub();
     catalog.tables = t.clone();
@@ -119,15 +126,25 @@ fn main() {
             });
             let hint = sh.model.lobby_openers().unwrap()[0];
             assert_eq!(sh.model.lobby_book(), Some(book));
+            let Some(new) = read_setting(hint.tip) else {
+                assert!(!hint.tip.contains('°'), "malformed guide {}", hint.tip);
+                eprintln!("{id},{}: {}", book.name, hint.tip);
+                continue;
+            };
             assert_eq!(hint.slot, 2);
             let step = hint.tip.starts_with("Step in · ");
-            let new = read_setting(hint.tip).expect("numeric opening");
             let old = if book.name == "Volta" {
                 (25, 55)
             } else {
                 (45, 100)
             };
-            let seeds = if nearby { 500..502 } else { 620..640 };
+            let seeds = if smoke {
+                620..621
+            } else if nearby {
+                500..502
+            } else {
+                620..640
+            };
             for seed in seeds {
                 let sim = opening(&t, level, book, seed, cfg.clone());
                 for (kind, (angle, power)) in [("book", old), ("arena", new)] {
