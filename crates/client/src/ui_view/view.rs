@@ -2019,11 +2019,32 @@ fn spawn_lobby_settings_compact(
             .find(|(_, id, _)| id.as_str() == wanted)
             .map(|(_, id, n)| (*id, *n))
     };
-    for wanted in [
-        "select.lobby.map",
-        "select.lobby.llm_think",
-        "btn.lobby.toggle_rules",
-    ] {
+    // Play Style shares the Map row so the column keeps its height at 360 px.
+    let first = [find("select.lobby.play_style"), find("select.lobby.map")];
+    if first.iter().flatten().count() > 1 {
+        rg.spawn(Node {
+            width: Val::Percent(100.0),
+            flex_direction: FlexDirection::Row,
+            column_gap: Val::Px(6.0),
+            ..default()
+        })
+        .with_children(|row| {
+            for (id, n) in first.into_iter().flatten() {
+                row.spawn(Node {
+                    flex_grow: 1.0,
+                    flex_basis: Val::Px(0.0),
+                    flex_direction: FlexDirection::Column,
+                    ..default()
+                })
+                .with_children(|cell| {
+                    widget(cell, ctx, id, n, live);
+                });
+            }
+        });
+    } else if let Some((id, n)) = first.into_iter().flatten().next() {
+        widget(rg, ctx, id, n, live);
+    }
+    for wanted in ["select.lobby.llm_think", "btn.lobby.toggle_rules"] {
         if let Some((id, n)) = find(wanted) {
             widget(rg, ctx, id, n, live);
         }

@@ -1,6 +1,6 @@
 # Live Trial: playable real-time matches (Live-3, Live-4 and Lives in Live)
 
-Author: Claude Opus 5.5 (Live Trial builder), 2026-12-20. Branch `feat/live-trial`, on main e3a36d45.
+Author: Claude Opus 5.5 (Live Trial builder), 2026-12-20. Branch `feat/live-trial`, on main bfff1dca.
 `SIM_VERSION` 29 → 30: Live Trial lives and the Sticky detach on respawn. `PROTO_VERSION` stays 6: no wire
 change. Turn-Based and open Sandbox are bit-identical: the three golden replays re-record with every
 checkpoint unchanged.
@@ -119,3 +119,43 @@ test:
 3. Lives pips were missing from the Artificer cards.
 `live_trial_bots_move_cast_score_and_both_peers_agree` (native client, two relay peers, two host bots)
 now guards the driver, the bots, the scorecard and hash agreement.
+
+**Spawn shield against instant deliveries** (found by Astra's review of 7cced819). A Line resolves its
+hit inside the caster's input, before the shield used to take its baseline. The shield is now captured
+before any input, and only a cast by the shielded Artificer itself releases it for that tick.
+`crates/content/tests/live_trial_shield.rs` fires a real Line from either seat with the timeline
+shifted by 60 ticks, so both input orders run:
+- shield ticks 30 and 120 (the last protective tick): no HP lost, no Damage event;
+- tick 121: the same Line lands;
+- the victim casting on the same tick: the Line lands.
+With the old ordering the test fails ("no HP lost", left 12, right 0).
+
+**Slow frames.** The first rendered P2P walk ran two pages under software rendering at a few frames a
+second, and the host fell more than 10 s behind its own sequencer ("Syncing..."). Each frame now runs at
+least the ticks its time produced, and catch-up gets three quarters of the frame (12–120 ms).
+`live_trial_slow_frames_keep_pace_with_the_sequencer` checks 4 frames a second natively.
+
+**Final gate** on the branch rebased onto bfff1dca:
+- `scripts/ci.sh` on 4155940b:
+  - fmt, deps, licenses, wasm-bindgen, browser storage, and clippy for the workspace and wasm32 net:
+    all green.
+  - Headless tests: 1025 passed, including the 50,000-iteration restore fuzzer. Doc tests: 58 passed.
+    net wss: 3 passed.
+  - The run stopped at the native client stage on one timing-sensitive assertion in my new test,
+    fixed in c59c5c03.
+- Re-run on the rebased tree (`view.rs`, scripts and ledgers differ from 4155940b): fmt; workspace
+  clippy; `cargo nextest run -p client` (329 passed); `-p ui --test walk` (4 passed); `trunk build`;
+  `scripts/p2p-proof.sh` (all green: same hash trail, same outcome, HostLeft, no console errors).
+- Browser walks, muted headless Chromium pinned to four cores, on the rebuilt `dist/`:
+  - `tests/ui/real/suite_f_live_trial.json` at 1280×720: four seats to post-match, 41 steps, 0 layout
+    findings, 0 console errors. Pips show on every card, and the post-match card records dealt,
+    environment damage, KOs and the cast log.
+  - `ui-walk --p2p --live`: a WebRTC Live Trial of 11,520 ticks, with the same outcome and identical live
+    hashes at all 96 checkpoints on both pages; HostLeft and clipboard parts pass; 0 console errors.
+  - `ui-walk --e2e --live`: two pages over two local relays and the dev proxy. The guest's socket is
+    dropped at tick 609 and it reconnects in 1.2 s. The match runs 11,056 ticks with identical live
+    hashes at all 93 checkpoints, and both pages clear the seat token; 0 console errors.
+
+Known gaps (backlog):
+- The post-match cast log stamps every Live cast 0:00, because it groups by turn.
+- Phone tick cost on a real device is unmeasured.

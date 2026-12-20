@@ -398,7 +398,7 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
   await host.dispose();
   await guest.dispose();
   if (!matchOk) throw new Error(`match mismatch: host=${sum(hEnd)} guest=${sum(gEnd)}`);
-  log('part 1 PASS: real-Sim P2P match finished with identical outcome and turn hash');
+  log(`part 1 PASS: real-Sim P2P match finished with identical outcome and ${live ? 'live' : 'turn'} hash`);
 
   // ---------------------------------------------------------------------------
   // Part 2: URL #p2p= auto-fill + host tab close (pagehide) -> guest HostLeft + toast.

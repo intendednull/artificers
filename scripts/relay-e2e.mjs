@@ -497,7 +497,11 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
       : JSON.stringify(hEnd.outcome) === JSON.stringify(gEnd.outcome) && hEnd.hash === gEnd.hash && hEnd.hashes === gEnd.hashes;
     // Intentional socket drops & WEBGL_lose_context emit browser-native WS / WebGL loss warnings.
     const errors = consoleErrors.filter((e) => !/WebSocket|websocket|CONTEXT_LOST_WEBGL|webglcontextlost|Context lost|wgpu/i.test(e));
-    console.log(`e2e: ${same ? 'PASS' : 'FAIL'}: same outcome and final confirmed turn hash after WS drop + 60s away + context-lost reload; console errors ${errors.length}`);
+    console.log(
+      live
+        ? `e2e: ${same ? 'PASS' : 'FAIL'}: Live Trial: same outcome and final live hash after a WS drop and reconnect; console errors ${errors.length}`
+        : `e2e: ${same ? 'PASS' : 'FAIL'}: same outcome and final confirmed turn hash after WS drop + 60s away + context-lost reload; console errors ${errors.length}`,
+    );
     for (const e of errors.slice(0, 10)) console.log(`  ${e}`);
     return same && hEnd.outcome && errors.length === 0 ? 0 : 1;
   }

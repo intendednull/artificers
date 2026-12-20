@@ -5091,17 +5091,14 @@ mod tests {
         assert!(decode_skin(&content::Skin::blank().to_canonical().unwrap()).is_none());
     }
 
-    /// Live Trial on the real client driver (Live-3): two relay peers, the host driving an Easy
-    /// and a Tactical bot. Bots move and cast through `LiveInput`, the post-match card records
-    /// their damage, and both peers agree on every 120-tick live hash.
-    #[test]
-    fn live_trial_bots_move_cast_score_and_both_peers_agree() {
+    /// Two relay peers in a started Live Trial, the host driving an Easy and a Tactical bot.
+    fn live_trial_room(code: &str) -> (RoomHost<Loopback>, Net, Net) {
         let mut room_host = RoomHost::new(
-            RoomConfig::new(RoomCode("LIVEQA".into()), RoomKind::Relay),
+            RoomConfig::new(RoomCode(code.into()), RoomKind::Relay),
             entropy(),
         );
-        let mut host = connect_relay_peer(&mut room_host, "LIVEQA", "Morgana");
-        let mut guest = connect_relay_peer(&mut room_host, "LIVEQA", "Hecate");
+        let mut host = connect_relay_peer(&mut room_host, code, "Morgana");
+        let mut guest = connect_relay_peer(&mut room_host, code, "Hecate");
         pump_relay(&mut room_host, &mut [&mut host, &mut guest], 8);
         let (_, blob) = level_table().first().expect("starter level").clone();
         host.session.set_level(blob).unwrap();
@@ -5123,6 +5120,47 @@ mod tests {
         host.begin_match();
         guest.begin_match();
         assert!(host.is_live_match() && guest.is_live_match());
+        (room_host, host, guest)
+    }
+
+    /// A slow device (4 frames a second, found in a software-rendered P2P walk) keeps pace with
+    /// the sequencer instead of drifting behind it: it never shows "catching up" and ends
+    /// within a second of the room.
+    #[test]
+    fn live_trial_slow_frames_keep_pace_with_the_sequencer() {
+        let (mut room_host, mut host, mut guest) = live_trial_room("LIVESLOW");
+        let mut now = wall_ms();
+        let (mut a, mut b) = (HumanFrame::default(), HumanFrame::default());
+        for frame in 0..(30 * 4) {
+            now += 250;
+            room_host.pump(now);
+            host.step(250, &mut a);
+            guest.step(16, &mut b);
+            host.records.clear();
+            guest.records.clear();
+            if host.finished() {
+                break;
+            }
+            if frame > 8 {
+                assert!(
+                    !host.catching_up(),
+                    "frame {frame}: the slow host fell behind"
+                );
+            }
+        }
+        let behind = host.session.lockstep().unwrap().live_buffered_ticks();
+        assert!(
+            behind <= sim::TICKS_PER_SECOND,
+            "ticks behind the room: {behind}"
+        );
+    }
+
+    /// Live Trial on the real client driver (Live-3): two relay peers, the host driving an Easy
+    /// and a Tactical bot. Bots move and cast through `LiveInput`, the post-match card records
+    /// their damage, and both peers agree on every 120-tick live hash.
+    #[test]
+    fn live_trial_bots_move_cast_score_and_both_peers_agree() {
+        let (mut room_host, mut host, mut guest) = live_trial_room("LIVEQA");
         {
             let hm = host.m.as_ref().unwrap();
             assert!(hm.live_bots[2].is_some() && hm.live_bots[3].is_some());

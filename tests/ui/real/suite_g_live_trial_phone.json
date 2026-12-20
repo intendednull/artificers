@@ -1,0 +1,202 @@
+{
+ "name": "Suite G (real) — Live Trial in phone landscape on the real live sequencer",
+ "description": "The four-seat real-services Live Trial in CompactTouch (run with --mobile): lobby choice, the real-time HUD with lives pips and the Sudden Death clock on a phone, then bots play the match to its end while the local player stands idle.",
+ "steps": [
+  {
+   "do": "click",
+   "id": "station.hub.simulator"
+  },
+  {
+   "do": "click",
+   "id": "btn.title.quick_duel"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "expect": {
+    "screen": "screen.lobby_room",
+    "node": "badge.lobby.room_code",
+    "value": "LOCAL"
+   }
+  },
+  {
+   "do": "select",
+   "id": "select.lobby.map",
+   "option": "Gallows Bridges"
+  },
+  {
+   "note": "Play Style: Live Trial. Turn and retreat timers have no meaning in real time."
+  },
+  {
+   "expect": {
+    "node": "select.lobby.play_style",
+    "value": "Turn-Based"
+   }
+  },
+  {
+   "do": "select",
+   "id": "select.lobby.play_style",
+   "option": "Live Trial"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "expect": {
+    "node": "select.lobby.play_style",
+    "value": "Live Trial"
+   }
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.toggle_rules"
+  },
+  {
+   "expect": {
+    "absent": [
+     "select.lobby.turn_timer",
+     "select.lobby.retreat_timer",
+     "select.lobby.sd_round"
+    ],
+    "nodes": [
+     "select.lobby.sudden_death"
+    ]
+   }
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.toggle_rules"
+  },
+  {
+   "note": "No hot seat in Live Trial: Add Bot adds Easy, then Tactical."
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.add_bot"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.add_bot"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "expect": {
+    "node": "btn.lobby.team.2",
+    "label_contains": "Bot"
+   }
+  },
+  {
+   "expect": {
+    "node": "btn.lobby.team.3",
+    "label_contains": "Bot"
+   }
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.toggle_ready"
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.start_match"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "expect": {
+    "screen": "screen.match_hud",
+    "modals": []
+   }
+  },
+  {
+   "note": "No turns: the banner says Live Trial, the counter shows lives, the timer counts down to Sudden Death."
+  },
+  {
+   "wait": {
+    "until": {
+     "node": "hud.banner.turn",
+     "value": "Live Trial"
+    },
+    "timeout_ms": 5000
+   }
+  },
+  {
+   "expect": {
+    "node": "hud.round.counter",
+    "value": "4 lives"
+   }
+  },
+  {
+   "expect": {
+    "node": "hud.artificer.0.lives",
+    "value": "◆◆◆◆"
+   }
+  },
+  {
+   "expect": {
+    "nodes": [
+     "hud.artificer.0.hp",
+     "hud.artificer.1.hp",
+     "hud.artificer.2.hp",
+     "hud.artificer.3.hp",
+     "hud.timer.turn",
+     "hud.dock.spells",
+     "canvas.hud.world"
+    ]
+   }
+  },
+  {
+   "expect": {
+    "node": "hud.timer.turn",
+    "value_contains": ":"
+   }
+  },
+  {
+   "expect": {
+    "enabled": true,
+    "nodes": [
+     "btn.hud.spell.0"
+    ]
+   }
+  },
+  {
+   "note": "Everyone keeps playing at once while the bots fight; the match ends with a winner."
+  },
+  {
+   "wait": {
+    "until": {
+     "modals": [
+      "modal.post_match"
+     ]
+    },
+    "timeout_ms": 360000
+   }
+  },
+  {
+   "expect": {
+    "nodes": [
+     "readout.post.winner",
+     "list.post.stats",
+     "btn.post.rematch",
+     "btn.post.main_menu"
+    ]
+   }
+  }
+ ]
+}

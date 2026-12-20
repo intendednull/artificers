@@ -112,6 +112,15 @@ QA5 baseline from 2026-12-12. Refreshed 2026-12-20 (`SIM_VERSION = 29`, `PROTO_V
 
 ## §2 Known open
 
+- **Live Trial gaps (2026-12-20, [live-trial.md](../handoff/live-trial.md))**:
+  - The post-match cast log stamps every Live cast 0:00, because it groups by turn.
+  - Pick-anywhere respawn waits on operator approval of `Act::Respawn`.
+  - P2P host input delay is not built.
+  - Phone tick cost is unmeasured on a real device.
+- **Flake watch: `hub_session::tests::six_seats_full_guests_wait_for_vacancies_and_survive_reset_and_admin_exit`**
+  failed once in a parallel `cargo nextest run -p client` on 2026-12-20 under load. It passed 6 of 6 alone and in
+  the earlier full run. No Lab code changed. Re-run before treating a failure as a regression.
+
 - **RQA-3 (relay QA follow-up)** — Tracked from relay QA Wave 5 alongside RQA-1 and RQA-2 (fixed on `fix/relay-rqa-anvil-kit-docs`). Verify end-to-end against live relay once deployed.
 - **Gas cloud longevity (F3)** — Playtest observation that gas clouds persist longer than expected in some matches; tune after live post-Zephyr rounds.
 - **`bot:tactical` `vial`/`zephyr` pass-stalling (F4)** — Tactical bot sometimes stalls by passing with `Vial` or `Zephyr` ready spellbooks instead of firing gas/fluid setups.

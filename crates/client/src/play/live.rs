@@ -41,6 +41,12 @@ pub(super) fn bots_for(init: &MatchInit, l: &LobbyState, local: &[SeatId]) -> Ve
         .collect()
 }
 
+/// Catch-up time per frame: three quarters of the frame, between the turn-based slice
+/// (12 ms) and 120 ms.
+fn catchup_slice_ms(dt_ms: u32) -> u64 {
+    (u64::from(dt_ms) * 3 / 4).clamp(CATCHUP_SLICE_MS, 120)
+}
+
 /// Whole seconds left on a tick timer, rounded up, for the dock (`0` = ready).
 pub(super) fn whole_seconds(ticks: u16) -> u8 {
     ticks.div_ceil(sim::TICKS_PER_SECOND as u16).min(255) as u8 // ≤ 255
@@ -123,16 +129,17 @@ impl Net {
             self.pump();
             return;
         }
-        let samples = {
+        let elapsed = {
             let Some(m) = self.m.as_mut() else {
                 return;
             };
             let units = m.live_units + dt_ms.min(250) * sim::TICKS_PER_SECOND;
             m.live_units = units % 1000;
-            (units / 1000).min(MAX_SAMPLES)
+            units / 1000
         };
+        let samples = elapsed.min(MAX_SAMPLES);
         self.pump();
-        self.advance_live(samples);
+        self.advance_live(elapsed, dt_ms);
         if !self.catching_up() {
             self.sample_live(samples, human);
         }
@@ -142,9 +149,11 @@ impl Net {
         self.pump();
     }
 
-    /// Runs logged bundles: about one tick per sample while the buffer sits near its target,
-    /// faster when it grows, and time-sliced catch-up after a stall or a reconnect.
-    fn advance_live(&mut self, samples: u32) {
+    /// Runs logged bundles: at least the ticks this frame's time produced while the buffer
+    /// sits near its target, faster when it grows, and time-sliced catch-up after a stall or a
+    /// reconnect. A slow frame earns a longer slice, so a slow device converges instead of
+    /// drifting ever further behind the sequencer.
+    fn advance_live(&mut self, elapsed: u32, dt_ms: u32) {
         let Some(ls) = self.session.lockstep() else {
             return;
         };
@@ -157,7 +166,7 @@ impl Net {
             buffered.min(MAX_CATCHUP_TICKS)
         } else {
             ls.recommended_live_step(TARGET_BUFFER)
-                .max(samples)
+                .max(elapsed)
                 .min(buffered)
         };
         let start = Instant::now();
@@ -177,7 +186,7 @@ impl Net {
             // Present only the freshest ticks of a backlog; never burst-play it all.
             let behind = catchup && budget - ran >= 8;
             self.record(turn_before, ev, behind);
-            if catchup && start.elapsed().as_millis() >= u128::from(CATCHUP_SLICE_MS) {
+            if catchup && start.elapsed().as_millis() >= u128::from(catchup_slice_ms(dt_ms)) {
                 break;
             }
         }
