@@ -484,6 +484,7 @@ impl Sim {
         }
 
         self.stats = crate::TickStats::default();
+        self.emissions_left = 256;
         #[cfg(feature = "profile")]
         self.prof_start();
         self.announce_live(out);

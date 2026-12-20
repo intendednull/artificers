@@ -865,6 +865,7 @@ impl Sim {
             && self.state.cells[self.idx(x, y - 1)].mat == MatId::AIR
         {
             let fresh = self.new_cell(smoke, r2 >> 8);
+            let fresh = self.reaction_product(x, y - 1, fresh);
             self.put(x, y - 1, fresh);
         }
     }
@@ -975,6 +976,16 @@ impl Sim {
         let rb = mix64(r ^ 0xB);
         let na = self.react_side(t, a, av, rule.a_becomes, rule.a_flag, rule.a_aux, ra);
         let nb = self.react_side(t, b, bv, rule.b_becomes, rule.b_flag, rule.b_aux, rb);
+        let na = if na.mat != a.mat {
+            self.reaction_product(x, y, na)
+        } else {
+            na
+        };
+        let nb = if nb.mat != b.mat {
+            self.reaction_product(nx, ny, nb)
+        } else {
+            nb
+        };
         if nb != b {
             self.put(nx, ny, nb);
         }
@@ -997,6 +1008,7 @@ impl Sim {
                 && self.state.cells[self.idx(sx, sy)].mat == MatId::AIR
             {
                 let fresh = self.new_cell(s.mat, rs >> 16);
+                let fresh = self.reaction_product(sx, sy, fresh);
                 self.put(sx, sy, fresh);
             }
         }

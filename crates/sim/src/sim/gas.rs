@@ -10,6 +10,9 @@
 //! - Optional `Option<GasField>` on `State`: completely `None` when idle so non-gas turns
 //!   pay zero CPU, zero snapshot bytes, and zero hash cost.
 
+mod phenomena;
+mod reactions;
+use phenomena::{Infusion, Phenomena};
 use serde::{Deserialize, Serialize};
 
 use crate::cell::{Cell, CellFlags, Phase};
@@ -92,6 +95,8 @@ pub struct GasField {
     pub(super) flam_x: Vec<u16>,
     pub(super) flam_y: Vec<u16>,
 
+    pub(super) effects: Phenomena,
+
     // Reusable scratch buffers (never serialized or hashed).
     #[serde(skip)]
     vx_tmp: Vec<i16>,
@@ -107,6 +112,8 @@ pub struct GasField {
     d2_tmp: Vec<u16>,
     #[serde(skip)]
     o_tmp: Vec<u8>,
+    #[serde(skip)]
+    cloud_tmp: Vec<Infusion>,
 }
 
 impl PartialEq for GasField {
@@ -130,6 +137,7 @@ impl PartialEq for GasField {
             && self.hot == o.hot
             && self.flam_x == o.flam_x
             && self.flam_y == o.flam_y
+            && self.effects == o.effects
     }
 }
 
@@ -170,6 +178,8 @@ impl GasField {
             d_tmp: vec![0; GAS_N],
             d2_tmp: vec![0; GAS_N],
             o_tmp: vec![NO_SEAT; GAS_N],
+            cloud_tmp: Vec::new(),
+            effects: Phenomena::default(),
         }
     }
 
@@ -408,11 +418,12 @@ impl GasField {
         hasher.update(&self.hot);
         hash_le_u16(hasher, &self.flam_x);
         hash_le_u16(hasher, &self.flam_y);
+        let _ = postcard::serialize_with_flavor(&self.effects, super::Xxh3Flavor::new(hasher));
     }
 
     /// Injects a cloud of `species` centered at `(wx, wy)` with coarse radius `rad_g` (`1..=8`).
     #[allow(clippy::too_many_arguments)]
-    pub fn emit_species(
+    fn emit_species(
         &mut self,
         species: GasSpecies,
         wx: i32,
@@ -421,7 +432,7 @@ impl GasField {
         world_h: u16,
         rad_g: i32,
         amount: u16,
-        by: u8,
+        (by, infusion): (u8, Infusion),
     ) {
         let (cx, cy) = Self::world_to_gas(wx, wy, world_w, world_h);
         let r = rad_g.clamp(1, 8);
@@ -452,7 +463,7 @@ impl GasField {
                     continue;
                 }
                 let fall = (r2 + 1 - d2) * i32::from(amount) / (r2 + 1);
-                self.add_species(i, species, fall, seat_by);
+                self.add_species(i, species, fall, seat_by, infusion);
                 match species {
                     GasSpecies::Miasma => {
                         self.vx[i] = Self::clamp_vel(i32::from(self.vx[i]) + dx * 72);
@@ -478,7 +489,14 @@ impl GasField {
         }
     }
 
-    fn add_species(&mut self, i: usize, species: GasSpecies, amount: i32, by: u8) {
+    fn add_species(
+        &mut self,
+        i: usize,
+        species: GasSpecies,
+        amount: i32,
+        by: u8,
+        infusion: Infusion,
+    ) {
         let prev_dom = self.dominant_density(i);
         let target = match species {
             GasSpecies::Miasma => &mut self.miasma[i],
@@ -487,8 +505,16 @@ impl GasField {
             GasSpecies::Steam => &mut self.steam[i],
         };
         *target = Self::clamp_dens(i32::from(*target) + amount);
-        if by != NO_SEAT && amount >= prev_dom / 2 {
-            self.owner[i] = by;
+        if amount >= prev_dom / 2 {
+            if by != NO_SEAT {
+                self.owner[i] = by;
+            }
+            if infusion != Infusion::default() && self.effects.clouds.is_empty() {
+                self.effects.clouds.resize(GAS_N, Infusion::default());
+            }
+            if let Some(c) = self.effects.clouds.get_mut(i) {
+                *c = infusion;
+            }
         }
     }
 
@@ -512,7 +538,7 @@ impl GasField {
         from: (i32, i32),
         to: (i32, i32),
         (dx, dy): (i32, i32),
-        by: u8,
+        (by, infusion): (u8, Infusion),
         age: u16,
     ) {
         let (w, h) = (self.last_world_w, self.last_world_h);
@@ -553,7 +579,7 @@ impl GasField {
                     }
                     let weight = taper * (r + 1 - offset) / (r + 1);
                     let add = i32::from(amount) * weight / 240;
-                    self.add_species(i, species, add, by);
+                    self.add_species(i, species, add, by, infusion);
                     let forward = 350 * weight / 100;
                     let lateral = wobble * weight / 100 + side * 32;
                     self.vx[i] = Self::clamp_vel(
@@ -850,7 +876,7 @@ impl GasField {
                 world_h,
                 2,
                 1250,
-                NO_SEAT,
+                (NO_SEAT, Infusion::default()),
             );
             self.emit_species(
                 GasSpecies::Ether,
@@ -860,7 +886,7 @@ impl GasField {
                 world_h,
                 2,
                 1300,
-                NO_SEAT,
+                (NO_SEAT, Infusion::default()),
             );
         }
         if t < 42 {
@@ -869,7 +895,7 @@ impl GasField {
                 (384, 186),
                 (384 - ((t as i32 + 1) * 10).min(103), 186),
                 (-16384, 0),
-                NO_SEAT,
+                (NO_SEAT, Infusion::default()),
                 t as u16,
             );
         }
@@ -890,7 +916,7 @@ impl GasField {
                 world_h,
                 2,
                 1500,
-                NO_SEAT,
+                (NO_SEAT, Infusion::default()),
             );
         }
         if (114..126).contains(&t) {
@@ -1434,15 +1460,20 @@ impl GasField {
         let gw = usize::from(GAS_W);
         let gh = usize::from(GAS_H);
         self.o_tmp.copy_from_slice(&self.owner);
+        self.cloud_tmp.clone_from(&self.effects.clouds);
         for gy in 1..gh - 1 {
             for gx in 1..gw - 1 {
                 let i = Self::idx(gx, gy);
                 if self.solid[i] != 0 {
+                    if let Some(c) = self.cloud_tmp.get_mut(i) {
+                        *c = Infusion::default();
+                    }
                     self.o_tmp[i] = NO_SEAT;
                     continue;
                 }
                 let (x0, y0, _fx, _fy) = self.sample_back_cell(gx, gy);
                 let src = Self::idx(x0, y0);
+                self.advect_infusion(i, src);
                 if self.solid[src] == 0
                     && self.owner[src] != NO_SEAT
                     && self.dominant_density(src) > self.dominant_density(i)
@@ -1452,6 +1483,7 @@ impl GasField {
             }
         }
         core::mem::swap(&mut self.owner, &mut self.o_tmp);
+        core::mem::swap(&mut self.effects.clouds, &mut self.cloud_tmp);
     }
 
     fn advect_scalar_miasma(&mut self) {
@@ -1696,6 +1728,18 @@ impl Sim {
         amount: u16,
         by: u8,
     ) {
+        self.emit_cloud(species, wx, wy, rad_g, amount, (by, Infusion::default()));
+    }
+
+    fn emit_cloud(
+        &mut self,
+        species: GasSpecies,
+        wx: i32,
+        wy: i32,
+        rad_g: u8,
+        amount: u16,
+        source: (u8, Infusion),
+    ) {
         let (w, h) = (self.state.w, self.state.h);
         let ref_r = i32::from(rad_g).max(1);
         let scaled_r = GasField::scale_ref_radius(ref_r, w);
@@ -1705,7 +1749,7 @@ impl Sim {
             amount
         };
         self.ensure_gas()
-            .emit_species(species, wx, wy, w, h, scaled_r, scaled_amt, by);
+            .emit_species(species, wx, wy, w, h, scaled_r, scaled_amt, source);
     }
 
     /// Injects a radial wind/pressure impulse into the gas field (e.g. `tempest_burst`).
@@ -1866,6 +1910,8 @@ impl Sim {
         let tick = self.state.tick;
         let burn_as = self.tables.flags.burning_as;
         let lava = self.lava_mat_id();
+        self.step_phenomena(lava);
+        self.condense_steam();
         let (still_active, ignites) = {
             let g = self.state.gas.as_mut().expect("checked is_some");
             if g.mask_dirty
@@ -1876,7 +1922,8 @@ impl Sim {
             {
                 g.sync_mask(&self.state.cells, w, h, self.mats.as_ref(), burn_as, lava);
             }
-            g.step(w, h)
+            let (flowing, ignites) = g.step(w, h);
+            (flowing || g.effects.anchored(), ignites)
         };
 
         // Ignite flammable CA cells recorded by `sync_mask` inside hot gas waves.
@@ -2331,7 +2378,7 @@ mod tests {
                     (140, 144),
                     (247, 144),
                     (16384, 0),
-                    0,
+                    (0, Infusion::default()),
                     tick,
                 );
             }
@@ -2489,5 +2536,171 @@ mod tests {
                 "rad={rad} must stay >= 2 gas cells on Medium/Large"
             );
         }
+    }
+
+    fn plume_node(sim: &Sim) -> crate::sim::spell::Node {
+        let mut node = sim.node_of(0, 0, 0).unwrap();
+        node.kind = crate::tables::DeliveryKind::Brush;
+        node.range = 116;
+        node.gas_emit = Some((GasSpecies::Brine, GAS_DENS_MAX, 5));
+        node
+    }
+
+    #[test]
+    fn contact_magic_changes_only_the_first_exposed_layer() {
+        let stone = MatId(2);
+        let ice = MatId(6);
+        for dig in [false, true] {
+            let mut sim = test_sim();
+            for y in 160..176 {
+                for x in 180..340 {
+                    sim.put(
+                        x,
+                        y,
+                        Cell {
+                            mat: stone,
+                            ..Cell::AIR
+                        },
+                    );
+                }
+            }
+            let mut n = plume_node(&sim);
+            n.erode = dig;
+            n.deposit = (!dig).then_some(ice);
+            sim.emit_spell_gas(&n, (256, 148), 0);
+            sim.step_phenomena(MatId::AIR);
+            let changed = (180..340)
+                .filter(|&x| {
+                    if dig {
+                        sim.cell_mat(x, 160) == Some(MatId::AIR)
+                    } else {
+                        sim.cell_mat(x, 159) == Some(ice)
+                    }
+                })
+                .count();
+            assert!((6..=32).contains(&changed));
+            assert!((180..340).all(|x| sim.cell_mat(x, 161) == Some(stone)));
+            assert!((180..340).all(|x| sim.cell_mat(x, 158) == Some(MatId::AIR)));
+        }
+    }
+
+    #[test]
+    fn channeled_plume_enchants_terrain_and_discharges_on_the_final_tick() {
+        use crate::sim::spell::{BRUSH_TICKS, Origin};
+        let mut sim = test_sim();
+        let mut n = plume_node(&sim);
+        n.deposit = Some(MatId(6));
+        n.lightning = true;
+        n.blast = Some(0);
+        let mut events = Vec::new();
+        sim.launch(
+            Origin {
+                owner: 0,
+                book: 0,
+                slot: 0,
+                x: 182,
+                y: 276,
+            },
+            0,
+            &n,
+            (crate::trig::Q14, 0),
+            100,
+            &mut events,
+        );
+        for _ in 1..BRUSH_TICKS {
+            sim.tick(TickInput::default(), &mut events);
+        }
+        assert!(sim.cells().iter().any(|c| c.mat == MatId(6)));
+        assert!(sim.state.effects.is_empty());
+        events.clear();
+        sim.step_bodies(&mut events);
+        assert!(sim.state.bodies.is_empty());
+        assert!(events.iter().any(|e| matches!(e, SimEvent::Impact { .. })));
+        assert!(
+            sim.state
+                .effects
+                .iter()
+                .any(|e| matches!(e, crate::sim::ca::Effect::Explode { .. }))
+        );
+    }
+
+    #[test]
+    fn active_vortex_pulls_without_keeping_a_body_alive_and_ages_per_turn() {
+        let t = Arc::new(crate::Tables::phase1_stub());
+        let mut init = MatchInit::duel(7, &t);
+        init.config.phase_ticks.intro = 1;
+        init.config.phase_ticks.action = Some(2);
+        init.config.phase_ticks.resolve = 1;
+        let mut sim = Sim::new(t, &init).unwrap();
+        let mut n = plume_node(&sim);
+        n.vortex_radius = 80;
+        n.vortex_strength = 96;
+        n.duration = 300;
+        let a = sim.state.artificers[0].centre();
+        sim.anchor_phenomenon(&n, a.x + 32, a.y - 28, 0);
+        let mut events = Vec::new();
+        sim.step_bodies(&mut events);
+        assert!(sim.state.artificers[0].vx > 0);
+        assert!(sim.state.bodies.is_empty());
+        assert_eq!(sim.active_phenomena().next().unwrap().left, 3);
+        for turn in 1..=3 {
+            for _ in 0..4 {
+                sim.tick(TickInput::default(), &mut events);
+            }
+            assert_eq!(sim.turn().turn, turn);
+            let remaining = sim.active_phenomena().next().map_or(0, |a| a.left);
+            assert_eq!(remaining, 3 - turn as u16);
+        }
+    }
+
+    #[test]
+    fn paid_duration_holds_the_pool_and_combustion_can_consume_it() {
+        let mut sim = test_sim();
+        let mut n = plume_node(&sim);
+        n.gas_emit = Some((GasSpecies::Miasma, GAS_DENS_MAX, 4));
+        n.duration = 400;
+        sim.emit_spell_gas(&n, (256, 144), 0);
+        let mut events = Vec::new();
+        for _ in 0..500 {
+            sim.tick(TickInput::default(), &mut events);
+        }
+        let centre = GasField::idx(32, 18);
+        assert!(sim.gas_snapshot().unwrap().miasma[centre] > 500);
+        sim.gas_on_spark(256, 144, 0);
+        sim.step_phenomena(MatId::AIR);
+        assert_eq!(sim.gas_snapshot().unwrap().miasma[centre], 0);
+        assert!(sim.gas_snapshot().unwrap().flame[centre] > 0);
+    }
+
+    #[test]
+    fn volcanic_vent_repeats_and_enchanted_snapshots_resume_exactly() {
+        let mut sim = test_sim();
+        let mut n = plume_node(&sim);
+        n.volcano = true;
+        n.deposit = Some(MatId(6));
+        n.duration = 200;
+        sim.anchor_phenomenon(&n, 330, 278, 0);
+        sim.emit_spell_gas(&n, (230, 266), 0);
+        let mut events = Vec::new();
+        sim.tick(TickInput::default(), &mut events);
+        assert!(sim.cells().iter().any(|c| c.mat == MatId(12)));
+        assert!(sim.cells().iter().any(|c| c.mat == MatId(2)));
+        let mut restored = Sim::restore(sim.tables.clone(), &sim.snapshot()).unwrap();
+        for _ in 0..90 {
+            sim.tick(TickInput::default(), &mut events);
+            restored.tick(TickInput::default(), &mut events);
+        }
+        assert_eq!(sim.state_hash(), restored.state_hash());
+        assert!(
+            sim.cells()[224 * 512..257 * 512]
+                .iter()
+                .any(|c| c.mat == MatId(12))
+        );
+        sim.ensure_gas().effects.clouds.pop();
+        assert!(Sim::restore(sim.tables.clone(), &sim.snapshot()).is_err());
+        for x in 100..120 {
+            restored.anchor_phenomenon(&n, x, 278, 0);
+        }
+        assert_eq!(restored.active_phenomena().count(), 16);
     }
 }

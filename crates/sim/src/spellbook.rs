@@ -8,22 +8,123 @@
 use crate::tables::ModuleKind;
 use crate::{ModuleRef, SLOTS, Spellbook, Tables};
 
-/// At most this many modules per spell (and at least one).
-pub const SPELL_MAX_MODULES: usize = 5;
-/// Legacy pre-19 budget reference for generators. No active limit per standard spell (`slot 0..=4`).
+/// Transport ceiling, including hidden 8-byte stencils. A 100 point book
+/// can hold at most 16 stencils (144 entries) and four 1-point runes.
+pub const SPELL_MAX_MODULES: usize = 192;
+/// Legacy generator hints. Slots have no individual price limit.
 pub const SPELL_MAX_PTS: u16 = 10;
-/// Legacy pre-19 budget reference for generators. No active limit per Ultimate spell (`slot 5..=6`).
 pub const ULTIMATE_MAX_PTS: u16 = 20;
-/// Historical generator reference. No shared budget is enforced.
-pub const BOOK_MAX_PTS: u16 = 35;
-/// Maximum cooldown in turns across standard and Ultimate spells (INV-5).
+pub const BOOK_MAX_PTS: u16 = 100;
 pub const MAX_COOLDOWN: u8 = 5;
-/// Trigger links per spell, so a cast tree has depth ≤ 3. Not a separate validation rule: the
-/// grammar (`D t D t D`) and the slot cap already bound it, which this assertion pins. If the
-/// slot cap is raised, the build fails here and whoever raised it must decide whether a trigger
-/// limit check is needed (tech §3.4).
-pub const MAX_TRIGGERS: u8 = 2;
-const _: () = assert!((SPELL_MAX_MODULES - 1) / 2 <= MAX_TRIGGERS as usize);
+/// Each link needs a trigger, a delivery and five points of extra delivery cost.
+pub const MAX_TRIGGERS: u8 = (BOOK_MAX_PTS / 7) as u8;
+
+pub const STAMP_PRESETS: [(&str, u64); 4] = [
+    ("Disc", 0x3c7e_ffff_ffff_7e3c),
+    ("Wall", 0x1818_1818_1818_1818),
+    ("Platform", 0x0000_00ff_ff00_0000),
+    ("Dome", 0x8181_8181_8142_423c),
+];
+
+fn id(t: &Tables, r: ModuleRef) -> &str {
+    t.modules.get(usize::from(r.module)).map_or("", |m| &m.id)
+}
+
+/// Eight little-endian rows after Create Terrain use the existing one-byte
+/// parameter as a bit mask. These bytes are never looked up in the material table.
+pub fn terrain_stamp(t: &Tables, rail: &[ModuleRef], index: usize) -> u64 {
+    let default = STAMP_PRESETS[0].1;
+    let Some(rows) = rail.get(index.saturating_add(1)..index.saturating_add(9)) else {
+        return default;
+    };
+    let mut bits = [0; 8];
+    for (byte, r) in bits.iter_mut().zip(rows) {
+        if id(t, *r) != "stamp_row" {
+            return default;
+        }
+        *byte = r.material.map_or(0, |m| m.0);
+    }
+    u64::from_le_bytes(bits)
+}
+
+pub fn set_terrain_stamp(t: &Tables, rail: &mut Vec<ModuleRef>, index: usize, mask: u64) {
+    if !rail
+        .get(index)
+        .is_some_and(|r| id(t, *r) == "create_terrain")
+    {
+        return;
+    }
+    let Some(module) = t
+        .modules
+        .iter()
+        .position(|m| m.id == "stamp_row")
+        .and_then(|i| u8::try_from(i).ok())
+    else {
+        return;
+    };
+    let start = index + 1;
+    let count = rail[start..]
+        .iter()
+        .take_while(|r| r.module == module)
+        .count();
+    if rail.len() - count + 8 > SPELL_MAX_MODULES {
+        return;
+    }
+    rail.splice(
+        start..start + count,
+        mask.to_le_bytes().map(|b| ModuleRef {
+            module,
+            material: Some(crate::MatId(b)),
+        }),
+    );
+}
+
+pub fn uses_emitters(t: &Tables, rail: &[ModuleRef]) -> bool {
+    rail.iter()
+        .any(|r| matches!(id(t, *r), "ball" | "line" | "gas" | "brush" | "liquid"))
+}
+
+/// Price every purchase, including dormant runes. Additional emitters pay
+/// for the extra casts that upstream forks can produce at the same instant.
+pub fn spell_points(t: &Tables, rail: &[ModuleRef]) -> u16 {
+    let mut cost = 0u16;
+    let mut deliveries = 0;
+    let mut rays = 1u16;
+    let mut fan = 1;
+    for r in rail {
+        let Some(m) = t.modules.get(usize::from(r.module)) else {
+            continue;
+        };
+        cost = cost.saturating_add(u16::from(m.pts));
+        match m.kind {
+            ModuleKind::Delivery(_) => {
+                if deliveries > 0 {
+                    cost = cost.saturating_add(5).saturating_add(rays - 1);
+                }
+                deliveries += 1;
+            }
+            ModuleKind::Trigger(_) => {
+                rays = rays.saturating_mul(fan);
+                fan = 1;
+            }
+            ModuleKind::Modifier => {
+                for stat in &m.mods {
+                    if let crate::tables::StatMod::Copies(n) = stat {
+                        fan = fan.max(u16::from(*n));
+                    }
+                }
+            }
+        }
+    }
+    cost
+}
+
+pub fn book_points(t: &Tables, book: &Spellbook) -> u16 {
+    book.spells
+        .iter()
+        .chain(&book.ultimates)
+        .fold(0u16, |sum, s| sum.saturating_add(spell_points(t, &s.0)))
+}
 
 /// Active weight in pts. Cooldown is derived via [`spell_cooldown`],
 /// never stored (tech §3.4, `artificer-spec.md` §1).
@@ -38,15 +139,28 @@ pub struct SpellCost {
 pub fn spell_weight(tables: &Tables, rail: &[ModuleRef]) -> u16 {
     let mut weight = 0u16;
     let mut apex = false;
+    let mut recovery = 0u8;
+    let modern = uses_emitters(tables, rail);
     for (r, target) in rail.iter().zip(rune_targets(tables, rail)) {
         if target.is_some()
             && let Some(m) = tables.modules.get(usize::from(r.module))
         {
-            weight += u16::from(m.pts);
+            if m.id == "cooldown_up" {
+                recovery = recovery.saturating_add(1);
+                continue;
+            }
+            weight = weight.saturating_add(u16::from(m.pts));
             apex |= m.ultimate_only;
         }
     }
-    if apex { weight.max(9) } else { weight }
+    if apex && !modern {
+        weight = weight.max(9);
+    }
+    if recovery == 0 {
+        return weight;
+    }
+    [4, 6, 8, 10, 15, u16::MAX][usize::from(spell_cooldown(weight).saturating_sub(recovery))]
+        .min(weight)
 }
 
 pub const fn is_ultimate(weight: u16) -> bool {
@@ -77,7 +191,7 @@ pub(crate) fn opener(costs: &[SpellCost; SLOTS]) -> usize {
 /// `5..=6` Ultimate); `pos` is a module's position `0..=4` inside that spell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpellbookError {
-    /// 0 or more than 5 modules.
+    /// Empty book or a malformed, oversized spell.
     ModuleCount {
         slot: u8,
         count: u8,
@@ -96,7 +210,7 @@ pub enum SpellbookError {
         slot: u8,
         pts: u16,
     },
-    /// Standard spells' combined total over [`BOOK_MAX_PTS`].
+    /// Combined price over [`BOOK_MAX_PTS`].
     BookOverBudget {
         pts: u16,
     },
@@ -120,19 +234,26 @@ pub enum SpellbookError {
 }
 
 /// Target delivery index for each rune. The compiler and editor share this read order.
-/// A modifier looks right. The first trigger between two shots links the shot on its
+/// Legacy modifiers look right. Composable emitters own following modifiers. The first trigger between two shots links the shot on its
 /// left to the next group. Unpaired runes are dormant and carry no weight.
 pub fn rune_targets(tables: &Tables, rail: &[ModuleRef]) -> [Option<u8>; SPELL_MAX_MODULES] {
     let mut targets = [None; SPELL_MAX_MODULES];
     let mut previous = None;
     let mut pending_trigger = None;
-    let mut modifiers = 0u8;
+    let mut modifiers = Vec::new();
+    let modern = uses_emitters(tables, rail);
     for (i, rune) in rail.iter().take(SPELL_MAX_MODULES).enumerate() {
         let Some(m) = tables.modules.get(usize::from(rune.module)) else {
             continue;
         };
         match m.kind {
-            ModuleKind::Modifier => modifiers |= 1 << i,
+            ModuleKind::Modifier => {
+                if modern && previous.is_some() && pending_trigger.is_none() {
+                    targets[i] = previous;
+                } else {
+                    modifiers.push(i);
+                }
+            }
             ModuleKind::Trigger(_) if previous.is_some() && pending_trigger.is_none() => {
                 pending_trigger = Some(i)
             }
@@ -141,22 +262,32 @@ pub fn rune_targets(tables: &Tables, rail: &[ModuleRef]) -> [Option<u8>; SPELL_M
                 if let Some(trigger) = pending_trigger.take() {
                     targets[trigger] = previous;
                 }
-                for (j, target) in targets.iter_mut().enumerate().take(i) {
-                    if modifiers & (1 << j) != 0 {
-                        *target = Some(i as u8);
-                    }
+                for j in modifiers.drain(..) {
+                    targets[j] = Some(i as u8);
                 }
-                modifiers = 0;
                 previous = Some(i as u8);
                 targets[i] = previous;
             }
         }
     }
+    // A fork after On Bounce without a new emitter splits the current
+    // projectile. Its children retain the remaining bounce count.
+    if modern
+        && let (Some(trigger), Some(&fork)) = (pending_trigger, modifiers.first())
+        && id(tables, rail[trigger]) == "on_bounce"
+        && tables.modules[usize::from(rail[fork].module)]
+            .mods
+            .iter()
+            .any(|s| matches!(s, crate::tables::StatMod::Copies(_)))
+    {
+        targets[trigger] = previous;
+        targets[fork] = previous;
+    }
     targets
 }
 
 /// Check each independent rail and the Swift selection. The legacy array
-/// boundary carries no rules. Weight affects timing, never validity.
+/// boundary carries no rules. The book shares one purchase budget.
 pub fn validate_spellbook(
     tables: &Tables,
     book: &Spellbook,
@@ -167,12 +298,21 @@ pub fn validate_spellbook(
         triggers: 0,
     }; SLOTS];
 
+    let fallback = tables.modules.iter().any(|m| m.id == "ball")
+        && book
+            .spells
+            .iter()
+            .chain(&book.ultimates)
+            .any(|s| !s.0.is_empty());
     for (slot_idx, cost) in costs.iter_mut().enumerate() {
         let slot = slot_idx as u8; // 0..=6
         let Some((spell, _)) = book.slot(slot) else {
             continue;
         };
         let mods = &spell.0;
+        if fallback && mods.is_empty() {
+            continue;
+        }
         if mods.is_empty() || mods.len() > SPELL_MAX_MODULES {
             errors.push(SpellbookError::ModuleCount {
                 slot,
@@ -182,12 +322,31 @@ pub fn validate_spellbook(
         }
         let targets = rune_targets(tables, mods);
         let mut has_delivery = false;
+        let mut rows = 0;
         for (p, mref) in mods.iter().enumerate() {
-            let pos = p as u8; // ≤ 5 positions
+            let pos = p as u8;
             let Some(m) = tables.modules.get(usize::from(mref.module)) else {
                 errors.push(SpellbookError::UnknownModule { slot, pos });
                 continue;
             };
+            if m.id == "stamp_row" {
+                if rows == 0 || mref.material.is_none() {
+                    errors.push(SpellbookError::BadMaterial { slot, pos });
+                } else {
+                    rows -= 1;
+                }
+                continue;
+            }
+            if rows != 0 {
+                errors.push(SpellbookError::BadMaterial { slot, pos });
+            }
+            if m.id == "create_terrain"
+                && mods
+                    .get(p + 1)
+                    .is_some_and(|r| id(tables, *r) == "stamp_row")
+            {
+                rows = 8;
+            }
             let material_ok = match mref.material {
                 None => m.materials.is_empty(),
                 Some(mat) => m.materials.contains(&mat),
@@ -200,12 +359,22 @@ pub fn validate_spellbook(
                 cost.triggers += 1;
             }
         }
+        if rows != 0 {
+            errors.push(SpellbookError::BadMaterial {
+                slot,
+                pos: mods.len() as u8 - 1,
+            });
+        }
         if !has_delivery {
             errors.push(SpellbookError::MissingDelivery { slot });
         }
         cost.pts = spell_weight(tables, mods);
     }
 
+    let pts = book_points(tables, book);
+    if pts > BOOK_MAX_PTS {
+        errors.push(SpellbookError::BookOverBudget { pts });
+    }
     if tables.utilities.get(usize::from(book.swift.0)).is_none() {
         errors.push(SpellbookError::UnknownUtility);
     }
@@ -367,8 +536,14 @@ mod tests {
             assert_eq!(validate_spellbook(&t, &b).unwrap()[0].triggers, 0);
         }
         assert_eq!(
-            check(spell(&[DELIVERY; 6])),
-            vec![SpellbookError::ModuleCount { slot: 0, count: 6 }]
+            check(spell(&[DELIVERY; SPELL_MAX_MODULES + 1])),
+            vec![
+                SpellbookError::ModuleCount {
+                    slot: 0,
+                    count: 193
+                },
+                SpellbookError::BookOverBudget { pts: 1159 }
+            ]
         );
     }
 
@@ -380,15 +555,22 @@ mod tests {
             std::array::from_fn(|_| heavy.clone()),
             [heavy.clone(), heavy],
         );
+        assert_eq!(
+            validate_spellbook(&t, &b),
+            Err(vec![SpellbookError::BookOverBudget { pts: 175 }])
+        );
+        for slot in 0..4 {
+            b.spells[slot] = bolt();
+        }
         let costs = validate_spellbook(&t, &b).unwrap();
-        assert!(costs.iter().all(|c| c.pts == 25));
+        assert_eq!(costs[6].pts, 25);
         assert_eq!(opener(&costs), 0);
         b.spells[0] = spell(&[ULT_MOD, DELIVERY]);
         b.ultimates[1] = bolt();
         let costs = validate_spellbook(&t, &b).unwrap();
         assert_eq!(costs[0].pts, 9);
         assert_eq!(costs[6].pts, 1);
-        assert_eq!(opener(&costs), 6);
+        assert_eq!(opener(&costs), 1);
     }
 
     #[test]

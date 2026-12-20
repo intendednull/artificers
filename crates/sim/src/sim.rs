@@ -35,7 +35,7 @@ use gas::GasField;
 pub use gas::{GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot};
 pub use live::LIVE_CELL_BUDGET;
 pub use respawn::RespawnSpot;
-pub use spell::{spell_blast_radius, spell_shot_counts};
+pub use spell::{brush_spec, spell_blast_radius, spell_shot_counts};
 pub use stroke::{PlannedStroke, plan_stroke};
 
 use actors::{Artificer, NO_SEAT};
@@ -79,6 +79,8 @@ pub struct Sim {
     flood: Vec<(u16, u16)>,
     /// Continuous activity of the last tick. Not state.
     stats: TickStats,
+    /// Tick-local work budget shared by all trigger chains.
+    emissions_left: u16,
     /// Optional non-state phase profiler clock (nanoseconds from the harness).
     #[cfg(feature = "profile")]
     prof_clock: Option<fn() -> u64>,
@@ -486,6 +488,7 @@ impl Sim {
             scan: None,
             flood: Vec::new(),
             stats: TickStats::default(),
+            emissions_left: 256,
             #[cfg(feature = "profile")]
             prof_clock: None,
             #[cfg(feature = "profile")]
@@ -563,6 +566,7 @@ impl Sim {
             return;
         }
         self.stats = TickStats::default();
+        self.emissions_left = 256;
         #[cfg(feature = "profile")]
         self.prof_start();
         self.announce(out);
@@ -705,7 +709,7 @@ impl Sim {
             + s.bodies.len() * 128
             + stroke_bytes
             + if s.live.is_some() { 1024 } else { 0 }
-            + if s.gas.is_some() { 72 * 1024 } else { 0 }
+            + if s.gas.is_some() { 88 * 1024 } else { 0 }
             + 1024;
         let snap = SnapshotRef {
             sim_version: SIM_VERSION,
@@ -802,10 +806,14 @@ impl Sim {
     /// Renderer-only material bindings, in the same ascending id order as bodies().
     /// Two simultaneous flasks can use the same delivery module with different materials.
     pub fn body_materials(&self) -> impl Iterator<Item = (BodyId, crate::MatId)> + '_ {
-        self.state
-            .bodies
-            .iter()
-            .filter_map(|b| b.node.mat.or(b.node.trail).map(|mat| (BodyId(b.id), mat)))
+        self.state.bodies.iter().filter_map(|b| {
+            b.node
+                .mat
+                .or(b.node.element)
+                .or(b.node.trail)
+                .or(b.node.deposit)
+                .map(|mat| (BodyId(b.id), mat))
+        })
     }
 
     /// Every live body in ascending id.
@@ -1220,6 +1228,7 @@ mod tests {
             for fy in &gas.flam_y {
                 buf.extend_from_slice(&fy.to_le_bytes());
             }
+            buf.extend_from_slice(&postcard::to_allocvec(&gas.effects).unwrap());
         }
         buf.extend_from_slice(&s.tick.to_le_bytes());
         assert_eq!(streamed, xxhash_rust::xxh3::xxh3_64(&buf));

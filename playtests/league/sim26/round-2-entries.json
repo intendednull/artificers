@@ -1,0 +1,187 @@
+[
+  {
+    "name": "Fault Lantern",
+    "near": 152,
+    "close": [
+      1,
+      6,
+      4,
+      3,
+      5,
+      7,
+      2
+    ],
+    "far": [
+      1,
+      3,
+      5,
+      7,
+      6,
+      2,
+      4
+    ],
+    "lift": 3,
+    "power": 100,
+    "spells": [
+      "line dig lightning range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up cataclysm_charge cataclysm_charge cataclysm_charge cataclysm_charge",
+      "ball rail_lens",
+      "ball abyssal_homing explosive on_bounce twin_fork",
+      "gas brine lightning range_up range_up",
+      "ball rail_lens homing_drift explosive size_up range_up",
+      "line dig lightning range_up range_up range_up",
+      "ball rail_lens explosive triple_cast"
+    ],
+    "model": "GPT-6",
+    "provider": "OpenAI",
+    "entrant": "drill",
+    "feedback": "On Skyforge Aqueducts seed 10016, the digging lightning Line hit for 24 in both seat orders and the split Ball dealt 65 and 34. Those two spells earned 1,168 of our 1,249 credited damage in round one. Keep the fork, invest heavily in reach and charge for the Line, and replace the zero-damage gravity volley with flatter shots."
+  },
+  {
+    "name": "Rift Tide",
+    "near": 132,
+    "close": [
+      4,
+      3,
+      1,
+      6,
+      2,
+      5,
+      7
+    ],
+    "far": [
+      1,
+      3,
+      2,
+      5,
+      7,
+      4,
+      6
+    ],
+    "lift": 2,
+    "power": 100,
+    "spells": [
+      "line dig range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up size_up size_up explosive",
+      "ball rail_lens homing_drift explosive size_up size_up range_up twin_fork",
+      "ball rail_lens explosive on_impact gas brine lightning",
+      "gas brine lightning range_up range_up",
+      "ball rail_lens black_hole explosive",
+      "liquid:Lava triple_cast",
+      "ball rail_lens explosive"
+    ],
+    "model": "GPT-6",
+    "provider": "OpenAI",
+    "entrant": "gas",
+    "feedback": "Seed 10022 on Volcanic Forge yielded zero damage in both seat orders against Cinder. The short digging Line opened 47 times for zero credited damage across the round. Switch that slot to a fast explosive opener, extend the main bore and reserve Brine for nearer targets."
+  },
+  {
+    "name": "Undertow",
+    "near": 180,
+    "close": [
+      2,
+      1,
+      4,
+      7,
+      3,
+      6,
+      5
+    ],
+    "far": [
+      1,
+      2,
+      3,
+      5,
+      7,
+      4,
+      6
+    ],
+    "lift": 2,
+    "power": 100,
+    "spells": [
+      "line dig lightning cataclysm_charge cataclysm_charge cataclysm_charge cataclysm_charge range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up",
+      "line dig lightning cataclysm_charge cataclysm_charge cataclysm_charge cataclysm_charge range_up range_up range_up range_up",
+      "ball rail_lens explosive range_up",
+      "gas brine lightning",
+      "ball rail_lens",
+      "liquid:Water",
+      "line dig"
+    ],
+    "model": "GPT-6",
+    "provider": "OpenAI",
+    "entrant": "taxonomy",
+    "feedback": "On Crystal Conduit seed 10042, the drilling lightning line dealt 72 damage in two casts in one win and 36 in one cast in the reverse win. The lava payload dealt only 2 damage in 31 casts all round. I traded it and the gravity well for two sizes of lightning line, keeping a flatter explosive Ball for the opening turn. It would help to show projected reach in pixels beside Range."
+  },
+  {
+    "name": "Cinder",
+    "near": 145,
+    "close": [
+      3,
+      6,
+      2,
+      1,
+      4,
+      5,
+      7
+    ],
+    "far": [
+      5,
+      1,
+      2,
+      4,
+      7,
+      3,
+      6
+    ],
+    "lift": 1,
+    "power": 100,
+    "spells": [
+      "ball rail_lens explosive triple_cast size_up size_up homing_drift range_up range_up",
+      "ball twin_fork bounce bounce bounce explosive on_bounce twin_fork",
+      "gas miasma explosive size_up size_up range_up",
+      "ball element:Oil trail on_impact gas miasma explosive",
+      "line dig lightning range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up",
+      "brush:Stone dig size_up",
+      "ball rail_lens"
+    ],
+    "model": "GPT-6",
+    "provider": "OpenAI",
+    "entrant": "codex-a",
+    "feedback": "Acid Catacombs 10026 lasted 22 turns. Slot 6 never fired in the entire batch. Prioritize breaching cover before the barrage."
+  },
+  {
+    "name": "Glacier",
+    "near": 180,
+    "close": [
+      4,
+      2,
+      1,
+      5,
+      6,
+      3,
+      7
+    ],
+    "far": [
+      3,
+      2,
+      1,
+      4,
+      6,
+      5,
+      7
+    ],
+    "lift": 3,
+    "power": 100,
+    "spells": [
+      "ball rail_lens homing_drift cryo explosive range_up size_up",
+      "ball element:Water trail on_impact gas brine lightning",
+      "line dig range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up cryo lightning size_up",
+      "gas aether size_up black_hole duration_up",
+      "ball create_terrain:Ice size_up",
+      "brush:Ice range_up size_up",
+      "liquid:Water range_up range_up lightning"
+    ],
+    "model": "GPT-6",
+    "provider": "OpenAI",
+    "entrant": "codex-b",
+    "feedback": "On Skyforge Aqueducts 10047 the water jet fired twice with no attributed damage. Extend the electrical line and keep water for priming targets."
+  }
+]

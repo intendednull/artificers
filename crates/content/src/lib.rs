@@ -143,3 +143,15 @@ impl core::fmt::Display for ContentError {
 pub fn ron_options() -> ron::Options {
     ron::Options::default().with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
 }
+
+/// Published builds from the last completed local season. Scripts and books
+/// travel together. A stale code is rejected by the ordinary share decoder.
+pub const LEAGUE: &str = include_str!("../../../content/league.json");
+
+pub fn league_books(t: &Tables) -> Vec<sim::Spellbook> {
+    let entries: Vec<serde_json::Value> = serde_json::from_str(LEAGUE).expect("bundled league");
+    entries
+        .iter()
+        .filter_map(|e| decode_spellbook_code(e["code"].as_str()?, t).ok())
+        .collect()
+}

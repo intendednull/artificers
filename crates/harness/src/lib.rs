@@ -153,6 +153,9 @@ fn runes_books(tables: &Tables) -> Result<Vec<sim::Spellbook>, String> {
     let (mut sd, mut sm, mut st) = (Vec::new(), Vec::new(), Vec::new());
     let (mut ud, mut um) = (Vec::new(), Vec::new());
     for (i, m) in tables.modules.iter().enumerate() {
+        if m.id == "stamp_row" {
+            continue;
+        }
         match (m.ultimate_only, m.kind) {
             (false, ModuleKind::Delivery(_)) => sd.push(i),
             (false, ModuleKind::Modifier) => sm.push(i),
@@ -172,7 +175,7 @@ fn runes_books(tables: &Tables) -> Result<Vec<sim::Spellbook>, String> {
             mods.push(mref(sm[i % sm.len()], i));
         }
         mods.push(mref(sd[i % sd.len()], i));
-        if !st.is_empty() && mods.len() < 4 {
+        if !st.is_empty() && i % 2 == 0 {
             mods.push(mref(st[i % st.len()], i));
             mods.push(mref(sd[(i + 1) % sd.len()], i + 1));
         }
@@ -185,7 +188,7 @@ fn runes_books(tables: &Tables) -> Result<Vec<sim::Spellbook>, String> {
             mods.push(mref(um[i % um.len()], i));
         }
         mods.push(mref(ud[i % ud.len()], i));
-        if !st.is_empty() && mods.len() < 4 {
+        if !st.is_empty() && i % 2 == 0 {
             mods.push(mref(st[(i + 2) % st.len()], i + 2));
             mods.push(mref(ud[(i + 1) % ud.len()], i + 1));
         }

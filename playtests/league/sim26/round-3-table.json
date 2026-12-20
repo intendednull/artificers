@@ -1,0 +1,272 @@
+[
+  {
+    "name": "Undertow",
+    "provider": "OpenAI",
+    "model": "GPT-6",
+    "entrant": "taxonomy",
+    "points": 100,
+    "wins": 35,
+    "losses": 5,
+    "draws": 0,
+    "spells": [
+      {
+        "recipe": "line dig lightning cataclysm_charge cataclysm_charge cataclysm_charge phase_step phase_step range_up range_up range_up range_up range_up range_up range_up range_up range_up cooldown_up cooldown_up cooldown_up line dig cataclysm_charge cataclysm_charge cataclysm_charge phase_step phase_step range_up range_up range_up range_up range_up range_up range_up range_up range_up",
+        "casts": 50,
+        "damage": 4200,
+        "winningCasts": 48
+      },
+      {
+        "recipe": "ball rail_lens",
+        "casts": 35,
+        "damage": 48,
+        "winningCasts": 34
+      },
+      {
+        "recipe": "liquid:Acid",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "gas",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "line",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "brush:Ice",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      }
+    ]
+  },
+  {
+    "name": "Fault Lantern",
+    "provider": "OpenAI",
+    "model": "GPT-6",
+    "entrant": "drill",
+    "points": 100,
+    "wins": 27,
+    "losses": 13,
+    "draws": 0,
+    "spells": [
+      {
+        "recipe": "line dig lightning range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up cataclysm_charge cataclysm_charge cataclysm_charge rail_lens cooldown_up cooldown_up cooldown_up",
+        "casts": 50,
+        "damage": 3330,
+        "winningCasts": 33
+      },
+      {
+        "recipe": "line dig lightning range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up cataclysm_charge",
+        "casts": 23,
+        "damage": 396,
+        "winningCasts": 16
+      },
+      {
+        "recipe": "ball rail_lens explosive range_up",
+        "casts": 15,
+        "damage": 35,
+        "winningCasts": 7
+      },
+      {
+        "recipe": "gas brine lightning",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball rail_lens",
+        "casts": 7,
+        "damage": 0,
+        "winningCasts": 3
+      },
+      {
+        "recipe": "liquid:Lava",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      }
+    ]
+  },
+  {
+    "name": "Rift Tide",
+    "provider": "OpenAI",
+    "model": "GPT-6",
+    "entrant": "gas",
+    "points": 100,
+    "wins": 25,
+    "losses": 15,
+    "draws": 0,
+    "spells": [
+      {
+        "recipe": "line dig lightning cataclysm_charge cataclysm_charge cataclysm_charge cataclysm_charge range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up cooldown_up cooldown_up cooldown_up cooldown_up",
+        "casts": 48,
+        "damage": 3420,
+        "winningCasts": 29
+      },
+      {
+        "recipe": "ball rail_lens explosive",
+        "casts": 4,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball homing_drift explosive",
+        "casts": 2,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "gas brine lightning",
+        "casts": 1,
+        "damage": 0,
+        "winningCasts": 1
+      },
+      {
+        "recipe": "line dig",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "liquid:Lava",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball rail_lens black_hole range_up range_up",
+        "casts": 21,
+        "damage": 144,
+        "winningCasts": 13
+      }
+    ]
+  },
+  {
+    "name": "Cinder",
+    "provider": "OpenAI",
+    "model": "GPT-6",
+    "entrant": "codex-a",
+    "points": 97,
+    "wins": 9,
+    "losses": 31,
+    "draws": 0,
+    "spells": [
+      {
+        "recipe": "ball homing_drift rail_lens explosive cataclysm_charge cataclysm_charge cataclysm_charge range_up range_up cooldown_up",
+        "casts": 23,
+        "damage": 598,
+        "winningCasts": 10
+      },
+      {
+        "recipe": "ball twin_fork bounce bounce bounce explosive on_bounce twin_fork",
+        "casts": 7,
+        "damage": 98,
+        "winningCasts": 5
+      },
+      {
+        "recipe": "gas miasma explosive size_up size_up range_up",
+        "casts": 4,
+        "damage": 44,
+        "winningCasts": 2
+      },
+      {
+        "recipe": "ball on_impact gas miasma explosive",
+        "casts": 2,
+        "damage": 0,
+        "winningCasts": 1
+      },
+      {
+        "recipe": "line dig lightning range_up range_up range_up range_up range_up range_up range_up",
+        "casts": 9,
+        "damage": 0,
+        "winningCasts": 5
+      },
+      {
+        "recipe": "brush:Stone dig",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball rail_lens",
+        "casts": 33,
+        "damage": 64,
+        "winningCasts": 9
+      }
+    ]
+  },
+  {
+    "name": "Glacier",
+    "provider": "OpenAI",
+    "model": "GPT-6",
+    "entrant": "codex-b",
+    "points": 93,
+    "wins": 4,
+    "losses": 36,
+    "draws": 0,
+    "spells": [
+      {
+        "recipe": "ball rail_lens homing_drift cryo explosive range_up size_up",
+        "casts": 6,
+        "damage": 11,
+        "winningCasts": 2
+      },
+      {
+        "recipe": "ball element:Water trail",
+        "casts": 22,
+        "damage": 0,
+        "winningCasts": 6
+      },
+      {
+        "recipe": "line dig cryo cataclysm_charge cataclysm_charge cataclysm_charge cataclysm_charge range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up",
+        "casts": 19,
+        "damage": 840,
+        "winningCasts": 5
+      },
+      {
+        "recipe": "gas aether size_up black_hole duration_up",
+        "casts": 1,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball create_terrain:Ice",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "brush:Ice",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "liquid:Water range_up range_up lightning",
+        "casts": 47,
+        "damage": 0,
+        "winningCasts": 8
+      }
+    ]
+  }
+]

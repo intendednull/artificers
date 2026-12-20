@@ -1,0 +1,57 @@
+// Freeze one model-authored round. The runner executes no arbitrary entrant code.
+import {readFileSync, writeFileSync, mkdirSync, existsSync} from 'node:fs';
+import {join} from 'node:path';
+import {execFileSync} from 'node:child_process';
+
+const [, , directory, file, number, repeats = '5'] = process.argv;
+if (!directory || !file || !/^[1-9]\d?$/.test(repeats) || !/^[1-9]\d?$/.test(number))
+  throw Error('Usage: node scripts/spell-league.mjs SEASON ENTRIES.json ROUND [pairs per matchup]');
+const read = path => JSON.parse(readFileSync(path,'utf8'));
+const save = (path,value) => writeFileSync(path,JSON.stringify(value,null,2)+'\n',{flag:'wx'});
+const round=Number(number);
+const prefix=join(directory,'round-'+round);
+const entries=read(file);
+if (!Array.isArray(entries) || entries.length<2 || new Set(entries.map(e=>e.name)).size!==entries.length)
+  throw Error('Need two or more uniquely named model entries.');
+for (const e of entries) {
+  for (const key of ['name','provider','model','entrant'])
+    if(typeof e[key]!=='string'||!e[key].trim()) throw Error('Missing '+key);
+  if(!Number.isInteger(e.near)||e.near<0||e.near>2048||!Number.isInteger(e.lift)||Math.abs(e.lift)>180||
+    !Number.isInteger(e.power)||e.power<1||e.power>100) throw Error('Invalid script for '+e.name);
+}
+const identities = list=>list.map(e=>JSON.stringify([e.provider,e.model,e.entrant])).sort();
+if(new Set(identities(entries)).size!==entries.length) throw Error('Each entrant needs a unique identity');
+if(round>1 && JSON.stringify(identities(entries))!==JSON.stringify(identities(read(join(directory,'round-'+(round-1)+'-entries.json')))))
+  throw Error('Changing entrants requires a new season.');
+if (existsSync(prefix+'-entries.json')) throw Error('That round is already archived');
+mkdirSync(directory,{recursive:true});
+const runner=join(process.env.CARGO_TARGET_DIR || 'target','release','examples','league');
+const log=execFileSync(runner,[file,String(round),repeats],{encoding:'utf8',maxBuffer:64<<20});
+const [header,...games]=log.trim().split('\n').map(line=>JSON.parse(line));
+if (games.length!==entries.length*(entries.length-1)*Number(repeats)) throw Error('Incomplete round');
+const table=entries.map(({name,provider,model,entrant,spells},i)=>({name,provider,model,entrant,points:header.books[i].points,wins:0,losses:0,draws:0,
+  spells:spells.map(recipe=>({recipe,casts:0,damage:0,winningCasts:0}))}));
+const feedback=entries.filter(e=>e.feedback).map(({name,model,provider,entrant,feedback})=>({name,model,provider,entrant,feedback}));
+for(const game of games) {
+  game.seats.forEach((name,seat)=>{
+    const stats=table.find(e=>e.name===name);
+    stats[game.winner===null?'draws':game.winner===seat?'wins':'losses']++;
+    stats.spells.forEach((spell,slot)=>{
+      spell.casts+=game.casts[seat][slot];
+      spell.damage+=game.damage[seat][slot];
+      if(game.winner===seat) spell.winningCasts+=game.casts[seat][slot];
+    });
+  });
+  if(game.denied || game.solid_loss_pct>=80)
+    feedback.push({review:'Check rejected input or widespread terrain loss',game});
+}
+table.sort((a,b)=>2*(b.wins-a.wins)+b.draws-a.draws || a.name.localeCompare(b.name,'en'));
+save(prefix+'-entries.json',entries);
+writeFileSync(prefix+'.jsonl',log,{flag:'wx'});
+save(prefix+'-table.json',table);
+save(prefix+'-feedback.json',feedback);
+save(prefix+'-podium.json',table.slice(0,3).map(({name})=>{
+  const {model,provider,entrant,near,close,far,lift,power}=entries.find(e=>e.name===name);
+  return {name,model,provider,entrant,round,near,close,far,lift,power,code:header.books.find(b=>b.name===name).code};
+}));
+console.log('Round',round,games.length,'duels',table.map(e=>e.name+' '+[e.wins,e.losses,e.draws].join('/')).join(', '));

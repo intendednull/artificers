@@ -79,6 +79,43 @@ pub struct BodyView {
     pub burrowing: bool,
 }
 
+/// Persistent field and remaining life. The clock follows the simulation, so
+/// an arena pause or replay seek freezes both the animation and duration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Phenomenon {
+    pub at: Px,
+    pub vortex_radius: u16,
+    pub volcano: bool,
+    pub left: u16,
+    pub total: u16,
+    pub tick: u32,
+}
+
+/// Renderer-only layers for a Ball. These are derived from the actual flying
+/// body so they survive book edits, trigger chains, forks and replay seeks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BodyAdornments {
+    pub at: Px,
+    pub heading: (Fx, Fx),
+    pub age: u16,
+    pub size_pct: u16,
+    pub material: Option<MatId>,
+    pub gas: Option<crate::GasSpecies>,
+    pub drill: bool,
+    pub burrowing: bool,
+    pub bounces: u8,
+    pub trigger: Option<crate::tables::TriggerKind>,
+    pub split: u8,
+    pub explosive: bool,
+    pub lightning: bool,
+    pub homing: bool,
+    pub vortex: bool,
+    pub volcano: bool,
+    pub build: bool,
+    pub cryo: bool,
+    pub trail: bool,
+}
+
 /// The turn machine as HUD, audio and agent see it (tech §3.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnView {

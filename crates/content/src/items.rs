@@ -1524,7 +1524,10 @@ mod tests {
             );
         }
         let mut invalid_book = book.clone();
-        invalid_book.spells[0] = SpellRef(Vec::new());
+        invalid_book.spells[0] = SpellRef(vec![sim::ModuleRef {
+            module: u8::MAX,
+            material: None,
+        }]);
         let raw_bad_book = encode_spellbook_doc(&SpellbookDoc::unpainted(invalid_book)).unwrap();
         assert!(matches!(
             decode_spellbook_doc(&raw_bad_book, &tables),

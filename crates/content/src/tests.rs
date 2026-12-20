@@ -244,8 +244,8 @@ fn apex_runes_and_meteor_blast_match_artificer_spec() {
     let t = compile(&set).unwrap();
     assert_eq!(
         t.modules.len(),
-        58,
-        "20 standard + 6 Apex + 6 Tier 1 + 6 Tier 2 + 14 TF-1 + 2 TF-2 Paint + 4 Gas Fluid Runes"
+        81,
+        "58 original modules, 5 emitters, 13 modifiers, 4 enhancements and 1 stencil row"
     );
     for (i, m) in t.modules[..20].iter().enumerate() {
         assert!(
@@ -508,17 +508,18 @@ fn material_ids_must_be_dense_and_unique() {
 }
 
 #[test]
-fn authored_books_allow_seven_heavy_spells_and_keep_their_weight() {
+fn authored_books_reject_overspending_across_seven_spells() {
     let mut set = shipped();
     let def = set.spellbooks.iter_mut().find(|b| b.default).unwrap();
     for spell in def.spells.iter_mut().chain(&mut def.ultimates) {
         spell.slots =
             vec![crate::schema::Slot::Bound("world_brush".into(), Name("Metal".into())); 5];
     }
-    let t = compile(&set).unwrap();
-    let costs = validate_spellbook(&t, &t.default_spellbook).unwrap();
-    assert_eq!(costs.map(|c| c.pts), [25; 7]);
-    assert_eq!(costs.map(|c| sim::spell_cooldown(c.pts)), [5; 7]);
+    assert!(
+        errors_of(&set)
+            .iter()
+            .any(|e| e.to_string().contains("BookOverBudget"))
+    );
 }
 
 #[test]
@@ -530,6 +531,9 @@ fn every_rune_is_available_in_every_slot() {
         material: None,
     };
     for (idx, m) in t.modules.iter().enumerate() {
+        if m.id == "stamp_row" {
+            continue;
+        }
         let rune = sim::ModuleRef {
             module: idx as u8,
             material: m.materials.first().copied(),
@@ -540,7 +544,13 @@ fn every_rune_is_available_in_every_slot() {
             ModuleKind::Trigger(_) => vec![bolt, rune, bolt],
         };
         let raw = u16::from(m.pts) + rail.len() as u16 - 1;
-        let expected = if m.ultimate_only { raw.max(9) } else { raw };
+        let expected = if m.id == "cooldown_up" {
+            1
+        } else if m.ultimate_only {
+            raw.max(9)
+        } else {
+            raw
+        };
         let mut book = t.default_spellbook.clone();
         for sp in book.spells.iter_mut().chain(&mut book.ultimates) {
             sp.0.clone_from(&rail);
@@ -586,14 +596,14 @@ fn idle_apex_and_unpaired_triggers_are_free_but_a_shot_is_required() {
 
 #[test]
 fn invalid_spellbooks_are_rejected_with_their_name() {
-    // Six shots exceed the physical limit even when the shots are cheap.
+    // Reject input beyond the wire limit even before computing price.
     let mut set = shipped();
     set.spellbooks
         .iter_mut()
         .find(|b| b.name == "Vial")
         .unwrap()
         .spells[0]
-        .slots = vec![crate::schema::Slot::Plain("spark_bolt".into()); 6];
+        .slots = vec![crate::schema::Slot::Plain("spark_bolt".into()); sim::SPELL_MAX_MODULES + 1];
     let e = errors_of(&set);
     assert!(has(&e, |e| matches!(e,
         ContentError::Invalid { file, message, .. }

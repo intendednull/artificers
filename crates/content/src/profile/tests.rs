@@ -932,10 +932,13 @@ fn per_entry_skip_reasons_provenance_clearing_stamp_mismatch_and_clock_clamp() {
     };
     let now = 1_800_000_000_000u64;
 
-    // An invalid spellbook (empty spell slot -> breaks `validate_spellbook`, yet structurally valid
+    // An invalid spellbook (unknown rune -> breaks `validate_spellbook`, yet structurally valid
     // postcard).
     let mut bad_rules_book = valid_spellbook(&tables, "Broken Book");
-    bad_rules_book.spells[0] = SpellRef(Vec::new());
+    bad_rules_book.spells[0] = SpellRef(vec![sim::ModuleRef {
+        module: u8::MAX,
+        material: None,
+    }]);
     let bad_rules_book_bytes = spellbook_item_bytes(&bad_rules_book);
 
     // An invalid transparent skin (fails `Skin::validate()`).
@@ -2378,7 +2381,10 @@ fn format3_rules_invalid_book_gets_the_format2_verdict() {
     let now = 1_800_000_000_000u64;
 
     let mut bad_book = valid_spellbook(&tables, "Broken Book");
-    bad_book.spells[0] = SpellRef(Vec::new());
+    bad_book.spells[0] = SpellRef(vec![sim::ModuleRef {
+        module: u8::MAX,
+        material: None,
+    }]);
     let f2 = spellbook_item_bytes(&bad_book);
     let f3_painted = SpellbookDoc::with_looks(bad_book.clone(), painted_looks())
         .to_bytes()
@@ -2849,7 +2855,10 @@ fn stored_future_template_kind_is_kept_byte_for_byte() {
         content_hash: stamp.content_hash ^ 0xFFFF,
     };
     let mut bad_book = book.clone();
-    bad_book.spells[0] = SpellRef(Vec::new());
+    bad_book.spells[0] = SpellRef(vec![sim::ModuleRef {
+        module: u8::MAX,
+        material: None,
+    }]);
     let bad_raw = raw_format3(&SpellbookDoc::with_looks(bad_book, future_kind_looks()));
     let (stale, stale_report) = decode_raw_profile(
         &tables,
@@ -3015,7 +3024,10 @@ fn stored_book_helpers_round_trip_future_kinds_and_refuse_broken_pixels() {
         Err(ItemCodecError::Malformed)
     );
     let mut bad_rules = book.clone();
-    bad_rules.spells[0] = SpellRef(Vec::new());
+    bad_rules.spells[0] = SpellRef(vec![sim::ModuleRef {
+        module: u8::MAX,
+        material: None,
+    }]);
     assert!(matches!(
         decode_stored_book(
             &raw_format3(&SpellbookDoc::with_looks(bad_rules, looks)),

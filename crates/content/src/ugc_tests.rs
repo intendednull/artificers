@@ -1009,7 +1009,10 @@ fn seats(books: [Spellbook; 2]) -> Vec<LocalSeat> {
 fn invalid_book(t: &Tables) -> Spellbook {
     let mut b = t.default_spellbook.clone();
     b.name = "Cheater".into();
-    b.spells[1] = SpellRef(Vec::new());
+    b.spells[1] = SpellRef(vec![sim::ModuleRef {
+        module: u8::MAX,
+        material: None,
+    }]);
     b
 }
 
@@ -1157,7 +1160,10 @@ fn resolve_rejects_bad_levels_and_seats() {
     assert_eq!(resolve(&start, &blobs, &t), Err(ResolveError::BadSeats));
 
     let mut broken = t.clone();
-    broken.default_spellbook.spells[0] = SpellRef(Vec::new());
+    broken.default_spellbook.spells[0] = SpellRef(vec![sim::ModuleRef {
+        module: u8::MAX,
+        material: None,
+    }]);
     let (start, blobs) = local_start(1, MatchConfig::duel(), &arena(), &two()).unwrap();
     assert_eq!(
         resolve(&start, &blobs, &broken),

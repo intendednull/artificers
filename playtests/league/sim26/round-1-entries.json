@@ -1,0 +1,182 @@
+[
+  {
+    "name": "Fault Lantern",
+    "near": 140,
+    "close": [
+      4,
+      5,
+      6,
+      3,
+      7,
+      1,
+      2
+    ],
+    "far": [
+      1,
+      3,
+      7,
+      2,
+      6,
+      5,
+      4
+    ],
+    "lift": 1,
+    "power": 100,
+    "spells": [
+      "line dig lightning range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up",
+      "ball range_up range_up explosive",
+      "ball abyssal_homing explosive on_bounce twin_fork",
+      "gas brine lightning dig size_up duration_up",
+      "ball dig element:Acid trail on_impact gas miasma",
+      "line dig cryo range_up range_up range_up",
+      "ball cluster_nova explosive black_hole"
+    ],
+    "model": "GPT-6",
+    "provider": "OpenAI",
+    "entrant": "drill"
+  },
+  {
+    "name": "Rift Tide",
+    "near": 145,
+    "close": [
+      4,
+      5,
+      6,
+      3,
+      1,
+      7,
+      2
+    ],
+    "far": [
+      1,
+      3,
+      2,
+      5,
+      7,
+      4,
+      6
+    ],
+    "lift": 1,
+    "power": 100,
+    "spells": [
+      "line dig range_up range_up range_up range_up range_up range_up range_up range_up range_up size_up size_up explosive",
+      "ball rail_lens homing_drift explosive size_up size_up range_up",
+      "ball rail_lens explosive on_impact gas brine lightning duration_up",
+      "gas brine lightning range_up range_up",
+      "ball rail_lens black_hole volcano duration_up",
+      "liquid:Acid range_up range_up",
+      "line dig range_up"
+    ],
+    "model": "GPT-6",
+    "provider": "OpenAI",
+    "entrant": "gas"
+  },
+  {
+    "name": "Undertow",
+    "near": 125,
+    "close": [
+      5,
+      2,
+      7,
+      3,
+      1,
+      4,
+      6
+    ],
+    "far": [
+      1,
+      2,
+      4,
+      3,
+      6,
+      7,
+      5
+    ],
+    "lift": 6,
+    "power": 94,
+    "spells": [
+      "ball homing_drift explosive twin_fork size_up size_up range_up range_up black_hole duration_up",
+      "line dig range_up range_up range_up range_up range_up range_up range_up range_up range_up size_up size_up size_up lightning",
+      "ball bounce bounce bounce explosive element:Acid on_bounce twin_fork",
+      "ball explosive on_impact liquid:Lava size_up range_up",
+      "gas brine lightning range_up size_up",
+      "ball rail_lens",
+      "liquid:Acid range_up range_up range_up"
+    ],
+    "model": "GPT-6",
+    "provider": "OpenAI",
+    "entrant": "taxonomy"
+  },
+  {
+    "name": "Cinder",
+    "near": 100,
+    "close": [
+      3,
+      6,
+      2,
+      1,
+      4,
+      5,
+      7
+    ],
+    "far": [
+      1,
+      4,
+      5,
+      2,
+      7,
+      6,
+      3
+    ],
+    "lift": 3,
+    "power": 100,
+    "spells": [
+      "ball rail_lens explosive triple_cast size_up size_up homing_drift range_up range_up",
+      "ball twin_fork bounce bounce bounce explosive on_bounce twin_fork",
+      "gas miasma explosive size_up size_up range_up",
+      "ball element:Oil trail on_impact gas miasma explosive",
+      "line dig volcano duration_up range_up range_up range_up range_up range_up",
+      "brush:Stone dig size_up",
+      "ball rail_lens"
+    ],
+    "model": "GPT-6",
+    "provider": "OpenAI",
+    "entrant": "codex-a"
+  },
+  {
+    "name": "Glacier",
+    "near": 155,
+    "close": [
+      4,
+      2,
+      1,
+      5,
+      6,
+      3,
+      7
+    ],
+    "far": [
+      3,
+      1,
+      2,
+      5,
+      7,
+      6,
+      4
+    ],
+    "lift": 9,
+    "power": 100,
+    "spells": [
+      "ball rail_lens homing_drift cryo explosive range_up size_up",
+      "ball element:Water trail on_impact gas brine lightning",
+      "line dig range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up cryo",
+      "gas aether size_up black_hole duration_up",
+      "ball create_terrain:Ice size_up",
+      "brush:Ice range_up size_up",
+      "liquid:Water range_up range_up lightning"
+    ],
+    "model": "GPT-6",
+    "provider": "OpenAI",
+    "entrant": "codex-b"
+  }
+]

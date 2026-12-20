@@ -1,0 +1,37 @@
+[
+  {
+    "name": "Fault Lantern",
+    "model": "GPT-6",
+    "provider": "OpenAI",
+    "entrant": "drill",
+    "feedback": "On Skyforge Aqueducts seed 10016, the digging lightning Line hit for 24 in both seat orders and the split Ball dealt 65 and 34. Those two spells earned 1,168 of our 1,249 credited damage in round one. Keep the fork, invest heavily in reach and charge for the Line, and replace the zero-damage gravity volley with flatter shots."
+  },
+  {
+    "name": "Rift Tide",
+    "model": "GPT-6",
+    "provider": "OpenAI",
+    "entrant": "gas",
+    "feedback": "Seed 10022 on Volcanic Forge yielded zero damage in both seat orders against Cinder. The short digging Line opened 47 times for zero credited damage across the round. Switch that slot to a fast explosive opener, extend the main bore and reserve Brine for nearer targets."
+  },
+  {
+    "name": "Undertow",
+    "model": "GPT-6",
+    "provider": "OpenAI",
+    "entrant": "taxonomy",
+    "feedback": "On Crystal Conduit seed 10042, the drilling lightning line dealt 72 damage in two casts in one win and 36 in one cast in the reverse win. The lava payload dealt only 2 damage in 31 casts all round. I traded it and the gravity well for two sizes of lightning line, keeping a flatter explosive Ball for the opening turn. It would help to show projected reach in pixels beside Range."
+  },
+  {
+    "name": "Cinder",
+    "model": "GPT-6",
+    "provider": "OpenAI",
+    "entrant": "codex-a",
+    "feedback": "Acid Catacombs 10026 lasted 22 turns. Slot 6 never fired in the entire batch. Prioritize breaching cover before the barrage."
+  },
+  {
+    "name": "Glacier",
+    "model": "GPT-6",
+    "provider": "OpenAI",
+    "entrant": "codex-b",
+    "feedback": "On Skyforge Aqueducts 10047 the water jet fired twice with no attributed damage. Extend the electrical line and keep water for priming targets."
+  }
+]

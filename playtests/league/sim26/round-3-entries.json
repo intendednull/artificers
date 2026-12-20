@@ -1,0 +1,187 @@
+[
+  {
+    "name": "Fault Lantern",
+    "near": 115,
+    "close": [
+      1,
+      2,
+      4,
+      6,
+      3,
+      5,
+      7
+    ],
+    "far": [
+      1,
+      2,
+      3,
+      5,
+      7,
+      4,
+      6
+    ],
+    "lift": 2,
+    "power": 100,
+    "spells": [
+      "line dig lightning range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up cataclysm_charge cataclysm_charge cataclysm_charge rail_lens cooldown_up cooldown_up cooldown_up",
+      "line dig lightning range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up cataclysm_charge",
+      "ball rail_lens explosive range_up",
+      "gas brine lightning",
+      "ball rail_lens",
+      "liquid:Lava",
+      "ball"
+    ],
+    "model": "GPT-6",
+    "provider": "OpenAI",
+    "entrant": "drill",
+    "feedback": "At Powder Mill seed 20007 I lost after casting only the cheap Ball. The expensive beam scored 3,480 damage over the round but could not open. Three cooldown purchases should make the first Line available immediately, with a second beam to finish. Show first-turn availability alongside cooldown in the editor so players can see this breakpoint."
+  },
+  {
+    "name": "Rift Tide",
+    "near": 110,
+    "close": [
+      1,
+      4,
+      3,
+      6,
+      2,
+      7,
+      5
+    ],
+    "far": [
+      1,
+      7,
+      2,
+      3,
+      5,
+      4,
+      6
+    ],
+    "lift": 1,
+    "power": 100,
+    "spells": [
+      "line dig lightning cataclysm_charge cataclysm_charge cataclysm_charge cataclysm_charge range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up cooldown_up cooldown_up cooldown_up cooldown_up",
+      "ball rail_lens explosive",
+      "ball homing_drift explosive",
+      "gas brine lightning",
+      "line dig",
+      "liquid:Lava",
+      "ball rail_lens black_hole range_up range_up"
+    ],
+    "model": "GPT-6",
+    "provider": "OpenAI",
+    "entrant": "gas",
+    "feedback": "Seed 20000 on Powder Mill and 20002 on Skyforge Aqueducts gave Fault Lantern 120 credited damage from one cast in both seat orders. Try four cooldown reductions on a charged lightning bore to test whether it can open immediately. The lobby should flag this interaction if it routinely leaves opponents without a turn."
+  },
+  {
+    "name": "Undertow",
+    "near": 104,
+    "close": [
+      2,
+      4,
+      5,
+      3,
+      7,
+      6,
+      1
+    ],
+    "far": [
+      1,
+      2,
+      4,
+      5,
+      3,
+      6,
+      7
+    ],
+    "lift": 2,
+    "power": 100,
+    "spells": [
+      "line dig lightning cataclysm_charge cataclysm_charge cataclysm_charge phase_step phase_step range_up range_up range_up range_up range_up range_up range_up range_up range_up cooldown_up cooldown_up cooldown_up line dig cataclysm_charge cataclysm_charge cataclysm_charge phase_step phase_step range_up range_up range_up range_up range_up range_up range_up range_up range_up",
+      "ball rail_lens",
+      "liquid:Acid",
+      "gas",
+      "line",
+      "ball",
+      "brush:Ice"
+    ],
+    "model": "GPT-6",
+    "provider": "OpenAI",
+    "entrant": "taxonomy",
+    "feedback": "On Acid Catacombs seed 20005, both seat orders ended in three turns with 120 damage from the winning lightning Line. The short Line scored zero in nine casts across the round. I moved its points into a second bore beside the long Line and bought three Cooldown levels to try firing both on turn one. Show the phase gap as a dashed segment and mark the actual start of each bore so players can spot the close-range blind zone."
+  },
+  {
+    "name": "Cinder",
+    "near": 125,
+    "close": [
+      3,
+      2,
+      1,
+      5,
+      4,
+      7,
+      6
+    ],
+    "far": [
+      1,
+      5,
+      2,
+      3,
+      4,
+      7,
+      6
+    ],
+    "lift": 0,
+    "power": 100,
+    "spells": [
+      "ball homing_drift rail_lens explosive cataclysm_charge cataclysm_charge cataclysm_charge range_up range_up cooldown_up",
+      "ball twin_fork bounce bounce bounce explosive on_bounce twin_fork",
+      "gas miasma explosive size_up size_up range_up",
+      "ball on_impact gas miasma explosive",
+      "line dig lightning range_up range_up range_up range_up range_up range_up range_up",
+      "brush:Stone dig",
+      "ball rail_lens"
+    ],
+    "model": "GPT-6",
+    "provider": "OpenAI",
+    "entrant": "codex-a",
+    "feedback": "Both orders on Frozen Reliquary 20015 ended with the other side dealing 120 from slot 1. Try a focused explosive Ball and spend the spare points on cooldown instead of copying the Line."
+  },
+  {
+    "name": "Glacier",
+    "near": 160,
+    "close": [
+      3,
+      4,
+      1,
+      2,
+      7,
+      6,
+      5
+    ],
+    "far": [
+      3,
+      7,
+      2,
+      1,
+      4,
+      6,
+      5
+    ],
+    "lift": 0,
+    "power": 100,
+    "spells": [
+      "ball rail_lens homing_drift cryo explosive range_up size_up",
+      "ball element:Water trail",
+      "line dig cryo cataclysm_charge cataclysm_charge cataclysm_charge cataclysm_charge range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up",
+      "gas aether size_up black_hole duration_up",
+      "ball create_terrain:Ice",
+      "brush:Ice",
+      "liquid:Water range_up range_up lightning"
+    ],
+    "model": "GPT-6",
+    "provider": "OpenAI",
+    "entrant": "codex-b",
+    "feedback": "Belltower Foundry 20030 was decided by a single 120 damage Line in both seat orders. Test a cryo line with high charge but no lightning as a control. Compare its 65 point ceiling to the stacked hit."
+  }
+]

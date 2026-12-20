@@ -385,6 +385,7 @@ fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
     }
     if let Some(gas) = &s.gas {
         super::gas::validate_gas_field(gas)?;
+        gas.effects.validate(tables, s.w, s.h)?;
     }
 
     // 7. Artificers.
@@ -546,7 +547,8 @@ fn validate_body(
     if usize::from(b.owner) >= MAX_LIVE_ACTORS
         || (b.book != NO_SEAT && usize::from(b.book) >= s.books.len())
         || usize::from(b.slot) >= SLOTS
-        || b.stage >= 3
+        || b.stage > crate::MAX_TRIGGERS
+        || b.drill_pause > super::spell::DRILL_PAUSE
     {
         return Err(RestoreError::Malformed);
     }
@@ -643,14 +645,21 @@ fn validate_node(tables: &Tables, caps: &TableCaps, n: &Node) -> Result<(), Rest
     }
     let mat_ok = match n.mat {
         None => m.materials.is_empty(),
-        Some(mat) => tables.mat(mat).is_some() && m.materials.contains(&mat),
+        Some(mat) => {
+            tables.mat(mat).is_some()
+                && (m.materials.contains(&mat)
+                    || matches!(m.id.as_str(), "brush" | "liquid")
+                        && (n.deposit == Some(mat) || n.element == Some(mat)))
+        }
     };
     if !mat_ok {
         return Err(RestoreError::Malformed);
     }
     // Immutable delivery stats inherited verbatim from `ModuleProps::stats` (with `ShedEcho`
     // optionally shrinking `range` on `Transmute`).
-    let max_range = if n.kind == DeliveryKind::Transmute {
+    let max_range = if matches!(m.id.as_str(), "gas" | "ball" | "brush" | "line" | "liquid") {
+        1024
+    } else if n.kind == DeliveryKind::Transmute {
         m.stats.range.max(TRANSMUTE_RADIUS_CAP)
     } else {
         m.stats.range
@@ -676,12 +685,27 @@ fn validate_node(tables: &Tables, caps: &TableCaps, n: &Node) -> Result<(), Rest
         }
     }
 
-    if n.blast != m.stats.blast
+    let bomb = tables
+        .modules
+        .iter()
+        .find(|m| m.id == "lobbed_bomb")
+        .and_then(|m| m.stats.blast);
+    if (n.blast != m.stats.blast && (bomb.is_none() || n.blast != bomb))
+        || n.ball != (m.id == "ball")
+        || n.split > MAX_COPIES
+        || !(100..=1000).contains(&n.duration)
+        || !(100..=2100).contains(&n.size_pct)
+        || [n.deposit, n.element]
+            .into_iter()
+            .flatten()
+            .any(|mat| mat == crate::MatId::AIR || tables.mat(mat).is_none())
         || n.blast
             .is_some_and(|bi| usize::from(bi) >= tables.blasts.len())
         || n.wind_pct != m.stats.wind_pct
         || n.range > max_range
-        || n.width != m.stats.width
+        || (n.width != m.stats.width
+            && !((m.id == "gas" && n.width <= 160)
+                || (m.id == "liquid" && (2..=16).contains(&n.width))))
         || n.power != m.stats.power
         || n.impulse != m.stats.impulse
         || n.edge_spawn != m.stats.edge_spawn
@@ -697,7 +721,7 @@ fn validate_node(tables: &Tables, caps: &TableCaps, n: &Node) -> Result<(), Rest
         || n.bounces > max_bounces
         || n.copies == 0
         || n.copies > MAX_COPIES
-        || n.cells > max_cells
+        || (n.cells > max_cells && !(m.id == "liquid" && n.cells <= 4096))
         || n.trail_radius > 2
         || n.homing > 512
         || n.phase_step > PHASE_STEP_MAX
@@ -936,6 +960,7 @@ mod tests {
             burrowing: false,
             burrow_left: 0,
             burrow_used: false,
+            drill_pause: 0,
             ox: 100,
             oy: 100,
             dx: Q14 as i16,
@@ -1083,7 +1108,7 @@ mod tests {
                 round_trip_mutated(&tables, &duel, |s| {
                     let mut b = valid_body(&duel);
                     match case {
-                        0 => b.stage = 9,
+                        0 => b.stage = crate::MAX_TRIGGERS + 1,
                         1 => b.slot = 9,
                         2 => b.book = 5,
                         3 => b.node.copies = 0,

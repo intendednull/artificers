@@ -26,6 +26,7 @@ pub mod aim;
 pub mod bot;
 pub mod control;
 pub mod events;
+mod league;
 pub mod obs;
 pub(crate) mod terrain;
 pub mod world;
@@ -35,6 +36,7 @@ pub use aim::ShotParams;
 pub use bot::{Bot, BotKind};
 pub use control::{Controller, Rehearsal, StepReport, rehearse};
 pub use events::EventLog;
+pub use league::{LeagueStrategy, league_entries};
 pub use obs::{Detail, Observation};
 
 use sim::{Angle, MatchConfig, MatchInit, SeatId, Spellbook, TeamId};

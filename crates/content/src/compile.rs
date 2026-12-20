@@ -823,12 +823,16 @@ impl Ctx {
             use sim::tables::DeliveryKind as D;
             // A gas brush channels its own species instead of painting a selected material.
             let needs_material = match m.kind {
-                ModuleKind::Delivery(D::Brush) => !behaviours
-                    .iter()
-                    .any(|b| matches!(b, sim::tables::Behaviour::EmitGas { .. })),
+                ModuleKind::Delivery(D::Brush) => {
+                    item != "gas"
+                        && !behaviours
+                            .iter()
+                            .any(|b| matches!(b, sim::tables::Behaviour::EmitGas { .. }))
+                }
                 ModuleKind::Delivery(D::Flask | D::Transmute | D::Construct(_) | D::Paint) => true,
                 _ => false,
-            } || behaviours.contains(&sim::tables::Behaviour::Trail);
+            } || behaviours.contains(&sim::tables::Behaviour::Trail)
+                || matches!(item, "create_terrain" | "element");
             if needs_material && materials.is_empty() {
                 self.invalid(
                     F,

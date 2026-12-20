@@ -258,7 +258,7 @@ mod tests {
             Err(ResolveError::InvalidOpenSession)
         );
         start.config = cfg;
-        start.seats[0].spellbook.spells[0].0.clear();
+        start.seats[0].spellbook.spells[0].0[0].module = u8::MAX;
         let init = resolve_open_sandbox(&start, &blobs, &tables).unwrap();
         assert_eq!(init.seats[0].spellbook, tables.default_spellbook);
         assert_eq!(
