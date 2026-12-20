@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Element reactions · Artificers</title>
+<style>
+*{box-sizing:border-box} :root{--ground:#10151b;--panel:#181f27;--edge:#35404a;--muted:#a9b7be;--ink:#f0f0e8;--gold:#f5c782;--sea:#8fe6d7;--axis:145px;--unit:20px}
+body{margin:0;color:var(--ink);background:var(--ground);font:14px/1.45 system-ui,sans-serif}
+main{max-width:1610px;margin:auto;padding:0 clamp(14px,3vw,54px) 26px}
+button,input,select{font:inherit;color:inherit;border:1px solid var(--edge);border-radius:6px;background:#12181f;min-height:36px;padding:6px 11px}
+button,select,summary{cursor:pointer}button:hover,select:hover{background:#253240}button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+header,.wordmark,.badges,.controls,.legend,.pair,.line,.tabs,.facts,.hero,.links{display:flex;align-items:center;gap:10px}
+header{height:66px;justify-content:space-between;border-bottom:1px solid var(--edge)}
+.wordmark{font:600 16px Georgia,serif;letter-spacing:.13em;color:var(--gold)}
+.wordmark svg{width:34px;height:34px}
+.kicker,.tiny{font:600 11px/1.4 ui-monospace,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.wordmark .kicker{border-left:1px solid var(--edge);padding-left:14px;margin-left:4px}
+header button{display:flex;align-items:center;gap:.5rem;background:transparent;font-size:13px}
+h1,h2,h3,p{margin:0}h1{font:normal clamp(32px,3.3vw,52px)/1.1 Georgia,serif;letter-spacing:-.025em}
+.hero{align-items:end;justify-content:space-between;gap:18px;padding:24px 0 25px}
+.hero p,.muted{color:var(--muted)}.hero p{margin-top:6px}
+.facts{gap:26px}.fact{display:grid;gap:2px;white-space:nowrap}.fact strong{font:26px ui-monospace,monospace;letter-spacing:-.045em}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(302px,23%);gap:18px;align-items:start}
+.sheet,aside{border:1px solid var(--edge);background:var(--panel);border-radius:10px;min-width:0;overflow:hidden}
+.controls{padding:14px;flex-wrap:wrap;border-bottom:1px solid var(--edge)}
+.search{flex:1 1 150px;min-width:100px;position:relative}
+input{width:100%;padding-left:34px}.search svg{position:absolute;left:10px;top:10px;color:var(--muted);pointer-events:none}
+.tabs{gap:0;margin-left:auto}.tabs button{font-weight:550;color:var(--muted)}.tabs button:first-child{border-radius:6px 0 0 6px}.tabs button+button{border-left:0;border-radius:0 6px 6px 0}
+button[aria-pressed=true]{color:#10211d;background:var(--sea);border-color:var(--sea)}
+.legend{gap:3px 7px;flex-wrap:wrap;padding:9px 13px 10px}
+.legend button,.chips span{display:inline-flex;align-items:center;gap:6px;padding:4px 5px;background:transparent;border:1px solid transparent;min-height:28px;color:var(--ink);font-size:12px}
+.legend button:hover{border-color:var(--edge)}.legend button[aria-pressed=true]{border-color:var(--mark);background:#25303b}
+.legend b,.chips b{font:700 11px/16px ui-monospace,monospace;background:var(--mark);color:#10151b;border-radius:3px;width:16px;text-align:center;display:inline-block}
+.legend .inert b{background:#252f39;color:var(--muted);border:1px solid #3f4952;line-height:14px}
+.scroller{max-height:clamp(370px,calc(100vh - 331px),1060px);scroll-padding:137px 0 0 var(--axis);overflow:auto;border-block:1px solid var(--edge);background:#10161e;scrollbar-color:#4d606e #10161e}
+table{width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0;font-size:12px}
+th{font-weight:450;color:#c8d2d7;background:#1b242e;position:sticky;z-index:1;line-height:1.15}
+thead th{top:0;height:132px;text-align:left;vertical-align:bottom;z-index:2;overflow:hidden}
+thead .col{writing-mode:vertical-rl;transform:rotate(180deg);display:flex;align-items:center;gap:5px;margin:auto;padding:7px 0;max-height:130px;white-space:nowrap}
+tbody th{left:0;text-align:left;border-bottom:1px solid #26313c;padding:0 9px;z-index:2}
+.corner{left:0;z-index:3;width:var(--axis);padding:13px 12px;background:#1b242e;border-right:1px solid var(--edge)}
+.corner span{display:block}.corner strong{font:normal 18px Georgia,serif;color:var(--gold);display:block;margin-top:12px}
+.row,.matname{display:flex;align-items:center;gap:7px;white-space:nowrap}
+i.dot{display:inline-block;flex:none;width:8px;height:8px;background:var(--pigment);border-radius:2px;box-shadow:0 0 0 1px #ffffff20 inset}
+i.cloud{border-radius:100%;background:transparent;border:2px solid var(--pigment)}
+th.here{background:#354456;color:white}td{padding:0;position:relative}
+td button{display:block;min-height:0;height:var(--unit);width:100%;padding:0;border-radius:0;border:1px solid #10161e;background:#222d38;font:700 11px ui-monospace,monospace;color:#465564;cursor:crosshair}
+td button.live{background:var(--mark);color:#10151b;border-radius:3px}
+td button.dual{background:linear-gradient(135deg,var(--mark) 70%,var(--other) 70%)}
+td button.dim{opacity:.24}td button.cross{box-shadow:0 0 0 1px #c9dbef77 inset}
+td button.selected,td button:hover,td button:focus-visible{outline:2px solid white;outline-offset:-2px;opacity:1;position:relative;z-index:1}
+td.bound,th.bound{border-left:2px solid #637583}tr.bound>*{border-top:2px solid #637583}
+.table-note{display:flex;justify-content:space-between;gap:10px;padding:11px 15px;color:var(--muted);font-size:12px}
+.table-note strong{color:var(--sea);font-weight:500}
+#list{max-height:clamp(370px,calc(100vh - 331px),1060px);overflow:auto}
+#list button{display:grid;grid-template-columns:minmax(100px,1fr) 18px minmax(100px,1fr) minmax(112px,1fr) 62px;gap:7px;align-items:center;border:0;border-bottom:1px solid var(--edge);border-radius:0;text-align:left;min-width:500px;width:100%;padding:10px 16px}
+#list button.chosen{background:#2c3b45;box-shadow:3px 0 var(--gold) inset}
+#list .rate{text-align:right;color:var(--muted);font-size:12px}
+.empty{padding:32px;color:var(--muted)}
+aside{padding:18px 19px;position:sticky;top:10px}
+aside h2{color:var(--gold)}.line{justify-content:space-between}
+.pair{margin-top:16px;display:grid;grid-template-columns:1fr auto 1fr;gap:5px}
+.pair label{min-width:0}.pair label>span{display:block;margin-bottom:5px}
+.pair select{width:100%;font-size:13px;padding:4px 2px}.pair button{padding:5px 7px;align-self:end;color:var(--sea);font-size:18px;height:36px;line-height:1}
+#detail{min-height:150px;border-block:1px solid var(--edge);margin:16px 0;padding:14px 0}
+#detail h3{font:normal 25px/1.15 Georgia,serif;margin:8px 0 10px}
+#detail p{color:#d4dddf;font-size:14px}.chips{display:flex;gap:4px;flex-wrap:wrap}
+.chips span{padding:2px 5px 2px 0;color:var(--mark);font-weight:600;font-size:13px;min-height:18px}
+.badge{padding:2px 7px;font:12px/1.4 ui-monospace,monospace;border-radius:4px;background:#263641;color:var(--sea)}
+.card{margin:12px 0 17px}.card h3{font-size:15px;margin-bottom:4px}.card p,.card small{font-size:12px;color:var(--muted)}
+.card small{display:block;margin:5px 0 7px}.links{gap:4px;flex-wrap:wrap;margin-top:6px}
+.links button{min-height:28px;font-size:12px;padding:3px 7px;color:#cddbe4}
+.links button.current{background:#30404d;border-color:#5a707e;color:#fff}
+aside a{color:var(--sea);font-size:13px}aside details{border-top:1px solid var(--edge);padding-top:12px;font-size:13px;color:#d6e1e3}
+summary{color:var(--gold)}aside details p{margin-top:9px}
+.examples{margin-top:15px;display:flex;flex-wrap:wrap;gap:7px;align-items:center}
+.examples button{color:#d4dfe0;min-height:32px;font-size:12px}.examples .tiny{margin-right:6px}
+footer{color:var(--muted);font-size:12px;margin-top:22px;display:flex;justify-content:space-between;line-height:1.7;gap:14px;flex-wrap:wrap}
+footer code{color:#a6bccb} [hidden]{display:none!important}
+@media(max-width:1120px){.facts{gap:15px}.fact strong{font-size:22px}.hero p{max-width:520px}.controls{padding:10px;gap:6px}.layout{gap:10px}aside{padding:13px}.kicker{font-size:10px}}
+@media(max-width:870px){.layout{grid-template-columns:minmax(0,1fr)}aside{position:static;order:-1;display:grid;grid-template-columns:1fr 1fr;gap:10px 18px}.pair{margin:0}.line:first-child{grid-column:1/-1}#detail{grid-column:2;grid-row:2/4;margin:0;padding:0 0 0 14px;border:0;border-left:1px solid var(--edge);min-height:0}aside details,.card{margin:0;grid-column:1/-1}.card{grid-column:1}.hero{padding:18px 0}.hero p,.wordmark .kicker{display:none}.scroller{max-height:62vh}.table-note{flex-wrap:wrap}.legend button{min-height:32px}}
+@media(max-width:560px){main{padding:0 10px 20px}header{height:53px}.wordmark{font-size:14px}.facts{display:none}aside{display:block}.pair{margin-top:10px}.card{margin-bottom:12px}#detail{border:0;margin:13px 0;padding:0}#detail h3{font-size:21px}.search{flex-basis:100%}.hero{padding:12px 0}button,input,select,.pair button{min-height:42px}.table-note span:last-child{display:none}.scroller{max-height:64vh}.legend{gap:4px}.controls select{max-width:45%}.tiny{font-size:10px}}
+#toggleFamily{display:none}
+@media(max-width:870px) {
+ #toggleFamily{display:inline-flex;align-items:center;justify-content:space-between;grid-column:1;color:var(--sea);min-height:32px;background:transparent}
+ #family{display:none}aside.expanded #family{display:block;grid-column:1/-1}
+ aside{z-index:4}aside .card{margin:8px 0}aside details{padding-top:8px}
+ footer code{overflow-wrap:anywhere;min-width:0}
+}
+@media(max-width:560px) and (min-height:620px) {
+ aside:not(.expanded):not(:has(details[open])){position:sticky;top:3px;box-shadow:0 6px 15px #0005}
+ aside:not(.expanded) details:not([open]){display:inline-block;margin-left:12px;border:0}
+ #toggleFamily{font-size:12px;padding:3px 9px}
+ .hero{padding-block:10px}
+ #detail{margin-block:9px}#detail h3{margin-block:4px}
+ .scroller,#list{max-height:calc(100dvh - 308px)}
+}
+@media(min-width:561px) and (max-height:480px) {
+ main{padding-inline:10px}header{height:42px}.wordmark svg{width:24px;height:24px}
+ .hero{padding:9px 0}.hero h1{font-size:26px}.hero p{display:none}.fact{display:flex;align-items:baseline;gap:6px}.fact strong{font-size:16px}
+ .layout{grid-template-columns:minmax(0,1fr) 268px;gap:7px}
+ aside{display:block;order:initial;position:sticky;top:5px;max-height:calc(100dvh - 10px);overflow:auto;padding:11px}
+ aside .pair{margin-top:9px}#detail{margin:9px 0;padding:0;border:none}#detail h3{font-size:19px}
+ aside details{margin-top:8px}
+ .controls{padding:6px;gap:5px}.search{flex-basis:92px}.controls button,.controls select{font-size:12px;padding:4px 7px}.legend{padding:4px 6px;gap:0 3px}
+ .legend button{padding:1px 4px;min-height:24px}.scroller,#list{max-height:85vh}
+}
+</style>
+<main>
+ <header>
+  <div class="wordmark">
+   <svg viewBox="0 0 36 36" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M18 2 32 10v16l-14 8-14-8V10zM4 10l14 8 14-8M18 34V18M10 23l8-14 8 14Z"/><path d="M18 26l-5-8 5-4 5 4z" fill="#8fe6d7" stroke="none"/></svg>
+   ARTIFICERS <span class="kicker">Spellcraft reference</span>
+  </div>
+  <button id="download"><svg width="15" height="15" viewBox="0 0 16 16" stroke="currentColor" fill="none" stroke-width="1.5" aria-hidden="true"><path d="M8 1v9m-4-4 4 4 4-4M2 10v4h12v-4"/></svg>Save data</button>
+ </header>
+ <section class="hero">
+  <div><h1>Element reactions</h1><p>Follow a row to its neighbor. Select a square to see what changes.</p></div>
+  <div id="facts" class="facts"></div>
+ </section>
+ <div class="layout">
+  <div>
+   <section class="sheet" aria-label="All ordered contacts">
+    <div class="controls">
+     <label class="search"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="6.5" cy="6.5" r="5"/><path d="m10 10 4 4"/></svg><input id="search" type="search" placeholder="Find a form or family" aria-label="Filter source rows by form or family"></label>
+     <select id="phase" aria-label="Source phase"><option value="">All phases</option></select>
+     <button id="clear">Reset</button>
+     <div class="tabs"><button id="gridBtn" aria-pressed="true">Matrix</button><button id="listBtn" aria-pressed="false">List</button></div>
+    </div>
+    <div class="legend" id="legend" aria-label="Filter by reaction verb"></div>
+    <div class="scroller" id="scroll"><table aria-label="Ordered form pairs" id="matrix"></table><div class="empty" id="empty" hidden>No matching forms. Try a different family or phase.</div></div>
+    <div id="list" hidden></div>
+    <div class="table-note"><strong id="results"></strong><span>Filled squares are cells. Open circles are flowing vapors.</span></div>
+   </section>
+   <div class="examples" id="examples"><span class="tiny">Try a pair</span></div>
+  </div>
+  <aside>
+   <div class="line"><h2 class="tiny">Contact inspector</h2><span id="badge" class="badge"></span></div>
+   <div class="pair">
+    <label><span class="tiny">Source</span><select id="source"></select></label>
+    <button id="swap" aria-label="Reverse contact direction" title="Reverse contact direction">⇄</button>
+    <label><span class="tiny">Neighbor</span><select id="neighbor"></select></label>
+   </div>
+   <div id="detail" aria-live="polite"></div>
+   <button id="toggleFamily" aria-expanded="false" aria-controls="family">Related forms ＋</button>
+   <div id="family"></div>
+   <details><summary>How to read this map</summary>
+    <p>Rows sample columns. The reverse direction can have a different rate or outcome. Percentages are chances per sampled contact. Two letters in the inspector mean both effects belong to that rule.</p>
+    <p>Cell rules come from the compiled table. Vapor entries describe the existing fluid solver. They depend on density, nearby cells and a per-tick work limit. A family link shows a related form. Check its contact rule to see which exchanges actually occur.</p>
+    <p>Inert means no specific pair rule. Movement, gravity, stains, settling residue, and effects from a spell or explosion can still matter.</p>
+    <p>Burning and charged pixels can stand in for Fire and Electricity. The reaction can clear a flag while preserving the underlying material. A charge cannot seed another conduction flood.</p>
+    <p>Use arrow keys to move through the matrix. Home and End move to the first and last neighbor. Choose a verb to highlight its contacts, or switch to List to browse matches.</p>
+   </details>
+  </aside>
+ </div>
+ <footer><span id="proof"></span><code>cargo run -p harness --example reaction_map -- --check</code></footer>
+</main>
+<script type="application/json" id="model">{"cell_pairs":63,"content_hash":"9da7cd404412b151","forms":[{"color":"#8D9DB3","family":"Air","id":"Air","phase":"Gas","properties":[]},{"color":"#181422","family":"Bedrock","id":"Bedrock","phase":"Solid","properties":["Anchor"]},{"color":"#3B3F50","family":"Lava","id":"Stone","phase":"Solid","properties":["Corrodible"]},{"color":"#4A372B","family":"Dirt","id":"Dirt","phase":"Solid","properties":["Corrodible","Soft"]},{"color":"#634028","family":"Wood","id":"Wood","phase":"Solid","properties":["Flammable","Corrodible","Soft"]},{"color":"#5A5E63","family":"Metal","id":"Metal","phase":"Solid","properties":["Conductive","Corrodible"]},{"color":"#8CC2DC","family":"Water","hotter":"Water","id":"Ice","phase":"Solid","properties":["Slippery","Meltable","Corrodible","Cold"]},{"color":"#BA8CE0","family":"Sand","id":"Crystal","phase":"Solid","properties":[]},{"color":"#369188","family":"BouncyShroom","id":"BouncyShroom","phase":"Solid","properties":["Bouncy","Flammable"]},{"color":"#9E865F","family":"Sand","hotter":"Crystal","id":"Sand","phase":"Powder","properties":["Soft"]},{"color":"#2A2830","family":"Gunpowder","id":"Gunpowder","phase":"Powder","properties":["Explosive"]},{"color":"#F06418","cooler":"Ash","family":"Fire","id":"Ember","phase":"Powder","properties":["Igniter","Hazard","Hot"]},{"color":"#CFDCEB","family":"Water","hotter":"Water","id":"Snow","phase":"Powder","properties":["Meltable","Soft","Cold","Douses"]},{"color":"#C9B022","family":"Brimstone","id":"Brimstone","phase":"Powder","properties":["Flammable"]},{"color":"#5D616E","family":"Fire","id":"Ash","phase":"Powder","properties":[]},{"color":"#285D8A","cooler":"Ice","family":"Water","hotter":"Steam","id":"Water","phase":"Liquid","properties":["Conductive","Douses"]},{"color":"#2A1F3D","family":"Oil","id":"Oil","phase":"Liquid","properties":["Flammable","Slippery"]},{"color":"#6CE026","family":"Acid","id":"Acid","phase":"Liquid","properties":["Corrosive","Hazard"]},{"color":"#E84C14","cooler":"Stone","family":"Lava","id":"Lava","phase":"Liquid","properties":["Igniter","Hazard","Hot"]},{"color":"#649E3C","family":"Slime","id":"Slime","phase":"Liquid","properties":[]},{"color":"#46E0D8","family":"ArcaneFlux","id":"ArcaneFlux","phase":"Liquid","properties":[]},{"color":"#C93898","family":"HexOoze","id":"HexOoze","phase":"Liquid","properties":[]},{"color":"#2E3240","family":"Fire","id":"Smoke","phase":"Gas","properties":[]},{"color":"#B8C7DB","cooler":"Water","family":"Water","feeds":"Vapor_Water","id":"Steam","phase":"Gas","properties":[]},{"color":"#43943E","family":"Brimstone","feeds":"Vapor_Oil","id":"ToxicGas","phase":"Gas","properties":["Hazard","Flammable"]},{"color":"#7A5C32","family":"Oil","feeds":"Vapor_Oil","id":"OilVapor","phase":"Gas","properties":["Hazard","Flammable"]},{"color":"#FF771A","family":"Fire","id":"Fire","phase":"Energy","properties":["Igniter","Hazard","Hot"]},{"color":"#99F0FF","family":"Electricity","id":"Electricity","phase":"Energy","properties":["Hazard","Electric"]},{"channel":"Neutral","color":"#EEF3FF","element":null,"family":"Air","id":"Vapor_Neutral","label":"Uninfused gas","note":"White vapor carries surface modifiers. It has no direct hit, cannot burn and does not scald.","phase":"Vapor","properties":["Inert"]},{"channel":"Steam","color":"#F5DAB8","element":"Water","family":"Water","id":"Vapor_Water","label":"Steam","note":"Dense steam pushes and scalds. A cold spell can turn it to snow. Ice on the map condenses it to water.","phase":"Vapor","products":["Steam"],"properties":["Scalding","Rising"]},{"channel":"Neutral","color":"#8BEAFF","element":"Ice","family":"Water","id":"Vapor_Ice","label":"Ice mist","note":"The front of the stream freezes nearby liquids. Its drifting vapor does not repeat the freeze.","phase":"Vapor","properties":["Cold"]},{"channel":"Neutral","color":"#D4CDFF","element":"Snow","family":"Water","id":"Vapor_Snow","label":"Snow mist","note":"Cold pulses at the advancing tip. Snowflakes settle along exposed surfaces.","phase":"Vapor","properties":["Cold"],"settles":"Snow"},{"channel":"Fuel","color":"#F8A72E","element":"Oil","family":"Oil","id":"Vapor_Oil","label":"Oil vapor","note":"Combustible vapor. A spark or an explosion can ignite it. Newly produced oil vapor and toxic gas feed this channel.","phase":"Vapor","products":["OilVapor","ToxicGas"],"properties":["Flammable"]},{"channel":"Heavy","color":"#A0E648","element":"Acid","family":"Acid","id":"Vapor_Acid","label":"Acid mist","note":"Attacks exposed corrodible surfaces. A lightning discharge can travel through the cloud.","phase":"Vapor","properties":["Corrosive","Conductive"]},{"channel":"Flame","color":"#FF5F3D","element":"Lava","family":"Lava","id":"Vapor_Lava","label":"Lava vapor","note":"Burning vapor sheds embers and can ignite nearby fuel.","phase":"Vapor","properties":["Hot","Igniter"],"settles":"Ember"},{"channel":"Flame","color":"#FF9A51","element":"Fire","family":"Fire","id":"Vapor_Fire","label":"Burning vapor","note":"Burns players and spreads into neighboring fuel. There is no separate secondary blast unless the world produces one.","phase":"Vapor","properties":["Hot","Igniter"]},{"channel":"Heavy","color":"#929AFF","element":"Electricity","family":"Electricity","id":"Vapor_Electricity","label":"Charged mist","note":"The end of the stream sends a discharge through connected mist. Passive contact alone does not charge water.","phase":"Vapor","properties":["Conductive"]},{"channel":"Buoyant","color":"#56B9FF","element":"ArcaneFlux","family":"ArcaneFlux","id":"Vapor_ArcaneFlux","label":"Aether","note":"Lifts players and projectiles. Sparks and explosions can ignite it. A cold spell can seed snow.","phase":"Vapor","properties":["Buoyant","Flammable"]},{"channel":"Heavy","color":"#26DCB1","element":"Slime","family":"Slime","id":"Vapor_Slime","label":"Slime fog","note":"Sinks, wets and chokes. Leaves a thin film. A discharge can travel through the fog.","phase":"Vapor","properties":["Conductive","Clinging"],"settles":"Slime"},{"channel":"Heavy","color":"#EE62C8","element":"HexOoze","family":"HexOoze","id":"Vapor_HexOoze","label":"Hex Ooze fog","note":"Sinks, wets and chokes. Leaves a thin film of Hex Ooze. A discharge can travel through it.","phase":"Vapor","properties":["Conductive","Clinging"],"settles":"HexOoze"},{"channel":"Fuel","color":"#D09068","element":"Gunpowder","family":"Gunpowder","id":"Vapor_Gunpowder","label":"Gunpowder dust","note":"Airborne dust burns as fuel. Once it settles, ordinary gunpowder can detonate.","phase":"Vapor","properties":["Flammable"],"settles":"Gunpowder"},{"channel":"Fuel","color":"#F3DF59","element":"Brimstone","family":"Brimstone","id":"Vapor_Brimstone","label":"Brimstone fumes","note":"Flashes on ignition. Brimstone grains settle out of the cloud.","phase":"Vapor","properties":["Flammable"],"settles":"Brimstone"}],"rules":[{"a":"Wood","b":"Ember","rate":12,"summary":"Wood catches fire.","verbs":["Ignite"]},{"a":"Wood","b":"Lava","rate":12,"summary":"Wood catches fire.","verbs":["Ignite"]},{"a":"Wood","b":"Fire","rate":12,"summary":"Wood catches fire.","verbs":["Ignite"]},{"a":"Metal","b":"Electricity","rate":100,"summary":"Electricity spreads through connected conductors.","verbs":["Conduct"]},{"a":"Ice","b":"Ember","rate":4,"summary":"Ice becomes Water.","verbs":["Heat"]},{"a":"Ice","b":"Lava","rate":30,"summary":"Ice becomes Water.","verbs":["Heat"]},{"a":"Ice","b":"Fire","rate":8,"summary":"Ice becomes Water.","verbs":["Heat"]},{"a":"BouncyShroom","b":"Ember","rate":2,"summary":"BouncyShroom catches fire.","verbs":["Ignite"]},{"a":"BouncyShroom","b":"Lava","rate":2,"summary":"BouncyShroom catches fire.","verbs":["Ignite"]},{"a":"BouncyShroom","b":"Fire","rate":2,"summary":"BouncyShroom catches fire.","verbs":["Ignite"]},{"a":"Sand","b":"Lava","rate":2,"summary":"Sand becomes Crystal.","verbs":["Heat"]},{"a":"Gunpowder","b":"Ember","rate":100,"summary":"Gunpowder becomes Air. Gunpowder explodes.","verbs":["Detonate"]},{"a":"Gunpowder","b":"Lava","rate":100,"summary":"Gunpowder becomes Air. Gunpowder explodes.","verbs":["Detonate"]},{"a":"Gunpowder","b":"Fire","rate":100,"summary":"Gunpowder becomes Air. Gunpowder explodes.","verbs":["Detonate"]},{"a":"Gunpowder","b":"Electricity","rate":100,"summary":"Gunpowder becomes Air. Gunpowder explodes.","verbs":["Detonate"]},{"a":"Ember","b":"Wood","rate":38,"summary":"Wood catches fire.","verbs":["Ignite"]},{"a":"Ember","b":"Gunpowder","rate":100,"summary":"Gunpowder becomes Air. Gunpowder explodes.","verbs":["Detonate"]},{"a":"Ember","b":"Brimstone","rate":70,"summary":"Brimstone catches fire.","verbs":["Ignite"]},{"a":"Ember","b":"Water","rate":50,"summary":"Ember becomes Ash.","verbs":["Douse","Chill"]},{"a":"Ember","b":"Oil","rate":80,"summary":"Oil catches fire.","verbs":["Ignite"]},{"a":"Snow","b":"Ember","rate":10,"summary":"Snow becomes Water.","verbs":["Heat"]},{"a":"Snow","b":"Lava","rate":50,"summary":"Snow becomes Water.","verbs":["Heat"]},{"a":"Brimstone","b":"Ember","rate":45,"summary":"Brimstone catches fire.","verbs":["Ignite"]},{"a":"Brimstone","b":"Water","rate":18,"signature":"Brimstone hiss","summary":"50% chance of Steam above. 35% chance of ToxicGas above.","verbs":["Signature"]},{"a":"Brimstone","b":"Lava","rate":45,"summary":"Brimstone catches fire.","verbs":["Ignite"]},{"a":"Brimstone","b":"Fire","rate":45,"summary":"Brimstone catches fire.","verbs":["Ignite"]},{"a":"Water","b":"Lava","rate":50,"summary":"Water becomes Steam. Lava becomes Stone.","verbs":["Heat","Chill"]},{"a":"Water","b":"Fire","rate":50,"summary":"Fire becomes Air. 30% chance of Steam adjacent.","verbs":["Douse"]},{"a":"Water","b":"Electricity","rate":100,"summary":"Electricity spreads through connected conductors.","verbs":["Conduct"]},{"a":"Oil","b":"Ember","rate":45,"summary":"Oil catches fire.","verbs":["Ignite"]},{"a":"Oil","b":"Lava","rate":45,"summary":"Oil catches fire.","verbs":["Ignite"]},{"a":"Oil","b":"Fire","rate":45,"summary":"Oil catches fire.","verbs":["Ignite"]},{"a":"Acid","b":"Stone","rate":4,"summary":"Acid spends one corrosion charge. Stone becomes Air.","verbs":["Corrode"]},{"a":"Acid","b":"Dirt","rate":14,"summary":"Acid spends one corrosion charge. Dirt becomes Air.","verbs":["Corrode"]},{"a":"Acid","b":"Wood","rate":14,"summary":"Acid spends one corrosion charge. Wood becomes Air. 20% chance of Smoke above.","verbs":["Corrode"]},{"a":"Acid","b":"Metal","rate":30,"summary":"Acid spends one corrosion charge. Metal becomes ToxicGas.","verbs":["Corrode"]},{"a":"Acid","b":"Ice","rate":10,"summary":"Acid spends one corrosion charge. Ice becomes Water.","verbs":["Corrode"]},{"a":"Lava","b":"Wood","rate":35,"summary":"Wood catches fire.","verbs":["Ignite"]},{"a":"Lava","b":"Gunpowder","rate":100,"summary":"Gunpowder becomes Air. Gunpowder explodes.","verbs":["Detonate"]},{"a":"Lava","b":"Brimstone","rate":80,"summary":"Brimstone catches fire.","verbs":["Ignite"]},{"a":"Lava","b":"Water","rate":50,"summary":"Lava becomes Stone. Water becomes Steam.","verbs":["Heat","Chill"]},{"a":"Lava","b":"Oil","rate":100,"summary":"Oil catches fire.","verbs":["Ignite"]},{"a":"Slime","b":"ArcaneFlux","rate":100,"signature":"Slime burst","summary":"Slime becomes Air. Slime explodes.","verbs":["Signature"]},{"a":"Slime","b":"Electricity","rate":100,"signature":"Slime burst","summary":"Slime becomes Air. Slime explodes.","verbs":["Signature"]},{"a":"Steam","b":"Ice","rate":10,"summary":"Steam becomes Water.","verbs":["Chill"]},{"a":"ToxicGas","b":"Ember","rate":100,"summary":"Fuel vapor flashes.","verbs":["Ignite"]},{"a":"ToxicGas","b":"Lava","rate":100,"summary":"Fuel vapor flashes.","verbs":["Ignite"]},{"a":"ToxicGas","b":"Fire","rate":100,"summary":"Fuel vapor flashes.","verbs":["Ignite"]},{"a":"ToxicGas","b":"Electricity","rate":100,"summary":"Fuel vapor flashes.","verbs":["Ignite"]},{"a":"OilVapor","b":"Ember","rate":100,"summary":"Fuel vapor flashes.","verbs":["Ignite"]},{"a":"OilVapor","b":"Lava","rate":100,"summary":"Fuel vapor flashes.","verbs":["Ignite"]},{"a":"OilVapor","b":"Fire","rate":100,"summary":"Fuel vapor flashes.","verbs":["Ignite"]},{"a":"OilVapor","b":"Electricity","rate":100,"summary":"Fuel vapor flashes.","verbs":["Ignite"]},{"a":"Fire","b":"Wood","rate":65,"summary":"Wood catches fire.","verbs":["Ignite"]},{"a":"Fire","b":"BouncyShroom","rate":8,"summary":"BouncyShroom catches fire.","verbs":["Ignite"]},{"a":"Fire","b":"Gunpowder","rate":100,"summary":"Gunpowder becomes Air. Gunpowder explodes.","verbs":["Detonate"]},{"a":"Fire","b":"Snow","rate":50,"summary":"Fire becomes Air. Snow becomes Water.","verbs":["Douse","Heat"]},{"a":"Fire","b":"Brimstone","rate":90,"summary":"Brimstone catches fire.","verbs":["Ignite"]},{"a":"Fire","b":"Water","rate":50,"summary":"Fire becomes Steam.","verbs":["Douse"]},{"a":"Fire","b":"Oil","rate":100,"summary":"Oil catches fire.","verbs":["Ignite"]},{"a":"Electricity","b":"Metal","rate":100,"summary":"Electricity spreads through connected conductors.","verbs":["Conduct"]},{"a":"Electricity","b":"Gunpowder","rate":100,"summary":"Gunpowder becomes Air. Gunpowder explodes.","verbs":["Detonate"]},{"a":"Electricity","b":"Water","rate":100,"summary":"Electricity spreads through connected conductors.","verbs":["Conduct"]},{"a":"Vapor_Water","b":"Ice","field":true,"summary":"Every four ticks, 400 units of steam can condense into one pixel of Water in open space beside Ice. At most 32 sites are checked.","verbs":["Chill"]},{"a":"Vapor_Oil","b":"Lava","field":true,"summary":"A hot sample ignites fuel above density 80. Burning cells also supply heat.","verbs":["Ignite"]},{"a":"Vapor_Oil","b":"Fire","field":true,"summary":"A hot sample ignites fuel above density 80. Burning cells also supply heat.","verbs":["Ignite"]},{"a":"Vapor_Acid","b":"Stone","field":true,"summary":"Dense mist erodes the exposed surface. Only the first reachable cell is sampled, up to hardness 130.","verbs":["Corrode"]},{"a":"Vapor_Acid","b":"Dirt","field":true,"summary":"Dense mist erodes the exposed surface. Only the first reachable cell is sampled, up to hardness 130.","verbs":["Corrode"]},{"a":"Vapor_Acid","b":"Wood","field":true,"summary":"Dense mist erodes the exposed surface. Only the first reachable cell is sampled, up to hardness 130.","verbs":["Corrode"]},{"a":"Vapor_Acid","b":"Ice","field":true,"summary":"Dense mist erodes the exposed surface. Only the first reachable cell is sampled, up to hardness 130.","verbs":["Corrode"]},{"a":"Vapor_Acid","b":"Lava","field":true,"summary":"A hot sample boils heavy mist above density 200 into steam.","verbs":["Heat"]},{"a":"Vapor_Acid","b":"Fire","field":true,"summary":"A hot sample boils heavy mist above density 200 into steam.","verbs":["Heat"]},{"a":"Vapor_Lava","b":"Wood","field":true,"summary":"A flame above density 1,100 can turn a sampled fuel pixel into Fire. This contact does not directly enqueue a blast.","verbs":["Ignite"]},{"a":"Vapor_Lava","b":"BouncyShroom","field":true,"summary":"A flame above density 1,100 can turn a sampled fuel pixel into Fire. This contact does not directly enqueue a blast.","verbs":["Ignite"]},{"a":"Vapor_Lava","b":"Gunpowder","field":true,"summary":"A flame above density 1,100 can turn a sampled fuel pixel into Fire. This contact does not directly enqueue a blast.","verbs":["Ignite"]},{"a":"Vapor_Lava","b":"Brimstone","field":true,"summary":"A flame above density 1,100 can turn a sampled fuel pixel into Fire. This contact does not directly enqueue a blast.","verbs":["Ignite"]},{"a":"Vapor_Lava","b":"Oil","field":true,"summary":"A flame above density 1,100 can turn a sampled fuel pixel into Fire. This contact does not directly enqueue a blast.","verbs":["Ignite"]},{"a":"Vapor_Lava","b":"Vapor_Oil","field":true,"summary":"Flame above density 220 spreads to neighboring fuel above 80 and pushes outward.","verbs":["Ignite"]},{"a":"Vapor_Lava","b":"Vapor_Acid","field":true,"summary":"Flame above density 220 boils neighboring heavy mist above 200 into steam. Fuel and aether take priority.","verbs":["Heat"]},{"a":"Vapor_Lava","b":"Vapor_Electricity","field":true,"summary":"Flame above density 220 boils neighboring heavy mist above 200 into steam. Fuel and aether take priority.","verbs":["Heat"]},{"a":"Vapor_Lava","b":"Vapor_ArcaneFlux","field":true,"summary":"Flame above density 220 sets neighboring aether above 140 alight if no fuel takes priority.","verbs":["Ignite"]},{"a":"Vapor_Lava","b":"Vapor_Slime","field":true,"summary":"Flame above density 220 boils neighboring heavy mist above 200 into steam. Fuel and aether take priority.","verbs":["Heat"]},{"a":"Vapor_Lava","b":"Vapor_HexOoze","field":true,"summary":"Flame above density 220 boils neighboring heavy mist above 200 into steam. Fuel and aether take priority.","verbs":["Heat"]},{"a":"Vapor_Lava","b":"Vapor_Gunpowder","field":true,"summary":"Flame above density 220 spreads to neighboring fuel above 80 and pushes outward.","verbs":["Ignite"]},{"a":"Vapor_Lava","b":"Vapor_Brimstone","field":true,"summary":"Flame above density 220 spreads to neighboring fuel above 80 and pushes outward.","verbs":["Ignite"]},{"a":"Vapor_Fire","b":"Wood","field":true,"summary":"A flame above density 1,100 can turn a sampled fuel pixel into Fire. This contact does not directly enqueue a blast.","verbs":["Ignite"]},{"a":"Vapor_Fire","b":"BouncyShroom","field":true,"summary":"A flame above density 1,100 can turn a sampled fuel pixel into Fire. This contact does not directly enqueue a blast.","verbs":["Ignite"]},{"a":"Vapor_Fire","b":"Gunpowder","field":true,"summary":"A flame above density 1,100 can turn a sampled fuel pixel into Fire. This contact does not directly enqueue a blast.","verbs":["Ignite"]},{"a":"Vapor_Fire","b":"Brimstone","field":true,"summary":"A flame above density 1,100 can turn a sampled fuel pixel into Fire. This contact does not directly enqueue a blast.","verbs":["Ignite"]},{"a":"Vapor_Fire","b":"Oil","field":true,"summary":"A flame above density 1,100 can turn a sampled fuel pixel into Fire. This contact does not directly enqueue a blast.","verbs":["Ignite"]},{"a":"Vapor_Fire","b":"Vapor_Oil","field":true,"summary":"Flame above density 220 spreads to neighboring fuel above 80 and pushes outward.","verbs":["Ignite"]},{"a":"Vapor_Fire","b":"Vapor_Acid","field":true,"summary":"Flame above density 220 boils neighboring heavy mist above 200 into steam. Fuel and aether take priority.","verbs":["Heat"]},{"a":"Vapor_Fire","b":"Vapor_Electricity","field":true,"summary":"Flame above density 220 boils neighboring heavy mist above 200 into steam. Fuel and aether take priority.","verbs":["Heat"]},{"a":"Vapor_Fire","b":"Vapor_ArcaneFlux","field":true,"summary":"Flame above density 220 sets neighboring aether above 140 alight if no fuel takes priority.","verbs":["Ignite"]},{"a":"Vapor_Fire","b":"Vapor_Slime","field":true,"summary":"Flame above density 220 boils neighboring heavy mist above 200 into steam. Fuel and aether take priority.","verbs":["Heat"]},{"a":"Vapor_Fire","b":"Vapor_HexOoze","field":true,"summary":"Flame above density 220 boils neighboring heavy mist above 200 into steam. Fuel and aether take priority.","verbs":["Heat"]},{"a":"Vapor_Fire","b":"Vapor_Gunpowder","field":true,"summary":"Flame above density 220 spreads to neighboring fuel above 80 and pushes outward.","verbs":["Ignite"]},{"a":"Vapor_Fire","b":"Vapor_Brimstone","field":true,"summary":"Flame above density 220 spreads to neighboring fuel above 80 and pushes outward.","verbs":["Ignite"]},{"a":"Vapor_Electricity","b":"Lava","field":true,"summary":"A hot sample boils heavy mist above density 200 into steam.","verbs":["Heat"]},{"a":"Vapor_Electricity","b":"Fire","field":true,"summary":"A hot sample boils heavy mist above density 200 into steam.","verbs":["Heat"]},{"a":"Vapor_ArcaneFlux","b":"Lava","field":true,"summary":"Above density 140, aether burns and drives a gust.","verbs":["Ignite"]},{"a":"Vapor_ArcaneFlux","b":"Fire","field":true,"summary":"Above density 140, aether burns and drives a gust.","verbs":["Ignite"]},{"a":"Vapor_Slime","b":"Lava","field":true,"summary":"A hot sample boils heavy mist above density 200 into steam.","verbs":["Heat"]},{"a":"Vapor_Slime","b":"Fire","field":true,"summary":"A hot sample boils heavy mist above density 200 into steam.","verbs":["Heat"]},{"a":"Vapor_HexOoze","b":"Lava","field":true,"summary":"A hot sample boils heavy mist above density 200 into steam.","verbs":["Heat"]},{"a":"Vapor_HexOoze","b":"Fire","field":true,"summary":"A hot sample boils heavy mist above density 200 into steam.","verbs":["Heat"]},{"a":"Vapor_Gunpowder","b":"Lava","field":true,"summary":"A hot sample ignites fuel above density 80. Burning cells also supply heat.","verbs":["Ignite"]},{"a":"Vapor_Gunpowder","b":"Fire","field":true,"summary":"A hot sample ignites fuel above density 80. Burning cells also supply heat.","verbs":["Ignite"]},{"a":"Vapor_Brimstone","b":"Lava","field":true,"summary":"A hot sample ignites fuel above density 80. Burning cells also supply heat.","verbs":["Ignite"]},{"a":"Vapor_Brimstone","b":"Fire","field":true,"summary":"A hot sample ignites fuel above density 80. Burning cells also supply heat.","verbs":["Ignite"]}],"sim":29,"verbs":["Heat","Chill","Douse","Corrode","Conduct","Ignite","Detonate","Signature"]}</script>
+<script>
+'use strict';
+const data=JSON.parse(document.getElementById('model').textContent);
+const $=id=>document.getElementById(id), forms=data.forms, byId=new Map(forms.map(f=>[f.id,f]));
+const colors={Heat:'#ffac61',Chill:'#89d7fb',Douse:'#65b0f8',Corrode:'#b0d772',Conduct:'#f5d559',Ignite:'#fd7966',Detonate:'#f889b4',Signature:'#c8a0f9',Inert:'#8497a7'};
+const icons={Heat:'H',Chill:'C',Douse:'D',Corrode:'R',Conduct:'ϟ',Ignite:'I',Detonate:'✦',Signature:'S',Inert:'·'};
+const rules=new Map(data.rules.map(r=>[r.a+'|'+r.b,r]));
+const lookup=(a,b)=>rules.get(a+'|'+b);
+const title=id=>id.replace(/([a-z])([A-Z])/g,'$1 $2');
+const label=f=>f.label||title(f.id);
+const isCloud=f=>f.phase==='Vapor';
+const summary=f=>label(f)+(isCloud(f)?' (vapor)':'');
+const create=(tag,cls='',value)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value!=null)n.textContent=value;return n};
+const act=(value,handler,cls='')=>{const n=create('button',cls,value);n.onclick=handler;return n};
+function material(f){
+ const name=create('span','matname'), dot=create('i','dot'+(isCloud(f)?' cloud':''));
+ dot.style.setProperty('--pigment',f.color);name.append(dot,label(f));return name;
+}
+function colored(node,verb){node.style.setProperty('--mark',colors[verb]);return node}
+function chips(r){
+ const box=create('div','chips');
+ for(const v of r?.verbs||['Inert']){const tag=colored(create('span'),v);tag.append(create('b','',icons[v]),v);box.append(tag)}
+ return box;
+}
+let selectedA='Lava',selectedB='Water',filter='',list=false,visible=[],last,axes=[],cells=new Map(),rows=new Map(),cols=new Map();
+const number=n=>n.toLocaleString('en-US');
+for(const [n,name] of [[forms.length,'Forms'],[forms.length*forms.length,'Ordered pairs'],[rules.size,'Active']]){
+ const box=create('div','fact');box.append(create('strong','',number(n)),create('span','tiny',name));$('facts').append(box)
+}
+for(const phase of new Set(forms.map(f=>f.phase)))$('phase').add(new Option(phase==='Gas'?'Gas cells':phase,phase));
+for(const f of forms)for(const id of ['source','neighbor'])$(id).add(new Option(summary(f),f.id));
+for(const verb of [...data.verbs,'Inert']){
+ const btn=colored(act('',()=>{filter=filter===verb?'':verb;refresh()},verb==='Inert'?'inert':''),verb);
+ btn.dataset.verb=verb;btn.append(create('b','',icons[verb]),verb);$('legend').append(btn)
+}
+function renderTable(){
+ const head=$('matrix').createTHead().insertRow(),body=$('matrix').createTBody();
+ const corner=create('th','corner');corner.append(create('span','tiny','Neighbor →'),create('strong','','Source ↓'));head.append(corner);
+ forms.forEach((f,i)=>{
+  const h=create('th',i===forms.length-data.forms.filter(isCloud).length?'bound':'');h.scope='col';
+  const tag=material(f);tag.classList.add('col');h.append(tag);head.append(h);cols.set(f.id,h)
+ });
+ for(const [i,f] of forms.entries()){
+  const tr=body.insertRow();if(isCloud(f)&&!isCloud(forms[i-1]))tr.className='bound';
+  const h=create('th');h.scope='row';h.append(material(f));tr.append(h);rows.set(f.id,tr);
+  for(const [j,g] of forms.entries()){
+   const td=tr.insertCell();if(isCloud(g)&&!isCloud(forms[j-1]))td.className='bound';
+   const r=lookup(f.id,g.id),v=r?.verbs[0]||'Inert';
+   const btn=colored(act(icons[v],()=>choose(f.id,g.id,false),r?'live':''),v);
+  if(r?.verbs.length>1){btn.classList.add('dual');btn.style.setProperty('--other',colors[r.verbs[1]])}
+   btn.tabIndex=-1;btn.title=summary(f)+' → '+summary(g)+' · '+(r?r.verbs.join(' + '):'Inert');
+   btn.setAttribute('aria-label',btn.title);btn.onkeydown=e=>navigate(e,f.id,j);
+   btn.onpointerenter=()=>markAxes(f.id,g.id);
+   cells.set(f.id+'|'+g.id,btn);td.append(btn)
+  }
+ }
+ $('matrix').onpointerleave=()=>markAxes(selectedA,selectedB);
+}
+function navigate(e,a,j){
+ let i=visible.findIndex(f=>f.id===a);
+ switch(e.key){case 'ArrowRight':j++;break;case 'ArrowLeft':j--;break;case 'ArrowUp':i--;break;case 'ArrowDown':i++;break;case 'Home':j=0;break;case 'End':j=forms.length-1;break;default:return}
+ e.preventDefault();
+ if(visible[i]&&forms[j]){choose(visible[i].id,forms[j].id,true);last.focus({preventScroll:true})}
+}
+function markAxes(a,b){
+ axes.forEach(n=>n.classList.remove('here','cross'));
+ axes=[rows.get(a).firstChild,cols.get(b)];
+ for(const n of axes)n.classList.add('here');
+ for(const f of forms){
+  const row=cells.get(a+'|'+f.id),col=cells.get(f.id+'|'+b);
+  row.classList.add('cross');col.classList.add('cross');axes.push(row,col)
+ }
+}
+function choose(a,b,reveal){
+ if(!byId.has(a)||!byId.has(b))return;
+ selectedA=a;selectedB=b;$('source').value=a;$('neighbor').value=b;
+ if(!visible.some(f=>f.id===a)&&reveal){$('search').value='';$('phase').value='';refresh();return}
+ if(last){last.classList.remove('selected');last.tabIndex=-1;last.removeAttribute('aria-pressed')}
+ last=cells.get(a+'|'+b);last.classList.add('selected');last.tabIndex=0;last.setAttribute('aria-pressed','true');
+ markAxes(a,b);detail();
+ if(list)for(const row of $('list').querySelectorAll('button'))row.classList.toggle('chosen',row.dataset.key===a+'|'+b);
+ if(reveal&&!list){
+  const box=$('scroll'),r=last.getBoundingClientRect(),view=box.getBoundingClientRect();
+  if(r.top<view.top+134||r.bottom>view.bottom-12)box.scrollTop+=r.top-view.top-((132+box.clientHeight-r.height)/2);
+  if(r.left<view.left+146||r.right>view.right-16)box.scrollLeft+=r.left-view.left-box.clientWidth*.6;
+ }
+}
+function detail(){
+ const a=byId.get(selectedA), b=byId.get(selectedB),r=lookup(a.id,b.id);
+ $('badge').textContent=r?(r.field?'Field contact':r.rate+'% per sample'):'No pair rule';
+ const titleText=r?.signature||label(a)+' → '+label(b);
+ const note=r?title(r.summary):'No specific reaction in this direction. Try swapping the two forms.';
+ $('detail').replaceChildren(chips(r),create('h3','',titleText),create('p','',note));
+ $('family').replaceChildren();
+ for(const [index,f] of [a,b].entries()){
+  const box=create('div','card'),h=create('h3');h.append(material(f));box.append(h);
+  const props=[f.phase,...(f.properties||[]).map(title)];
+  box.append(create('small','',props.join(' · ')));
+  const steps=[];
+  if(f.cooler)steps.push('Cooler → '+label(byId.get(f.cooler)));
+  if(f.hotter)steps.push('Hotter → '+label(byId.get(f.hotter)));
+  if(steps.length)box.append(create('p','',steps.join('   ·   ')));
+  if(f.note)box.append(create('p','',f.note));
+  if(f.feeds)box.append(create('p','','Newly produced vapor enters the field as '+label(byId.get(f.feeds))+'.'));
+  const line=create('div','links');
+  for(const other of forms.filter(o=>o.family===f.family)){
+   const tag=act(label(other)+(isCloud(other)?' (vapor)':''),()=>index?choose(a.id,other.id,true):choose(other.id,b.id,true),other===f?'current':'');
+   tag.title='Use '+summary(other)+' as '+(index?'neighbor':'source');line.append(tag)
+  }
+  if(line.childElementCount>1)box.append(line);
+  if(isCloud(f)){
+   const link=create('a','','Try in Spellcraft ↗');link.href='https://artificers.fly.dev/#spell=1.gas'+(f.element?'.element-'+f.element:'');link.rel='noreferrer';link.target='_blank';box.append(link)
+  }
+  $('family').append(box)
+ }
+}
+const matches=r=>filter==='Inert'?!r:!!r&&(!filter||r.verbs.includes(filter));
+function renderList(){
+ const listBox=$('list');listBox.replaceChildren();
+ for(const a of visible)for(const b of forms){
+  const r=lookup(a.id,b.id);if(!matches(r))continue;
+  const btn=act('',()=>choose(a.id,b.id,false),a.id===selectedA&&b.id===selectedB?'chosen':'');
+  btn.dataset.key=a.id+'|'+b.id;
+  btn.append(material(a),'→',material(b),chips(r),create('span','rate',r?(r.field?'Field':r.rate+'%'):'—'));listBox.append(btn)
+ }
+ if(!listBox.children.length)listBox.append(create('p','empty','No contacts match these filters.'))
+}
+function refresh(){
+ const search=$('search').value.toLowerCase().trim(),phase=$('phase').value;
+ let count=0,first=null;visible=[];
+ for(const a of forms){
+  const match=(!phase||a.phase===phase)&&[a.id,label(a),title(a.family)].some(s=>s.toLowerCase().includes(search));
+  rows.get(a.id).hidden=!match;if(!match)continue;
+  visible.push(a);
+  for(const b of forms){const key=a.id+'|'+b.id,r=rules.get(key);const ok=matches(r);
+   if(ok){count++;first??=[a.id,b.id]}cells.get(key).classList.toggle('dim',!!filter&&!ok)
+  }
+ }
+ $('legend').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.verb===filter));
+ $('empty').hidden=visible.length>0;$('matrix').hidden=!visible.length;
+ $('results').textContent=number(count)+' '+(filter||'active')+' contacts · '+visible.length+' source rows';
+ $('scroll').hidden=list;$('list').hidden=!list;
+ $('gridBtn').setAttribute('aria-pressed',!list);$('listBtn').setAttribute('aria-pressed',list);
+ if(first&&(!visible.some(f=>f.id===selectedA)||(list||filter)&&!matches(lookup(selectedA,selectedB)))){
+  [selectedA,selectedB]=first;
+ }else if(visible.length&&!visible.some(f=>f.id===selectedA))selectedA=visible[0].id;
+ if(list)renderList();
+ choose(selectedA,selectedB,!!filter&&!!first)
+}
+function reset(a='Lava',b='Water'){
+ $('search').value='';$('phase').value='';filter='';selectedA=a;selectedB=b;list=false;refresh();choose(a,b,true)
+}
+for(const [a,b] of [['Lava','Water'],['Acid','Metal'],['Vapor_Water','Ice'],['Vapor_ArcaneFlux','Fire'],['Slime','Electricity']]){
+ $('examples').append(act(label(byId.get(a))+' → '+label(byId.get(b)),()=>reset(a,b)))
+}
+$('source').onchange=e=>choose(e.target.value,selectedB,true);
+$('neighbor').onchange=e=>choose(selectedA,e.target.value,true);
+$('swap').onclick=()=>choose(selectedB,selectedA,true);
+$('toggleFamily').onclick=()=>{
+ const open=document.querySelector('aside').classList.toggle('expanded');
+ $('toggleFamily').setAttribute('aria-expanded',open);
+ $('toggleFamily').textContent='Related forms '+(open?'−':'+')
+};
+$('search').oninput=refresh;$('phase').onchange=refresh;$('clear').onclick=()=>reset();
+$('gridBtn').onclick=()=>{list=false;refresh();choose(selectedA,selectedB,true)};
+$('listBtn').onclick=()=>{list=true;refresh()};
+$('download').onclick=()=>{
+ const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+ const el=create('a');el.href=url;el.download='artificers-reactions.json';el.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
+};
+$('proof').textContent='SIM '+data.sim+'  ·  '+data.cell_pairs+' compiled cell contacts  ·  '+(rules.size-data.cell_pairs)+' field contacts  ·  '+data.content_hash;
+function fit(){
+ const w=$('scroll').clientWidth;
+ if(w===0)return;
+ const unit=Math.max(18,Math.min(26,(w-146)/forms.length));
+ $('matrix').style.minWidth=(145+forms.length*unit)+'px';
+ document.documentElement.style.setProperty('--unit',unit+'px')
+}
+renderTable();refresh();fit();choose('Lava','Water',true);new ResizeObserver(fit).observe($('scroll'));
+</script>
+</html>

@@ -1,0 +1,61 @@
+// Design data only. Phase and tags come from materials.ron. The family defaults to the
+// form's own ID. A link names the next form, never a reaction by itself. All numbers
+// are percentages, per directed sample (or per successful reaction for a spawn).
+(
+    forms: [
+        (id: Air),
+        (id: Bedrock),
+        (id: Stone, family: Lava, rules: [Corrode(rate: 4, into: Air)]),
+        (id: Dirt, rules: [Corrode(rate: 14, into: Air)]),
+        // Ignite's base rate is sampled by the fuel against every Igniter.
+        // Only the named sources also sample in the opposite direction.
+        (id: Wood, rules: [
+            Corrode(rate: 14, into: Air, spawn: [(Smoke, Above, 20)]),
+            Ignite(rate: 12, from: [(Fire, 65), (Ember, 38), (Lava, 35)]),
+        ]),
+        (id: Metal, rules: [Corrode(rate: 30, into: ToxicGas)]),
+        (id: Ice, family: Water, hotter: Water, properties: [Cold], rules: [
+            Corrode(rate: 10, into: Water),
+            Heat([(Fire, 8), (Ember, 4), (Lava, 30)]),
+        ]),
+        (id: Crystal, family: Sand),
+        (id: BouncyShroom, rules: [Ignite(rate: 2, from: [(Fire, 8)])]),
+        (id: Sand, hotter: Crystal, rules: [Heat([(Lava, 2)])]),
+        (id: Gunpowder, rules: [Detonate(100)]),
+        (id: Ember, family: Fire, cooler: Ash, properties: [Hot], rules: [Chill([(Water, 50)])]),
+        (id: Snow, family: Water, hotter: Water, properties: [Cold, Douses], rules: [
+            Heat([(Ember, 10), (Lava, 50)]),
+        ]),
+        // Brimstone has a burn definition but lacks the Flammable tag.
+        (id: Brimstone, properties: [Flammable], rules: [
+            Ignite(rate: 45, from: [(Fire, 90), (Ember, 70), (Lava, 80)]),
+        ]),
+        (id: Ash, family: Fire),
+        (id: Water, hotter: Steam, cooler: Ice, properties: [Douses]),
+        (id: Oil, rules: [Ignite(rate: 45, from: [(Fire, 100), (Ember, 80), (Lava, 100)])]),
+        (id: Acid),
+        // Exchange applies Heat and Chill together when either side samples the other.
+        (id: Lava, cooler: Stone, properties: [Hot], rules: [Exchange(Water, 50)]),
+        (id: Slime),
+        (id: ArcaneFlux),
+        (id: HexOoze),
+        (id: Smoke, family: Fire),
+        (id: Steam, family: Water, cooler: Water, rules: [Chill([(Ice, 10)])]),
+        (id: ToxicGas, family: Brimstone, properties: [Flammable], rules: [Ignite(rate: 100)]),
+        (id: OilVapor, family: Oil, properties: [Flammable], rules: [Ignite(rate: 100)]),
+        (id: Fire, properties: [Hot]),
+        (id: Electricity, properties: [Electric], rules: [Conduct(100)]),
+    ],
+
+    // The remaining douses are directional and have different products.
+    // Signature names distinguish authored exceptions from the property rules above.
+    exceptions: [
+        (kind: Douse, a: Water, b: [Fire], rate: 50, b_becomes: Air, spawn: [(Steam, Adjacent, 30)]),
+        (kind: Douse, a: Fire, b: [Water], rate: 50, a_becomes: Steam),
+        (kind: Douse, a: Fire, b: [Snow], rate: 50, a_becomes: Air, b_becomes: Water),
+        (kind: Signature("Slime burst"), a: Slime, b: [ArcaneFlux, Electricity], rate: 100,
+            a_becomes: Air, effect: Explode("slime_flux"), sfx: slime_flux),
+        (kind: Signature("Brimstone hiss"), a: Brimstone, b: [Water], rate: 18,
+            spawn: [(Steam, Above, 50), (ToxicGas, Above, 35)], sfx: quench),
+    ],
+)

@@ -130,9 +130,18 @@ pub fn trail(file: &Value) -> Result<Vec<(u32, u64)>, String> {
 /// [`trail`], calling `each` after every tick (invariant checks).
 pub fn run(
     file: &Value,
+    each: impl FnMut(&mut Sim) -> Result<(), String>,
+) -> Result<Vec<(u32, u64)>, String> {
+    run_with_tables(file, shipped_tables()?, each)
+}
+
+/// Replay an identical input log against a candidate data compilation.
+/// This deliberately skips the shipped-table loader for parity checks.
+pub fn run_with_tables(
+    file: &Value,
+    t: Arc<sim::Tables>,
     mut each: impl FnMut(&mut Sim) -> Result<(), String>,
 ) -> Result<Vec<(u32, u64)>, String> {
-    let t = shipped_tables()?;
     let start: MatchStart = serde_json::from_str(file["start"].as_str().ok_or("start")?)
         .map_err(|e| format!("start: {e}"))?;
     let blobs: Vec<Vec<u8>> =
@@ -319,7 +328,9 @@ mod tests {
                         live.tick(Default::default(), &mut Vec::new());
                         back.tick(Default::default(), &mut Vec::new());
                         if live.state_hash() != back.state_hash() {
-                            return Err(format!("{name} tick {n}: in-flight continuation diverged"));
+                            return Err(format!(
+                                "{name} tick {n}: in-flight continuation diverged"
+                            ));
                         }
                         with_bodies += 1;
                     }

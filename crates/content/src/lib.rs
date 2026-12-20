@@ -23,6 +23,7 @@
 
 pub mod builtin;
 mod compile;
+pub mod elements;
 pub mod items;
 pub mod level;
 mod load;
