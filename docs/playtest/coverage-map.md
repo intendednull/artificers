@@ -178,3 +178,12 @@ The emitter pass used the flake with `rustc 1.97.1 (8bab26f4f 2026-07-14)`. Thes
 | `node scripts/ui-walk.mjs --runes focused --mobile --size 800x360` | Touch workflow passed after reserving space above the stencil grid |
 
 The browser checks use muted headless Chromium. A full 50,000-case snapshot mutation run and a 70,000-cast flood remain outside this pass. A separate generator validates 10,000 complete books against the budget. Recheck real touch hardware and pairing with a remote client before release.
+
+### SIM 27 workshop sweep
+
+With `rustc 1.97.1 (8bab26f4f 2026-07-14)` in the flake, `cargo test -p ui -p sim -p content -p harness -p client -p agent -p proto --no-fail-fast -- --skip lab1_restore_mutation_fuzzer_50000 --skip ten_thousand_random_legal_books_cast_in_flood_scene_hold_invariants` passed 1,118 tests, with 9 ignored and 2 filtered. Re-recording the replay corpus is required before comparing the SIM 27 snapshot trails.
+
+* `cargo test -p harness --test workshop_matrix -- --nocapture` exercises 25 emitter and material bindings, 1,750 single modifiers, 122,500 ordered modifier pairs and 3,750 linked emissions. It checks 128,025 launches and 2,477 restore continuations. Most paired recipes are checked for the first four ticks. This tests that compositions run and preview safely. It cannot rate their usefulness or guarantee that every delayed effect is readable.
+* `cargo test -p content --test emitter_spellcraft --test gas_condensation` covers actual material and vapor behavior, Power per ray, blast scaling, inactive refunds, pulse spacing, freehand reach, delayed proximity detonation and saved stencils.
+* `cargo test -p ui` checks editor and palette prices, reasons for inactive runes, all gas options, the import boundary, and direct and blast numbers on later emitters.
+* `node --test scripts/test-league-pilots.mjs` checks the catalog, draft identities, diagnostics, round isolation and frozen submissions. Use the runner built as described in the league README. No live or simulated contest starts.

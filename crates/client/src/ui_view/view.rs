@@ -782,11 +782,8 @@ pub fn build(
                         hideout::top_feedback_pill(frame, ctx, snap, true);
                     }
                 } else {
-                    let comparing = screen == "screen.spellcraft"
-                        && snap.nodes.contains_key(&ui::ids::READOUT_COMBO_RULE.id());
                     let inline_feedback = match screen {
-                        "screen.match_hud" | "screen.lobby_room" => true,
-                        "screen.spellcraft" => !comparing,
+                        "screen.match_hud" | "screen.lobby_room" | "screen.spellcraft" => true,
                         "screen.pixel_wardrobe" | "screen.world_canvas" => !compact,
                         _ => false,
                     };

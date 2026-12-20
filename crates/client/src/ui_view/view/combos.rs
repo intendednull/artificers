@@ -68,6 +68,9 @@ pub(super) fn render(
                         flex_grow: 1.,
                         ..default()
                     });
+                    // Keep Feedback in the row. A centered overlay covers
+                    // the My spell control on short landscape screens.
+                    hideout::inline_feedback_pill(header, ctx, snap, layer);
                     draw(header, BTN_COMBO_MINE);
                     draw(header, BTN_SHARE_SPELL);
                     draw(header, BTN_PARTY_OPEN);
