@@ -695,7 +695,7 @@ fn gas_note(species: &str, peak: u16) -> &'static str {
             }
         }
         "Brine" => {
-            if peak >= 1_100 {
+            if peak >= 900 {
                 "conductive/zappable, choking"
             } else if peak >= 350 {
                 "conductive/zappable"
@@ -704,7 +704,7 @@ fn gas_note(species: &str, peak: u16) -> &'static str {
             }
         }
         "Ether" => {
-            if peak >= 900 {
+            if peak >= 700 {
                 "lifting, ignitable"
             } else if peak > 180 {
                 "ignitable"
@@ -713,18 +713,18 @@ fn gas_note(species: &str, peak: u16) -> &'static str {
             }
         }
         "Steam" => {
-            if peak >= 1_800 {
+            if peak >= 1_100 {
                 "pushing, scalding"
-            } else if peak >= 850 {
+            } else if peak >= 650 {
                 "pushing"
             } else {
                 "warm"
             }
         }
         "Flame" => {
-            if peak >= 1_400 {
+            if peak >= 900 {
                 "active combustion"
-            } else if peak > 280 {
+            } else if peak > 220 {
                 "burning"
             } else {
                 "embers"

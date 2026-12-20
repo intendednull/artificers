@@ -239,8 +239,8 @@ impl Lab {
 }
 
 #[test]
-fn sim_version_is_24() {
-    assert_eq!(SIM_VERSION, 24);
+fn sim_version_is_25() {
+    assert_eq!(SIM_VERSION, 25);
 }
 
 // ========================================================================= Rank 1: CT-3 Homing
@@ -1275,7 +1275,7 @@ fn gas_polish_stage0_spark_bolt_direct_hit_ignites_miasma() {
     );
     let mut lab = Lab::new(&t, book, lv, 91);
     let dummy = lab.dummy(165, 239);
-    // Lob Miasma right onto the dummy and let it settle as a cloud.
+    // Spray over the dummy and let the cloud settle around it.
     lab.cast(1, deg(18), 55);
     lab.ticks(30);
     let miasma_before: u64 = lab
@@ -1288,6 +1288,7 @@ fn gas_polish_stage0_spark_bolt_direct_hit_ignites_miasma() {
         .sum();
     assert!(miasma_before > 5000, "miasma cloud must exist before spark");
 
+    lab.ev.clear();
     // Shoot a stage-0 spark_bolt straight into the dummy standing inside the cloud.
     lab.cast(0, RIGHT, 100);
     let mut max_flame = 0u64;
@@ -1341,6 +1342,7 @@ fn gas_polish_lightning_arc_conducts_mid_ray_brine() {
         .iter()
         .map(|&d| u64::from(d))
         .sum();
+    lab.ev.clear();
     // Aim slightly upward (8°) so the 140 px arc flies *through* the Brine cloud past the dummy.
     lab.cast(0, deg(8), 100);
     let gust_after: u64 = lab
@@ -1353,9 +1355,78 @@ fn gas_polish_lightning_arc_conducts_mid_ray_brine() {
         "lightning_arc passing through mid-ray Brine must electrify the pool (gust {gust_before} -> {gust_after})"
     );
     assert!(
-        lab.dmg_to(dummy) > 0,
+        lab.ev.iter().any(|ev| matches!(ev, SimEvent::Damage { artificer, kind: DamageKind::Shock, cause: sim::DamageCause::Arc, amount: 26.., .. } if *artificer == dummy)),
         "dummy standing in mid-ray Brine pool must take Shock damage"
     );
+}
+
+#[test]
+fn miasma_vent_brush_streams_billowing_corridor() {
+    let t = tables();
+    let mut lv = flat_level(&t, W, H, vec![(100, 239)]);
+    fill_rect(&t, &mut lv, 0, 240, W - 1, H - 2, "Stone");
+    let book = make_book(
+        &t,
+        [
+            spell(&t, &[("miasma_vent", None)]),
+            bolt(&t),
+            bolt(&t),
+            bolt(&t),
+            bolt(&t),
+        ],
+        [bolt(&t), bolt(&t)],
+        UtilityId(0),
+    );
+    let mut lab = Lab::new(&t, book, lv, 95);
+    lab.cast(0, RIGHT, 100);
+    lab.ticks(20);
+    let g = lab.sim.gas_snapshot().expect("active gas stream");
+    let total_m: u64 = g.miasma.iter().map(|&v| u64::from(v)).sum();
+    let occupied = g.miasma.iter().filter(|&&v| v >= 800).count();
+    let max_speed =
+        g.vx.iter()
+            .zip(&g.vy)
+            .map(|(&vx, &vy)| i32::from(vx).abs().max(i32::from(vy).abs()))
+            .max()
+            .unwrap_or(0);
+    assert!(
+        total_m > 30_000 && occupied >= 18,
+        "flamethrower stream must fill a wide corridor (total_m={total_m}, occupied={occupied})"
+    );
+    assert!(
+        max_speed >= 300,
+        "flamethrower stream must drive fast turbulent velocity (max_speed={max_speed})"
+    );
+}
+
+#[test]
+fn gas_stream_preview_and_nozzle_stop_at_close_cover() {
+    let t = tables();
+    let mut lv = flat_level(&t, W, H, vec![(100, 239)]);
+    fill_rect(&t, &mut lv, 0, 240, W - 1, H - 2, "Stone");
+    // One gas cell of cover inside the old 22 px brush offset.
+    fill_rect(&t, &mut lv, 112, 0, 119, 239, "Bedrock");
+    let mut book = shipped_book(&t, "Zephyr");
+    book.spells[0] = spell(&t, &[("miasma_vent", None)]);
+    let mut lab = Lab::new(&t, book, lv, 96);
+    let dummy = lab.dummy(140, 239);
+    let mut preview = ShotPreview::default();
+    lab.sim
+        .preview_shot(ArtificerId(0), 0, RIGHT, 100, 60, &mut preview)
+        .unwrap();
+    assert_eq!(preview.impact.unwrap().at.x, 111);
+    lab.cast(0, RIGHT, 100);
+    for _ in 0..42 {
+        lab.ticks(1);
+        if let Some(g) = lab.sim.gas_snapshot() {
+            assert!(
+                g.miasma
+                    .chunks_exact(usize::from(g.w))
+                    .all(|row| row[14..].iter().all(|&v| v == 0))
+            );
+        }
+    }
+    assert_eq!(lab.dmg_to(dummy), 0);
 }
 
 #[test]

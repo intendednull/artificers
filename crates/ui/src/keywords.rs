@@ -457,19 +457,19 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
         ),
         // Reactive Gas Fluid Runes (indices 54..=57)
         "miasma_vent" => (
-            "Reactive Gas cloud (violet Grave Miasma): creeps outward and erupts into a chain-burning flame wave (blast-to-ignite on spark, fire, or blast).",
+            "Breathe a stream of violet Miasma. Use a blast-to-ignite combo, a spark or fire to send a flame wave through the cloud.",
             &["Delivery", "Gas", "Burning"],
         ),
         "brine_sinker" => (
-            "Reactive Gas mist (lime caustic Brine): sinks into craters, wets and chokes foes, conducts lightning arcs (can shock caster), and boils into steam.",
+            "Lob a canister of lime Brine. The mist sinks, wets and chokes foes, boils into steam and conducts lightning arcs back to you.",
             &["Delivery", "Gas", "Choking", "Shocked"],
         ),
         "aether_plume" => (
-            "Reactive Gas cloud (cyan Aether haze): floats to ceilings, lifts actors and shots, blasts downward when lit, and condenses to snow under cold.",
+            "Spray a rising cyan Aether cloud. It lifts players and shots, blasts downward when lit and condenses to snow under cold.",
             &["Delivery", "Gas", "Frozen"],
         ),
         "tempest_burst" => (
-            "Apex Gas gale canister: erupts into scalding Steam and a huge radial wind blast that launches artificers, clouds, and projectiles.",
+            "Lob a canister of scalding Steam. The blast launches artificers, clouds and shots in every direction.",
             &["Apex", "Delivery", "Gas"],
         ),
         _ => ("Runic spell component.", &[]),

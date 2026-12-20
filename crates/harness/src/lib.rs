@@ -933,6 +933,53 @@ mod tests {
         println!("net rollback median {} ns", median(rollback_ns));
     }
 
+    #[test]
+    fn large_map_gas_stream_and_fuse_restore_within_wire_budget() {
+        let set = content::load(&content::builtin::files()).unwrap();
+        let tables = std::sync::Arc::new(content::compile(&set).unwrap());
+        let mut init = sim::MatchInit::duel(7, &tables);
+        init.config.mode = sim::MatchMode::Sandbox;
+        init.seats.truncate(1);
+        init.seats[0].spellbook = content::spellbooks(&set, &tables)
+            .unwrap()
+            .into_iter()
+            .find(|b| b.name == "Zephyr")
+            .unwrap();
+        init.level = sim::Level::flat(1024, 576);
+        init.level.spawns = vec![(256, 440)];
+        let mut live = sim::Sim::new(tables.clone(), &init).unwrap();
+        let mut events = Vec::new();
+        live.tick(
+            sim::TickInput {
+                act: Some(sim::Act::Cast {
+                    slot: 0,
+                    power: 100,
+                }),
+                ..Default::default()
+            },
+            &mut events,
+        );
+        for tick in 1..=105 {
+            if matches!(tick, 20 | 60 | 95) {
+                let gas = live.gas_snapshot().unwrap();
+                assert!(if tick < 90 {
+                    gas.miasma.iter().any(|&d| d > 0)
+                } else {
+                    gas.flame.iter().any(|&d| d > 0)
+                });
+                let bytes = live.snapshot();
+                eprintln!("gas snapshot t={tick} {} bytes", bytes.len());
+                assert!(bytes.len() <= proto::MAX_SNAPSHOT_RAW_BYTES);
+                let mut restored = sim::Sim::restore(tables.clone(), &bytes).unwrap();
+                restored.tick(Default::default(), &mut events);
+                live.tick(Default::default(), &mut events);
+                assert_eq!(restored.state_hash(), live.state_hash());
+            } else {
+                live.tick(Default::default(), &mut events);
+            }
+        }
+    }
+
     /// INV-4 on every tick and INV-3 (plus incremental = from-scratch hash, via restore) every
     /// 100 ticks, on both arenas: thousands of cells crossing chunk borders every tick.
     #[test]
