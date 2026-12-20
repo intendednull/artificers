@@ -153,6 +153,40 @@ pub struct CellMaterial {
     /// `render.ron` shading constants and feature toggles.
     #[uniform(2)]
     pub params: WorldParams,
+    #[texture(3, sample_type = "float", filterable = false)]
+    pub sky: Handle<Image>,
+    pub biome: Option<crate::biome::Biome>,
+}
+
+impl CellMaterial {
+    pub fn set_biome(&mut self, biome: Option<crate::biome::Biome>, images: &mut Assets<Image>) {
+        self.biome = biome;
+        self.params.pigments = biome.map_or([Vec4::ZERO; 4], |b| {
+            b.pigments().map(|[r, g, b]| {
+                let c = Color::srgb_u8(r, g, b).to_linear();
+                Vec4::new(c.red, c.green, c.blue, 1.)
+            })
+        });
+        let (width, height, pixels) = match biome {
+            Some(b) => (
+                crate::biome::WIDTH as u32,
+                crate::biome::HEIGHT as u32,
+                b.sky(),
+            ),
+            None => (1, 1, vec![0; 4]),
+        };
+        self.sky = images.add(Image::new(
+            Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            pixels,
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::RENDER_WORLD,
+        ));
+    }
 }
 
 impl Material2d for CellMaterial {

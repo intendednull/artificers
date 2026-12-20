@@ -71,6 +71,24 @@ fn builtin_level(hash: BlobHash) -> Option<(usize, &'static [u8])> {
         .find_map(|(i, (_, bytes))| (BlobHash::of(bytes) == hash).then_some((i, bytes.as_slice())))
 }
 
+/// Use the exact level referenced by the start, never a lobby name or
+/// an editable replay summary. Called only when opening a world.
+pub(crate) fn arena_biome(
+    hash: BlobHash,
+    blobs: &[(BlobHash, Vec<u8>)],
+) -> Option<crate::biome::Biome> {
+    let bytes = blobs
+        .iter()
+        .find(|(h, _)| *h == hash)
+        .map(|(_, bytes)| bytes.as_slice())
+        .or_else(|| builtin_level(hash).map(|(_, b)| b))?;
+    let level = content::LevelData::from_blob(bytes).ok()?;
+    Some(crate::biome::Biome::new(
+        &level.meta.title,
+        level.meta.theme as u8,
+    ))
+}
+
 pub fn builtin_level_title(hash: BlobHash) -> Option<String> {
     let (i, _) = builtin_level(hash)?;
     crate::play::real_catalog()
@@ -686,6 +704,7 @@ enum ViewerBackend {
 }
 
 struct ActiveReplay {
+    biome: Option<crate::biome::Biome>,
     generation: u64,
     backend: ViewerBackend,
     books: Vec<Spellbook>,
@@ -746,6 +765,7 @@ impl ActiveReplay {
             })
             .collect();
         let mut log = CastLogRecorder::new(names, books.clone(), locals.to_vec());
+        let biome = arena_biome(file.replay.start.level, &file.replay.blobs);
         let opened = open_replay(file, tables.content_hash, budget, |replay| {
             build_sim_for_replay(replay, &tables)
         })
@@ -786,6 +806,7 @@ impl ActiveReplay {
             }
         };
         Ok(Self {
+            biome,
             generation,
             paused: matches!(backend, ViewerBackend::Incompatible(_)),
             backend,
@@ -1397,7 +1418,15 @@ pub fn with_skins<R>(generation: u64, f: impl FnOnce(&[Option<content::Skin>]) -
 
 /// Feeds the active replay viewer's live [`Sim`] and per-tick events to `game.rs::follow_match`.
 pub fn with_active_world<R>(
-    f: impl FnOnce(u64, &mut Sim, &[Spellbook], Vec<(TickStats, Vec<SimEvent>)>, bool, bool) -> R,
+    f: impl FnOnce(
+        u64,
+        &mut Sim,
+        &[Spellbook],
+        Vec<(TickStats, Vec<SimEvent>)>,
+        bool,
+        bool,
+        Option<crate::biome::Biome>,
+    ) -> R,
 ) -> Option<R> {
     REPLAY_STORE.with(|cell| {
         let mut store = cell.borrow_mut();
@@ -1414,6 +1443,7 @@ pub fn with_active_world<R>(
             records,
             active.destination.is_some(),
             active.destination.is_none() && std::mem::take(&mut active.first_frame),
+            active.biome,
         ))
     })
 }

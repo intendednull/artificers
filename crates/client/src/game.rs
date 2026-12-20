@@ -215,6 +215,18 @@ impl Plugin for GamePlugin {
     }
 }
 
+#[derive(Resource)]
+struct StarterBiome(Option<crate::biome::Biome>);
+
+fn starter_biome(scene: crate::scene::Scene) -> Option<crate::biome::Biome> {
+    let crate::scene::Scene::Starter(i) = scene else {
+        return None;
+    };
+    let catalog = crate::play::real_catalog();
+    let (_, doc) = catalog.arenas.get(i as usize)?;
+    Some(crate::biome::Biome::new(&doc.name, doc.theme))
+}
+
 fn setup_world(
     mut commands: Commands,
     cfg: Res<Config>,
@@ -266,11 +278,17 @@ fn setup_world(
         cells: cell_tex.clone(),
         lut: lut_tex.clone(),
     });
-    let material = materials.add(CellMaterial {
+    let mut material = CellMaterial {
+        biome: None,
+        sky: default(),
         cells: cell_tex,
         lut: lut_tex,
         params: WorldParams::new(&data.present.render, border, features),
-    });
+    };
+    let starter = StarterBiome(starter_biome(cfg.scene));
+    material.set_biome(starter.0, &mut images);
+    commands.insert_resource(starter);
+    let material = materials.add(material);
     // One cell larger on each side: the 1 px arena border.
     commands.spawn((
         Mesh2d(meshes.add(Rectangle::new(f32::from(w) + 2.0, f32::from(h) + 2.0))),
@@ -285,6 +303,7 @@ fn setup_world(
 /// hitstop. Retire queued rectangles that belonged to the old stride.
 #[allow(clippy::too_many_arguments)]
 fn resize_world(
+    starter: Res<StarterBiome>,
     source: Res<WorldSource>,
     mut feed: ResMut<CellFeed>,
     mut texture: ResMut<CellTexture>,
@@ -296,6 +315,19 @@ fn resize_world(
     mut board: Query<(&mut Mesh2d, &MeshMaterial2d<CellMaterial>)>,
 ) {
     let (w, h) = source.size();
+    // A rematch can switch scenery without resizing the cell texture.
+    let biome = match &*source {
+        WorldSource::Match(view) => view.biome,
+        WorldSource::Sim { .. } => starter.0,
+        WorldSource::Synthetic { .. } => None,
+    };
+    for (_, handle) in &board {
+        if materials.get(&handle.0).is_some_and(|m| m.biome != biome)
+            && let Some(mut m) = materials.get_mut(&handle.0)
+        {
+            m.set_biome(biome, &mut images);
+        }
+    }
     if (feed.w, feed.h) == (w, h) {
         return;
     }
@@ -434,20 +466,18 @@ fn follow_match(
     source: &mut WorldSource,
     cues: &mut MessageWriter<crate::audio::AudioCue>,
 ) -> bool {
-    if let Some(records) =
-        crate::replay::with_active_world(|generation, sim, books, records, seeking, first_frame| {
+    if let Some(records) = crate::replay::with_active_world(
+        |generation, sim, books, records, seeking, first_frame, biome| {
             if seeking {
                 return Vec::new();
             }
             match source {
                 WorldSource::Match(v) if v.generation == generation => v.sync(sim, None, false),
                 _ => {
-                    *source = WorldSource::Match(Box::new(crate::scene::MatchView::new(
-                        generation,
-                        sim,
-                        books.to_vec(),
-                        None,
-                    )));
+                    let mut view =
+                        crate::scene::MatchView::new(generation, sim, books.to_vec(), None);
+                    view.biome = biome;
+                    *source = WorldSource::Match(Box::new(view));
                     clock.hold = 0.0;
                     if first_frame {
                         cues.write(crate::audio::AudioCue(audio::Cue::MatchStarted {
@@ -458,8 +488,8 @@ fn follow_match(
                 }
             }
             records
-        })
-    {
+        },
+    ) {
         clock.ticks_last_frame = records.len() as u32;
         for (stats, events) in records {
             clock.frame_events.extend_from_slice(&events);
@@ -483,12 +513,10 @@ fn follow_match(
                 }
             }
             _ => {
-                *source = WorldSource::Match(Box::new(crate::scene::MatchView::new(
-                    generation,
-                    n.sim()?,
-                    n.books(),
-                    local_seat,
-                )));
+                let mut view =
+                    crate::scene::MatchView::new(generation, n.sim()?, n.books(), local_seat);
+                view.biome = n.biome();
+                *source = WorldSource::Match(Box::new(view));
                 cues.write(crate::audio::AudioCue(audio::Cue::MatchStarted {
                     local_team,
                     retreat_ticks: sim::PhaseTicks::default().retreat,
@@ -749,6 +777,51 @@ mod tests {
             );
             app.update();
             assert_eq!(app.world().resource::<CellTexture>().0, image);
+        }
+    }
+
+    #[test]
+    fn same_size_arena_switch_rebinds_only_scenery() {
+        let mut app = App::new();
+        app.insert_resource(Config::defaults())
+            .insert_resource(GameData::load().unwrap())
+            .init_resource::<SimClock>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<CellMaterial>>()
+            .add_systems(Startup, setup_world)
+            .add_systems(Update, resize_world);
+        app.update();
+        let cells = app.world().resource::<CellTexture>().0.clone();
+        let sky = |app: &App| {
+            app.world()
+                .resource::<Assets<CellMaterial>>()
+                .iter()
+                .next()
+                .unwrap()
+                .1
+                .sky
+                .clone()
+        };
+        let mut old = sky(&app);
+        for i in [11, 12] {
+            let (_, blob) = &crate::play::level_table()[i];
+            let biome = crate::replay::arena_biome(sim::BlobHash::of(blob), &[]).unwrap();
+            assert_eq!(
+                Some(biome),
+                starter_biome(crate::scene::Scene::Starter(i as u8))
+            );
+            let sim =
+                crate::scene::match_upload::level(app.world().resource::<GameData>(), 512, 288);
+            let mut view = crate::scene::MatchView::new(i as u64, &sim, vec![], None);
+            view.biome = Some(biome);
+            app.insert_resource(WorldSource::Match(Box::new(view)));
+            app.update();
+            assert_ne!(old, sky(&app));
+            old = sky(&app);
+            app.update();
+            assert_eq!(old, sky(&app));
+            assert_eq!(cells, app.world().resource::<CellTexture>().0);
         }
     }
 

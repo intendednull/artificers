@@ -7,6 +7,7 @@
 mod anvil;
 mod audio;
 mod bench;
+mod biome;
 mod camera;
 mod churn;
 mod clipboard;

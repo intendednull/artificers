@@ -236,6 +236,8 @@ pub struct WorldParams {
     pub horizon: Vec4,
     /// The 1 px arena border (theme `noir.ink_border`).
     pub border: Vec4,
+    /// Linear stone, dirt, surface and metal. Zero alpha selects the stock LUT.
+    pub pigments: [Vec4; 4],
 }
 
 impl WorldParams {
@@ -277,6 +279,7 @@ impl WorldParams {
             mid: hex_linear(bd.map_or("#141824", |b| b.mid.as_str())),
             horizon: hex_linear(bd.map_or("#1B2030", |b| b.horizon.as_str())),
             border: hex_linear(border),
+            pigments: Default::default(),
         }
     }
 }

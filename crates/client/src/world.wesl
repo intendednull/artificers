@@ -4,6 +4,7 @@
 // Bindings (CellMaterial in world_render.rs, LUT layout in palette.rs):
 //   0 cells:  Rgba8Uint, R = mat, G = aux, B = flags, A = shade (tech §2.3)
 //   1 lut:    Rgba8Unorm, 64 × 8 (tones, params, pattern, glow, wet tint)
+//   3 sky:    shared biome matte (sRGB)
 //   2 params: WorldParams (render.ron constants, feature bits)
 //
 // The quad is the grid plus a 1-cell ring, drawn as the arena border.
@@ -20,11 +21,13 @@ struct WorldParams {
     mid: vec4<f32>,
     horizon: vec4<f32>,
     border: vec4<f32>,
+    pigments: array<vec4<f32>, 4>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var cells: texture_2d<u32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var lut: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var<uniform> params: WorldParams;
+@group(constants::MATERIAL_BIND_GROUP) @binding(3) var sky: texture_2d<f32>;
 
 const BURNING: u32 = 2u;
 const CHARGED: u32 = 4u;
@@ -184,6 +187,63 @@ fn backdrop(q: vec2<f32>, cam: vec2<f32>, size: vec2<f32>, t: f32) -> vec3<f32> 
     return col;
 }
 
+// The matte follows the far plane. Near pollen moves independently.
+// Parallax fades out at each edge so the finite sky never tiles.
+fn arena_sky(q: vec2<f32>, cam: vec2<f32>, size: vec2<f32>, t: f32) -> vec3<f32> {
+    let uv = q / size;
+    let depth = 4.0 * uv * (vec2(1.0) - uv);
+    let st = clamp(uv - 0.32 * depth * cam / size, vec2(0.0), vec2(0.99999));
+    let dim = vec2<f32>(textureDimensions(sky, 0));
+    var color = textureLoad(sky, vec2<i32>(st * dim), 0).rgb;
+    let d = vec2<i32>(floor(q - cam * 0.15 + vec2(t * 1.5, t * 2.0)));
+    if hash2(d.x, d.y) > 0.999 {
+        color = mix(color, params.pigments[2].rgb, 0.32);
+    }
+    return color * min(1.0, 0.18 / max(luma(color), 0.001));
+}
+
+// Pigment follows actual material boundaries after every cut or spill.
+// Keep the LUT pattern (including panel seams) and all reactive overlays.
+fn mineral(m: u32, p: vec2<i32>, size: vec2<i32>, up: u32, tone: u32) -> vec3<f32> {
+    let trim = params.pigments[2].rgb;
+    var body = params.pigments[0].rgb;
+    var grain = hash2(p.x >> 2u, p.y >> 1u);
+    if m == 3u {
+        body = params.pigments[1].rgb;
+        // Ragged turf, frost or copper crust on the top few dirt cells.
+        if up == 0u {
+            let sparkle = hash2(p.x, p.y);
+            if trim.g > 2.0 * trim.b && trim.g > trim.r && sparkle < 0.08 {
+                return vec3(1.0, 0.74, 0.38);
+            }
+            return trim * (0.86 + 0.30 * sparkle);
+        }
+        if up == m {
+            for (var i = 2; i <= 5; i += 1) {
+                let above = mat_at(p - vec2(0, i), size);
+                if above == 0u && f32(i) <= 3.0 + grain * 3.0 {
+                    return mix(trim, body, f32(i - 1) * 0.21);
+                }
+                if above != m { break; }
+            }
+        }
+    } else if m == 5u {
+        body = params.pigments[3].rgb;
+        grain = hash2(p.x >> 4u, p.y / 12);
+        if (p.y % 12) == 1 && ((p.x + p.y) & 7) < 3 {
+            body = mix(body, trim, 0.58);
+        }
+    } else {
+        // Offset rock courses and small inclusions in the masonry.
+        let course = p.y / 8;
+        let bx = (p.x + 7 * (course & 1)) % 17;
+        if bx == 0 || (p.y & 7) == 0 { body *= 0.70; }
+        if hash2(p.x, p.y) > 0.987 { body = mix(body, trim, 0.22); }
+    }
+    if up == 0u { return mix(body, trim, 0.54); }
+    return body * (0.43 + 0.37 * f32(tone) + 0.35 * grain);
+}
+
 // ---------------------------------------------------------------------------------- materials
 
 // The tone of a cell from its material's micro-pattern (Neon C1 review).
@@ -326,7 +386,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (m == 0u && abs(params.misc.w) > 0.5) || (sluice && m == 1u) { discard; }
     var back = params.zenith.rgb;
     if (feat & FEAT_BACKDROP) != 0u {
-        back = backdrop(q, cam, sizef, t);
+        if params.pigments[0].a > 0.5 && abs(params.misc.w) < 0.5 {
+            back = arena_sky(q, cam, sizef, t);
+        } else {
+            back = backdrop(q, cam, sizef, t);
+        }
     } else {
         back = mix(params.zenith.rgb, params.horizon.rgb, q.y / sizef.y);
     }
@@ -344,7 +408,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let wave_time = select(t, 0.0, (feat & FEAT_REDUCED) != 0u);
         col = liquid_light(m, p, size, up, wave_time);
     } else {
-        col = tone_color(m, pattern_tone(m, c, p, up));
+        let tone = pattern_tone(m, c, p, up);
+        if params.pigments[0].a > 0.5 && abs(params.misc.w) < 0.5 && (m == 2u || m == 3u || m == 5u) {
+            col = mineral(m, p, size, up, tone);
+        } else {
+            col = tone_color(m, tone);
+        }
     }
     // Positive values of misc.w select the Lab sand. Darken the cross-section under the bronze
     // lip, with a lit surface that follows each actual grain as it falls.

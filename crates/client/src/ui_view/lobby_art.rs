@@ -76,6 +76,8 @@ fn terrain(doc: &LevelDoc, palette: &[[u8; 4]]) -> Option<Vec<u8>> {
     if !(1..=1024).contains(&w) || !(1..=576).contains(&h) || doc.cells.len() != w.checked_mul(h)? {
         return None;
     }
+    let biome = crate::biome::Biome::new(&doc.name, doc.theme);
+    let sky = biome.sky();
     let mut pixels = vec![0u8; WIDTH * HEIGHT * 4];
     let (fit_w, fit_h) = (WIDTH - 12, HEIGHT - 12);
     let (pw, ph) = if w * fit_h >= h * fit_w {
@@ -94,7 +96,7 @@ fn terrain(doc: &LevelDoc, palette: &[[u8; 4]]) -> Option<Vec<u8>> {
             }
             let sx = ((x - left) * 2 + 1) * w / (2 * pw);
             let sy = ((y - top) * 2 + 1) * h / (2 * ph);
-            let i = sy * w + sx;
+            let mut i = sy * w + sx;
             let mut mat = doc.cells[i];
             // When reducing a large map preserve one-pixel shelves, walls
             // and falling streams instead of sampling only their empty side.
@@ -104,44 +106,32 @@ fn terrain(doc: &LevelDoc, palette: &[[u8; 4]]) -> Option<Vec<u8>> {
                 let x1 = ((x - left + 1) * w / pw).max(x0 + 1);
                 let y1 = ((y - top + 1) * h / ph).max(y0 + 1);
                 for row in y0..y1 {
-                    if let Some(&m) = doc.cells[row * w + x0..row * w + x1]
+                    if let Some(dx) = doc.cells[row * w + x0..row * w + x1]
                         .iter()
-                        .find(|&&m| m != 0)
+                        .position(|&m| m != 0)
                     {
-                        mat = m;
+                        i = row * w + x0 + dx;
+                        mat = doc.cells[i];
                         break;
                     }
                 }
             }
-            let color = if mat == 0 {
-                let haze = ((y - top) * 16 / ph) as u8;
-                let speck = if (x * 31 + y * 179 + x * y) % 1109 == 0 {
-                    35
-                } else {
-                    0
-                };
-                [
-                    11 + haze / 2 + speck,
-                    17 + haze + speck,
-                    27 + haze + speck,
-                    255,
-                ]
-            } else {
-                let [r, g, b, _] = palette
-                    .get(usize::from(mat))
-                    .copied()
-                    .unwrap_or([68, 75, 85, 255]);
-                let surface = sy == 0 || doc.cells[i - w] == 0;
-                let grain = ((sx * 17 + sy * 91 + sx * sy) % 9) as u8;
-                let channel = |v: u8| {
-                    if surface {
-                        v.saturating_add(40)
-                    } else {
-                        v.saturating_add(grain).saturating_sub(4)
-                    }
-                };
-                [channel(r), channel(g), channel(b), 255]
-            };
+            if mat == 0 {
+                let x = sx * crate::biome::WIDTH / w;
+                let y = sy * crate::biome::HEIGHT / h;
+                let start = (y * crate::biome::WIDTH + x) * 4;
+                pixels[dst..dst + 4].copy_from_slice(&sky[start..start + 4]);
+                continue;
+            }
+            let base = palette
+                .get(usize::from(mat))
+                .copied()
+                .unwrap_or([68, 75, 85, 255]);
+            let (tx, ty) = (i % w, i / w);
+            let depth = (0..5)
+                .find(|&d| ty == d || doc.cells[i - (d + 1) * w] == 0)
+                .unwrap_or(5);
+            let color = biome.terrain(tx, ty, mat, depth, base);
             pixels[dst..dst + 4].copy_from_slice(&color);
         }
     }
@@ -173,6 +163,27 @@ fn terrain(doc: &LevelDoc, palette: &[[u8; 4]]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thin_shelves_use_the_sampled_coordinate_and_custom_sky() {
+        let mut doc = crate::play::real_catalog().arenas[0].1.clone();
+        doc.name = "My arena".into();
+        doc.spawns.clear();
+        doc.w = 1024;
+        doc.h = 576;
+        let mut cells = vec![0; 1024 * 576];
+        // First output footprint covers x,y 0..2. Its centre is Air.
+        cells[0] = 3;
+        cells[1] = 2; // The centre has Stone overhead, unlike the selected Dirt.
+        doc.cells = std::sync::Arc::new(cells);
+        doc.theme = 1;
+        let image = terrain(&doc, &[]).unwrap();
+        let i = offset(11, 6);
+        let expected = crate::biome::Biome::new(&doc.name, 1).terrain(0, 0, 3, 0, [0; 4]);
+        assert_eq!(image[i..i + 4], expected);
+        doc.theme = 4;
+        assert_ne!(terrain(&doc, &[]).unwrap(), image);
+    }
 
     #[test]
     fn every_starter_has_a_distinct_thumbnail_and_marked_spawns() {

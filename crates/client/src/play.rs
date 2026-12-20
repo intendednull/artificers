@@ -1108,6 +1108,12 @@ fn league_name(s: &proto::LobbySeat) -> Option<String> {
 }
 
 impl Net {
+    pub(crate) fn biome(&self) -> Option<crate::biome::Biome> {
+        let record = self.recorded_start.borrow();
+        let start = record.as_ref()?;
+        crate::replay::arena_biome(start.start.level, &start.blobs)
+    }
+
     fn new(
         link: Link,
         room: &str,

@@ -120,6 +120,7 @@ pub enum WorldSource {
 /// The renderer's copy of a running match (the sim itself lives in the lockstep).
 #[derive(Default)]
 pub struct MatchView {
+    pub biome: Option<crate::biome::Biome>,
     pub generation: u64,
     pub size: (u16, u16),
     pub shadow: Vec<Cell>,
@@ -191,12 +192,14 @@ impl MatchView {
     pub fn sync(&mut self, sim: &mut Sim, local_seat: Option<SeatId>, replaced: bool) {
         self.local_seat = local_seat;
         if sim.size() != self.size || sim.cells().len() != self.shadow.len() {
+            let biome = self.biome;
             *self = MatchView::new(
                 self.generation,
                 sim,
                 std::mem::take(&mut self.books),
                 local_seat,
             );
+            self.biome = biome;
             return;
         }
         let start = self.dirty.len();
