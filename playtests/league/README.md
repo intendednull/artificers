@@ -22,6 +22,8 @@ The default roster is ten independent Gemini Helium High entrants. A JSON roster
 
 Three Helium agents produced the [SIM 27 drafts](helium/drafts-sim27.json) and revised their work in response to compiler diagnostics. The [SIM 29 examples](helium/drafts.json) adapt their ingredients to Split, When Near and Pulse. The scripts and original feedback are unchanged. These examples have no win rates. VolatileCrucible intentionally retains one negative example. Straight on a Line has no effect and costs zero. The checker reports the specific spell and rune.
 
+The SIM 31 packet lists the arenas, their spawn positions and their actual lobby gravity and wind. The checker shows the full spell prices, the prices before Cooldown purchases, skipped turns and exact Live Trial seconds. Its [cooldown table](../../docs/spell-cooldowns.md) comes from the same compiled code as the workshop. A paired schedule now visits the whole map list before a matchup repeats an arena. At five pairs per round, a given matchup visits all 15 maps across three rounds. The paired seats share a map and seed.
+
 Run inside the repository’s full flake. Preparation and validation stop before any matches.
 
 ```sh

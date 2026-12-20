@@ -8,12 +8,45 @@ struct Entry {
     script: agent::LeagueStrategy,
 }
 
-fn dictionary(t: &Tables) -> Value {
-    let runes=t.modules.iter().filter(|m|ui::workshop_rune(m)).map(|m|{
-        let materials=m.materials.iter().filter_map(|mat|t.mat(*mat).map(|p|p.name.as_str())).collect::<Vec<_>>();
-        json!({"rune":m.id,"card":ui::workshop_card_id(&m.id),"price":m.pts,"materials":materials,"effect":ui::keywords::module_summary(&m.id).0})
-    }).collect::<Vec<_>>();
-    json!({"sim":sim::SIM_VERSION,"content":format!("{:016x}",t.content_hash),"points":sim::BOOK_MAX_PTS,"runes":runes})
+fn dictionary(t: &Tables, levels: &[(&str, content::LevelData)]) -> Value {
+    let runes = t
+        .modules
+        .iter()
+        .filter(|m| ui::workshop_rune(m))
+        .map(|m| {
+            let materials = m
+                .materials
+                .iter()
+                .filter_map(|mat| t.mat(*mat).map(|p| p.name.as_str()))
+                .collect::<Vec<_>>();
+            json!({
+                "rune": m.id, "card": ui::workshop_card_id(&m.id), "price": m.pts,
+                "materials": materials, "effect": ui::keywords::module_summary(&m.id).0
+            })
+        })
+        .collect::<Vec<_>>();
+    let maps = levels
+        .iter()
+        .map(|(id, level)| {
+            json!({
+                "id": id, "name": level.meta.title, "size": [level.w, level.h],
+                "gravity_pct": level.meta.gravity_pct, "wind": level.meta.wind_profile,
+                "duel_spawns": level.meta.spawns.iter().take(2).collect::<Vec<_>>()
+            })
+        })
+        .collect::<Vec<_>>();
+    let base_ticks: Vec<_> = (0..=sim::BOOK_MAX_PTS)
+        .map(|price| sim::cooldown_ticks_for(price, 0))
+        .collect();
+    json!({
+        "sim": sim::SIM_VERSION, "content": format!("{:016x}", t.content_hash),
+        "points": sim::BOOK_MAX_PTS, "runes": runes, "maps": maps,
+        "cooldown": {
+            "base_ticks_by_price": base_ticks, "floor_ticks": sim::COOLDOWN_FLOOR_TICKS,
+            "ticks_per_level": sim::COOLDOWN_LEVEL_TICKS, "ticks_per_turn": sim::TICKS_PER_TURN,
+            "ticks_per_second": sim::TICKS_PER_SECOND
+        }
+    })
 }
 
 fn parse(t: &Tables, v: &Value) -> Result<Entry, String> {
@@ -51,16 +84,36 @@ fn report(t: &Tables, e: &Entry) -> Value {
         .chain(&e.book.ultimates)
         .map(|s| {
             let rail = &s.0;
-            json!({"points":sim::spell_points(t,rail),"wait":sim::spell_cooldown_turns(t,rail),
-        "warnings":ui::workshop_warnings(t,rail)})
+            let ticks = sim::spell_cooldown_ticks(t, rail);
+            json!({
+                "points": sim::spell_points(t, rail),
+                "price_before_cooldown": sim::spell_weight(t, rail),
+                "wait": sim::cooldown_turns(ticks),
+                "live_seconds": f64::from(ticks) / f64::from(sim::TICKS_PER_SECOND),
+                "warnings": ui::workshop_warnings(t, rail)
+            })
         })
         .collect::<Vec<_>>();
     json!({"name":e.book.name,"points":sim::book_points(t,&e.book),"code":content::spellbook_code(&e.book),"spells":spells})
 }
 
-fn duel(t: &Arc<Tables>, map: &str, level: &sim::Level, seed: u64, players: [&Entry; 2]) -> Value {
+/// Selecting an arena in Match Setup sets both physics presets.
+fn opening(t: &Tables, level: &content::LevelData, seed: u64) -> MatchInit {
     let mut init = MatchInit::duel(seed, t);
-    init.level = level.clone();
+    init.level = level.to_sim();
+    init.config.gravity = level.meta.gravity().expect("validated arena gravity");
+    init.config.wind = level.meta.wind();
+    init
+}
+
+fn duel(
+    t: &Arc<Tables>,
+    map: &str,
+    level: &content::LevelData,
+    seed: u64,
+    players: [&Entry; 2],
+) -> Value {
+    let mut init = opening(t, level, seed);
     for (seat, entry) in init.seats.iter_mut().zip(players) {
         seat.spellbook = entry.book.clone();
     }
@@ -116,7 +169,7 @@ fn duel(t: &Arc<Tables>, map: &str, level: &sim::Level, seed: u64, players: [&En
             }
         }
     };
-    json!({"map":map,"seed":seed,"seats":players.map(|p|&p.book.name),"winner":winner,"turns":sim.turn().turn+1,
+    json!({"map":map,"gravity_pct":level.meta.gravity_pct,"wind":level.meta.wind_profile,"seed":seed,"seats":players.map(|p|&p.book.name),"winner":winner,"turns":sim.turn().turn+1,
         "ticks":sim.tick_count(),"hash":format!("{:016x}",sim.state_hash()),"casts":casts,"damage":damage,"denied":denied,
         "solid_loss_pct":100*before.saturating_sub(terrain(&sim))/before.max(1)})
 }
@@ -128,7 +181,8 @@ fn main() -> Result<(), String> {
         .get(1)
         .ok_or("use --catalog, --check FILE or FILE ROUND REPEATS")?;
     if input == "--catalog" {
-        println!("{}", dictionary(&t));
+        let levels = content::builtin::levels().map_err(|e| format!("{e:?}"))?;
+        println!("{}", dictionary(&t, &levels));
         return Ok(());
     }
     let check = input == "--check";
@@ -167,16 +221,7 @@ fn main() -> Result<(), String> {
         .filter(|n| (1..=99).contains(n))
         .ok_or("invalid repeats")?;
     let levels = content::builtin::levels().map_err(|e| format!("{e:?}"))?;
-    let mut jobs = Vec::new();
-    for i in 0..entries.len() {
-        for j in 0..i {
-            for k in 0..repeats {
-                let seed = round * 10000 + jobs.len() as u64 / 2;
-                let map = (seed as usize + k * 2) % levels.len();
-                jobs.extend([(map, seed, [i, j]), (map, seed, [j, i])]);
-            }
-        }
-    }
+    let jobs = schedule(entries.len(), levels.len(), round, repeats);
     // Fixed output order regardless of wall clock and worker count.
     for batch in jobs.chunks(4) {
         std::thread::scope(|scope| {
@@ -186,7 +231,7 @@ fn main() -> Result<(), String> {
                     let (name, level) = &levels[map];
                     let players = pair.map(|i| &entries[i]);
                     let t = &t;
-                    scope.spawn(move || duel(t, name, &level.to_sim(), seed, players))
+                    scope.spawn(move || duel(t, name, level, seed, players))
                 })
                 .collect();
             for job in results {
@@ -195,4 +240,66 @@ fn main() -> Result<(), String> {
         });
     }
     Ok(())
+}
+
+/// Each opponent pair continues around the roster next round. The two
+/// seats always see the same arena and seed. A stride of three used to
+/// repeat after just five arenas in a fifteen-map roster.
+fn schedule(
+    players: usize,
+    maps: usize,
+    round: u64,
+    repeats: usize,
+) -> Vec<(usize, u64, [usize; 2])> {
+    let mut jobs = Vec::new();
+    let offset = (round as usize - 1) * repeats;
+    for i in 0..players {
+        for j in 0..i {
+            for _ in 0..repeats {
+                let serial = jobs.len() / 2;
+                let seed = round * 10000 + serial as u64;
+                let map = (offset + serial) % maps;
+                jobs.extend([(map, seed, [i, j]), (map, seed, [j, i])]);
+            }
+        }
+    }
+    jobs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mirrored_seats_visit_all_fifteen_maps_without_early_repeats() {
+        let mut visits = vec![vec![0; 15]; 10];
+        for round in 1..=3 {
+            let jobs = schedule(5, 15, round, 5);
+            assert_eq!(jobs.len(), 100);
+            let mut counts = [0; 15];
+            for (i, pair) in jobs.chunks_exact(2).enumerate() {
+                let (map, seed, [a, b]) = pair[0];
+                assert_eq!(pair[1], (map, seed, [b, a]));
+                counts[map] += 1;
+                visits[i / 5][map] += 1;
+            }
+            assert!(counts.iter().all(|n| (3..=4).contains(n)));
+        }
+        assert!(visits.iter().flatten().all(|n| *n == 1));
+    }
+
+    #[test]
+    fn catalog_and_match_setup_agree_on_the_first_two_spawns_and_physics() {
+        let (t, _) = harness::play::content().unwrap();
+        let levels = content::builtin::levels().unwrap();
+        let info = dictionary(&t, &levels);
+        for (i, (id, level)) in levels.iter().enumerate() {
+            let init = opening(&t, level, 7);
+            let row = &info["maps"][i];
+            assert_eq!(row["id"], *id);
+            assert_eq!(row["duel_spawns"], json!(init.level.spawns[..2]));
+            assert_eq!(row["gravity_pct"], init.config.gravity.pct());
+            assert_eq!(init.config.wind, level.meta.wind());
+        }
+    }
 }
