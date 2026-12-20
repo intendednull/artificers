@@ -222,17 +222,29 @@ fn matches_are_reproducible() {
     assert_ne!(a.trail, other.trail);
 }
 
-/// SB-2 / TF-Sim-v15: Tactical vs Tactical across all 4 starter books completes cleanly with 0
-/// invariant violations, 0 rejected inputs, matching replay trails, and exercises earned Ultimates.
+// Require the bots to actually combine components in each starter book.
+// Stencils, Idle choices and a price threshold cannot manufacture coverage.
+fn combined(t: &sim::Tables, book: &sim::Spellbook, slot: u8) -> bool {
+    let (spell, _) = book.slot(slot).unwrap();
+    assert!(!agent::aim::is_ultimate(t, book, slot));
+    sim::rune_activity(t, &spell.0)
+        .into_iter()
+        .filter(|a| *a)
+        .count()
+        >= 3
+}
+
+/// Tactical plays all seven shortcuts with current starter recipes. Every
+/// match must end with zero rejected inputs and matching replay trails.
 #[test]
-fn tactical_plays_all_7_slots_and_uses_ultimates() {
+fn tactical_uses_combined_workshop_spells_across_starter_books() {
     let pairs = [
         ("Ignis", "Volta"),
         ("Volta", "Vial"),
         ("Vial", "Geoclast"),
         ("Geoclast", "Ignis"),
     ];
-    let mut book_ults = [0u32; 4]; // Ignis, Volta, Vial, Geoclast
+    let mut book_combos = [0u32; 4]; // Ignis, Volta, Vial, Geoclast
     let book_idx = |name: &str| match name {
         "Ignis" => 0,
         "Volta" => 1,
@@ -243,9 +255,9 @@ fn tactical_plays_all_7_slots_and_uses_ultimates() {
     let (tables, books) = harness::play::content().unwrap();
     for (b1, b2) in pairs {
         let pair = [b1, b2].map(|name| books.iter().find(|b| b.name == name).unwrap());
-        let mut pair_ults = [0u32; 2];
+        let mut pair_combos = [0u32; 2];
         // Use 240 HP across even & odd seeds so both books get Turn-1 starts and matches reach
-        // Round 2+ where heavy spells unlock (Rule 12).
+        // later rounds where other shortcuts can cover a cooldown.
         for (map, seed) in [
             ("gallows_bridges", 2u64),
             ("gallows_bridges", 4),
@@ -256,7 +268,7 @@ fn tactical_plays_all_7_slots_and_uses_ultimates() {
                 MatchSpec::duel(map, seed, SeatKind::Bot(Tactical), SeatKind::Bot(Tactical));
             spec.config.hp = 240;
             spec.books = vec![Some(b1.into()), Some(b2.into())];
-            let mut ult_casts = [0u32; 2];
+            let mut combo_casts = [0u32; 2];
             let mut slot_casts = [0u32; sim::SLOTS];
             let r = run(&spec, |sim, ev, _| {
                 if let Err(e) = sim.check_actors() {
@@ -272,8 +284,8 @@ fn tactical_plays_all_7_slots_and_uses_ultimates() {
                             slot_casts[s] += 1;
                         }
                         let seat = usize::from(artificer.0); // One artificer per seat in this duel.
-                        if agent::aim::is_ultimate(&tables, pair[seat], slot) {
-                            ult_casts[seat] += 1;
+                        if combined(&tables, pair[seat], slot) {
+                            combo_casts[seat] += 1;
                         }
                     }
                 }
@@ -295,40 +307,40 @@ fn tactical_plays_all_7_slots_and_uses_ultimates() {
                     "{b1} vs {b2} seed {seed} seat {i}: {s:?}"
                 );
             }
-            pair_ults[0] += ult_casts[0];
-            pair_ults[1] += ult_casts[1];
-            book_ults[book_idx(b1)] += ult_casts[0];
-            book_ults[book_idx(b2)] += ult_casts[1];
+            pair_combos[0] += combo_casts[0];
+            pair_combos[1] += combo_casts[1];
+            book_combos[book_idx(b1)] += combo_casts[0];
+            book_combos[book_idx(b2)] += combo_casts[1];
             eprintln!(
-                "{b1} vs {b2} seed {seed}: outcome {:?}, turns {}, slot_casts {:?}, ult_casts {:?}",
-                r.outcome, r.turns, slot_casts, ult_casts
+                "{b1} vs {b2} seed {seed}: outcome {:?}, turns {}, slot_casts {:?}, combo_casts {:?}",
+                r.outcome, r.turns, slot_casts, combo_casts
             );
         }
         assert!(
-            pair_ults[0] + pair_ults[1] >= 1,
-            "{b1} vs {b2}: expected Ultimate casts across seeds (got {pair_ults:?})"
+            pair_combos[0] + pair_combos[1] >= 1,
+            "{b1} vs {b2}: expected combined spells across seeds (got {pair_combos:?})"
         );
     }
-    eprintln!("book Ultimate totals [Ignis, Volta, Vial, Geoclast] = {book_ults:?}");
+    eprintln!("book combo totals [Ignis, Volta, Vial, Geoclast] = {book_combos:?}");
     for (i, name) in ["Ignis", "Volta", "Vial", "Geoclast"].iter().enumerate() {
         assert!(
-            book_ults[i] >= 1,
-            "{name} never cast an Ultimate across Tactical matches ({book_ults:?})"
+            book_combos[i] >= 1,
+            "{name} never cast a combined spell across Tactical matches ({book_combos:?})"
         );
     }
 }
 
-/// Tactical plays the reactive-gas `Zephyr` starter book cleanly: casts gas spells and Ultimates
+/// Tactical plays the reactive-gas `Zephyr` starter book cleanly: casts gas and combined spells
 /// with zero invariant violations, zero rejected inputs, and matching replay trails.
 #[test]
-fn tactical_plays_zephyr_gas_and_ultimates() {
+fn tactical_plays_zephyr_gas_and_combined_spells() {
     let (tables, books) = harness::play::content().unwrap();
     let zephyr = books
         .iter()
         .find(|b| b.name == "Zephyr")
         .expect("Zephyr starter book");
     let mut gas_casts = 0u32;
-    let mut ult_casts = 0u32;
+    let mut combo_casts = 0u32;
     for (opponent, map, seed, zephyr_seat) in [
         ("Ignis", "gallows_bridges", 2u64, 0usize),
         ("Volta", "drowned_apothecary", 5u64, 1usize),
@@ -360,11 +372,16 @@ fn tactical_plays_zephyr_gas_and_ultimates() {
                     if s < sim::SLOTS {
                         slot_casts[s] += 1;
                     }
-                    if matches!(s, 0 | 1 | 2 | 4) {
+                    if zephyr.slot(slot).is_some_and(|(spell, _)| {
+                        spell
+                            .0
+                            .iter()
+                            .any(|r| tables.modules[usize::from(r.module)].id == "gas")
+                    }) {
                         gas_casts += 1;
                     }
-                    if agent::aim::is_ultimate(&tables, zephyr, slot) {
-                        ult_casts += 1;
+                    if combined(&tables, zephyr, slot) {
+                        combo_casts += 1;
                     }
                 }
             }
@@ -399,7 +416,7 @@ fn tactical_plays_zephyr_gas_and_ultimates() {
         "Zephyr never cast a gas rune spell across Tactical matches"
     );
     assert!(
-        ult_casts >= 1,
-        "Zephyr never cast an Ultimate across Tactical matches"
+        combo_casts >= 1,
+        "Zephyr never cast a combined spell across Tactical matches"
     );
 }

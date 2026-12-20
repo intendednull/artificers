@@ -360,6 +360,7 @@ fn emitter_colors(
         }
         match m.id.as_str() {
             "element" | "create_terrain" | "transmute" | "material_trail" => bound = r.material,
+            "trail" => accent = Some(c_fire()),
             "lightning" => accent = Some(c_electric()),
             "cryo" => accent = Some(c_ice()),
             _ if delivery.id == "gas" && vapor.is_none() => {

@@ -62,46 +62,30 @@ fn tick(sim: &mut Sim, input: TickInput, all: &mut Vec<SimEvent>) {
 }
 
 #[test]
-fn ignis_mortar_kills_and_wins() {
+fn ignis_firebomb_kills_and_wins() {
     let t = tables();
-    // Spawns 45 px apart so the caster clears Brimstone Mortar's Juice-2 blast radius (25 px + 12 px reach).
+    // The caster clears the Firebomb's upgraded blast and knockback radius.
     let mut sim = duel(&t, level(&t, vec![(100, 286), (145, 286)]), 20);
     let mut ev = Vec::new();
     while sim.turn().phase != TurnPhase::Action {
         tick(&mut sim, TickInput::default(), &mut ev);
     }
-    // Brimstone Mortar and both later spells weigh at least nine.
-    // Pass round one for both seats so all three are ready in round two.
-    assert_eq!(sim.artificers()[0].cooldowns, [0, 0, 0, 0, 1, 1, 1]);
-    for _ in 0..2 {
-        tick(
-            &mut sim,
-            TickInput {
-                act: Some(Act::EndTurn),
-                ..TickInput::default()
-            },
-            &mut ev,
-        );
-        while sim.turn().phase != TurnPhase::Action {
-            tick(&mut sim, TickInput::default(), &mut ev);
-        }
-    }
-    assert_eq!(
-        sim.artificers()[0].cooldowns,
-        [0; 7],
-        "ready on second turn"
-    );
+    // The workshop Firebomb can open turn one on any shortcut.
+    assert_eq!(sim.artificers()[0].cooldowns, [0; 7]);
     let cast = TickInput {
         buttons: 0,
         aim: 0,
         act: Some(Act::Cast {
-            slot: 4,
+            slot: 2,
             power: 100,
         }),
     };
     tick(&mut sim, cast, &mut ev);
     let w = sim.artificers()[0];
-    assert_eq!(w.cooldowns[4], 3, "9–10 pts: 3 turns");
+    assert_eq!(
+        w.cooldowns[2], 3,
+        "Firebomb starts recovering after the first cast"
+    );
     for _ in 0..3000 {
         if matches!(sim.needs(), Needs::Finished(_)) {
             break;

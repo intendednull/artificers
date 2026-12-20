@@ -445,7 +445,7 @@ mod tests {
                     crate::replay::spell_name_and_chain(&cat.tables, book, hint.slot).0,
                     expected
                 );
-                assert!(!sim::is_ultimate(sim::spell_weight(&cat.tables, &spell.0)));
+                assert!(!sim::legacy_ultimate(&cat.tables, &spell.0));
             }
         }
     }

@@ -17,11 +17,17 @@ fn agent_obs_v6_paint_metadata_and_json_cast_stroke_controller() {
 
     let set = content::load(&content::builtin::files()).expect("content loads");
     let t = Arc::new(content::compile(&set).expect("content compiles"));
-    let geo = content::spellbooks(&set, &t)
+    let mut geo = content::starter::books(&t)
         .expect("spellbooks compile")
         .into_iter()
-        .find(|b| b.name == "Geoclast")
-        .expect("Geoclast");
+        .find(|(b, _)| b.name == "Geoclast")
+        .expect("Geoclast")
+        .0;
+    // Check a tuned second brush across the storage boundary. The current
+    // authored slot six is Fault Seeds and has no freehand path.
+    geo.ultimates[0] =
+        content::starter::recipe(&t, 5, "brush:Ice range_up size_up size_up").unwrap();
+    assert!(sim::workshop_book(&t, &geo));
 
     let mut lv = Level::flat(512, 288);
     let bedrock = sim::MatId(
@@ -76,7 +82,7 @@ fn agent_obs_v6_paint_metadata_and_json_cast_stroke_controller() {
             p0.ink_px,
             p0.brush_radius
         ),
-        ("Stone", 180, 220, 6)
+        ("Stone", 110, 180, 5)
     );
     let p5 = obs.spells[5].paint.as_ref().unwrap();
     assert_eq!(
@@ -86,7 +92,7 @@ fn agent_obs_v6_paint_metadata_and_json_cast_stroke_controller() {
             p5.ink_px,
             p5.brush_radius
         ),
-        ("Metal", 380, 560, 16)
+        ("Ice", 132, 180, 7)
     );
 
     // Execute a JSON `cast_stroke` plan through `agent::Controller`.
@@ -133,7 +139,7 @@ fn agent_obs_v6_paint_metadata_and_json_cast_stroke_controller() {
 }
 
 #[test]
-fn tactical_geoclast_bots_use_paint_dome_world_brush_beam_and_quake() {
+fn tactical_geoclast_bots_use_paint_dig_and_authored_stamps() {
     let mut slot_casts = [0u32; sim::SLOTS];
     let mut total_matches = 0u32;
 
@@ -169,9 +175,8 @@ fn tactical_geoclast_bots_use_paint_dome_world_brush_beam_and_quake() {
 
     eprintln!(
         "GEOCLAST_TACTICAL_SLOTS ({total_matches} matches): \
-         slot0(runic_painter)={}, slot1(bastion_dome)={}, slot2(avalanche_drop)={}, \
-         slot3(crumble_wave)={}, slot4(carving_lance)={}, \
-         slot5(world_brush)={}, slot6(obliteration_beam+tectonic_quake)={}",
+         Stone Brush={}, Ice Rampart={}, Drill Bit={}, Breach={}, Sandfall={}, \
+         Fault Seeds={}, Bastion={}",
         slot_casts[0],
         slot_casts[1],
         slot_casts[2],
@@ -182,18 +187,18 @@ fn tactical_geoclast_bots_use_paint_dome_world_brush_beam_and_quake() {
     );
     assert!(
         slot_casts[0] > 0,
-        "Tactical Geoclast must cast runic_painter (slot 0)"
+        "Tactical Geoclast must paint with the Brush"
     );
     assert!(
-        slot_casts[1] > 0,
-        "Tactical Geoclast must cast bastion_dome (slot 1)"
+        slot_casts[2] + slot_casts[3] > 0,
+        "Tactical Geoclast must drill through cover"
     );
     assert!(
-        slot_casts[5] > 0,
-        "Tactical Geoclast must cast world_brush (slot 5)"
+        slot_casts[1] + slot_casts[6] > 0,
+        "Tactical Geoclast must place an authored stamp"
     );
     assert!(
-        slot_casts[6] > 0,
-        "Tactical Geoclast must cast obliteration_beam + tectonic_quake (slot 6)"
+        slot_casts[5] + slot_casts[6] > 0,
+        "Tactical must consider the last two shortcuts"
     );
 }

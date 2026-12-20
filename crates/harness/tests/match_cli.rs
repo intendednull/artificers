@@ -188,15 +188,6 @@ fn bad_plans_are_rejected_without_touching_the_match() {
                 "--seat",
                 first,
                 "--plan",
-                r#"[{"cast":{"slot":7,"aim_deg":0,"power":1}}]"#,
-            ],
-            "slot 7 is on cooldown",
-        ),
-        (
-            vec![
-                "--seat",
-                first,
-                "--plan",
                 r#"[{"cast":{"slot":8,"aim_deg":0,"power":1}}]"#,
             ],
             "slot must be 1..=7",
@@ -215,12 +206,18 @@ fn bad_plans_are_rejected_without_touching_the_match() {
     let meta = std::fs::read_to_string(dir.join("meta.json")).unwrap();
     assert!(meta.contains("\"rejected\""), "{meta}");
     // The right seat goes; then it is the other seat's turn.
-    let (code, out) = run_cli(&["match", "act", d, "--seat", first, "--plan", ok]);
+    let use_seven = r#"[{"cast":{"slot":7,"aim_deg":45,"power":1,"allow_self_blast":true}}]"#;
+    let (code, out) = run_cli(&["match", "act", d, "--seat", first, "--plan", use_seven]);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains(&format!("NEXT: seat {other}")), "{out}");
     assert!(out.contains(&format!("--seat {other}")), "{out}");
     let (code, out) = run_cli(&["match", "act", d, "--seat", other, "--plan", ok]);
     assert_eq!(code, 0, "{out}");
+    let before = state(&dir);
+    let (code, out) = run_cli(&["match", "act", d, "--seat", first, "--plan", use_seven]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("slot 7 is on cooldown"), "{out}");
+    assert_eq!(state(&dir), before, "rejected recast changed the match");
     assert_eq!(run_cli(&["match", "replay-check", d]).0, 0);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -301,7 +298,10 @@ fn preview_and_act_report_where_you_really_end_up() {
         "match", "preview", d, "--slot", "5", "--aim", "30", "--power", "0.8",
     ]);
     assert_eq!(code, 0, "{pv_ult}");
-    assert!(pv_ult.contains("preview slot 5 [ULT]"), "{pv_ult}");
+    assert!(
+        pv_ult.contains("preview slot 5 at") && !pv_ult.contains("[ULT]"),
+        "{pv_ult}"
+    );
     let (code, pv) = run_cli(&[
         "match", "preview", d, "--slot", "1", "--aim", "30", "--power", "0.8", "--ticks", "181",
     ]);
@@ -498,7 +498,7 @@ fn r2_causal_status_damage_and_pre_landing_moved_on_m1_log() {
         "ignis,ignis",
     ]);
     assert_eq!(code, 0, "{out}");
-    // Cast slot 1 (Ember Dart: material_trail[Fire] + spark_bolt) across the deck ahead of W1
+    // Cast slot 1 (Ember Dart) across the deck ahead of W1
     // (15°/40%) and step onto [152, 121] during retreat so W1 catches Burning from the thick
     // Fire trail cleanly without lethal self-blast damage, then observe start-of-turn Burn
     // ordering on round 2.
@@ -597,8 +597,7 @@ fn r6_high_sky_shots_and_lightning_arc_emit_clean_events() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 
-    // Volta Thunder Cleaver (slot 4: fault_cleaver + on_impact + lightning_arc) aimed into the
-    // deck discharges lightning_arc upward into open sky: never prints "on Air".
+    // Volta's Wire Cutter goes through the deck without reporting impact "on Air".
     let dir2 = tmp("r6-arc");
     let d2 = dir2.to_str().unwrap();
     assert_eq!(
@@ -825,7 +824,7 @@ fn q4_3_preview_reports_airburst_at_apex() {
         "volta,ignis",
     ]);
     assert_eq!(code, 0, "{out}");
-    // Volta slot 5 (Thunderhead: canister + airburst + flask[Water] + on_impact + lightning_arc)
+    // Volta slot 5 (Shock Flask with a charged cloud at the peak)
     // aimed gently upward (8° power 35%) reaches apex well inside --ticks 120.
     let (code, pv) = run_cli(&[
         "match", "preview", d, "--slot", "5", "--aim", "8", "--power", "0.35", "--ticks", "120",
@@ -862,21 +861,17 @@ fn q4_4_brief_options_cooldown_unambiguous_and_within_budget() {
         "volta,ignis",
     ]);
     assert_eq!(code, 0, "{out}");
-    // On turn 1, Volta's 3-CD slot 5 (Thunderhead) starts on cd 1 (Q4-1); use swift blink_step +
-    // cast slot 4 (Thunder Cleaver, 2 CD) so on turn 3 both swift (cd 2) and slot 4 (cd 2) are on
-    // cooldown!
+    // All seven open ready. Use Swift and Wire Cutter and inspect both timers.
     let (code, obs1) = run_cli(&["match", "observe", d, "--detail", "brief"]);
     assert_eq!(code, 0, "{obs1}");
     let opts1 = obs1.split("YOUR OPTIONS").nth(1).expect("options block");
     assert!(
-        opts1.contains("cooldown 3 · 1 turn left"),
-        "turn-1 heavy spell should print unambiguous cooldown:\n{opts1}"
+        opts1.contains("ready: 1, 2, 3, 4, 5, 6, 7"),
+        "all opening options should be ready:\n{opts1}"
     );
     assert!(
-        opts1.contains("slot 5 [ULT]")
-            && opts1.contains("slot 6 [ULT]")
-            && opts1.contains("slot 7 [ULT]"),
-        "brief options should tag all three earned Ultimates:\n{opts1}"
+        !opts1.contains("[ULT]"),
+        "workshop spells have no price tier:\n{opts1}"
     );
     assert!(
         !opts1.contains(", cd "),
@@ -933,17 +928,17 @@ fn q4_7_crater_gunpowder_secondaries_group_consistently() {
         "ignis,ignis",
     ]);
     assert_eq!(code, 0, "{out}");
-    // Pass turn 1 so Ignis slot 5 (Brimstone Mortar, 3 CD -> starts at cd 1) is ready on round 2.
+    // Preserve the wind and terrain conditions from the round-two regression.
     assert_eq!(
         run_cli(&["match", "act", d, "--plan", r#"{"steps":["end_turn"]}"#]).0,
         0
     );
-    // Lob Brimstone Mortar right next to the wooden gunpowder crate at [168, 124].
-    let lob = r#"{"steps":[{"cast":{"slot":5,"aim_deg":15,"power":0.22,"retreat":"flee","allow_self_blast":true}}]}"#;
+    // Lob Firebomb next to the wooden gunpowder crate at [168, 124].
+    let lob = r#"{"steps":[{"cast":{"slot":3,"aim_deg":15,"power":0.22,"retreat":"flee","allow_self_blast":true}}]}"#;
     let (code, out) = run_cli(&["match", "act", d, "--plan", lob]);
     assert_eq!(code, 0, "{out}");
     assert!(
-        out.contains("T3 explosion r25 at"),
+        out.contains("T3 explosion r23 at"),
         "expected primary mortar blast:\n{out}"
     );
     assert!(

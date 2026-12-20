@@ -1,7 +1,7 @@
 //! The Foundry is a medium arena, with a safe opening and two different
 //! casting lanes under the bell. Exercise the authored PNG, startup and
 //! the actual sim, including a complete six-player roster.
-use content::{LocalSeat, builtin, compile, load, local_start, resolve, spellbooks};
+use content::{LocalSeat, builtin, compile, load, local_start, resolve};
 use sim::{Act, MatchConfig, MatchMode, Needs, Sim, SimEvent, TeamId, TickInput};
 use std::sync::Arc;
 
@@ -14,11 +14,7 @@ fn opening(seed: u64, count: u8) -> Sim {
         .find(|(id, _)| *id == "belltower_foundry")
         .unwrap()
         .1;
-    let book = spellbooks(&set, &tables)
-        .unwrap()
-        .into_iter()
-        .find(|b| b.name == "Ignis")
-        .unwrap();
+    let book = tables.default_spellbook.clone();
     let seats = (0..count)
         .map(|i| LocalSeat {
             team: TeamId(i),
@@ -74,7 +70,7 @@ fn both_sides_can_break_the_clapper_and_spill_the_mould() {
         let mut world = opening(seed, 2);
         let me = world.turn().active_artificer.unwrap();
         let actor = world.artificers().into_iter().find(|a| a.id == me).unwrap();
-        // Aim Magma Lance through the powder-filled clapper from either ledge.
+        // Aim Fire Drill through the powder-filled clapper from either ledge.
         let rise = (35 * 65_536 / 360) as u16;
         let aim = if actor.pos.x < 384 {
             rise

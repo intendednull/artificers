@@ -520,6 +520,19 @@ impl SpellProfile {
             match m.id.as_str() {
                 "stamp_row" => continue,
                 "lightning" => electric = true,
+                "trail"
+                    if !spell
+                        .iter()
+                        .zip(sim::rune_targets(t, spell))
+                        .any(|(r, owner)| {
+                            owner == target
+                                && t.modules
+                                    .get(usize::from(r.module))
+                                    .is_some_and(|p| p.id == "element")
+                        }) =>
+                {
+                    fire_igniter = true
+                }
                 "dig" => {
                     carves_soft = true;
                     let owner = target
@@ -1743,7 +1756,8 @@ pub(crate) fn angles_for_slot(
 ) -> Vec<i32> {
     let targeted = targeted_bearings(me, intel, profile);
     if profile.is_instant {
-        let mut out: Vec<i32> = (0..72).map(|k| k * 50).collect();
+        let count = (72 * base_grid.len() / 46).clamp(12, 72) as i32;
+        let mut out: Vec<i32> = (0..count).map(|k| k * 3600 / count).collect();
         for a in targeted {
             if out.iter().all(|&x| angle_diff(x, a) >= 15) {
                 out.push(a);

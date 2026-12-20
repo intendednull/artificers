@@ -81,6 +81,32 @@ fn count(s: &Sim, id: &str) -> usize {
 }
 
 #[test]
+fn prepared_aim_matches_the_first_live_preview_across_the_starter_library() {
+    let t = tables();
+    for (book, _) in content::starter::books(&t).unwrap() {
+        let mut init = MatchInit::duel(1, &t);
+        init.seats[0].spellbook = book;
+        let world = Sim::new(t.clone(), &init).unwrap();
+        let who = sim::ArtificerId(0);
+        let mut sample = sim::ShotPreview::default();
+        for slot in 0..sim::SLOTS as u8 {
+            let preview = world.lead_previewer(who, slot, 300).unwrap();
+            for (angle, power) in [(0, 100), (8192, 72), (32768, 45), (57600, 90)] {
+                let mut reference = sim::ShotPreview::default();
+                world
+                    .preview_shot(who, slot, angle, power, 300, &mut reference)
+                    .unwrap();
+                preview(angle, power, &mut sample);
+                assert_eq!(sample.path, reference.path);
+                assert_eq!(sample.impact, reference.impact);
+                assert_eq!(sample.instant, reference.instant);
+                assert!(sample.extra_paths.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
 fn long_books_use_one_budget_and_recovery_only_changes_wait() {
     let t = tables();
     let mut b = recipe(&t, &format!("ball {}", "bounce ".repeat(98)));
