@@ -387,6 +387,7 @@ fn decorate(
 
 #[allow(clippy::too_many_arguments)]
 fn present(
+    cfg: Res<crate::config::Config>,
     time: Res<Time<Real>>,
     actors: Res<Actors>,
     input: Res<crate::input::LocalInput>,
@@ -416,10 +417,15 @@ fn present(
     };
     if let Ok(handle) = board.single()
         && let Some(m) = materials.get(&handle.0)
-        && m.params.misc.w != layer
-        && let Some(mut m) = materials.get_mut(&handle.0)
     {
-        m.params.misc.w = layer;
+        let bit = crate::palette::WorldParams::REDUCED_FLASH;
+        let features = (m.params.misc.z as u32 & !bit) | (u32::from(cfg.fx.reduced_flash) * bit);
+        if (m.params.misc.w != layer || m.params.misc.z != features as f32)
+            && let Some(mut m) = materials.get_mut(&handle.0)
+        {
+            m.params.misc.z = features as f32;
+            m.params.misc.w = layer;
+        }
     }
     for (part, mut visibility, mut sprite, mut tf) in &mut parts {
         let show = if matches!(part, Part::Sluice) {

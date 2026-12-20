@@ -16,7 +16,11 @@ to go home. Friends can stay behind and keep practicing.
 **Lab options** lives inside the Simulator.
 Pressing **Esc** also opens it.
 Walk up to the **Runic Anvil** and press **E**, or tap it from across the room. Combine
-runes into a book of seven spells. Try swapping two runes to see what fires first.
+runes across seven shortcuts with a shared budget of 100 points. Start with Ball, Line,
+Gas, Liquid or Brush. Drag Dig onto a Ball to bore through a wall, or try it on a Line
+to cut a tunnel instantly. Try Ball → On Impact → Liquid to spray water where the ball lands.
+Use the + and − controls on an enhancement to spend or refund points. See the
+[Spellcraft guide](docs/emitter-spellcraft.md) for more combinations.
 Your custom icons appear on the casting bar, where an hourglass counts turns until a spell is ready.
 
 Guest saves belong to this site on this device. Use **Lab options → Profile** to download a backup.

@@ -275,7 +275,7 @@ mod tests {
             "hud.artificer.5.danger",
             "err.canvas.safe_footing",
             "btn.craft.util.gust_wave",
-            "filter.craft.category.ultimate",
+            "filter.craft.category.enhancement",
             "btn.craft.clear_spell",
             "err.import.old_spellbook",
             "btn.controls.bind.match.swift.0",

@@ -124,6 +124,7 @@ pub enum Modal {
     ConfirmForfeit,
     Party,
     Anvil,
+    Stamp,
     CanvasReplace,
     CanvasLibrary,
     CanvasSize,
@@ -148,6 +149,7 @@ impl Modal {
             Modal::ConfirmForfeit => ids::MODAL_CONFIRM_FORFEIT,
             Modal::Party => ids::MODAL_PARTY,
             Modal::Anvil => ids::MODAL_ANVIL,
+            Modal::Stamp => ids::MODAL_STAMP,
             Modal::CanvasReplace => ids::MODAL_CANVAS_REPLACE,
             Modal::CanvasLibrary => ids::MODAL_CANVAS_LIBRARY,
             Modal::CanvasSize => ids::MODAL_CANVAS_SIZE,
@@ -173,6 +175,7 @@ impl Modal {
             Modal::ConfirmForfeit => ids::BTN_FORFEIT_CANCEL,
             Modal::Party => ids::BTN_PARTY_CLOSE,
             Modal::Anvil => ids::BTN_ANVIL_CANCEL,
+            Modal::Stamp => ids::BTN_STAMP_CANCEL,
             Modal::CanvasReplace => ids::BTN_CANVAS_REPLACE_CANCEL,
             Modal::CanvasLibrary => ids::BTN_CANVAS_LIBRARY_CANCEL,
             Modal::CanvasSize => ids::BTN_CANVAS_SIZE_CANCEL,
@@ -288,11 +291,11 @@ impl UiModel {
     /// A fresh model on the title screen. `profile_seed` picks the default display name
     /// (`Artificer-XXXX`); the shell passes something stable per install.
     pub fn new(cat: Arc<Catalog>, profile_seed: u32) -> UiModel {
-        let books = core::array::from_fn(|i| {
-            let mut b = cat.tables.default_spellbook.clone();
-            b.name = format!("Codex {}", i + 1);
-            b
-        });
+        let books = core::array::from_fn(|i| cat.fresh_book(i));
+        let mut forge = ForgeState::default();
+        if cat.module("ball").is_some() && !cat.presets.is_empty() {
+            forge.sel = forge::BookSel::Preset(0);
+        }
         let skin = cat
             .skins
             .first()
@@ -319,7 +322,7 @@ impl UiModel {
             hovered: None,
             lobby: lobby::LobbyForms::default(),
             room: None,
-            forge: ForgeState::default(),
+            forge,
             anvil: AnvilState::default(),
             canvas: CanvasState::new(),
             wardrobe: WardrobeState::new(skin.clone()),
@@ -990,6 +993,7 @@ impl UiModel {
                 return self.hud_modal_click(id);
             }
             Some(Modal::Anvil) => return self.anvil_click(id),
+            Some(Modal::Stamp) => return self.stamp_click(id),
             Some(Modal::CanvasReplace) => return self.canvas_replace_click(id),
             Some(Modal::CanvasLibrary) => return self.canvas_library_click(id),
             Some(Modal::CanvasSize) => return self.canvas_size_click(id),
@@ -1349,6 +1353,7 @@ impl UiModel {
             "canvas.wardrobe.grid" => self.wardrobe_op(op),
             "canvas.wardrobe.preview" => self.wardrobe_turn(&op),
             "canvas.anvil.grid" => self.anvil_op(op),
+            "canvas.stamp.grid" => self.stamp_op(op),
             "canvas.hud.world" => self.world_op(op),
             _ => Vec::new(),
         }
@@ -1415,10 +1420,11 @@ impl UiModel {
             {
                 if sim::validate_spellbook(&self.cat.tables, &b).is_ok() {
                     *slot = b;
+                    if self.cat.module("ball").is_some() && self.screen == Screen::Title {
+                        self.forge.restore_codex(i as u8);
+                    }
                 } else {
-                    let mut fallback = self.cat.tables.default_spellbook.clone();
-                    fallback.name = format!("Codex {}", i + 1);
-                    *slot = fallback;
+                    *slot = self.cat.fresh_book(i);
                 }
             }
         } else if let Some(i) = key.strip_prefix(keys::LOOKS_PREFIX) {
@@ -1923,6 +1929,7 @@ impl UiModel {
                     Modal::ConfirmDiscard => self.view_discard(&mut v),
                     Modal::Party => self.view_party_modal(&mut v),
                     Modal::Anvil => self.view_anvil(&mut v),
+                    Modal::Stamp => self.view_stamp(&mut v),
                     Modal::CanvasReplace => self.view_canvas_replace(&mut v),
                     Modal::CanvasLibrary => self.view_canvas_library(&mut v),
                     Modal::CanvasSize => self.view_canvas_size(&mut v),
@@ -2347,6 +2354,7 @@ fn modal_label(m: Modal) -> &'static str {
         Modal::ConfirmForfeit => "Forfeit the Match?",
         Modal::Party => "Party",
         Modal::Anvil => "Item Anvil — 16×16 Painter",
+        Modal::Stamp => "Terrain shape",
         Modal::CanvasReplace => "All eight map slots are full",
         Modal::CanvasLibrary => "Maps",
         Modal::CanvasSize => "Map size",

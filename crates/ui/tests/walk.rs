@@ -74,11 +74,85 @@ fn first_visits(layout: LayoutMode) -> Coverage {
     coverage
 }
 
+/// Exercise the shipped palette and the entire over-budget editing window.
+/// Walking backwards by removing the tail proves that even an oversized
+/// draft can be repaired without discarding its first ingredient.
+fn emitter_workshop(layout: LayoutMode) -> Coverage {
+    use ui::ids::*;
+    let mut cat = ui::Catalog::stub();
+    let set = content::load(&content::builtin::files()).unwrap();
+    cat.tables = std::sync::Arc::new(content::compile(&set).unwrap());
+    cat.presets = content::spellbooks(&set, &cat.tables).unwrap();
+    let mut shell = ui::shell::HeadlessShell::with_catalog(std::sync::Arc::new(cat));
+    shell.set_layout(layout);
+    let mut cov = Coverage::default();
+    let act = |shell: &mut ui::shell::HeadlessShell, cov: &mut Coverage, id: QaId| {
+        let snap = shell.snapshot_arc();
+        cov.observe(&snap);
+        let node = &snap.nodes[&id];
+        assert!(node.enabled, "disabled {id}");
+        let action = if node.role == ui::Role::Canvas {
+            ui::UiAction::Canvas {
+                id: id.clone(),
+                op: ui::CanvasOp::ClickAt { x: 3, y: 4 },
+            }
+        } else {
+            ui::UiAction::Click(id.clone())
+        };
+        shell.act(action);
+        cov.activated.insert(id);
+    };
+    act(&mut shell, &mut cov, STATION_HUB_CRAFTING.id());
+    act(&mut shell, &mut cov, TAB_CRAFT_CUSTOM.at(0).unwrap());
+    let cards = shell.snapshot_arc();
+    for (id, n) in &cards.nodes {
+        if n.role == ui::Role::Card {
+            act(&mut shell, &mut cov, id.clone());
+            assert_eq!(
+                shell.snapshot_arc().nodes[&SLOT_CRAFT_RUNE.at(1).unwrap()].label,
+                n.label
+            );
+            act(&mut shell, &mut cov, SLOT_CRAFT_RUNE.at(1).unwrap());
+        }
+    }
+    let mut click = |id| act(&mut shell, &mut cov, id);
+    click(CARD_CRAFT_RUNE.named("create_terrain").unwrap());
+    click(BTN_CRAFT_SHAPE.id());
+    click(BTN_STAMP_CANCEL.id());
+    click(BTN_CRAFT_SHAPE.id());
+    for id in BTN_STAMP_PRESET.all() {
+        click(id)
+    }
+    click(BTN_STAMP_CLEAR.id());
+    click(CANVAS_STAMP_GRID.id());
+    click(BTN_STAMP_APPLY.id());
+    click(SLOT_CRAFT_RUNE.at(1).unwrap());
+    click(CARD_CRAFT_RUNE.named("range_up").unwrap());
+    click(BTN_CRAFT_TUNE_UP.id());
+    click(BTN_CRAFT_TUNE_DOWN.id());
+    for _ in 2..sim::SPELL_MAX_MODULES {
+        // Ordinary modifiers remain separate, unlike enhancement levels.
+        click(CARD_CRAFT_RUNE.named("bounce").unwrap());
+    }
+    click(BTN_CRAFT_RAIL_PREV.id());
+    click(BTN_CRAFT_RAIL_NEXT.id());
+    for i in (1..sim::SPELL_MAX_MODULES).rev() {
+        let id = SLOT_CRAFT_RUNE.at(i as u16).unwrap();
+        click(id.clone());
+        click(id);
+    }
+    assert!(cov.visible.contains(&ERR_CRAFT_BUDGET.id()));
+    assert!(shell.snapshot_arc().nodes[&BTN_CRAFT_SAVE_BACK.id()].enabled);
+    assert_eq!(shell.model.forge_preview().0.spells[0].0.len(), 1);
+    cov
+}
+
 #[test]
 fn suites_pass_headless() {
     let all = suites();
     assert!(all.len() >= 4, "expected suites A, C, D, E");
     let mut cov = first_visits(LayoutMode::Desktop);
+    cov.merge(&emitter_workshop(LayoutMode::Desktop));
     let mut failures = Vec::new();
     for (path, suite) in &all {
         let r = walk::run_suite(suite);
@@ -130,6 +204,7 @@ fn mobile_suites_pass_headless() {
     let all = suites_in("tests/ui/mobile");
     assert!(!all.is_empty(), "expected tests/ui/mobile/suite_*.json");
     let mut cov = first_visits(LayoutMode::CompactTouch);
+    cov.merge(&emitter_workshop(LayoutMode::CompactTouch));
     let mut failures = Vec::new();
     for (path, suite) in &all {
         assert_eq!(

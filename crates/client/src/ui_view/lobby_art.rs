@@ -425,16 +425,11 @@ mod tests {
         sh.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
         for (name, expected) in [
-            (
-                "Ignis",
-                ["Brimstone Boulder", "Slag Bastion", "Magma Lance"],
-            ),
-            ("Volta", ["Gale Saw", "Cryo Bridge", "Thunder Cleaver"]),
-            ("Vial", ["Shroom Trampoline", "Spore Dome", "Mole Acid"]),
-            (
-                "Geoclast",
-                ["Avalanche Drop", "Runic Painter", "Mole Shatter"],
-            ),
+            ("Ignis", ["Firebomb", "Stone Screen", "Fire Drill"]),
+            ("Volta", ["Arc", "Ice Pen", "Wire Cutter"]),
+            ("Vial", ["Acid Trail", "Springboard", "Solvent"]),
+            ("Geoclast", ["Drill Bit", "Stone Brush", "Breach"]),
+            ("Zephyr", ["Shock Fog", "Updraft", "Scouring Mist"]),
         ] {
             sh.act(UiAction::Select {
                 id: ids::SELECT_LOBBY_SPELLBOOK.at(0).unwrap(),

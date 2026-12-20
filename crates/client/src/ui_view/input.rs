@@ -1140,10 +1140,30 @@ pub fn pointer_and_keys(
                 }
                 _ => None,
             };
-            if map_anchor.is_none() {
+            let rail = !modal
+                && c.open_select.is_none()
+                && snap.nodes.contains_key(&ui::ids::BTN_CRAFT_RAIL_NEXT.id())
+                && matches!(&under,Some((_,Hit::Node(id))) if id.as_str().starts_with("slot.craft.rune.") || id.as_str().starts_with("btn.craft.rail_"));
+            if map_anchor.is_none() && !rail {
                 *map_wheel = 0.;
             }
             for ev in wheel.read() {
+                if rail {
+                    *map_wheel += match ev.unit {
+                        MouseScrollUnit::Line => ev.y - ev.x,
+                        MouseScrollUnit::Pixel => (ev.y - ev.x) / 80.,
+                    };
+                    if map_wheel.abs() >= 1. {
+                        let id = if *map_wheel > 0. {
+                            ui::ids::BTN_CRAFT_RAIL_PREV
+                        } else {
+                            ui::ids::BTN_CRAFT_RAIL_NEXT
+                        };
+                        c.act(UiAction::Click(id.id()));
+                        *map_wheel = 0.;
+                    }
+                    continue;
+                }
                 if let Some((x, y)) = map_anchor {
                     let amount = match ev.unit {
                         MouseScrollUnit::Line => ev.y,

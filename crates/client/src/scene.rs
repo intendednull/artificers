@@ -127,8 +127,10 @@ pub struct MatchView {
     pub artificers: Vec<ArtificerView>,
     pub bodies: Vec<BodyView>,
     body_materials: Vec<(sim::BodyId, MatId)>,
+    adornments: Vec<sim::view::BodyAdornments>,
     // Replace on each sync, including rollback, reconnect and replay seeks.
     fuses: Vec<(sim::Px, u16, u16)>,
+    phenomena: Vec<sim::view::Phenomenon>,
     pub turn: Option<TurnView>,
     pub books: Vec<Spellbook>,
     pub local_seat: Option<SeatId>,
@@ -168,8 +170,12 @@ impl MatchView {
         self.bodies = sim.bodies();
         self.body_materials.clear();
         self.body_materials.extend(sim.body_materials());
+        self.adornments.clear();
+        self.adornments.extend(sim.body_adornments());
         self.fuses.clear();
         self.fuses.extend(sim.pending_fuses());
+        self.phenomena.clear();
+        self.phenomena.extend(sim.active_phenomena());
         self.turn = Some(sim.turn());
         self.gas = sim.gas_snapshot();
     }
@@ -212,8 +218,12 @@ impl MatchView {
         self.bodies = sim.bodies();
         self.body_materials.clear();
         self.body_materials.extend(sim.body_materials());
+        self.adornments.clear();
+        self.adornments.extend(sim.body_adornments());
         self.fuses.clear();
         self.fuses.extend(sim.pending_fuses());
+        self.phenomena.clear();
+        self.phenomena.extend(sim.active_phenomena());
         self.turn = Some(sim.turn());
         // Skip cloning the ~37 KB GasSnapshot when the sim tick hasn't advanced.
         if replaced
@@ -281,6 +291,14 @@ impl WorldSource {
         }
     }
 
+    pub fn for_each_ball(&self, draw: impl FnMut(sim::view::BodyAdornments)) {
+        match self {
+            Self::Sim { sim, .. } => sim.body_adornments().for_each(draw),
+            Self::Match(m) => m.adornments.iter().copied().for_each(draw),
+            Self::Synthetic { .. } => {}
+        }
+    }
+
     pub fn body_material(&self, id: sim::BodyId) -> Option<MatId> {
         match self {
             WorldSource::Sim { sim, .. } => {
@@ -292,6 +310,14 @@ impl WorldSource {
                 .ok()
                 .map(|i| m.body_materials[i].1),
             WorldSource::Synthetic { .. } => None,
+        }
+    }
+
+    pub fn for_each_phenomenon(&self, draw: impl FnMut(sim::view::Phenomenon)) {
+        match self {
+            Self::Sim { sim, .. } => sim.active_phenomena().for_each(draw),
+            Self::Match(m) => m.phenomena.iter().copied().for_each(draw),
+            Self::Synthetic { .. } => {}
         }
     }
 

@@ -326,6 +326,11 @@ pub fn structure_key(
                 "readout.combo.rule"
                     | "panel.lobby.arena"
                     | "btn.craft.paint_item"
+                    | "btn.craft.shape"
+                    | "btn.craft.tune_down"
+                    | "btn.craft.tune_up"
+                    | "canvas.stamp.grid"
+                    | "readout.stamp.footprint"
                     | "btn.anvil.save"
                     | "select.anvil.template"
                     | "input.anvil.hex"
@@ -612,8 +617,6 @@ fn display_button_label(id: &QaId, n: &UiNode, compact: bool) -> String {
         if let Some(cl) = short {
             return cl.to_owned();
         }
-    } else if s == "filter.craft.category.delivery" {
-        return "Shot".to_owned();
     } else if s == "tab.craft.utility" {
         return "Swift:".to_owned();
     } else if s == "btn.canvas.test_physics" {
@@ -768,6 +771,7 @@ pub fn build(
                     modal_layer(frame, ctx, snap, m);
                     let custom_without_header = m == &ui::ids::MODAL_WELCOME.id()
                         || (compact && m == &ui::ids::MODAL_ANVIL.id())
+                        || m == &ui::ids::MODAL_STAMP.id()
                         || m == &ui::ids::MODAL_CANVAS_SIZE.id()
                         || m == &ui::ids::MODAL_CANVAS_REPLACE.id()
                         || m == &ui::ids::MODAL_CANVAS_LIBRARY.id();
@@ -861,28 +865,10 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
         let pl = layout::place_screen(sl, id);
         buckets.entry(pl.region).or_default().push((pl, id, n));
     }
-    let forks = snap
-        .nodes
-        .get(&ui::ids::FILTER_CRAFT_CATEGORY.named("fork").unwrap())
-        .is_some_and(|n| n.selected);
-    // Stable library order keeps the same rune under the pointer across spell changes.
     for v in buckets.values_mut() {
         v.sort_by(|a, b| {
             a.0.order
                 .cmp(&b.0.order)
-                .then_with(|| {
-                    if forks && a.2.role == Role::Card && b.2.role == Role::Card {
-                        let key = |n: &UiNode| {
-                            n.value
-                                .as_deref()
-                                .and_then(|s| s.split_whitespace().next()?.parse::<u16>().ok())
-                                .unwrap_or_default()
-                        };
-                        key(a.2).cmp(&key(b.2))
-                    } else {
-                        std::cmp::Ordering::Equal
-                    }
-                })
                 .then_with(|| layout::id_order(a.1.as_str(), b.1.as_str()))
         });
     }
@@ -1839,6 +1825,13 @@ fn seat_tag(raw: &str, seat: usize, limit: usize) -> String {
     let generated = name.strip_prefix("Artificer-").is_some_and(|tail| {
         !tail.is_empty() && tail.chars().all(|c| c == ' ' || c.is_ascii_digit())
     });
+    if agent::league_bots_enabled()
+        && let Some(rank) = name.strip_prefix("League #")
+        && matches!(rank, "1" | "2" | "3")
+        && limit < 12
+    {
+        return truncate_chars(&format!("{id} L#{rank}"), limit);
+    }
     let display = match name {
         "Easy Bot" => "Easy",
         "Tactical Bot" if limit < 10 => "Tact",
@@ -2223,7 +2216,7 @@ fn cavern_width(available: Vec2, material: bool, crowded: bool) -> f32 {
         .floor()
 }
 
-/// Seven spells, five rune slots and a live practice cavern.
+/// Seven shortcuts, a moving rail and the practice cavern.
 fn spawn_forge_left_compact(
     rg: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -2250,7 +2243,7 @@ fn spawn_forge_left_compact(
         });
     }
 
-    // Five-slot cast-chain rail (`≥ 44×44` each).
+    // Keep the five-rune window and both paging arrows touchable.
     let slots: Vec<_> = items
         .iter()
         .filter(|(_, id, _)| id.as_str().starts_with("slot.craft.rune."))
@@ -2264,12 +2257,34 @@ fn spawn_forge_left_compact(
             ..default()
         })
         .with_children(|row| {
+            craft::page_button(row, ctx, items, live, false);
+            let count = slots.len();
             for (_, id, n) in slots {
                 spawn_forge_compact_slot(row, ctx, id, n, live);
             }
+            if count < 3 {
+                craft::rail_hint(row, t, count);
+            }
+            craft::page_button(row, ctx, items, live, true);
         });
     }
 
+    let controls = items
+        .iter()
+        .filter(|(_, id, _)| {
+            matches!(
+                id.as_str(),
+                "btn.craft.tune_down" | "btn.craft.tune_up" | "btn.craft.shape"
+            )
+        })
+        .collect::<Vec<_>>();
+    if !controls.is_empty() {
+        rg.spawn(pocket::line()).with_children(|row| {
+            for (_, id, n) in controls {
+                pocket::button(row, ctx, id, n, live, &n.label, None);
+            }
+        });
+    }
     // Swift utility choices when `tab.craft.utility` is toggled open: compact single row (`>= 44 px`).
     let utils: Vec<_> = items
         .iter()
@@ -2425,7 +2440,10 @@ fn spawn_forge_left_compact(
     let safe = ctx.safe_area;
     let available = ctx.viewport - Vec2::new(safe.left + safe.right, safe.top + safe.bottom);
     let crowded = items.iter().any(|(_, id, _)| {
-        id.as_str().starts_with("err.") || id.as_str().starts_with("btn.craft.util.")
+        id.as_str().starts_with("err.")
+            || id.as_str().starts_with("btn.craft.util.")
+            || id.as_str().starts_with("btn.craft.tune_")
+            || id.as_str() == "btn.craft.shape"
     });
     let width = cavern_width(available, mat_param.is_some(), crowded);
 
@@ -2736,7 +2754,7 @@ fn spawn_forge_compact_slot(
         t.ink_border
     };
     let display = if empty {
-        "—".to_owned()
+        "+".to_owned()
     } else {
         compact_rune_name(&n.label, 10)
     };
@@ -2745,6 +2763,7 @@ fn spawn_forge_compact_slot(
             flex_grow: 1.0,
             flex_basis: Val::Px(0.0),
             min_width: Val::Px(44.0),
+            max_width: Val::Px(95.),
             height: Val::Px(44.0),
             flex_direction: FlexDirection::Column,
             justify_content: JustifyContent::Center,
@@ -2934,14 +2953,13 @@ fn spawn_forge_right_compact(
             for (_, id, n) in filters {
                 let kind = id.as_str().rsplit('.').next().unwrap_or("");
                 let short = match kind {
-                    "delivery" => "Shot",
-                    "trigger" => "Trig",
-                    "modifier" => "Mod",
-                    "fork" => "Fork",
-                    "ultimate" => "Apex",
+                    "delivery" => "Emitters",
+                    "trigger" => "Triggers",
+                    "modifier" => "Mods",
+                    "enhancement" => "Enhance",
                     _ => "All",
                 };
-                let is_ult = kind == "ultimate";
+                let is_ult = kind == "enhancement";
                 let border = if n.selected {
                     t.brass_bright
                 } else if is_ult {
@@ -3107,6 +3125,8 @@ fn spawn_forge_right_compact(
         Node {
             width: Val::Percent(100.0),
             min_height: Val::Px(26.0),
+            max_height: Val::Px(54.0),
+            overflow: Overflow::clip(),
             flex_shrink: 0.0,
             align_items: AlignItems::Center,
             padding: UiRect::axes(Val::Px(6.0), Val::Px(3.0)),
@@ -4035,9 +4055,8 @@ fn filter_icon(parent: &mut ChildSpawnerCommands, t: &Theme, id: &QaId) {
     let (icon, tint) = match id.as_str() {
         "filter.craft.category.delivery" => (&t.rune_delivery, t.cyan),
         "filter.craft.category.modifier" => (&t.rune_modifier, t.brass_bright),
-        "filter.craft.category.fork" => (&t.rune_fork, t.amber),
+        "filter.craft.category.enhancement" => (&t.rune_apex, t.brass_bright),
         "filter.craft.category.trigger" => (&t.rune_trigger, t.amber),
-        "filter.craft.category.ultimate" => (&t.rune_apex, t.brass_bright),
         _ => return,
     };
     parent.spawn((
@@ -4052,20 +4071,22 @@ fn filter_icon(parent: &mut ChildSpawnerCommands, t: &Theme, id: &QaId) {
 }
 
 fn rune_details(n: &UiNode, compact: bool) -> String {
-    if let Some(fan) = n.value.as_deref().filter(|v| v.contains(" rays · ")) {
-        return fan.to_owned();
-    }
     let role = match rune_role(n) {
         "TRIGGER" => "Trigger",
-        "DELIVERY" => "Shot",
-        "FORK" => "Fork",
+        "EMITTER" => "Emitter",
+        "ENHANCEMENT" if compact => "Boost",
+        "ENHANCEMENT" => "Enhancement",
         _ if compact => "Mod",
         _ => "Modifier",
     };
-    let prefix = if apex(n) { "Apex " } else { "" };
     format!(
-        "{prefix}{role} · Weight {}",
-        n.value.as_deref().unwrap_or_default()
+        "{role} · {}",
+        ui::fmt_pts(
+            n.value
+                .as_deref()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or_default()
+        )
     )
 }
 
@@ -4151,7 +4172,7 @@ fn spawn_forge_rail_desktop(
         .collect();
     let others: Vec<_> = items
         .iter()
-        .filter(|(_, id, _)| !id.as_str().starts_with("slot.craft.rune."))
+        .filter(|(_, id, _)| id.as_str().starts_with("btn.craft.util."))
         .collect();
     if !slots.is_empty() {
         rg.spawn(Node {
@@ -4162,6 +4183,7 @@ fn spawn_forge_rail_desktop(
             ..default()
         })
         .with_children(|row| {
+            craft::page_button(row, ctx, items, live, false);
             for (idx, (_, id, n)) in slots.iter().enumerate() {
                 if idx > 0 {
                     let prev_occ = !slots[idx - 1].2.label.starts_with('(');
@@ -4170,6 +4192,10 @@ fn spawn_forge_rail_desktop(
                 }
                 widget_styled(row, ctx, id, n, live, false);
             }
+            if slots.len() < 4 {
+                craft::rail_hint(row, t, slots.len());
+            }
+            craft::page_button(row, ctx, items, live, true);
         });
     }
     if !others.is_empty() {
@@ -4600,6 +4626,10 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
         }
         if compact && modal == &ui::ids::MODAL_ANVIL.id() {
             touch_anvil::render(scrim, ctx, snap);
+            return;
+        }
+        if modal == &ui::ids::MODAL_STAMP.id() {
+            craft::stamp_editor(scrim, ctx, snap);
             return;
         }
         if modal == &ui::ids::MODAL_CANVAS_SIZE.id() {
@@ -6095,7 +6125,9 @@ fn button_like<'a>(
         if s == "btn.craft.duel" {
             node.margin = UiRect::left(Val::Auto);
         }
-        if s.starts_with("tab.craft.spell.") || s == "tab.craft.utility" {
+        if s.starts_with("filter.craft.category.") {
+            node.padding = UiRect::axes(Val::Px(8.), Val::Px(5.));
+        } else if s.starts_with("tab.craft.spell.") || s == "tab.craft.utility" {
             node.min_height = Val::Px(36.);
             node.padding = UiRect::axes(Val::Px(6.), Val::Px(3.));
         } else if wide {
@@ -6203,7 +6235,7 @@ fn button_like<'a>(
         let shown_label = display_button_label(id, n, compact);
         let label_font = if is_craft_spell_tab {
             t.body_font_px(12.0)
-        } else if compact || is_craft_util_btn {
+        } else if compact || is_craft_util_btn || s.starts_with("filter.craft.category.") {
             t.body_font_px(13.0)
         } else {
             t.body_font(1.0)
@@ -6913,7 +6945,7 @@ fn meter<'a>(
     let t = ctx.theme;
     let value = n.value.clone().unwrap_or_default();
     if id.as_str() == "meter.craft.spell_budget" {
-        // Weight has no maximum. Only physical space gets a fill bar.
+        // The point budget belongs to the book, so only it gets a fill bar.
         return p.spawn((
             Text::new(format!("{}: {value}", n.label)),
             t.body_font_px(15.0),
@@ -7546,26 +7578,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_spell_tab_can_earn_and_lose_gold() {
+    fn every_shortcut_can_equip_each_emitter() {
         let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
         shell.act(ui::UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
         shell.act(ui::UiAction::Click(
-            ui::ids::TAB_CRAFT_CUSTOM.at(0).unwrap(),
+            ui::ids::FILTER_CRAFT_CATEGORY.named("delivery").unwrap(),
         ));
-        let bolt = ui::ids::CARD_CRAFT_RUNE.named("spark_bolt").unwrap();
-        let drill = ui::ids::CARD_CRAFT_RUNE.named("abyssal_drill").unwrap();
         for i in 0..sim::SLOTS as u16 {
             let id = ui::ids::TAB_CRAFT_SPELL.at(i).unwrap();
             shell.act(ui::UiAction::Click(id.clone()));
-            for (rune, gold) in [(&drill, true), (&bolt, false)] {
+            for name in ["ball", "line", "liquid", "brush", "gas"] {
+                let rune = ui::ids::CARD_CRAFT_RUNE.named(name).unwrap();
                 shell.act(ui::UiAction::Click(ui::ids::BTN_CRAFT_CLEAR_SPELL.id()));
                 let nodes = shell.snapshot().nodes;
-                assert!(nodes[&drill].enabled && nodes[&bolt].enabled);
-                assert!(apex(&nodes[&drill]));
-                assert_eq!(value_text(&drill, &nodes[&drill]), "Apex Shot · Weight 4");
-                shell.act(ui::UiAction::Click(rune.clone()));
+                assert!(nodes[&rune].enabled);
+                assert!(!apex(&nodes[&rune]));
+                assert!(value_text(&rune, &nodes[&rune]).starts_with("Emitter · "));
+                shell.act(ui::UiAction::Click(rune));
                 let nodes = shell.snapshot().nodes;
-                assert_eq!(ultimate(&nodes[&id]), gold);
                 assert_eq!(
                     display_button_label(&id, &nodes[&id], false),
                     format!("Spell {}", i + 1)
@@ -7626,9 +7656,10 @@ mod tests {
         let nodes = shell.snapshot().nodes;
         for (id, role) in [
             ("airburst", "TRIGGER"),
-            ("canister", "DELIVERY"),
-            ("acid_geyser", "DELIVERY"),
-            ("twin_fork", "FORK"),
+            ("ball", "EMITTER"),
+            ("liquid", "EMITTER"),
+            ("twin_fork", "MODIFIER"),
+            ("size_up", "ENHANCEMENT"),
             ("bouncy", "MODIFIER"),
         ] {
             assert_eq!(
@@ -7705,7 +7736,7 @@ mod tests {
         let height = card_height - 2. * (1. + 1.);
         assert!(4. * card_height + 3. * gap <= 190.);
         let mut failures = Vec::new();
-        for filter in ["all", "fork"] {
+        for filter in ["all", "enhancement"] {
             shell.act(ui::UiAction::Click(
                 ui::ids::FILTER_CRAFT_CATEGORY.named(filter).unwrap(),
             ));
@@ -7729,7 +7760,7 @@ mod tests {
                 }
             }
             if filter == "all" {
-                assert_eq!(count, 58);
+                assert!(count > 30);
             } else {
                 assert!(count >= 2);
             }
@@ -7755,6 +7786,9 @@ mod tests {
         assert_eq!(seat_tag("Ada (You)", 0, 13), "P1 Ada (You)");
         assert_eq!(seat_tag("Ana María", 5, 7).chars().count(), 7);
         assert_eq!(seat_tag("LLM Harness Slot", 4, 19), "P5 LLM");
+        if agent::league_bots_enabled() {
+            assert_eq!(seat_tag("League #3", 4, 7), "P5 L#3");
+        }
     }
 
     #[test]

@@ -258,6 +258,9 @@ fn setup_world(
     if cfg.backdrop {
         features |= WorldParams::BACKDROP;
     }
+    if cfg.fx.reduced_flash {
+        features |= WorldParams::REDUCED_FLASH;
+    }
     let lut_tex = images.add(crate::palette::lut_image(&data.set, &data.present.render));
     commands.insert_resource(crate::gas_render::GasWorldRefs {
         cells: cell_tex.clone(),

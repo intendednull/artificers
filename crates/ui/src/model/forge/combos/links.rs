@@ -4,8 +4,8 @@
 use super::*;
 
 const PREFIX: &str = "#spell=1.";
-const MAX_FRAGMENT: usize = 256;
-const MAX_PASTE: usize = 2048;
+const MAX_FRAGMENT: usize = 4096;
+const MAX_PASTE: usize = 8192;
 const INVALID_LINK: &str = "Cannot open this spell. Check the link or reload.";
 const SESSION_BUSY: &str = "Open a spell link from Title or paste it in Spellcraft.";
 
@@ -18,7 +18,9 @@ fn encode(t: &sim::Tables, spell: &SpellRef) -> Option<String> {
         return None;
     }
     let mut code = String::from(PREFIX);
-    for (i, rune) in spell.0.iter().enumerate() {
+    for span in rail::ingredients(t, &spell.0) {
+        let i = span.start;
+        let rune = &spell.0[i];
         let m = t.modules.get(usize::from(rune.module))?;
         if !name(&m.id) {
             return None;
@@ -35,6 +37,9 @@ fn encode(t: &sim::Tables, spell: &SpellRef) -> Option<String> {
             code.push('-');
             code.push_str(material);
         }
+        if span.len() > 1 {
+            code.push_str(&format!("~{:016x}", sim::terrain_stamp(t, &spell.0, i)));
+        }
     }
     (decode(t, &code).as_ref() == Some(spell)).then_some(code)
 }
@@ -45,13 +50,24 @@ fn decode(t: &sim::Tables, code: &str) -> Option<SpellRef> {
     }
     let mut rail = Vec::with_capacity(SPELL_MAX_MODULES);
     for item in code.strip_prefix(PREFIX)?.split('.') {
-        if rail.len() == SPELL_MAX_MODULES {
+        if rail.len() >= SPELL_MAX_MODULES {
             return None;
         }
+        let (item, shape) = match item.split_once('~') {
+            Some((key, mask))
+                if key.starts_with("create_terrain-")
+                    && mask.len() == 16
+                    && mask.bytes().all(|b| b.is_ascii_hexdigit()) =>
+            {
+                (key, Some(u64::from_str_radix(mask, 16).ok()?))
+            }
+            Some(_) => return None,
+            None => (item, None),
+        };
         let (id, material) = item
             .split_once('-')
             .map_or((item, None), |(id, m)| (id, Some(m)));
-        if !name(id) || material.is_some_and(|s| !name(s)) {
+        if id == "stamp_row" || !name(id) || material.is_some_and(|s| !name(s)) {
             return None;
         }
         let index = t.modules.iter().position(|m| m.id == id)?;
@@ -71,10 +87,17 @@ fn decode(t: &sim::Tables, code: &str) -> Option<SpellRef> {
             module: u8::try_from(index).ok()?,
             material,
         });
+        if let Some(mask) = shape {
+            let i = rail.len() - 1;
+            sim::set_terrain_stamp(t, &mut rail, i, mask);
+            if rail.len() != i + 9 {
+                return None;
+            }
+        }
     }
     // Use the same semantic checks as a real cast, including the requirement
     // for a shot. An unrelated incomplete draft must not affect the verdict.
-    let mut check = t.default_spellbook.clone();
+    let mut check = practice_book(t);
     check.spells[0] = SpellRef(rail);
     sim::validate_spellbook(t, &check).ok()?;
     check.spells.into_iter().next()
@@ -123,7 +146,7 @@ impl Trial {
     ) -> Option<Self> {
         let mine = local.slot(destination.slot)?.0.clone();
         let spells = [shared, mine];
-        let mut book = t.default_spellbook.clone();
+        let mut book = practice_book(t);
         *book.slot_mut(preview_slot)?.0 = spells[0].clone();
         let display = Combo {
             title: format!(
@@ -280,6 +303,7 @@ mod tests {
             "#spell=1.spark_bolt",
             "#spell=1.alchemical_flask-Oil.on_impact.material_trail-Acid.spark_bolt.bouncy",
             "#spell=1.spark_bolt.triple_cast",
+            "#spell=1.spark_bolt.bouncy.bouncy.bouncy.bouncy.bouncy",
         ] {
             let spell = decode(t, code).expect(code);
             assert_eq!(encode(t, &spell).as_deref(), Some(code));
@@ -301,7 +325,7 @@ mod tests {
             "#spell=1.spark_bolt%2Eunknown",
             "#spell=1.spark_bolt\n",
             "#spell=1.☀",
-            "#spell=1.spark_bolt.bouncy.bouncy.bouncy.bouncy.bouncy",
+            "#spell=1.spark_bolt~0000000000000001",
         ] {
             assert!(decode(t, bad).is_none(), "{bad:?}");
         }

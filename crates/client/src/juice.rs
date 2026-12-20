@@ -425,6 +425,7 @@ struct Juice {
     parts: Vec<Particle>,
     /// Ring-buffer cursor once `parts` is full.
     next: usize,
+    sweeps: crate::spell_fx::Sweeps,
     rings: Vec<Ring>,
     ring_next: usize,
     core_flashes: Vec<CoreFlash>,
@@ -498,6 +499,7 @@ impl Juice {
         self.parts.clear();
         self.next = 0;
         self.trail.clear();
+        self.sweeps.clear();
         self.rings.clear();
         self.ring_next = 0;
         self.core_flashes.clear();
@@ -826,6 +828,7 @@ fn setup(
         frame: 0,
         parts: Vec::new(),
         next: 0,
+        sweeps: Default::default(),
         rings: Vec::new(),
         ring_next: 0,
         core_flashes: Vec::new(),
@@ -2433,6 +2436,9 @@ fn events(
                         }
                     }
                     StampKind::Erase => {
+                        if fx.juice {
+                            j.sweeps.push(at, to, size);
+                        }
                         // Excavate beams, drills & burrow tunnels.
                         if span >= 16.0 {
                             let beam_ult = sz >= 20.0 || span >= 240.0 || is_ult;
@@ -3241,6 +3247,21 @@ fn simulate(
     for &(pos, color, sz) in ring_px.iter() {
         batches.parts.push(quad(pos), Vec2::splat(sz), 0.0, color);
     }
+    j.sweeps.step(dt);
+    let mut rect = |x: i32, y: i32, w: i32, h: i32, [r, g, b, a]: [u8; 4]| {
+        let size = Vec2::new(w as f32, h as f32);
+        let centre = Vec2::new(x as f32, y as f32) + size * 0.5;
+        batches.parts.push(
+            cell_to_world(centre, actors.size),
+            size,
+            0.,
+            Color::srgba_u8(r, g, b, a),
+        );
+    };
+    j.sweeps.draw(fx.reduced_flash, &mut rect);
+    source.for_each_ball(|ball| {
+        crate::spell_fx::ball(ball, &data.tables, fx.reduced_flash, &mut rect);
+    });
     batches.parts.commit(meshes);
     sim_fx.load.particles = u32::try_from(j.parts.len() + ring_px.len()).unwrap_or(u32::MAX);
 
@@ -3973,17 +3994,21 @@ fn aim_arc(
         }
     }
     // This stays visible for the owner and spectators after the aim arc disappears.
+    let mut marker = |x: i32, y: i32, w: i32, h: i32, rgb: [u8; 3]| {
+        let size = Vec2::new(w as f32, h as f32);
+        let centre = Vec2::new(x as f32, y as f32) + size * 0.5;
+        arc.push(
+            cell_to_world(centre, actors.size),
+            size,
+            0.,
+            Color::srgb_u8(rgb[0], rgb[1], rgb[2]),
+        );
+    };
+    source.for_each_phenomenon(|field| {
+        crate::phenomena::draw(field, cfg.fx.reduced_flash, &mut marker);
+    });
     source.for_each_fuse(|at, left, total| {
-        crate::fuse::draw(at, left, total, actors.size, |x, y, w, h, rgb| {
-            let size = Vec2::new(w as f32, h as f32);
-            let centre = Vec2::new(x as f32, y as f32) + size * 0.5;
-            arc.push(
-                cell_to_world(centre, actors.size),
-                size,
-                0.,
-                Color::srgb_u8(rgb[0], rgb[1], rgb[2]),
-            );
-        });
+        crate::fuse::draw(at, left, total, actors.size, &mut marker);
     });
     arc.commit(&mut meshes);
 }
@@ -4179,6 +4204,7 @@ mod tests {
             frame: 0,
             parts: Vec::new(),
             next: 0,
+            sweeps: Default::default(),
             rings: Vec::new(),
             ring_next: 0,
             core_flashes: Vec::new(),
@@ -4335,6 +4361,7 @@ mod tests {
             frame: 0,
             parts: Vec::new(),
             next: 0,
+            sweeps: Default::default(),
             rings: Vec::new(),
             ring_next: 0,
             core_flashes: Vec::new(),
@@ -4481,6 +4508,7 @@ mod tests {
             frame: 0,
             parts: Vec::new(),
             next: 0,
+            sweeps: Default::default(),
             rings: Vec::new(),
             ring_next: 0,
             core_flashes: Vec::new(),
@@ -4725,6 +4753,7 @@ mod tests {
                 frame: 0,
                 parts: Vec::new(),
                 next: 0,
+                sweeps: Default::default(),
                 rings: Vec::new(),
                 ring_next: 0,
                 core_flashes: Vec::new(),

@@ -122,6 +122,18 @@ pub const BTN_LOBBY_LEAVE: FixedId = FixedId("btn.lobby.leave");
 pub const TOAST_LOBBY_HOST_LEFT: FixedId = FixedId("toast.lobby.host_left");
 pub const INPUT_CRAFT_BOOK_NAME: FixedId = FixedId("input.craft.book_name");
 pub const TAB_CRAFT_UTILITY: FixedId = FixedId("tab.craft.utility");
+pub const BTN_CRAFT_RAIL_PREV: FixedId = FixedId("btn.craft.rail_prev");
+pub const BTN_CRAFT_RAIL_NEXT: FixedId = FixedId("btn.craft.rail_next");
+pub const BTN_CRAFT_TUNE_DOWN: FixedId = FixedId("btn.craft.tune_down");
+pub const BTN_CRAFT_TUNE_UP: FixedId = FixedId("btn.craft.tune_up");
+pub const BTN_CRAFT_SHAPE: FixedId = FixedId("btn.craft.shape");
+pub const ERR_CRAFT_BUDGET: FixedId = FixedId("err.craft.budget");
+pub const MODAL_STAMP: FixedId = FixedId("modal.stamp");
+pub const CANVAS_STAMP_GRID: FixedId = FixedId("canvas.stamp.grid");
+pub const READOUT_STAMP_FOOTPRINT: FixedId = FixedId("readout.stamp.footprint");
+pub const BTN_STAMP_CLEAR: FixedId = FixedId("btn.stamp.clear");
+pub const BTN_STAMP_APPLY: FixedId = FixedId("btn.stamp.apply");
+pub const BTN_STAMP_CANCEL: FixedId = FixedId("btn.stamp.cancel");
 pub const SELECT_CRAFT_MAT_PARAM: FixedId = FixedId("select.craft.mat_param");
 pub const METER_CRAFT_SPELL_BUDGET: FixedId = FixedId("meter.craft.spell_budget");
 pub const METER_CRAFT_BOOK_BUDGET: FixedId = FixedId("meter.craft.book_budget");
@@ -472,13 +484,18 @@ pub const BTN_CRAFT_UTIL: FamilyId = FamilyId {
 pub const SLOT_CRAFT_RUNE: FamilyId = FamilyId {
     prefix: "slot.craft.rune",
     suffix: "",
-    family: Family::Indexed(0, 5),
+    family: Family::Indexed(0, sim::SPELL_MAX_MODULES as u16),
+};
+pub const BTN_STAMP_PRESET: FamilyId = FamilyId {
+    prefix: "btn.stamp.preset",
+    suffix: "",
+    family: Family::Indexed(0, 4),
 };
 /// Rune library filter.
 pub const FILTER_CRAFT_CATEGORY: FamilyId = FamilyId {
     prefix: "filter.craft.category",
     suffix: "",
-    family: Family::Named(&["all", "delivery", "trigger", "modifier", "ultimate", "fork"]),
+    family: Family::Named(&["all", "delivery", "modifier", "trigger", "enhancement"]),
 };
 /// Rune library card; suffix = module id from content.
 pub const CARD_CRAFT_RUNE: FamilyId = FamilyId {
@@ -737,6 +754,18 @@ pub const FIXED: &[FixedId] = &[
     TOAST_LOBBY_HOST_LEFT,
     INPUT_CRAFT_BOOK_NAME,
     TAB_CRAFT_UTILITY,
+    BTN_CRAFT_RAIL_PREV,
+    BTN_CRAFT_RAIL_NEXT,
+    BTN_CRAFT_TUNE_DOWN,
+    BTN_CRAFT_TUNE_UP,
+    BTN_CRAFT_SHAPE,
+    ERR_CRAFT_BUDGET,
+    MODAL_STAMP,
+    CANVAS_STAMP_GRID,
+    READOUT_STAMP_FOOTPRINT,
+    BTN_STAMP_CLEAR,
+    BTN_STAMP_APPLY,
+    BTN_STAMP_CANCEL,
     SELECT_CRAFT_MAT_PARAM,
     METER_CRAFT_SPELL_BUDGET,
     METER_CRAFT_BOOK_BUDGET,
@@ -1018,6 +1047,7 @@ pub const FAMILIES: &[FamilyId] = &[
     TAB_CRAFT_SPELL,
     BTN_CRAFT_UTIL,
     SLOT_CRAFT_RUNE,
+    BTN_STAMP_PRESET,
     FILTER_CRAFT_CATEGORY,
     CARD_CRAFT_RUNE,
     PALETTE_CANVAS_MAT,

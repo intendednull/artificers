@@ -21,6 +21,7 @@ pub(super) fn button(
             | "btn.canvas.edit"
             | "btn.canvas.save"
             | "btn.canvas.size.accept"
+            | "btn.stamp.apply"
             | "btn.anvil.save"
     ) && text != "Back";
     let desktop_camera = !ctx.compact()

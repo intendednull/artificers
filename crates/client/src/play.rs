@@ -11,8 +11,9 @@
 //!   nothing in the lobby or match blocks on the network, so every online result arrives through
 //!   [`RoomService::tick`].
 //! - [`ClientSim`]: HUD facts from `sim::view`, local seats driven tick by tick: the active human
-//!   seat from C2's input ([`HumanFrame`]), bot seats by [`agent::Bot`] through
-//!   [`agent::Controller`], and any seat an LLM has given a plan through the game bridge
+//!   seat from C2's input ([`HumanFrame`]), league books by [`agent::LeagueStrategy`],
+//!   other bot books by [`agent::Bot`] through [`agent::Controller`], and any seat an
+//!   LLM has given a plan through the game bridge
 //!   ([`bridge_call`], `window.__artificers_game`). Spellcraft sends gestures to a separate
 //!   practice simulation in the UI. Its casts never reach the live session.
 //!
@@ -258,35 +259,150 @@ fn build_catalog() -> Result<Catalog, String> {
     let data = crate::scene::GameData::load()?;
     let mut c = Catalog::stub();
     c.tables = data.tables.clone();
-    c.presets =
-        content::spellbooks(&data.set, &data.tables).map_err(|e| format!("spellbooks: {e:?}"))?;
-    // `spellbooks` compiles every def in order (or fails), so books and defs line up.
-    c.spell_names = c
-        .presets
-        .iter()
-        .zip(&data.set.spellbooks)
-        .flat_map(|(b, def)| {
-            b.spells
+    c.presets.clear();
+    c.spell_names.clear();
+    if agent::league_bots_enabled() {
+        c.presets = content::league_books(&c.tables);
+        if c.presets.len() != 3 {
+            return Err("Invalid league starters".into());
+        }
+        for book in &c.presets {
+            for (i, spell) in book.spells.iter().chain(&book.ultimates).enumerate() {
+                let name = spell
+                    .0
+                    .iter()
+                    .filter_map(|r| {
+                        let id = &c.tables.modules[usize::from(r.module)].id;
+                        if id.ends_with("_up") {
+                            return None;
+                        }
+                        Some(ui::human_id(id))
+                    })
+                    .take(2)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                c.spell_names.push((
+                    spell.clone(),
+                    if name.is_empty() {
+                        format!("Cast {}", i + 1)
+                    } else {
+                        name
+                    },
+                ));
+            }
+        }
+    }
+    // Default lessons cover each emitter and leave points for experimentation.
+    for (name, recipes) in [
+        (
+            "Ignis",
+            [
+                ("Ember Dart", "ball element:Fire"),
+                ("Stone Screen", "brush:Stone"),
+                ("Firebomb", "ball explosive"),
+                ("Fire Drill", "ball dig trail"),
+                ("Burning Veil", "gas miasma explosive"),
+                ("Crater Fan", "ball triple_cast explosive size_up"),
+                ("Caldera", "ball on_impact line volcano duration_up"),
+            ],
+        ),
+        (
+            "Volta",
+            [
+                ("Ice Pen", "brush:Ice"),
+                ("Flood", "liquid:Water range_up"),
+                ("Arc", "ball lightning bounce"),
+                ("Wire Cutter", "line dig range_up"),
+                ("Shock Flask", "ball on_impact gas brine lightning"),
+                (
+                    "Chain Fork",
+                    "ball bounce bounce bounce lightning on_bounce twin_fork",
+                ),
+                (
+                    "Gravity Well",
+                    "ball black_hole duration_up duration_up size_up",
+                ),
+            ],
+        ),
+        (
+            "Vial",
+            [
+                ("Springboard", "brush:BouncyShroom"),
+                ("Acid Drop", "ball element:Acid"),
+                ("Acid Trail", "ball element:Acid trail"),
+                ("Solvent", "gas dig range_up"),
+                ("Geyser", "ball on_impact liquid:Acid"),
+                ("Cavern Mist", "ball dig on_impact gas aether"),
+                (
+                    "Floodgate",
+                    "liquid:Water size_up size_up size_up range_up range_up",
+                ),
+            ],
+        ),
+        (
+            "Geoclast",
+            [
+                ("Stone Brush", "brush:Stone"),
+                ("Ice Rampart", "line create_terrain:Ice"),
+                ("Drill Bit", "ball dig"),
+                ("Breach", "line dig range_up range_up"),
+                ("Sandfall", "gas create_terrain:Sand"),
+                ("Chisel", "brush:Stone dig size_up"),
+                ("Bastion", "ball create_terrain:Stone size_up size_up"),
+            ],
+        ),
+        (
+            "Zephyr",
+            [
+                ("Shock Fog", "gas brine lightning"),
+                ("Updraft", "gas aether"),
+                ("High Tide", "liquid:Water range_up"),
+                ("Scouring Mist", "gas dig"),
+                ("Acid Geyser", "line element:Acid"),
+                ("Steam Engine", "ball on_impact gas steam size_up"),
+                ("Ember Rift", "line volcano duration_up"),
+            ],
+        ),
+    ] {
+        if agent::league_bots_enabled() && matches!(name, "Ignis" | "Volta" | "Vial") {
+            continue;
+        }
+        let mut book = c.tables.default_spellbook.clone();
+        book.name = name.into();
+        if let Some(template) = data.set.spellbooks.iter().find(|b| b.name == name)
+            && let Some(i) = c
+                .tables
+                .utilities
                 .iter()
-                .cloned()
-                .zip(def.spells.iter().map(|w| w.name.clone()))
-                .chain(
-                    b.ultimates
-                        .iter()
-                        .cloned()
-                        .zip(def.ultimates.iter().map(|w| w.name.clone())),
-                )
-        })
-        .collect();
-    // Canonical starter order: Ignis (1st / default), Volta (2nd), Vial (3rd), Geoclast (4th), Zephyr (5th).
-    c.presets.sort_by_key(|b| match b.name.as_str() {
-        "Ignis" => (0u8, b.name.clone()),
-        "Volta" => (1, b.name.clone()),
-        "Vial" => (2, b.name.clone()),
-        "Geoclast" => (3, b.name.clone()),
-        "Zephyr" => (4, b.name.clone()),
-        _ => (5, b.name.clone()),
-    });
+                .position(|u| u.id == template.swift)
+        {
+            book.swift = sim::UtilityId(i as u8);
+        }
+        for (i, (label, recipe)) in recipes.iter().enumerate() {
+            let spell = book.slot_mut(i as u8).unwrap().0;
+            spell.0.clear();
+            for token in recipe.split_whitespace() {
+                let (id, material) = match token.split_once(':') {
+                    Some((id, m)) => (
+                        id,
+                        Some(c.mat(m).ok_or_else(|| format!("Unknown material {m}"))?),
+                    ),
+                    None => (token, None),
+                };
+                spell.0.push(sim::ModuleRef {
+                    module: c.module(id).ok_or_else(|| format!("Unknown rune {id}"))?,
+                    material,
+                });
+            }
+            if *label == "Bastion" || *label == "Ice Rampart" {
+                let shape = if *label == "Bastion" { 3 } else { 1 };
+                sim::set_terrain_stamp(&c.tables, &mut spell.0, 1, sim::STAMP_PRESETS[shape].1);
+            }
+            c.spell_names.push((spell.clone(), label.to_string()));
+        }
+        sim::validate_spellbook(&c.tables, &book).map_err(|e| format!("{name}: {e:?}"))?;
+        c.presets.push(book);
+    }
     let levels = content::builtin::levels().map_err(|e| format!("levels: {e:?}"))?;
     c.arenas = levels
         .iter()
@@ -1042,6 +1158,28 @@ pub(crate) fn wall_ms() -> u64 {
     START.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
 
+/// Solo play and online hosts share the same archived opponents. Their
+/// submitted books travel via SetSpellbook so a new host can recover the
+/// strategy from the resolved match, including after a migration or rejoin.
+fn league_roster() -> &'static [(sim::Spellbook, agent::LeagueStrategy)] {
+    if !agent::league_bots_enabled() {
+        return &[];
+    }
+    static ROSTER: OnceLock<Vec<(sim::Spellbook, agent::LeagueStrategy)>> = OnceLock::new();
+    ROSTER.get_or_init(|| agent::league_entries(&real_catalog().tables))
+}
+
+fn league_name(s: &proto::LobbySeat) -> Option<String> {
+    if !matches!(s.kind, SeatKind::Bot(BotKind::Easy | BotKind::Tactical)) {
+        return None;
+    }
+    let equipped = s.spellbook.as_ref()?;
+    let rank = league_roster()
+        .iter()
+        .position(|(book, _)| book == equipped)?;
+    Some(format!("League #{}", rank + 1))
+}
+
 impl Net {
     fn new(
         link: Link,
@@ -1629,11 +1767,12 @@ impl Net {
     /// A remote room answers later, so each seat is asked once until the lobby shows its book
     /// (or the seats change).
     fn fill_spellbooks(&mut self) {
-        let presets = real_catalog().presets.clone();
-        let Some(l) = self.session.lobby().cloned() else {
+        let Some(l) = self.session.lobby().filter(|l| !l.started).cloned() else {
             return;
         };
-        if l.started || presets.is_empty() || self.me().is_none() {
+        let catalog = real_catalog();
+        let presets = &catalog.presets;
+        if presets.is_empty() || self.me().is_none() {
             return;
         }
         let remote = self.is_remote();
@@ -1643,10 +1782,17 @@ impl Net {
                 .is_some_and(|x| x.spellbook.is_none())
         });
         let mut sent = false;
+        let mut podium = league_roster().iter().cycle();
         for (i, s) in l.seats.iter().enumerate() {
             let seat = SeatId(i as u8); // ≤ MAX_SEATS
+            let entry = match s.kind {
+                SeatKind::Bot(BotKind::Easy | BotKind::Tactical) => podium.next(),
+                _ => None,
+            };
             if s.spellbook.is_none() && s.owner == self.me() && !self.asked_books.contains(&seat) {
-                let book = presets[i % presets.len()].clone();
+                let book = entry
+                    .map_or(&presets[i % presets.len()], |(b, _)| b)
+                    .clone();
                 if self
                     .session
                     .lobby_op(LobbyOp::SetSpellbook {
@@ -1696,6 +1842,11 @@ impl Net {
         received: Option<&(BlobHash, BlobHash, LevelDoc)>,
     ) -> Option<LobbyState> {
         let mut l = self.session.lobby()?.clone();
+        for seat in &mut l.seats {
+            if let Some(name) = league_name(seat) {
+                seat.name = name;
+            }
+        }
         l.level = l.level.and_then(|wire| {
             self.model_level_hash(wire).or_else(|| {
                 received
@@ -1834,7 +1985,11 @@ impl Net {
             })
             .collect();
         let calamity = init.config.sudden_death.calamity;
-        let names: Vec<String> = l.seats.iter().map(|s| s.name.clone()).collect();
+        let names: Vec<String> = l
+            .seats
+            .iter()
+            .map(|s| league_name(s).unwrap_or_else(|| s.name.clone()))
+            .collect();
         self.m = Some(Match {
             info: MatchInfo::from_init(&init),
             names,
@@ -2212,6 +2367,16 @@ impl Net {
             return TickInput::default();
         };
         let m = self.m.as_mut().expect("checked");
+        // Match the runner's exact tick policy, including the immediate end
+        // of retreat. Human seats and explicit bridge plans retain control.
+        if agent::league_bots_enabled()
+            && m.bots[i].is_some()
+            && m.llm[i].is_none()
+            && let Some(book) = m.info.book(seat)
+            && let Some((_, strategy)) = league_roster().iter().find(|(entry, _)| entry == book)
+        {
+            return strategy.input(sim, book);
+        }
         let ctl = &mut m.ctls[i];
         if ctl.wants_plan(sim) {
             let plan = match (m.bots[i], m.llm[i]) {
@@ -4400,12 +4565,18 @@ mod tests {
     #[test]
     fn catalog_names_the_shipped_spells() {
         let cat = real_catalog();
-        let ignis = cat
-            .presets
-            .iter()
-            .find(|b| b.name == "Ignis")
-            .expect("Ignis");
-        assert_eq!(cat.spell_name(&ignis.spells[0]), Some("Ember Dart"));
+        if agent::league_bots_enabled() {
+            assert_eq!(cat.presets[..3], content::league_books(&cat.tables));
+        } else {
+            assert_eq!(
+                cat.spell_name(&cat.presets[0].spells[0]),
+                Some("Ember Dart")
+            );
+        }
+        assert_eq!(
+            cat.spell_name_at(&cat.presets[3], 0),
+            Some("Stone Brush")
+        );
         assert_eq!(cat.spell_name(&sim::SpellRef(Vec::new())), None);
     }
 
@@ -4508,6 +4679,49 @@ mod tests {
             assert_eq!(viewer.seek(end).unwrap(), end);
             assert_eq!(viewer.sim_mut().state_hash(), hash);
             assert_eq!(n.post_match().unwrap().cast_log, before);
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn league_opponents_require_a_deliberate_opt_in() {
+        let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "station.hub.simulator");
+        click(&mut c, "btn.title.quick_duel");
+        c.tick(16);
+        let l = c.shell.model.room().unwrap().lobby.clone();
+        let roster = league_roster();
+        let id = QaId::parse("select.lobby.spellbook.1").unwrap();
+        if !agent::league_bots_enabled() {
+            let catalog = real_catalog();
+            let book = l.seats[1].spellbook.as_ref().unwrap();
+            assert!(roster.is_empty());
+            assert_eq!(l.seats[1].name, "Easy Bot");
+            assert_eq!(book, &catalog.presets[1]);
+            assert!(
+                book.spells
+                    .iter()
+                    .any(|s| sim::uses_emitters(&catalog.tables, &s.0))
+            );
+            assert!(!c.shell.snapshot().nodes[&id].enabled);
+            return;
+        }
+        assert_eq!(l.seats[1].name, "League #1");
+        assert_eq!(l.seats[1].spellbook.as_ref(), Some(&roster[0].0));
+        assert!(c.shell.snapshot().nodes[&id].enabled);
+        let option = format!("Preset: {}", roster[2].0.name);
+        c.act(UiAction::Select { id, option });
+        c.tick(16);
+        let updated = &c.shell.model.room().unwrap().lobby;
+        assert_eq!(updated.seats[0].spellbook, l.seats[0].spellbook);
+        assert_eq!(updated.seats[1].spellbook.as_ref(), Some(&roster[2].0));
+        assert_eq!(updated.seats[1].name, "League #3");
+        click(&mut c, "btn.lobby.toggle_ready");
+        click(&mut c, "btn.lobby.start_match");
+        c.tick(16);
+        with_net(|n| {
+            assert_eq!(n.m.as_ref().unwrap().names[1], "League #3");
+            assert_eq!(n.books()[1], roster[2].0);
         })
         .unwrap();
     }
@@ -4921,6 +5135,20 @@ mod tests {
         host.begin_match();
         guest.begin_match();
 
+        // League order is independent of the number of human seats. The
+        // canonical book is available on both peers before any migration.
+        for net in [&host, &guest] {
+            let books = net.books();
+            for i in [2, 3] {
+                let catalog = real_catalog();
+                let expected = if agent::league_bots_enabled() {
+                    &league_roster()[i - 2].0
+                } else {
+                    &catalog.presets[i % catalog.presets.len()]
+                };
+                assert_eq!(&books[i], expected);
+            }
+        }
         // Initially Host owns seats 0, 2, 3 and drives both bots; Guest owns only seat 1.
         {
             let hm = host.m.as_ref().unwrap();
@@ -5603,15 +5831,16 @@ mod tests {
     fn trial_lab_realtime_7_slots_swift_respawn_reset_pause_and_exit() {
         let mut c = Core::with_mode(Mode::Real);
 
-        // Put a powerful recipe first, and a simple dart on the last key.
+        // Put a digging Line first, and a plain Ball on the last key.
         click(&mut c, "station.hub.crafting");
         let before_slot0 = c.shell.model.hud_book().spells[0].clone();
         let before_ult1 = c.shell.model.hud_book().ultimates[1].clone();
         click(&mut c, "btn.craft.clear_spell");
-        click(&mut c, "card.craft.rune.meteor_orb");
+        click(&mut c, "card.craft.rune.line");
+        click(&mut c, "card.craft.rune.dig");
         click(&mut c, "tab.craft.spell.6");
         click(&mut c, "btn.craft.clear_spell");
-        click(&mut c, "card.craft.rune.spark_bolt");
+        click(&mut c, "card.craft.rune.ball");
         click(&mut c, "btn.craft.save_back");
         assert_eq!(screen(&c), "screen.title");
 
@@ -5632,8 +5861,17 @@ mod tests {
             "No Cooldowns must default ON"
         );
         let books = with_net(|n| n.books()).unwrap();
+        let catalog = real_catalog();
+        let runes = |spell: &sim::SpellRef| {
+            spell
+                .0
+                .iter()
+                .map(|r| catalog.tables.modules[usize::from(r.module)].id.as_str())
+                .collect::<Vec<_>>()
+        };
         assert_ne!(books[0].spells[0], before_slot0);
-        assert_eq!(books[0].ultimates[1].0.len(), 1);
+        assert_eq!(runes(&books[0].spells[0]), ["line", "dig"]);
+        assert_eq!(runes(&books[0].ultimates[1]), ["ball"]);
         assert_ne!(books[0].ultimates[1], before_ult1);
 
         // Cast all 7 spell slots (0..=6) + Swift in exact order and assert exact SimEvent slots.

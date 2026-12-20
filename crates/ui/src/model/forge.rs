@@ -2,6 +2,8 @@
 //! The simulator determines active runes, weight, cooldown and validity.
 
 mod combos;
+mod rail;
+mod stamp;
 pub use combos::{Combo, Ingredient};
 
 use sim::tables::ModuleKind;
@@ -16,7 +18,7 @@ use crate::{CanvasOp, Role, TestboxOp, UiEffect, UiNode};
 pub const TESTBOX_W: i32 = 160;
 pub const TESTBOX_H: i32 = 120;
 const BOOK_NAME_MAX: usize = 20;
-const FILTERS: &[&str] = &["all", "delivery", "trigger", "modifier", "ultimate", "fork"];
+const FILTERS: &[&str] = &["all", "delivery", "modifier", "trigger", "enhancement"];
 
 /// Which book Spellcraft shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +37,8 @@ pub struct ForgeState {
     util_open: bool,
     filter: u8,
     slot: Option<u8>,
+    start: usize,
+    stamp: u64,
     pub(super) testbox_readout: Option<String>,
     work: Option<[Spellbook; 3]>,
     /// Artwork arriving with an imported or copied book belongs to the
@@ -49,6 +53,16 @@ pub struct ForgeState {
 }
 
 impl ForgeState {
+    /// A fresh library opens the first preset. Once a saved book exists,
+    /// start on the first saved Codex so a quick edit keeps the other spells.
+    /// Loading several slots in different orders must make the same choice.
+    pub(super) fn restore_codex(&mut self, index: u8) {
+        if self.work.is_none() && !matches!(self.sel,BookSel::Custom(i) if i<=index) {
+            self.sel = BookSel::Custom(index);
+            self.last_custom = index;
+        }
+    }
+
     /// Until Save commits the draft, even a different *saved* tab is
     /// private to this editor. A reconnect must keep the original loadout.
     pub(super) fn equipped(&self) -> BookSel {
@@ -70,6 +84,8 @@ impl Default for ForgeState {
             util_open: false,
             filter: 0,
             slot: None,
+            start: 0,
+            stamp: 0,
             testbox_readout: None,
             work: None,
             staged_looks: Default::default(),
@@ -141,7 +157,7 @@ fn is_fork(m: &sim::tables::ModuleProps) -> bool {
 pub(super) fn cast_summary(t: &sim::Tables, rail: &[ModuleRef], targets: &[Option<u8>]) -> String {
     let counts = sim::spell_shot_counts(t, rail);
     let group = |start: usize| {
-        let mut total = 0;
+        let mut total = 0u16;
         let mut distinct = 0;
         for (i, r) in rail
             .iter()
@@ -156,7 +172,7 @@ pub(super) fn cast_summary(t: &sim::Tables, rail: &[ModuleRef], targets: &[Optio
                 break;
             }
             if counts[i] > 0 {
-                total += counts[i];
+                total += u16::from(counts[i]);
                 distinct += 1;
             }
         }
@@ -176,7 +192,10 @@ pub(super) fn cast_summary(t: &sim::Tables, rail: &[ModuleRef], targets: &[Optio
         let Some(m) = t.modules.get(usize::from(r.module)) else {
             continue;
         };
-        let name = crate::human_id(&m.id);
+        if m.id == "stamp_row" {
+            continue;
+        }
+        let name = rail::label(&m.id);
         if targets.get(i).is_none_or(Option::is_none) {
             idle.get_or_insert_with(|| match m.kind {
                 ModuleKind::Trigger(_) => format!("{name} is idle. Put it between two shots."),
@@ -193,7 +212,18 @@ pub(super) fn cast_summary(t: &sim::Tables, rail: &[ModuleRef], targets: &[Optio
                     TriggerKind::Timer { ticks: 90 } => "After 1.5s".into(),
                     TriggerKind::Apex => "At the peak".into(),
                     TriggerKind::OnImpact => "On impact".into(),
-                    TriggerKind::OnBounce => "On bounce".into(),
+                    TriggerKind::OnBounce => match rail::bounce(t, rail, targets, i) {
+                        Some(rail::Bounce::Link(when)) => when.into(),
+                        Some(rail::Bounce::Split(message)) => {
+                            parts.push(format!(". {message}"));
+                            continue;
+                        }
+                        Some(rail::Bounce::Missing(hint)) => {
+                            parts.push(format!(". {hint}"));
+                            continue;
+                        }
+                        None => "On bounce".into(),
+                    },
                     TriggerKind::Timer { ticks } => format!("After {ticks} ticks"),
                 };
                 let verb = if each { "each casts" } else { "cast" };
@@ -205,14 +235,27 @@ pub(super) fn cast_summary(t: &sim::Tables, rail: &[ModuleRef], targets: &[Optio
                     shot.push_str(&format!("{}x ", counts[i]));
                 }
                 let mut trail = None;
-                for (j, modifier) in rail.iter().enumerate().take(i) {
+                for (j, modifier) in rail.iter().enumerate() {
                     if targets.get(j) == Some(&Some(i as u8))
                         && let Some(p) = t.modules.get(usize::from(modifier.module))
                         && p.kind == ModuleKind::Modifier
                     {
                         // The shot quantities already describe the fan. Its name
                         // stays on the rune itself and in the inspection card.
-                        if is_fork(p) {
+                        if is_fork(p) || p.id == "stamp_row" {
+                            continue;
+                        }
+                        if rail::enhancement(&p.id) {
+                            if !rail[..j].iter().zip(targets).any(|(prev, target)| {
+                                prev.module == modifier.module && *target == Some(i as u8)
+                            }) {
+                                let count = rail::level(t, rail, targets, i, &p.id);
+                                shot.push_str(&format!(
+                                    "{} {} ",
+                                    rail::label(&p.id),
+                                    rail::bonus(&p.id, count)
+                                ));
+                            }
                             continue;
                         }
                         if p.id == "material_trail" {
@@ -223,7 +266,7 @@ pub(super) fn cast_summary(t: &sim::Tables, rail: &[ModuleRef], targets: &[Optio
                             shot.push_str(crate::keywords::material_display(&mat.name));
                             shot.push(' ');
                         }
-                        shot.push_str(&crate::human_id(&p.id));
+                        shot.push_str(&rail::label(&p.id));
                         shot.push(' ');
                     }
                 }
@@ -255,7 +298,7 @@ pub(super) fn cast_summary(t: &sim::Tables, rail: &[ModuleRef], targets: &[Optio
         }
     }
     match (parts.is_empty(), idle) {
-        (true, None) => "Choose a shot to start".into(),
+        (true, None) => "Basic Ball".into(),
         (true, Some(hint)) => hint,
         (false, None) => parts.concat(),
         (false, Some(hint)) => format!("{}. {hint}", parts.concat()),
@@ -268,14 +311,24 @@ fn err_for(e: &SpellbookError) -> Option<(Option<u8>, ids::FixedId, String)> {
     use SpellbookError as E;
     Some(match *e {
         // Retained for old validation results only.
-        E::SpellOverBudget { .. }
-        | E::BookOverBudget { .. }
-        | E::UltimateOnlyInStandardSlot { .. }
-        | E::NoZeroCdSpell => return None,
+        E::SpellOverBudget { .. } | E::UltimateOnlyInStandardSlot { .. } | E::NoZeroCdSpell => {
+            return None;
+        }
+        E::BookOverBudget { pts } => (
+            None,
+            ids::ERR_CRAFT_BUDGET,
+            format!(
+                "Over budget by {}. Remove runes from any spell.",
+                crate::fmt_pts(pts.saturating_sub(sim::BOOK_MAX_PTS))
+            ),
+        ),
         E::MissingDelivery { slot } | E::ModuleCount { slot, count: 0 } => (
             Some(slot),
             ids::ERR_CRAFT_MISSING_DELIVERY,
-            format!("{} needs a shot (Bolt, Bomb, Flask …)", spell_label(slot)),
+            format!(
+                "{} needs an emitter. Try Ball, Line, Gas, Liquid or Brush.",
+                spell_label(slot)
+            ),
         ),
         E::ModuleCount { slot, count } => (
             Some(slot),
@@ -362,6 +415,7 @@ impl UiModel {
             (self.forge.sel, self.forge.last_custom, self.forge.spell)
         };
         self.forge.slot = None;
+        self.forge.start = 0;
         self.forge.undo_clear = None;
         self.forge.util_open = false;
         self.forge.testbox_readout = None;
@@ -498,6 +552,9 @@ impl UiModel {
         let book = self.active_book();
         let (spell, _) = book.slot(self.forge.spell)?;
         let rail = &spell.0;
+        if sim::uses_emitters(&self.cat.tables, rail) {
+            return None;
+        }
         let delivery = |r: &ModuleRef| {
             self.cat
                 .tables
@@ -528,11 +585,7 @@ impl UiModel {
         let rail = &mut spell.0;
         let r = ModuleRef { module, material };
         let idx = match at {
-            Some(i) if i < rail.len() && rail.len() >= SPELL_MAX_MODULES => {
-                rail[i] = r;
-                i
-            }
-            Some(i) if i <= rail.len() => {
+            Some(i) if i <= rail.len() && rail.len() < SPELL_MAX_MODULES => {
                 rail.insert(i, r);
                 i
             }
@@ -542,11 +595,12 @@ impl UiModel {
             }
             _ => return,
         };
-        self.forge.slot = u8::try_from(idx).ok();
+        self.focus_rune(idx);
     }
 
     fn clear_or_restore_spell(&mut self) {
         self.forge.slot = None;
+        self.forge.start = 0;
         if self.forge.can_undo_clear() {
             if let Some(undo) = self.forge.undo_clear.take() {
                 *self.edit_book() = undo.book;
@@ -589,29 +643,32 @@ impl UiModel {
         if let Some(i) = idx("tab.craft.preset.") {
             self.forge.sel = BookSel::Preset(i);
             self.forge.slot = None;
+            self.forge.start = 0;
         } else if let Some(i) = idx("tab.craft.custom.") {
             self.forge.sel = BookSel::Custom(i);
             self.forge.last_custom = i;
             self.forge.slot = None;
+            self.forge.start = 0;
         } else if let Some(i) = idx("tab.craft.spell.") {
             self.forge.spell = i.min((SLOTS - 1) as u8);
             self.forge.slot = None;
+            self.forge.start = 0;
         } else if let Some(i) = s
             .strip_prefix("filter.craft.category.")
             .and_then(|n| FILTERS.iter().position(|f| *f == n))
         {
             self.forge.filter = i as u8;
         } else if let Some(i) = idx("slot.craft.rune.") {
-            if self.forge.slot == Some(i) {
-                let w = self.forge.spell;
-                if let Some((spell, _)) = self.edit_book().slot_mut(w)
-                    && usize::from(i) < spell.0.len()
-                {
-                    spell.0.remove(usize::from(i));
+            if let Some(raw) = self.rail_groups().get(usize::from(i)).map(|g| g.start) {
+                if self.forge.slot.map(usize::from) == Some(raw) {
+                    self.remove_rune(raw);
+                } else {
+                    self.focus_rune(raw);
                 }
-                self.forge.slot = None;
             } else {
-                self.forge.slot = Some(i);
+                // The open end is both a drag target and a quick way to
+                // find the next compatible group of components.
+                self.forge.filter = if self.rail_groups().is_empty() { 1 } else { 0 };
             }
         } else if let Some(name) = s.strip_prefix("card.craft.rune.") {
             if let Some(m) = self.module_by_slug(name) {
@@ -631,6 +688,11 @@ impl UiModel {
             }
         } else {
             match s {
+                "btn.craft.rail_prev" => self.shift_window(false),
+                "btn.craft.rail_next" => self.shift_window(true),
+                "btn.craft.tune_up" => self.tune(true),
+                "btn.craft.tune_down" => self.tune(false),
+                "btn.craft.shape" => self.open_stamp(),
                 "btn.craft.clear_spell" => self.clear_or_restore_spell(),
                 "tab.craft.utility" => self.forge.util_open = !self.forge.util_open,
                 "btn.craft.testbox_reset" => {
@@ -712,31 +774,36 @@ impl UiModel {
         else {
             return Vec::new();
         };
+        let groups = self.rail_groups();
+        let end = groups.last().map_or(0, |g| g.end);
         if let Some(name) = from.as_str().strip_prefix("card.craft.rune.") {
             if let Some(m) = self.module_by_slug(name) {
-                self.add_module(m, Some(dst));
+                self.add_module(m, Some(groups.get(dst).map_or(end, |g| g.start)));
             }
         } else if let Some(src) = from
             .as_str()
             .strip_prefix("slot.craft.rune.")
             .and_then(|i| i.parse::<usize>().ok())
+            && let Some(span) = groups.get(src)
+            && src != dst
         {
             let w = self.forge.spell;
+            let to = if src < dst {
+                groups.get(dst).map_or(end, |g| g.end) - span.len()
+            } else {
+                groups[dst].start
+            };
             if let Some((spell, _)) = self.edit_book().slot_mut(w) {
-                let rail = &mut spell.0;
-                if src < rail.len() && src != dst {
-                    let r = rail.remove(src);
-                    let dst = dst.min(rail.len());
-                    rail.insert(dst, r);
-                    self.forge.slot = u8::try_from(dst).ok();
-                }
+                let runes: Vec<_> = spell.0.drain(span.clone()).collect();
+                spell.0.splice(to..to, runes);
+                self.focus_rune(to);
             }
         }
         Vec::new()
     }
 
     pub(super) fn forge_import(&mut self, text: &str) -> Result<(), BookCodeError> {
-        if text.len() <= 2048 && text.contains("#spell=") {
+        if text.len() <= 8192 && text.contains("#spell=") {
             return self
                 .preview_pasted_spell(text)
                 .then_some(())
@@ -765,6 +832,7 @@ impl UiModel {
             );
         }
         self.forge.slot = None;
+        self.forge.start = 0;
         Ok(())
     }
 
@@ -897,7 +965,7 @@ impl UiModel {
             })
         {
             id = ids::ERR_CRAFT_BAD_ORDER;
-            msg = "Add a shot. A trigger connects two shots.".into();
+            msg = "Add an emitter. A trigger connects two emissions.".into();
         }
         Some((w, id, msg))
     }
@@ -976,10 +1044,11 @@ impl UiModel {
             let name = self.cat.spell_name_at(&book, w).unwrap_or(&label);
             let hint = crate::keywords::breach_hint(name);
             let mut chips = Vec::new();
-            if sim::is_ultimate(weight) {
-                chips.push("Ultimate".to_owned());
-            }
-            chips.push(format!("Weight {weight}"));
+
+            chips.push(crate::fmt_pts(sim::spell_points(
+                &self.cat.tables,
+                &spell.0,
+            )));
             chips.push(wait_label(weight));
             if hint.is_some() {
                 chips.push("Break terrain".to_owned());
@@ -989,7 +1058,11 @@ impl UiModel {
                 .err(spell_bad(w).then(|| "invalid".to_owned()))
                 .tip_full(
                     name,
-                    hint.unwrap_or("Weight 9 or more makes a spell Ultimate."),
+                    hint.unwrap_or(if spell.0.is_empty() {
+                        "Empty shortcut. Fires a basic Ball."
+                    } else {
+                        "Each rune spends points from the shared book budget."
+                    }),
                     chips,
                     hint.map(|_| "Delivery"),
                 );
@@ -1072,11 +1145,36 @@ impl UiModel {
                 "Remove all runes from this spell. Undo before the next edit."
             }),
         );
-        let targets = sim::rune_targets(&self.cat.tables, rail);
-        for (s, target) in targets.iter().enumerate() {
+        let t = &self.cat.tables;
+        let targets = sim::rune_targets(t, rail);
+        let slots = rail::groups(t, rail);
+        let opening = rail::launch_readout(t, rail, &targets);
+        let modern = t.modules.iter().any(|m| m.id == "ball");
+        let len = rail::window_len(t, &slots);
+        let start = f.start.min(len.saturating_sub(rail::WINDOW));
+        if len > rail::WINDOW {
+            v.put(
+                ids::BTN_CRAFT_RAIL_PREV,
+                UiNode::new(Role::Button, "<")
+                    .on(start > 0)
+                    .tip("Show previous runes"),
+            );
+            v.put(
+                ids::BTN_CRAFT_RAIL_NEXT,
+                UiNode::new(Role::Button, ">")
+                    .on(start + rail::WINDOW < len)
+                    .tip("Show next runes"),
+            );
+        }
+        // One open end shows where to append. The number of visible
+        // cards is independent from the maximum transport length.
+        let visible = rail::WINDOW.min(len);
+        for ordinal in start..start + visible {
+            let s = slots.get(ordinal).map_or(rail.len(), |g| g.start);
+            let target = targets.get(s).copied().flatten();
             let r = rail.get(s);
             let mod_props = r.and_then(|r| self.cat.tables.modules.get(usize::from(r.module)));
-            let label = mod_props.map_or("(empty)".to_owned(), |m| crate::human_id(&m.id));
+            let label = mod_props.map_or("(empty)".to_owned(), |m| rail::label(&m.id));
             let mat = r
                 .and_then(|r| r.material)
                 .and_then(|m| self.cat.tables.mat(m))
@@ -1088,18 +1186,69 @@ impl UiModel {
                     if slot == f.spell && usize::from(pos) == s)
             });
             let mut n = UiNode::new(Role::Slot, label)
-                .on(r.is_some())
+                .on(r.is_some() || modern)
                 .sel(f.slot == Some(s as u8))
                 .err(bad_here.then(|| "invalid placement".to_owned()));
-            if r.is_some() && target.is_none() {
+            if r.is_none() && modern {
+                n = n.tip("Drop a rune here to add it at the end.");
+            } else if r.is_some() && target.is_none() {
                 n = n.val("Idle");
             } else if let Some(mat) = mat {
                 n = n.val(mat);
             }
             if let Some(m) = mod_props {
-                n.tooltip = Some(rune_tooltip(m, target.is_none()));
+                let mut tip = rune_tooltip(m, target.is_none());
+                if m.id == "on_bounce"
+                    && let Some(event) = rail::bounce(t, rail, &targets, s)
+                {
+                    tip.summary = match event {
+                        rail::Bounce::Link(when) => format!("{when}, release the next emission."),
+                        rail::Bounce::Missing(hint) => hint.to_owned(),
+                        rail::Bounce::Split(message) => {
+                            format!("{message}. Children inherit remaining bounces.")
+                        }
+                    };
+                }
+                if let Some((index, detail)) = &opening
+                    && target == Some(*index)
+                    && (matches!(m.kind, ModuleKind::Delivery(_)) || rail::enhancement(&m.id))
+                {
+                    tip.summary.push_str(&format!(" {detail}."));
+                }
+                if rail::enhancement(&m.id) {
+                    let levels = slots[ordinal].len() as u16;
+                    tip.chips[1] = crate::fmt_pts(levels * u16::from(m.pts));
+                    tip.chips.push(format!("Level {levels}"));
+                    tip.summary.push_str(
+                        " Use + or - to adjust one level. Tap again to remove the whole stack.",
+                    );
+                }
+                if let Some(raw) = target.map(usize::from).filter(|&i| i != s)
+                    && let Some(receiver) = rail.get(raw)
+                {
+                    let name = rail::label(rail::id(t, receiver));
+                    let index = slots
+                        .iter()
+                        .position(|g| g.start == raw)
+                        .map_or(1, |i| i + 1);
+                    tip.chips.push(format!(
+                        "{} · #{index} {name}",
+                        if matches!(m.kind, ModuleKind::Trigger(_)) {
+                            "From"
+                        } else {
+                            "On"
+                        }
+                    ));
+                    if rail::enhancement(&m.id) {
+                        let count = rail::level(t, rail, &targets, raw, &m.id);
+                        n = n.val(rail::bonus(&m.id, count));
+                    } else if n.value.is_none() {
+                        n = n.val(format!("#{index} {name}"));
+                    }
+                }
+                n.tooltip = Some(tip);
             }
-            v.fam(ids::SLOT_CRAFT_RUNE, s, n);
+            v.fam(ids::SLOT_CRAFT_RUNE, ordinal, n);
         }
         for (i, name) in FILTERS.iter().enumerate() {
             v.named(
@@ -1107,37 +1256,54 @@ impl UiModel {
                 name,
                 UiNode::new(
                     Role::Tab,
-                    if *name == "ultimate" {
-                        "Apex".to_owned()
-                    } else {
-                        crate::human_id(name)
-                    },
+                    ["All", "Emitters", "Modifiers", "Triggers", "Enhancements"][i],
                 )
                 .sel(usize::from(f.filter) == i),
             );
         }
-        let show_fans = FILTERS.get(usize::from(f.filter)) == Some(&"fork");
         let full = rail.len() >= SPELL_MAX_MODULES;
-        for m in &self.cat.tables.modules {
+        let cost = sim::spell_points(t, rail);
+        let mut candidate = rail.to_vec();
+        for (index, m) in t.modules.iter().enumerate() {
+            if m.id == "stamp_row" {
+                continue;
+            }
+            if modern
+                && ((matches!(m.kind, ModuleKind::Delivery(_))
+                    && !matches!(m.id.as_str(), "ball" | "line" | "gas" | "liquid" | "brush"))
+                    || matches!(
+                        m.id.as_str(),
+                        "digging_aura"
+                            | "burrow_mole"
+                            | "vortex_core"
+                            | "material_trail"
+                            | "brimstone_wake"
+                    ))
+            {
+                continue;
+            }
             let cat_ok = match f.filter {
-                0 => true,
                 1 => matches!(m.kind, ModuleKind::Delivery(_)),
-                2 => matches!(m.kind, ModuleKind::Trigger(_)),
-                3 => matches!(m.kind, ModuleKind::Modifier) && !is_fork(m),
-                4 => m.ultimate_only,
-                5 => is_fork(m),
+                2 => m.kind == ModuleKind::Modifier && !rail::enhancement(&m.id),
+                3 => matches!(m.kind, ModuleKind::Trigger(_)),
+                4 => rail::enhancement(&m.id),
                 _ => true,
             };
             if !cat_ok {
                 continue;
             }
-            let mut card = UiNode::new(Role::Card, crate::human_id(&m.id))
+            candidate.push(ModuleRef {
+                module: index as u8,
+                material: m.materials.first().copied(),
+            });
+            let price = sim::spell_points(t, &candidate).saturating_sub(cost);
+            candidate.pop();
+            let mut card = UiNode::new(Role::Card, rail::label(&m.id))
                 .on(!full)
-                .val(m.pts.to_string());
-            if show_fans && let Some(fan) = fan_label(m) {
-                card = card.val(fan);
-            }
-            card.tooltip = Some(rune_tooltip(m, false));
+                .val(price.to_string());
+            let mut tooltip = rune_tooltip(m, false);
+            tooltip.chips[1] = crate::fmt_pts(price);
+            card.tooltip = Some(tooltip);
             v.named(ids::CARD_CRAFT_RUNE, &slug(&m.id), card);
         }
         if let Some((m, r)) = self.selected_module()
@@ -1153,37 +1319,79 @@ impl UiModel {
             );
         }
         let weight = sim::spell_weight(&self.cat.tables, rail);
-        let terms = rail
-            .iter()
-            .zip(targets)
-            .filter_map(|(r, target)| {
-                let m = self.cat.tables.modules.get(usize::from(r.module))?;
-                Some(if target.is_some() {
-                    m.pts.to_string()
-                } else {
-                    "0".to_owned()
-                })
-            })
-            .collect::<Vec<_>>();
-        let sum = if terms.is_empty() {
-            "0".into()
-        } else {
-            terms.join(" + ")
-        };
+        if let Some((m, _)) = self.selected_module()
+            && let Some(raw) = f.slot.map(usize::from)
+        {
+            if rail::enhancement(&m.id) {
+                let amount = targets[raw]
+                    .map_or(0, |i| rail::level(t, rail, &targets, usize::from(i), &m.id));
+                let bonus = rail::bonus(&m.id, amount);
+                v.put(
+                    ids::BTN_CRAFT_TUNE_DOWN,
+                    UiNode::new(
+                        Role::Button,
+                        format!("- {}", crate::fmt_pts(u16::from(m.pts))),
+                    )
+                    .tip(format!("Remove one level of {}", rail::label(&m.id))),
+                );
+                v.put(
+                    ids::BTN_CRAFT_TUNE_UP,
+                    UiNode::new(
+                        Role::Button,
+                        format!("+ {}", crate::fmt_pts(u16::from(m.pts))),
+                    )
+                    .on(!full)
+                    .tip(format!("{} {bonus}. Add a level.", rail::label(&m.id))),
+                );
+            }
+            if m.id == "create_terrain"
+                && targets[raw]
+                    .and_then(|i| rail.get(usize::from(i)))
+                    .is_some_and(|r| matches!(rail::id(t, r), "line" | "ball"))
+            {
+                let mask = sim::terrain_stamp(t, rail, raw);
+                let name = sim::STAMP_PRESETS
+                    .into_iter()
+                    .find(|p| p.1 == mask)
+                    .map_or("Custom", |p| p.0);
+                let room = rail.len() + 8 <= SPELL_MAX_MODULES
+                    || rail
+                        .get(raw + 1)
+                        .is_some_and(|r| rail::id(t, r) == "stamp_row");
+                v.put(
+                    ids::BTN_CRAFT_SHAPE,
+                    UiNode::new(Role::Button, format!("Shape · {name}"))
+                        .on(room)
+                        .tip("Choose a shape or draw one around the impact point."),
+                );
+            }
+        }
+        let spent = sim::book_points(t, &book);
+        let remaining = sim::BOOK_MAX_PTS.saturating_sub(spent);
         v.put(
             ids::METER_CRAFT_SPELL_BUDGET,
-            UiNode::new(Role::Meter, "Weight").val(weight.to_string())
-                .tip(format!("{sum}. Idle runes add 0. Active Apex runes set a minimum of 9. Weight 9 or more earns Ultimate.")),
+            UiNode::new(Role::Meter, "Spell").val(crate::fmt_pts(cost))
+                .tip("Each extra emitter costs 5 more points, plus 1 per extra ray carried through a trigger. Idle runes still cost points."),
         );
         v.put(
             ids::METER_CRAFT_BOOK_BUDGET,
-            UiNode::new(Role::Meter, "Slots").val(format!("{} / {SPELL_MAX_MODULES}", rail.len())),
+            UiNode::new(Role::Meter, "Book left")
+                .val(format!("{remaining} / {}", sim::BOOK_MAX_PTS))
+                .err((spent > sim::BOOK_MAX_PTS).then(|| "Over budget".to_owned()))
+                .tip(format!(
+                    "{} spent across this entire book.",
+                    crate::fmt_pts(spent)
+                )),
         );
         v.put(
             ids::READOUT_CRAFT_SPELL_STATS,
             UiNode::new(
                 Role::Readout,
-                cast_summary(&self.cat.tables, rail, &targets),
+                if rail.is_empty() {
+                    "Start with Ball, Line, Gas, Liquid or Brush".to_owned()
+                } else {
+                    cast_summary(t, rail, &targets)
+                },
             )
             .val(wait_label(weight)),
         );
@@ -1277,32 +1485,29 @@ fn fan_label(m: &sim::tables::ModuleProps) -> Option<String> {
 /// Builds a rich two-tier tooltip for a Spellcraft rune card or placed rune slot.
 fn rune_tooltip(m: &sim::tables::ModuleProps, idle: bool) -> crate::Tooltip {
     let role_badge = match m.kind {
-        ModuleKind::Delivery(_) => "DELIVERY",
+        ModuleKind::Delivery(_) => "EMITTER",
         ModuleKind::Trigger(_) => "TRIGGER",
-        ModuleKind::Modifier if is_fork(m) => "FORK",
+        ModuleKind::Modifier if rail::enhancement(&m.id) => "ENHANCEMENT",
         ModuleKind::Modifier => "MODIFIER",
     };
     let (summary, kws) = crate::keywords::module_summary(&m.id);
-    let weight = if idle { 0 } else { m.pts };
-    let mut chips = vec![role_badge.to_owned(), format!("Weight {weight}")];
+    let mut chips = vec![role_badge.to_owned(), crate::fmt_pts(u16::from(m.pts))];
     if let Some(fan) = fan_label(m) {
         chips.push(fan);
     }
-    if m.ultimate_only {
-        chips.push("Apex".to_owned());
-        if !idle {
-            chips.push("Minimum 9".to_owned());
-        }
+    if idle {
+        chips.push("Idle".to_owned());
     }
     if !m.materials.is_empty() {
         chips.push("Binds material".to_owned());
     }
-    let mut keywords: Vec<String> = kws.iter().map(|s| (*s).to_owned()).collect();
-    if m.ultimate_only && !keywords.iter().any(|k| k == "Apex") {
-        keywords.push("Apex".to_owned());
-    }
+    let keywords = kws
+        .iter()
+        .filter(|&&k| !matches!(k, "Apex" | "Ultimate"))
+        .map(|s| (*s).to_owned())
+        .collect();
     crate::Tooltip {
-        title: crate::human_id(&m.id),
+        title: rail::label(&m.id),
         summary: summary.to_owned(),
         chips,
         keywords,
@@ -1315,6 +1520,269 @@ mod tests {
 
     use crate::model::{Modal, Screen};
     use crate::{Catalog, UiAction, UiEffect, UiModel, ids};
+
+    fn workshop() -> UiModel {
+        let mut cat = Catalog::stub();
+        let set = content::load(&content::builtin::files()).unwrap();
+        let tables = content::compile(&set).unwrap();
+        cat.presets = content::spellbooks(&set, &tables).unwrap();
+        cat.tables = Arc::new(tables);
+        let mut m = UiModel::new(Arc::new(cat), 7);
+        m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        assert!(m.view().nodes[&ids::TAB_CRAFT_PRESET.at(0).unwrap()].selected);
+        m.update(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(0).unwrap()));
+        assert_eq!(
+            m.view().nodes[&ids::SLOT_CRAFT_RUNE.at(0).unwrap()].label,
+            "Ball"
+        );
+        assert_eq!(sim::book_points(&m.cat.tables, m.forge_preview().0), 36);
+        m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
+        m
+    }
+
+    #[test]
+    fn saved_codex_reopens_without_replacing_other_spells_with_a_preset() {
+        let cat = workshop().cat;
+        for order in [[2, 1, 0], [0, 1, 2], [1, 2, 2]] {
+            let mut m = UiModel::new(cat.clone(), 7);
+            let first = *order.iter().min().unwrap();
+            let mut saved = cat.fresh_book(first);
+            saved.name = "Tidepool".into();
+            saved.spells.swap(1, 3);
+            for i in order {
+                let b = if i == first {
+                    saved.clone()
+                } else {
+                    cat.fresh_book(i)
+                };
+                m.update(UiAction::Loaded {
+                    key: format!("book.{i}"),
+                    bytes: Some(proto::encode(&b)),
+                });
+            }
+            assert_eq!(m.lab_book(), &saved);
+            m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+            assert!(m.view().nodes[&ids::TAB_CRAFT_CUSTOM.at(first as u16).unwrap()].selected);
+            m.update(UiAction::Click(
+                ids::CARD_CRAFT_RUNE.named("bounce").unwrap(),
+            ));
+            m.update(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
+            let edited = &m.custom_books()[first];
+            assert_eq!(edited.name, saved.name);
+            assert_ne!(edited.spells[0], saved.spells[0]);
+            assert_eq!(edited.spells[1..], saved.spells[1..]);
+            assert_eq!(edited.ultimates, saved.ultimates);
+        }
+    }
+
+    #[test]
+    fn end_drop_after_five_or_more_groups_attaches_to_the_last_emitter() {
+        let mut m = workshop();
+        let slot = |i| ids::SLOT_CRAFT_RUNE.at(i).unwrap();
+        let card = |id| ids::CARD_CRAFT_RUNE.named(id).unwrap();
+        for name in [
+            "ball",
+            "range_up",
+            "range_up",
+            "size_up",
+            "on_impact",
+            "gas",
+        ] {
+            m.update(UiAction::Click(card(name)));
+        }
+        for (index, name) in [(5, "dig"), (6, "brine")] {
+            assert_eq!(m.view().nodes[&slot(index)].label, "(empty)");
+            m.update(UiAction::Drag {
+                from: card(name),
+                to: slot(index),
+            });
+            let rail = &m.forge_preview().0.spells[0].0;
+            assert_eq!(super::rail::id(&m.cat.tables, rail.last().unwrap()), name);
+            assert_eq!(
+                sim::rune_targets(&m.cat.tables, rail)[rail.len() - 1],
+                Some(5)
+            );
+        }
+        m.update(UiAction::Drag {
+            from: slot(5),
+            to: slot(7),
+        });
+        assert_eq!(m.view().nodes[&slot(6)].label, "Dig");
+    }
+
+    #[test]
+    fn bounce_hints_distinguish_terminal_splits_from_endpoint_releases() {
+        let m = workshop();
+        let t = &m.cat.tables;
+        let describe = |names: &[&str]| {
+            let rail = names
+                .iter()
+                .map(|id| {
+                    let module = m.cat.module(id).unwrap();
+                    sim::ModuleRef {
+                        module,
+                        material: t.modules[usize::from(module)].materials.first().copied(),
+                    }
+                })
+                .collect::<Vec<_>>();
+            super::cast_summary(t, &rail, &sim::rune_targets(t, &rail))
+        };
+        for emitter in ["gas", "liquid", "brush", "line"] {
+            let split = describe(&[emitter, "on_bounce", "twin_fork"]);
+            assert!(split.contains("use Ball with Bounce"), "{split}");
+            let linked = describe(&[emitter, "on_bounce", "ball"]);
+            assert!(
+                linked.contains("end") && !linked.contains("On bounce"),
+                "{linked}"
+            );
+        }
+        assert!(describe(&["ball", "on_bounce", "twin_fork"]).contains("add Bounce"));
+        for bounce in ["bounce", "bouncy", "abyssal_homing"] {
+            assert!(
+                describe(&["ball", bounce, "on_bounce", "twin_fork"])
+                    .contains("split with Twin Fork")
+            );
+        }
+    }
+
+    #[test]
+    fn emitter_palette_long_rail_drag_tuning_and_shared_budget() {
+        let mut m = workshop();
+        let card = |name| ids::CARD_CRAFT_RUNE.named(name).unwrap();
+        let slot = |i| ids::SLOT_CRAFT_RUNE.at(i).unwrap();
+        let filter = |name| ids::FILTER_CRAFT_CATEGORY.named(name).unwrap();
+        m.update(UiAction::Click(filter("delivery")));
+        let view = m.view();
+        let cards = view
+            .nodes
+            .values()
+            .filter(|n| n.role == crate::Role::Card)
+            .count();
+        assert_eq!(cards, 5);
+        for name in ["ball", "line", "gas", "liquid", "brush"] {
+            assert!(view.nodes.contains_key(&card(name)));
+        }
+        m.update(UiAction::Click(card("ball")));
+        m.update(UiAction::Click(filter("modifier")));
+        assert!(m.view().nodes.contains_key(&card("twin_fork")));
+        m.update(UiAction::Click(card("bounce")));
+        m.update(UiAction::Click(filter("all")));
+        m.update(UiAction::Click(card("on_bounce")));
+        m.update(UiAction::Click(card("twin_fork")));
+        assert!(
+            m.view().nodes[&ids::READOUT_CRAFT_SPELL_STATS.id()]
+                .label
+                .contains("split with Twin Fork")
+        );
+        m.update(UiAction::Click(slot(3)));
+        m.update(UiAction::Click(card("gas")));
+        m.update(UiAction::Click(card("miasma")));
+        m.update(UiAction::Click(filter("enhancement")));
+        m.update(UiAction::Click(card("range_up")));
+        assert_eq!(m.view().nodes[&slot(5)].value.as_deref(), Some("+20%"));
+        let cost = sim::book_points(&m.cat.tables, m.forge_preview().0);
+        m.update(UiAction::Click(ids::BTN_CRAFT_TUNE_UP.id()));
+        assert_eq!(m.view().nodes[&slot(5)].value.as_deref(), Some("+40%"));
+        assert!(m.view().nodes[&slot(5)].selected);
+        assert_eq!(m.view().nodes[&slot(6)].label, "(empty)");
+        assert_eq!(
+            sim::book_points(&m.cat.tables, m.forge_preview().0),
+            cost + 1
+        );
+        m.update(UiAction::Click(ids::BTN_CRAFT_TUNE_DOWN.id()));
+        assert_eq!(sim::book_points(&m.cat.tables, m.forge_preview().0), cost);
+        m.update(UiAction::Click(ids::BTN_CRAFT_RAIL_PREV.id()));
+        assert_eq!(m.view().nodes[&slot(0)].label, "Ball");
+        m.update(UiAction::Click(ids::BTN_CRAFT_RAIL_NEXT.id()));
+        m.update(UiAction::Drag {
+            from: slot(5),
+            to: slot(4),
+        });
+        assert_eq!(m.view().nodes[&slot(4)].label, "Range");
+        for _ in 0..30 {
+            m.update(UiAction::Click(card("cooldown_up")));
+        }
+        let view = m.view();
+        assert!(view.nodes.contains_key(&ids::ERR_CRAFT_BUDGET.id()));
+        assert!(!view.nodes[&ids::BTN_CRAFT_SAVE_BACK.id()].enabled);
+        assert!(view.nodes[&ids::BTN_CRAFT_TUNE_DOWN.id()].enabled);
+    }
+
+    #[test]
+    fn consecutive_levels_move_together_and_keep_their_price_and_link() {
+        let mut m = workshop();
+        let slot = |i| ids::SLOT_CRAFT_RUNE.at(i).unwrap();
+        for id in ["line", "dig", "range_up", "range_up", "range_up"] {
+            m.update(UiAction::Click(ids::CARD_CRAFT_RUNE.named(id).unwrap()));
+        }
+        let snap = m.view();
+        let tip = snap.nodes[&slot(2)].tooltip.as_ref().unwrap();
+        assert!(tip.summary.contains("Reach 168 px"));
+        assert!(tip.chips.iter().any(|s| s == "3 pts"));
+        assert_eq!(snap.nodes[&slot(3)].label, "(empty)");
+        m.update(UiAction::Drag {
+            from: slot(2),
+            to: slot(1),
+        });
+        assert_eq!(m.view().nodes[&slot(1)].value.as_deref(), Some("+60%"));
+        m.update(UiAction::Click(ids::BTN_CRAFT_EXPORT.id()));
+        assert_eq!(
+            m.current_spell_link().as_deref(),
+            Some("#spell=1.line.range_up.range_up.range_up.dig")
+        );
+        m.update(UiAction::Click(ids::BTN_SHARE_CLOSE.id()));
+        m.update(UiAction::Click(ids::BTN_CRAFT_TUNE_DOWN.id()));
+        assert_eq!(m.view().nodes[&slot(1)].value.as_deref(), Some("+40%"));
+        m.update(UiAction::Click(slot(1)));
+        assert_eq!(m.forge_preview().0.spells[0].0.len(), 2);
+    }
+
+    #[test]
+    fn custom_shape_survives_move_link_and_removal_as_one_ingredient() {
+        let mut m = workshop();
+        let card = |name| ids::CARD_CRAFT_RUNE.named(name).unwrap();
+        let slot = |i| ids::SLOT_CRAFT_RUNE.at(i).unwrap();
+        for key in ["line", "size_up", "create_terrain"] {
+            m.update(UiAction::Click(card(key)));
+        }
+        m.update(UiAction::Select {
+            id: ids::SELECT_CRAFT_MAT_PARAM.id(),
+            option: "Ice".into(),
+        });
+        m.update(UiAction::Click(ids::BTN_CRAFT_SHAPE.id()));
+        assert!(
+            m.view().nodes[&ids::READOUT_STAMP_FOOTPRINT.id()]
+                .label
+                .starts_with("38×38")
+        );
+        m.update(UiAction::Click(ids::BTN_STAMP_CLEAR.id()));
+        m.update(UiAction::Canvas {
+            id: ids::CANVAS_STAMP_GRID.id(),
+            op: crate::CanvasOp::DragPath(vec![(0, 0), (7, 7)]),
+        });
+        m.update(UiAction::Click(ids::BTN_STAMP_APPLY.id()));
+        m.update(UiAction::Drag {
+            from: slot(2),
+            to: slot(1),
+        });
+        let rail = &m.forge_preview().0.spells[0].0;
+        assert_eq!(rail.len(), 11);
+        assert_eq!(
+            sim::terrain_stamp(&m.cat.tables, rail, 1),
+            0x8040_2010_0804_0201
+        );
+        assert_eq!(m.view().nodes[&slot(1)].value.as_deref(), Some("Ice"));
+        assert_eq!(m.view().nodes[&slot(2)].label, "Size");
+        m.update(UiAction::Click(ids::BTN_CRAFT_EXPORT.id()));
+        assert!(
+            m.current_spell_link()
+                .unwrap()
+                .contains("create_terrain-Ice~8040201008040201")
+        );
+        m.update(UiAction::Click(ids::BTN_SHARE_CLOSE.id()));
+        m.update(UiAction::Click(slot(1)));
+        assert_eq!(m.forge_preview().0.spells[0].0.len(), 2);
+    }
 
     #[test]
     fn cast_text_counts_mixed_shots_per_trigger_and_changes_on_reorder() {
@@ -1404,11 +1872,10 @@ mod tests {
         let view = m.view();
         for (key, label) in [
             ("all", "All"),
-            ("delivery", "Delivery"),
-            ("trigger", "Trigger"),
-            ("modifier", "Modifier"),
-            ("ultimate", "Apex"),
-            ("fork", "Fork"),
+            ("delivery", "Emitters"),
+            ("trigger", "Triggers"),
+            ("modifier", "Modifiers"),
+            ("enhancement", "Enhancements"),
         ] {
             assert_eq!(
                 view.nodes[&ids::FILTER_CRAFT_CATEGORY.named(key).unwrap()].label,
@@ -1468,101 +1935,40 @@ mod tests {
         );
     }
 
-    fn has_ultimate_chip(node: &crate::UiNode) -> bool {
-        node.tooltip
-            .as_ref()
-            .unwrap()
-            .chips
-            .iter()
-            .any(|chip| chip == "Ultimate")
-    }
-
     #[test]
-    fn every_slot_earns_ultimate_from_active_runes_only() {
+    fn any_shortcut_can_spend_points_and_idle_runes_are_charged() {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
         m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
-        let apex = ids::CARD_CRAFT_RUNE.named("apex_nova").unwrap();
-        let filter = ids::FILTER_CRAFT_CATEGORY.named("ultimate").unwrap();
-        let weight = ids::METER_CRAFT_SPELL_BUDGET.id();
-        let stats = ids::READOUT_CRAFT_SPELL_STATS.id();
-        let first = ids::SLOT_CRAFT_RUNE.at(0).unwrap();
-        let last = ids::SLOT_CRAFT_RUNE.at(4).unwrap();
-        m.update(UiAction::Click(filter.clone()));
-        let view = m.view();
-        assert_eq!(view.nodes[&filter].label, "Apex");
-        assert!(
-            !view
-                .nodes
-                .contains_key(&ids::CARD_CRAFT_RUNE.named("bouncy").unwrap())
-        );
+        let modifier = ids::CARD_CRAFT_RUNE.named("apex_nova").unwrap();
+        m.update(UiAction::Click(
+            ids::FILTER_CRAFT_CATEGORY.named("modifier").unwrap(),
+        ));
+        let meter = ids::METER_CRAFT_SPELL_BUDGET.id();
         for i in 0..7 {
             let tab = ids::TAB_CRAFT_SPELL.at(i).unwrap();
             m.update(UiAction::Click(tab.clone()));
+            let (spell, _) = m.forge_preview().0.slot(i as u8).unwrap();
+            let cost = sim::spell_points(&m.cat.tables, &spell.0);
+            let slot = ids::SLOT_CRAFT_RUNE.at(spell.0.len() as u16).unwrap();
+            m.update(UiAction::Drag {
+                from: modifier.clone(),
+                to: slot.clone(),
+            });
             let view = m.view();
             assert_eq!(view.nodes[&tab].label, format!("Spell {}", i + 1));
-            assert!(view.nodes[&apex].enabled);
-            assert!(!has_ultimate_chip(&view.nodes[&tab]));
-            let before = &view.nodes[&weight].value;
-            let (spell, _) = m.forge_preview().0.slot(i as u8).unwrap();
-            let idle = ids::SLOT_CRAFT_RUNE.at(spell.0.len() as u16).unwrap();
+            assert_eq!(view.nodes[&meter].value, Some(format!("{} pts", cost + 4)));
+            assert_eq!(view.nodes[&slot].value.as_deref(), Some("Idle"));
             m.update(UiAction::Drag {
-                from: apex.clone(),
-                to: last.clone(),
+                from: slot,
+                to: ids::SLOT_CRAFT_RUNE.at(0).unwrap(),
             });
-            let view = m.view();
-            assert_eq!(&view.nodes[&weight].value, before);
-            assert!(!has_ultimate_chip(&view.nodes[&tab]));
-            assert_eq!(view.nodes[&idle].value.as_deref(), Some("Idle"));
-            assert!(
-                view.nodes[&idle]
-                    .tooltip
-                    .as_ref()
-                    .unwrap()
-                    .chips
-                    .iter()
-                    .any(|chip| chip == "Weight 0")
+            assert_eq!(
+                m.view().nodes[&meter].value,
+                Some(format!("{} pts", cost + 4))
             );
-            m.update(UiAction::Drag {
-                from: idle,
-                to: first.clone(),
-            });
-            let view = m.view();
-            assert_eq!(view.nodes[&weight].value.as_deref(), Some("9"));
-            assert_eq!(view.nodes[&stats].value.as_deref(), Some("Wait 3 turns"));
-            assert!(has_ultimate_chip(&view.nodes[&tab]));
         }
-        assert!(m.view().nodes[&ids::BTN_CRAFT_EXPORT.id()].enabled);
         m.update(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
         assert_eq!(m.view().active_screen, ids::SCREEN_TITLE.id());
-        let book = &m.custom_books()[0];
-        for i in 0..7 {
-            assert_eq!(
-                sim::spell_weight(&m.cat.tables, &book.slot(i).unwrap().0.0),
-                9
-            );
-        }
-    }
-
-    #[test]
-    fn ordinary_runes_can_earn_and_lose_ultimate_in_spell_one() {
-        let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
-        m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
-        let tab = ids::TAB_CRAFT_SPELL.at(0).unwrap();
-        let weight = ids::METER_CRAFT_SPELL_BUDGET.id();
-        for (rune, expected, gold) in [
-            ("triple_cast", "5", false),
-            ("heavy_payload", "8", false),
-            ("bouncy", "9", true),
-        ] {
-            m.update(UiAction::Click(ids::CARD_CRAFT_RUNE.named(rune).unwrap()));
-            let view = m.view();
-            assert_eq!(view.nodes[&weight].value.as_deref(), Some(expected));
-            assert_eq!(has_ultimate_chip(&view.nodes[&tab]), gold);
-        }
-        m.update(UiAction::Click(ids::SLOT_CRAFT_RUNE.at(2).unwrap()));
-        let view = m.view();
-        assert_eq!(view.nodes[&weight].value.as_deref(), Some("8"));
-        assert!(!has_ultimate_chip(&view.nodes[&tab]));
     }
 
     #[test]
@@ -1744,7 +2150,7 @@ mod tests {
     }
 
     #[test]
-    fn zero_ultimate_only_runes_handled_gracefully() {
+    fn empty_enhancement_tab_handled_gracefully() {
         let mut cat = Catalog::stub();
         let mut tables = (*cat.tables).clone();
         tables.modules.retain(|m| !m.ultimate_only);
@@ -1752,15 +2158,15 @@ mod tests {
         let mut m = UiModel::new(Arc::new(cat), 9);
         m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         m.update(UiAction::Click(
-            ids::FILTER_CRAFT_CATEGORY.named("ultimate").unwrap(),
+            ids::FILTER_CRAFT_CATEGORY.named("enhancement").unwrap(),
         ));
         let s = m.view();
-        assert!(s.nodes[&ids::FILTER_CRAFT_CATEGORY.named("ultimate").unwrap()].selected);
+        assert!(s.nodes[&ids::FILTER_CRAFT_CATEGORY.named("enhancement").unwrap()].selected);
         assert!(
             !s.nodes
                 .keys()
                 .any(|k| k.as_str().starts_with("card.craft.rune.")),
-            "no rune cards should appear when 0 ultimate_only runes exist"
+            "no rune cards should appear when no enhancements exist"
         );
     }
 
@@ -1807,14 +2213,14 @@ mod tests {
                 .as_ref()
                 .unwrap_or_else(|| panic!("missing disabled tooltip on {id}"));
             assert!(
-                tip.summary.contains("Spell 1 needs a shot"),
+                tip.summary.contains("Spell 1 needs an emitter"),
                 "expected blocking error reason in {id} tooltip, got: {:?}",
                 tip.summary
             );
         }
         let err = &s.nodes[&ids::ERR_CRAFT_MISSING_DELIVERY.id()];
         assert!(
-            err.label.contains("Spell 1 needs a shot"),
+            err.label.contains("Spell 1 needs an emitter"),
             "expected inline error for Spell 1 while viewing Spell 2, got: {:?}",
             err.label
         );

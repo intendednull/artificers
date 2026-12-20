@@ -257,6 +257,9 @@ pub fn spell_name_and_chain(tables: &Tables, book: &Spellbook, slot: u8) -> (Str
         let Some(module) = tables.modules.get(usize::from(rune.module)) else {
             continue;
         };
+        if module.id == "stamp_row" {
+            continue;
+        }
         let name = ui::human_id(&module.id);
         if lead.is_none() && matches!(module.kind, sim::tables::ModuleKind::Delivery(_)) {
             lead = Some(name.clone());
@@ -1808,7 +1811,7 @@ mod tests {
     #[test]
     fn replay_cast_power_and_material_names_follow_active_runes() {
         let (t, file, _, _) = run_recorded_real_match();
-        let mut book = file.replay.start.seats[0].spellbook.clone();
+        let mut book = crate::play::real_catalog().presets[0].clone();
         std::mem::swap(&mut book.spells[0], &mut book.ultimates[1]);
         assert!(earned_gold(&t, &book, 0));
         assert!(!earned_gold(&t, &book, 6));

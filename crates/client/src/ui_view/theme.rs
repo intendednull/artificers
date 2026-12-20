@@ -60,6 +60,7 @@ pub struct Theme {
     pub body_px: f32,
     /// Material id → swatch colour (mid tone of the `materials.ron` ramp), by name.
     pub materials: Vec<(String, Color)>,
+    pub(super) liquids: Vec<Option<super::testbox::liquid::Liquid>>,
     /// Seat colours from `render.ron` `player_colors` (`seat % 6`).
     pub player_colors: Vec<Color>,
     /// Crisp 5×7 procedural right-pointing triangle (`▸`) for active roster rows and collapsed drawers.
@@ -80,8 +81,6 @@ pub struct Theme {
     pub rune_delivery: Handle<Image>,
     /// Carved 7×7 Trigger rune glyph (burst hourglass, tinted `#F5AD3B`).
     pub rune_trigger: Handle<Image>,
-    /// Three prongs for a fan of shots.
-    pub rune_fork: Handle<Image>,
     /// The modifier mark on the category tab.
     pub rune_modifier: Handle<Image>,
     /// Carved 7×7 Apex / Ultimate rune glyph (crown starburst, tinted `#FFD059`).
@@ -294,20 +293,6 @@ fn rune_modifier_image() -> Image {
     pixel_icon(rows)
 }
 
-fn rune_fork_image() -> Image {
-    #[rustfmt::skip]
-    let rows: [[u8; 7]; 7] = [
-        [1, 0, 0, 1, 0, 0, 1],
-        [1, 0, 0, 1, 0, 0, 1],
-        [1, 1, 1, 1, 1, 1, 1],
-        [0, 0, 0, 1, 0, 0, 0],
-        [0, 0, 1, 1, 1, 0, 0],
-        [0, 0, 0, 1, 0, 0, 0],
-        [0, 0, 0, 1, 0, 0, 0],
-    ];
-    pixel_icon(rows)
-}
-
 /// Carved 7×7 Apex / Ultimate rune glyph (5-point star).
 fn rune_apex_image() -> Image {
     #[rustfmt::skip]
@@ -451,6 +436,11 @@ impl Theme {
             }
             rune_icons.insert(id, variants);
             rune_labels.entry(ui::human_id(id)).or_insert(id);
+            if matches!(id, "range_up" | "size_up" | "duration_up" | "cooldown_up") {
+                rune_labels.insert(ui::human_id(id.trim_end_matches("_up")), id);
+            } else if id == "explosive" {
+                rune_labels.insert("Explode".to_owned(), id);
+            }
         }
         let wardrobe_icons = cat
             .skins
@@ -492,6 +482,10 @@ impl Theme {
             mono: Handle::default(),
             body_px: f32::from(size) * 2.0,
             materials,
+            liquids: set
+                .as_ref()
+                .map(super::testbox::liquid::ramps)
+                .unwrap_or_default(),
             player_colors,
             active_arrow: images.add(active_arrow_image()),
             down_arrow: images.add(down_arrow_image()),
@@ -506,7 +500,6 @@ impl Theme {
             rune_delivery: images.add(rune_delivery_image()),
             rune_trigger: images.add(rune_trigger_image()),
             rune_modifier: images.add(rune_modifier_image()),
-            rune_fork: images.add(rune_fork_image()),
             rune_apex: images.add(rune_apex_image()),
         }
     }

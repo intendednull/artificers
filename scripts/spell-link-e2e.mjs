@@ -94,26 +94,33 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
   await tap('tab.craft.spell.6');
   assert(await book() === before,'Back replaced a recipe');
   await tap('btn.craft.save_back');
-  for (const bad of ['#spell=1.lobbed_bomb.unknown','#spell=1.earth_pillar-Air','#spell=1.'+'x'.repeat(500)]) {
+  // A legal book can now include single spells longer than 256 characters.
+  const longRecipe = '#spell=1.ball.dig' + '.range_up'.repeat(30);
+  snap = await pasted(longRecipe);
+  assert(snap.nodes['btn.combo.a']?.selected, 'Long emitter spell was truncated or discarded');
+  await tap('btn.share.spell');
+  assert(await evaluate('window.__copiedSpell') === page.origin + '/' + longRecipe, 'Long spell changed during import');
+  await tap('btn.combo.back');
+  for (const bad of ['#spell=1.lobbed_bomb.unknown','#spell=1.earth_pillar-Air','#spell=1.'+'x'.repeat(4097)]) {
     snap=await pasted(bad);
     assert(snap.active_screen==='screen.title' && !snap.open_modals.length,'Invalid spell activated');
   }
   const again = await pasted(recipe);
   const title = 'readout.combo.rule';
-  assert(again.nodes[title]?.label === 'Book 2 · Spell 7', 'Lost the previous local selection');
+  assert(again.nodes[title]?.label === 'Codex 2 · Spell 7', 'Lost the previous local selection');
   assert(!again.nodes['toast.profile.notice']?.label.includes('Cannot open'), 'Old link error still shown');
   for (const n of [3,1,2]) {
     const next = await tap('btn.combo.mine');
-    assert(next[title]?.label === 'Book ' + n + ' · Spell 7', 'Book change moved the shortcut');
+    assert(next[title]?.label === 'Codex ' + n + ' · Spell 7', 'Book change moved the shortcut');
   }
-  assert((await tap('btn.combo.next'))[title]?.label === 'Book 2 · Spell 1','Slot 7 did not wrap to 1');
+  assert((await tap('btn.combo.next'))[title]?.label === 'Codex 2 · Spell 1','Slot 7 did not wrap to 1');
   const dest=await tap('btn.combo.prev');
-  assert(dest['readout.combo.rule']?.label==='Book 2 · Spell 7','Wrong destination');
+  assert(dest['readout.combo.rule']?.label==='Codex 2 · Spell 7','Wrong destination');
   await tap('btn.combo.b');
   await checkpoint?.('destination');
   await tap('btn.combo.use');
   const changed = await book();
-  assert(changed!==before && changed.includes('earth_pillar'),'Link did not enter the draft');
+  assert(changed!==before && changed.includes('Earth Pillar'),'Link did not enter the draft');
   assert(await copy()===page.origin+'/'+recipe,'Link is not the canonical single recipe on this origin');
   await tap('btn.craft.clear_spell');
   assert(await book()===before,'Undo did not restore the original shortcut');

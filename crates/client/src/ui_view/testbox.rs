@@ -3,6 +3,7 @@
 //! their edited spell's trajectory, bounces, triggers, craters, and material floods live while
 //! crafting. Silent by design (never emits audio cues while editing).
 
+pub(super) mod liquid;
 mod stage;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -89,6 +90,7 @@ pub struct LiveTestbox {
     caster: Option<stage::Caster>,
     /// Rolling trail history per live body id.
     trails: BTreeMap<BodyId, VecDeque<(i32, i32)>>,
+    sweeps: crate::spell_fx::Sweeps,
     rings: Vec<FxRing>,
     /// Dummy damage flash countdown (ticks).
     dummy_flash: u8,
@@ -217,6 +219,7 @@ impl LiveTestbox {
 
     fn rebuild(&mut self, tables: &Arc<Tables>, book: &Spellbook, slot: u8) {
         self.trails.clear();
+        self.sweeps.clear();
         self.rings.clear();
         self.dummy_flash = 0;
         self.last_hit_dmg = None;
@@ -335,8 +338,18 @@ impl LiveTestbox {
             self.element_rgb[2],
             255,
         ];
+        self.sweeps.step(1. / 60.);
         for ev in &self.events {
             match *ev {
+                SimEvent::Stamp {
+                    kind: sim::StampKind::Erase,
+                    at,
+                    to,
+                    size,
+                    ..
+                } => {
+                    self.sweeps.push(at, to, size);
+                }
                 SimEvent::Explosion { at, radius } => {
                     self.rings.push(FxRing {
                         x: at.x,
@@ -536,6 +549,11 @@ impl LiveTestbox {
         let stone = mat_id(tables, "Stone", MatId::AIR);
         let crystal = mat_id(tables, "Crystal", MatId::AIR);
         let wood = mat_id(tables, "Wood", MatId::AIR);
+        let liquid_time = if self.reduced_flash {
+            0.
+        } else {
+            sim.tick_count() as f32 / 60.
+        };
         for (i, cell) in sim.cells().iter().enumerate() {
             if cell.mat == MatId::AIR {
                 continue;
@@ -549,7 +567,9 @@ impl LiveTestbox {
             col[0] = (i32::from(col[0]) + delta).clamp(0, 255) as u8;
             col[1] = (i32::from(col[1]) + delta).clamp(0, 255) as u8;
             col[2] = (i32::from(col[2]) + delta).clamp(0, 255) as u8;
-            if cell.mat == stone || cell.mat == crystal || cell.mat == wood {
+            if let Some(Some(ramp)) = theme.liquids.get(usize::from(cell.mat.0)) {
+                col = ramp.shade(sim.cells(), i, liquid_time);
+            } else if cell.mat == stone || cell.mat == crystal || cell.mat == wood {
                 let above = i < w || sim.cells()[i - w].mat == MatId::AIR;
                 col = if cell.mat == wood {
                     stage::wood(col, i % w, i / w, above)
@@ -675,13 +695,16 @@ impl LiveTestbox {
                 }
             }
             let sim::BodyKind::Projectile { module } = b.kind;
-            stage::shot(
-                &mut px,
-                bx,
-                by,
-                tables.modules.get(usize::from(module)),
-                elem,
-            );
+            let props = tables.modules.get(usize::from(module));
+            if !props.is_some_and(|m| m.id == "ball") {
+                stage::shot(&mut px, bx, by, props, elem);
+            }
+        }
+
+        let mut rect = |x, y, w, h, color| fill_rect(&mut px, x, y, w, h, color);
+        self.sweeps.draw(self.reduced_flash, &mut rect);
+        for ball in sim.body_adornments() {
+            crate::spell_fx::ball(ball, tables, self.reduced_flash, &mut rect);
         }
 
         // 6. Expanding explosion / impact shockwave rings.
@@ -693,6 +716,11 @@ impl LiveTestbox {
             draw_ring(&mut px, r.x, r.y, rad.max(2), c);
         }
 
+        for field in sim.active_phenomena() {
+            crate::phenomena::draw(field, self.reduced_flash, |x, y, w, h, [r, g, b]| {
+                fill_rect(&mut px, x, y, w, h, [r, g, b, 255]);
+            });
+        }
         for (at, left, total) in sim.pending_fuses() {
             crate::fuse::draw(at, left, total, (W, H), |x, y, w, h, [r, g, b]| {
                 fill_rect(&mut px, x, y, w, h, [r, g, b, 255]);
@@ -702,29 +730,23 @@ impl LiveTestbox {
     }
 }
 
-/// Builds a valid spellbook containing the player's currently edited spell in `slot` and safe
-/// fallback bolts in the other slots so a half-edited recipe elsewhere in
-/// the book does not prevent an otherwise valid preview.
+/// Empty companion shortcuts cost nothing. Even a spell consuming the full
+/// book budget can be previewed in isolation from an invalid draft.
 fn build_isolated_testbook(tables: &Tables, book: &Spellbook, slot: u8) -> Option<Spellbook> {
     let active = book.slot(slot)?.0.clone();
     let mut tb = tables.default_spellbook.clone();
-    let fallback = SpellRef(vec![ModuleRef {
-        module: 0,
-        material: None,
-    }]);
-    for s in &mut tb.spells {
-        *s = fallback.clone();
+    for s in tb.spells.iter_mut().chain(&mut tb.ultimates) {
+        s.0.clear();
     }
-    for u in &mut tb.ultimates {
-        *u = fallback.clone();
-    }
-    if usize::from(slot) < sim::STANDARD_SLOTS {
-        tb.spells[usize::from(slot)] = active;
+    let target = tb.slot_mut(slot)?.0;
+    if active.0.is_empty() {
+        let module = tables.modules.iter().position(|m| m.id == "ball")?;
+        target.0.push(ModuleRef {
+            module: module.try_into().ok()?,
+            material: None,
+        });
     } else {
-        let u = usize::from(slot) - sim::STANDARD_SLOTS;
-        if u < sim::ULTIMATE_SLOTS {
-            tb.ultimates[u] = active;
-        }
+        *target = active;
     }
     if usize::from(book.swift.0) < tables.utilities.len() {
         tb.swift = book.swift;
@@ -1619,7 +1641,8 @@ mod tests {
         let mut fonts = Assets::<Font>::default();
         let mut images = Assets::<Image>::default();
         let theme = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
-        let zephyr = cat.presets.iter().find(|b| b.name == "Zephyr").unwrap();
+        // Keep the old species fixtures and exercise the new composable
+        // plume with a delayed spark, independent of the current starters.
         for (name, slot) in [
             ("miasma_vent", 0),
             ("brine_sinker", 1),
@@ -1627,24 +1650,19 @@ mod tests {
             ("tempest_burst", 5),
             ("fuse", 0),
         ] {
-            let mut book = zephyr.clone();
-            if name != "fuse" {
-                let module = cat
-                    .tables
-                    .modules
-                    .iter()
-                    .position(|m| m.id == name)
-                    .unwrap() as u8;
-                let single = SpellRef(vec![ModuleRef {
-                    module,
+            let mut book = cat.tables.default_spellbook.clone();
+            let recipe: &[&str] = if name == "fuse" {
+                &["gas", "miasma", "timed_fuse", "spark_bolt"]
+            } else {
+                &[name]
+            };
+            book.slot_mut(slot).unwrap().0.0 = recipe
+                .iter()
+                .map(|id| ModuleRef {
+                    module: cat.module(id).unwrap(),
                     material: None,
-                }]);
-                if slot == 5 {
-                    book.ultimates[0] = single;
-                } else {
-                    book.spells[slot as usize] = single;
-                }
-            }
+                })
+                .collect();
             let mut tb = LiveTestbox {
                 caster: Some(stage::Caster::new(&ui::docs::SkinDoc::preset(0))),
                 ..Default::default()
@@ -1722,12 +1740,34 @@ mod tests {
     }
 
     #[test]
+    fn a_full_price_spell_and_a_free_ball_both_preview() {
+        let cat = crate::play::real_catalog();
+        let tables = &cat.tables;
+        let rune = |name| ModuleRef {
+            module: tables.modules.iter().position(|m| m.id == name).unwrap() as u8,
+            material: None,
+        };
+        let mut book = cat.presets[0].clone();
+        let mut rail = vec![rune("ball")];
+        rail.resize(usize::from(sim::BOOK_MAX_PTS) - 1, rune("bounce"));
+        book.spells[0] = SpellRef(rail);
+        book.spells[1].0.clear();
+        let isolated = build_isolated_testbook(tables, &book, 0).unwrap();
+        assert_eq!(sim::book_points(tables, &isolated), sim::BOOK_MAX_PTS);
+        let empty = build_isolated_testbook(tables, &book, 1).unwrap();
+        assert_eq!(empty.spells[1].0, vec![rune("ball")]);
+    }
+
+    #[test]
     fn live_testbox_isolates_valid_active_spell_even_if_other_slot_is_invalid() {
         let cat = crate::play::real_catalog();
         let tables = &cat.tables;
         let mut book = cat.presets[0].clone();
-        // Break slot 1 (empty) while keeping slot 0 valid.
-        book.spells[1] = SpellRef(Vec::new());
+        // Break slot 1 with an unknown module while keeping slot 0 valid.
+        book.spells[1] = SpellRef(vec![ModuleRef {
+            module: u8::MAX,
+            material: None,
+        }]);
         assert!(sim::validate_spellbook(tables, &book).is_err());
 
         let isolated = build_isolated_testbook(tables, &book, 0);

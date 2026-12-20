@@ -31,17 +31,15 @@ const CHARGED: u32 = 4u;
 
 const F_SHADED: u32 = 1u;
 const F_WETTING: u32 = 2u;
+const F_LIQUID: u32 = 4u;
 
 const ANIM_FLICKER: u32 = 1u;
-const ANIM_LIQUID: u32 = 2u;
 const ANIM_WISP: u32 = 3u;
 const ANIM_GLINT: u32 = 4u;
 
 const PAT_COARSE: u32 = 1u;
 const PAT_PLANKS: u32 = 2u;
 const PAT_PANELS: u32 = 3u;
-const PAT_RIPPLE: u32 = 4u;
-const PAT_CLUMPS: u32 = 5u;
 
 const TOP_MENISCUS: u32 = 1u;
 const TOP_CRUST: u32 = 2u;
@@ -57,6 +55,7 @@ const SHEEN_TEAL: vec3<f32> = vec3(0.0436, 0.1946, 0.2623);
 
 const FEAT_SHADING: u32 = 1u;
 const FEAT_BACKDROP: u32 = 2u;
+const FEAT_REDUCED: u32 = 4u;
 
 // ---------------------------------------------------------------------------------- helpers
 
@@ -188,12 +187,11 @@ fn backdrop(q: vec2<f32>, cam: vec2<f32>, size: vec2<f32>, t: f32) -> vec3<f32> 
 // ---------------------------------------------------------------------------------- materials
 
 // The tone of a cell from its material's micro-pattern (Neon C1 review).
-fn pattern_tone(m: u32, c: vec4<u32>, p: vec2<i32>, size: vec2<i32>, up: u32, t: f32) -> u32 {
+fn pattern_tone(m: u32, c: vec4<u32>, p: vec2<i32>, up: u32) -> u32 {
     let row5 = lut_row(m, 5);
     let pat = bits(row5.r);
-    let top = bits(row5.b);
     let count = max(bits(row5.a), 1u);
-    let exposed_top = !is_shaded(up) && (mat_flags(up) & 4u) == 0u && up != m;
+    let exposed_top = !is_shaded(up) && (mat_flags(up) & F_LIQUID) == 0u && up != m;
     switch pat {
         case PAT_COARSE: {
             // 70 % coarse 4×2 blocks + 30 % fine grain; ~30 % dark / 55 % mid / 15 % highlight.
@@ -212,30 +210,80 @@ fn pattern_tone(m: u32, c: vec4<u32>, p: vec2<i32>, size: vec2<i32>, up: u32, t:
             if exposed_top { return 2u; }       // brass edge
             return 1u;
         }
-        case PAT_RIPPLE: {
-            if exposed_top && (top == TOP_MENISCUS || top == TOP_SHEEN) { return 2u; }
-            // Calm body: slow horizontal ripples, mostly mid/dark.
-            let shift = i32(floor(t * 2.0));
-            let v = hash2((p.x + shift) >> 2u, p.y);
-            return pick(v, 0.35, 0.55);
-        }
-        case PAT_CLUMPS: {
-            if exposed_top && top == TOP_CRUST { return 0u; }
-            if top == TOP_BUBBLES && hash2(p.x, i32(floor(f32(p.y) + t * 6.0))) > 0.9 {
-                return 2u; // rising bubbles
-            }
-            // Soft horizontal clumps: 1-D value noise along each 2-row band, drifting slowly.
-            let fx = (f32(p.x) + t * 1.5) / 5.0 + hash2(p.y >> 1u, 3) * 7.0;
-            let i = i32(floor(fx));
-            let band = p.y >> 1u;
-            let v = mix(hash2(i, band), hash2(i + 1, band), smoothstep(0.0, 1.0, fract(fx)));
-            if top == TOP_BUBBLES { return pick(v, 0.12, 0.88); } // smooth body
-            return pick(v, 0.3, 0.45);
-        }
         default: {
             return (c.a % count);
         }
     }
+}
+
+// A second layer of light through the real liquid cells. The neighbours shape
+// the surface, falling sheets and deep pools. We never warp the cell boundary.
+// Two crossing waves refract a moving band of light into shorter glints.
+fn liquid_light(m: u32, p: vec2<i32>, size: vec2<i32>, up: u32, t: f32) -> vec3<f32> {
+    let top = bits(lut_row(m, 5).b);
+    let dark = tone_color(m, 0u);
+    let mid = tone_color(m, 1u);
+    let light = tone_color(m, 2u);
+    let x = f32(p.x);
+    let y = f32(p.y);
+    let left = mat_at(p + vec2(-1, 0), size);
+    let right = mat_at(p + vec2(1, 0), size);
+    let down = mat_at(p + vec2(0, 1), size);
+    let surface = up != m && (mat_flags(up) & (F_SHADED | F_LIQUID)) == 0u;
+    let lip = left == 0u || right == 0u;
+    let falling = lip && (down == 0u || up == m);
+    // Four discrete bands of depth are enough at one cell per fragment.
+    var depth = 0.0;
+    if up == m {
+        depth = 0.22;
+        if mat_at(p - vec2(0, 3), size) == m {
+            depth = 0.46;
+            if mat_at(p - vec2(0, 7), size) == m {
+                depth = select(0.73, 1.0, mat_at(p - vec2(0, 14), size) == m);
+            }
+        }
+    }
+    let swell = sin(0.17*x + 1.6*t + 0.6*sin(y*0.15));
+    let cross_wave = sin(0.088*x - 0.23*y - 1.07*t);
+    let wave = 0.5 + 0.25*(swell + cross_wave);
+    let stripe = sin(0.83*y + 1.8*swell + 2.7*cross_wave + 1.1*t);
+    let caustic = smoothstep(0.78, 0.99, stripe)*smoothstep(0.27, 0.88, wave);
+    let glint = smoothstep(0.57, 0.92, wave);
+    var body = mix(dark, mid, (0.73 + 0.26*wave) * (1.0 - 0.76*depth));
+    body = mix(body, light, caustic*(0.44 - 0.31*depth));
+    var rim = mix(light, vec3(1.0), 0.14 + 0.47*glint);
+    if top == TOP_CRUST {
+        // A slowly folding skin of cooled rock broken by yellow seams.
+        let fold = sin(0.28*x + cross_wave*2.5 + 0.37*t) + sin(0.44*y - swell);
+        let fissure = 1.0 - smoothstep(0.0, 0.42, abs(fold));
+        body = mix(mix(dark, mid, 0.48 + 0.22*fold), light, 0.93*fissure);
+        rim = mix(dark*0.44, light, fissure);
+    } else if top == TOP_SHEEN {
+        let film = mix(light, SHEEN_TEAL, 0.5 + 0.5*sin(0.34*x + 1.8*t + cross_wave));
+        rim = mix(film, vec3(0.49, 0.82, 0.88), 0.4*glint);
+        body = mix(body, film, (1.0-depth)*(0.19 + caustic*0.56));
+    } else if top == TOP_BUBBLES {
+        // Tiny rising bubbles, staggered vertically so neighbouring columns
+        // never pop in unison. Lit on top with a dark crescent underneath.
+        let lane = p.x >> 3u;
+        let by = y + t*5.0 + 61.0*hash2(lane, 7);
+        let spot = vec2(f32(p.x & 7) - 2.0 - 3.0*hash2(lane, i32(floor(by/11.0))),
+                        fract(by/11.0)*11.0 - 5.5);
+        let r2 = dot(spot, spot);
+        if r2 < 3.6 {
+            body = select(mix(dark, mid, 0.3), light, spot.y < -0.3 || spot.x < -0.8);
+        }
+    } else if top != TOP_MENISCUS {
+        // Slime and Arcane Flux have two-tone marbling in the palette.
+        body = mix(body, light, smoothstep(0.65, 0.99, stripe)*0.62);
+    }
+    if surface { return rim; }
+    if falling {
+        let streak = 0.5 + 0.5*sin(y*0.59 - t*6.5 + x*0.35);
+        return mix(body, light, 0.15 + 0.5*streak);
+    }
+    if down != m { return body*0.76; }
+    return body;
 }
 
 // Depth of a shaded cell, in occlusion steps: the largest step whose ring (4 axis samples at
@@ -291,8 +339,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let flags = bits(prm.g);
     let anim = bits(prm.a);
     let up = mat_at(p + vec2(0, -1), size);
-    let tone = pattern_tone(m, c, p, size, up, t);
-    var col = tone_color(m, tone);
+    var col: vec3<f32>;
+    if (flags & F_LIQUID) != 0u {
+        let wave_time = select(t, 0.0, (feat & FEAT_REDUCED) != 0u);
+        col = liquid_light(m, p, size, up, wave_time);
+    } else {
+        col = tone_color(m, pattern_tone(m, c, p, up));
+    }
     // Positive values of misc.w select the Lab sand. Darken the cross-section under the bronze
     // lip, with a lit surface that follows each actual grain as it falls.
     // The normal cell flags, reflections and material shading still apply.
@@ -305,23 +358,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             col = mix(col, vec3(0.545, 0.225, 0.081), 0.50 + 0.3 * grain);
         }
     }
-    // Neon C3 carry-over: below the top 3 px, ripple highlights soften 25 % toward mid so deep
-    // water reads calm, not streaky.
-    if tone == 2u && bits(lut_row(m, 5).r) == PAT_RIPPLE && up == m
-        && mat_at(p + vec2(0, -2), size) == m && mat_at(p + vec2(0, -3), size) == m {
-        col = mix(col, tone_color(m, 1u), 0.25);
-    }
     var alpha = prm.r;
-    // Oil's 1 px iridescent top: shimmer between its highlight tone and teal.
-    if bits(lut_row(m, 5).b) == TOP_SHEEN && up == 0u {
-        col = mix(col, SHEEN_TEAL, 0.5 + 0.5 * sin(t * 1.7 + f32(p.x) * 0.45));
-    }
-
     if sluice && m == 15u {
         // The highlight follows the true free surface including new pools,
         // never a fixed row from the illustration.
-        let lit = 0.5 + 0.5 * sin(0.32 * f32(p.x) + 2.7 * t);
-        col = mix(col, vec3(0.009,0.245,0.260),0.67);
+        let lit = 0.5 + 0.5 * sin(0.32 * f32(p.x) + 2.7 * select(t, 0.0, (feat & FEAT_REDUCED) != 0u));
+        col = mix(col, vec3(0.009,0.245,0.260),0.52);
         if up == 0u {
             col = mix(vec3(0.065,0.55,0.52),vec3(0.58,1.0,0.87),lit);
         }
@@ -332,8 +374,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let phase = f32(p.x) * 1.7 + f32(p.y) * 0.9;
     if anim == ANIM_FLICKER {
         col *= 0.8 + 0.25 * sin(t * 11.0 + phase);
-    } else if anim == ANIM_LIQUID {
-        col *= 0.97 + 0.03 * sin(t * 2.0 + f32(p.x) * 0.35 + f32(p.y) * 0.6);
     } else if anim == ANIM_WISP {
         alpha *= 0.85 + 0.15 * sin(t * 1.3 + f32(p.x) * 0.21 + f32(p.y) * 0.13);
     } else if anim == ANIM_GLINT {

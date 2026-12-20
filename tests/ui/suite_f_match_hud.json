@@ -10,7 +10,7 @@
     {"do": "click", "id": "card.craft.rune.triple_cast"},
     {"do": "click", "id": "card.craft.rune.heavy_payload"},
     {"do": "click", "id": "card.craft.rune.arc_lightning"},
-    {"expect": {"node": "meter.craft.spell_budget", "value": "10"}},
+    {"expect": {"node": "meter.craft.spell_budget", "value": "10 pts"}},
     {"expect": {"node": "readout.craft.spell_stats", "value": "Wait 3 turns"}},
     {"do": "click", "id": "btn.craft.save_back"},
     {"expect": {"screen": "screen.title"}},

@@ -14,11 +14,9 @@ use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 use bevy::window::PrimaryWindow;
-use sim::tables::{Behaviour, DeliveryKind, ModuleKind, StatMod};
-use sim::{
-    Act, MatId, PlannedStroke, Px, STROKE_MAX_INK, STROKE_MAX_PTS, STROKE_MAX_RADIUS, Spellbook,
-    Stroke, Tables, TurnPhase,
-};
+#[cfg(test)]
+use sim::STROKE_MAX_RADIUS;
+use sim::{Act, MatId, PlannedStroke, Px, STROKE_MAX_PTS, Spellbook, Stroke, Tables, TurnPhase};
 
 use crate::camera::{CameraRig, SCREEN_LAYER};
 use crate::config::Config;
@@ -37,8 +35,6 @@ const AMBER: &str = "#F2D086";
 const GOLD_HOT: &str = "#FFE45E";
 const WARN: &str = "#D9483B";
 const CYAN_RUNE: &str = "#46E0D8";
-/// Matches `PHASE_STEP_MAX` in `sim::spell` (terrain-flux-spec §5.4).
-const PHASE_STEP_MAX: u16 = 96;
 /// Maximum raw pointer points buffered during a single freehand drag before simplification.
 const MAX_RAW_PTS: usize = 512;
 /// Minimum cell distance between consecutive raw drag samples.
@@ -78,64 +74,14 @@ pub struct PaintSlotSpec {
 /// delivery is [`DeliveryKind::Paint`]. Matches `sim::spell::compile` integer math.
 pub fn paint_slot_spec(tables: &Tables, book: &Spellbook, slot: u8) -> Option<PaintSlotSpec> {
     let (spell, _) = book.slot(slot)?;
-    let mut crater_pct: u32 = 100;
-    let mut cells_pct: u32 = 100;
-    let mut phase_step: u16 = 0;
-
-    for r in &spell.0 {
-        let m = tables.modules.get(usize::from(r.module))?;
-        match m.kind {
-            // A trigger before the first delivery is dormant.
-            ModuleKind::Trigger(_) => continue,
-            ModuleKind::Modifier => {
-                for md in &m.mods {
-                    match *md {
-                        StatMod::CraterPct(p) => {
-                            crater_pct = crater_pct.saturating_mul(u32::from(p)) / 100;
-                        }
-                        StatMod::CellsPct(p) => {
-                            cells_pct = cells_pct.saturating_mul(u32::from(p)) / 100;
-                        }
-                        _ => {}
-                    }
-                }
-                for b in &m.behaviours {
-                    if let Behaviour::PhaseStep { distance } = *b {
-                        phase_step = phase_step.saturating_add(distance).min(PHASE_STEP_MAX);
-                    }
-                }
-            }
-            ModuleKind::Delivery(DeliveryKind::Paint) => {
-                for b in &m.behaviours {
-                    if let Behaviour::PhaseStep { distance } = *b {
-                        phase_step = phase_step.saturating_add(distance).min(PHASE_STEP_MAX);
-                    }
-                }
-                let eff_range = m.stats.range.saturating_add(phase_step);
-                let eff_ink =
-                    u16::try_from(u32::from(m.stats.cells).saturating_mul(cells_pct) / 100)
-                        .unwrap_or(u16::MAX)
-                        .min(STROKE_MAX_INK);
-                let eff_radius =
-                    u16::try_from(u32::from(m.stats.width.max(1)).saturating_mul(crater_pct) / 100)
-                        .unwrap_or(STROKE_MAX_RADIUS)
-                        .clamp(1, STROKE_MAX_RADIUS);
-                let mat = r
-                    .material
-                    .or_else(|| m.materials.first().copied())
-                    .unwrap_or(MatId(2));
-                return Some(PaintSlotSpec {
-                    reach: eff_range,
-                    ink: eff_ink,
-                    brush_radius: eff_radius,
-                    mat,
-                    ultimate: sim::is_ultimate(sim::spell_weight(tables, &spell.0)),
-                });
-            }
-            ModuleKind::Delivery(_) => return None,
-        }
-    }
-    None
+    let (reach, ink, brush_radius, mat) = sim::brush_spec(tables, &spell.0)?;
+    Some(PaintSlotSpec {
+        reach,
+        ink,
+        brush_radius,
+        mat,
+        ultimate: sim::is_ultimate(sim::spell_weight(tables, &spell.0)),
+    })
 }
 
 /// Squared perpendicular distance from `p` to segment `(a, b)`.
@@ -1299,8 +1245,8 @@ mod tests {
     }
 
     /// Trial Lab Starter Sanity Check (TF-2-ui deliverable #4):
-    /// 1. All 5 starter books appear in canonical order [Ignis, Volta, Vial, Geoclast, Zephyr].
-    /// 2. Every shipped rune `0..=57` has a rich, non-generic tooltip in `ui::keywords` AND
+    /// 1. Five emitter-based practice books.
+    /// 2. Every visible rune has a rich, non-generic tooltip in `ui::keywords` AND
     ///    binds valid materials cleanly in Spellcraft (`UiModel`).
     /// 3. Every single one of the 35 spells (7 slots × 5 starters) + 5 Swift utilities fires
     ///    cleanly in a `MatchMode::Sandbox` `Sim` (including `Act::CastStroke` for Paint slots)
@@ -1312,15 +1258,17 @@ mod tests {
 
         let cat = crate::play::real_catalog();
         let names: Vec<&str> = cat.presets.iter().map(|b| b.name.as_str()).collect();
-        assert_eq!(
-            names,
-            vec!["Ignis", "Volta", "Vial", "Geoclast", "Zephyr"],
-            "5 starter books must appear in canonical order with Geoclast 4th and Zephyr 5th"
-        );
-
-        // Every rune 0..=57 has a rich plain-English summary and valid keywords.
-        assert_eq!(cat.tables.modules.len(), 58, "expected 58 runes (0..=57)");
+        assert_eq!(names.len(), 5);
+        assert_eq!(&names[3..], &["Geoclast", "Zephyr"]);
+        if agent::league_bots_enabled() {
+            assert_eq!(&cat.presets[..3], &content::league_books(&cat.tables));
+        } else {
+            assert_eq!(&names[..3], &["Ignis", "Volta", "Vial"]);
+        }
         for (idx, m) in cat.tables.modules.iter().enumerate() {
+            if m.id == "stamp_row" {
+                continue;
+            }
             let (summary, kws) = ui::keywords::module_summary(&m.id);
             assert_ne!(
                 summary, "Runic spell component.",
@@ -1352,20 +1300,14 @@ mod tests {
             !mat_opts.iter().any(|(o, _)| o == "Metal"),
             "runic_painter must NOT bind Metal (§3.3)"
         );
-        // Ultimate slot 5 = cataclysm_charge + world_brush[Metal].
-        forge.update(UiAction::Click(ids::TAB_CRAFT_SPELL.at(5).unwrap()));
+        forge.update(UiAction::Click(ids::TAB_CRAFT_SPELL.at(1).unwrap()));
         forge.update(UiAction::Click(ids::SLOT_CRAFT_RUNE.at(1).unwrap()));
-        let wb_opts = forge.options(&ids::SELECT_CRAFT_MAT_PARAM.id());
-        assert_eq!(
-            wb_opts.len(),
-            16,
-            "world_brush binds all 16 allowed materials"
-        );
         assert!(
-            wb_opts.iter().any(|(o, en)| o == "Metal" && *en),
-            "world_brush must bind Metal"
+            forge
+                .options(&ids::SELECT_CRAFT_MAT_PARAM.id())
+                .iter()
+                .any(|(o, en)| o == "Ice" && *en)
         );
-
         // Fire every single spell (7 slots) + Swift across all 4 starters in a Trial Lab Sandbox Sim.
         let levels = content::builtin::levels().expect("levels");
         let (_, lvl) = &levels[0];

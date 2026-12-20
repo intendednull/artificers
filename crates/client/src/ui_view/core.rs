@@ -862,7 +862,7 @@ mod tests {
         let cat = crate::play::real_catalog();
         let mut m = ui::UiModel::new(cat.clone(), 123);
         let mut count = 0;
-        for module in &cat.tables.modules {
+        for module in cat.tables.modules.iter().filter(|m| m.id != "stamp_row") {
             let mut forms = module
                 .materials
                 .iter()

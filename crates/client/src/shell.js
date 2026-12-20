@@ -448,7 +448,8 @@ function takeSpellFragment() {
   if (!fragment.startsWith('#spell=')) return;
   // Leave other invite handlers alone. Never pass an oversized value
   // through the DOM queue or allocate a second copy in WebAssembly.
-  const bounded = fragment.length <= 256;
+  // Match the spell-link decoder and the Rust event queue.
+  const bounded = fragment.length <= 4096;
   if (bounded && fragment.includes('&')) return;
   try {
     const url = new URL(window.location.href);

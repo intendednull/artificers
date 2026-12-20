@@ -82,6 +82,56 @@ const PAIRS: &[Example] = &[
         ],
         recipes: [&[LAVA, VESSEL, FUSE, BOMB], &[VESSEL, FUSE, LAVA, BOMB]],
     },
+    Example {
+        title: "Cut through cover",
+        launch: (2, 92),
+        rule: "Dig follows its emitter. Compare the speed and shape of the cut.",
+        result: [
+            "Cut a straight channel.",
+            "Bore through the first wall you hit.",
+        ],
+        recipes: [
+            &[rune("line"), rune("dig"), rune("range_up")],
+            &[rune("ball"), rune("dig"), rune("range_up")],
+        ],
+    },
+    Example {
+        title: "Send in the mist",
+        launch: (12, 85),
+        rule: "Place a gas plume at the caster or at a projectile's impact.",
+        result: [
+            "Breathe rising Aether.",
+            "Launch a Ball that releases Aether.",
+        ],
+        recipes: [
+            &[rune("gas"), rune("aether")],
+            &[rune("ball"), HIT, rune("gas"), rune("aether")],
+        ],
+    },
+    Example {
+        title: "Split on contact",
+        launch: (12, 84),
+        rule: "Move Twin Fork across On Bounce to split the first cast or its children.",
+        result: [
+            "Start with two bouncing balls.",
+            "Split on each remaining bounce.",
+        ],
+        recipes: [
+            &[
+                rune("ball"),
+                rune("bounce"),
+                rune("bounce"),
+                rune("twin_fork"),
+            ],
+            &[
+                rune("ball"),
+                rune("bounce"),
+                rune("bounce"),
+                rune("on_bounce"),
+                rune("twin_fork"),
+            ],
+        ],
+    },
 ];
 
 impl Example {
@@ -133,16 +183,20 @@ pub struct Combo {
 
 fn glyphs(t: &sim::Tables, spell: &SpellRef) -> Vec<Ingredient> {
     let targets = sim::rune_targets(t, &spell.0);
-    spell
-        .0
-        .iter()
-        .zip(targets)
-        .filter_map(|(r, target)| {
+    rail::groups(t, &spell.0)
+        .into_iter()
+        .filter_map(|group| {
+            let r = &spell.0[group.start];
+            let target = targets[group.start];
             let m = t.modules.get(usize::from(r.module))?;
+            let mut label = rail::label(&m.id);
+            if rail::enhancement(&m.id) && group.len() > 1 {
+                label.push_str(&format!(" ×{}", group.len()));
+            }
             Some(Ingredient {
                 id: m.id.clone(),
                 material: r.material.and_then(|id| t.mat(id)).map(|m| m.name.clone()),
-                label: crate::human_id(&m.id),
+                label,
                 idle: target.is_none(),
             })
         })
@@ -151,7 +205,9 @@ fn glyphs(t: &sim::Tables, spell: &SpellRef) -> Vec<Ingredient> {
 
 fn can_compare(t: &sim::Tables, spell: &SpellRef) -> bool {
     (2..=SPELL_MAX_MODULES).contains(&spell.0.len())
-        && spell.0.windows(2).any(|pair| pair[0] != pair[1])
+        && rail::groups(t, &spell.0)
+            .windows(2)
+            .any(|pair| spell.0[pair[0].clone()] != spell.0[pair[1].clone()])
         && spell.0.iter().any(|r| {
             t.modules
                 .get(usize::from(r.module))
@@ -159,15 +215,15 @@ fn can_compare(t: &sim::Tables, spell: &SpellRef) -> bool {
         })
 }
 
-/// At most 5! - 1 = 119 alternatives. Skip equal runes on each recursion
-/// level, but keep two copies carrying different materials distinct.
+/// Exhaust short recipes. For long ones compare up to 119 local swaps.
+/// Always move a custom stamp with its owner.
 fn variations(t: &sim::Tables, source: &SpellRef) -> Vec<SpellRef> {
     if !can_compare(t, source) {
         return Vec::new();
     }
-    fn visit(i: usize, rail: &mut [ModuleRef], out: &mut Vec<SpellRef>) {
+    fn visit(i: usize, rail: &mut [&[ModuleRef]], out: &mut Vec<SpellRef>) {
         if i == rail.len() {
-            out.push(SpellRef(rail.to_vec()));
+            out.push(SpellRef(rail.concat()));
             return;
         }
         for j in i..rail.len() {
@@ -179,11 +235,31 @@ fn variations(t: &sim::Tables, source: &SpellRef) -> Vec<SpellRef> {
             rail.swap(i, j);
         }
     }
+    let mut groups = rail::groups(t, &source.0)
+        .into_iter()
+        .map(|span| &source.0[span])
+        .collect::<Vec<_>>();
     let mut orders = Vec::new();
-    visit(0, &mut source.0.clone(), &mut orders);
-    orders.retain(|s| s != source);
+    if groups.len() <= 5 {
+        visit(0, &mut groups, &mut orders);
+        orders.retain(|s| s != source);
+    } else {
+        'generate: for gap in 1..groups.len() {
+            for i in 0..groups.len() - gap {
+                if groups[i] == groups[i + gap] {
+                    continue;
+                }
+                groups.swap(i, i + gap);
+                orders.push(SpellRef(groups.concat()));
+                groups.swap(i, i + gap);
+                if orders.len() == 119 {
+                    break 'generate;
+                }
+            }
+        }
+    }
     // Put an active, visibly different cast near the original first. Every
-    // arrangement remains accessible, including the interesting idle cases.
+    // variant uses the same ingredients, including their material choices.
     let first = cadence(t, source);
     orders.sort_by_cached_key(|s| {
         let idle = sim::rune_targets(t, &s.0)
@@ -204,8 +280,12 @@ fn cadence(t: &sim::Tables, spell: &SpellRef) -> String {
     let targets = sim::rune_targets(t, &spell.0);
     let counts = sim::spell_shot_counts(t, &spell.0);
     let mut stages = vec![("now", 0_u16)];
+    let mut split = None;
     let mut idle = 0;
     for (i, r) in spell.0.iter().enumerate().take(SPELL_MAX_MODULES) {
+        if rail::id(t, r) == "stamp_row" {
+            continue;
+        }
         if targets[i].is_none() {
             idle += 1;
             continue;
@@ -216,7 +296,18 @@ fn cadence(t: &sim::Tables, spell: &SpellRef) -> String {
         if let ModuleKind::Trigger(kind) = m.kind {
             let when = match kind {
                 TriggerKind::OnImpact => "per impact",
-                TriggerKind::OnBounce => "per bounce",
+                TriggerKind::OnBounce => match rail::bounce(t, &spell.0, &targets, i) {
+                    Some(rail::Bounce::Link(when)) => when,
+                    Some(rail::Bounce::Split(message)) => {
+                        split = Some(message);
+                        continue;
+                    }
+                    Some(rail::Bounce::Missing(hint)) => {
+                        split = Some(hint.to_owned());
+                        continue;
+                    }
+                    None => "per bounce",
+                },
                 TriggerKind::Apex => "at peak",
                 TriggerKind::Timer { ticks: 30 } => "after 0.5s",
                 TriggerKind::Timer { ticks: 90 } => "after 1.5s",
@@ -231,6 +322,9 @@ fn cadence(t: &sim::Tables, spell: &SpellRef) -> String {
         .iter()
         .map(|(when, n)| format!("{n} {when}"))
         .collect();
+    if let Some(hint) = split {
+        parts.push(hint)
+    }
     if idle > 0 {
         parts.push(format!("{idle} idle"));
     }
@@ -259,11 +353,23 @@ struct Orders {
     cursor: usize,
 }
 
+/// An isolated cast always gets the full budget. Default starter costs do
+/// not affect whether a shared or experimental recipe is playable.
+fn practice_book(t: &sim::Tables) -> Spellbook {
+    let mut book = t.default_spellbook.clone();
+    if t.modules.iter().any(|m| m.id == "ball") {
+        for s in book.spells.iter_mut().chain(&mut book.ultimates) {
+            s.0.clear();
+        }
+    }
+    book
+}
+
 impl Trial {
     fn build(t: &sim::Tables, slot: u8, pair: usize) -> Option<Self> {
         let demo = PAIRS.get(pair)?;
         let spells = [demo.resolve(t, 0)?, demo.resolve(t, 1)?];
-        let mut book = t.default_spellbook.clone();
+        let mut book = practice_book(t);
         // Reject stale examples instead of guessing at renamed ingredients.
         for spell in spells.iter().rev() {
             *book.slot_mut(slot)?.0 = spell.clone();
@@ -421,6 +527,7 @@ impl UiModel {
         };
         *selected = trial.spells[pick].clone();
         f.slot = None;
+        f.start = 0;
         f.sel = BookSel::Custom(custom);
         f.dirty[i] = true;
         f.util_open = false;
@@ -549,6 +656,7 @@ impl UiModel {
             let rail = &t.spells[i].0;
             let weight = sim::spell_weight(&self.cat.tables, rail);
             let wait = wait_label(weight);
+            let cost = sim::spell_points(&self.cat.tables, rail);
             v.put(
                 id,
                 button(&pair.result[i])
@@ -558,14 +666,7 @@ impl UiModel {
                         &sim::rune_targets(&self.cat.tables, rail),
                     ))
                     .sel(t.pick == i)
-                    .val(format!(
-                        "{}Weight {weight} · {wait}",
-                        if sim::is_ultimate(weight) {
-                            "Ultimate · "
-                        } else {
-                            ""
-                        }
-                    )),
+                    .val(format!("{} · {wait}", crate::fmt_pts(cost))),
             );
         }
         v.put(
@@ -621,6 +722,10 @@ mod tests {
                 .enumerate()
                 .all(|(i, s)| !variants[..i].contains(s))
         );
+        let long = SpellRef(full.0.iter().copied().cycle().take(90).collect());
+        let variants = variations(t, &long);
+        assert_eq!(variants.len(), 119);
+        assert!(variants.iter().all(|v| v != &long && bag(v) == bag(&long)));
         let repeated = SpellRef(vec![full.0[1], full.0[1], full.0[2]]);
         assert_eq!(variations(t, &repeated).len(), 2);
         for count in [0, 1, 2, 5, 6] {

@@ -61,19 +61,23 @@ pub const GLOSSARY: &[KeywordEntry] = &[
     // Rune roles & spellbook rules
     KeywordEntry {
         key: "Apex",
-        summary: "An active Apex rune gives any spell a minimum weight of 9.",
+        summary: "Part of a classic recipe, usable in any shortcut.",
+    },
+    KeywordEntry {
+        key: "Enhancement",
+        summary: "Select an enhancement on the rail to spend or refund points one level at a time.",
     },
     KeywordEntry {
         key: "Delivery",
-        summary: "Launches or shapes the spell in the arena (Bolt, Bomb, Flask, Construct, Paint, Beam, Fault).",
+        summary: "Choose a Ball, Line, Gas, Liquid or Brush, then add modifiers.",
     },
     KeywordEntry {
         key: "Modifier",
-        summary: "Changes the next shot. Try a bounce, a trail or a bigger crater.",
+        summary: "Changes how an emitter works. Place the modifier after it.",
     },
     KeywordEntry {
         key: "Fork",
-        summary: "Spreads the following shots across its rays. Repeats them in order to fill spare rays.",
+        summary: "Splits a cast across several rays. Try Twin Fork after On Bounce.",
     },
     KeywordEntry {
         key: "Trigger",
@@ -203,6 +207,9 @@ pub fn material_summary(name: &str) -> &'static str {
 /// same position must never inherit aiming instructions for a different shot.
 pub(crate) fn breach_hint(name: &str) -> Option<&'static str> {
     Some(match name {
+        "Fire Drill" => "Bore through the first wall and leave a trail of fire.",
+        "Wire Cutter" | "Breach" => "Aim straight through a wall to carve a firing lane.",
+        "Solvent" | "Scouring Mist" => "Wash a cloud over the surface to wear away a wide patch.",
         "Magma Lance" => "Aim straight through a wall to carve a firing lane.",
         "Thunder Cleaver" => "Hit the shelf under a rival to cut a shaft and drop them.",
         "Mole Acid" => "Lob slightly upward to reach a wall and eat through it with acid.",
@@ -234,6 +241,91 @@ pub fn material_display(name: &str) -> &str {
 /// Plain-English 1-line effect and related keyword keys for a Spellcraft rune id.
 pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
     match id {
+        "ball" => (
+            "Launch one projectile. Add Bounce for ricochets or Dig to bore through rock.",
+            &["Delivery"],
+        ),
+        "line" => (
+            "Reach straight along your aim. Dig cuts a channel. Create Terrain builds at the far end.",
+            &["Delivery"],
+        ),
+        "gas" => (
+            "Channel a rolling plume. Choose Miasma, Aether, Brine or Steam to change how the cloud responds.",
+            &["Delivery", "Gas"],
+        ),
+        "liquid" => (
+            "Direct a stream of liquid. Select the material to spray. Try it after Ball and On Impact.",
+            &["Delivery", "Liquid"],
+        ),
+        "brush" => (
+            "Drag a stroke inside your reach. Select a material or add Dig to carve a path.",
+            &["Delivery", "Paint"],
+        ),
+        "dig" => (
+            "Bore through rock with a Ball, cut a Line, erode surfaces with Gas or carve with a Brush.",
+            &["Dig"],
+        ),
+        "create_terrain" => (
+            "Choose material. Ball and Line also let you draw a shape centered on the impact or endpoint.",
+            &["Create"],
+        ),
+        "element" => (
+            "Bind a material to this emission. Try Acid with Trail.",
+            &["Modifier"],
+        ),
+        "explosive" => ("Set off a blast at the point of contact.", &["Modifier"]),
+        "trail" => (
+            "Lay down your chosen element along the path of the spell.",
+            &["Modifier"],
+        ),
+        "bounce" => (
+            "Add one bounce. Combine with On Bounce and Twin Fork for a cascade.",
+            &["Modifier"],
+        ),
+        "miasma" => (
+            "Release violet gas that catches fire from sparks or blasts.",
+            &["Gas", "Burning"],
+        ),
+        "aether" => (
+            "Release a buoyant cloud that lifts players and projectiles.",
+            &["Gas"],
+        ),
+        "brine" => (
+            "A sinking mist that wets targets and conducts lightning.",
+            &["Gas", "Wet"],
+        ),
+        "steam" => (
+            "Surround your target with a cloud of scalding steam.",
+            &["Gas"],
+        ),
+        "lightning" => (
+            "Send electricity through connected conductors, including Brine.",
+            &["Shocked"],
+        ),
+        "black_hole" => (
+            "Draw nearby players and projectiles toward a gravity well. Extend its life with Duration.",
+            &["Modifier"],
+        ),
+        "volcano" => (
+            "Erupt periodically at the target. Invest in Duration to keep it active.",
+            &["Modifier"],
+        ),
+        "range_up" => (
+            "Add 20% of base reach up to 1024 px. A drilling Ball bores up to 260 px.",
+            &["Enhancement"],
+        ),
+        "size_up" => (
+            "Add 20% of base size. Line width reaches 36 px, Ball tunnels 24 px, terrain stamps 128 px.",
+            &["Enhancement"],
+        ),
+        "duration_up" => (
+            "Add 100% of base duration for clouds, volcanoes or gravity wells up to 10×.",
+            &["Enhancement"],
+        ),
+        "cooldown_up" => (
+            "Reduce recovery by one turn, down to zero. Check your new wait beside the spell cost.",
+            &["Enhancement"],
+        ),
         // Deliveries
         "spark_bolt" => (
             "Fast low-gravity bolt that sparks flammable fuel on impact.",
@@ -320,19 +412,19 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
         // Apex runes (weight floor 9)
         "cluster_nova" | "apex_nova" => (
             "Fans the next shots across 5 rays in a 36-degree barrage.",
-            &["Apex", "Fork", "Ultimate"],
+            &["Modifier", "Fork"],
         ),
         "cataclysm_charge" => (
-            "Apex blast: +100% crater, +160% knockback, and +50% damage. Hazard: extreme self-blast risk.",
-            &["Apex", "Modifier", "Ultimate"],
+            "Adds +100% crater, +160% knockback, and +50% damage. Watch for your own blast.",
+            &["Modifier"],
         ),
         "abyssal_homing" => (
-            "Apex seeker: +5 bounces, +30% damage, and aggressive 190 px target tracking.",
-            &["Apex", "Modifier", "Ultimate"],
+            "Adds +5 bounces, +30% damage, and aggressive 190 px target tracking.",
+            &["Modifier"],
         ),
         "brimstone_wake" => (
-            "Apex drill-trail: burrows through rock while pouring bound Lava, Acid, or fuel. Hazard: burns ground behind cast.",
-            &["Apex", "Modifier", "Ultimate"],
+            "Burrows through rock while pouring bound Lava, Acid, or fuel. Hazard: burns ground behind cast.",
+            &["Modifier"],
         ),
         "meteor_orb" | "apex_meteor" => (
             "Apex delivery: colossal falling meteor that obliterates terrain in a massive blast. Hazard: extreme crater.",
@@ -362,7 +454,7 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
         ),
         "starburst_ring" => (
             "Fires the next shots in a 5-ray ring around the cast point.",
-            &["Apex", "Fork", "Ultimate"],
+            &["Modifier", "Fork"],
         ),
         // Tier 2 Noita Runes (`Juice-2` / `SB-5`, indices 32..=37)
         "on_bounce" => (
@@ -382,12 +474,12 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             &["Apex", "Delivery", "Create"],
         ),
         "vortex_core" => (
-            "Apex gravity well that yanks nearby artificers and loose terrain inward in an 88 px radius.",
-            &["Apex", "Modifier", "Ultimate"],
+            "A gravity well that yanks nearby artificers and loose terrain inward in an 88 px radius.",
+            &["Modifier"],
         ),
         "shed_echo" => (
-            "Apex phantom wake that drops copies of the delivery along its flight path.",
-            &["Apex", "Modifier", "Ultimate"],
+            "Drops copies of the projectile along its flight path.",
+            &["Modifier"],
         ),
         // Terrain-Flux Runes (indices 38..=51)
         "runic_bridge" => (
@@ -564,7 +656,7 @@ mod tests {
             tables.modules.len()
         );
 
-        for m in &tables.modules {
+        for m in tables.modules.iter().filter(|m| m.id != "stamp_row") {
             let (summary, kws) = module_summary(&m.id);
             assert_ne!(
                 summary, "Runic spell component.",

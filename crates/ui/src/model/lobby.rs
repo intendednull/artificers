@@ -75,11 +75,11 @@ fn first_moves(name: &str, arena: Option<&str>) -> Option<[OpeningMove; 3]> {
             build(1, "Raise stone cover"),
             breach("Cut through rock"),
         ],
-        "Volta" => [attack, build(0, "Bridge a gap"), breach("Split a shelf")],
+        "Volta" => [attack, build(0, "Bridge a gap"), breach("Cut a channel")],
         "Vial" => [
             attack,
             build(0, "Bounce off cover"),
-            breach("Aim a little high"),
+            breach("Erode a surface"),
         ],
         "Geoclast" => [
             attack,
@@ -94,14 +94,14 @@ fn first_moves(name: &str, arena: Option<&str>) -> Option<[OpeningMove; 3]> {
             OpeningMove {
                 slot: 0,
                 role: "Gas",
-                tip: "Fuse & ignite Miasma",
+                tip: "Electrify Brine",
             },
             OpeningMove {
                 slot: 1,
                 role: "Mist",
-                tip: "Sink a Brine pit",
+                tip: "Lift with Aether",
             },
-            breach("Blast through cover"),
+            breach("Erode a surface"),
         ],
         _ => return None,
     })
@@ -225,6 +225,26 @@ pub struct RoomState {
 impl RoomState {
     pub fn is_admin(&self) -> bool {
         self.seat == Some(self.lobby.admin)
+    }
+
+    /// An admin can choose a published opponent or give a local bot a
+    /// different book. Remote players and external harnesses choose their own.
+    fn may_equip(&self, seat: SeatId) -> bool {
+        if self.lobby.started {
+            return false;
+        }
+        let Some(target) = self.lobby.seats.get(usize::from(seat.0)) else {
+            return false;
+        };
+        self.seat == Some(seat)
+            || agent::league_bots_enabled()
+                && self.is_admin()
+                && matches!(
+                    target.kind,
+                    SeatKind::Bot(BotKind::Easy | BotKind::Tactical)
+                )
+                && target.owner.is_some()
+                && self.my_seat().is_some_and(|me| me.owner == target.owner)
     }
 
     /// The claim token of seat `seat` while it is an unclaimed LLM Harness Slot.
@@ -416,7 +436,12 @@ impl UiModel {
                 return out;
             }
             s if s.starts_with("select.lobby.spellbook.") => {
-                let Some(seat) = room.seat else {
+                let Some(seat) = s
+                    .strip_prefix("select.lobby.spellbook.")
+                    .and_then(|i| i.parse::<u8>().ok())
+                    .map(SeatId)
+                    .filter(|seat| room.may_equip(*seat))
+                else {
                     return Vec::new();
                 };
                 let book = self
@@ -1113,6 +1138,11 @@ impl UiModel {
             let mine = r.seat.is_some_and(|m| usize::from(m.0) == i);
             let kind = match s.kind {
                 SeatKind::Human => "",
+                SeatKind::Bot(BotKind::Easy | BotKind::Tactical)
+                    if agent::league_bots_enabled() && s.name.starts_with("League #") =>
+                {
+                    ""
+                }
                 SeatKind::Bot(BotKind::Easy) => " (Easy Bot)",
                 SeatKind::Bot(BotKind::Tactical) => " (Tactical Bot)",
                 SeatKind::Bot(BotKind::LlmHarness) => " (LLM Harness Slot)",
@@ -1146,7 +1176,7 @@ impl UiModel {
                 ids::SELECT_LOBBY_SPELLBOOK,
                 i,
                 UiNode::new(Role::Select, "Spellbook")
-                    .on(mine)
+                    .on(r.may_equip(SeatId(i as u8)))
                     .val(book_label),
             );
             let status = if s.ready { "Ready" } else { "Preparing" };
@@ -1183,6 +1213,14 @@ impl UiModel {
         }
         if admin {
             let label = match add_seat_op(r.kind == RoomKind::Local, r.bot_cycle) {
+                LobbyOp::AddBot(BotKind::LlmHarness) if agent::league_bots_enabled() => {
+                    "Add Harness"
+                }
+                LobbyOp::AddBot(BotKind::Easy | BotKind::Tactical)
+                    if agent::league_bots_enabled() =>
+                {
+                    "Add League Bot"
+                }
                 _ if r.kind != RoomKind::Local => "Add Bot",
                 LobbyOp::AddBot(BotKind::Easy) => "Add Easy Bot",
                 LobbyOp::AddBot(BotKind::Tactical) => "Add Tactical Bot",
@@ -2176,6 +2214,23 @@ mod tests {
             m.catalog().presets[0],
             "must not fall back to the seat-index preset"
         );
+
+        // The host can switch a built-in bot's strategy without modifying a
+        // remote human's book or their own. The target follows the row ID.
+        let option = format!("Preset: {}", m.catalog().presets[0].name);
+        let select = |i| ids::SELECT_LOBBY_SPELLBOOK.at(i).unwrap();
+        assert_eq!(
+            matches!(
+                m.lobby_select(&select(1), &option).as_slice(),
+                [crate::UiEffect::Lobby(proto::LobbyOp::SetSpellbook {
+                    seat: SeatId(1),
+                    ..
+                })]
+            ),
+            agent::league_bots_enabled()
+        );
+        assert!(m.lobby_select(&select(2), &option).is_empty());
+        assert!(m.lobby_select(&select(3), &option).is_empty());
 
         // A RoomJoined rejoin carries the lobby's chosen books. Never overwrite them with the
         // Hub Codex; only empty seats are filled.

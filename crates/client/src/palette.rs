@@ -88,7 +88,7 @@ pub mod top {
     pub const SHEEN: u8 = 4;
 }
 
-fn top_code(name: Option<&Name>) -> u8 {
+pub(crate) fn top_code(name: Option<&Name>) -> u8 {
     match name.map(|n| n.0.as_str()) {
         Some("Meniscus") => top::MENISCUS,
         Some("Sheen") => top::SHEEN,
@@ -241,6 +241,7 @@ pub struct WorldParams {
 impl WorldParams {
     pub const SHADING: u32 = 1;
     pub const BACKDROP: u32 = 2;
+    pub const REDUCED_FLASH: u32 = 4;
 
     pub fn new(render: &RenderConsts, border: &str, features: u32) -> WorldParams {
         let f = |p: u8| f32::from(p) / 100.0;

@@ -1,0 +1,262 @@
+//! A custom silhouette travels with its rune. Adjacent levels of a single
+//! enhancement share one selectable tile, keeping all paid levels in the recipe.
+//! UI slot IDs count ingredients. Simulator targets use raw positions.
+use super::*;
+use std::ops::Range;
+
+pub(super) const WINDOW: usize = 5;
+
+pub(super) fn id<'a>(t: &'a sim::Tables, r: &ModuleRef) -> &'a str {
+    t.modules
+        .get(usize::from(r.module))
+        .map_or("", |m| m.id.as_str())
+}
+
+/// A link keeps each purchased level explicit, unlike the presentation.
+pub(super) fn ingredients(t: &sim::Tables, rail: &[ModuleRef]) -> Vec<Range<usize>> {
+    let mut spans: Vec<Range<usize>> = Vec::new();
+    for (i, r) in rail.iter().enumerate() {
+        if id(t, r) == "stamp_row" {
+            if let Some(last) = spans.last_mut() {
+                last.end = i + 1;
+            }
+        } else {
+            spans.push(i..i + 1);
+        }
+    }
+    spans
+}
+
+pub(super) fn groups(t: &sim::Tables, rail: &[ModuleRef]) -> Vec<Range<usize>> {
+    let mut result: Vec<Range<usize>> = Vec::new();
+    for span in ingredients(t, rail) {
+        if let Some(prev) = result.last_mut()
+            && rail[prev.start] == rail[span.start]
+            && enhancement(id(t, &rail[span.start]))
+        {
+            prev.end = span.end;
+        } else {
+            result.push(span);
+        }
+    }
+    result
+}
+
+/// Page over both the runes and the append target. Legacy fixtures have
+/// a row of five sockets, where a short recipe already has an empty end.
+pub(super) fn window_len(t: &sim::Tables, groups: &[Range<usize>]) -> usize {
+    if t.modules.iter().any(|m| m.id == "ball") {
+        groups.len() + usize::from(groups.last().is_none_or(|g| g.end < SPELL_MAX_MODULES))
+    } else {
+        groups.len().max(WINDOW)
+    }
+}
+
+pub(super) fn enhancement(name: &str) -> bool {
+    matches!(name, "range_up" | "size_up" | "duration_up" | "cooldown_up")
+}
+
+pub(super) fn label(id: &str) -> String {
+    match id {
+        "range_up" => "Range".into(),
+        "size_up" => "Size".into(),
+        "duration_up" => "Duration".into(),
+        "cooldown_up" => "Cooldown".into(),
+        "explosive" => "Explode".into(),
+        _ => crate::human_id(id),
+    }
+}
+
+pub(super) fn level(
+    t: &sim::Tables,
+    rail: &[ModuleRef],
+    targets: &[Option<u8>],
+    index: usize,
+    name: &str,
+) -> usize {
+    rail.iter()
+        .zip(targets)
+        .filter(|(r, target)| **target == Some(index as u8) && id(t, r) == name)
+        .count()
+}
+
+pub(super) fn bonus(name: &str, levels: usize) -> String {
+    match name {
+        "range_up" | "size_up" => format!("+{}%", 20 * levels),
+        "duration_up" => format!("+{}%", 100 * levels.min(9)),
+        "cooldown_up" => format!("-{levels} turn{}", if levels == 1 { "" } else { "s" }),
+        _ => String::new(),
+    }
+}
+
+/// On Bounce either carries a new emission or spends one existing
+/// projectile rebound per split. Streams and strokes only have endpoints.
+pub(super) enum Bounce {
+    Link(&'static str),
+    Split(String),
+    Missing(&'static str),
+}
+
+pub(super) fn bounce(
+    t: &sim::Tables,
+    rail: &[ModuleRef],
+    targets: &[Option<u8>],
+    i: usize,
+) -> Option<Bounce> {
+    let owner = targets.get(i).copied().flatten()?;
+    let receiver = t
+        .modules
+        .get(usize::from(rail.get(usize::from(owner))?.module))?;
+    let endpoint = match receiver.id.as_str() {
+        "line" => Some("At the end of the Line"),
+        "brush" => Some("At the end of the stroke"),
+        "gas" | "liquid" => Some("When the stream ends"),
+        _ => None,
+    };
+    if let Some(fork) = rail
+        .get(i + 1)
+        .and_then(|r| t.modules.get(usize::from(r.module)))
+        && is_fork(fork)
+        && targets.get(i + 1) == Some(&Some(owner))
+    {
+        if endpoint.is_some() {
+            return Some(Bounce::Missing("To split on bounce, use Ball with Bounce."));
+        }
+        let purchased = receiver.stats.bounces > 0
+            || rail.iter().zip(targets).any(|(r, target)| {
+                *target == Some(owner)
+                    && t.modules.get(usize::from(r.module)).is_some_and(|m| {
+                        m.mods
+                            .iter()
+                            .any(|stat| matches!(stat,sim::tables::StatMod::Bounces(n) if *n>0))
+                    })
+            });
+        return Some(if purchased {
+            Bounce::Split(format!("On bounce, split with {}", label(&fork.id)))
+        } else {
+            Bounce::Missing("To split, add Bounce before On Bounce.")
+        });
+    }
+    Some(Bounce::Link(
+        endpoint.unwrap_or("On bounce or first impact"),
+    ))
+}
+
+/// Read the same opening stats as the aim guide. A stroke's width field
+/// is its drawing radius. The other emitters report full width.
+pub(super) fn launch_readout(
+    t: &sim::Tables,
+    rail: &[ModuleRef],
+    targets: &[Option<u8>],
+) -> Option<(u8, String)> {
+    let (r, stats, _, _) = sim::opening_shot(t, rail)?;
+    let i = rail.iter().position(|m| m.module == r.module)?;
+    let size = 100 + 20 * level(t, rail, targets, i, "size_up");
+    let mut text = match id(t, &r) {
+        "brush" => format!(
+            "Reach {} px · radius {} px · ink {} px",
+            stats.range, stats.width, stats.cells
+        ),
+        "line" | "gas" | "liquid" => format!("Reach {} px · width {} px", stats.range, stats.width),
+        "ball" if level(t, rail, targets, i, "dig") > 0 => format!(
+            "Bore {} px · width {} px",
+            stats.range.min(260),
+            (usize::from(stats.width) * size / 100).min(24)
+        ),
+        "ball" => format!(
+            "Full power {:.1} px/tick · bounces {}",
+            stats.speed as f32 / sim::FX_ONE as f32,
+            stats.bounces
+        ),
+        _ => return None,
+    };
+    if matches!(id(t, &r), "ball" | "line") && level(t, rail, targets, i, "create_terrain") > 0 {
+        let side = (32 * size / 100).min(128);
+        text.push_str(&format!(" · stamp {side}×{side} px"));
+    }
+    Some((i as u8, text))
+}
+
+impl UiModel {
+    pub(super) fn rail_groups(&self) -> Vec<Range<usize>> {
+        self.book_on_rail()
+            .slot(self.forge.spell)
+            .map_or_else(Vec::new, |(s, _)| groups(&self.cat.tables, &s.0))
+    }
+
+    pub(super) fn focus_rune(&mut self, raw: usize) {
+        let groups = self.rail_groups();
+        if let Some(ordinal) = groups.iter().position(|g| g.contains(&raw)) {
+            self.forge.slot = u8::try_from(groups[ordinal].start).ok();
+            let len = window_len(&self.cat.tables, &groups);
+            let end = if ordinal + 1 == groups.len() {
+                len
+            } else {
+                ordinal + 1
+            };
+            self.forge.start = self
+                .forge
+                .start
+                .min(ordinal)
+                .min(len.saturating_sub(WINDOW))
+                .max(end.saturating_sub(WINDOW));
+        }
+    }
+
+    pub(super) fn shift_window(&mut self, forward: bool) {
+        let window = &mut self.forge.start;
+        *window = if forward {
+            *window + WINDOW - 1
+        } else {
+            window.saturating_sub(WINDOW - 1)
+        };
+        self.forge.start = self
+            .forge
+            .start
+            .min(window_len(&self.cat.tables, &self.rail_groups()).saturating_sub(WINDOW));
+        self.forge.slot = None;
+    }
+
+    pub(super) fn remove_rune(&mut self, raw: usize) {
+        let Some(group) = self.rail_groups().into_iter().find(|g| g.start == raw) else {
+            return;
+        };
+        let w = self.forge.spell;
+        if let Some((spell, _)) = self.edit_book().slot_mut(w) {
+            spell.0.drain(group);
+        }
+        self.forge.slot = None;
+        self.forge.start = self
+            .forge
+            .start
+            .min(window_len(&self.cat.tables, &self.rail_groups()).saturating_sub(WINDOW));
+    }
+
+    pub(super) fn tune(&mut self, up: bool) {
+        let Some((m, r)) = self.selected_module() else {
+            return;
+        };
+        if !enhancement(&m.id) {
+            return;
+        }
+        let Some(raw) = self.forge.slot.map(usize::from) else {
+            return;
+        };
+        if up {
+            self.add_module(r.module, Some(raw + 1));
+        } else {
+            let w = self.forge.spell;
+            if let Some((s, _)) = self.edit_book().slot_mut(w) {
+                s.0.remove(raw);
+                if s.0.get(raw) == Some(&r) {
+                    self.focus_rune(raw);
+                } else {
+                    self.forge.slot = None;
+                    self.forge.start = self.forge.start.min(
+                        window_len(&self.cat.tables, &self.rail_groups()).saturating_sub(WINDOW),
+                    );
+                }
+            }
+        }
+    }
+}

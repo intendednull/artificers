@@ -174,6 +174,9 @@ impl UiModel {
     /// first module), prettified (`ember_dart` becomes "Ember Dart").
     fn spell_name(&self, book: &sim::Spellbook, slot: u8) -> Option<String> {
         let (wand, _) = book.slot(slot)?;
+        if wand.0.is_empty() {
+            return Some("Basic Ball".to_owned());
+        }
         if let Some(name) = self.cat.spell_name_at(book, slot) {
             return Some(name.to_owned());
         }
@@ -201,7 +204,6 @@ impl UiModel {
         let pts = sim::spell_weight(tables, &spell.0);
         let is_ult = sim::is_ultimate(pts);
         let targets = sim::rune_targets(tables, &spell.0);
-        let mut has_apex = false;
         let mut active = 0;
         let mut single = None;
         let mut kws: Vec<String> = Vec::new();
@@ -220,12 +222,14 @@ impl UiModel {
             let Some(m) = tables.modules.get(usize::from(r.module)) else {
                 continue;
             };
-            has_apex |= m.ultimate_only;
+            if m.id == "stamp_row" {
+                continue;
+            }
             active += 1;
             single = Some((m, r));
             let (_, mod_kws) = crate::keywords::module_summary(&m.id);
             for &k in mod_kws {
-                if !matches!(k, "Delivery" | "Modifier") {
+                if !matches!(k, "Delivery" | "Modifier" | "Apex") {
                     push_kw(k);
                 }
             }
@@ -241,9 +245,7 @@ impl UiModel {
                 }
             }
         }
-        if has_apex {
-            push_kw("Apex");
-        }
+
         let base_cd = sim::spell_cooldown(pts);
         let round1_locked = cd == 1 && self.hud.facts.round <= 1 && is_ult;
         let breach = crate::keywords::breach_hint(name);
@@ -273,12 +275,8 @@ impl UiModel {
         } else {
             super::forge::cast_summary(tables, &spell.0, &targets)
         };
-        let mut chips = Vec::new();
-        chips.push(if is_ult {
-            format!("Ultimate · Weight {pts}")
-        } else {
-            format!("Weight {pts}")
-        });
+        let cost = sim::spell_points(tables, &spell.0);
+        let mut chips = vec![crate::fmt_pts(cost)];
         if breach.is_some() {
             chips.push("Break terrain".to_owned());
         }

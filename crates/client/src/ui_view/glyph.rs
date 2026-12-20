@@ -1,4 +1,5 @@
 //! Original 16px rune drawings by GPT-6.3 Astra, MIT OR Apache-2.0.
+//! Emitter and enhancement set by OpenAI GPT-6, MIT OR Apache-2.0.
 //! Each pair of digits is one (x,y) on a ten-cell square. A space lifts the pen.
 //! The role border and the material stamp are independent of the drawing.
 use Role::*;
@@ -13,6 +14,28 @@ pub enum Role {
 
 #[rustfmt::skip]
 pub const SIGNS: &[(&str, Role, &str)] = &[
+    ("ball", Shot, "231363838668381623 3342 5655 0525"),
+    ("line", Shot, "0494 629467 0211 0718 0585"),
+    ("gas", Shot, "2949698786635443311124 3847463534 0969"),
+    ("brush", Shot, "0770831807 4556 2849698786"),
+    ("liquid", Shot, "4016352758777640 465765 8999 0818"),
+    ("dig", Change, "0118448111 4272 913893 2723"),
+    ("create_terrain", Change, "0979870719 1827 4729 6759 4151 3153 4044 2262"),
+    ("element", Change, "4004599440 3256 4475 1334 0545"),
+    ("explosive", Change, "402423043539568587647140 8492 0918"),
+    ("trail", Change, "5281937552 2545 0747 1929"),
+    ("bounce", Change, "02184681 728192 0979 3947"),
+    ("miasma", Change, "142161758668281714 2434 5364 3757 8998"),
+    ("aether", Change, "3849214061726838 4245 265869 0979"),
+    ("brine", Change, "104770 05376595 284969 5073"),
+    ("steam", Change, "190764849719 26342311 64546371 374635"),
+    ("lightning", Change, "6004342995546060 2131 7484"),
+    ("black_hole", Change, "4151839587491704234163 3454755828 8292"),
+    ("volcano", Change, "0833578808 264566 4143 1122 7162 0404 8484"),
+    ("range_up", Change, "0494 628467 022042 496949"),
+    ("size_up", Change, "01310104 619194 071838 889558 34565534"),
+    ("duration_up", Change, "11812888782111 436557 6064 4282"),
+    ("cooldown_up", Change, "0521618597682816 444153 0242 2024"),
     ("spark_bolt", Shot, "0927315471906373453527 5282 7274 5848"),
     ("canister", Shot, "217182876928171221 1373 1777 4554"),
     ("lobbed_bomb", Shot, "2464674929070624 445272 8081 8292 8394 1635"),
@@ -152,9 +175,16 @@ mod tests {
     #[test]
     fn every_shipped_rune_and_binding_has_a_readable_sign() {
         let cat = crate::play::real_catalog();
-        assert_eq!(cat.tables.modules.len(), SIGNS.len());
+        assert_eq!(
+            cat.tables
+                .modules
+                .iter()
+                .filter(|m| m.id != "stamp_row")
+                .count(),
+            SIGNS.len()
+        );
         let mut drawings = std::collections::BTreeSet::new();
-        for m in &cat.tables.modules {
+        for m in cat.tables.modules.iter().filter(|m| m.id != "stamp_row") {
             let &(_, role, path) = SIGNS
                 .iter()
                 .find(|s| s.0 == m.id)

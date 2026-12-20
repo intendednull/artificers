@@ -136,4 +136,24 @@ assert.deepEqual(events2, [
   { kind: 'blur' },
 ]);
 
-console.log('PASS test-shell-kb.mjs: 220-char burst coalescing + closeKbBar final-value flush');
+// Test 3: single-spell links accept long emitter sequences up to the UI's
+// fragment cap. Oversized input only forwards an empty rejection marker.
+window.history = {
+  replaceState(state, title, href) {
+    window.location = new URL(href);
+  },
+};
+for (const fragment of [
+  '#spell=1.ball.dig' + '.range_up'.repeat(30),
+  '#spell=1.ball'.padEnd(4096, 'x'),
+  '#spell=1.ball'.padEnd(4097, 'x'),
+]) {
+  window.location = new URL('https://example.org/' + fragment);
+  for (const listener of winListeners.get('hashchange')) listener();
+  assert.equal(window.location.hash, '');
+  assert.deepEqual(JSON.parse(shell.shell_drain_events()), [
+    {kind: 'try_spell', fragment: fragment.length <= 4096 ? fragment : ''},
+  ]);
+}
+
+console.log('PASS test-shell-kb.mjs: burst coalescing, final-value flush and spell link limits');

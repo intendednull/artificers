@@ -55,8 +55,8 @@ pub(super) fn hue(t: &Theme, n: &UiNode) -> Color {
     }
     match rune_role(n) {
         "TRIGGER" => Color::srgb_u8(255, 162, 105),
-        "FORK" => Color::srgb_u8(151, 210, 255),
-        "DELIVERY" => t.cyan,
+        "ENHANCEMENT" => t.brass_bright,
+        "EMITTER" => t.cyan,
         _ => Color::srgb_u8(203, 176, 247),
     }
 }
@@ -97,7 +97,7 @@ fn bezel(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode, sz: f32) {
 
 pub(super) fn details(n: &UiNode) -> String {
     // The role still shows in each tile, and the full cost label in its tooltip.
-    rune_details(n, true).replace(" · Weight ", " · Wt ")
+    rune_details(n, true)
 }
 
 pub(super) fn ingredient<'a>(
@@ -188,6 +188,7 @@ pub(super) fn socket<'a>(
         Node {
             height: Val::Px(86.),
             min_width: Val::Px(76.),
+            max_width: Val::Px(126.),
             flex_basis: Val::Px(0.),
             flex_grow: 1.,
             flex_direction: FlexDirection::Column,
@@ -208,10 +209,7 @@ pub(super) fn socket<'a>(
         } else {
             hue(t, n)
         };
-        let digit = ["I", "II", "III", "IV", "V"]
-            .get(order)
-            .copied()
-            .unwrap_or("·");
+        let digit = (order + 1).to_string();
         b.spawn((
             Node {
                 position_type: PositionType::Absolute,
@@ -258,7 +256,7 @@ pub(super) fn socket<'a>(
         ));
         if let Some(label) = n.value.as_deref().filter(|s| !s.is_empty()) {
             b.spawn((
-                Text::new(label),
+                Text::new(truncate_chars(label, 16)),
                 t.body_font_px(10.5),
                 TextColor(if label == "Idle" { t.amber } else { colour }),
             ));
@@ -375,4 +373,142 @@ pub(super) fn tab_heading(parent: &mut ChildSpawnerCommands, t: &Theme, text: &s
                 BackgroundColor(t.brass.with_alpha(0.5)),
             ));
         });
+}
+
+pub(super) fn rail_hint(row: &mut ChildSpawnerCommands, t: &Theme, count: usize) {
+    let text = if count == 1 {
+        "Start with an emitter"
+    } else {
+        "Tap to add. Drag to reorder."
+    };
+    row.spawn((
+        Text::new(text),
+        t.body_font_px(12.),
+        TextColor(t.ash),
+        Node {
+            align_self: AlignSelf::Center,
+            flex_grow: 1.,
+            flex_basis: Val::Px(0.),
+            margin: UiRect::left(Val::Px(10.)),
+            ..default()
+        },
+    ));
+}
+
+/// These controls flank the rail so the selected rune and the result stay visible.
+pub(super) fn page_button(
+    row: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    items: &[(Placement, &QaId, &UiNode)],
+    layer: Option<Layer>,
+    next: bool,
+) {
+    let key = if next {
+        ui::ids::BTN_CRAFT_RAIL_NEXT
+    } else {
+        ui::ids::BTN_CRAFT_RAIL_PREV
+    };
+    let Some((_, id, n)) = items.iter().find(|(_, id, _)| **id == key.id()) else {
+        return;
+    };
+    row.spawn(Node {
+        width: Val::Px(44.),
+        flex_shrink: 0.,
+        ..default()
+    })
+    .with_children(|cell| pocket::button(cell, ctx, id, n, layer, &n.label, None));
+}
+
+/// Display a bit per tile. Keep the border outside the input bounds. The
+/// crosshair always marks the centre of the stamp, even for asymmetric masks.
+pub(super) fn stamp_editor(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapshot) {
+    use ui::ids::*;
+    let t = ctx.theme;
+    let compact = ctx.compact();
+    let size = if compact {
+        // Reserve the top feedback target and the bottom session notice.
+        ((ctx.usable_viewport().y - 104.) / 8.)
+            .floor()
+            .clamp(22., 36.)
+            * 8.
+    } else {
+        384.
+    };
+    let canvas = CANVAS_STAMP_GRID.id();
+    let mask = snap.nodes[&canvas]
+        .value
+        .as_deref()
+        .and_then(|s| u64::from_str_radix(s, 16).ok())
+        .unwrap_or(0);
+    let anchor = t.brass_bright;
+    scrim.spawn((
+        QaTag(MODAL_STAMP.id()), LAYER_MODAL,
+        Node{
+            align_items:AlignItems::Center,
+            column_gap:Val::Px(18.),
+            padding:UiRect::all(Val::Px(14.)),
+            ..default()
+        },
+        t.metal.plate(Finish::Panel),
+    )).with_children(|p|{
+        p.spawn((
+            QaTag(canvas.clone()), Hit::Node(canvas), LAYER_MODAL,
+            Node{
+                width:Val::Px(size),height:Val::Px(size),
+                flex_wrap:FlexWrap::Wrap, flex_shrink:0.,
+                ..default()
+            },
+            BackgroundColor(t.void),
+        )).with_children(|grid| {
+            for i in 0..64 {
+                let fill=if mask&(1u64<<i)!=0 {t.cyan} else {t.slate_panel};
+                grid.spawn((
+                    Node {
+                        width:Val::Percent(12.5),height:Val::Percent(12.5),
+                        border:UiRect::all(Val::Px(1.)),
+                        ..default()
+                    },
+                    BackgroundColor(fill),
+                    BorderColor::all(t.void),
+                ));
+            }
+            for (w,h) in [(18.,3.),(3.,18.)] {
+                grid.spawn((
+                    Node{
+                        position_type:PositionType::Absolute,
+                        left:Val::Px((size-w)*0.5),top:Val::Px((size-h)*0.5),
+                        width:Val::Px(w),height:Val::Px(h),
+                        ..default()
+                    },
+                    BackgroundColor(anchor),
+                ));
+            }
+        });
+        p.spawn(Node{
+            width:Val::Px(if compact {280.} else {312.}),height:Val::Px(size.max(256.)),
+            flex_direction:FlexDirection::Column, justify_content:JustifyContent::SpaceEvenly,
+            ..default()
+        }).with_children(|col|{
+            col.spawn((Text::new("Terrain shape"),t.header_font_px(if compact {21.} else {30.}),TextColor(t.brass_bright)));
+            let readout=READOUT_STAMP_FOOTPRINT.id();
+            col.spawn((Text::new(snap.nodes[&readout].label.clone()),QaTag(readout),LAYER_MODAL,t.body_font_px(15.),TextColor(t.cyan)));
+            col.spawn((Text::new("Drag to draw. Start on a filled tile to erase. The gold cross marks the target."),t.body_font_px(13.),TextColor(t.parchment)));
+            for pair in [[0,1],[2,3]] {
+                col.spawn(pocket::line()).with_children(|row| {
+                    for index in pair {
+                        if let Some(id) = BTN_STAMP_PRESET.at(index) && let Some(n)=snap.nodes.get(&id) {
+                            pocket::button(row,ctx,&id,n,Some(LAYER_MODAL),&n.label,None);
+                        }
+                    }
+                });
+            }
+            col.spawn(pocket::line()).with_children(|row|{
+                for key in [BTN_STAMP_CLEAR,BTN_STAMP_CANCEL,BTN_STAMP_APPLY] {
+                    let id=key.id();
+                    let n=&snap.nodes[&id];
+                    pocket::button(row,ctx,&id,n,Some(LAYER_MODAL),&n.label,None);
+                }
+            });
+        });
+    });
 }

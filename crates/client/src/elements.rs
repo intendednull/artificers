@@ -154,7 +154,10 @@ pub fn shape_for_module(tables: &Tables, module: u8) -> ProjectileShape {
             ProjectileShape::Flask
         }
         ModuleKind::Delivery(DeliveryKind::Lob) => {
-            if m.id == "canister" {
+            if m.id == "ball" {
+                // Ball effects and the shell itself are drawn in spell_fx.
+                ProjectileShape::Bolt
+            } else if m.id == "canister" {
                 ProjectileShape::Canister
             } else {
                 ProjectileShape::Bomb

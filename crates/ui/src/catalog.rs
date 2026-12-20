@@ -33,6 +33,43 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    /// Fresh custom books teach the five emitters without consuming most
+    /// of the budget. Keep the independent preset ladder intact.
+    pub(crate) fn fresh_book(&self, index: usize) -> Spellbook {
+        let build = || {
+            let rune = |id: &str, material| {
+                Some(ModuleRef {
+                    module: self.module(id)?,
+                    material,
+                })
+            };
+            let ball = rune("ball", None)?;
+            let gas = rune("gas", None)?;
+            let mut book = self.tables.default_spellbook.clone();
+            book.spells = [
+                SpellRef(vec![ball]),
+                SpellRef(vec![rune("line", None)?, rune("dig", None)?]),
+                SpellRef(vec![gas]),
+                SpellRef(vec![rune("brush", Some(self.mat("Stone")?))?]),
+                SpellRef(vec![rune("liquid", Some(self.mat("Water")?))?]),
+            ];
+            book.ultimates = [
+                SpellRef(vec![ball, rune("explosive", None)?]),
+                SpellRef(vec![
+                    ball,
+                    rune("on_impact", None)?,
+                    gas,
+                    rune("brine", None)?,
+                ]),
+            ];
+            sim::validate_spellbook(&self.tables, &book).ok()?;
+            Some(book)
+        };
+        let mut book = build().unwrap_or_else(|| self.tables.default_spellbook.clone());
+        book.name = format!("Codex {}", index + 1);
+        book
+    }
+
     /// Material id by name, if present.
     pub fn mat(&self, name: &str) -> Option<MatId> {
         self.tables

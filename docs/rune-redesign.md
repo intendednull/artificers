@@ -1,5 +1,7 @@
 # Spellcraft · the seven-spell workshop
 
+Historical design, superseded by [Spellcraft with emitters](emitter-spellcraft.md).
+
 Design direction for SIM 19, following the SIM 18 phone, desktop and starter trials.
 
 **Put any rune anywhere. Read the result from left to right. Fire it immediately.** Keep seven shortcuts, five physical spaces per spell and one Swift action. Remove the distinction between standard and Ultimate slots. A spell earns its power from its contents. The physical limit keeps the entire expression visible at 800×360 and caps the number of triggered groups at three.

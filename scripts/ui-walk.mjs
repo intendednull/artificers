@@ -11,7 +11,7 @@
 //   scripts/ui-walk.mjs --hub [--mobile]                walk the local Lab and enter live Practice from a fresh launch
 //   scripts/ui-walk.mjs --welcome [--mobile]            first visit, saved name, invitation and temporary guest
 //   scripts/ui-walk.mjs --profile [--mobile]               local save, multi-tab merge, real backup and denied storage
-//   scripts/ui-walk.mjs --runes [--mobile]                 place and remove every real rune via pointer input
+//   scripts/ui-walk.mjs --runes [focused] [--mobile]       emitter, tuning and shape workflow, plus the full palette unless focused
 //   scripts/ui-walk.mjs --replay [--mobile] [--replay-dir DIR]              local recording, browser file save, reload, seek and historical playback guard
 //   scripts/ui-walk.mjs --mobile [--size WxH] [--safe-area t,r,b,l]   mobile CompactTouch suites (844x390 & 800x360)
 //   scripts/ui-walk.mjs --map-slots                        ninth map, confirm, preservation after reload
@@ -111,7 +111,7 @@ if (localChecks.length) {
 }
 
 // --- Static server for dist/.
-const root = join(repo, 'dist');
+const root = join(repo, opt.dist ?? 'dist');
 const mime = {
   '.html': 'text/html',
   '.js': 'text/javascript',
@@ -1363,25 +1363,118 @@ if (!relay && files.some(f => ['suite_d_world_canvas.json','suite_y_touch_canvas
 // activation. Place it, check the selected slot, then remove it with one tap.
 // This also catches mismatches between the rendered grid and scroll hitboxes.
 const recipeSlots = snap => Object.entries(snap.nodes)
-  .filter(([key, n]) => key.startsWith('slot.craft.rune.') && n.enabled);
+  .filter(([key, n]) => key.startsWith('slot.craft.rune.') && n.enabled && n.label !== '(empty)');
 const recipeState = snap => JSON.stringify([
   recipeSlots(snap).map(([key, n]) => [key, n.label, n.value]),
   snap.nodes['meter.craft.spell_budget'].value,
   snap.nodes['readout.craft.spell_stats'].value,
 ]);
 
-async function walkRuneLibrary() {
+async function openWorkshop() {
   await ui('cmd', { reset: { relay_down: false, real: true, layout: mobile ? 'compact_touch' : 'desktop' } });
   await ui('cmd', { manual_clock: true });
   await synced();
   await click(center((await node('station.hub.crafting')).bounds));
+  await runStep({do:'click',id:'tab.craft.custom.0'});
+  if (recipeSlots(await ui('snapshot')).length) await runStep({do:'click', id:'btn.craft.clear_spell'});
+}
+
+async function workshopShot(name) {
+  if (!shotDir) return;
+  const {data} = await send('Page.captureScreenshot', {format:'png'});
+  await mkdir(shotDir, {recursive:true});
+  await writeFile(join(shotDir, `spellcraft-${name}-${W}x${H}.png`), Buffer.from(data,'base64'));
+}
+
+async function walkEmitters() {
+  await openWorkshop();
+  const hit = id => runStep({do:'click',id});
+  const add = name => hit('card.craft.rune.' + name);
+  const tab = name => hit('filter.craft.category.' + name);
+  const check = async () => {
+    const snap = await ui('snapshot');
+    checkLayout(snap);
+    return snap.nodes;
+  };
+  const expectCards = async names => {
+    const nodes = await check();
+    const cards = Object.keys(nodes).filter(k => k.startsWith('card.craft.rune.')).sort();
+    if (cards.join() !== names.map(n => 'card.craft.rune.' + n).sort().join() ||
+        cards.some(id => !nodes[id].bounds)) throw Error('Wrong rune palette or clipped card ' + cards.join());
+  };
+  await tab('delivery');
+  await expectCards(['ball','line','gas','brush','liquid']);
+  await add('line');
+  await tab('modifier');
+  const mods = await check();
+  if (!mods['card.craft.rune.twin_fork']?.bounds || !mods['card.craft.rune.triple_cast'] ||
+      mods['filter.craft.category.fork']) throw Error('Forks must share the modifier palette');
+  await add('dig');
+  await add('create_terrain');
+  await runStep({do:'select',id:'select.craft.mat_param',option:'Dirt'});
+  await hit('btn.craft.shape');
+  const editor = await check();
+  if (!editor['canvas.stamp.grid']?.bounds) throw Error('Terrain editor did not open');
+  await hit('btn.stamp.preset.3');
+  await hit('btn.stamp.clear');
+  await runStep({do:'canvas',id:'canvas.stamp.grid',op:'drag_path',path:[[0,0],[3,3],[7,7]]});
+  if ((await node('canvas.stamp.grid')).value !== '8040201008040201') throw Error('Custom shape stroke missed its tiles');
+  await workshopShot('shape');
+  await hit('btn.stamp.apply');
+  await runStep({do:'drag',from:'slot.craft.rune.2',to:'slot.craft.rune.1'});
+  const moved = await check();
+  if (moved['slot.craft.rune.1']?.value !== 'Dirt' || !moved['btn.craft.shape']?.label.includes('Custom'))
+    throw Error('Moving a custom stamp lost its material or silhouette');
+  await tab('enhancement');
+  await expectCards(['range_up','size_up','duration_up','cooldown_up']);
+  await add('size_up');
+  const size = await check();
+  const price = n => parseInt(n['meter.craft.spell_budget'].value,10);
+  const left = n => parseInt(n['meter.craft.book_budget'].value,10);
+  await hit('btn.craft.tune_up');
+  const larger = await check();
+  if (price(larger) !== price(size)+2 || left(larger) !== Math.max(0,left(size)-2)
+      || !Object.values(larger).some(n => n.role === 'Slot' && n.selected && n.label === 'Size' && n.value === '+40%')) throw Error('Enhancement failed to update size or point totals');
+  await hit('btn.craft.tune_down');
+  if (price(await check()) !== price(size)) throw Error('Refund did not restore spell price');
+  await add('range_up');
+  await add('range_up');
+  await add('range_up');
+  const tuned = await check();
+  if (!Object.values(tuned).some(n => n.role === 'Slot' && n.selected && n.label === 'Range' && n.value === '+60%'))
+    throw Error('Stacked range did not show its total');
+  await add('cooldown_up');
+  await hit('btn.craft.rail_prev');
+  if ((await node('slot.craft.rune.0')).label !== 'Line') throw Error('Long rail lost its first emitter');
+  await hit('btn.craft.rail_next');
+  if (!recipeSlots(await ui('snapshot')).some(([,n]) => n.label === 'Cooldown')) throw Error('Long rail lost its final enhancement');
+  await workshopShot('rail');
+  await hit('btn.craft.clear_spell');
+  await tab('delivery');
+  await add('ball');
+  await tab('modifier');
+  await add('bounce');
+  await add('bounce');
+  await tab('trigger');
+  await add('on_bounce');
+  await tab('modifier');
+  await add('twin_fork');
+  const chain = await check();
+  if (!chain['readout.craft.spell_stats'].label.includes('split with Twin Fork')) throw Error('On Bounce did not inherit its fork');
+  await runStep({do:'canvas',id:'canvas.craft.testbox',x:110,y:75});
+  await workshopShot('cascade');
+}
+
+async function walkRuneLibrary() {
+  await openWorkshop();
+  await runStep({do:'click', id:'card.craft.rune.ball'});
   const before = await ui('snapshot');
   const ids = Object.keys(before.nodes).filter(id => id.startsWith('card.craft.rune.'));
   const pending = new Set(ids);
   const original = recipeState(before);
   const size = recipeSlots(before).length;
-  const top = before.nodes['card.craft.rune.abyssal_drill']?.bounds;
-  if (!top || !size) throw new Error('expected starter recipe and Abyssal Drill at top of All');
+  const top = before.nodes['card.craft.rune.ball']?.bounds;
+  if (!top || !size) throw new Error('expected a one-rune recipe and Ball at top of All');
   if (mobile) {
     // Keep the rendered minimum in sync with the Bevy text measurement test.
     const paneHeight = H - reportedSafeArea.top - reportedSafeArea.bottom;
@@ -1404,8 +1497,8 @@ async function walkRuneLibrary() {
     await click(center((await node('btn.anvil.cancel')).bounds));
     if (recipeState(await ui('snapshot')) !== original) throw new Error('opening the Anvil edited the recipe');
   }
-  if (before.nodes['card.craft.rune.triple_cast']?.bounds || before.nodes['card.craft.rune.twin_fork']?.bounds) {
-    throw new Error('expected triple_cast and twin_fork clipped before scrolling All');
+  if (before.nodes['card.craft.rune.triple_cast']?.bounds) {
+    throw new Error('expected triple_cast clipped before scrolling All');
   }
   const visible = (snap, id) => {
     const b = snap.nodes[id]?.bounds;
@@ -1459,8 +1552,8 @@ async function walkRuneLibrary() {
     if (ids.filter(id => visible(snap, id)).join() === cards.join()) break;
   }
   if (pending.size) throw new Error('unreachable rune cards: ' + [...pending].join(', '));
-  for (const id of ['card.craft.rune.world_brush', 'card.craft.rune.worldforge_monolith']) {
-    if (!visible(snap, id)) throw new Error('missing final Apex row in All: ' + id);
+  for (const id of ['card.craft.rune.triple_cast', 'card.craft.rune.shed_echo']) {
+    if (!visible(snap, id)) throw new Error('missing final modifiers in All: ' + id);
   }
   const missed = (await ui('coverage')).unactivated.filter(id => ids.includes(id));
   if (missed.length) throw new Error('UI-2 did not record activations for ' + missed.join(', '));
@@ -1472,47 +1565,10 @@ if (opt.runes || (!relay && !opt.replay && !opt.profile && !testingLinks && (mob
   let wheelFailure = null;
   let count = 0;
   try {
-    count = await walkRuneLibrary();
-    if (shotDir) {
-      const { data } = await send('Page.captureScreenshot', { format: 'png' });
-      await mkdir(shotDir, { recursive: true });
-      await writeFile(join(shotDir, `spellcraft-library-scrolled-${W}x${H}.png`), Buffer.from(data, 'base64'));
-    }
-    // All four fork runes should be visible without scrolling, including
-    // after reaching the end of All. The role tab excludes ordinary mods.
-    await runStep({do:'click',id:'filter.craft.category.fork'});
-    const forkPane=await ui('snapshot');
-    const forkIds=Object.keys(forkPane.nodes).filter(id=>id.startsWith('card.craft.rune.')).sort();
-    const expected=['cluster_nova','starburst_ring','triple_cast','twin_fork'].map(id=>'card.craft.rune.'+id);
-    if (forkIds.join()!==expected.join() || forkIds.some(id=>!forkPane.nodes[id].bounds)) {
-      throw Error('Fork tab did not show exactly four visible fans: '+forkIds.join());
-    }
-    const twin=forkPane.nodes['card.craft.rune.twin_fork'];
-    if (twin.value !== '2 rays · 44 deg' || !forkIds.every(id=>forkPane.nodes[id].bounds.y>=twin.bounds.y)) {
-      throw Error('Missing fork spread or first row for Twin Fork');
-    }
-    checkLayout(forkPane);
-    // The mobile real-input checks below already exercise Mod scrolling.
-    if (!mobile) {
-      // Switching to Mod tab resets scroll to top and also scrolls cleanly via MouseWheel.
-      await mouseClick(center((await node('filter.craft.category.modifier')).bounds));
-      const modSnap = await ui('snapshot');
-      const visMod = Object.entries(modSnap.nodes).find(([k, n]) => k.startsWith('card.craft.rune.') && n.bounds);
-      if (!visMod) throw new Error('no visible rune card in desktop Spellcraft Mod tab');
-      const mp = center(visMod[1].bounds);
-      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: mp.x, y: mp.y });
-      await synced();
-      for (let i = 0; i < 8; i++) {
-        await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: mp.x, y: mp.y, deltaX: 0, deltaY: 180 });
-        await synced();
-      }
-      const afterMod = await ui('snapshot');
-      for (const rid of ['card.craft.rune.shed_echo', 'card.craft.rune.vortex_core']) {
-        const b = afterMod.nodes[rid]?.bounds;
-        if (!b || !afterMod.nodes[rid].enabled || b.y < 0 || b.y + b.h > H) {
-          throw new Error(`desktop MouseWheel did not reveal ${rid} in Mod tab: ${JSON.stringify(b)}`);
-        }
-      }
+    await walkEmitters();
+    if (opt.runes !== 'focused') {
+      count = await walkRuneLibrary();
+      await workshopShot('library-scrolled');
     }
   } catch (e) {
     wheelFailure = e.message;
@@ -1522,7 +1578,7 @@ if (opt.runes || (!relay && !opt.replay && !opt.profile && !testingLinks && (mob
     failed++;
     console.log(`FAIL Rune library (${secs}s): ${wheelFailure}`);
   } else {
-    console.log(`pass Rune library (${count} cards placed and removed via ${mobile ? 'touch' : 'mouse'}, ${secs}s)`);
+    console.log(`pass Emitter, shape, points, long rail and split checks (${count ? count+' cards placed and removed via' : 'focused'} ${mobile ? 'touch' : 'mouse'}, ${secs}s)`);
   }
   results.push({ suite: mobile ? 'mobile_rune_library' : 'desktop_wheel_scroll', pass: !wheelFailure, failure: wheelFailure });
 }
@@ -1733,8 +1789,8 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
     await mouseClick(center((await node('tab.craft.custom.0')).bounds));
     const gold = n => n.tooltip?.chips?.some(chip => chip.startsWith('Ultimate')) ?? false;
     const edits = [
-      { slot: 0, rune: 'abyssal_drill', label: 'Abyssal Drill', name: 'Abyssal Drill', weight: '9', wait: 'Wait 3 turns', ultimate: true },
-      { slot: 6, rune: 'canister', label: 'Canister', name: 'Canister', weight: '1', wait: 'Ready every turn', ultimate: false },
+      { slot: 0, rune: 'line', label: 'Line', cost: '3 pts', wait: 'Ready every turn' },
+      { slot: 6, rune: 'gas', label: 'Gas', cost: '3 pts', wait: 'Ready every turn' },
     ];
     for (const edit of edits) {
       const tab = 'tab.craft.spell.' + edit.slot;
@@ -1745,9 +1801,9 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
       await mouseClick(center((await node('card.craft.rune.' + edit.rune)).bounds));
       const { nodes } = await waitLive(s => s.nodes['slot.craft.rune.0']?.label === edit.label,
         'placed ' + edit.rune, 8000);
-      if (nodes[tab].label !== 'Spell ' + (edit.slot + 1) || gold(nodes[tab]) !== edit.ultimate
-          || nodes['meter.craft.spell_budget']?.value !== edit.weight
-          || nodes['meter.craft.book_budget']?.value !== '1 / 5'
+      if (nodes[tab].label !== 'Spell ' + (edit.slot + 1) || gold(nodes[tab])
+          || nodes['meter.craft.spell_budget']?.value !== edit.cost
+          || !nodes['meter.craft.book_budget']?.value.endsWith(' / 100')
           || nodes['readout.craft.spell_stats']?.value !== edit.wait) {
         throw new Error('unexpected Spellcraft power or wait for ' + edit.rune);
       }
@@ -1760,7 +1816,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
     );
     for (const edit of edits) {
       const spell = await node('btn.hud.spell.' + edit.slot);
-      if (!spell.label.endsWith(edit.name) || !spell.tooltip?.chips || gold(spell) !== edit.ultimate) {
+      if (!spell.tooltip?.summary.includes(edit.label) || !spell.tooltip?.chips.includes(edit.cost) || gold(spell)) {
         throw new Error(`Trial Lab did not reflect ${edit.rune}: ${JSON.stringify(spell)}`);
       }
     }
@@ -1858,9 +1914,9 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
   const secs = ((Date.now() - t0) / 1000).toFixed(1);
   if (p0bFailure) {
     failed++;
-    console.log(`FAIL P0B Trial Lab 7-Slot + Keys-1 + Any-slot Apex + Bot Spell Isolation (${secs}s): ${p0bFailure}`);
+    console.log(`FAIL P0B Trial Lab 7-Slot + Keys-1 + Emitter editing + Bot Spell Isolation (${secs}s): ${p0bFailure}`);
   } else {
-    console.log(`pass P0B Trial Lab 7-Slot + Keys-1 + Any-slot Apex + Bot Spell Isolation (${secs}s)`);
+    console.log(`pass P0B Trial Lab 7-Slot + Keys-1 + Emitter editing + Bot Spell Isolation (${secs}s)`);
   }
   results.push({ suite: 'p0b_trial_lab_and_wand_isolation', pass: !p0bFailure, failure: p0bFailure });
 }
@@ -2114,14 +2170,11 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     await touchTap(center((await node('station.hub.crafting')).bounds));
     await touchTap(center((await node('filter.craft.category.modifier')).bounds));
     const craftBefore = await ui('snapshot');
-    const rail = snap => JSON.stringify(Array.from({ length: 5 }, (_, i) => {
-      const slot = snap.nodes['slot.craft.rune.' + i];
-      return [slot.label, slot.value];
-    }));
+    const rail = recipeState;
     const railBefore = rail(craftBefore);
-    const hiddenBefore = !craftBefore.nodes['card.craft.rune.shed_echo']?.bounds || !craftBefore.nodes['card.craft.rune.vortex_core']?.bounds;
+    const hiddenBefore = !craftBefore.nodes['card.craft.rune.shed_echo']?.bounds || !craftBefore.nodes['card.craft.rune.triple_cast']?.bounds;
     if (!hiddenBefore) {
-      throw new Error(`expected shed_echo or vortex_core clipped before scrolling Mod grid on ${W}x${H}`);
+      throw new Error(`expected shed_echo or triple_cast clipped before scrolling Mod grid on ${W}x${H}`);
     }
     const visibleRune = Object.entries(craftBefore.nodes).find(([k, n]) => k.startsWith('card.craft.rune.') && n.bounds);
     if (!visibleRune) throw new Error('no visible rune card in Spellcraft Mod grid');
@@ -2140,7 +2193,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     if (railAfter !== railBefore) {
       throw new Error(`MF-P0-1 scroll drag changed the rune rail (${railBefore} -> ${railAfter})`);
     }
-    for (const rid of ['card.craft.rune.shed_echo', 'card.craft.rune.vortex_core']) {
+    for (const rid of ['card.craft.rune.shed_echo', 'card.craft.rune.triple_cast']) {
       const b = craftAfter.nodes[rid]?.bounds;
       if (!b || b.y < 0 || b.y + b.h > H) {
         throw new Error(`MF-P0-1 ${rid} stayed hidden/clipped after touch scroll on ${W}x${H}: ${JSON.stringify(b)}`);

@@ -1173,7 +1173,7 @@ mod tests {
             ));
         }
         let mut bad = cfg.clone();
-        bad.loadout.book.spells[0].0.clear();
+        bad.loadout.book.spells[0].0[0].module = u8::MAX;
         assert!(matches!(
             HubSession::new_local(bad),
             Err(HubError::InvalidSpellbook)
@@ -1568,7 +1568,7 @@ mod tests {
 
         let before = room.peers[0].local_artificer_feet();
         let mut damaged = host.loadout.clone();
-        damaged.book.spells[0].0.clear();
+        damaged.book.spells[0].0[0].module = u8::MAX;
         assert_eq!(
             room.peers[0].update_loadout(damaged),
             Err(HubError::InvalidSpellbook)

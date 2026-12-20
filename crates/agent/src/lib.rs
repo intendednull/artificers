@@ -41,6 +41,11 @@ pub use obs::{Detail, Observation};
 
 use sim::{Angle, MatchConfig, MatchInit, SeatId, Spellbook, TeamId};
 
+/// Offline testing only. Regular builds keep the Easy and Tactical planners.
+pub fn league_bots_enabled() -> bool {
+    matches!(option_env!("ARTIFICERS_LEAGUE_BOTS"), Some("1"))
+}
+
 /// What the agent needs to know about a match beyond the [`sim::Sim`] itself: the config and
 /// each seat's spellbook and team (the sim does not expose them).
 #[derive(Clone, Debug, PartialEq, Eq)]

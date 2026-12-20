@@ -543,7 +543,7 @@ mod web {
                         if crate::seat_storage::load().is_none()
                             && crate::p2p_link::url_room_code().is_none()
                             && crate::p2p_link::url_p2p_invite().is_none()
-                            && let Some(code) = ev["fragment"].as_str().filter(|s| s.len() <= 256)
+                            && let Some(code) = ev["fragment"].as_str().filter(|s| s.len() <= 4096)
                         {
                             if c.shell.model.waiting_for_name() {
                                 if c.party_invite.is_none() && c.queued_spell.is_none() {

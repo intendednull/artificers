@@ -264,6 +264,16 @@ fn choice(
                 ..default()
             })
             .with_children(|chain| {
+                // Keep a long recipe within its comparison card. The full
+                // cast stays in the tooltip and the editable rail.
+                if recipe.len() > 5 {
+                    chain.spawn((
+                        Text::new(format!("{} runes", recipe.len())),
+                        t.body_font_px(if compact { 11. } else { 15. }),
+                        TextColor(t.brass_bright),
+                    ));
+                    return;
+                }
                 for (i, r) in recipe.iter().enumerate() {
                     if i > 0 {
                         chain.spawn((
