@@ -859,17 +859,10 @@ fn build_testbox_level(tables: &Tables, slab: bool) -> Level {
             if x < 3 || x >= w - 3 || y < 3 || y >= h - 3 {
                 m = bedrock;
             } else {
-                // Flat caster platform (left), slight central dip, stepped basin around dummy.
-                let floor = if x < 42 {
-                    usize::from(FLOOR_Y)
-                } else if (96..=138).contains(&x) {
-                    usize::from(FLOOR_Y) + 1
-                } else {
-                    usize::from(FLOOR_Y)
-                };
-                if y >= floor {
-                    m = stone;
-                } else if slab && (44..=54).contains(&x) && (72..floor).contains(&y) {
+                // One-pixel basin at the far dummy. The optional slab rises
+                // twenty pixels from the near platform into the firing lane.
+                let floor = usize::from(FLOOR_Y) + usize::from((96..=138).contains(&x));
+                if y >= floor || slab && (44..=54).contains(&x) && y >= 72 {
                     m = stone;
                 } else if !slab && (136..=142).contains(&x) && (78..floor).contains(&y) {
                     // Destructible Wood backstop behind the dummy so fire/explosions visibly burn & shatter it.
