@@ -1,15 +1,15 @@
 # Spellcraft with emitters
 
-Design agreed for the next iteration, December 2026. This is the target for the workshop, practice cavern, matches and agents. It supersedes the five-rune rail and unrestricted book weights in [the previous workshop design](rune-redesign.md). Examples below are recipes. A design goal here does not imply it has shipped.
+Design for the workshop, practice cavern, matches and agents, agreed in December 2026. It supersedes the five-rune rail and unrestricted book weights in [the previous workshop design](rune-redesign.md). Examples below are recipes. A design goal here does not imply it has shipped.
 
 ## Building a spell
 
 Start with how the spell enters the world. Put runes directly in the sequence by dragging or tapping, rearrange them and fire the result in the practice cavern. Keep the first useful cast one tap away. The player should discover interesting interactions by trying combinations.
 
 * **Emitters** define delivery. Ball launches one projectile, Line reaches instantly along the aim to a finite endpoint, Gas channels a rolling plume, Liquid projects a jet that falls and pools, and Brush follows a freehand stroke within reach of the caster.
-* **Modifiers** change behavior. This includes elements, material selection, Trail, Dig, Bounce, Explode, Create Terrain, attraction and forks. Fold the Fork tab into Modifiers. Re-express distinctive behaviors from the existing library as single-purpose blocks, or cut them. Canister is a carrier recipe. Element is the only way to choose what a spell is made of, so there are no substance runes: Miasma Vent and Aether Plume are Gas with an Element, and Miasma is Gas with a flammable Element.
+* **Modifiers** change behavior. This includes elements, material selection, Trail, Dig, Bounce, Explode, Create Terrain, attraction and Split. Re-express distinctive behaviors from the existing library as single-purpose blocks, or cut them. Canister is a carrier recipe. Element is the only way to choose what a spell is made of, so there are no substance runes: Miasma Vent and Aether Plume are Gas with an Element, and Miasma is Gas with a flammable Element.
 * **Triggers** connect actions. Support impact, bounce, timers and the top of an arc. Show which emission each rune affects and when the next one fires. Test each event on each emitter, explaining physically inapplicable combinations in context.
-* **Enhancements** scale existing capabilities without changing what they do. Spend points directly on Range, Size, Duration, Force (knockback and field strength), Power (damage) and cooldown reduction. Power is the one dial for how hard a spell hits: direct hits, blasts and every forked ray. Each purchase is a level, and buying many levels is how a spell becomes enormous. This replaces Apex runes. Show the cost and the before and after values while adjusting, for example "Range ×3 · 105 → 168 px". Small and spectacular investments use the same controls.
+* **Enhancements** scale existing capabilities without changing what they do. Spend points directly on Range, Size, Duration, Force (knockback and field strength), Power (damage) and cooldown reduction. Power is the one dial for how hard a spell hits: direct hits, blasts and every ray. Each purchase is a level, and buying many levels is how a spell becomes enormous. This replaces Apex runes. Show the cost and the before and after values while adjusting, for example "Range ×3 · 105 → 168 px". Small and spectacular investments use the same controls.
 
 A single book budget pays for every rune. Additional emitters are expensive. Players can spread points across many useful spells or concentrate them in a few enormous spells. Keep shortcuts equivalent. No reserved Ultimate slots, Apex privileges, separate cap per spell or fixed number of sockets. No hidden thresholds either: a spell's total price must not unlock a higher damage cap or any other tier. Start with positive prices and no extra socket fee. Leave room to experiment with empty shortcuts and ensure they cannot bypass cooldowns. Sim and transport limits must safely cover the most complicated affordable book.
 
@@ -17,14 +17,14 @@ A single book budget pays for every rune. Additional emitters are expensive. Pla
 
 Build the library from the ground up as good-quality building blocks that make sense on their own and combine intuitively. Covering every possible use is not the goal. Broaden the library before tuning balance.
 
-* Each card answers one question a player asks: what the spell is made of, how it travels, what it does to terrain, what happens when it ends, how many there are, when the next emission fires, or how much. A choice that answers the same question lives inside one card, as Fan, Fuse, Flight and Gravity Well already do.
+* Each card answers one question a player asks: what the spell is made of, how it travels, what it does to terrain, what happens when it ends, how many there are, when the next emission fires, or how much. A choice that answers the same question lives inside one card, as Split, Fuse, Flight and Gravity Well do.
 * Every rune on the rail either changes the spell or shows Idle with a reason and costs nothing. This covers runes that are physically inapplicable to their emitter and runes overridden by a higher-precedence rune on the same surface.
 * Behavior choices carry no hidden damage, volume or cap changes. Potency comes from base stats and enhancements only.
 * The workshop, presets, starter books, the league runner and bots all use one library. A rune outside it does not compile in a new book. The redesign need not keep old recipes working: convert old substance and stat runes on import where they map cleanly, and drop the rest.
 
-### SIM 28 roster
+### SIM 29 roster
 
-The workshop groups 40 choices into 33 cards. A material binding stays on its card. The simulator’s `workshop_rune` list defines current choices for the palette, the compiler used by [starter books](../content/workshop.json) and the automated draft checker. Archived module rows remain in the data for import and legacy replay fixtures. Changing a choice shows its effect on the total price, including any change to triggered payload cost.
+The workshop groups 39 choices into 34 cards. There are five emitters, 16 modifiers, seven triggers and six enhancements. A material binding stays on its card. The simulator’s `workshop_rune` list defines current choices for the palette, the compiler used by [starter books](../content/workshop.json) and the automated draft checker. Archived module rows remain in the data for import and legacy replay fixtures. Changing a choice shows its effect on the total price, including any change to triggered payload cost.
 
 | Player choice | Card or setting | Base points | What changes |
 | --- | --- | --- | --- |
@@ -33,46 +33,37 @@ The workshop groups 40 choices into 33 cards. A material binding stays on its ca
 | Substance | Element | 2 | Pick one of 13 materials. On Gas this defines the cloud itself. |
 | Motion | Flight | 1–2 | Lob adds gravity. Straight ignores wind and gravity. Weightless rises and drifts. |
 | Motion | Bounce | 1 per rebound | Spend a rebound each time a Ball splits on a bounce. |
-| Motion | Homing Drift, Boomerang | 2 each | Steer toward a rival or curve back toward the caster. |
-| Origin | Phase Step | 2 | Shift the start forward up to 48 px per purchase, capped at 128 px. Brush gains reach. |
+| Motion | Seek, Boomerang | 2 each | Steer toward a rival or curve back toward the caster. |
+| Origin | Blink | 2 | Shift the start forward up to 48 px per purchase, capped at 128 px. Brush gains reach. |
 | Terrain | Dig, Shatter | 3 each | Cut a passage or leave falling rubble. |
 | Terrain | Transmute, Create Terrain | 4, 6 | Convert existing cells or place new material. |
 | Path | Trail | 2 | Apply ink as the emission travels. Brush keeps a separate core and edge. |
 | Impact | Explode | 3 | Create a blast at contact or at the end of a stroke or stream. |
-| Trap | Proximity | 2 | A Ball plants itself. The next turn, or after one second in practice, anyone approaching can activate its payload. Range changes the detection radius. |
+| Contact | Sticky | 2 | Attach a Ball to the first wall or player it touches. Fuse keeps counting while attached. |
 | Persistent effects | Gravity Well, Volcano | 6 each | Choose Pull or Push, or raise an erupting vent. |
-| Copies | Fan | 2–4 | Two in a V, three in a narrow spread, five in a wider spread or five around a ring. Every ray carries the same Power and volume. |
-| Copies | Shed Echo | 4 | Drop falling copies in flight, without duplicating the trigger. |
+| Copies | Split | 1 per extra ray | Choose Fan or Ring. Four purchases give five rays, each at full Power and volume. |
 | Timing | On Impact, On Bounce, At Peak | 2 each | Connect the next emission to contact, rebounds or the top of an arc. The editor describes endpoint substitutions. |
-| Timing | Fuse | 1 | Choose 0.5 or 1.5 seconds. |
+| Timing | Fuse | 1 | Short starts at 0.5 seconds and Long at 1.5 seconds. Each Duration level adds 5 seconds. |
+| Timing | When Near | 2 | Release once when a player comes near the resting Ball, cloud, spill, painted stroke or field. |
+| Timing | On Expire | 2 | Release once where a field ends or the cloud fades. |
 | Timing | Pulse | 4 | Release every 40 px and at the endpoint. Start with up to three releases. Each Range level adds one to the limit, up to eight. A shortened path can yield fewer. |
-| Strength | Range, Size, Duration, Force, Power, Cooldown | 1, 2, 2, 2, 2, 4 per level | Buy more of one property. A step shows its price and effect. |
+| Strength | Range, Size, Duration, Force, Power, Cooldown −1 | 1, 2, 2, 2, 2, 4 per level | Buy more of one property. A step shows its price and effect. |
 
 ### Try three combinations
 
-* **Fault Seeds** uses Line → Pulse → Ball + Proximity + Shatter. A line of planted traps turns the floor into rubble when someone approaches.
+* **Fault Seeds** uses Line → Pulse → Ball → When Near → Line + Shatter. A line of planted traps turns the floor into rubble when someone approaches.
 * **Thunderhead** uses a Weightless Ball → Pulse → Lobbed Ball + Electricity. The rising carrier releases arcing projectiles below it.
-* **Fuse Garden** uses Line + Transmute (Gunpowder) → Short Fuse → Gas + Element (Fire). Aim through rock to lay a powder fuse and ignite it. Open air provides no material to convert.
+* **Fuse Garden** uses Line + Transmute (Gunpowder) → Fuse (Short) → Gas + Element (Fire). Aim through rock to lay a powder fuse and ignite it. Open air provides no material to convert.
 
-### Approved for the next pass
+### Choosing the release
 
-The operator approved these on 2026-12-20, together with these renames:
+A trigger joins two emissions. An incompatible trigger and its whole downstream branch stay Idle and cost zero. For example, a plain Line ends immediately. Give it Gravity Well or Volcano to use When Near or On Expire. If an emitter also places a field, the field owns that trigger.
 
-* Airburst becomes **At Peak**.
-* The Fuse choices are **Short** and **Long**.
-* Homing Drift becomes **Seek**.
-* Phase Step becomes **Blink**.
-* Proximity becomes **When Near**.
-* The cooldown enhancement reads **Cooldown −1** per level.
-
-Create Terrain, Boomerang and all other names stay. Further renames go to the operator first.
-
-* **When Near** is a trigger that waits for a player near anything that persists: a resting Ball, a cloud, a pool or a Brush stroke used as a tripwire. It replaces the Ball-only Proximity modifier.
-* **On Expire** is a trigger that fires when a field or cloud ends, for example a collapsing well that detonates or a fading cloud that ignites.
-* **Sticky** attaches a Ball to the first surface or player it hits. It pairs naturally with Fuse.
-* **Split** replaces Fan. Each level adds a ray, from two to five, at full Power, priced by the existing per-ray surcharge. A shape choice keeps the rays in a Fan or spreads them around a Ring.
-* **Shed Echo is cut.** Pulse followed by a Ball covers it with more control.
-* **Fuse counts seconds since the cast**, in practice and in matches alike, with no conversion to turns for now. Short and Long stay as choices, and Duration levels lengthen the fuse, so long fuses can plant several charges, especially with Sticky, and set them off together. A fuse that outlasts the turn carries its remaining seconds into later turns. A waiting charge shows its remaining seconds, counts against the body cap and never holds a turn open. The card keeps the name Fuse. At Peak stays a separate trigger for the top of the arc.
+* **Sticky** holds a Ball for 0.3 seconds on a surface or a moving character. A Fuse keeps counting from launch. Losing the host drops the charge without restarting the timer. Sticky takes priority over Dig and Bounce. A link that releases immediately on contact leaves Sticky Idle.
+* **Fuse** counts simulation seconds from launch in both modes. For 10.5 seconds, attach two Duration levels to the carrier before choosing Short. The nine-level maximum gives 45.5 seconds with Short or 46.5 seconds with Long. The countdown stays visible across turns. Waiting charges consume body capacity and allow Chaos to finish.
+* **When Near** starts at 22 px. Range increases the radius up to 160 px. A resting Ball arms on the next turn or after one second in real time. A charge on a player ignores that host. Other sensors give their owner one second of grace. Each sensor launches just once. A tripwire follows the entire stroke, and a pool follows the liquid that was actually poured. Both last two turns by default and up to ten with Duration.
+* **On Expire** follows the cloud while it drifts or the field until its scheduled end. Evicting a field or removing its owner cancels the pending release. The game tracks at most 16 pending footprint triggers and 4,096 moving liquid pixels, sampling each spill under pressure.
+* **Split** uses the same plus and minus controls as the enhancements. A Fan widens in front of the caster. A Ring starts along the aim and distributes its rays evenly around a circle. The first four levels on an emission count. The last paid shape sets the pattern. A Split after a terminal On Bounce spends rebounds independently of a Split at launch. For a trail of extra projectiles use Pulse followed by Ball.
 
 ## Same modifier, different delivery
 
@@ -90,7 +81,7 @@ For Ball and Line, configure Create Terrain inside the rune. Pick material and a
 
 ## Chains and duration
 
-A Ball can release Gas on impact. A bouncing Ball with On Bounce followed by Twin Fork splits the existing ball into two children. Each inherits the remaining bounces, including the same split behavior. With five bounces this can produce 32 final children. When the fork instead leads into another emitter, it launches copies of that next emission. No Repeat button, recursion setting or generation slider. Finite inherited resources and deterministic work limits must prevent infinite loops, even with nested fans.
+A Ball can release Gas on impact. A bouncing Ball with On Bounce followed by Split splits the existing ball into two children. Each inherits the remaining bounces, including the same split behavior. With five bounces this can produce 32 final children. When Split leads into another emitter, it launches copies of that next emission. No Repeat button, recursion setting or generation slider. Finite inherited resources and deterministic work limits must prevent infinite loops, even with nested fans.
 
 Duration can keep clouds and phenomena active across turns. Try a black hole pulling in nearby players and projectiles for up to ten turns or a volcano erupting periodically from the map. Repulsion reverses the pull on nearby players and projectiles while the carrier travels and after the field settles. Make remaining lifetime readable. Persistent effects must allow turns to finish.
 
@@ -123,8 +114,8 @@ Reactions that produce steam enter the same fluid field, with the same name and 
 * Share codes convert retired recipes before they enter a draft. Unsupported conversions fail without changing the open book. A raw match seat with retired components gets the same current Ignis book on each peer. A live snapshot containing an archived loadout is refused.
 * Each damaging stream hits for 5 before Power. Each Power level adds 1 to that stream’s direct hit. Neutral and cold Gas have no direct hit. When all effects of a purchase have reached their limit, the additional level is Idle and costs zero.
 
-* The whole book has 100 points. Empty shortcuts provide a basic Ball. At least one recipe must be authored. Each additional emitter within a spell costs five extra points, plus one per extra incoming fork ray. A dormant or overridden component is Idle and costs zero. The on-wire book fits 148 entries including stencil bytes. This holds even the most stencil-heavy 100-point purchase. The draft editor allows 192 entries in a sequence.
-* Put a modifier or enhancement after its emitter. Modifiers between a trigger and the next emitter apply to that next emitter. A terminal On Bounce and fork split the existing projectile. Up to 256 bodies and a per-tick launch budget bound work. The five visible rail positions scroll across a longer spell.
+* The whole book has 100 points. Empty shortcuts provide a basic Ball. At least one recipe must be authored. Each additional emitter within a spell costs five extra points, plus one per extra incoming ray. A dormant or overridden component is Idle and costs zero. The on-wire book fits 148 entries including stencil bytes. This holds even the most stencil-heavy 100-point purchase. The draft editor allows 192 entries in a sequence.
+* Put a modifier or enhancement after its emitter. Modifiers between a trigger and the next emitter apply to that next emitter. A terminal On Bounce with Split divides the existing projectile. Up to 256 bodies and a per-tick launch budget bound work. The five visible rail positions scroll across a longer spell.
 * Each Range level adds 20% for one point. Each Size, Power or Force level adds 20% of its respective base for two points. Each Duration level adds 100% for two points. Four points buy one turn of cooldown reduction. Caps differ by mechanic. These are initial settings for experimentation.
 * Duration adds one turn per purchase to a vortex or volcano, counting the cast turn. The limit is ten turns. In real time, one turn is five seconds. A row of pips shows remaining life. The seventeenth simultaneous field replaces the oldest. Volcano vents erupt every 90 ticks.
 * Duration sustains gas at the nozzle or burst while the original species survives there. Currents carry its terrain effect around cover. Every six ticks, at most 32 exposed pixels across all clouds can change. A material stamp still respects protected space around players.

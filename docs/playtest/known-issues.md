@@ -7,6 +7,10 @@ file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units 
 QA5 baseline from 2026-12-12. Refreshed 2026-12-19 (`SIM_VERSION = 22`, `PROTO_VERSION = 6`, 58 runes, 5 starter books incl. `Zephyr`).
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **SIM 29 split beams.** Compare four rays in a Fan and Ring. The Ring must fire one ray along the aim. Verify the ray count on both sides of a timed link. On Bounce with Split at the end of the rail uses remaining bounces, independently of Split on launch.
+- **Waiting charges.** Plant Sticky with two Duration purchases and a Long Fuse. Check for an 11.5-second countdown, including after a turn change. Remove a supporting tile, move the host or reuse a departed player’s seat. A detached charge must keep its clock.
+- **When Near.** Draw a bend in a tripwire. Both arms must detect players. Pour a new stream next to an old lake. Only the new spill can trip that sensor. Under pressure, the marker indicates a sampled location and its radius. It cannot outline every individual liquid or gas pixel.
+- **On Expire.** Trigger a payload at natural field or cloud expiry. Replacing the oldest field at capacity must cancel that release. Check that a plain Line keeps the whole dormant branch free until a persistent field is added.
 - **SIM 28 workshop admission.** Confirm that a painted book with a retired gas selector converts on import, including its last shortcut. Check ordinary room entry and a late Sandbox join against the same current fallback. Verify a snapshot made with a retired book cannot introduce it to a room.
 - **SIM 28 opening casts.** Try an expensive recipe as the first cast on any shortcut. Its wait begins after casting. Confirm that a second spawn on either ledge can still cut the Foundry clapper and that a stationary Ember Dart caster stays clear of its own fire trail.
 - **SIM 28 paid levels.** When a purchase would exceed all its limits the plus control shows At limit. Check that a separate Pulse budget keeps Ball Range useful after the launch speed reaches 12 px/tick. A Brush painting its existing material incurs no Create Terrain cost.

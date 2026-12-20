@@ -195,3 +195,9 @@ With `rustc 1.97.1 (8bab26f4f 2026-07-14)` in the flake, `cargo test -p ui -p si
 * `quenched_lava_and_water_gas_share_channel_tint_and_scald` uses real pixel reactions and real casts. It checks the fluid channel, GPU material tag, practice tint and damage against a dry target.
 * `prepared_aim_matches_the_first_live_preview_across_the_starter_library` compares the trajectory and impact of each starter recipe at four launch settings. The Tactical search compiles each ready recipe once per position.
 * `workshop_spells_open_ready_on_every_key_and_recover_after_casting` checks that every key starts ready in turn and live modes. `lab1_stroke_timers_and_respawn_follow_weight_across_storage_arrays` distinguishes the archived opening rule from the workshop behavior on respawn.
+
+### SIM 29 library
+
+* `cargo test -p content --test sticky_fuses --test persistent_triggers` covers stacked charges, host movement and removal, long timers across turns, liquid movement, cloud decay, tripwires and field expiry. Snapshot checks compare subsequent world hashes. Five simultaneous jets exercise the global limit of 4,096 tracked pixels.
+* `cargo test -p content --test emitter_spellcraft` checks Split purchase limits, fan and ring geometry, independent rebound splits, sensor reach and timer values. `workshop_matrix` checks all 100 material and rune bindings on each of 25 starting emitters and all 5,000 trigger links, including unsupported branches.
+* The workshop has 34 cards, 39 raw variants and 20 practice comparisons. Use `node scripts/ui-walk.mjs --runes focused` with a local web build, then repeat with `--mobile --size 800x360`. Check all 13 elemental plumes, shape costs, Split controls, delayed trigger hints, the comparison buttons and bounds.

@@ -16,11 +16,11 @@ The opt-in client uses [unscored conversions](workshop-podium.json) of the three
 
 SIM 28 uses Element Electricity for electrical hits and charged fog. The old lens becomes Straight on a Ball and one Power level on a Line. Each four-point charge buys two levels, alternating Power and Force, Size and Power, then Force and Size. The three books cost 99, 95 and 96 points in podium order. The pilot test recompiles all three and compares each share code with the client bundle, without running matches.
 
-## Unscored SIM 27 preparation
+## Unscored workshop preparation
 
 The default roster is ten independent Gemini Helium High entrants. A JSON roster of objects with `entrant`, `model` and `provider` can mix providers. The operator runs the models only during preparation and review. Each entrant writes one data file. Gameplay uses an integer-only local controller and never loads model code, credentials or network adapters.
 
-Three Helium agents drafted [these examples](helium/drafts.json) during the format check. They reviewed the same library and revised their work in response to compiler diagnostics. These submissions have no win rates. A useful negative example remains in VolatileCrucible. Straight on a Line has no effect and costs zero. The checker reports the specific spell and rune.
+Three Helium agents produced the [SIM 27 drafts](helium/drafts-sim27.json) and revised their work in response to compiler diagnostics. The [SIM 29 examples](helium/drafts.json) adapt their ingredients to Split, When Near and Pulse. The scripts and original feedback are unchanged. These examples have no win rates. VolatileCrucible intentionally retains one negative example. Straight on a Line has no effect and costs zero. The checker reports the specific spell and rune.
 
 Run inside the repository’s full flake. Preparation and validation stop before any matches.
 

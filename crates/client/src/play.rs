@@ -5865,7 +5865,7 @@ mod tests {
         c.tick(32);
         assert!(match_running());
 
-        // Toggle No Cooldowns OFF, cast Ultimate 1 (slot 5, CD >= 2) -> cooldown shows, then auto-refreshes.
+        // Cast Crater Fan with No Cooldowns off. The timer should become visible and recover.
         click(&mut c, "toggle.sandbox.no_cooldowns");
         c.tick(32);
         click(&mut c, "btn.hud.spell.5");
@@ -5880,7 +5880,7 @@ mod tests {
         c.tick(32);
         assert!(
             c.shell.model.hud_facts().spell_cooldowns[5] > 0,
-            "toggling No Cooldowns OFF must show real cooldown on Ultimate 1"
+            "toggling No Cooldowns OFF must show the real cooldown on Crater Fan"
         );
         for _ in 0..420 {
             c.tick(16);
@@ -5894,7 +5894,10 @@ mod tests {
             "Trial Lab preview cooldown must auto-refresh so players never softlock"
         );
 
-        // Self-own death in Lava triggers automatic respawn at full HP within ~0.4 s.
+        // Start the death check on an intact platform. The wide Split
+        // above can remove the floor and let a pool drain before contact.
+        with_net(|n| n.reset_sandbox_sim(None));
+        c.tick(32);
         let lava = real_catalog().mat("Lava").expect("Lava material");
         let (px, py) = with_net(|n| {
             let w = n

@@ -283,6 +283,11 @@ fn emitter_at(t: &Tables, rail: &[ModuleRef], owner: usize) -> Option<Node> {
     nodes.get(rank).copied()
 }
 
+/// Runtime delivery after resolving the trigger and any persistent field.
+pub fn emitter_kind(t: &Tables, rail: &[ModuleRef], owner: usize) -> Option<DeliveryKind> {
+    Some(emitter_at(t, rail, owner)?.kind)
+}
+
 /// Effective values for the selected emitter, including a triggered payload.
 /// Unlike the opening-shot summary, report only this emitter's own blast.
 pub fn emitter_stats(
