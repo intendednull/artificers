@@ -5,6 +5,10 @@ numbers and UX. Status: **approved by the operator, nothing built.** Three play 
 Turn-Based (today), **Live Trial** (real time, no turns) and **Simultaneous** (everyone plans at
 once, then all plans play together).
 
+The [shared recovery curve](../spell-cooldowns.md) supersedes the original
+spell timers and opening locks in §2.2 for SIM 31. Every workshop spell starts
+ready. Swift and global recovery retain their separate timers.
+
 ## 0. Decisions
 
 | Decision | By |

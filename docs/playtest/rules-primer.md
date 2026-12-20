@@ -24,23 +24,26 @@ thrust or liquid on the way breaks a fall).
 **Choosing a spell.** In OBS v6, `spells` lists seven slots numbered `1..=7`. Pick a slot with
 `"ready": true`. Its `cooldown` is the base wait after casting and `cd` is how many of your turns
 remain before you can use it. At `brief` detail, a cooling spell shows only `{slot, delivery, cd}`.
-Check `YOUR OPTIONS` for its base wait and the `[ULT]` marker. Your `swift` utility has its own
+Check `YOUR OPTIONS` for the wait after a cast. Your `swift` utility has its own
 cooldown and you can use it once per turn before casting.
 
-Read `modules` from left to right. Adjacent shots fire together. A modifier changes the next
-shot, a fork spreads the next shots into a fan, and the first trigger between shots links the
-preceding shot to the next group. Unpaired runes stay visible but add no weight. Any slot can
-earn Ultimate power (`"ult": true`) at weight 9 or higher. An active Apex rune raises the weight
-to at least 9. Each spell has its own wait.
+Read `modules` from left to right. Each emitter (Ball, Line, Gas, Liquid or Brush)
+starts a stage. Modifiers usually follow their emitter. A trigger releases the next
+stage. Modifiers between a trigger and the next emitter belong to that next emitter.
+For example, Ball → Split → On Impact → Gas starts two carriers. Ball → On Impact
+→ Split → Gas launches one carrier that releases two clouds. Idle runes cost zero.
 
-| Active weight | 1–4 | 5–6 | 7–8 | 9–10 | 11–15 | 16+ |
-| --- | --- | --- | --- | --- | --- | --- |
-| Turns to wait | 0 | 1 | 2 | 3 | 4 | 5 |
+All seven workshop spells start ready. The book shares 100 points. Each additional
+emitter in a spell costs five extra points plus one per extra incoming ray. The
+total active price before Cooldown levels sets the [wait](../spell-cooldowns.md).
+Each paid Cooldown level costs four points and removes up to five seconds, down
+to 1.2 seconds. Round the resulting seconds to the nearest five, with halves up,
+to get skipped turns. For example, Geyser waits four turns and Ember Dart waits
+zero. Price never grants a damage bonus.
 
-Ultimates warm up for one turn. If all seven are Ultimates, the lightest starts ready.
-At the end of your turn, cooldowns drop by one except on the spell you just cast. If every
-spell would still be cooling, the one closest to ready returns immediately. Both rules break
-ties in favour of the lowest slot number.
+At the end of your turn, cooldowns drop by one except on the spell you just cast.
+If every spell would still be cooling, the one closest to ready returns immediately.
+Ties go to the lowest slot number.
 
 Hover fuel refills to 100 every turn (+30 burst in Retreat); a full gauge is about 2 s of thrust.
 

@@ -221,20 +221,29 @@ Artificers physically absorb stains (`0–100%` gauge) from touching liquids, ga
 
 ### 3.1 Seven equal spells
 
-SIM 19 follows the [seven-spell workshop](rune-redesign.md). This supersedes older budget, order and slot restrictions. The first five and last two spell arrays now exist only in storage. Number keys 1–7 select recipes. E and R remain aliases for 6 and 7. Q is a separate Swift action.
+The [emitter workshop](emitter-spellcraft.md) uses seven equal shortcuts and one
+shared 100-point budget. The two spell arrays remain for storage. Number keys 1–7
+select recipes. E and R remain aliases for 6 and 7. Q is a separate Swift action.
 
-Shots fire together. Modifiers look right. Forks share their rays between upcoming shots. Triggers carry the next group to a new origin. An unpaired rune is Idle and free. The four starter books each have a repeatable way to build terrain, a breach spell on key 4 and several attack options.
+Begin with Ball, Line, Gas, Liquid or Brush. Add modifiers to that emission,
+connect the next emission with a trigger, or buy levels of an enhancement.
+Unpaired and superseded runes show Idle and cost nothing. The [five starter
+books](../content/workshop.json) use the same library as the workshop and bots.
 
-### 3.2 Weight and recovery
+### 3.2 Price and recovery
 
-| Active weight | 1–4 | 5–6 | 7–8 | 9–10 | 11–15 | 16+ |
-| --- | --- | --- | --- | --- | --- | --- |
-| Turns to wait | 0 | 1 | 2 | 3 | 4 | 5 |
-| Live recovery ticks | 72 | 240 | 420 | 900 | 1200 | 1500 |
+Under [SIM 31](spell-cooldowns.md), all seven shortcuts open ready. The wait
+after casting includes the extra cost of emitters and rays. Cooldown levels
+shorten it by up to five seconds each and never add to the base wait.
+Live Trial counts seconds. Turn-Based rounds to the nearest five seconds,
+with halves up. If a turn ends with everything cooling, the spell closest
+to ready refreshes. Price never unlocks extra damage.
 
-Apex ingredients set a minimum active weight of nine. At nine, any recipe turns gold, with a direct-hit ceiling of 65 instead of 45. Copies divide that ceiling. Environmental chain reactions remain uncapped by direct-hit limits. Gold recipes warm up for one turn or 900 Live ticks. The lightest opens ready even in an all-heavy book. If a turn ends with everything cooling, the spell closest to ready refreshes.
+### 3.3 Archived modular rune catalogue (`content/modules.ron`)
 
-### 3.3 Modular Rune Catalogue (`content/modules.ron`)
+Sections 3.3 and 3.4 record the original indices and books. Use the [current
+roster](emitter-spellcraft.md#the-library) for new recipes.
+
 All indices are append-only and frozen once shipped (`content/frozen_ids.ron`).
 
 #### A. Standard Delivery Runes (`0..=8` — each spell needs at least one Delivery)

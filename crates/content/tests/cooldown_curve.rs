@@ -66,6 +66,94 @@ fn starter_spells_wait_by_their_full_shown_price() {
     }
 }
 
+/// Run every starter as the first cast, so a hidden warm-up, a mispriced
+/// trigger or a different Brush path cannot drift from the published table.
+#[test]
+fn every_starter_cast_matches_both_waits_in_the_guide() {
+    use sim::{
+        Act, ArtificerId, MatchInit, MatchMode, Sim, SimEvent, Stroke, TickInput, TurnPhase,
+    };
+    use std::sync::Arc;
+    let t = Arc::new(tables());
+    let guide = include_str!("../../../docs/spell-cooldowns.md");
+    for (book, names) in content::starter::books(&t).unwrap() {
+        let mut init = MatchInit::duel(41, &t);
+        for seat in &mut init.seats {
+            seat.spellbook = book.clone();
+        }
+        let duel_mode = init.config.mode;
+        for (i, name) in names.iter().enumerate() {
+            let slot = i as u8;
+            let rail = &book.slot(slot).unwrap().0.0;
+            let price = spell_points(&t, rail);
+            let base = sim::spell_weight(&t, rail);
+            let levels = (price - base) / 4;
+            let brush = t.modules[usize::from(rail[0].module)].id == "brush";
+            let mut waits = [0u16; 2];
+            for (index, mode) in [duel_mode, MatchMode::Live].into_iter().enumerate() {
+                init.config.mode = mode;
+                let mut game = Sim::new(t.clone(), &init).unwrap();
+                let mut events = Vec::new();
+                let live = mode == MatchMode::Live;
+                let actor = if live {
+                    ArtificerId(0)
+                } else {
+                    for _ in 0..120 {
+                        if game.turn().phase == TurnPhase::Action {
+                            break;
+                        }
+                        game.tick(TickInput::default(), &mut events);
+                    }
+                    game.turn().active_artificer.unwrap()
+                };
+                let at = usize::from(actor.0);
+                let action = if brush {
+                    let pos = game.artificers()[at].pos;
+                    let (x, y) = (pos.x as u16, pos.y as u16);
+                    Act::CastStroke {
+                        slot,
+                        stroke: Stroke::from_slice(&[(x, y), (x + 12, y)]).unwrap(),
+                    }
+                } else {
+                    Act::Cast { slot, power: 90 }
+                };
+                let input = TickInput {
+                    act: Some(action),
+                    ..TickInput::default()
+                };
+                events.clear();
+                waits[index] = if live {
+                    game.tick_multi(&[input, TickInput::default()], &mut events);
+                    // The casting tick includes the first tick of recovery.
+                    game.live_cooldowns(actor).unwrap().0[i] + 1
+                } else {
+                    game.tick(input, &mut events);
+                    u16::from(game.artificers()[at].cooldowns[i])
+                };
+                assert!(
+                    events
+                        .iter()
+                        .any(|e| matches!(e, SimEvent::Cast { slot: s, .. } if *s == slot)),
+                    "{name} in {mode:?} failed to cast: {events:?}"
+                );
+            }
+            let [turns, ticks] = waits;
+            assert_eq!(ticks, spell_cooldown_ticks(&t, rail), "{name}");
+            assert_eq!(
+                turns,
+                u16::from(sim::spell_cooldown_turns(&t, rail)),
+                "{name}"
+            );
+            let seconds = f64::from(ticks) / f64::from(sim::TICKS_PER_SECOND);
+            let row = format!(
+                "| {} | {name} | {price} | {base} | {levels} | {seconds}s | {turns} |",
+                book.name
+            );
+            assert!(guide.lines().any(|line| line == row), "Missing row {row}");
+        }
+    }
+}
+
 #[test]
 fn a_second_emitter_pays_its_surcharge_in_waiting_time() {
     let t = tables();

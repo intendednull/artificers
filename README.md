@@ -29,6 +29,12 @@ Gas, Liquid or Brush. Drag Dig onto a Ball to bore through a wall, or try it on 
 to cut a tunnel instantly. Try Ball → On Impact → Liquid to spray water where the ball lands.
 Use the + and − controls on an enhancement to spend or refund points. See the
 [Spellcraft guide](docs/emitter-spellcraft.md) for more combinations.
+
+The workshop shows both [wait times](docs/spell-cooldowns.md) while you build.
+A 12-point Geyser takes 20 seconds to recharge in Live Trial and skips four of
+your turns in a duel. Spend four more points on Cooldown to cut that to 15 seconds
+or three turns. Once you reach 1.2 seconds, further levels are free and idle.
+
 Your custom icons appear on the casting bar, which shows remaining turns or live seconds.
 
 Guest saves belong to this site on this device. Use **Lab options → Profile** to download a backup.

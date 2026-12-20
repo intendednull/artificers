@@ -267,6 +267,9 @@ fn usage_errors_exit_2() {
     let (code, rules) = run_cli(&["match", "rules"]);
     assert_eq!(code, 0);
     assert!(rules.contains("Plan JSON"));
+    assert!(rules.contains("All seven workshop spells start ready"));
+    assert!(rules.contains("100 points") && rules.contains("Cooldown levels"));
+    assert!(!rules.contains("Ultimates warm up"));
     assert!(rules.contains(&format!("OBS v{}", agent::obs::OBS_VERSION)));
 }
 

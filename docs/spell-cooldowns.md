@@ -66,4 +66,4 @@ These are the current results for [the five starter books](../content/workshop.j
 | Zephyr | Steam Engine | 16 | 16 | 0 | 30s | 6 |
 | Zephyr | Eye of the Storm | 26 | 26 | 0 | 35s | 7 |
 
-The [simulation curve](../crates/sim/src/cooldown.rs) and [recipe tests](../crates/content/tests/cooldown_curve.rs) use the same values. To inspect a changed roster from the project's Nix shell, run `cargo test -p content --test cooldown_curve starter_spells_wait_by_their_full_shown_price -- --nocapture`. The test prints the waits in ticks.
+The test `every_starter_cast_matches_both_waits_in_the_guide` casts each spell in both modes and verifies every row above. The [simulation curve](../crates/sim/src/cooldown.rs) and [recipe tests](../crates/content/tests/cooldown_curve.rs) use the same values. To inspect a changed roster from the project's Nix shell, run `cargo test -p content --test cooldown_curve starter_spells_wait_by_their_full_shown_price -- --nocapture`. The test prints the waits in ticks.
