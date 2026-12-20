@@ -113,7 +113,10 @@ fn cache_control(root: &Path, path: &Path) -> &'static str {
             rel.extension().and_then(|e| e.to_str()),
             Some("m4a" | "opus")
         );
-    if matches!(file_name, Some("index.html" | "version.json")) {
+    if matches!(
+        file_name,
+        Some("index.html" | "element-map.html" | "version.json")
+    ) {
         "no-cache"
     } else if matches!(file_name, Some("manifest.json")) {
         "public, max-age=300"
@@ -161,9 +164,7 @@ pub async fn serve(root: &Path, method: &Method, uri: &Uri, headers: &HeaderMap)
     } else {
         match tokio::fs::File::open(&file_path).await {
             Ok(file) => match file.metadata().await {
-                Ok(meta) if meta.is_file() => {
-                    (meta.len(), Body::from_stream(FileStream { file }))
-                }
+                Ok(meta) if meta.is_file() => (meta.len(), Body::from_stream(FileStream { file })),
                 _ => return StatusCode::NOT_FOUND.into_response(),
             },
             Err(_) => return StatusCode::NOT_FOUND.into_response(),
@@ -308,6 +309,9 @@ mod tests {
         tokio::fs::write(dir.join("index.html"), b"<!doctype html>")
             .await
             .unwrap();
+        tokio::fs::write(dir.join("element-map.html"), b"<!doctype html>")
+            .await
+            .unwrap();
         tokio::fs::write(dir.join("version.json"), b"{\"sim\":1}")
             .await
             .unwrap();
@@ -345,6 +349,7 @@ mod tests {
         let cases = [
             ("/", "text/html; charset=utf-8", "no-cache"),
             ("/index.html", "text/html; charset=utf-8", "no-cache"),
+            ("/element-map.html", "text/html; charset=utf-8", "no-cache"),
             ("/version.json", "application/json", "no-cache"),
             ("/manifest.json", "application/json", "public, max-age=300"),
             (

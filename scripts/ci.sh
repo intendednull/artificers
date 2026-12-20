@@ -125,4 +125,7 @@ for f in tests/replays/*.json; do
   echo "$f: $(wc -l <<<"$native") samples identical, final $(tail -1 <<<"$native")"
 done
 
+step "element map: generated rules, current workshop plumes and replay parity"
+cargo run -q -p harness --example reaction_map -- --check
+
 step "ci: all green"

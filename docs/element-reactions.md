@@ -1,6 +1,6 @@
 # Element reactions across phases
 
-The [interactive reaction map](element-map.html) extends [Spellcraft with emitters](emitter-spellcraft.md). Save the HTML and open it in a browser to use it offline. Select a source and a neighbor, reverse the direction, filter by a verb, or browse a family. A link from each vapor opens that recipe in Spellcraft.
+Open the [interactive reaction map](https://artificers.fly.dev/element-map.html) or save [the standalone HTML](element-map.html) to use it offline. Select a source and a neighbor, reverse the direction, filter by a verb, or browse a family. A link from each vapor opens that recipe in Spellcraft. The map accompanies [Spellcraft with emitters](emitter-spellcraft.md).
 
 ## What the map verifies
 
