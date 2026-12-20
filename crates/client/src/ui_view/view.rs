@@ -941,6 +941,10 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
             let mut scrollable = false;
             if compact {
                 scrollable = configure_compact_region(screen_str, r.name, &mut rnode);
+                if is_forge && r.name == "top" && ctx.usable_viewport().x < 780. {
+                    // Keep the 44px controls clear of landscape screen cutouts.
+                    rnode.column_gap = Val::Px(2.);
+                }
             } else {
                 if is_match && r.name == "pause" {
                     rnode.left = Val::Auto;
@@ -2279,14 +2283,17 @@ fn spawn_forge_left_compact(
             )
         })
         .collect::<Vec<_>>();
+    // When editing terrain, place material and shape side by side. A second
+    // row below the practice area would land inside the bottom safe inset.
+    let picker = items
+        .iter()
+        .find(|(_, id, _)| id.as_str() == "select.craft.mat_param");
+    let below_cavern = if controls.is_empty() { picker } else { None };
     if !controls.is_empty() {
         rg.spawn(pocket::line()).with_children(|row| {
-            if let Some((_, id, n)) = items
-                .iter()
-                .find(|(_, id, n)| id.as_str() == "select.craft.mat_param" && n.label == "Split")
-            {
+            if let Some((_, id, n)) = picker {
                 row.spawn(Node {
-                    width: Val::Px(94.),
+                    width: Val::Px(if n.label == "Split" { 94. } else { 150. }),
                     flex_shrink: 0.,
                     ..default()
                 })
@@ -2449,10 +2456,6 @@ fn spawn_forge_left_compact(
     let testbox = items
         .iter()
         .find(|(_, id, _)| id.as_str() == "canvas.craft.testbox");
-    let mat_param = items
-        .iter()
-        .find(|(_, id, n)| id.as_str() == "select.craft.mat_param" && n.label != "Split");
-
     let safe = ctx.safe_area;
     let available = ctx.viewport - Vec2::new(safe.left + safe.right, safe.top + safe.bottom);
     let crowded = items.iter().any(|(_, id, _)| {
@@ -2461,7 +2464,7 @@ fn spawn_forge_left_compact(
             || id.as_str().starts_with("btn.craft.tune_")
             || id.as_str() == "btn.craft.shape"
     });
-    let width = cavern_width(available, mat_param.is_some(), crowded);
+    let width = cavern_width(available, below_cavern.is_some(), crowded);
 
     rg.spawn(Node {
         width: Val::Percent(100.0),
@@ -2495,11 +2498,12 @@ fn spawn_forge_left_compact(
                 } else {
                     "Paint icon"
                 };
-                // Fill the remaining space beside the last book when there
-                // are six starters. A separate fourth row clips on short phones.
+                // Leave room beside the three custom books on a short phone.
+                // Keep the full warning when this slot contains newer artwork.
+                let tight = crowded && available.y < 376. && !hidden;
                 grid.spawn(Node {
                     width: Val::Auto,
-                    flex_basis: Val::Px(120.),
+                    flex_basis: Val::Px(if tight { 88. } else { 120. }),
                     flex_grow: 1.,
                     ..pocket::line()
                 })
@@ -2511,7 +2515,11 @@ fn spawn_forge_left_compact(
                         n,
                         live,
                         label,
-                        ctx.anvil_textures.selected_item(),
+                        if tight {
+                            None
+                        } else {
+                            ctx.anvil_textures.selected_item()
+                        },
                     );
                 });
             }
@@ -2528,7 +2536,7 @@ fn spawn_forge_left_compact(
             if let Some((_, id, n)) = testbox {
                 spawn_forge_compact_testbox(tb_col, ctx, id, n, live);
             }
-            if let Some((_, id, n)) = mat_param {
+            if let Some((_, id, n)) = below_cavern {
                 widget(tb_col, ctx, id, n, live);
             }
         });
@@ -6469,7 +6477,7 @@ fn text_input<'a>(
         let mut outer = p.spawn(Node {
             flex_direction: FlexDirection::Column,
             row_gap: Val::Px(1.0),
-            min_width: Val::Px(if inline { 112.0 } else { 150.0 }),
+            min_width: Val::Px(if inline { 76.0 } else { 150.0 }),
             min_height: Val::Px(44.0),
             width: if inline {
                 Val::Px(120.0)
@@ -6477,7 +6485,7 @@ fn text_input<'a>(
                 Val::Percent(100.0)
             },
             justify_content: JustifyContent::Center,
-            flex_shrink: 0.0,
+            flex_shrink: if inline { 1. } else { 0. },
             ..default()
         });
         outer.with_children(|c| {
@@ -6492,6 +6500,16 @@ fn text_input<'a>(
                 Node {
                     width: Val::Percent(100.0),
                     min_height: Val::Px(if inline { 44.0 } else { 30.0 }),
+                    overflow: if inline {
+                        Overflow::clip()
+                    } else {
+                        Overflow::visible()
+                    },
+                    justify_content: if inline && focused {
+                        JustifyContent::FlexEnd
+                    } else {
+                        JustifyContent::FlexStart
+                    },
                     padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
                     border: UiRect::all(Val::Px(if focused { 2.0 } else { 1.0 })),
                     align_items: AlignItems::Center,
@@ -6503,6 +6521,15 @@ fn text_input<'a>(
             .with_children(|b| {
                 b.spawn((
                     Text::new(shown),
+                    if inline {
+                        TextLayout::no_wrap()
+                    } else {
+                        TextLayout::default()
+                    },
+                    Node {
+                        flex_shrink: if inline { 0. } else { 1. },
+                        ..default()
+                    },
                     if code_font {
                         t.mono_font(13.0)
                     } else {

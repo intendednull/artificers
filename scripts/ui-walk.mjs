@@ -1463,6 +1463,18 @@ async function walkEmitters(part) {
     await add('dig');
     await add('create_terrain');
     await runStep({do:'select',id:'select.craft.mat_param',option:'Dirt'});
+    if (mobile) {
+      const scene = await check();
+      const material = scene[picker]?.bounds;
+      const shape = scene['btn.craft.shape']?.bounds;
+      const save = scene['btn.craft.save_back']?.bounds;
+      const paint = scene['btn.craft.paint_item']?.bounds;
+      if (!material || !shape || !paint || !save || Math.abs(material.y-shape.y)>1 ||
+          save.x+save.w > W-reportedSafeArea.right+1 || paint.y+paint.h > H-reportedSafeArea.bottom+1)
+        throw Error('Terrain controls or Save outside the usable phone screen ' +
+          JSON.stringify({material,shape,save,paint}));
+      await workshopShot('material-shape');
+    }
     await hit('btn.craft.shape');
     const editor = await check();
     if (!editor['canvas.stamp.grid']?.bounds) throw Error('Terrain editor did not open');
@@ -1873,6 +1885,14 @@ if (opt.runes || (!relay && !opt.replay && !opt.profile && !testingLinks && (mob
     }
   } catch (e) {
     wheelFailure = e.message;
+    if (shotDir) await workshopShot('failure').catch(()=>{});
+    if (opt.verbose) {
+      const snap=await ui('snapshot');
+      console.log('Workshop insets', (await ui('view')).safe_area);
+      for (const [id,n] of Object.entries(snap.nodes))
+        if (/^(?:btn|input|select|meter|canvas|slot|filter|tab)\.craft|^btn\.feedback/.test(id))
+          console.log(id, n.bounds);
+    }
   }
   const secs = ((Date.now() - t0) / 1000).toFixed(1);
   if (wheelFailure) {
