@@ -70,6 +70,7 @@ pub(super) fn render(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &Ui
                             let id = key.id();
                             widget(top, ctx, &id, &snap.nodes[&id], Some(LAYER_MODAL));
                         }
+                        hideout::feedback_button(top, ctx, snap);
                     });
             } else {
                 panel.spawn((

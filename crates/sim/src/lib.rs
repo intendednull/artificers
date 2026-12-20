@@ -55,8 +55,9 @@ pub use sim::PROFILE_PHASES;
 pub use sim::{
     CellViolation, DOWN_TICKS, DirtyRect, GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot,
     LIVE_CELL_BUDGET, LIVE_TRIAL_LIVES, LiveLife, PlannedStroke, RespawnSpot, SPAWN_SHIELD_TICKS,
-    Sim, brush_spec, emitter_kind, emitter_stats, fixture, fuse_ticks, near_radius, opening_shot,
-    plan_stroke, power_values, spell_blast_radius, spell_shot_counts,
+    Sim, brush_spec, emitter_kind, emitter_stats, fixture, fuse_ticks, live_spell_cd_ticks,
+    live_swift_cd_ticks, near_radius, opening_shot, plan_stroke, power_values, spell_blast_radius,
+    spell_shot_counts,
 };
 pub use spellbook::{
     BOOK_MAX_PTS, BOOK_WIRE_MAX_MODULES, MAX_COOLDOWN, MAX_TRIGGERS, SPELL_MAX_MODULES,
@@ -84,6 +85,9 @@ pub const FOOTSTEP_PX: u16 = 6;
 
 /// The simulation rate. Every duration in the sim is a tick count (tech D6).
 pub const TICKS_PER_SECOND: u32 = 60;
+
+/// Duration of one field turn in continuous play, independent of spell cooldowns.
+pub const LIVE_FIELD_TICKS_PER_TURN: u16 = 300;
 
 /// Identifies one seat in a match (0-based; at most 6 per room, tech §4.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

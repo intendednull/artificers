@@ -777,8 +777,7 @@ pub fn build(
                         || (compact && m == &ui::ids::MODAL_ANVIL.id())
                         || m == &ui::ids::MODAL_STAMP.id()
                         || m == &ui::ids::MODAL_CANVAS_SIZE.id()
-                        || m == &ui::ids::MODAL_CANVAS_REPLACE.id()
-                        || m == &ui::ids::MODAL_CANVAS_LIBRARY.id();
+                        || m == &ui::ids::MODAL_CANVAS_REPLACE.id();
                     if custom_without_header {
                         hideout::top_feedback_pill(frame, ctx, snap, true);
                     }
@@ -786,7 +785,14 @@ pub fn build(
                     let inline_feedback = match screen {
                         "screen.match_hud" | "screen.lobby_room" | "screen.spellcraft"
                         | "screen.replay" => true,
-                        "screen.pixel_wardrobe" | "screen.world_canvas" => !compact,
+                        // The phone entry gates keep the floating button. The
+                        // editors themselves reserve space in their toolbar.
+                        "screen.pixel_wardrobe" => {
+                            !compact || snap.nodes.contains_key(&ui::ids::BTN_WARDROBE_CANCEL.id())
+                        }
+                        "screen.world_canvas" => {
+                            !compact || snap.nodes.contains_key(&ui::ids::CANVAS_CANVAS_LEVEL.id())
+                        }
                         _ => false,
                     };
                     if !inline_feedback {
@@ -3340,11 +3346,15 @@ fn spell_caption(spell: &UiNode, short: Option<&str>, limit: usize) -> String {
         return truncate_chars(name, limit);
     };
     let effect = tip.summary.strip_prefix("Cast ").unwrap_or(&tip.summary);
-    if effect.chars().count() > limit
+    let width = effect.chars().count();
+    if width > limit
         && let Some(short) = short
     {
         truncate_chars(short, limit)
-    } else if effect.contains(name) {
+    } else if effect.contains(name) || (width <= limit && width + name.chars().count() + 3 > limit)
+    {
+        // The name is already on the selected tile. Keep the last statistic
+        // (for example a live cooldown reduction) intact if it fits alone.
         truncate_chars(effect, limit)
     } else {
         truncate_chars(&format!("{name} · {effect}"), limit)
@@ -3679,6 +3689,9 @@ fn spawn_hud_top_pill(
     let is_retreat = !is_catching_up && phase_raw == Some("retreat");
     let is_chaos = !is_catching_up && phase_raw == Some("chaos_resolution");
     let is_sandbox = phase_raw == Some("sandbox");
+    // Live Trial shares the continuous simulation phase with practice.
+    // Only Live Trial has a Sudden Death clock in that phase.
+    let has_clock = !is_sandbox || ctx.hud.live.is_some();
 
     let (border_px, border_col, bg_col) = if is_catching_up {
         (1.5, t.cyan, t.slate_bg.mix(&t.cyan, 0.14).with_alpha(0.94))
@@ -3861,7 +3874,7 @@ fn spawn_hud_top_pill(
                             ));
                         });
                     }
-                } else if !is_sandbox
+                } else if has_clock
                     && !is_catching_up
                     && let Some((timer_id, timer_node)) = find("hud.timer.turn")
                 {
@@ -7946,6 +7959,9 @@ mod tests {
             .tip("Cast Brimstone Boulder Drop. After 1.5s, cast Spark Bolt");
         let cue = "Brimstone Boulder Drop · 1.5s · Spark Bolt";
         assert_eq!(spell_caption(&fuse, Some(cue), 45), cue);
+        let timing = "Ball (Straight, Trail) · Cooldown 4s to 1.2s";
+        let live = UiNode::new(Role::Button, "[1] Ember Dart").tip(format!("Cast {timing}"));
+        assert_eq!(spell_caption(&live, None, 45), timing);
         let starter =
             UiNode::new(Role::Button, "[1] Ember Dart").tip("Cast Spark Bolt with a Fire trail");
         assert_eq!(
@@ -8035,7 +8051,9 @@ mod tests {
 
         assert_eq!(compact_round("Round 2"), "Rd 2");
         assert_eq!(compact_timer("18"), "18s");
-        assert_eq!(compact_timer("∞"), "∞");
+        for live_clock in ["1:30", "0:01", "SD", "∞"] {
+            assert_eq!(compact_timer(live_clock), live_clock);
+        }
 
         assert_eq!(compact_spell_value("ready"), "");
         assert_eq!(compact_spell_value("CD: 2"), "· CD 2");

@@ -39,9 +39,10 @@ impl Context<'_> {
             .any(|key| self.has(owner, key))
     }
 
-    pub(super) fn turns(&self, owner: usize) -> Option<String> {
+    fn duration_label(&self, owner: usize, live: bool) -> Option<String> {
         let emitter = rail::id(self.t, self.rail.get(owner)?);
-        let (name, base) = if self.field(owner) {
+        let field = self.field(owner);
+        let (name, base) = if field {
             ("Field", 1)
         } else if emitter == "gas" {
             ("Cloud", 1)
@@ -51,6 +52,15 @@ impl Context<'_> {
             return None;
         };
         let turns = (base + self.active_level(owner, "duration_up")).min(10);
+        if live {
+            // A cloud sustains its source for the extra levels, then
+            // disperses naturally. Fields and sensors have a fixed lifetime.
+            let unit = usize::from(sim::LIVE_FIELD_TICKS_PER_TURN) / sim::TICKS_PER_SECOND as usize;
+            if !field && emitter == "gas" {
+                return (turns > 1).then(|| format!("Cloud +{}s", (turns - 1) * unit));
+            }
+            return Some(format!("{name} · {}s", turns * unit));
+        }
         Some(format!(
             "{name} · {turns} turn{}",
             if turns == 1 { "" } else { "s" }
@@ -632,7 +642,7 @@ impl Context<'_> {
             tip.summary = format!(
                 "Release {delay} after cast. Each Duration level adds 5s, up to nine extra levels."
             );
-            if let Some(turns) = self.turns(owner) {
+            if let Some(turns) = self.duration_label(owner, false) {
                 tip.chips.push(turns)
             }
         }
@@ -640,12 +650,12 @@ impl Context<'_> {
             && let Some(radius) = sim::near_radius(self.t, self.rail, owner)
         {
             tip.chips.push(format!("Radius {radius} px"));
-            if let Some(turns) = self.turns(owner) {
+            if let Some(turns) = self.duration_label(owner, false) {
                 tip.chips.push(turns)
             }
         }
         if m.id == "on_expire"
-            && let Some(turns) = self.turns(owner)
+            && let Some(turns) = self.duration_label(owner, false)
         {
             tip.chips.push(turns);
         }
@@ -674,7 +684,7 @@ impl Context<'_> {
     }
 
     /// Keep the emitter first and count repeated effects only once.
-    pub fn describe_cast(&self, owner: usize) -> String {
+    pub fn describe_cast(&self, owner: usize, live: bool) -> String {
         let mut names = Vec::new();
         let emitter = rail::id(self.t, &self.rail[owner]);
         if let Some((_, ring, false)) = self
@@ -767,11 +777,15 @@ impl Context<'_> {
             let copies = self.active_level(owner, &m.id);
             if m.id == "duration_up" {
                 // The trigger summary already states the full fuse delay.
-                if let Some(turns) = self.turns(owner) {
+                if let Some(turns) = self.duration_label(owner, live) {
                     names.push(turns);
                 }
                 continue;
             } else if m.id == "cooldown_up" {
+                // Live recovery is priced once for the entire cast.
+                if live {
+                    continue;
+                }
                 name = format!("Cooldown {}", rail::bonus(&m.id, copies));
             } else if rail::enhancement(&m.id) {
                 name.push_str(&format!(" {}", rail::bonus(&m.id, copies)));
@@ -782,7 +796,7 @@ impl Context<'_> {
         }
         if self.active_level(owner, "duration_up") == 0
             && fuse::delay(self.t, self.rail, owner).is_some()
-            && let Some(turns) = self.turns(owner)
+            && let Some(turns) = self.duration_label(owner, live)
         {
             names.push(turns);
         }

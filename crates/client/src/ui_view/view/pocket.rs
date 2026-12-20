@@ -374,6 +374,9 @@ pub(super) fn editor(
                     let Some(n) = snap.nodes.get(&key.id()) else {
                         continue;
                     };
+                    if key == BTN_WARDROBE_SAVE_BACK {
+                        hideout::inline_feedback_pill(top, ctx, snap, layer);
+                    }
                     let label = if key == BTN_PARTY_OPEN {
                         "Party"
                     } else {

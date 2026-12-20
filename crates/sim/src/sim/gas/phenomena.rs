@@ -2,6 +2,7 @@
 //! No projectile or queued effect is kept alive to hold a field open.
 
 use super::{GAS_N, GAS_W, GasField, SALT_GAS, Vapor};
+use crate::LIVE_FIELD_TICKS_PER_TURN as TICKS_PER_TURN;
 use crate::sim::Sim;
 use crate::sim::ca::{cell_rng, tick_key};
 use crate::sim::spell::{Node, VORTEX_MAX_RADIUS, VORTEX_MAX_STRENGTH};
@@ -11,7 +12,6 @@ use serde::{Deserialize, Serialize};
 
 const MAX_ANCHORS: usize = 16;
 const MAX_DURATION: u16 = 10;
-const TICKS_PER_TURN: u16 = 300;
 const ERUPTION_INTERVAL: u8 = 90;
 const MAX_CONTACTS: usize = 32;
 const CONTACT_CADENCE: u32 = 6;

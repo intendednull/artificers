@@ -125,7 +125,14 @@ const fn live_slot_cd(turn_cd: u8) -> u16 {
     }
 }
 
-pub(super) const fn live_swift_cd(turn_cd: u8) -> u16 {
+/// Preview the exact recast delay, before the first tick elapses. The same
+/// active weight and timing table drive instant casts and painted strokes.
+pub fn live_spell_cd_ticks(tables: &crate::Tables, rail: &[crate::ModuleRef]) -> u16 {
+    live_slot_cd(spell_cooldown(crate::spell_weight(tables, rail)))
+}
+
+/// Preview the Swift delay in ticks from its utility definition.
+pub const fn live_swift_cd(turn_cd: u8) -> u16 {
     match turn_cd {
         0 => 0,
         1 => SWIFT_CD_TICKS[0],

@@ -446,21 +446,37 @@ pub(super) fn top_feedback_pill(
     }
     let compact = ctx.compact();
     let t = ctx.theme;
+    // While a party is launching, the follow banner occupies the top
+    // center. Place Feedback below the party badge and presence line.
+    let following = !above_modal
+        && snap.active_screen.as_str() == "screen.title"
+        && snap.nodes.contains_key(&PANEL_PARTY_FOLLOW.id());
     let w = if compact { 76. } else { 92. };
     let h = if compact { 44. } else { 28. };
+    let anchor = if following {
+        Node {
+            top: Val::Px(if compact { 60. } else { 78. }),
+            right: Val::Px(if compact { 6. } else { 26. }),
+            ..default()
+        }
+    } else {
+        Node {
+            top: Val::Px(4.),
+            left: Val::Percent(50.),
+            margin: UiRect::left(Val::Px(-w * 0.5)),
+            ..default()
+        }
+    };
     frame
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Px(4.),
-                left: Val::Percent(50.),
-                margin: UiRect::left(Val::Px(-w * 0.5)),
                 width: Val::Px(w),
                 height: Val::Px(h),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
                 border: UiRect::all(Val::Px(1.5)),
-                ..default()
+                ..anchor
             },
             t.metal.plate(Finish::Ready),
             BorderColor::all(t.brass),

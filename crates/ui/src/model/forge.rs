@@ -180,6 +180,15 @@ pub(super) fn release_cue(
 /// Count one activation at a time. A timer may never fire, a bounce can
 /// fire several times, and a split carrier can release several payloads.
 pub(super) fn cast_summary(t: &sim::Tables, rail: &[ModuleRef], targets: &[Option<u8>]) -> String {
+    cast_summary_for(t, rail, targets, false)
+}
+
+pub(super) fn cast_summary_for(
+    t: &sim::Tables,
+    rail: &[ModuleRef],
+    targets: &[Option<u8>],
+    live: bool,
+) -> String {
     let counts = sim::spell_shot_counts(t, rail);
     let ctx = context::Context {
         t,
@@ -299,7 +308,7 @@ pub(super) fn cast_summary(t: &sim::Tables, rail: &[ModuleRef], targets: &[Optio
                         shot.push(' ');
                     }
                     shot.push_str(&name);
-                    shot.push_str(&ctx.describe_cast(i));
+                    shot.push_str(&ctx.describe_cast(i, live));
                     parts.push(shot);
                     prefix = " + ".into();
                     continue;

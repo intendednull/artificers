@@ -258,6 +258,9 @@ fn top_bar(
         let Some(n) = snap.nodes.get(&id) else {
             continue;
         };
+        if key == BTN_CANVAS_SAVE {
+            hideout::inline_feedback_pill(row, ctx, snap, layer);
+        }
         let short = n.label.replace("Save map ", "Save ");
         let label = if key == BTN_CANVAS_TEST_PHYSICS {
             if n.selected { "Stop" } else { "Test" }

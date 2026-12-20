@@ -111,6 +111,7 @@ Reactions that produce steam enter the same fluid field, with the same name and 
 ### Current defaults for playtesting
 
 * All seven shortcuts start ready. Recovery begins after casting. A workshop spell keeps the same rules after respawn regardless of price.
+* In Live Trial the dock and tooltips use seconds. The selected spell shows its full wait before and after active Cooldown purchases. Under the SIM 30 table, one purchase takes Ember Dart from 4s to 1.2s and a Ball with Explode and Size from 7s to 4s. Field duration uses five seconds per turn. A cloud shows the extra seconds its source is sustained, since the drifting vapor can outlast it.
 * Share codes convert retired recipes before they enter a draft. Unsupported conversions fail without changing the open book. A raw match seat with retired components gets the same current Ignis book on each peer. A live snapshot containing an archived loadout is refused.
 * Each damaging stream hits for 5 before Power. Each Power level adds 1 to that stream’s direct hit. Neutral and cold Gas have no direct hit. When all effects of a purchase have reached their limit, the additional level is Idle and costs zero.
 

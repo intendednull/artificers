@@ -24,7 +24,7 @@ pub const GLOSSARY: &[KeywordEntry] = &[
     },
     KeywordEntry {
         key: "Burning",
-        summary: "Deals 10 Burn damage at turn start and spreads fire to nearby fuel.",
+        summary: "Deals 10 Burn damage at turn start or every 2s in Live Trial. Ignites fuel.",
     },
     KeywordEntry {
         key: "Frozen",
@@ -40,7 +40,7 @@ pub const GLOSSARY: &[KeywordEntry] = &[
     },
     KeywordEntry {
         key: "Corroding",
-        summary: "Acid stain dealing 8 damage at turn start while eating through defenses.",
+        summary: "Acid deals 8 damage at turn start or every 2s in Live Trial.",
     },
     KeywordEntry {
         key: "Chilled",
@@ -93,7 +93,7 @@ pub const GLOSSARY: &[KeywordEntry] = &[
     },
     KeywordEntry {
         key: "Swift",
-        summary: "Instant free utility cast that does not end your turn.",
+        summary: "An instant utility with its own cooldown. You can still cast a spell.",
     },
     KeywordEntry {
         key: "Ultimate",

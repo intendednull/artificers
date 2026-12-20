@@ -384,6 +384,10 @@ fn live1_cooldowns_global_recovery_and_openings() {
     );
     assert_eq!(sim.live_cooldowns(ArtificerId(0)).unwrap().1, 299);
     assert_eq!(sim.live_cooldowns(ArtificerId(1)).unwrap().1, 479);
+    for (actor, turns) in [(0, 1), (1, 2)] {
+        let remaining = sim.live_cooldowns(ArtificerId(actor)).unwrap().1;
+        assert_eq!(sim::live_swift_cd_ticks(turns), remaining + 1);
+    }
 
     // Light in slot 5 fires while a weight-nine shot in slot 3 is still warming up.
     while sim.tick_count() < 360 {
@@ -417,6 +421,54 @@ fn live1_cooldowns_global_recovery_and_openings() {
     }
     sim.tick_multi(&[cast(4), TickInput::default()], &mut ev);
     assert_eq!(sim.live_cooldowns(ArtificerId(0)).unwrap().0[4], 1199);
+}
+
+#[test]
+fn live_cooldown_preview_matches_the_first_cast_with_and_without_purchases() {
+    let t = tables();
+    for recipe in [
+        "ball",
+        "ball cooldown_up",
+        "ball straight trail",
+        "ball straight trail cooldown_up",
+        "ball explosive size_up cooldown_up",
+        "ball explosive size_up cooldown_up cooldown_up",
+        "ball explosive black_hole size_up power_up force_up cooldown_up",
+        "ball on_impact gas element:Acid cooldown_up",
+    ] {
+        let spell = content::starter::recipe(&t, 0, recipe).unwrap();
+        let expected = sim::live_spell_cd_ticks(&t, &spell.0);
+        let mut init = MatchInit::duel(42, &t);
+        init.config.mode = MatchMode::Live;
+        let book = &mut init.seats[0].spellbook;
+        book.spells.fill(SpellRef(Vec::new()));
+        book.ultimates.fill(SpellRef(Vec::new()));
+        book.spells[0] = spell;
+        let mut game = Sim::new(t.clone(), &init).unwrap();
+        let mut events = Vec::new();
+        game.tick_multi(
+            &[
+                TickInput {
+                    aim: UP_RIGHT,
+                    act: Some(Act::Cast {
+                        slot: 0,
+                        power: 100,
+                    }),
+                    ..Default::default()
+                },
+                TickInput::default(),
+            ],
+            &mut events,
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, SimEvent::Cast { slot: 0, .. })),
+            "{recipe}"
+        );
+        let remaining = game.live_cooldowns(ArtificerId(0)).unwrap().0[0];
+        assert_eq!(expected, remaining + 1, "{recipe}");
+    }
 }
 
 #[test]

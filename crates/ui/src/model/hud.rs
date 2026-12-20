@@ -11,6 +11,16 @@ use crate::{
     UiNode,
 };
 
+/// Display fractional live delays without turning the 72-tick minimum into 2s.
+fn live_seconds(ticks: u16) -> String {
+    let tenths = (u32::from(ticks) * 10).div_ceil(sim::TICKS_PER_SECOND);
+    if tenths.is_multiple_of(10) {
+        format!("{}s", tenths / 10)
+    } else {
+        format!("{}.{}s", tenths / 10, tenths % 10)
+    }
+}
+
 /// How long the 2-tap `Pass?` confirmation stays armed in `CompactTouch` (mobile spec §3.6, §7.1).
 pub const PASS_CONFIRM_MS: u32 = 1800;
 
@@ -201,12 +211,13 @@ impl UiModel {
 
     fn spell_tooltip(&self, spell: &sim::SpellRef, name: &str, cd: u8) -> crate::Tooltip {
         let tables = &self.cat.tables;
-        let pts = sim::spell_weight(tables, &spell.0);
+        let live = self.hud.facts.live;
         let is_ult = sim::legacy_ultimate(tables, &spell.0);
         let targets = sim::rune_targets(tables, &spell.0);
         let activity = sim::rune_activity(tables, &spell.0);
         let mut active = 0;
         let mut single = None;
+        let mut reduced = false;
         let mut kws: Vec<String> = Vec::new();
         let mut push_kw = |k: &str| {
             if kws.len() < 3 && !kws.iter().any(|x| x.eq_ignore_ascii_case(k)) {
@@ -228,6 +239,7 @@ impl UiModel {
             }
             active += 1;
             single = Some((m, r));
+            reduced |= m.id == "cooldown_up";
             let (_, mod_kws) = crate::keywords::module_summary(&m.id);
             for &k in mod_kws {
                 if !matches!(k, "Delivery" | "Modifier" | "Apex") {
@@ -247,14 +259,12 @@ impl UiModel {
             }
         }
 
-        let base_cd = sim::spell_cooldown(pts);
+        let describe =
+            || super::forge::cast_summary_for(tables, &spell.0, &targets, live.is_some());
         let round1_locked = cd == 1 && self.hud.facts.round <= 1 && is_ult;
         let breach = crate::keywords::breach_hint(name);
-        let summary = if let Some(hint) = breach {
-            format!(
-                "{hint} {}",
-                super::forge::cast_summary(tables, &spell.0, &targets)
-            )
+        let mut summary = if let Some(hint) = breach {
+            format!("{hint} {}", describe())
         } else if active == 1
             && let Some((module, rune)) = single
         {
@@ -274,23 +284,50 @@ impl UiModel {
                 crate::keywords::module_summary(&module.id).0
             )
         } else {
-            super::forge::cast_summary(tables, &spell.0, &targets)
+            describe()
         };
         let cost = sim::spell_points(tables, &spell.0);
         let mut chips = vec![crate::fmt_pts(cost)];
         if breach.is_some() {
             chips.push("Break terrain".to_owned());
         }
-        if round1_locked {
+        if let Some(clock) = live {
+            let delay = live_seconds(sim::live_spell_cd_ticks(tables, &spell.0));
+            if reduced {
+                // A level steps down the live table. Its value depends on the
+                // whole recipe, including other active levels and triggers.
+                let base: Vec<_> = spell
+                    .0
+                    .iter()
+                    .copied()
+                    .filter(|r| {
+                        tables
+                            .modules
+                            .get(usize::from(r.module))
+                            .is_none_or(|m| m.id != "cooldown_up")
+                    })
+                    .collect();
+                let before = live_seconds(sim::live_spell_cd_ticks(tables, &base));
+                summary.push_str(&format!(" · Cooldown {before} to {delay}"));
+            } else {
+                chips.push(format!("Cooldown {delay}"));
+            }
+            chips.push(if cd > 0 {
+                format!("Ready in {cd}s")
+            } else if clock.recovery_ticks > 0 {
+                format!("Recovering {}", live_seconds(clock.recovery_ticks))
+            } else {
+                "Ready".to_owned()
+            });
+        } else if round1_locked {
             chips.push("Locked Round 1 — heavy spell".to_owned());
         } else if cd > 0 {
             chips.push(format!(
                 "Cooldown: {cd} turn{}",
                 if cd == 1 { "" } else { "s" }
             ));
-        } else if base_cd == 0 {
-            chips.push("0-turn CD · Ready".to_owned());
         } else {
+            let base_cd = sim::spell_cooldown(sim::spell_weight(tables, &spell.0));
             chips.push(format!("{base_cd}-turn CD · Ready"));
         }
         let title = if is_ult {
@@ -316,11 +353,28 @@ impl UiModel {
             }
             None => (
                 "Swift Utility".to_owned(),
-                "Instant free cast that does not end your turn.",
+                "Instant utility cast.",
                 1,
                 &["Swift"],
             ),
         };
+        if self.hud.facts.live.is_some() {
+            let delay = live_seconds(sim::live_swift_cd_ticks(base_cd));
+            return crate::Tooltip {
+                title: format!("Swift: {title}"),
+                summary: desc.to_owned(),
+                chips: vec![
+                    "Swift".to_owned(),
+                    format!("Cooldown {delay}"),
+                    if cd > 0 {
+                        format!("Ready in {cd}s")
+                    } else {
+                        "Ready".to_owned()
+                    },
+                ],
+                keywords: kws.iter().map(|s| (*s).to_owned()).collect(),
+            };
+        }
         let status_chip = if used {
             "Used this turn".to_owned()
         } else if cd > 0 {
@@ -970,14 +1024,18 @@ impl UiModel {
                     );
                 }
             }
-            let can_pass = mine && phase == Some(TurnPhase::Action);
-            let armed = can_pass && h.pass_confirm_ms > 0;
-            v.put(
-                ids::BTN_HUD_TOUCH_PASS,
-                UiNode::new(Role::Button, if armed { "Pass?" } else { "Pass" })
-                    .on(can_pass)
-                    .sel(armed),
-            );
+            // A disabled Pass also blocks aiming in its touch rectangle.
+            // Live Trial has no turns, so leave that part of the world clear.
+            if f.live.is_none() {
+                let can_pass = mine && phase == Some(TurnPhase::Action);
+                let armed = can_pass && h.pass_confirm_ms > 0;
+                v.put(
+                    ids::BTN_HUD_TOUCH_PASS,
+                    UiNode::new(Role::Button, if armed { "Pass?" } else { "Pass" })
+                        .on(can_pass)
+                        .sel(armed),
+                );
+            }
             if act && f.aim.is_some_and(|a| a.power > 0) {
                 v.put(
                     ids::BTN_HUD_TOUCH_CANCEL_CAST,
@@ -1162,7 +1220,14 @@ impl UiModel {
                 if online && !h.sandbox {
                     v.put(
                         ids::BADGE_PAUSE_LIVE_CLOCK,
-                        UiNode::new(Role::Badge, "The turn timer keeps running online"),
+                        UiNode::new(
+                            Role::Badge,
+                            if h.facts.live.is_some() {
+                                "Live Trial keeps running online"
+                            } else {
+                                "The turn timer keeps running online"
+                            },
+                        ),
                     );
                 }
                 v.put(
@@ -1466,6 +1531,56 @@ mod tests {
         assert!(!first.summary.contains("On Impact"));
         let second = model.spell_tooltip(&mixed, "Spark Bolt", 0);
         assert_eq!(second.summary, "3 shots · 2x Spark Bolt + Lobbed Bomb");
+    }
+
+    #[test]
+    fn live_tooltips_compare_actual_delays_and_keep_the_turn_rail_intact() {
+        let set = content::load(&content::builtin::files()).unwrap();
+        let mut cat = Catalog::stub();
+        cat.tables = Arc::new(content::compile(&set).unwrap());
+        let t = cat.tables.clone();
+        let spell = |text| content::starter::recipe(&t, 0, text).unwrap();
+        let mut model = UiModel::new(Arc::new(cat), 7);
+        let dart = spell("ball straight trail cooldown_up");
+        let turn = model.spell_tooltip(&dart, "Dart", 1);
+        assert!(turn.summary.contains("Cooldown −1 turn"));
+        assert!(turn.chips.iter().any(|c| c == "Cooldown: 1 turn"));
+
+        model.hud.facts.live = Some(crate::HudLive {
+            lives: 4,
+            ..Default::default()
+        });
+        for (text, expected) in [
+            ("ball straight trail cooldown_up", "Cooldown 4s to 1.2s"),
+            ("ball explosive size_up cooldown_up", "Cooldown 7s to 4s"),
+            (
+                "ball explosive size_up cooldown_up cooldown_up",
+                "Cooldown 7s to 1.2s",
+            ),
+            (
+                "ball explosive black_hole size_up power_up force_up cooldown_up",
+                "Cooldown 25s to 20s",
+            ),
+            ("gas duration_up", "Cloud +5s"),
+            ("line volcano duration_up", "Field · 10s"),
+            ("liquid:Water duration_up when_near ball", "Sensor · 15s"),
+            ("ball duration_up short_fuse gas", "5.5s"),
+        ] {
+            let tip = model.spell_tooltip(&spell(text), "Test", 2);
+            assert!(tip.summary.contains(expected), "{text}: {}", tip.summary);
+            assert!(!tip.summary.contains(" turn"));
+            assert!(tip.chips.iter().any(|c| c == "Ready in 2s"));
+        }
+        let ready = model.spell_tooltip(&spell("ball cooldown_up"), "Ball", 0);
+        assert!(!ready.summary.contains("Cooldown"));
+        assert!(ready.chips.iter().any(|c| c == "Cooldown 1.2s"));
+        model.hud.facts.live.as_mut().unwrap().recovery_ticks = 35;
+        let recovering = model.spell_tooltip(&dart, "Dart", 0);
+        assert!(recovering.chips.iter().any(|c| c == "Recovering 0.6s"));
+        let swift = model.swift_tooltip(3, false);
+        assert!(!swift.summary.contains("turn"));
+        assert!(swift.chips.iter().any(|c| c == "Ready in 3s"));
+        assert!(swift.chips.iter().all(|c| !c.contains("turn")));
     }
 
     #[test]
