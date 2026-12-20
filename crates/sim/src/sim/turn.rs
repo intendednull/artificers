@@ -179,7 +179,9 @@ impl Sim {
 
     /// A artificer counts for the win check and turn order: standing, its seat still in the match.
     fn in_play(&self, w: &Artificer) -> bool {
-        w.standing() && w.seat != NO_SEAT && self.state.turn.removed & (1 << (w.seat & 7)) == 0
+        (w.standing() || self.live_down(w))
+            && w.seat != NO_SEAT
+            && self.state.turn.removed & (1 << (w.seat & 7)) == 0
     }
 
     /// Quiescence (tech §3.5): no live projectiles, empty effect queue, every living artificer

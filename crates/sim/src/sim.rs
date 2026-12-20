@@ -10,6 +10,7 @@ mod ca;
 pub mod fixture;
 mod gas;
 mod live;
+mod lives;
 mod respawn;
 mod restore;
 mod spell;
@@ -34,6 +35,7 @@ use crate::{
 use gas::GasField;
 pub use gas::{GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot};
 pub use live::LIVE_CELL_BUDGET;
+pub use lives::{DOWN_TICKS, LIVE_TRIAL_LIVES, LiveLife, SPAWN_SHIELD_TICKS};
 pub use respawn::RespawnSpot;
 pub(crate) use spell::enhancement_grows;
 pub use spell::{

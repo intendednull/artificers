@@ -81,6 +81,10 @@ pub(super) struct LiveActor {
     pub hover_rem: u16,
     /// Remaining spawn invulnerability ticks (ends early on any cast).
     pub invuln: u16,
+    /// Live Trial lives left, counting the current one (`lives.rs`); 0 outside Live Trial.
+    pub lives: u8,
+    /// Live Trial ticks until a down Artificer is placed again; 0 when not down.
+    pub down: u16,
 }
 
 /// Real-time match / open-session state (hashed & snapshotted only when `Some`).
@@ -311,6 +315,9 @@ impl Sim {
             self.state.turn.announce = false;
         }
         self.state.live = Some(live);
+        if kind == LiveKind::LiveTrial {
+            self.grant_live_lives();
+        }
     }
 
     /// Promotes a `MatchMode::Sandbox` sim to an open multi-seat Sandbox session (`Lab-1`).
@@ -520,6 +527,8 @@ impl Sim {
             }
         }
 
+        // Spawn shields hold from here: a cast this tick already ended its caster's shield.
+        let shield = self.shield_capture(out);
         #[cfg(feature = "profile")]
         self.prof_mark(0);
         // 2. Step artificers simultaneously + live hover recharge.
@@ -554,10 +563,12 @@ impl Sim {
 
         // 7. Timers, 120-tick status DoT / contact cap reset, immediate deaths / respawns, SD, win.
         self.step_live_timers(out);
+        self.shield_restore(&shield, out);
         match kind {
             LiveKind::LiveTrial => {
                 self.resolve_deaths(out);
                 self.clear_removed_seats();
+                self.step_live_lives(out);
                 self.step_live_sudden_death(out);
                 self.win_check(out);
             }

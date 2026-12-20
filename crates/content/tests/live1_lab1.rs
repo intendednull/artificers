@@ -786,28 +786,59 @@ fn live1_immediate_death_and_win_check() {
         ],
     };
     let mut sim = Sim::new(t, &init).expect("live sim");
+    let victim = sim
+        .artificers()
+        .iter()
+        .find(|w| w.seat == Some(SeatId(1)))
+        .unwrap()
+        .id;
     let mut ev = Vec::new();
-    let mut ended_tick = None;
+    let mut out_tick = None;
     for tick in 0..60 {
         ev.clear();
         sim.tick_multi(&[TickInput::default(), TickInput::default()], &mut ev);
-        if ev.iter().any(|e| {
-            matches!(
-                e,
-                SimEvent::MatchEnded {
-                    outcome: Outcome::Win(TeamId(0))
-                }
-            )
-        }) {
-            ended_tick = Some(tick);
+        if ev
+            .iter()
+            .any(|e| matches!(e, SimEvent::RingOut { artificer, .. } if *artificer == victim))
+        {
+            out_tick = Some(tick);
             break;
         }
     }
     assert!(
-        ended_tick.is_some_and(|tk| tk < 30),
-        "immediate win on ring-out: {ended_tick:?}"
+        out_tick.is_some_and(|tk| tk < 30),
+        "immediate ring-out: {out_tick:?}"
     );
-    assert_eq!(sim.needs(), Needs::Finished(Outcome::Win(TeamId(0))));
+    // Lives (`lives-spec.md` §2): the ring-out costs one of four lives, the match goes on, and the
+    // Artificer is placed back on solid ground after the knockout beat.
+    let life = sim.live_life(victim).expect("live trial lives");
+    assert_eq!(
+        (life.lives, life.down),
+        (sim::LIVE_TRIAL_LIVES - 1, sim::DOWN_TICKS)
+    );
+    assert_eq!(sim.needs(), Needs::All);
+    let mut placed = false;
+    for _ in 0..sim::DOWN_TICKS {
+        ev.clear();
+        sim.tick_multi(&[TickInput::default(), TickInput::default()], &mut ev);
+        placed |= ev
+            .iter()
+            .any(|e| matches!(e, SimEvent::Respawned { artificer, .. } if *artificer == victim));
+    }
+    assert!(placed, "placed back after {} ticks", sim::DOWN_TICKS);
+    let w = *sim.artificers().iter().find(|w| w.id == victim).unwrap();
+    assert!(
+        w.alive && w.hp == w.max_hp && w.pos.x < 200,
+        "on the floor side: {w:?}"
+    );
+    assert_eq!(
+        sim.live_life(victim).unwrap().shield,
+        sim::SPAWN_SHIELD_TICKS
+    );
+    assert!(
+        !matches!(sim.needs(), Needs::Finished(Outcome::Win(TeamId(0)))),
+        "one ring-out no longer ends a four-life match"
+    );
 }
 
 #[test]
