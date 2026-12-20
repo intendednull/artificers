@@ -125,15 +125,16 @@ Have agents independently spend the same budget, fight across maps, sizes, seeds
 
 ## Acceptance checks
 
-These checks hold this design to account. Each becomes an automated test.
+These checks hold this design to account. Each becomes an automated test. Status as of SIM 27 (`ee71e255`):
 
-* The league catalog, the workshop library and every visible preset use the same runes. A new book containing a substance or stat rune from the old library is rejected or converted.
-* For every emitter and library rune pair, the compiled spell changes, or the rail shows Idle with a reason and charges nothing.
-* Gas with each Element shows one behavior and a distinct render. Steam from Lava and Water matches Gas with Water in field, look and scald.
-* Damage per ray depends only on base stats and Power. No total spell price changes a damage cap.
-* The values shown on enhancement steppers equal the compiled stats.
-* Pulse releases more emissions as Range grows, within the emission budget.
-* Duration stops at ten turns, and the seventeenth field replaces the oldest.
+* **Met.** The league catalog, the workshop library and every visible preset use the same runes. A new book containing a substance or stat rune from the old library is rejected or converted. The text parser refuses runes outside `workshop_rune`, and the editor converts old gas runes on save. Still open: a raw book code or match join still passes `validate_spellbook` with retired runes.
+* **Partly met.** For every emitter and library rune pair, the compiled spell changes, or the rail shows Idle with a reason and charges nothing. Idle choices are free (`inactive_choices_and_shadowed_materials_neither_apply_nor_charge`), and every visible binding casts, previews and restores (`workshop_matrix`). No test yet asserts that each pair either changes the compiled spell or is Idle.
+* **Partly met.** Gas with each Element shows one behavior and a distinct render. Steam from Lava and Water matches Gas with Water in field, look and scald. Reaction steam is tested on its own (`quenched_lava_leaves_stone_and_a_steam_cloud`), but no test compares it with Gas plus Water.
+* **Met.** Damage per ray depends only on base stats and Power. No total spell price changes a damage cap (`fans_only_change_shape_and_count_with_no_hidden_damage_tier`, `power_reaches_every_ray_and_the_blast_without_a_second_line_hit`). The 45/65 price-tier cap still exists, but only on legacy rails.
+* **Met.** The values shown on enhancement steppers equal the compiled stats (`stepper_previews_actual_reach_and_idle_levels_stay_free`).
+* **Met.** Pulse releases more emissions as Range grows, within the emission budget (`a_pulse_follows_actual_distance_and_releases_more_as_range_grows`).
+* **Met.** Duration stops at ten turns, and the seventeenth field replaces the oldest (`ten_turn_limit_and_seventeenth_field_replaces_only_the_oldest`).
+* **Met.** When Transmute, Shatter and Dig meet on one surface, Transmute wins, then Shatter. `inactive_choices_and_shadowed_materials_neither_apply_nor_charge` shows "line dig shatter" produces Sand and matches "line shatter" cell for cell after 15 ticks.
 
 ## Agent league and starter books
 
