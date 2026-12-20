@@ -16,6 +16,9 @@
 //! artificers-cli ui crawl [--seed N] [--steps N]               random UI crawler (UI-3/4/5)
 //! artificers-cli run [--map M] [--seed N] [--p1 K] [--p2 K] [--books B,B] [--max-ticks N] [--quiet]
 //!                                                  one headless match; K = bot:easy|bot:tactical|pass
+//! artificers-cli live [--map M] [--seed N] [--seats K,K,…] [--books B,B,…] [--max-ticks N]
+//!                                                  one headless Live Trial of reactive bots
+//!                                                  (K = bot:easy|bot:tactical|pass; 2–6 seats)
 //! artificers-cli observe [run flags] [--tick N] [--seat S] [--detail brief|standard|full]
 //!                                                  the observation JSON at the first Action phase
 //!                                                  at or after tick N (default: the first one)
@@ -34,6 +37,7 @@ const USAGE: &str = "usage: artificers-cli version | artificers-cli hash-trail [
                      | artificers-cli replay trail FILE | artificers-cli replay verify FILE... \
                      | artificers-cli replay record-corpus DIR | artificers-cli ui walk [suite.json ...] | artificers-cli ui crawl [--seed N] [--steps N] \
                      | artificers-cli run [--map M] [--seed N] [--p1 K] [--p2 K] [--books B,B] [--max-ticks N] [--quiet] \
+                     | artificers-cli live [--map M] [--seed N] [--seats K,K,...] [--books B,B,...] [--max-ticks N] \
                      | artificers-cli observe [run flags] [--tick N] [--seat S] [--detail brief|standard|full] \
                      | artificers-cli match … | artificers-cli join … | artificers-cli host … (feature online)";
 
@@ -80,6 +84,7 @@ fn main() -> ExitCode {
             }
         },
         Some("run") => sp_run(&args[1..]),
+        Some("live") => sp_live(&args[1..]),
         Some("match") => ExitCode::from(harness::matchcmd::main(&args[1..])),
         #[cfg(feature = "online")]
         Some("join") => ExitCode::from(harness::join::main_join(&args[1..])),
@@ -657,5 +662,89 @@ fn replay(args: &[String]) -> ExitCode {
             eprintln!("{USAGE}");
             ExitCode::from(2)
         }
+    }
+}
+
+/// `artificers-cli live`: one headless Live Trial; prints per-seat lines and the hash trail.
+fn sp_live(args: &[String]) -> ExitCode {
+    use harness::play::{MatchSpec, SeatKind};
+    let parsed = (|| -> Result<MatchSpec, String> {
+        let bot = SeatKind::parse("bot:tactical")?;
+        let mut spec = MatchSpec::duel("drowned_apothecary", 1, bot, bot);
+        // Live Trial runs about 2.5–4.5 minutes; stop a stuck match at 10.
+        spec.max_ticks = 10 * 60 * 60;
+        let mut it = args.iter();
+        while let Some(flag) = it.next() {
+            let value = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
+            let bad = |_| format!("bad value for {flag}: {value}");
+            match flag.as_str() {
+                "--map" => spec.map = value.clone(),
+                "--seed" => spec.seed = value.parse().map_err(bad)?,
+                "--seats" => {
+                    spec.seats = value
+                        .split(',')
+                        .map(SeatKind::parse)
+                        .collect::<Result<_, _>>()?;
+                }
+                "--books" => {
+                    spec.books = value
+                        .split(',')
+                        .map(|b| (b != "default").then(|| b.to_string()))
+                        .collect();
+                }
+                "--max-ticks" => spec.max_ticks = value.parse().map_err(bad)?,
+                _ => return Err(format!("unknown flag {flag}")),
+            }
+        }
+        if !(2..=6).contains(&spec.seats.len()) {
+            return Err("a Live Trial needs 2 to 6 seats".into());
+        }
+        spec.books.resize(spec.seats.len(), None);
+        Ok(spec)
+    })();
+    let spec = match parsed {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("artificers-cli live: {e}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let r = match harness::live::run_live(&spec, |_, _| true) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("artificers-cli live: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    println!(
+        "live {} seed {} seats {}: {:?} after {} ticks ({} s); {} knockouts, {} respawns, {} explosions, {} s of sudden death",
+        spec.map,
+        spec.seed,
+        spec.seats.len(),
+        r.outcome,
+        r.ticks,
+        r.ticks / sim::TICKS_PER_SECOND,
+        r.knockouts,
+        r.respawns,
+        r.explosions,
+        r.sudden_death_ticks / sim::TICKS_PER_SECOND,
+    );
+    for (i, s) in r.seats.iter().enumerate() {
+        println!(
+            "seat {i}: casts {} rejected {} damage {} knocked-out {} lives-left {}",
+            s.casts, s.rejected, s.damage_dealt, s.knockouts_taken, s.lives_left
+        );
+    }
+    for (tick, hash) in &r.trail {
+        println!("{tick} {hash:016x}");
+    }
+    if r.outcome.is_some() {
+        ExitCode::SUCCESS
+    } else {
+        eprintln!(
+            "artificers-cli live: no outcome by tick {} (softlock?)",
+            r.ticks
+        );
+        ExitCode::FAILURE
     }
 }

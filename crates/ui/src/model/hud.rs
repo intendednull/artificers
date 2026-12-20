@@ -369,6 +369,18 @@ impl UiModel {
     }
 
     fn turn_banner(&self, phase: Option<TurnPhase>, mine: bool) -> String {
+        if let Some(l) = self.hud.facts.live.filter(|_| !self.hud.sandbox) {
+            if self.hud.facts.catching_up {
+                return "Catching up...".into();
+            }
+            return match l.down_ticks {
+                Some(t) => format!("Respawning in {}s", t.div_ceil(60)),
+                None if l.lives == 0 => "Eliminated · Watching".into(),
+                None if !mine => "Watching".into(),
+                None if l.shield_ticks > 0 => "Shielded".into(),
+                None => "Live Trial".into(),
+            };
+        }
         if phase == Some(TurnPhase::Sandbox) {
             return if mine {
                 "Practice".into()
@@ -414,8 +426,26 @@ impl UiModel {
             .map_or(0, |w| w.hover)
     }
 
+    /// In a Live Trial: the local Artificer is down or out, so it can neither move nor cast.
+    fn live_sidelined(&self) -> bool {
+        self.hud
+            .facts
+            .live
+            .is_some_and(|l| l.down_ticks.is_some() || l.lives == 0)
+    }
+
+    /// A Live Trial cooldown in whole seconds, rounded up (`ready` at 0).
+    fn cooldown_label(&self, cd: u8) -> String {
+        if self.hud.facts.live.is_some() {
+            format!("{cd}s")
+        } else {
+            format!("CD: {cd}")
+        }
+    }
+
     fn can_act(&self) -> bool {
-        self.my_turn()
+        !self.live_sidelined()
+            && self.my_turn()
             && matches!(
                 self.hud.facts.phase,
                 Some(TurnPhase::Action | TurnPhase::Sandbox)
@@ -423,7 +453,8 @@ impl UiModel {
     }
 
     pub fn can_move(&self) -> bool {
-        self.my_turn()
+        !self.live_sidelined()
+            && self.my_turn()
             && matches!(
                 self.hud.facts.phase,
                 Some(TurnPhase::Action | TurnPhase::Retreat | TurnPhase::Sandbox)
@@ -458,10 +489,14 @@ impl UiModel {
 
     fn warn_spell_cooldown(&mut self, w: u8, cd: u8) {
         let name = format!("Spell {}", w + 1);
-        self.hud.warn = Some(format!(
-            "{name} is on cooldown for {cd} turn{}",
-            if cd == 1 { "" } else { "s" }
-        ));
+        self.hud.warn = Some(if self.hud.facts.live.is_some() {
+            format!("{name} recharges in {cd}s")
+        } else {
+            format!(
+                "{name} is on cooldown for {cd} turn{}",
+                if cd == 1 { "" } else { "s" }
+            )
+        });
         self.reject_derived(ids::BADGE_HUD_CAST_WARN.id());
     }
 
@@ -795,6 +830,16 @@ impl UiModel {
             )
         {
             "∞".to_owned()
+        } else if let Some(l) = f.live {
+            // Live Trial: the clock that matters is Sudden Death.
+            match l.sudden_death_in {
+                _ if l.sudden_death => "SD".to_owned(),
+                Some(t) => {
+                    let s = t.div_ceil(sim::TICKS_PER_SECOND);
+                    format!("{}:{:02}", s / 60, s % 60)
+                }
+                None => "∞".to_owned(),
+            }
         } else {
             f.ticks_left
                 .map(|t| t.div_ceil(sim::TICKS_PER_SECOND))
@@ -816,7 +861,14 @@ impl UiModel {
         );
         v.put(
             ids::HUD_ROUND_COUNTER,
-            UiNode::new(Role::Hud, "Round").val(format!("Round {}", f.round)),
+            match f.live {
+                Some(l) => UiNode::new(Role::Hud, "Lives").val(format!(
+                    "{} {}",
+                    l.lives,
+                    if l.lives == 1 { "life" } else { "lives" }
+                )),
+                None => UiNode::new(Role::Hud, "Round").val(format!("Round {}", f.round)),
+            },
         );
         let net = if f.catching_up {
             "Syncing...".to_owned()
@@ -866,11 +918,12 @@ impl UiModel {
             // Keep HUD Ultimate labels free of raw `★` (which triggers glyph fallback in
             // PixelifySans); the view renders a dedicated pixel star icon + gold trim instead.
             let label = format!("[{hint}] {name}");
+            let recovering = f.live.is_some_and(|l| l.recovery_ticks > 0) && !h.no_cooldowns;
             let mut spell_node = UiNode::new(Role::Button, label)
-                .on(act && cd == 0)
+                .on(act && cd == 0 && !recovering)
                 .sel(h.selected_spell == w)
                 .val(if cd > 0 {
-                    format!("CD: {cd}")
+                    self.cooldown_label(cd)
                 } else {
                     "ready".to_owned()
                 });
@@ -891,7 +944,7 @@ impl UiModel {
         .val(if swift_used {
             "USED".to_owned()
         } else if swift_cd > 0 {
-            format!("CD: {swift_cd}")
+            self.cooldown_label(swift_cd)
         } else {
             "ready".to_owned()
         });
@@ -1031,6 +1084,15 @@ impl UiModel {
                             ["Status Stain".to_owned(), format!("Gauge: {gauge}%")],
                             related.iter().copied(),
                         ),
+                );
+            }
+            if let Some(lives) = wz.lives {
+                let pips = "◆".repeat(usize::from(lives.min(9)));
+                v.fam(
+                    ids::HUD_ARTIFICER_LIVES,
+                    i,
+                    UiNode::new(Role::Hud, if wz.down { "Down" } else { "Lives" })
+                        .val(if lives == 0 { "Out".to_owned() } else { pips }),
                 );
             }
             if wz.danger {
@@ -1555,6 +1617,8 @@ mod tests {
                     seat: Some(SeatId(0)),
                     is_local: true,
                     is_active: false,
+                    lives: None,
+                    down: false,
                 },
                 HudArtificer {
                     id: ArtificerId(1),
@@ -1567,6 +1631,8 @@ mod tests {
                     seat: Some(SeatId(1)),
                     is_local: false,
                     is_active: true,
+                    lives: None,
+                    down: false,
                 },
             ],
             ..HudFacts::default()
@@ -1633,6 +1699,8 @@ mod tests {
                 seat: Some(SeatId(0)),
                 is_local: true,
                 is_active: true,
+                lives: None,
+                down: false,
             }],
             ..HudFacts::default()
         })));
@@ -2067,6 +2135,8 @@ mod tests {
                 seat: Some(SeatId(4)),
                 is_local: true,
                 is_active: true,
+                lives: None,
+                down: false,
             }],
             ..HudFacts::default()
         };
@@ -2110,6 +2180,8 @@ mod tests {
                 seat: Some(SeatId(0)),
                 is_local: true,
                 is_active: true,
+                lives: None,
+                down: false,
             }],
             ..HudFacts::default()
         })));
@@ -2347,6 +2419,8 @@ mod tests {
                     seat: Some(SeatId(0)),
                     is_local: true,
                     is_active: true,
+                    lives: None,
+                    down: false,
                 },
                 HudArtificer {
                     id: ArtificerId(1),
@@ -2359,6 +2433,8 @@ mod tests {
                     seat: Some(SeatId(1)),
                     is_local: false,
                     is_active: false,
+                    lives: None,
+                    down: false,
                 },
             ],
             ..HudFacts::default()

@@ -208,10 +208,17 @@ impl Net {
         true
     }
 
+    /// The turn as the HUD sees it. In Practice and Live Trial every seat acts at once, so the
+    /// local seat is projected as the active one; the lockstep keeps the real turn.
     pub(super) fn practice_turn(&self, sim: &Sim) -> sim::TurnView {
-        self.sandbox
-            .as_ref()
-            .map_or_else(|| sim.turn(), |sb| sb.turn_for_view(sim))
+        if let Some(sb) = &self.sandbox {
+            return sb.turn_for_view(sim);
+        }
+        let mut turn = sim.turn();
+        if super::live::is_live_trial(sim) {
+            workshop::local_turn(&mut turn, &sim.artificers(), self.local_human_seat());
+        }
+        turn
     }
 }
 

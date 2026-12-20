@@ -106,6 +106,8 @@ pub const SELECT_LOBBY_MAP: FixedId = FixedId("select.lobby.map");
 pub const BADGE_LOBBY_MAP_SYNCING: FixedId = FixedId("badge.lobby.map_syncing");
 /// Collapsible `Match Rules` drawer toggle in the lobby right panel (U2).
 pub const BTN_LOBBY_TOGGLE_RULES: FixedId = FixedId("btn.lobby.toggle_rules");
+/// Turn-Based or Live Trial (`live-and-wego-spec.md` §0). Admin only; switches the match mode.
+pub const SELECT_LOBBY_PLAY_STYLE: FixedId = FixedId("select.lobby.play_style");
 pub const SELECT_LOBBY_TURN_TIMER: FixedId = FixedId("select.lobby.turn_timer");
 pub const SELECT_LOBBY_RETREAT_TIMER: FixedId = FixedId("select.lobby.retreat_timer");
 /// Think allowance of LLM Harness Slot seats (`LobbyOp::SetLlmThink`), shown with one.
@@ -585,6 +587,12 @@ pub const HUD_ARTIFICER_DANGER: FamilyId = FamilyId {
     suffix: "danger",
     family: Family::Indexed(0, 6),
 };
+/// Per-artificer Live Trial lives left (`lives-spec.md` §6); absent in turn-based play.
+pub const HUD_ARTIFICER_LIVES: FamilyId = FamilyId {
+    prefix: "hud.artificer",
+    suffix: "lives",
+    family: Family::Indexed(0, 6),
+};
 /// Primary keybind capture button (`btn.controls.bind.<action>.0`, seats-and-keys-spec §2.4).
 pub const BTN_CONTROLS_BIND_0: FamilyId = FamilyId {
     prefix: "btn.controls.bind",
@@ -739,6 +747,7 @@ pub const FIXED: &[FixedId] = &[
     SELECT_LOBBY_MAP,
     BADGE_LOBBY_MAP_SYNCING,
     BTN_LOBBY_TOGGLE_RULES,
+    SELECT_LOBBY_PLAY_STYLE,
     SELECT_LOBBY_TURN_TIMER,
     SELECT_LOBBY_RETREAT_TIMER,
     SELECT_LOBBY_LLM_THINK,
@@ -1061,6 +1070,7 @@ pub const FAMILIES: &[FamilyId] = &[
     HUD_ARTIFICER_HP,
     HUD_ARTIFICER_STAIN,
     HUD_ARTIFICER_DANGER,
+    HUD_ARTIFICER_LIVES,
     BTN_CONTROLS_BIND_0,
     BTN_CONTROLS_BIND_1,
     BTN_PARTY_PROMOTE,

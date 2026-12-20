@@ -24,6 +24,7 @@
 //! The stub services are still selectable (`Mode::Stub`): the browser walker resets to them for
 //! the scripted suites A–F, and to `Mode::Real` for the real-match suite.
 
+pub(crate) mod live;
 pub(crate) mod practice;
 
 use std::cell::RefCell;
@@ -481,6 +482,11 @@ pub fn match_running() -> bool {
     with_net(|n| n.m.as_ref().is_some_and(|m| !m.over_sent)).unwrap_or(false)
 }
 
+/// A Live Trial is running: clicks cast at once and the HUD counts seconds.
+pub fn live_match_running() -> bool {
+    with_net(|n| n.is_live_match() && n.m.as_ref().is_some_and(|m| !m.over_sent)).unwrap_or(false)
+}
+
 /// Active sandbox, including the time spent in a Practice editor.
 pub(crate) fn in_practice() -> bool {
     with_net(|n| n.sandbox.is_some()).unwrap_or(false)
@@ -819,6 +825,10 @@ pub struct Match {
     pub over_sent: bool,
     /// Local seat that initiated a continuing-match `concede_and_leave` (Q5-1).
     leaving_concede: Option<SeatId>,
+    /// Reactive bots for the bot seats this client drives in a Live Trial (`live.rs`).
+    live_bots: Vec<Option<agent::LiveBot>>,
+    /// Sub-tick remainder of the Live Trial input clock, in tick-milliseconds.
+    live_units: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1202,6 +1212,8 @@ impl Net {
             calamity: None,
             over_sent: false,
             leaving_concede: None,
+            live_bots: vec![None],
+            live_units: 0,
         });
         net.sandbox = Some(SandboxRuntime {
             shared: practice::Shared::default(),
@@ -1885,6 +1897,7 @@ impl Net {
             })
             .collect();
         let calamity = init.config.sudden_death.calamity;
+        let live_bots = live::bots_for(&init, &l, &local);
         let names: Vec<String> = l
             .seats
             .iter()
@@ -1904,6 +1917,8 @@ impl Net {
             calamity,
             over_sent: false,
             leaving_concede: None,
+            live_bots,
+            live_units: 0,
         });
         self.records.clear();
         self.recent_casts.clear();
@@ -1971,6 +1986,17 @@ impl Net {
         if self.catching_up() {
             return false;
         }
+        if self.is_live_match() {
+            // Everyone acts at once: aim and cast whenever our Artificer is standing.
+            let Some(seat) = self.local_human_seat() else {
+                return false;
+            };
+            return self.sim().is_some_and(|s| {
+                s.artificers()
+                    .iter()
+                    .any(|w| w.seat == Some(seat) && w.alive && w.hp > 0)
+            });
+        }
         self.sim()
             .and_then(|s| s.turn().active_seat)
             .is_some_and(|s| self.human_seat(s))
@@ -1996,6 +2022,11 @@ impl Net {
             let room = self.session.lockstep_mut()?.sim_mut();
             let repaint = std::mem::take(&mut room.repaint);
             view.sync(&mut room.world, seat, repaint);
+            if live::is_live_trial(&room.world)
+                && let Some(t) = &mut view.turn
+            {
+                crate::workshop::local_turn(t, &view.artificers, seat);
+            }
         }
         Some(())
     }
@@ -2053,6 +2084,10 @@ impl Net {
         // A shared Practice keeps simulating behind an editor. The player
         // steps out, while everyone else can still move and cast.
         if self.sandbox.is_some() && self.shared_practice_step(human) {
+            return;
+        }
+        if self.is_live_match() {
+            self.step_live(dt_ms, human);
             return;
         }
         // Only a room in this tab can hold still; a remote match runs on the room's clock.
@@ -2354,7 +2389,10 @@ impl Net {
         let dock_turn = local_seat.is_none() || t.active_seat == local_seat;
         let names = self.m.as_ref().map(|m| m.names.as_slice()).unwrap_or(&[]);
         let is_sandbox = self.sandbox.is_some();
-        Some(HudFacts {
+        let live = (!is_sandbox)
+            .then(|| live::hud_live(sim, local_seat, dock_artificer.map(|w| w.id)))
+            .flatten();
+        let mut facts = HudFacts {
             phase: Some(t.phase),
             turn: t.turn,
             round: t.round,
@@ -2385,6 +2423,8 @@ impl Net {
                     seat: w.seat,
                     is_local: local_seat.is_some() && w.seat == local_seat,
                     is_active: t.active_artificer == Some(w.id),
+                    lives: sim.live_life(w.id).map(|l| l.lives),
+                    down: sim.live_life(w.id).is_some_and(|l| l.down > 0),
                 })
                 .collect(),
             spell_cooldowns: dock_artificer.map_or([0; sim::SLOTS], |w| w.cooldowns),
@@ -2404,7 +2444,14 @@ impl Net {
                 self.callout.clone()
             },
             catching_up,
-        })
+            live,
+        };
+        if let Some(l) = live {
+            // The dock counts whole seconds in real time.
+            facts.spell_cooldowns = l.slot_ticks.map(live::whole_seconds);
+            facts.swift_cooldown = live::whole_seconds(l.swift_ticks);
+        }
+        Some(facts)
     }
 
     fn post_match(&self) -> Option<PostMatchFacts> {

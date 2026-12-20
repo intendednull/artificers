@@ -114,6 +114,23 @@ const MODES: &[&str] = &[
     "Arcane Party (FFA)",
 ];
 const VISIBILITY: &[&str] = &["Private (Code Only)", "Public Room"];
+/// `select.lobby.play_style` (`live-and-wego-spec.md` §0). Simultaneous joins when it is built.
+const PLAY_STYLES: &[&str] = &["Turn-Based", "Live Trial"];
+
+/// The turn-based mode a room returns to when it leaves Live Trial: seats sharing a team are a
+/// Squad, two seats a Duel, otherwise a free-for-all.
+fn turn_based_mode(seats: &[proto::LobbySeat]) -> sim::MatchMode {
+    let mut teams: Vec<u8> = seats.iter().map(|s| s.team.0).collect();
+    teams.sort_unstable();
+    let shared = teams.windows(2).any(|w| w[0] == w[1]);
+    if shared {
+        sim::MatchMode::Squad
+    } else if seats.len() <= 2 {
+        sim::MatchMode::Duel
+    } else {
+        sim::MatchMode::FreeForAll
+    }
+}
 const TURN_TIMERS: &[&str] = &["15s", "20s (Default)", "30s", "Unlimited"];
 const TURN_TICKS: [Option<u32>; 4] = [Some(900), Some(1200), Some(1800), None];
 const RETREAT_TIMERS: &[&str] = &["2s", "3s (Default)", "4s", "5s"];
@@ -307,6 +324,7 @@ impl UiModel {
                 (VISIBILITY[1].to_owned(), false),
             ],
             "select.create.mode" => s(MODES),
+            "select.lobby.play_style" => s(PLAY_STYLES),
             "select.lobby.turn_timer" => s(TURN_TIMERS),
             "select.lobby.retreat_timer" => s(RETREAT_TIMERS),
             "select.lobby.llm_think" => s(LLM_THINKS),
@@ -401,6 +419,15 @@ impl UiModel {
         }
         let mut config = room.lobby.config.clone();
         match id.as_str() {
+            "select.lobby.play_style" => {
+                config.mode = if pos(PLAY_STYLES) == 1 {
+                    sim::MatchMode::Live
+                } else if config.mode == sim::MatchMode::Live {
+                    turn_based_mode(&room.lobby.seats)
+                } else {
+                    return Vec::new();
+                };
+            }
             "select.lobby.turn_timer" => config.phase_ticks.action = TURN_TICKS[pos(TURN_TIMERS)],
             "select.lobby.retreat_timer" => {
                 config.phase_ticks.retreat = RETREAT_TICKS[pos(RETREAT_TIMERS)]
@@ -1301,6 +1328,19 @@ impl UiModel {
                     .val(llm_think_label(r.lobby.llm_think_s)),
             );
         }
+        let live = c.mode == sim::MatchMode::Live;
+        v.put(
+            ids::SELECT_LOBBY_PLAY_STYLE,
+            UiNode::new(Role::Select, "Play Style")
+                .on(admin)
+                .val(PLAY_STYLES[usize::from(live)])
+                .tip(if live {
+                    "Live Trial: no turns. Everyone moves, aims and casts at once; cooldowns count \
+                     seconds; 4 lives each; last Artificer standing."
+                } else {
+                    "Turn-Based: one Artificer acts at a time, then a short retreat."
+                }),
+        );
         v.put(
             ids::BTN_LOBBY_TOGGLE_RULES,
             UiNode::new(Role::Toggle, "Match Rules")
@@ -1308,22 +1348,29 @@ impl UiModel {
                 .val(rules_summary(c)),
         );
         if r.rules_open {
-            v.put(
-                ids::SELECT_LOBBY_TURN_TIMER,
-                UiNode::new(Role::Select, "Turn Timer")
-                    .on(admin)
-                    .val(opt(TURN_TIMERS, pos_t as u8)),
-            );
-            v.put(
-                ids::SELECT_LOBBY_RETREAT_TIMER,
-                UiNode::new(Role::Select, "Retreat Timer")
-                    .on(admin)
-                    .val(opt(RETREAT_TIMERS, pos_r as u8)),
-            );
+            // Turn and retreat timers and the Sudden Death round mean nothing in real time.
+            if !live {
+                v.put(
+                    ids::SELECT_LOBBY_TURN_TIMER,
+                    UiNode::new(Role::Select, "Turn Timer")
+                        .on(admin)
+                        .val(opt(TURN_TIMERS, pos_t as u8)),
+                );
+                v.put(
+                    ids::SELECT_LOBBY_RETREAT_TIMER,
+                    UiNode::new(Role::Select, "Retreat Timer")
+                        .on(admin)
+                        .val(opt(RETREAT_TIMERS, pos_r as u8)),
+                );
+            }
             let sd_val = opt(SUDDEN_DEATH, pos_sd as u8);
             let (sd_summary, sd_chip) = match c.sudden_death.calamity {
                 Some(Calamity::LavaTide) => (
-                    "Rising Lava Tide floods the arena from below after the chosen round. Other calamity modes are Coming Soon.",
+                    if live {
+                        "Rising Lava Tide floods the arena from below after 90 / 120 / 150 seconds on Small / Medium / Large maps."
+                    } else {
+                        "Rising Lava Tide floods the arena from below after the chosen round. Other calamity modes are Coming Soon."
+                    },
                     "Rising Lava Tide · Active".to_owned(),
                 ),
                 None => ("Sudden Death is disabled for this match.", "Off".to_owned()),
@@ -1339,12 +1386,14 @@ impl UiModel {
                     .val(sd_val)
                     .tip_full("Sudden Death", sd_summary, [sd_chip], ["Lava Tide"]),
             );
-            v.put(
-                ids::SELECT_LOBBY_SD_ROUND,
-                UiNode::new(Role::Select, "Sudden Death Round")
-                    .on(admin && c.sudden_death.calamity.is_some())
-                    .val(opt(SD_ROUNDS, pos_sr as u8)),
-            );
+            if !live {
+                v.put(
+                    ids::SELECT_LOBBY_SD_ROUND,
+                    UiNode::new(Role::Select, "Sudden Death Round")
+                        .on(admin && c.sudden_death.calamity.is_some())
+                        .val(opt(SD_ROUNDS, pos_sr as u8)),
+                );
+            }
         }
         v.put(
             ids::BTN_LOBBY_OPEN_CRAFT,

@@ -2853,6 +2853,8 @@ mod tests {
                 seat: Some(sim::SeatId(0)),
                 is_local: true,
                 is_active: true,
+                lives: None,
+                down: false,
             }],
             ..crate::HudFacts::default()
         })));

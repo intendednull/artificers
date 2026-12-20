@@ -749,3 +749,162 @@ fn real_sim_live_trial_two_players_converge_with_periodic_live_hashes() {
     );
     assert!(peers[0].ls.as_ref().unwrap().live_hash_trail().len() >= 2);
 }
+
+/// Live Trial end to end over the sequencer (Live-3/Live-4): three peers, each driving its own
+/// seat with the reactive bot through `LiveInput`, play a whole match with lives and respawns.
+/// Every peer must agree on every 120-tick hash, the room must record no desync, and the match
+/// must end with an outcome well before Sudden Death runs out the clock.
+#[test]
+fn real_sim_live_trial_reactive_bots_play_a_whole_match_over_the_sequencer() {
+    let (tables, books) = harness::play::content().expect("builtin content");
+    let levels = content::builtin::levels().expect("builtin levels");
+    let (_, level) = levels
+        .iter()
+        .find(|(id, _)| *id == "drowned_apothecary")
+        .unwrap_or(&levels[0]);
+    let level_blob = level.to_blob().expect("level blob");
+    let level_hash = BlobHash::of(&level_blob);
+    let sim_id = sim::sim_id(tables.content_hash);
+    let mut blobs = BTreeMap::new();
+    blobs.insert(level_hash, level_blob);
+
+    let mut cfg = RoomConfig::new(RoomCode("LIVEBOT".into()), RoomKind::Relay);
+    cfg.leave_grace_ms = 600_000;
+    let mut room = RoomCore::new(cfg);
+    const SEATS: usize = 3;
+    let mut peers: Vec<RealPeer> = (0..SEATS)
+        .map(|i| RealPeer::new(ConnId(i as u16 + 1), Arc::clone(&tables), blobs.clone()))
+        .collect();
+    let mut now = 0u64;
+    for i in 0..SEATS {
+        let outs = room.handle(
+            now,
+            peers[i].conn,
+            ClientMsg::Hello {
+                proto: PROTO_VERSION,
+                sim_id,
+                room: RoomCode("LIVEBOT".into()),
+                token: None,
+                name: format!("Bot{i}"),
+                role: Role::Player,
+                resume_seq: None,
+            },
+            [i as u8 + 1; 16],
+        );
+        deliver_all(&mut room, &mut peers, now, outs);
+        let outs = room.handle(
+            now,
+            peers[i].conn,
+            ClientMsg::Lobby(LobbyOp::SetSpellbook {
+                seat: SeatId(i as u8),
+                spellbook: books[i % books.len()].clone(),
+            }),
+            [i as u8 + 9; 16],
+        );
+        deliver_all(&mut room, &mut peers, now, outs);
+    }
+    let mut live_cfg = MatchConfig::duel();
+    live_cfg.mode = MatchMode::Live;
+    let mut ops = vec![
+        (ConnId(1), LobbyOp::SetConfig(live_cfg)),
+        (ConnId(1), LobbyOp::SetLevel(level_hash)),
+    ];
+    for i in 0..SEATS {
+        ops.push((ConnId(i as u16 + 1), LobbyOp::BlobOk(level_hash)));
+        ops.push((ConnId(i as u16 + 1), LobbyOp::SetReady(true)));
+    }
+    ops.push((ConnId(1), LobbyOp::Start));
+    for (c, op) in ops {
+        let outs = room.handle(now, c, ClientMsg::Lobby(op), [29; 16]);
+        deliver_all(&mut room, &mut peers, now, outs);
+    }
+    let info = agent::MatchInfo {
+        seed: 0,
+        config: live_cfg_for_info(),
+        seats: (0..SEATS)
+            .map(|i| agent::SeatInfo {
+                team: TeamId(i as u8),
+                spellbook: books[i % books.len()].clone(),
+            })
+            .collect(),
+    };
+    let mut bots: Vec<agent::LiveBot> = (0..SEATS)
+        .map(|i| agent::LiveBot::new(agent::BotKind::Tactical, SeatId(i as u8)))
+        .collect();
+    for (i, p) in peers.iter_mut().enumerate() {
+        let ls = p.ls.as_mut().unwrap();
+        ls.set_local_seats(vec![SeatId(i as u8)]);
+        assert!(ls.is_live());
+    }
+
+    let (mut respawns, mut casts) = (0u32, 0u32);
+    let mut ended = false;
+    // Six minutes of wall clock at most, two ticks per 33 ms step.
+    for _ in 0..(6 * 60 * 30) {
+        let mut msgs = Vec::new();
+        for (i, p) in peers.iter_mut().enumerate() {
+            let ls = p.ls.as_mut().unwrap();
+            for _ in 0..2 {
+                let input = bots[i].input(ls.sim(), &info);
+                ls.push_live_input(SeatId(i as u8), input);
+            }
+            ls.flush_live_inputs();
+            let mut ev = Vec::new();
+            ls.advance(u32::MAX, &mut ev);
+            if i == 0 {
+                respawns += ev
+                    .iter()
+                    .filter(|e| matches!(e, sim::SimEvent::Respawned { .. }))
+                    .count() as u32;
+                casts += ev
+                    .iter()
+                    .filter(|e| matches!(e, sim::SimEvent::Cast { .. }))
+                    .count() as u32;
+            }
+            p.advance_and_flush(&mut msgs);
+        }
+        for (from, m) in msgs {
+            let outs = room.handle(now, from, m, [51; 16]);
+            deliver_all(&mut room, &mut peers, now, outs);
+        }
+        now += 33;
+        let outs = room.tick(now);
+        deliver_all(&mut room, &mut peers, now, outs);
+        if peers.iter().all(|p| {
+            matches!(
+                p.ls.as_ref().unwrap().sim().needs(),
+                sim::Needs::Finished(_)
+            )
+        }) {
+            ended = true;
+            break;
+        }
+    }
+
+    assert!(room.desyncs().is_empty(), "no desync in a whole Live Trial");
+    assert!(ended, "the match ends with an outcome");
+    assert!(casts > 20, "bots cast throughout: {casts}");
+    assert!(
+        respawns >= 1,
+        "lives and respawns were exercised: {respawns}"
+    );
+    let trail0 = peers[0].ls.as_ref().unwrap().live_hash_trail().to_vec();
+    assert!(trail0.len() >= 10, "hash checkpoints: {}", trail0.len());
+    let h0 = peers[0].ls.as_mut().unwrap().sim_mut().state_hash();
+    for (i, p) in peers.iter_mut().enumerate() {
+        let ls = p.ls.as_mut().unwrap();
+        assert_eq!(
+            ls.live_hash_trail(),
+            trail0.as_slice(),
+            "peer {i} hash trail"
+        );
+        assert_eq!(ls.sim_mut().state_hash(), h0, "peer {i} final state");
+    }
+}
+
+fn live_cfg_for_info() -> MatchConfig {
+    MatchConfig {
+        mode: MatchMode::Live,
+        ..MatchConfig::duel()
+    }
+}

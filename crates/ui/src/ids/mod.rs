@@ -436,11 +436,9 @@ mod tests {
             "panel.profile.sync_card",
             "select.profile.title",
             // Lives-1
-            "hud.artificer.<idx>.lives",
             "select.lobby.lives",
             "btn.hud.respawn.confirm",
             // Live and WeGo
-            "select.lobby.play_style",
             "btn.hud.plan.lock",
             "btn.hud.plan.reset",
             // Native client (Nat-3/Nat-4)

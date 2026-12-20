@@ -552,6 +552,31 @@ pub struct HudFacts {
     /// `"Catching up..."` / `"Syncing..."` status until caught up to live.
     #[serde(default)]
     pub catching_up: bool,
+    /// Real-time timers in a Live Trial (`None` in turn-based play).
+    #[serde(default)]
+    pub live: Option<HudLive>,
+}
+
+/// Live Trial timers for the local HUD seat, in 60 Hz ticks (`live-and-wego-spec.md` §2.2).
+/// The model shows them as seconds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HudLive {
+    /// Cooldown left per spell slot `0..=6` (0 = ready).
+    pub slot_ticks: [u16; sim::SLOTS],
+    /// Swift utility cooldown left.
+    pub swift_ticks: u16,
+    /// Shared recovery after any cast.
+    pub recovery_ticks: u16,
+    /// Ticks until Sudden Death begins; `None` once it has, or when the match has none.
+    pub sudden_death_in: Option<u32>,
+    /// Sudden Death has begun.
+    pub sudden_death: bool,
+    /// Ticks until the local Artificer is placed again, while it is down.
+    pub down_ticks: Option<u16>,
+    /// Remaining spawn shield.
+    pub shield_ticks: u16,
+    /// Lives left for the local Artificer (0 = eliminated).
+    pub lives: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -582,6 +607,12 @@ pub struct HudArtificer {
     /// True when this artificer is the active turn artificer.
     #[serde(default)]
     pub is_active: bool,
+    /// Lives left in a Live Trial, counting the current one (`None` in turn-based play).
+    #[serde(default)]
+    pub lives: Option<u8>,
+    /// Knocked out with a life left and waiting to be placed (Live Trial).
+    #[serde(default)]
+    pub down: bool,
 }
 
 /// Side effects, executed by the shell (browser: real services; headless: in-memory storage,

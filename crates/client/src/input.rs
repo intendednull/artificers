@@ -229,6 +229,16 @@ pub struct InputGate {
 /// Seconds of held charge for a full-power desktop cast.
 const FULL_CHARGE_SECS: f32 = 1.2;
 
+/// Live Trial click-cast: cursor distance (sim pixels) for full power (`live-and-wego-spec.md` §2.2).
+const LIVE_FULL_POWER_PX: f32 = 180.0;
+
+/// Live Trial click-cast power: 20 at the Artificer's feet rising linearly to 100 at
+/// [`LIVE_FULL_POWER_PX`].
+pub fn live_click_power(dist_px: f32) -> u8 {
+    let frac = (dist_px / LIVE_FULL_POWER_PX).clamp(0.0, 1.0);
+    (20.0 + 80.0 * frac).round() as u8
+}
+
 #[derive(Resource, Debug)]
 pub struct LocalInput {
     pub buttons: u8,
@@ -530,7 +540,26 @@ pub(crate) fn read_input(
                     }
                     (just, held)
                 });
-                if cast_start {
+                if cast_start && crate::play::live_match_running() {
+                    // Live Trial (§2.2): a click casts at once. Power follows the cursor's
+                    // distance from the Artificer: 20 % at the feet, 100 % at 180 px or more.
+                    let dist = pointer.mouse.pos.zip(actors.active()).map_or(
+                        LIVE_FULL_POWER_PX,
+                        |(cursor, w)| {
+                            let from = cell_to_world(
+                                Vec2::new(w.pos.x as f32, w.pos.y as f32),
+                                actors.size,
+                            );
+                            (rig.screen_to_world(cursor) - from).length()
+                        },
+                    );
+                    input.pending = Some(Act::Cast {
+                        slot: input.wand,
+                        power: live_click_power(dist),
+                    });
+                    input.charging = None;
+                    b &= !buttons::CHARGE;
+                } else if cast_start {
                     input.charging = Some(0.0);
                 }
                 if cancel_pressed && input.charging.is_some() {

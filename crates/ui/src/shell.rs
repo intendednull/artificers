@@ -895,6 +895,8 @@ impl SimService for ScriptedSim {
                     seat: Some(SeatId(i as u8)),
                     is_local: local == Some(SeatId(i as u8)),
                     is_active: i == 0,
+                    lives: None,
+                    down: false,
                 })
                 .collect(),
             ..HudFacts::default()
@@ -923,6 +925,8 @@ impl SimService for ScriptedSim {
                 seat: Some(SeatId(0)),
                 is_local: true,
                 is_active: true,
+                lives: None,
+                down: false,
             }],
             ..HudFacts::default()
         };
