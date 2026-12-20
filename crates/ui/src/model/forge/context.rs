@@ -500,6 +500,9 @@ impl Context<'_> {
             ("ball", "sticky") => {
                 "Stick to the first surface or player. Hold for 0.3s by default. Add Fuse for a timed charge. Sticky overrides Dig and Bounce."
             }
+            ("ball", "on_impact" | "pulse" | "airburst") if self.has(owner, "sticky") => {
+                "This release makes Sticky Idle. Choose Fuse to keep the Ball attached."
+            }
             (_, "duration_up")
                 if self.has(owner, "short_fuse") || self.has(owner, "timed_fuse") =>
             {

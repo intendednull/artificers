@@ -884,8 +884,11 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                 } else {
                     let n = nodes.last_mut()?;
                     n.pulse = m.id == "pulse";
-                    n.when_near = m.id == "when_near";
-                    n.on_expire = m.id == "on_expire";
+                    // Only a workshop carrier can own a persistent trigger.
+                    // Archived mixed-module fixtures still use the base
+                    // OnImpact link and must never serialize a phantom field.
+                    n.when_near = n.emitter && m.id == "when_near";
+                    n.on_expire = n.emitter && m.id == "on_expire";
                     if n.when_near && n.ball && n.vortex_radius == 0 && !n.volcano {
                         n.kind = DeliveryKind::Mine;
                         n.range = n.near_radius;

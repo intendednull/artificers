@@ -131,16 +131,20 @@ Have agents independently spend the same budget, fight across maps, sizes, seeds
 
 ## Acceptance checks
 
-These checks hold this design to account. Each becomes an automated test. Status as of SIM 27 (`ee71e255`):
+The SIM 29 checks cover the following behaviors. The [coverage map](playtest/coverage-map.md) lists the commands and remaining device checks.
 
-* **Met.** The league catalog, the workshop library and every visible preset use the same runes. A new book containing a substance or stat rune from the old library is rejected or converted. The text parser refuses runes outside `workshop_rune`, and the editor converts old gas runes on save. Still open: a raw book code or match join still passes `validate_spellbook` with retired runes.
-* **Partly met.** For every emitter and library rune pair, the compiled spell changes, or the rail shows Idle with a reason and charges nothing. Idle choices are free (`inactive_choices_and_shadowed_materials_neither_apply_nor_charge`), and every visible binding casts, previews and restores (`workshop_matrix`). No test yet asserts that each pair either changes the compiled spell or is Idle.
-* **Partly met.** Gas with each Element shows one behavior and a distinct render. Steam from Lava and Water matches Gas with Water in field, look and scald. Reaction steam is tested on its own (`quenched_lava_leaves_stone_and_a_steam_cloud`), but no test compares it with Gas plus Water.
-* **Met.** Damage per ray depends only on base stats and Power. No total spell price changes a damage cap (`fans_only_change_shape_and_count_with_no_hidden_damage_tier`, `power_reaches_every_ray_and_the_blast_without_a_second_line_hit`). The 45/65 price-tier cap still exists, but only on legacy rails.
-* **Met.** The values shown on enhancement steppers equal the compiled stats (`stepper_previews_actual_reach_and_idle_levels_stay_free`).
-* **Met.** Pulse releases more emissions as Range grows, within the emission budget (`a_pulse_follows_actual_distance_and_releases_more_as_range_grows`).
-* **Met.** Duration stops at ten turns, and the seventeenth field replaces the oldest (`ten_turn_limit_and_seventeenth_field_replaces_only_the_oldest`).
-* **Met.** When Transmute, Shatter and Dig meet on one surface, Transmute wins, then Shatter. `inactive_choices_and_shadowed_materials_neither_apply_nor_charge` shows "line dig shatter" produces Sand and matches "line shatter" cell for cell after 15 ticks.
+| Behavior | Evidence |
+| --- | --- |
+| The workshop, presets and scripted books share one vocabulary. Codes convert or fail, and a seat cannot introduce retired runes. | `every_workshop_lesson_is_active_and_available_to_humans_and_bots`, `raw_retired_books_cannot_bypass_the_workshop_at_start_or_late_join`, `open_snapshots_refuse_retired_recipes_on_encode_and_restore` |
+| Each purchase changes the compiled cast or its recovery. Idle choices are explained and free. | `every_binding_changes_the_cast_or_is_explained_and_free` and `ordered_modifiers_only_charge_for_effective_purchases` compare complete casts, charges and timers. |
+| Every Element plume is distinct. Steam from Lava and Water and Gas with Water share the same field, tint and scald. | `spell_fx_render_composable_emitters_in_the_cavern` and `quenched_lava_and_water_gas_share_channel_tint_and_scald` |
+| Power changes direct damage and blast damage on every ray. No price threshold grants a higher hit cap or locks a shortcut. | `power_reaches_every_ray_and_the_blast_without_a_second_line_hit`, `every_power_purchase_on_a_stream_increases_the_actual_hit`, `workshop_spells_open_ready_on_every_key_and_recover_after_casting` |
+| Steppers show the actual change on the chosen stage and stop charging at the ceiling. | `a_triggered_emitter_previews_its_own_stats_and_stops_at_the_limit` and `enhancements_stop_charging_only_when_all_affected_stats_have_capped` |
+| Pulse adds releases with Range. Opening and rebound Split purchases stay separate. | `a_pulse_follows_actual_distance_and_releases_more_as_range_grows`, `split_levels_follow_their_carrier_and_charge_each_released_ray`, `four_way_ring_starts_on_aim_and_the_live_rays_follow_preview` |
+| Duration stops at ten turns for fields and the seventeenth replaces the oldest. Eviction cannot trigger expiry. | `ten_turn_limit_and_seventeenth_field_replaces_only_the_oldest` and `eviction_cancels_expiry_and_branching_rays_each_own_one_release` |
+| On one surface Transmute beats Shatter and Shatter beats Dig. | `one_surface_prefers_transmute_then_shatter_then_dig_in_any_order` compares the cost, active runes, compiled spell and every cell against each winner alone in 32 cases. |
+| Clouds, spills and tripwires use their actual footprints. A sensor fires once. | [Persistent trigger fixtures](../crates/content/tests/persistent_triggers.rs) cover moving material, owner grace, curved paths, removal and restoration. |
+| Sticky charges follow their host. Fuse survives turn changes without extending Chaos. | [Charge fixtures](../crates/content/tests/sticky_fuses.rs) also align two separate casts on the same release tick across a restore. |
 
 ## Agent league and starter books
 

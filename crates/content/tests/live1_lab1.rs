@@ -2313,7 +2313,7 @@ fn lab1_all_modules_random_custom_spellbooks_roundtrip() {
             if sub % 4 == 0 {
                 let snap = sim.snapshot();
                 let mut back = Sim::restore(t.clone(), &snap).unwrap_or_else(|e| {
-                    panic!("custom spell #{idx} sub {sub} restore failed: {e:?}")
+                    panic!("custom spell #{idx} {sp:?} sub {sub} restore failed: {e:?}")
                 });
                 assert_eq!(back.state_hash(), sim.state_hash());
                 sim.tick_multi(&[TickInput::default(), TickInput::default()], &mut ev);

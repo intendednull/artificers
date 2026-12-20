@@ -145,7 +145,7 @@ fn runes_books(tables: &Tables) -> Result<Vec<sim::Spellbook>, String> {
     for (slot, recipe) in [
         "ball straight power_up cooldown_up",
         "ball homing_drift phase_step explosive",
-        "ball boomerang pulse ball element:Oil",
+        "ball boomerang element:Oil",
         "ball sticky duration_up short_fuse line explosive",
         "ball lob airburst liquid:Lava",
         "line timed_fuse gas element:Slime",

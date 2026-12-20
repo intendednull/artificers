@@ -1872,8 +1872,13 @@ mod tests {
                 .summary
                 .contains("Erode")
         );
+        let view = m.view();
+        let dormant = &view.nodes[&slot(2)];
+        assert_eq!(dormant.value.as_deref(), Some("Idle"));
+        let hint = &dormant.tooltip.as_ref().unwrap().summary;
+        assert!(hint.contains("0 pts") && hint.contains("Fuse"), "{hint}");
         assert!(
-            m.view().nodes[&ids::READOUT_CRAFT_SPELL_STATS.id()]
+            !view.nodes[&ids::READOUT_CRAFT_SPELL_STATS.id()]
                 .label
                 .contains("When the stuck Ball detonates")
         );

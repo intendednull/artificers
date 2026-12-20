@@ -8,6 +8,16 @@ use std::sync::{Arc, OnceLock};
 const FLOOR: u16 = 112;
 
 fn arena(recipe: &str, wall: bool, mode: MatchMode, hp: u16) -> Sim {
+    with_second_spell(recipe, None, wall, mode, hp)
+}
+
+fn with_second_spell(
+    recipe: &str,
+    second: Option<&str>,
+    wall: bool,
+    mode: MatchMode,
+    hp: u16,
+) -> Sim {
     static SHIPPED: OnceLock<Arc<Tables>> = OnceLock::new();
     let t = SHIPPED.get_or_init(|| {
         let source = content::load(&content::builtin::files()).unwrap();
@@ -42,6 +52,9 @@ fn arena(recipe: &str, wall: bool, mode: MatchMode, hp: u16) -> Sim {
             }
         })
         .collect();
+    if let Some(recipe) = second {
+        book.spells[1] = content::starter::recipe(t, 1, recipe).unwrap();
+    }
     sim::validate_spellbook(t, book).unwrap();
     let mut sim = Sim::new(t.clone(), &init).unwrap();
     while sim.turn().phase == TurnPhase::TurnIntro {
@@ -65,6 +78,71 @@ fn launches(events: &[SimEvent]) -> usize {
         .iter()
         .filter(|e| matches!(e, SimEvent::BodySpawned { .. }))
         .count()
+}
+
+#[test]
+fn charges_cast_on_consecutive_turns_can_release_on_the_same_tick() {
+    // A 16.5-second charge, then a 6.5-second charge ten seconds later.
+    // The opponent passes. This uses ordinary duel timing throughout.
+    let mut world = with_second_spell(
+        "ball straight sticky duration_up duration_up duration_up timed_fuse line",
+        Some("ball straight sticky duration_up timed_fuse line"),
+        true,
+        MatchMode::Duel,
+        300,
+    );
+    let mut back: Option<Sim> = None;
+    let mut out = vec![];
+    for tick in 1..=1000 {
+        let input = if tick == 1 {
+            launch()
+        } else if tick == 601 {
+            assert_eq!(world.needs(), sim::Needs::Input(SeatId(0)));
+            assert_eq!(world.turn().turn, 2);
+            TickInput {
+                aim: 4096,
+                act: Some(Act::Cast {
+                    slot: 1,
+                    power: 100,
+                }),
+                ..Default::default()
+            }
+        } else if world.turn().phase == TurnPhase::Action
+            && world.needs() == sim::Needs::Input(SeatId(1))
+        {
+            TickInput {
+                act: Some(Act::EndTurn),
+                ..Default::default()
+            }
+        } else {
+            TickInput::default()
+        };
+        out.clear();
+        world.tick(input, &mut out);
+        assert_eq!(
+            launches(&out),
+            match tick {
+                1 | 601 => 1,
+                990 => 2,
+                _ => 0,
+            },
+            "tick {tick}"
+        );
+        if let Some(copy) = &mut back {
+            let mut other = vec![];
+            copy.tick(input, &mut other);
+            assert_eq!(out, other);
+            assert_eq!(world.state_hash(), copy.state_hash(), "tick {tick}");
+        }
+        if tick == 900 {
+            let charges: Vec<_> = world.pending_fuses().collect();
+            assert_eq!(charges.len(), 2);
+            assert_ne!(charges[0].0, charges[1].0);
+            assert_eq!((charges[0].1, charges[1].1), (90, 90));
+            back = Some(Sim::restore(world.tables().clone(), &world.snapshot()).unwrap());
+        }
+    }
+    assert!(world.pending_fuses().next().is_none());
 }
 
 #[test]

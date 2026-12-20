@@ -249,8 +249,19 @@ fn apex_runes_and_meteor_blast_match_artificer_spec() {
     let t = compile(&set).unwrap();
     assert_eq!(
         t.modules.len(),
-        91,
-        "58 original modules, 5 emitters, 20 modifiers, 6 enhancements, 1 trigger and 1 stencil row"
+        96,
+        "91 stable module addresses and five new choices"
+    );
+    assert_eq!(
+        t.modules[91..]
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>(),
+        ["split", "split_ring", "sticky", "when_near", "on_expire"]
+    );
+    assert_eq!(
+        t.modules.iter().filter(|m| sim::workshop_rune(m)).count(),
+        39
     );
     for (i, m) in t.modules[..20].iter().enumerate() {
         assert!(
