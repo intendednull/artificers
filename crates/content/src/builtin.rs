@@ -42,7 +42,7 @@ pub fn files() -> Files {
 ///
 /// Indices 0 and 1 (`drowned_apothecary`, `gallows_bridges`) are frozen so existing golden
 /// replays and UI suites never shift; new arenas are always appended after them.
-pub const LEVELS: [(&str, &[u8]); 11] = [
+pub const LEVELS: [(&str, &[u8]); 15] = [
     (
         "drowned_apothecary",
         include_bytes!("../../../content/levels/drowned_apothecary.png"),
@@ -86,6 +86,22 @@ pub const LEVELS: [(&str, &[u8]); 11] = [
     (
         "belltower_foundry",
         include_bytes!("../../../content/levels/belltower_foundry.png"),
+    ),
+    (
+        "mossfall_vale",
+        include_bytes!("../../../content/levels/mossfall_vale.png"),
+    ),
+    (
+        "helix_laboratory",
+        include_bytes!("../../../content/levels/helix_laboratory.png"),
+    ),
+    (
+        "cinder_rail",
+        include_bytes!("../../../content/levels/cinder_rail.png"),
+    ),
+    (
+        "sunken_orchard",
+        include_bytes!("../../../content/levels/sunken_orchard.png"),
     ),
 ];
 

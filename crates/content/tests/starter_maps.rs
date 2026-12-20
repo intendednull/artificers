@@ -1,13 +1,13 @@
-//! The two Phase 1 starter maps (CD §4.3, §7): generated here, shipped as PNG cartridges in
+//! Authored starter maps (CD §4.3, §7): generated here, shipped as PNG cartridges in
 //! `content/levels/`.
 //!
-//! `cargo nextest run -p content --test starter_maps` regenerates both maps and checks the
+//! `cargo nextest run -p content --test starter_maps` regenerates these maps and checks the
 //! committed files match byte for byte. To change a map, edit its painter below and run with
 //! `BLESS=1` to rewrite the files; `PREVIEW=1` also writes 2× colour previews to
 //! `target/level-previews/`.
 //!
-//! Each map is painted on the left half (x < 256) and mirrored, so duels are mirror-fair; the
-//! spawn `(x, y)` mirrors to `(512 - x, y)` (feet cell, bottom centre; see `content::level`).
+//! Each map is painted on the left half (x < width/2) and mirrored, so duels are mirror-fair; the
+//! spawn `(x, y)` mirrors to `(width - x, y)` (feet cell, bottom centre; see `content::level`).
 
 use std::sync::Arc;
 
@@ -43,25 +43,32 @@ const SLIME: u8 = 19;
 const ARCANE_FLUX: u8 = 20;
 
 struct Canvas {
+    w: i32,
+    h: i32,
     c: Vec<u8>,
 }
 
 impl Canvas {
     fn new() -> Canvas {
+        Self::sized(W, H)
+    }
+    fn sized(w: i32, h: i32) -> Self {
         Canvas {
-            c: vec![AIR; (W * H) as usize],
+            w,
+            h,
+            c: vec![AIR; (w * h) as usize],
         }
     }
 
     fn set(&mut self, x: i32, y: i32, m: u8) {
-        if (0..W).contains(&x) && (0..H).contains(&y) {
-            self.c[(y * W + x) as usize] = m;
+        if (0..self.w).contains(&x) && (0..self.h).contains(&y) {
+            self.c[(y * self.w + x) as usize] = m;
         }
     }
 
     fn get(&self, x: i32, y: i32) -> u8 {
-        if (0..W).contains(&x) && (0..H).contains(&y) {
-            self.c[(y * W + x) as usize]
+        if (0..self.w).contains(&x) && (0..self.h).contains(&y) {
+            self.c[(y * self.w + x) as usize]
         } else {
             AIR
         }
@@ -120,12 +127,12 @@ impl Canvas {
         self.rect(x - 2, y - 4, x + 2, y, GUNPOWDER);
     }
 
-    /// Copies the left half onto the right, mirrored about x = 256.
+    /// Copies the left half onto the right, mirrored about the centre.
     fn mirror(&mut self) {
-        for y in 0..H {
-            for x in 0..W / 2 {
+        for y in 0..self.h {
+            for x in 0..self.w / 2 {
                 let m = self.get(x, y);
-                self.set(W - 1 - x, y, m);
+                self.set(self.w - 1 - x, y, m);
             }
         }
     }
@@ -169,8 +176,8 @@ fn level(
             sudden_death: SuddenDeathDefault::LavaTide,
             spawns,
         },
-        w: W as u16,
-        h: H as u16,
+        w: c.w as u16,
+        h: c.h as u16,
         cells: c.c.into_iter().map(MatId).collect(),
     }
 }
@@ -194,8 +201,8 @@ fn terrain_level(
             sudden_death: SuddenDeathDefault::LavaTide,
             spawns,
         },
-        w: W as u16,
-        h: H as u16,
+        w: c.w as u16,
+        h: c.h as u16,
         cells: c.c.into_iter().map(MatId).collect(),
     }
 }
@@ -1474,7 +1481,9 @@ fn tables_and_palette() -> (Tables, Vec<[u8; 3]>) {
     (tables, level_palette(&set))
 }
 
-fn maps() -> [(&'static str, LevelData); 10] {
+mod biomes;
+
+fn maps() -> [(&'static str, LevelData); 14] {
     [
         ("drowned_apothecary", drowned_apothecary()),
         ("gallows_bridges", gallows_bridges()),
@@ -1486,6 +1495,10 @@ fn maps() -> [(&'static str, LevelData); 10] {
         ("acid_catacombs", acid_catacombs()),
         ("skyforge_aqueducts", skyforge_aqueducts()),
         ("obsidian_spire", obsidian_spire()),
+        ("mossfall_vale", biomes::mossfall_vale()),
+        ("helix_laboratory", biomes::helix_laboratory()),
+        ("cinder_rail", biomes::cinder_rail()),
+        ("sunken_orchard", biomes::sunken_orchard()),
     ]
 }
 
@@ -1542,17 +1555,7 @@ fn maps_are_mirror_fair() {
         assert!(asym < 200, "{id}: {asym} asymmetric cells");
         let n = level.meta.spawns.len();
         assert!((2..=6).contains(&n) && n % 2 == 0, "{id}: {n} spawns");
-        if matches!(
-            id,
-            "powder_mill"
-                | "crystal_conduit"
-                | "alchemists_cistern"
-                | "volcanic_forge"
-                | "frozen_reliquary"
-                | "acid_catacombs"
-                | "skyforge_aqueducts"
-                | "obsidian_spire"
-        ) {
+        if !matches!(id, "drowned_apothecary" | "gallows_bridges") {
             assert_eq!(n, 6, "{id}: expected 6 spawns");
         }
         // Artificers take spawns in order, so each consecutive pair must be a mirror image with
@@ -1560,7 +1563,7 @@ fn maps_are_mirror_fair() {
         for (k, pair) in level.meta.spawns.chunks(2).enumerate() {
             let [[lx, ly], [rx, ry]] = [pair[0], pair[1]];
             assert!(
-                lx < 256 && rx == 512 - lx && ry == ly,
+                lx < level.w / 2 && rx == level.w - lx && ry == ly,
                 "{id}: spawn pair {k} {:?} is not a left/right mirror",
                 pair
             );
@@ -1586,17 +1589,18 @@ fn maps_are_stable_for_ten_seconds() {
         let init = resolve(&start, &blobs, &tables).unwrap();
         let mut sim = Sim::new(tables.clone(), &init).unwrap();
         // A duel puts one artificer on each half, at mirror-image spots.
+        let width = i32::from(level.w);
         let wz = sim.artificers();
         assert_eq!(wz.len(), 2);
         assert!(
-            wz[0].pos.x < W / 2 && wz[1].pos.x > W / 2 && wz[0].pos.y == wz[1].pos.y,
+            wz[0].pos.x < width / 2 && wz[1].pos.x > width / 2 && wz[0].pos.y == wz[1].pos.y,
             "{id}: duel spawns {:?} vs {:?}",
             wz[0].pos,
             wz[1].pos
         );
         assert_eq!(
             wz[0].pos.x + wz[1].pos.x,
-            W,
+            width,
             "{id}: duel spawns not mirrored"
         );
         let count = |sim: &Sim| {
@@ -1681,17 +1685,7 @@ fn maps_are_stable_for_ten_seconds() {
         );
         // Maps-Terrain-1..3 arenas must settle with literally 0 idle cell changes
         // over 600 ticks (no leaking basins, no cascading powders, no accidental reactions).
-        if matches!(
-            id,
-            "powder_mill"
-                | "crystal_conduit"
-                | "alchemists_cistern"
-                | "volcanic_forge"
-                | "frozen_reliquary"
-                | "acid_catacombs"
-                | "skyforge_aqueducts"
-                | "obsidian_spire"
-        ) {
+        if !matches!(id, "drowned_apothecary" | "gallows_bridges") {
             assert_eq!(
                 changed_over_600, 0,
                 "{id}: expected 0 idle cell changes over 600 ticks, got {changed_over_600}"
@@ -1831,17 +1825,8 @@ fn gallows_outer_spires_leave_no_edge_pocket() {
 fn terrain_arenas_meet_playability_and_ct_invariants() {
     let (tables, _) = tables_and_palette();
     let tables = Arc::new(tables);
-    let new_maps = [
-        ("powder_mill", powder_mill()),
-        ("crystal_conduit", crystal_conduit()),
-        ("alchemists_cistern", alchemists_cistern()),
-        ("volcanic_forge", volcanic_forge()),
-        ("frozen_reliquary", frozen_reliquary()),
-        ("acid_catacombs", acid_catacombs()),
-        ("skyforge_aqueducts", skyforge_aqueducts()),
-        ("obsidian_spire", obsidian_spire()),
-    ];
-    for (id, level) in new_maps {
+    for (id, level) in maps().into_iter().skip(2) {
+        let (width, height) = (i32::from(level.w), i32::from(level.h));
         let report = level.validate(&tables);
         assert!(report.ok(), "{id}: {:?}", report.failures);
         assert_eq!(level.meta.spawns.len(), 6, "{id}: must have 6 spawns");
@@ -1851,27 +1836,27 @@ fn terrain_arenas_meet_playability_and_ct_invariants() {
             "{id}: density {density_pct}% outside 25–55%"
         );
 
-        // CT-5: Lava Tide step 1 fills non-Solid cells in rows 272..288; ensure >= 25% of that
+        // CT-5: Lava Tide step 1 fills non-Solid cells in bottom 16 rows; ensure >= 25% of that
         // band is non-Solid so rising Lava Tide is immediately visible on its first step.
-        let non_solid_bottom = (272..H)
-            .flat_map(|y| (0..W).map(move |x| (x, y)))
+        let non_solid_bottom = (height - 16..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
             .filter(|&(x, y)| {
-                let m = level.cells[(y * W + x) as usize];
+                let m = level.cells[(y * width + x) as usize];
                 tables.mat(m).is_some_and(|p| p.phase != sim::Phase::Solid)
             })
             .count();
         assert!(
-            non_solid_bottom >= 2000,
-            "{id}: only {non_solid_bottom} non-Solid cells in Lava Tide step-1 band (y=272..288)"
+            non_solid_bottom >= (width * 4) as usize,
+            "{id}: only {non_solid_bottom} non-Solid cells in Lava Tide step-1 band"
         );
 
         // CT-9: keep volatile/corrosive hazards safely away from all 6 spawn pedestals so no
         // seat gets deleted by Turn-1 spawn-trap RNG.
         for (si, &[sx, sy]) in level.meta.spawns.iter().enumerate() {
             let (sx, sy) = (i32::from(sx), i32::from(sy));
-            for y in (sy - 20).max(0)..=(sy + 14).min(H - 1) {
-                for x in (sx - 16).max(0)..=(sx + 16).min(W - 1) {
-                    let m = level.cells[(y * W + x) as usize].0;
+            for y in (sy - 20).max(0)..=(sy + 14).min(height - 1) {
+                for x in (sx - 16).max(0)..=(sx + 16).min(width - 1) {
+                    let m = level.cells[(y * width + x) as usize].0;
                     assert!(
                         !matches!(m, GUNPOWDER | ACID | OIL | BRIMSTONE | LAVA | EMBER),
                         "{id}: volatile/hazard mat {m} at ({x}, {y}) too close to spawn {si} ({sx}, {sy})"

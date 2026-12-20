@@ -462,7 +462,7 @@ fn level_rules_map_to_canvas_error_ids() {
 fn shipped_levels_decode_and_validate() {
     let t = tables();
     let levels = builtin::levels().unwrap();
-    assert_eq!(levels.len(), 11);
+    assert_eq!(levels.len(), 15);
     // Indices 0 and 1 must stay frozen so golden replays and UI suites never shift.
     assert_eq!(levels[0].0, "drowned_apothecary");
     assert_eq!(levels[1].0, "gallows_bridges");
@@ -475,10 +475,16 @@ fn shipped_levels_decode_and_validate() {
     assert_eq!(levels[8].0, "skyforge_aqueducts");
     assert_eq!(levels[9].0, "obsidian_spire");
     assert_eq!(levels[10].0, "belltower_foundry");
+    assert_eq!(levels[11].0, "mossfall_vale");
+    assert_eq!(levels[12].0, "helix_laboratory");
+    assert_eq!(levels[13].0, "cinder_rail");
+    assert_eq!(levels[14].0, "sunken_orchard");
 
     let palette = crate::level_palette(&crate::load(&builtin::files()).unwrap());
     for (idx, (id, l)) in levels.iter().enumerate() {
-        let expected_size = if *id == "belltower_foundry" {
+        let expected_size = if *id == "sunken_orchard" {
+            crate::MAP_SIZE_LARGE
+        } else if matches!(*id, "belltower_foundry" | "cinder_rail") {
             crate::MAP_SIZE_MEDIUM
         } else {
             crate::MAP_SIZE_SMALL
