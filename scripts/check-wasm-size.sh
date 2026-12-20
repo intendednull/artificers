@@ -19,7 +19,11 @@ set -euo pipefail
 #                decode budget, Wardrobe atelier/inks, cast guides, perf inspector; raised by the PM ahead
 #                of guest saves (astra-backup) and astra-pairs; ~267 KB headroom. Size-1 (ui_picking
 #                removal ~289 KB, opt-level z vs s) remains the way to win it back.
-BUDGET_BYTES=${WASM_BR_BUDGET_BYTES:-5500000}
+#   5,600,000 B  2026-12-20: 5,232,455 B -> 5,491,596 B for deployed SIM 27 -> 5,497,061 B
+#                for the SIM 28 local release check (2,939 B left). Includes the emitter workshop,
+#                custom stamps, shared gas/liquid art, tuning controls, lessons and book conversion.
+#                Allow for the final line flashes, sticky charges, sensors and Split controls.
+BUDGET_BYTES=${WASM_BR_BUDGET_BYTES:-5600000}
 
 if [[ $# -ne 1 || ! -f $1 ]]; then
   echo "usage: $0 <path-to-release.wasm>" >&2
