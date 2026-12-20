@@ -21,8 +21,9 @@
 //   scripts/ui-walk.mjs --relay                          tests/ui/relay/ suites against the real relay
 //   scripts/ui-walk.mjs --shared-lab [--long]             three local guests, shared Practice, match and return
 //   scripts/ui-walk.mjs --shared-lab --mobile --size 800x360 --safe-area 0,44,16,44  touch guest and two desktops
-//   scripts/ui-walk.mjs --e2e [--shots DIR] [--full]     two browser contexts play a relay match
-//   scripts/ui-walk.mjs --p2p [--shots DIR]              two browser contexts play a serverless P2P match
+//   scripts/ui-walk.mjs --e2e [--shots DIR] [--full] [--live]  two browser contexts play a relay match
+//   scripts/ui-walk.mjs --p2p [--live] [--shots DIR]     two browser contexts play a serverless P2P match
+//                                                        (--live: a Live Trial with a host-owned bot)
 //
 // --relay / --e2e start scripts/relay-local.sh (two relays + the fly-replay dev proxy on :18080,
 // serving dist/) unless one already answers on :18080, and load the page from the proxy so the
@@ -54,7 +55,7 @@ const files = [];
 for (let i = 0; i < argv.length; i++) {
   if (argv[i].startsWith('--')) {
     const k = argv[i].slice(2);
-    const flag = ['hub', 'welcome', 'shared-lab', 'long'].includes(k);
+    const flag = ['hub', 'welcome', 'shared-lab', 'long', 'live'].includes(k);
     const v = !flag && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : '1';
     opt[k] = v;
   } else files.push(argv[i]);
@@ -280,7 +281,7 @@ if (e2e) {
   const { runE2e } = await import('./relay-e2e.mjs');
   let code = 1;
   try {
-    code = await runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H });
+    code = await runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live: !!opt.live });
   } finally {
     ws.close();
     proc.kill();
@@ -309,7 +310,7 @@ if (p2p) {
   const { runP2pE2e } = await import('./p2p-e2e.mjs');
   let code = 1;
   try {
-    code = await runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H });
+    code = await runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live: !!opt.live });
   } finally {
     ws.close();
     proc.kill();

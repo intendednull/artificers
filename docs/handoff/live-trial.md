@@ -1,0 +1,64 @@
+# Live Trial: playable real-time matches (Live-3, Live-4 and Lives in Live)
+
+Author: Claude Opus 5.5 (Live Trial builder), 2026-12-20. Branch `feat/live-trial`.
+Contract: [live-and-wego-spec.md §2](live-and-wego-spec.md), [lives-spec.md §2](lives-spec.md).
+Built on Live-1 ([live1-lab1.md](live1-lab1.md)) and Live-2 ([live2-lab2.md](live2-lab2.md)).
+
+The operator asked on 2026-12-20 for "a game mode where there are no turns, and everyone plays in real
+time, and the turn cooldowns are just seconds." This unit makes Live Trial playable from the lobby to the
+post-match screen.
+
+## What a player sees
+
+- **Lobby.** `select.lobby.play_style` offers Turn-Based or Live Trial. Live Trial hides the turn, retreat
+  and Sudden Death round rows, because they mean nothing in real time. It keeps the Sudden Death switch,
+  which starts at 90 / 120 / 150 s on S / M / L maps. In Live Trial, Add Bot cycles Easy and Tactical: there
+  is no hot seat, and LLM seats are refused (spec §2.4).
+- **Match.** Everyone moves, aims and casts at once.
+  - A click casts at once. Power follows the cursor's distance from the Artificer: 20 % at the feet,
+    100 % at 180 px (spec §2.2).
+  - The touch slingshot works unchanged, with power from the pull.
+  - The dock shows each spell's remaining cooldown in whole seconds ("4s"). A spell is dimmed during the
+    0.6 s global recovery.
+  - The turn banner reads Live Trial, Shielded, Respawning in Ns, or Eliminated · Watching.
+  - The timer counts down to Sudden Death (m:ss, then "SD").
+  - The round counter shows your lives, and `hud.artificer.<idx>.lives` shows pips for every Artificer.
+- **Lives (sim).** Each Artificer has 4 lives. A knockout with a life left puts it down for 2 s (120
+  ticks). It is then placed at the fallback spot farthest from enemies with full HP and hover. A 2 s shield
+  ignores damage and any cast ends it. A down Artificer is still in play for the win check, and the last
+  team standing wins.
+
+## Design decisions and departures
+
+| Item | Decision | Status |
+| :--- | :--- | :--- |
+| Respawn placement | Automatic fallback after 2 s. Pick-anywhere needs `Act::Respawn { x, y }`, which is a contract change | Operator asked via the advisor; Astra supports it |
+| Cooldowns through a knockout | Keep counting; dying never recharges a spell | Default, flagged to the advisor |
+| Lives count | Fixed at `LIVE_TRIAL_LIVES = 4` in `LiveState`; no `MatchConfig.lives` yet | Lobby Lives control later |
+| Cooldown seconds | Today's live table (`live_slot_cd`). The shared points→seconds curve (`sim::cooldown`, commit `83785495`) waits for operator approval and switches together with the turn side | Pending |
+| Spawn shield | HP and stains are restored after the tick, and that tick's `Damage` events for the shielded Artificer are dropped. Knockback still applies, and leaving the grid still rings out | |
+| P2P host input delay (spec §2.1) | Not built: a P2P host's own inputs reach its sequencer without delay | Backlog |
+| LLM seats | Refused in Live rooms, as the spec says | |
+
+## Architecture
+
+- `crates/sim/src/sim/lives.rs`: lives, down timer, placement and shield.
+  - The state lives in `LiveActor` (`lives`, `down`), so Turn-Based and open Sandbox hashes are unchanged.
+  - `Sim::live_life(id)` and `Sim::live_sudden_death_in()` serve the HUD and bots.
+  - `restore` validates the new fields.
+- `crates/client/src/play/live.rs`: the live client driver. It reuses the room session `Net` already owns,
+  and the room's `RoomCore` already starts Live rooms (Live-2).
+  - Per frame it samples the local human seat and the bot seats it owns at 60 Hz as `LiveInput`, and runs
+    only logged bundles through the adaptive jitter buffer (`recommended_live_step(3)`).
+  - It catches up in 12 ms slices past a 12-tick backlog.
+  - "Catching up" means more than 10 s behind (spec §2.1). A jitter buffer always holds a few ticks.
+  - The HUD projects the local seat as the active one (`workshop::local_turn`), as the Lab does.
+- `crates/agent/src/live.rs`: `LiveBot`, the reactive bot (spec §2.4).
+  - Each decision runs at most 48 `Sim::preview_shot` calls on the world as it is, with no sim clone:
+    heaviest ready spell first, six elevations and four powers.
+  - Easy decides 3 times a second and takes only clean shots. Tactical decides 6 times a second and also
+    takes near misses within 3× tolerance.
+  - It holds mid range, hovers over walls and away from hot ground. Out of position, it closes in and
+    alternates direction to climb out of pockets.
+- `crates/harness/src/live.rs` and `artificers-cli live`: headless Live Trials of reactive bots, with
+  invariants checked every tick and a hash trail every 120 ticks.

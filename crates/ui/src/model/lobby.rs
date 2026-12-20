@@ -166,7 +166,12 @@ const BOTS: [BotKind; 3] = [BotKind::Easy, BotKind::Tactical, BotKind::LlmHarnes
 
 /// What `btn.lobby.add_bot` adds next. A local room (Loopback: no external client can take an
 /// LLM harness slot) cycles a hot-seat player (`LobbyOp::AddLocalSeat`) → Easy → Tactical.
-fn add_seat_op(local: bool, cycle: u8) -> LobbyOp {
+/// Live Trial has no hot seat (everyone plays at once on one keyboard) and no LLM seats, so it
+/// cycles Easy → Tactical.
+fn add_seat_op(local: bool, live: bool, cycle: u8) -> LobbyOp {
+    if live {
+        return LobbyOp::AddBot(BOTS[usize::from(cycle) % 2]);
+    }
     let i = usize::from(cycle) % BOTS.len();
     match (local, BOTS[i]) {
         (true, BotKind::Easy) => LobbyOp::AddLocalSeat,
@@ -1064,7 +1069,8 @@ impl UiModel {
             },
             "btn.lobby.add_bot" => {
                 let local = r.kind == RoomKind::Local;
-                let op = add_seat_op(local, r.bot_cycle);
+                let live = r.lobby.config.mode == sim::MatchMode::Live;
+                let op = add_seat_op(local, live, r.bot_cycle);
                 if let Some(r) = &mut self.room {
                     r.bot_cycle = r.bot_cycle.wrapping_add(1);
                 }
@@ -1239,7 +1245,11 @@ impl UiModel {
             );
         }
         if admin {
-            let label = match add_seat_op(r.kind == RoomKind::Local, r.bot_cycle) {
+            let label = match add_seat_op(
+                r.kind == RoomKind::Local,
+                r.lobby.config.mode == sim::MatchMode::Live,
+                r.bot_cycle,
+            ) {
                 LobbyOp::AddBot(BotKind::LlmHarness) if agent::league_bots_enabled() => {
                     "Add Harness"
                 }

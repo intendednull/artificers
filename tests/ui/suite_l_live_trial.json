@@ -1,0 +1,239 @@
+{
+ "name": "Suite L — Live Trial lobby choice and real-time HUD (scripted sim)",
+ "description": "live-and-wego-spec.md §2 on the scripted sim: Play Style selects Live Trial, Add Bot fills six seats with no hot seat, and the HUD shows lives, the Sudden Death clock and no turns. The real sim, bots and live sequencer are covered by tests/ui/real/suite_f_live_trial.json and the harness.",
+ "steps": [
+  {
+   "note": "Quick Duel, then switch the room to Live Trial and fill six seats with bots."
+  },
+  {
+   "do": "key",
+   "key": "Enter"
+  },
+  {
+   "do": "key",
+   "key": "Enter"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "expect": {
+    "screen": "screen.lobby_room",
+    "node": "select.lobby.play_style",
+    "value": "Turn-Based"
+   }
+  },
+  {
+   "do": "select",
+   "id": "select.lobby.play_style",
+   "option": "Live Trial"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "expect": {
+    "node": "select.lobby.play_style",
+    "value": "Live Trial"
+   }
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.toggle_rules"
+  },
+  {
+   "expect": {
+    "absent": [
+     "select.lobby.turn_timer",
+     "select.lobby.retreat_timer",
+     "select.lobby.sd_round"
+    ],
+    "nodes": [
+     "select.lobby.sudden_death"
+    ]
+   }
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.toggle_rules"
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.add_bot"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.add_bot"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.add_bot"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.add_bot"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "expect": {
+    "node": "btn.lobby.team.5",
+    "label_contains": "Bot"
+   }
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.toggle_ready"
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.start_match"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "expect": {
+    "screen": "screen.match_hud",
+    "modals": []
+   }
+  },
+  {
+   "note": "No turns: Live Trial banner, lives instead of rounds, a Sudden Death clock, every seat's pips."
+  },
+  {
+   "expect": {
+    "node": "hud.banner.turn",
+    "value": "Live Trial"
+   }
+  },
+  {
+   "expect": {
+    "node": "hud.round.counter",
+    "value": "4 lives"
+   }
+  },
+  {
+   "expect": {
+    "node": "hud.timer.turn",
+    "value": "1:30"
+   }
+  },
+  {
+   "expect": {
+    "node": "hud.artificer.0.lives",
+    "value": "◆◆◆◆"
+   }
+  },
+  {
+   "expect": {
+    "node": "hud.artificer.1.lives",
+    "value": "◆◆◆◆"
+   }
+  },
+  {
+   "expect": {
+    "node": "hud.artificer.2.lives",
+    "value": "◆◆◆◆"
+   }
+  },
+  {
+   "expect": {
+    "node": "hud.artificer.3.lives",
+    "value": "◆◆◆◆"
+   }
+  },
+  {
+   "expect": {
+    "node": "hud.artificer.4.lives",
+    "value": "◆◆◆◆"
+   }
+  },
+  {
+   "expect": {
+    "node": "hud.artificer.5.lives",
+    "value": "◆◆◆◆"
+   }
+  },
+  {
+   "do": "tick",
+   "ms": 2000
+  },
+  {
+   "expect": {
+    "node": "hud.timer.turn",
+    "value": "1:28"
+   }
+  },
+  {
+   "expect": {
+    "enabled": true,
+    "nodes": [
+     "btn.hud.spell.0",
+     "btn.hud.utility"
+    ]
+   }
+  },
+  {
+   "do": "click",
+   "id": "btn.hud.pause"
+  },
+  {
+   "expect": {
+    "modals": [
+     "modal.pause"
+    ]
+   }
+  },
+  {
+   "do": "click",
+   "id": "btn.pause.forfeit"
+  },
+  {
+   "do": "click",
+   "id": "btn.forfeit.confirm"
+  },
+  {
+   "wait": {
+    "until": {
+     "modals": [
+      "modal.post_match"
+     ]
+    },
+    "timeout_ms": 5000
+   }
+  },
+  {
+   "expect": {
+    "nodes": [
+     "readout.post.winner",
+     "btn.post.main_menu"
+    ]
+   }
+  }
+ ]
+}

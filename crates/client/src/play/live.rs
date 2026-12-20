@@ -19,6 +19,8 @@ const MAX_SAMPLES: u32 = 4;
 const TARGET_BUFFER: u32 = 3;
 /// Beyond this backlog the client catches up in time slices instead of pacing.
 const CATCHUP_BACKLOG: u32 = 12;
+/// More than 10 s behind the sequencer shows "catching up" and holds local input (§2.1).
+pub(crate) const CATCHING_UP_TICKS: u32 = 10 * sim::TICKS_PER_SECOND;
 
 /// Reactive bots for the bot seats `local` drives, in a Live Trial only.
 pub(super) fn bots_for(init: &MatchInit, l: &LobbyState, local: &[SeatId]) -> Vec<Option<LiveBot>> {
@@ -166,8 +168,13 @@ impl Net {
         let Some(local) = self.m.as_ref().map(|m| m.local.clone()) else {
             return;
         };
+        // One keyboard drives one Artificer. Any other local human seat stands idle.
+        let me = self.local_human_seat();
         for seat in local {
             if self.human_seat(seat) {
+                if Some(seat) != me {
+                    continue;
+                }
                 let act = self.human_act(human);
                 for k in 0..samples {
                     let frame = TickInput {

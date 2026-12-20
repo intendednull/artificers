@@ -807,6 +807,9 @@ impl ScriptedSim {
         if let Some(len) = phase_len(p) {
             self.facts.ticks_left = Some(len.saturating_sub(self.in_phase));
         }
+        if let Some(l) = &mut self.facts.live {
+            l.sudden_death_in = l.sudden_death_in.map(|t| t.saturating_sub(1));
+        }
         let local_turn = self.facts.active_seat == self.local;
         match p {
             TurnPhase::Action if !local_turn && self.in_phase >= 30 => self.cast(0),
@@ -901,6 +904,24 @@ impl SimService for ScriptedSim {
                 .collect(),
             ..HudFacts::default()
         };
+        if lobby.config.mode == sim::MatchMode::Live {
+            // Live Trial: everyone acts at once, so the local seat is the active one. Lives and
+            // the Sudden Death clock replace turns.
+            let me = local.unwrap_or(SeatId(0));
+            self.facts.active_seat = Some(me);
+            self.facts.active_artificer = Some(ArtificerId(me.0));
+            for w in &mut self.facts.artificers {
+                w.lives = Some(sim::LIVE_TRIAL_LIVES);
+                w.is_active = w.seat == Some(me);
+            }
+            self.facts.live = Some(crate::HudLive {
+                lives: sim::LIVE_TRIAL_LIVES,
+                sudden_death_in: Some(90 * sim::TICKS_PER_SECOND),
+                ..crate::HudLive::default()
+            });
+            self.enter(TurnPhase::Sandbox);
+            return;
+        }
         self.enter(TurnPhase::TurnIntro);
     }
 

@@ -66,8 +66,9 @@ function diag(s) {
   return parts.join(' ');
 }
 
-export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H }) {
-  const full = process.argv.includes('--full');
+export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live = false }) {
+  // Live Trial (--live): no turns, a host-owned bot, one mid-match socket drop, natural end.
+  const full = live || process.argv.includes('--full');
   const overallSecs = Number(process.env.E2E_TIMEOUT_S ?? (full ? 600 : 240));
   const awayMs = Number(process.env.E2E_AWAY_MS ?? 60_000);
   const peerGraceMs = Number(process.env.E2E_PEER_GRACE_MS ?? 20_000);
@@ -242,6 +243,12 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     if (storedOk !== 'ok') throw new Error(`guest: localStorage seat token check failed: ${storedOk}`);
     log('guest: relay seat token persisted in localStorage (artificers.seat.v1)');
 
+    if (live) {
+      await host.act({ Select: { id: 'select.lobby.play_style', option: 'Live Trial' } });
+      await until(guest, 'synced play style', 10, (s) => val(s, 'select.lobby.play_style') === 'Live Trial');
+      await host.click('btn.lobby.add_bot');
+      await until(guest, 'bot seat', 10, (s) => !!s.nodes['btn.lobby.team.2']);
+    }
     // Ready up and start.
     await guest.click('btn.lobby.toggle_ready');
     await until(host, "the guest's ready", 20, (s) => s.nodes['badge.lobby.ready.1']?.selected);
@@ -265,9 +272,10 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     //  4. Match finishes with identical outcome and final confirmed turn hash on both pages.
     let dropped = false;
     let reconnected = false;
-    let awayDone = false;
+    // The away-grace and context-loss stages are keyed on turns; Live Trial covers the drop.
+    let awayDone = live;
     let guestPlayedAfterAway = false;
-    let ctxReloaded = false;
+    let ctxReloaded = live;
     let ctxReloadTurn = 0;
     let forfeited = false;
     let shotMid = false;
@@ -298,7 +306,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
             `match finished for ${[...over].join(', ')} but ${p.name} did not reach post-match within ${(peerGraceMs / 1000).toFixed(0)}s (${diag(s)}, transport=${st.transport ?? '?'}, running=${st.running})`,
           );
         }
-        if (p === guest && !dropped && st.turn >= 2) {
+        if (p === guest && !dropped && (live ? st.tick >= 600 : st.turn >= 2)) {
           const n = await p.eval('(() => { const s = window.__sockets.filter((w) => w.readyState === 1); s.forEach((w) => w.close()); return s.length; })()');
           dropped = true;
           log(`guest: closed ${n} open socket(s) at turn ${st.turn}, tick ${st.tick}`);
@@ -456,7 +464,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
           ctxReloaded = true;
           await guest.shot('04b-relay-reloaded-guest');
         }
-        if (p === host && !shotMid && st.turn >= 3) {
+        if (p === host && !shotMid && (live ? st.tick >= 900 : st.turn >= 3)) {
           shotMid = true;
           await host.shot('04-relay-match-host');
         }
@@ -480,10 +488,13 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     }
     log('both pages cleared localStorage seat token on match end');
     const [hEnd, gEnd] = [await host.game('state'), await guest.game('state')];
-    const sum = (s) => JSON.stringify({ outcome: s.outcome, hash: s.hash, hashes: s.hashes, tick: s.tick, reconnects: s.reconnects });
+    const sum = (s) =>
+      JSON.stringify({ outcome: s.outcome, hash: s.hash, hashes: s.hashes, live_hash: s.live_hash, live_hashes: s.live_hashes, lives: s.lives, tick: s.tick, reconnects: s.reconnects });
     log(`host  ${sum(hEnd)}`);
     log(`guest ${sum(gEnd)}`);
-    const same = JSON.stringify(hEnd.outcome) === JSON.stringify(gEnd.outcome) && hEnd.hash === gEnd.hash && hEnd.hashes === gEnd.hashes;
+    const same = live
+      ? hEnd.live && gEnd.live && JSON.stringify(hEnd.outcome) === JSON.stringify(gEnd.outcome) && !!hEnd.live_hash && hEnd.live_hash === gEnd.live_hash && hEnd.live_hashes === gEnd.live_hashes
+      : JSON.stringify(hEnd.outcome) === JSON.stringify(gEnd.outcome) && hEnd.hash === gEnd.hash && hEnd.hashes === gEnd.hashes;
     // Intentional socket drops & WEBGL_lose_context emit browser-native WS / WebGL loss warnings.
     const errors = consoleErrors.filter((e) => !/WebSocket|websocket|CONTEXT_LOST_WEBGL|webglcontextlost|Context lost|wgpu/i.test(e));
     console.log(`e2e: ${same ? 'PASS' : 'FAIL'}: same outcome and final confirmed turn hash after WS drop + 60s away + context-lost reload; console errors ${errors.length}`);

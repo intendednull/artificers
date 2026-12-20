@@ -837,7 +837,6 @@ fn real_sim_live_trial_reactive_bots_play_a_whole_match_over_the_sequencer() {
         assert!(ls.is_live());
     }
 
-    let (mut respawns, mut casts) = (0u32, 0u32);
     let mut ended = false;
     // Six minutes of wall clock at most, two ticks per 33 ms step.
     for _ in 0..(6 * 60 * 30) {
@@ -849,18 +848,6 @@ fn real_sim_live_trial_reactive_bots_play_a_whole_match_over_the_sequencer() {
                 ls.push_live_input(SeatId(i as u8), input);
             }
             ls.flush_live_inputs();
-            let mut ev = Vec::new();
-            ls.advance(u32::MAX, &mut ev);
-            if i == 0 {
-                respawns += ev
-                    .iter()
-                    .filter(|e| matches!(e, sim::SimEvent::Respawned { .. }))
-                    .count() as u32;
-                casts += ev
-                    .iter()
-                    .filter(|e| matches!(e, sim::SimEvent::Cast { .. }))
-                    .count() as u32;
-            }
             p.advance_and_flush(&mut msgs);
         }
         for (from, m) in msgs {
@@ -883,11 +870,22 @@ fn real_sim_live_trial_reactive_bots_play_a_whole_match_over_the_sequencer() {
 
     assert!(room.desyncs().is_empty(), "no desync in a whole Live Trial");
     assert!(ended, "the match ends with an outcome");
-    assert!(casts > 20, "bots cast throughout: {casts}");
+    // Lives were spent and respawns happened: every losing Artificer used all four lives.
+    let sim0 = peers[0].ls.as_ref().unwrap().sim();
+    let lives: Vec<u8> = sim0
+        .artificers()
+        .iter()
+        .map(|w| sim0.live_life(w.id).unwrap().lives)
+        .collect();
+    let lost: u32 = lives
+        .iter()
+        .map(|&l| u32::from(sim::LIVE_TRIAL_LIVES - l))
+        .sum();
     assert!(
-        respawns >= 1,
-        "lives and respawns were exercised: {respawns}"
+        lost >= (SEATS as u32 - 1) * u32::from(sim::LIVE_TRIAL_LIVES),
+        "lives left {lives:?}"
     );
+    assert_eq!(lives.iter().filter(|&&l| l > 0).count(), 1, "one survivor");
     let trail0 = peers[0].ls.as_ref().unwrap().live_hash_trail().to_vec();
     assert!(trail0.len() >= 10, "hash checkpoints: {}", trail0.len());
     let h0 = peers[0].ls.as_mut().unwrap().sim_mut().state_hash();

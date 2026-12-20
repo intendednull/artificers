@@ -37,7 +37,7 @@ function diag(s) {
   return parts.join(' ');
 }
 
-export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H }) {
+export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live = false }) {
   const overallSecs = Number(process.env.P2P_E2E_TIMEOUT_S ?? process.env.E2E_TIMEOUT_S ?? 480);
   const peerGraceMs = Number(process.env.E2E_PEER_GRACE_MS ?? 20_000);
   const t0 = Date.now();
@@ -304,9 +304,18 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
   // default (U2), so both sides open it to reach and read the timer selects.
   await host.click('btn.lobby.toggle_rules');
   await guest.click('btn.lobby.toggle_rules');
-  await host.act({ Select: { id: 'select.lobby.retreat_timer', option: '2s' } });
-  await host.act({ Select: { id: 'select.lobby.sd_round', option: 'Round 6' } });
-  await until(guest, 'synced lobby config', 10, (s) => val(s, 'select.lobby.sd_round') === 'Round 6');
+  if (live) {
+    // Live Trial (live-and-wego-spec.md §2): no turns. A host-owned reactive bot keeps the
+    // match moving while both humans stand idle, so it ends naturally.
+    await host.act({ Select: { id: 'select.lobby.play_style', option: 'Live Trial' } });
+    await until(guest, 'synced play style', 10, (s) => val(s, 'select.lobby.play_style') === 'Live Trial');
+    await host.click('btn.lobby.add_bot');
+    await until(guest, 'bot seat', 10, (s) => !!s.nodes['btn.lobby.team.2']);
+  } else {
+    await host.act({ Select: { id: 'select.lobby.retreat_timer', option: '2s' } });
+    await host.act({ Select: { id: 'select.lobby.sd_round', option: 'Round 6' } });
+    await until(guest, 'synced lobby config', 10, (s) => val(s, 'select.lobby.sd_round') === 'Round 6');
+  }
   await guest.click('btn.lobby.toggle_ready');
   await until(host, 'guest ready', 20, (s) => s.nodes['badge.lobby.ready.1']?.selected);
   await host.click('btn.lobby.toggle_ready');
@@ -352,7 +361,7 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
           `P2P match finished for ${[...over].join(', ')} but ${p.name} did not reach post-match within ${(peerGraceMs / 1000).toFixed(0)}s (${diag(s)}, transport=${st.transport ?? '?'}, running=${st.running})`,
         );
       }
-      if (!shotMid && p === host && st.turn >= 2) {
+      if (!shotMid && p === host && (live ? st.tick >= 600 : st.turn >= 2)) {
         shotMid = true;
         const ht = val(s, 'hud.net.transport') ?? '';
         if (!/P2P/.test(ht)) throw new Error(`host: HUD transport ${JSON.stringify(ht)}`);
@@ -364,11 +373,21 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
   }
 
   const [hEnd, gEnd] = [await host.game('state'), await guest.game('state')];
-  const sum = (s) => JSON.stringify({ outcome: s.outcome, hash: s.hash, hashes: s.hashes, tick: s.tick, transport: s.transport });
+  const sum = (s) =>
+    JSON.stringify({ outcome: s.outcome, hash: s.hash, hashes: s.hashes, live_hash: s.live_hash, live_hashes: s.live_hashes, lives: s.lives, tick: s.tick, transport: s.transport });
   log(`host  ${sum(hEnd)}`);
   log(`guest ${sum(gEnd)}`);
-  const matchOk =
-    !!hEnd.outcome &&
+  const matchOk = live
+    ? !!hEnd.outcome &&
+      hEnd.live && gEnd.live &&
+      JSON.stringify(hEnd.outcome) === JSON.stringify(gEnd.outcome) &&
+      !!hEnd.live_hash &&
+      hEnd.live_hash === gEnd.live_hash &&
+      hEnd.live_hashes === gEnd.live_hashes &&
+      hEnd.live_hashes > 0 &&
+      hEnd.transport === 'P2p' &&
+      gEnd.transport === 'P2p'
+    : !!hEnd.outcome &&
     JSON.stringify(hEnd.outcome) === JSON.stringify(gEnd.outcome) &&
     !!hEnd.hash &&
     hEnd.hash === gEnd.hash &&

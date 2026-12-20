@@ -1972,6 +1972,13 @@ impl Net {
         if self.sandbox.is_some() {
             return false;
         }
+        if self.is_live_match() {
+            // A jitter buffer always holds a few ticks. Only a long backlog counts (§2.1).
+            return self
+                .session
+                .lockstep()
+                .is_some_and(|ls| ls.live_buffered_ticks() > live::CATCHING_UP_TICKS);
+        }
         self.session
             .lockstep()
             .is_some_and(|ls| !ls.caught_up() && !ls.is_speculating())
@@ -2729,7 +2736,10 @@ impl Net {
             "your_seats": if self.sandbox.is_some() {
                 Some(self.local_human_seat().into_iter().map(|s|s.0).collect::<Vec<_>>())
             } else { m.map(|m| m.local.iter().map(|s| s.0).collect::<Vec<_>>()) },
-            "outcome": self.session.lockstep().and_then(|ls|ls.outcome()).map(|o| match o {
+            "outcome": self.session.lockstep().and_then(|ls|ls.outcome()).or(match sim.needs() {
+                Needs::Finished(o) => Some(o),
+                _ => None,
+            }).map(|o| match o {
                 Outcome::Win(team) => json!({"win": team.0}),
                 Outcome::Draw => json!("draw"),
             }),
@@ -2746,6 +2756,11 @@ impl Net {
             "transport": format!("{:?}", self.session.badge()),
             "reconnects": self.reconnects,
             "catching_up": self.catching_up(),
+            // Live Trial agreement (two-tab e2e): the last 120-tick live hash and its count.
+            "live": self.is_live_match(),
+            "live_hash": self.session.lockstep().and_then(|l| l.live_hash_trail().last()).map(|h| format!("{}:{:016x}", h.tick, h.hash)),
+            "live_hashes": self.session.lockstep().map_or(0, |l| l.live_hash_trail().len()),
+            "lives": sim.artificers().iter().map(|w| sim.live_life(w.id).map_or(0, |l| l.lives)).collect::<Vec<_>>(),
         })
     }
 }
