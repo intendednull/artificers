@@ -4,9 +4,12 @@ Living document (AGENTS rule 13). QA briefings point playtesters here so known i
 re-reported, and so recently fixed items are re-verified by a *different* seat or archetype than the
 one that found them. (The "firewalled naive first-timer" archetype is deliberately **not** given this
 file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units update it.
-QA5 baseline from 2026-12-12. Refreshed 2026-12-19 (`SIM_VERSION = 22`, `PROTO_VERSION = 6`, 58 runes, 5 starter books incl. `Zephyr`).
+QA5 baseline from 2026-12-12. Refreshed 2026-12-20 (`SIM_VERSION = 29`, `PROTO_VERSION = 6`, 34 workshop cards, 5 starter books incl. `Zephyr`).
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **Practice targets.** The Brush comparison used to erase empty air and the When Near lesson landed just outside detection range. Check that each Dig emitter cuts the practice slab, a superseded Dig does not add a wall, and the trap visibly releases water after arming beside the stationary dummy.
+- **Long effects in practice.** A Gravity Well without a linked trigger could freeze when the six-second preview limit arrived. Try a Gravity Well and a Volcano with two Duration purchases, then a Gas with the same investment. Fields should finish their 15 seconds, the Gas should sustain its source and all three previews should eventually go to sleep.
+- **Split in a narrow desktop workshop.** At 1280×720 the shape picker wrapped behind the category tabs. The rune walk now requires the shape picker and adjustment buttons to share a row, including Clear and Paint Icon on desktop. Recheck a custom-painted first slot with the long Signet Ring caption.
 - **SIM 29 split beams.** Compare four rays in a Fan and Ring. The Ring must fire one ray along the aim. Verify the ray count on both sides of a timed link. On Bounce with Split at the end of the rail uses remaining bounces, independently of Split on launch.
 - **Waiting charges.** Plant Sticky with two Duration purchases and a Long Fuse. Check for an 11.5-second countdown, including after a turn change. Remove a supporting tile, move the host or reuse a departed player’s seat. A detached charge must keep its clock.
 - **When Near.** Draw a bend in a tripwire. Both arms must detect players. Pour a new stream next to an old lake. Only the new spill can trip that sensor. Under pressure, the marker indicates a sampled location and its radius. It cannot outline every individual liquid or gas pixel.

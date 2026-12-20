@@ -3,7 +3,7 @@
 Living document (AGENTS rule 13). Each QA cycle widens it: move rows from **uncovered** to
 **covered**, and record which playtest findings became permanent automated regression tests.
 The PM and QA contributors update this table as they add coverage. The Lab runs
-with SIM_VERSION 22 and PROTO_VERSION 6, 58 runes, and 5 starter spellbooks (Geoclast, Ignis,
+with SIM_VERSION 29 and PROTO_VERSION 6, 34 workshop cards and 5 starter spellbooks (Geoclast, Ignis,
 Vial, Volta, Zephyr).
 
 ## 1. Automated suites (run in `scripts/ci.sh` or the walker)
@@ -12,7 +12,7 @@ Vial, Volta, Zephyr).
 | :--- | :--- | :--- |
 | Private feedback | `--feedback`, `relay::feedback`, `scripts/test-feedback-inbox.py` | Real taps and F8, discard, private text, optional details, failed send and receipt. Reader fixtures test HTML escaping, pagination and file permissions. |
 | Gold threads | `gold_threads_keep_an_open_sky_and_connect_to_the_moving_portal`, 8-frame station tests and both Lab walks | The two fungal patches and their lit joints stay outside the central opening. The moving portal always covers the end of the bronze pipe. |
-| Casting bar and Spellcraft | `narrow_names_keep_the_part_that_distinguishes_two_spells`, `focus_meter_tracks_actual_charge_and_bindings`, `walking_into_spellcraft_or_selecting_a_spell_requires_a_fresh_hover`, all 54 card metrics, C/F/G/H/K/Z | Distinct short spell names, charge and hover, untouched pointer after station entry, correct book glyphs and local icons, recipe order and safe-area targets |
+| Casting bar and Spellcraft | `narrow_names_keep_the_part_that_distinguishes_two_spells`, `focus_meter_tracks_actual_charge_and_bindings`, `walking_into_spellcraft_or_selecting_a_spell_requires_a_fresh_hover`, all 34 card metrics, C/F/G/H/K/Z | Distinct short spell names, charge and hover, untouched pointer after station entry, correct book glyphs and local icons, recipe order and safe-area targets |
 | Workshop artwork | `atlas_indices_and_interior_slices_are_stable`, `bench_is_opaque_and_highlights_stay_in_the_two_open_corners` | Center seams remain flat on stretched controls. The two illustrated corners remain outside the recipe and library. |
 | Minimum landscape window | G and the real library walk with 800×360 and 44/16/44 insets | Touch-scroll to a clipped seat without changing the roster. Verify 46 px short cards, four full rows, and the 52 px regular layout against the font metrics. |
 | Sleeping Sluice | `hub::sluice`, `--hub` desktop and phone, `--shared-lab` | Check a dry backdrop, real water and sand, fixed sill, movement-only workshop, both doorway crossings, Simulator access, independent party presence and reset. |
@@ -24,7 +24,7 @@ Vial, Volta, Zephyr).
 | Live snapshot rejection | `restore_rejects_extreme_signed_motion_and_stamp_bounds_without_arithmetic` | Rejects extreme signed velocity, aim and shape bounds through the full restore path without changing legitimate ticks. |
 | Guest map changes | Native two-peer `lobby_preview_accepts_late_uploads_and_forgets_rejections_on_room_change`, `lobby_preview_releases_terrain_and_title_when_leaving` | Same title, new layout, local document identifiers sent as pending map hashes, delayed bytes, two invalid maps over 120 polls, valid reselect, direct room switch, texture and title disposal. |
 | Protected save badge | Profile warning tests and `--profile` | A newer container prompts a reload from the title. A denied read still shows the backup reminder. A late successful write cannot clear a more recent encoding failure. |
-| Phone rune labels | Client `every_touch_rune_name_and_weight_fits_at_the_minimum_safe_width` | Shapes all 58 rune names and role/weight captions, plus four fan descriptions, with Pixelify Sans through Bevy. Checks both axes at 800×360 with 44-pixel left and right insets. |
+| Phone rune labels | Client `every_touch_rune_name_and_weight_fits_at_the_minimum_safe_width` | Shapes the current card names and price captions with Pixelify Sans through Bevy. Checks both axes at 800×360 with 44-pixel left and right insets. |
 | Anvil on a phone | Suite Z, touch shelf, grid layout and `toolbar_clears_centered_feedback_pill_with_safe_touch_widths` tests | With both four and six starter books. 24 curated colours, seven book inks, five presets, template select, hex editing, mirrored strokes, edge cells, Undo and Redo, sharing, staging, saving and Cancel. Switch layouts without changing the draft. Toolbar leaves a centered 88 px gap for `btn.feedback.open`. |
 | Anvil ink isolation | `every_pair_of_usage_masks_preserves_exact_colours_or_refuses_overflow`, `importing_an_icon_keeps_other_inks_including_black_after_reload`, future-art and full-palette tests | All 16,384 pairs of palette masks. Hidden artwork keeps its indices and RGB. Item codes include only the inks their pixels use. |
 | Browser session warning | Profile model tests and `--profile` | A refused store advertises temporary mode before the first edit. Title and all three workshop entry points are checked. On a successful reload the badge clears and the last good copy is intact. |
@@ -198,6 +198,16 @@ With `rustc 1.97.1 (8bab26f4f 2026-07-14)` in the flake, `cargo test -p ui -p si
 
 ### SIM 29 library
 
+Tested in the flake with `rustc 1.97.1 (8bab26f4f 2026-07-14)`.
+
+* `cargo test -p harness --test workshop_matrix -- --nocapture` covers 118,925 launches and previews, including 112,225 ordered modifier pairs and 5,000 links. It checks 2,394 snapshot continuations. The purchase audit compares 2,021 paid bindings and 479 explained free choices.
+* `cargo test -p content --test sb1_random_books` exercises 10,000 generated books with 70,000 casts in flooded arenas. The maximum observed body count on the two sizes was 76 of 256.
+* `cargo run -p harness --example reaction_map -- --check` compares every directed cell rule with the generated version. All 215 checkpoints in three golden replays must agree. This is an offline comparison. It does not switch the live solver.
 * `cargo test -p content --test sticky_fuses --test persistent_triggers` covers stacked charges, host movement and removal, long timers across turns, liquid movement, cloud decay, tripwires and field expiry. Snapshot checks compare subsequent world hashes. Five simultaneous jets exercise the global limit of 4,096 tracked pixels.
 * `cargo test -p content --test emitter_spellcraft` checks Split purchase limits, fan and ring geometry, independent rebound splits, sensor reach and timer values. `workshop_matrix` checks all 100 material and rune bindings on each of 25 starting emitters and all 5,000 trigger links, including unsupported branches.
+* `cargo test -p client -p ui` passed 328 client tests and 213 UI tests, with three ignored. The 18 practice tests include independent field and cloud timers after six seconds, stone removal by each Dig emitter and actual frame comparisons of 40 casts across the 20 lessons. The trap and fuse comparisons check when water first appears. Set `SPELL_PAIR_FRAMES` to a new empty directory for 160×120 RGBA captures at 60 Hz.
+* `cargo test -p content --test live1_lab1 lab1_restore_mutation_fuzzer_50000 -- --nocapture` exercised 50,000 mutations. Restore refused 46,407. Each of the other 3,593 passed the immediate checks and 600 subsequent ticks.
+* `cargo test -p sim -p proto -p relay --lib` passed 75 simulation, 41 protocol and 29 relay checks. The real-simulation tests in `live2_lab2_real_sim_e2e` passed both the two-player Live Trial and the open-session recovery scenarios.
+* `node --test scripts/test-league-pilots.mjs` passed all four offline checks. The packet includes exact records of all 300 archived duels. Tests check the distance cutoffs for a single eligible key, mixed model identities and frozen submissions. No new round ran.
 * The workshop has 34 cards, 39 raw variants and 20 practice comparisons. Use `node scripts/ui-walk.mjs --runes focused` with a local web build, then repeat with `--mobile --size 800x360`. Check all 13 elemental plumes, shape costs, Split controls, delayed trigger hints, the comparison buttons and bounds.
+* The same walk supports a targeted `--runes` section. Use `rail`, `cascade`, `elements`, `split`, `timing`, `lessons` or `library`. With no section it runs the complete workflow and places and removes every card.
