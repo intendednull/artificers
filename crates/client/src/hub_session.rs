@@ -1439,6 +1439,37 @@ mod tests {
     }
 
     #[test]
+    fn six_seats_keep_distinct_owners_with_guests_at_different_frame_rates() {
+        let mut room = Room::new();
+        room.add(60, config());
+        room.run(60);
+        for rate in [10, 60, 30, 60, 30, 60, 60] {
+            room.add(rate, config());
+        }
+        room.run(480);
+
+        // Joining the room does not reserve a seat until the guest catches up.
+        // Each seat must have exactly one owner, whichever guests got there first.
+        let mut occupied = [false; 6];
+        let mut waiting = 0;
+        for (i, peer) in room.peers.iter().enumerate() {
+            assert!(peer.is_ready());
+            if let Some(seat) = peer.local_seat() {
+                let slot = usize::from(seat.0);
+                assert!(!occupied[slot]);
+                occupied[slot] = true;
+                assert_eq!(room.peers[0].names()[slot], format!("Player {i}"));
+            } else {
+                assert!(peer.full);
+                waiting += 1;
+            }
+        }
+        assert!(occupied.into_iter().all(|taken| taken));
+        assert_eq!(waiting, 2);
+        room.assert_agree(&[0, 1, 2, 3, 4, 5, 6, 7], 120);
+    }
+
+    #[test]
     fn six_seats_full_guests_wait_for_vacancies_and_survive_reset_and_admin_exit() {
         let mut room = Room::new();
         room.add(60, config());
@@ -1446,7 +1477,17 @@ mod tests {
         for _ in 1..8 {
             room.add(60, config());
         }
-        room.run(360);
+        // Catch-up yields after a wall-clock slice. Keep the seven guests
+        // in Spellcraft until they can all request seats on the same frame.
+        for guest in &mut room.peers[1..] {
+            guest.step_out_for_crafting();
+        }
+        room.run(180);
+        for guest in &mut room.peers[1..] {
+            assert!(guest.is_ready());
+            guest.return_from_crafting();
+        }
+        room.run(180);
         for i in 0..6 {
             assert_eq!(room.peers[i].local_seat(), Some(SeatId(i as u8)));
         }

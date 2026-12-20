@@ -211,6 +211,21 @@ fn client(conns: &Sender<Chan>) -> (Core, Arc<Mutex<Option<Arc<AtomicBool>>>>) {
     (Core::with_mode(Mode::Real), kill)
 }
 
+// Ready and the arena blob travel separately. Wait for the lobby to show
+// the actual map and acknowledge it before signalling the other thread.
+fn wait_for_default_map(c: &mut Core, seat: usize) {
+    let title = crate::play::real_catalog().arenas[0].0.clone();
+    until(c, 10, "the arena name and map acknowledgement", |c| {
+        val(c, "select.lobby.map").as_ref() == Some(&title)
+            && c.shell.model.room().is_some_and(|r| {
+                r.lobby
+                    .seats
+                    .get(seat)
+                    .is_some_and(|s| s.level_ack == proto::LevelAck::Ok)
+            })
+    });
+}
+
 fn create_room(c: &mut Core, name: &str) {
     click(c, "station.hub.simulator");
     click(c, "btn.title.create_room");
@@ -220,10 +235,7 @@ fn create_room(c: &mut Core, name: &str) {
         screen(c) == "screen.lobby_room"
     });
     assert_eq!(val(c, "badge.lobby.room_code").as_deref(), Some(CODE));
-    // The relay room's level is picked after the welcome; the map select must name it.
-    until(c, 5, "the map name", |c| {
-        val(c, "select.lobby.map").is_some_and(|m| m == crate::play::real_catalog().arenas[0].0)
-    });
+    wait_for_default_map(c, 0);
     assert!(
         val(c, "badge.lobby.transport").is_some_and(|v| v.contains("Relay")),
         "{:?}",
@@ -272,6 +284,7 @@ fn play_turns(c: &mut Core, planned: &mut Option<Value>) {
 fn two_clients_play_a_relay_match_with_a_reconnect() {
     let stop = Arc::new(AtomicBool::new(false));
     let (conns, server) = serve(Arc::clone(&stop));
+    let (open_tx, open_rx) = channel::<()>();
     let (joined_tx, joined_rx) = channel::<()>();
     let (ready_tx, ready_rx) = channel::<()>();
 
@@ -279,6 +292,7 @@ fn two_clients_play_a_relay_match_with_a_reconnect() {
     let host = thread::spawn(move || {
         let (mut c, _) = client(&host_conns);
         create_room(&mut c, "Morgana");
+        open_tx.send(()).unwrap();
         joined_rx.recv_timeout(Duration::from_secs(20)).unwrap();
         until(&mut c, 10, "the guest's seat", |c| {
             c.shell
@@ -309,8 +323,9 @@ fn two_clients_play_a_relay_match_with_a_reconnect() {
     let guest_conns = conns.clone();
     let guest = thread::spawn(move || {
         let (mut c, kill) = client(&guest_conns);
-        thread::sleep(Duration::from_millis(200));
+        open_rx.recv_timeout(Duration::from_secs(20)).unwrap();
         join_room(&mut c, "Hecate");
+        wait_for_default_map(&mut c, 1);
         joined_tx.send(()).unwrap();
         assert!(
             val(&c, "badge.lobby.transport").is_some_and(|v| v.contains("Relay")),
@@ -333,10 +348,6 @@ fn two_clients_play_a_relay_match_with_a_reconnect() {
                 == Some(true)
         });
         ready_tx.send(()).unwrap();
-        assert_eq!(
-            val(&c, "select.lobby.map"),
-            Some(crate::play::real_catalog().arenas[0].0.clone())
-        );
         until(&mut c, 20, "the match", |c| screen(c) == "screen.match_hud");
         let mut planned = None;
         // Play two turns, then lose the connection.
@@ -543,6 +554,7 @@ fn relay_join_errors_kick_and_llm_slot() {
 fn reloaded_guest_rejoins_mid_match_from_stored_token_and_converges() {
     let stop = Arc::new(AtomicBool::new(false));
     let (conns, server) = serve(Arc::clone(&stop));
+    let (open_tx, open_rx) = channel::<()>();
     let (joined_tx, joined_rx) = channel::<()>();
     let (ready_tx, ready_rx) = channel::<()>();
 
@@ -550,6 +562,7 @@ fn reloaded_guest_rejoins_mid_match_from_stored_token_and_converges() {
     let host = thread::spawn(move || {
         let (mut c, _) = client(&host_conns);
         create_room(&mut c, "Morgana");
+        open_tx.send(()).unwrap();
         joined_rx.recv_timeout(Duration::from_secs(20)).unwrap();
         until(&mut c, 10, "the guest's seat", |c| {
             c.shell
@@ -580,8 +593,9 @@ fn reloaded_guest_rejoins_mid_match_from_stored_token_and_converges() {
     let guest_conns = conns.clone();
     let guest = thread::spawn(move || {
         let (mut c, _) = client(&guest_conns);
-        thread::sleep(Duration::from_millis(200));
+        open_rx.recv_timeout(Duration::from_secs(20)).unwrap();
         join_room(&mut c, "Hecate");
+        wait_for_default_map(&mut c, 1);
         let saved_token = crate::play::current_seat_token().expect("relay seat token granted");
         joined_tx.send(()).unwrap();
         click(&mut c, "btn.lobby.toggle_ready");
@@ -706,6 +720,7 @@ fn relay_rematch_opens_fresh_joinable_room_not_zombie_lobby() {
     let stop = Arc::new(AtomicBool::new(false));
     let (r1_tx, r1_srv) = serve_code("RMCH01", Arc::clone(&stop));
     let (r2_tx, r2_srv) = serve_code("RMCH02", Arc::clone(&stop));
+    let (r1_open_tx, r1_open_rx) = channel::<()>();
     let (r1_ready_tx, r1_ready_rx) = channel::<()>();
     let (r2_open_tx, r2_open_rx) = channel::<String>();
 
@@ -727,6 +742,8 @@ fn relay_rematch_opens_fresh_joinable_room_not_zombie_lobby() {
             screen(c) == "screen.lobby_room"
                 && val(c, "badge.lobby.room_code").as_deref() == Some("RMCH01")
         });
+        wait_for_default_map(&mut c, 0);
+        r1_open_tx.send(()).unwrap();
         r1_ready_rx.recv_timeout(Duration::from_secs(15)).unwrap();
         click(&mut c, "btn.lobby.toggle_ready");
         until(&mut c, 10, "both ready in room 1", |c| {
@@ -795,7 +812,7 @@ fn relay_rematch_opens_fresh_joinable_room_not_zombie_lobby() {
             created: None,
         }));
         let mut c = Core::with_mode(Mode::Real);
-        thread::sleep(Duration::from_millis(150));
+        r1_open_rx.recv_timeout(Duration::from_secs(15)).unwrap();
         click(&mut c, "station.hub.simulator");
         click(&mut c, "btn.title.join_room");
         typ(&mut c, "input.join.player_name", "Hecate");
@@ -804,6 +821,7 @@ fn relay_rematch_opens_fresh_joinable_room_not_zombie_lobby() {
         until(&mut c, 10, "guest joined room 1", |c| {
             screen(c) == "screen.lobby_room"
         });
+        wait_for_default_map(&mut c, 1);
         click(&mut c, "btn.lobby.toggle_ready");
         until(&mut c, 10, "guest ready in room 1", |c| {
             c.shell
