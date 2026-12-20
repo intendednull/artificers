@@ -154,9 +154,13 @@ const LESSONS: &[Example] = &[
     },
     Example {
         title: "Set a trap",
-        launch: (2, 80),
+        // Rest beside the stationary dummy, inside the unenhanced 22 px radius.
+        launch: (3, 80),
         rule: "Try When Near on a resting Ball. Aim just beside the dummy.",
-        result: ["Spray water at impact.", "Wait for a player to approach."],
+        result: [
+            "Spray water at impact.",
+            "Arm, then spray if a player is near.",
+        ],
         recipes: [&[BALL, HIT, WATER], &[BALL, rune("when_near"), WATER]],
     },
     Example {

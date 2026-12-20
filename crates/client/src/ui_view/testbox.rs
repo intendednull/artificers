@@ -48,20 +48,36 @@ struct Comparison {
     short_range: bool,
 }
 
+/// Give terrain effects something to hit, including on a horizontal brush
+/// stroke. An Idle surface rune must not change the practice scene.
+fn needs_surface(tables: &Tables, spell: &SpellRef) -> bool {
+    let mut activity = None;
+    spell.0.iter().enumerate().any(|(i, rune)| {
+        let Some(props) = tables.modules.get(usize::from(rune.module)) else {
+            return false;
+        };
+        matches!(props.id.as_str(), "dig" | "transmute" | "shatter")
+            && activity
+                .get_or_insert_with(|| sim::rune_activity(tables, &spell.0))
+                .get(i)
+                .copied()
+                .unwrap_or(false)
+    })
+}
+
 impl Comparison {
     fn for_model(model: &ui::UiModel) -> Option<Self> {
         let launch = model.combo()?.launch;
         let tables = &model.catalog().tables;
-        let short_range = model
-            .comparison_spells()?
-            .iter()
-            .flat_map(|spell| &spell.0)
-            .any(|r| {
-                tables
-                    .modules
-                    .get(usize::from(r.module))
-                    .is_some_and(|m| m.kind == ModuleKind::Delivery(DeliveryKind::Drill))
-            });
+        let short_range = model.comparison_spells()?.iter().any(|spell| {
+            needs_surface(tables, spell)
+                || spell.0.iter().any(|r| {
+                    tables
+                        .modules
+                        .get(usize::from(r.module))
+                        .is_some_and(|m| m.kind == ModuleKind::Delivery(DeliveryKind::Drill))
+                })
+        });
         Some(Self {
             launch,
             short_range,
@@ -240,12 +256,17 @@ impl LiveTestbox {
             return;
         };
 
-        // A mixed pair must not move the target when the drill moves.
-        let is_drill = self.comparison.map_or_else(
-            || primary_delivery_kind(tables, &test_book, slot) == Some(DeliveryKind::Drill),
+        // A comparison keeps the same obstacle and target when switching rows.
+        let slab = self.comparison.map_or_else(
+            || {
+                primary_delivery_kind(tables, &test_book, slot) == Some(DeliveryKind::Drill)
+                    || test_book
+                        .slot(slot)
+                        .is_some_and(|(spell, _)| needs_surface(tables, spell))
+            },
             |course| course.short_range,
         );
-        let level = build_testbox_level(tables, is_drill);
+        let level = build_testbox_level(tables, slab);
         let init = MatchInit {
             seed: 0x5EED_0000,
             config: MatchConfig {
@@ -280,7 +301,7 @@ impl LiveTestbox {
             &mut ev,
         );
         // Tick 1: spawn the training dummy on the right ledge (closer for short-range drills).
-        let dummy_x = if is_drill { 68 } else { DUMMY_X };
+        let dummy_x = if slab { 68 } else { DUMMY_X };
         sim.tick(
             TickInput {
                 buttons: 0,
@@ -824,7 +845,7 @@ fn mat_id(tables: &Tables, name: &str, fallback: MatId) -> MatId {
 /// Builds the destructible `160×120` testbox cavern with Bedrock shell, sculptable Stone floor
 /// (with a slight basin under the dummy so liquids pool visibly), and a wooden crate behind the
 /// dummy (or a thin Stone wall for Tunnel Drill spells to bore right through).
-fn build_testbox_level(tables: &Tables, is_drill: bool) -> Level {
+fn build_testbox_level(tables: &Tables, slab: bool) -> Level {
     let bedrock = mat_id(tables, "Bedrock", MatId(1));
     let stone = mat_id(tables, "Stone", bedrock);
     let wood = mat_id(tables, "Wood", stone);
@@ -848,10 +869,9 @@ fn build_testbox_level(tables: &Tables, is_drill: bool) -> Level {
                 };
                 if y >= floor {
                     m = stone;
-                } else if is_drill && (44..=54).contains(&x) && (72..floor).contains(&y) {
-                    // Destructible Stone slab so Tunnel Drill visibly bores a clean tunnel!
+                } else if slab && (44..=54).contains(&x) && (72..floor).contains(&y) {
                     m = stone;
-                } else if !is_drill && (136..=142).contains(&x) && (78..floor).contains(&y) {
+                } else if !slab && (136..=142).contains(&x) && (78..floor).contains(&y) {
                     // Destructible Wood backstop behind the dummy so fire/explosions visibly burn & shatter it.
                     m = wood;
                 }
@@ -1687,6 +1707,41 @@ mod tests {
     }
 
     #[test]
+    fn each_dig_emitter_removes_stone_from_the_practice_slab() {
+        let cat = crate::play::real_catalog();
+        let t = &cat.tables;
+        let stone = mat_id(t, "Stone", MatId::AIR);
+        let remaining = |tb: &LiveTestbox| {
+            tb.sim
+                .as_ref()
+                .unwrap()
+                .cells()
+                .chunks_exact(usize::from(W))
+                .take(usize::from(FLOOR_Y))
+                .skip(72)
+                .flat_map(|row| &row[44..=54])
+                .filter(|cell| cell.mat == stone)
+                .count()
+        };
+        let mut book = t.default_spellbook.clone();
+        for emitter in ["ball", "line", "brush:Ice", "gas", "liquid:Water"] {
+            book.spells[0] = content::starter::recipe(t, 0, &format!("{emitter} dig")).unwrap();
+            let mut tb = LiveTestbox::default();
+            tb.reset(t, &book, 0);
+            assert_eq!(remaining(&tb), 220, "missing slab for {emitter}");
+            tb.cast_now(tb.last_aim, tb.last_power);
+            for _ in 0..100 {
+                tb.step_one_tick();
+            }
+            assert!(remaining(&tb) < 220, "{emitter} missed the slab");
+        }
+        book.spells[0] = content::starter::recipe(t, 0, "ball dig sticky").unwrap();
+        let mut tb = LiveTestbox::default();
+        tb.reset(t, &book, 0);
+        assert_eq!(remaining(&tb), 0, "Idle Dig changed the practice scene");
+    }
+
+    #[test]
     fn drill_comparisons_keep_the_slab_and_dummy_in_both_orders() {
         let cat = crate::play::real_catalog();
         let tables = &cat.tables;
@@ -1877,6 +1932,7 @@ mod tests {
                     stream
                 });
                 let mut max_material = 0;
+                let mut first_water = None;
                 let material = mat_id(t, "Water", MatId::AIR);
                 let end = match pair.title.as_str() {
                     "On expiry" | "Longer fuse" | "Hold the vortex" => 360,
@@ -1890,8 +1946,11 @@ mod tests {
                     if [4, 12, 25, 34, 52, 90, 140, 290, 318, 337, 360].contains(&tick) {
                         frames.push(tb.render_rgba(&theme));
                         let cells = tb.sim.as_ref().unwrap().cells();
-                        max_material =
-                            max_material.max(cells.iter().filter(|c| c.mat == material).count());
+                        let water = cells.iter().filter(|c| c.mat == material).count();
+                        max_material = max_material.max(water);
+                        if water > 0 {
+                            first_water.get_or_insert(tick);
+                        }
                     }
                 }
                 println!(
@@ -1900,6 +1959,36 @@ mod tests {
                 );
                 if pair.title == "Move Split" {
                     assert!(max_material > 0, "{} {side} lacks its material", pair.title);
+                }
+                if matches!(pair.title.as_str(), "Set a trap" | "Longer fuse") {
+                    let expected = match (pair.title.as_str(), side) {
+                        ("Set a trap", 0) => 1..=25,
+                        ("Set a trap", _) => 60..=90,
+                        (_, 0) => 30..=52,
+                        (_, _) => 330..=360,
+                    };
+                    assert!(
+                        first_water.is_some_and(|tick| expected.contains(&tick)),
+                        "{} {side} first showed water at {first_water:?}",
+                        pair.title
+                    );
+                }
+                if pair.title == "Build or carve" {
+                    let cells = tb.sim.as_ref().unwrap().cells();
+                    let slab = cells
+                        .chunks_exact(usize::from(W))
+                        .take(usize::from(FLOOR_Y))
+                        .skip(72)
+                        .flat_map(|row| &row[44..=54]);
+                    let stone = mat_id(t, "Stone", MatId::AIR);
+                    let remaining = slab.filter(|c| c.mat == stone).count();
+                    if side == 0 {
+                        let ice = mat_id(t, "Ice", MatId::AIR);
+                        assert!(remaining > 0, "the painted bridge needs the same slab");
+                        assert!(cells.iter().any(|c| c.mat == ice));
+                    } else {
+                        assert!((1..220).contains(&remaining), "Dig must carve the slab");
+                    }
                 }
                 if let Some(mut writer) = stream {
                     writer.flush().unwrap();
