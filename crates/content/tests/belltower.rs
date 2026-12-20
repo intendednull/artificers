@@ -74,7 +74,13 @@ fn both_sides_can_break_the_clapper_and_spill_the_mould() {
         let mut world = opening(seed, 2);
         let me = world.turn().active_artificer.unwrap();
         let actor = world.artificers().into_iter().find(|a| a.id == me).unwrap();
-        let aim = if actor.pos.x < 384 { 8192 } else { 24576 };
+        // Aim Magma Lance through the powder-filled clapper from either ledge.
+        let rise = (35 * 65_536 / 360) as u16;
+        let aim = if actor.pos.x < 384 {
+            rise
+        } else {
+            32_768 - rise
+        };
         let mut events = Vec::new();
         let mut bursts = 0;
         let mut peak = 0;
@@ -84,7 +90,7 @@ fn both_sides_can_break_the_clapper_and_spill_the_mould() {
                 TickInput {
                     aim,
                     act: (tick == 0).then_some(Act::Cast {
-                        slot: 2,
+                        slot: 3,
                         power: 100,
                     }),
                     ..TickInput::default()

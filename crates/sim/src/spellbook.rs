@@ -134,9 +134,8 @@ pub struct SpellCost {
     pub triggers: u8,
 }
 
-/// Every active Apex ingredient guarantees the top power tier. Idle runes
-/// neither slow the spell down nor increase its direct damage ceiling.
-pub fn spell_weight(tables: &Tables, rail: &[ModuleRef]) -> u16 {
+/// Separate the active ingredients from purchases that only shorten the wait.
+fn active_weight(tables: &Tables, rail: &[ModuleRef]) -> (u16, u8) {
     let mut weight = 0u16;
     let mut apex = false;
     let mut recovery = 0u8;
@@ -156,6 +155,17 @@ pub fn spell_weight(tables: &Tables, rail: &[ModuleRef]) -> u16 {
     if apex && !modern {
         weight = weight.max(9);
     }
+    (weight, recovery)
+}
+
+/// Cooldown reductions must leave the direct damage ceiling unchanged.
+pub(crate) fn high_damage_cap(tables: &Tables, rail: &[ModuleRef]) -> bool {
+    is_ultimate(active_weight(tables, rail).0)
+}
+
+/// Effective weight for cooldowns, including any purchased reductions.
+pub fn spell_weight(tables: &Tables, rail: &[ModuleRef]) -> u16 {
+    let (weight, recovery) = active_weight(tables, rail);
     if recovery == 0 {
         return weight;
     }

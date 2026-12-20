@@ -1,11 +1,12 @@
-// Ice touching lava melts into water, which then quenches the lava into stone; ice out of
-// reach of the heat survives.
+// Separate the two heat sources so one quench cannot move the other
+// lava cell away from its ice. Each source melts the adjacent ice, then
+// the meltwater quenches it. The two outer ice cells survive.
 seed 13
-B......B
-BiiLLiiB
-B######B
-BBBBBBBB
+B.......B
+BiiL#LiiB
+B#######B
+BBBBBBBBB
 ticks 400
-expect count(Ice) <= 3
+expect count(Ice) == 2
 expect count(Lava) == 0
-expect count(Stone) >= 7
+expect count(Stone) == 10

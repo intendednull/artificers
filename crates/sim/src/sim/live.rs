@@ -703,17 +703,28 @@ impl Sim {
             live_slot_cd(spell_cooldown(cost.pts), ultimate)
         };
         let recovery = if no_cd { 0 } else { GLOBAL_RECOVERY_TICKS };
-        {
-            let w_mut = &mut self.state.artificers[wi];
-            w_mut.facing_left = cos(aim) < 0;
-            w_mut.cooldowns[usize::from(slot)] = cd_display(cd_ticks);
-        }
+        // All blank keys invoke the same free Ball. Keep their exact timers
+        // and HUD readouts together. Paid recipes keep independent timers.
+        let fallback = book.slot(slot).is_some_and(|(spell, _)| spell.0.is_empty());
+        let w_mut = &mut self.state.artificers[wi];
+        w_mut.facing_left = cos(aim) < 0;
         if let Some(live) = &mut self.state.live
             && usize::from(w.id) < MAX_LIVE_ACTORS
         {
             let a = &mut live.actors[usize::from(w.id)];
             a.global_recovery = recovery;
-            a.slot_cd_ticks[usize::from(slot)] = cd_ticks;
+            for (i, (spell, cd)) in book
+                .spells
+                .iter()
+                .chain(&book.ultimates)
+                .zip(&mut a.slot_cd_ticks)
+                .enumerate()
+            {
+                if i == usize::from(slot) || (fallback && spell.0.is_empty()) {
+                    *cd = cd_ticks;
+                    w_mut.cooldowns[i] = cd_display(cd_ticks);
+                }
+            }
             a.invuln = 0;
         }
         out.push(SimEvent::Cast {

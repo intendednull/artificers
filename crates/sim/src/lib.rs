@@ -54,8 +54,8 @@ pub use input::{
 pub use sim::PROFILE_PHASES;
 pub use sim::{
     CellViolation, DirtyRect, GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot, LIVE_CELL_BUDGET,
-    PlannedStroke, RespawnSpot, Sim, brush_spec, fixture, plan_stroke, spell_blast_radius,
-    spell_shot_counts,
+    PlannedStroke, RespawnSpot, Sim, brush_spec, fixture, opening_shot, plan_stroke,
+    spell_blast_radius, spell_shot_counts,
 };
 pub use spellbook::{
     BOOK_MAX_PTS, MAX_COOLDOWN, MAX_TRIGGERS, SPELL_MAX_MODULES, SPELL_MAX_PTS, STAMP_PRESETS,

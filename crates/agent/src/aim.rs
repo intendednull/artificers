@@ -5,7 +5,7 @@
 //! - The HUD arc and an LLM's `preview` see [`HUD_TICKS`] (0.6 s), a human's view.
 //! - Bots (and E2's `solve`) may look further, up to the sim's clamp of 600 ticks.
 
-use sim::tables::{Behaviour, DeliveryKind, ModuleKind, StatMod};
+use sim::tables::{DeliveryKind, ModuleKind};
 use sim::{
     Angle, ArtificerId, Fx, MatId, ModuleRef, PreviewHit, Px, RejectReason, ShotPreview, Sim,
     Tables,
@@ -39,7 +39,7 @@ pub fn landing(p: &ShotPreview) -> Option<Px> {
         .map(|i| i.at)
 }
 
-/// Base stats of a spell's first delivery after the stat modifiers before it, for the
+/// Base stats of a spell's first delivery after its modifiers, for the
 /// observation's spell summary and the bots' first-pass damage estimate. Not a trajectory: ask
 /// `Sim::preview_shot` for that, or replay on a cloned sim for the full outcome.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,94 +74,25 @@ pub struct ShotParams {
 impl ShotParams {
     /// `None` when the spell has no delivery module (the sim rejects such a cast as `BadSpell`).
     pub fn of_spell(t: &Tables, spell: &[ModuleRef]) -> Option<ShotParams> {
-        let (mut dmg_pct, mut grav_pct, mut crater_pct, mut cells_pct, mut copies, mut phase_step) =
-            (100u32, 100u32, 100u32, 100u32, 1u8, 0u16);
-        let blast = spell
-            .iter()
-            .filter_map(|r| t.modules.get(usize::from(r.module)))
-            .filter_map(|m| m.stats.blast)
-            .max_by_key(|&b| (t.blasts.get(usize::from(b)).map_or(0, |b| b.damage), b));
-        let blast_radius = sim::spell_blast_radius(t, spell);
-        let targets = sim::rune_targets(t, spell);
-        let root = spell.iter().position(|r| {
-            t.modules
-                .get(usize::from(r.module))
-                .is_some_and(|m| matches!(m.kind, ModuleKind::Delivery(_)))
-        })?;
-        let has_trigger = spell.iter().zip(targets).any(|(r, target)| {
-            target == Some(root as u8)
-                && t.modules
-                    .get(usize::from(r.module))
-                    .is_some_and(|m| matches!(m.kind, ModuleKind::Trigger(_)))
-        });
-        for (mref, target) in spell.iter().zip(targets) {
-            if target != Some(root as u8) {
-                continue;
-            }
-            let m = t.modules.get(usize::from(mref.module))?;
-            for md in &m.mods {
-                match *md {
-                    StatMod::Copies(n) => copies = n.clamp(1, 5),
-                    StatMod::DamagePct(p) => dmg_pct = dmg_pct.saturating_mul(u32::from(p)) / 100,
-                    StatMod::GravityPct(p) => {
-                        grav_pct = grav_pct.saturating_mul(u32::from(p)) / 100
-                    }
-                    StatMod::CraterPct(p) => {
-                        crater_pct = crater_pct.saturating_mul(u32::from(p)) / 100
-                    }
-                    StatMod::CellsPct(p) => {
-                        cells_pct = cells_pct.saturating_mul(u32::from(p)) / 100
-                    }
-                    _ => {}
-                }
-            }
-            for b in &m.behaviours {
-                if let Behaviour::PhaseStep { distance } = *b {
-                    phase_step = phase_step.saturating_add(distance).min(128);
-                }
-            }
-            if let ModuleKind::Delivery(kind) = m.kind {
-                let s = m.stats;
-                let pct =
-                    |v: u32, p: u32| u16::try_from(v.saturating_mul(p) / 100).unwrap_or(u16::MAX);
-                let range = if kind == DeliveryKind::Paint {
-                    s.range.saturating_add(phase_step)
-                } else {
-                    s.range
-                };
-                let cells = if kind == DeliveryKind::Paint {
-                    pct(u32::from(s.cells), cells_pct).min(sim::STROKE_MAX_INK)
-                } else {
-                    pct(u32::from(s.cells), cells_pct)
-                };
-                let width = match kind {
-                    DeliveryKind::Paint => {
-                        pct(u32::from(s.width.max(1)), crater_pct).clamp(1, sim::STROKE_MAX_RADIUS)
-                    }
-                    DeliveryKind::Drill => {
-                        let base = if s.width > 0 { s.width } else { 14 };
-                        pct(u32::from(base), crater_pct).clamp(1, 36)
-                    }
-                    _ => s.width,
-                };
-                return Some(ShotParams {
-                    module: mref.module,
-                    kind,
-                    speed: s.speed,
-                    gravity_pct: pct(u32::from(s.gravity_pct), grav_pct),
-                    wind_pct: s.wind_pct,
-                    damage: pct(u32::from(s.damage), dmg_pct),
-                    blast,
-                    blast_radius,
-                    copies,
-                    range,
-                    width,
-                    cells,
-                    material: mref.material,
-                    has_trigger,
-                });
-            }
-        }
-        None
+        let (root, stats, copies, has_trigger) = sim::opening_shot(t, spell)?;
+        let ModuleKind::Delivery(kind) = t.modules.get(usize::from(root.module))?.kind else {
+            return None;
+        };
+        Some(ShotParams {
+            module: root.module,
+            kind,
+            speed: stats.speed,
+            gravity_pct: stats.gravity_pct,
+            wind_pct: stats.wind_pct,
+            damage: stats.damage,
+            blast: stats.blast,
+            blast_radius: sim::spell_blast_radius(t, spell),
+            copies,
+            range: stats.range,
+            width: stats.width,
+            cells: stats.cells,
+            material: root.material,
+            has_trigger,
+        })
     }
 }

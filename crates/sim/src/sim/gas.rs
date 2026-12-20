@@ -1122,6 +1122,9 @@ impl GasField {
 
         // 4. Advect owner ONCE from dominant species (Opus S7), then advect each species.
         self.advect_owner_dominant();
+        // The scalar loops only overwrite interior cells. Clear the shared
+        // scratch before the first swap so its border matches a fresh restore.
+        self.d_tmp.fill(0);
         self.advect_scalar_miasma();
         self.advect_scalar_brine();
         self.advect_scalar_ether();
@@ -2160,6 +2163,39 @@ mod tests {
             }
         }
         if den == 0 { 0 } else { num * 100 / den }
+    }
+
+    #[test]
+    fn reaction_at_the_gas_boundary_cannot_become_miasma_after_restore() {
+        let mut sim = test_sim();
+        sim.emit_gas(GasSpecies::Steam, 200, 120, 3, 3600, 0);
+        let mut out = Vec::new();
+        sim.tick(TickInput::default(), &mut out);
+        // Between obstacle-mask refreshes, quench lava on the left edge and
+        // under the ceiling. Neither vapor nor its upper puff can use a wall.
+        let steam = sim
+            .tables
+            .materials
+            .iter()
+            .position(|m| m.name == "Steam")
+            .unwrap();
+        let vapor = sim.new_cell(MatId(steam as u8), 0);
+        for (x, y) in [(0, 232), (200, 8)] {
+            sim.reaction_product(x, y, vapor);
+        }
+        let g = sim.ensure_gas();
+        assert_eq!(g.steam[GasField::idx(0, 28)], 0);
+        assert_eq!(g.steam[GasField::idx(25, 0)], 0);
+        assert!(g.steam[GasField::idx(25, 1)] > 0);
+        sim.tick(TickInput::default(), &mut out);
+        // Dirty scratch is not state. Its old edge value must not migrate
+        // into Miasma on a peer that did not take the snapshot.
+        sim.ensure_gas().d_tmp[GasField::idx(0, 28)] = 320;
+        let mut restored = Sim::restore(sim.tables().clone(), &sim.snapshot()).unwrap();
+        sim.tick(TickInput::default(), &mut out);
+        restored.tick(TickInput::default(), &mut out);
+        assert_eq!(sim.state_hash(), restored.state_hash());
+        assert!(sim.gas_snapshot().unwrap().miasma.iter().all(|&d| d == 0));
     }
 
     #[test]

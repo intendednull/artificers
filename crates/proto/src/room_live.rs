@@ -36,6 +36,19 @@ const LIVE_HASH_BUCKETS_CAP: usize = 12;
 /// Maximum `Ctl::SeatJoined` entries carried by one `LogEntry::Bundle` (`SeatLeft` is never
 /// dropped, keeping worst-case bundle frames well below `MAX_MSG`).
 const MAX_JOINS_PER_BUNDLE: usize = MAX_SEATS as usize;
+// Reserve the remainder of MAX_MSG for six pairs of full-size stroke
+// inputs, SeatLeft messages and LogEntry framing. Ordinary books still
+// allow six simultaneous joins. Only very large books hit the byte cap.
+const JOIN_BYTES: usize = 2600;
+fn joins_fit(pending: &[Ctl], start: &SeatStart) -> bool {
+    let used = pending
+        .iter()
+        .filter(|c| matches!(c, Ctl::SeatJoined { .. }))
+        .map(|c| crate::encode(c).len())
+        .sum::<usize>();
+    // Tag, seat, option and maximum encoded x/y.
+    used + crate::encode(start).len() + 9 <= JOIN_BYTES
+}
 /// Upper bound on `pending_ctl` length accepted in a drain handoff (max 6 joins + 12 leaves).
 const MAX_PENDING_CTL_HANDOFF: usize = MAX_SEATS as usize * 3;
 /// Hard cap on simultaneous connections in any Live / Open-Session room.
@@ -1327,11 +1340,13 @@ impl RoomCore {
         };
         // Cap ONLY `SeatJoined` joins per bundle (`SeatLeft` is never dropped).
         if let Phase::Live(l) = &self.phase
-            && l.pending_ctl
+            && (l
+                .pending_ctl
                 .iter()
                 .filter(|c| matches!(c, Ctl::SeatJoined { .. }))
                 .count()
                 >= MAX_JOINS_PER_BUNDLE
+                || !joins_fit(&l.pending_ctl, &start))
         {
             return err(out, from, ErrorCode::RateLimited);
         }
@@ -2246,11 +2261,17 @@ pub(crate) fn valid_spellbook_wire(book: &Spellbook) -> bool {
     if book.name.len() > MAX_ENTER_BOOK_NAME_BYTES || book.name.chars().any(char::is_control) {
         return false;
     }
-    !book
-        .spells
+    // 100 points including up to sixteen six-point stamps. Each
+    // stamp needs eight extra row bytes, so the worst expansion is
+    // 16 * (1 + 8) + 4 = 148 entries across the entire book.
+    let budget = usize::from(sim::BOOK_MAX_PTS);
+    let max_entries = budget + 3 * (budget / 6);
+    book.spells
         .iter()
-        .chain(book.ultimates.iter())
-        .any(|sp| sp.0.len() > sim::SPELL_MAX_MODULES)
+        .chain(&book.ultimates)
+        .map(|sp| sp.0.len())
+        .sum::<usize>()
+        <= max_entries
 }
 
 fn valid_enter_start(start: &SeatStart) -> bool {
@@ -2264,4 +2285,80 @@ fn mix64(mut x: u64) -> u64 {
     x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
     x ^ (x >> 31)
+}
+
+#[cfg(test)]
+mod book_limits {
+    use super::*;
+    use sim::{MatId, ModuleRef, SpellRef, TombstoneMask};
+    #[test]
+    fn six_large_stencils_fit_start_and_join_batches_reserve_space_for_strokes() {
+        let mut book = sim::Tables::minimal().default_spellbook;
+        book.name = "x".repeat(MAX_ENTER_BOOK_NAME_BYTES);
+        for spell in book.spells.iter_mut().chain(&mut book.ultimates) {
+            spell.0.clear();
+        }
+        let pixel = ModuleRef {
+            module: u8::MAX,
+            material: Some(MatId(u8::MAX)),
+        };
+        book.spells[0] = SpellRef(vec![pixel; 148]);
+        assert!(valid_spellbook_wire(&book));
+        book.ultimates[1].0.push(pixel);
+        assert!(!valid_spellbook_wire(&book));
+        book.ultimates[1].0.clear();
+        let start = SeatStart {
+            team: TeamId(5),
+            artificers: 1,
+            spellbook: book,
+            tombstone: TombstoneMask::SOLID,
+            skin: Some(BlobHash(u128::MAX)),
+        };
+        let msg = ServerMsg::Log {
+            seq: u32::MAX,
+            entry: LogEntry::Start(sim::MatchStart {
+                seed: u64::MAX,
+                config: sim::MatchConfig::duel(),
+                level: BlobHash(u128::MAX),
+                seats: vec![start.clone(); 6],
+            }),
+        };
+        assert!(crate::encode(&msg).len() <= crate::MAX_MSG as usize);
+        let mut ctl = Vec::new();
+        let mut joined = 0;
+        for seat in 0..MAX_SEATS {
+            if !joins_fit(&ctl, &start) {
+                break;
+            }
+            ctl.push(Ctl::SeatJoined {
+                seat: SeatId(seat),
+                start: Box::new(start.clone()),
+                at: Some((65535, 65535)),
+            });
+            joined += 1;
+        }
+        assert!((4..6).contains(&joined));
+        ctl.extend((0..12).map(|i| Ctl::SeatLeft(SeatId(i % 6))));
+        let shot = TickInput {
+            buttons: 255,
+            aim: 65535,
+            act: Some(sim::Act::CastStroke {
+                slot: 6,
+                stroke: sim::Stroke {
+                    n: 16,
+                    pts: [(65535, 65535); 16],
+                },
+            }),
+        };
+        let inputs = vec![Frames::encode(&[shot, TickInput { aim: 65534, ..shot }]); 6];
+        let msg = ServerMsg::Log {
+            seq: u32::MAX,
+            entry: LogEntry::Bundle {
+                first_tick: u32::MAX - 1,
+                ctl,
+                inputs,
+            },
+        };
+        assert!(crate::encode(&msg).len() <= crate::MAX_MSG as usize);
+    }
 }

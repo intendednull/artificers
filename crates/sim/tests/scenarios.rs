@@ -486,8 +486,8 @@ fn a_bomb_kills_an_artificer_and_the_match_is_won() {
     )));
     assert_eq!(
         phases(&ev),
-        [TurnPhase::Chaos, TurnPhase::TurnResolve],
-        "Retreat → Chaos → TurnResolve"
+        [TurnPhase::TurnResolve],
+        "a deciding hit during retreat goes directly to resolution"
     );
     assert!(ev.contains(&SimEvent::MatchEnded {
         outcome: Outcome::Win(TeamId(0))

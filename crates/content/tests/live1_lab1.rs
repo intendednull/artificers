@@ -2094,7 +2094,7 @@ fn lab1_all_modules_random_custom_spellbooks_roundtrip() {
         .modules
         .iter()
         .enumerate()
-        .filter(|(_, m)| m.kind == ModuleKind::Modifier)
+        .filter(|(_, m)| m.kind == ModuleKind::Modifier && m.id != "stamp_row")
         .map(|(i, _)| i as u8)
         .collect();
     let triggers: Vec<u8> = t
@@ -2122,6 +2122,20 @@ fn lab1_all_modules_random_custom_spellbooks_roundtrip() {
     // Every rune gets a cast. Pair it with other runes from the entire catalogue.
     let mut spells_to_cast = Vec::new();
     for (i, m) in t.modules.iter().enumerate() {
+        if m.id == "stamp_row" {
+            // A row byte belongs to a complete custom stencil. Include the
+            // full range of byte values while a stamped Ball is in flight.
+            let mut stamped = spell(&t, &[("ball", None), ("create_terrain", Some("Stone"))]);
+            let mask = 0x00ff_81c3_e7ff_2400;
+            let price = sim::spell_points(&t, &stamped.0);
+            sim::set_terrain_stamp(&t, &mut stamped.0, 1, mask);
+            assert_eq!(sim::terrain_stamp(&t, &stamped.0, 1), mask);
+            assert_eq!(sim::spell_points(&t, &stamped.0), price);
+            assert_eq!(stamped.0.len(), 10);
+            covered[i] = stamped.0[2..].iter().all(|r| usize::from(r.module) == i);
+            spells_to_cast.push(stamped);
+            continue;
+        }
         let rune = mod_ref(i as u8, &mut rng);
         let sp = match m.kind {
             ModuleKind::Delivery(_) => {
@@ -2203,6 +2217,7 @@ fn lab1_all_modules_random_custom_spellbooks_roundtrip() {
         let mut book = t.default_spellbook.clone();
         let slot = (idx % sim::SLOTS) as u8;
         *book.slot_mut(slot).unwrap().0 = sp.clone();
+        assert!(sim::book_points(&t, &book) <= sim::BOOK_MAX_PTS);
         validate_spellbook(&t, &book).expect("custom spellbook validates");
 
         // Swap seat 0's book via `remove_seat` + `add_seat` (`hub-spec.md` §5.3).
@@ -2257,7 +2272,11 @@ fn lab1_all_modules_random_custom_spellbooks_roundtrip() {
                 assert_eq!(back.state_hash(), sim.state_hash());
                 sim.tick_multi(&[TickInput::default(), TickInput::default()], &mut ev);
                 back.tick_multi(&[TickInput::default(), TickInput::default()], &mut ev);
-                assert_eq!(back.state_hash(), sim.state_hash());
+                assert_eq!(
+                    back.state_hash(),
+                    sim.state_hash(),
+                    "custom spell #{idx} {sp:?} diverged after restoring substep {sub}"
+                );
                 total_restores += 1;
             } else {
                 sim.tick_multi(&[TickInput::default(), TickInput::default()], &mut ev);
@@ -2945,7 +2964,7 @@ fn live1_lab1_inv2_determinism_trail() {
 
     let a = run_all();
     let b = run_all();
-    assert_eq!(SIM_VERSION, 25);
+    assert_eq!(SIM_VERSION, 26);
     assert_eq!(a, b, "INV-1: repeat runs must match");
     let line: Vec<String> = a.iter().map(|(k, h)| format!("{k}={h:016x}")).collect();
     eprintln!("INV2_TRAIL: sim_version={SIM_VERSION} {}", line.join(" "));

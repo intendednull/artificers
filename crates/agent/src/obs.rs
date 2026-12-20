@@ -808,6 +808,13 @@ fn instant_note(
         .find(|r| props(r).is_some_and(|m| matches!(m.kind, ModuleKind::Delivery(_))))?;
     let m = props(root)?;
     let what = match shot.kind {
+        DeliveryKind::Brush if m.id == "gas" => format!("gas plume {} px along aim", shot.range),
+        DeliveryKind::Brush if m.id == "liquid" => format!(
+            "{} jet {} px along aim",
+            shot.material.map_or("Liquid".into(), |x| mat_name(sim, x)),
+            shot.range
+        ),
+        DeliveryKind::Drill if m.id == "line" => format!("line up to {} px along aim", shot.range),
         DeliveryKind::Brush => format!(
             "{1} stream ~{0} px along aim, 0.7 s",
             shot.cells / 2,
@@ -879,6 +886,11 @@ fn loadout(
         };
         let modules: Vec<String> =
             w.0.iter()
+                .filter(|r| {
+                    t.modules
+                        .get(usize::from(r.module))
+                        .is_none_or(|m| m.id != "stamp_row")
+                })
                 .map(|r| {
                     let id = t
                         .modules

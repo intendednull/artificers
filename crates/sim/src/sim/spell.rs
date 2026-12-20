@@ -191,18 +191,57 @@ pub(super) struct Node {
     pub lightning: bool,
 }
 
-/// Compiled brush values shared by the hand-drawn preview and the sim.
-pub fn brush_spec(t: &Tables, rail: &[ModuleRef]) -> Option<(u16, u16, u16, MatId)> {
-    let node = *compile(t, rail, false)?.first()?;
-    if node.kind != DeliveryKind::Paint {
-        return None;
+/// First delivery as it will actually launch, including suffix modifiers.
+/// Used by bot aim, inspection and paint overlays. The blast is the most
+/// damaging one across the whole chain, including triggered payloads.
+pub fn opening_shot(
+    t: &Tables,
+    rail: &[ModuleRef],
+) -> Option<(ModuleRef, crate::tables::ModuleStats, u8, bool)> {
+    let nodes = compile(t, rail, crate::spellbook::high_damage_cap(t, rail))?;
+    let n = nodes.first()?;
+    let mut stats = t.modules.get(usize::from(n.module))?.stats;
+    stats.speed = n.speed;
+    stats.damage = n.damage;
+    stats.bounces = n.bounces;
+    stats.gravity_pct = n.gravity_pct;
+    stats.cells = n.cells;
+    stats.range = n.range;
+    stats.width = n.width;
+    stats.blast = nodes
+        .iter()
+        .filter_map(|s| s.blast)
+        .max_by_key(|&idx| (t.blasts.get(usize::from(idx)).map_or(0, |b| b.damage), idx));
+    match n.kind {
+        DeliveryKind::Paint => {
+            stats.range = n.range.saturating_add(n.phase_step);
+            stats.cells = n.cells.min(STROKE_MAX_INK);
+            stats.width = scaled_radius(n.width.max(1), n.crater_pct).clamp(1, STROKE_MAX_RADIUS);
+        }
+        DeliveryKind::Drill => {
+            let width = if n.width == 0 { DRILL_WIDTH } else { n.width };
+            stats.width = scaled_radius(width, n.crater_pct).clamp(1, DRILL_WIDTH_CAP);
+        }
+        _ => {}
     }
     Some((
-        node.range.saturating_add(node.phase_step),
-        node.cells.min(STROKE_MAX_INK),
-        scaled_radius(node.width.max(1), node.crater_pct).clamp(1, STROKE_MAX_RADIUS),
-        node.mat?,
+        ModuleRef {
+            module: n.module,
+            material: n.mat,
+        },
+        stats,
+        n.copies,
+        n.trigger.is_some() || n.split > 0,
     ))
+}
+
+/// Compiled brush values shared by the hand-drawn preview and the sim.
+pub fn brush_spec(t: &Tables, rail: &[ModuleRef]) -> Option<(u16, u16, u16, MatId)> {
+    let (r, stats, _, _) = opening_shot(t, rail)?;
+    if t.modules[usize::from(r.module)].kind != ModuleKind::Delivery(DeliveryKind::Paint) {
+        return None;
+    }
+    Some((stats.range, stats.cells, stats.width, r.material?))
 }
 
 /// Modifiers are applied before constructing the owned emitter. Keep each
@@ -970,7 +1009,7 @@ impl Sim {
     /// A stage is a bounded volley. Child stages are recompiled from the same book.
     pub(super) fn cast_group(&self, book: u8, slot: u8, stage: u8) -> Option<Vec<(Node, i32)>> {
         let (spell, _) = self.book(book)?.slot(slot)?;
-        let ultimate = crate::is_ultimate(crate::spell_weight(&self.tables, &spell.0));
+        let ultimate = crate::spellbook::high_damage_cap(&self.tables, &spell.0);
         let shots = volley(&compile(&self.tables, &spell.0, ultimate)?, stage, ultimate);
         (!shots.is_empty()).then_some(shots)
     }
@@ -2346,7 +2385,9 @@ impl Sim {
         if n.ball
             && let Some(mat) = n.element
         {
-            self.release(mat, x, y, scaled_radius(100, n.size_pct).min(640), key);
+            // Element volume is a cell count. The blast radius cap does not apply.
+            let volume = (64 * u32::from(n.size_pct) / 100).min(640) as u16;
+            self.release(mat, x, y, volume, key);
         }
         if (n.ball || n.kind == DeliveryKind::Drill)
             && let Some(mat) = n.deposit

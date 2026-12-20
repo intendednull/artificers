@@ -511,6 +511,35 @@ impl SpellProfile {
             let Some(m) = t.modules.get(usize::from(mref.module)) else {
                 continue;
             };
+            // Stencil bytes share the material parameter on the wire.
+            // Only actual materials should affect the planner's hazard model.
+            match m.id.as_str() {
+                "stamp_row" => continue,
+                "lightning" => electric = true,
+                "dig" => {
+                    carves_soft = true;
+                    let owner = target
+                        .and_then(|i| spell.get(usize::from(i)))
+                        .and_then(|r| t.modules.get(usize::from(r.module)));
+                    match owner.map(|m| m.id.as_str()) {
+                        Some("ball") => {
+                            has_burrow = true;
+                            burrow_power = burrow_power.max(130);
+                        }
+                        Some("line") => drill_power = drill_power.max(130),
+                        _ => {}
+                    }
+                }
+                "gas" | "miasma" | "steam" | "brine" | "aether" => places_gas = true,
+                "explosive" => {
+                    if let Some(bp) = shot.blast.and_then(|b| t.blasts.get(usize::from(b))) {
+                        max_blast_power = max_blast_power.max(bp.power);
+                        max_blast_impulse = max_blast_impulse.max(bp.impulse);
+                        fire_igniter |= bp.ignite_pct > 0;
+                    }
+                }
+                _ => {}
+            }
             if let Some(mat) = mref.material {
                 if roles.igniter(mat) || roles.flammable_powder(mat) {
                     fire_igniter = true;
@@ -585,7 +614,7 @@ impl SpellProfile {
                 match kind {
                     DeliveryKind::Bolt => fire_igniter = true,
                     DeliveryKind::Arc => electric = true,
-                    DeliveryKind::Drill => {
+                    DeliveryKind::Drill if m.id != "line" => {
                         carves_soft = true;
                         let p = if m.stats.power > 0 {
                             m.stats.power

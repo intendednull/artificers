@@ -14,19 +14,19 @@ impl Sim {
         };
         let (w, h) = (self.state.w, self.state.h);
         let (gx, gy) = GasField::world_to_gas(i32::from(x), i32::from(y), w, h);
-        let g = self.state.gas.get_or_insert_with(GasField::new);
-        let i = GasField::idx(gx as usize, gy as usize);
-        g.add_species(i, species, 640, NO_SEAT, Infusion::default());
-        // A newly cooled stone can close the source cell. Allow a puff
-        // directly above the interface to survive the next mask refresh.
-        if gy > 0 {
-            g.add_species(
-                i - usize::from(GAS_W),
-                species,
-                320,
-                NO_SEAT,
-                Infusion::default(),
-            );
+        // The field's outer ring is a permanent wall. A write there would
+        // survive the interior-only scalar pass and migrate to another species
+        // when the buffers swap. Only feed the open part of the grid.
+        if (1..i32::from(GAS_W) - 1).contains(&gx) {
+            let g = self.state.gas.get_or_insert_with(GasField::new);
+            for (row, amount) in [(gy, 640), (gy - 1, 320)] {
+                // The upper puff survives when a newly cooled stone closes
+                // the source cell on the next obstacle mask refresh.
+                if (1..i32::from(GAS_H) - 1).contains(&row) {
+                    let i = GasField::idx(gx as usize, row as usize);
+                    g.add_species(i, species, amount, NO_SEAT, Infusion::default());
+                }
+            }
         }
         self.new_cell(MatId::AIR, 0)
     }

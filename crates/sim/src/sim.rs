@@ -35,7 +35,7 @@ use gas::GasField;
 pub use gas::{GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot};
 pub use live::LIVE_CELL_BUDGET;
 pub use respawn::RespawnSpot;
-pub use spell::{brush_spec, spell_blast_radius, spell_shot_counts};
+pub use spell::{brush_spec, opening_shot, spell_blast_radius, spell_shot_counts};
 pub use stroke::{PlannedStroke, plan_stroke};
 
 use actors::{Artificer, NO_SEAT};

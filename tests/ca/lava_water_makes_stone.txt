@@ -8,4 +8,6 @@ BBBBBB
 ticks 120
 expect count(Stone) >= 6
 expect count(Lava) + count(Water) <= 2
-expect count(Steam) >= 1
+// Steam moves into the fluid field. The fluid_exchange integration test
+// checks the cloud itself. The reaction must leave no duplicate pixel vapor.
+expect count(Steam) == 0

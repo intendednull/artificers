@@ -183,6 +183,9 @@ impl Pools {
             apex_dels: Vec::new(),
         };
         for (i, m) in t.modules.iter().enumerate() {
+            if m.id == "stamp_row" {
+                continue;
+            }
             let id = i as u8;
             match m.kind {
                 ModuleKind::Modifier => {
@@ -267,23 +270,30 @@ fn random_spell(t: &Tables, p: &Pools, r: &mut Rng64) -> SpellRef {
             _ => r.pick(&p.std_trigs),
         };
 
+        let index = refs.len();
         refs.push(make_mref(t, id, r));
+        if t.modules[usize::from(id)].id == "create_terrain" {
+            sim::set_terrain_stamp(t, &mut refs, index, r.next());
+        }
     }
     SpellRef(refs)
 }
 
 fn random_legal_book(t: &Tables, p: &Pools, seed: u64) -> Spellbook {
     let mut r = Rng64(seed.wrapping_mul(0xD1B5_4A32_D192_ED03) ^ 0x5B10_0001);
-    let spells = core::array::from_fn(|_| random_spell(t, p, &mut r));
-    let ultimates = core::array::from_fn(|_| random_spell(t, p, &mut r));
-    let swift = UtilityId((r.next() as usize % t.utilities.len()) as u8);
-    let book = Spellbook {
-        name: format!("Rnd{seed}"),
-        spells,
-        ultimates,
-        swift,
-    };
-    sim::validate_spellbook(t, &book).expect("generated book must be valid");
+    // Keep all seven casts random. Reject on price alone, so any other
+    // validation error still fails the test and names the offending seed.
+    let book = (0..128)
+        .map(|_| Spellbook {
+            name: format!("Rnd{seed}"),
+            spells: core::array::from_fn(|_| random_spell(t, p, &mut r)),
+            ultimates: core::array::from_fn(|_| random_spell(t, p, &mut r)),
+            swift: UtilityId((r.next() as usize % t.utilities.len()) as u8),
+        })
+        .find(|book| sim::book_points(t, book) <= sim::BOOK_MAX_PTS)
+        .unwrap_or_else(|| panic!("no affordable book for seed {seed}"));
+    sim::validate_spellbook(t, &book)
+        .unwrap_or_else(|e| panic!("invalid random book for seed {seed}: {e:?}"));
     book
 }
 
@@ -448,6 +458,27 @@ fn run_batch(
         );
     }
     m
+}
+
+/// Also exercise the generator and stencil codec without running an arena.
+#[test]
+fn generated_books_use_every_shortcut_within_the_shared_budget() {
+    let t = tables();
+    let pools = Pools::from_tables(&t);
+    let row = by_id(&t, "stamp_row");
+    let mut stamped = 0;
+    for seed in 0..BOOK_COUNT as u64 {
+        let book = random_legal_book(&t, &pools, seed);
+        assert!(sim::book_points(&t, &book) <= sim::BOOK_MAX_PTS);
+        let mut spells = book.spells.iter().chain(&book.ultimates);
+        assert!(spells.clone().all(|s| !s.0.is_empty()));
+        if spells.any(|s| s.0.iter().any(|r| r.module == row)) {
+            let bytes = content::spellbook_bytes(&book);
+            assert_eq!(content::spellbook_from_bytes(&bytes, &t), Ok(book));
+            stamped += 1;
+        }
+    }
+    assert!(stamped > 0);
 }
 
 #[test]

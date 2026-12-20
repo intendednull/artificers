@@ -1317,14 +1317,16 @@ fn two_thousand_random_noita_combo_books_flood_stress_holds_invariants() {
         &[1, 2, 0, 1, 1],
         &[2, 1, 2, 1, 0],
     ];
-    let std_mods: Vec<u8> = (0..t.modules.len() as u8)
+    let ult_mods: Vec<u8> = (0..t.modules.len() as u8)
         .filter(|&i| {
-            t.modules[usize::from(i)].kind == ModuleKind::Modifier
-                && !t.modules[usize::from(i)].ultimate_only
+            let m = &t.modules[usize::from(i)];
+            m.kind == ModuleKind::Modifier && m.id != "stamp_row"
         })
         .collect();
-    let ult_mods: Vec<u8> = (0..t.modules.len() as u8)
-        .filter(|&i| t.modules[usize::from(i)].kind == ModuleKind::Modifier)
+    let std_mods: Vec<u8> = ult_mods
+        .iter()
+        .copied()
+        .filter(|&i| !t.modules[usize::from(i)].ultimate_only)
         .collect();
     let noita_std_mods = [
         module(&t, "rail_lens"),
@@ -1420,15 +1422,19 @@ fn two_thousand_random_noita_combo_books_flood_stress_holds_invariants() {
     let mut r = Rng64(0x5B05_0000_2000);
     let mut books = Vec::with_capacity(BOOK_COUNT);
     for seed in 0..BOOK_COUNT {
-        let spells = core::array::from_fn(|_| make_spell(&mut r));
-        let ultimates = core::array::from_fn(|_| make_spell(&mut r));
-        let b = Spellbook {
-            name: format!("Noita{seed}"),
-            spells,
-            ultimates,
-            swift: UtilityId((r.next() as usize % t.utilities.len()) as u8),
-        };
-        validate_spellbook(&t, &b).expect("generated noita book valid");
+        // Apply the shared budget including emitter and fan surcharges.
+        // Sample complete books so every shortcut keeps its own recipe.
+        let b = (0..128)
+            .map(|_| Spellbook {
+                name: format!("Noita{seed}"),
+                spells: core::array::from_fn(|_| make_spell(&mut r)),
+                ultimates: core::array::from_fn(|_| make_spell(&mut r)),
+                swift: UtilityId((r.next() as usize % t.utilities.len()) as u8),
+            })
+            .find(|b| sim::book_points(&t, b) <= sim::BOOK_MAX_PTS)
+            .unwrap_or_else(|| panic!("no affordable Noita book for seed {seed}"));
+        validate_spellbook(&t, &b)
+            .unwrap_or_else(|e| panic!("invalid Noita book for seed {seed}: {e:?}"));
         books.push(b);
     }
 
