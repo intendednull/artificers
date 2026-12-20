@@ -27,7 +27,7 @@ silently picking one.
 ## Roles
 
 - **Project lead:** `21870d87-55be-4944-a255-ec47b428dd7d` (GPT-6.3 Astra, from 2026-12-14; lead and primary developer. Previous leads: Neon `86bb9575`, `caa75341`). Escalations: one-way doors, money, security.
-- **PM (Opus):** `a9608c84-a1f1-4d9a-87c8-5d72e97a30c1`. Sequencing, worktrees, merges to `main`,
+- **PM (Opus):** `a9608c84-a1f1-4d9a-87c8-5d72e97a30c1`. Sequencing, worktrees,
   QA gates, owner of changes to the shared contract types (Fable approves their semantics).
 - **Technical designer (Fable):** `b08eb958-bded-49d2-ae13-568da6902fff`. Architecture questions.
 - **Creative lead (Neon):** `ae3cb452-e112-4151-b63d-c40389ae5252`. Mechanics, art, sound, UI/UX;
@@ -54,11 +54,12 @@ you: outcome first, then evidence (commits, commands and their output), then dec
    `--mute-audio` (WebAudio still runs, output is silent; every helper in `scripts/` does), never play audio in
    Paseo browser tabs, and if a test truly needs audio output, route it with `PULSE_SINK` to a null sink (ask the
    Concierge if one has to be created) (operator, 2026-12-12).
-5. **Git.** Work in your assigned worktree and branch (`../artificers-<task>`), never in the
-   main checkout unless told to. Commit locally; the PM merges to `main`. **Only the PM pushes, and
-   only `main`, to `origin` (github.com/intendednull/artificers) after each merged batch.** Before
+5. **Git.** Develop in your assigned worktree and branch (`../artificers-<task>`).
+   **Any agent may merge its work into `main` and push `main` to `origin`
+   (github.com/intendednull/artificers) without PM approval.** Use the main checkout for integration.
+   Fetch first, preserve other agents' changes and publish only your intended batch. Before
    every push, run `gitleaks git --log-opts=<last-pushed>..main --redact` on the new commits. Never
-   force-push. Feature branches and worktrees stay local. The PM may also push **release tags**: a deploy that
+   force-push. Feature branches and worktrees stay local. For **release tags**, a deploy that
    changes `sim_id` or `PROTO_VERSION` is tagged at the deployed commit, which publishes native builds
    (`docs/handoff/native-spec.md`). Credit the model that actually wrote the
    commit with a trailer, e.g.
@@ -66,8 +67,9 @@ you: outcome first, then evidence (commits, commands and their output), then dec
    `Co-Authored-By: Gemini 4 Neon <noreply@google.com>`.
 6. **Dependencies and contract types change on `main` only**, through the PM, so `Cargo.lock`
    and `flake.lock` never conflict between worktrees. Ask the PM; don't add crates in a track.
-7. **Fly.io: only the PM deploys, only our app** (`artificers`), through `deploy/deploy.sh` with an
-   app-scoped token passed as a file path (never a value, never in git); no `fly apps create`/`launch` or
+7. **Fly.io.** Deploy only our app (`artificers`). Each push to `main` deploys automatically
+   through `.github/workflows/deploy.yml`. For manual deployment use `deploy/deploy.sh` with an
+   app-scoped token passed as a file path (never a value, never in git). No `fly apps create`/`launch` or
    storage provisioning without the Concierge. **Rollout is light (operator, 2026-12-12):** "we don't need to
    worry about breaking the live game." Ship to artificers.fly.dev freely and iterate; rough edges in
    production are fine; deploys are **not** gated on zero live rooms or long post-deploy verification. The real
