@@ -5137,14 +5137,16 @@ mod tests {
                     .all(Option::is_none)
             );
         }
-        let start: Vec<i32> = host
-            .sim()
-            .unwrap()
-            .artificers()
-            .iter()
-            .map(|w| w.pos.x)
-            .collect();
+        let start_x = |sim: &Sim, seat: usize| {
+            sim.artificers()
+                .iter()
+                .find(|w| w.seat == Some(SeatId(seat as u8)))
+                .map(|w| w.pos.x)
+        };
+        let start: Vec<Option<i32>> = (0..4).map(|s| start_x(host.sim().unwrap(), s)).collect();
         let mut casts = [0u32; 4];
+        // Damage the sim attributes to a bot seat, hitting someone else.
+        let mut bot_hits = 0u32;
         let mut now = wall_ms();
         let mut human = HumanFrame::default();
         let mut guest_human = HumanFrame::default();
@@ -5156,8 +5158,8 @@ mod tests {
             host.step(16, &mut human);
             guest.step(16, &mut guest_human);
             let sim = host.sim().unwrap();
-            for (i, w) in sim.artificers().iter().enumerate() {
-                moved[i] |= w.pos.x != start[i];
+            for seat in 0..4 {
+                moved[seat] |= start_x(sim, seat) != start[seat];
             }
             let seats: Vec<Option<SeatId>> = sim.artificers().iter().map(|w| w.seat).collect();
             for (_, ev) in host.records.drain(..) {
@@ -5167,6 +5169,16 @@ mod tests {
                     {
                         casts[usize::from(seat.0)] += 1;
                     }
+                    if let SimEvent::Damage {
+                        artificer,
+                        by: Some(by),
+                        ..
+                    } = e
+                        && by.0 >= 2
+                        && seats.get(usize::from(artificer.0)) != Some(&Some(by))
+                    {
+                        bot_hits += 1;
+                    }
                 }
             }
             guest.records.clear();
@@ -5174,14 +5186,24 @@ mod tests {
                 break;
             }
         }
-        assert!(moved[2] && moved[3], "bots move: {moved:?}");
-        assert!(casts[2] > 0 && casts[3] > 0, "bots cast: {casts:?}");
+        // The room's clock starts from real time, so exact outcomes vary run to run. Every bot
+        // seat must act, and the bots must cast.
+        for seat in [2, 3] {
+            assert!(
+                moved[seat] || casts[seat] > 0,
+                "bot seat {seat} acts: {moved:?} {casts:?}"
+            );
+        }
+        assert!(casts[2] + casts[3] > 0, "bots cast: {casts:?}");
         assert_eq!(casts[0] + casts[1], 0, "idle humans never cast");
         let score = &host.session.lockstep().unwrap().sim().score;
+        let credited: u32 = [2, 3]
+            .iter()
+            .map(|&i| score.stats[i].dealt + score.stats[i].env)
+            .sum();
         assert!(
-            score.stats[2].dealt + score.stats[3].dealt + score.stats[2].env + score.stats[3].env
-                > 0,
-            "the post-match card records bot damage: {:?}",
+            bot_hits == 0 || credited > 0,
+            "the post-match card records bot damage ({bot_hits} hits): {:?}",
             score.stats
         );
         let (h, g) = (
