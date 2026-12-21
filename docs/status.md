@@ -19,8 +19,14 @@ every rendered frame.
 **In progress, for the next release:**
 
 1. SIM 36: the five bugs from the spell library QA, a 30 s wait for lava spells, a longer-sighted "may hit you" warning
-   and fair labels for arena damage (`feat/sim-36`).
-2. The rendered half of the spell library QA (`qa/spell-library`).
+   and fair labels for arena damage (`feat/sim-36`). Three spell changes join it: an On Impact payload carries on
+   into the player its Ball hit, a Volcano released in the air drops to the ground below, and a nearly level At Peak
+   throw waits 8 ticks so it opens clear of its caster.
+2. The looks fixes from the rendered spell library QA, so each Element reads as itself on every emitter
+   (`fix/spell-looks`).
+3. Your own Artificer moves at once in live play: the client predicts its walk between confirmed ticks
+   (`feat/tick-stamped-inputs`). The lead approved this order on 2026-12-21. Tick-stamped inputs (PROTO 9) follow only
+   if the measured corrections call for them.
 
 **After that:** league round 2 with the same ten entrants, now on guided scripts ([records](../playtests/league/README.md)).
 Then the gas shortcut on its own with full parity checks, and relay metrics after a privacy review.
