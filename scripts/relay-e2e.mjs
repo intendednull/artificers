@@ -307,6 +307,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     let droppedAt = null;
     let rejoinWindow = null;
     let rejoinPlacement = null;
+    let hostTick = 0;
     while (over.size < 2) {
       checkDeadline('match loop');
       for (const p of [host, guest]) {
@@ -336,6 +337,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
             `match finished for ${[...over].join(', ')} but ${p.name} did not reach post-match within ${(peerGraceMs / 1000).toFixed(0)}s (${diag(s)}, transport=${st.transport ?? '?'}, running=${st.running})`,
           );
         }
+        if (live && p === host) hostTick = st.tick;
         const dropNow = p === guest && !dropped && (live ? st.tick >= 600 : st.turn >= 2);
         if (live && p === guest && dropped && !reconnected && st.reconnects >= 1) {
           reconnected = true;
@@ -345,7 +347,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
           const rejoin = p === guest && dropped && !rejoinPlacement;
           await picker.step(p, s, st, rejoin ? 'after rejoin' : '');
           if (rejoin) {
-            log(`guest: verifying pick at tick ${st.tick}, down=${st.respawn?.down}, open=${st.respawn?.open}, catchup=${st.catching_up}, syncing=${st.respawn?.syncing}, prompt=${val(s, "hud.banner.turn")?.startsWith("Choose respawn")}, spots=${st.respawn?.spots?.length}, sent=${st.respawn?.sent?.count}`);
+            log(`guest: verifying pick at tick ${st.tick}, down=${st.respawn?.down}, open=${st.respawn?.open}, catchup=${st.catching_up}, syncing=${st.respawn?.syncing}, prompt=${val(s, "hud.banner.turn")?.startsWith("Choose respawn")}, spots=${st.respawn?.spots?.length}, sent=${st.respawn?.sent?.count}, cell=${st.respawn?.sent?.cell}, host=${hostTick}, echo=${st.respawn?.input_delay_ms}`);
             const clicked = picker.picks.find(k => k.label === 'after rejoin' && k.page === guest.name);
             rejoinPlacement = verifyRejoinPick(rejoinWindow, st, clicked);
             if (rejoinPlacement)

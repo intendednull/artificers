@@ -305,15 +305,45 @@ impl Net {
         };
         let samples = elapsed.min(MAX_SAMPLES);
         self.pump();
+        let picked = self.send_waiting_pick(human);
         self.advance_live(elapsed, dt_ms);
         if !self.catching_up() {
-            self.sample_live(samples, human);
+            self.sample_live(samples, human, picked);
         }
         if let Some(ls) = self.session.lockstep_mut() {
             ls.flush_live_inputs();
         }
         self.pump();
         self.watch_live(dt_ms);
+    }
+
+    /// The room's pick deadline keeps running while this tab processes a backlog.
+    /// Send a valid click before the catch-up slice, even on a zero-tick frame.
+    /// Recheck after the pump in case the player lost the seat or disconnected.
+    fn send_waiting_pick(&mut self, human: &HumanFrame) -> Option<SeatId> {
+        let m = self.m.as_mut()?;
+        let act @ Act::Respawn { .. } = m.pending? else {
+            return None;
+        };
+        m.pending = None;
+        if *self.session.state() != net::SessionState::Playing {
+            return None;
+        }
+        self.local_pick()?;
+        let seat = self.local_human_seat()?;
+        let ls = self.session.lockstep_mut()?;
+        let input = TickInput {
+            buttons: human.buttons,
+            aim: human.aim,
+            act: Some(act),
+        };
+        if !ls.push_live_input(seat, input) {
+            return None;
+        }
+        ls.flush_live_inputs();
+        self.input_echo.sent(self.now);
+        self.session.flush();
+        Some(seat)
     }
 
     /// Updates the reconnect "Syncing…" state and the local input echo delay.
@@ -385,7 +415,7 @@ impl Net {
 
     /// One input per 60 Hz sample for each seat this client drives. A cast, stroke or Swift
     /// rides the first sample only, so a frame never repeats an action.
-    fn sample_live(&mut self, samples: u32, human: &mut HumanFrame) {
+    fn sample_live(&mut self, samples: u32, human: &mut HumanFrame, picked: Option<SeatId>) {
         if samples == 0 {
             return;
         }
@@ -399,12 +429,19 @@ impl Net {
                 if Some(seat) != me {
                     continue;
                 }
-                let act = self.human_act(human);
+                // The pick already used this human's first sample. Other
+                // seats, including host-driven bots, keep the full frame.
+                let sent = u32::from(Some(seat) == picked);
+                let act = if sent == 0 {
+                    self.human_act(human)
+                } else {
+                    None
+                };
                 if act.is_some() {
                     let now = self.now;
                     self.input_echo.sent(now);
                 }
-                for k in 0..samples {
+                for k in sent..samples {
                     let frame = TickInput {
                         buttons: human.buttons,
                         aim: human.aim,

@@ -5437,6 +5437,15 @@ mod tests {
     /// it there long before the fallback would, and both peers agree on every live hash.
     #[test]
     fn live_trial_human_pick_drops_in_over_the_relay() {
+        verify_live_pick(false);
+    }
+
+    #[test]
+    fn live_trial_pick_leaves_even_on_a_frame_without_a_tick() {
+        verify_live_pick(true);
+    }
+
+    fn verify_live_pick(on_zero_tick: bool) {
         // One HP each: the first damage of any kind is a knockout, on any map.
         let (mut room_host, mut host, mut guest) = live_trial_room_with_hp("LIVEPICK", Some(1));
         let mut now = wall_ms();
@@ -5478,6 +5487,12 @@ mod tests {
                     assert_eq!(net.bridge_respawn()["down"], remaining);
                     due = sim.tick_count() + u32::from(remaining);
                     net.queue_respawn(spot.x, spot.y);
+                    if on_zero_tick {
+                        // No ordinary input sample or elapsed time is available.
+                        // The pending action still needs to leave on this frame.
+                        net.step_live(0, &mut HumanFrame::default());
+                        assert!(net.m.as_ref().unwrap().pending.is_none());
+                    }
                     picked = Some((peer, me, (spot.x, spot.y), 0));
                     break;
                 }
@@ -5562,6 +5577,22 @@ mod tests {
         let n = h.len().min(g.len());
         assert!(n >= 2, "live hashes: {n}");
         assert_eq!(h[..n], g[..n], "peers agree on every live hash");
+        for peer in [&host, &guest] {
+            let count = peer
+                .session
+                .lockstep()
+                .unwrap()
+                .log()
+                .iter()
+                .filter_map(|entry| match entry {
+                    proto::LogEntry::Bundle { inputs, .. } => inputs.get(seat),
+                    _ => None,
+                })
+                .flat_map(|frames| frames.decode())
+                .filter(|t| matches!(t.act, Some(Act::Respawn { .. })))
+                .count();
+            assert_eq!(count, 1, "one click must produce one logged action");
+        }
     }
 
     #[test]
