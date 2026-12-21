@@ -339,7 +339,7 @@ impl Sim {
             seats as u8, // checked <= MAX_SEATS above
         );
         sim.state.config = init.config.clone();
-        sim.state.books = init.seats.iter().map(|s| s.spellbook.clone()).collect();
+        sim.state.books = init.seats.iter().map(|s| s.spellbook.for_sim()).collect();
         let mut id = 0u8;
         for (si, seat) in init.seats.iter().enumerate() {
             for _ in 0..seat.artificers {
@@ -461,7 +461,7 @@ impl Sim {
             mode: MatchMode::Sandbox,
             ..init.config.clone()
         };
-        sim.state.books = init.seats.iter().map(|s| s.spellbook.clone()).collect();
+        sim.state.books = init.seats.iter().map(|s| s.spellbook.for_sim()).collect();
         let mut id = 0u8;
         for (si, seat) in init.seats.iter().enumerate() {
             for _ in 0..seat.artificers {

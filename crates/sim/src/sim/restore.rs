@@ -53,7 +53,7 @@ pub(super) const MAX_NON_GRID_BYTES: usize = 256 * 1024;
 /// Hard ceiling on raw snapshot payload size (max `1024×576×4 + 256 KiB` ≈ 2.62 MiB).
 pub(super) const MAX_SNAPSHOT_BYTES: usize =
     (MAX_W as usize) * (MAX_H as usize) * 4 + MAX_NON_GRID_BYTES;
-const MAX_BOOK_NAME_BYTES: usize = 64;
+const MAX_BOOK_NAME_BYTES: usize = 4 * Spellbook::NAME_MAX;
 const SEAT_MASK_ALL: u8 = (1u8 << MAX_SEATS) - 1; // 0x3F for 6 seats
 /// Overflow-safe coordinate margin on all four grid sides for high-lob projectiles and
 /// timed-fuse markers of instant deliveries (`runic_bridge`, beams, drills) (B4, R1).
@@ -363,7 +363,10 @@ fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
 
     // 4. Every spellbook validated through `validate_spellbook`.
     for book in &s.books {
-        if book.name.len() > MAX_BOOK_NAME_BYTES || validate_spellbook(tables, book).is_err() {
+        if book.name.len() > MAX_BOOK_NAME_BYTES
+            || book.has_spell_names()
+            || validate_spellbook(tables, book).is_err()
+        {
             return Err(RestoreError::Malformed);
         }
     }

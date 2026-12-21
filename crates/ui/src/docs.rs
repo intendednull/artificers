@@ -1370,11 +1370,7 @@ pub fn parse_share_code(prefix: &str, code: &str) -> Option<Vec<u8>> {
 }
 
 pub fn book_code(book: &Spellbook) -> String {
-    let body = proto::encode(book);
-    let mut framed = Vec::with_capacity(1 + body.len());
-    framed.push(BOOK_FORMAT_VERSION);
-    framed.extend_from_slice(&body);
-    share_code(BOOK_CODE, &framed)
+    content::spellbook_code(book)
 }
 
 pub fn parse_book_code_result(code: &str) -> Result<Spellbook, BookCodeError> {
@@ -1384,12 +1380,7 @@ pub fn parse_book_code_result(code: &str) -> Result<Spellbook, BookCodeError> {
     {
         return Err(BookCodeError::OldFormat);
     }
-    let bytes = parse_share_code(BOOK_CODE, &trimmed).ok_or(BookCodeError::Invalid)?;
-    let (&ver, payload) = bytes.split_first().ok_or(BookCodeError::Invalid)?;
-    if ver != BOOK_FORMAT_VERSION {
-        return Err(BookCodeError::Invalid);
-    }
-    proto::decode(payload).map_err(|_| BookCodeError::Invalid)
+    content::share::parse_book_code(code).ok_or(BookCodeError::Invalid)
 }
 
 pub fn parse_book_code(code: &str) -> Option<Spellbook> {

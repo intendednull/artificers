@@ -385,9 +385,11 @@ impl Sim {
 
         // Ensure books table covers this seat index.
         while self.state.books.len() <= s_idx {
-            self.state.books.push(self.tables.default_spellbook.clone());
+            self.state
+                .books
+                .push(self.tables.default_spellbook.for_sim());
         }
-        self.state.books[s_idx] = start.spellbook;
+        self.state.books[s_idx] = start.spellbook.for_sim();
         self.state.seats = self.state.seats.max(seat.0 + 1);
         self.state.turn.removed &= !(1u8 << seat.0);
 

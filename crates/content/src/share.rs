@@ -22,7 +22,7 @@ pub const SPELLBOOK_BYTES_MAX: usize = 4096;
 /// Maximum accepted spellbook share-code text length (8 KiB, checked before hex-decoding).
 pub const SPELLBOOK_CODE_MAX: usize = 8192;
 /// Longest spellbook display name, in chars (1–20 chars).
-pub const BOOK_NAME_MAX: usize = 20;
+pub const BOOK_NAME_MAX: usize = Spellbook::NAME_MAX;
 
 /// Deflate at the fixed level every encoder uses (canonical bytes depend on it).
 pub(crate) fn deflate(bytes: &[u8]) -> Vec<u8> {
@@ -85,12 +85,39 @@ impl SpellbookCodeError {
     }
 }
 
-/// Canonical spellbook bytes: `[SPELLBOOK_FORMAT] ++ postcard(Spellbook)`.
+// Formats 2 and 3 predate per-slot labels. The nested tuple has the exact
+// original postcard order, without an accidentally appended empty array.
+pub(crate) type UnnamedBook = (
+    String,
+    [sim::SpellRef; sim::STANDARD_SLOTS],
+    [sim::SpellRef; sim::ULTIMATE_SLOTS],
+    sim::UtilityId,
+);
+
+pub(crate) fn unnamed(book: &Spellbook) -> impl Serialize + '_ {
+    (&book.name, &book.spells, &book.ultimates, book.swift)
+}
+
+pub(crate) fn upgrade((name, spells, ultimates, swift): UnnamedBook) -> Spellbook {
+    Spellbook {
+        name,
+        spells,
+        ultimates,
+        swift,
+        spell_names: Default::default(),
+    }
+}
+
+/// Produce the same unpainted bytes as the profile and full book codecs.
 pub fn spellbook_bytes(book: &Spellbook) -> Vec<u8> {
-    let body = to_postcard(book);
-    let mut bytes = Vec::with_capacity(1 + body.len());
-    bytes.push(SPELLBOOK_FORMAT);
-    bytes.extend_from_slice(&body);
+    let mut bytes = Vec::new();
+    if book.has_spell_names() {
+        bytes.push(crate::items::SPELLBOOK_FORMAT_NAMED);
+        bytes.extend_from_slice(&to_postcard(&(book, Option::<&crate::ItemLooks>::None)));
+    } else {
+        bytes.push(SPELLBOOK_FORMAT);
+        bytes.extend_from_slice(&to_postcard(&unnamed(book)));
+    }
     bytes
 }
 
@@ -108,19 +135,21 @@ pub fn spellbook_from_bytes(
     }
     let (&format, body) = bytes.split_first().ok_or(SpellbookCodeError::Malformed)?;
     let book = decode_format_body(format, body).ok_or(SpellbookCodeError::Malformed)?;
-    let n = book.name.chars().count();
-    if n == 0 || n > BOOK_NAME_MAX {
+    if !Spellbook::display_name_ok(&book.name) || !book.spell_names_ok() {
         return Err(SpellbookCodeError::Malformed);
     }
     validate_spellbook(tables, &book).map_err(SpellbookCodeError::Invalid)?;
     Ok(book)
 }
 
-/// Single format-byte dispatch point (`items-spec.md` §1): every earlier format that can
-/// up-convert losslessly gets a match arm here. Currently only format 2 exists.
+/// The plain-book API must never silently throw away a painted document.
 fn decode_format_body(format: u8, body: &[u8]) -> Option<Spellbook> {
     match format {
-        SPELLBOOK_FORMAT => from_postcard_exact::<Spellbook>(body),
+        SPELLBOOK_FORMAT => from_postcard_exact(body).map(upgrade),
+        crate::items::SPELLBOOK_FORMAT_NAMED => {
+            let doc = from_postcard_exact::<crate::SpellbookDoc>(body)?;
+            (doc.looks.is_none() && doc.book.has_spell_names()).then_some(doc.book)
+        }
         _ => None,
     }
 }
@@ -131,7 +160,11 @@ pub fn spellbook_code(book: &Spellbook) -> String {
     let bytes = spellbook_bytes(book);
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut s = String::with_capacity(SPELLBOOK_PREFIX.len() + 1 + bytes.len() * 2);
-    s.push_str(SPELLBOOK_PREFIX);
+    s.push_str(if book.has_spell_names() {
+        crate::items::SPELLBOOK_CODE_PREFIX_V4
+    } else {
+        SPELLBOOK_PREFIX
+    });
     s.push('.');
     for b in bytes {
         s.push(char::from(HEX[usize::from(b >> 4)]));
@@ -154,13 +187,39 @@ pub fn decode_spellbook_code(code: &str, tables: &Tables) -> Result<Spellbook, S
     if is_old_spellbook_prefix(prefix) {
         return Err(SpellbookCodeError::OldFormat);
     }
-    if !prefix.eq_ignore_ascii_case(SPELLBOOK_PREFIX) {
-        return Err(SpellbookCodeError::Malformed);
-    }
-    let bytes = decode_hex(hex).ok_or(SpellbookCodeError::Malformed)?;
+    let bytes = checked_code_bytes(prefix, hex)?;
     let mut book = spellbook_from_bytes(&bytes, tables)?;
     crate::upgrade_workshop_book(tables, &mut book).map_err(|_| SpellbookCodeError::OldFormat)?;
     Ok(book)
+}
+
+fn checked_code_bytes(prefix: &str, hex: &str) -> Result<Vec<u8>, SpellbookCodeError> {
+    let format = if prefix.eq_ignore_ascii_case(SPELLBOOK_PREFIX) {
+        SPELLBOOK_FORMAT
+    } else if prefix.eq_ignore_ascii_case(crate::items::SPELLBOOK_CODE_PREFIX_V4) {
+        crate::items::SPELLBOOK_FORMAT_NAMED
+    } else {
+        return Err(SpellbookCodeError::Malformed);
+    };
+    let bytes = decode_hex(hex).ok_or(SpellbookCodeError::Malformed)?;
+    if bytes.first() != Some(&format) {
+        return Err(SpellbookCodeError::Malformed);
+    }
+    Ok(bytes)
+}
+
+/// Structural decoder for editor previews. The caller separately checks the
+/// recipes against its catalog before accepting a draft.
+pub fn parse_book_code(code: &str) -> Option<Spellbook> {
+    if code.len() > SPELLBOOK_CODE_MAX {
+        return None;
+    }
+    let trimmed: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+    let (prefix, hex) = trimmed.split_once('.')?;
+    let bytes = checked_code_bytes(prefix, hex).ok()?;
+    let (&format, body) = bytes.split_first()?;
+    let book = decode_format_body(format, body)?;
+    (Spellbook::display_name_ok(&book.name) && book.spell_names_ok()).then_some(book)
 }
 
 fn is_old_spellbook_prefix(prefix: &str) -> bool {

@@ -10,6 +10,8 @@
 //!   books stay small and byte-for-byte identical to Format 2.
 //! - **Spellbook Format 3** (`items-spec.md` §2): `[3] ++ postcard(SpellbookDoc)`,
 //!   share code `arb3.<lowercase hex>`, capped at [`SPELLBOOK_DOC_MAX`] (`4 KiB`).
+//! - **Spellbook Format 4** (`arb4`): a named spellbook and optional artwork. Empty
+//!   names use the automatic display label and are never filled during migration.
 //! - **Cosmetic match looks blob** (`items-spec.md` §4): `[LOOKS_FORMAT = 1] ++ postcard(ItemLooks)`,
 //!   capped at [`LOOKS_BLOB_MAX`] (`2 KiB`), hashed into [`BlobHash`] for lobby/replay transport.
 //! - **Pixels** (`crate::pixel`): `16×16` indexed bitmaps (`0` transparent, `1..=24` frozen
@@ -33,7 +35,7 @@ use crate::pixel::{
     decode_hex_share_code, decode_postcard_exact, encode_hex_share_code, encode_postcard,
     resolve_pixel, validate_min_opaque,
 };
-use crate::share::BOOK_NAME_MAX;
+use crate::share::{self, UnnamedBook};
 use crate::{SLOTS, SpellbookError, Tables, validate_spellbook};
 use sim::{BlobHash, Spellbook};
 
@@ -41,6 +43,9 @@ use sim::{BlobHash, Spellbook};
 pub const SPELLBOOK_FORMAT_V2: u8 = 2;
 /// Spellbook Format 3 wire tag (`[3] ++ postcard(SpellbookDoc)`, `items-spec.md` §2).
 pub const SPELLBOOK_FORMAT_ITEMS: u8 = 3;
+/// Books with per-slot names use one format whether or not the icons are painted.
+pub const SPELLBOOK_FORMAT_NAMED: u8 = 4;
+pub const SPELLBOOK_CODE_PREFIX_V4: &str = "arb4";
 /// Cosmetic match looks blob wire tag (`[1] ++ postcard(ItemLooks)`, `items-spec.md` §4).
 pub const LOOKS_FORMAT: u8 = 1;
 
@@ -413,6 +418,7 @@ impl SpellbookDoc {
         let spell_b = self.book.slot(b).expect("slot in bounds").0.clone();
         *self.book.slot_mut(a).expect("slot in bounds").0 = spell_b;
         *self.book.slot_mut(b).expect("slot in bounds").0 = spell_a;
+        self.book.spell_names.swap(ia, ib);
 
         let looks = self.looks.get_or_insert_with(ItemLooks::default_templates);
         looks.items.swap(ia, ib);
@@ -492,8 +498,7 @@ pub struct SpellbookImportReport {
 
 /// Returns `true` when `name` is `1..=BOOK_NAME_MAX` Unicode scalar values with no control chars.
 pub fn book_name_ok(name: &str) -> bool {
-    let n = name.chars().count();
-    (1..=BOOK_NAME_MAX).contains(&n) && !name.chars().any(char::is_control)
+    Spellbook::display_name_ok(name)
 }
 
 /// Validates a single [`ItemLook`] in flat slot `slot`.
@@ -536,56 +541,77 @@ pub fn template_grid(kind: ItemKind) -> PixelGrid {
 
 // ---------------------------------------------------------------------- spellbook format 2 & 3
 
-/// Encodes a [`SpellbookDoc`] into the lowest format that can hold it (`items-spec.md` §2):
-/// - Format 2 (`[2] ++ postcard(book)`) when `looks` is `None` or all seven slots hold their
-///   default unpainted template.
-/// - Format 3 (`[3] ++ postcard(SpellbookDoc)`) otherwise, after validating `looks`.
-///
-/// Enforces [`book_name_ok`] and the [`SPELLBOOK_DOC_MAX`] (`4 KiB`) cap.
+/// Keep unnamed books byte-for-byte compatible with the older formats.
 pub fn encode_spellbook_doc(doc: &SpellbookDoc) -> Result<Vec<u8>, ItemCodecError> {
-    if !book_name_ok(&doc.book.name) {
-        return Err(ItemCodecError::Malformed);
+    if let Some(looks) = doc.looks.as_ref().filter(|l| !l.is_default()) {
+        validate_item_looks(looks).map_err(ItemCodecError::InvalidLooks)?;
     }
-    match doc.looks.as_ref() {
-        None => encode_format2(&doc.book),
-        Some(looks) if looks.is_default() => encode_format2(&doc.book),
-        Some(looks) => {
-            validate_item_looks(looks).map_err(ItemCodecError::InvalidLooks)?;
-            let body = encode_postcard(doc, SPELLBOOK_DOC_MAX - 1)
-                .map_err(|_| ItemCodecError::Malformed)?;
-            let mut out = Vec::with_capacity(1 + body.len());
-            out.push(SPELLBOOK_FORMAT_ITEMS);
-            out.extend_from_slice(&body);
-            Ok(out)
-        }
-    }
+    encode_stored_document(doc)
 }
 
-fn encode_format2(book: &Spellbook) -> Result<Vec<u8>, ItemCodecError> {
-    let body =
-        encode_postcard(book, SPELLBOOK_DOC_MAX - 1).map_err(|_| ItemCodecError::Malformed)?;
+/// Profile storage has separately validated any future template kinds.
+pub(crate) fn encode_stored_document(doc: &SpellbookDoc) -> Result<Vec<u8>, ItemCodecError> {
+    let book = &doc.book;
+    if !book_name_ok(&book.name) || !book.spell_names_ok() {
+        return Err(ItemCodecError::Malformed);
+    }
+    let looks = doc.looks.as_ref().filter(|looks| !looks.is_default());
+    let limit = SPELLBOOK_DOC_MAX - 1;
+    let (format, body) = if book.has_spell_names() {
+        (
+            SPELLBOOK_FORMAT_NAMED,
+            encode_postcard(&(book, looks), limit),
+        )
+    } else if looks.is_some() {
+        (
+            SPELLBOOK_FORMAT_ITEMS,
+            encode_postcard(&(share::unnamed(book), looks), limit),
+        )
+    } else {
+        (
+            SPELLBOOK_FORMAT_V2,
+            encode_postcard(&share::unnamed(book), limit),
+        )
+    };
+    let body = body.map_err(|_| ItemCodecError::Malformed)?;
     let mut out = Vec::with_capacity(1 + body.len());
-    out.push(SPELLBOOK_FORMAT_V2);
+    out.push(format);
     out.extend_from_slice(&body);
     Ok(out)
 }
 
-fn decode_spellbook_doc_raw(bytes: &[u8]) -> Result<SpellbookDoc, ItemCodecError> {
+/// Validate size and all names before any artwork or recipe migration.
+pub(crate) fn decode_spellbook_doc_raw(bytes: &[u8]) -> Result<SpellbookDoc, ItemCodecError> {
     if bytes.is_empty() || bytes.len() > SPELLBOOK_DOC_MAX {
         return Err(ItemCodecError::Malformed);
     }
     let (&format, body) = bytes.split_first().ok_or(ItemCodecError::Malformed)?;
+    let limit = SPELLBOOK_DOC_MAX - 1;
     let doc = match format {
         SPELLBOOK_FORMAT_V2 => {
-            let book: Spellbook = decode_postcard_exact(body, SPELLBOOK_DOC_MAX - 1)
-                .map_err(|_| ItemCodecError::Malformed)?;
-            SpellbookDoc { book, looks: None }
+            let old: UnnamedBook =
+                decode_postcard_exact(body, limit).map_err(|_| ItemCodecError::Malformed)?;
+            SpellbookDoc::unpainted(share::upgrade(old))
         }
-        SPELLBOOK_FORMAT_ITEMS => decode_postcard_exact(body, SPELLBOOK_DOC_MAX - 1)
-            .map_err(|_| ItemCodecError::Malformed)?,
+        SPELLBOOK_FORMAT_ITEMS => {
+            let (old, looks): (UnnamedBook, Option<ItemLooks>) =
+                decode_postcard_exact(body, limit).map_err(|_| ItemCodecError::Malformed)?;
+            SpellbookDoc {
+                book: share::upgrade(old),
+                looks,
+            }
+        }
+        SPELLBOOK_FORMAT_NAMED => {
+            let doc: SpellbookDoc =
+                decode_postcard_exact(body, limit).map_err(|_| ItemCodecError::Malformed)?;
+            if !doc.book.has_spell_names() {
+                return Err(ItemCodecError::Malformed);
+            }
+            doc
+        }
         _ => return Err(ItemCodecError::Malformed),
     };
-    if !book_name_ok(&doc.book.name) {
+    if !book_name_ok(&doc.book.name) || !doc.book.spell_names_ok() {
         return Err(ItemCodecError::Malformed);
     }
     Ok(doc)
@@ -637,6 +663,7 @@ pub fn encode_spellbook_doc_code(doc: &SpellbookDoc) -> Result<String, ItemCodec
     let prefix = match bytes.first().copied() {
         Some(SPELLBOOK_FORMAT_V2) => SPELLBOOK_CODE_PREFIX_V2,
         Some(SPELLBOOK_FORMAT_ITEMS) => SPELLBOOK_CODE_PREFIX_V3,
+        Some(SPELLBOOK_FORMAT_NAMED) => SPELLBOOK_CODE_PREFIX_V4,
         _ => return Err(ItemCodecError::Malformed),
     };
     Ok(encode_hex_share_code(prefix, &bytes))
@@ -646,27 +673,19 @@ fn decode_spellbook_code_bytes(code: &str) -> Result<Vec<u8>, ItemCodecError> {
     if code.len() > SPELLBOOK_DOC_CODE_MAX {
         return Err(ItemCodecError::Malformed);
     }
-    match decode_hex_share_code(SPELLBOOK_CODE_PREFIX_V3, code, SPELLBOOK_DOC_MAX) {
-        Ok(bytes) => {
-            if bytes.first() == Some(&SPELLBOOK_FORMAT_ITEMS) {
-                return Ok(bytes);
-            }
-            return Err(ItemCodecError::Malformed);
+    for (prefix, format) in [
+        (SPELLBOOK_CODE_PREFIX_V2, SPELLBOOK_FORMAT_V2),
+        (SPELLBOOK_CODE_PREFIX_V3, SPELLBOOK_FORMAT_ITEMS),
+        (SPELLBOOK_CODE_PREFIX_V4, SPELLBOOK_FORMAT_NAMED),
+    ] {
+        match decode_hex_share_code(prefix, code, SPELLBOOK_DOC_MAX) {
+            Ok(bytes) if bytes.first() == Some(&format) => return Ok(bytes),
+            Ok(_) => return Err(ItemCodecError::Malformed),
+            Err(ShareCodeError::OldCode) => return Err(ItemCodecError::OldCode),
+            Err(ShareCodeError::Malformed) => {}
         }
-        Err(ShareCodeError::OldCode) => return Err(ItemCodecError::OldCode),
-        Err(ShareCodeError::Malformed) => {}
     }
-    match decode_hex_share_code(SPELLBOOK_CODE_PREFIX_V2, code, SPELLBOOK_DOC_MAX) {
-        Ok(bytes) => {
-            if bytes.first() == Some(&SPELLBOOK_FORMAT_V2) {
-                Ok(bytes)
-            } else {
-                Err(ItemCodecError::Malformed)
-            }
-        }
-        Err(ShareCodeError::OldCode) => Err(ItemCodecError::OldCode),
-        Err(ShareCodeError::Malformed) => Err(ItemCodecError::Malformed),
-    }
+    Err(ItemCodecError::Malformed)
 }
 
 /// Strictly decodes an `arb2.` or `arb3.` share code (whitespace ignored, case-insensitive).
@@ -1198,7 +1217,10 @@ mod tests {
 
         // Raw Format 2 wire bytes (`[2] ++ postcard(book)`).
         let mut raw_v2 = vec![SPELLBOOK_FORMAT_V2];
-        raw_v2.extend(postcard::to_allocvec(&book).unwrap());
+        raw_v2.extend(
+            postcard::to_allocvec(&(&book.name, &book.spells, &book.ultimates, book.swift))
+                .unwrap(),
+        );
 
         // Decoding Format 2 losslessly up-converts to `SpellbookDoc { book, looks: None }`.
         let decoded = decode_spellbook_doc(&raw_v2, &tables).unwrap();
@@ -1378,7 +1400,7 @@ mod tests {
         let wrap_v3 = |looks: ItemLooks| -> Vec<u8> {
             let doc = SpellbookDoc::with_looks(book.clone(), looks);
             let mut out = vec![SPELLBOOK_FORMAT_ITEMS];
-            out.extend(postcard::to_allocvec(&doc).unwrap());
+            out.extend(postcard::to_allocvec(&(share::unnamed(&doc.book), &doc.looks)).unwrap());
             out
         };
         let wrap_blob = |looks: &ItemLooks| -> Vec<u8> {
@@ -1553,7 +1575,7 @@ mod tests {
                 Err(ItemCodecError::Malformed)
             );
             let mut raw = vec![SPELLBOOK_FORMAT_V2];
-            raw.extend(postcard::to_allocvec(&b).unwrap());
+            raw.extend(postcard::to_allocvec(&share::unnamed(&b)).unwrap());
             assert_eq!(
                 decode_spellbook_doc(&raw, &tables),
                 Err(ItemCodecError::Malformed)
@@ -1569,6 +1591,68 @@ mod tests {
             decode_spellbook_doc(&raw_bad_book, &tables),
             Err(ItemCodecError::InvalidBook(_))
         ));
+    }
+
+    #[test]
+    fn named_spells_round_trip_across_slots_profiles_and_painted_books() {
+        let (t, mut book) = load_tables_and_book();
+        let plain = crate::spellbook_code(&book);
+        assert!(plain.starts_with("arb2."));
+        assert!(
+            !crate::decode_spellbook_code(&plain, &t)
+                .unwrap()
+                .has_spell_names()
+        );
+        book.spell_names[0] = "Copper Rain".into();
+        book.spell_names[6] = "🌋".repeat(20);
+        let mut doc = SpellbookDoc::unpainted(book.clone());
+        let code = doc.to_share_code().unwrap();
+        assert!(code.starts_with("arb4.04"));
+        assert_eq!(code, crate::spellbook_code(&book));
+        assert_eq!(crate::decode_spellbook_code(&code, &t).unwrap(), book);
+        for with_art in [false, true] {
+            if with_art {
+                let mut art = ItemLooks::default_templates();
+                art.items[0].pixels = Some(vec![1; ITEM_PIXEL_COUNT]);
+                doc.looks = Some(art);
+            }
+            let stored = crate::profile::encode_stored_book(&doc).unwrap();
+            let code = doc.to_share_code().unwrap();
+            assert_eq!(
+                crate::profile::decode_stored_book(&stored, &t).unwrap(),
+                doc
+            );
+            assert_eq!(decode_spellbook_doc_code(&code, &t).unwrap(), doc);
+            assert_eq!(import_spellbook_doc_code(&code, &t).unwrap().0.doc, doc);
+            assert!(decode_spellbook_doc_code(&code.replace("arb4.", "arb3."), &t).is_err());
+        }
+        assert!(doc.swap_slots(0, 6));
+        assert_eq!(doc.book.spell_names[6], "Copper Rain");
+        assert!(doc.looks.unwrap().items[6].pixels.is_some());
+    }
+
+    #[test]
+    fn malformed_spell_labels_do_not_cross_import_boundaries() {
+        let (t, b) = load_tables_and_book();
+        for bad in [
+            "\u{202e}name",
+            "a\nb",
+            "a\u{2066}b",
+            "\0",
+            "   ",
+            "123456789012345678901",
+        ] {
+            let mut doc = SpellbookDoc::unpainted(b.clone());
+            doc.book.spell_names[6] = bad.into();
+            assert_eq!(doc.to_bytes(), Err(ItemCodecError::Malformed));
+            let bytes = crate::spellbook_bytes(&doc.book);
+            assert_eq!(
+                decode_spellbook_doc(&bytes, &t),
+                Err(ItemCodecError::Malformed)
+            );
+            assert!(crate::profile::decode_stored_book(&bytes, &t).is_err());
+            assert!(crate::decode_spellbook_code(&crate::spellbook_code(&doc.book), &t).is_err());
+        }
     }
 
     #[test]

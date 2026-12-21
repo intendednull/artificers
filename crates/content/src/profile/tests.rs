@@ -2233,7 +2233,10 @@ fn painted_looks() -> ItemLooks {
 /// lowest-format rule, as a forged or newer-build file could carry.
 fn raw_format3(doc: &SpellbookDoc) -> Vec<u8> {
     let mut out = vec![SPELLBOOK_FORMAT_ITEMS];
-    out.extend_from_slice(&to_postcard(doc));
+    out.extend_from_slice(&to_postcard(&(
+        crate::share::unnamed(&doc.book),
+        &doc.looks,
+    )));
     out
 }
 

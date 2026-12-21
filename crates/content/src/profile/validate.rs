@@ -5,12 +5,11 @@ use sim::{Spellbook, Tables, validate_spellbook};
 
 use crate::items::{
     ITEM_HEIGHT, ITEM_MIN_OPAQUE, ITEM_WIDTH, ItemCodecError, ItemLooks, ItemLooksError,
-    SPELLBOOK_DOC_MAX, SPELLBOOK_FORMAT_ITEMS, SpellbookDoc, encode_spellbook_doc,
-    validate_item_look,
+    SpellbookDoc, encode_spellbook_doc, validate_item_look,
 };
 use crate::level::LevelData;
-use crate::pixel::{encode_postcard, validate_min_opaque};
-use crate::share::{BOOK_NAME_MAX, SPELLBOOK_FORMAT, from_postcard_exact, to_postcard};
+use crate::pixel::validate_min_opaque;
+use crate::share::SPELLBOOK_FORMAT;
 use crate::skin::Skin;
 
 use super::{
@@ -123,10 +122,7 @@ pub fn valid_provenance(p: &Provenance) -> bool {
 /// Encodes a [`Spellbook`] into the canonical profile item byte form:
 /// `[SPELLBOOK_FORMAT] ++ postcard(Spellbook)` (`artificer-spec.md` §4, `profiles-spec.md` §1).
 pub fn spellbook_item_bytes(book: &Spellbook) -> Vec<u8> {
-    let mut out = Vec::with_capacity(1 + 64);
-    out.push(SPELLBOOK_FORMAT);
-    out.extend_from_slice(&to_postcard(book));
-    out
+    crate::spellbook_bytes(book)
 }
 
 /// Validates one live item's payload bytes against `tables` (§3 step 5).
@@ -239,37 +235,24 @@ fn book_verdict(book: &Spellbook, tables: &Tables) -> ItemContentVerdict {
     }
 }
 
-fn book_name_valid(book: &Spellbook) -> bool {
-    let name_len = book.name.chars().count();
-    (1..=BOOK_NAME_MAX).contains(&name_len) && !book.name.chars().any(char::is_control)
-}
-
-/// Structural decode of a stored spellbook item shared by [`check_spellbook_bytes`] and
-/// [`decode_stored_book`]: the 4 KiB cap, format byte 2 or 3, exact postcard (no trailing
-/// bytes) and the book-name rule. Returns the format byte and the document (Format 2 as
-/// `looks: None`). A structurally broken `looks` makes the whole item malformed.
+/// Stored and imported books use the same bounds and exact decoder.
 fn parse_spellbook_item(bytes: &[u8]) -> Option<(u8, SpellbookDoc)> {
     if bytes.len() > MAX_SPELLBOOK_BYTES {
         return None;
     }
-    let (&format, body) = bytes.split_first()?;
-    let doc = if format == SPELLBOOK_FORMAT {
-        // Format 2: `[2] ++ postcard(Spellbook)`.
-        SpellbookDoc::unpainted(from_postcard_exact::<Spellbook>(body)?)
-    } else if format == SPELLBOOK_FORMAT_ITEMS {
-        // Format 3: `[3] ++ postcard(SpellbookDoc)` (`items-spec.md` §2).
-        from_postcard_exact::<SpellbookDoc>(body)?
-    } else {
-        return None;
-    };
-    book_name_valid(&doc.book).then_some((format, doc))
+    Some((
+        *bytes.first()?,
+        crate::items::decode_spellbook_doc_raw(bytes).ok()?,
+    ))
 }
 
 fn check_spellbook_bytes(bytes: &[u8], tables: &Tables, mode: LooksMode) -> SpellbookCheck {
     let Some((format, doc)) = parse_spellbook_item(bytes) else {
         return SpellbookCheck::verdict(ItemContentVerdict::Malformed);
     };
-    if format == SPELLBOOK_FORMAT {
+    if format == SPELLBOOK_FORMAT
+        || (format == crate::items::SPELLBOOK_FORMAT_NAMED && doc.looks.is_none())
+    {
         return SpellbookCheck::verdict(book_verdict(&doc.book, tables));
     }
     let verdict = book_verdict(&doc.book, tables);
@@ -346,18 +329,7 @@ pub fn encode_stored_book(doc: &SpellbookDoc) -> Result<Vec<u8>, ItemCodecError>
     match classify_looks(looks) {
         LooksClass::Valid => encode_spellbook_doc(doc),
         LooksClass::BrokenPixels(err) => Err(ItemCodecError::InvalidLooks(err)),
-        LooksClass::UnknownKindOnly => {
-            // An unknown kind is never a default template, so this is always Format 3.
-            if !book_name_valid(&doc.book) {
-                return Err(ItemCodecError::Malformed);
-            }
-            let body = encode_postcard(doc, SPELLBOOK_DOC_MAX - 1)
-                .map_err(|_| ItemCodecError::Malformed)?;
-            let mut out = Vec::with_capacity(1 + body.len());
-            out.push(SPELLBOOK_FORMAT_ITEMS);
-            out.extend_from_slice(&body);
-            Ok(out)
-        }
+        LooksClass::UnknownKindOnly => crate::items::encode_stored_document(doc),
     }
 }
 

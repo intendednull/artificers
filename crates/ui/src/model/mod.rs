@@ -2241,6 +2241,8 @@ impl UiModel {
             )
         } else if self.share.starts_with("ari1.") {
             ("One icon and the colors it uses", self.share.clone())
+        } else if self.share.starts_with("arb4.") {
+            ("Spellbook with custom spell names", self.share.clone())
         } else if self.share.starts_with("arb3.") {
             ("Spellbook with item artwork", self.share.clone())
         } else {

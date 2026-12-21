@@ -107,10 +107,49 @@ pub struct Spellbook {
     /// Optional per-slot display labels. Empty means use a starter or composite name.
     /// Presentation metadata travels with the lobby book, outside the physics state.
     #[serde(default)]
-    pub spell_names: [String; SLOTS],
+    pub spell_names: Box<[String; SLOTS]>,
 }
 
 impl Spellbook {
+    /// Names use the same scalar budget on the editor, share and room paths.
+    pub const NAME_MAX: usize = 20;
+
+    /// Untrusted display text must fit on one line. In particular, bidi
+    /// overrides must not reorder the adjacent seat number or cost.
+    pub fn display_name_ok(text: &str) -> bool {
+        !text.trim().is_empty()
+            && text.len() <= Self::NAME_MAX * 4
+            && text.chars().count() <= Self::NAME_MAX
+            && text.chars().all(|c| {
+                !c.is_control()
+                    && !matches!(c,
+                '\u{061c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}' | '\u{feff}')
+            })
+    }
+
+    pub fn spell_names_ok(&self) -> bool {
+        self.spell_names
+            .iter()
+            .all(|s| s.is_empty() || Self::display_name_ok(s))
+    }
+
+    pub fn has_spell_names(&self) -> bool {
+        self.spell_names.iter().any(|s| !s.is_empty())
+    }
+
+    /// Keep user-supplied labels on the lobby/replay book. A simulation
+    /// owns just the original ingredients, Swift and book identifier.
+    pub(crate) fn for_sim(&self) -> Self {
+        Self {
+            name: self.name.clone(),
+            spells: self.spells.clone(),
+            ultimates: self.ultimates.clone(),
+            swift: self.swift,
+            spell_names: Default::default(),
+        }
+    }
+
     /// The spell in flat slot `0..=6` and whether it uses the second wire array. Power is derived from weight.
     pub fn slot(&self, slot: u8) -> Option<(&SpellRef, bool)> {
         let i = usize::from(slot);
