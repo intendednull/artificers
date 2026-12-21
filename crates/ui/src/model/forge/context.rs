@@ -233,7 +233,7 @@ impl Context<'_> {
         }
         let inert_cloud = emitter == "gas" && matches!(element, None | Some("Ice" | "Snow"));
         if key == "force_up"
-            && (emitter == "brush" || inert_cloud)
+            && (matches!(emitter, "brush" | "liquid") || inert_cloud)
             && !well
             && !has("explosive")
             && !has("carry")

@@ -342,3 +342,46 @@ fn fuse_garden_lights_its_own_powder() {
         assert!(w.count("Gunpowder") < 10, "{stage}: powder left over");
     }
 }
+
+/// Points and the number of active Force levels.
+fn force(recipe: &str) -> (u16, usize) {
+    let t = tables();
+    let rail = content::starter::recipe(&t, 0, &expand(recipe)).unwrap().0;
+    let on = sim::rune_activity(&t, &rail);
+    let level = |(r, on): &(&sim::ModuleRef, bool)| {
+        *on && t.modules[usize::from(r.module)].id == "force_up"
+    };
+    (
+        sim::spell_points(&t, &rail),
+        rail.iter().zip(on).filter(level).count(),
+    )
+}
+
+/// B4. Force on a plain jet cost 2 points a level and changed nothing.
+#[test]
+fn force_is_free_and_idle_on_a_plain_jet() {
+    assert_eq!(force("liquid:Water force_up*5"), (3, 0));
+    let row = open(0, 92, 100);
+    assert_eq!(
+        cast(&row, "liquid:Water force_up*5"),
+        cast(&row, "liquid:Water")
+    );
+}
+
+#[test]
+fn force_still_works_on_a_jet_that_pushes() {
+    assert_eq!(force("liquid:Water carry force_up*3"), (13, 3));
+    assert_eq!(force("liquid:Water explosive force_up*5"), (16, 5));
+    let well = force("liquid:Water black_hole force_up*2");
+    assert_eq!(well.1, 2);
+
+    let row = open(180, 60, 150);
+    let recoil = cast(&row, "liquid:Water carry force_up*3").slam;
+    let plain = cast(&row, "liquid:Water carry").slam;
+    assert_eq!((recoil, plain), (11, 8));
+
+    let row = open(0, 92, 100);
+    let blast = cast(&row, "liquid:Water explosive force_up*5").moved;
+    let plain = cast(&row, "liquid:Water explosive").moved;
+    assert_eq!((blast, plain), (76, 32));
+}

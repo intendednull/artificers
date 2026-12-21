@@ -312,7 +312,7 @@ pub(super) fn candidates(
             "range_up" | "size_up" => grows(),
             "force_up" => {
                 has("carry") && can_steer()
-                    || !matches!(emitter, "brush" | "gas")
+                    || !matches!(emitter, "brush" | "gas" | "liquid")
                     || has("explosive")
                     || emitter == "gas" && !matches!(substance, "" | "Ice" | "Snow")
                     || well && grows()
