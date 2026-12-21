@@ -119,7 +119,23 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
   await tap('btn.share.spell');
   assert(await evaluate('window.__copiedSpell') === page.origin + '/' + longRecipe, 'Long spell changed during import');
   await tap('btn.combo.back');
-  for (const bad of ['#spell=1.lobbed_bomb.unknown','#spell=1.earth_pillar-Air','#spell=1.'+'x'.repeat(4097)]) {
+  // A custom label is presentation metadata. Share and undo it atomically
+  // with the destination recipe, including after a complete page load.
+  const label = 'Verdigris';
+  const named = '#spell=2.'+Buffer.from(label,'utf8').toString('hex')+'.ball.on_impact.gas.element-Acid';
+  snap = await fresh(named);
+  assert(snap.nodes['btn.combo.a']?.selected, 'The named link did not open');
+  const namedDraft = await tap('btn.combo.use');
+  assert(namedDraft['input.craft.spell_name']?.value===label, 'The shared title was not equipped');
+  assert(await copy()===page.origin+'/'+named, 'Named spell copy changed the title or ingredients');
+  await checkpoint?.('named-link');
+  const undo = await tap('btn.craft.clear_spell');
+  assert(!undo['input.craft.spell_name']?.value && await book()===before, 'Undo kept the shared title');
+  await runStep({do:'key',key:'Escape'});
+  if ((await state()).nodes['btn.discard.confirm']) await tap('btn.discard.confirm');
+  assert((await state()).active_screen==='screen.title','Could not discard the named spell');
+
+  for (const bad of ['#spell=2.e280ae.ball','#spell=2.ff.ball','#spell=2.'+'61'.repeat(21)+'.ball','#spell=1.lobbed_bomb.unknown','#spell=1.earth_pillar-Air','#spell=1.'+'x'.repeat(4097)]) {
     snap=await pasted(bad);
     assert(snap.active_screen==='screen.title' && !snap.open_modals.length,'Invalid spell activated');
   }

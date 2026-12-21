@@ -805,7 +805,7 @@ impl UiModel {
                 }
                 "btn.craft.export" => {
                     let mut book = self.active_book();
-                    if book.name.trim().is_empty() {
+                    if !sim::Spellbook::display_name_ok(&book.name) {
                         book.name = format!("Codex {}", self.forge.last_custom + 1);
                     }
                     if content::upgrade_workshop_book(&self.cat.tables, &mut book).is_err() {
@@ -982,7 +982,7 @@ impl UiModel {
             if !self.forge.dirty[i] {
                 continue;
             }
-            if book.name.trim().is_empty() {
+            if !sim::Spellbook::display_name_ok(&book.name) {
                 book.name = format!("Codex {}", i + 1);
             }
             if let Err(errs) = sim::validate_spellbook(&self.cat.tables, book) {
