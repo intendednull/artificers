@@ -79,14 +79,45 @@ between seeds, so small differences on those are not treated as findings.
 
 **B4. Force on Liquid charges 2 points a level and does nothing.**
 - Recipe: `liquid:Water force_up*5` (13p) matches `liquid:Water` (3p) at 60, 100 and 130 px. The jet has
-  no push of its own. Force does work here with Explode or Gravity Well. With Carry the travel was the same,
-  but the cavern ceiling may have hidden a difference.
-- Fix: mark it Idle with the reason Gas and Brush already use, or give the jet a push (see Q1).
+  no push of its own. Force does work here with Carry, Explode or Gravity Well.
+- Decision: mark it Idle and free on a plain jet. Keep it active with Carry (recoil), Explode and Gravity Well,
+  which use it today: five levels with Explode threw the dummy 76 px instead of 32.
 
 **B5. Line + Trail describes the wrong thing.** The hint says "Lay down your chosen element", but with no
 Element it lays Fire. Results match Line + Element (Fire) at the same 5p. The same is true on Liquid.
 
+### Regression recipes for B1 to B5
+
+All five are approved for one batch after v0.35.0. B1 to B3 change the simulation and need a `SIM_VERSION` bump.
+Each `batch` line below reproduces the result on `1452ee3b`. Expected results describe the outcome, since exact
+counts depend on the fix. Measurements run for 480 ticks.
+
+| Bug | `batch` line | Now | Expected after the fix |
+| --- | --- | --- | --- |
+| B1 | `open\|-20\|92\|150\|liquid:Water`, also with Lava and Acid | 0 cells | The chosen liquid lands in front of the caster |
+| B1 | `open\|-90\|60\|150\|liquid:Water` | 0 Water | Water lands at the caster's feet |
+| B1 | `wall` mode, `liquid:Water`, gaps 6, 12 and 16 | 0 Water at each | Water lands on the near side and none beyond the slab |
+| B2 | `open\|0\|88\|150\|brush:Stone on_impact liquid:Water` | Stone 1,129, Water 0 | Same stroke, Water above 0 |
+| B2 | `open\|0\|88\|150\|brush:Stone short_fuse gas element:Fire` | Stone 1,129, no gas | Same stroke, flame gas above 0 |
+| B2 | `open\|0\|92\|60\|ball create_terrain:Stone on_impact liquid:Water` | Stone 420, Water 0 | Water above 0 |
+| B2 | `open\|0\|92\|150\|line create_terrain:Stone on_impact gas element:Fire` | Stone 550, no gas | Flame gas above 0 |
+| B3 | `wall\|0\|92\|118\|line transmute:Gunpowder short_fuse gas element:Fire` | 99 Gunpowder left, 0 blasts | Powder explodes, at least 1 blast |
+| B3 | `wall\|-5\|92\|118\|` with the same recipe | 308 left, 0 blasts | As above |
+| B3 | `open\|-30\|92\|118\|` with the same recipe | 385 left, 0 blasts | As above |
+| B4 | `open\|0\|92\|100\|liquid:Water force_up*5` | 13p, all active, same cast as 3p | 3p, all five levels Idle with a reason |
+| B4 | `open\|180\|60\|150\|liquid:Water carry force_up*3` | 13p, active, slam 11 against 8 without Force | Unchanged |
+| B4 | `open\|0\|92\|100\|liquid:Water explosive force_up*5` | 16p, active, dummy moves 76 px against 32 | Unchanged |
+| B5 | Hint for Trail on `line`, and `open\|0\|92\|130\|line trail` | "your chosen element", lays Fire | With no Element, the hint says it lays Fire. The cast is unchanged |
+
+- In a `batch` line the backslashes above are only table escapes. Type a plain `|`.
+- `wall` gaps are measured from the caster's side, 4 px from its centre, at 0° and power 92.
+- If B3 is fixed by changing the starter instead, test the new starter with the same aims.
+- `workshop_matrix` cannot catch B4. It compares compiled spells, so a test needs to compare the resulting world.
+
 ### Weak or invisible for the price
+
+These stay as design findings. No tuning until league round 2.
+
 
 **W1. Ball + Electricity barely discharges.** The card says "Electricity delivers a shock". On a Ball it adds
 about 28 to 53 spark cells for 6 ticks and 1 damage. Line adds a 12-damage arc, Gas 62 and Liquid
@@ -142,12 +173,12 @@ and bounces. Blink always mentions Brush. Element hints say "Select Element" on 
 
 ### Design questions
 
-- **Q1.** Should Liquid push players? It would give Force a job there and make the card feel like a hose.
+- **Q1 (idea, not planned).** Let Liquid push players, like a hose. It would give Force a job there.
 - **Q2.** Liquid delivers less liquid than its rivals: `liquid:Water` 215 cells for 3p, `brush:Water` about 1,000 for 3p,
   Line + Element (Water) 945 for 5p. Should the jet carry more?
 - **Q3.** Acid, Slime, Hex and Electricity clouds hurt a stationary caster about as much as the target (roughly 220 to 250 over 15 s). Intended comedy, or should the aim guide warn?
 - **Q4.** An even Split straddles the aim. `ball split` and `line split` miss a target that the single version hits. Should one ray follow the aim?
-- **Q5 (operator, naming).** Volcano and Gravity Well read like emitters to league pilots. Keep the names and explain them better, or rename?
+- **Q5 (operator, naming).** Volcano and Gravity Well read like emitters to league pilots. The lead's decision is to keep the names and explain them better. The operator will be asked about naming.
 
 ## Matrix
 
