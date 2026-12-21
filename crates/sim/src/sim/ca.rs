@@ -10,6 +10,12 @@
 //! `MOVED`; the scan clears that flag on arrival instead of updating the cell a second time. No
 //! other write sets it, so `MOVED` is clear on every cell between ticks (INV-4).
 //!
+//! The scan walks a row segment through a bit mask of the cells that need an update
+//! (`needs_update`): `Air` and inert solids without `MOVED`, `BURNING` or `CHARGED` would return
+//! at once, so they are skipped without a per-cell branch. A write the scan meets later in the
+//! same row always goes through [`Sim::ahead`], which sets `MOVED` and flags the row, and the
+//! scan then rebuilds the rest of the mask. The visiting order is exactly the order above.
+//!
 //! # One cell update
 //!
 //! 1. Timers: `Lifetime` counts down and `Decay` rolls; a `BURNING` cell counts its burn timer,
@@ -130,9 +136,8 @@ impl Span {
 
     #[inline]
     fn include(&mut self, x0: u8, y0: u8, x1: u8, y1: u8) {
-        if x0 >= self.x0 && y0 >= self.y0 && x1 <= self.x1 && y1 <= self.y1 {
-            return;
-        }
+        // No "already covered" early exit: min/max leave a covering span unchanged, and four
+        // data-dependent compares per wake cost more than they save.
         if self.is_empty() {
             *self = Span { x0, y0, x1, y1 };
         } else {
@@ -155,6 +160,9 @@ pub(super) struct ScanPos {
     x: u16,
     y: u16,
     ltr: bool,
+    /// Set by [`Sim::ahead`] when this update wrote a cell the scan reaches later in the same
+    /// row, so the scan rebuilds its skip mask for the rest of the row segment.
+    row_hit: bool,
 }
 
 /// A material's properties as the automaton reads them. 256 entries; ids without a material
@@ -179,6 +187,13 @@ pub(super) struct MatInfo {
     pub row: u64,
     /// A solid with no reactions, timers or flags to run: nothing to do when updated.
     pub inert: bool,
+    /// Displacement key: a powder or liquid of density `d` may swap into this cell iff
+    /// `disp <= d`. `Air` is 0 (always), other liquids, gases and energy `density + 1`, everything
+    /// else above any density.
+    pub disp: u16,
+    /// `Air` or [`MatInfo::inert`]: unless the cell carries `MOVED`, `BURNING` or `CHARGED`,
+    /// [`Sim::update`] would return at once, so the scan skips it.
+    pub quiet: bool,
 }
 
 pub(super) fn mat_infos(t: &Tables) -> std::sync::Arc<[MatInfo; 256]> {
@@ -199,6 +214,8 @@ pub(super) fn mat_infos(t: &Tables) -> std::sync::Arc<[MatInfo; 256]> {
                 keep_out: 0,
                 row: 0,
                 inert: true,
+                disp: DISP_NEVER,
+                quiet: true,
             };
         };
         let a = MatId(i as u8); // i < 256
@@ -223,6 +240,15 @@ pub(super) fn mat_infos(t: &Tables) -> std::sync::Arc<[MatInfo; 256]> {
             keep_out: m.keep_out,
             row,
             inert: m.phase == Phase::Solid && row == 0 && matches!(m.aux, AuxRole::None),
+            disp: if a == MatId::AIR {
+                0
+            } else if matches!(m.phase, Phase::Liquid | Phase::Gas | Phase::Energy) {
+                u16::from(m.density) + 1
+            } else {
+                DISP_NEVER
+            },
+            quiet: a == MatId::AIR
+                || (m.phase == Phase::Solid && row == 0 && matches!(m.aux, AuxRole::None)),
         }
     }))
 }
@@ -239,6 +265,28 @@ pub(super) fn tick_key(seed: u64, tick: u32, salt: u64) -> u64 {
 #[inline]
 pub(super) fn cell_rng(key: u64, x: u16, y: u16) -> u64 {
     mix64(key ^ (u64::from(x) << 16 | u64::from(y)))
+}
+
+/// `(dx, dy)` of neighbour directions 0 up, 1 right, 2 down, 3 left (as [`neighbour`]).
+const DIRS: [(i16, i16); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
+
+/// [`MatInfo::disp`] of cells nothing displaces.
+const DISP_NEVER: u16 = 0x1FF;
+
+/// The `MOVED` flag inside [`word`].
+const MOVED_WORD: u32 = (CellFlags::MOVED.bits() as u32) << 16;
+
+/// A cell's four bytes as one word, so copies and compares are single 32-bit operations
+/// (`Cell` is four `u8` fields with alignment 1). Equal words are equal cells.
+#[inline(always)]
+fn word(c: Cell) -> u32 {
+    u32::from_le_bytes(c.to_bytes())
+}
+
+/// Inverse of [`word`] for words built from valid cells.
+#[inline(always)]
+fn from_word(w: u32) -> Cell {
+    Cell::from_bytes(w.to_le_bytes())
 }
 
 #[inline]
@@ -491,7 +539,7 @@ impl Sim {
 
     /// Whether the scan still reaches `(x, y)` this tick.
     #[inline]
-    fn ahead(&self, x: u16, y: u16) -> bool {
+    fn ahead(&mut self, x: u16, y: u16) -> bool {
         let Some(p) = self.scan else {
             return false;
         };
@@ -499,7 +547,14 @@ impl Sim {
         if !later {
             return false;
         }
-        self.cur[self.chunk_of(x, y)].contains((x % CHUNK) as u8, (y % CHUNK) as u8)
+        let ahead = self.cur[self.chunk_of(x, y)].contains((x % CHUNK) as u8, (y % CHUNK) as u8);
+        if ahead
+            && y == p.y
+            && let Some(p) = &mut self.scan
+        {
+            p.row_hit = true;
+        }
+        ahead
     }
 
     #[inline]
@@ -519,8 +574,9 @@ impl Sim {
     /// Writes `cell` in place at the scan position (a timer tick): keeps only this cell awake.
     fn set_here(&mut self, i: usize, x: u16, y: u16, cell: Cell) {
         let ci = self.chunk_of(x, y);
-        if self.state.cells[i] != cell {
-            if self.state.cells[i].mat != cell.mat {
+        let old = self.state.cells[i];
+        if word(old) != word(cell) {
+            if old.mat != cell.mat {
                 self.state.watches.forget_liquid(i);
             }
             self.state.cells[i] = cell;
@@ -537,8 +593,9 @@ impl Sim {
     fn put_quiet(&mut self, x: u16, y: u16, mut cell: Cell) {
         let i = self.idx(x, y);
         cell.flags.set(CellFlags::MOVED, self.ahead(x, y));
-        if self.state.cells[i] != cell {
-            if self.state.cells[i].mat != cell.mat {
+        let old = self.state.cells[i];
+        if word(old) != word(cell) {
+            if old.mat != cell.mat {
                 self.state.watches.forget_liquid(i);
             }
             self.state.cells[i] = cell;
@@ -548,39 +605,23 @@ impl Sim {
 
     /// Writes the two cells of a swap and marks the affected chunks dirty. `moved_target` is
     /// the MOVED bit for the cell moved to the target position; the current scan cell never
-    /// gets MOVED (`ahead` is strict).
+    /// gets MOVED (`ahead` is strict). A chunk is marked only when one of its cells changed.
     #[inline(always)]
     fn swap_write(&mut self, i: usize, j: usize, ci0: usize, ci1: usize, moved_target: bool) {
         self.state.watches.swap_liquid(i, j);
-        let a = self.state.cells[i];
-        let b = self.state.cells[j];
-        let mut ca = a;
-        ca.flags.set(CellFlags::MOVED, moved_target);
-        let mut cb = b;
-        cb.flags.set(CellFlags::MOVED, false);
-        let changed_j = self.state.cells[j] != ca;
-        if changed_j {
-            self.state.cells[j] = ca;
-        }
-        let changed_i = self.state.cells[i] != cb;
-        if changed_i {
-            self.state.cells[i] = cb;
-        }
-        if changed_i || changed_j {
-            if ci0 == ci1 {
-                self.chunk_dirty[ci0] = true;
-                self.render_dirty[ci0] = true;
-            } else {
-                if changed_i {
-                    self.chunk_dirty[ci0] = true;
-                    self.render_dirty[ci0] = true;
-                }
-                if changed_j {
-                    self.chunk_dirty[ci1] = true;
-                    self.render_dirty[ci1] = true;
-                }
-            }
-        }
+        let wa = word(self.state.cells[i]);
+        let wb = word(self.state.cells[j]);
+        let to_j = (wa & !MOVED_WORD) | if moved_target { MOVED_WORD } else { 0 };
+        let to_i = wb & !MOVED_WORD;
+        // Rewriting an unchanged cell is a no-op on state; only the dirty marks depend on it.
+        self.state.cells[j] = from_word(to_j);
+        self.state.cells[i] = from_word(to_i);
+        let (changed_i, changed_j) = (to_i != wa, to_j != wb);
+        // With `ci0 == ci1` this marks the chunk when either cell changed.
+        self.chunk_dirty[ci0] |= changed_i;
+        self.render_dirty[ci0] |= changed_i;
+        self.chunk_dirty[ci1] |= changed_j;
+        self.render_dirty[ci1] |= changed_j;
     }
 
     /// Exchanges two cells at most `flow` apart in a row, or neighbours; wakes the union of
@@ -744,19 +785,71 @@ impl Sim {
                     continue;
                 }
                 let bx = cx * CHUNK;
-                for j in 0..=(sp.x1 - sp.x0) {
-                    let lx = if ltr { sp.x0 + j } else { sp.x1 - j };
+                let base = row_base + usize::from(bx);
+                // Bit `lx` set: the cell at `bx + lx` needs an update (see `needs_update`). Air
+                // and inert solids are skipped without a data-dependent branch per cell.
+                let mut todo = self.needs_update(m, base, sp.x0, sp.x1);
+                while todo != 0 {
+                    let lx = if ltr {
+                        todo.trailing_zeros()
+                    } else {
+                        31 - todo.leading_zeros()
+                    } as u8; // < CHUNK
+                    todo &= !(1u32 << lx);
                     let x = bx + u16::from(lx);
-                    self.scan = Some(ScanPos { x, y, ltr });
-                    self.update(t, m, key, x, y, row_base + usize::from(x));
+                    let i = base + usize::from(lx);
+                    let c = self.state.cells[i];
+                    self.scan = Some(ScanPos {
+                        x,
+                        y,
+                        ltr,
+                        row_hit: false,
+                    });
+                    self.update(t, m, key, x, y, i, c);
+                    // A write the scan meets later in this segment set MOVED on that cell (and
+                    // `row_hit`): rebuild the rest of the mask so the scan visits it.
+                    if self.scan.is_some_and(|p| p.row_hit) {
+                        let rest = if ltr {
+                            !((2u64 << lx) - 1) as u32
+                        } else {
+                            ((1u64 << lx) - 1) as u32
+                        };
+                        todo = self.needs_update(m, base, sp.x0, sp.x1) & rest;
+                    }
                 }
             }
         }
         self.scan = None;
     }
 
-    fn update(&mut self, t: &Tables, m: &[MatInfo; 256], key: u64, x: u16, y: u16, i: usize) {
-        let c = self.state.cells[i];
+    /// Bit `lx` (for `x0 <= lx <= x1`) set when the cell at flat index `base + lx` needs
+    /// [`Sim::update`]: anything but `Air` or an inert solid, or any cell carrying `MOVED`,
+    /// `BURNING` or `CHARGED`. Skipping a clear bit is exactly the early return of `update`.
+    #[inline(always)]
+    fn needs_update(&self, m: &[MatInfo; 256], base: usize, x0: u8, x1: u8) -> u32 {
+        let run = &self.state.cells[base + usize::from(x0)..=base + usize::from(x1)];
+        let flags = (CellFlags::MOVED | CellFlags::BURNING | CellFlags::CHARGED).bits();
+        let mut todo = 0u32;
+        for (k, c) in run.iter().enumerate() {
+            let need = !m[usize::from(c.mat.0)].quiet | (c.flags.bits() & flags != 0);
+            todo |= u32::from(need) << k;
+        }
+        todo << x0
+    }
+
+    /// Updates the cell `c` at `(x, y)`, flat index `i` (`c == cells[i]`).
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn update(
+        &mut self,
+        t: &Tables,
+        m: &[MatInfo; 256],
+        key: u64,
+        x: u16,
+        y: u16,
+        i: usize,
+        c: Cell,
+    ) {
         if c.flags.contains(CellFlags::MOVED) {
             self.state.cells[i].flags.remove(CellFlags::MOVED);
             self.mark_changed(x, y);
@@ -825,7 +918,7 @@ impl Sim {
 
         // 2. Reaction. 0 = untouched, 1 = cell rewritten, 2 = material changed.
         if info.row != 0 || flagged {
-            match self.react(t, m, x, y, r, info.row, i) {
+            match self.react(t, m, x, y, r, info.row, i, c) {
                 2 => return,
                 1 => c = self.state.cells[i],
                 _ => {}
@@ -929,36 +1022,27 @@ impl Sim {
         r: u64,
         row_a: u64,
         i: usize,
+        a: Cell,
     ) -> u8 {
         let (w, h) = (self.state.w, self.state.h);
         let wu = usize::from(w);
-        let (nx, ny, ni) = match r & 3 {
-            0 => {
-                if y == 0 {
-                    return 0;
-                }
-                (x, y - 1, i - wu)
-            }
-            1 => {
-                if x + 1 >= w {
-                    return 0;
-                }
-                (x + 1, y, i + 1)
-            }
-            2 => {
-                if y + 1 >= h {
-                    return 0;
-                }
-                (x, y + 1, i + wu)
-            }
-            _ => {
-                if x == 0 {
-                    return 0;
-                }
-                (x - 1, y, i - 1)
-            }
-        };
-        let a = self.state.cells[i];
+        // Direction `r & 3` (0 up, 1 right, 2 down, 3 left), chosen by table rather than a
+        // four-way branch on random bits; off-grid directions sample nothing.
+        let d = (r & 3) as u32;
+        let on_grid = u8::from(y > 0)
+            | u8::from(x + 1 < w) << 1
+            | u8::from(y + 1 < h) << 2
+            | u8::from(x > 0) << 3;
+        if (on_grid >> d) & 1 == 0 {
+            return 0;
+        }
+        let (dx, dy) = DIRS[d as usize];
+        let nx = x.wrapping_add_signed(dx);
+        let ny = y.wrapping_add_signed(dy);
+        let ni = i
+            .wrapping_add_signed(isize::from(dy) * wu as isize) // wu <= 1024
+            .wrapping_add_signed(isize::from(dx));
+        debug_assert_eq!(a, self.state.cells[i]);
         let b = self.state.cells[ni];
         // Fast path: no rule for any combination of the pair and its stand-ins.
         let sa = if a.flags.intersects(CellFlags::BURNING | CellFlags::CHARGED) {
@@ -1122,12 +1206,7 @@ impl Sim {
     /// Whether a powder or liquid `mover` may swap into the cell at flat index `i`.
     #[inline]
     fn displaces_at(&self, m: &[MatInfo; 256], mover_density: u8, i: usize) -> bool {
-        let tc = self.state.cells[i];
-        if tc.mat == MatId::AIR {
-            return true;
-        }
-        let ti = &m[usize::from(tc.mat.0)];
-        matches!(ti.phase, Phase::Liquid | Phase::Gas | Phase::Energy) && ti.density < mover_density
+        m[usize::from(self.state.cells[i].mat.0)].disp <= u16::from(mover_density)
     }
 
     fn delete(&mut self, x: u16, y: u16, r: u64) {

@@ -1,0 +1,272 @@
+//! Sim performance bench and parity check on L Flood (1024 × 576), native or wasm32-wasip1.
+//!
+//! Builds the same casts as `enhancement_flood` and times only `tick()`. Unlike that example it
+//! times thread CPU time on native Linux (a shared host's CPU quota throttles wall time) and
+//! hashes the state after **every** tick and folds the hashes into one trail digest, so two
+//! builds that print the same `trail` agree on every intermediate state, not just the last.
+//!
+//! ```sh
+//! cargo build --release -p harness --example ca_bench
+//! target/release/examples/ca_bench [--ticks N] [--reps N] [--no-trail] [--wall] [--scenes a,b] [case ...]
+//! cargo build --release -p harness --example ca_bench --target wasm32-wasip1
+//! wasmtime run target/wasm32-wasip1/release/examples/ca_bench.wasm [args]
+//! ```
+//!
+//! With `--features profile`, `PHASES=1` also prints each tick's phase times in µs.
+//!
+//! Cases: control liquid payload cloud blast brush volcano well payload* cloud* (default: all).
+//! With `--reps N` each case runs N times (asserting identical hashes and trails) and the
+//! percentiles are taken over the per-tick median across reps.
+
+use harness::arena::{Scene, level_sized};
+use sim::{Act, MatchInit, MatchMode, Sim, Stroke, Tables, TickInput, WindPreset};
+use std::sync::Arc;
+#[cfg(feature = "profile")]
+use std::time::Instant;
+
+const SEED: u64 = 530106;
+
+const CASES: [(&str, &str, usize, usize, usize); 10] = [
+    ("control", "line", 0, 0, 0),
+    ("liquid", "liquid:Water", 31, 35, 0),
+    ("payload", "ball element:Water", 47, 0, 0),
+    ("cloud", "gas element:Acid", 47, 0, 0),
+    ("blast", "ball explosive", 47, 0, 0),
+    ("brush", "brush:Stone dig", 47, 0, 0),
+    ("volcano", "ball volcano explosive", 0, 0, 44),
+    ("well", "ball black_hole", 45, 0, 1),
+    ("payload*", "ball element:Water", 100, 0, 0),
+    ("cloud*", "gas element:Acid", 100, 0, 0),
+];
+
+struct Run {
+    samples: Vec<u128>,
+    hash: u64,
+    trail: u64,
+}
+
+fn setup(
+    t: &Arc<Tables>,
+    scene: Scene,
+    name: &str,
+    base: &str,
+    size: usize,
+    range: usize,
+    duration: usize,
+) -> (Sim, Act, u16) {
+    let mut tables = Arc::clone(t);
+    if name.ends_with('*') {
+        for m in &mut Arc::make_mut(&mut tables).modules {
+            if m.id == "size_up" {
+                m.pts = 0;
+            }
+        }
+    }
+    let mut init = MatchInit::duel(SEED, &tables);
+    init.config.mode = MatchMode::Sandbox;
+    init.config.wind = WindPreset::Calm;
+    init.seats.truncate(1);
+    init.level = level_sized(&tables, 1024, 576, SEED, scene).unwrap();
+    let (x, y) = init.level.spawns[0];
+    for row in y - 41..=y {
+        let start = usize::from(row) * 1024 + usize::from(x);
+        init.level.cells[start..start + 795].fill(sim::MatId::AIR);
+    }
+    let book = &mut init.seats[0].spellbook;
+    for slot in book.spells.iter_mut().chain(&mut book.ultimates) {
+        slot.0.clear();
+    }
+    let recipe = format!(
+        "{base} {}{}{}",
+        "size_up ".repeat(size),
+        "range_up ".repeat(range),
+        "duration_up ".repeat(duration)
+    );
+    book.spells[0] = content::starter::recipe(&tables, 0, &recipe).unwrap();
+    let s = Sim::new(Arc::clone(&tables), &init).unwrap();
+    let action = if base.starts_with("brush") {
+        Act::CastStroke {
+            slot: 0,
+            stroke: Stroke::from_slice(&[(x, y - 10), (x + 120, y - 10), (x + 10, y - 85)])
+                .unwrap(),
+        }
+    } else {
+        Act::Cast {
+            slot: 0,
+            power: 100,
+        }
+    };
+    let aim = if base.starts_with("ball") { 60_000 } else { 0 };
+    (s, action, aim)
+}
+
+fn run(mut s: Sim, action: Act, aim: u16, ticks: usize, trail_on: bool) -> Run {
+    let mut events = Vec::new();
+    let mut dirty = Vec::new();
+    let mut samples = Vec::with_capacity(ticks);
+    let mut trail = 0xcbf2_9ce4_8422_2325u64;
+    #[cfg(feature = "profile")]
+    s.set_profiler(Some(clock_ns));
+    #[cfg(feature = "profile")]
+    let mut prev = [0u64; sim::PROFILE_PHASES];
+    for i in 0..ticks {
+        let input = TickInput {
+            act: (i == 0).then_some(action),
+            aim,
+            ..TickInput::default()
+        };
+        events.clear();
+        let start = clock::now_ns();
+        s.tick(input, &mut events);
+        samples.push(u128::from(clock::now_ns() - start) / 1000);
+        #[cfg(feature = "profile")]
+        if std::env::var("PHASES").is_ok() {
+            let p = s.profile_totals();
+            let d: Vec<u64> = (0..p.len()).map(|k| (p[k] - prev[k]) / 1000).collect();
+            prev = p;
+            println!("P {i} {} {:?}", samples[i], d);
+        }
+        dirty.clear();
+        s.drain_render_dirty(&mut dirty);
+        if trail_on {
+            trail = (trail ^ s.state_hash()).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    Run {
+        samples,
+        hash: s.state_hash(),
+        trail,
+    }
+}
+
+#[cfg(feature = "profile")]
+fn clock_ns() -> u64 {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_nanos() as u64
+}
+
+/// Thread CPU time on native Linux, so CPU contention on a shared host does not show up as tick
+/// time; wall time with `--wall` and on wasm32-wasip1 (no thread clock there).
+mod clock {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    pub static WALL: AtomicBool = AtomicBool::new(false);
+
+    pub fn wall() -> bool {
+        WALL.load(Ordering::Relaxed) || cfg!(not(target_os = "linux"))
+    }
+
+    pub fn now_ns() -> u64 {
+        if wall() { wall_ns() } else { cpu_ns() }
+    }
+
+    fn wall_ns() -> u64 {
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        START
+            .get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_nanos() as u64
+    }
+
+    #[cfg(target_os = "linux")]
+    fn cpu_ns() -> u64 {
+        #[repr(C)]
+        struct Timespec {
+            sec: i64,
+            nsec: i64,
+        }
+        unsafe extern "C" {
+            fn clock_gettime(clk: i32, ts: *mut Timespec) -> i32;
+        }
+        const CLOCK_THREAD_CPUTIME_ID: i32 = 3;
+        let mut ts = Timespec { sec: 0, nsec: 0 };
+        // SAFETY: a valid out-pointer to a C timespec; the call has no other effects.
+        let rc = unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &mut ts) };
+        assert_eq!(rc, 0);
+        ts.sec as u64 * 1_000_000_000 + ts.nsec as u64
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn cpu_ns() -> u64 {
+        wall_ns()
+    }
+}
+
+fn pct(sorted: &[u128], p: usize) -> u128 {
+    sorted[(sorted.len() * p).div_ceil(100) - 1]
+}
+
+fn main() {
+    let mut ticks = 300usize;
+    let mut reps = 1usize;
+    let mut trail_on = true;
+    let mut want: Vec<String> = Vec::new();
+    let mut scenes: Vec<Scene> = vec![Scene::Flood];
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--ticks" => ticks = args.next().unwrap().parse().unwrap(),
+            "--reps" => reps = args.next().unwrap().parse().unwrap(),
+            "--no-trail" => trail_on = false,
+            "--wall" => clock::WALL.store(true, std::sync::atomic::Ordering::Relaxed),
+            // Run the cases on these L scenes instead of Flood, e.g. `--scenes fire,blast`.
+            "--scenes" => {
+                scenes = args
+                    .next()
+                    .unwrap()
+                    .split(',')
+                    .map(|n| Scene::parse(n).unwrap_or_else(|| panic!("unknown scene {n}")))
+                    .collect()
+            }
+            _ => want.push(a),
+        }
+    }
+    let (t, _) = harness::play::content().unwrap();
+    println!(
+        "SIM {} L 1024x576 seed={SEED} ticks={ticks} reps={reps} trail={trail_on} clock={}",
+        sim::SIM_VERSION,
+        if clock::wall() { "wall" } else { "thread-cpu" }
+    );
+    for (scene, (name, base, size, range, duration)) in scenes
+        .iter()
+        .flat_map(|&sc| CASES.iter().map(move |c| (sc, *c)))
+    {
+        if !want.is_empty() && !want.iter().any(|w| w == name) {
+            continue;
+        }
+        let mut runs = Vec::new();
+        for _ in 0..reps {
+            let (s, action, aim) = setup(&t, scene, name, base, size, range, duration);
+            runs.push(run(s, action, aim, ticks, trail_on));
+        }
+        for r in &runs[1..] {
+            assert_eq!(
+                (r.hash, r.trail),
+                (runs[0].hash, runs[0].trail),
+                "{name} not repeatable"
+            );
+        }
+        // Per-tick median across reps damps one-off stalls on a shared host.
+        let med: Vec<u128> = (0..ticks)
+            .map(|i| {
+                let mut v: Vec<u128> = runs.iter().map(|r| r.samples[i]).collect();
+                v.sort_unstable();
+                v[v.len() / 2]
+            })
+            .collect();
+        let mut sorted = med.clone();
+        sorted.sort_unstable();
+        let total: u128 = med.iter().sum();
+        println!(
+            "{:8} {name:9} p50_us={:6} p90_us={:6} p99_us={:6} max_us={:6} mean_us={:6} hash={:016x} trail={:016x}",
+            scene.name(),
+            pct(&sorted, 50),
+            pct(&sorted, 90),
+            pct(&sorted, 99),
+            pct(&sorted, 100),
+            total / ticks as u128,
+            runs[0].hash,
+            runs[0].trail,
+        );
+    }
+}
