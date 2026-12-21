@@ -1453,7 +1453,7 @@ impl UiModel {
             );
         }
         let full = rail.len() >= SPELL_MAX_MODULES;
-        let cost = sim::spell_points(t, rail);
+        let (cost, cooldown_fee) = sim::spell_points_and_cooldown_fee(t, rail);
         let mut candidate = rail.to_vec();
         for (index, m) in t.modules.iter().enumerate() {
             if modern && !crate::workshop_card(m) {
@@ -1476,14 +1476,14 @@ impl UiModel {
                 module: index as u8,
                 material: m.materials.first().copied(),
             };
-            let total = if replacement.is_some() {
-                cost
+            let (total, next_fee) = if replacement.is_some() {
+                (cost, cooldown_fee)
             } else {
                 let dest = choices::before_split(t, rail, m).unwrap_or(rail.len());
                 candidate.insert(dest, next);
-                let total = sim::spell_points(t, &candidate);
+                let quote = sim::spell_points_and_cooldown_fee(t, &candidate);
                 candidate.remove(dest);
-                total
+                quote
             };
             let price = i32::from(total) - i32::from(cost);
             let group = variants::group(&m.id).filter(|_| modern);
@@ -1511,6 +1511,9 @@ impl UiModel {
                 tooltip
                     .chips
                     .push(format!("On {}", rail::label(rail::id(t, &rail[owner]))));
+            }
+            if let Some(reason) = tuning::cooldown_note(&m.id, cooldown_fee, next_fee) {
+                tooltip.summary = format!("{reason} {}", tooltip.summary);
             }
             card.tooltip = Some(tooltip);
             v.named(ids::CARD_CRAFT_RUNE, &slug(&m.id), card);

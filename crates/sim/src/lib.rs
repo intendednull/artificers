@@ -68,8 +68,9 @@ pub use spellbook::{
     BOOK_MAX_PTS, BOOK_WIRE_MAX_MODULES, MAX_COOLDOWN, MAX_TRIGGERS, SPELL_MAX_MODULES,
     SPELL_MAX_PTS, STAMP_PRESETS, SpellCost, SpellbookError, ULTIMATE_MAX_PTS, book_points,
     is_ultimate, legacy_ultimate, match_book, rune_activity, rune_targets, set_terrain_stamp,
-    spell_cooldown, spell_cooldown_turns, spell_points, spell_weight, split_info, terrain_stamp,
-    uses_emitters, validate_spellbook, workshop_book, workshop_rune,
+    spell_cooldown, spell_cooldown_turns, spell_points, spell_points_and_cooldown_fee,
+    spell_weight, split_info, terrain_stamp, uses_emitters, validate_spellbook, workshop_book,
+    workshop_rune,
 };
 pub use start::{BlobHash, MatchStart, SeatStart, first_seat};
 pub use tables::{Burn, FlagRules, GasSpecies, Tables};

@@ -186,6 +186,14 @@ pub fn spell_points(t: &Tables, rail: &[ModuleRef]) -> u16 {
     price(t, rail).total
 }
 
+/// Total points and the part spent on active Cooldown levels. This lets
+/// the shop explain why a change to another rune also buys or refunds
+/// Cooldown, using one pass over the same purchases as the simulation.
+pub fn spell_points_and_cooldown_fee(t: &Tables, rail: &[ModuleRef]) -> (u16, u16) {
+    let p = price(t, rail);
+    (p.total, p.total.saturating_sub(p.subtotal))
+}
+
 pub(crate) fn cooldown_inputs(t: &Tables, rail: &[ModuleRef]) -> (u16, u8) {
     let price = price(t, rail);
     (price.subtotal, price.levels)

@@ -16,9 +16,11 @@ In SIM 31, the spell price you see in [Spellcraft](emitter-spellcraft.md) sets t
 | 17–40 | 1800 + 30 × (points − 16) |
 | 41 and up | 2520 + 15 × (points − 40), capped at 3600 |
 
-**Geyser** spends 2 on Ball, 2 on On Impact and 3 on Liquid. Adding another emitter costs 5, bringing the total to 12. Its wait is 20 seconds or four turns. One Cooldown level makes it cost 16 and shortens the wait to 15 seconds or three turns.
+**[Geyser](https://artificers.fly.dev/#spell=1.ball.on_impact.liquid-Acid)** spends 2 on Ball, 2 on On Impact and 3 on Liquid. Adding another emitter costs 5, bringing the total to 12. Its wait is 20 seconds or four turns. Adding [one Cooldown level](https://artificers.fly.dev/#spell=1.ball.on_impact.liquid-Acid.cooldown_up) makes it cost 16 and shortens the wait to 15 seconds or three turns.
 
 **Ember Dart** costs 10 points. Four pay for a Cooldown level. Its other six points set a five-second wait. The level reduces that to 1.2 seconds, so the spell is ready again on your next turn.
+
+**An idle level can become active again.** Ball with two levels of Range costs four points. Cooldown is free at that price because the wait is already 1.2s. Leave it on the rail and buy another Range level. The extra point of Range takes the base wait to 2.5s, so the Cooldown level activates and spends four points. The card shows five points in total and explains the charge. Removing that Range level refunds all five.
 
 **A small reduction can still matter in Live Trial.** At 19 points before Cooldown, six levels leave 1.5 seconds. A seventh level cuts that to 1.2 seconds. Both results round to zero turns. The eighth level is free and idle.
 

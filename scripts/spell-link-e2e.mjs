@@ -167,4 +167,27 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
   await tap('tab.craft.spell.6');
   assert(await copy()===page.origin+'/'+canonical,'Saved order or material changed on reload');
   await tap('btn.craft.save_back');
+
+  // Open the two published Geyser links. Previewing or discarding either
+  // comparison must leave the player's previously saved codex alone.
+  for (const [suffix, points, wait] of [
+    ['', '12 pts', '4 turns · 20s live'],
+    ['.cooldown_up', '16 pts', '3 turns · 15s live'],
+  ]) {
+    const link='#spell=1.ball.on_impact.liquid-Acid'+suffix;
+    const comparison=await pasted(link);
+    assert(comparison.nodes['btn.combo.a']?.selected,'Missing Geyser preview');
+    const draft=await tap('btn.combo.use');
+    assert(draft['meter.craft.spell_budget']?.value===points,'Linked spell price differs from the workshop');
+    assert(draft['readout.craft.spell_stats']?.value===wait,'Linked spell wait differs from the workshop');
+    assert(await copy()===page.origin+'/'+link,'Geyser changed during a single-spell link round trip');
+    await runStep({do:'key',key:'Escape'});
+    if ((await state()).nodes['btn.discard.confirm']) await tap('btn.discard.confirm');
+    assert((await state()).active_screen==='screen.title','Could not discard the Geyser draft');
+  }
+  await tap('station.hub.crafting');
+  await tap('tab.craft.custom.1');
+  await tap('tab.craft.spell.6');
+  assert(await copy()===page.origin+'/'+canonical,'Discarding Geyser changed the saved spell');
+  await tap('btn.craft.save_back');
 }

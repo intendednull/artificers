@@ -1858,7 +1858,25 @@ async function walkEmitters(part) {
     if (left(floor)!==left(idle) || !slots(idle).some(([,n]) => n.value === 'Idle' &&
         n.tooltip?.chips?.includes('0 pts') && n.tooltip.summary.includes('1.2s')))
       throw Error('Excess Cooldown level must be visibly Idle and free');
+    const range = idle['card.craft.rune.range_up'];
+    if (range?.value !== '5' || !range.tooltip?.summary.includes('Reactivating Cooldown costs 4 pts'))
+      throw Error('Range must explain why reactivating Cooldown costs another four points');
     await workshopShot('cooldown-floor');
+    const id='card.craft.rune.range_up';
+    if (mobile) await runStep({do:'hold',id,down:true});
+    else await runStep({do:'hover',id});
+    try {
+      // The manual clock counts actual rendered frames during a long press.
+      const start=(await ui('view')).frame;
+      let view=await synced();
+      while (!view.tooltip?.startsWith(id+':') && view.frame-start<48)
+        view=await synced();
+      if (!view.tooltip?.startsWith(id+':')) throw Error('Range payment explanation never opened');
+      await workshopShot('cooldown-reactivation');
+    } finally {
+      if (mobile) await runStep({do:'hold',id,down:false});
+    }
+    await wait(28, 'Every turn · 1.2s live');
     await hit(down);
     await hit('slot.craft.rune.3');
     await hit(down);

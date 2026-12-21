@@ -55,11 +55,25 @@ fn measurement(
     (100 + 20 * count, "%")
 }
 
+/// A dormant level can start or stop charging while the player changes a
+/// different rune. The button shows the net change. Explain its two parts.
+pub(super) fn cooldown_note(key: &str, before: u16, after: u16) -> Option<String> {
+    if key == "cooldown_up" || before == after {
+        return None;
+    }
+    let pts = crate::fmt_pts(before.abs_diff(after));
+    Some(if after > before {
+        format!("Reactivating Cooldown costs {pts} of this total.")
+    } else {
+        format!("Cooldown refunds {pts} as levels go idle.")
+    })
+}
+
 pub(super) fn stepper(v: &mut View, t: &sim::Tables, rail: &[ModuleRef], raw: usize, active: bool) {
     let Some(r) = rail.get(raw) else { return };
     let key = rail::id(t, r);
     let owner = sim::rune_targets(t, rail)[raw].map_or(raw, usize::from);
-    let current = sim::spell_points(t, rail);
+    let (current, cooldown_fee) = sim::spell_points_and_cooldown_fee(t, rail);
     let split_info = if split::is_level(key) {
         sim::split_info(t, rail, raw)
     } else {
@@ -101,7 +115,7 @@ pub(super) fn stepper(v: &mut View, t: &sim::Tables, rail: &[ModuleRef], raw: us
             owner
         };
         let (after, _) = measurement(t, &trial, shifted, key);
-        let next = sim::spell_points(t, &trial);
+        let (next, next_fee) = sim::spell_points_and_cooldown_fee(t, &trial);
         let capped = enabled
             && add
             && (split_info.is_some_and(|(rays, _, _)| rays >= 5) || active && next == current);
@@ -181,6 +195,10 @@ pub(super) fn stepper(v: &mut View, t: &sim::Tables, rail: &[ModuleRef], raw: us
         } else {
             format!("{before} to {after} {unit}")
         };
+        if let Some(note) = cooldown_note(key, cooldown_fee, next_fee) {
+            extra.push(' ');
+            extra.push_str(&note);
+        }
         let label = match next.cmp(&current) {
             std::cmp::Ordering::Greater => format!("+ Spend {}", crate::fmt_pts(next - current)),
             std::cmp::Ordering::Less => format!("- Refund {}", crate::fmt_pts(current - next)),
@@ -313,6 +331,52 @@ mod tests {
         let tip = idle.tooltip.as_ref().unwrap();
         assert!(tip.chips.iter().any(|c| c == "0 pts"));
         assert!(tip.summary.contains("1.2s"));
+    }
+
+    #[test]
+    fn range_explains_when_its_price_includes_an_idle_cooldown_level() {
+        let mut m = super::super::tests::workshop();
+        for key in ["ball", "range_up", "range_up", "cooldown_up"] {
+            tap(&mut m, key);
+        }
+        let range = ids::CARD_CRAFT_RUNE.named("range_up").unwrap();
+        let cost = ids::METER_CRAFT_SPELL_BUDGET.id();
+        let v = m.view();
+        assert_eq!(v.nodes[&cost].value.as_deref(), Some("4 pts"));
+        assert_eq!(v.nodes[&range].value.as_deref(), Some("5"));
+        let charge = "Reactivating Cooldown costs 4 pts";
+        assert!(
+            v.nodes[&range]
+                .tooltip
+                .as_ref()
+                .unwrap()
+                .summary
+                .contains(charge)
+        );
+        m.update(UiAction::Click(ids::SLOT_CRAFT_RUNE.at(1).unwrap()));
+        let up = ids::BTN_CRAFT_TUNE_UP.id();
+        let down = ids::BTN_CRAFT_TUNE_DOWN.id();
+        assert!(
+            m.view().nodes[&up]
+                .tooltip
+                .as_ref()
+                .unwrap()
+                .summary
+                .contains(charge)
+        );
+        m.update(UiAction::Click(up));
+        let v = m.view();
+        assert_eq!(v.nodes[&cost].value.as_deref(), Some("9 pts"));
+        assert!(
+            v.nodes[&down]
+                .tooltip
+                .as_ref()
+                .unwrap()
+                .summary
+                .contains("refunds 4 pts")
+        );
+        m.update(UiAction::Click(down));
+        assert_eq!(m.view().nodes[&cost].value.as_deref(), Some("4 pts"));
     }
 
     #[test]

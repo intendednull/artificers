@@ -412,7 +412,9 @@ impl Context<'_> {
             }
         }
         Some(self.conflict(owner, key, Some(i)).unwrap_or(match key {
-            "cooldown_up" => "Already at the 1.2s minimum. This level is free.",
+            "cooldown_up" => {
+                "Free at the 1.2s minimum. This level can cost points again if the wait grows."
+            }
             "split" | "split_ring" => {
                 "Split has reached five rays. Additional levels cost nothing."
             }
