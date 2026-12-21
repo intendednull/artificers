@@ -127,6 +127,10 @@
     {"do": "click", "id": "btn.lobby.team.4"},
     {"do": "click", "id": "btn.lobby.team.5"},
 
+    {"note": "Six seats need a six-spawn map; the default Drowned Apothecary has four, so Start says so."},
+    {"expect": {"node": "err.lobby.cannot_start"}},
+    {"do": "select", "id": "select.lobby.map", "option": "Crystal Conduit"},
+    {"wait": {"settled": true}},
     {"note": "Start needs everyone ready and the map synced."},
     {"expect": {"node": "btn.lobby.start_match", "enabled": false}},
     {"expect": {"absent": ["err.lobby.cannot_start"], "node": "btn.lobby.toggle_ready", "value": "Mark Ready"}},

@@ -2820,6 +2820,15 @@ impl Net {
     }
 }
 
+/// A player-facing reason for a match the client could not build (`Factory::build`).
+fn build_failure_reason(e: &str) -> &'static str {
+    if e.contains("BadSeats") || e.contains("BadSpawns") {
+        "this map does not fit every player. Pick a map with more spawn points"
+    } else {
+        "a map or spellbook file failed to load"
+    }
+}
+
 fn agent_bot_kind(k: BotKind) -> Option<agent::BotKind> {
     match k {
         BotKind::Easy => Some(agent::BotKind::Easy),
@@ -3420,6 +3429,12 @@ impl ClientRooms {
                 // Kicked (the token no longer holds a seat), P2P host left (`Failure::HostLeft`),
                 // the room is gone, or the relay stayed unreachable: back to the title with
                 // `toast.lobby.host_left`.
+                // The room started a match this client cannot build: say why, never sit stuck.
+                (OnlinePhase::InRoom, SessionEvent::Failed(Failure::Resolve(e))) => {
+                    self.close_room();
+                    out.push(UiAction::MatchBuildFailed(build_failure_reason(&e).into()));
+                    return out;
+                }
                 (OnlinePhase::InRoom, SessionEvent::Failed(f)) => {
                     let code = match f {
                         Failure::Refused(c) => c,
@@ -6102,6 +6117,72 @@ mod tests {
                 .as_ref(),
             Some(&preset)
         );
+    }
+
+    /// More seats than the map has spawns: the host's lobby says so and keeps Start disabled,
+    /// instead of starting a room that no client can build (`MatchMode::fits_map`, the rule the
+    /// match build applies). Choosing a map that fits re-enables Start.
+    #[test]
+    fn a_lobby_with_more_seats_than_the_map_holds_says_so_and_cannot_start() {
+        let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "station.hub.simulator");
+        click(&mut c, "btn.title.quick_duel");
+        c.tick(16);
+        c.act(UiAction::Select {
+            id: QaId::parse("select.lobby.map").unwrap(),
+            option: "Gallows Bridges".into(),
+        });
+        c.act(UiAction::Select {
+            id: QaId::parse("select.lobby.play_style").unwrap(),
+            option: "Live Trial".into(),
+        });
+        for _ in 0..3 {
+            click(&mut c, "btn.lobby.add_bot");
+            c.tick(16);
+        }
+        click(&mut c, "btn.lobby.toggle_ready");
+        c.tick(16);
+        let snap = c.shell.snapshot();
+        let seats = snap
+            .nodes
+            .keys()
+            .filter(|k| k.as_str().starts_with("btn.lobby.team."))
+            .count();
+        assert_eq!(seats, 5, "five seats on a four-spawn map");
+        assert!(!snap.nodes[&QaId::parse("btn.lobby.start_match").unwrap()].enabled);
+        let why = snap.nodes[&QaId::parse("err.lobby.cannot_start").unwrap()]
+            .error_text
+            .clone()
+            .unwrap_or_default();
+        assert!(
+            why.contains("This map fits up to 4 players") && why.contains("Remove 1 seat"),
+            "{why}"
+        );
+        assert!(why.contains("bigger map such as"), "{why}");
+
+        c.act(UiAction::Select {
+            id: QaId::parse("select.lobby.map").unwrap(),
+            option: "The Powder Mill".into(),
+        });
+        for _ in 0..10 {
+            c.tick(16);
+        }
+        let snap = c.shell.snapshot();
+        let err = snap
+            .nodes
+            .get(&QaId::parse("err.lobby.cannot_start").unwrap())
+            .and_then(|n| n.error_text.clone())
+            .unwrap_or_default();
+        assert!(!err.contains("fits up to"), "a six-spawn map fits: {err}");
+    }
+
+    /// If a room ever starts a match this client cannot build, it leaves with the real reason
+    /// instead of sitting on a lobby or a black match screen.
+    #[test]
+    fn a_match_build_failure_names_the_reason() {
+        assert!(build_failure_reason("resolve: BadSeats").contains("does not fit every player"));
+        assert!(build_failure_reason("Sim::new: BadSpawns").contains("does not fit every player"));
+        assert!(build_failure_reason("resolve: BadBlob").contains("failed to load"));
     }
 
     #[test]

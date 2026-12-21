@@ -41,6 +41,16 @@ impl MatchMode {
     ///
     /// Duel 1; Squad 2 with two seats (hot-seat 2v2 on one device each side), 1 with four;
     /// FreeForAll 1; Sandbox 1; Live 1.
+    /// Whether a map with `spawns` spawn points holds `seats` seats in this mode. Every
+    /// Artificer needs a spawn of its own: the lobby gate and the match build
+    /// (`content::resolve`, [`crate::Sim::new`]) all ask [`spawns_hold`], so they cannot disagree.
+    pub const fn fits_map(self, seats: u8, spawns: usize) -> bool {
+        spawns_hold(
+            self.artificers_per_seat(seats) as usize * seats as usize,
+            spawns,
+        )
+    }
+
     pub const fn artificers_per_seat(self, seats: u8) -> u8 {
         match self {
             MatchMode::Squad if seats <= 2 => 2,
@@ -51,6 +61,11 @@ impl MatchMode {
             | MatchMode::Live => 1,
         }
     }
+}
+
+/// Whether `spawns` spawn points hold `artificers` Artificers (one spawn each).
+pub const fn spawns_hold(artificers: usize, spawns: usize) -> bool {
+    artificers <= spawns
 }
 
 /// Turn phase lengths in sim ticks at 60 Hz (tech §3.5 table, D6).

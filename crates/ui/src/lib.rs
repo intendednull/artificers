@@ -369,6 +369,9 @@ pub enum UiAction {
     },
     LobbyChanged(Box<proto::LobbyState>),
     JoinFailed(proto::ErrorCode),
+    /// The room started but this client could not build the match (a map that does not fit
+    /// every player, a file that failed to load): back to the title, saying why.
+    MatchBuildFailed(String),
     /// Room session halted after repeated rapid post-welcome drops (duplicate tab with the same
     /// seat token): return to the title screen with `"Room is open in another tab"`.
     RoomReplacedInAnotherTab,

@@ -11,6 +11,11 @@ an issue. Recheck with another scripted seat or agent. File a missing reproducti
 the owning track rather than requiring a player to reproduce it.
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **Map capacity.** A five-seat lobby on a four-spawn map used to start and then lose the
+  room. Check that Start stays disabled on Drowned Apothecary and Gallows Bridges and that
+  the error suggests an arena that fits all five. Repeat in both turn-based and live modes.
+  See `a_lobby_with_more_seats_than_the_map_holds_says_so_and_cannot_start`,
+  `a_match_build_failure_names_the_reason` and suites B and L.
 - **Desktop saves.** The early desktop preview has no disk store or backup picker. Verify the session warning appears on the first visit and before an edit. Use the browser for saved work. Confirm the browser still offers backups when its storage fails.
 - **Phone respawn.** Check that the spell dock, aim row and movement ring clear the way while down. A tap through a player card or the Feedback pill must reach the arena without opening a menu or casting.
 - **Resuming while down.** The first relay walk treated the next observed pick as a successful rejoin even if the original timer had elapsed. Check the simulation’s placement event against the deadline at the drop. A fast HUD change alone cannot tell a click from a fallback. Try a five-second outage on Sunken Orchard both with and without a browser network-return signal. If the guest is behind, its displayed time can exceed the remaining time on the host. An input that arrives late must not replace the automatic landing.

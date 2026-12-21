@@ -107,7 +107,7 @@ fn resolve_start(
             .iter()
             .any(|s| s.artificers == 0 || (open && s.artificers != 1))
         || artificers > u32::from(Sim::MAX_ARTIFICERS)
-        || artificers as usize > level.meta.spawns.len()
+        || !sim::spawns_hold(artificers as usize, level.meta.spawns.len())
     {
         return Err(ResolveError::BadSeats);
     }

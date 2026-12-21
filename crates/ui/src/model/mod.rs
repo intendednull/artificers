@@ -653,6 +653,15 @@ impl UiModel {
             }
             UiAction::LobbyChanged(lobby) => self.lobby_changed(*lobby),
             UiAction::JoinFailed(code) => self.join_failed(code),
+            UiAction::MatchBuildFailed(why) => {
+                self.pending = None;
+                let out = self.go_title();
+                self.toast(
+                    ids::TOAST_LOBBY_HOST_LEFT,
+                    &format!("The match could not start: {why}"),
+                );
+                out
+            }
             UiAction::RoomReplacedInAnotherTab => {
                 self.pending = None;
                 let out = self.go_title();

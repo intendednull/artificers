@@ -698,7 +698,7 @@ impl UiModel {
             let msg = match code {
                 E::NotAdmin => "Only the host can do that",
                 E::CannotStart => {
-                    "The room refused to start: someone is not ready or the map is not loaded"
+                    "The room could not start the match: check that everyone is Ready, the map has loaded, and it fits every player"
                 }
                 _ => "The room refused that request",
             };
@@ -992,8 +992,11 @@ impl UiModel {
     }
 
     /// Ordinary preparation is shown on the seats and Ready toggle, outside the error channel.
-    fn start_error(r: &RoomState) -> Option<String> {
+    fn start_error(&self, r: &RoomState) -> Option<String> {
         let seats = &r.lobby.seats;
+        if let Some(msg) = self.capacity_error(r) {
+            return Some(msg);
+        }
         if let Some(s) = seats.iter().find(|s| s.level_ack == LevelAck::Bad) {
             return Some(format!("{} cannot load this map", s.name));
         }
@@ -1007,6 +1010,34 @@ impl UiModel {
             return Some("Choose a map".into());
         }
         None
+    }
+
+    /// "This map fits up to N players", with a starter map that fits them all, when the lobby
+    /// has more seats than the chosen map has spawns ([`sim::MatchMode::fits_map`], the rule the
+    /// match build applies).
+    fn capacity_error(&self, r: &RoomState) -> Option<String> {
+        let doc = self.level_doc_by_hash(r.lobby.level?)?;
+        let mode = r.lobby.config.mode;
+        let n = u8::try_from(r.lobby.seats.len()).unwrap_or(u8::MAX);
+        if mode.fits_map(n, doc.spawns.len()) {
+            return None;
+        }
+        let fits = (1..=proto::MAX_SEATS)
+            .filter(|&k| mode.fits_map(k, doc.spawns.len()))
+            .max()
+            .unwrap_or(0);
+        let suggestion = self
+            .cat
+            .arenas
+            .iter()
+            .find(|(_, d)| mode.fits_map(n, d.spawns.len()))
+            .map(|(name, _)| format!(", or choose a bigger map such as {name}"))
+            .unwrap_or_default();
+        let extra = n.saturating_sub(fits);
+        Some(format!(
+            "This map fits up to {fits} players. Remove {extra} seat{}{suggestion}.",
+            if extra == 1 { "" } else { "s" }
+        ))
     }
 
     /// The actual local seat's spellbook, including the implicit starter.
@@ -1452,7 +1483,7 @@ impl UiModel {
             );
         }
         if admin {
-            let reason = Self::start_error(r);
+            let reason = self.start_error(r);
             let prepared =
                 seats.len() >= 2 && seats.iter().all(|s| s.ready && s.level_ack == LevelAck::Ok);
             v.put(
@@ -1764,7 +1795,7 @@ mod tests {
                 .error_text
                 .as_deref()
                 .unwrap()
-                .contains("refused")
+                .contains("fits every player")
         );
     }
 

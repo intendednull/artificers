@@ -374,6 +374,12 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 ## Backlog
 
 - **Live Trial follow-ups** (Live Trial builder, 2026-12-20; see [live-trial.md](handoff/live-trial.md)):
+  - Done: pick-anywhere respawn (SIM 32, v0.32.0) and the shared cooldown curve (SIM 31).
+  - **Next PROTO bump: the room refuses a start that does not fit the map.** Today the lobby gate and
+    the match build share `sim::MatchMode::fits_map`, but the room itself cannot decode a level blob
+    (proto has no inflate), so a modified client could still start a room nobody can build. Carry the
+    level's spawn count with each client's level acknowledgement (`LevelAck`) and refuse `Start` in
+    `RoomCore` when `fits_map` fails (advisor, 2026-12-21: option (a)).
   - P2P host input delay (spec §2.1): the host's own inputs reach its sequencer with no delay. Measure
     the guests' median round trip and hold the host's samples by that much.
   - A lobby Lives control (`select.lobby.lives`). Lives are fixed at 4 in Live Trial.

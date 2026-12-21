@@ -256,7 +256,7 @@
     {"do": "click", "id": "btn.canvas.size.accept"},
     {"expect": {"node": "canvas.canvas.level", "value_contains": "density 0%"}},
     {"do": "click", "id": "btn.canvas.undo"},
-    {"expect": {"node": "canvas.canvas.level", "value_contains": "spawns 2"}},
+    {"expect": {"node": "canvas.canvas.level", "value_contains": "spawns 6"}},
     {"do": "click", "id": "btn.canvas.exit"},
     {"do": "click", "id": "btn.discard.confirm"},
     {"expect": {"screen": "screen.title", "modals": []}},

@@ -112,6 +112,19 @@
    }
   },
   {
+   "note": "Five seats need a map with five spawn points or more (Drowned Apothecary has four)."
+  },
+  {
+   "do": "select",
+   "id": "select.lobby.map",
+   "option": "Crystal Conduit"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
    "do": "click",
    "id": "btn.lobby.toggle_ready"
   },
@@ -143,7 +156,9 @@
    "expect": {
     "node": "hud.round.counter",
     "value": "4 lives",
-    "absent": ["btn.hud.touch.pass"]
+    "absent": [
+     "btn.hud.touch.pass"
+    ]
    }
   },
   {

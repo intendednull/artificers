@@ -319,7 +319,7 @@ impl Sim {
             return Err(InitError::BadArtificers { total: artificers });
         }
         if level.spawns.iter().any(|&(x, y)| x >= w || y >= h)
-            || level.spawns.len() < usize::from(artificers)
+            || !crate::spawns_hold(usize::from(artificers), level.spawns.len())
         {
             return Err(InitError::BadSpawns);
         }
@@ -445,7 +445,7 @@ impl Sim {
             return Err(InitError::BadArtificers { total: artificers });
         }
         if level.spawns.iter().any(|&(x, y)| x >= w || y >= h)
-            || level.spawns.len() < usize::from(artificers)
+            || !crate::spawns_hold(usize::from(artificers), level.spawns.len())
         {
             return Err(InitError::BadSpawns);
         }

@@ -395,7 +395,14 @@ impl Catalog {
         .iter()
         .enumerate()
         .map(|(i, n)| {
-            let mut doc = LevelDoc::starter(stone, i as u8);
+            // Spawn counts follow the shipped maps (four on the two small classics, six
+            // elsewhere), so lobby capacity behaves the same in headless walks.
+            let xs: &[u16] = if matches!(*n, "Drowned Apothecary" | "Gallows Bridges") {
+                &[96, 192, 320, 416]
+            } else {
+                &[48, 136, 216, 296, 376, 464]
+            };
+            let mut doc = LevelDoc::starter_with_spawns(stone, i as u8, xs);
             doc.name = (*n).to_owned();
             (doc.name.clone(), doc)
         })

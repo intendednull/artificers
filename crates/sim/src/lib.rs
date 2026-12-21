@@ -38,6 +38,7 @@ pub mod view;
 pub use cell::{Cell, CellFlags, MatId, Phase};
 pub use config::{
     Calamity, GravityPreset, MatchConfig, MatchMode, PhaseTicks, SuddenDeath, WindPreset,
+    spawns_hold,
 };
 pub use cooldown::{
     COOLDOWN_CAP_TICKS, COOLDOWN_FLOOR_TICKS, COOLDOWN_LEVEL_TICKS, TICKS_PER_TURN,

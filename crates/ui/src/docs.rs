@@ -112,6 +112,11 @@ impl LevelDoc {
     /// A simple valid starter arena: rolling stone ground and two pedestals. `variant` shifts
     /// the terrain so arenas differ.
     pub fn starter(stone: MatId, variant: u8) -> LevelDoc {
+        LevelDoc::starter_with_spawns(stone, variant, &[96, 416])
+    }
+
+    /// [`LevelDoc::starter`] with a pedestal at each of `spawn_xs`.
+    pub fn starter_with_spawns(stone: MatId, variant: u8, spawn_xs: &[u16]) -> LevelDoc {
         let mut d = LevelDoc::empty();
         d.name = THEMES
             .get(usize::from(variant))
@@ -129,7 +134,7 @@ impl LevelDoc {
             }
         }
         let top_at = |d: &LevelDoc, x: u16| (0..d.h).find(|&y| d.get(x, y) != 0).unwrap_or(d.h);
-        for sx in [96u16, 416] {
+        for &sx in spawn_xs {
             // Stand on the highest ground under the 16 px headroom box, with an 8 px stone
             // pedestal column so the full footing width (`content::level::FOOTING_W`) is solid.
             let top = (sx - SPAWN_CLEAR_W / 2..sx + SPAWN_CLEAR_W / 2)
