@@ -203,6 +203,13 @@ impl Relay {
             party_limiter,
             app: Arc::clone(&app),
         };
+        // Live input batches are tiny and latency-bound: send each at once rather than letting
+        // Nagle's algorithm hold it for the previous segment's ack
+        // (`docs/handoff/live-netcode-options.md` §2).
+        let listener =
+            axum::serve::ListenerExt::tap_io(listener, |tcp: &mut tokio::net::TcpStream| {
+                let _ = tcp.set_nodelay(true);
+            });
         tokio::spawn(async move {
             let _ = axum::serve(
                 listener,
