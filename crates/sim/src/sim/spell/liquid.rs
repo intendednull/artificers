@@ -5,7 +5,7 @@
 
 use super::{
     BRUSH_START, BRUSH_TICKS, Body, DRILL_POWER, Node, Origin, PreviewHit, PreviewImpact, Px, Q14,
-    SALT_SPELL, Sim, SimEvent, StampRule, tick_key,
+    SALT_SPELL, Sim, SimEvent, StampRule, cell_rng, tick_key,
 };
 use crate::{ArtificerId, MatId};
 
@@ -113,6 +113,8 @@ impl Sim {
         // Only the last attempted step decides the landing. The jet can
         // resume if a player hit earlier moves clear of the stream.
         let mut contact = None;
+        // Cells a jet stopped inside its nozzle gap still has to pour.
+        let mut owed = 0u16;
 
         // Sweep even the invisible nozzle gap. Thin cover in front of the
         // caster must block the stream unless Dig actually pierced it.
@@ -136,7 +138,15 @@ impl Sim {
                 x: p.x + (-dir.1 * s + Q14 / 2).div_euclid(Q14),
                 y: p.y + (dir.0 * s + Q14 / 2).div_euclid(Q14),
             };
-            let visible = !muzzle || i32::from(b.head) >= BRUSH_START;
+            // Ground, cover or a player closer than the nozzle gap stops the
+            // jet before it opens. Pour from there instead of wasting the
+            // cast, as close to the caster as their own hitbox allows.
+            let short = muzzle && i32::from(b.head) < BRUSH_START;
+            let choked = short && hit.is_some();
+            let grace = if choked { 1 } else { 10 };
+            if choked {
+                owed = owed.saturating_add(lanes.max(0) as u16);
+            }
             // Work from the centre outward. Each half stops at its first
             // obstacle so the outer lanes cannot emerge through a thin roof.
             for sign in [-1, 1] {
@@ -155,7 +165,9 @@ impl Sim {
                     if self.blocks(p.x, p.y) {
                         break;
                     }
-                    if !visible || (muzzle && !self.clear_of_owner(b.owner, p.x, p.y, 10)) {
+                    if short && !choked
+                        || (muzzle && !self.clear_of_owner(b.owner, p.x, p.y, grace))
+                    {
                         continue;
                     }
                     let material = if lane > edge {
@@ -181,10 +193,8 @@ impl Sim {
                     };
                     // Record only this cast's successful liquid writes. A
                     // jet passing through a pre-existing lake cannot arm it.
-                    let track = node.watches_pool()
-                        && material == mat
-                        && lane <= edge
-                        && self.cell_mat(p.x, p.y) != Some(mat);
+                    let before = self.cell_mat(p.x, p.y);
+                    let fluid = material == mat && lane <= edge && before != Some(mat);
                     self.apply_stamp_cell(
                         p.x as u16,
                         p.y as u16,
@@ -195,13 +205,62 @@ impl Sim {
                         0,
                         key,
                     );
-                    if track && self.cell_mat(p.x, p.y) == Some(mat) {
-                        self.track_liquid(b.id, p);
+                    if fluid && self.cell_mat(p.x, p.y) == Some(mat) {
+                        if choked {
+                            owed = owed.saturating_sub(1);
+                        }
+                        if node.watches_pool() {
+                            self.track_liquid(b.id, p);
+                        }
                     }
                 }
             }
         }
         let end = tip(origin, dir, b.head);
+        // An open jet lands about half its volume. A choked one matches it.
+        let owed = owed.div_ceil(2);
+        if owed > 0 {
+            self.spill_liquid(b, mat, end, owed, key);
+        }
         self.finish_brush_tick(b, left, (end.x, end.y), contact, out)
+    }
+
+    /// The rest of a choked jet's volume for this tick. It spreads only
+    /// through connected open cells, so it can never appear behind thin
+    /// cover, and starts beside the caster when the jet ends inside them.
+    fn spill_liquid(&mut self, b: &Body, mat: MatId, from: Px, n: u16, key: u64) {
+        /// Open cells searched per tick. A full pool simply takes no more.
+        const SPILL_CELLS: usize = 256;
+        if !self.on_grid(from.x, from.y) || self.blocks(from.x, from.y) {
+            return;
+        }
+        let mut left = n;
+        let mut next = 0;
+        let mut open = core::mem::take(&mut self.flood);
+        open.clear();
+        open.push((from.x as u16, from.y as u16));
+        while left > 0 && next < open.len() {
+            let (ux, uy) = open[next];
+            next += 1;
+            let (x, y) = (i32::from(ux), i32::from(uy));
+            if self.clear_of_owner(b.owner, x, y, 1) && self.open_for(mat, x, y, false) {
+                let cell = self.new_cell(mat, cell_rng(key, ux, uy));
+                self.put(ux, uy, cell);
+                if b.node.watches_pool() {
+                    self.track_liquid(b.id, Px { x, y });
+                }
+                left -= 1;
+            }
+            for (dx, dy) in [(0, 1), (-1, 0), (1, 0), (0, -1)] {
+                let p = (x + dx, y + dy);
+                if open.len() < SPILL_CELLS && self.on_grid(p.0, p.1) && !self.blocks(p.0, p.1) {
+                    let cell = (p.0 as u16, p.1 as u16);
+                    if !open.contains(&cell) {
+                        open.push(cell);
+                    }
+                }
+            }
+        }
+        self.flood = open;
     }
 }

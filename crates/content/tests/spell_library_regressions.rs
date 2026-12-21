@@ -1,0 +1,236 @@
+//! Permanent checks for the bugs in `docs/playtest/spell-library-qa.md`.
+//! Every row casts its recipe on the practice cavern's stage and compares the
+//! world that results. A compiled spell can look right and still do nothing.
+use sim::{
+    Act, Level, MatId, MatchConfig, MatchInit, MatchMode, SandboxOp, Sim, SimEvent, Tables,
+    TickInput,
+};
+use std::sync::{Arc, OnceLock};
+
+const W: usize = 160;
+const H: usize = 120;
+const CASTER_X: u16 = 24;
+const FLOOR_Y: u16 = 92;
+
+fn tables() -> Arc<Tables> {
+    static TABLES: OnceLock<Arc<Tables>> = OnceLock::new();
+    TABLES
+        .get_or_init(|| {
+            Arc::new(content::compile(&content::load(&content::builtin::files()).unwrap()).unwrap())
+        })
+        .clone()
+}
+
+fn mat(name: &str) -> MatId {
+    let t = tables();
+    MatId(t.materials.iter().position(|m| m.name == name).unwrap() as u8)
+}
+
+/// Same layout as `spell_qa` and the client's practice cavern. `slab` is the
+/// left face of an 11 px stone slab.
+fn level(slab: Option<usize>) -> Level {
+    let (bedrock, stone, wood) = (mat("Bedrock"), mat("Stone"), mat("Wood"));
+    let mut cells = vec![MatId::AIR; W * H];
+    for y in 0..H {
+        for x in 0..W {
+            let floor = usize::from(FLOOR_Y) + usize::from((96..=138).contains(&x));
+            let in_slab = slab.is_some_and(|left| (left..=left + 10).contains(&x) && y >= 72);
+            cells[y * W + x] = if x < 3 || x >= W - 3 || y < 3 || y >= H - 3 {
+                bedrock
+            } else if y >= floor || in_slab {
+                stone
+            } else if slab.is_none() && (136..=142).contains(&x) && (78..floor).contains(&y) {
+                wood
+            } else {
+                MatId::AIR
+            };
+        }
+    }
+    Level {
+        w: W as u16,
+        h: H as u16,
+        cells,
+        spawns: vec![(CASTER_X, FLOOR_Y - 1)],
+    }
+}
+
+struct Row {
+    slab: Option<usize>,
+    degrees: i32,
+    power: u8,
+    dummy: u16,
+}
+
+fn open(degrees: i32, power: u8, dummy: u16) -> Row {
+    Row {
+        slab: None,
+        degrees,
+        power,
+        dummy,
+    }
+}
+
+#[derive(PartialEq, Eq, Debug)]
+struct World {
+    cells: Vec<MatId>,
+    actors: Vec<(i32, i32, u16)>,
+    blasts: u32,
+    /// Most gas cells of flame vapor seen at once.
+    flame: usize,
+    /// Farthest the target was moved, px.
+    moved: i32,
+    /// Damage the caster took from hitting walls.
+    slam: u32,
+}
+
+impl World {
+    fn count(&self, name: &str) -> usize {
+        self.within(name, 0..W)
+    }
+    fn within(&self, name: &str, xs: std::ops::Range<usize>) -> usize {
+        let m = mat(name);
+        let hit = |(i, c): &(usize, &MatId)| **c == m && xs.contains(&(i % W));
+        self.cells.iter().enumerate().filter(hit).count()
+    }
+}
+
+/// `x*4` repeats a level.
+fn expand(recipe: &str) -> String {
+    let words = recipe.split(' ').flat_map(|w| match w.split_once('*') {
+        Some((id, n)) => vec![id; n.parse().unwrap()],
+        None => vec![w],
+    });
+    words.collect::<Vec<_>>().join(" ")
+}
+
+fn cast(row: &Row, recipe: &str) -> World {
+    let t = tables();
+    let mut init = MatchInit::duel(0x5EED_0000, &t);
+    init.config = MatchConfig {
+        mode: MatchMode::Sandbox,
+        hp: 200,
+        ..MatchConfig::duel()
+    };
+    init.level = level(row.slab);
+    init.seats.truncate(1);
+    let book = &mut init.seats[0].spellbook;
+    for s in book.spells.iter_mut().chain(&mut book.ultimates) {
+        s.0.clear();
+    }
+    book.spells[0] = content::starter::recipe(&t, 0, &expand(recipe)).unwrap();
+    let mut sim = Sim::new(t.clone(), &init).unwrap();
+    let mut events = vec![];
+    let spawn = SandboxOp::SpawnDummy {
+        x: row.dummy,
+        y: FLOOR_Y - 1,
+    };
+    for op in [SandboxOp::NoCooldowns(true), spawn] {
+        let act = Some(Act::Sandbox(op));
+        sim.tick(
+            TickInput {
+                act,
+                ..Default::default()
+            },
+            &mut events,
+        );
+    }
+    for _ in 0..4 {
+        sim.tick(TickInput::default(), &mut events);
+    }
+    let start = sim.artificers()[1].pos;
+    let aim = (row.degrees.rem_euclid(360) * 65536 / 360) as u16;
+    let (mut blasts, mut flame, mut moved, mut slam) = (0, 0, 0, 0);
+    for tick in 0..480 {
+        events.clear();
+        let act = (tick == 0).then_some(Act::Cast {
+            slot: 0,
+            power: row.power,
+        });
+        sim.tick(
+            TickInput {
+                aim,
+                act,
+                ..Default::default()
+            },
+            &mut events,
+        );
+        for e in &events {
+            match e {
+                SimEvent::InputRejected { reason, .. } => panic!("{recipe}: {reason:?}"),
+                SimEvent::Explosion { .. } => blasts += 1,
+                SimEvent::Damage {
+                    artificer,
+                    amount,
+                    cause: sim::DamageCause::Slam,
+                    ..
+                } if artificer.0 == 0 => slam += u32::from(*amount),
+                _ => {}
+            }
+        }
+        if let Some(a) = sim.artificers().get(1) {
+            moved = moved.max((a.pos.x - start.x).abs().max((a.pos.y - start.y).abs()));
+        }
+        if let Some(g) = sim.gas_snapshot() {
+            flame = flame.max(g.flame.iter().filter(|d| **d > 0).count());
+        }
+    }
+    World {
+        cells: sim.cells().iter().map(|c| c.mat).collect(),
+        actors: sim
+            .artificers()
+            .iter()
+            .map(|a| (a.pos.x, a.pos.y, a.hp))
+            .collect(),
+        blasts,
+        flame,
+        moved,
+        slam,
+    }
+}
+
+/// B1. A jet stopped inside its 22 px nozzle gap used to pour nothing.
+#[test]
+fn a_jet_aimed_at_the_ground_in_front_lands_there() {
+    for liquid in ["Water", "Lava", "Acid"] {
+        let w = cast(&open(-20, 92, 150), &format!("liquid:{liquid}"));
+        // The caster covers x 20 to 27.
+        let ahead = w.within(liquid, 28..W);
+        assert!(ahead > 20, "{liquid}: {ahead} cells ahead");
+    }
+}
+
+#[test]
+fn a_jet_aimed_straight_down_lands_at_the_feet() {
+    let w = cast(&open(-90, 60, 150), "liquid:Water");
+    let near = w.within("Water", 4..60);
+    assert!(near > 20, "{near} cells at the feet");
+}
+
+#[test]
+fn a_jet_against_close_cover_wets_the_near_side_only() {
+    for gap in [6, 12, 16] {
+        let left = usize::from(CASTER_X) + 4 + gap;
+        let row = Row {
+            slab: Some(left),
+            degrees: 0,
+            power: 92,
+            dummy: 118,
+        };
+        let w = cast(&row, "liquid:Water");
+        assert!(w.within("Water", 0..left) > 20, "gap {gap}: near side");
+        assert_eq!(w.within("Water", left..W), 0, "gap {gap}: beyond the slab");
+    }
+}
+
+/// A choked jet is not a stronger jet.
+#[test]
+fn a_choked_jet_pours_no_more_than_a_clear_one() {
+    for recipe in ["liquid:Water", "liquid:Water size_up*3"] {
+        let clear = cast(&open(0, 92, 150), recipe).count("Water");
+        let choked = cast(&open(-20, 92, 150), recipe).count("Water");
+        assert!(
+            choked > 0 && choked <= clear * 5 / 4,
+            "{recipe}: {choked} choked, {clear} clear"
+        );
+    }
+}
