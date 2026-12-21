@@ -1,10 +1,12 @@
 # What slows a large flooded arena?
 
-A simulation running at 60 Hz has **16.7 ms per tick** for all work including rendering. On this stress scene the full cellular pass already used more than that on Wasm before the enhancement changes. In a native trace of the slowest Brush tick it took 46.78 of 47.28 ms. The first place to optimize is the traversal of active terrain, especially on ticks when much of the grid wakes together.
+A 60 Hz frame has **16.7 ms** for simulation, rendering and input. The [cellular scan measurements](../perf/2026-12-21-ca-scan.md) identified the busiest part of Flood as the first hundred ticks while loose material falls. On a separate worker, changing how the simulation visits active terrain reduced the full-grid Wasm control from 17.93 / 25.52 ms to 13.97 / 20.92 ms at p50 / p99. That still leaves some ticks above a frame, even before drawing.
+
+The original comparison below ran while the development machine shared a **three-CPU quota** across jobs. Waiting for scheduling counted toward wall time. In particular the 40–60 ms tails are poor estimates of the work a spell adds. The hashes, placements, raw byte sizes and transfer counts remain useful. Compare timings only within a run series.
 
 Live Trial limits cellular work to 24,576 awake cells per tick and carries the cursor forward. In the two-seat check its Wasm median was 2.51–2.56 ms. The worst spell p99 was 3.64 ms. A plain Line control still spiked to 24.19 ms at p99. This measures simulation in Wasmtime. A browser on a phone also has to render, handle input and keep up with the network.
 
-## Full simulation before and after
+## Original full simulation before and after enhancement changes
 
 On 2026-12-21 UTC we compared SIM 31 (`e55c25fc`) with the SIM 33 enhancement branch (`557e1b15`), before integrating the respawn picker and caster movement. The toolchain was rustc 1.97.1 (8bab26f4f 2026-07-14) and Wasmtime 45.0.2. Each cast uses L Flood at 1024 × 576, seed 530106, calm wind and the same cleared firing lane. A blocked nozzle would test the obstruction instead of the jet. Each build attempts the same purchases, including levels that used to be Idle.
 
@@ -27,7 +29,7 @@ Each pair below gives **p50 / p99 milliseconds per tick**, taking the median of 
 
 The Brush p99 on Wasm grew by 7.12 ms, consistent with an earlier series that went from 50.83 to 60.02 ms. The well changed direction between series. Its earlier 50.90 to 57.01 ms increase became a decrease here. The larger test cloud and payload also cost more at the median in this series. Load and occasional stalls vary on the shared worker. These timings alone cannot isolate the spell as the cause.
 
-## Live Trial and reconnect
+## Original Live Trial and reconnect measurements
 
 The same terrain with two seats ran once on each target, with phase counters enabled on native. Each input log has 300 ticks, one cast and an otherwise quiet opponent. All ten native final hashes matched Wasm. Replaying each of the 20 streams also reproduced its uninterrupted final hash.
 
@@ -50,7 +52,7 @@ A separate loopback check on the SIM 33 movement build at `60f738c9` used two mu
 
 The largest raw snapshot in the full series was 2,459,457 B, leaving 161,983 B inside the 2,621,440 B raw envelope. A short Live Trial reconnect replays inputs from the retained history. It does **not** transfer the entire 2.46 MB sample. The default ring retains 10,800 ticks and the fast-forward threshold is 1,800. Shared Lab and open Practice use a separate snapshot path limited to Medium maps, 1 MiB compressed and 60 KiB chunks. The L measurement cannot establish a phone download time for that path.
 
-## Which systems cost the most?
+## Where the original run spent time
 
 The native profiler below reports average microseconds per tick. CA covers movement and reactions of material already in the world. Jet and plume count only new material injection. We subtract those from bodies and subtract phenomena from gas to avoid double counting. Other includes input, actors, contact and turn work. A zero is below 1 µs at this precision or no work. Hash is the average of eight separate state hash calls, outside the tick.
 
@@ -71,7 +73,7 @@ The native profiler below reports average microseconds per tick. CA covers movem
 
 At tick 230 in the full Brush trace, CA took 46,780 µs, gas 421, effects 72, contact 3, actors 2 and phenomena 1. Both jet and body work were below 1 µs. On the 100-level cloud's opening tick the plume itself took 237 µs against 16,370 µs for CA. Live Trial spreads CA over time, so the gas pass becomes comparably expensive. Its Brush trace had a 10,147 µs gas spike at tick 34.
 
-Keep the exact stroke footprint and all purchased levels. Measure how many cells are visited a second time when only part of a row changed. Test skipping unchanged row spans and avoid waking identical cells, preserving scan order and random draws. Compare checkpoint hashes against the unoptimized build on both targets. Investigate gas separately in Live Trial.
+The follow-up scan skips inactive cells while preserving visit order and random draws. Its parity checks include ordered hash trails on both targets. The gas pass still deserves separate measurement in Live Trial. Preserve all purchased levels and the exact stroke footprint when optimizing either path.
 
 ## What would a 1,000-point book change?
 
@@ -94,7 +96,7 @@ cargo build -p harness --example enhancement_flood --target wasm32-wasip1
 scripts/bench-enhancement-flood.sh "$BASE_TARGET" "$NEW_TARGET" "$PROFILE_TARGET"
 ```
 
-Each invocation runs the ten cases in table order on one worker. The script records the three load averages from `uptime` immediately before each invocation.
+Each invocation runs the ten cases in table order on one worker. The script records the three load averages from `uptime` immediately before each invocation. It now also reports Linux CPU quotas and throttling counters when available. Check for a finite quota and changes in `nr_throttled` before interpreting a tail latency. The following are the load averages recorded during the original comparison.
 
 | Run | Target and pass | 1 min | 5 min | 15 min |
 | --- | --- | ---: | ---: | ---: |
