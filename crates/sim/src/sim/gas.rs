@@ -19,7 +19,7 @@ use crate::cell::{Cell, CellFlags};
 use crate::fixed::FX_ONE;
 use crate::sim::actors::{NO_SEAT, clamp_speed, seat};
 use crate::sim::ca::{GAS_BLOCKED, GAS_FLAMMABLE, MatInfo, cell_rng, tick_key};
-use crate::sim::{MAX_SEATS, Sim, status};
+use crate::sim::{CHUNK, DIRTY_GAS, MAX_SEATS, Sim, status};
 use crate::tables::{GasSpecies, StatusKind};
 use crate::{ARTIFICER_H, DamageCause, DamageKind, MatId, STATUS_KINDS, SeatId, SimEvent};
 
@@ -121,6 +121,41 @@ impl GasSnapshot {
     }
 }
 
+// Test hooks: force a full resample on every sync, and count coarse cells a sync skipped.
+#[cfg(test)]
+thread_local! {
+    static FULL_GAS_SYNC: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+    static SKIPPED_GAS_CELLS: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
+}
+
+/// The automaton chunks whose cells changed since the last gas mask sync: `Sim::chunk_dirty`
+/// with its [`DIRTY_GAS`] bit, chunks per row, chunk side `CHUNK` pixels.
+#[derive(Clone, Copy)]
+pub(super) struct ChunkChanges<'a> {
+    pub bits: &'a [u8],
+    pub cw: usize,
+}
+
+impl ChunkChanges<'_> {
+    /// Whether any chunk overlapping pixels `x0..x1` × `y0..y1` changed. A chunk outside the
+    /// grid counts as changed.
+    fn any(self, x0: usize, x1: usize, y0: usize, y1: usize) -> bool {
+        let c = usize::from(CHUNK);
+        for cy in y0 / c..=(y1 - 1) / c {
+            for cx in x0 / c..=(x1 - 1) / c {
+                if self
+                    .bits
+                    .get(cy * self.cw + cx)
+                    .is_none_or(|b| b & DIRTY_GAS != 0)
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+
 /// Persistent integer-only gas simulation state + skipped reusable scratch buffers.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GasField {
@@ -170,6 +205,12 @@ pub struct GasField {
     o_tmp: Vec<u8>,
     #[serde(skip)]
     cloud_tmp: Vec<Infusion>,
+    /// `solid`, `hot` and `flam_*` were computed by `sync_mask` from this sim's cells, so a later
+    /// sync may resample only changed chunks. False for a new or restored field. Belt and braces:
+    /// a new field also fails the size test (`last_world_w` 0) and a restored sim starts with
+    /// every chunk marked changed, so the first sync after either is full regardless.
+    #[serde(skip)]
+    mask_synced: bool,
 }
 
 impl PartialEq for GasField {
@@ -237,6 +278,7 @@ impl GasField {
             d2_tmp: vec![0; GAS_N],
             o_tmp: vec![NO_SEAT; GAS_N],
             cloud_tmp: Vec::new(),
+            mask_synced: false,
             effects: Phenomena::default(),
         }
     }
@@ -323,7 +365,8 @@ impl GasField {
 
     /// Rebuilds the `64×36` obstacle mask AND records `hot` (Fire/Lava/BURNING) and one
     /// `flammable` pixel per cell from the real world grid (Opus S3/S4).
-    pub fn sync_mask(
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn sync_mask(
         &mut self,
         cells: &[Cell],
         world_w: u16,
@@ -331,7 +374,17 @@ impl GasField {
         infos: &[MatInfo],
         burning_as: MatId,
         lava_mat: MatId,
+        changed: Option<ChunkChanges<'_>>,
     ) {
+        // Resample only coarse cells whose pixels may have changed since this field's last sync.
+        // Everything is resampled for a field not synced yet (new or restored), after its
+        // derived markers were rebuilt, after a world size change, or without change bits.
+        let changed = changed.filter(|_| {
+            self.mask_synced
+                && self.hot.len() == GAS_N
+                && self.last_world_w == world_w
+                && self.last_world_h == world_h
+        });
         self.ensure_scratch();
         let gw = usize::from(GAS_W);
         let gh = usize::from(GAS_H);
@@ -343,6 +396,19 @@ impl GasField {
             for gx in 0..gw {
                 let x0 = gx * ww / gw;
                 let x1 = ((gx + 1) * ww / gw).max(x0 + 1).min(ww);
+                let i = Self::idx(gx, gy);
+                if let Some(c) = changed
+                    && !c.any(x0, x1, y0, y1)
+                {
+                    // Unchanged pixels sample to the stored result: only the wall clearing,
+                    // which every sync applies, remains.
+                    #[cfg(test)]
+                    SKIPPED_GAS_CELLS.with(|n| n.set(n.get() + 1));
+                    if self.solid[i] != 0 {
+                        self.clear_wall(i);
+                    }
+                    continue;
+                }
                 let mut total = 0u32;
                 let mut blocked = 0u32;
                 let mut is_hot = 0u8;
@@ -383,28 +449,33 @@ impl GasField {
                     || gy == 0
                     || gy + 1 == gh
                     || blocked * 2 >= total.max(1);
-                let i = Self::idx(gx, gy);
                 self.solid[i] = u8::from(is_wall);
                 self.hot[i] = is_hot;
                 self.flam_x[i] = fx;
                 self.flam_y[i] = fy;
                 if is_wall {
-                    self.vx[i] = 0;
-                    self.vy[i] = 0;
-                    self.neutral[i] = 0;
-                    self.miasma[i] = 0;
-                    self.brine[i] = 0;
-                    self.ether[i] = 0;
-                    self.steam[i] = 0;
-                    self.flame[i] = 0;
-                    self.gust[i] = 0;
-                    self.owner[i] = NO_SEAT;
+                    self.clear_wall(i);
                 }
             }
         }
         self.mask_dirty = false;
         self.last_world_w = world_w;
         self.last_world_h = world_h;
+        self.mask_synced = true;
+    }
+
+    /// No gas, motion or owner inside a wall cell (applied to every wall cell on each sync).
+    fn clear_wall(&mut self, i: usize) {
+        self.vx[i] = 0;
+        self.vy[i] = 0;
+        self.neutral[i] = 0;
+        self.miasma[i] = 0;
+        self.brine[i] = 0;
+        self.ether[i] = 0;
+        self.steam[i] = 0;
+        self.flame[i] = 0;
+        self.gust[i] = 0;
+        self.owner[i] = NO_SEAT;
     }
 
     pub fn snapshot(&self, tick: u32) -> GasSnapshot {
@@ -1802,16 +1873,41 @@ impl Sim {
         let (w, h) = (self.state.w, self.state.h);
         let burn = self.tables.flags.burning_as;
         let lava = self.lava_mat_id();
-        if self.state.gas.is_none() {
-            let mut g = GasField::new();
-            g.sync_mask(&self.state.cells, w, h, self.mats.as_ref(), burn, lava);
-            self.state.gas = Some(g);
+        // A new field syncs once (it is not `mask_synced`, so fully); an existing one when dirty.
+        let fresh = self.state.gas.is_none();
+        let g = self.state.gas.get_or_insert_with(GasField::new);
+        if fresh || g.mask_dirty || g.last_world_w != w || g.last_world_h != h {
+            self.sync_gas_mask(burn, lava);
         }
-        let g = self.state.gas.as_mut().expect("gas allocated above");
-        if g.mask_dirty || g.last_world_w != w || g.last_world_h != h {
-            g.sync_mask(&self.state.cells, w, h, self.mats.as_ref(), burn, lava);
+        self.state.gas.as_mut().expect("gas allocated above")
+    }
+
+    /// `GasField::sync_mask` on the current cells, resampling only chunks changed since the last
+    /// sync, then marks every chunk as synced. Only called where a sync happened before.
+    fn sync_gas_mask(&mut self, burning_as: MatId, lava: MatId) {
+        let (w, h) = (self.state.w, self.state.h);
+        if let Some(g) = self.state.gas.as_mut() {
+            let changes = ChunkChanges {
+                bits: &self.chunk_dirty,
+                cw: usize::from(self.cw),
+            };
+            #[cfg(test)]
+            let changes = (!FULL_GAS_SYNC.with(core::cell::Cell::get)).then_some(changes);
+            #[cfg(not(test))]
+            let changes = Some(changes);
+            g.sync_mask(
+                &self.state.cells,
+                w,
+                h,
+                self.mats.as_ref(),
+                burning_as,
+                lava,
+                changes,
+            );
+            for b in &mut self.chunk_dirty {
+                *b &= !DIRTY_GAS;
+            }
         }
-        g
     }
 
     /// Flags the gas obstacle mask for refresh in `step_gas` (only if gas is active).
@@ -2016,16 +2112,18 @@ impl Sim {
         let lava = self.lava_mat_id();
         spell_profile!(self, phenomena_ns, self.step_phenomena(lava));
         self.condense_steam();
-        let (still_active, ignites) = {
-            let g = self.state.gas.as_mut().expect("checked is_some");
-            if g.mask_dirty
+        let needs_sync = self.state.gas.as_ref().is_some_and(|g| {
+            g.mask_dirty
                 || tick.is_multiple_of(MASK_RESYNC_TICKS)
                 || g.last_world_w != w
                 || g.last_world_h != h
                 || g.hot.len() != GAS_N
-            {
-                g.sync_mask(&self.state.cells, w, h, self.mats.as_ref(), burn_as, lava);
-            }
+        });
+        if needs_sync {
+            self.sync_gas_mask(burn_as, lava);
+        }
+        let (still_active, ignites) = {
+            let g = self.state.gas.as_mut().expect("checked is_some");
             let (flowing, ignites) = g.step(w, h);
             (flowing || g.effects.anchored(), ignites)
         };
@@ -2258,6 +2356,9 @@ pub(super) fn validate_gas_field(g: &GasField) -> Result<(), crate::RestoreError
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sim::ca::Effect;
+    use crate::sim::stamp::{StampRule, StampShape};
+    use crate::tables::FlagOp;
     use crate::{MatchInit, TickInput};
     use std::sync::Arc;
 
@@ -2461,12 +2562,14 @@ mod tests {
             "spark must ignite Miasma"
         );
         // Paint a solid wall and step past MASK_RESYNC_TICKS (8).
-        for y in 120..160usize {
-            for x in 248..264usize {
-                sim.state.cells[y * 512 + x] = crate::Cell {
+        // Through `put`, like every cell write: the mask resync sees changed chunks only.
+        for y in 120..160u16 {
+            for x in 248..264u16 {
+                let c = crate::Cell {
                     mat: MatId(1),
                     ..crate::Cell::AIR
                 };
+                sim.put(x, y, c);
             }
         }
         let mut out = Vec::new();
@@ -2932,6 +3035,200 @@ mod tests {
             let push = run(true, landed);
             assert!(pull.0 > 0 && pull.1 > 0, "pull {pull:?}");
             assert!(push.0 < 0 && push.1 < 0, "push {push:?}");
+        }
+    }
+
+    fn stub_mat(sim: &Sim, name: &str) -> MatId {
+        let i = sim.tables.materials.iter().position(|m| m.name == name);
+        MatId(u8::try_from(i.expect("stub material")).expect("id"))
+    }
+
+    /// The gas mask fields `sync_mask` derives from the cells.
+    type Mask = (Vec<u8>, Vec<u8>, Vec<u16>, Vec<u16>);
+
+    /// Per-tick state hash and gas mask of a scripted run that changes cells between mask syncs
+    /// in every way the sim does: repeated stamps and ignitions in one tick, flag changes on the
+    /// same material, explosions, sparks and gas. `full` forces a full resample on every sync;
+    /// `drain` empties the render dirty list after every tick; `restore_at` round-trips a
+    /// snapshot after that tick.
+    fn mask_trail(
+        w: u16,
+        h: u16,
+        full: bool,
+        drain: bool,
+        restore_at: Option<u32>,
+    ) -> Vec<(u64, Mask)> {
+        FULL_GAS_SYNC.with(|f| f.set(full));
+        let mut sim = test_sim_sized(w, h);
+        let [stone, wood, metal, gunpowder] =
+            ["Stone", "Wood", "Metal", "Gunpowder"].map(|n| stub_mat(&sim, n));
+        let cell = |mat| crate::Cell {
+            mat,
+            ..crate::Cell::AIR
+        };
+        let (cx, cy) = (i32::from(w) / 2, i32::from(h) / 2);
+        for x in 40..w - 40 {
+            sim.put(x, h - 20, cell(wood));
+            sim.put(x, h - 30, cell(metal));
+            if x % 7 == 0 {
+                sim.put(x, h - 40, cell(gunpowder));
+            }
+        }
+        sim.emit_gas(GasSpecies::Miasma, cx, cy, 4, 3000, 0);
+        let mut out = Vec::new();
+        let mut dirty = Vec::new();
+        let mut trail = Vec::new();
+        for tick in 0..48u32 {
+            let k = i32::try_from(tick).expect("small");
+            let x = u16::try_from(40 + (k * 37) % (i32::from(w) - 80)).expect("on grid");
+            match tick % 4 {
+                0 => {
+                    // Several stamps in one tick, overlapping, plus an ignition.
+                    for (dx, rule) in [
+                        (
+                            0,
+                            StampRule::Fill {
+                                mat: stone,
+                                caster_team: None,
+                            },
+                        ),
+                        (6, StampRule::Erase { power: 200 }),
+                        (12, StampRule::Transmute { mat: wood }),
+                        (
+                            3,
+                            StampRule::Fill {
+                                mat: wood,
+                                caster_team: None,
+                            },
+                        ),
+                    ] {
+                        sim.enqueue(Effect::Stamp {
+                            shape: StampShape::Disc {
+                                cx: i32::from(x) + dx,
+                                cy: cy - 10,
+                                r: 9,
+                            },
+                            rule,
+                            salt: tick,
+                        });
+                    }
+                    let mut c = cell(wood);
+                    sim.apply_flag(
+                        &sim.tables.clone(),
+                        &mut c,
+                        FlagOp::Set(CellFlags::BURNING),
+                        u64::from(tick),
+                    );
+                    sim.put(x, h - 20, c);
+                }
+                1 => {
+                    // The same material gains and loses a flag.
+                    let mut c = sim.state.cells[sim.idx(x, h - 20)];
+                    c.flags.insert(CellFlags::BURNING);
+                    c.aux = 9;
+                    sim.put(x, h - 20, c);
+                    let mut m = cell(metal);
+                    m.flags.insert(CellFlags::CHARGED);
+                    m.aux = 5;
+                    sim.put(x, h - 30, m);
+                }
+                2 => {
+                    sim.enqueue(Effect::Explode {
+                        x,
+                        y: h - 40,
+                        blast: 0,
+                        impulse_pct: 100,
+                        power_pct: 100,
+                        crater_pct: 100,
+                        by: NO_SEAT,
+                    });
+                    sim.gas_on_explosion(i32::from(x), i32::from(h) - 40, 12, 0);
+                    let c = sim.state.cells[sim.idx(x, h - 30)];
+                    sim.put(
+                        x,
+                        h - 30,
+                        crate::Cell {
+                            flags: CellFlags::empty(),
+                            ..c
+                        },
+                    );
+                }
+                _ => {
+                    sim.gas_on_spark(i32::from(x), cy, 0);
+                    sim.emit_gas(GasSpecies::Miasma, i32::from(x), cy + 20, 2, 1500, 0);
+                }
+            }
+            // Gas in wall cells (a border cell and one over the bedrock floor) must be cleared
+            // by the next sync even where no pixel changed.
+            if let Some(g) = sim.state.gas.as_mut() {
+                let floor = GasField::world_to_gas(cx, i32::from(h) - 4, w, h);
+                for i in [
+                    GasField::idx(0, 9),
+                    GasField::idx(floor.0 as usize, floor.1 as usize),
+                ] {
+                    g.miasma[i] = 700;
+                    g.vx[i] = 90;
+                    g.owner[i] = 0;
+                }
+                g.mask_dirty |= tick % 3 == 0;
+            }
+            // The field sleeps out (as `step_gas` drops it) and a later emission makes a new one,
+            // whose first sync must resample everything.
+            if tick == 30 {
+                sim.state.gas = None;
+            }
+            sim.tick(TickInput::default(), &mut out);
+            out.clear();
+            if drain {
+                dirty.clear();
+                sim.drain_render_dirty(&mut dirty);
+            }
+            if restore_at == Some(tick) {
+                let bytes = sim.snapshot();
+                sim = Sim::restore(sim.tables.clone(), &bytes).expect("restore");
+            }
+            let mask = sim.state.gas.as_ref().map_or_else(Default::default, |g| {
+                (
+                    g.solid.clone(),
+                    g.hot.clone(),
+                    g.flam_x.clone(),
+                    g.flam_y.clone(),
+                )
+            });
+            if tick == 40 {
+                assert!(
+                    sim.state.gas.is_some(),
+                    "a later emission recreates the field"
+                );
+            }
+            trail.push((sim.state_hash(), mask));
+        }
+        FULL_GAS_SYNC.with(|f| f.set(false));
+        trail
+    }
+
+    #[test]
+    fn incremental_gas_mask_matches_a_full_resample_every_tick() {
+        // 512×288 has whole 8×8 coarse cells; the others are not multiples of 64×36.
+        for (w, h) in [(512, 288), (500, 300), (700, 404)] {
+            for restore_at in [None, Some(21)] {
+                let reference = mask_trail(w, h, true, false, restore_at);
+                SKIPPED_GAS_CELLS.with(|n| n.set(0));
+                let incremental = mask_trail(w, h, false, false, restore_at);
+                assert!(
+                    SKIPPED_GAS_CELLS.with(core::cell::Cell::get) > 0,
+                    "{w}x{h}: the incremental sync must skip unchanged cells"
+                );
+                for (t, (a, b)) in reference.iter().zip(&incremental).enumerate() {
+                    assert_eq!(a, b, "{w}x{h} restore {restore_at:?}: tick {t} differs");
+                }
+                // Draining the render dirty list never changes what the gas mask sees.
+                let drained = mask_trail(w, h, false, true, restore_at);
+                assert_eq!(
+                    incremental, drained,
+                    "{w}x{h}: render dirty drain changed the run"
+                );
+            }
         }
     }
 }

@@ -44,7 +44,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::stamp::{StampRule, StampShape};
-use super::{CHUNK, Sim};
+use super::{CHUNK, DIRTY_ALL, Sim};
 use crate::rng::mix64;
 use crate::tables::{AuxRole, BlastProps, FlagOp, MatTags, ReactionEffect, ReactionRule, SpawnAt};
 use crate::{Burn, Cell, CellFlags, MatId, Phase, Px, SimEvent, StampKind, Tables};
@@ -577,7 +577,7 @@ impl Sim {
     #[inline]
     fn mark_changed(&mut self, x: u16, y: u16) {
         let ci = self.chunk_of(x, y);
-        self.chunk_dirty[ci] = true;
+        self.chunk_dirty[ci] = DIRTY_ALL;
         self.render_dirty[ci] = true;
     }
 
@@ -597,7 +597,7 @@ impl Sim {
                 self.state.watches.forget_liquid(i);
             }
             self.state.cells[i] = cell;
-            self.chunk_dirty[ci] = true;
+            self.chunk_dirty[ci] = DIRTY_ALL;
             self.render_dirty[ci] = true;
         }
         let lx = (x % CHUNK) as u8;
@@ -635,9 +635,9 @@ impl Sim {
         self.state.cells[i] = from_word(to_i);
         let (changed_i, changed_j) = (to_i != wa, to_j != wb);
         // With `ci0 == ci1` this marks the chunk when either cell changed.
-        self.chunk_dirty[ci0] |= changed_i;
+        self.chunk_dirty[ci0] |= DIRTY_ALL * u8::from(changed_i);
         self.render_dirty[ci0] |= changed_i;
-        self.chunk_dirty[ci1] |= changed_j;
+        self.chunk_dirty[ci1] |= DIRTY_ALL * u8::from(changed_j);
         self.render_dirty[ci1] |= changed_j;
     }
 
@@ -876,7 +876,7 @@ impl Sim {
     ) {
         if c.flags.contains(CellFlags::MOVED) {
             self.state.cells[i].flags.remove(CellFlags::MOVED);
-            self.chunk_dirty[ci] = true;
+            self.chunk_dirty[ci] = DIRTY_ALL;
             self.render_dirty[ci] = true;
             return;
         }

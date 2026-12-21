@@ -82,6 +82,12 @@ use turn::{NONE, TurnState};
 
 /// Chunk edge in cells (tech §2.3). Edge chunks are clipped.
 const CHUNK: u16 = 32;
+/// [`Sim::chunk_dirty`] bit: the chunk's cached hash is stale.
+const DIRTY_HASH: u8 = 1;
+/// [`Sim::chunk_dirty`] bit: the chunk's cells changed since the last gas mask sync.
+const DIRTY_GAS: u8 = 2;
+/// Both [`Sim::chunk_dirty`] bits, set by every cell write.
+const DIRTY_ALL: u8 = DIRTY_HASH | DIRTY_GAS;
 pub(crate) const MAX_W: u16 = 1024;
 pub(crate) const MAX_H: u16 = 576;
 const MAX_SEATS: usize = 6;
@@ -102,8 +108,10 @@ pub struct Sim {
     cw: u16,
     /// Cached per-chunk hashes, row-major over chunks. Not state.
     chunk_hash: Vec<u64>,
-    /// Chunks whose cached hash is stale. Not state.
-    chunk_dirty: Vec<bool>,
+    /// Per chunk, what changed since it was last consumed: [`DIRTY_HASH`] (the cached chunk hash
+    /// is stale) and [`DIRTY_GAS`] (cells changed since the gas obstacle mask was last synced).
+    /// Every cell write sets both in one store. Not state.
+    chunk_dirty: Vec<u8>,
     /// Chunks changed since the last [`Sim::drain_render_dirty`]. Not state.
     render_dirty: Vec<bool>,
     /// The dirty rectangles being scanned this tick (taken from `state.awake`). Scratch.
@@ -536,7 +544,7 @@ impl Sim {
             tables,
             cw,
             chunk_hash: vec![0; chunks],
-            chunk_dirty: vec![true; chunks],
+            chunk_dirty: vec![DIRTY_HASH | DIRTY_GAS; chunks],
             // Everything is new to the renderer.
             render_dirty: vec![true; chunks],
             cur: Vec::with_capacity(chunks),
@@ -724,7 +732,7 @@ impl Sim {
         for cy in 0..ch {
             for cx in 0..cw {
                 let ci = usize::from(cy) * usize::from(cw) + usize::from(cx);
-                if self.chunk_dirty[ci] {
+                if self.chunk_dirty[ci] & DIRTY_HASH != 0 {
                     let mut ch_hasher = xxhash_rust::xxh3::Xxh3::new();
                     let x0 = cx * CHUNK;
                     let x1 = (x0 + CHUNK).min(s.w);
@@ -738,7 +746,7 @@ impl Sim {
                         ch_hasher.update(&row_bytes[..n]);
                     }
                     self.chunk_hash[ci] = ch_hasher.digest();
-                    self.chunk_dirty[ci] = false;
+                    self.chunk_dirty[ci] &= !DIRTY_HASH;
                 }
                 hasher.update(&self.chunk_hash[ci].to_le_bytes());
             }
