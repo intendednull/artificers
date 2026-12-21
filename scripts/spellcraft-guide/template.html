@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Spellcraft · Artificers</title>
+<style>
+@font-face{font-family:Display;src:url(data:font/ttf;base64,__F1__)}
+@font-face{font-family:Pixel;src:url(data:font/ttf;base64,__F2__)}
+:root{color-scheme:dark;--bg:#0a111b;--blue:#121d2b;--edge:#33445a;--dim:#a4b7c6;--paper:#f1e9d3;--gold:#f6c579;--teal:#73ecdc;--muted:#614c35;--rust:#c39357;--mauve:#c0aeff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--paper);font:15px/1.48 system-ui,sans-serif}
+body:before{content:"";position:fixed;inset:0;z-index:-1;background:radial-gradient(ellipse at 12% -10%,#24445c65,transparent 52%),radial-gradient(ellipse at 92% 90%,#522e1833,transparent 49%),linear-gradient(#24364e26 1px,transparent 1px),linear-gradient(90deg,#25385426 1px,transparent 1px);background-size:auto,auto,36px 36px,36px 36px}
+main{width:min(1340px,100%);margin:auto;padding:12px clamp(12px,2.8vw,42px) 28px}
+h1,h2,h3,p{margin:0;font-weight:400}h1{font:54px/.9 Display,serif;color:var(--gold);text-shadow:2px 3px #684534;margin:-1px 0 6px}
+h2{font:clamp(25px,2.45vw,34px)/1.1 Pixel,monospace;letter-spacing:-.02em}
+h3{font:17px/1.22 Pixel,monospace}p{color:#c1cfd9}a{color:var(--teal);text-underline-offset:3px}
+button,select{appearance:none;background:#142133;border:1px solid #40516a;border-radius:4px;cursor:pointer;color:#d4e0ee;font:16px/1.17 Pixel,monospace;padding:7px 12px;min-height:39px}
+button:hover,select:hover{background:#20344b;color:white;border-color:#6590a9}button:disabled{opacity:.6;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid #fce58a;outline-offset:2px}
+button[aria-pressed=true],#play{color:var(--teal);border-color:#39b6b1;box-shadow:inset 0 -2px #237276;background:#123c43}
+select{appearance:auto;padding:6px;max-width:100%}button[hidden],section[hidden],div[hidden],label[hidden]{display:none}
+header,.brand,.tabs,.line,.spaced,.routing,.over,.eyebrow,.resource,.cardline,.label,.caption,footer{display:flex;align-items:center;gap:10px}
+.spaced,header,footer{justify-content:space-between}
+header{border-bottom:1px solid #806141;position:relative;min-height:85px;gap:20px;margin-bottom:18px}
+header:after{position:absolute;content:"";height:5px;width:5px;bottom:-3px;left:0;background:#e3aa58;transform:rotate(45deg)}
+.brand{gap:15px}.emblem{color:var(--gold);width:54px;height:60px;flex-shrink:0}
+.eyebrow,small,.label,.caption,.over,footer,nav,output,.data,.help,.tag{font-family:Pixel,monospace}
+.eyebrow,.over{color:var(--gold);font-size:13px;letter-spacing:.13em;text-transform:uppercase}
+.tabs{gap:7px}.tabs button{display:flex;align-items:center;gap:12px;padding:10px 15px}
+.tabs em{font-style:normal;font-size:14px;opacity:.78}
+.line a,.resource a{font:16px Pixel;text-decoration:none;padding:8px 2px}
+#tabline{gap:14px}.line a:hover,.resource a:hover{text-decoration:underline}
+.story{display:grid;grid-template-columns:222px minmax(0,1fr);gap:clamp(19px,2.2vw,34px);align-items:start}
+nav{padding:4px 9px 10px 0;max-height:max(515px,calc(100dvh - 155px));overflow-y:auto;scrollbar-width:thin;scrollbar-color:#39506a transparent;overscroll-behavior:auto}
+nav button{display:flex;width:100%;gap:10px;text-align:left;padding:7px 9px;align-items:center;background:transparent;border:1px solid transparent;line-height:1.15;font-size:15px;min-height:35px}
+nav button svg{width:16px;height:16px;flex-shrink:0;color:var(--gold)}nav button[aria-pressed=true] svg{color:var(--teal)}
+nav h3{color:#b0bacc;font-size:12px;letter-spacing:.13em;text-transform:uppercase;display:flex;gap:9px;align-items:center;margin:15px 4px 6px}nav h3:first-child{margin-top:0}
+nav h3:after{content:"";height:1px;flex:1;background:#314159}
+.navsmall{display:none;width:100%;font-size:17px;margin-bottom:11px}
+#compare,#library{min-width:0}
+.intro{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 16px;align-items:center;margin-bottom:16px}
+.over{margin-bottom:4px;color:#deaf6d}.intro p{grid-column:1/-1}
+.pager{gap:7px}.pager button{width:42px;padding-inline:6px}
+.panes{display:grid;grid-template-columns:1fr 1fr;gap:clamp(8px,1.5vw,20px)}
+article{min-width:0;display:flex;flex-direction:column;border:1px solid var(--muted);border-top:2px solid var(--rust);background:#101d2c;box-shadow:0 4px #070c11;padding:12px;border-radius:3px}
+article+article{border-color:#225358;border-top-color:#49c1bc}
+.caption{color:var(--gold);margin:0 0 11px;min-height:27px;gap:8px}
+article+article .caption{color:var(--teal)} .caption b{padding:4px 6px;background:var(--gold);color:#182132;font:600 16px/1 Pixel}
+article+article b{background:var(--teal)}
+canvas{width:100%;height:auto;aspect-ratio:4/3;image-rendering:pixelated;background:#0d1421;border:1px solid #35465d}
+.routing{font:15px/1.2 Pixel;gap:5px;flex-wrap:wrap;margin:12px 0 9px;align-content:start}
+.token{display:inline-flex;align-items:center;gap:5px;color:#d9e3ed;white-space:nowrap}
+.token svg,.stepGlyph{height:16px;width:16px;flex-shrink:0;color:var(--teal)}
+.token[data-tag="Trigger"]{color:var(--gold)}.token[data-tag="Trigger"] svg{color:var(--gold)}
+.token[data-tag="Modifier"] svg{color:var(--mauve)}
+.token[data-tag="Enhancement"] svg{color:#c5db7e}
+.sep{color:#668499;font-size:13px}.resource{margin-top:auto;flex-wrap:wrap;justify-content:space-between;gap:5px;border-top:1px solid var(--edge);padding-top:5px}
+.data{font-size:14px;color:var(--dim)}.data strong{color:var(--paper);font-weight:500}
+.resource a{font-size:15px;padding:5px 0}
+#transport{display:flex;align-items:center;margin:19px 0 8px;gap:8px;flex-wrap:wrap}
+#transport button{min-width:36px;padding-inline:10px}#transport #play{min-width:90px}
+input[type=range]{min-width:100px;height:28px;flex:1;accent-color:var(--teal);cursor:pointer}
+output{font-size:15px;color:var(--gold);min-width:96px;text-align:center}
+.help{color:var(--dim);font-size:14px}
+#status{font-size:14px;color:#fada9b}
+footer{border-top:1px solid var(--edge);margin-top:18px;padding:13px 0 0;color:#99acc4;font-size:14px;flex-wrap:wrap}
+footer summary{cursor:pointer}details[open]{width:100%}pre{font:12px/1.55 system-ui,sans-serif;white-space:pre-wrap}summary:hover{color:white}
+.bindings{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin:16px 0}
+#libTitle{display:flex;align-items:center;gap:12px}#libTitle svg{height:29px;width:29px;color:var(--teal)}
+.bindings label[hidden]{display:none}.bindings label{color:var(--dim);font:14px Pixel;display:flex;gap:8px;align-items:center}
+#introCard{margin-top:6px;max-width:70ch}
+#how{font-size:14px;margin:8px 0 14px;color:#bccddd}
+.thead,.entry{display:grid;grid-template-columns:132px minmax(0,1fr) 184px 48px;gap:15px;align-items:center;border-bottom:1px solid var(--edge)}
+.thead{font:14px Pixel;color:var(--gold);background:#24324477;padding:10px}
+.entry{padding:14px 10px;background:#101c2caa}.entry:nth-child(odd){background:#182536bd}
+.entry .tag{display:inline-flex;align-items:center;gap:8px;color:white;font-size:18px}
+.entry .tag svg{color:var(--teal);width:23px;height:23px}
+.entry p{font-size:14px;line-height:1.42}.entry .data{font-size:14px}.entry .data strong,.entry .state,.entry .data .wait{white-space:nowrap}
+.entry .state{display:block;font:16px Pixel;color:var(--teal);margin-bottom:2px}
+.entry.idle .state{color:#e6b977}
+.entry a{font:16px Pixel;padding:6px 0;text-decoration:none}.entry a:hover{text-decoration:underline}
+#ex{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:16px}.mini{font:15px Pixel;color:#aed0e0;padding:6px 10px;min-height:34px}
+@media (min-width:1240px) and (max-height:800px) {
+ main{width:min(1250px,100%);padding-top:5px}header{min-height:76px;margin-bottom:12px}
+ article{padding:9px}.intro{margin-bottom:12px}.routing{margin:9px 0}#transport{margin:14px 0 5px}
+}
+@media (max-width:1090px){
+ .story{grid-template-columns:185px minmax(0,1fr);gap:15px}nav button{padding-inline:4px;gap:7px;font-size:14px}
+ .thead,.entry{grid-template-columns:114px minmax(0,1fr) 145px 47px;gap:10px}
+ .caption{min-height:42px}article{padding:10px}article h3{font-size:16px}
+ .tabs button{font-size:15px;gap:7px;padding:9px 12px}.tabs em{display:none}
+}
+@media(max-width:920px){
+ .emblem{width:42px;height:50px}.brand{gap:10px}h1{font-size:44px}.line a{font-size:15px}.eyebrow{font-size:11px}
+ .story{display:block}.navsmall{display:block}nav{display:none}
+ header{min-height:73px;margin-bottom:12px}main{padding-top:4px}#tabline{gap:8px}
+ .intro{margin-bottom:12px}#counter{display:none}#how{font-size:13px}
+}
+@media(max-width:690px){
+ .thead{display:none}.entry{grid-template-columns:1fr auto;gap:5px 10px;padding:9px 10px}
+ .entry p{grid-row:2;grid-column:1/-1}.entry .data{grid-row:3;grid-column:1/-1;display:flex;flex-wrap:wrap;gap:2px 10px;align-items:center}.entry a{grid-row:1;grid-column:2}
+ .bindings{gap:10px}.bindings label{width:100%;justify-content:space-between}.bindings select{width:72%}
+ body{font-size:14px}header{align-items:center;flex-wrap:wrap;padding:6px 0 10px;gap:6px}.tabs{width:100%}
+ .tabs button{flex:1;justify-content:center;min-height:44px;font-size:14px}.tabs em{display:inline}
+ #tabline{display:contents}.line a{align-self:center;order:1}.tabs{order:2}
+ .brand{gap:8px}.emblem{width:36px;height:42px}#playSite{margin-left:auto}h1{font-size:37px}.eyebrow{font-size:10px}
+ #transport{gap:6px}#transport select{font-size:14px}#transport button{padding:6px;min-width:33px}#transport #play{min-width:85px}
+ #scrub{flex-basis:100%;order:-1}#transport{position:sticky;bottom:0;background:#0b121df7;padding:5px 0;border-top:1px solid var(--edge);z-index:3}
+ .caption{align-items:flex-start}.caption b{font-size:13px;padding:3px 4px}
+ .help{font-size:13px}article{padding:8px}.intro p{font-size:14px}.routing{font-size:14px}
+ footer{font-size:13px}.resource{font-size:13px}.over{font-size:12px}
+}
+@media(max-width:520px){
+ .panes{grid-template-columns:repeat(2,minmax(0,1fr))}.caption{min-height:56px;margin-bottom:6px;gap:5px}.caption h3{font-size:14px;line-height:1.15}.caption b{font-size:12px}article{padding:6px}.routing{font-size:13px;gap:3px}.routing svg{width:12px;height:12px}.resource a{padding:7px 1px}.token{white-space:normal}.resource .data{font-size:13px}.resource{gap:2px}.data .wait{white-space:nowrap}
+#transport{gap:5px}#transport #play{min-width:78px}#elapsed{font-size:14px;min-width:86px;margin:0 auto}.help{font-size:12px}.resource{padding-top:3px}
+ .routing{margin:7px 0}.tabs button{padding-inline:8px}
+ .navsmall{margin-bottom:10px}.pager button{width:36px;min-height:36px}
+}
+@media(max-height:520px) and (min-width:691px){
+  main{padding-top:2px}header{min-height:48px;margin-bottom:7px}.emblem{height:38px;width:32px}h1{font-size:33px}
+  .story .navsmall{margin:0 0 7px}#compare .intro{margin-bottom:8px}#compare h2{font-size:20px}#compare .intro p{font-size:13px}
+  article{padding:7px}.caption{min-height:20px;margin-bottom:6px}.caption h3{font-size:14px}canvas{width:min(100%,245px);margin:0 auto}
+  .routing{font-size:13px;margin:13px 0}.token svg{width:12px;height:12px}#transport{position:sticky;bottom:0;z-index:3;padding:5px 0;border-top:1px solid #3e4b5e;background:#0b121dfa;margin:8px 0}
+}
+@media(max-height:520px) and (min-width:691px) and (max-width:920px){
+ .story>div{position:relative}
+ .story:has(#compare:not([hidden])) .navsmall{width:calc(100% - 102px);margin-bottom:0}
+ #compare .pager{position:absolute;right:0;top:0}
+ #compare .intro>div:first-child{display:none}#compare .intro{margin:4px 0 6px}
+ #compare .intro p{font-size:13px;line-height:1.2}canvas{width:min(100%,calc((100svh - 225px)*4/3))}
+ #transport{margin:5px 0;gap:6px}.caption{margin-bottom:4px}article{padding:5px}article p{font-size:13px}
+}
+@media(max-width:380px){.tabs em{display:none}#elapsed{font-size:13px;min-width:65px}#transport select{max-width:67px}#transport button{padding-inline:4px}#transport #play{min-width:72px}#elapsed{font-size:12px;min-width:71px}#transport button{font-size:13px}#transport select{width:54px}#transport{gap:4px}}
+</style>
+</head>
+<body><main>
+<header>
+ <div class="brand">
+  <svg aria-hidden="true" class="emblem" viewBox="0 0 54 58" fill="none" stroke-width="2" stroke-linejoin="round"><path d="M27 3 49 16 49 42 27 55 5 42 5 16Z" stroke="#74532d" fill="#1b283c"/><path d="M27 6 46 17 46 41 27 52 8 41 8 17Z" stroke="currentColor"/><path d="M13 23 19 25 27 32 35 25 41 23V39L35 40 27 45 19 40 13 39ZM27 32V45" stroke="#ffce82"/><path fill="#70e7df" stroke="#4f938b" d="M27 12 32 20 27 27 22 20Z"/><path d="M17 18 19 20 M37 18 35 20" stroke="#8788b8"/></svg>
+  <div><div class="eyebrow">Artificers · Sim __SIM__</div><h1>Spellcraft</h1></div>
+ </div>
+ <div class="line" id="tabline"><div class="tabs">
+  <button id="castTab" aria-pressed="true">Compare casts <em>__PAIRS__</em></button>
+  <button id="libTab" aria-pressed="false">Rune library <em>__CARDS__</em></button>
+ </div>
+ <a id="playSite" href="https://artificers.fly.dev/" target="_blank" rel="noopener">Open game ↗</a></div>
+</header>
+<div class="story">
+ <nav id="list" aria-label="Browse comparisons"></nav>
+ <div>
+  <select class="navsmall" id="picker" aria-label="Choose a comparison"></select>
+  <section id="compare" aria-label="Compare two casts">
+   <div class="intro">
+    <div><div id="counter" class="over"></div><h2 id="title"></h2></div>
+    <div class="line pager"><button id="prev" aria-label="Previous lesson">←</button><button id="next" aria-label="Next lesson">→</button></div>
+    <p id="rule"></p>
+   </div>
+   <div class="panes">
+    <article><div class="caption"><b>A</b><h3></h3></div><canvas width="160" height="120" aria-label="First cast"></canvas><div class="routing"></div><div class="resource"></div></article>
+    <article><div class="caption"><b>B</b><h3></h3></div><canvas width="160" height="120" aria-label="Second cast"></canvas><div class="routing"></div><div class="resource"></div></article>
+   </div>
+   <div id="transport">
+    <button id="play" disabled>Play both</button>
+    <button id="minus" aria-label="Previous tick">◀</button><button id="plus" aria-label="Next tick">▶</button>
+    <input id="scrub" type="range" aria-label="Compare by tick" min="0" max="140" value="0"><output id="elapsed"></output>
+    <select id="speed" aria-label="Speed"><option value=".25">¼×</option><option value=".5" selected>½×</option><option value="1">1×</option></select>
+   </div>
+   <div id="status" aria-live="polite"></div>
+   <div class="spaced help"><span id="aim"></span><span>60 ticks per second</span></div>
+  </section>
+  <section id="library" hidden aria-label="Rune compatibility">
+   <div class="over" id="category" aria-live="polite"></div>
+   <h2 id="libTitle"></h2><p id="introCard"></p>
+   <div class="bindings">
+    <label id="override">Choice <select id="variant"></select></label>
+    <label>Brush <select id="brush"></select></label>
+    <label>Liquid <select id="liquid"></select></label>
+   </div>
+   <p id="how"></p>
+   <div class="thead"><span>Emitter</span><span>Effect in this recipe</span><span>Spell cost &amp; wait</span><span></span></div>
+   <div id="entries"></div>
+   <div id="ex"></div>
+  </section>
+ </div>
+</div>
+<footer><span>Captured in the practice cavern · Each Try link opens a spell preview.</span>
+<details><summary>About this guide and licenses</summary>
+<p>Use Space to play or pause and the arrow keys to step one tick at a time. Each pair starts at the same aim and throw strength. The footage is rendered by Artificers. Open a spell preview to aim it yourself. Only Use in Spellcraft edits the draft.</p><p>Prices and waits come from the simulation. The library covers __EMITTERS__ emitter and material combinations against __OPTIONS__ choices of modifier, trigger and enhancement. A behavior may need another component or different terrain to work. Waits are shown in seconds for Live Trial and turns for turn mode. The clips in this local copy are silent and need no network access. Opening the game requires a connection.</p>
+<p>Artificers · MIT or Apache-2.0. Glyphs by OpenAI GPT-6.3 Astra and GPT-6. Guide by GPT-6. Fonts licensed under the SIL Open Font License.</p>
+<pre>__NOTICES__</pre></details></footer>
+</main>
+<script>const db=__CATALOG__;const captures=__CAPTURES__;</script><script>__CODE__</script>
+</body></html>

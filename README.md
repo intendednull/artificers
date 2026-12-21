@@ -76,6 +76,14 @@ To run the simulation tests without a graphical client, use the headless shell.
 nix develop .#headless --command cargo nextest run -p sim
 ```
 
+To explore the workshop offline, generate a [guide from the game](docs/playtest/coverage-map.md#rebuild-the-spellcraft-guide).
+It plays the two sides of each comparison together and shows what each rune costs on each emitter.
+Open `tests/out/spellcraft/library.html` after the check passes.
+
+```sh
+nix develop --command node scripts/spellcraft-guide.mjs
+```
+
 See the [game design](docs/creative-design.md), [technical architecture](docs/tech-architecture.md)
 and [native release guide](docs/handoff/native-spec.md).
 

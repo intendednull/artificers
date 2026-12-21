@@ -334,6 +334,24 @@ env E2E_TIMEOUT_S=2000 E2E_PEER_GRACE_MS=40000 node scripts/ui-walk.mjs --e2e --
 
 The longer timeouts give the software renderer time to draw. Game timers are unchanged. The map checks use rendered Chromium on desktop and emulated phone layouts. They cover the initial map, all four new matches, the editor shelf, a copy of Helix Laboratory and the return to the Lab. The client lead owns automated device frame pacing and power measurements.
 
+### Rebuild the Spellcraft guide
+
+Run `nix develop --command node scripts/spellcraft-guide.mjs` at the repository root. The
+command uses the real workshop compiler and the client’s offscreen cavern renderer. It
+starts a muted Chromium instance with a fresh profile to check playback, navigation,
+recipe links and layout at 1320×830, 800×360, 390×844 and 360×740. It writes the guide and
+screenshots under `tests/out/spellcraft/`. The HTML is self-contained. Only the links into
+the game need a connection. Allow about 700 MB for temporary frames in addition to the
+Cargo build. The script checks every decoded byte before replacing the previous HTML.
+
+For just the data, run `cargo run --locked -p harness --example spellcraft_guide` inside
+the flake. Each of 25 emitter and material bindings is combined with 77 other choices.
+A trigger receives a Ball so it can fire. SIM 33 has 1,925 single-choice samples, of which
+1,621 are active and 304 are Idle and free in this setup. A different sequence can activate
+an Idle choice. The 27 practice pairs share 52 distinct recipe links and render 8,934
+frames. When adding a lesson, update the guide’s categories and first visible tick in
+`scripts/spellcraft-guide/view.js` and rerun the command.
+
 ### SIM 33 movement and enhancements
 
 Checked with rustc 1.97.1 (8bab26f4f 2026-07-14) and Wasmtime 45.0.2. Use the same toolchain for a comparison. Ordinary QA runs independently of agent league rounds.
