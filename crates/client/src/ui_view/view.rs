@@ -7983,6 +7983,57 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+
+        // The flexible title receives only the safe minimum when all
+        // buttons are present. Measure visible names using its actual wrap.
+        let title_width = craft::PHONE_SPELL_W - 2. * (craft::PHONE_TITLE_PAD + 1.);
+        let catalog = crate::play::real_catalog();
+        for text in [
+            "Warp Ball › Gas",
+            "Split Ball › Gas",
+            "Split Line · Dig",
+            "Gunpowder Gas",
+            "Ball › Brimstone Gas",
+            "Arcane Flux Gas",
+            "Weightless Ball",
+            "Sea Glass",
+        ]
+        .into_iter()
+        .chain(catalog.spell_names.iter().map(|(_, name)| name.as_str()))
+        {
+            let font = theme.body_font_px(craft::PHONE_TITLE_PX);
+            let item = TextElement::Text {
+                text,
+                font: &font,
+                color: Color::WHITE,
+                line_height: bevy::text::LineHeight::Px(craft::PHONE_LINE_PX),
+                letter_spacing: default(),
+            };
+            let mut computed = ComputedTextBlock::default();
+            let mut info = pipeline
+                .create_text_measure(
+                    Entity::PLACEHOLDER,
+                    &fonts,
+                    std::iter::once((Entity::PLACEHOLDER, 0, item)),
+                    1.,
+                    &craft::phone_title_layout(),
+                    &mut computed,
+                    &mut font_cx,
+                    &mut layout_cx,
+                    window,
+                    default(),
+                )
+                .unwrap();
+            let size = info.compute_size(
+                bevy::text::TextBounds::new_horizontal(title_width),
+                &mut computed,
+                &mut font_cx,
+            );
+            assert!(
+                size.y <= 2. * craft::PHONE_LINE_PX && size.x <= title_width + 3.,
+                "{text} needs {size:?}"
+            );
+        }
     }
 
     #[test]

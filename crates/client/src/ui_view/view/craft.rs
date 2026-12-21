@@ -892,6 +892,14 @@ pub(super) fn name_text(n: &UiNode, focused: bool) -> String {
     input_text(raw, focused)
 }
 
+pub(super) const PHONE_SPELL_W: f32 = 86.;
+pub(super) const PHONE_TITLE_PAD: f32 = 2.;
+pub(super) const PHONE_TITLE_PX: f32 = 10.5;
+pub(super) const PHONE_LINE_PX: f32 = 12.;
+pub(super) fn phone_title_layout() -> TextLayout {
+    TextLayout::linebreak(bevy::text::LineBreak::WordOrCharacter)
+}
+
 /// Two labelled, shrinkable inputs keep the selected spell and its book
 /// visible side by side, with one 44 px tap target per field.
 pub(super) fn name_field<'a>(
@@ -928,7 +936,7 @@ pub(super) fn name_field<'a>(
                 174.
             }),
             min_width: Val::Px(if compact {
-                if spell { 65. } else { 52. }
+                if spell { PHONE_SPELL_W } else { 52. }
             } else {
                 112.
             }),
@@ -938,7 +946,10 @@ pub(super) fn name_field<'a>(
             align_items: AlignItems::FlexStart,
             justify_content: JustifyContent::Center,
             border: UiRect::all(Val::Px(if focused { 2. } else { 1. })),
-            padding: UiRect::axes(Val::Px(if compact { 4. } else { 7. }), Val::Px(2.)),
+            padding: UiRect::axes(
+                Val::Px(if compact { PHONE_TITLE_PAD } else { 7. }),
+                Val::Px(2.),
+            ),
             overflow: Overflow::clip(),
             ..default()
         },
@@ -970,11 +981,31 @@ pub(super) fn name_field<'a>(
                 } else {
                     input_text(n.value.as_deref().unwrap_or_default(), focused)
                 };
+                // A chained title often loses its last emitter in a single
+                // phone line. Keep up to two lines at rest. While editing, keep
+                // the original single-line caret and scrolling behavior.
+                let wrap = compact && !focused;
                 row.spawn((
                     Text::new(shown),
-                    t.body_font_px(if compact { 12. } else { 15. }),
-                    TextLayout::no_wrap(),
+                    t.body_font_px(if wrap {
+                        PHONE_TITLE_PX
+                    } else if compact {
+                        12.
+                    } else {
+                        15.
+                    }),
+                    if wrap {
+                        phone_title_layout()
+                    } else {
+                        TextLayout::no_wrap()
+                    },
+                    if wrap {
+                        bevy::text::LineHeight::Px(PHONE_LINE_PX)
+                    } else {
+                        default()
+                    },
                     Node {
+                        width: if wrap { Val::Percent(100.) } else { Val::Auto },
                         flex_shrink: 0.,
                         ..default()
                     },
