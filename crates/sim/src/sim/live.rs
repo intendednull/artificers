@@ -750,6 +750,7 @@ impl Sim {
         });
         let c = w.centre();
         let origin = Origin {
+            journey: self.begin_journey(wi, slot),
             owner: w.id,
             book: seat,
             slot,
@@ -850,6 +851,7 @@ impl Sim {
             power: 100,
         });
         let origin = Origin {
+            journey: self.begin_journey(wi, slot),
             owner: w.id,
             book: seat,
             slot,
@@ -905,6 +907,7 @@ impl Sim {
         };
         {
             let w_mut = &mut self.state.artificers[wi];
+            w_mut.leave_journey();
             w_mut.swift_cd = cd_display(cd_ticks);
             w_mut.facing_left = cos(aim) < 0;
         }
@@ -1121,6 +1124,7 @@ impl Sim {
             if w.seat == NO_SEAT {
                 if !w.alive || w.hp == 0 {
                     if w.alive && w.hp == 0 {
+                        w.leave_journey();
                         w.alive = false;
                         out.push(SimEvent::Knockout {
                             artificer: ArtificerId(w.id),
@@ -1135,6 +1139,7 @@ impl Sim {
             }
             if !w.alive || w.hp == 0 {
                 if w.alive && w.hp == 0 {
+                    w.leave_journey();
                     w.alive = false;
                     out.push(SimEvent::Knockout {
                         artificer: ArtificerId(w.id),

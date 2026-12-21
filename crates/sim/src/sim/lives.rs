@@ -225,6 +225,7 @@ impl Sim {
         let px = i32::from(feet.0) - i32::from(ARTIFICER_W) / 2;
         let py = i32::from(feet.1) - (i32::from(ARTIFICER_H) - 1);
         let w = &mut self.state.artificers[i];
+        w.leave_journey();
         w.x = px << 8;
         w.y = py << 8;
         w.vx = 0;

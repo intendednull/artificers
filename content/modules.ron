@@ -208,4 +208,7 @@
   // supplies the existing grammar for a link between two emissions.
   Module(id: "when_near", kind: Trigger(OnImpact), pts: 2),
   Module(id: "on_expire", kind: Trigger(OnImpact), pts: 2),
+  // Movement belongs to the caster of the original emission.
+  Module(id: "carry", kind: Modifier, pts: 4),
+  Module(id: "warp", kind: Modifier, pts: 3),
 ]

@@ -18,6 +18,7 @@ mod stamp;
 mod status;
 mod stroke;
 mod swift;
+mod travel;
 mod turn;
 
 use std::collections::VecDeque;
@@ -90,6 +91,7 @@ pub struct Sim {
     line_flashes: VecDeque<(u32, crate::view::LineFlash)>,
     /// Same isolation rules as the render-dirty rectangles.
     ball_traces: VecDeque<(u32, crate::view::BallTrace)>,
+    warps: VecDeque<(u32, crate::Px, crate::view::WarpLanding)>,
     /// Tick-local work budget shared by all trigger chains.
     emissions_left: u16,
     /// Optional non-state phase profiler clock (nanoseconds from the harness).
@@ -513,6 +515,7 @@ impl Sim {
             stats: TickStats::default(),
             line_flashes: VecDeque::new(),
             ball_traces: VecDeque::new(),
+            warps: VecDeque::new(),
             emissions_left: 256,
             #[cfg(feature = "profile")]
             prof_clock: None,

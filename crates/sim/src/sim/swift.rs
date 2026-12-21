@@ -80,6 +80,7 @@ impl Sim {
             if !no_cd {
                 w.swift_cd = u.cooldown_turns;
             }
+            w.leave_journey();
             w.facing_left = cos(aim) < 0;
         }
         self.state.turn.swift_used = true;

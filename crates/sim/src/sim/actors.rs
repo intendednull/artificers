@@ -114,6 +114,7 @@ pub(super) struct Artificer {
     pub reel: u8,
     pub reel_x: i16,
     pub reel_y: i16,
+    pub travel: super::travel::Journey,
 }
 
 impl Artificer {
@@ -146,6 +147,7 @@ impl Artificer {
             reel: 0,
             reel_x: 0,
             reel_y: 0,
+            travel: Default::default(),
         }
     }
 
@@ -546,6 +548,9 @@ impl Sim {
         out: &mut Vec<SimEvent>,
     ) {
         use crate::buttons::{HOVER, LEFT, RIGHT};
+        if intent & HOVER != 0 {
+            w.leave_journey();
+        }
         let (mut px, mut py) = w.px();
 
         // Buried (sand poured in, a painted wall, a crust setting round it): lift out, bounded
@@ -623,8 +628,10 @@ impl Sim {
                 w.vy /= 4;
             } else {
                 w.reel -= 1;
-                w.vx = REEL_SPEED * dx / d;
-                w.vy = REEL_SPEED * dy / d;
+                let speed =
+                    (REEL_SPEED * i32::from(w.travel.pull_pct.max(100)) / 100).min(MAX_SPEED);
+                w.vx = speed * dx / d;
+                w.vy = speed * dy / d;
                 w.fall_top = py;
                 gravity = 0;
             }
@@ -879,6 +886,7 @@ impl Sim {
             let (px, py) = w.px();
             if self.off_grid(px, py) {
                 w.hp = 0;
+                w.leave_journey();
                 w.alive = false;
                 out.push(SimEvent::RingOut {
                     artificer: ArtificerId(w.id),

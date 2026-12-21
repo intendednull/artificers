@@ -202,6 +202,8 @@ pub(super) struct Node {
     pub weightless: bool,
     pub pulse: bool,
     pub sticky: bool,
+    pub carry: bool,
+    pub warp: bool,
     pub when_near: bool,
     pub on_expire: bool,
     pub near_radius: u16,
@@ -378,6 +380,8 @@ struct Components {
     shatter: bool,
     proximity: bool,
     sticky: bool,
+    carry: bool,
+    warp: bool,
     trail: bool,
     lightning: bool,
     explosive: bool,
@@ -392,6 +396,8 @@ impl Components {
         let id = t.modules[usize::from(n.module)].id.as_str();
         n.ball = id == "ball";
         n.sticky = self.sticky && n.ball;
+        n.carry = self.carry;
+        n.warp = self.warp;
         n.near_radius = scale(MINE_REACH, 100 + self.reach).min(MINE_REACH_CAP);
         n.repulsion = self.repulsion;
         n.power_pct = 100 + self.power;
@@ -636,6 +642,8 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                     "shatter" => parts.shatter = true,
                     "proximity" => parts.proximity = true,
                     "sticky" => parts.sticky = true,
+                    "carry" => parts.carry = true,
+                    "warp" => parts.warp = true,
                     "explosive" => parts.explosive = true,
                     "lightning" => parts.lightning = true,
                     "volcano" => parts.volcano = true,
@@ -843,6 +851,8 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                     weightless: false,
                     pulse: false,
                     sticky: false,
+                    carry: false,
+                    warp: false,
                     when_near: false,
                     on_expire: false,
                     near_radius: 0,
@@ -1073,6 +1083,7 @@ pub(super) struct Body {
     /// Whose spellbook (seat index, or `NO_SEAT` for the default book), which slot `0..=6`, which cast.
     pub book: u8,
     pub slot: u8,
+    pub journey: u32,
     pub stage: u8,
     pub node: Node,
     pub x: Fx,
@@ -1357,6 +1368,7 @@ pub(super) struct Origin {
     pub owner: u8,
     pub book: u8,
     pub slot: u8,
+    pub journey: u32,
     /// Pixel position.
     pub x: i32,
     pub y: i32,
@@ -1414,6 +1426,12 @@ impl Sim {
                 planted: b.mode == Mode::Stuck
                     || n.kind == DeliveryKind::Mine && matches!(b.mode, Mode::Attached { .. }),
                 sticky: n.sticky,
+                carry_from: n
+                    .carry
+                    .then(|| self.journey_owner(b))
+                    .flatten()
+                    .map(|i| self.state.artificers[i].centre()),
+                warp: n.warp && self.journey_owner(b).is_some(),
                 contact: b.adhesive_contact(),
                 sensor_armed: n.kind == DeliveryKind::Mine && self.near_armed(b),
                 shatter: n.shatter,
@@ -1551,6 +1569,7 @@ impl Sim {
             owner: o.owner,
             book: o.book,
             slot: o.slot,
+            journey: o.journey,
             stage,
             node: *node,
             x: (o.x << 8) | 0x80,
@@ -1674,6 +1693,8 @@ impl Sim {
             }
             self.emissions_left -= 1;
             let d = copy_dir(dir, node, k);
+            let (o, ray) = self.claim_journey(o, stage, *node, k);
+            let node = &ray;
             match node.kind {
                 DeliveryKind::Arc => {
                     self.arc(&o, stage, node, d, out);
@@ -1791,6 +1812,8 @@ impl Sim {
                 continue;
             };
             let last = *planned.pixels.last().unwrap_or(&first);
+            let (o, ray) = self.claim_journey(o, stage, *node, k);
+            let node = &ray;
             let mut b = self.new_body(
                 &o,
                 stage,
@@ -1842,6 +1865,7 @@ impl Sim {
         };
         let o = Origin {
             owner: b.owner,
+            journey: b.journey,
             book: b.book,
             slot: b.slot,
             x,
@@ -1980,6 +2004,17 @@ impl Sim {
                         rx * rx + ry * ry <= r * r && rx * ux + ry * uy <= 0
                     }))
         };
+        // The leading ray may move its owner before the siblings in
+        // this same tick have even left the muzzle. Arm those siblings
+        // against their owner only after the first sweep.
+        let moving_muzzle = b.age == 1
+            && b.journey == 0
+            && self.state.artificers.iter().any(|w| {
+                w.id == b.owner
+                    && w.travel.ticket > 0
+                    && w.travel.next == b.stage + 1
+                    && b.id >= w.travel.ticket - 1
+            });
         let mut trail_budget = usize::from(b.trail_left > 0 && b.age.is_multiple_of(TRAIL_CADENCE));
         for k in 1..=steps {
             let (cx, cy) = (x0 + dx * k / steps, y0 + dy * k / steps);
@@ -1997,7 +2032,9 @@ impl Sim {
             }
             // Artificer hit test (ascending id). Mines fly through artificers.
             if (n.kind != DeliveryKind::Mine || n.sticky) && !b.hit {
-                let can_hit_owner = if n.kind == DeliveryKind::Saw {
+                let can_hit_owner = if n.carry && !b.bounced && !b.burrow_used {
+                    false
+                } else if n.kind == DeliveryKind::Saw {
                     b.bounced
                 } else {
                     b.armed
@@ -2023,6 +2060,7 @@ impl Sim {
                 }
             }
             if !b.armed
+                && !moving_muzzle
                 && let Some(o) = self.state.artificers.iter().find(|w| w.id == b.owner)
                 && !contacts_actor(n, o, cx, cy)
             {
@@ -2495,6 +2533,10 @@ impl Sim {
                 i += 1;
                 continue;
             }
+            if (b.node.carry || b.node.warp) && self.journey_owner(&b).is_none() {
+                b.node.carry = false;
+                b.node.warp = false;
+            }
             let keep = match b.mode {
                 Mode::Fly => {
                     wr.clear();
@@ -2502,6 +2544,9 @@ impl Sim {
                     let speed2 = i64::from(b.vx).pow(2) + i64::from(b.vy).pow(2);
                     let step = self.advance(&mut b, &mut wr, &[]);
                     self.apply_writes(&b, &wr);
+                    if b.node.carry || b.node.warp {
+                        self.travel_ball(&mut b, step);
+                    }
                     let to = match step {
                         Step::Impact { at, .. } => at,
                         _ => b.px(),
@@ -2680,6 +2725,7 @@ impl Sim {
         let (x, y) = b.px();
         let o = Origin {
             owner: b.owner,
+            journey: b.journey,
             book: b.book,
             slot: b.slot,
             x,
@@ -2729,6 +2775,7 @@ impl Sim {
                         if k != branches / 2 {
                             let mut child = split_branch(*b, k, branches);
                             child.shed_left = 0;
+                            child.journey = 0;
                             if !self.push_body(child, out) {
                                 break;
                             }
@@ -3569,6 +3616,10 @@ impl Sim {
         (hx, hy): (i32, i32),
         out: &mut Vec<SimEvent>,
     ) -> bool {
+        self.travel_stream(b);
+        if left == 1 {
+            self.arrive_warp(b, (hx, hy), false);
+        }
         self.pulse_segment(b, b.px(), (hx, hy), out);
         b.x = (hx << 8) | 0x80;
         b.y = (hy << 8) | 0x80;
@@ -3622,7 +3673,7 @@ impl Sim {
             nozzle(origin.1, end.1, dir.1),
         );
         let mut infusion = self.cloud_effect(&b.node);
-        if b.node.watches_cloud() {
+        if b.node.watches_cloud() || b.node.carry {
             infusion.track(b.id, super::gas::Vapor::for_node(&b.node, gas.0));
         }
         self.ensure_gas().inject_gas_stream(
@@ -3666,9 +3717,13 @@ impl Sim {
         // The last pulse discharges the plume along its existing channel.
         // Only finish_brush_tick can start the next stage, even on a fork.
         if left == 1 {
+            // Warp lands at the real nozzle tip. A trailing trigger can
+            // independently stay in the heart of the cloud.
+            self.arrive_warp(b, end, matches!(hit, Some(PreviewHit::Artificer(_))));
             if b.node.lightning {
                 let o = Origin {
                     owner: b.owner,
+                    journey: b.journey,
                     book: b.book,
                     slot: b.slot,
                     x: origin.0,
@@ -3781,6 +3836,7 @@ impl Sim {
             self.state.tick,
             SALT_SPELL ^ u64::from(b.id) ^ 0x504E,
         );
+        self.dash_stroke(b, &batch[..count], end == total);
         self.stamp_stroke(&batch[..count], radius, rule, key);
         // Trail carries its own ink along the lower edge. In a digging
         // stroke put it just inside the tunnel so it can fall into the cut.
@@ -3830,6 +3886,7 @@ impl Sim {
             return true;
         }
 
+        self.arrive_warp(b, b.px(), false);
         self.arm_wire(b, sidx, radius);
         self.free_stroke(b.id);
         let (end_x, end_y) = b.px();
@@ -4422,6 +4479,7 @@ impl Sim {
             || self.tables.modules[usize::from(node.module)].id != "line";
         let len = self.drill_len((o.x, o.y), dir, node.range, if cutting { power } else { 0 });
         let len_u16 = u16::try_from(len.max(0)).unwrap_or(0);
+        self.travel_line(o, node, (o.x + dir.0 * len / Q14, o.y + dir.1 * len / Q14));
         let key = tick_key(self.state.seed, self.state.tick, SALT_SPELL ^ u64::from(id));
         let shape = StampShape::Corridor {
             ox: o.x,
@@ -4628,6 +4686,116 @@ impl Sim {
 
     // -------------------------------------------------------------------- preview
 
+    /// A separate, read-only travel query. Use the first emitted ray,
+    /// including its true Blink offset, independent of the centre aim ray.
+    pub fn warp_guide(
+        &self,
+        owner: ArtificerId,
+        slot: u8,
+        aim: Angle,
+        power: u8,
+        stroke: Option<&Stroke>,
+    ) -> Option<crate::view::WarpLanding> {
+        let w = self.state.artificers.get(self.artificer_index(owner.0)?)?;
+        let rail = &self.book(w.seat)?.slot(slot)?.0.0;
+        if !w.standing()
+            || !rail.iter().any(|r| {
+                self.tables
+                    .modules
+                    .get(usize::from(r.module))
+                    .is_some_and(|m| m.id == "warp")
+            })
+        {
+            return None;
+        }
+        let (node, offset) = self
+            .root_group(w, slot)?
+            .into_iter()
+            .find(|(n, _)| n.warp)?;
+        let base = rotate(aim_dir(aim), offset);
+        let c = w.centre();
+        let (x, y) = if node.phase_step > 0 && node.kind != DeliveryKind::Paint {
+            self.phase_step_origin((c.x, c.y), base, node.phase_step)
+        } else {
+            (c.x, c.y)
+        };
+        let o = Origin {
+            owner: w.id,
+            book: w.seat,
+            slot,
+            journey: 0,
+            x,
+            y,
+        };
+        let dir = copy_dir(base, &node, 0);
+        let mut at = Px { x, y };
+        let mut blocked = false;
+        if node.ball {
+            // For Bounce, Dig and Sticky it is the first contact that
+            // matters. Stop there even when the projectile would continue.
+            let mut body = self.new_body(&o, 0, &node, dir, power);
+            let mut wr = Writes::default();
+            for _ in 0..BODY_LIFETIME {
+                wr.clear();
+                let step = self.advance(&mut body, &mut wr, &[]);
+                let p = match step {
+                    Step::Impact { free, .. } => free,
+                    _ => body.px(),
+                };
+                at = Px { x: p.0, y: p.1 };
+                if step != Step::Flying || body.burrowing {
+                    blocked = matches!(
+                        step,
+                        Step::Gone
+                            | Step::Impact {
+                                artificer: Some(_),
+                                ..
+                            }
+                            | Step::Settled { artificer: Some(_) }
+                    );
+                    break;
+                }
+            }
+        } else if node.kind == DeliveryKind::Paint {
+            let fallback = self.straight_stroke_for_cast((x, y), 0, &node, base, power);
+            let range = node.range.saturating_add(node.phase_step);
+            let turned = rotate_stroke(
+                self.state.w,
+                self.state.h,
+                c,
+                range,
+                stroke.unwrap_or(&fallback),
+                copy_angle_offset(&node, 0),
+            );
+            let planned = plan_stroke(
+                self.state.w,
+                self.state.h,
+                c,
+                range,
+                node.cells.min(STROKE_MAX_INK),
+                &turned,
+            );
+            let &(x, y) = planned.pixels.last()?;
+            at = Px {
+                x: x.into(),
+                y: y.into(),
+            };
+        } else {
+            let mut path = Vec::new();
+            let (_, hit) = self.trace_preview_copy(&o, &node, dir, power, 0, &mut path);
+            if let Some(endpoint) = hit {
+                at = endpoint.at;
+                blocked = matches!(
+                    endpoint.hit,
+                    PreviewHit::Artificer(_) | PreviewHit::OutOfBounds
+                );
+            } else if let Some(&end) = path.last() {
+                at = end;
+            }
+        }
+        self.preview_landing(owner, at, blocked)
+    }
+
     /// Compile the same lead ray once for an aim search. Borrowing the
     /// world prevents reuse after movement, a cast or a change of book.
     /// Companions are deliberately omitted, the controller scores only the
@@ -4662,6 +4830,7 @@ impl Sim {
                 (c.x, c.y)
             };
             let o = Origin {
+                journey: 0,
                 owner: w.id,
                 book: w.seat,
                 slot,
@@ -4726,6 +4895,7 @@ impl Sim {
                 (c.x, c.y)
             };
             let o = Origin {
+                journey: 0,
                 owner: w.id,
                 book,
                 slot,
@@ -5059,6 +5229,7 @@ mod tests {
         }
         let sim = Sim::from_grid(t.into(), 1, level.w, level.h, &level.cells, 0);
         let o = Origin {
+            journey: 0,
             owner: 0,
             book: NO_SEAT,
             slot: 0,

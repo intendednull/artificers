@@ -415,7 +415,7 @@ impl Sim {
     /// Skip the dense core while retaining space within the pull radius. Even a
     /// map-wide field leaves viable respawns. One body height is enough
     /// for the newly placed actor to stand clear of the centre.
-    fn inside_well_core(&self, x: i32, y: i32) -> bool {
+    pub(super) fn inside_well_core(&self, x: i32, y: i32) -> bool {
         self.anchored_vortexes().any(|(at, radius, _, _)| {
             let r = i32::from(radius.min(ARTIFICER_H));
             (at.x - x).pow(2) + (at.y - y).pow(2) <= r * r

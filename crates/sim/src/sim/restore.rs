@@ -29,7 +29,7 @@ use super::live::{
 };
 use super::spell::{
     BOULDER_RADIUS_CAP, BRUSH_TICKS, BURROW_DIST_CAP, BURROW_WIDTH_CAP, Body, DOME_RADIUS_CAP,
-    DRILL_WIDTH_CAP, FAULT_RANGE_CAP, FAULT_WIDTH_CAP, MAX_COPIES, Mode, Node, ON_BOUNCE_MAX,
+    FAULT_RANGE_CAP, FAULT_WIDTH_CAP, MAX_COPIES, Mode, Node, ON_BOUNCE_MAX,
     PHASE_STEP_MAX, PILLAR_HEIGHT_CAP, PILLAR_WIDTH_CAP, SHED_ECHO_MAX, SPARKS, TRAIL_MAX,
     TRANSMUTE_RADIUS_CAP, ULTIMATE_DIRECT_CAP, VORTEX_MAX_RADIUS, VORTEX_MAX_STRENGTH,
 };
@@ -63,8 +63,8 @@ const MAX_NEXT_BODY: u32 = 100_000_000;
 /// Maximum queued `Effect::Stamp` entries (at most one per live body; bounds per-tick stamp work).
 const MAX_QUEUED_STAMPS: usize = MAX_BODIES;
 /// Maximum Corridor length / width achievable by shipped beams & bridges (`obliteration_beam`).
-const MAX_CORRIDOR_LEN: u16 = bounds::WORLD_SPAN;
-const MAX_CORRIDOR_WIDTH: u16 = DRILL_WIDTH_CAP + 4;
+const MAX_CORRIDOR_LEN: u16 = 400;
+const MAX_CORRIDOR_WIDTH: u16 = 40;
 
 // MatchConfig validation bounds (M4; aligned with lobby + test ranges).
 const CONFIG_HP_MAX: u16 = 60_000;
@@ -431,7 +431,14 @@ fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
             || w.stride >= FOOTSTEP_PX
             || w.contact_acc > 10_000
             || w.capped_contact > 1_000
-            || w.reel > 60
+            || w.reel
+                > if w.travel.pull_pct != 0 {
+                    super::travel::GRAPPLE_TICKS
+                } else {
+                    60
+                }
+            || (w.travel.pull_pct != 0
+                && (w.travel.ticket == 0 || w.travel.next == 0 || w.travel.pull_pct < 100))
         {
             return Err(RestoreError::Malformed);
         }
@@ -448,6 +455,9 @@ fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
         }
         if !(-MAX_SPEED..=MAX_SPEED).contains(&w.vx)
             || !(-MAX_SPEED..=MAX_SPEED).contains(&w.vy)
+            || w.travel.ticket > s.next_body.saturating_add(1)
+            || w.travel.next > crate::MAX_TRIGGERS + 1
+            || w.travel.pull_pct > bounds::MAX_PERCENT
             || w.fall_top < -64
             || w.fall_top > gh + 64
             || i32::from(w.reel_x) < -64
@@ -556,6 +566,7 @@ fn validate_body(
         || (b.book != NO_SEAT && usize::from(b.book) >= s.books.len())
         || usize::from(b.slot) >= SLOTS
         || b.stage > crate::MAX_TRIGGERS
+        || b.journey > s.next_body
         || b.pulse_distance > u32::from(b.node.pulse_limit) * bounds::PULSE_SPACING
         || b.drill_pause > super::spell::DRILL_PAUSE
     {
@@ -738,6 +749,7 @@ fn validate_node(tables: &Tables, caps: &TableCaps, n: &Node) -> Result<(), Rest
         || !(100..=bounds::MAX_PERCENT).contains(&n.power_pct)
         || !(100..=bounds::MAX_PERCENT).contains(&n.force_pct)
         || (n.sticky && !n.ball)
+        || ((n.carry || n.warp) && !n.emitter)
         || (n.pulse || n.when_near || n.on_expire) && n.trigger != Some(TriggerKind::OnImpact)
         || u8::from(n.pulse) + u8::from(n.when_near) + u8::from(n.on_expire) > 1
         || (n.when_near && !(bounds::SENSOR_BASE..=bounds::WORLD_SPAN).contains(&n.near_radius))
@@ -797,8 +809,11 @@ fn validate_effect(
 ) -> Result<(), RestoreError> {
     let gw = i32::from(w);
     let gh = i32::from(h);
-    let max_disc_r = BOULDER_RADIUS_CAP.max(TRANSMUTE_RADIUS_CAP).max(48);
-    let max_half_r = (BURROW_WIDTH_CAP / 2).max(16);
+    // Only archived construction spells enqueue these shapes. Workshop
+    // brushes, bores and transformations stamp synchronously, so their
+    // expanded dimensions must never widen the accepted effect queue.
+    let max_disc_r = BOULDER_RADIUS_CAP.max(DOME_RADIUS_CAP);
+    let max_half_r = 16;
     match *eff {
         Effect::Explode {
             x,
@@ -991,6 +1006,7 @@ mod tests {
             owner: 0,
             book: 0,
             slot: 0,
+            journey: 0,
             stage: 0,
             node,
             x: 100 << 8,

@@ -2753,6 +2753,7 @@ mod tests {
         let mut events = Vec::new();
         sim.launch(
             Origin {
+                journey: 0,
                 owner: 0,
                 book: 0,
                 slot: 0,
@@ -2894,6 +2895,7 @@ mod tests {
             let mut n = s.node_of(0, 0, 0).unwrap();
             let a = s.state.artificers[0].centre();
             let origin = |x| Origin {
+                journey: 0,
                 owner: 0,
                 book: 0,
                 slot: 0,

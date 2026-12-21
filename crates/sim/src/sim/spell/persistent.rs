@@ -69,6 +69,7 @@ struct Watch {
     owner: u8,
     book: u8,
     slot: u8,
+    journey: u32,
     stage: u8,
     source: Footprint,
     at: Px,
@@ -141,6 +142,7 @@ impl Watches {
                 || s.tick.wrapping_sub(w.born) > u32::MAX / 2
                 || s.turn.turn.wrapping_sub(w.turn) > u32::MAX / 2
                 || w.id >= s.next_body
+                || w.journey > s.next_body
                 || self.pending[..index].iter().any(|other| other.id == w.id)
                 || s.bodies.iter().any(|b| b.id == w.id)
                 || !s
@@ -448,6 +450,7 @@ impl Sim {
             owner: b.owner,
             book: b.book,
             slot: b.slot,
+            journey: b.journey,
             stage: b.stage,
             source,
             at,
@@ -588,6 +591,7 @@ impl Sim {
                         owner: watch.owner,
                         book: watch.book,
                         slot: watch.slot,
+                        journey: watch.journey,
                         x: at.x,
                         y: at.y,
                     };

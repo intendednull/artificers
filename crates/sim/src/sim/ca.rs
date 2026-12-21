@@ -54,8 +54,9 @@ pub(super) const CONDUCT_RADIUS: i32 = 120;
 pub(super) const FLOOD_CAP: usize = 4096;
 /// A radius beyond the diagonal cannot reach another arena cell.
 pub(super) const BLAST_RADIUS_CAP: u16 = crate::enhancement::WORLD_SPAN;
-/// Radius cap for shatter wave blasts (`terrain-flux-spec.md` §4.4).
-pub(super) const SHATTER_RADIUS_CAP: u16 = crate::enhancement::WORLD_SPAN;
+/// The two archived expanding waves keep their own queue budget.
+/// Workshop Shatter applies a stamp directly at its enhanced radius.
+pub(super) const SHATTER_RADIUS_CAP: u16 = 88;
 /// Ring radius expansion per tick for shatter wave blasts (`terrain-flux-spec.md` §4.4).
 const SHATTER_WAVE_STEP: u16 = 8;
 

@@ -33,6 +33,8 @@ pub fn workshop_rune(m: &ModuleProps) -> bool {
             | "black_hole"
             | "repulsion"
             | "sticky"
+            | "carry"
+            | "warp"
             | "split"
             | "split_ring"
             | "bounce"
@@ -180,6 +182,22 @@ pub(super) fn candidates(
         };
         let has = |k: &str| owned().any(|(_, m)| id(t, *m) == k);
         let before = |k: &str| owned().any(|(j, m)| j < i && id(t, *m) == k);
+        // A caster cannot follow two simultaneous carriers. A trigger
+        // starts a fresh stage, so its payload can take over in turn.
+        let can_steer = || {
+            let start = rail[..usize::from(owner)]
+                .iter()
+                .rposition(|r| {
+                    t.modules
+                        .get(usize::from(r.module))
+                        .is_some_and(|m| matches!(m.kind, ModuleKind::Trigger(_)))
+                })
+                .map_or(0, |j| j + 1);
+            !rail.iter().zip(targets).any(|(r, &target)| {
+                target.is_some_and(|index| index < owner && usize::from(index) >= start)
+                    && matches!(id(t, *r), "carry" | "warp")
+            })
+        };
         let element = owned()
             .rev()
             .find(|(_, m)| id(t, **m) == "element")
@@ -241,6 +259,7 @@ pub(super) fn candidates(
         let cut = has("transmute") || has("shatter") || has("dig");
         active[i] = match family(key) {
             "stamp_row" => false,
+            "carry" | "warp" if !can_steer() => false,
             "flight" | "well" | "element" | "create_terrain" | "transmute" | "vapor"
                 if owned().any(|(j, m)| j > i && family(id(t, *m)) == family(key)) =>
             {
@@ -292,7 +311,8 @@ pub(super) fn candidates(
             }
             "range_up" | "size_up" => grows(),
             "force_up" => {
-                !matches!(emitter, "brush" | "gas")
+                has("carry") && can_steer()
+                    || !matches!(emitter, "brush" | "gas")
                     || has("explosive")
                     || emitter == "gas" && !matches!(substance, "" | "Ice" | "Snow")
                     || well && grows()
@@ -302,8 +322,8 @@ pub(super) fn candidates(
                     || !(emitter == "brush"
                         || emitter == "gas" && matches!(substance, "" | "Ice" | "Snow"))
             }
-            "dig" | "shatter" | "explosive" | "proximity" | "trail" | "volcano" | "shed_echo"
-            | "homing_drift" | "boomerang" | "sticky" => !before(key),
+            "carry" | "warp" | "dig" | "shatter" | "explosive" | "proximity" | "trail"
+            | "volcano" | "shed_echo" | "homing_drift" | "boomerang" | "sticky" => !before(key),
             "phase_step" => owned().filter(|(j, m)| *j < i && id(t, **m) == key).count() < 3,
             _ => true,
         };

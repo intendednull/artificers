@@ -15,6 +15,14 @@ pub const ARTIFICER_H: u16 = 14;
 /// `crate::tables::StatusKind as usize`.
 pub const STATUS_KINDS: usize = 9;
 
+/// Requested anchor and nearest legal standing centre. A missing
+/// centre means that the Warp is blocked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WarpLanding {
+    pub target: Px,
+    pub centre: Option<Px>,
+}
+
 /// Render-only trace of a fast Ball's last swept segment. A body that
 /// spawned and hit during one frame still leaves its exact path on screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -185,6 +193,8 @@ pub struct BodyAdornments {
     pub planted: bool,
     pub sensor_armed: bool,
     pub sticky: bool,
+    pub carry_from: Option<Px>,
+    pub warp: bool,
     /// Contact vector from the charge to its support or host.
     pub contact: Option<(i8, i8)>,
     pub shatter: bool,

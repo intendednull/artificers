@@ -392,6 +392,7 @@ impl Sim {
     pub(super) fn resolve_deaths(&mut self, out: &mut Vec<SimEvent>) {
         for w in &mut self.state.artificers {
             if w.alive && w.hp == 0 {
+                w.leave_journey();
                 w.alive = false;
                 out.push(SimEvent::Knockout {
                     artificer: ArtificerId(w.id),
@@ -405,6 +406,7 @@ impl Sim {
         let removed = self.state.turn.removed;
         for w in &mut self.state.artificers {
             if w.alive && w.seat != NO_SEAT && removed & (1 << (w.seat & 7)) != 0 {
+                w.leave_journey();
                 w.alive = false;
                 w.hp = 0;
             }
@@ -669,6 +671,7 @@ impl Sim {
         });
         let c = w.centre();
         let origin = Origin {
+            journey: self.begin_journey(wi, slot),
             owner: w.id,
             book: w.seat,
             slot,
@@ -744,6 +747,7 @@ impl Sim {
             power: 100,
         });
         let origin = Origin {
+            journey: self.begin_journey(wi, slot),
             owner: w.id,
             book: w.seat,
             slot,
@@ -855,6 +859,14 @@ impl Sim {
             return;
         }
         self.state.turn.removed |= 1 << (seat.0 & 7);
+        for actor in self
+            .state
+            .artificers
+            .iter_mut()
+            .filter(|w| w.seat == seat.0)
+        {
+            actor.leave_journey();
+        }
         self.cancel_seat_triggers(seat.0);
     }
 

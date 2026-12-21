@@ -1,0 +1,479 @@
+//! Real recipes through the shared compiler, simulation, guide and snapshots.
+use sim::{
+    Act, ArtificerId, Level, MatId, MatchInit, MatchMode, Px, Sim, SimEvent, Stroke, Tables,
+    TickInput, TurnPhase, WindPreset, buttons,
+};
+use std::sync::{Arc, OnceLock};
+
+fn tables() -> Arc<Tables> {
+    static DATA: OnceLock<Arc<Tables>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        Arc::new(content::compile(&content::load(&content::builtin::files()).unwrap()).unwrap())
+    })
+    .clone()
+}
+const ME: ArtificerId = ArtificerId(0);
+const W: usize = 320;
+const H: usize = 160;
+const FEET: usize = 119;
+fn args(rail: &str, mode: MatchMode) -> MatchInit {
+    let t = tables();
+    let mut a = MatchInit::duel(413, &t);
+    a.level = Level::flat(W as u16, H as u16);
+    a.level.cells.fill(MatId::AIR);
+    let rock = MatId(
+        t.materials
+            .iter()
+            .position(|m| m.name == "Bedrock")
+            .unwrap() as u8,
+    );
+    a.level.cells[W * (FEET + 1)..].fill(rock);
+    a.level.spawns = vec![(44, FEET as u16), (269, FEET as u16)];
+    a.config.mode = mode;
+    a.config.wind = WindPreset::Calm;
+    if mode == MatchMode::Sandbox {
+        a.seats.truncate(1);
+    }
+    for seat in &mut a.seats {
+        let b = &mut seat.spellbook;
+        for spell in b.spells.iter_mut().chain(&mut b.ultimates) {
+            spell.0.clear();
+        }
+        b.spells[0] = content::starter::recipe(&t, 0, rail).unwrap();
+        b.spells[1] = content::starter::recipe(&t, 1, "ball").unwrap();
+        assert!(sim::validate_spellbook(&t, b).is_ok());
+    }
+    a
+}
+fn wall(a: &mut MatchInit, x: usize) {
+    let bedrock = a.level.cells[(FEET + 1) * W];
+    for row in a.level.cells.chunks_mut(W) {
+        row[x] = bedrock;
+    }
+}
+fn sandbox(rail: &str) -> Sim {
+    Sim::new(tables(), &args(rail, MatchMode::Sandbox)).unwrap()
+}
+fn start() -> TickInput {
+    TickInput {
+        act: Some(Act::Cast {
+            slot: 0,
+            power: 100,
+        }),
+        ..Default::default()
+    }
+}
+fn stroke() -> Stroke {
+    Stroke::from_slice(&[(44, 113), (81, 91), (127, 91), (158, 113)]).unwrap()
+}
+fn input(rail: &str) -> TickInput {
+    if rail.starts_with("brush") {
+        TickInput {
+            act: Some(Act::CastStroke {
+                slot: 0,
+                stroke: stroke(),
+            }),
+            ..Default::default()
+        }
+    } else {
+        start()
+    }
+}
+fn step(s: &mut Sim, i: TickInput) -> Vec<SimEvent> {
+    let mut e = Vec::new();
+    if s.turn().phase == TurnPhase::Sandbox && s.is_live() {
+        s.tick_multi(&[i, TickInput::default()], &mut e);
+    } else {
+        s.tick(i, &mut e);
+    }
+    s.check_actors().unwrap();
+    e
+}
+fn idle(s: &mut Sim, n: usize) {
+    for _ in 0..n {
+        step(s, TickInput::default());
+    }
+}
+fn cast(s: &mut Sim, i: TickInput) {
+    let e = step(s, i);
+    assert!(
+        e.iter().any(|e| matches!(e, SimEvent::Cast { .. })),
+        "no cast: {e:?}"
+    );
+}
+fn pos(s: &Sim) -> Px {
+    s.artificers().into_iter().find(|a| a.id == ME).unwrap().pos
+}
+fn resume(s: &mut Sim) -> Sim {
+    let mut r = Sim::restore(s.tables().clone(), &s.snapshot()).unwrap();
+    assert_eq!(s.state_hash(), r.state_hash());
+    r
+}
+
+#[test]
+fn all_five_carries_move_the_caster_and_restore_mid_motion() {
+    for rail in [
+        "ball straight carry",
+        "line carry",
+        "gas carry",
+        "liquid:Water carry",
+        "brush:Water carry",
+    ] {
+        let mut s = sandbox(rail);
+        let origin = pos(&s);
+        cast(&mut s, input(rail));
+        idle(&mut s, 3);
+        let mut r = resume(&mut s);
+        for i in 4..28 {
+            let p = pos(&s);
+            if i == 9 {
+                let moved = if rail.starts_with("gas") {
+                    p.y < origin.y - 2
+                } else if rail.starts_with("liquid") {
+                    p.x < origin.x - 2
+                } else {
+                    p.x > origin.x + 15
+                };
+                assert!(moved, "{rail} stayed at {p:?}, started {origin:?}");
+            }
+            assert_eq!(
+                step(&mut s, Default::default()),
+                step(&mut r, Default::default())
+            );
+            assert_eq!(s.state_hash(), r.state_hash(), "{rail} tick {i}");
+        }
+    }
+}
+
+#[test]
+fn fast_ride_dash_grapple_and_recoil_do_not_cross_a_wall() {
+    for rail in [
+        "ball straight carry range_up range_up range_up range_up range_up range_up range_up range_up range_up",
+        "line carry force_up force_up force_up",
+        "brush:Water carry",
+        "liquid:Water carry force_up",
+        "gas carry force_up",
+    ] {
+        let mut a = args(rail, MatchMode::Sandbox);
+        wall(&mut a, 102);
+        wall(&mut a, 25);
+        let bedrock = a.level.cells[W * (FEET + 1)];
+        a.level.cells[78 * W..79 * W].fill(bedrock);
+        let mut s = Sim::new(tables(), &a).unwrap();
+        cast(&mut s, input(rail));
+        for _ in 0..52 {
+            let p = pos(&s);
+            assert!(
+                (30..=98).contains(&p.x) && p.y >= 86,
+                "{rail} leaked to {p:?}"
+            );
+            step(&mut s, Default::default());
+        }
+    }
+}
+
+#[test]
+fn warp_on_each_carrier_uses_the_same_first_arrival_as_the_guide() {
+    for rail in [
+        "ball straight warp",
+        "ball straight bounce warp",
+        "line warp",
+        "gas warp",
+        "liquid:Water warp",
+        "brush:Water warp",
+    ] {
+        let mut a = args(rail, MatchMode::Sandbox);
+        wall(&mut a, 182);
+        let mut s = Sim::new(tables(), &a).unwrap();
+        let st = stroke();
+        let guide = s
+            .warp_guide(ME, 0, 0, 100, rail.starts_with("brush").then_some(&st))
+            .unwrap();
+        let dest = guide
+            .centre
+            .unwrap_or_else(|| panic!("no preview for {rail} {guide:?}"));
+        assert!(dest.x > 115, "{rail} {:?}", dest);
+        for tick in 0..55 {
+            step(
+                &mut s,
+                if tick == 0 {
+                    input(rail)
+                } else {
+                    TickInput::default()
+                },
+            );
+            if let Some((_, actual, _)) = s.recent_warps().next() {
+                assert_eq!(guide, actual, "{rail}");
+                assert_eq!(dest, pos(&s), "{rail}");
+                break;
+            }
+            assert!(tick < 54, "{rail} failed to warp");
+        }
+    }
+}
+
+#[test]
+fn occupied_off_map_and_unsupported_warps_fail_in_preview_and_in_play() {
+    for reason in ["occupied", "edge", "air"] {
+        let mut a = args(
+            if reason == "edge" {
+                "line warp range_up range_up range_up range_up range_up range_up range_up range_up range_up"
+            } else {
+                "line warp"
+            },
+            MatchMode::Live,
+        );
+        if reason == "occupied" {
+            a.level.spawns[1].0 = 149;
+        }
+        if reason == "air" {
+            for row in a.level.cells.chunks_mut(W) {
+                row[70..236].fill(MatId::AIR);
+            }
+        }
+        let mut s = Sim::new(tables(), &a).unwrap();
+        let before = pos(&s);
+        let landing = s.warp_guide(ME, 0, 0, 100, None).unwrap();
+        assert!(landing.centre.is_none(), "{reason} {landing:?}");
+        cast(&mut s, start());
+        assert_eq!(pos(&s), before);
+        assert_eq!(s.recent_warps().next().unwrap().1, landing);
+        assert_eq!(s.artificers()[1].pos.x, i32::from(a.level.spawns[1].0));
+    }
+}
+
+#[test]
+fn warp_then_gas_carry_lifts_at_the_remote_impact_only() {
+    for warp in [true, false] {
+        let rail = if warp {
+            "ball straight warp on_impact gas carry"
+        } else {
+            "ball straight on_impact gas carry"
+        };
+        let mut a = args(rail, MatchMode::Sandbox);
+        // Place it farther away than the 116-pixel plume can reach.
+        // At 160 the reflected jet reaches the original casting spot.
+        wall(&mut a, 220);
+        let mut s = Sim::new(tables(), &a).unwrap();
+        let origin = pos(&s);
+        cast(&mut s, start());
+        idle(&mut s, 35);
+        let p = pos(&s);
+        if warp {
+            assert!(
+                p.x > 190 && p.y < origin.y - 1,
+                "expected a remote updraft at {p:?}"
+            );
+        } else {
+            let mut control = args("ball straight on_impact gas", MatchMode::Sandbox);
+            wall(&mut control, 220);
+            let mut baseline = Sim::new(tables(), &control).unwrap();
+            cast(&mut baseline, start());
+            idle(&mut baseline, 35);
+            assert_eq!(
+                p,
+                pos(&baseline),
+                "a remote cloud may not apply Carry across the map"
+            );
+        }
+    }
+}
+
+#[test]
+fn hover_or_recasting_breaks_a_pending_link_without_removing_the_shot() {
+    for cancel in [
+        TickInput {
+            buttons: buttons::HOVER,
+            ..Default::default()
+        },
+        TickInput {
+            act: Some(Act::Cast { slot: 1, power: 35 }),
+            ..Default::default()
+        },
+    ] {
+        let mut a = args("ball straight warp", MatchMode::Sandbox);
+        wall(&mut a, 170);
+        let mut s = Sim::new(tables(), &a).unwrap();
+        cast(&mut s, start());
+        step(&mut s, cancel);
+        let mut r = resume(&mut s);
+        let mut hit = false;
+        for _ in 0..25 {
+            let e = step(&mut r, Default::default());
+            hit |= e
+                .iter()
+                .any(|e| matches!(e,SimEvent::Impact{at,..} if at.x==170));
+        }
+        assert!(hit && pos(&r).x < 80 && r.recent_warps().next().is_none());
+    }
+}
+
+#[test]
+fn a_tether_does_not_buy_extra_turn_time_or_hover() {
+    for rail in [
+        "line carry",
+        "line warp",
+        "ball straight carry",
+        "gas carry",
+        "liquid:Water carry",
+        "brush:Water carry",
+    ] {
+        let mut a = args(rail, MatchMode::Duel);
+        a.config.phase_ticks = sim::PhaseTicks {
+            intro: 1,
+            action: Some(10),
+            retreat: 3,
+            chaos_min: 1,
+            chaos_cap: 54,
+            resolve: 1,
+        };
+        let mut s = Sim::new(tables(), &a).unwrap();
+        idle(&mut s, 1);
+        assert_eq!(s.turn().phase, TurnPhase::Action);
+        cast(&mut s, input(rail));
+        assert_eq!(s.turn().phase, TurnPhase::Retreat);
+        // The casting tick is already the first retreat tick.
+        let mut retreat = 1;
+        for _ in 0..61 {
+            if s.turn().phase == TurnPhase::Retreat {
+                retreat += 1;
+            }
+            if s.turn().turn != 0 {
+                break;
+            }
+            step(&mut s, Default::default());
+        }
+        assert_eq!(retreat, 3, "{rail}");
+        assert_eq!(s.turn().turn, 1, "{rail}");
+    }
+}
+
+#[test]
+fn split_steers_one_ray_and_a_late_fuse_cannot_move_a_new_life() {
+    let mut split = sandbox("ball straight split split carry");
+    // All three rays need room for the rider to clear the floor.
+    cast(
+        &mut split,
+        TickInput {
+            aim: 8192,
+            ..start()
+        },
+    );
+    let tips: Vec<_> = split.body_adornments().collect();
+    assert_eq!(tips.len(), 3);
+    assert!(tips[0].carry_from.is_some());
+    assert_eq!(tips.iter().filter(|t| t.carry_from.is_some()).count(), 1);
+    assert_eq!(pos(&split), tips[0].at);
+
+    // A remote trap outlives the caster. A respawned Artificer uses the
+    // same seat and ID but has no connection to the old movement link.
+    let mut a = args(
+        "line duration_up duration_up timed_fuse line warp",
+        MatchMode::Live,
+    );
+    for row in a.level.cells.chunks_mut(W) {
+        row[..39].fill(MatId::AIR);
+    }
+    let mut world = Sim::new(tables(), &a).unwrap();
+    cast(&mut world, start());
+    let mut down = false;
+    let mut respawned = false;
+    let mut second_line = false;
+    for tick in 1..710 {
+        let mut events = vec![];
+        let buttons = if !down { buttons::LEFT } else { 0 };
+        world.tick_multi(
+            &[
+                TickInput {
+                    buttons,
+                    ..Default::default()
+                },
+                TickInput::default(),
+            ],
+            &mut events,
+        );
+        down |= !world.artificers()[0].alive;
+        respawned |= down && world.artificers()[0].alive;
+        if tick == 100 {
+            world = resume(&mut world);
+        }
+        second_line |= events
+            .iter()
+            .any(|e| matches!(e, SimEvent::BodySpawned { .. }));
+        assert!(
+            world.recent_warps().next().is_none(),
+            "old payload moved a new life on tick {tick}"
+        );
+    }
+    assert!(
+        down && respawned && second_line,
+        "down {down} respawn {respawned} payload {second_line}"
+    );
+}
+
+#[test]
+fn each_carry_has_one_price_and_unspent_gas_force_reactivates() {
+    let t = tables();
+    let both = content::starter::recipe(&t, 0, "line carry gas carry force_up").unwrap();
+    assert_eq!(
+        &sim::rune_activity(&t, &both.0)[..5],
+        &[true, true, true, false, false]
+    );
+    let linked =
+        content::starter::recipe(&t, 0, "line carry on_impact gas carry force_up").unwrap();
+    assert_eq!(&sim::rune_activity(&t, &linked.0)[..6], &[true; 6]);
+    for base in ["ball", "line", "brush:Water", "gas", "liquid:Water"] {
+        let price = |tail: &str| {
+            sim::spell_points(
+                &t,
+                &content::starter::recipe(&t, 0, &format!("{base} {tail}"))
+                    .unwrap()
+                    .0,
+            )
+        };
+        assert_eq!(price("carry"), price("") + 4);
+        assert_eq!(price("warp"), price("") + 3);
+        assert_eq!(price("carry carry"), price("carry"));
+        assert_eq!(price("warp warp"), price("warp"));
+        if matches!(base, "gas" | "brush:Water") {
+            assert_eq!(price("force_up"), price(""));
+            assert_eq!(price("carry force_up"), price("carry") + 2);
+        }
+    }
+}
+
+#[test]
+fn a_rocket_jump_is_the_existing_blast_with_more_force() {
+    let speed = |rail| {
+        let mut s = sandbox(rail);
+        let mut input = start();
+        input.aim = (235_u32 * 65536 / 360) as u16;
+        input.act = Some(Act::Cast { slot: 0, power: 62 });
+        let mut fastest = 0;
+        for i in 0..12 {
+            let events = step(&mut s, if i == 0 { input } else { TickInput::default() });
+            if events
+                .iter()
+                .any(|e| matches!(e, SimEvent::Explosion { .. }))
+            {
+                let a = s.artificers()[0];
+                assert!(a.vy < 0);
+                fastest = i64::from(a.vx).pow(2) + i64::from(a.vy).pow(2);
+            }
+        }
+        fastest
+    };
+    let base = speed("ball explosive");
+    assert!(base > 0);
+    assert!(speed("ball explosive force_up force_up") > base);
+}
+
+#[test]
+fn leaving_a_seat_removes_its_tether_immediately() {
+    let mut sim = Sim::new(tables(), &args("line carry", MatchMode::Live)).unwrap();
+    cast(&mut sim, start());
+    assert_eq!(sim.carry_links().count(), 1);
+    sim.remove_seat(sim::SeatId(0));
+    assert_eq!(sim.carry_links().count(), 0);
+    assert_eq!(resume(&mut sim).carry_links().count(), 0);
+}
