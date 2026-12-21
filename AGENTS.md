@@ -59,7 +59,8 @@ you: outcome first, then evidence (commits, commands and their output), then dec
    benchmark or determinism result. One exception: GitHub release runners (native builds, Nat-0/Nat-4) use the
    toolchain pinned in `rust-toolchain.toml`, which must match the flake's.
 4. **Shared machine.** Check `uptime` before heavy builds, browser suites or soak runs; keep the
-   1-minute load under ~12. Prefer `nix develop .#headless` + `cargo nextest -p <crate>` for the
+   1-minute load under ~12. Run heavy builds, full suites and CI one at a time across all worktrees:
+   `flock /tmp/artificers-build.lock nice -n 10 env CARGO_BUILD_JOBS=5 CI_JOBS=4 NEXTEST_TEST_THREADS=4 <command>`. Prefer `nix develop .#headless` + `cargo nextest -p <crate>` for the
    inner loop. **The operator can hear this machine's speakers:** always launch test browsers with
    `--mute-audio` (WebAudio still runs, output is silent; every helper in `scripts/` does), never play audio in
    Paseo browser tabs, and if a test truly needs audio output, route it with `PULSE_SINK` to a null sink (ask the
