@@ -13,6 +13,7 @@
 
 mod growth;
 mod guide;
+use guide::Follow;
 mod liquid;
 pub(super) mod persistent;
 mod sticky;
@@ -4962,6 +4963,7 @@ impl Sim {
                 power,
                 max_ticks,
                 &mut out.path,
+                None,
             );
         })
     }
@@ -4978,7 +4980,6 @@ impl Sim {
         max_ticks: u16,
         out: &mut ShotPreview,
     ) -> Result<Vec<Px>, RejectReason> {
-        let mut warnings = Vec::new();
         out.path.clear();
         // Reuse the existing per-ray buffers while aiming. Taking them here
         // also leaves an empty result on every early rejection.
@@ -5040,27 +5041,28 @@ impl Sim {
                     path
                 };
                 let (instant, impact) =
-                    self.trace_preview_copy(&o, node, dir, power, max_ticks, path);
+                    self.trace_preview_copy(&o, node, dir, power, max_ticks, path, None);
                 if primary {
                     (out.instant, out.impact) = (instant, impact);
                 }
-                if GUIDE {
-                    if let Some(at) = self.guide_warning(&w, node, &o, impact, path) {
-                        warnings.push(at);
-                    }
-                    if node.ball {
-                        fill_guide(&o, path);
-                    }
+                if GUIDE && node.ball {
+                    fill_guide(&o, path);
                 }
             }
         }
         paths.truncate(used);
         out.extra_paths = paths;
-        Ok(warnings)
+        Ok(if GUIDE {
+            self.volley_warnings(&w, slot, &shots, aim_dir(aim), power)
+        } else {
+            Vec::new()
+        })
     }
 
     /// Traces a single copy's trajectory for [`Sim::preview`], sharing [`Sim::advance`],
-    /// [`Sim::ray`] and [`Sim::drill_len`] with the live runtime.
+    /// [`Sim::ray`] and [`Sim::drill_len`] with the live runtime. `follow` traces a later stage
+    /// and collects where this copy would release the next one.
+    #[allow(clippy::too_many_arguments)] // one call per ray, with a scratch path and report
     fn trace_preview_copy(
         &self,
         o: &Origin,
@@ -5069,10 +5071,18 @@ impl Sim {
         power: u8,
         max_ticks: u16,
         path: &mut Vec<Px>,
+        mut follow: Option<&mut Follow>,
     ) -> (bool, Option<PreviewImpact>) {
+        let stage = follow.as_ref().map_or(0, |f| f.stage);
+        let mut release = |at: (i32, i32), dir: (i32, i32)| {
+            if let Some(f) = follow.as_deref_mut() {
+                f.releases.push((at, dir));
+            }
+        };
         match node.kind {
             DeliveryKind::Arc => {
                 let (end, hit) = self.ray((o.x, o.y), dir, node.range, o.owner, Some(path));
+                release(end, dir);
                 let impact = hit.map(|hit| PreviewImpact {
                     tick: 0,
                     at: Px { x: end.0, y: end.1 },
@@ -5088,6 +5098,15 @@ impl Sim {
                         y: o.y + dir.1 * k / Q14,
                     });
                 }
+                let end = (o.x + dir.0 * len / Q14, o.y + dir.1 * len / Q14);
+                release(
+                    end,
+                    if node.trigger == Some(TriggerKind::Apex) {
+                        (0, Q14)
+                    } else {
+                        self.line_release(o, dir, len)
+                    },
+                );
                 return (true, None);
             }
             DeliveryKind::Construct(ConstructShape::Bridge) => {
@@ -5109,9 +5128,16 @@ impl Sim {
             }
             DeliveryKind::Brush => {
                 if self.tables.modules[usize::from(node.module)].id == "liquid" {
-                    return (true, self.preview_liquid(o, node, dir, path));
+                    let impact = self.preview_liquid(o, node, dir, path);
+                    let end = path.last().map_or((o.x, o.y), |p| (p.x, p.y));
+                    release(end, dir);
+                    return (true, impact);
                 }
-                let start = if node.phase_step == 0 { BRUSH_START } else { 0 };
+                let start = if node.phase_step == 0 && stage == 0 {
+                    BRUSH_START
+                } else {
+                    0
+                };
                 let len = if node.mat.is_none() && node.gas_emit.is_some() {
                     node.range
                 } else {
@@ -5119,6 +5145,13 @@ impl Sim {
                         .unwrap_or(0)
                 };
                 let (end, hit) = self.ray((o.x, o.y), dir, len, o.owner, Some(path));
+                if node.mat.is_none() && node.gas_emit.is_some() {
+                    // A cloud keeps its trigger in the heart of the stream.
+                    let from = gas_nozzle((o.x, o.y), end, dir, stage, node.phase_step);
+                    release(((from.0 + end.0) / 2, (from.1 + end.1) / 2), dir);
+                } else {
+                    release(end, dir);
+                }
                 let impact = hit.map(|hit| PreviewImpact {
                     tick: 0,
                     at: Px { x: end.0, y: end.1 },
@@ -5127,7 +5160,7 @@ impl Sim {
                 return (true, impact);
             }
             DeliveryKind::Paint => {
-                let stroke = self.straight_stroke_for_cast((o.x, o.y), 0, node, dir, power);
+                let stroke = self.straight_stroke_for_cast((o.x, o.y), stage, node, dir, power);
                 let eff_range = node.range.saturating_add(node.phase_step);
                 let eff_ink = node.cells.min(STROKE_MAX_INK);
                 let planned = plan_stroke(
@@ -5138,6 +5171,10 @@ impl Sim {
                     eff_ink,
                     &stroke,
                 );
+                if let Some(&(x, y)) = planned.pixels.last() {
+                    let (dx, dy) = planned.end_dir;
+                    release((x.into(), y.into()), (dx.into(), dy.into()));
+                }
                 for (px, py) in planned.pixels {
                     path.push(Px {
                         x: i32::from(px),
@@ -5148,7 +5185,7 @@ impl Sim {
             }
             _ => {}
         }
-        let mut b = self.new_body(o, 0, node, dir, power);
+        let mut b = self.new_body(o, stage, node, dir, power);
         let mut wr = Writes::default();
         let mut preview_bore = Vec::new();
         for tick in 1..=max_ticks.min(BODY_LIFETIME) {
@@ -5168,9 +5205,19 @@ impl Sim {
             };
             match step {
                 Step::Flying => path.push(Px { x, y }),
-                Step::Bounce { branches, .. } => {
+                Step::Bounce {
+                    free,
+                    in_v,
+                    branches,
+                } => {
                     if branches > 1 {
                         b = split_branch(b, branches / 2, branches);
+                    }
+                    if node.trigger == Some(TriggerKind::OnBounce)
+                        && b.bounce_triggers < ON_BOUNCE_MAX
+                    {
+                        b.bounce_triggers += 1;
+                        release(free, self.outward(free.0, free.1, in_v));
                     }
                     path.push(Px { x, y });
                 }
@@ -5184,6 +5231,9 @@ impl Sim {
                     artificer,
                 } => {
                     path.push(at(free));
+                    if node.trigger != Some(TriggerKind::OnBounce) || b.bounce_triggers == 0 {
+                        release(free, self.impact_direction(&b, free, artificer));
+                    }
                     let hit = match artificer {
                         Some(i) => PreviewHit::Artificer(ArtificerId(self.state.artificers[i].id)),
                         None => {
@@ -5201,6 +5251,9 @@ impl Sim {
                 }
                 Step::Settled { .. } | Step::Stuck => {
                     path.push(Px { x, y });
+                    if matches!(node.trigger, Some(TriggerKind::Timer { .. })) {
+                        release((x, y), self.outward(x, y, (0, 0)));
+                    }
                     let hit = match artificer_of(step) {
                         Some(i) => PreviewHit::Artificer(ArtificerId(self.state.artificers[i].id)),
                         None => PreviewHit::Terrain(self.support_below(x, y)),
@@ -5209,6 +5262,19 @@ impl Sim {
                 }
                 Step::Apex | Step::Fuse | Step::Expired => {
                     path.push(Px { x, y });
+                    if node.trigger != Some(TriggerKind::OnBounce) || b.bounce_triggers == 0 {
+                        let dir = if step == Step::Apex {
+                            (0, Q14)
+                        } else if b.vx == 0 && b.vy == 0 {
+                            self.outward(x, y, (0, 0))
+                        } else {
+                            (b.vx, b.vy)
+                        };
+                        release((x, y), dir);
+                    }
+                    if let Some(f) = follow {
+                        f.burst = Some(Px { x, y });
+                    }
                     return (false, None);
                 }
             }
@@ -5363,7 +5429,7 @@ mod tests {
             (32, 8, 130)
         );
         let mut path = Vec::new();
-        let (_, impact) = sim.trace_preview_copy(&o, &node, (Q14, 0), 100, 90, &mut path);
+        let (_, impact) = sim.trace_preview_copy(&o, &node, (Q14, 0), 100, 90, &mut path, None);
         let mut out = Vec::new();
         sim.launch(o, 0, &node, (Q14, 0), 100, &mut out);
         for _ in 0..DRILL_PAUSE {
@@ -5407,7 +5473,7 @@ mod tests {
         o.x = 135;
         o.y = 42;
         let mut path = Vec::new();
-        let (_, impact) = sim.trace_preview_copy(&o, &node, (0, -Q14), 100, 100, &mut path);
+        let (_, impact) = sim.trace_preview_copy(&o, &node, (0, -Q14), 100, 100, &mut path, None);
         let impact = impact.unwrap();
         assert_eq!(impact.at, Px { x: 135, y: 62 });
         let mut out = Vec::new();
@@ -5429,7 +5495,7 @@ mod tests {
             o.y = 61;
             assert_eq!((node.bounces, node.split, node.trigger), (5, 2, None));
             let mut path = Vec::new();
-            sim.trace_preview_copy(&o, &node, (0, Q14), 100, 100, &mut path);
+            sim.trace_preview_copy(&o, &node, (0, Q14), 100, 100, &mut path, None);
             let mut out = Vec::new();
             sim.launch(o, 0, &node, (0, Q14), 100, &mut out);
             for age in 1..=BODY_LIFETIME {

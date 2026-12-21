@@ -297,7 +297,7 @@ impl Sim {
     fn guide_stream(&self, o: &Origin, stage: u8, n: &Node, dir: Pair) -> Arrival {
         let origin = (o.x, o.y);
         let mut path = Vec::new();
-        let (_, contact) = self.trace_preview_copy(o, n, dir, 100, 0, &mut path);
+        let (_, contact) = self.trace_preview_copy(o, n, dir, 100, 0, &mut path, None);
         let at = |d: usize| {
             path.get(d.saturating_sub(1))
                 .filter(|_| d > 0)

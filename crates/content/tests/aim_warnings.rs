@@ -99,7 +99,7 @@ fn aim_warning_matches_actual_blast_boundary_and_cast_still_fires() {
 }
 
 #[test]
-fn aim_warning_is_per_ray_and_respects_power_and_the_short_horizon() {
+fn aim_warning_is_per_ray_respects_power_and_outlasts_the_drawn_arc() {
     let s = world(MatchMode::Duel, "ball straight split_ring explosive", 48, 0);
     let (p, risk) = guide(&s, 0, 100);
     assert_eq!(p.impact.unwrap().hit, PreviewHit::Artificer(ArtificerId(1)));
@@ -128,7 +128,13 @@ fn aim_warning_requires_an_actual_low_roof_or_harmful_contact() {
         ("line dig explosive", 74, 0, 0, false),
         ("liquid:Water", 74, 0, 0, false),
         ("liquid:Water explosive", 74, 0, 0, true),
-        ("ball straight on_impact ball explosive", 74, 0, 0, false),
+        // A Ball that bounces off the wall and blows up at the caster's feet.
+        ("ball straight on_impact ball explosive", 74, 0, 0, true),
+        ("ball straight on_impact ball explosive", 200, 0, 0, false),
+        ("ball straight on_impact liquid:Lava", 74, 0, 0, true),
+        ("ball straight on_impact liquid:Water", 74, 0, 0, false),
+        ("liquid:Lava", 80, 0, 0, true),
+        ("liquid:Lava", 0, 0, 0, false),
     ] {
         let s = world(MatchMode::Live, recipe, wall, roof);
         let (_, warnings) = guide(&s, angle, 100);
@@ -145,4 +151,68 @@ fn aim_warning_uses_the_drawn_brush_endpoint() {
     assert!(s.stroke_warnings(ME, 0, &far).is_empty());
     let safe = world(MatchMode::Live, "brush:Stone", 0, 0);
     assert!(safe.stroke_warnings(ME, 0, &near).is_empty());
+}
+
+/// Whether the caster is hurt within ten seconds of standing still.
+fn hurts_me(s: &mut Sim, aim: u16, power: u8) -> bool {
+    let mut events = vec![];
+    for i in 0..600 {
+        let input = TickInput {
+            aim,
+            act: (i == 0).then_some(Act::Cast { slot: 0, power }),
+            ..Default::default()
+        };
+        s.tick_multi(&[input, TickInput::default()], &mut events);
+    }
+    events
+        .iter()
+        .any(|e| matches!(e, SimEvent::Damage { artificer: ME, .. }))
+}
+
+/// The warning follows a cast through its payloads and past the drawn arc.
+/// Each expectation is checked against the cast itself.
+#[test]
+fn aim_warning_follows_later_stages_until_they_land() {
+    let ring = "split_ring split_ring split_ring split_ring";
+    for (recipe, aim, expected) in [
+        // Straight up and far beyond the 36 drawn ticks, then back down.
+        ("ball explosive".to_owned(), UP, true),
+        ("ball airburst ball explosive".to_owned(), UP, true),
+        ("ball airburst ball explosive".to_owned(), 0, false),
+        (format!("ball on_impact ball explosive {ring}"), UP, true),
+        ("ball short_fuse ball explosive".to_owned(), UP, true),
+        ("line short_fuse ball".to_owned(), 0, false),
+        ("ball bounce on_bounce ball explosive".to_owned(), UP, true),
+        // Three stages deep.
+        (
+            "ball on_impact ball on_impact ball explosive".to_owned(),
+            UP,
+            true,
+        ),
+        ("ball on_impact ball".to_owned(), 0, false),
+    ] {
+        let mut s = world(MatchMode::Live, &recipe, 0, 0);
+        let (path, risk) = guide(&s, aim, 45);
+        assert!(
+            path.instant || path.path.len() <= 40,
+            "{recipe}: the drawn arc stays short"
+        );
+        assert_eq!(!risk.is_empty(), expected, "{recipe}: warning");
+        assert_eq!(hurts_me(&mut s, aim, 45), expected, "{recipe}: cast");
+    }
+}
+
+/// A chain that fans out at every stage must stop at the shared budget.
+#[test]
+fn aim_warning_work_is_bounded_for_the_widest_chain() {
+    let fan = "split split split split";
+    let chain = format!("ball {fan} on_impact ball {fan} on_impact ball explosive");
+    let s = world(MatchMode::Live, &chain, 0, 0);
+    let clock = std::time::Instant::now();
+    for k in 0..64u16 {
+        let (_, risk) = guide(&s, k * 1024, 100);
+        assert!(risk.len() <= 16);
+    }
+    // Generous even for a debug build on a busy machine.
+    assert!(clock.elapsed().as_secs() < 20);
 }

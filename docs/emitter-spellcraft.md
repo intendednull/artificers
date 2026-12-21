@@ -179,7 +179,7 @@ The Workshop names a spell from its active ingredients. **Acid Ball › Gas** si
 
 An amber dot on a tab means an ingredient is Idle and free. A red dot marks an invalid draft. Inspect the tab for the reason. The tab, dock and cast preview use the same price, turn wait, live seconds, peak hit and blast damage per ray, and main reach or radius. Peaks can come from different stages. A follow-up still has to trigger. A wave radius includes the shockwave beyond the crater.
 
-Selecting an unavailable shortcut disarms the previous spell. Q arms Swift for an aimed free action. A close hazard or a lob about to clip a low ceiling marks the predicted contact with **may hit you**. This warning never blocks a cast. It uses the opening rays and current terrain. Later releases, spills and chain reactions can still catch you.
+Selecting an unavailable shortcut disarms the previous spell. Q arms Swift for an aimed free action. A close hazard or a lob about to clip a low ceiling marks the predicted contact with **may hit you**. This warning never blocks a cast. It follows every opening ray to its end, beyond the arc you see, and then the payloads released by each trigger, on current terrain. Lava that lands beside you or falls back on you counts too. New terrain, Pulse releases, distant spills and chain reactions can still catch you.
 
 ## Acceptance checks
 
