@@ -9,10 +9,20 @@ use sim::SpellRef;
 struct ExampleRune {
     id: &'static str,
     material: Option<&'static str>,
+    count: u8,
 }
 
 const fn rune(id: &'static str) -> ExampleRune {
-    ExampleRune { id, material: None }
+    levels(id, 1)
+}
+
+// An authored stack expands to the same individual purchases as the editor.
+const fn levels(id: &'static str, count: u8) -> ExampleRune {
+    ExampleRune {
+        id,
+        material: None,
+        count,
+    }
 }
 
 const BOLT: ExampleRune = rune("spark_bolt");
@@ -23,6 +33,7 @@ const fn bound(id: &'static str, material: &'static str) -> ExampleRune {
     ExampleRune {
         id,
         material: Some(material),
+        count: 1,
     }
 }
 
@@ -345,6 +356,42 @@ const LESSONS: &[Example] = &[
             &[WATER, rune("carry")],
         ],
     },
+    Example {
+        title: "Ball speed",
+        launch: (0, 100),
+        rule: "Range speeds up a Ball. Follow the tracer when it lands in one tick.",
+        result: [
+            "Watch the Ball cross the cavern.",
+            "See the path after impact.",
+        ],
+        recipes: [
+            &[BALL, rune("straight")],
+            &[BALL, rune("straight"), levels("range_up", 60)],
+        ],
+    },
+    Example {
+        title: "Range or Size",
+        launch: (16, 54),
+        rule: "Spend six points on reach or width. Each changes only one part of a Brush.",
+        result: [
+            "Extend a narrow ice bridge.",
+            "Paint a shorter, thicker bridge.",
+        ],
+        recipes: [
+            &[bound("brush", "Ice"), levels("range_up", 6)],
+            &[bound("brush", "Ice"), levels("size_up", 3)],
+        ],
+    },
+    Example {
+        title: "Power or Force",
+        launch: (0, 100),
+        rule: "Power raises damage. Force adds knockback. Compare the target and its health bar.",
+        result: ["Hit the target harder.", "Push the target farther."],
+        recipes: [
+            &[BALL, rune("straight"), levels("power_up", 5)],
+            &[BALL, rune("straight"), levels("force_up", 5)],
+        ],
+    },
 ];
 
 fn lessons(t: &sim::Tables) -> &'static [Example] {
@@ -360,6 +407,7 @@ impl Example {
         self.recipes
             .get(choice)?
             .iter()
+            .flat_map(|r| std::iter::repeat_n(r, usize::from(r.count)))
             .map(|r| {
                 let (index, m) = t.modules.iter().enumerate().find(|(_, m)| m.id == r.id)?;
                 let material = match r.material {
@@ -715,6 +763,29 @@ impl UiModel {
         self.forge.testbox_readout = None;
     }
 
+    pub(in crate::model) fn lesson_options(&self) -> Vec<(String, bool)> {
+        if !matches!(
+            self.forge.trial.as_ref().map(|trial| &trial.source),
+            Some(Source::Example(_))
+        ) {
+            return Vec::new();
+        }
+        lessons(&self.cat.tables)
+            .iter()
+            .map(|pair| (pair.title.to_owned(), true))
+            .collect()
+    }
+
+    pub(in crate::model) fn choose_lesson(&mut self, name: &str) {
+        let t = &self.cat.tables;
+        if let Some(i) = lessons(t).iter().position(|pair| pair.title == name)
+            && let Some(next) = Trial::build(t, self.forge.spell, i)
+        {
+            self.forge.trial = Some(next);
+            self.forge.testbox_readout = None;
+        }
+    }
+
     fn next_combo(&mut self, dir: isize) {
         let start = match self.forge.trial.as_mut() {
             None => -1,
@@ -833,6 +904,17 @@ impl UiModel {
         let pair = &t.display;
         let button = |label: &str| UiNode::new(Role::Button, label);
         v.put(ids::BTN_COMBO_BACK, button("Back"));
+        if let Source::Example(index) = t.source {
+            v.put(
+                ids::SELECT_COMBO_LESSON,
+                UiNode::new(
+                    Role::Select,
+                    format!("{} / {}", index + 1, lessons(&self.cat.tables).len()),
+                )
+                .val(pair.title.clone())
+                .tip("Choose a lesson. Both casts start with the same aim and throw strength."),
+            );
+        }
         let can_copy = t.spells[t.pick].0.iter().any(|r| {
             self.cat
                 .tables
@@ -966,6 +1048,43 @@ mod tests {
             m.update(UiAction::Click(ids::BTN_COMBO_NEXT.id()));
         }
         assert_eq!(m.combo().unwrap().title, LESSONS[0].title);
+    }
+
+    #[test]
+    fn the_lesson_picker_jumps_without_replacing_a_spell_or_its_undo() {
+        let mut m = super::super::tests::workshop();
+        for key in ["ball", "warp"] {
+            m.update(UiAction::Click(ids::CARD_CRAFT_RUNE.named(key).unwrap()));
+        }
+        let draft = m.forge_preview().0.clone();
+        m.update(UiAction::Click(ids::BTN_CRAFT_COMBOS.id()));
+        let id = ids::SELECT_COMBO_LESSON.id();
+        let choices = m.options(&id);
+        assert_eq!(choices.len(), LESSONS.len());
+        for (title, enabled) in choices.into_iter().rev() {
+            assert!(enabled);
+            m.update(UiAction::Select {
+                id: id.clone(),
+                option: title.clone(),
+            });
+            assert_eq!(m.combo().unwrap().title, title);
+            assert_eq!(m.view().nodes[&id].value.as_deref(), Some(title.as_str()));
+            assert!(m.view().nodes[&ids::BTN_COMBO_A.id()].selected);
+        }
+        m.update(UiAction::Click(ids::BTN_COMBO_MINE.id()));
+        assert!(m.combo().unwrap().personal);
+        assert!(m.options(&id).is_empty() && !m.view().nodes.contains_key(&id));
+        m.update(UiAction::Click(ids::BTN_COMBO_BACK.id()));
+        assert_eq!(m.forge_preview().0, &draft);
+        m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
+        m.update(UiAction::Click(ids::BTN_CRAFT_COMBOS.id()));
+        m.update(UiAction::Select {
+            id,
+            option: "Catch the lift".into(),
+        });
+        m.update(UiAction::Click(ids::BTN_COMBO_BACK.id()));
+        m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
+        assert_eq!(m.forge_preview().0, &draft);
     }
 
     #[test]

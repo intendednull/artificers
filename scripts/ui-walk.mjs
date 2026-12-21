@@ -2039,8 +2039,19 @@ async function walkEmitters(part) {
     // should stay directly playable with mouse and touch at every step.
     const beforeLessons = recipeState(await ui('snapshot'));
     await hit('btn.craft.combos');
+    const libraryId='select.combo.lesson';
+    await hit(libraryId);
+    const choices=await ui('options',libraryId);
+    if(choices.length!==27 || choices.some(({enabled,rect:r})=> !enabled || !r ||
+        r.x < reportedSafeArea.left-1 || r.y < reportedSafeArea.top-1 ||
+        r.x+r.w > W-reportedSafeArea.right+1 || r.y+r.h > H-reportedSafeArea.bottom+1 ||
+        (mobile && r.h<43))) throw Error('The lesson index has unreachable choices '+JSON.stringify(choices));
+    await workshopShot('lesson-index');
+    await runStep({do:'select',id:libraryId,option:'Power or Force'});
+    if((await node('readout.combo.rule')).label!=='Power or Force') throw Error('Could not jump to the last lesson');
+    await hit('btn.combo.next');
     const seen = new Set();
-    for (let i=0; i<24; i++) {
+    for (let i=0; i<choices.length; i++) {
       const lesson = await check();
       const title = lesson['readout.combo.rule']?.label;
       if (!title || seen.has(title)) throw Error('Missing or repeated lesson '+title);
@@ -2048,12 +2059,13 @@ async function walkEmitters(part) {
       await hit('btn.combo.b');
       if (!(await node('btn.combo.b')).selected) throw Error('Cannot try B in '+title);
       if (i===0) await workshopShot('lesson');
+      if (title==='Ball speed') await workshopShot('range-tracer');
       await hit('btn.combo.a');
       if (!(await node('btn.combo.a')).selected) throw Error('Cannot replay A in '+title);
       await hit('btn.combo.next');
     }
     for (const title of ['Through the wall','Shape the ruins','Set a trap','Move Split','Split on bounce',
-        'Fan or ring','Sticky charge','Longer fuse','On expiry','Ride or grapple','Catch the lift','Rocket jump','Dash or recoil']) {
+        'Fan or ring','Sticky charge','Longer fuse','On expiry','Ride or grapple','Catch the lift','Rocket jump','Dash or recoil','Ball speed','Range or Size','Power or Force']) {
       if (!seen.has(title)) throw Error('Missing lesson '+title);
     }
     if ((await node('readout.combo.rule')).label !== 'Through the wall') throw Error('Lesson navigation failed to wrap');
@@ -2188,7 +2200,7 @@ if (opt.runes || (!mobileInput && !relay && !opt.replay && !opt.profile && !test
     failed++;
     console.log(`FAIL Rune library (${secs}s): ${wheelFailure}`);
   } else {
-    const coverage = runePart ?? 'Emitter, shape, points, long rail, Split, Fuse, When Near, On Expire and 24 lessons';
+    const coverage = runePart ?? 'Emitter, shape, points, long rail, Split, Fuse, When Near, On Expire and 27 lessons';
     console.log(`pass ${coverage} (${count ? count+' cards placed and removed via' : 'focused'} ${mobile ? 'touch' : 'mouse'}, ${secs}s)`);
   }
   results.push({ suite: mobile ? 'mobile_rune_library' : 'desktop_wheel_scroll', pass: !wheelFailure, failure: wheelFailure });

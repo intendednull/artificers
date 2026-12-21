@@ -150,6 +150,7 @@ pub const BTN_COMBO_PREV: FixedId = FixedId("btn.combo.prev");
 pub const BTN_COMBO_USE: FixedId = FixedId("btn.combo.use");
 pub const BTN_COMBO_BACK: FixedId = FixedId("btn.combo.back");
 pub const READOUT_COMBO_RULE: FixedId = FixedId("readout.combo.rule");
+pub const SELECT_COMBO_LESSON: FixedId = FixedId("select.combo.lesson");
 pub const BTN_CRAFT_CLEAR_SPELL: FixedId = FixedId("btn.craft.clear_spell");
 pub const BTN_CRAFT_PAINT_ITEM: FixedId = FixedId("btn.craft.paint_item");
 pub const CANVAS_CRAFT_TESTBOX: FixedId = FixedId("canvas.craft.testbox");
@@ -789,6 +790,7 @@ pub const FIXED: &[FixedId] = &[
     BTN_COMBO_USE,
     BTN_COMBO_BACK,
     READOUT_COMBO_RULE,
+    SELECT_COMBO_LESSON,
     BTN_CRAFT_CLEAR_SPELL,
     BTN_CRAFT_PAINT_ITEM,
     CANVAS_CRAFT_TESTBOX,

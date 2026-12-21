@@ -549,6 +549,7 @@ impl UiModel {
             | "slider.settings.ambience"
             | "slider.settings.ui" => nums(0, 100, 10),
             "slider.settings.outline_width" => nums(1, 2, 1),
+            "select.combo.lesson" => self.lesson_options(),
             "select.settings.scale" => s(docs::SCALE_OPTIONS),
             "select.settings.colorblind" => s(docs::COLORBLIND_OPTIONS),
             _ => self
@@ -1172,6 +1173,7 @@ impl UiModel {
             s if s.starts_with("select.create.") || s.starts_with("select.lobby.") => {
                 return self.lobby_select(id, option);
             }
+            "select.combo.lesson" => self.choose_lesson(option),
             s if s.starts_with("select.craft.") => return self.forge_select(option),
             s if s.starts_with("select.anvil.") => return self.anvil_select(id, option),
             s if s.starts_with("select.canvas.") || s.starts_with("slider.canvas.") => {

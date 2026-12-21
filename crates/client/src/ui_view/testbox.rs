@@ -46,6 +46,7 @@ struct FxRing {
 struct Comparison {
     launch: (u8, u8),
     short_range: bool,
+    knockback_room: bool,
 }
 
 /// Give terrain effects something to hit, including on a horizontal brush
@@ -67,9 +68,11 @@ fn needs_surface(tables: &Tables, spell: &SpellRef) -> bool {
 
 impl Comparison {
     fn for_model(model: &ui::UiModel) -> Option<Self> {
-        let launch = model.combo()?.launch;
+        let pair = model.combo()?;
+        let launch = pair.launch;
         let tables = &model.catalog().tables;
-        let short_range = model.comparison_spells()?.iter().any(|spell| {
+        let spells = model.comparison_spells()?;
+        let short_range = spells.iter().any(|spell| {
             let parts = || {
                 spell
                     .0
@@ -82,9 +85,14 @@ impl Comparison {
                 || (parts().any(|m| m.kind == ModuleKind::Delivery(DeliveryKind::Drill))
                     && !parts().any(|m| matches!(m.id.as_str(), "carry" | "warp")))
         });
+        // The backstop normally sits just behind the dummy. Leave space
+        // for different impulses to produce different travel distances.
+        let has = |id: &str| pair.recipes.iter().flatten().any(|r| !r.idle && r.id == id);
+        let knockback_room = has("force_up") && has("power_up");
         Some(Self {
             launch,
             short_range,
+            knockback_room,
         })
     }
 }
@@ -305,7 +313,11 @@ impl LiveTestbox {
             &mut ev,
         );
         // Tick 1: spawn the training dummy on the right ledge (closer for short-range drills).
-        let dummy_x = if slab { 68 } else { DUMMY_X };
+        let dummy_x = if slab || self.comparison.is_some_and(|c| c.knockback_room) {
+            68
+        } else {
+            DUMMY_X
+        };
         sim.tick(
             TickInput {
                 buttons: 0,
@@ -1808,6 +1820,7 @@ mod tests {
             comparison: Some(Comparison {
                 launch: (4, 90),
                 short_range: true,
+                knockback_room: false,
             }),
             ..default()
         };
@@ -1928,8 +1941,13 @@ mod tests {
         // Check the initial body counts for the first four delivery lessons.
         // Compare actual rendered frames for every lesson, including delayed releases.
         let launch_counts = [[0, 1], [1, 1], [2, 1], [2, 1]];
-        for index in 0..24 {
+        let choices = shell.model.options(&ids::SELECT_COMBO_LESSON.id());
+        assert_eq!(choices.len(), 27);
+        for (index, (title, enabled)) in choices.into_iter().enumerate() {
             let pair = shell.model.combo().unwrap().clone();
+            assert!(enabled);
+            assert_eq!(pair.title, title);
+            let mut stats = Vec::new();
             assert!(
                 seen.insert(pair.title.clone()),
                 "repeated lesson {}",
@@ -1974,6 +1992,17 @@ mod tests {
                         pair.title,
                         side
                     );
+                }
+                if pair.title == "Ball speed" {
+                    let fired = tb.sim.as_ref().unwrap();
+                    assert_eq!(fired.bodies().is_empty(), side == 1);
+                    assert_eq!(
+                        fired.recent_ball_traces().any(|l| l.contact && l.launch),
+                        side == 1
+                    );
+                    if side == 1 {
+                        assert!(tb.dummy_hp < DUMMY_HP);
+                    }
                 }
                 let mut frames = Vec::new();
                 let mut stream = capture.as_ref().map(|dir| {
@@ -2043,10 +2072,38 @@ mod tests {
                         assert!((1..220).contains(&remaining), "Dig must carve the slab");
                     }
                 }
+                let world = tb.sim.as_ref().unwrap();
+                if pair.title == "Power or Force" {
+                    stats.push((tb.dummy_hp, world.artificers()[1].pos.x));
+                }
+                if pair.title == "Range or Size" {
+                    let ice = mat_id(t, "Ice", MatId::AIR);
+                    let tiles: Vec<_> = world
+                        .cells()
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, c)| c.mat == ice)
+                        .map(|(i, _)| i % usize::from(W))
+                        .collect();
+                    let far = *tiles.iter().max().expect("visible bridge");
+                    let width = tiles.iter().filter(|&&x| x == 55).count();
+                    stats.push((width as u16, far as i32));
+                }
                 if let Some(mut writer) = stream {
                     writer.flush().unwrap();
                 }
                 traces.push(frames);
+            }
+            if pair.title == "Power or Force" {
+                assert!(
+                    stats[0].0 < stats[1].0 && stats[0].1 < stats[1].1,
+                    "target hp and position {stats:?}"
+                );
+            } else if pair.title == "Range or Size" {
+                assert!(
+                    stats[0].0 < stats[1].0 && stats[0].1 > stats[1].1,
+                    "width and length {stats:?}"
+                );
             }
             assert_eq!(launches[0], launches[1]);
             assert!(traces[0] != traces[1], "{} looks identical", pair.title);

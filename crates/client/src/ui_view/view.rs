@@ -338,6 +338,7 @@ pub fn structure_key(
             || matches!(
                 id.as_str(),
                 "readout.combo.rule"
+                    | "select.combo.lesson"
                     | "panel.lobby.arena"
                     | "btn.craft.paint_item"
                     | "select.craft.mat_param"
@@ -5570,6 +5571,12 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
         if let Some(grid) = ctx.arena_grid {
             arena_picker::show(root, ctx, sel, grid);
         }
+        return;
+    }
+    if sel == &ui::ids::SELECT_COMBO_LESSON.id()
+        && let Some(lesson) = node
+    {
+        combos::lesson_grid(root, ctx, sel, lesson);
         return;
     }
     if sel == &ui::ids::SELECT_CRAFT_MAT_PARAM.id()

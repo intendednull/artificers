@@ -104,11 +104,15 @@ pub(super) fn render(
                             })
                             .with_children(|top| {
                                 draw(top, BTN_COMBO_PREV);
-                                top.spawn((
-                                    Text::new(pair.title.clone()),
-                                    t.body_font_px(if compact { 15. } else { 24. }),
-                                    TextColor(t.parchment),
-                                ));
+                                if let Some(n) = snap.nodes.get(&SELECT_COMBO_LESSON.id()) {
+                                    lesson_title(top, ctx, n, compact, layer);
+                                } else {
+                                    top.spawn((
+                                        Text::new(pair.title.clone()),
+                                        t.body_font_px(if compact { 15. } else { 24. }),
+                                        TextColor(t.parchment),
+                                    ));
+                                }
                                 draw(top, BTN_COMBO_NEXT);
                             });
                             let mut desc = left.spawn((
@@ -370,5 +374,169 @@ fn choice(
                 TextColor(t.ash),
             ));
         });
+    });
+}
+
+fn lesson_title(
+    row: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    n: &UiNode,
+    compact: bool,
+    layer: Option<Layer>,
+) {
+    let t = ctx.theme;
+    let id = SELECT_COMBO_LESSON.id();
+    let edge = if ctx.focus == Some(&id) {
+        t.cyan
+    } else {
+        t.brass
+    };
+    let mut button = row.spawn((
+        Node {
+            height: Val::Px(if compact { 44. } else { 48. }),
+            flex_grow: 1.,
+            flex_basis: Val::Px(0.),
+            min_width: Val::Px(44.),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            padding: UiRect::horizontal(Val::Px(5.)),
+            column_gap: Val::Px(if compact { 4. } else { 12. }),
+            border: UiRect::all(Val::Px(1.)),
+            ..default()
+        },
+        t.metal.plate(Finish::Inset),
+        BorderColor::all(edge),
+        BaseBorder::all(edge),
+    ));
+    if let Some(layer) = layer {
+        button.insert((QaTag(id.clone()), layer, Hit::Node(id)));
+    }
+    button.with_children(|title| {
+        title.spawn((
+            Text::new(n.label.clone()),
+            t.body_font_px(if compact { 10. } else { 14. }),
+            TextColor(t.brass_bright),
+            TextLayout::no_wrap(),
+        ));
+        title.spawn((
+            Text::new(n.value.clone().unwrap_or_default()),
+            t.body_font_px(if compact { 13. } else { 20. }),
+            TextColor(t.parchment),
+            TextLayout::justify(Justify::Center),
+        ));
+        title.spawn((
+            ImageNode::new(t.active_arrow.clone()).with_color(t.cyan),
+            UiTransform::from_rotation(Rot2::degrees(90.)),
+            Node {
+                width: Val::Px(9.),
+                height: Val::Px(12.),
+                flex_shrink: 0.,
+                ..default()
+            },
+        ));
+    });
+}
+
+/// Keep each lesson reachable in a single grid on short landscape screens.
+/// At larger text scales, use the same scrolling controls as other menus.
+pub(super) fn lesson_grid(
+    root: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    id: &QaId,
+    selected: &UiNode,
+) {
+    let t = ctx.theme;
+    let entries = (ctx.options)(id);
+    let room = ctx.usable_viewport();
+    let compact = ctx.compact() || room.y < 580.;
+    let gap = if compact { 3. } else { 7. };
+    let h = if compact { 44. } else { 48. };
+    let rows = (((room.y - 24.) + gap) / (h + gap)).floor().max(1.) as usize;
+    let cols = entries
+        .len()
+        .div_ceil(rows)
+        .clamp(3, 5)
+        .min(entries.len())
+        .max(1);
+    let width = (room.x - 24.).min(cols as f32 * if compact { 159. } else { 240. });
+    let tile = ((width - 12. - (cols - 1) as f32 * gap) / cols as f32).floor();
+    root.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            width: Val::Percent(100.),
+            height: Val::Percent(100.),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        BackgroundColor(t.void.with_alpha(0.7)),
+        Hit::Blocker,
+        LAYER_DROPDOWN,
+        ZIndex(100),
+    ))
+    .with_children(|cover| {
+        cover
+            .spawn((
+                Node {
+                    width: Val::Px(width),
+                    max_height: Val::Px((room.y - 10.).max(h)),
+                    flex_wrap: FlexWrap::Wrap,
+                    align_content: AlignContent::FlexStart,
+                    row_gap: Val::Px(gap),
+                    column_gap: Val::Px(gap),
+                    padding: UiRect::all(Val::Px(5.)),
+                    border: UiRect::all(Val::Px(1.)),
+                    overflow: Overflow::scroll_y(),
+                    ..default()
+                },
+                BackgroundColor(t.slate_panel),
+                BorderColor::all(t.brass),
+                ScrollClip("dropdown"),
+                ctx.scroll_pos("dropdown"),
+                LAYER_DROPDOWN,
+            ))
+            .with_children(|grid| {
+                for (i, (name, _)) in entries.into_iter().enumerate() {
+                    let on = selected.value.as_deref() == Some(name.as_str());
+                    let edge = if on { t.cyan } else { t.ink_border };
+                    grid.spawn((
+                        Node {
+                            width: Val::Px(tile),
+                            height: Val::Px(h),
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(if compact { 5. } else { 10. }),
+                            flex_shrink: 0.,
+                            padding: UiRect::horizontal(Val::Px(if compact { 5. } else { 10. })),
+                            border: UiRect::all(Val::Px(1.)),
+                            ..default()
+                        },
+                        BackgroundColor(if on {
+                            t.slate_panel.mix(&t.cyan, 0.15)
+                        } else {
+                            t.void.with_alpha(0.8)
+                        }),
+                        BorderColor::all(edge),
+                        BaseBorder::all(edge),
+                        Hit::Option {
+                            select: id.clone(),
+                            option: name.clone(),
+                        },
+                        LAYER_DROPDOWN,
+                    ))
+                    .with_children(|cell| {
+                        cell.spawn((
+                            Text::new(format!("{:02}", i + 1)),
+                            t.body_font_px(if compact { 11. } else { 14. }),
+                            TextColor(t.brass_bright),
+                            TextLayout::no_wrap(),
+                        ));
+                        cell.spawn((
+                            Text::new(name),
+                            t.body_font_px(if compact { 12. } else { 17. }),
+                            TextColor(if on { t.cyan } else { t.parchment }),
+                        ));
+                    });
+                }
+            });
     });
 }

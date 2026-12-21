@@ -55,11 +55,19 @@ The point budget is the only intended limit on enhancement purchases. A future m
 
 ### Moving the caster
 
-Carry follows one actual path per caster. With simultaneous emitters, the first that has a movement rune controls the caster. A second movement carrier in the same stage is Idle and free. A trigger can hand movement to the next emission. A Split gives movement to the first emitted ray and every other ray still casts its effects. Ride follows the Ball to its first contact. Grapple pulls toward the end of the Line. Lift requires the caster to be inside the active plume. Recoil pushes back while the jet flows. Dash follows the drawn stroke from the caster. The rail names the motion next to Carry. The 24 side-by-side lessons include Ride or grapple, Catch the lift, Rocket jump and Dash or recoil. Force scales acceleration and Range scales reach.
+Carry follows one actual path per caster. With simultaneous emitters, the first that has a movement rune controls the caster. A second movement carrier in the same stage is Idle and free. A trigger can hand movement to the next emission. A Split gives movement to the first emitted ray and every other ray still casts its effects. Ride follows the Ball to its first contact. Grapple pulls toward the end of the Line. Lift requires the caster to be inside the active plume. Recoil pushes back while the jet flows. Dash follows the drawn stroke from the caster. The rail names the motion next to Carry. Four movement lessons cover Ride or grapple, Catch the lift, Rocket jump and Dash or recoil. Force scales acceleration and Range scales reach.
 
 Warp tries to land the caster at the first Ball impact, Line endpoint, last painted cell, stopped jet tip or front of the plume when the stream ends. A silhouette shows clear footing and a crossed rune marks a blocked landing. The aim guide follows the first Warp, including through predictable trigger releases. Only the leading Brush follows a drawn stroke. Later Brushes use the direction of their own emission. The guide traces one ray against the current terrain with a shared 600-tick flight budget. After launch, the landing marker follows a Warp Ball’s actual velocity, including deflection by a new plume. Charging a new spell gives that aim priority. When Near and On Expire depend on future contact or field position, so a Warp beyond either trigger has no predicted marker. The game rechecks the landing against the current terrain and players when the spell arrives. A jet still hitting a rival cannot carry a Warp beside them. If the rival moves away, the jet can advance and the new tip is checked. An occupied or off-map destination must never displace a rival. Ball + Warp → On Impact → Gas + Carry should lift the caster inside the new cloud. Explosive + Force also supports a rocket jump without a new card.
 
 Both actions belong only to the original Artificer for the current life. Release on hover, recast, knockout, seat loss or respawn. Sweep the whole body against terrain, stop short of a wall and never prolong Chaos, refill hover, refresh a cast or grant a shield.
+
+### Compare two casts
+
+Choose **Try combos** and open the lesson title to jump to any of the 27 examples. The A and B buttons replay the selected recipe from the same launch. Browsing lessons preserves the draft and its Undo. **Use** copies the selected spell into the indicated shortcut. The selector stays out of personal comparisons and shared spell previews.
+
+* **Ball speed** compares a straight shot with a 60-level Range stack. At full throw strength the fast Ball reaches the target in one tick. The tracer keeps the swept path visible.
+* **Range or Size** spends six points on either six Range levels or three Size levels. Compare the length and thickness of the two ice bridges.
+* **Power or Force** spends ten points on damage or knockback. Compare the target’s health and where it comes to rest.
 
 ### Try three combinations
 
@@ -182,7 +190,7 @@ These checks cover the SIM 33 emitter library and the shared cooldown curve intr
 | Clouds, spills and tripwires use their actual footprints. A sensor fires once. | [Persistent trigger fixtures](../crates/content/tests/persistent_triggers.rs) cover moving material, owner grace, curved paths, removal and restoration. |
 | Carry and Warp respect walls, the original life, the first Split ray and the retreat clock. | [Movement tests](../crates/content/tests/caster_movement.rs) cover five carriers, hazard checks, delayed links, a remote updraft, an interrupted ride, snapshots, release and rocket jumps. |
 | Sticky charges follow their host. Fuse survives turn changes without extending Chaos. | [Charge fixtures](../crates/content/tests/sticky_fuses.rs) also align two separate casts on the same release tick across a restore. |
-| Practice keeps running while long effects are active. Both casts in each lesson produce visibly different results. | `long_effects_finish_in_practice_without_a_trigger` and `emitter_lessons_fire_two_distinct_casts_from_the_same_aim` check the cavern lifetime and compare sampled frames for all 20 pairs. |
+| Practice keeps running while long effects are active. Both casts in each lesson produce visibly different results. | `long_effects_finish_in_practice_without_a_trigger` and `emitter_lessons_fire_two_distinct_casts_from_the_same_aim` check the cavern lifetime and compare sampled frames for all 27 pairs. The three enhancement examples also check time to impact, bridge width and length, and the target’s health and position. |
 
 ## Agent league and starter books
 
