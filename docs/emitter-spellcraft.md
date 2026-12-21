@@ -4,7 +4,7 @@ Design for the workshop, practice cavern, matches and agents, agreed in December
 
 ## Building a spell
 
-Start with how the spell enters the world. Put runes directly in the sequence by dragging or tapping, rearrange them and fire the result in the practice cavern. Keep the first useful cast one tap away. The player should discover interesting interactions by trying combinations.
+Start with how the spell enters the world. Drag a rune into the sequence, rearrange it and fire the result in the practice cavern. One click or tap inspects a card or selects a rail tile. A second on the same target within 450 ms adds the card or removes the tile, including its whole stack. Dragging remains a single gesture. With a keyboard, Tab to a rune and use Enter or Space to add or select it. Delete or Backspace removes the focused selection.
 
 * **Emitters** define delivery. Ball launches one projectile, Line reaches instantly along the aim to a finite endpoint, Gas channels a rolling plume, Liquid projects a jet that falls and pools, and Brush follows a freehand stroke within reach of the caster.
 * **Modifiers** change behavior. This includes elements, material selection, Trail, Dig, Bounce, Explode, Create Terrain, attraction and Split. Re-express distinctive behaviors from the existing library as single-purpose blocks, or cut them. Canister is a carrier recipe. Element is the only way to choose what a spell is made of, so there are no substance runes: Miasma Vent and Aether Plume are Gas with an Element, and Miasma is Gas with a flammable Element.
@@ -34,6 +34,8 @@ The workshop groups 39 choices into 34 cards. There are five emitters, 16 modifi
 | Motion | Flight | 1–2 | Lob adds gravity. Straight ignores wind and gravity. Weightless rises and drifts. |
 | Motion | Bounce | 1 per rebound | Spend a rebound each time a Ball splits on a bounce. |
 | Motion | Seek, Boomerang | 2 each | Steer toward a rival or curve back toward the caster. |
+| Caster movement (approved) | Carry | 4 | Ride a Ball, Grapple along a Line, Lift inside Gas, Recoil from Liquid or Dash along a Brush stroke. |
+| Caster movement (approved) | Warp | 3 | Move the caster to legal footing at the emission’s arrival. The preview shows the landing or marks it blocked. |
 | Origin | Blink | 2 | Shift the start forward up to 48 px per purchase, capped at 128 px. Brush gains reach. |
 | Terrain | Dig, Shatter | 3 each | Cut a passage or leave falling rubble. |
 | Terrain | Transmute, Create Terrain | 4, 6 | Convert existing cells or place new material. |
@@ -48,6 +50,16 @@ The workshop groups 39 choices into 34 cards. There are five emitters, 16 modifi
 | Timing | On Expire | 2 | Release once where a field ends or the cloud fades. |
 | Timing | Pulse | 4 | Release every 40 px and at the endpoint. Start with up to three releases. Each Range level adds one to the limit, up to eight. A shortened path can yield fewer. |
 | Strength | Range, Size, Duration, Force, Power, Cooldown −1 | 1, 2, 2, 2, 2, 4 per level | Buy more of one property. A step shows its price and effect. |
+
+The point budget is the only intended limit on enhancement purchases. A future match setting may let a room choose its book budget. Integer representation, deterministic work per tick, snapshots and transport still have finite capacity. Optimize the implementation to raise those limits when they bind. An engine limit must be visible as **max** and excess levels must be Idle and free.
+
+### Approved movement blocks
+
+Carry follows one actual path per caster. A Split gives movement to the first emitted ray and every other ray still casts its effects. Ride follows the Ball to its first contact. Grapple pulls toward the end of the Line. Lift requires the caster to be inside the active plume. Recoil pushes back while the jet flows. Dash follows the drawn stroke from the caster. The rail names the motion next to Carry. Force scales acceleration and Range scales reach.
+
+Warp tries to land the caster at the first Ball impact, Line endpoint, last painted cell, stopped jet tip or end of the first puff. Preview the destination with a silhouette and cross out the rune when landing is blocked. An occupied or off-map destination must never displace a rival. Ball + Warp → On Impact → Gas + Carry should lift the caster inside the new cloud. Explosive + Force also supports a rocket jump without a new card.
+
+Both actions belong only to the original Artificer for the current life. Release on hover, recast, knockout, seat loss or respawn. Sweep the whole body against terrain, stop short of a wall and never prolong Chaos, refill hover, refresh a cast or grant a shield.
 
 ### Try three combinations
 
@@ -123,6 +135,8 @@ Reactions that produce steam enter the same fluid field, with the same name and 
 * The 64×36 fluid grid scales its nozzle to the map before applying Size. Enhanced plumes can reach twelve coarse cells to either side. Fractional edges let the first Size purchase affect the practice cavern too.
 
 ## Presentation and tuning
+
+Gravity Well shows its full radius while moving and after it lands. The edge arrows point toward the pull or away from a push. Amber dots mark When Near’s detection boundary, including the nib of a painted line and each separate part of a drifting cloud or spill. Sparse flecks mark the plume, with paired warm marks where gas can cause contact damage. Actors can touch gas with their head or feet too. The boundaries remain legible with reduced flash.
 
 Layer visual contributions from every component. Start with a recognizable emitter silhouette. Show element color and particles, drill rotation, an elastic bounce shell, a volatile core, trigger marks and growing intensity with investment. Let extravagant spells look extravagant. Preserve reduced-flash settings and readability of the aiming guide. Use the same interpretation, price and consequences in preview and play.
 
