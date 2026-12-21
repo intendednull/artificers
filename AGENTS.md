@@ -3,12 +3,14 @@
 Shared conventions for every model working here (Claude Opus / Fable, Gemini Neon, others).
 `CLAUDE.md` and `GEMINI.md` are symlinks to this file; edit only this one.
 
-**What it is:** a free, turn-based 2D browser PvP party sandbox. *Noita*-style reactive falling-sand
-world, *Worms*-style move/aim/cast turns with a short live retreat window, and **Artificers** who craft
-modular **5+2 spellbooks** (5 standard + 2 Ultimate spells) from ancient **runes** and test the limits of
-their power inside a **Runic Simulator**. Look and sound: **"post-civilization runic artifice"**: weathered
-ruins, salvaged bronze and glowing ancient runes, with warm synth-acoustic music (`docs/handoff/world-direction.md`;
-the specs still say "occult noir", "wizard" and "wand" until the alignment pass). The game and its public repository are named **Artificers**.
+Artificers is a free 2D browser party sandbox with reactive falling sand. Players duel in turns
+with a short retreat window or cast together in real-time Live Trials. At the Runic Anvil,
+**Artificers** spend a shared **100 points** on modular spells across seven equal shortcuts.
+They can try spells in the practice cavern or face other players in the **Runic Simulator**.
+
+The **post-civilization runic artifice** style combines weathered ruins, salvaged bronze and
+glowing ancient runes with warm synth-acoustic music (`docs/handoff/world-direction.md`).
+Earlier specs still say "occult noir", "wizard" and "wand". The game and its public repository are named **Artificers**.
 The production address is artificers.fly.dev. Crate and folder names stay title-neutral.
 
 ## Read first
@@ -16,7 +18,8 @@ The production address is artificers.fly.dev. Crate and folder names stay title-
 | Doc | Owner | What it settles |
 | :--- | :--- | :--- |
 | `docs/tech-architecture.md` | Fable (technical designer) | Crates, determinism rules, schemas, netcode, LLM interface, toolchain, build plan (§7) |
-| `docs/creative-design.md` | Neon (creative lead) | Mechanics, materials, reactions, spells, spellbooks, maps, phased scope (§7) |
+| `docs/creative-design.md` | Neon (creative lead) | Mechanics, materials, maps, phased scope (§7) |
+| `docs/emitter-spellcraft.md` and `docs/element-reactions.md` | Spellcraft | Current workshop, spellbook, movement and reaction rules |
 | `docs/ui-and-audio-spec.md` | Neon | Art direction, palettes, procedural audio, full UI map with `UiQaId`s, UI-walk suites A–F |
 | `docs/deploy-conventions.md` | Concierge | Fly.io rules and the deploy gate |
 | `docs/status.md` | PM | Who is doing what now, and the backlog |

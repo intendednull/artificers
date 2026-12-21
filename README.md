@@ -42,7 +42,17 @@ A 12-point Geyser takes 20 seconds to recharge in Live Trial and skips four of
 your turns in a duel. Spend four more points on Cooldown to cut that to 15 seconds
 or three turns. Once you reach 1.2 seconds, further levels are free and idle.
 
+Try [Verdigris](https://artificers.fly.dev/#spell=2.566572646967726973.ball.on_impact.gas.element-Acid).
+The Ball releases an acid cloud when it hits. Swap Acid for Water to make steam.
+The [reaction map](https://artificers.fly.dev/element-map.html#Acid/Metal) shows what happens
+when the same elements meet in the arena.
+
+Every spell gets a name from its runes. Type your own above the recipe to keep it
+with a shared spell or book. Clear the name to let it follow the recipe again.
 Your custom icons appear on the casting bar, which shows remaining turns or live seconds.
+Hover over a spell there to compare damage, reach and both wait times.
+Press **Q** to aim Swift, then cast it without spending your action.
+A “may hit you” warning lets you decide whether to take the risk.
 
 Guest saves belong to this site on this device. Use **Lab options → Profile** to download a backup.
 A fresh browser starts with the built-in books and maps. Party members can share a Lab or enter
