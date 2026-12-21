@@ -25,7 +25,11 @@ post-match screen.
     0.6 s global recovery.
   - The turn banner reads Live Trial, Shielded, Knocked out, Choose respawn · Ns, or Eliminated ·
     Watching.
-  - The timer counts down to Sudden Death (m:ss, then "SD").
+  - The timer counts down to Sudden Death (m:ss, then "SD"). In SIM 34, the final
+    rise starts a visible 12-second countdown. A drained map cannot otherwise guarantee
+    that a match finishes. The ordinary win check takes priority. If several teams remain
+    at zero, compare their remaining lives, then standing HP, then draw. Respawn prompts
+    take priority over the explanation. Both clocks hide while the client is syncing.
   - The round counter shows your lives, and `hud.artificer.<idx>.lives` shows pips for every Artificer.
 - **Lives (sim).** Each Artificer has 4 lives. A knockout with a life left puts it down for a 2 s
   knockout beat (120 ticks). Then its player has 8 s (480 ticks) to click or tap anywhere on the map
@@ -164,6 +168,19 @@ least the ticks its time produced, and catch-up gets three quarters of the frame
   - `ui-walk --e2e --live`: two pages over two local relays and the dev proxy. The guest's socket is
     dropped at tick 609 and it reconnects in 1.2 s. The match runs 11,056 ticks with identical live
     hashes at all 93 checkpoints, and both pages clear the seat token; 0 console errors.
+
+## Full tide regression (SIM 34)
+
+Four idle seats let the automated check reach the fallback even if active bots would usually finish the match earlier. The previous Gallows Bridges run was still active after 27,000 ticks. The new run reached a draw on tick 12,451. It matched a copy restored as the final row filled, including all events in the next 720 ticks.
+
+Run `artificers-cli live --map gallows_bridges --seed 17 --seats pass,pass,pass,pass --max-ticks 27000`. Repeat with the WASI build. The command fails if no outcome occurs. The local CI script compares the complete report, including the hash every 120 ticks. On rustc 1.97.1 (8bab26f4f 2026-07-14) and Wasmtime 45.0.2, all 461 checkpoints on the following four maps agreed on 2026-12-21.
+
+| Map | Ticks | Checkpoints |
+| --- | ---: | ---: |
+| Gallows Bridges | 12,451 | 104 |
+| Cinder Rail | 14,251 | 119 |
+| Sunken Orchard | 16,051 | 134 |
+| Helix Laboratory | 12,379 | 104 |
 
 ## Pick-anywhere respawn (SIM 32, PROTO 7)
 

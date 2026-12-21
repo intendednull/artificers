@@ -127,6 +127,19 @@ for f in tests/replays/*.json; do
   echo "$f: $(wc -l <<<"$native") samples identical, final $(tail -1 <<<"$native")"
 done
 
+step "Live Trial: a draining map ends with no inputs on native and WASI"
+# Let all four seats rely on fallback placement. On this map lava can
+# leave through the floor after the final rise, even if nobody moves.
+idle=(live --map gallows_bridges --seed 17 --seats pass,pass,pass,pass --max-ticks 27000)
+native=$("$tgt/debug/artificers-cli" "${idle[@]}")
+wasm=$(wasmtime run "$tgt/wasm32-wasip1/debug/artificers-cli.wasm" "${idle[@]}")
+if [[ "$native" != "$wasm" ]]; then
+  echo "Live Trial endgame diverged across targets" >&2
+  diff <(echo "$native") <(echo "$wasm") >&2 || true
+  exit 1
+fi
+echo "Live Trial: $(grep -cE '^[0-9]+ ' <<<"$native") checkpoints identical, final $(tail -1 <<<"$native")"
+
 step "element map: generated rules, current workshop plumes and replay parity"
 cargo run -q -p harness --example reaction_map -- --check
 

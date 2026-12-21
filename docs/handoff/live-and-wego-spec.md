@@ -88,7 +88,9 @@ LogEntry::Bundle { first_tick: u32, inputs: Vec<Frames> }   // one Frames per se
 | Status damage | every 120 ticks; the contact damage cap of 20 applies per 120-tick window |
 | Sudden death | at 90 / 120 / 150 s on S / M / L; the tide rises 8 / 12 / 16 px every 180 ticks after a 30-tick warning |
 | Knockout with a life left | down 120 ticks, then up to 480 to pick, then 120 of invulnerability that ends on a cast |
-| Format | last Artificer standing; about 2.5–4.5 minutes with 4 lives |
+| Format | Last team standing, with the terminal Lava Tide rule below. Typical matches run about 2.5–4.5 minutes with 4 lives. |
+
+If the final row of Lava Tide fills and multiple teams remain in play, the timer shows 12 seconds of final play. This covers a full 10-second placement window and a two-second shield for a knockout on that last rise. Lava still flows and players can act normally. The rise warnings stop because the lava level cannot move any higher. A last surviving team wins immediately. At zero the highest total remaining team lives wins, then total standing HP, then a draw. Count a downed player's remaining lives and exclude departed seats. This rule is specific to Live Trial with Lava Tide enabled. Turn-Based and the Lab keep their clocks.
 
 - A spellbook is the same in every mode; the mode maps its turn-cooldowns to ticks.
 - Deaths and the win check resolve immediately. There is no retreat, no pass and no settle phase.
