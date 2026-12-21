@@ -83,6 +83,11 @@ pub enum Act {
     /// A painted cast (`terrain-flux-spec.md` §5.1). Accepted only for a slot whose root delivery
     /// is `Paint`. Appended LAST so older replay logs still decode for the version-mismatch view.
     CastStroke { slot: u8, stroke: Stroke },
+    /// Pick-anywhere respawn (`lives-spec.md` §1, §3): the feet position, in cells, where this
+    /// seat's down Artificer drops in. Accepted only in Live Trial while its pick window is open;
+    /// the sim snaps it to the nearest valid point within 16 px or rejects it with
+    /// [`crate::RejectReason::BadRespawn`]. Appended last so older logs still decode.
+    Respawn { x: u16, y: u16 },
 }
 
 /// Sandbox-only tools (CD §1.1 Alchemy Lab, tech §3.5).

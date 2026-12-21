@@ -1,0 +1,173 @@
+{
+ "name": "Suite I (real) — Live Trial knockout, pick window and fallback on a phone",
+ "description": "lives-spec.md §2 and §6, SIM 32 / PROTO 7, run with --mobile. In CompactTouch the idle player is knocked out; a tap during the 2 s knockout beat is not taken; the banner counts the 8 s pick window; unpicked, the fallback places the player with the spawn shield. The far-side tap pick is `ui-walk --live-pick --mobile`.",
+ "steps": [
+  {
+   "do": "click",
+   "id": "station.hub.simulator"
+  },
+  {
+   "do": "click",
+   "id": "btn.title.quick_duel"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "expect": {
+    "screen": "screen.lobby_room",
+    "node": "badge.lobby.room_code",
+    "value": "LOCAL"
+   }
+  },
+  {
+   "do": "select",
+   "id": "select.lobby.map",
+   "option": "Gallows Bridges"
+  },
+  {
+   "do": "select",
+   "id": "select.lobby.play_style",
+   "option": "Live Trial"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "expect": {
+    "node": "select.lobby.play_style",
+    "value": "Live Trial"
+   }
+  },
+  {
+   "note": "Two bots on a four-seat map, so the idle player is knocked out soon."
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.add_bot"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.add_bot"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.toggle_ready"
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.start_match"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "expect": {
+    "screen": "screen.match_hud",
+    "modals": []
+   }
+  },
+  {
+   "wait": {
+    "until": {
+     "node": "hud.banner.turn",
+     "value": "Live Trial"
+    },
+    "timeout_ms": 5000
+   }
+  },
+  {
+   "note": "The player stands idle until a bot or, after Sudden Death at 90 s, the rising tide knocks them out: 2 s of knockout first, when a pick is not yet taken."
+  },
+  {
+   "wait": {
+    "until": {
+     "node": "hud.banner.turn",
+     "value": "Knocked out"
+    },
+    "timeout_ms": 360000
+   }
+  },
+  {
+   "expect": {
+    "node": "hud.round.counter",
+    "value": "3 lives"
+   }
+  },
+  {
+   "do": "canvas",
+   "id": "canvas.hud.world",
+   "op": "tap_at",
+   "x": 400,
+   "y": 120
+  },
+  {
+   "expect": {
+    "node": "hud.banner.turn",
+    "value": "Knocked out"
+   }
+  },
+  {
+   "note": "Then the pick window: 8 s, counted on the banner."
+  },
+  {
+   "wait": {
+    "until": {
+     "node": "hud.banner.turn",
+     "value_contains": "Choose respawn"
+    },
+    "timeout_ms": 2500
+   }
+  },
+  {
+   "expect": {
+    "node": "hud.banner.turn",
+    "value": "Choose respawn · 8s"
+   }
+  },
+  {
+   "do": "tick",
+   "ms": 1000
+  },
+  {
+   "expect": {
+    "node": "hud.banner.turn",
+    "value": "Choose respawn · 7s"
+   }
+  },
+  {
+   "note": "Nobody picks: the fallback places the player when the window closes, 10 s after the knockout, with the spawn shield. The far-side pick itself is ui-walk --live-pick."
+  },
+  {
+   "wait": {
+    "until": {
+     "node": "hud.banner.turn",
+     "value": "Shielded"
+    },
+    "timeout_ms": 7500
+   }
+  },
+  {
+   "expect": {
+    "node": "hud.round.counter",
+    "value": "3 lives"
+   }
+  }
+ ]
+}

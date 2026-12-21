@@ -500,8 +500,11 @@ impl Sim {
         // its damage inside `apply_live_act`.
         let mut shield = self.shield_capture(out);
 
-        // 1. Apply each seat's input in rotating seat order.
+        // 1. Apply each seat's input in rotating seat order. Respawn picks are placed after
+        // deaths resolve (`step_live_lives`), never mid-tick without a shield.
         let mut intents = [0u8; MAX_SEATS];
+        let mut picks = [None; MAX_SEATS];
+        let mut n_picks = 0;
         for k in 0..n_slots {
             let seat = ((rot + k) % n_slots) as u8;
             if !self.live_seat_active(seat) {
@@ -509,7 +512,18 @@ impl Sim {
             }
             let input = inputs.get(usize::from(seat)).copied().unwrap_or_default();
             intents[usize::from(seat)] = input.buttons;
-            if let Some(wi) = self
+            if let Some(Act::Respawn { x, y }) = input.act {
+                if kind == LiveKind::LiveTrial {
+                    // At most one input per seat, so `n_picks < MAX_SEATS`.
+                    picks[n_picks] = Some((seat, x, y));
+                    n_picks += 1;
+                } else {
+                    out.push(SimEvent::InputRejected {
+                        seat: SeatId(seat),
+                        reason: RejectReason::BadRespawn,
+                    });
+                }
+            } else if let Some(wi) = self
                 .state
                 .artificers
                 .iter()
@@ -569,7 +583,7 @@ impl Sim {
             LiveKind::LiveTrial => {
                 self.resolve_deaths(out);
                 self.clear_removed_seats();
-                self.step_live_lives(out);
+                self.step_live_lives(&picks, out);
                 self.step_live_sudden_death(out);
                 self.win_check(out);
             }
@@ -635,6 +649,8 @@ impl Sim {
             }
             Act::Swift { power } => self.live_swift(seat, wi, power, input.aim, out),
             Act::EndTurn => Ok(()),
+            // Taken before the standing check in `tick_multi_impl`.
+            Act::Respawn { .. } => Err(RejectReason::BadRespawn),
             Act::Sandbox(op) => {
                 if kind == LiveKind::OpenSandbox {
                     self.live_sandbox_op(seat, op)

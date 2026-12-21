@@ -535,7 +535,7 @@ fn validate_live_state(live: &LiveState, s: &State, chunks: usize) -> Result<(),
             || a.hover_rem >= 60
             || a.invuln > MAX_INVULN_TICKS
             || a.lives > super::lives::LIVE_TRIAL_LIVES
-            || a.down > super::lives::DOWN_TICKS
+            || a.down > super::lives::DOWN_TOTAL_TICKS
             || (live.kind != LiveKind::LiveTrial && (a.lives != 0 || a.down != 0))
         {
             return Err(RestoreError::Malformed);

@@ -276,6 +276,7 @@ impl LockstepSim for FakeSim {
                 Some(Act::CastStroke { slot, stroke }) => {
                     5 | u64::from(slot) << 8 | u64::from(stroke.n) << 16
                 }
+                Some(Act::Respawn { x, y }) => 9 | u64::from(x) << 8 | u64::from(y) << 24,
             };
             self.fold(u64::from(input.buttons) | u64::from(input.aim) << 8 | act << 24);
         }
@@ -347,6 +348,7 @@ impl LockstepSim for FakeSim {
                     7 | u64::from(x) << 8 | u64::from(y) << 24
                 }
                 Some(Act::Sandbox(_)) => 8,
+                Some(Act::Respawn { x, y }) => 9 | u64::from(x) << 8 | u64::from(y) << 24,
             };
             self.fold(
                 (s as u64)

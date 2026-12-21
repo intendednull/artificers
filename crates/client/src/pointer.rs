@@ -334,6 +334,9 @@ pub struct Pointer {
     pub pinch: PinchDelta,
     /// One-frame request to re-engage `CameraRig::follow` (e.g. tapping a roster card).
     pub refollow_camera: bool,
+    /// One-frame still tap on the open arena by a finger that was not a slingshot, in logical
+    /// CSS px (Live Trial respawn pick, `respawn_pick.rs`).
+    pub arena_tap: Option<Vec2>,
 }
 
 impl Pointer {
@@ -352,6 +355,7 @@ impl Pointer {
     pub fn begin_frame(&mut self) {
         self.had_touch_this_frame = false;
         self.slingshot_release = None;
+        self.arena_tap = None;
         self.pinch = PinchDelta::default();
         self.touch_mouse_guard = self.touch_mouse_guard.saturating_sub(1);
     }

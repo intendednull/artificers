@@ -23,22 +23,31 @@ post-match screen.
   - The touch slingshot works unchanged, with power from the pull.
   - The dock shows each spell's remaining cooldown in whole seconds ("4s"). A spell is dimmed during the
     0.6 s global recovery.
-  - The turn banner reads Live Trial, Shielded, Respawning in Ns, or Eliminated · Watching.
+  - The turn banner reads Live Trial, Shielded, Knocked out, Choose respawn · Ns, or Eliminated ·
+    Watching.
   - The timer counts down to Sudden Death (m:ss, then "SD").
   - The round counter shows your lives, and `hud.artificer.<idx>.lives` shows pips for every Artificer.
-- **Lives (sim).** Each Artificer has 4 lives. A knockout with a life left puts it down for 2 s (120
-  ticks). It is then placed at the fallback spot farthest from enemies with full HP and hover. A 2 s shield
-  ignores damage and any cast ends it. A down Artificer is still in play for the win check, and the last
-  team standing wins.
+- **Lives (sim).** Each Artificer has 4 lives. A knockout with a life left puts it down for a 2 s
+  knockout beat (120 ticks). Then its player has 8 s (480 ticks) to click or tap anywhere on the map
+  to drop in there (`Act::Respawn`, SIM 32 / PROTO 7). The sim snaps the pick to the nearest valid
+  spot within 16 px. A ghost shows that spot under the cursor: cyan when it's valid, red when nothing
+  near is valid. If the player doesn't pick, the fallback places it at the open spot farthest from
+  enemies. Either way it gets full HP and hover, plus a 2 s shield that ignores damage and ends on any
+  cast. A down Artificer is still in play for the win check, and the last team standing wins. Bots
+  drop in as soon as the window opens: Easy at a seeded random candidate, Tactical at a candidate
+  with a sightline to an enemy, about 160 px away.
 
 ## Design decisions and departures
 
 | Item | Decision | Status |
 | :--- | :--- | :--- |
-| Respawn placement | Automatic fallback after 2 s. Pick-anywhere needs `Act::Respawn { x, y }`, which is a contract change | Operator asked via the advisor; Astra supports it |
-| Cooldowns through a knockout | Keep counting; dying never recharges a spell | Default, flagged to the advisor |
-| Lives count | Fixed at `LIVE_TRIAL_LIVES = 4` in `LiveState`; no `MatchConfig.lives` yet | Lobby Lives control later |
-| Cooldown seconds | Today's live table (`live_slot_cd`). The shared points→seconds curve (`sim::cooldown`, commit `83785495`) waits for operator approval and switches together with the turn side | Pending |
+| Respawn placement | Pick-anywhere with `Act::Respawn { x, y }` for 8 s after the 2 s knockout beat, then the fallback (SIM 32, PROTO 7) | Operator approved 2026-12-20; built |
+| Picker UX | One click or tap drops in at once, with no separate "Drop Here" confirm. While the window is open the camera fits the whole arena, at less than one pixel per cell when a Large map needs it on a phone. Dropping in returns it to the Artificer at the player's own zoom | Advisor review 2026-12-20 |
+| Phone tap | While the player is down, the HUD still projects the local seat as active, so a finger on the arena starts a slingshot. A still slingshot release (inside the deadzone) is the map tap. It casts nothing, and the picker ignores it outside the window | Found by the phone walk |
+| Simultaneous picks | Placed in the tick's rotating seat order. Each pick is snapped against the Artificers already placed, so two clicks on one spot never overlap | Built |
+| Cooldowns through a knockout | Keep counting; dying never recharges a spell | Operator confirmed 2026-12-20 |
+| Lives count | Fixed at `LIVE_TRIAL_LIVES = 4` in `LiveState`; no `MatchConfig.lives` | Operator confirmed 2026-12-20: no lobby control for now |
+| Cooldown seconds | The shared points→seconds curve (`sim::cooldown`, SIM 31) | Built |
 | Spawn shield | HP and stains are restored after the tick, and that tick's `Damage` events for the shielded Artificer are dropped. Knockback still applies, and leaving the grid still rings out | |
 | P2P host input delay (spec §2.1) | Not built: a P2P host's own inputs reach its sequencer without delay | Backlog |
 | LLM seats | Refused in Live rooms, as the spec says | |
@@ -156,6 +165,35 @@ least the ticks its time produced, and catch-up gets three quarters of the frame
     dropped at tick 609 and it reconnects in 1.2 s. The match runs 11,056 ticks with identical live
     hashes at all 93 checkpoints, and both pages clear the seat token; 0 console errors.
 
+## Pick-anywhere respawn (SIM 32, PROTO 7)
+
+Verification on the branch rebased onto e55c25fc, rustc 1.97.1:
+- `cargo nextest run -p sim -p content -p agent -p ui -p proto -p harness` (excluding the 50k fuzzer): 886 passed.
+  `cargo nextest run -p client`: 346 passed. fmt, workspace clippy and wasm32 client clippy clean.
+- New tests:
+  - sim `lives`: the window, the last-tick pick, simultaneous picks in seat order, restore mid-window and Turn-Based refusal;
+  - content `live_trial_shield`: a picked spot gets the shield in both seat orders;
+  - harness `live_respawn_pick`: bots pick every respawn, an idle seat falls back at exactly 600 ticks;
+  - proto: a PROTO 6 Hello and a PROTO 6 room handoff are refused;
+  - client `live_trial_human_pick_drops_in_over_the_relay`.
+- Golden replays: only `sim_version` changed; every Turn-Based checkpoint is identical.
+- Release web build: 5,579,013 B after Brotli, 20,987 B under the 5,600,000 B budget.
+- Browser walks (headless Chromium, `--mute-audio`, Mesa llvmpipe under Xvfb):
+  - `ui-walk --live-pick` (desktop) and `--live-pick --mobile` (800×360). Sunken Orchard (L), zoomed in so the arena
+    does not fit, knocked out, the view fits the arena (1.246 and 0.623 px per cell), one click or tap on the far
+    side drops in there with the shield up and no cast, then the camera returns to the player's zoom.
+  - Real suites H (desktop) and I (phone): no pick during the knockout beat, the 8 s window on the banner, the
+    fallback with the shield.
+  - `ui-walk --e2e --live` (two pages, two local relays and the dev proxy): the guest knocks itself out, its socket
+    is closed during the knockout beat, it reconnects in 1.1 s and picks in the same window (38 ticks after its
+    click). Six picks by click over the match, each landing 28–40 ticks after the click, none by fallback; same
+    outcome and final live hash at tick 6960 (58 checkpoints); 0 console errors; no relay process outlives the walk.
+  - `ui-walk --p2p --live`, run twice: host and guest each knock themselves out and pick; six picks a run, 44–62
+    ticks after the click, none by fallback; identical outcome and live hashes (56 and 48 checkpoints); HostLeft
+    and clipboard parts pass; 0 console errors.
+
 Known gaps (backlog):
+- On a phone, a spot under a HUD card or button cannot be tapped while picking; the spec's CompactTouch picker hides
+  the dock and move pad.
 - The post-match cast log stamps every Live cast 0:00, because it groups by turn.
 - Phone tick cost on a real device is unmeasured.

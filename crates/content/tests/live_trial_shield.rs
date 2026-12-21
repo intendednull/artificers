@@ -72,8 +72,16 @@ struct Outcome {
 }
 
 /// Rings the victim out, waits for its placement, then on the `cast_at`-th tick after placement
-/// the attacker fires its Line at it (and the victim casts too when `victim_casts`).
-fn run(attacker_seat: usize, delay: u32, cast_at: u32, victim_casts: bool) -> Outcome {
+/// the attacker fires its Line at it (and the victim casts too when `victim_casts`). With
+/// `pick`, the victim drops in at that spot as soon as its pick window opens; otherwise the
+/// fallback places it.
+fn run(
+    attacker_seat: usize,
+    delay: u32,
+    cast_at: u32,
+    victim_casts: bool,
+    pick: Option<(u16, u16)>,
+) -> Outcome {
     let t = tables();
     let victim_seat = 1 - attacker_seat;
     let line = book(&t, "line range_up range_up range_up range_up range_up");
@@ -116,21 +124,40 @@ fn run(attacker_seat: usize, delay: u32, cast_at: u32, victim_casts: bool) -> Ou
     for _ in 0..delay {
         sim.tick_multi(&inputs, &mut out);
     }
-    let mut placed = false;
+    let mut placed = None;
     for _ in 0..1_000 {
         let down = sim.live_life(victim).unwrap().lives < sim::LIVE_TRIAL_LIVES;
         inputs[victim_seat].buttons = if down { 0 } else { buttons::RIGHT };
+        inputs[victim_seat].act = pick
+            .filter(|_| sim.live_pick_open(victim))
+            .map(|(x, y)| Act::Respawn { x, y });
         out.clear();
         sim.tick_multi(&inputs, &mut out);
-        if out
-            .iter()
-            .any(|e| matches!(e, SimEvent::Respawned { artificer, .. } if *artificer == victim))
-        {
-            placed = true;
+        placed = out.iter().find_map(|e| match e {
+            SimEvent::Respawned {
+                artificer,
+                fallback,
+                ..
+            } if *artificer == victim => Some(*fallback),
+            _ => None,
+        });
+        if placed.is_some() {
             break;
         }
     }
-    assert!(placed, "the victim rang out and was placed again");
+    assert_eq!(
+        placed,
+        Some(pick.is_none()),
+        "the victim rang out and was placed again, by its pick or else by the fallback"
+    );
+    if let Some((x, _)) = pick {
+        let w = sim
+            .artificers()
+            .into_iter()
+            .find(|w| w.id == victim)
+            .unwrap();
+        assert!(w.pos.x.abs_diff(i32::from(x)) <= 16, "placed at the pick");
+    }
     inputs = [TickInput::default(); 2];
     assert_eq!(
         sim.live_life(victim).unwrap().shield,
@@ -193,7 +220,7 @@ fn shield_blocks_an_instant_line_through_its_last_tick_in_either_seat_order() {
     for attacker_seat in [0, 1] {
         for delay in [0, 60] {
             for cast_at in [30, sim::SPAWN_SHIELD_TICKS as u32] {
-                let o = run(attacker_seat, delay, cast_at, false);
+                let o = run(attacker_seat, delay, cast_at, false, None);
                 let case = format!("attacker seat {attacker_seat}, delay {delay}, tick {cast_at}");
                 assert!(o.line_cast, "{case}: the Line was cast");
                 assert_eq!(o.victim_hp_lost, 0, "{case}: no HP lost");
@@ -214,6 +241,7 @@ fn the_same_line_lands_once_the_shield_has_run_out() {
                 delay,
                 sim::SPAWN_SHIELD_TICKS as u32 + 1,
                 false,
+                None,
             );
             assert!(o.line_cast);
             assert!(
@@ -228,7 +256,7 @@ fn the_same_line_lands_once_the_shield_has_run_out() {
 fn casting_ends_the_victims_own_shield_for_that_tick() {
     for attacker_seat in [0, 1] {
         for delay in [0, 60] {
-            let o = run(attacker_seat, delay, 30, true);
+            let o = run(attacker_seat, delay, 30, true, None);
             assert!(o.line_cast);
             assert!(
                 o.victim_hp_lost > 0 && o.victim_damage_events > 0,
@@ -236,4 +264,36 @@ fn casting_ends_the_victims_own_shield_for_that_tick() {
             );
         }
     }
+}
+
+/// A picked spot on the ledge, clear of the attacker at x = 150 by more than the 40 px gap.
+const PICK: (u16, u16) = (230, 259);
+
+#[test]
+fn a_picked_respawn_gets_the_same_shield_in_either_seat_order() {
+    let mut orders = [false; 2];
+    for attacker_seat in [0, 1] {
+        for delay in [0, 60] {
+            for cast_at in [30, sim::SPAWN_SHIELD_TICKS as u32] {
+                let o = run(attacker_seat, delay, cast_at, false, Some(PICK));
+                let case = format!("attacker seat {attacker_seat}, delay {delay}, tick {cast_at}");
+                assert!(o.line_cast, "{case}: the Line was cast");
+                assert_eq!(o.victim_hp_lost, 0, "{case}: no HP lost");
+                assert_eq!(o.victim_damage_events, 0, "{case}: no Damage event");
+                orders[usize::from(o.attacker_first)] = true;
+            }
+            let o = run(
+                attacker_seat,
+                delay,
+                sim::SPAWN_SHIELD_TICKS as u32 + 1,
+                false,
+                Some(PICK),
+            );
+            assert!(
+                o.line_cast && o.victim_hp_lost > 0,
+                "attacker seat {attacker_seat}, delay {delay}: the Line lands after the shield"
+            );
+        }
+    }
+    assert_eq!(orders, [true, true], "both seat orders were exercised");
 }

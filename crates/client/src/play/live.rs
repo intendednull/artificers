@@ -239,6 +239,60 @@ impl Net {
         }
     }
 
+    /// The local player's down Artificer while its Live Trial respawn pick window is open.
+    pub(crate) fn local_pick(&self) -> Option<sim::ArtificerId> {
+        if !self.is_live_match() || self.catching_up() {
+            return None;
+        }
+        let seat = self.local_human_seat()?;
+        let sim = self.sim()?;
+        sim.artificers()
+            .iter()
+            .find(|w| w.seat == Some(seat) && sim.live_pick_open(w.id))
+            .map(|w| w.id)
+    }
+
+    /// The game bridge's view of the local respawn pick (two-tab and walk checks): whether the
+    /// window is open, the local Artificer's centre, the map size, and the camera.
+    pub(super) fn bridge_respawn(&self) -> serde_json::Value {
+        let Some(sim) = self.sim().filter(|_| self.is_live_match()) else {
+            return serde_json::Value::Null;
+        };
+        let seat = self.local_human_seat();
+        let me = sim
+            .artificers()
+            .into_iter()
+            .find(|w| w.seat.is_some() && w.seat == seat);
+        let view = crate::respawn_pick::pick_view();
+        let (sent, sent_at, sent_cell) = crate::respawn_pick::picks_sent();
+        // The sim's own candidates (`Sim::respawn_spots`) while the window is open, so a walk
+        // can pick a spot it knows is valid.
+        let mut spots = Vec::new();
+        if let Some(id) = self.local_pick() {
+            sim.respawn_spots(id, &mut spots);
+        }
+        serde_json::json!({
+            "open": self.local_pick().is_some(),
+            "alive": me.is_some_and(|w| w.alive),
+            "me": me.map(|w| [w.pos.x, w.pos.y]),
+            "map": [sim.size().0, sim.size().1],
+            "spots": spots.iter().map(|s| [s.x, s.y]).collect::<Vec<_>>(),
+            "sent": {"count": sent, "screen": sent_at.map(|p| [p.x, p.y]), "cell": sent_cell.map(|c| [c.0, c.1])},
+            "view": view.map(|(c, ppc, v)| serde_json::json!({
+                "center": [c.x, c.y], "ppc": ppc, "size": [v.x, v.y],
+            })),
+        })
+    }
+
+    /// Sends the local player's respawn pick (feet, in cells) with the next live input.
+    pub(crate) fn queue_respawn(&mut self, x: u16, y: u16) {
+        if self.local_pick().is_some()
+            && let Some(m) = self.m.as_mut()
+        {
+            m.pending = Some(Act::Respawn { x, y });
+        }
+    }
+
     /// The local player's one-shot action this frame: a released cast (with its charged power),
     /// a painted stroke, or a Swift. Ending a turn means nothing in real time.
     fn human_act(&mut self, human: &mut HumanFrame) -> Option<Act> {

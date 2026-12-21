@@ -58,11 +58,11 @@ pub use input::{
 #[cfg(feature = "profile")]
 pub use sim::PROFILE_PHASES;
 pub use sim::{
-    CellViolation, DOWN_TICKS, DirtyRect, GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot,
-    LIVE_CELL_BUDGET, LIVE_TRIAL_LIVES, LiveLife, PlannedStroke, RespawnSpot, SPAWN_SHIELD_TICKS,
-    Sim, brush_spec, emitter_kind, emitter_stats, fixture, fuse_ticks, live_spell_cd_ticks,
-    live_swift_cd_ticks, near_radius, opening_shot, plan_stroke, power_values, spell_blast_radius,
-    spell_shot_counts,
+    CellViolation, DOWN_TICKS, DOWN_TOTAL_TICKS, DirtyRect, GAS_DENS_MAX, GAS_H, GAS_W,
+    GasSnapshot, LIVE_CELL_BUDGET, LIVE_TRIAL_LIVES, LiveLife, PlannedStroke, RESPAWN_PICK_TICKS,
+    RespawnSpot, SPAWN_SHIELD_TICKS, Sim, brush_spec, emitter_kind, emitter_stats, fixture,
+    fuse_ticks, live_spell_cd_ticks, live_swift_cd_ticks, near_radius, opening_shot, plan_stroke,
+    power_values, spell_blast_radius, spell_shot_counts,
 };
 pub use spellbook::{
     BOOK_MAX_PTS, BOOK_WIRE_MAX_MODULES, MAX_COOLDOWN, MAX_TRIGGERS, SPELL_MAX_MODULES,
@@ -84,7 +84,7 @@ use serde::{Deserialize, Serialize};
 /// Bumped on **any** change to simulation behaviour (tech §2.2 rule 9).
 ///
 /// Peers and replays with a different `sim_id` cannot play together.
-pub const SIM_VERSION: u32 = 31;
+pub const SIM_VERSION: u32 = 32;
 
 /// Pixels a grounded artificer walks per [`SimEvent::Footstep`].
 pub const FOOTSTEP_PX: u16 = 6;

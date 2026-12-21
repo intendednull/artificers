@@ -17,6 +17,7 @@
 //     `input.p2p.invite_code` pre-filled, generates an answer, and joins the lobby.
 //   - CDP `Page.close` closes the host tab (firing `pagehide`).
 //   - Verifies the guest transitions to `screen.title` with `toast.lobby.host_left` quickly.
+import { knockOutSelf, livePicker } from './live-pick.mjs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { selectSharedArena, checkSharedArena } from './arena-e2e.mjs';
@@ -363,6 +364,11 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
   // Play real-Sim match to natural end.
   let shotMid = false;
   let syncStart = null;
+  // Live Trial: both idle humans drop in by clicking when knocked out.
+  const picker = livePicker(log, send);
+  // Each human knocks itself out once (seconds, not minutes of waiting for the bot), so both
+  // the host and the guest pick over P2P.
+  const selfKo = new Set();
   const over = new Set();
   let firstOverAt = null;
   while (over.size < 2) {
@@ -394,6 +400,11 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
           `P2P match finished for ${[...over].join(', ')} but ${p.name} did not reach post-match within ${(peerGraceMs / 1000).toFixed(0)}s (${diag(s)}, transport=${st.transport ?? '?'}, running=${st.running})`,
         );
       }
+      if (live && !selfKo.has(p.name) && st.tick >= (p === guest ? 600 : 1500)) {
+        selfKo.add(p.name);
+        await knockOutSelf(p, send, log, 30_000, [p === guest ? host : guest]);
+      }
+      if (live) await picker.step(p, s, st);
       if (!shotMid && p === host && (live ? st.tick >= 600 : st.turn >= 2)) {
         const ht = val(s, 'hud.net.transport') ?? '';
         if (st.transport !== 'P2p') throw new Error('host left the P2P transport');
@@ -423,8 +434,11 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
     JSON.stringify({ outcome: s.outcome, hash: s.hash, hashes: s.hashes, live_hash: s.live_hash, live_hashes: s.live_hashes, lives: s.lives, tick: s.tick, transport: s.transport });
   log(`host  ${sum(hEnd)}`);
   log(`guest ${sum(gEnd)}`);
+  if (live) log(`picks: ${JSON.stringify(picker.picks)}; fallbacks after a click: ${picker.failures.length}`);
   const matchOk = live
-    ? !!hEnd.outcome &&
+    ? new Set(picker.picks.map((k) => k.page)).size === 2 &&
+      picker.failures.length === 0 &&
+      !!hEnd.outcome &&
       hEnd.live && gEnd.live &&
       JSON.stringify(hEnd.outcome) === JSON.stringify(gEnd.outcome) &&
       !!hEnd.live_hash &&

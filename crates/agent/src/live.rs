@@ -30,6 +30,9 @@ const POWERS: [u8; 4] = [100, 80, 60, 45];
 /// rewards pressure, and blasts reshape the ground either way.
 const NEAR_MISS: i32 = 3;
 
+/// Tactical drops in about this far from the nearest enemy, in pixels.
+const RESPAWN_RANGE_PX: i32 = 160;
+
 /// Per-seat state of one reactive bot.
 #[derive(Clone, Debug)]
 pub struct LiveBot {
@@ -80,7 +83,10 @@ impl LiveBot {
             .find(|a| a.seat == Some(self.seat) && a.alive && a.hp > 0)
         else {
             self.held = 0;
-            return TickInput::default();
+            return TickInput {
+                act: self.pick_respawn(sim),
+                ..TickInput::default()
+            };
         };
         if tick < self.next {
             return TickInput {
@@ -108,6 +114,39 @@ impl LiveBot {
             aim: self.aim,
             act: cast.map(|(slot, _, power)| Act::Cast { slot, power }),
         }
+    }
+
+    /// Where to drop in while this seat's Artificer is down and its pick window is open
+    /// (`lives-spec.md` §5): one of [`Sim::respawn_spots`], never a sim clone. Easy takes a
+    /// seeded random spot; Tactical prefers a sightline to an enemy at mid range.
+    fn pick_respawn(&self, sim: &Sim) -> Option<Act> {
+        let actors = sim.artificers();
+        let down = actors
+            .iter()
+            .find(|a| a.seat == Some(self.seat) && sim.live_pick_open(a.id))?;
+        let mut spots = Vec::new();
+        sim.respawn_spots(down.id, &mut spots);
+        let spot = match self.kind {
+            BotKind::Easy if !spots.is_empty() => {
+                let h = sim
+                    .tick_count()
+                    .wrapping_mul(0x9E37_79B9)
+                    .wrapping_add(u32::from(self.seat.0).wrapping_mul(0x85EB_CA6B));
+                spots.get((h >> 16) as usize % spots.len()).copied()
+            }
+            BotKind::Easy => None,
+            BotKind::Tactical => spots.iter().copied().min_by_key(|s| {
+                (
+                    !s.sightline,
+                    (i32::from(s.enemy_dist) - RESPAWN_RANGE_PX).unsigned_abs(),
+                    s.x,
+                )
+            }),
+        }?;
+        Some(Act::Respawn {
+            x: spot.x,
+            y: spot.y,
+        })
     }
 
     /// The best ready spell and aim against `foe`, within [`MAX_PREVIEWS`] previews.

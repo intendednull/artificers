@@ -613,6 +613,8 @@ impl Sim {
                 }
                 _ => reject(out, RejectReason::CannotCast),
             },
+            // Turn-Based places by fallback; only Live Trial takes a pick (`lives.rs`).
+            Act::Respawn { .. } => reject(out, RejectReason::BadRespawn),
         }
         input.buttons
     }

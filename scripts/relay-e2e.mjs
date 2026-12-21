@@ -12,6 +12,7 @@
 //          must report the same outcome and the same last confirmed turn hash.
 //
 // Enter the Simulator with real clicks. Lobby and gameplay commands use the test bridge.
+import { knockOutSelf, livePicker } from './live-pick.mjs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { selectSharedArena, checkSharedArena } from './arena-e2e.mjs';
@@ -287,6 +288,10 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     let shotMid = false;
     const over = new Set();
     let firstOverAt = null;
+    // Live Trial: both idle humans drop in by clicking when knocked out. The guest's socket is
+    // dropped during its first knockout, so it rejoins and then picks inside the same window.
+    const picker = livePicker(log, send);
+    let droppedAt = null;
     while (over.size < 2) {
       checkDeadline('match loop');
       for (const p of [host, guest]) {
@@ -312,7 +317,17 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
             `match finished for ${[...over].join(', ')} but ${p.name} did not reach post-match within ${(peerGraceMs / 1000).toFixed(0)}s (${diag(s)}, transport=${st.transport ?? '?'}, running=${st.running})`,
           );
         }
+        if (live && (p !== guest || !dropped || reconnected)) {
+          const rejoin = p === guest && droppedAt !== null && !picker.picks.some((k) => k.label === 'after rejoin');
+          await picker.step(p, s, st, rejoin ? 'after rejoin' : '');
+        }
+        // Live Trial: the guest knocks itself out (seconds, not minutes of waiting for the bot)
+        // and loses its socket during the 2 s knockout beat, then must rejoin and pick.
+        if (live && p === guest && !dropped && st.tick >= 600) {
+          await knockOutSelf(guest, send, log);
+        }
         if (p === guest && !dropped && (live ? st.tick >= 600 : st.turn >= 2)) {
+          if (live) droppedAt = (await guest.game('state')).tick;
           const n = await p.eval('(() => { const s = window.__sockets.filter((w) => w.readyState === 1); s.forEach((w) => w.close()); return s.length; })()');
           dropped = true;
           log(`guest: closed ${n} open socket(s) at turn ${st.turn}, tick ${st.tick}`);
@@ -498,14 +513,19 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
       JSON.stringify({ outcome: s.outcome, hash: s.hash, hashes: s.hashes, live_hash: s.live_hash, live_hashes: s.live_hashes, lives: s.lives, tick: s.tick, reconnects: s.reconnects });
     log(`host  ${sum(hEnd)}`);
     log(`guest ${sum(gEnd)}`);
+    const rejoinPick = picker.picks.find((k) => k.label === 'after rejoin');
+    if (live) {
+      log(`picks: ${picker.picks.length} dropped in by click, ${picker.failures.length} placed by the fallback after a click; guest socket dropped at tick ${droppedAt}, rejoin pick ${JSON.stringify(rejoinPick ?? null)}`);
+    }
     const same = live
-      ? hEnd.live && gEnd.live && JSON.stringify(hEnd.outcome) === JSON.stringify(gEnd.outcome) && !!hEnd.live_hash && hEnd.live_hash === gEnd.live_hash && hEnd.live_hashes === gEnd.live_hashes
+      ? !!rejoinPick && picker.failures.length === 0 &&
+        hEnd.live && gEnd.live && JSON.stringify(hEnd.outcome) === JSON.stringify(gEnd.outcome) && !!hEnd.live_hash && hEnd.live_hash === gEnd.live_hash && hEnd.live_hashes === gEnd.live_hashes
       : JSON.stringify(hEnd.outcome) === JSON.stringify(gEnd.outcome) && hEnd.hash === gEnd.hash && hEnd.hashes === gEnd.hashes;
     // Intentional socket drops & WEBGL_lose_context emit browser-native WS / WebGL loss warnings.
     const errors = consoleErrors.filter((e) => !/WebSocket|websocket|CONTEXT_LOST_WEBGL|webglcontextlost|Context lost|wgpu/i.test(e));
     console.log(
       live
-        ? `e2e: ${same ? 'PASS' : 'FAIL'}: Live Trial: same outcome and final live hash after a WS drop and reconnect; console errors ${errors.length}`
+        ? `e2e: ${same ? 'PASS' : 'FAIL'}: Live Trial: a WS drop while knocked out, a reconnect and a pick in the same window; ${picker.picks.length} picks; same outcome and final live hash; console errors ${errors.length}`
         : `e2e: ${same ? 'PASS' : 'FAIL'}: same outcome and final confirmed turn hash after WS drop + 60s away + context-lost reload; console errors ${errors.length}`,
     );
     for (const e of errors.slice(0, 10)) console.log(`  ${e}`);
