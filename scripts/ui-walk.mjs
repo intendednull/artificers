@@ -27,6 +27,7 @@
 //   scripts/ui-walk.mjs --e2e [--shots DIR] [--full] [--live]  two browser contexts play a relay match
 //   scripts/ui-walk.mjs --p2p [--live] [--shots DIR]     two browser contexts play a serverless P2P match
 //                                                        (--live: a Live Trial with a host-owned bot)
+//   Add --arena "Helix Laboratory" to --e2e or --p2p to check the selected map at both ends.
 //
 // --relay / --e2e start scripts/relay-local.sh (two relays + the fly-replay dev proxy on :18080,
 // serving dist/) unless one already answers on :18080, and load the page from the proxy so the
@@ -83,6 +84,8 @@ const MIN_TOUCH_TARGET = 44;
 const MIN_PAD_TARGET = 48;
 const e2e = !!opt.e2e;
 const p2p = !!opt.p2p;
+if (opt.arena && ((!e2e && !p2p) || opt.arena==='1'))
+  throw Error('Use --arena with a map name and either --p2p or --e2e');
 const party = !!opt.party;
 const sharedLab = !!opt['shared-lab'];
 const partyWalk = party || sharedLab;
@@ -170,7 +173,10 @@ let relayProc = null;
 if (relay && !external && !(await healthy())) {
   // Relay process output can include ephemeral room codes.
   const stdio = partyWalk ? 'ignore' : ['ignore', 'inherit', 'inherit'];
-  relayProc = spawn(join(repo, 'scripts/relay-local.sh'), [], { cwd: repo, stdio, detached: true });
+  // A freshly launched relay must serve the same --dist as the static walker.
+  relayProc = spawn(join(repo, 'scripts/relay-local.sh'), [], {
+    cwd: repo, stdio, detached: true, env: {...process.env, RELAY_STATIC_DIR: root},
+  });
   const t0 = Date.now();
   while (!(await healthy())) {
     if (relayProc.exitCode !== null) throw new Error('relay-local.sh exited');
@@ -290,7 +296,7 @@ if (e2e) {
   const { runE2e } = await import('./relay-e2e.mjs');
   let code = 1;
   try {
-    code = await runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live: !!opt.live });
+    code = await runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live: !!opt.live, arena: opt.arena });
   } finally {
     ws.close();
     proc.kill();
@@ -319,7 +325,7 @@ if (p2p) {
   const { runP2pE2e } = await import('./p2p-e2e.mjs');
   let code = 1;
   try {
-    code = await runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live: !!opt.live });
+    code = await runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live: !!opt.live, arena: opt.arena });
   } finally {
     ws.close();
     proc.kill();

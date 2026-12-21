@@ -14,6 +14,7 @@
 // Enter the Simulator with real clicks. Lobby and gameplay commands use the test bridge.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { selectSharedArena, checkSharedArena } from './arena-e2e.mjs';
 import { acceptWelcome, assertNoWelcome, browserClick } from './welcome-e2e.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -66,7 +67,7 @@ function diag(s) {
   return parts.join(' ');
 }
 
-export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live = false }) {
+export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live = false, arena }) {
   // Live Trial (--live): no turns, a host-owned bot, one mid-match socket drop, natural end.
   const full = live || process.argv.includes('--full');
   const overallSecs = Number(process.env.E2E_TIMEOUT_S ?? (full ? 600 : 240));
@@ -195,9 +196,9 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     });
     const code = val(hs, 'badge.lobby.room_code');
     const badge = val(hs, 'badge.lobby.transport');
-    if (!/^[0-9A-Z]{6}$/.test(code ?? '')) throw new Error(`host: room code ${code}`);
+    if (!/^[0-9A-Z]{6}$/.test(code ?? '')) throw new Error('host: invalid room code');
     if (!/Fly Relay/.test(badge ?? '')) throw new Error(`host: transport badge ${badge}`);
-    log(`host created room ${code} (${badge})`);
+    log(`host created a room (${badge})`);
 
     // For Neon: the lobby with bots and an LLM Harness Slot showing its (masked) claim token.
     for (let i = 0; i < 3; i++) {
@@ -205,7 +206,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
       await until(host, `seat ${i + 1}`, 10, (s) => !!s.nodes[`btn.lobby.team.${i + 1}`]);
     }
     hs = await until(host, 'the claim token', 10, (s) => !!s.nodes['readout.lobby.llm_token.3']);
-    if (!/^[0-9a-f]{32}$/.test(val(hs, 'readout.lobby.llm_token.3') ?? '')) throw new Error(`token ${val(hs, 'readout.lobby.llm_token.3')}`);
+    if (!/^[0-9a-f]{32}$/.test(val(hs, 'readout.lobby.llm_token.3') ?? '')) throw new Error('Invalid harness slot claim');
     await sleep(500);
     await host.shot('00-relay-lobby-llm-token');
     for (const i of [3, 2, 1]) {
@@ -222,10 +223,10 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     let gs = await until(guest, 'the joined lobby', 20, (s) => {
       if (s.active_screen === 'screen.lobby_room') return true;
       const err = Object.keys(s.nodes ?? {}).find((k) => k.startsWith('err.join.'));
-      if (err) throw new Error(`guest: join room ${code} failed (${diag(s)})`);
+      if (err) throw new Error(`guest: join failed (${diag(s)})`);
       return false;
     });
-    if (val(gs, 'badge.lobby.room_code') !== code) throw new Error(`guest: room code ${val(gs, 'badge.lobby.room_code')}`);
+    if (val(gs, 'badge.lobby.room_code') !== code) throw new Error('guest: joined an unexpected room');
     if (gs.nodes['btn.lobby.start_match']) throw new Error('guest sees the start button');
     log(`guest joined (${val(gs, 'badge.lobby.transport')})`);
     // Verify seat token persisted in localStorage (never log the token itself).
@@ -243,6 +244,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     if (storedOk !== 'ok') throw new Error(`guest: localStorage seat token check failed: ${storedOk}`);
     log('guest: relay seat token persisted in localStorage (artificers.seat.v1)');
 
+    if (arena) await selectSharedArena({host, guest, until, arena});
     if (live) {
       await host.act({ Select: { id: 'select.lobby.play_style', option: 'Live Trial' } });
       await until(guest, 'synced play style', 10, (s) => val(s, 'select.lobby.play_style') === 'Live Trial');
@@ -259,6 +261,10 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     await host.click('btn.lobby.start_match');
     await until(host, 'the match', 20, (s) => s.active_screen === 'screen.match_hud');
     await until(guest, 'the match', 20, (s) => s.active_screen === 'screen.match_hud');
+    if (arena) {
+      await checkSharedArena({host, guest, arena});
+      log('both peers previewed and started on '+arena);
+    }
     log('match started on both pages');
 
     // Play:

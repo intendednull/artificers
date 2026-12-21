@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { checkSharedArena, selectSharedArena } from './arena-e2e.mjs';
+import { peerResult } from './p2p-e2e.mjs';
 import { checkPassCasts, readyAndStart, tapTouch } from './walk-input.mjs';
 
 test('a tap queues release before a slow input acknowledgement or frame sync', async () => {
@@ -79,4 +81,45 @@ test('Pass ignores prior casts and a fast bot reply but catches a player cast', 
   checkPassCasts(before, { cast_seq: 2, recent_casts: [player, bot] });
   assert.throws(() => checkPassCasts(before, { cast_seq: 3, recent_casts: [player, bot] }), /released a spell/);
   assert.throws(() => checkPassCasts(before, { cast_seq: 3, recent_casts: [bot] }), /Missing cast history/);
+});
+
+
+test('both peers acknowledge the host preview and use the same document', async () => {
+  const arena='Helix Laboratory';
+  const actions=[];
+  const match={level_title:arena,level_hash:'aa'};
+  const host={
+    ui:async (method,id)=>{
+      assert.equal(method,'options');
+      assert.equal(id,'select.lobby.map');
+      return [{label:arena}];
+    },
+    act:async action=>actions.push(action),
+    game:async ()=>match,
+  };
+  const guest={game:async ()=>({...match})};
+  let checked=0;
+  const until=async (peer,what,secs,ready)=>{
+    const nodes={
+      'select.lobby.map':{value:arena,enabled:peer===host},
+      'panel.lobby.arena':{value:arena},
+    };
+    assert(!ready({nodes:{...nodes,'badge.lobby.map_syncing':{}}}));
+    assert(!ready({nodes:{...nodes,'panel.lobby.arena':{value:'Cinder Rail'}}}));
+    assert(ready({nodes}));
+    checked++;
+    return {nodes};
+  };
+  await selectSharedArena({host,guest,arena,until});
+  assert.equal(checked,2);
+  assert.deepEqual(actions,[{Select:{id:'select.lobby.map',option:arena}}]);
+  await checkSharedArena({host,guest,arena});
+  guest.game=async ()=>({...match,level_hash:'bb'});
+  await assert.rejects(checkSharedArena({host,guest,arena}), /different terrain/);
+});
+
+test('network summaries use the trail of the active play style',()=>{
+  const result={live:true,live_hashes:91,live_hash:'10920:ab',hashes:0,hash:null};
+  assert.equal(peerResult(result),'91 live checkpoints, last 10920:ab');
+  assert.equal(peerResult({live:false,hashes:8,hash:'ab'}),'8 turns, hash ab');
 });

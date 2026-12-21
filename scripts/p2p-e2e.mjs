@@ -19,6 +19,7 @@
 //   - Verifies the guest transitions to `screen.title` with `toast.lobby.host_left` quickly.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { selectSharedArena, checkSharedArena } from './arena-e2e.mjs';
 import { acceptWelcome, assertNoWelcome } from './welcome-e2e.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -37,7 +38,14 @@ function diag(s) {
   return parts.join(' ');
 }
 
-export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live = false }) {
+// Live Trial publishes a checkpoint every 120 ticks. Its turn trail is empty.
+export function peerResult(state) {
+  return state.live
+    ? state.live_hashes+' live checkpoints, last '+state.live_hash
+    : state.hashes+' turns, hash '+state.hash;
+}
+
+export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live = false, arena }) {
   const overallSecs = Number(process.env.P2P_E2E_TIMEOUT_S ?? process.env.E2E_TIMEOUT_S ?? 480);
   const peerGraceMs = Number(process.env.E2E_PEER_GRACE_MS ?? 20_000);
   const t0 = Date.now();
@@ -87,18 +95,23 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
       type: (id, text) => p.act({ Type: { id, text } }),
       snap: () => p.ui('snapshot'),
       view: () => p.ui('view'),
-      synced: async () => {
-        const f0 = (await p.view()).frame;
+      synced: async (frames = 2) => {
+        const initial = await p.view();
+        if (frames === 0 && initial.synced) return initial;
+        const f0 = initial.frame;
         const w0 = Date.now();
         while (Date.now() - w0 < 5000) {
           const v = await p.view();
-          if (v.synced && v.frame >= f0 + 2) return v;
+          if (v.synced && v.frame >= f0 + frames) return v;
           await sleep(16);
         }
         return p.view();
       },
       clickReal: async (id) => {
-        await p.synced();
+        // Use the latest settled bounds. Waiting for multiple extra frames
+        // at each mouse edge can leave the guest waiting minutes for the
+        // host to receive its handshake on a software renderer.
+        await p.synced(0);
         const s = await p.snap();
         const n = s.nodes[id];
         if (!n) throw new Error(`${name}: ${id} is not visible (${diag(s)})`);
@@ -107,11 +120,12 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
         const x = n.bounds.x + n.bounds.w / 2;
         const y = n.bounds.y + n.bounds.h / 2;
         await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }, sessionId);
-        await p.synced();
         await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 }, sessionId);
-        await p.synced();
+        await p.synced(1);
         await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 }, sessionId);
-        await p.synced();
+        // The next operation on every signaling button explicitly waits
+        // for its result (including clipboard and lobby acknowledgements).
+        if (!id.startsWith('btn.p2p.')) await p.synced();
       },
       ctrlV: async () => {
         await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', code: 'ControlLeft', key: 'Control', windowsVirtualKeyCode: 17, modifiers: 2 }, sessionId);
@@ -232,7 +246,7 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
   }
   const realInviteClip = await host.eval('navigator.clipboard.readText()');
   if (!realInviteClip || !realInviteClip.includes('#p2p=arp1-invite-')) {
-    throw new Error(`host: navigator.clipboard missing invite link: ${JSON.stringify(realInviteClip)}`);
+    throw new Error('host: navigator.clipboard missing invite link');
   }
   log(`host: invite link copied to real browser clipboard (${realInviteClip.length} chars)`);
   await host.shot('01-p2p-host-modal');
@@ -251,6 +265,7 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
   await guest.ctrlV();
   gs = await until(guest, 'invite pasted via Ctrl+V', 10, (s) => /#p2p=arp1-invite-/.test(val(s, 'input.p2p.invite_code') ?? ''));
   log(`guest: invite pasted via real Ctrl+V (${val(gs, 'input.p2p.invite_code').length} chars)`);
+  const exchangeStart = Date.now();
   await guest.clickReal('btn.p2p.generate_answer');
   gs = await until(guest, 'answer code', 15, (s) => /^arp1-answer-/.test(val(s, 'readout.p2p.answer_code') ?? ''));
   if (val(gs, 'badge.p2p.handshake_state') !== 'Waiting for Host...') {
@@ -263,7 +278,7 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
   }
   const realAnswerClip = await guest.eval('navigator.clipboard.readText()');
   if (!realAnswerClip || !realAnswerClip.startsWith('arp1-answer-')) {
-    throw new Error(`guest: navigator.clipboard missing answer code: ${JSON.stringify(realAnswerClip)}`);
+    throw new Error('guest: navigator.clipboard missing answer code');
   }
   log(`guest: answer code copied to real browser clipboard (${realAnswerClip.length} chars)`);
   await guest.shot('02-p2p-join-modal');
@@ -277,7 +292,19 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
   });
   log(`host: answer pasted via Paste button (${val(hs, 'input.p2p.answer_code').length} chars)`);
   await host.clickReal('btn.p2p.accept_answer');
-  gs = await until(guest, 'guest in P2P lobby', 20, (s) => s.active_screen === 'screen.lobby_room' && s.open_modals.length === 0);
+  log('Signal exchange completed in '+(Date.now()-exchangeStart)+' ms');
+  try {
+    gs = await until(guest, 'guest in P2P lobby', 20, (s) => s.active_screen === 'screen.lobby_room' && s.open_modals.length === 0);
+  } catch (err) {
+    const state=await host.snap();
+    const errors=Object.keys(state.nodes).filter(k=>k.startsWith('err.'));
+    log('host join state '+JSON.stringify({
+      screen:state.active_screen, modals:state.open_modals, errors,
+      accepting:state.nodes['btn.p2p.accept_answer']?.enabled===false,
+      joined:!!state.nodes['btn.lobby.team.1'],
+    }));
+    throw err;
+  }
   // P2-1: modal.p2p_host must auto-close once the guest joins, without manually clicking Close.
   hs = await until(host, 'host lobby auto-closed modal with 2 seats', 20, (s) => s.open_modals.length === 0 && !!s.nodes['btn.lobby.team.1']);
   log(`connected over WebRTC in ${Date.now() - tHandshake} ms`);
@@ -300,6 +327,7 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
   if (gs.nodes['btn.lobby.start_match']) throw new Error('guest sees start button');
   log(`badges verified: host="${val(hs, 'badge.lobby.transport')}", guest="${val(gs, 'badge.lobby.transport')}"`);
 
+  if (arena) await selectSharedArena({host, guest, until, arena});
   // Ready up (exercise lobby config sync over P2P too) and start. Match Rules is collapsed by
   // default (U2), so both sides open it to reach and read the timer selects.
   await host.click('btn.lobby.toggle_rules');
@@ -326,10 +354,15 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
   await host.click('btn.lobby.start_match');
   await until(host, 'host match', 20, (s) => s.active_screen === 'screen.match_hud');
   await until(guest, 'guest match', 20, (s) => s.active_screen === 'screen.match_hud');
+  if (arena) {
+    await checkSharedArena({host, guest, arena});
+    log('both peers previewed and started on '+arena);
+  }
   log('match started on both pages');
 
   // Play real-Sim match to natural end.
   let shotMid = false;
+  let syncStart = null;
   const over = new Set();
   let firstOverAt = null;
   while (over.size < 2) {
@@ -362,9 +395,21 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
         );
       }
       if (!shotMid && p === host && (live ? st.tick >= 600 : st.turn >= 2)) {
-        shotMid = true;
         const ht = val(s, 'hud.net.transport') ?? '';
+        if (st.transport !== 'P2p') throw new Error('host left the P2P transport');
+        // The HUD temporarily says Syncing while the host drains a live
+        // backlog. Require the P2P badge to return before taking the shot.
+        if (live && ht === 'Syncing...') {
+          if (syncStart === null) {
+            syncStart = Date.now();
+            log('host is syncing at tick '+st.tick+', waiting for the transport badge');
+          }
+          if (Date.now() - syncStart > peerGraceMs) throw new Error('P2P host remained behind');
+          continue;
+        }
         if (!/P2P/.test(ht)) throw new Error(`host: HUD transport ${JSON.stringify(ht)}`);
+        shotMid = true;
+        if (syncStart !== null) log('P2P badge recovered at tick '+st.tick);
         await host.shot('05-p2p-match-host');
         await guest.shot('06-p2p-match-guest');
       }
@@ -372,6 +417,7 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
     await sleep(50);
   }
 
+  if (syncStart !== null && !shotMid) throw new Error('Match ended before P2P badge recovered');
   const [hEnd, gEnd] = [await host.game('state'), await guest.game('state')];
   const sum = (s) =>
     JSON.stringify({ outcome: s.outcome, hash: s.hash, hashes: s.hashes, live_hash: s.live_hash, live_hashes: s.live_hashes, lives: s.lives, tick: s.tick, transport: s.transport });
@@ -491,7 +537,7 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
   const errors = consoleErrors.filter((e) => !/WebSocket|websocket/.test(e));
   console.log(
     `p2p-e2e: ${matchOk && fastClose && errors.length === 0 ? 'PASS' : 'FAIL'}: ` +
-      `match identical (${hEnd.hashes} turns, hash ${hEnd.hash}), ` +
+      `match identical (${peerResult(hEnd)}), ` +
       `HostLeft toast in ${dtClose} ms, console errors ${errors.length}`,
   );
   for (const e of errors.slice(0, 10)) console.log(`  ${e}`);
