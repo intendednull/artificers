@@ -1,10 +1,9 @@
 //! Share codes and the byte-level helpers UGC codecs use (`artificer-spec.md` §4 & §12,
 //! `items-spec.md` §1).
 //!
-//! Spellbooks have one canonical byte form: `[SPELLBOOK_FORMAT] ++ postcard(Spellbook)`, shared by
-//! share codes (`arb2.<lowercase hex>`), profile items, and share bundles. Decoders are bounded:
-//! input length, byte length, format byte, and postcard trailing bytes are all checked, so no
-//! input can allocate without limit or panic.
+//! Unpainted books use arb2 with automatic titles and arb4 with custom spell titles.
+//! Codes, profile items and bundles use the same canonical bytes. Readers check input
+//! size and version before decoding and reject trailing bytes.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -158,8 +157,7 @@ fn decode_format_body(format: u8, body: &[u8]) -> Option<Spellbook> {
     }
 }
 
-/// Encodes a spellbook as a `arb2.<lowercase hex>` share code. The book is not validated here;
-/// export validates first.
+/// Encode an unpainted book with the matching arb2 or arb4 prefix. Validate before export.
 pub fn spellbook_code(book: &Spellbook) -> String {
     let bytes = spellbook_bytes(book);
     const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -177,7 +175,7 @@ pub fn spellbook_code(book: &Spellbook) -> String {
     s
 }
 
-/// Decodes a `arb2.<hex>` spellbook share code (whitespace ignored, hex and prefix
+/// Decode an arb2 or unpainted arb4 spellbook share code (whitespace ignored, hex and prefix
 /// case-insensitive) into a playable workshop book. Unsupported legacy
 /// recipes and `bsb<digits>.` codes return [`SpellbookCodeError::OldFormat`].
 pub fn decode_spellbook_code(code: &str, tables: &Tables) -> Result<Spellbook, SpellbookCodeError> {

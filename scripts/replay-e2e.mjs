@@ -59,8 +59,20 @@ export async function replayRoundTrip({ send, ui, synced, runStep, checkLayout, 
     await synced();
     assert(!(await ui('snapshot')).open_modals.includes('modal.welcome'),
       'Switching to a temporary replay service asked for a name again');
-    await click('station.hub.simulator');
-    await click('btn.title.quick_duel');
+    // Follow a custom title all the way into the written file. Keep the
+    // authored starter path on touch as a second independent case.
+    const titleToFind = mobile ? 'Ember Dart' : 'Highwater';
+    if (mobile) {
+      await click('station.hub.simulator');
+      await click('btn.title.quick_duel');
+    } else {
+      await click('station.hub.crafting');
+      await click('tab.craft.custom.0');
+      await click('tab.craft.spell.0');
+      await runStep({do:'type',id:'input.craft.book_name',text:''});
+      await runStep({do:'type',id:'input.craft.spell_name',text:titleToFind});
+      await click('btn.craft.duel');
+    }
     await wait(s => s.active_screen === 'screen.lobby_room', 'Local duel did not open');
     await click('btn.lobby.toggle_ready');
     await click('btn.lobby.start_match');
@@ -82,7 +94,7 @@ export async function replayRoundTrip({ send, ui, synced, runStep, checkLayout, 
     }
     const post = await wait(s => !!s.nodes['btn.post.watch_replay'], 'No completed match to export');
     const log = post.nodes['panel.post.cast_log'].value;
-    assert(log.includes('Ember Dart'), 'The local cast was not recorded');
+    assert(log.includes(titleToFind), 'The local cast lost its title');
     const modal = await click('btn.post.export_replay');
     assert(modal.nodes['readout.share.code']?.label.includes('names'), 'Export omitted the player-data notice');
     await click('btn.share.replay_file');
@@ -95,6 +107,7 @@ export async function replayRoundTrip({ send, ui, synced, runStep, checkLayout, 
     const path = join(dir, saved);
     const bytes = await readFile(path);
     assert(bytes.subarray(0,4).toString('ascii') === 'ARRP', 'Replay file lacks the ARRP header');
+    assert(bytes.readUInt16LE(4)===2, 'Expected the named replay format');
     await click('btn.share.close');
     await click('btn.post.main_menu');
     await openReplays();
@@ -118,6 +131,8 @@ export async function replayRoundTrip({ send, ui, synced, runStep, checkLayout, 
     assert(status(result).includes('Verified'), 'A completed duel did not verify all turn hashes');
     const ended = await click('btn.replay.toggle_log');
     assert(ended.nodes['panel.replay.cast_log']?.value === log, 'Scorecard and replay disagree on casts');
+    const builds = await click('btn.replay.builds');
+    assert(builds.nodes['panel.replay.cast_log']?.value.includes(titleToFind), 'The build viewer lost the title');
     await click('btn.replay.exit');
     await openReplays();
     if (fixtureDir) {

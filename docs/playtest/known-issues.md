@@ -11,6 +11,7 @@ an issue. Recheck with another scripted seat or agent. File a missing reproducti
 the owning track rather than requiring a player to reproduce it.
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **Blank title on Save + Duel.** A saved book could have a valid Codex title while the duel tried to use the blank draft. The room now receives the saved copy. `save_and_duel_equips_the_validated_title_even_after_clearing_the_book_name` verifies the title and the equipped book. The desktop `--replay` walk starts with an empty book title and a custom spell name.
 - **Workshop header.** On an 800 × 360 viewport with 44-pixel side insets, the new spell title field initially put Save 11 pixels into the right inset. Check both name fields, the Idle dot and Save using `--runes names --mobile --size 800x360 --safe-area 0,44,16,44`. Every button keeps a 44-pixel touch target.
 - **Timed clicks in practice.** Sending a second hover and waiting multiple frames on a busy software renderer could miss the 450 ms pairing window. `--trial-casts` sends the second press and release without a redundant hover. The exact interval has a separate controlled-clock test.
 - **Reaction map.** On short landscape screens the selected contact could fall below the viewport. `--element-map` checks the selected cell with hit testing and exercises the direct recipe links and keyboard navigation.

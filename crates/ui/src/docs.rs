@@ -1319,8 +1319,7 @@ fn parse_visuals_prefs_json(raw: &str) -> Option<ParsedVisualsPrefs> {
 // ---------------------------------------------------------------------------------------------
 // Share codes
 
-/// 5+2 spellbook share code prefix (`artificer-spec.md` §4 & §12). Payload starts with version
-/// byte `2` followed by `proto::encode(book)`.
+/// Unpainted books with automatic labels keep their original four-field layout.
 pub const BOOK_CODE: &str = "arb2";
 /// Pre-5+2 (4-wand) spellbook code prefix, rejected with a dedicated `err.import.old_spellbook`.
 pub const OLD_BOOK_CODE: &str = "bsb1";

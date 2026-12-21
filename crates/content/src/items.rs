@@ -1,14 +1,14 @@
-//! Crafted jewelry & armor items: Format 3 spellbook documents, [`ItemLooks`],
+//! Crafted jewelry, armor and spellbook documents (formats 2 to 4), [`ItemLooks`],
 //! cosmetic match looks blobs, and the 12 curated `16×16` item templates
 //! (`docs/handoff/items-spec.md` §0–§4).
 //!
 //! Pure, deterministic, integer-only, I/O-free, panic-free on any untrusted input.
 //!
-//! - **Spellbook Format 2** (`artificer-spec.md` §4): `[2] ++ postcard(sim::Spellbook)`,
+//! - **Spellbook Format 2** (`artificer-spec.md` §4) wraps the unnamed, four-field book,
 //!   share code `arb2.<lowercase hex>`. Used automatically by [`encode_spellbook_doc`] whenever
-//!   `looks` is `None` or all seven slots hold their default unpainted template, so unpainted
+//!   all labels are automatic and all seven slots use unpainted default templates. These
 //!   books stay small and byte-for-byte identical to Format 2.
-//! - **Spellbook Format 3** (`items-spec.md` §2): `[3] ++ postcard(SpellbookDoc)`,
+//! - **Spellbook Format 3** (`items-spec.md` §2) adds optional paint to the unnamed layout,
 //!   share code `arb3.<lowercase hex>`, capped at [`SPELLBOOK_DOC_MAX`] (`4 KiB`).
 //! - **Spellbook Format 4** (`arb4`): a named spellbook and optional artwork. Empty
 //!   names use the automatic display label and are never filled during migration.
@@ -428,22 +428,22 @@ impl SpellbookDoc {
         true
     }
 
-    /// Canonical bytes (`Format 2` when unpainted/default, else `Format 3`, `<= 4 KiB`).
+    /// Canonical bytes (up to 4 KiB). Custom spell titles always select Format 4.
     pub fn to_bytes(&self) -> Result<Vec<u8>, ItemCodecError> {
         encode_spellbook_doc(self)
     }
 
-    /// Strict decode from Format 2 or Format 3 bytes, validating both `book` and `looks`.
+    /// Strict decode from Format 2, 3 or 4 bytes, validating both `book` and `looks`.
     pub fn from_bytes(bytes: &[u8], tables: &Tables) -> Result<Self, ItemCodecError> {
         decode_spellbook_doc(bytes, tables)
     }
 
-    /// Canonical share code (`arb2.<hex>` when Format 2, `arb3.<hex>` when Format 3).
+    /// Canonical share code with the matching arb2, arb3 or arb4 prefix.
     pub fn to_share_code(&self) -> Result<String, ItemCodecError> {
         encode_spellbook_doc_code(self)
     }
 
-    /// Strict decode from an `arb2.` or `arb3.` share code (refuses legacy `bs*`).
+    /// Strict decode from an arb2, arb3 or arb4 share code (refuses legacy `bs*`).
     pub fn from_share_code(code: &str, tables: &Tables) -> Result<Self, ItemCodecError> {
         decode_spellbook_doc_code(code, tables)
     }
@@ -496,7 +496,7 @@ pub struct SpellbookImportReport {
 
 // ------------------------------------------------------------------------------------ validation
 
-/// Returns `true` when `name` is `1..=BOOK_NAME_MAX` Unicode scalar values with no control chars.
+/// Check the shared display text rules and the scalar limit for a book title.
 pub fn book_name_ok(name: &str) -> bool {
     Spellbook::display_name_ok(name)
 }

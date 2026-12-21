@@ -1167,7 +1167,7 @@ impl UiModel {
             Ok(art) => self.anvil.apply_imported(art),
             Err(ItemArtCodeError::OldCode) => Err(ItemArtCodeError::OldCode),
             Err(_) => {
-                // Also accept Format 3 spellbook codes (`arb3.`) by importing the matching slot's look.
+                // Painted books (arb3 and arb4) can supply the matching slot’s look.
                 let report = decode_spellbook_doc_code_lenient(text, &self.cat.tables)
                     .map_err(|_| ItemArtCodeError::Malformed)?;
                 let looks = report.doc.looks.ok_or(ItemArtCodeError::Malformed)?;

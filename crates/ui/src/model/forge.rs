@@ -828,7 +828,6 @@ impl UiModel {
                 }
                 "btn.craft.import" => self.open_import(DocKind::Spellbook),
                 "btn.craft.duel" if self.return_to == Screen::Title && self.room.is_none() => {
-                    let chosen = self.active_book();
                     let hub_selection = self.forge.on_entry;
                     let mut effects = self.forge_save_back();
                     // A failed save selects its incomplete slot and stays in
@@ -836,7 +835,9 @@ impl UiModel {
                     if self.screen == Screen::Title && self.modals.is_empty() {
                         // The duel lobby equips the chosen book, but ordinary
                         // rooms keep the Hub loadout that was equipped before.
-                        self.forge.duel_book = Some(chosen);
+                        // Saving may repair a blank title. Send the validated
+                        // saved book to the room, including all custom spell names.
+                        self.forge.duel_book = Some(self.active_book());
                         (self.forge.sel, self.forge.last_custom, self.forge.spell) = hub_selection;
                         effects.extend(self.local_duel(super::Pending::CraftDuel));
                     }
@@ -2734,6 +2735,21 @@ mod tests {
         m.update(UiAction::Click(ids::BTN_DISCARD_CONFIRM.id()));
         m.open_forge(Screen::Match { sandbox: true });
         assert!(!m.view().nodes.contains_key(&duel));
+    }
+
+    #[test]
+    fn save_and_duel_equips_the_validated_title_even_after_clearing_the_book_name() {
+        let mut m = workshop();
+        m.forge_rename("  ".to_owned());
+        m.update(UiAction::Type {
+            id: ids::INPUT_CRAFT_SPELL_NAME.id(),
+            text: "Slipstream".into(),
+        });
+        m.update(UiAction::Click(ids::BTN_CRAFT_DUEL.id()));
+        let book = m.forge.duel_book.as_ref().expect("duel requested");
+        assert_eq!(book.name, "Codex 1");
+        assert_eq!(book.spell_names[0], "Slipstream");
+        assert_eq!(book, &m.custom_books()[0]);
     }
 
     #[test]

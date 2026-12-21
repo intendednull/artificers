@@ -1737,7 +1737,7 @@ impl UiModel {
                     DocKind::Spellbook => self.forge_import(&text).map_err(|e| match e {
                         docs::BookCodeError::OldFormat => (
                             ids::ERR_IMPORT_OLD_SPELLBOOK,
-                            "This code is from an older 4-spell format — rebuild it in Spellcraft (arb2)",
+                            "This code uses an older 4-spell format. Rebuild the spells in Spellcraft.",
                         ),
                         docs::BookCodeError::Invalid => (
                             ids::ERR_IMPORT_INVALID_SPELLBOOK,
