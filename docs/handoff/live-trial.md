@@ -273,10 +273,11 @@ progress beyond 0:00.
 
 A connection can drive one human and five bots. Sending one message for each seat at
 60 Hz competed with casts, pings and picks. Live Trial now sends the latest sample on
-a button change or action. Every action carries its aim. Changes to aim alone go out
-at most every 100 ms. The client refreshes an unchanged hold after 166 ms, leaving
-five ticks of margin before the room stops repeating held buttons and aim. An unplaced
-bot waits the same interval before it requests another spot. A player's pick goes
+a button change or action. Every action carries its aim. The player's own seat also sends
+its latest buttons and aim every 50 ms, changed or not (see
+[Held controls under packet loss](#held-controls-under-packet-loss)). A bot seat refreshes
+an unchanged hold after 166 ms and a changed aim after 100 ms. An unplaced
+bot waits 166 ms before it requests another spot. A player's pick goes
 out before replaying any missed frames, even when the current frame spans no whole
 tick. Reconnect and changes in seat ownership clear the remembered controls.
 
@@ -289,10 +290,52 @@ stall can still delay an action past the deadline.
 
 On rustc 1.97.1, the zero-tick placement test failed 12 of 12 trials at `2ff30f1e`
 under the original room limit. With the same limit and the new sender, it passed
-20 of 20. The one-minute, six-seat input test used 3,281 input messages, plus
-60 pings and 30 hash reports. It checks the token balance at each frame.
+20 of 20. The one-minute, six-seat input test checks each seat's own allowance at each frame.
 The two-peer test runs the actual room and checks that neither connection was
 rate limited, the bots acted and the live checkpoints agreed.
+
+### Held controls under packet loss
+
+The room repeats a seat's last buttons for 15 ticks (250 ms), then goes neutral. TCP resends a
+lost message only once a later one is acknowledged, so on a sparse stream the stall is the send
+interval plus one round trip. With the old 166 ms refresh one lost message outlasted the hold:
+a held walk or hover stopped for about 100 ms at 40 ms RTT and 170 ms at 100 ms RTT, two to
+nine times per minute of holding. A lost release kept the player walking as long.
+
+The player's seat now refreshes every 50 ms, about 20 small messages a second against its
+120/s allowance. The relay's hold, the wire format and bots' own refreshes are unchanged.
+60 fps, one hour of holding and 2,181 releases per row, old → new:
+
+| RTT | Loss | Lapses per minute held | Lapse p50 / p95, ticks | Release late p50 / p99, ms |
+| :--- | :--- | :---: | :---: | :---: |
+| 40 ms | 0 | 0 → 0 | none | 3 / 38 → 10 / 44 |
+| 40 ms | 0.75 % | 2.29 → 0 | 6 / 8 → none | 3 / 67 → 11 / 76 |
+| 40 ms | 1 % | 3.39 → 0 | 6 / 8 → none | 3 / 93 → 11 / 84 |
+| 40 ms | 2.5 % | 8.31 → 0 | 6 / 8 → none | 4 / 195 → 12 / 101 |
+| 100 ms | 0 | 0 → 0 | none | 2 / 37 → 10 / 44 |
+| 100 ms | 0.75 % | 2.59 → 0.05 | 10 / 12 → 4 / 4 | 3 / 123 → 11 / 132 |
+| 100 ms | 1 % | 3.07 → 0.10 | 10 / 12 → 2 / 2 | 3 / 147 → 11 / 140 |
+| 100 ms | 2.5 % | 8.54 → 0.43 | 10 / 12 → 2 / 6 | 4 / 195 → 13 / 166 |
+
+"Release late" is how long the room kept walking after the release could first have arrived.
+
+- **Cost.** A release lands about 8 ms later at the median, because it sometimes queues one tick
+  behind a refresh. At 100 ms RTT and 2.5 % loss, releases over 100 ms late rose from 5.7 % to
+  7.7 % while the worst ones shrank.
+- **Slow frames.** 147 ms frames with the browser's between-frame timer match 60 fps. Without that
+  timer (the native build) the old refresh landed on every second frame, 294 ms apart, so a hold
+  lapsed 166 times a minute with no loss at all. That is now 0. With 0.75–2.5 % loss such a client
+  still lapses 3–10 times a minute for 4–8 ticks, since it can only send once a frame.
+- **Why not a longer relay hold.** In a separate model of the same path, 30 ticks with the 166 ms
+  refresh also stopped nearly all lapses, but at 1 % loss it raised the p99 late release from 138 to
+  200 ms (40 ms RTT) and from 151 to 257 ms (100 ms RTT). A dropped connection would also walk on for
+  500 ms instead of 250.
+
+Tests and measurements: `live_trial_held_walk_survives_a_lost_refresh_and_a_lost_release` (the whole
+client, one scripted loss at a time; it fails with the 166 ms refresh), and, with `--run-ignored only
+--no-capture`, `netem_held_matrix` (the table; `HELD_SECS`, `NETEM_JOBS`) and `netem_held_client_check`
+(the whole client at 2.5 % loss, which agrees with it). Not measured: P2P data channels, browsers' own
+network stacks, and bots' holds.
 
 ### Five seconds offline on Sunken Orchard
 
@@ -328,8 +371,8 @@ Two repeatable measurements, both headless:
 - **Modelled network, in process.** `cargo nextest run -p client -E 'test(netem_matrix) | test(netem_bracket)'
   --run-ignored only --no-capture` (inside `nix develop`; `NETEM_SECS` sets the session length). The real
   `RoomCore`, `net::Session`, `Lockstep` and client live driver run over emulated links on a virtual clock:
-  RTT/2 each way, ±5 ms jitter, and loss as TCP by retransmission timeout, TCP with fast recovery, or an
-  unreliable channel with redundancy, optionally in Gilbert-Elliott bursts. Every seat sends an id-tagged probe
+  RTT/2 each way, ±5 ms jitter, and loss as TCP by retransmission timeout, TCP with fast recovery, a TCP sender
+  modelled segment by segment (`Recovery::Tcp`, for sparse input), or an unreliable channel with redundancy, optionally in Gilbert-Elliott bursts. Every seat sends an id-tagged probe
   action every 333 ms and times its echo in its own log (the confirmed input delay); it also reports bundle
   inter-arrival gaps and the client buffer depth.
 - **Real kernel TCP.** `scripts/netem-live.sh --rtt 40 --loss 0.75 --seats 2 --secs 100` runs one relay and

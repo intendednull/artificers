@@ -8224,6 +8224,82 @@ mod tests {
         held: [Vec<net::TransportEvent>; 2],
         /// Redundant recovery: losses deeper than the redundancy covers (counted, still delivered).
         beyond_redundancy: u32,
+        /// [`Recovery::Tcp`]: the unread segments of each direction.
+        tcp: [TcpDir; 2],
+        /// [`Recovery::Tcp`]: lose the first transmission of the next `LiveInput`.
+        drop_next_input: bool,
+        /// Every bundle the room sent on this link: (sent at, each seat's inputs).
+        bundles_sent: Vec<(u64, Vec<proto::Frames>)>,
+        /// `LiveInput` messages the client sent on this link.
+        inputs_sent: u64,
+    }
+
+    /// One message in flight on a [`Recovery::Tcp`] link.
+    struct TcpSeg {
+        ev: net::TransportEvent,
+        /// Order of its latest transmission among all of this direction's.
+        tx: u64,
+        lost: bool,
+        arrives: u64,
+        rto_ms: u64,
+        rto_at: u64,
+    }
+
+    #[derive(Default)]
+    struct TcpDir {
+        segs: VecDeque<TcpSeg>,
+        next_tx: u64,
+        /// (back at the sender, transmission) of delivered transmissions not yet acknowledged.
+        acks: Vec<(u64, u64)>,
+        /// The latest transmission the sender knows arrived.
+        acked_tx: Option<u64>,
+    }
+
+    impl NetemPipe {
+        fn roll(&mut self) -> u64 {
+            self.rng ^= self.rng << 13;
+            self.rng ^= self.rng >> 7;
+            self.rng ^= self.rng << 17;
+            self.rng
+        }
+
+        /// Transmits (or retransmits) `seg` now.
+        fn tcp_transmit(&mut self, l: &NetemLink, dir: usize, seg: &mut TcpSeg, force_loss: bool) {
+            let now = l.clock.get();
+            let jitter = self.roll() % (2 * l.jitter_ms + 1);
+            seg.lost = self.roll() % 1_000_000 < l.loss_ppm.get() || force_loss;
+            seg.arrives = (now + l.one_way_ms + jitter).saturating_sub(l.jitter_ms);
+            seg.rto_at = now + seg.rto_ms;
+            let d = &mut self.tcp[dir];
+            seg.tx = d.next_tx;
+            d.next_tx += 1;
+            if !seg.lost {
+                d.acks.push((seg.arrives + l.one_way_ms, seg.tx));
+            }
+        }
+
+        /// The senders' loss recovery up to now: a lost segment is sent again once a later
+        /// transmission is acknowledged (RACK), or at its retransmission timeout.
+        fn tcp_recover(&mut self, l: &NetemLink) {
+            let now = l.clock.get();
+            for dir in 0..2 {
+                let d = &mut self.tcp[dir];
+                let newest = d.acks.iter().filter(|a| a.0 <= now).map(|a| a.1).max();
+                d.acks.retain(|a| a.0 > now);
+                d.acked_tx = d.acked_tx.max(newest);
+                let acked = d.acked_tx;
+                let mut segs = std::mem::take(&mut d.segs);
+                for seg in segs.iter_mut().filter(|s| s.lost) {
+                    if acked.is_some_and(|a| a > seg.tx) {
+                        self.tcp_transmit(l, dir, seg, false);
+                    } else if now >= seg.rto_at {
+                        seg.rto_ms *= 2;
+                        self.tcp_transmit(l, dir, seg, false);
+                    }
+                }
+                self.tcp[dir].segs = segs;
+            }
+        }
     }
 
     /// How a lost frame is recovered.
@@ -8231,6 +8307,13 @@ mod tests {
     enum Recovery {
         /// TCP by retransmission timeout: the frame and everything after it wait `rto_ms`.
         Rto,
+        /// A TCP sender, segment by segment, for a sparse stream: a lost message (or a lost
+        /// retransmission) goes out again one round trip after the *next* message is sent, or
+        /// at a doubling timeout of RTT + 200 ms, and everything behind it waits. So the stall
+        /// depends on how often the sender sends, as on the kernel
+        /// (`docs/handoff/live-netcode-options.md` §10). Acknowledgements are never lost, and
+        /// tail-loss probes and the congestion window are not modelled.
+        Tcp,
         /// TCP fast recovery (RACK/TLP): the stall is max(1.25 RTT + 33 ms, 60 ms), in order.
         Fast,
         /// An unreliable channel with redundancy: a lost input batch rides the next one (each
@@ -8243,7 +8326,8 @@ mod tests {
         clock: Rc<std::cell::Cell<u64>>,
         one_way_ms: u64,
         jitter_ms: u64,
-        loss_ppm: u64,
+        /// Set once play begins: the lobby is not measured.
+        loss_ppm: std::cell::Cell<u64>,
         rto_ms: u64,
         rtt_ms: u64,
         recovery: Recovery,
@@ -8289,43 +8373,57 @@ mod tests {
             let now = l.clock.get();
             let mut p = self.pipe.borrow_mut();
             let dir = self.end; // client end sends on 0, room end on 1
-            let mut next = || {
-                p.rng ^= p.rng << 13;
-                p.rng ^= p.rng >> 7;
-                p.rng ^= p.rng << 17;
-                p.rng
+            // Redundancy only covers the input stream (up) and logged bundles (down).
+            let carried = if dir == 0 {
+                let input = matches!(
+                    proto::decode_client(bytes),
+                    Ok(proto::ClientMsg::LiveInput { .. })
+                );
+                p.inputs_sent += u64::from(input);
+                input
+            } else if let Ok(proto::ServerMsg::Log {
+                entry: proto::LogEntry::Bundle { inputs, .. },
+                ..
+            }) = proto::decode_server(bytes)
+            {
+                p.bundles_sent.push((now, inputs));
+                true
+            } else {
+                false
             };
+            if l.recovery == Recovery::Tcp {
+                p.tcp_recover(l);
+                let rto_ms = l.rtt_ms + 200;
+                let mut seg = TcpSeg {
+                    ev: net::TransportEvent::Message(bytes.to_vec()),
+                    tx: 0,
+                    lost: false,
+                    arrives: 0,
+                    rto_ms,
+                    rto_at: 0,
+                };
+                let drop = dir == 0 && carried && std::mem::take(&mut p.drop_next_input);
+                p.tcp_transmit(l, dir, &mut seg, drop);
+                p.tcp[dir].segs.push_back(seg);
+                return Ok(());
+            }
             let jitter = if l.jitter_ms > 0 {
-                next() % (2 * l.jitter_ms + 1)
+                p.roll() % (2 * l.jitter_ms + 1)
             } else {
                 0
             };
-            let roll = next() % 1_000_000;
-            let leave_burst = next() % 1_000_000;
-            // Redundancy only covers the input stream (up) and logged bundles (down).
-            let carried = if dir == 0 {
-                matches!(
-                    proto::decode_client(bytes),
-                    Ok(proto::ClientMsg::LiveInput { .. })
-                )
-            } else {
-                matches!(
-                    proto::decode_server(bytes),
-                    Ok(proto::ServerMsg::Log {
-                        entry: proto::LogEntry::Bundle { .. },
-                        ..
-                    })
-                )
-            };
+            let roll = p.roll() % 1_000_000;
+            let leave_burst = p.roll() % 1_000_000;
             let lossy = l.recovery != Recovery::Redundant || carried;
             let lost = lossy
                 && match l.burst {
-                    None => l.loss_ppm > 0 && roll < l.loss_ppm,
+                    None => roll < l.loss_ppm.get(),
                     Some(len) => {
                         // Enter a burst so the long-run loss rate is `loss_ppm`; leave it after
                         // `len` frames on average.
                         let leave = 1_000_000 / u64::from(len.max(1));
-                        let enter = l.loss_ppm * leave / (1_000_000 - l.loss_ppm).max(1);
+                        let loss = l.loss_ppm.get();
+                        let enter = loss * leave / (1_000_000 - loss).max(1);
                         if p.bursting[dir] {
                             if leave_burst < leave {
                                 p.bursting[dir] = false;
@@ -8339,6 +8437,7 @@ mod tests {
             let mut at = (now + l.one_way_ms + jitter).saturating_sub(l.jitter_ms);
             let ev = net::TransportEvent::Message(bytes.to_vec());
             match l.recovery {
+                Recovery::Tcp => unreachable!("returned above"),
                 Recovery::Redundant => {
                     if lost {
                         p.held[dir].push(ev);
@@ -8375,6 +8474,15 @@ mod tests {
             let now = self.link.clock.get();
             let mut p = self.pipe.borrow_mut();
             let dir = 1 - self.end;
+            if self.link.recovery == Recovery::Tcp {
+                p.tcp_recover(&self.link);
+                // In order: nothing is read past a segment still missing.
+                let ready = |s: &TcpSeg| !s.lost && s.arrives <= now;
+                if p.queues[dir].is_empty() && p.tcp[dir].segs.front().is_some_and(ready) {
+                    let seg = p.tcp[dir].segs.pop_front()?;
+                    p.queues[dir].push_back((now, seg.ev));
+                }
+            }
             if p.queues[dir].front().is_some_and(|(at, _)| *at <= now) {
                 let (_, ev) = p.queues[dir].pop_front()?;
                 if self.end == 0
@@ -8432,21 +8540,35 @@ mod tests {
         )
     }
 
-    fn netem_session_with(
+    /// A Live Trial just started over emulated links, one human peer per seat.
+    struct NetemRoom {
+        link: Rc<NetemLink>,
+        room: RoomHost<NetemEnd>,
+        peers: Vec<Net>,
+        pipes: Vec<Rc<RefCell<NetemPipe>>>,
+        /// Wall clock at `t == 0`, ms.
+        base: u64,
+        /// The virtual clock, ms.
+        t: u64,
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn netem_room(
         seats: usize,
         rtt_ms: u64,
         loss_ppm: u64,
         jitter_ms: u64,
-        secs: u64,
         recovery: Recovery,
         burst: Option<u32>,
-    ) -> Vec<NetemSeat> {
+        seed: u64,
+        hp: Option<u16>,
+    ) -> NetemRoom {
         let clock = Rc::new(std::cell::Cell::new(0u64));
         let link = Rc::new(NetemLink {
             clock: Rc::clone(&clock),
             one_way_ms: rtt_ms / 2,
             jitter_ms,
-            loss_ppm,
+            loss_ppm: std::cell::Cell::new(0),
             rto_ms: (2 * rtt_ms).max(200),
             rtt_ms,
             recovery,
@@ -8459,7 +8581,7 @@ mod tests {
         let mut peers = Vec::new();
         let mut pipes = Vec::new();
         for i in 0..seats {
-            let (client, server, pipe) = NetemEnd::pair(Rc::clone(&link), 0x9E37_79B9 + i as u64);
+            let (client, server, pipe) = NetemEnd::pair(Rc::clone(&link), seed + i as u64);
             assert!(room.accept(server).is_some());
             peers.push(Net::new(
                 Link::Remote,
@@ -8493,6 +8615,9 @@ mod tests {
         peers[0].session.set_level(blob).unwrap();
         let mut cfg = peers[0].session.lobby().unwrap().config.clone();
         cfg.mode = MatchMode::Live;
+        if let Some(hp) = hp {
+            cfg.hp = hp;
+        }
         peers[0].session.lobby_op(LobbyOp::SetConfig(cfg)).unwrap();
         settle(&mut room, &mut peers, 1_000, &mut t);
         for p in peers.iter_mut() {
@@ -8510,6 +8635,44 @@ mod tests {
         for pipe in &pipes {
             pipe.borrow_mut().bundle_arrivals.clear();
         }
+        link.loss_ppm.set(loss_ppm);
+        NetemRoom {
+            link,
+            room,
+            peers,
+            pipes,
+            base,
+            t,
+        }
+    }
+
+    fn netem_session_with(
+        seats: usize,
+        rtt_ms: u64,
+        loss_ppm: u64,
+        jitter_ms: u64,
+        secs: u64,
+        recovery: Recovery,
+        burst: Option<u32>,
+    ) -> Vec<NetemSeat> {
+        let NetemRoom {
+            link,
+            mut room,
+            mut peers,
+            pipes,
+            base,
+            mut t,
+        } = netem_room(
+            seats,
+            rtt_ms,
+            loss_ppm,
+            jitter_ms,
+            recovery,
+            burst,
+            0x9E37_79B9,
+            None,
+        );
+        let clock = Rc::clone(&link.clock);
         let mut humans: Vec<HumanFrame> = (0..seats).map(|_| HumanFrame::default()).collect();
         let mut out: Vec<NetemSeat> = (0..seats)
             .map(|_| NetemSeat {
@@ -8660,6 +8823,374 @@ mod tests {
                     netem_report(&label, &r, secs);
                 }
             }
+        }
+    }
+
+    // Held controls under loss (`docs/handoff/live-trial.md` "Held controls under packet loss").
+    // Seat 0 holds a direction for the whole run. Seat 1 taps it: 0.4-1.5 s down, 0.4-1 s up.
+    // The room's own log says when each walk stopped.
+
+    /// How a seat's controls reach the link.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum HeldDriver {
+        /// The seat's real `SentControls`, link and room, without simulating the match: hours
+        /// of play in seconds.
+        Sender,
+        /// The whole client: `Net::step` on each frame and `Net::early_live` between them.
+        Client,
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    struct HeldCase {
+        rtt_ms: u64,
+        loss_ppm: u64,
+        frame_ms: u64,
+        /// Edges and a 17 ms timer send between frames, as in a browser.
+        early: bool,
+        secs: u64,
+        seed: u64,
+        driver: HeldDriver,
+        /// Lose the first copy of one refresh in each second of the hold, and of each release.
+        scripted_loss: bool,
+    }
+
+    #[derive(Default)]
+    struct HeldResult {
+        /// Lengths of the neutral stretches inside the continuous hold, ticks.
+        lapses: Vec<u64>,
+        /// Per release: how long the room kept walking after the release could first have
+        /// arrived, ms.
+        late_ms: Vec<u64>,
+        hold_secs: u64,
+        /// Input messages a second from the holding seat.
+        hold_rate: f64,
+    }
+
+    fn held_run(c: HeldCase) -> HeldResult {
+        const HELD: u8 = sim::buttons::LEFT;
+        let NetemRoom {
+            link,
+            mut room,
+            mut peers,
+            pipes,
+            base,
+            mut t,
+        } = netem_room(
+            2,
+            c.rtt_ms,
+            c.loss_ppm,
+            5,
+            Recovery::Tcp,
+            None,
+            c.seed,
+            Some(5_000),
+        );
+        let seats: Vec<SeatId> = peers
+            .iter()
+            .map(|p| p.local_human_seat().unwrap())
+            .collect();
+        let mut raw: Vec<NetemEnd> = pipes
+            .iter()
+            .map(|p| NetemEnd {
+                pipe: Rc::clone(p),
+                link: Rc::clone(&link),
+                end: 0,
+            })
+            .collect();
+        for p in &pipes {
+            let mut p = p.borrow_mut();
+            p.bundles_sent.clear();
+            p.inputs_sent = 0;
+        }
+        let mut sent = [live::SentControls::default(); 2];
+        let mut humans = [HumanFrame::default(), HumanFrame::default()];
+        let mut edges: Vec<(u64, bool)> = Vec::new();
+        let mut rng = c.seed.wrapping_mul(0x2545_F491_4F6C_DD1D) | 1;
+        let start = t;
+        let end = t + c.secs * 1_000;
+        let (mut next_edge, mut next_frame, mut last_frame) = (t + 1_000, t + 1, t);
+        humans[0].buttons = HELD;
+        while t < end {
+            t += 1;
+            link.clock.set(t);
+            room.pump(base + t);
+            let edge = t >= next_edge;
+            if edge {
+                let down = humans[1].buttons == 0;
+                humans[1].buttons = if down { HELD } else { 0 };
+                edges.push((t, down));
+                rng ^= rng << 13;
+                rng ^= rng >> 7;
+                rng ^= rng << 17;
+                next_edge = t + 400 + rng % if down { 1_100 } else { 600 };
+                if c.scripted_loss && !down {
+                    pipes[1].borrow_mut().drop_next_input = true;
+                }
+            }
+            if c.scripted_loss && (t - start).is_multiple_of(1_000) {
+                pipes[0].borrow_mut().drop_next_input = true;
+            }
+            let frame = t >= next_frame;
+            for i in 0..2 {
+                let between = c.early && ((edge && i == 1) || t.is_multiple_of(17));
+                match c.driver {
+                    HeldDriver::Sender => {
+                        let input = TickInput {
+                            buttons: humans[i].buttons,
+                            ..TickInput::default()
+                        };
+                        if (between || frame) && sent[i].update(t, &input, false) {
+                            let msg = proto::ClientMsg::LiveInput {
+                                seat: seats[i],
+                                frames: proto::Frames::encode(&[input]),
+                            };
+                            net::Transport::send(&mut raw[i], &proto::encode(&msg)).unwrap();
+                        }
+                        if t.is_multiple_of(33) {
+                            peers[i].pump();
+                        }
+                    }
+                    HeldDriver::Client => {
+                        if between {
+                            peers[i].early_live(
+                                Some((t - last_frame) as u32),
+                                live::EarlyInput {
+                                    buttons: humans[i].buttons,
+                                    ..Default::default()
+                                },
+                            );
+                        }
+                        if frame {
+                            peers[i].step((t - last_frame) as u32, &mut humans[i]);
+                            peers[i].records.clear();
+                        }
+                    }
+                }
+            }
+            if frame {
+                last_frame = t;
+                next_frame = t + c.frame_ms;
+            }
+        }
+        let walked = |i: usize| -> Vec<(u64, bool)> {
+            let p = pipes[i].borrow();
+            p.bundles_sent
+                .iter()
+                .flat_map(|(at, inputs)| {
+                    inputs[usize::from(seats[i].0)]
+                        .decode()
+                        .map(|x| (*at, x.buttons & HELD != 0))
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        };
+        let mut r = HeldResult {
+            hold_secs: c.secs - 1,
+            hold_rate: pipes[0].borrow().inputs_sent as f64 / c.secs as f64,
+            ..Default::default()
+        };
+        let mut gap = 0;
+        for (_, on) in walked(0).into_iter().filter(|x| x.0 > start + 1_000) {
+            if on && gap > 0 {
+                r.lapses.push(gap);
+            }
+            gap = if on { 0 } else { gap + 1 };
+        }
+        let taps = walked(1);
+        for w in edges.windows(2).filter(|w| !w[0].1) {
+            let (from, to) = (w[0].0, w[1].0 + c.rtt_ms / 2 - 5);
+            let a = taps.partition_point(|x| x.0 < from);
+            let b = taps.partition_point(|x| x.0 < to);
+            let last = taps[a..b]
+                .iter()
+                .rev()
+                .find(|x| x.1)
+                .map_or(0, |x| x.0 + 17);
+            r.late_ms.push(last.saturating_sub(from + c.rtt_ms / 2));
+        }
+        r
+    }
+
+    fn held_report(c: &HeldCase, r: &HeldResult) {
+        eprintln!(
+            "HELD {:?} rtt {} loss {:.2}% frame {} ms{}: lapses/min {:.2} ticks p50 {} p95 {} max {}, \
+             release late p50 {} p95 {} p99 {} max {} ms, >100 ms {:.2}% of {}, {:.1} msg/s",
+            c.driver,
+            c.rtt_ms,
+            c.loss_ppm as f64 / 10_000.0,
+            c.frame_ms,
+            if c.early { " + timer" } else { "" },
+            r.lapses.len() as f64 * 60.0 / r.hold_secs as f64,
+            pct(&r.lapses, 0.5),
+            pct(&r.lapses, 0.95),
+            pct(&r.lapses, 1.0),
+            pct(&r.late_ms, 0.5),
+            pct(&r.late_ms, 0.95),
+            pct(&r.late_ms, 0.99),
+            pct(&r.late_ms, 1.0),
+            r.late_ms.iter().filter(|&&x| x > 100).count() as f64 * 100.0
+                / r.late_ms.len().max(1) as f64,
+            r.late_ms.len(),
+            r.hold_rate,
+        );
+    }
+
+    /// Runs `cases` on up to `NETEM_JOBS` (default 3) threads, `seeds` seeds each, and prints
+    /// one pooled line per case, in order.
+    fn held_table(cases: &[HeldCase], seeds: u64) {
+        let jobs = std::env::var("NETEM_JOBS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(3usize);
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let done = std::sync::Mutex::new(std::collections::BTreeMap::new());
+        std::thread::scope(|s| {
+            for _ in 0..jobs {
+                s.spawn(|| {
+                    loop {
+                        let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(&c) = cases.get(n) else { break };
+                        let mut pooled = HeldResult::default();
+                        for k in 0..seeds {
+                            let seed = c.seed + 1_000 * k;
+                            let r = held_run(HeldCase { seed, ..c });
+                            pooled.lapses.extend(r.lapses);
+                            pooled.late_ms.extend(r.late_ms);
+                            pooled.hold_secs += r.hold_secs;
+                            pooled.hold_rate += r.hold_rate / seeds as f64;
+                        }
+                        done.lock().unwrap().insert(n, pooled);
+                    }
+                });
+            }
+        });
+        for (n, r) in done.into_inner().unwrap() {
+            held_report(&cases[n], &r);
+        }
+    }
+
+    /// How often a held walk lapses and how late a release lands, against loss, RTT and frame
+    /// rate: 4 seeds of `HELD_SECS` (default 900) each per row, on the sender rig.
+    #[test]
+    #[ignore = "measurement: run by hand with --run-ignored only --no-capture"]
+    fn netem_held_matrix() {
+        let secs = std::env::var("HELD_SECS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(900);
+        let mut cases = Vec::new();
+        for (frame_ms, early) in [(17, true), (147, true), (147, false)] {
+            for rtt_ms in [40, 100] {
+                for loss_ppm in [0, 7_500, 10_000, 25_000] {
+                    cases.push(HeldCase {
+                        rtt_ms,
+                        loss_ppm,
+                        frame_ms,
+                        early,
+                        secs,
+                        seed: 0x9E37_79B9,
+                        driver: HeldDriver::Sender,
+                        scripted_loss: false,
+                    });
+                }
+            }
+        }
+        held_table(&cases, 4);
+    }
+
+    /// The same on the whole client, to check the sender rig: fewer rows, less time.
+    #[test]
+    #[ignore = "measurement: run by hand with --run-ignored only --no-capture"]
+    fn netem_held_client_check() {
+        let mut cases = Vec::new();
+        for (frame_ms, early) in [(17, true), (147, true)] {
+            for rtt_ms in [40, 100] {
+                cases.push(HeldCase {
+                    rtt_ms,
+                    loss_ppm: 25_000,
+                    frame_ms,
+                    early,
+                    secs: 120,
+                    seed: 0x9E37_79B9,
+                    driver: HeldDriver::Client,
+                    scripted_loss: false,
+                });
+            }
+        }
+        held_table(&cases, 3);
+    }
+
+    /// The link model stalls a sparse stream as the kernel does (measured with `tc netem` on
+    /// Linux 6.18): a lost message waits for the next one's acknowledgement, so its extra delay
+    /// is the send interval plus one round trip; the message behind it waits with it.
+    #[test]
+    fn netem_tcp_stall_is_the_send_interval_plus_a_round_trip() {
+        for (every, rtt, extra) in [(166u64, 40u64, 206u64), (50, 40, 90), (100, 100, 200)] {
+            let link = Rc::new(NetemLink {
+                clock: Rc::new(std::cell::Cell::new(0)),
+                one_way_ms: rtt / 2,
+                jitter_ms: 0,
+                loss_ppm: std::cell::Cell::new(0),
+                rto_ms: 0,
+                rtt_ms: rtt,
+                recovery: Recovery::Tcp,
+                burst: None,
+            });
+            let (mut up, mut down, pipe) = NetemEnd::pair(Rc::clone(&link), 1);
+            let input = proto::encode(&proto::ClientMsg::LiveInput {
+                seat: SeatId(0),
+                frames: proto::Frames::encode(&[TickInput::default()]),
+            });
+            let mut got = Vec::new();
+            for t in 0..every * 6 {
+                link.clock.set(t);
+                if t.is_multiple_of(every) {
+                    pipe.borrow_mut().drop_next_input = t == every * 2;
+                    net::Transport::send(&mut up, &input).unwrap();
+                }
+                while let Some(ev) = net::Transport::poll(&mut down) {
+                    if matches!(ev, net::TransportEvent::Message(_)) {
+                        let sent = got.len() as u64 * every;
+                        got.push(t - sent - rtt / 2);
+                    }
+                }
+            }
+            assert_eq!(got[..2], [0, 0], "{every} ms apart, {rtt} ms RTT: {got:?}");
+            assert_eq!(got[2], extra, "{every} ms apart, {rtt} ms RTT: {got:?}");
+            assert_eq!(got[3], extra - every, "the next message waits behind it");
+        }
+    }
+
+    /// One lost message never interrupts a held walk, and a lost release stops the walk
+    /// within a few ticks of a clean one, on the whole client at 60 and 7 frames a second. The client's
+    /// refresh keeps the TCP stall itself short (`SentControls`).
+    #[test]
+    fn live_trial_held_walk_survives_a_lost_refresh_and_a_lost_release() {
+        for (rtt_ms, frame_ms) in [(40, 17), (100, 17), (40, 147), (100, 147)] {
+            let c = HeldCase {
+                rtt_ms,
+                loss_ppm: 0,
+                frame_ms,
+                early: true,
+                secs: 12,
+                seed: 7,
+                driver: HeldDriver::Client,
+                scripted_loss: true,
+            };
+            let r = held_run(c);
+            held_report(&c, &r);
+            assert!(r.late_ms.len() >= 5, "releases: {}", r.late_ms.len());
+            assert!(
+                r.lapses.is_empty(),
+                "RTT {rtt_ms} ms, {frame_ms} ms frames: the held walk stopped for {:?} ticks",
+                r.lapses
+            );
+            // The stall (refresh + timer step + RTT) plus a bundle interval and jitter.
+            let worst = pct(&r.late_ms, 1.0);
+            assert!(
+                worst <= 50 + 17 + rtt_ms + 50,
+                "RTT {rtt_ms} ms, {frame_ms} ms frames: a lost release ran on {worst} ms"
+            );
         }
     }
 }
