@@ -42,6 +42,8 @@ impl DevProxy {
             let Ok((client, _)) = listener.accept().await else {
                 continue;
             };
+            // Like Fly's proxy, forward small WebSocket frames at once (no Nagle delay).
+            let _ = client.set_nodelay(true);
             let me = Arc::clone(&self);
             tokio::spawn(async move {
                 let _ = me.handle(client).await;
@@ -68,6 +70,7 @@ impl DevProxy {
                 let idx = (i + offset) % self.backends.len();
                 let (_, addr) = &self.backends[idx];
                 if let Ok(s) = TcpStream::connect(addr).await {
+                    let _ = s.set_nodelay(true);
                     i = idx;
                     connected = Some(s);
                     break;

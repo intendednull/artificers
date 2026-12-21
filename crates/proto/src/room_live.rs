@@ -60,16 +60,51 @@ const COMPLETED_SNAPSHOT_KEEP_MS: u64 = 10_000;
 /// Maximum spellbook name bytes accepted in `EnterSeat` and lobby `SetSpellbook`.
 const MAX_ENTER_BOOK_NAME_BYTES: usize = 64;
 
+/// Bundles over which a seat's smallest queue length is watched before a standing backlog is
+/// drained (0.5 s at 60 Hz in two-tick bundles).
+const DRAIN_WINDOW_BUNDLES: u8 = 15;
+/// A queue deeper than this right after a delivery (four bundles, 133 ms) holds a post-stall
+/// burst, not jitter: it is cut back to [`BURST_KEEP_TICKS`] at once.
+const BURST_DRAIN_TICKS: usize = 8;
+/// What a post-stall burst is cut back to (two bundles).
+const BURST_KEEP_TICKS: usize = 4;
+
 /// Per-seat input queue in Live / Open-Session mode (`live-and-wego-spec.md` §2.1).
+///
+/// The sequencer takes one tick per tick, the same rate a client samples. A delivery stall used
+/// to leave every later input waiting behind the late ones for the rest of the match
+/// (`docs/handoff/live-netcode-options.md` §1). Now the queue drains a *standing* backlog: when
+/// the smallest length it had at any pull of a [`DRAIN_WINDOW_BUNDLES`] window still held more
+/// than one bundle, that excess never helped absorb jitter and is pure delay, so that many stale
+/// ticks are dropped at once. A tick is droppable only if it carries no action and its buttons
+/// equal a neighbour's, so every action (with its own aim) and every button press and release
+/// still plays, in order. Draining is room logic: every peer applies the logged result.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(crate) struct SeatInputQueue {
     queue: VecDeque<TickInput>,
     last_held: TickInput,
     missing_streak: u32,
+    /// Smallest queue length seen at a pull in the current window. Not handed off: a new
+    /// relay simply starts a fresh window.
+    #[serde(skip)]
+    low_water: Option<u16>,
+    #[serde(skip)]
+    window: u8,
 }
 
 impl SeatInputQueue {
     pub(crate) fn push(&mut self, frames: &Frames) {
+        self.push_frames(frames);
+        // A burst this deep only arrives after a delivery stall (TCP retransmission, a hidden
+        // tab): its oldest movement is already late, so drop the stale part now rather than
+        // play it behind the stall for the next window.
+        if self.queue.len() > BURST_DRAIN_TICKS {
+            let excess = self.queue.len() - BURST_KEEP_TICKS;
+            self.drop_stale(u16::try_from(excess).unwrap_or(u16::MAX));
+        }
+    }
+
+    fn push_frames(&mut self, frames: &Frames) {
         for inp in frames.decode() {
             self.queue.push_back(inp);
             while self.queue.len() > MAX_SEAT_QUEUE_TICKS {
@@ -87,6 +122,7 @@ impl SeatInputQueue {
         if !active {
             return Frames::encode(&[TickInput::default(); BUNDLE_TICKS as usize]);
         }
+        self.drain_standing_backlog();
         let mut ticks = [TickInput::default(); BUNDLE_TICKS as usize];
         for slot in &mut ticks {
             if let Some(inp) = self.queue.pop_front() {
@@ -113,6 +149,48 @@ impl SeatInputQueue {
         self.queue.clear();
         self.last_held = TickInput::default();
         self.missing_streak = 0;
+        self.low_water = None;
+        self.window = 0;
+    }
+
+    /// Tracks the window's low-water mark and, at its end, drops the standing excess
+    /// (see [`SeatInputQueue`]).
+    fn drain_standing_backlog(&mut self) {
+        let len = u16::try_from(self.queue.len()).unwrap_or(u16::MAX);
+        self.low_water = Some(self.low_water.map_or(len, |l| l.min(len)));
+        self.window += 1;
+        if self.window < DRAIN_WINDOW_BUNDLES {
+            return;
+        }
+        let standing = self
+            .low_water
+            .take()
+            .unwrap_or(0)
+            .saturating_sub(BUNDLE_TICKS as u16);
+        self.window = 0;
+        self.drop_stale(standing);
+    }
+
+    /// Drops up to `n` of the oldest ticks that carry no action and whose buttons equal a
+    /// neighbour's, so every action and every press and release still plays, in order.
+    fn drop_stale(&mut self, n: u16) {
+        let mut left = n;
+        let mut i = 0;
+        while left > 0 && i < self.queue.len() {
+            let t = self.queue[i];
+            let prev = if i == 0 {
+                self.last_held.buttons
+            } else {
+                self.queue[i - 1].buttons
+            };
+            let next = self.queue.get(i + 1).map(|n| n.buttons);
+            if t.act.is_none() && (t.buttons == prev || next == Some(t.buttons)) {
+                self.queue.remove(i);
+                left -= 1;
+            } else {
+                i += 1;
+            }
+        }
     }
 }
 
