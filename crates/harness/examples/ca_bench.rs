@@ -12,9 +12,11 @@
 //! wasmtime run target/wasm32-wasip1/release/examples/ca_bench.wasm [args]
 //! ```
 //!
+//! With `--features profile`, `PHASES=1` also prints each tick's phase times in µs.
+//!
 //! Cases: control liquid payload cloud blast brush volcano well payload* cloud* (default: all).
-//! With `--reps N` each case runs N times and the per-tick median across reps is reported
-//! alongside the run with the lowest p50.
+//! With `--reps N` each case runs N times (asserting identical hashes and trails) and the
+//! percentiles are taken over the per-tick median across reps.
 
 use harness::arena::{Scene, level_sized};
 use sim::{Act, MatchInit, MatchMode, Sim, Stroke, Tables, TickInput, WindPreset};
