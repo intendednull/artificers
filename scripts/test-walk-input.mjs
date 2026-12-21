@@ -2,7 +2,40 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { checkSharedArena, selectSharedArena } from './arena-e2e.mjs';
 import { peerResult } from './p2p-e2e.mjs';
+import { livePicker, respawnWindow, verifyRejoinPick } from './live-pick.mjs';
 import { approachAnvil, checkPassCasts, readyAndStart, tapTouch } from './walk-input.mjs';
+
+test('a relay rejoin must place the guest by choice inside the original knockout window', () => {
+  const opening = {tick:1068, respawn:{down:538, alive:false, sent:{count:2}}};
+  const window = respawnWindow(opening);
+  const state = (tick, placement, count=3) => ({tick, respawn:{placement, sent:{count}}});
+  const click = {at:1520};
+  const accepted = {tick:1540, fallback:false};
+  assert.deepEqual(window,{start:1068, end:1606, sent:2});
+  assert.equal(verifyRejoinPick(window,state(1320,{tick:802,fallback:true})),null);
+  assert.equal(verifyRejoinPick(window,state(1580,accepted),click),accepted);
+  assert.equal(verifyRejoinPick(window,state(1615,{tick:1606,fallback:false}),click).tick,1606);
+  assert.throws(()=>verifyRejoinPick(window,state(1606,{tick:1606,fallback:true}),click),/without a choice/);
+  assert.throws(()=>verifyRejoinPick(window,state(13632,{tick:13632,fallback:false}),{at:13594}),/without a choice/);
+  assert.throws(()=>verifyRejoinPick(window,state(1610,null)),/original window/);
+  assert.throws(()=>verifyRejoinPick(window,state(1580,accepted,2),click),/guest/);
+  assert.throws(()=>respawnWindow(state(1608,null)),/must be down/);
+});
+
+test('the picker distinguishes a last-tick click from a fallback even with the same quick HUD change', async () => {
+  for (const fallback of [true, false]) {
+    const driver = livePicker(() => {}, async () => {});
+    const guest = {name:'guest'};
+    const hud = value => ({nodes:{'hud.banner.turn':{value}}});
+    await driver.step(guest, hud('Choose respawn · 1s'), {tick:140,
+      respawn:{open:true, alive:false, down:2, sent:{count:0}, map:[100,60],
+        spots:[[50,30]],view:{center:[0,0],ppc:1,size:[100,60]}}});
+    await driver.step(guest, hud('Shielded'), {tick:152,
+      respawn:{open:false, alive:true, down:0, sent:{count:1}, placement:{tick:142,fallback}}});
+    assert.equal(driver.picks.length, Number(!fallback));
+    assert.equal(driver.failures.length, Number(fallback));
+  }
+});
 
 test('a tap queues release before a slow input acknowledgement or frame sync', async () => {
   const point = { id: 23, x: 100, y: 40 };

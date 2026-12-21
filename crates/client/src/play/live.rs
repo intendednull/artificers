@@ -271,7 +271,18 @@ impl Net {
         if let Some(id) = self.local_pick() {
             sim.respawn_spots(id, &mut spots);
         }
+        let placement = me.and_then(|w| {
+            self.session
+                .lockstep()?
+                .sim()
+                .last_placement
+                .get(usize::from(w.id.0))
+                .copied()
+                .flatten()
+        });
         serde_json::json!({
+            "down": me.and_then(|w|sim.live_life(w.id)).map(|life|life.down),
+            "placement": placement.map(|(tick,fallback)| serde_json::json!({"tick":tick, "fallback":fallback})),
             "open": self.local_pick().is_some(),
             "alive": me.is_some_and(|w| w.alive),
             "me": me.map(|w| [w.pos.x, w.pos.y]),

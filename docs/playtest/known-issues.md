@@ -7,6 +7,7 @@ file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units 
 QA5 baseline from 2026-12-12. Refreshed 2026-12-21 (`SIM_VERSION = 33`, `PROTO_VERSION = 7`, 36 workshop cards, 5 starter books incl. `Zephyr`).
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **Resuming while down.** The first relay walk treated the next observed pick as a successful rejoin even if the original timer had elapsed. Check the simulation’s placement event against the deadline at the drop. A fast HUD change alone cannot tell a click from a fallback.
 - **Archived delivery snapshots.** Warp or Carry on a legacy Meteor Orb could leave a flight in a state that restore correctly refused. Keep the movement flag on workshop emitters only. Try both mixed recipes with `lab1_all_modules_random_custom_spellbooks_roundtrip`.
 - **Power or Force comparison.** A close backstop used to stop both shots at the same position. Recheck that the target loses more health with Power and travels farther with Force. Confirm every example is reachable from the lesson title on phone and desktop.
 - **Five-rune spells.** The append tile used to push the first emitter off-screen while the arrows took up two more spaces. Check Ball → Warp → On Impact → Gas → Carry on a phone, add a sixth rune, then refund it. The first and last occupied tiles and the drop target should all be visible.

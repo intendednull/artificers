@@ -556,6 +556,9 @@ struct RoomSim {
     score: Scorecard,
     owners: Arc<[Option<usize>]>,
     casts: crate::replay::CastLogRecorder,
+    /// The last applied placement per Artificer for the local game bridge.
+    /// Record even hidden catch-up ticks, independently of presentation.
+    last_placement: Vec<Option<(u32, bool)>>,
     flags: RecordedTickFlags,
     /// A snapshot can share the current tick and no longer match the GPU.
     repaint: bool,
@@ -571,6 +574,7 @@ impl Clone for RoomSim {
             score: self.score.clone(),
             owners: self.owners.clone(),
             casts: self.casts.clone(),
+            last_placement: self.last_placement.clone(),
             flags: self.flags,
             repaint: true,
         }
@@ -612,6 +616,7 @@ impl RoomSim {
             world,
             score,
             owners: owners.into(),
+            last_placement: vec![None; count],
             // Human ownership can move during a room migration. Resolve names
             // and local players when producing the final report.
             casts: crate::replay::CastLogRecorder::new(Vec::new(), books, Vec::new()),
@@ -670,12 +675,24 @@ impl proto::LockstepSim for RoomSim {
         self.world.is_open_sandbox()
     }
     fn tick_multi(&mut self, inputs: &[TickInput], out: &mut Vec<SimEvent>) {
+        let first = out.len();
         self.world.tick_multi(inputs, out);
         // The open Lab keeps no score. A Live Trial keeps the same post-match card and cast
         // log as a turn-based match.
         self.flags = RecordedTickFlags::default();
         if out.is_empty() || !live::is_live_trial(&self.world) {
             return;
+        }
+        for e in &out[first..] {
+            if let SimEvent::Respawned {
+                artificer,
+                fallback,
+                ..
+            } = e
+                && let Some(slot) = self.last_placement.get_mut(usize::from(artificer.0))
+            {
+                *slot = Some((self.world.tick_count(), *fallback));
+            }
         }
         self.casts.observe(self.world.tables(), &self.world, out);
         // Nobody holds the turn: environmental damage is credited only through `last_by`.

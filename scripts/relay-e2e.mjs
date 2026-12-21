@@ -12,7 +12,7 @@
 //          must report the same outcome and the same last confirmed turn hash.
 //
 // Enter the Simulator with real clicks. Lobby and gameplay commands use the test bridge.
-import { knockOutSelf, livePicker } from './live-pick.mjs';
+import { knockOutSelf, livePicker, respawnWindow, verifyRejoinPick } from './live-pick.mjs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { selectSharedArena, checkSharedArena } from './arena-e2e.mjs';
@@ -298,6 +298,8 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     // dropped during its first knockout, so it rejoins and then picks inside the same window.
     const picker = livePicker(log, send);
     let droppedAt = null;
+    let rejoinWindow = null;
+    let rejoinPlacement = null;
     while (over.size < 2) {
       checkDeadline('match loop');
       for (const p of [host, guest]) {
@@ -323,17 +325,25 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
             `match finished for ${[...over].join(', ')} but ${p.name} did not reach post-match within ${(peerGraceMs / 1000).toFixed(0)}s (${diag(s)}, transport=${st.transport ?? '?'}, running=${st.running})`,
           );
         }
-        if (live && (p !== guest || !dropped || reconnected)) {
-          const rejoin = p === guest && droppedAt !== null && !picker.picks.some((k) => k.label === 'after rejoin');
+        const dropNow = p === guest && !dropped && (live ? st.tick >= 600 : st.turn >= 2);
+        if (live && !dropNow && (p !== guest || !dropped || reconnected)) {
+          const rejoin = p === guest && dropped && !rejoinPlacement;
           await picker.step(p, s, st, rejoin ? 'after rejoin' : '');
+          if (rejoin) {
+            const clicked = picker.picks.find(k => k.label === 'after rejoin' && k.page === guest.name);
+            rejoinPlacement = verifyRejoinPick(rejoinWindow, st, clicked);
+            if (rejoinPlacement)
+              log(`confirmed guest pick at tick ${rejoinPlacement.tick}, original fallback due at ${rejoinWindow.end}`);
+          }
         }
         // Live Trial: the guest knocks itself out (seconds, not minutes of waiting for the bot)
         // and loses its socket during the 2 s knockout beat, then must rejoin and pick.
-        if (live && p === guest && !dropped && st.tick >= 600) {
-          await knockOutSelf(guest, send, log);
-        }
-        if (p === guest && !dropped && (live ? st.tick >= 600 : st.turn >= 2)) {
-          if (live) droppedAt = (await guest.game('state')).tick;
+        if (dropNow) {
+          if (live) {
+            if (!st.respawn?.down) await knockOutSelf(guest, send, log);
+            rejoinWindow = respawnWindow(await guest.game('state'));
+            droppedAt = rejoinWindow.start;
+          }
           if (liveAway) await p.eval('window.__blockWs = true');
           const n = await p.eval('(() => { const s = window.__sockets.filter((w) => w.readyState === 1); s.forEach((w) => w.close()); return s.length; })()');
           dropped = true;
@@ -538,7 +548,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
       log(`picks: ${picker.picks.length} dropped in by click, ${picker.failures.length} placed by the fallback after a click; guest socket dropped at tick ${droppedAt}, rejoin pick ${JSON.stringify(rejoinPick ?? null)}`);
     }
     const same = live
-      ? !!rejoinPick && picker.failures.length === 0 &&
+      ? !!rejoinPlacement && !!rejoinPick && picker.failures.length === 0 &&
         hEnd.live && gEnd.live && JSON.stringify(hEnd.outcome) === JSON.stringify(gEnd.outcome) && !!hEnd.live_hash && hEnd.live_hash === gEnd.live_hash && hEnd.live_hashes === gEnd.live_hashes
       : JSON.stringify(hEnd.outcome) === JSON.stringify(gEnd.outcome) && hEnd.hash === gEnd.hash && hEnd.hashes === gEnd.hashes;
     // Intentional socket drops & WEBGL_lose_context emit browser-native WS / WebGL loss warnings.

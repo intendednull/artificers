@@ -1,11 +1,33 @@
 // Live Trial pick-anywhere respawn driver for the two-page e2e walks (lives-spec.md §2, §6).
 //
 // Each idle human page that is knocked out waits for its pick window, then clicks once with a
-// real mouse click on one of the sim's valid candidate spots (read from the game bridge, which
-// also reports the camera). The pick counts only if the page leaves the window within
-// PICK_TICKS of the click, long before the 8 s fallback would place it.
+// real mouse click on one of the sim's valid candidate spots. The bridge
+// reports the applied Respawned event, including whether it was a fallback.
 
-const PICK_TICKS = 90;
+// A later knockout or a timeout can also make the picker disappear.
+// Pin this window to the sim tick of its own fallback, even across a
+// reconnect that reconstructs the match from the log.
+export function respawnWindow(st) {
+  const remaining = st.respawn?.down;
+  if (!Number.isInteger(remaining) || remaining <= 0 || st.respawn.alive)
+    throw Error('The guest must be down at the socket drop');
+  return {start:st.tick, end:st.tick + remaining, sent:st.respawn.sent.count};
+}
+
+export function verifyRejoinPick(window, st, click) {
+  const p = st.respawn?.placement;
+  if (p && p.tick > window.start) {
+    if (p.tick > window.end || p.fallback !== false)
+      throw Error('The original respawn window ended without a choice at tick ' + window.end);
+    if (!click) return null; // the HUD can trail the simulation by a frame
+    if (click.at < window.start || click.at >= p.tick || st.respawn.sent.count <= window.sent)
+      throw Error('The placement did not follow the rejoined guest’s click');
+    return p;
+  }
+  if (st.tick >= window.end)
+    throw Error('The guest did not pick before the original window closed at tick ' + window.end);
+  return null;
+}
 
 /** Screen point (CSS px) of cell `(x, y)` under the bridge's camera `view`. */
 export function cellToScreen(view, map, [x, y]) {
@@ -16,7 +38,7 @@ export function cellToScreen(view, map, [x, y]) {
 }
 
 export function livePicker(log, send) {
-  const pending = new Map(); // page name -> { tick, label }
+  const pending = new Map(); // page name -> pick window and attempted click
   const picks = [];
   const failures = [];
   return {
@@ -35,18 +57,21 @@ export function livePicker(log, send) {
         await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y }, p.sid);
         await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', buttons: 1, clickCount: 1 }, p.sid);
         await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', buttons: 0, clickCount: 1 }, p.sid);
-        pending.set(p.name, { tick: st.tick, label });
+        pending.set(p.name, { window: respawnWindow(st), label });
         log(`${p.name}: clicked spot ${JSON.stringify(spot)} to drop in at tick ${st.tick} (${banner})${label ? ' ' + label : ''}`);
-      } else if (pend && !open && banner !== 'Knocked out') {
+      } else if (pend && !st.catching_up) {
+        const {start, end, sent} = pend.window;
+        const event = r?.placement;
+        if ((!event || event.tick <= start) && st.tick < end) return;
         pending.delete(p.name);
-        const after = st.tick - pend.tick;
-        const pick = { page: p.name, at: pend.tick, after, banner, label: pend.label };
-        if (after <= PICK_TICKS) {
+        const after = (event?.tick ?? st.tick) - start;
+        const pick = {page:p.name, at:start, after, banner, label:pend.label};
+        if (event && !event.fallback && event.tick > start && event.tick <= end && r.sent.count > sent) {
           picks.push(pick);
           log(`${p.name}: dropped in ${after} ticks after the click (${banner})`);
         } else {
           failures.push(pick);
-          log(`${p.name}: placed ${after} ticks after the click: the fallback, not the pick`);
+          log(`${p.name}: no confirmed choice between ticks ${start} and ${end}`);
         }
       }
     },
