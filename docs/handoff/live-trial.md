@@ -230,3 +230,31 @@ backoff still handles dropped connections with no browser event.
 - The post-match cast log stamps every Live cast 0:00, because it groups by turn.
 - The Live Trial builder owns automated Android Chrome and LTE/3G tests. The client lead owns
   hardware timing. Track both under [measurement owners](../playtest/coverage-map.md#measurement-owners).
+
+## Measuring Live input delay without a human (AGENTS rule 14)
+
+Two repeatable measurements, both headless:
+
+- **Modelled network, in process.** `cargo nextest run -p client -E 'test(netem_matrix) | test(netem_bracket)'
+  --run-ignored only --no-capture` (inside `nix develop`; `NETEM_SECS` sets the session length). The real
+  `RoomCore`, `net::Session`, `Lockstep` and client live driver run over emulated links on a virtual clock:
+  RTT/2 each way, ±5 ms jitter, and loss as TCP by retransmission timeout, TCP with fast recovery, or an
+  unreliable channel with redundancy, optionally in Gilbert-Elliott bursts. Every seat sends an id-tagged probe
+  action every 333 ms and times its echo in its own log (the confirmed input delay); it also reports bundle
+  inter-arrival gaps and the client buffer depth.
+- **Real kernel TCP.** `scripts/netem-live.sh --rtt 40 --loss 0.75 --seats 2 --secs 100` runs one relay and
+  `artificers-cli live-probe` (N probe seats over native WebSockets) inside an unprivileged user and network
+  namespace whose loopback has `tc netem` delay and loss, so Linux's own TCP recovery is exercised. It needs
+  the `sch_netem` kernel module loaded on the host (the script checks and says so). `RELAY_BIN=path` runs
+  another relay build for a before/after. One relay and no proxy: every loopback hop pays the delay, so the
+  dev proxy would double the RTT.
+
+- **Production from another region.** `scripts/live-probe-remote.sh iad 300` (or `fra`, any Fly region that still
+  takes new Machines) builds a static `artificers-cli`, runs `live-probe https://artificers.fly.dev` for 300 s on
+  one light Fly Machine in that region through `fly-dispatch compute run`, prints the summary and checks that no
+  host is left up. A run costs a light Machine for about 7 minutes. First runs (2026-12-21, build 07bf9607, 2
+  seats): from iad, echo p50 94 / p95 118 / p99 123 ms; from fra, 161 / 188 / 249 ms; bundles every 33 ms and no
+  gap over 100 ms from either.
+
+The dev proxy (`relay dev-proxy`) now sets `TCP_NODELAY` on both sides, as Fly's proxy does: without it, Nagle
+held each small WebSocket frame, and through the proxy at 40 ms RTT the probe echo was 178 ms instead of 97 ms.

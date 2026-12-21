@@ -18,6 +18,8 @@ pub mod arena;
 #[cfg(feature = "online")]
 pub mod join;
 pub mod live;
+#[cfg(feature = "online")]
+pub mod live_probe;
 pub mod matchcmd;
 pub mod matchdir;
 pub mod play;

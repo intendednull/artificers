@@ -127,8 +127,10 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
  * headless probe of the shipped maps put it down in 4–5 s (264–296 ticks). Returns once the
  * HUD shows the knockout.
  */
-export async function knockOutSelf(p, send, log, budgetMs = 30_000, others = []) {
-  await p.click('btn.hud.spell.6');
+export async function knockOutSelf(p, send, log, budgetMs = 60_000, others = []) {
+  // The Ultimate first; the heavy standard spells too, in turn, since one Ultimate at the feet is
+  // not lethal on every spawn and its cooldown is long (each slot that is cooling just refuses).
+  const slots = [6, 5, 4, 2];
   const t0 = Date.now();
   for (let clicks = 0; ; clicks++) {
     const st = await p.game('state');
@@ -154,10 +156,11 @@ export async function knockOutSelf(p, send, log, budgetMs = 30_000, others = [])
     if (Date.now() - t0 > budgetMs) {
       const w = (st.reports ?? []).length;
       throw new Error(`${p.name}: no self knockout within ${budgetMs} ms (${banner}; casts ${st.cast_seq}, ` +
-        `catching up ${st.catching_up}, respawn ${JSON.stringify({ ...st.respawn, spots: undefined })}, selected ${JSON.stringify(s.nodes['btn.hud.spell.6']?.selected)}, ${w})`);
+        `catching up ${st.catching_up}, respawn ${JSON.stringify({ ...st.respawn, spots: undefined })}, ${w})`);
     }
     const r = st.respawn;
     if (r?.alive && r.me && r.view) {
+      await p.click(`btn.hud.spell.${slots[clicks % slots.length]}`);
       const pt = cellToScreen(r.view, r.map, [r.me[0], r.me[1] + 6]);
       for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
         await send('Input.dispatchMouseEvent', { type, x: pt.x, y: pt.y, button: type === 'mouseMoved' ? 'none' : 'left',

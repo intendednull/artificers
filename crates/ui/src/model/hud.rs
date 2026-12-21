@@ -423,6 +423,10 @@ impl UiModel {
             if self.hud.facts.catching_up {
                 return "Catching up...".into();
             }
+            if l.syncing {
+                // A countdown replayed from a stale tick would be wrong; show none until caught up.
+                return "Syncing…".into();
+            }
             return match l.down_ticks {
                 // `lives-spec.md` §6: 2 s of knockout, then the pick window.
                 Some(t) if t > sim::RESPAWN_PICK_TICKS => "Knocked out".into(),
@@ -890,8 +894,9 @@ impl UiModel {
         {
             "∞".to_owned()
         } else if let Some(l) = f.live {
-            // Live Trial: the clock that matters is Sudden Death.
+            // Live Trial: the clock that matters is Sudden Death (hidden while syncing).
             match l.sudden_death_in {
+                _ if l.syncing => "—".to_owned(),
                 _ if l.sudden_death => "SD".to_owned(),
                 Some(t) => {
                     let s = t.div_ceil(sim::TICKS_PER_SECOND);
@@ -929,16 +934,24 @@ impl UiModel {
                 None => UiNode::new(Role::Hud, "Round").val(format!("Round {}", f.round)),
             },
         );
-        let net = if f.catching_up {
+        // Live Trial adds the local input delay, so playtesters can report what they had.
+        // One line a playtester can read out: transport RTT, input delay, stutters.
+        let input = f.live.map_or(String::new(), |l| {
+            let delay = l
+                .input_delay_ms
+                .map_or(String::new(), |ms| format!(" · input {ms}ms"));
+            format!("{delay} · stutters {}/10s", l.stutters_10s)
+        });
+        let net = if f.catching_up || f.live.is_some_and(|l| l.syncing) {
             "Syncing...".to_owned()
         } else {
             match h.net {
                 Some(TransportState::Relay { rtt_ms }) if rtt_ms == u16::MAX => {
                     "Relay —".to_owned()
                 }
-                Some(TransportState::Relay { rtt_ms }) => format!("Relay {rtt_ms}ms"),
+                Some(TransportState::Relay { rtt_ms }) => format!("Relay {rtt_ms}ms{input}"),
                 Some(TransportState::P2p { rtt_ms }) if rtt_ms == u16::MAX => "P2P —".to_owned(),
-                Some(TransportState::P2p { rtt_ms }) => format!("P2P {rtt_ms}ms"),
+                Some(TransportState::P2p { rtt_ms }) => format!("P2P {rtt_ms}ms{input}"),
                 Some(TransportState::Reconnecting) => "Syncing...".to_owned(),
                 Some(TransportState::Local) | None => "Local".to_owned(),
             }
@@ -1861,6 +1874,51 @@ mod tests {
                 "desktop keeps its dock"
             );
         }
+    }
+
+    /// A reconnected client replaying its missed log shows "Syncing…" instead of a stale
+    /// countdown or clock, then the real values; the network readout carries the input delay.
+    #[test]
+    fn syncing_hides_stale_countdowns_and_the_readout_shows_input_delay() {
+        let mut m = local_action_model();
+        m.hud.facts.live = Some(crate::HudLive {
+            lives: 3,
+            down_ticks: Some(400),
+            sudden_death_in: Some(3_000),
+            syncing: true,
+            ..Default::default()
+        });
+        m.hud.net = Some(crate::TransportState::Relay { rtt_ms: 52 });
+        let s = m.view();
+        assert_eq!(
+            s.nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref(),
+            Some("Syncing…")
+        );
+        assert_eq!(
+            s.nodes[&ids::HUD_TIMER_TURN.id()].value.as_deref(),
+            Some("—")
+        );
+        assert_eq!(
+            s.nodes[&ids::HUD_NET_TRANSPORT.id()].value.as_deref(),
+            Some("Syncing...")
+        );
+
+        let live = m.hud.facts.live.as_mut().unwrap();
+        live.syncing = false;
+        live.input_delay_ms = Some(85);
+        let s = m.view();
+        assert_eq!(
+            s.nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref(),
+            Some("Choose respawn · 7s")
+        );
+        assert_eq!(
+            s.nodes[&ids::HUD_TIMER_TURN.id()].value.as_deref(),
+            Some("0:50")
+        );
+        assert_eq!(
+            s.nodes[&ids::HUD_NET_TRANSPORT.id()].value.as_deref(),
+            Some("Relay 52ms · input 85ms · stutters 0/10s")
+        );
     }
 
     fn local_action_model() -> UiModel {

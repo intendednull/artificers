@@ -93,10 +93,10 @@ struct Host {
     last_start: u64,
 }
 
-struct Factory {
-    tables: Arc<Tables>,
+pub(crate) struct Factory {
+    pub(crate) tables: Arc<Tables>,
     /// The last build's init and logged `Start` (the session keeps neither).
-    init: Rc<RefCell<Option<(MatchInit, MatchStart)>>>,
+    pub(crate) init: Rc<RefCell<Option<(MatchInit, MatchStart)>>>,
 }
 
 impl MatchFactory<Sim> for Factory {
