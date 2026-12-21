@@ -15,6 +15,9 @@
 //! `--live` runs two seats in Live Trial (`MatchMode::Live`, the budgeted automaton) through
 //! `tick_multi`, as `enhancement_flood --live` does.
 //!
+//! `--predict` (implies `--live`) times one frame of own-movement prediction instead of the
+//! tick: `Sim::predict_walk` over 12 ticks of walking and hovering, once before every tick.
+//!
 //! With `--features profile`, `PHASES=1` also prints each tick's phase times in µs.
 //!
 //! Cases: control liquid payload cloud blast brush volcano well payload* cloud* (default: all).
@@ -124,6 +127,24 @@ fn run(mut s: Sim, action: Act, aim: u16, ticks: usize, trail_on: bool) -> Run {
             ..TickInput::default()
         };
         events.clear();
+        if PREDICT.load(std::sync::atomic::Ordering::Relaxed) {
+            let id = s.artificers()[0].id;
+            let plan: [u8; 12] = std::array::from_fn(|k| {
+                let way = if i / 30 % 2 == 0 {
+                    sim::buttons::LEFT
+                } else {
+                    sim::buttons::RIGHT
+                };
+                way | if k < 6 { sim::buttons::HOVER } else { 0 }
+            });
+            let start = clock::now_ns();
+            let walk = std::hint::black_box(s.predict_walk(id, std::hint::black_box(&plan)));
+            // Nanoseconds: a prediction is far shorter than the microsecond a tick is counted in.
+            samples.push(u128::from(clock::now_ns() - start));
+            assert!(walk.is_some(), "the Artificer went down at tick {i}");
+            s.tick_multi(&[input, TickInput::default()], &mut events);
+            continue;
+        }
         let start = clock::now_ns();
         if live() {
             s.tick_multi(&[input, TickInput::default()], &mut events);
@@ -204,6 +225,7 @@ mod clock {
     }
 }
 
+static PREDICT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static LIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn live() -> bool {
@@ -228,6 +250,10 @@ fn main() {
             "--no-trail" => trail_on = false,
             "--wall" => clock::WALL.store(true, std::sync::atomic::Ordering::Relaxed),
             "--live" => LIVE.store(true, std::sync::atomic::Ordering::Relaxed),
+            "--predict" => {
+                LIVE.store(true, std::sync::atomic::Ordering::Relaxed);
+                PREDICT.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             // Run the cases on these L scenes instead of Flood, e.g. `--scenes fire,blast`.
             "--scenes" => {
                 scenes = args
@@ -277,8 +303,13 @@ fn main() {
         let mut sorted = med.clone();
         sorted.sort_unstable();
         let total: u128 = med.iter().sum();
+        let unit = if PREDICT.load(std::sync::atomic::Ordering::Relaxed) {
+            "ns"
+        } else {
+            "us"
+        };
         println!(
-            "{:8} {name:9} p50_us={:6} p90_us={:6} p99_us={:6} max_us={:6} mean_us={:6} hash={:016x} trail={:016x}",
+            "{:8} {name:9} p50_{unit}={:6} p90_{unit}={:6} p99_{unit}={:6} max_{unit}={:6} mean_{unit}={:6} hash={:016x} trail={:016x}",
             scene.name(),
             pct(&sorted, 50),
             pct(&sorted, 90),
