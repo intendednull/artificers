@@ -188,26 +188,6 @@ impl UiModel {
         short_cast(&self.cat.tables, spell, limit)
     }
 
-    /// Display name of spell `w` in the HUD seat's spellbook: its first delivery module (else its
-    /// first module), prettified (`ember_dart` becomes "Ember Dart").
-    fn spell_name(&self, book: &sim::Spellbook, slot: u8) -> Option<String> {
-        let (wand, _) = book.slot(slot)?;
-        if wand.0.is_empty() {
-            return Some("Basic Ball".to_owned());
-        }
-        if let Some(name) = self.cat.spell_name_at(book, slot) {
-            return Some(name.to_owned());
-        }
-        let mods = &self.cat.tables.modules;
-        let pick = wand
-            .0
-            .iter()
-            .filter_map(|r| mods.get(usize::from(r.module)))
-            .find(|m| matches!(m.kind, sim::tables::ModuleKind::Delivery(_)))
-            .or_else(|| wand.0.first().and_then(|r| mods.get(usize::from(r.module))))?;
-        Some(pretty_id(&pick.id))
-    }
-
     fn swift_name(&self) -> Option<String> {
         let book = self.hud_book_ref();
         self.cat
@@ -270,7 +250,7 @@ impl UiModel {
         let describe =
             || super::forge::cast_summary_for(tables, &spell.0, &targets, live.is_some());
         let round1_locked = cd == 1 && self.hud.facts.round <= 1 && is_ult;
-        let breach = crate::keywords::breach_hint(name);
+        let breach = self.cat.breach_hint(spell, name);
         let mut summary = if let Some(hint) = breach {
             format!("{hint} {}", describe())
         } else if active == 1
@@ -977,9 +957,7 @@ impl UiModel {
                 let hint = KeyAction::for_spell_slot(w)
                     .map(|a| self.keybinds.hint(a))
                     .unwrap_or_else(|| (w + 1).to_string());
-                let name = self
-                    .spell_name(book, w)
-                    .unwrap_or_else(|| format!("Spell {}", w + 1));
+                let name = self.cat.display_spell_name(book, w);
                 // Keep HUD Ultimate labels free of raw `★` (which triggers glyph fallback in
                 // PixelifySans); the view renders a dedicated pixel star icon + gold trim instead.
                 let label = format!("[{hint}] {name}");

@@ -5,6 +5,7 @@ mod choices;
 mod combos;
 mod context;
 mod fuse;
+mod names;
 mod rail;
 mod split;
 mod stamp;
@@ -14,6 +15,7 @@ pub use combos::{Combo, Ingredient};
 pub use context::workshop_warnings;
 pub use variants::{RuneMenu, RuneOption, variant_name, workshop_card, workshop_card_id};
 
+use content::share::BOOK_NAME_MAX;
 use sim::tables::ModuleKind;
 use sim::{ModuleRef, SLOTS, SPELL_MAX_MODULES, Spellbook, SpellbookError};
 
@@ -25,7 +27,6 @@ use crate::{CanvasOp, Role, TestboxOp, UiEffect, UiNode};
 /// Testbox size in pixels (UA §3.5).
 pub const TESTBOX_W: i32 = 160;
 pub const TESTBOX_H: i32 = 120;
-const BOOK_NAME_MAX: usize = 20;
 const FILTERS: &[&str] = &["all", "delivery", "modifier", "trigger", "enhancement"];
 
 /// Which book Spellcraft shows.
@@ -598,11 +599,7 @@ impl UiModel {
 
     pub(super) fn forge_rename(&mut self, text: String) {
         if let BookSel::Custom(_) = self.forge.sel {
-            self.edit_book().name = text
-                .chars()
-                .filter(|c| !c.is_control())
-                .take(BOOK_NAME_MAX)
-                .collect();
+            self.edit_book().name = names::clean_label(&text);
         }
     }
 
@@ -934,7 +931,13 @@ impl UiModel {
                 content::ItemCodecError::OldCode => BookCodeError::OldFormat,
                 _ => BookCodeError::Invalid,
             })?;
-        *self.edit_book() = report.doc.book;
+        let mut incoming = report.doc.book;
+        incoming.name = names::import_label(
+            &incoming.name,
+            &self.cat.presets,
+            self.forge.work.as_ref().unwrap_or(&self.books),
+        );
+        *self.edit_book() = incoming;
         // A plain second import cancels an earlier staged icon set but
         // preserves art already saved in the destination book. Strip any
         // colours a third-party code included without using on an item.
@@ -1167,13 +1170,17 @@ impl UiModel {
                 .on(is_custom)
                 .val(book.name.clone()),
         );
+        v.put(
+            ids::INPUT_CRAFT_SPELL_NAME,
+            self.spell_title_editor(&book, is_custom),
+        );
         for w in 0..SLOTS as u8 {
             let Some((spell, _)) = book.slot(w) else {
                 continue;
             };
             let label = spell_label(w);
-            let name = self.cat.spell_name_at(&book, w).unwrap_or(&label);
-            let hint = crate::keywords::breach_hint(name);
+            let name = self.cat.display_spell_name(&book, w);
+            let hint = self.cat.breach_hint(spell, &name);
             let mut chips = Vec::new();
 
             chips.push(crate::fmt_pts(sim::spell_points(
@@ -1184,19 +1191,31 @@ impl UiModel {
             if hint.is_some() {
                 chips.push("Break terrain".to_owned());
             }
+            let invalid = errs
+                .iter()
+                .filter_map(|e| self.visible_error(&book, e))
+                .find_map(|(slot, _, msg)| (slot == Some(w)).then_some(msg));
+            let summary = if let Some(reason) = &invalid {
+                chips.push("Invalid".into());
+                reason.clone()
+            } else if let Some(reason) = names::first_idle(&self.cat.tables, &spell.0) {
+                chips.push("Idle".into());
+                reason
+            } else if let Some(hint) = hint {
+                hint.to_owned()
+            } else if spell.0.is_empty() {
+                "Empty shortcut. Fires a basic Ball.".into()
+            } else {
+                cast_summary(
+                    &self.cat.tables,
+                    &spell.0,
+                    &sim::rune_targets(&self.cat.tables, &spell.0),
+                )
+            };
             let node = UiNode::new(Role::Tab, &label)
                 .sel(f.spell == w)
-                .err(spell_bad(w).then(|| "invalid".to_owned()))
-                .tip_full(
-                    name,
-                    hint.unwrap_or(if spell.0.is_empty() {
-                        "Empty shortcut. Fires a basic Ball."
-                    } else {
-                        "Each rune spends points from the shared book budget."
-                    }),
-                    chips,
-                    hint.map(|_| "Delivery"),
-                );
+                .err(invalid)
+                .tip_full(name, summary, chips, hint.map(|_| "Delivery"));
             v.fam(ids::TAB_CRAFT_SPELL, usize::from(w), node);
         }
         let active_util = self.cat.tables.utilities.get(usize::from(book.swift.0));
@@ -2023,6 +2042,7 @@ mod tests {
         m.update(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(1).unwrap()));
         let saved = m.custom_books().clone();
         m.forge_import(&content::spellbook_code(&legacy)).unwrap();
+        expected.name = "Codex 1 (2)".into();
         assert_eq!(m.active_book(), expected);
         let mut unsupported = legacy;
         unsupported.spells[1].0 = vec![sim::ModuleRef {
@@ -2559,11 +2579,13 @@ mod tests {
         sh.act(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
         let stored = sh.storage.load("looks.1").unwrap();
         assert_eq!(content::decode_looks_blob(&stored).unwrap(), painted);
-        assert_eq!(sh.model.custom_books()[1], decoded.book);
+        let mut imported = decoded.book;
+        imported.name = "Codex 1 (2)".into();
+        assert_eq!(sh.model.custom_books()[1], imported);
         let mut reloaded = HeadlessShell::stub();
         reloaded.storage = sh.storage.clone();
         reloaded.boot();
-        assert_eq!(reloaded.model.custom_books()[1], decoded.book);
+        assert_eq!(reloaded.model.custom_books()[1], imported);
         assert_eq!(reloaded.model.custom_item_looks()[1], painted);
     }
 

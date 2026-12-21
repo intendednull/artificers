@@ -97,24 +97,48 @@ impl Catalog {
             .map(|(_, n)| n.as_str())
     }
 
-    /// Prefer the authored name for the active starter, including a
-    /// renamed or decorated copy. Ignis and Geoclast share a Stone dome
-    /// with different titles. Custom recipes still have a stable fallback.
-    pub fn spell_name_at(&self, book: &Spellbook, slot: u8) -> Option<&str> {
+    /// Explicit labels belong to their slot. Authored titles belong to
+    /// starters, including renamed copies, and stay on unchanged recipes.
+    /// Unrelated custom spells can share the same ingredients.
+    pub fn spell_name_at<'a>(&'a self, book: &'a Spellbook, slot: u8) -> Option<&'a str> {
         let (spell, _) = book.slot(slot)?;
         let index = usize::from(slot);
+        let title = &book.spell_names[index];
+        if Spellbook::display_name_ok(title) {
+            return Some(title);
+        }
         self.spell_names
             .chunks_exact(sim::SLOTS)
-            .find(|set| {
-                set[index].0 == *spell
-                    && set
+            .zip(&self.presets)
+            .find(|(set, preset)| {
+                book.name == preset.name
+                    || book.name.strip_suffix(" (Custom)") == Some(&preset.name)
+                    || set
                         .iter()
-                        .take(4)
-                        .zip(&book.spells)
-                        .all(|((recipe, _), current)| recipe == current)
+                        .zip(book.spells.iter().chain(&book.ultimates))
+                        .filter(|((recipe, _), current)| recipe == *current)
+                        .count()
+                        > sim::SLOTS / 2
             })
-            .map(|set| set[index].1.as_str())
-            .or_else(|| self.spell_name(spell))
+            .and_then(|(set, _)| {
+                if set[index].0 == *spell {
+                    Some(set[index].1.as_str())
+                } else {
+                    set.iter()
+                        .find(|(s, _)| s == spell)
+                        .map(|(_, name)| name.as_str())
+                }
+            })
+    }
+
+    /// A custom title like “Breach” cannot give a plain Ball the
+    /// starter's tunnelling instructions.
+    pub(crate) fn breach_hint(&self, spell: &SpellRef, name: &str) -> Option<&'static str> {
+        crate::keywords::breach_hint(name).filter(|_| {
+            self.spell_names
+                .iter()
+                .any(|(s, label)| s == spell && label == name)
+        })
     }
 
     /// Number of materials, including `Air`.

@@ -149,6 +149,13 @@
 
     {"do": "click", "id": "tab.craft.spell.0"},
     {"do": "type", "id": "input.craft.book_name", "text": "Oil Slick"},
+    {"do": "type", "id": "input.craft.spell_name", "text": "Sea Glass"},
+    {"expect": {"node": "input.craft.spell_name", "value": "Sea Glass"}},
+    {"do": "click", "id": "tab.craft.spell.1"},
+    {"expect": {"node": "input.craft.spell_name", "value": ""}},
+    {"do": "click", "id": "tab.craft.spell.0"},
+    {"expect": {"node": "input.craft.spell_name", "value": "Sea Glass"}},
+    {"do": "type", "id": "input.craft.spell_name", "text": ""},
     {"expect": {"node": "tab.craft.custom.0", "label_contains": "Oil Slick"}},
     {"do": "key", "key": "KeyQ"},
     {"expect": {"node": "tab.craft.utility", "selected": true}},

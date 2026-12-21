@@ -73,6 +73,7 @@ fn dial_name<'a>(
     }
     for word in label.split_whitespace().rev() {
         if word.chars().count() <= max_chars
+            && word.chars().any(char::is_alphanumeric)
             && !other_names
                 .clone()
                 .any(|other| other.split_whitespace().any(|part| part == word))
@@ -532,6 +533,10 @@ mod tests {
         assert_eq!(
             dial_name("Magma Lance", 8, ["Frost Lance"].into_iter()),
             "Magma"
+        );
+        assert_eq!(
+            dial_name("Acid Ball › Gas", 8, ["Ball", "Gas"].into_iter()),
+            "Acid"
         );
         assert_eq!(
             dial_name("Ember Dart", 18, std::iter::empty()),

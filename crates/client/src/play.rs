@@ -267,27 +267,10 @@ fn build_catalog() -> Result<Catalog, String> {
             return Err("Invalid league starters".into());
         }
         for book in &c.presets {
-            for (i, spell) in book.spells.iter().chain(&book.ultimates).enumerate() {
-                let name = spell
-                    .0
-                    .iter()
-                    .filter_map(|r| {
-                        let id = &c.tables.modules[usize::from(r.module)].id;
-                        if id.ends_with("_up") {
-                            return None;
-                        }
-                        Some(ui::human_id(id))
-                    })
-                    .take(2)
-                    .collect::<Vec<_>>()
-                    .join(" ");
+            for spell in book.spells.iter().chain(&book.ultimates) {
                 c.spell_names.push((
                     spell.clone(),
-                    if name.is_empty() {
-                        format!("Cast {}", i + 1)
-                    } else {
-                        name
-                    },
+                    Catalog::generated_spell_name(&c.tables, spell),
                 ));
             }
         }

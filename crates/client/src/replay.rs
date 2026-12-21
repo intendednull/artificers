@@ -269,7 +269,6 @@ pub fn spell_name_and_chain(tables: &Tables, book: &Spellbook, slot: u8) -> (Str
         return (format!("Spell {}", u16::from(slot) + 1), String::new());
     };
     let targets = sim::rune_targets(tables, &spell.0);
-    let mut lead = None;
     let mut parts = Vec::new();
     let active = sim::rune_activity(tables, &spell.0);
     for ((rune, target), enabled) in spell.0.iter().zip(targets).zip(active) {
@@ -295,11 +294,16 @@ pub fn spell_name_and_chain(tables: &Tables, book: &Spellbook, slot: u8) -> (Str
                 }) {
             "Fire Trail".to_owned()
         } else {
-            ui::human_id(&module.id)
+            match module.id.as_str() {
+                "black_hole" => "Gravity Well · Pull".into(),
+                "repulsion" => "Gravity Well · Push".into(),
+                "short_fuse" => "Fuse · Short".into(),
+                "timed_fuse" => "Fuse · Long".into(),
+                "split" => "Split · Fan".into(),
+                "split_ring" => "Split · Ring".into(),
+                _ => ui::human_id(&module.id),
+            }
         };
-        if lead.is_none() && matches!(module.kind, sim::tables::ModuleKind::Delivery(_)) {
-            lead = Some(name.clone());
-        }
         let mut label = if let Some(mat) = rune.material.and_then(|m| tables.mat(m)) {
             let mat_name = ui::keywords::material_display(&mat.name);
             let already_prefixed = name
@@ -320,9 +324,10 @@ pub fn spell_name_and_chain(tables: &Tables, book: &Spellbook, slot: u8) -> (Str
     }
     let name = crate::play::real_catalog()
         .spell_name_at(book, slot)
-        .map(str::to_owned)
-        .or(lead)
-        .unwrap_or_else(|| format!("Spell {}", u16::from(slot) + 1));
+        .map_or_else(
+            || ui::Catalog::generated_spell_name(tables, spell),
+            str::to_owned,
+        );
     (name, parts.join(" · "))
 }
 
@@ -858,10 +863,21 @@ impl ActiveReplay {
                         })
                         .collect::<Vec<_>>()
                         .join(" · ");
-                    let _ = writeln!(text, "{}  {parts}", slot + 1);
+                    // Archived numeric IDs refer to another catalog. Only
+                    // explicit, saved titles are safe to show with them.
+                    let title = &book.spell_names[usize::from(slot)];
+                    if Spellbook::display_name_ok(title) {
+                        let _ = writeln!(text, "{}  {title}  {parts}", slot + 1);
+                    } else {
+                        let _ = writeln!(text, "{}  {parts}", slot + 1);
+                    }
                 } else {
-                    let (_, chain) = spell_name_and_chain(tables, book, slot);
-                    let _ = writeln!(text, "{}  {chain}", slot + 1);
+                    let (name, chain) = spell_name_and_chain(tables, book, slot);
+                    if chain.is_empty() || chain == name {
+                        let _ = writeln!(text, "{}  {name}", slot + 1);
+                    } else {
+                        let _ = writeln!(text, "{}  {name}  {chain}", slot + 1);
+                    }
                 }
             }
         }
@@ -1866,6 +1882,7 @@ mod tests {
         let (name, chain) = spell_name_and_chain(&t, &book, 6);
         assert_eq!(name, "Ember Dart");
         assert!(chain.contains("Fire"));
+        book.spell_names[0] = "Kindling".into();
         let sim = build_sim_for_replay(&file.replay, &t).unwrap();
         let mut recorder = CastLogRecorder::new(vec!["Caster".into()], vec![book], vec![]);
         recorder.pending = Some(PendingCast {
@@ -1897,6 +1914,7 @@ mod tests {
         );
         let row = &recorder.snapshot(&t)[0];
         assert_eq!(row.damage, 50);
+        assert_eq!(row.spell_name, "Kindling");
         assert!(!row.is_ultimate && !row.is_local);
     }
 
@@ -2002,6 +2020,7 @@ mod tests {
     #[test]
     fn replay_unknown_archived_rune_is_read_only_and_an_unknown_current_rune_is_invalid() {
         let (t, mut file, _, _) = run_recorded_real_match();
+        file.replay.start.seats[0].spellbook.spell_names[0] = "Archive".into();
         file.replay.start.seats[0].spellbook.spells[0].0[0].module = u8::MAX;
         assert!(decode_replay_bytes(&encode_replay_file(&file).unwrap(), &t).is_err());
         file.sim_version -= 1;
@@ -2011,7 +2030,7 @@ mod tests {
             ActiveReplay::open(archive, t.clone(), 42, KeyframeBudget::Phone, &[]).unwrap();
         let facts = viewer.opening_facts(&t);
         assert!(facts.incompatible_reason.is_some());
-        assert!(facts.builds.contains("#255"));
+        assert!(facts.builds.contains("Archive  #255"));
         assert!(facts.local_only && !viewer.tick(300, false));
         assert!(matches!(viewer.backend, ViewerBackend::Incompatible(_)));
     }

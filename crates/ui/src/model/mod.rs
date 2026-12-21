@@ -1134,6 +1134,7 @@ impl UiModel {
             "input.welcome.name" => self.welcome_type(&text),
             "input.profile.display_name" => self.profile.edit(text),
             "input.craft.book_name" => self.forge_rename(text),
+            "input.craft.spell_name" => self.forge_rename_spell(&text),
             "input.canvas.name" => self.rename_canvas(text),
             "input.canvas.width" | "input.canvas.height" => self.type_canvas_size(id, text),
             "input.wardrobe.hex" | "input.wardrobe.epitaph" => self.wardrobe_type(id, text),

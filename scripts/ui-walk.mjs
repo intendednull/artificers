@@ -16,7 +16,7 @@
 //   scripts/ui-walk.mjs --mobile-input [gameplay]          phone DOM and gestures, or just the two duels, Pass and Trial Lab
 //   scripts/ui-walk.mjs --trial-casts                     desktop Trial Lab gestures, bindings, editing and bot isolation
 //   scripts/ui-walk.mjs --runes [focused] [--mobile]       emitter, tuning and shape workflow, plus the full palette unless focused
-//   scripts/ui-walk.mjs --runes PART [--mobile]            just gestures, rail, cascade, elements, split, timing, cooldown, movement, lessons or library
+//   scripts/ui-walk.mjs --runes PART [--mobile]            just gestures, names, rail, cascade, elements, split, timing, cooldown, movement, lessons or library
 //   scripts/ui-walk.mjs --replay [--mobile] [--replay-dir DIR]              local recording, browser file save, reload, seek and historical playback guard
 //   scripts/ui-walk.mjs --mobile [--size WxH] [--safe-area t,r,b,l]   mobile CompactTouch suites (844x390 & 800x360)
 //   scripts/ui-walk.mjs --arenas [--mobile]               lobby gallery, custom level and four local matches
@@ -78,7 +78,7 @@ const STEP_TIMEOUT = Number(opt['step-timeout'] ?? 20) * 1000;
 const FRAME_MS = 16;
 const WAIT_TIMEOUT_MS = 5000;
 const runePart = ['1', 'focused'].includes(opt.runes ?? '1') ? null : opt.runes;
-if (runePart && !['gestures','rail','cascade','elements','split','timing','cooldown','movement','lessons','library'].includes(runePart))
+if (runePart && !['gestures','names','rail','cascade','elements','split','timing','cooldown','movement','lessons','library'].includes(runePart))
   throw Error('Unknown --runes section ' + runePart);
 const ACTIONABLE = new Set(['Button', 'Toggle', 'Tab', 'TextInput', 'Select', 'Slider', 'Slot', 'Card', 'Swatch', 'Tool', 'Canvas', 'Hold']);
 const MIN_TOUCH_TARGET = 44;
@@ -1593,6 +1593,54 @@ async function editRune(id) {
   await click(center((await node(id)).bounds));
 }
 
+// Use the actual keyboard proxy and both toolbar fields. A generated
+// title is a placeholder, never part of the player's text.
+async function walkSpellNames() {
+  await openWorkshop();
+  const input = 'input.craft.spell_name', first = 'tab.craft.spell.0';
+  const click = id => runStep({do:'click',id});
+  const type = text => runStep({do:'type',id:input,text});
+  const add = name => editRune('card.craft.rune.'+name);
+  const title = async (expected, raw='') => {
+    const snap = await ui('snapshot');
+    checkLayout(snap);
+    const field = snap.nodes[input], tip = snap.nodes[first]?.tooltip;
+    if (!field?.bounds || !field.enabled || field.value !== raw || field.tooltip?.title !== expected ||
+        tip?.title !== expected) throw Error('Expected spell name '+expected+' on tab and input, got '+JSON.stringify([tip?.title,field]));
+  };
+  const bookName = (await node('input.craft.book_name')).value;
+  await click('filter.craft.category.modifier');
+  await add('bounce');
+  const invalid = await node(first);
+  if (!invalid.error_text || !invalid.tooltip?.chips.includes('Invalid')) throw Error('Missing invalid shortcut status');
+  await click('filter.craft.category.delivery');
+  await add('line');
+  await title('Line');
+  await click('tab.craft.spell.1');
+  const idle = await node(first);
+  if (idle.error_text || !idle.tooltip?.chips.includes('Idle') || !idle.tooltip?.summary.includes('Ball'))
+    throw Error('The unselected shortcut lost its idle reason');
+  await workshopShot('names-status');
+  await click(first);
+  await editRune('slot.craft.rune.0');
+  if ((await node(first)).tooltip.chips.includes('Idle')) throw Error('Stale idle dot after repair');
+  await click('filter.craft.category.modifier');
+  await add('dig');
+  await add('split');
+  await runStep({do:'select',id:'select.craft.mat_param',option:'split'});
+  await title('Split Line · Dig');
+  await type('Sea Glass');
+  await title('Sea Glass','Sea Glass');
+  await click('tab.craft.spell.1');
+  if ((await node(input)).value) throw Error('Spell override followed the selection');
+  await click(first);
+  await title('Sea Glass','Sea Glass');
+  await workshopShot('names-custom');
+  await type('');
+  await title('Split Line · Dig');
+  if ((await node('input.craft.book_name')).value !== bookName) throw Error('Renaming a spell renamed its book');
+}
+
 async function walkEmitters(part) {
   await openWorkshop();
   const hit = id => runStep({do:'click',id});
@@ -2235,7 +2283,8 @@ if (opt.runes || (!mobileInput && !relay && !opt.replay && !opt.profile && !test
   let wheelFailure = null;
   let count = 0;
   try {
-    if (runePart !== 'library') await walkEmitters(runePart);
+    if (!runePart || runePart === 'names') await walkSpellNames();
+    if (runePart !== 'library' && runePart !== 'names') await walkEmitters(runePart);
     if (runePart === 'library' || (!runePart && opt.runes !== 'focused')) {
       count = await walkRuneLibrary();
       await workshopShot('library-scrolled');

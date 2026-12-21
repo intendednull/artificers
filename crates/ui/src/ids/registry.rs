@@ -123,6 +123,7 @@ pub const ERR_LOBBY_CANNOT_START: FixedId = FixedId("err.lobby.cannot_start");
 pub const BTN_LOBBY_LEAVE: FixedId = FixedId("btn.lobby.leave");
 pub const TOAST_LOBBY_HOST_LEFT: FixedId = FixedId("toast.lobby.host_left");
 pub const INPUT_CRAFT_BOOK_NAME: FixedId = FixedId("input.craft.book_name");
+pub const INPUT_CRAFT_SPELL_NAME: FixedId = FixedId("input.craft.spell_name");
 pub const TAB_CRAFT_UTILITY: FixedId = FixedId("tab.craft.utility");
 pub const BTN_CRAFT_RAIL_PREV: FixedId = FixedId("btn.craft.rail_prev");
 pub const BTN_CRAFT_RAIL_NEXT: FixedId = FixedId("btn.craft.rail_next");
@@ -763,6 +764,7 @@ pub const FIXED: &[FixedId] = &[
     BTN_LOBBY_LEAVE,
     TOAST_LOBBY_HOST_LEFT,
     INPUT_CRAFT_BOOK_NAME,
+    INPUT_CRAFT_SPELL_NAME,
     TAB_CRAFT_UTILITY,
     BTN_CRAFT_RAIL_PREV,
     BTN_CRAFT_RAIL_NEXT,

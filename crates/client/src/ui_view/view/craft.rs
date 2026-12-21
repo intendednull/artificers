@@ -824,3 +824,158 @@ pub(super) fn stepper<'a>(
     });
     e
 }
+
+pub(super) fn has_idle(n: &UiNode) -> bool {
+    n.tooltip
+        .as_ref()
+        .is_some_and(|tip| tip.chips.iter().any(|s| s == "Idle"))
+}
+
+/// A small, pixel-edged dot. The matching tooltip explains the issue in
+/// words, including which rune is affected when the tab is not selected.
+pub(super) fn tab_status(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode) {
+    let ink = if n.error_text.is_some() {
+        t.crimson
+    } else if has_idle(n) {
+        t.amber
+    } else {
+        return;
+    };
+    parent
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(2.),
+                right: Val::Px(2.),
+                width: Val::Px(10.),
+                height: Val::Px(10.),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            BackgroundColor(t.void),
+        ))
+        .with_children(|dot| {
+            for (w, h) in [(8., 4.), (4., 8.), (6., 6.)] {
+                dot.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        width: Val::Px(w),
+                        height: Val::Px(h),
+                        ..default()
+                    },
+                    BackgroundColor(ink),
+                ));
+            }
+        });
+}
+
+/// An empty override shows a placeholder until focus. Keep it out of
+/// editable text, including the mobile keyboard proxy.
+pub(super) fn name_text(n: &UiNode, focused: bool) -> String {
+    let raw = n.value.as_deref().unwrap_or_default();
+    if raw.is_empty()
+        && !focused
+        && let Some(tip) = &n.tooltip
+    {
+        return tip.title.clone();
+    }
+    input_text(raw, focused)
+}
+
+/// Two labelled, shrinkable inputs keep the selected spell and its book
+/// visible side by side, with one 44 px tap target per field.
+pub(super) fn name_field<'a>(
+    parent: &'a mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    id: &QaId,
+    n: &UiNode,
+) -> EntityCommands<'a> {
+    let t = ctx.theme;
+    let spell = id.as_str() == "input.craft.spell_name";
+    let focused = ctx.focus == Some(id);
+    let compact = ctx.compact();
+    let edge = if focused {
+        t.brass_bright
+    } else {
+        t.ink_border
+    };
+    let label = if spell {
+        if compact {
+            n.label.split(" · ").next().unwrap_or(&n.label)
+        } else {
+            &n.label
+        }
+    } else if compact {
+        "Book"
+    } else {
+        &n.label
+    };
+    let mut field = parent.spawn((
+        Node {
+            width: Val::Px(if compact {
+                if spell { 134. } else { 94. }
+            } else {
+                174.
+            }),
+            min_width: Val::Px(if compact {
+                if spell { 65. } else { 52. }
+            } else {
+                112.
+            }),
+            height: Val::Px(if compact { 44. } else { 47. }),
+            flex_shrink: 1.,
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::FlexStart,
+            justify_content: JustifyContent::Center,
+            border: UiRect::all(Val::Px(if focused { 2. } else { 1. })),
+            padding: UiRect::axes(Val::Px(if compact { 4. } else { 7. }), Val::Px(2.)),
+            overflow: Overflow::clip(),
+            ..default()
+        },
+        BackgroundColor(t.void),
+        BorderColor::all(edge),
+        BaseBorder::all(edge),
+    ));
+    field.with_children(|column| {
+        column.spawn((
+            Text::new(label),
+            t.body_font_px(if compact { 10. } else { 11. }),
+            TextLayout::no_wrap(),
+            TextColor(if n.enabled { t.brass_bright } else { t.ash }),
+        ));
+        column
+            .spawn(Node {
+                width: Val::Percent(100.),
+                overflow: Overflow::clip(),
+                justify_content: if focused {
+                    JustifyContent::FlexEnd
+                } else {
+                    JustifyContent::FlexStart
+                },
+                ..default()
+            })
+            .with_children(|row| {
+                let shown = if spell {
+                    name_text(n, focused)
+                } else {
+                    input_text(n.value.as_deref().unwrap_or_default(), focused)
+                };
+                row.spawn((
+                    Text::new(shown),
+                    t.body_font_px(if compact { 12. } else { 15. }),
+                    TextLayout::no_wrap(),
+                    Node {
+                        flex_shrink: 0.,
+                        ..default()
+                    },
+                    TextColor(if n.enabled { t.parchment } else { t.ash }),
+                    Bind {
+                        id: id.clone(),
+                        part: Part::Input,
+                    },
+                ));
+            });
+    });
+    field
+}

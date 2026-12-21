@@ -376,8 +376,13 @@ pub fn structure_key(
             if let Some(tip) = &n.tooltip {
                 k.push_str(&tip.summary);
             }
+        } else if id.as_str() == "input.craft.spell_name" {
+            // Text refresh handles each keystroke. Only the mode and slot
+            // heading need a new field.
+            k.push_str(&n.label);
         } else if id.as_str().starts_with("tab.craft.spell.") {
             k.push(if ultimate(n) { 'g' } else { '-' });
+            k.push(if craft::has_idle(n) { 'i' } else { '-' });
         } else if matches!(
             id.as_str(),
             "btn.craft.clear_spell"
@@ -596,17 +601,7 @@ pub fn pretty(label: &str) -> String {
     if !is_id {
         return clean;
     }
-    clean
-        .split('_')
-        .filter(|w| !w.is_empty())
-        .map(|w| {
-            let mut c = w.chars();
-            c.next()
-                .map(|f| f.to_ascii_uppercase().to_string() + c.as_str())
-                .unwrap_or_default()
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+    ui::human_id(&clean)
 }
 
 /// Shared display label for `button()` and `refresh()` so compact desktop spell/utility tabs
@@ -2782,6 +2777,7 @@ fn spawn_forge_compact_tab(
         }
     }
     e.with_children(|b| {
+        craft::tab_status(b, t, n);
         if let Some(icon) = spell_idx.and_then(|i| craft::book_icon(ctx, i)) {
             b.spawn(Node {
                 align_items: AlignItems::Center,
@@ -5972,6 +5968,14 @@ fn widget_styled(
         | Role::Toggle
         | Role::Hold => button_like(p, ctx, id, n, dim),
         Role::Swatch => swatch(p, ctx, id, n),
+        Role::TextInput
+            if matches!(
+                id.as_str(),
+                "input.craft.book_name" | "input.craft.spell_name"
+            ) =>
+        {
+            craft::name_field(p, ctx, id, n)
+        }
         Role::TextInput => text_input(p, ctx, id, n),
         Role::Select => select(p, ctx, id, n),
         Role::Slider => slider(p, ctx, id, n, live),
@@ -6335,6 +6339,9 @@ fn button_like<'a>(
         if is_forge && !compact && wide {
             craft::small_book(b, t, s, n);
         }
+        if s.starts_with("tab.craft.spell.") {
+            craft::tab_status(b, t, n);
+        }
         if let Some(portrait) = outfit {
             b.spawn((
                 Node {
@@ -6577,43 +6584,26 @@ fn text_input<'a>(
     let value = n.value.clone().unwrap_or_default();
     let shown = input_text(&value, focused);
     if compact {
-        let inline = id.as_str() == "input.craft.book_name";
         let mut outer = p.spawn(Node {
             flex_direction: FlexDirection::Column,
             row_gap: Val::Px(1.0),
-            min_width: Val::Px(if inline { 76.0 } else { 150.0 }),
+            min_width: Val::Px(150.0),
             min_height: Val::Px(44.0),
-            width: if inline {
-                Val::Px(120.0)
-            } else {
-                Val::Percent(100.0)
-            },
+            width: Val::Percent(100.0),
             justify_content: JustifyContent::Center,
-            flex_shrink: if inline { 1. } else { 0. },
+            flex_shrink: 0.,
             ..default()
         });
         outer.with_children(|c| {
-            if !inline {
-                c.spawn((
-                    Text::new(n.label.clone()),
-                    t.body_font_px(11.0),
-                    TextColor(t.ash),
-                ));
-            }
+            c.spawn((
+                Text::new(n.label.clone()),
+                t.body_font_px(11.0),
+                TextColor(t.ash),
+            ));
             c.spawn((
                 Node {
                     width: Val::Percent(100.0),
-                    min_height: Val::Px(if inline { 44.0 } else { 30.0 }),
-                    overflow: if inline {
-                        Overflow::clip()
-                    } else {
-                        Overflow::visible()
-                    },
-                    justify_content: if inline && focused {
-                        JustifyContent::FlexEnd
-                    } else {
-                        JustifyContent::FlexStart
-                    },
+                    min_height: Val::Px(30.0),
                     padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
                     border: UiRect::all(Val::Px(if focused { 2.0 } else { 1.0 })),
                     align_items: AlignItems::Center,
@@ -6625,15 +6615,7 @@ fn text_input<'a>(
             .with_children(|b| {
                 b.spawn((
                     Text::new(shown),
-                    if inline {
-                        TextLayout::no_wrap()
-                    } else {
-                        TextLayout::default()
-                    },
-                    Node {
-                        flex_shrink: if inline { 0. } else { 1. },
-                        ..default()
-                    },
+                    TextLayout::default(),
                     if code_font {
                         t.mono_font(13.0)
                     } else {
@@ -7707,6 +7689,9 @@ pub fn refresh(
                 }
             }
             Part::Error => n.error_text.clone().unwrap_or_else(|| n.label.clone()),
+            Part::Input if b.id.as_str() == "input.craft.spell_name" => {
+                craft::name_text(n, focus == Some(&b.id))
+            }
             Part::Input => input_text(n.value.as_deref().unwrap_or(""), focus == Some(&b.id)),
             Part::MeterFill | Part::ChargeFill | Part::RetreatFill | Part::ArtificerHpFill => {
                 continue;
@@ -8005,8 +7990,27 @@ mod tests {
     }
 
     #[test]
+    fn default_spell_titles_are_placeholders_and_never_typed_text() {
+        let mut n = UiNode::new(Role::TextInput, "Spell 1").tip_full(
+            "Warp Ball",
+            "Name this spell.",
+            ["Auto"],
+            Vec::<String>::new(),
+        );
+        n.value = Some(String::new());
+        assert_eq!(craft::name_text(&n, false), "Warp Ball");
+        assert_eq!(craft::name_text(&n, true), "_");
+        n.value = Some("Homeward".into());
+        assert_eq!(craft::name_text(&n, true), "Homeward_");
+        assert_eq!(craft::name_text(&n, false), "Homeward");
+    }
+
+    #[test]
     fn pretty_labels() {
         assert_eq!(pretty("spark_bolt"), "Spark Bolt");
+        assert_eq!(pretty("homing_drift"), "Seek");
+        assert_eq!(pretty("phase_step"), "Blink");
+        assert_eq!(pretty("airburst"), "At Peak");
         assert_eq!(pretty("Wand 1"), "Wand 1");
         assert_eq!(pretty("(empty)"), "(empty)");
         assert_eq!(pretty("hat"), "Hat");

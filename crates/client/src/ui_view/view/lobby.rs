@@ -17,10 +17,7 @@ impl LobbyGuide {
         let cat = model.catalog();
         let actions = model.lobby_openers();
         let icons = std::array::from_fn(|i| theme.spell_icon(&cat.tables, book, i as u8));
-        let names = std::array::from_fn(|i| {
-            cat.spell_name_at(book, i as u8)
-                .map_or_else(|| format!("Spell {}", i + 1), str::to_owned)
-        });
+        let names = std::array::from_fn(|i| cat.display_spell_name(book, i as u8));
         let gold = std::array::from_fn(|i| {
             book.slot(i as u8)
                 .is_some_and(|(s, _)| sim::legacy_ultimate(&cat.tables, &s.0))
