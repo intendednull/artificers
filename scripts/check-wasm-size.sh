@@ -23,10 +23,10 @@ set -euo pipefail
 #                for the SIM 28 local release check (2,939 B left). Includes the emitter workshop,
 #                custom stamps, shared gas/liquid art, tuning controls, lessons and book conversion.
 #                Allow for the final line flashes, sticky charges, sensors and Split controls.
-#   5,750,000 B  2026-12-21: deployed SIM 32 at 5,580,061 B -> 5,602,660 B on the
-#                combined SIM 33 release check. Adds Carry, Warp and its chained landing
-#                guide, swept Ball tracers, expanded enhancement ranges, and 27 selectable
-#                practice comparisons. Leave headroom for the next measured increment.
+#   5,750,000 B  2026-12-21: deployed SIM 32 at 5,580,061 B -> 5,603,499 B in the local
+#                SIM 33 release build (rustc 1.97.1). Adds Carry, Warp, chained landing
+#                guides, swept Ball tracers, expanded enhancement ranges, 27 selectable
+#                comparisons and the map capacity warning. 146,501 B remain.
 BUDGET_BYTES=${WASM_BR_BUDGET_BYTES:-5750000}
 
 if [[ $# -ne 1 || ! -f $1 ]]; then
