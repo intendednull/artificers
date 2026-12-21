@@ -215,7 +215,15 @@ fn the_trigger_follows_falling_water_not_the_jet_or_an_existing_lake() {
     assert!(marker.at.y > 160, "did not follow flow {marker:?}");
     let mut pool = Vec::new();
     assert_eq!(s.trigger_footprint(marker.id, |p| pool.push(p)), Some(22));
-    assert!(pool.len() > 1 && pool.contains(&marker.at));
+    assert!(pool.len() > 1);
+    assert_eq!(pool.first(), Some(&marker.at));
+    let mut restored_pool = Vec::new();
+    assert_eq!(
+        copy.trigger_footprint(marker.id, |p| restored_pool.push(p)),
+        Some(22)
+    );
+    assert_eq!(pool, restored_pool);
+    assert_eq!(marker, only(&copy));
     assert!(
         pool.iter().all(|p| p.x < 210 && p.y > 160),
         "independent water must not extend the sensor"

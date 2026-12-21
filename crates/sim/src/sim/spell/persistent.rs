@@ -287,7 +287,13 @@ impl Watch {
         PendingTrigger {
             id: self.id,
             source,
-            at: self.at,
+            // The cellular step can move tagged material after polling.
+            // Keep the marker on this frame's footprint, including after a seek.
+            at: if matches!(self.source, Footprint::Pool | Footprint::Cloud) {
+                sim.footprint_anchor(self, |_| {}).0
+            } else {
+                self.at
+            },
             radius: self.radius,
             on_expire: self.on_expire,
             left,
