@@ -52,14 +52,18 @@ fn dictionary(t: &Tables, levels: &[(&str, content::LevelData)]) -> Value {
 fn parse(t: &Tables, v: &Value) -> Result<Entry, String> {
     let mut book = t.default_spellbook.clone();
     let name = v["name"].as_str().ok_or("missing name")?;
-    if name.trim().is_empty()
-        || name.chars().count() > 20
-        || name.len() > 64
-        || name.chars().any(char::is_control)
-    {
+    if !Spellbook::display_name_ok(name) {
         return Err("invalid book name".into());
     }
     book.name = name.to_owned();
+    book.spell_names = match v.get("spell_names") {
+        Some(names) => serde_json::from_value(names.clone())
+            .map_err(|_| "expected seven text labels in spell_names")?,
+        None => Default::default(),
+    };
+    if !book.spell_names_ok() {
+        return Err("invalid spell name".into());
+    }
     let recipes = v["spells"]
         .as_array()
         .filter(|a| a.len() == sim::SLOTS)
@@ -76,16 +80,58 @@ fn parse(t: &Tables, v: &Value) -> Result<Entry, String> {
     })
 }
 
-fn report(t: &Tables, e: &Entry) -> Value {
+/// Use the same title lookup as the regular client, including the titles
+/// of unchanged starter recipes. No level or skin data is needed here.
+fn title_catalog(tables: Arc<Tables>) -> Result<ui::Catalog, String> {
+    let mut presets = Vec::new();
+    let mut spell_names = Vec::new();
+    for (book, names) in content::starter::books(&tables)? {
+        spell_names.extend(
+            book.spells
+                .iter()
+                .chain(&book.ultimates)
+                .cloned()
+                .zip(names),
+        );
+        presets.push(book);
+    }
+    Ok(ui::Catalog {
+        tables,
+        presets,
+        spell_names,
+        arenas: vec![],
+        skins: vec![],
+        hazards: vec![],
+    })
+}
+
+fn strength(stats: sim::CastStats) -> Value {
+    use sim::CastExtent::*;
+    let (kind, px) = match stats.extent {
+        Blast(n) => ("blast_radius", f64::from(n)),
+        Field(n) => ("field_radius", f64::from(n)),
+        Sensor(n) => ("sensor_radius", f64::from(n)),
+        Bore(n) => ("bore", f64::from(n)),
+        Reach(n) => ("reach", f64::from(n)),
+        BallHundredths(n) => ("ball_radius", f64::from(n) / 100.0),
+    };
+    json!({"peak_hit":stats.direct,"peak_blast":stats.blast,"extent":kind,"px":px})
+}
+
+fn report(catalog: &ui::Catalog, e: &Entry) -> Value {
+    let t = &catalog.tables;
     let spells = e
         .book
         .spells
         .iter()
         .chain(&e.book.ultimates)
-        .map(|s| {
+        .enumerate()
+        .map(|(slot, s)| {
             let rail = &s.0;
             let ticks = sim::spell_cooldown_ticks(t, rail);
             json!({
+                "title": catalog.display_spell_name(&e.book, slot as u8),
+                "stats": sim::cast_stats(t, rail).map(strength),
                 "points": sim::spell_points(t, rail),
                 "price_before_cooldown": sim::spell_weight(t, rail),
                 "wait": sim::cooldown_turns(ticks),
@@ -207,10 +253,11 @@ fn main() -> Result<(), String> {
             .filter(|n| (1..=99).contains(n))
             .ok_or("invalid round")?
     };
+    let catalog = title_catalog(t.clone())?;
     println!(
         "{}",
         json!({"sim":sim::SIM_VERSION,"content":format!("{:016x}",t.content_hash),
-        "round":round,"books":entries.iter().map(|e|report(&t,e)).collect::<Vec<_>>()})
+        "round":round,"books":entries.iter().map(|e|report(&catalog,e)).collect::<Vec<_>>()})
     );
     if check {
         return Ok(());
@@ -269,6 +316,49 @@ fn schedule(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pilots_check_titles_stats_and_the_actual_share_code_without_running_a_match() {
+        let (t, _) = harness::play::content().unwrap();
+        let catalog = title_catalog(t.clone()).unwrap();
+        let mut input = json!({
+            "name": "🐚".repeat(20),
+            "spells": ["ball on_impact gas element:Acid","gas element:Water","ball","ball","line","ball","ball"],
+            "near": 80, "close": [1,2,3,4,5,6,7], "far": [7,6,5,4,3,2,1], "lift": 7, "power": 90
+        });
+        let base = parse(&t, &input).unwrap();
+        let bare = report(&catalog, &base);
+        assert!(bare["code"].as_str().unwrap().starts_with("arb2."));
+        input["spell_names"] = json!(["Verdigris", "", "", "", "", "", ""]);
+        let named = parse(&t, &input).unwrap();
+        let info = report(&catalog, &named);
+        let code = info["code"].as_str().unwrap();
+        assert!(code.starts_with("arb4."));
+        assert_eq!(
+            content::decode_spellbook_code(code, &t).unwrap(),
+            named.book
+        );
+        assert_eq!(info["points"], bare["points"]);
+        assert_eq!(info["spells"][0]["title"], "Verdigris");
+        assert_eq!(info["spells"][1]["title"], bare["spells"][1]["title"]);
+        assert_eq!(
+            info["spells"][0]["stats"],
+            json!({"peak_hit":14, "peak_blast":0, "extent":"ball_radius", "px":3.0})
+        );
+        for bad in [
+            "   ",
+            "in\u{202e}visible",
+            "A\u{200b}B",
+            "an overlong spell title",
+        ] {
+            let mut copy = input.clone();
+            copy["name"] = json!(bad);
+            assert!(parse(&t, &copy).is_err());
+            copy = input.clone();
+            copy["spell_names"][0] = json!(bad);
+            assert!(parse(&t, &copy).is_err());
+        }
+    }
 
     #[test]
     fn mirrored_seats_visit_all_fifteen_maps_without_early_repeats() {

@@ -45,6 +45,11 @@ test('Helium authors use the current catalog and the actual book compiler',()=>{
         readFileSync('playtests/league/sim26/round-'+round.round+'.jsonl','utf8'));
     }
     const catalog=read(join(build,'catalog.json'));
+    const map=read(join(build,'reactions.json'));
+    assert.equal(map.sim,catalog.sim);
+    assert.equal(map.content_hash,catalog.content);
+    assert.equal(map.forms.length,42);
+    assert.deepEqual(map.rules.find(r=>r.a==='Acid' && r.b==='Metal').vapors,['Vapor_Brimstone']);
     assert.equal(catalog.runes.length,41);
     assert.ok(['carry','warp'].every(name=>catalog.runes.some(r=>r.rune===name)));
     const orchard=catalog.maps.find(m=>m.id==='sunken_orchard');
@@ -68,6 +73,7 @@ test('Helium authors use the current catalog and the actual book compiler',()=>{
     assert.deepEqual(checked.map(b=>b.points),[89,92,97]);
     assert.match(checked[1].warnings.join(' '),/Needs a Ball/);
     assert.ok(checked.every(b=>b.choices[0].slots.length>=1));
+    assert.ok(checked.every(b=>b.titles.length===7 && b.stats.length===7));
     assert.deepEqual(read(join(build,'entries.json')),rows);
     assert.equal(existsSync(join(dir,'round-1.jsonl')),false);
     assert.throws(()=>invoke('collect',dir,'1'));
@@ -82,6 +88,31 @@ test('Helium authors use the current catalog and the actual book compiler',()=>{
       return true;
     });
   }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('an unscored freeze preserves custom spell titles and rejects invalid display text',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'artificers-titles-'));
+  try {
+    invoke('prepare',dir,'1','2');
+    const build=join(dir,'build-1');
+    const [one,two]=read(sample);
+    const writeOne=entry=>writeFileSync(join(build,'submissions','helium-01.json'),JSON.stringify(entry));
+    writeFileSync(join(build,'submissions','helium-02.json'),JSON.stringify(two));
+    for (const bad of [{name:'A\u200bB'},{spell_names:['few']},{spell_names:['R\u202eTL','','','','','','']}]) {
+      writeOne({...one,...bad});
+      assert.throws(()=>invoke('collect',dir,'1'));
+      assert.ok(!existsSync(join(build,'entries.json')));
+    }
+    const spell_names=['Verdigris','','','','','',''];
+    const spells=['ball on_impact gas element:Acid','ball','gas','line','ball','line','ball'];
+    writeOne({...one,spells,spell_names});
+    const [first]=JSON.parse(invoke('collect',dir,'1'));
+    assert.equal(first.titles[0],'Verdigris');
+    assert.equal(first.titles[1],'Ball');
+    assert.deepEqual(first.stats[0],{peak_hit:14,peak_blast:0,extent:'ball_radius',px:3});
+    assert.deepEqual(read(join(build,'entries.json'))[0].spell_names,spell_names);
+    assert.ok(!existsSync(join(dir,'round-1.jsonl')));
+  } finally {rmSync(dir,{recursive:true,force:true});}
 });
 
 test('unscored checks explain the active price and both cooldown units',()=>{

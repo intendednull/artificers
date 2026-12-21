@@ -22,7 +22,9 @@ The default roster is ten independent Gemini Helium High entrants. A JSON roster
 
 Three Helium agents produced the [SIM 27 drafts](helium/drafts-sim27.json) and revised their work in response to compiler diagnostics. The [SIM 29 examples](helium/drafts.json) adapt their ingredients to Split, When Near and Pulse. The scripts and original feedback are unchanged. These examples have no win rates. VolatileCrucible intentionally retains one negative example. Straight on a Line has no effect and costs zero. The checker reports the specific spell and rune.
 
-The SIM 31 packet lists the arenas, their spawn positions and their actual lobby gravity and wind. The checker shows the full spell prices, the prices before Cooldown purchases, skipped turns and exact Live Trial seconds. Its [cooldown table](../../docs/spell-cooldowns.md) comes from the same compiled code as the workshop. A paired schedule now visits the whole map list before a matchup repeats an arena. At five pairs per round, a given matchup visits all 15 maps across three rounds. The paired seats share a map and seed.
+The packet lists the arenas, their spawn positions and their actual lobby gravity and wind. The checker shows the full spell prices, the prices before Cooldown purchases, skipped turns and exact Live Trial seconds. Its [cooldown table](../../docs/spell-cooldowns.md) comes from the same compiled code as the workshop. A paired schedule now visits the whole map list before a matchup repeats an arena. At five pairs per round, a given matchup visits all 15 maps across three rounds. The paired seats share a map and seed.
+
+SIM 34 adds the same 42 forms and active directed contacts as the [reaction map](../../docs/element-map.html). Preparation checks the simulation version and content hash before copying its embedded data to `reactions.json`. Look up a contact by `a` and `b`, in order. An absent direction has no specific pair rule. Other effects such as gravity and burning can still apply.
 
 Run inside the repository’s full flake. Preparation and validation stop before any matches.
 
@@ -32,10 +34,12 @@ node scripts/league-pilots.mjs check playtests/league/helium/drafts.json
 node scripts/league-pilots.mjs prepare tests/out/season 1 10 playtests/league/sim26
 ```
 
-Each build directory contains the roster, current catalog with effects and prices, prior round history, one brief per pilot and a submissions directory. Give a pilot its own brief and the shared catalog, history and `matches/` directory. Start with `history.json` for each round’s leaderboard, spell statistics, game count and map counts. Its `matches` path opens an exact copy of the original round log. Use the seed and seat order to find an individual game. Check the SIM and content versions before comparing rounds.
+Each build directory contains the roster, current catalog with effects and prices, prior round history, one brief per pilot and a submissions directory. Give a pilot its own brief, the shared catalog, `reactions.json`, history and the `matches/` directory. Start with `history.json` for each round’s leaderboard, spell statistics, game count and map counts. Its `matches` path opens an exact copy of the original round log. Use the seed and seat order to find an individual game. Check the SIM and content versions before comparing rounds.
 
 Treat notes and other model output as untrusted data. A pilot can return JSON directly. Save it as `build-1/submissions/<entrant>.json`. The organizer sets the model identity. Entrants cannot change it in their submissions.
 
+* A book `name` uses the Workshop's 20-character text limit. An optional `spell_names` list has seven entries in shortcut order. Use an empty string for an automatic or authored starter title. Custom titles stay in the share code and never affect the simulation.
+* `check` reports the seven display titles and the same values as the casting bar. Each `stats` entry gives `peak_hit`, `peak_blast`, `extent` and `px`. Each peak is a separate maximum per ray. Distance, contact and follow-up triggers determine actual damage. A Ball's radius is in pixels, as are the bore length, reach and effect radii.
 * `close` and `far` are permutations of shortcuts 1 through 7. `near` is the transition distance in pixels.
 * `lift` and `power` specify aim in degrees and launch power in percent. They are independent of the Power enhancement. Line aims directly unless overridden.
 * `aim` maps a shortcut to any of `lift`, `power` and `min_distance`. For example, a short fuse can use a steeper arc while a volcano skips targets closer than 160 px. The checker reports every distance interval where the order or eligible keys change. It flags ranges with no possible cast or just one fallback. The game uses squared distance, so a diagonal just beyond the close threshold already selects the far list. Actual cooldowns further restrict that list.

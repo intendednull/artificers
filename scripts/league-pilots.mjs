@@ -48,6 +48,7 @@ function inspect(entries) {
         const warnings=book.spells.flatMap((s,index)=>s.warnings.map(w=>'Spell '+(index+1)+' · '+w));
         const choices=eligibleKeys(e,warnings);
         results.push({name:book.name,points:book.points,prices:book.spells.map(s=>s.points),
+          titles:book.spells.map(s=>s.title),stats:book.spells.map(s=>s.stats),
           pricesBeforeCooldown:book.spells.map(s=>s.price_before_cooldown),
           cooldowns:book.spells.map(s=>s.wait),liveSeconds:book.spells.map(s=>s.live_seconds),choices,warnings});
       } catch(e) {
@@ -102,9 +103,22 @@ function history(dirs) {
   return {records,logs};
 }
 
+// The standalone reaction map already embeds the simulator's checked
+// JSON. Give every pilot those exact records without executing page code.
+function reactionMap(catalog) {
+  const html=readFileSync(new URL('../docs/element-map.html',import.meta.url),'utf8');
+  const json=/<script type="application\/json" id="model">([^<]+)<\/script>/.exec(html)?.[1];
+  requireThat(json, 'Missing data in the generated reaction map');
+  const data=JSON.parse(json);
+  requireThat(data.sim===catalog.sim && data.content_hash===catalog.content,
+    'Reaction map does not match the league runner. Rebuild both from the same checkout.');
+  return data;
+}
+
 function prepare(round,folder) {
   const pilots=roster(source);
   const catalog=compile('--catalog');
+  const reactions=reactionMap(catalog);
   requireThat(!existsSync(folder),'Preparation already exists. Keep the original assignment.');
   if(round>1) {
     requireThat(JSON.stringify(roster(join(dir,'round-'+(round-1)+'-entries.json')))===JSON.stringify(pilots),
@@ -118,6 +132,7 @@ function prepare(round,folder) {
   save(join(folder,'roster.json'),pilots);
   save(join(folder,'history.json'),archive);
   save(join(folder,'catalog.json'),catalog);
+  save(join(folder,'reactions.json'),reactions);
   for(const p of pilots) {
     const previous=archive.filter(r=>r.season===basename(dir)&&r.round===round-1).flatMap(r=>r.entries).find(e=>e.entrant===p.entrant);
     const brief=[
@@ -127,11 +142,13 @@ function prepare(round,folder) {
       'Check maps in catalog.json for arena dimensions, gravity, wind and the two spawn points. A pair uses the same map and seed in both seat orders.',
       'Every shortcut starts ready. Find the full price with extra emitters and rays but without cooldown_up fees. Look it up in cooldown.base_ticks_by_price. Subtract ticks_per_level for each active cooldown_up, stopping at floor_ticks. Further levels and Idle runes are free. Divide by ticks_per_turn and round half up to get skipped turns. The checker reports cooldowns in turns and liveSeconds in seconds.',
       'Write space-separated rune IDs. Add a material after the rune as in ball on_impact liquid:Water size_up. The emitter owns following modifiers and enhancements. Triggers launch the next stage. Repeat split or split_ring up to four times for 2 to 5 rays. A terminal on_bounce split spends remaining bounces.',
+      'See reactions.json for the same terrain, gas and liquid interactions as the game. Each rule goes from a to b. A missing direction has no special contact rule. Use the form id to find its phase, family and vapor products.',
       'Use only the IDs in catalog.json. Gas is white until given an element. Water makes steam, Acid makes corrosive mist, Oil makes fuel vapor, Electricity makes charged mist. Use only one gas element. Flight, Bounce, Seek, Boomerang and Sticky require Ball. Pulse repeats every 40 px and at the end, up to 3 plus one per Range purchase. All those incoming releases count for the next emitter surcharge.',
       'Carry moves the caster with the first ray. Ball gives a ride, Line grapples, Gas lifts locally, Liquid pushes backward, and Brush dashes along a stroke. Warp moves the caster to clear footing on arrival. Hover, another cast or a knockout ends the link. Try ball warp on_impact gas carry.',
       'Sticky overrides Bounce and Dig. Duration before short_fuse or timed_fuse adds 5 seconds per level to the 0.5s or 1.5s delay. when_near watches a resting Ball, cloud, pool, Brush stroke or field. on_expire watches a cloud or field. Add a field to use either trigger with Line. Unsupported links and their payloads are Idle.',
       'A single surface can use one of transmute, shatter or dig. Choose one gas species per emitter. A Ball can dig before transforming terrain. Optional Create Terrain stencil suffix: ~ followed by 16 hex digits, least significant bit at top left.',
       'Set name (1–20 characters), spells (7 strings), near (0–2048 pixels), close and far (each a priority list of all keys 1–7), lift (−180..180°, positive up), power (1–100). Use integers. Line defaults to zero lift.',
+      'Optional spell_names contains seven titles in shortcut order. Leave an entry empty to use its automatic title. Use up to 20 visible text characters for names, as in the Workshop. The checker reports peak hit and blast separately per ray. Later hits depend on triggers and distance.',
       'Optional aim overrides per key: "aim":{"2":{"lift":18,"power":90,"min_distance":70}}. A rule below min_distance is skipped. The first eligible ready slot fires. If none qualifies the turn passes.',
       'Include feedback with a concrete QA observation or test idea. Cite map, seed, seats and expected vs actual behavior for real match issues. Never invent results. No code, secrets or personal data.',
       previous?'Your previous submission: '+JSON.stringify(previous):'This is your first submission.'
@@ -157,9 +174,9 @@ function main() {
   requireThat(catalog.content===frozen.content && catalog.sim===frozen.sim,'Workshop changed since preparation');
   const pilots=roster(join(folder,'roster.json'));
   const entries=pilots.map(p=>{
-    const {name,spells,near,close,far,lift,power,aim,feedback}=read(join(folder,'submissions',p.entrant+'.json'));
+    const {name,spells,spell_names,near,close,far,lift,power,aim,feedback}=read(join(folder,'submissions',p.entrant+'.json'));
     requireThat(typeof feedback==='string' && feedback.trim() && feedback.length<=2000,'Missing or oversized feedback from '+p.entrant);
-    return {...p,name,spells,near,close,far,lift,power,aim,feedback};
+    return {...p,name,spells,spell_names,near,close,far,lift,power,aim,feedback};
   });
   requireThat(new Set(entries.map(e=>e.name)).size===entries.length,'Duplicate book name');
   const reports=inspect(entries);
