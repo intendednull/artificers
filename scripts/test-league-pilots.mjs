@@ -154,6 +154,56 @@ test('guards cover exact cutoffs, diagonals and the gap before a second key is a
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
+test('a maximum distance closes a key just past its range',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'artificers-max-'));
+  try{
+    const [draft]=read(sample);
+    const aim=Object.fromEntries([1,2,3,4,5,6,7].map(slot=>[slot,{max_distance:slot===1?300:90}]));
+    const file=join(dir,'reach.json');
+    writeFileSync(file,JSON.stringify([{...draft,pilot:'guided',stand:[60,120],near:55,aim}]));
+    const [report]=JSON.parse(invoke('check',file));
+    assert.deepEqual(report.choices.map(c=>c.distanceSquared),[0,55**2+1,90**2+1,300**2+1]);
+    assert.deepEqual(report.choices.map(c=>c.slots),[draft.close,draft.far,[1],[]]);
+    assert.equal(report.choices[1].range,'d > 55 and d ≤ 90 px');
+    assert.doesNotMatch(report.warnings.join(' '),/fires blind/);
+    for(const bad of [{aim:{1:{min_distance:90,max_distance:80}}},{stand:[120,60]},{pilot:'clever'}]) {
+      writeFileSync(file,JSON.stringify([{...draft,pilot:'guided',...bad}]));
+      assert.throws(()=>invoke('check',file));
+    }
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('the packet and checker give entrants measured facts and prices over budget',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'artificers-facts-'));
+  try{
+    invoke('prepare',dir,'1','2');
+    const {facts}=read(join(dir,'build-1','catalog.json'));
+    assert.equal(facts.health,120);
+    assert.ok(facts.own_blast.own_health_lost>0);
+    assert.deepEqual(facts.fans.find(f=>f.rune==='split'&&f.copies===4).degrees_from_aim,[-40,-20,0,20,40]);
+    const ball=facts.flights.find(f=>f.recipe==='ball').landing_px;
+    const best=g=>Math.max(...ball[g].at(-1).px);
+    assert.ok(best('low')>best('normal') && best('normal')>best('heavy'));
+    const [draft]=read(sample);
+    const file=join(dir,'book.json');
+    const spells=['ball straight explosive split split split split','ball straight on_impact liquid:Lava','gas','line','ball','ball','ball'];
+    writeFileSync(file,JSON.stringify([{...draft,pilot:'guided',lift:0,power:100,aim:{},spells}]));
+    const [{measured}]=JSON.parse(invoke('check',file));
+    assert.equal(measured.length,7);
+    assert.equal(measured[0].opening_rays,5);
+    assert.equal(measured[0].damage_if_every_ray_lands,160);
+    // Level, the low rays of a Fan hit the ground beside the caster. The script tilts it.
+    for(const t of measured[0].against_a_standing_target) {
+      assert.ok(t.cast.lift>=20 && t.damage_that_turn>0);
+      assert.equal(t.own_health_lost,0);
+    }
+    const [pool]=measured[1].against_a_standing_target;
+    assert.ok(pool.damage_if_they_stay_3_turns>pool.damage_that_turn);
+    writeFileSync(file,JSON.stringify([{...draft,spells:Array(7).fill('ball explosive'+' power_up'.repeat(8))}]));
+    assert.throws(()=>invoke('check',file),e=>/Points by shortcut: \[21, 21/.test(JSON.parse(e.stdout)[0].error));
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
 test('preparation accepts mixed providers and cannot replace one model with another',()=>{
   const dir=mkdtempSync(join(tmpdir(),'artificers-mixed-'));
   try{

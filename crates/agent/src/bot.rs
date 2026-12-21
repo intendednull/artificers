@@ -729,12 +729,13 @@ fn easy(sim: &Sim, info: &MatchInfo, me: &ArtificerView, cands: &[Candidate]) ->
 
 /// Chooses a smart retreat policy for a cast: climbs/hovers away from rising Lava Tide or hot
 /// terrain, avoids backing into dead-end corners, and otherwise flees away from the shot.
-fn choose_retreat(
+pub(crate) fn choose_retreat(
     sim: &Sim,
     info: &MatchInfo,
     roles: &MaterialRoles,
     me: &ArtificerView,
-    c: &Candidate,
+    aim: i32,
+    power: u8,
 ) -> Retreat {
     let room_l = world::walk_room(sim, me, -1, 32);
     let room_r = world::walk_room(sim, me, 1, 32);
@@ -770,13 +771,13 @@ fn choose_retreat(
 
     // Default: flee away from the horizontal aim direction, switching sides or holding position if
     // fleeing would step off a ledge or back into a dead-end wall.
-    let aim_a = angle_from_decideg(c.aim);
+    let aim_a = angle_from_decideg(aim);
     let shot_right = sim::trig::cos(aim_a) >= 0;
     let flee_room = if shot_right { room_l } else { room_r };
     let opp_room = if shot_right { room_r } else { room_l };
     let min_safe_flee = if tide.is_some() { 18 } else { 10 };
     if flee_room < min_safe_flee {
-        if opp_room >= 20 && c.power >= 50 {
+        if opp_room >= 20 && power >= 50 {
             if shot_right {
                 Retreat::Right
             } else {
@@ -2158,7 +2159,7 @@ fn tactical(
     let baseline = verify_plan(sim, info, seat, roles, &[Step::EndTurn], None);
     let mut best: Option<(Candidate, Retreat, VerifyOutcome)> = None;
     for c in shortlist {
-        let retreat = choose_retreat(sim, info, roles, me, &c);
+        let retreat = choose_retreat(sim, info, roles, me, c.aim, c.power);
         let step = Step::Cast {
             slot: c.slot,
             aim: c.aim,

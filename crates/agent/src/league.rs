@@ -2,13 +2,17 @@
 //! All priorities, launch settings and the book travel together in the
 //! season record. Only data from the bundled podium is loaded in clients.
 
-use sim::{Act, SLOTS, Sim, Spellbook, Tables, TickInput, TurnPhase};
+mod guided;
+
+use crate::{Controller, MatchInfo};
+use sim::{Act, ArtificerView, SLOTS, SeatId, Sim, Spellbook, Tables, TickInput, TurnPhase};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Aim {
     lift: Option<i16>,
     power: Option<u8>,
     min_distance: u16,
+    max_distance: Option<u16>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,6 +23,10 @@ pub struct LeagueStrategy {
     lift: i16,
     power: u8,
     aim: [Aim; SLOTS],
+    /// Aim by the guide, decline harmful casts, move and retreat. Off for archived scripts.
+    guided: bool,
+    /// Distances to stand between, for guided scripts.
+    stand: Option<(u16, u16)>,
 }
 
 impl LeagueStrategy {
@@ -71,19 +79,80 @@ impl LeagueStrategy {
                             target.min_distance =
                                 u16::try_from(value.as_u64()?).ok().filter(|v| *v <= 2048)?
                         }
+                        "max_distance" => {
+                            target.max_distance =
+                                Some(u16::try_from(value.as_u64()?).ok().filter(|v| *v <= 2048)?)
+                        }
                         _ => return None,
                     }
                 }
+                if target
+                    .max_distance
+                    .is_some_and(|far| far < target.min_distance)
+                {
+                    return None;
+                }
             }
         }
+        let guided = match entry.get("pilot") {
+            None => false,
+            Some(v) if v == "guided" => true,
+            Some(_) => return None,
+        };
+        let stand = match entry.get("stand") {
+            None => None,
+            Some(v) => {
+                let (min, max): (u16, u16) = serde_json::from_value(v.clone()).ok()?;
+                if !guided || min > max || max > 2048 {
+                    return None;
+                }
+                Some((min, max))
+            }
+        };
         Some(Self {
             near,
+            guided,
+            stand,
             aim,
             close: priority("close")?,
             far: priority("far")?,
             lift,
             power,
         })
+    }
+
+    /// Whether this script aims by the guide, moves and retreats.
+    pub fn guided(&self) -> bool {
+        self.guided
+    }
+
+    /// Shortcuts allowed at this distance, in the entrant's order.
+    fn order(&self, me: &ArtificerView, foe: &ArtificerView) -> impl Iterator<Item = u8> + '_ {
+        let square = |px: u16| i64::from(px).pow(2);
+        let d2 = i64::from(foe.pos.x - me.pos.x).pow(2) + i64::from(foe.pos.y - me.pos.y).pow(2);
+        let list = if d2 <= square(self.near) {
+            self.close
+        } else {
+            self.far
+        };
+        list.into_iter().filter(move |i| {
+            let rule = self.aim[usize::from(*i)];
+            d2 >= square(rule.min_distance) && rule.max_distance.is_none_or(|far| d2 <= square(far))
+        })
+    }
+
+    /// The lift in degrees and power the entrant asked for. A Line aims straight by default.
+    pub fn launch(&self, sim: &Sim, book: &Spellbook, slot: u8) -> (i16, u8) {
+        let line = book
+            .slot(slot)
+            .and_then(|(spell, _)| spell.0.first())
+            .and_then(|r| sim.tables().modules.get(usize::from(r.module)))
+            .is_some_and(|m| m.id == "line");
+        let own = self.aim[usize::from(slot)];
+        (
+            own.lift.unwrap_or(if line { 0 } else { self.lift }),
+            own.power.unwrap_or(self.power),
+        )
     }
 
     /// Take the first living opponent in actor order, cast the first ready
@@ -106,34 +175,50 @@ impl LeagueStrategy {
         };
         let dx = foe.pos.x - me.pos.x;
         let dy = me.pos.y - foe.pos.y;
-        let d2 = i64::from(dx).pow(2) + i64::from(dy).pow(2);
-        let priority = if d2 <= i64::from(self.near).pow(2) {
-            self.close
-        } else {
-            self.far
-        };
-        let Some(slot) = priority.into_iter().find(|i| {
-            me.cooldowns[usize::from(*i)] == 0
-                && d2 >= i64::from(self.aim[usize::from(*i)].min_distance).pow(2)
-        }) else {
+        let Some(slot) = self
+            .order(me, foe)
+            .find(|i| me.cooldowns[usize::from(*i)] == 0)
+        else {
             return pass;
         };
-        let line = book
-            .slot(slot)
-            .and_then(|(spell, _)| spell.0.first())
-            .and_then(|r| sim.tables().modules.get(usize::from(r.module)))
-            .is_some_and(|m| m.id == "line");
-        let profile = self.aim[usize::from(slot)];
-        let lift =
-            10 * i32::from(profile.lift.unwrap_or(if line { 0 } else { self.lift })) * dx.signum();
+        let (lift, power) = self.launch(sim, book, slot);
+        let lift = 10 * i32::from(lift) * dx.signum();
         TickInput {
             aim: crate::angle_from_decideg(bearing(dx, dy) + lift),
-            act: Some(Act::Cast {
-                slot,
-                power: profile.power.unwrap_or(self.power),
-            }),
+            act: Some(Act::Cast { slot, power }),
             buttons: 0,
         }
+    }
+}
+
+/// Runs one seat's strategy through a match. Archived scripts fire blind, exactly as they were
+/// recorded. A guided one plans each turn once and then walks, casts and retreats like any bot.
+#[derive(Clone, Debug)]
+pub struct LeaguePilot {
+    seat: SeatId,
+    walker: Controller,
+}
+
+impl LeaguePilot {
+    pub fn new(seat: SeatId) -> Self {
+        Self {
+            seat,
+            walker: Controller::new(seat),
+        }
+    }
+
+    /// The input for this tick. Call only when the sim needs this seat's input.
+    pub fn input(&mut self, sim: &Sim, info: &MatchInfo, script: &LeagueStrategy) -> TickInput {
+        if !script.guided {
+            return info
+                .book(self.seat)
+                .map_or_else(TickInput::default, |book| script.input(sim, book));
+        }
+        if self.walker.wants_plan(sim) {
+            self.walker
+                .set_plan(sim, &guided::plan(sim, info, self.seat, script));
+        }
+        self.walker.input(sim, info)
     }
 }
 
@@ -146,7 +231,8 @@ pub fn league_entries(tables: &Tables) -> Vec<(Spellbook, LeagueStrategy)> {
         .iter()
         .filter_map(|entry| {
             let book = content::decode_spellbook_code(entry.get("code")?.as_str()?, tables).ok()?;
-            let strategy = LeagueStrategy::from_json(entry)?;
+            // The client calls `LeagueStrategy::input`, which has no plan to follow.
+            let strategy = LeagueStrategy::from_json(entry).filter(|s| !s.guided)?;
             Some((book, strategy))
         })
         .collect()
@@ -319,6 +405,212 @@ mod tests {
             assert_eq!(sim.turn().phase, TurnPhase::Retreat);
             sim.tick(strategy.input(&sim, book), &mut events);
             assert_eq!(sim.turn().phase, TurnPhase::Chaos);
+        }
+    }
+
+    /// A real table set, level stone and one recipe in the first shortcut of both books.
+    fn range(recipe: &str, gap: u16, wall: Option<u16>) -> (Sim, MatchInfo) {
+        let content = content::load(&content::builtin::files()).unwrap();
+        let t = Arc::new(content::compile(&content).unwrap());
+        // With this seed seat 0 acts first.
+        let mut init = MatchInit::duel(2, &t);
+        init.config.phase_ticks.intro = 1;
+        init.config.wind = sim::WindPreset::Calm;
+        init.level = sim::Level::flat(512, 200);
+        let id = |name: &str| {
+            let at = t.materials.iter().position(|m| m.name == name).unwrap();
+            sim::MatId(at as u8)
+        };
+        init.level.cells[512 * 150..512 * 199].fill(id("Stone"));
+        if let Some(x) = wall {
+            for y in 60..150 {
+                let from = 512 * y + usize::from(x);
+                init.level.cells[from..from + 6].fill(id("Stone"));
+            }
+        }
+        init.level.spawns = vec![(120, 149), (120 + gap, 149)];
+        for seat in &mut init.seats {
+            let book = &mut seat.spellbook;
+            for s in book.spells.iter_mut().chain(&mut book.ultimates) {
+                s.0.clear();
+            }
+            book.spells[0] = content::starter::recipe(&t, 0, recipe).unwrap();
+        }
+        let mut sim = Sim::new(t, &init).unwrap();
+        while sim.turn().phase == TurnPhase::TurnIntro {
+            sim.tick(TickInput::default(), &mut vec![]);
+        }
+        assert_eq!(sim.turn().active_seat, Some(SeatId(0)));
+        (sim, MatchInfo::from_init(&init))
+    }
+
+    /// Only the first shortcut may fire, so a decline is visible.
+    fn guided_entry() -> serde_json::Value {
+        let mut aim = serde_json::Map::new();
+        for slot in 2..=7 {
+            aim.insert(slot.to_string(), serde_json::json!({"min_distance": 2048}));
+        }
+        serde_json::json!({"pilot": "guided", "near": 0, "close": [1,2,3,4,5,6,7],
+            "far": [1,2,3,4,5,6,7], "lift": 0, "power": 100, "aim": aim})
+    }
+
+    /// Play seat 0's turn. Its cast (aim, power) and the health each seat lost.
+    fn one_turn(
+        sim: &mut Sim,
+        info: &MatchInfo,
+        script: &LeagueStrategy,
+    ) -> (Option<(i32, u8)>, [i32; 2]) {
+        let mut pilot = LeaguePilot::new(SeatId(0));
+        let before = sim.artificers();
+        let turn = sim.turn().turn;
+        let mut cast = None;
+        while sim.turn().turn == turn && !matches!(sim.needs(), Needs::Finished(_)) {
+            let input = match sim.needs() {
+                Needs::Input(_) => pilot.input(sim, info, script),
+                _ => TickInput::default(),
+            };
+            if let Some(Act::Cast { power, .. }) = input.act {
+                cast = Some((crate::decideg_from_angle(input.aim), power));
+            }
+            sim.tick(input, &mut vec![]);
+        }
+        let after = sim.artificers();
+        let lost = [0, 1].map(|i| i32::from(before[i].hp) - i32::from(after[i].hp));
+        (cast, lost)
+    }
+
+    #[test]
+    fn a_guided_fan_is_tilted_clear_of_the_ground_a_blind_one_hits() {
+        let (mut sim, info) = range("ball straight explosive split split split split", 200, None);
+        let mut entry = guided_entry();
+        let guided = LeagueStrategy::from_json(&entry).unwrap();
+        entry.as_object_mut().unwrap().remove("pilot");
+        let blind = LeagueStrategy::from_json(&entry).unwrap();
+        let (cast, lost) = one_turn(&mut sim.clone(), &info, &blind);
+        assert_eq!(cast, Some((0, 100)));
+        assert!(lost[0] > 30, "the low rays hit the ground: {lost:?}");
+        let (cast, lost) = one_turn(&mut sim, &info, &guided);
+        assert!(cast.is_some_and(|(aim, _)| (200..=600).contains(&aim)));
+        assert!(lost[0] == 0 && lost[1] > 0, "{lost:?}");
+    }
+
+    #[test]
+    fn a_spell_that_would_hit_its_caster_gives_way_to_the_next_one() {
+        // However a five-way ring is turned, one ray explodes in the ground beside the caster.
+        let ring = "ball straight explosive split_ring split_ring split_ring split_ring";
+        let mut entry = guided_entry();
+        entry["aim"].as_object_mut().unwrap().remove("2");
+        let script = LeagueStrategy::from_json(&entry).unwrap();
+        let (sim, info) = range(ring, 200, None);
+        let plan = guided::plan(&sim, &info, SeatId(0), &script);
+        assert!(
+            matches!(plan.steps[..], [crate::Step::Cast { slot: 1, .. }]),
+            "{plan:?}"
+        );
+    }
+
+    #[test]
+    fn a_guided_shot_goes_over_a_wall() {
+        let script = LeagueStrategy::from_json(&guided_entry()).unwrap();
+        let (mut sim, info) = range("ball explosive", 200, Some(200));
+        let (cast, lost) = one_turn(&mut sim, &info, &script);
+        assert!(cast.is_some_and(|(aim, _)| aim > 450), "{cast:?}");
+        assert!(lost[0] == 0 && lost[1] > 0, "{lost:?}");
+    }
+
+    #[test]
+    fn a_guided_script_leaves_the_fire_it_stands_in() {
+        let script = LeagueStrategy::from_json(&guided_entry()).unwrap();
+        let (mut sim, info) = range("ball", 200, None);
+        let lava = sim
+            .tables()
+            .materials
+            .iter()
+            .position(|m| m.name == "Lava")
+            .unwrap();
+        for x in 116..126 {
+            sim.paint_cell(x, 149, sim::MatId(lava as u8));
+        }
+        let me = |s: &Sim| s.artificers()[0];
+        let hot = |s: &Sim| {
+            matches!(
+                crate::world::danger(s, &me(s)),
+                Some(crate::world::Danger::Hot { .. })
+            )
+        };
+        assert!(hot(&sim));
+        let from = me(&sim).pos.x;
+        let mut pilot = LeaguePilot::new(SeatId(0));
+        while sim.turn().phase == TurnPhase::Action {
+            let input = pilot.input(&sim, &info, &script);
+            sim.tick(input, &mut vec![]);
+        }
+        assert!((me(&sim).pos.x - from).abs() >= 8 && !hot(&sim));
+    }
+
+    #[test]
+    fn every_emitter_gets_a_guided_shot_and_plans_repeat_exactly() {
+        let script = LeagueStrategy::from_json(&guided_entry()).unwrap();
+        for recipe in [
+            "ball",
+            "line",
+            "gas",
+            "liquid:Water",
+            "brush:Stone",
+            "ball warp",
+            "ball homing_drift airburst ball split_ring explosive",
+            "ball black_hole",
+        ] {
+            let (sim, info) = range(recipe, 90, None);
+            let before = sim.snapshot();
+            let plan = guided::plan(&sim, &info, SeatId(0), &script);
+            assert_eq!(plan, guided::plan(&sim, &info, SeatId(0), &script));
+            assert_eq!(before, sim.snapshot(), "planning only reads");
+            assert!(
+                matches!(plan.steps.last(), Some(crate::Step::Cast { slot: 0, .. })),
+                "{recipe}: {plan:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn distances_and_the_pilot_are_checked_and_never_reach_the_client() {
+        let entry = guided_entry();
+        let with = |key: &str, v: serde_json::Value| {
+            let mut e = entry.clone();
+            e[key] = v;
+            LeagueStrategy::from_json(&e)
+        };
+        assert_eq!(
+            with("stand", serde_json::json!([60, 120])).unwrap().stand,
+            Some((60, 120))
+        );
+        for bad in [
+            serde_json::json!([120, 60]),
+            serde_json::json!([1]),
+            serde_json::json!([0, 4000]),
+        ] {
+            assert!(with("stand", bad).is_none());
+        }
+        assert!(with("pilot", "clever".into()).is_none());
+        assert!(
+            with(
+                "aim",
+                serde_json::json!({"1": {"min_distance": 9, "max_distance": 8}})
+            )
+            .is_none()
+        );
+        // At exactly the maximum the key still fires. One pixel past it the next one does.
+        let mut e = entry.clone();
+        e.as_object_mut().unwrap().remove("pilot");
+        let (sim, info) = range("ball", 200, None);
+        for (far, slot) in [(200, 0), (199, 1)] {
+            e["aim"] = serde_json::json!({"1": {"max_distance": far}});
+            let act = LeagueStrategy::from_json(&e)
+                .unwrap()
+                .input(&sim, info.book(SeatId(0)).unwrap())
+                .act;
+            assert_eq!(act, Some(Act::Cast { slot, power: 100 }));
         }
     }
 }
