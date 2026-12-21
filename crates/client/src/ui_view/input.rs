@@ -763,7 +763,7 @@ pub fn pointer_and_keys(
             // 1. Newly pressed fingers.
             for t in touches.iter_just_pressed() {
                 let tid = t.id();
-                tooltip.clear_suppressed_touch(tid);
+                tooltip.begin_touch(tid);
                 let pos = touch_logical_pos(t.position(), &window);
                 let hit_under_layered = hits.at_with_layer(pos).map(|(r, l, h)| (*r, l, h.clone()));
                 let hit_under = hit_under_layered.as_ref().map(|(r, _, h)| (*r, h.clone()));

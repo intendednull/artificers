@@ -128,8 +128,10 @@ impl TooltipState {
         self.suppressed_touch_fingers.remove(&finger)
     }
 
-    /// Clears any stale suppression entry when a new touch starts with `finger`.
-    pub fn clear_suppressed_touch(&mut self, finger: u64) {
+    /// Dismiss the previous strip on press, before input dispatches releases.
+    /// Down and up can arrive in the same frame on a fast touch.
+    pub fn begin_touch(&mut self, finger: u64) {
+        self.mobile_active = None;
         self.suppressed_touch_fingers.remove(&finger);
     }
 
@@ -274,9 +276,7 @@ pub fn update(
                 state.hover_ms = 0.0;
                 state.warm_ms = 0.0;
 
-                // Any new tap dismisses an active inspect strip immediately.
                 if touches.any_just_pressed() {
-                    state.mobile_active = None;
                     if let Some(t) = touches.iter_just_pressed().next() {
                         let pos = super::input::touch_logical_pos(t.position(), &window);
                         if let Some((rect, id)) = targets.at(pos)
@@ -755,6 +755,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(bevy::input::InputPlugin);
         app.init_resource::<Time>()
+            .init_resource::<Time<Real>>()
             .init_resource::<UiScale>()
             .init_resource::<HitList>()
             .init_resource::<TooltipTargets>()
@@ -869,8 +870,37 @@ mod tests {
             );
         });
 
-        // A normal short tap inspects without activating. Holding first
-        // cannot contribute the first half of a pair.
+        // A quick tap may arrive entirely in one animation frame.
+        // The down event dismisses the old strip and the release opens
+        // a new one. Even a previous long press cannot prime a pair.
+        for phase in [TouchPhase::Started, TouchPhase::Ended] {
+            app.world_mut().write_message(TouchInput {
+                phase,
+                position: tap_pos,
+                window: win_entity,
+                force: None,
+                id: 4,
+            });
+        }
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(16));
+        app.update();
+        core::with(|c| {
+            assert_eq!(c.shell.snapshot_arc().nodes[&next_slot_id].label, "(empty)");
+            assert!(
+                c.active_tooltip
+                    .as_deref()
+                    .is_some_and(|tip| tip.starts_with("card.craft.rune.bouncy:")),
+                "a same-frame tap must leave the inspect strip open"
+            );
+        });
+
+        // The tap deadline uses the real clock, independent of virtual frame time.
+        app.world_mut()
+            .resource_mut::<Time<Real>>()
+            .advance_by(Duration::from_millis(451));
+        app.update();
         app.world_mut().write_message(TouchInput {
             phase: TouchPhase::Started,
             position: tap_pos,
