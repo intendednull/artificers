@@ -293,13 +293,14 @@ pub fn structure_key(
         let timer_low = hud_timer_low(hud, match_over);
         let _ = write!(
             k,
-            "|mt:{}|ls:{:?}|mhp:{max_hp}|ws:{}|tl:{}|mo:{}|sd:{}|wc:{spell_tips:?}",
+            "|mt:{}|ls:{:?}|mhp:{max_hp}|ws:{}|tl:{}|mo:{}|sd:{}|ft:{}|wc:{spell_tips:?}",
             u8::from(my_turn),
             local_seat,
             hud.wind_pct.signum(),
             u8::from(timer_low),
             u8::from(match_over),
             u8::from(sudden_death),
+            u8::from(hud.full_tide),
         );
         for w in &hud.artificers {
             let low = w.hp.saturating_mul(4) <= max_hp;
@@ -3745,6 +3746,8 @@ fn spawn_hud_top_pill(
 
     let (border_px, border_col, bg_col) = if is_catching_up {
         (1.5, t.cyan, t.slate_bg.mix(&t.cyan, 0.14).with_alpha(0.94))
+    } else if ctx.hud.full_tide {
+        (2., t.amber, Color::srgba_u8(69, 22, 14, 246))
     } else if is_retreat {
         (
             2.0,
@@ -3945,7 +3948,13 @@ fn spawn_hud_top_pill(
                             c.spawn((
                                 Text::new(value_text(timer_id, timer_node)),
                                 body_font.clone(),
-                                TextColor(if timer_low { t.crimson } else { t.parchment }),
+                                TextColor(if timer_low {
+                                    t.crimson
+                                } else if ctx.hud.full_tide {
+                                    t.amber
+                                } else {
+                                    t.parchment
+                                }),
                                 Bind {
                                     id: timer_id.clone(),
                                     part: Part::Value,
@@ -3979,7 +3988,13 @@ fn spawn_hud_top_pill(
                 });
                 if ctx.sudden_death && !is_sandbox {
                     row.spawn((
-                        Text::new(if compact { "· LAVA" } else { "· LAVA TIDE" }),
+                        Text::new(if ctx.hud.full_tide {
+                            "· FINAL TIDE"
+                        } else if compact {
+                            "· LAVA"
+                        } else {
+                            "· LAVA TIDE"
+                        }),
                         small_font.clone(),
                         TextColor(t.crimson),
                     ));
@@ -7440,7 +7455,9 @@ fn readout<'a>(
     // including "Sudden Death".
     let event = ctx.hud.callout.as_deref().unwrap_or_default();
     let is_your_turn_callout = callout && event.eq_ignore_ascii_case("Your Turn!");
-    let is_sudden_death_callout = callout && event.to_ascii_lowercase().contains("sudden death");
+    let is_sudden_death_callout = callout
+        && (event.to_ascii_lowercase().contains("sudden death")
+            || event == crate::play::FINAL_TIDE_ALERT);
     let is_sandbox_banner = banner && n.value.as_deref() == Some("Practice");
     let is_your_turn_banner = banner && ctx.my_turn && !is_sandbox_banner;
     let is_profile = s == "badge.title.profile_preview";

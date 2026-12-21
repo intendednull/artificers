@@ -32,6 +32,8 @@ macro_rules! spell_profile {
 
 mod actors;
 mod ca;
+#[cfg(test)]
+mod final_tide_tests;
 pub mod fixture;
 mod gas;
 mod live;
@@ -679,6 +681,7 @@ impl Sim {
         #[cfg(feature = "profile")]
         self.prof_mark(4);
         self.contact_artificers(out);
+        self.burn_final_tide(out);
         #[cfg(feature = "profile")]
         self.prof_mark(5);
         self.step_turn(out);

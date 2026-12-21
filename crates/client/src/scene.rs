@@ -138,6 +138,7 @@ pub struct MatchView {
     phenomena: Vec<sim::view::Phenomenon>,
     triggers: Vec<crate::phenomena::Signal>,
     pub turn: Option<TurnView>,
+    pub full_tide: bool,
     pub books: Vec<Spellbook>,
     pub local_seat: Option<SeatId>,
     /// Active coarse-grid gas fluid snapshot, if any (`None` when idle).
@@ -193,6 +194,7 @@ impl MatchView {
         self.triggers.clear();
         self.triggers.extend(crate::phenomena::pending(sim));
         self.turn = Some(sim.turn());
+        self.full_tide = sim.full_lava_tide();
         self.gas = sim.gas_snapshot();
     }
 
@@ -253,6 +255,7 @@ impl MatchView {
         self.triggers.clear();
         self.triggers.extend(crate::phenomena::pending(sim));
         self.turn = Some(sim.turn());
+        self.full_tide = sim.full_lava_tide();
         // Skip cloning the ~37 KB GasSnapshot when the sim tick hasn't advanced.
         if replaced
             || !self
@@ -430,6 +433,15 @@ impl WorldSource {
             WorldSource::Sim { sim, .. } => sim.bodies(),
             WorldSource::Match(m) => m.bodies.clone(),
             WorldSource::Synthetic { .. } => Vec::new(),
+        }
+    }
+
+    /// Read from the same live or replay snapshot as the rendered terrain.
+    pub fn full_tide(&self) -> bool {
+        match self {
+            WorldSource::Sim { sim, .. } => sim.full_lava_tide(),
+            WorldSource::Match(m) => m.full_tide,
+            WorldSource::Synthetic { .. } => false,
         }
     }
 

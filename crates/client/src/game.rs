@@ -321,11 +321,22 @@ fn resize_world(
         WorldSource::Sim { .. } => starter.0,
         WorldSource::Synthetic { .. } => None,
     };
+    // The heat overlay is a single feature bit. Never reupload the
+    // terrain or rebuild the sky just because the last lava row filled.
+    let hot = source.full_tide();
     for (_, handle) in &board {
-        if materials.get(&handle.0).is_some_and(|m| m.biome != biome)
+        let Some(current) = materials.get(&handle.0) else {
+            continue;
+        };
+        let flags = current.params.misc.z as u32;
+        let next = (flags & !WorldParams::FULL_TIDE) | (u32::from(hot) * WorldParams::FULL_TIDE);
+        if (current.biome != biome || flags != next)
             && let Some(mut m) = materials.get_mut(&handle.0)
         {
-            m.set_biome(biome, &mut images);
+            m.params.misc.z = next as f32;
+            if m.biome != biome {
+                m.set_biome(biome, &mut images);
+            }
         }
     }
     if (feed.w, feed.h) == (w, h) {

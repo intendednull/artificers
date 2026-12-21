@@ -25,20 +25,17 @@ post-match screen.
     0.6 s global recovery.
   - The turn banner reads Live Trial, Shielded, Knocked out, Choose respawn · Ns, or Eliminated ·
     Watching.
-  - The timer counts down to Sudden Death (m:ss, then "SD"). In SIM 34, the final
-    rise starts a visible 12-second countdown. A drained map cannot otherwise guarantee
-    that a match finishes. The ordinary win check takes priority. If several teams remain
-    at zero, compare their remaining lives, then standing HP, then draw. The result card shows
-    the top score when the tide decides a win or a draw. A knockout on the last tick can still
-    win outright. Respawn prompts take priority over the explanation. Both clocks hide during
-    sync. Once a pick is available the banner offers **Choose respawn** without a stale timer.
+  - The timer shows time to Sudden Death, then SD, then LAVA. At the ceiling, the arena
+    glows and a brief “Final tide — everyone burns!” warning appears. Damage numbers
+    show the heat pulses. Reduced Flash keeps the heat pattern still. The respawn prompt
+    takes priority over the Final tide label. Clocks hide during sync.
   - The round counter shows your lives, and `hud.artificer.<idx>.lives` shows pips for every Artificer.
 - **Lives (sim).** Each Artificer has 4 lives. A knockout with a life left puts it down for a 2 s
   knockout beat (120 ticks). Then its player has 8 s (480 ticks) to click or tap anywhere on the map
   to drop in there (`Act::Respawn`, SIM 32 / PROTO 7). The sim snaps the pick to the nearest valid
   spot within 16 px. A ghost shows that spot under the cursor: cyan when it's valid, red when nothing
   near is valid. If the player doesn't pick, the fallback places it at the open spot farthest from
-  enemies. Either way it gets full HP and hover, plus a 2 s shield that ignores damage and ends on any
+  enemies. Either way it gets full HP and hover, plus a 2 s shield that blocks ordinary damage and ends on any
   cast. A down Artificer is still in play for the win check, and the last team standing wins. Bots
   drop in as soon as the window opens: Easy at a seeded random candidate, Tactical at a candidate
   with a sightline to an enemy, about 160 px away.
@@ -54,7 +51,7 @@ post-match screen.
 | Cooldowns through a knockout | Keep counting; dying never recharges a spell | Operator confirmed 2026-12-20 |
 | Lives count | Fixed at `LIVE_TRIAL_LIVES = 4` in `LiveState`; no `MatchConfig.lives` | Operator confirmed 2026-12-20: no lobby control for now |
 | Cooldown seconds | The shared points→seconds curve (`sim::cooldown`, SIM 31) | Built |
-| Spawn shield | HP and stains are restored after the tick, and that tick's `Damage` events for the shielded Artificer are dropped. Knockback still applies, and leaving the grid still rings out | |
+| Spawn shield | HP and stains are restored after the tick, and that tick's `Damage` events for the shielded Artificer are dropped. Knockback still applies, leaving the grid still rings out and final heat lands after shield restoration | |
 | P2P host input delay (spec §2.1) | Not built: a P2P host's own inputs reach its sequencer without delay | Backlog |
 | LLM seats | Refused in Live rooms, as the spec says | |
 
@@ -171,18 +168,33 @@ least the ticks its time produced, and catch-up gets three quarters of the frame
     dropped at tick 609 and it reconnects in 1.2 s. The match runs 11,056 ticks with identical live
     hashes at all 93 checkpoints, and both pages clear the seat token; 0 console errors.
 
-## Full tide regression (SIM 34)
+## Full tide regression (SIM 35)
 
-Four idle seats let the automated check reach the fallback even if active bots would usually finish the match earlier. The previous Gallows Bridges run was still active after 27,000 ticks. The new run reached a draw on tick 12,451. It matched a copy restored as the final row filled, including all events in the next 720 ticks.
+On the last rise the whole arena remains lethal, even if every lava cell drains. Every 30
+simulation ticks the heat takes one eighth of maximum HP, rounded up, from each standing
+player. It reaches through shelter, wet status, Cleanse and spawn shields. This burn earns
+no player damage or knockout credit. Movement, casts, life counts and respawn windows
+continue. A team with a pending respawn is still in play. Resolve all simultaneous losses
+before declaring the last team standing. No surviving teams means a draw.
 
-Run `artificers-cli live --map gallows_bridges --seed 17 --seats pass,pass,pass,pass --max-ticks 27000`. Repeat with the WASI build. The command fails if no outcome occurs. The local CI script compares the complete report, including the hash every 120 ticks. On rustc 1.97.1 (8bab26f4f 2026-07-14) and Wasmtime 45.0.2, all 461 checkpoints on the following four maps agreed on 2026-12-21.
+Eight pulses consume one full life in at most 240 ticks. In Live Trial, four lives and
+three maximum 600-tick placements take at most 2,760 ticks (46 s) after the last rise.
+Turn-Based has one life. At most 240 further simulation ticks of contested play remain,
+plus the normal phase resolution. That permits at most two more turn starts at default
+60-tick intro and 60-tick resolve, or 120 at the one-tick minima. Unlimited action time
+cannot suspend damage. Rise cadence, ordinary lava contact and Sudden Death off are
+unchanged. Practice and the Lab have no final heat.
 
-| Map | Ticks | Checkpoints |
-| --- | ---: | ---: |
-| Gallows Bridges | 12,451 | 104 |
-| Cinder Rail | 14,251 | 119 |
-| Sunken Orchard | 16,051 | 134 |
-| Helix Laboratory | 12,379 | 104 |
+The original four-seat Gallows Bridges idle run was still active at tick 27,000 (450 s).
+On rustc 1.97.1, the SIM 35 content test reached full height on tick 11,731 and a draw on
+12,511, with matching events after restore. Run
+`cargo test -p content --test live_full_tide --test enhancement_extremes` and
+`cargo test -p sim --lib final_tide`. The stress test leaves the arena dry at each rise
+so a cloud, maximum-strength well or Sticky charge can persist inside the danger zone.
+The Gallows test uses real terrain and lava. The command
+`artificers-cli live --map gallows_bridges --seed 17 --seats pass,pass,pass,pass --max-ticks 27000`
+reproduces the idle match. The CI script compares native and WASI reports. The local
+browser check is `node scripts/ui-walk.mjs --e2e --final-tide --size 1280x720`.
 
 ## Pick-anywhere respawn (SIM 32, PROTO 7)
 
@@ -257,7 +269,7 @@ first second. The desktop walk on the SIM 34 candidate checked 142 casts through
 Both real Live walks check all lines for a time, caster and spell, monotonic order and
 progress beyond 0:00.
 
-### Sending controls under the 60-message room limit
+### Sending controls and the per-seat input budget
 
 A connection can drive one human and five bots. Sending one message for each seat at
 60 Hz competed with casts, pings and picks. Live Trial now sends the latest sample on
@@ -268,9 +280,12 @@ bot waits the same interval before it requests another spot. A player's pick goe
 out before replaying any missed frames, even when the current frame spans no whole
 tick. Reconnect and changes in seat ownership clear the remembered controls.
 
-These are client changes. The server still spends one token per message. Clients
-never queue omitted samples to send later. The room still logs every simulation
-tick. A long network stall can still delay an action past the deadline.
+The room budgets valid LiveInput messages for each active seat a connection drives
+at 120 per second, burst 240. A bot has its own allowance. General traffic, including
+unowned and malformed inputs, keeps the connection limit of 60 per second, burst 120.
+See [the input tests](../../crates/proto/tests/live_input_rate.rs). Clients never queue
+omitted samples to send later. The room still logs every simulation tick. A long network
+stall can still delay an action past the deadline.
 
 On rustc 1.97.1, the zero-tick placement test failed 12 of 12 trials at `2ff30f1e`
 under the original room limit. With the same limit and the new sender, it passed

@@ -128,13 +128,15 @@ rises 16 / 24 / 32 px a round on S / M / L. Live Trial's sudden death starts at 
 and its tide rises in steps of 8 / 12 / 16 px every 180 ticks after a 0.5 s warning: a stepped
 tide wakes far less of the automaton than one that moves every tick. In Live Trial the contact
 damage cap of 20 applies per 120-tick window, matching the 2 s status tick.
+[Final tide heat](live-trial.md#full-tide-regression-sim-35) bypasses that cap and the spawn
+shield after the last rise. A player can still pick a landing and spend remaining lives.
 
 ## 3. Placement
 
 `(x, y)` is the feet position. `respawn_ok` is pure and bounded (a few hundred cell reads). A
 point is valid when all of these hold:
 
-1. `x` in `12..w−12`, `y` in `16..h−20`, and at least 24 px above the sudden-death tide line.
+1. `x` in `12..w−12`, `y` in `16..h−20`, and at least 24 px above the tide line while it rises. At full height only this clearance condition is waived.
 2. The 12×18 box around the hitbox holds no `Phase::Solid` cell and no cell whose material deals
    contact damage (Lava, Acid, Fire, Ember, Electricity: by property, not by name). Harmless
    liquids and gases are fine. Placement never carves terrain.

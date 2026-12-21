@@ -86,13 +86,17 @@ use serde::{Deserialize, Serialize};
 /// Bumped on **any** change to simulation behaviour (tech §2.2 rule 9).
 ///
 /// Peers and replays with a different `sim_id` cannot play together.
-pub const SIM_VERSION: u32 = 34;
+pub const SIM_VERSION: u32 = 35;
 
 /// Pixels a grounded artificer walks per [`SimEvent::Footstep`].
 pub const FOOTSTEP_PX: u16 = 6;
 
 /// The simulation rate. Every duration in the sim is a tick count (tech D6).
 pub const TICKS_PER_SECOND: u32 = 60;
+
+/// A fully risen Lava Tide burns through a life in at most eight half-second pulses.
+pub const FINAL_TIDE_PERIOD: u32 = TICKS_PER_SECOND / 2;
+pub const FINAL_TIDE_PULSES: u16 = 8;
 
 /// Duration of one field turn in continuous play, independent of spell cooldowns.
 pub const LIVE_FIELD_TICKS_PER_TURN: u16 = 300;

@@ -183,7 +183,10 @@ impl Sim {
         let x_lo = 12u16.min(w / 4);
         let x_hi = w.saturating_sub(x_lo);
         let y_lo = 16u16.min(h / 4);
-        let tide_y_hi = if self.state.turn.tide > 0 {
+        // Once Live Trial is burning everywhere there is no dry high
+        // ground to prefer. Keep checking actual hazards, terrain and
+        // other actors. A valid pick cannot avoid the ambient pulse.
+        let tide_y_hi = if self.state.turn.tide > 0 && !self.full_lava_tide() {
             h.saturating_sub(self.state.turn.tide)
                 .saturating_sub(24)
                 .saturating_add(1)

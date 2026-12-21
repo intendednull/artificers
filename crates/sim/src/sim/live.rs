@@ -591,6 +591,9 @@ impl Sim {
         self.shield_restore(&shield, out);
         match kind {
             LiveKind::LiveTrial => {
+                // Ordinary hits still respect a shield. Only the heat of
+                // the full tide reaches through it, before any life is lost.
+                self.burn_final_tide(out);
                 self.resolve_deaths(out);
                 self.clear_removed_seats();
                 self.step_live_lives(&picks, out);
@@ -1083,32 +1086,8 @@ impl Sim {
         }
     }
 
-    /// Remaining play after the tide fills its last row. Map edges can
-    /// drain, so counting actual lava cells would not bound a match. The
-    /// warning schedule is deterministic and needs no new snapshot state.
-    pub fn live_final_ticks(&self) -> Option<u32> {
-        let state = &self.state;
-        if state.config.mode != MatchMode::Live
-            || state.config.sudden_death.calamity != Some(Calamity::LavaTide)
-            || !state.turn.sudden_death
-            || state.turn.tide < state.h
-            || state.turn.outcome.is_some()
-        {
-            return None;
-        }
-        let (start, rise) = live_sd_params(state.w);
-        let last_warning =
-            start + u32::from(state.h.div_ceil(rise).saturating_sub(1)) * SD_STEP_TICKS;
-        // The final row appears at the end of the warning tick. Leave an
-        // entire fallback window plus a shield even for a KO on that tick.
-        let full = last_warning + u32::from(SD_WARNING_TICKS) + 1;
-        let finish =
-            full + u32::from(crate::DOWN_TOTAL_TICKS) + u32::from(crate::SPAWN_SHIELD_TICKS);
-        Some(finish.saturating_sub(state.tick))
-    }
-
     fn step_live_sudden_death(&mut self, out: &mut Vec<SimEvent>) {
-        if self.live_final_ticks().is_some() {
+        if self.full_lava_tide() {
             // No further rise can occur. Stop emitting misleading warnings.
             return;
         }

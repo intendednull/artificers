@@ -285,7 +285,6 @@ pub(super) fn hud_live(
         swift_ticks,
         recovery_ticks,
         sudden_death_in: sim.live_sudden_death_in(),
-        final_ticks: sim.live_final_ticks(),
         sudden_death: sim.turn().sudden_death,
         down_ticks: life.and_then(|l| (l.down > 0).then_some(l.down)),
         shield_ticks: life.map_or(0, |l| l.shield),

@@ -476,59 +476,43 @@ impl Sim {
         })
     }
 
-    fn team_tide_score(&self, team: u8) -> (u32, u32) {
-        let mut score = (0, 0);
-        for w in self
-            .state
-            .artificers
-            .iter()
-            .filter(|w| w.team == team && self.in_play(w))
-        {
-            if let Some(life) = self.live_life(ArtificerId(w.id)) {
-                score.0 += u32::from(life.lives);
-            }
-            if w.standing() {
-                score.1 += u32::from(w.hp);
-            }
-        }
-        score
+    /// The last rise covers the whole arena. The height is part of the
+    /// snapshot, so a drain, a new wall or a changed material cannot
+    /// turn off the heat. Remains true for the terminal frame and replay.
+    pub fn full_lava_tide(&self) -> bool {
+        self.state.config.mode != MatchMode::Sandbox
+            && self.state.config.sudden_death.calamity == Some(Calamity::LavaTide)
+            && self.state.turn.sudden_death
+            && self.state.turn.tide == self.state.h
     }
 
-    /// Top remaining lives and standing HP for a result decided by the final
-    /// tide. A natural knockout, including one on the final tick, takes priority.
-    /// The score can be recovered after restore without new serialized state.
-    pub fn live_tide_score(&self) -> Option<(u32, u32)> {
-        if self.state.config.mode != MatchMode::Live
-            || self.state.turn.outcome.is_none()
-            || self.state.turn.tide < self.state.h
-            || self.match_decided()
+    /// Resolve the whole pulse before checking the surviving teams. The
+    /// last lives can be lost together, which is the ordinary draw case.
+    /// This is ambient heat in addition to physical contact with lava.
+    pub(super) fn burn_final_tide(&mut self, out: &mut Vec<SimEvent>) {
+        if !self.full_lava_tide()
+            || !self.state.tick.is_multiple_of(crate::FINAL_TIDE_PERIOD)
+            || (self.state.config.mode != MatchMode::Live && self.match_decided())
         {
-            return None;
+            return;
         }
-        self.state
-            .artificers
-            .iter()
-            .filter(|w| self.in_play(w))
-            .map(|w| self.team_tide_score(w.team))
-            .max()
-    }
-
-    /// The last tide can run out of rows on an arena with an open drain.
-    /// Score whole teams, including down players' remaining lives. Only
-    /// standing health can break a tie. A seat that left has no vote.
-    fn live_tiebreak(&self, teams: &[u8]) -> Outcome {
-        let mut best = None;
-        let mut result = Outcome::Draw;
-        for &team in teams {
-            let score = self.team_tide_score(team);
-            if best.is_none_or(|prior| score > prior) {
-                best = Some(score);
-                result = Outcome::Win(TeamId(team));
-            } else if best == Some(score) {
-                result = Outcome::Draw;
+        let removed = self.state.turn.removed;
+        for w in &mut self.state.artificers {
+            if !w.standing() || w.seat == NO_SEAT || removed & (1 << (w.seat & 7)) != 0 {
+                continue;
             }
+            // The actual loss is reported even on the last, partial hit.
+            // Wet, Cleanse and contact caps cannot reduce this burn.
+            let loss = w.max_hp.div_ceil(crate::FINAL_TIDE_PULSES).min(w.hp);
+            status::deal(
+                w,
+                loss,
+                crate::DamageKind::Burn,
+                crate::DamageCause::Tide,
+                None,
+                out,
+            );
         }
-        result
     }
 
     pub(super) fn win_check(&mut self, out: &mut Vec<SimEvent>) -> bool {
@@ -544,9 +528,6 @@ impl Sim {
         let outcome = match teams.as_slice() {
             [] => Some(Outcome::Draw),
             [team] if self.state.turn.teams_at_start > 1 => Some(Outcome::Win(TeamId(*team))),
-            _ if self.live_final_ticks().is_some_and(|left| left <= 1) => {
-                Some(self.live_tiebreak(&teams))
-            }
             _ => None,
         };
         if let Some(o) = outcome {
@@ -972,40 +953,6 @@ mod tests {
     use crate::{
         Act, MatchInit, Needs, Outcome, SeatId, Sim, SimEvent, Tables, TeamId, TickInput, TurnPhase,
     };
-
-    #[test]
-    fn live_tiebreak_scores_team_lives_before_health_including_down_seats() {
-        let tables = Arc::new(Tables::minimal());
-        let mut init = MatchInit::duel(7, &tables);
-        init.config.mode = crate::MatchMode::Live;
-        let mut game = Sim::new(tables, &init).unwrap();
-        let ids = [0, 1];
-        let a = usize::from(game.state.artificers[0].id);
-        let b = usize::from(game.state.artificers[1].id);
-        assert_eq!(game.live_tiebreak(&ids), Outcome::Draw);
-        game.state.artificers[0].hp = 1;
-        assert_eq!(game.live_tiebreak(&ids), Outcome::Win(TeamId(1)));
-        game.state.live.as_mut().unwrap().actors[b].lives = 1;
-        assert_eq!(game.live_tiebreak(&ids), Outcome::Win(TeamId(0)));
-        game.state.artificers[0].hp = 0;
-        game.state.artificers[0].alive = false;
-        game.state.live.as_mut().unwrap().actors[a].down = 120;
-        assert_eq!(game.live_tiebreak(&ids), Outcome::Win(TeamId(0)));
-        game.state.live.as_mut().unwrap().actors[a].lives = 1;
-        assert_eq!(game.live_tiebreak(&ids), Outcome::Win(TeamId(1)));
-        // A teammate counts toward the team's total. Leaving cancels the
-        // down player's claim even if the old actor row is still present.
-        let mut teammate = game.state.artificers[1];
-        teammate.team = 0;
-        teammate.id = 2;
-        teammate.seat = 2;
-        teammate.hp = 10;
-        game.state.artificers.push(teammate);
-        game.state.live.as_mut().unwrap().actors[2].lives = 1;
-        assert_eq!(game.live_tiebreak(&ids), Outcome::Win(TeamId(0)));
-        game.state.turn.removed = 1;
-        assert_eq!(game.live_tiebreak(&ids), Outcome::Win(TeamId(1)));
-    }
 
     #[test]
     fn forfeit_during_retreat_ends_match_immediately() {

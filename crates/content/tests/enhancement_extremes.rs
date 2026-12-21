@@ -342,3 +342,219 @@ fn long_cloud_allows_turns_and_sudden_death() {
         endurance(mode, false);
     }
 }
+
+// Use the same real map, loadout, Swift and hover inputs in each pair.
+// Setting an unusually high HP pool keeps ordinary contact from ending
+// the match before we reach the ceiling and exercises percentage damage.
+#[derive(Clone, Copy, Debug)]
+enum TideLoad {
+    Well,
+    Cloud,
+    Charge,
+}
+
+fn burn_with_effect(mode: MatchMode, effect: TideLoad, enabled: bool) {
+    let mut t = tables();
+    let recipe = match effect {
+        TideLoad::Well => {
+            // As in endurance(), fit maximum range and force alongside a
+            // long Duration in the same book by changing only fixture prices.
+            for m in &mut Arc::make_mut(&mut t).modules {
+                if matches!(m.id.as_str(), "size_up" | "force_up") {
+                    m.pts = 0;
+                }
+            }
+            format!(
+                "line black_hole {}{}{}",
+                "size_up ".repeat(62),
+                "force_up ".repeat(45),
+                "duration_up ".repeat(39)
+            )
+        }
+        TideLoad::Cloud => format!("gas {}", "duration_up ".repeat(48)),
+        TideLoad::Charge => format!("ball sticky {}timed_fuse line", "duration_up ".repeat(43)),
+    };
+    let mut args = init(&t, mode, &recipe);
+    // Model an immediately drained arena. A solid shelf keeps the players
+    // in place and air leaves room for the cloud and the charge to exist.
+    // live_full_tide.rs separately exercises real moving lava on Gallows.
+    for sim::tables::CalamityProps::LavaTide { mat, .. } in &mut Arc::make_mut(&mut t).calamities {
+        *mat = MatId::AIR;
+    }
+    let cleanse = t
+        .utilities
+        .iter()
+        .position(|u| u.id == "cleanse_splash")
+        .unwrap() as u8;
+    for seat in &mut args.seats {
+        seat.spellbook.swift = sim::UtilityId(cleanse);
+    }
+    args.config.hp = 60_000;
+    args.config.phase_ticks = PhaseTicks {
+        intro: 1,
+        action: Some(6),
+        retreat: 1,
+        chaos_min: 1,
+        chaos_cap: 8,
+        resolve: 1,
+    };
+    args.config.round_limit = 100;
+    args.config.sudden_death = SuddenDeath {
+        calamity: enabled.then_some(Calamity::LavaTide),
+        start_round: 1,
+    };
+    let mut game = Sim::new(t, &args).unwrap();
+    let mut events = Vec::new();
+    let live = mode == MatchMode::Live;
+    // With only 120 rows the final rise is the 15th live step or
+    // the ninth turn-based step. The OFF control reaches the same horizon.
+    let start = if live {
+        5_400 + 14 * 180 + 30 + 1
+    } else {
+        2 * (1 + 8) + 1
+    };
+    let mut moves = 0;
+    while !game.full_lava_tide()
+        && (if live {
+            game.tick_count() < start
+        } else {
+            game.turn().turn < start
+        })
+    {
+        assert!(game.turn().outcome.is_none());
+        events.clear();
+        let input = if game.turn().phase == TurnPhase::Action {
+            TickInput {
+                act: Some(Act::EndTurn),
+                ..Default::default()
+            }
+        } else {
+            TickInput::default()
+        };
+        game.tick(input, &mut events);
+        moves += 1;
+        assert!(moves < 10_000);
+    }
+    assert_eq!(game.full_lava_tide(), enabled);
+    let at = game.tick_count();
+    let turn = game.turn().turn;
+    if enabled && live {
+        assert_eq!(start, at);
+    }
+    let limit = if live { 46 * 60 } else { 4 * 60 + 1 + 8 + 1 };
+    let mut cast = false;
+    let mut saw = false;
+    let mut cleansed = false;
+    let mut pulses = 0;
+    let mut copy = None;
+    while game.turn().outcome.is_none() && game.tick_count() < at + limit {
+        let acting = live || game.turn().phase == TurnPhase::Action;
+        let input = TickInput {
+            buttons: buttons::HOVER,
+            aim: if matches!(effect, TideLoad::Charge) {
+                49152
+            } else {
+                0
+            },
+            act: if !acting {
+                None
+            } else if !cast {
+                Some(Act::Cast { slot: 0, power: 90 })
+            } else {
+                Some(Act::Swift { power: 100 })
+            },
+        };
+        events.clear();
+        if live {
+            game.tick_multi(
+                &[
+                    input,
+                    TickInput {
+                        buttons: buttons::HOVER,
+                        ..Default::default()
+                    },
+                ],
+                &mut events,
+            );
+        } else {
+            game.tick(input, &mut events);
+        }
+        if let Some(s) = &mut copy {
+            let s: &mut Sim = s;
+            let mut other = Vec::new();
+            if live {
+                s.tick_multi(
+                    &[
+                        input,
+                        TickInput {
+                            buttons: buttons::HOVER,
+                            ..Default::default()
+                        },
+                    ],
+                    &mut other,
+                )
+            } else {
+                s.tick(input, &mut other)
+            }
+            assert_eq!(events, other);
+            if game.tick_count().is_multiple_of(60) {
+                assert_eq!(s.state_hash(), game.state_hash());
+            }
+        }
+        for e in &events {
+            match e {
+                SimEvent::Cast { slot: 0, .. } => cast = true,
+                SimEvent::SwiftCast { utility, .. } if *utility == cleanse => cleansed = true,
+                SimEvent::Damage {
+                    amount: 7_500,
+                    cause: sim::DamageCause::Tide,
+                    by: None,
+                    ..
+                } => pulses += 1,
+                _ => {}
+            }
+        }
+        if !saw
+            && match effect {
+                TideLoad::Well => game
+                    .active_phenomena()
+                    .any(|w| w.vortex_radius == sim::enhancement::WORLD_SPAN),
+                TideLoad::Cloud => game.plume_sustain_left().is_some(),
+                TideLoad::Charge => game.pending_fuses().any(|(_, _, total)| total > 10_000),
+            }
+        {
+            saw = true;
+            copy = Some(restore(&mut game));
+        }
+        assert_eq!(game.full_lava_tide(), enabled);
+    }
+    eprintln!(
+        "full tide {mode:?} {effect:?} enabled={enabled}, cast={cast}, active={saw}, cleanse={cleansed}, pulses={pulses}, elapsed={}, turns={}, result={:?}",
+        game.tick_count() - at,
+        game.turn().turn - turn,
+        game.turn().outcome
+    );
+    assert!(cast && saw && cleansed);
+    assert_eq!(copy.unwrap().state_hash(), game.state_hash());
+    if enabled {
+        assert!(pulses > 0);
+        assert!(game.turn().outcome.is_some());
+        if !live {
+            assert!(game.turn().turn - turn < 120);
+        }
+    } else {
+        assert_eq!(pulses, 0);
+        assert!(!game.turn().sudden_death);
+    }
+}
+
+#[test]
+fn maximum_fields_and_sticky_charges_cannot_outlast_the_final_tide() {
+    for mode in [MatchMode::Duel, MatchMode::Live] {
+        for effect in [TideLoad::Well, TideLoad::Cloud, TideLoad::Charge] {
+            for enabled in [true, false] {
+                burn_with_effect(mode, effect, enabled);
+            }
+        }
+    }
+}

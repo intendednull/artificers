@@ -73,7 +73,7 @@ function diag(s) {
   return parts.join(' ');
 }
 
-export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live = false, arena }) {
+export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live = false, arena, finalTide = false }) {
   // Live Trial (--live): no turns, a host-owned bot, one mid-match socket drop, natural end.
   const full = live || process.argv.includes('--full');
   const overallSecs = Number(process.env.E2E_TIMEOUT_S ?? (full ? 600 : 240));
@@ -106,9 +106,15 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
       const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true }, '');
       await send('Runtime.enable', {}, sessionId);
       await send('Page.enable', {}, sessionId);
-      await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false }, sessionId);
+      const mobile = finalTide && name === 'guest';
+      const url = new URL(pageUrl);
+      if (mobile) {
+        url.searchParams.set('layout','compact_touch');
+        await send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5},sessionId);
+      }
+      await send('Emulation.setDeviceMetricsOverride', { width: mobile ? 800 : W, height: mobile ? 360 : H, deviceScaleFactor: 1, mobile }, sessionId);
       await send('Page.addScriptToEvaluateOnNewDocument', { source: TRACK_WS }, sessionId);
-      await send('Page.navigate', { url: pageUrl }, sessionId);
+      await send('Page.navigate', { url: url.href }, sessionId);
       const p = {
         name,
         sid: sessionId,
@@ -117,11 +123,11 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
         game: (m, a) => evaluate(`window.__artificers_game.${m}(${a === undefined ? '' : JSON.stringify(a)})`, sessionId),
         act: (a) => p.ui('act', a),
         click: (id) => p.act({ Click: id }),
-        clickReal: browserClick({ send, evaluate, sid: sessionId }),
+        clickReal: browserClick({ send, evaluate, sid: sessionId, mobile }),
         type: (id, text) => p.act({ Type: { id, text } }),
         snap: () => p.ui('snapshot'),
         shot: async (tag) => {
-          if (!shotDir) return;
+          if (!shotDir || (finalTide && !tag.startsWith('tide-'))) return;
           const { data } = await send('Page.captureScreenshot', { format: 'png' }, sessionId);
           await mkdir(shotDir, { recursive: true });
           await writeFile(join(shotDir, `${tag}.png`), Buffer.from(data, 'base64'));
@@ -133,11 +139,12 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
         if (Date.now() - w0 > 180_000) throw new Error(`${name}: bridges never appeared`);
         await sleep(250);
       }
-      await acceptWelcome({ send, evaluate, sid:sessionId, beforeChoice: async () => {
+      await acceptWelcome({ send, evaluate, sid:sessionId, mobile, beforeChoice: async () => {
         if (await p.eval('window.__sockets.length')) throw Error('Relay opened before choosing a name');
       } });
-      await p.ui('cmd', { reset: { real: true } });
-      await assertNoWelcome({send, evaluate, sid:sessionId});
+      await p.ui('cmd', {reset: {real: true, ...(mobile ? {layout:'compact_touch'} : {})}});
+      if (mobile) await p.ui('cmd',{safe_area:{top:0,right:44,bottom:16,left:44}});
+      await assertNoWelcome({send, evaluate, sid:sessionId, mobile});
       return p;
     }
 
@@ -211,18 +218,23 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     if (!/Fly Relay/.test(badge ?? '')) throw new Error(`host: transport badge ${badge}`);
     log(`host created a room (${badge})`);
 
-    // For Neon: the lobby with bots and an LLM Harness Slot showing its (masked) claim token.
-    for (let i = 0; i < 3; i++) {
-      await host.click('btn.lobby.add_bot');
-      await until(host, `seat ${i + 1}`, 10, (s) => !!s.nodes[`btn.lobby.team.${i + 1}`]);
-    }
-    hs = await until(host, 'the claim token', 10, (s) => !!s.nodes['readout.lobby.llm_token.3']);
-    if (!/^[0-9a-f]{32}$/.test(val(hs, 'readout.lobby.llm_token.3') ?? '')) throw new Error('Invalid harness slot claim');
-    await sleep(500);
-    await host.shot('00-relay-lobby-llm-token');
-    for (const i of [3, 2, 1]) {
-      await host.click(`btn.lobby.kick.${i}`);
-      await until(host, `kick ${i}`, 10, (s) => !s.nodes[`btn.lobby.team.${i}`]);
+    if (finalTide) {
+      const {enableReducedFlash} = await import('./final-tide.mjs');
+      await enableReducedFlash(guest, until);
+    } else {
+      // For Neon: the lobby with bots and an LLM Harness Slot showing its (masked) claim token.
+      for (let i = 0; i < 3; i++) {
+        await host.click('btn.lobby.add_bot');
+        await until(host, `seat ${i + 1}`, 10, (s) => !!s.nodes[`btn.lobby.team.${i + 1}`]);
+      }
+      hs = await until(host, 'the claim token', 10, (s) => !!s.nodes['readout.lobby.llm_token.3']);
+      if (!/^[0-9a-f]{32}$/.test(val(hs, 'readout.lobby.llm_token.3') ?? '')) throw new Error('Invalid harness slot claim');
+      await sleep(500);
+      await host.shot('00-relay-lobby-llm-token');
+      for (const i of [3, 2, 1]) {
+        await host.click(`btn.lobby.kick.${i}`);
+        await until(host, `kick ${i}`, 10, (s) => !s.nodes[`btn.lobby.team.${i}`]);
+      }
     }
 
     // Guest joins by code.
@@ -259,8 +271,10 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     if (live) {
       await host.act({ Select: { id: 'select.lobby.play_style', option: 'Live Trial' } });
       await until(guest, 'synced play style', 10, (s) => val(s, 'select.lobby.play_style') === 'Live Trial');
-      await host.click('btn.lobby.add_bot');
-      await until(guest, 'bot seat', 10, (s) => !!s.nodes['btn.lobby.team.2']);
+      if (!finalTide) {
+        await host.click('btn.lobby.add_bot');
+        await until(guest, 'bot seat', 10, (s) => !!s.nodes['btn.lobby.team.2']);
+      }
     }
     // Ready up and start.
     await guest.click('btn.lobby.toggle_ready');
@@ -277,6 +291,10 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
       log('both peers previewed and started on '+arena);
     }
     log('match started on both pages');
+    if (finalTide) {
+      const {watchFinalTide} = await import('./final-tide.mjs');
+      return watchFinalTide({host, guest, checkDeadline, consoleErrors, send, shotDir, log});
+    }
     // Frame rate per page over the match, to tell CPU starvation from the network path.
     const frames0 = await Promise.all([host, guest].map(async (p) => [(await p.ui('view')).frame, Date.now()]));
 

@@ -638,6 +638,8 @@ impl RoomSim {
             turn_seat: world.turn().active_seat.map(|s| usize::from(s.0)),
             turn_cast: false,
             artificer_hp: hp,
+            full_tide: world.full_lava_tide(),
+            tide_fatal: 0,
         };
         let books = init.seats.iter().map(|s| s.spellbook.clone()).collect();
         Self {
@@ -651,6 +653,26 @@ impl RoomSim {
             flags: RecordedTickFlags::default(),
             repaint: true,
         }
+    }
+
+    fn record_tick(&mut self, events: &[SimEvent], active: Option<usize>) {
+        // A rise can occur without an event: the warning preceded it.
+        let full = self.world.full_lava_tide();
+        let began = full && !self.score.full_tide;
+        self.flags = if events.is_empty() {
+            RecordedTickFlags::default()
+        } else {
+            self.casts.observe(self.world.tables(), &self.world, events);
+            apply_match_events(
+                &mut self.score,
+                events,
+                &self.owners,
+                active,
+                self.world.tick_count(),
+            )
+        };
+        self.flags.full_tide_began = began;
+        self.score.full_tide = full;
     }
 
     fn cast_log(&self, m: &Match) -> Vec<ui::CastLogEntry> {
@@ -681,18 +703,11 @@ impl proto::LockstepSim for RoomSim {
         self.world.remove_seat(seat);
     }
     fn tick(&mut self, input: TickInput, events: &mut Vec<SimEvent>) {
+        let first = events.len();
         self.world.tick(input, events);
-        self.flags = RecordedTickFlags::default();
-        if events.is_empty() {
-            return;
-        }
-        self.casts.observe(self.world.tables(), &self.world, events);
-        self.flags = apply_match_events(
-            &mut self.score,
-            events,
-            &self.owners,
+        self.record_tick(
+            &events[first..],
             self.world.turn().active_seat.map(|s| usize::from(s.0)),
-            self.world.tick_count(),
         );
     }
 
@@ -708,7 +723,7 @@ impl proto::LockstepSim for RoomSim {
         // The open Lab keeps no score. A Live Trial keeps the same post-match card and cast
         // log as a turn-based match.
         self.flags = RecordedTickFlags::default();
-        if out.is_empty() || !live::is_live_trial(&self.world) {
+        if !live::is_live_trial(&self.world) {
             return;
         }
         for e in &out[first..] {
@@ -722,18 +737,13 @@ impl proto::LockstepSim for RoomSim {
                 *slot = Some((self.world.tick_count(), *fallback));
             }
         }
-        self.casts.observe(self.world.tables(), &self.world, out);
-        // Nobody holds the turn: environmental damage is credited only through `last_by`.
+        // Only this tick's events enter the cast log and scorecard.
         self.score.turn_seat = None;
-        self.flags = apply_match_events(
-            &mut self.score,
-            out,
-            &self.owners,
-            None,
-            self.world.tick_count(),
-        );
+        self.record_tick(&out[first..], None);
         self.score.turn_seat = None;
-        live::settle_lives(&mut self.score, &self.world, out);
+        if first < out.len() {
+            live::settle_lives(&mut self.score, &self.world, &out[first..]);
+        }
     }
     fn enable_open_sandbox(&mut self) {
         let _ = self.world.enable_open_sandbox();
@@ -930,6 +940,10 @@ struct Scorecard {
     turn_cast: bool,
     /// Last known HP per `ArtificerId` (used to attribute remaining HP on `RingOut`).
     artificer_hp: Vec<u16>,
+    full_tide: bool,
+    // One bit per Artificer. In a turn match the KO can arrive many
+    // ticks after the lethal pulse, in a different call to record_tick.
+    tide_fatal: u16,
 }
 
 /// Result of applying one tick's `SimEvent`s to match stats and turn tracking.
@@ -937,7 +951,10 @@ struct Scorecard {
 struct RecordedTickFlags {
     turn_began: Option<SeatId>,
     sudden_death_began: bool,
+    full_tide_began: bool,
 }
+
+pub(crate) const FINAL_TIDE_ALERT: &str = "Final tide — everyone burns!";
 
 /// Whether `by` may be credited with a KO of `victim`: never the victim, and in team
 /// modes never a teammate.
@@ -1011,6 +1028,14 @@ fn apply_match_events(
                 if credited == 0 {
                     continue;
                 }
+                if m.full_tide && cause == sim::DamageCause::Tide && by.is_none() {
+                    // The player who last landed a hit didn't cause the
+                    // arena-wide heat. Neither did the victim.
+                    if credited == remaining {
+                        m.tide_fatal |= 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
+                    }
+                    continue;
+                }
                 let victim = seat_of(artificer);
                 let explicit_by = by.map(|s| usize::from(s.0)).filter(|&b| b < m.stats.len());
                 let active = m
@@ -1069,6 +1094,12 @@ fn apply_match_events(
                 let _ = take_hp(&mut m.artificer_hp, artificer);
                 if let Some(v) = seat_of(artificer) {
                     m.stats[v].out_at.get_or_insert(tick);
+                    let bit = 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
+                    if m.tide_fatal & bit != 0 {
+                        m.tide_fatal &= !bit;
+                        m.stats[v].last_by = None;
+                        continue;
+                    }
                     let active = m
                         .turn_seat
                         .or(fallback_active_seat)
@@ -1086,6 +1117,12 @@ fn apply_match_events(
                 let lost = take_hp(&mut m.artificer_hp, artificer);
                 if let Some(v) = seat_of(artificer) {
                     m.stats[v].out_at.get_or_insert(tick);
+                    let bit = 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
+                    if m.tide_fatal & bit != 0 {
+                        m.tide_fatal &= !bit;
+                        m.stats[v].last_by = None;
+                        continue;
+                    }
                     let active = m
                         .turn_seat
                         .or(fallback_active_seat)
@@ -2195,6 +2232,9 @@ impl Net {
     /// Advances the match by `dt_ms` of (possibly manual) time.
     /// Shows a C3 highlight callout in `hud.toast.callout` for `ms`.
     pub fn show_callout(&mut self, text: &str, ms: u32) {
+        if self.callout_ms > 0 && self.callout.as_deref() == Some(FINAL_TIDE_ALERT) {
+            return;
+        }
         // Never let a routine turn banner clobber an active Sudden Death alert.
         if self.callout_ms > 0
             && text.eq_ignore_ascii_case("Your Turn!")
@@ -2491,7 +2531,9 @@ impl Net {
             if self.records.len() < MAX_RECORDS {
                 self.records.push((stats, ev));
             }
-            if flags.sudden_death_began {
+            if flags.full_tide_began {
+                self.show_callout(FINAL_TIDE_ALERT, 2_000);
+            } else if flags.sudden_death_began {
                 let banner = match self.m.as_ref().and_then(|m| m.calamity) {
                     Some(sim::Calamity::LavaTide) => "SUDDEN DEATH — LAVA TIDE RISING!",
                     _ => "SUDDEN DEATH!",
@@ -2537,6 +2579,7 @@ impl Net {
                 ..l
             });
         let mut facts = HudFacts {
+            full_tide: sim.full_lava_tide() && !finished,
             phase: Some(t.phase),
             turn: t.turn,
             round: t.round,
@@ -2626,7 +2669,6 @@ impl Net {
         let highlight = Some(highlight(&rows, &cast_log));
         Some(PostMatchFacts {
             outcome,
-            tide_score: ls.sim().world.live_tide_score(),
             rows,
             highlight,
             cast_log,
@@ -2887,6 +2929,7 @@ impl Net {
             "live": self.is_live_match(),
             "live_hash": self.session.lockstep().and_then(|l| l.live_hash_trail().last()).map(|h| format!("{}:{:016x}", h.tick, h.hash)),
             "live_hashes": self.session.lockstep().map_or(0, |l| l.live_hash_trail().len()),
+            "full_tide": sim.full_lava_tide(),
             "lives": sim.artificers().iter().map(|w| sim.live_life(w.id).map_or(0, |l| l.lives)).collect::<Vec<_>>(),
             "respawn": self.bridge_respawn(),
         })
@@ -7225,6 +7268,8 @@ mod tests {
             turn_seat: Some(0),
             turn_cast: false,
             artificer_hp: vec![hp; names.len()],
+            full_tide: false,
+            tide_fatal: 0,
         }
     }
 
@@ -7245,6 +7290,42 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn full_tide_cannot_pay_a_player_for_ambient_burn_or_ko() {
+        let mut score = test_match(&["Ash", "Cinder"], 15);
+        score.full_tide = true;
+        score.stats[1].last_by = Some(0);
+        let owners = [Some(0), Some(1)];
+        let at = sim::Px { x: 100, y: 100 };
+        let artificer = ArtificerId(1);
+        apply_match_events(
+            &mut score,
+            &[SimEvent::Damage {
+                artificer,
+                amount: 15,
+                kind: sim::DamageKind::Burn,
+                at,
+                cause: sim::DamageCause::Tide,
+                by: None,
+            }],
+            &owners,
+            Some(0),
+            100,
+        );
+        apply_match_events(
+            &mut score,
+            &[SimEvent::Knockout { artificer, at }],
+            &owners,
+            Some(0),
+            160,
+        );
+        assert_eq!(score.artificer_hp, [15, 0]);
+        assert_eq!(score.stats[1].out_at, Some(160));
+        assert_eq!(score.stats[1].last_by, None);
+        assert_eq!(score.stats[1].self_dmg, 0);
+        assert_eq!(score.stats[0], RowStats::default());
     }
 
     #[test]

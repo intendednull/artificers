@@ -68,7 +68,7 @@ pub enum DamageCause {
     Inferno,
     /// Touching a damaging material (fire, lava, acid, charged water, ...).
     Contact { mat: MatId },
-    /// Touching the Rising Lava Tide (sudden death, CD §1.4).
+    /// Touching the Rising Lava Tide or burning in its full-map heat.
     Tide,
     /// A long fall.
     Fall,

@@ -10,6 +10,7 @@
 //   scripts/ui-walk.mjs --shots tests/out/ui             screenshot every new screen/modal/error state
 //   scripts/ui-walk.mjs --feedback [--mobile]          private note, discarded draft and simulated failure + retry (loopback only)
 //   scripts/ui-walk.mjs --hub [--mobile]                walk the local Lab and enter live Practice from a fresh launch
+//   scripts/ui-walk.mjs --e2e --final-tide             idle desktop & reduced-flash phone, local relay only
 //   scripts/ui-walk.mjs --live-pick [--mobile]          Live Trial: zoom in, get knocked out, drop in on the far side of a Large map
 //   scripts/ui-walk.mjs --welcome [--mobile]            first visit, saved name, invitation and temporary guest
 //   scripts/ui-walk.mjs --profile [--mobile]               local save, multi-tab merge, real backup and denied storage
@@ -62,7 +63,7 @@ const files = [];
 for (let i = 0; i < argv.length; i++) {
   if (argv[i].startsWith('--')) {
     const k = argv[i].slice(2);
-    const flag = ['hub', 'welcome', 'shared-lab', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick'].includes(k);
+    const flag = ['hub', 'welcome', 'shared-lab', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'final-tide'].includes(k);
     const v = !flag && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : '1';
     opt[k] = v;
   } else files.push(argv[i]);
@@ -102,6 +103,14 @@ const safeArea = opt['safe-area']
 // check); CHROME_HOST_RULES (e.g. "MAP <app>.fly.dev 192.0.2.10") pins DNS for Chromium when the local resolver lags.
 const RELAY = (process.env.RELAY_ORIGIN ?? 'http://127.0.0.1:18080').replace(/\/$/, '');
 const external = !!process.env.RELAY_ORIGIN;
+const finalTide = !!opt['final-tide'];
+if (finalTide) {
+  const local = URL.parse(RELAY);
+  if (!e2e || mobile || opt.arena || p2p || partyWalk || files.length ||
+      !local || local.protocol !== 'http:' || local.origin !== RELAY ||
+      !['localhost','127.0.0.1','[::1]'].includes(local.hostname))
+    throw Error('--final-tide uses --e2e, one local relay, Gallows Bridges and two fixed layouts');
+}
 if (sharedLab) {
   if (party || p2p || e2e || opt.relay || files.length) {
     throw Error('Use --shared-lab as a standalone walk');
@@ -175,7 +184,7 @@ const healthy = () => fetch(`${RELAY}/healthz`).then((r) => r.ok, () => false);
 let relayProc = null;
 if (relay && !external && !(await healthy())) {
   // Relay process output can include ephemeral room codes.
-  const stdio = partyWalk ? 'ignore' : ['ignore', 'inherit', 'inherit'];
+  const stdio = partyWalk || finalTide ? 'ignore' : ['ignore', 'inherit', 'inherit'];
   // A freshly launched relay must serve the same --dist as the static walker.
   relayProc = spawn(join(repo, 'scripts/relay-local.sh'), [], {
     cwd: repo, stdio, detached: true, env: {...process.env, RELAY_STATIC_DIR: root},
@@ -313,7 +322,8 @@ if (e2e) {
   const { runE2e } = await import('./relay-e2e.mjs');
   let code = 1;
   try {
-    code = await runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live: !!opt.live, arena: opt.arena });
+    code = await runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H,
+      live: !!opt.live || finalTide, arena: finalTide ? 'Gallows Bridges' : opt.arena, finalTide });
   } finally {
     ws.close();
     proc.kill();

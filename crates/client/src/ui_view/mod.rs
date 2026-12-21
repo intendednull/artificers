@@ -111,6 +111,7 @@ struct StructureInputs {
     inspected_module: Option<QaId>,
     match_over: bool,
     sudden_death: bool,
+    full_tide: bool,
     title_hub: (
         bool,
         crate::workshop::State,
@@ -162,6 +163,7 @@ impl StructureInputs {
             || self.open_select.as_ref() != open_select
             || self.match_over != match_over
             || self.sudden_death != sudden_death
+            || self.full_tide != hud.full_tide
             || self.follow_secs != party.follow_remaining_ms.map(|ms| ms.div_ceil(1000))
         {
             return false;
@@ -296,6 +298,7 @@ impl StructureInputs {
         self.inspected_module = inspected_module.cloned();
         self.match_over = match_over;
         self.sudden_death = sudden_death;
+        self.full_tide = hud.full_tide;
         self.title_hub = (
             hub.active && !hub.lab_loaded,
             hub.connection,

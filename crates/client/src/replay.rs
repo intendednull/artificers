@@ -358,6 +358,8 @@ pub struct CastLogRecorder {
     current_round: u16,
     current_turn: u32,
     turn_explosions: u16,
+    // A tide knockout is environmental even when a cast is in flight.
+    tide_hits: u16,
     pending: Option<PendingCast>,
     entries: Arc<Vec<CastLogEntry>>,
 }
@@ -372,6 +374,7 @@ impl CastLogRecorder {
             current_round: 1,
             current_turn: 0,
             turn_explosions: 0,
+            tide_hits: 0,
             pending: None,
             entries: Arc::new(Vec::new()),
         }
@@ -420,17 +423,31 @@ impl CastLogRecorder {
                 // A fall, burning floor or another seat's mine can hurt
                 // someone on this turn. Only show attributed hits as damage.
                 SimEvent::Damage {
+                    artificer,
                     amount,
-                    by: Some(source),
+                    cause,
+                    by,
                     ..
                 } => {
+                    let bit = 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
+                    if sim.full_lava_tide() && cause == sim::DamageCause::Tide && by.is_none() {
+                        self.tide_hits |= bit;
+                    } else {
+                        self.tide_hits &= !bit;
+                    }
                     if let Some(p) = &mut self.pending
-                        && source == p.seat
+                        && by == Some(p.seat)
                     {
                         p.damage = p.damage.saturating_add(u32::from(amount));
                     }
                 }
                 SimEvent::Knockout { artificer, .. } | SimEvent::RingOut { artificer, .. } => {
+                    let bit = 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
+                    let burned = self.tide_hits & bit != 0;
+                    self.tide_hits &= !bit;
+                    if burned && matches!(ev, SimEvent::Knockout { .. }) {
+                        continue;
+                    }
                     let caster = self.pending.as_ref().map(|p| p.seat);
                     if let Some(caster) = caster
                         && is_opponent_ko(sim, caster, artificer)

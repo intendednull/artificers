@@ -1935,16 +1935,23 @@ fn events(
                 amount,
                 kind,
                 at,
+                cause,
                 ..
             } => {
-                j.turn.kinds |= kind_bit(kind);
-                j.turn.damage += u32::from(amount);
-                frame_damage += u32::from(amount);
-                frame_hit |= 1u64 << (artificer.0 % 64);
-                let self_hit = j.turn.caster == Some(artificer);
+                let heat = cause == sim::DamageCause::Tide && source.full_tide();
+                // Simultaneous burn ticks are the arena, not a heavy
+                // multi-hit spell. Preserve the numbers without repeatedly
+                // freezing the camera or crediting the current cast.
+                if !heat {
+                    j.turn.kinds |= kind_bit(kind);
+                    j.turn.damage += u32::from(amount);
+                    frame_damage += u32::from(amount);
+                    frame_hit |= 1u64 << (artificer.0 % 64);
+                }
+                let self_hit = !heat && j.turn.caster == Some(artificer);
                 let is_ko = ko_victims.contains(&artificer);
                 let anchor = wiz(artificer).map_or(px(at), |w| px(w.pos));
-                if amount >= 20 {
+                if !heat && amount >= 20 {
                     let dmg_hs = if amount >= 35 { 48 } else { 34 };
                     hold_ms = hold_ms.max(if fx.reduced_flash {
                         dmg_hs.min(30)
@@ -1953,7 +1960,7 @@ fn events(
                     });
                     urgent_hold = true;
                 }
-                if fx.juice {
+                if fx.juice && !heat {
                     // Elemental hit-sparks burst off damaged Artificers.
                     let hit_col = match kind {
                         DamageKind::Shock => color_of("#7DF2FF"),
@@ -1975,6 +1982,8 @@ fn events(
                         1.6,
                         0.0,
                     );
+                }
+                if fx.juice || heat {
                     let batch = f32::from(j.tune.number_batch_ms) / 1000.0;
                     let kind_col = j.number_color(kind_key(kind));
                     let base_number_secs = f32::from(j.tune.number_ms) / 1000.0 + 0.20;

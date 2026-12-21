@@ -457,7 +457,7 @@ impl UiModel {
                 Some(t) if t > sim::RESPAWN_PICK_TICKS => "Knocked out".into(),
                 Some(t) => format!("Choose respawn · {}s", t.div_ceil(60)),
                 None if l.lives == 0 => "Eliminated · Watching".into(),
-                None if l.final_ticks.is_some() => "Lives, then HP".into(),
+                None if self.hud.facts.full_tide => "Final tide".into(),
                 None if !mine => "Watching".into(),
                 None if l.shield_ticks > 0 => "Shielded".into(),
                 None => "Live Trial".into(),
@@ -964,12 +964,7 @@ impl UiModel {
             // Live Trial: the clock that matters is Sudden Death (hidden while syncing).
             match l.sudden_death_in {
                 _ if l.syncing => "—".to_owned(),
-                _ if l.final_ticks.is_some() => format!(
-                    "{}s",
-                    l.final_ticks
-                        .unwrap_or_default()
-                        .div_ceil(sim::TICKS_PER_SECOND)
-                ),
+                _ if f.full_tide => "LAVA".to_owned(),
                 _ if l.sudden_death => "SD".to_owned(),
                 Some(t) => {
                     let s = t.div_ceil(sim::TICKS_PER_SECOND);
@@ -1384,10 +1379,6 @@ impl UiModel {
             }
             Modal::PostMatch => {
                 let post = h.post.as_ref();
-                let tide = post.and_then(|p| p.tide_score).map(|(lives, hp)| {
-                    let unit = if lives == 1 { "life" } else { "lives" };
-                    format!("{lives} {unit} · {hp} HP")
-                });
                 let winner = match post.and_then(|p| p.outcome) {
                     Some(sim::Outcome::Win(team)) => {
                         let names: Vec<String> = post
@@ -1399,16 +1390,13 @@ impl UiModel {
                                     .collect()
                             })
                             .unwrap_or_default();
-                        let team = names.join(" & ");
-                        match tide {
-                            Some(score) => format!("{team} — Tide · {score}"),
-                            None => format!("{team} — Last Artificer Standing"),
+                        if names.len() > 1 {
+                            format!("{} — Last team standing", names.join(" & "))
+                        } else {
+                            format!("{} — Last Artificer Standing", names.join(" & "))
                         }
                     }
-                    Some(sim::Outcome::Draw) => match tide {
-                        Some(score) => format!("Tide draw · {score}"),
-                        None => "Mutual Annihilation — Draw".to_owned(),
-                    },
+                    Some(sim::Outcome::Draw) => "Mutual Annihilation — Draw".to_owned(),
                     None => "No Contest".to_owned(),
                 };
                 v.put(
@@ -2036,71 +2024,36 @@ mod tests {
     }
 
     #[test]
-    fn full_tide_clock_counts_down_without_obscuring_a_respawn_or_sync() {
+    fn full_tide_stays_visible_through_shield_respawn_and_sync() {
         for layout in [crate::LayoutMode::Desktop, crate::LayoutMode::CompactTouch] {
             let mut m = local_action_model();
             m.set_layout(layout);
-            for (ticks, down, syncing, banner, clock) in [
-                (720, None, false, "Lives, then HP", "12s"),
-                (61, None, false, "Lives, then HP", "2s"),
-                (1, None, false, "Lives, then HP", "1s"),
-                (200, Some(150), false, "Choose respawn · 3s", "4s"),
-                (200, None, true, "Syncing…", "—"),
+            m.hud.facts.full_tide = true;
+            for (down, syncing, banner, clock) in [
+                (None, false, "Final tide", "LAVA"),
+                (Some(590), false, "Knocked out", "LAVA"),
+                (Some(150), false, "Choose respawn · 3s", "LAVA"),
+                (Some(150), true, "Choose respawn", "—"),
+                (None, true, "Syncing…", "—"),
             ] {
                 m.hud.facts.live = Some(crate::HudLive {
                     lives: 1,
-                    final_ticks: Some(ticks),
                     sudden_death: true,
                     down_ticks: down,
                     syncing,
+                    shield_ticks: 120,
                     ..Default::default()
                 });
-                let s = m.view();
+                let view = m.view();
                 assert_eq!(
-                    s.nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref(),
+                    view.nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref(),
                     Some(banner)
                 );
                 assert_eq!(
-                    s.nodes[&ids::HUD_TIMER_TURN.id()].value.as_deref(),
+                    view.nodes[&ids::HUD_TIMER_TURN.id()].value.as_deref(),
                     Some(clock)
                 );
             }
-        }
-    }
-
-    #[test]
-    fn scorecard_explains_a_full_tide_without_claiming_all_rivals_died() {
-        for (outcome, score, expected) in [
-            (
-                sim::Outcome::Win(TeamId(0)),
-                (1, 45),
-                "Morgana — Tide · 1 life · 45 HP",
-            ),
-            (sim::Outcome::Draw, (2, 83), "Tide draw · 2 lives · 83 HP"),
-        ] {
-            let mut m = local_action_model();
-            let _ = m.update(UiAction::MatchOver(Box::new(crate::PostMatchFacts {
-                outcome: Some(outcome),
-                tide_score: Some(score),
-                rows: vec![crate::PostMatchRow {
-                    name: "Morgana".to_owned(),
-                    team: TeamId(0),
-                    survived_ticks: 12451,
-                    damage_dealt: 0,
-                    env_damage: 0,
-                    self_damage: 0,
-                    kos: 0,
-                }],
-                highlight: None,
-                cast_log: vec![],
-                has_replay: false,
-            })));
-            assert_eq!(
-                m.view().nodes[&ids::READOUT_POST_WINNER.id()]
-                    .value
-                    .as_deref(),
-                Some(expected)
-            );
         }
     }
 
@@ -2505,7 +2458,6 @@ mod tests {
 
         let post = |outcome: Option<Outcome>, highlight: Option<&str>| PostMatchFacts {
             cast_log: Vec::new(),
-            tide_score: None,
             has_replay: false,
             outcome,
             rows: Vec::new(),
@@ -2852,7 +2804,6 @@ mod tests {
         let facts = || {
             Box::new(crate::PostMatchFacts {
                 cast_log: Vec::new(),
-                tide_score: None,
                 has_replay: false,
                 outcome: Some(sim::Outcome::Win(TeamId(0))),
                 rows: vec![crate::PostMatchRow {
@@ -3000,7 +2951,6 @@ mod tests {
         })));
         let _ = m.update(UiAction::MatchOver(Box::new(crate::PostMatchFacts {
             cast_log: Vec::new(),
-            tide_score: None,
             has_replay: false,
             outcome: Some(sim::Outcome::Win(TeamId(0))),
             rows: Vec::new(),

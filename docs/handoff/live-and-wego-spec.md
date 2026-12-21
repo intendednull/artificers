@@ -90,7 +90,7 @@ LogEntry::Bundle { first_tick: u32, inputs: Vec<Frames> }   // one Frames per se
 | Knockout with a life left | down 120 ticks, then up to 480 to pick, then 120 of invulnerability that ends on a cast |
 | Format | Last team standing, with the terminal Lava Tide rule below. Typical matches run about 2.5–4.5 minutes with 4 lives. |
 
-If the final row of Lava Tide fills and multiple teams remain in play, the timer shows 12 seconds of final play. This covers a full 10-second placement window and a two-second shield for a knockout on that last rise. Lava still flows and players can act normally. The rise warnings stop because the lava level cannot move any higher. A last surviving team wins immediately. At zero the highest total remaining team lives wins, then total standing HP, then a draw. Count a downed player's remaining lives and exclude departed seats. This rule is specific to Live Trial with Lava Tide enabled. Turn-Based and the Lab keep their clocks.
+When Lava Tide fills its final row, [final heat](live-trial.md#full-tide-regression-sim-35) damages every standing player every half second, through cover and shields, even after drainage. The last surviving team wins. If everyone loses their last life on the same tick, the match is a draw. The ordinary respawn window still applies.
 
 - A spellbook is the same in every mode; the mode maps its turn-cooldowns to ticks.
 - Deaths and the win check resolve immediately. There is no retreat, no pass and no settle phase.

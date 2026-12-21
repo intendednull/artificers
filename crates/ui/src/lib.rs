@@ -556,6 +556,9 @@ pub struct HudFacts {
     /// `"Catching up..."` / `"Syncing..."` status until caught up to live.
     #[serde(default)]
     pub catching_up: bool,
+    /// Lava has reached the ceiling. All remaining players burn everywhere.
+    #[serde(default)]
+    pub full_tide: bool,
     /// Real-time timers in a Live Trial (`None` in turn-based play).
     #[serde(default)]
     pub live: Option<HudLive>,
@@ -573,9 +576,6 @@ pub struct HudLive {
     pub recovery_ticks: u16,
     /// Ticks until Sudden Death begins; `None` once it has, or when the match has none.
     pub sudden_death_in: Option<u32>,
-    /// Final play after the last row of the rising tide.
-    #[serde(default)]
-    pub final_ticks: Option<u32>,
     /// Sudden Death has begun.
     pub sudden_death: bool,
     /// Ticks until the local Artificer is placed by the fallback, while it is down. Its seat may
@@ -783,9 +783,6 @@ pub struct PaintedCell {
 pub struct PostMatchFacts {
     /// `None` = no contest (desync).
     pub outcome: Option<sim::Outcome>,
-    /// Lives and standing HP of the leading team(s) in a final tide decision.
-    #[serde(default)]
-    pub tide_score: Option<(u32, u32)>,
     /// One row per artificer.
     pub rows: Vec<PostMatchRow>,
     /// Award card text, if any (`badge.post.highlight`).

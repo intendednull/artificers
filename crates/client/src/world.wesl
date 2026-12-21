@@ -59,6 +59,7 @@ const SHEEN_TEAL: vec3<f32> = vec3(0.0436, 0.1946, 0.2623);
 const FEAT_SHADING: u32 = 1u;
 const FEAT_BACKDROP: u32 = 2u;
 const FEAT_REDUCED: u32 = 4u;
+const FEAT_FULL_TIDE: u32 = 8u;
 
 // ---------------------------------------------------------------------------------- helpers
 
@@ -363,6 +364,45 @@ fn occlusion(p: vec2<i32>, size: vec2<i32>) -> f32 {
     return amount;
 }
 
+// The last rise leaves lethal heat even when the liquid drains away.
+// Draw behind actors and aiming marks. The scalloped rim and cinders
+// stay legible with motion disabled and without the optional bloom pass.
+fn final_tide_color(base: vec3<f32>, p: vec2<i32>, size: vec2<i32>, m: u32, feat: u32, t: f32) -> vec3<f32> {
+    if (feat & FEAT_FULL_TIDE) == 0u { return base; }
+    let clock = select(t, 0.0, (feat & FEAT_REDUCED) != 0u);
+    let uv = vec2<f32>(p);
+    let d = min(p, size - vec2(1) - p);
+    let edge_dist = f32(min(d.x, d.y));
+    let height = uv.y / f32(size.y);
+    let arc = sin(uv.x * 0.107 + uv.y * 0.046 + 2.3 * clock);
+    let ripple = 0.5 + 0.5 * sin(uv.y * 0.12 + arc + 2.8 * clock);
+    let rim = 1.0 - smoothstep(0.0, 17.0 + 5.0 * arc, edge_dist);
+    let fire = vec3(1.0, 0.12, 0.008);
+    let gold = vec3(1.0, 0.50, 0.075);
+    var col = base * vec3(1.0, 0.85, 0.79);
+    col += fire * (0.046 + 0.052 * height + 0.024 * ripple + 0.18 * rim);
+    if m == 0u {
+        // One small floating coal per irregular patch of air. Keep clear
+        // space between them so the terrain and projectiles stand out.
+        let drift = vec2<i32>(p.x, p.y + i32(floor(clock * 11.0)));
+        let tile = drift / vec2(16, 19);
+        let seed = hash2(tile.x, tile.y);
+        let spark = tile * vec2(16, 19) + vec2<i32>(i32(2.0 + seed * 12.0), i32(1.0 + fract(seed * 31.0) * 15.0));
+        let offset = abs(drift - spark);
+        if offset.x == 0 && offset.y <= 1 && seed > 0.34 {
+            col = mix(col, gold, select(0.23, 0.85, offset.y == 0));
+        }
+    } else if bits(lut_row(m, 5).b) == TOP_CRUST {
+        col += mix(fire, gold, ripple) * (0.2 + 0.18 * ripple);
+    }
+    // Alternating bright coals on the outline read even on a fiery map.
+    if edge_dist < 2.0 {
+        let along = select(p.y, p.x, d.x > d.y);
+        col = mix(fire, gold, select(0.0, 1.0, (along % 12) < 6));
+    }
+    return col;
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let size = vec2<i32>(textureDimensions(cells, 0));
@@ -396,7 +436,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     if m == 0u {
-        return vec4(back, 1.0);
+        return vec4(final_tide_color(back, p, size, m, feat, t), 1.0);
     }
 
     let prm = lut_row(m, 4);
@@ -500,5 +540,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
 
-    return vec4(mix(back, col, alpha), 1.0);
+    return vec4(final_tide_color(mix(back, col, alpha), p, size, m, feat, t), 1.0);
 }
