@@ -310,6 +310,44 @@ walks away takes little. Their real value is denying ground. Line, Brush and Liq
 - **Gravity Well, Pull** adds no damage and moved this target about 14 px. **Push** threw it 148 to 180 px.
 - **Boomerang** misses from 200 px. Weightless loses reach past 120 px. Sticky and Bounce ×2 match plain Explode.
 
+## Evidence from the league scripts
+
+Reported by the league scripting work, not re-measured here except where noted. **Range** is one cast on level stone
+with no wind at an opponent who only passes. Players have 120 health. **Duel** is the average extra health a cast cost
+the opponent over 90 replayed duels against scripts that aim and move. Samples are small.
+Reproduce with the harness example `league`, `league --check BOOK.json`, on branch `playtest/sonnet-season` (`8ac59504`).
+These are inputs for round 2. No tuning is planned before then.
+
+| Spell | Cost | Range | Duel |
+| --- | ---: | --- | --- |
+| `liquid:Lava` | 3 | 161 in one turn at 100 px, reach about 110 px | Never cast |
+| `ball straight volcano` | 10 | 179 at 100 px, 171 at 220 px | 40 with one Duration (n=8) |
+| `ball split*4 transmute:Lava` | 10 | 188 and 161 with Size ×2 (14p) | 49, caster lost 11 (n=8) |
+| `ball homing_drift airburst split*4 ball explosive power_up` | | | 112 (n=5) |
+| `ball straight transmute:Gunpowder on_impact ball explosive split_ring*2` | 22 | 166 | 81 (n=15) |
+| `ball homing_drift on_impact ball explosive split_ring*4` | | | 75 (n=11) |
+| Most plain five-ray explosive Fans | | | 10 to 30 |
+
+- **Lava and Volcano do matter against moving players.** The volcano and lava fan carried a 33-point book to 16 wins in 20 duels against
+  the ten 100-point Sonnet books. This tempers the "walks away" caveat above. Rule 12 allows the damage. The
+  problem is that the stats line does not show it (T3).
+- **Fans hurt their caster.** Five rays open 80°. Fired level, the low rays explode beside the caster:
+  `ball straight explosive split*4 power_up` at your own feet costs 83. No safe aim put its centre ray on the target. Tilting it about 40° lands
+  56 of a possible 185. `ball straight explosive split_ring*4` had no safe aim. This supports T4 and the Ring result above.
+- **Warning gap (T9, wording).** "May hit you" covers only the opening volley. Payloads from On Impact, At Peak and similar
+  are not checked, and the HUD looks 36 ticks ahead.
+- **Plain Gas** dealt 0 damage at both distances, even after three turns. That matches its neutral description. **Pull** moved the target 10 px, against 14 px here.
+
+Two oddities were checked here with `batch`:
+
+- **Gunpowder with one exploding follow-up** (`ball straight transmute:Gunpowder on_impact ball explosive`, 20p) does light the powder,
+  but about a second late. The follow-up leaves the impact and comes back down, so blasts start at tick 63 to 74. With
+  `split_ring*2` they start at tick 4 to 13. Damage then depends on where the target is: 14 to 189 across nine aims and
+  distances that hit. A player would read the delay as a miss. Design question: should a payload released on impact also set off the material there?
+- **Line + Electricity throws its target** (267 px on the league range). The arc has strong built-in knockback that also lifts
+  the target off the ground, and plain Line has none: 93 px against 0 at 60 px here, where the cavern wall stops it. It is intended in
+  code, but the card mentions only a shock. Suggested text: "shocks and throws the target".
+
 ## Not checked
 
 - Nothing was rendered: readability, colour, cause and effect, reduced flash and phone layout wait for Part 2.
