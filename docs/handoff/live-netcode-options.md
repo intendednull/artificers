@@ -654,3 +654,17 @@ least 40 qualifying seat-matches (one seat in one match, at least 60 s of window
   seat-match p50 / p75 / p90 of stall rate, RTT and hitch rate. Context fields: edge region and seat count only.
 - After tick-stamped inputs land, T1 becomes T1′: at least 25 % of seat-matches with uplink jitter (slack p50 −
   p5) over 35 ms.
+
+**Live input had been spending the general message budget (found 2026-12-21).** The room's per-connection limit
+(60 messages a second, burst 120) also counted `LiveInput`. Before SIM 34 a client sent one per seat it drove on
+every frame with a tick, so a host at 60 fps driving its seat and two bots sent about 180 a second. In 60 s
+in-process at the real defaults the room dropped 3,403 of 3,529 and 3,474 of 3,529 bot input messages (501 bot
+actions) and 29 of the host's own (2 casts): bots that barely acted and the occasional cast that never happened.
+SIM 34's client sends only changes and refreshes held controls every 166 ms (a1844d22), which brought a six-seat
+host under the limit. The room now also gives each active seat a connection drives in live play (a Live Trial or
+an open session) its own `LiveInput` bucket, `RoomConfig::live_rate` (120 a second, burst 240; operator,
+2026-12-21), so a busy host, a player's quick presses and early input never compete with each other. Everything
+else, including `LiveInput` the room refuses anyway (another phase, a bad or unowned seat, a malformed batch),
+still spends the general bucket. Tests: `crates/proto/tests/live_input_rate.rs` (a minute at 60 Hz with bots,
+refusal over the limit and isolation from other seats and the general bucket, the uncovered cases, a host change,
+a relay handoff, and an open session across an epoch reset).

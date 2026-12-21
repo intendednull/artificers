@@ -217,6 +217,7 @@ flow end to end.
 | Wave 5 RQA-1 duplicate join WebSocket & RQA-2 transient rejoin token wipe | `crates/ui/src/model/lobby.rs` `join_confirm_ignores_duplicate_submit_while_pending`; `crates/client/src/play.rs` `join_ignores_duplicate_request_while_connecting_same_room`, `rejoin_keeps_seat_alive_on_transient_reconnect_and_only_clears_on_terminal_failure` |
 | Wave 5 mobile Anvil `btn.anvil.clear` vs `btn.feedback.open` overlap (`844×390`) | `crates/client/src/ui_view/view/touch_anvil.rs` `toolbar_clears_centered_feedback_pill_with_safe_touch_widths` |
 | Wave 5 F2 `pickHighGround()` targeting map ceilings / ignoring hover reach | `scripts/playtest/strategy-kit.mjs` `pickHighGround()` headroom, `minSurfaceY`, `obs.map`, and `hover`-bounded `maxRise` filters + Node unit test |
+| The room's message limit dropped most bot inputs and some casts in Live Trials | `cargo nextest run -p proto --test live_input_rate` drives a host's seat and two bots at 60 Hz for a minute, and a host with five bots spamming casts, at the real defaults and checks that every cast plays. It also checks refusal over the per-seat limit, isolation of other seats and the general bucket, a host change, a relay handoff and an open-session epoch reset. |
 
 ### Emitter workshop, SIM 26
 

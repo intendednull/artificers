@@ -192,6 +192,17 @@ impl SeatInputQueue {
     }
 }
 
+/// A `LiveInput` batch the room accepts: at least one tick, no empty run, and no more ticks
+/// than a seat queue holds.
+fn live_frames_ok(frames: &Frames) -> bool {
+    let ticks = frames.ticks();
+    !frames.0.is_empty()
+        && frames.0.len() <= MAX_SEAT_QUEUE_TICKS
+        && frames.0.iter().all(|&(_, n)| n > 0)
+        && ticks > 0
+        && ticks as usize <= MAX_SEAT_QUEUE_TICKS
+}
+
 /// One entry stored in the bounded Live / Open-Session input log ring.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct LiveLogItem {
@@ -647,6 +658,7 @@ impl RoomCore {
             last_heard: now,
             bucket: u64::from(self.cfg.rate.burst) * 1000,
             refilled: now,
+            live_buckets: [(u64::from(self.cfg.live_rate.burst) * 1000, now); MAX_SEATS as usize],
             limited: false,
             syncing_snapshot: false,
             replay_next_seq: None,
@@ -1075,6 +1087,18 @@ impl RoomCore {
     // -----------------------------------------------------------------------------------------
     // Live client messages: LiveInput, LiveHash, EnterSeat, LeaveSeat, ResetEpoch, TabHidden
 
+    /// Whether a `LiveInput` is live play that the per-seat limit (`RoomConfig::live_rate`)
+    /// covers: a well-formed batch for an active seat `from` drives, while a Live Trial or an
+    /// open session runs. Anything else (a bad seat, another phase, someone else's seat, a
+    /// malformed batch) spends the connection's general token as before.
+    pub(crate) fn live_input_budgeted(&self, from: ConnId, seat: SeatId, frames: &Frames) -> bool {
+        matches!(self.phase, Phase::Live(_))
+            && seat.0 < MAX_SEATS
+            && self.owns(from, seat)
+            && self.seats.get(usize::from(seat.0)).is_some_and(|s| !s.out)
+            && live_frames_ok(frames)
+    }
+
     pub(crate) fn live_input(
         &mut self,
         from: ConnId,
@@ -1082,13 +1106,7 @@ impl RoomCore {
         frames: Frames,
         out: &mut Vec<Out>,
     ) {
-        let ticks = frames.ticks();
-        if frames.0.is_empty()
-            || frames.0.len() > MAX_SEAT_QUEUE_TICKS
-            || frames.0.iter().any(|&(_, n)| n == 0)
-            || ticks == 0
-            || ticks as usize > MAX_SEAT_QUEUE_TICKS
-        {
+        if !live_frames_ok(&frames) {
             return err(out, from, ErrorCode::Malformed);
         }
         if !self.owns(from, seat) {

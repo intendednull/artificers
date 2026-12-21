@@ -83,6 +83,22 @@ pub struct RateLimit {
     pub burst: u32,
 }
 
+/// Refills a token bucket (thousandths of a message) at `per_sec` up to `burst` and takes one
+/// message's worth if it holds one.
+fn take_from(bucket: &mut u64, refilled: &mut u64, now: u64, per_sec: u32, burst: u32) -> bool {
+    let dt = now.saturating_sub(*refilled);
+    *bucket = bucket
+        .saturating_add(dt.saturating_mul(u64::from(per_sec)))
+        .min(u64::from(burst) * 1000);
+    *refilled = now.max(*refilled);
+    if *bucket >= 1000 {
+        *bucket -= 1000;
+        true
+    } else {
+        false
+    }
+}
+
 /// Room settings chosen by the host.
 #[derive(Clone, Debug)]
 pub struct RoomConfig {
@@ -102,6 +118,12 @@ pub struct RoomConfig {
     /// 10 s on P2P where links cannot reconnect; Fable mobile ruling §2).
     pub away_grace_ms: u64,
     pub rate: RateLimit,
+    /// `LiveInput`'s own limit, per active seat a connection drives, in a Live Trial or an
+    /// open session. A client sends one per driven seat on every frame with a tick (about 60 a
+    /// second each), and a host drives its bots' seats too: sharing [`Self::rate`] dropped
+    /// almost every bot input (`docs/handoff/live-netcode-options.md` §10). `LiveInput` the room
+    /// would refuse (another phase, a bad or unowned seat, a malformed batch) spends `rate`.
+    pub live_rate: RateLimit,
     /// Bounded Live / Open-Session input log ring length in ticks (default 10,800 = 3 min).
     pub live_log_ring_ticks: u32,
     /// Below this tick count, late joiners replay the log instead of requesting a donor snapshot
@@ -140,6 +162,10 @@ impl RoomConfig {
             rate: RateLimit {
                 per_sec: 60,
                 burst: 120,
+            },
+            live_rate: RateLimit {
+                per_sec: 120,
+                burst: 240,
             },
             live_log_ring_ticks: crate::LIVE_LOG_RING_TICKS,
             fast_forward_max_ticks: crate::FAST_FORWARD_LOG_TICKS,
@@ -194,6 +220,8 @@ pub(crate) struct Conn {
     /// Rate-limit bucket in thousandths of a message.
     pub(crate) bucket: u64,
     pub(crate) refilled: u64,
+    /// `LiveInput` buckets per seat (thousandths of a message) and when each was refilled.
+    pub(crate) live_buckets: [(u64, u64); MAX_SEATS as usize],
     pub(crate) limited: bool,
     /// `true` while waiting for a donor snapshot (live bundles are held back until snapshot completes).
     pub(crate) syncing_snapshot: bool,
@@ -608,7 +636,15 @@ impl RoomCore {
             return out;
         };
         self.conns[ci].last_heard = now;
-        if !self.take_token(ci, now) {
+        let allowed = match &msg {
+            ClientMsg::LiveInput { seat, frames }
+                if self.live_input_budgeted(from, *seat, frames) =>
+            {
+                self.take_live_token(ci, *seat, now)
+            }
+            _ => self.take_token(ci, now),
+        };
+        if !allowed {
             if !self.conns[ci].limited {
                 self.conns[ci].limited = true;
                 err(&mut out, from, ErrorCode::RateLimited);
@@ -790,20 +826,24 @@ impl RoomCore {
 
     fn take_token(&mut self, ci: usize, now: u64) -> bool {
         let rate = self.cfg.rate;
-        let cap = u64::from(rate.burst) * 1000;
         let c = &mut self.conns[ci];
-        let dt = now.saturating_sub(c.refilled);
-        c.bucket = c
-            .bucket
-            .saturating_add(dt.saturating_mul(u64::from(rate.per_sec)))
-            .min(cap);
-        c.refilled = now.max(c.refilled);
-        if c.bucket >= 1000 {
-            c.bucket -= 1000;
-            true
-        } else {
-            false
-        }
+        take_from(
+            &mut c.bucket,
+            &mut c.refilled,
+            now,
+            rate.per_sec,
+            rate.burst,
+        )
+    }
+
+    /// One `LiveInput` for `seat` (below `MAX_SEATS`) from connection `ci`.
+    fn take_live_token(&mut self, ci: usize, seat: SeatId, now: u64) -> bool {
+        let rate = self.cfg.live_rate;
+        let Some((bucket, refilled)) = self.conns[ci].live_buckets.get_mut(usize::from(seat.0))
+        else {
+            return false;
+        };
+        take_from(bucket, refilled, now, rate.per_sec, rate.burst)
     }
 
     fn hello(
@@ -865,6 +905,7 @@ impl RoomCore {
             last_heard: now,
             bucket: u64::from(self.cfg.rate.burst) * 1000,
             refilled: now,
+            live_buckets: [(u64::from(self.cfg.live_rate.burst) * 1000, now); MAX_SEATS as usize],
             limited: false,
             syncing_snapshot: false,
             replay_next_seq: None,
