@@ -582,6 +582,14 @@ pub struct HudLive {
     pub shield_ticks: u16,
     /// Lives left for the local Artificer (0 = eliminated).
     pub lives: u8,
+    /// The client is replaying the log it missed after a reconnect: the clock and countdowns it
+    /// would show are stale, so they are hidden until it has caught up.
+    pub syncing: bool,
+    /// Smoothed time from the local player's last actions to their echo in the sequencer's log,
+    /// in ms (`None` until one has been seen).
+    pub input_delay_ms: Option<u16>,
+    /// Gaps over 100 ms between logged bundles in the last 10 s (the network's stutters).
+    pub stutters_10s: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

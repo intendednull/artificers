@@ -603,3 +603,38 @@ after.
   measuring after P3 before building it.
 - Seat counts above 6 need `MAX_SEATS` raised (seats-and-keys spec). Every 8/16-seat number here is an
   extrapolation until then.
+
+## 10. Decisions and measurements (2026-12-21)
+
+**Measured, not modelled.** Real kernel TCP via `scripts/netem-live.sh` (netem in an unprivileged network
+namespace, one relay, `artificers-cli live-probe`, 2 seats, 40 ms RTT, 3 × 100 s per row). Confirmed delay =
+sample → echo of an id-tagged probe action in the seat's own log.
+
+| loss | echo p50 / p95 / p99 (ms) | gaps > 100 ms per 10 s per seat |
+| :--- | :--- | :--- |
+| 0 | 57 / 72 / 73 | 0 |
+| 0.5 % | 60–62 / 108–112 / 123–134 | 1.2–1.8 |
+| 0.75 % | 64–65 / 114–116 / 124–126 | 1.6–2.3 |
+| 1 % | 68 / 117–122 / 128–146 | 2.7–3.5 |
+| 2.5 % | 91–94 / 137–141 / 183–190 | 5.7–7.6 |
+
+The relay deployed as v0.32.0 measured worse on the same rig: no `TCP_NODELAY`, so its 33 ms bundles arrived every
+51 ms and the echo p50 was 91 ms at 0 % loss (57 ms after); with loss its input queue ratcheted (p99 352 ms at
+0.75 %, 410–444 ms at 2.5 %). The fixes: the sequencer drains a standing backlog and cuts a post-stall burst back
+at once (never dropping an action or a button edge), the client buffer drains back to what jitter needs, and the
+relay sets `TCP_NODELAY`.
+
+**Relay UDP or WebTransport: deferred** (advisor, operator rule 14: no human in the measurement loop). The relay
+logs privacy-minimal per-match aggregates and an evaluator decides after 20 relay Live Trial matches with at
+least 40 qualifying seat-matches (one seat in one match, at least 60 s of window):
+
+- *Window:* tab-visible match time, excluding the first 5 s, reconnect and catch-up periods, bot seats and P2P.
+- *Uplink stall event:* an arrival gap over 100 ms followed, within 50 ms, by messages carrying at least 80 % of
+  the ticks the gap should have produced. A gap without that backlog burst is a `client_hitch`, counted apart.
+- *Stall rate:* events per 10 s of window; implied loss ≈ stall rate / 600 (an upper bound). *RTT:* median ping.
+- *T1:* at least 25 % of seat-matches stall 3 or more times per 10 s (the threshold follows the table above).
+  *T2:* at least 25 % of seat-matches have median RTT ≥ 100 ms (report their Fly edge region).
+- Build relay UDP if T1 or T2 holds; otherwise defer and re-evaluate after the next 20 matches. Always report the
+  seat-match p50 / p75 / p90 of stall rate, RTT and hitch rate. Context fields: edge region and seat count only.
+- After tick-stamped inputs land, T1 becomes T1′: at least 25 % of seat-matches with uplink jitter (slack p50 −
+  p5) over 35 ms.

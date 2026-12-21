@@ -837,6 +837,10 @@ pub struct Net {
     asked_books: Vec<SeatId>,
     /// Reconnects completed (the game bridge's `state`, for e2e checks).
     reconnects: u32,
+    /// Live Trial: replaying a missed log after a reconnect (`live.rs`).
+    live_sync: live::LiveSync,
+    /// Live Trial: the local player's action echo delay (`live.rs`).
+    input_echo: live::InputEcho,
     init: Rc<RefCell<Option<MatchInit>>>,
     recorded_start: Rc<RefCell<Option<crate::replay::RecordedStart>>>,
     tables: Arc<Tables>,
@@ -887,6 +891,8 @@ pub struct Match {
     live_bots: Vec<Option<agent::LiveBot>>,
     /// Sub-tick remainder of the Live Trial input clock, in tick-milliseconds.
     live_units: u32,
+    /// The jitter buffer's standing-excess tracker (`live.rs`).
+    live_buffer: live::LiveBuffer,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1202,6 +1208,8 @@ impl Net {
             events: Vec::new(),
             asked_books: Vec::new(),
             reconnects: 0,
+            live_sync: live::LiveSync::default(),
+            input_echo: live::InputEcho::default(),
             init,
             recorded_start,
             tables,
@@ -1278,6 +1286,7 @@ impl Net {
             leaving_concede: None,
             live_bots: vec![None],
             live_units: 0,
+            live_buffer: live::LiveBuffer::default(),
         });
         net.sandbox = Some(SandboxRuntime {
             shared: practice::Shared::default(),
@@ -1998,6 +2007,7 @@ impl Net {
             leaving_concede: None,
             live_bots,
             live_units: 0,
+            live_buffer: live::LiveBuffer::default(),
         });
         self.records.clear();
         self.recent_casts.clear();
@@ -2477,7 +2487,13 @@ impl Net {
         let is_sandbox = self.sandbox.is_some();
         let live = (!is_sandbox)
             .then(|| live::hud_live(sim, local_seat, dock_artificer.map(|w| w.id)))
-            .flatten();
+            .flatten()
+            .map(|l| ui::HudLive {
+                syncing: self.live_sync.syncing(),
+                input_delay_ms: self.input_echo.delay_ms(),
+                stutters_10s: self.input_echo.stutters_10s(),
+                ..l
+            });
         let mut facts = HudFacts {
             phase: Some(t.phase),
             turn: t.turn,
@@ -5273,6 +5289,50 @@ mod tests {
         );
     }
 
+    /// The guest's jitter buffer drains back after a delivery hiccup instead of keeping the
+    /// burst's depth as delay for the rest of the match (`live-netcode-options.md` P2a).
+    #[test]
+    fn live_trial_jitter_buffer_drains_after_a_hiccup() {
+        let (mut room_host, mut host, mut guest) = live_trial_room("LIVEJIT");
+        let mut now = wall_ms();
+        let (mut a, mut b) = (HumanFrame::default(), HumanFrame::default());
+        // Exactly 60 frames a second (17, 17, 16 ms): a buffer that plays one tick a frame
+        // then neither grows nor shrinks on its own.
+        let mut frame_no = 0usize;
+        let mut depth = |frames: u32, stall_guest: bool, room_host: &mut RoomHost<Loopback>| {
+            let mut sum = 0;
+            for _ in 0..frames {
+                let dt = [17, 17, 16][frame_no % 3];
+                frame_no += 1;
+                now += u64::from(dt);
+                room_host.pump(now);
+                host.step(dt, &mut a);
+                if !stall_guest {
+                    guest.step(dt, &mut b);
+                }
+                host.records.clear();
+                guest.records.clear();
+                sum += guest
+                    .session
+                    .lockstep()
+                    .map_or(0, |l| l.live_buffered_ticks());
+            }
+            sum as f32 / frames as f32
+        };
+        let steady = depth(180, false, &mut room_host);
+        // A 100 ms hiccup: the guest takes no frames while six ticks pile up behind it.
+        let _ = depth(6, true, &mut room_host);
+        let after = depth(60, false, &mut room_host);
+        let settled = depth(120, false, &mut room_host);
+        eprintln!(
+            "JITTER buffer mean ticks: steady {steady:.2}, first second after {after:.2}, settled {settled:.2}"
+        );
+        assert!(
+            settled <= steady + 0.75,
+            "the buffer drains back: settled {settled:.2} vs steady {steady:.2} ticks"
+        );
+    }
+
     /// Live Trial on the real client driver (Live-3): two relay peers, the host driving an Easy
     /// and a Tactical bot. Bots move and cast through `LiveInput`, the post-match card records
     /// their damage, and both peers agree on every 120-tick live hash.
@@ -7808,5 +7868,468 @@ mod tests {
         click(&mut c, "btn.forfeit.confirm");
         c.tick(32);
         assert!(!match_running());
+    }
+
+    // ------------------------------------------------------------------ netem measurements
+    //
+    // A latency matrix for the Live Trial input path over an emulated network
+    // (`live-netcode-options.md` §6, §7): one relay room, N human peers, each link with a one-way
+    // delay of RTT/2, ±jitter, and TCP-like loss (a lost frame holds itself and everything after
+    // it on that link back by one retransmission timeout, head-of-line). Every 333 ms each peer
+    // sends a probe action (an invalid cast the sim rejects but the sequencer logs) and times its
+    // echo in the peer's own log: the confirmed input delay. Run with
+    // `cargo nextest run -p client -E 'test(netem_matrix)' --run-ignored only --no-capture`.
+
+    #[derive(Default)]
+    struct NetemPipe {
+        /// Per direction (0: client to room, 1: room to client): (deliver at, event).
+        queues: [VecDeque<(u64, net::TransportEvent)>; 2],
+        last_at: [u64; 2],
+        rng: u64,
+        /// Bundle arrival times at the client (ms).
+        bundle_arrivals: Vec<u64>,
+        /// Gilbert-Elliott state per direction: in a loss burst.
+        bursting: [bool; 2],
+        /// Redundant recovery: frames lost per direction, waiting for the next one to carry them.
+        held: [Vec<net::TransportEvent>; 2],
+        /// Redundant recovery: losses deeper than the redundancy covers (counted, still delivered).
+        beyond_redundancy: u32,
+    }
+
+    /// How a lost frame is recovered.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Recovery {
+        /// TCP by retransmission timeout: the frame and everything after it wait `rto_ms`.
+        Rto,
+        /// TCP fast recovery (RACK/TLP): the stall is max(1.25 RTT + 33 ms, 60 ms), in order.
+        Fast,
+        /// An unreliable channel with redundancy: a lost input batch rides the next one (each
+        /// carries the last 8 ticks) and a lost bundle rides the next (each repeats the last
+        /// two). Nothing waits behind a loss. Other messages are reliable and never lost.
+        Redundant,
+    }
+
+    struct NetemLink {
+        clock: Rc<std::cell::Cell<u64>>,
+        one_way_ms: u64,
+        jitter_ms: u64,
+        loss_ppm: u64,
+        rto_ms: u64,
+        rtt_ms: u64,
+        recovery: Recovery,
+        /// Gilbert-Elliott bursts: mean burst length in frames (`None`: independent losses).
+        burst: Option<u32>,
+    }
+
+    struct NetemEnd {
+        pipe: Rc<RefCell<NetemPipe>>,
+        link: Rc<NetemLink>,
+        /// 0: the client end (sends direction 0), 1: the room end.
+        end: usize,
+    }
+
+    impl NetemEnd {
+        fn pair(link: Rc<NetemLink>, seed: u64) -> (NetemEnd, NetemEnd, Rc<RefCell<NetemPipe>>) {
+            let pipe = Rc::new(RefCell::new(NetemPipe {
+                rng: seed | 1,
+                ..NetemPipe::default()
+            }));
+            for q in &mut pipe.borrow_mut().queues {
+                q.push_back((0, net::TransportEvent::Open));
+            }
+            (
+                NetemEnd {
+                    pipe: Rc::clone(&pipe),
+                    link: Rc::clone(&link),
+                    end: 0,
+                },
+                NetemEnd {
+                    pipe: Rc::clone(&pipe),
+                    link,
+                    end: 1,
+                },
+                pipe,
+            )
+        }
+    }
+
+    impl net::Transport for NetemEnd {
+        fn send(&mut self, bytes: &[u8]) -> Result<(), net::SendError> {
+            let l = &self.link;
+            let now = l.clock.get();
+            let mut p = self.pipe.borrow_mut();
+            let dir = self.end; // client end sends on 0, room end on 1
+            let mut next = || {
+                p.rng ^= p.rng << 13;
+                p.rng ^= p.rng >> 7;
+                p.rng ^= p.rng << 17;
+                p.rng
+            };
+            let jitter = if l.jitter_ms > 0 {
+                next() % (2 * l.jitter_ms + 1)
+            } else {
+                0
+            };
+            let roll = next() % 1_000_000;
+            let leave_burst = next() % 1_000_000;
+            // Redundancy only covers the input stream (up) and logged bundles (down).
+            let carried = if dir == 0 {
+                matches!(
+                    proto::decode_client(bytes),
+                    Ok(proto::ClientMsg::LiveInput { .. })
+                )
+            } else {
+                matches!(
+                    proto::decode_server(bytes),
+                    Ok(proto::ServerMsg::Log {
+                        entry: proto::LogEntry::Bundle { .. },
+                        ..
+                    })
+                )
+            };
+            let lossy = l.recovery != Recovery::Redundant || carried;
+            let lost = lossy
+                && match l.burst {
+                    None => l.loss_ppm > 0 && roll < l.loss_ppm,
+                    Some(len) => {
+                        // Enter a burst so the long-run loss rate is `loss_ppm`; leave it after
+                        // `len` frames on average.
+                        let leave = 1_000_000 / u64::from(len.max(1));
+                        let enter = l.loss_ppm * leave / (1_000_000 - l.loss_ppm).max(1);
+                        if p.bursting[dir] {
+                            if leave_burst < leave {
+                                p.bursting[dir] = false;
+                            }
+                        } else if roll < enter {
+                            p.bursting[dir] = true;
+                        }
+                        p.bursting[dir]
+                    }
+                };
+            let mut at = (now + l.one_way_ms + jitter).saturating_sub(l.jitter_ms);
+            let ev = net::TransportEvent::Message(bytes.to_vec());
+            match l.recovery {
+                Recovery::Redundant => {
+                    if lost {
+                        p.held[dir].push(ev);
+                        let cap = if dir == 0 { 4 } else { 2 };
+                        if p.held[dir].len() > cap {
+                            p.beyond_redundancy += 1;
+                        }
+                        return Ok(());
+                    }
+                    at = at.max(p.last_at[dir]);
+                    p.last_at[dir] = at;
+                    for held in std::mem::take(&mut p.held[dir]) {
+                        p.queues[dir].push_back((at, held));
+                    }
+                }
+                Recovery::Rto | Recovery::Fast => {
+                    if lost {
+                        at += if l.recovery == Recovery::Rto {
+                            l.rto_ms
+                        } else {
+                            (l.rtt_ms * 5 / 4 + 33).max(60)
+                        };
+                    }
+                    // TCP keeps order: nothing overtakes a held-back frame.
+                    at = at.max(p.last_at[dir]);
+                    p.last_at[dir] = at;
+                }
+            }
+            p.queues[dir].push_back((at, ev));
+            Ok(())
+        }
+
+        fn poll(&mut self) -> Option<net::TransportEvent> {
+            let now = self.link.clock.get();
+            let mut p = self.pipe.borrow_mut();
+            let dir = 1 - self.end;
+            if p.queues[dir].front().is_some_and(|(at, _)| *at <= now) {
+                let (_, ev) = p.queues[dir].pop_front()?;
+                if self.end == 0
+                    && let net::TransportEvent::Message(bytes) = &ev
+                    && matches!(
+                        proto::decode_server(bytes),
+                        Ok(proto::ServerMsg::Log {
+                            entry: proto::LogEntry::Bundle { .. },
+                            ..
+                        })
+                    )
+                {
+                    p.bundle_arrivals.push(now);
+                }
+                return Some(ev);
+            }
+            None
+        }
+
+        fn close(&mut self) {}
+    }
+
+    /// Per-peer results of one session.
+    struct NetemSeat {
+        echo_ms: Vec<u64>,
+        bundle_gaps: Vec<u64>,
+        buffered: Vec<u32>,
+    }
+
+    fn pct(xs: &[u64], p: f64) -> u64 {
+        let mut v = xs.to_vec();
+        v.sort_unstable();
+        if v.is_empty() {
+            return 0;
+        }
+        v[((v.len() - 1) as f64 * p).round() as usize]
+    }
+
+    /// One emulated session: `seats` human peers over a relay room for `secs` seconds.
+    fn netem_session(
+        seats: usize,
+        rtt_ms: u64,
+        loss_ppm: u64,
+        jitter_ms: u64,
+        secs: u64,
+    ) -> Vec<NetemSeat> {
+        netem_session_with(
+            seats,
+            rtt_ms,
+            loss_ppm,
+            jitter_ms,
+            secs,
+            Recovery::Rto,
+            None,
+        )
+    }
+
+    fn netem_session_with(
+        seats: usize,
+        rtt_ms: u64,
+        loss_ppm: u64,
+        jitter_ms: u64,
+        secs: u64,
+        recovery: Recovery,
+        burst: Option<u32>,
+    ) -> Vec<NetemSeat> {
+        let clock = Rc::new(std::cell::Cell::new(0u64));
+        let link = Rc::new(NetemLink {
+            clock: Rc::clone(&clock),
+            one_way_ms: rtt_ms / 2,
+            jitter_ms,
+            loss_ppm,
+            rto_ms: (2 * rtt_ms).max(200),
+            rtt_ms,
+            recovery,
+            burst,
+        });
+        let mut room: RoomHost<NetemEnd> = RoomHost::new(
+            RoomConfig::new(RoomCode("NETEM1".into()), RoomKind::Relay),
+            entropy(),
+        );
+        let mut peers = Vec::new();
+        let mut pipes = Vec::new();
+        for i in 0..seats {
+            let (client, server, pipe) = NetemEnd::pair(Rc::clone(&link), 0x9E37_79B9 + i as u64);
+            assert!(room.accept(server).is_some());
+            peers.push(Net::new(
+                Link::Remote,
+                "NETEM1",
+                &format!("P{i}"),
+                TransportKind::Relay,
+                once_transport(AnyTransport(Box::new(client))),
+            ));
+            pipes.push(pipe);
+        }
+        let base = wall_ms();
+        let mut t = 0u64;
+        let settle = |room: &mut RoomHost<NetemEnd>, peers: &mut Vec<Net>, ms: u64, t: &mut u64| {
+            for _ in 0..ms {
+                *t += 1;
+                clock.set(*t);
+                room.pump(base + *t);
+                for p in peers.iter_mut() {
+                    p.pump();
+                }
+            }
+        };
+        settle(&mut room, &mut peers, 1_000, &mut t);
+        // Crystal Conduit seats six (the headless 6-seat Live Trials ran there).
+        let index = content::builtin::levels()
+            .expect("levels")
+            .iter()
+            .position(|(id, _)| *id == "crystal_conduit")
+            .expect("crystal_conduit");
+        let (_, blob) = level_table()[index].clone();
+        peers[0].session.set_level(blob).unwrap();
+        let mut cfg = peers[0].session.lobby().unwrap().config.clone();
+        cfg.mode = MatchMode::Live;
+        peers[0].session.lobby_op(LobbyOp::SetConfig(cfg)).unwrap();
+        settle(&mut room, &mut peers, 1_000, &mut t);
+        for p in peers.iter_mut() {
+            p.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        }
+        settle(&mut room, &mut peers, 2_000, &mut t);
+        let seated = peers[0].session.lobby().map_or(0, |l| l.seats.len());
+        assert_eq!(seated, seats, "every peer has a seat");
+        peers[0].session.lobby_op(LobbyOp::Start).unwrap();
+        settle(&mut room, &mut peers, 2_000, &mut t);
+        for (i, p) in peers.iter_mut().enumerate() {
+            p.begin_match();
+            assert!(p.is_live_match(), "peer {i} of {seats}: live match started");
+        }
+        for pipe in &pipes {
+            pipe.borrow_mut().bundle_arrivals.clear();
+        }
+        let mut humans: Vec<HumanFrame> = (0..seats).map(|_| HumanFrame::default()).collect();
+        let mut out: Vec<NetemSeat> = (0..seats)
+            .map(|_| NetemSeat {
+                echo_ms: Vec::new(),
+                bundle_gaps: Vec::new(),
+                buffered: Vec::new(),
+            })
+            .collect();
+        // Probe `k` is a cast with power `k % 100 + 1`, so each echo is matched to its own send
+        // even if a probe never leaves (it is overwritten before a sample takes it).
+        let mut probes: Vec<std::collections::BTreeMap<u8, u64>> = vec![Default::default(); seats];
+        let mut probe_no = 0u32;
+        let seat_of: Vec<Option<SeatId>> = peers.iter().map(Net::local_human_seat).collect();
+        assert!(
+            seat_of.iter().all(Option::is_some),
+            "every peer holds a human seat"
+        );
+        let mut scanned: Vec<u32> = vec![0; seats];
+        let mut next_frame = 0f64;
+        let mut frame = 0u64;
+        let end = t + secs * 1_000;
+        while t < end {
+            t += 1;
+            clock.set(t);
+            room.pump(base + t);
+            if (t as f64) < next_frame {
+                continue;
+            }
+            next_frame = t as f64 + 1000.0 / 60.0;
+            frame += 1;
+            for (i, p) in peers.iter_mut().enumerate() {
+                if frame % 20 == (i as u64) % 20
+                    && let Some(m) = p.m.as_mut()
+                {
+                    probe_no += 1;
+                    let id = (probe_no % 100 + 1) as u8;
+                    m.pending = Some(Act::Cast {
+                        slot: 99,
+                        power: id,
+                    });
+                    probes[i].insert(id, t);
+                }
+                p.step(17, &mut humans[i]);
+                p.records.clear();
+                let Some(ls) = p.session.lockstep() else {
+                    continue;
+                };
+                out[i].buffered.push(ls.live_buffered_ticks());
+                let log = ls.log();
+                let base_seq = ls.next_seq() - log.len() as u32;
+                let from = scanned[i].max(base_seq);
+                for e in log.iter().skip((from - base_seq) as usize) {
+                    if let proto::LogEntry::Bundle { inputs, .. } = e
+                        && let Some(f) = seat_of[i].and_then(|seat| inputs.get(usize::from(seat.0)))
+                    {
+                        for x in f.decode() {
+                            if let Some(Act::Cast { slot: 99, power }) = x.act
+                                && let Some(at) = probes[i].remove(&power)
+                            {
+                                out[i].echo_ms.push(t - at);
+                            }
+                        }
+                    }
+                }
+                scanned[i] = ls.next_seq();
+            }
+        }
+        for (i, pipe) in pipes.iter().enumerate() {
+            let a = &pipe.borrow().bundle_arrivals;
+            out[i].bundle_gaps = a.windows(2).map(|w| w[1] - w[0]).collect();
+        }
+        out
+    }
+
+    fn netem_report(label: &str, r: &[NetemSeat], secs: u64) {
+        let seats = r.len().max(1);
+        let echo: Vec<u64> = r.iter().flat_map(|s| s.echo_ms.iter().copied()).collect();
+        let gaps: Vec<u64> = r
+            .iter()
+            .flat_map(|s| s.bundle_gaps.iter().copied())
+            .collect();
+        let per10 = |ms: u64| {
+            gaps.iter().filter(|&&g| g > ms).count() as f64 / (secs as f64 / 10.0) / seats as f64
+        };
+        let (long_gaps, stalls) = (per10(67), per10(100));
+        let buf: f64 = r
+            .iter()
+            .flat_map(|s| s.buffered.iter())
+            .map(|&b| f64::from(b))
+            .sum::<f64>()
+            / r.iter().map(|s| s.buffered.len()).sum::<usize>().max(1) as f64;
+        let worst = r.iter().map(|s| pct(&s.echo_ms, 0.5)).max().unwrap_or(0);
+        let best = r.iter().map(|s| pct(&s.echo_ms, 0.5)).min().unwrap_or(0);
+        eprintln!(
+            "NETEM {label}: echo p50 {} p95 {} p99 {} ms (seat p50 {best}..{worst}), \
+             bundle gaps p50 {} p95 {} p99 {} ms, gaps>67ms per 10 s per seat {long_gaps:.1}, gaps>100ms {stalls:.1}, client buffer mean {buf:.2} ticks, probes {}",
+            pct(&echo, 0.5),
+            pct(&echo, 0.95),
+            pct(&echo, 0.99),
+            pct(&gaps, 0.5),
+            pct(&gaps, 0.95),
+            pct(&gaps, 0.99),
+            echo.len(),
+        );
+    }
+
+    fn netem_secs() -> u64 {
+        std::env::var("NETEM_SECS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(20)
+    }
+
+    #[test]
+    #[ignore = "measurement: run by hand with --run-ignored only --no-capture"]
+    fn netem_matrix() {
+        let secs = netem_secs();
+        for seats in [2usize, 4, 6] {
+            for rtt in [40u64, 90, 160] {
+                for loss in [0u64, 7_500, 25_000] {
+                    let r = netem_session(seats, rtt, loss, 5, secs);
+                    let label = format!(
+                        "seats {seats} rtt {rtt} loss {:.2}%",
+                        loss as f64 / 10_000.0
+                    );
+                    netem_report(&label, &r, secs);
+                }
+            }
+        }
+    }
+
+    /// The researcher's bracket (`live-netcode-options.md`): TCP by RTO, TCP with fast recovery
+    /// and an unreliable redundant channel, with independent and bursty (Gilbert-Elliott, mean
+    /// burst 3) loss.
+    #[test]
+    #[ignore = "measurement: run by hand with --run-ignored only --no-capture"]
+    fn netem_bracket() {
+        let secs = netem_secs();
+        for recovery in [Recovery::Rto, Recovery::Fast, Recovery::Redundant] {
+            for rtt in [40u64, 160] {
+                for (loss, burst) in [(7_500u64, None), (25_000, None), (7_500, Some(3u32))] {
+                    let r = netem_session_with(2, rtt, loss, 5, secs, recovery, burst);
+                    let label = format!(
+                        "{recovery:?} rtt {rtt} loss {:.2}%{}",
+                        loss as f64 / 10_000.0,
+                        if burst.is_some() { " bursty(3)" } else { "" }
+                    );
+                    netem_report(&label, &r, secs);
+                }
+            }
+        }
     }
 }

@@ -277,6 +277,8 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
       log('both peers previewed and started on '+arena);
     }
     log('match started on both pages');
+    // Frame rate per page over the match, to tell CPU starvation from the network path.
+    const frames0 = await Promise.all([host, guest].map(async (p) => [(await p.ui('view')).frame, Date.now()]));
 
     // Play:
     //  1. Turn 2: brief guest socket drop → reconnects (reconnects >= 1).
@@ -567,8 +569,13 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     }
     log('both pages cleared localStorage seat token on match end');
     const [hEnd, gEnd] = [await host.game('state'), await guest.game('state')];
+    for (const [k, p] of [host, guest].entries()) {
+      const [f0, t0f] = frames0[k];
+      const fps = ((await p.ui('view')).frame - f0) / ((Date.now() - t0f) / 1000);
+      log(`${p.name}: ${fps.toFixed(1)} frames/s over the match`);
+    }
     const sum = (s) =>
-      JSON.stringify({ outcome: s.outcome, hash: s.hash, hashes: s.hashes, live_hash: s.live_hash, live_hashes: s.live_hashes, lives: s.lives, tick: s.tick, reconnects: s.reconnects });
+      JSON.stringify({ outcome: s.outcome, hash: s.hash, hashes: s.hashes, live_hash: s.live_hash, live_hashes: s.live_hashes, lives: s.lives, input_ms: s.respawn?.input_delay_ms, stutters_10s: s.respawn?.stutters_10s, tick: s.tick, reconnects: s.reconnects });
     log(`host  ${sum(hEnd)}`);
     log(`guest ${sum(gEnd)}`);
     const rejoinPick = picker.picks.find((k) => k.label === 'after rejoin');

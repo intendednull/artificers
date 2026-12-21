@@ -7,7 +7,7 @@
 use bevy::platform::time::Instant;
 
 use agent::LiveBot;
-use proto::{LobbyState, SeatKind};
+use proto::{LobbyState, LogEntry, SeatKind};
 use sim::{Act, ArtificerId, MatchInit, MatchMode, SeatId, Sim, TickInput};
 use ui::HudLive;
 
@@ -21,6 +21,168 @@ const TARGET_BUFFER: u32 = 3;
 const CATCHUP_BACKLOG: u32 = 12;
 /// More than 10 s behind the sequencer shows "catching up" and holds local input (§2.1).
 pub(crate) const CATCHING_UP_TICKS: u32 = 10 * sim::TICKS_PER_SECOND;
+
+/// How long the jitter buffer's low-water mark is watched before its standing excess drains.
+const BUFFER_WINDOW_MS: u32 = 500;
+
+/// Drains the client jitter buffer back to what jitter needs (`docs/handoff/live-netcode-options.md`
+/// §1, P2a). The buffer plays one tick per tick once it is near its target, so whatever depth a
+/// burst left behind used to stay as delay for the rest of the match. Now, if the buffer never
+/// fell below some depth during a whole [`BUFFER_WINDOW_MS`] window, that depth absorbed no
+/// jitter: it is played off one extra tick per frame.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct LiveBuffer {
+    low: Option<u32>,
+    window_ms: u32,
+    excess: u32,
+}
+
+impl LiveBuffer {
+    /// Records this frame's buffered depth; returns the extra ticks to play this frame.
+    pub(crate) fn frame(&mut self, buffered: u32, dt_ms: u32) -> u32 {
+        self.low = Some(self.low.map_or(buffered, |l| l.min(buffered)));
+        self.window_ms = self.window_ms.saturating_add(dt_ms.min(250));
+        if self.window_ms >= BUFFER_WINDOW_MS {
+            self.excess = self.low.take().unwrap_or(0);
+            self.window_ms = 0;
+        }
+        let extra = self.excess.min(1);
+        self.excess -= extra;
+        extra
+    }
+}
+
+/// A reconnected client is replaying the log it missed while its sequencer runs ahead: until a
+/// [`SYNC_CALM_MS`] stretch passes with no more than a catch-up backlog's worth buffered, its
+/// countdowns are stale and the HUD hides them (Astra's rejoin walk saw `8s` shown while the
+/// room was at `1s`).
+const SYNC_CALM_MS: u32 = 500;
+
+/// Reconnect catch-up state for the HUD's "Syncing…" cue.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct LiveSync {
+    reconnects_seen: u32,
+    syncing: bool,
+    calm_ms: u32,
+}
+
+impl LiveSync {
+    pub(crate) fn syncing(&self) -> bool {
+        self.syncing
+    }
+
+    /// Advances one frame; returns whether the client is still syncing.
+    pub(crate) fn frame(&mut self, reconnects: u32, buffered: u32, dt_ms: u32) -> bool {
+        if reconnects > self.reconnects_seen {
+            self.reconnects_seen = reconnects;
+            self.syncing = true;
+            self.calm_ms = 0;
+        }
+        if self.syncing {
+            if buffered > CATCHUP_BACKLOG {
+                self.calm_ms = 0;
+            } else {
+                self.calm_ms = self.calm_ms.saturating_add(dt_ms.min(250));
+                self.syncing = self.calm_ms < SYNC_CALM_MS;
+            }
+        }
+        self.syncing
+    }
+}
+
+/// Echo delay of the local player's actions: the time from sending an action to seeing it in a
+/// logged bundle. Actions are never dropped or reordered by the sequencer, so the n-th action
+/// echoed is the n-th sent.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct InputEcho {
+    /// Send times (ms) of actions not yet echoed.
+    pending: std::collections::VecDeque<u64>,
+    /// Next log sequence number to scan.
+    next_seq: u32,
+    /// Smoothed delay, ms.
+    smoothed: Option<u32>,
+    /// When the last logged bundle arrived, ms.
+    last_bundle_at: Option<u64>,
+    /// Times (ms) of bundle gaps over [`STUTTER_GAP_MS`] in the last 10 s.
+    stutters: std::collections::VecDeque<u64>,
+}
+
+/// A gap between logged bundles longer than three bundle intervals is a stall the player feels
+/// (a redundancy-recovered bundle is only one interval late; `live-netcode-options.md` §10).
+pub(crate) const STUTTER_GAP_MS: u64 = 100;
+
+impl InputEcho {
+    /// Records an action sent at `now`.
+    pub(crate) fn sent(&mut self, now: u64) {
+        if self.pending.len() >= 16 {
+            self.pending.pop_front();
+        }
+        self.pending.push_back(now);
+    }
+
+    /// Scans log entries not seen yet for actions of `seat`; `base` is the sequence number of
+    /// `log[0]`.
+    pub(crate) fn scan(&mut self, log: &[LogEntry], base: u32, seat: SeatId, now: u64) {
+        let end = base.saturating_add(u32::try_from(log.len()).unwrap_or(u32::MAX));
+        if self.next_seq > end {
+            // A new match's log starts over.
+            *self = InputEcho::default();
+        }
+        let from = self.next_seq.max(base);
+        let fresh = log.iter().skip((from - base) as usize);
+        if fresh.clone().any(|e| matches!(e, LogEntry::Bundle { .. })) {
+            if self
+                .last_bundle_at
+                .is_some_and(|at| now.saturating_sub(at) > STUTTER_GAP_MS)
+            {
+                self.stutters.push_back(now);
+            }
+            self.last_bundle_at = Some(now);
+        }
+        while self
+            .stutters
+            .front()
+            .is_some_and(|&at| now.saturating_sub(at) > 10_000)
+        {
+            self.stutters.pop_front();
+        }
+        for entry in fresh {
+            if let LogEntry::Bundle { inputs, .. } = entry
+                && let Some(frames) = inputs.get(usize::from(seat.0))
+            {
+                let echoed = frames.decode().filter(|t| t.act.is_some()).count();
+                for _ in 0..echoed {
+                    let Some(at) = self.pending.pop_front() else {
+                        break;
+                    };
+                    let ms = u32::try_from(now.saturating_sub(at))
+                        .unwrap_or(u32::MAX)
+                        .min(5_000);
+                    self.smoothed = Some(self.smoothed.map_or(ms, |s| (s * 3 + ms) / 4));
+                }
+            }
+        }
+        self.next_seq = end;
+        // An action the room never logged (a seat taken away) must not skew later ones.
+        while self
+            .pending
+            .front()
+            .is_some_and(|&at| now.saturating_sub(at) > 5_000)
+        {
+            self.pending.pop_front();
+        }
+    }
+
+    /// Stalls over [`STUTTER_GAP_MS`] in the last 10 s.
+    pub(crate) fn stutters_10s(&self) -> u8 {
+        u8::try_from(self.stutters.len()).unwrap_or(u8::MAX)
+    }
+
+    pub(crate) fn delay_ms(&self) -> Option<u16> {
+        self.smoothed
+            .map(|ms| u16::try_from(ms).unwrap_or(u16::MAX))
+    }
+}
 
 /// Reactive bots for the bot seats `local` drives, in a Live Trial only.
 pub(super) fn bots_for(init: &MatchInit, l: &LobbyState, local: &[SeatId]) -> Vec<Option<LiveBot>> {
@@ -80,6 +242,9 @@ pub(super) fn hud_live(
         down_ticks: life.and_then(|l| (l.down > 0).then_some(l.down)),
         shield_ticks: life.map_or(0, |l| l.shield),
         lives: life.map_or(0, |l| l.lives),
+        syncing: false,
+        input_delay_ms: None,
+        stutters_10s: 0,
     })
 }
 
@@ -147,6 +312,26 @@ impl Net {
             ls.flush_live_inputs();
         }
         self.pump();
+        self.watch_live(dt_ms);
+    }
+
+    /// Updates the reconnect "Syncing…" state and the local input echo delay.
+    fn watch_live(&mut self, dt_ms: u32) {
+        let seat = self.local_human_seat();
+        let reconnects = self.reconnects;
+        let now = self.now;
+        let Some(ls) = self.session.lockstep() else {
+            return;
+        };
+        let buffered = ls.live_buffered_ticks();
+        let base = ls
+            .next_seq()
+            .saturating_sub(u32::try_from(ls.log().len()).unwrap_or(0));
+        self.live_sync.frame(reconnects, buffered, dt_ms);
+        if let Some(seat) = seat {
+            let log = ls.log();
+            self.input_echo.scan(log, base, seat, now);
+        }
     }
 
     /// Runs logged bundles: at least the ticks this frame's time produced while the buffer
@@ -158,6 +343,13 @@ impl Net {
             return;
         };
         let buffered = ls.live_buffered_ticks();
+        let drain = self
+            .m
+            .as_mut()
+            .map_or(0, |m| m.live_buffer.frame(buffered, dt_ms));
+        let Some(ls) = self.session.lockstep() else {
+            return;
+        };
         if buffered == 0 {
             return;
         }
@@ -165,9 +357,7 @@ impl Net {
         let budget = if catchup {
             buffered.min(MAX_CATCHUP_TICKS)
         } else {
-            ls.recommended_live_step(TARGET_BUFFER)
-                .max(elapsed)
-                .min(buffered)
+            (ls.recommended_live_step(TARGET_BUFFER).max(elapsed) + drain).min(buffered)
         };
         let start = Instant::now();
         let mut ran = 0;
@@ -209,6 +399,10 @@ impl Net {
                     continue;
                 }
                 let act = self.human_act(human);
+                if act.is_some() {
+                    let now = self.now;
+                    self.input_echo.sent(now);
+                }
                 for k in 0..samples {
                     let frame = TickInput {
                         buttons: human.buttons,
@@ -289,6 +483,9 @@ impl Net {
             "map": [sim.size().0, sim.size().1],
             "spots": spots.iter().map(|s| [s.x, s.y]).collect::<Vec<_>>(),
             "sent": {"count": sent, "screen": sent_at.map(|p| [p.x, p.y]), "cell": sent_cell.map(|c| [c.0, c.1])},
+            "syncing": self.live_sync.syncing(),
+            "input_delay_ms": self.input_echo.delay_ms(),
+            "stutters_10s": self.input_echo.stutters_10s(),
             "view": view.map(|(c, ppc, v)| serde_json::json!({
                 "center": [c.x, c.y], "ppc": ppc, "size": [v.x, v.y],
             })),
@@ -319,5 +516,92 @@ impl Net {
             *power = p;
         }
         act.filter(|a| !matches!(a, Act::EndTurn))
+    }
+}
+
+#[cfg(test)]
+mod buffer_tests {
+    use super::{InputEcho, LiveBuffer, LiveSync};
+    use proto::{Frames, LogEntry, SeatId};
+    use sim::{Act, TickInput};
+
+    #[test]
+    fn a_reconnect_syncs_until_the_backlog_has_stayed_small_for_half_a_second() {
+        let mut s = LiveSync::default();
+        assert!(!s.frame(0, 40, 16), "no reconnect, no cue");
+        assert!(
+            s.frame(1, 0, 16),
+            "a reconnect starts the cue before pages arrive"
+        );
+        for _ in 0..20 {
+            assert!(s.frame(1, 90, 16), "paging in: still syncing");
+        }
+        let calm: Vec<bool> = (0..40).map(|_| s.frame(1, 3, 16)).collect();
+        assert!(
+            calm[..30].iter().all(|&x| x) && !calm[39],
+            "clears after 500 ms calm"
+        );
+        assert!(s.frame(2, 0, 16), "a second reconnect starts it again");
+    }
+
+    #[test]
+    fn the_echo_delay_follows_each_action_to_its_bundle() {
+        let bundle = |act: bool| LogEntry::Bundle {
+            first_tick: 0,
+            ctl: Vec::new(),
+            inputs: vec![
+                Frames::encode(&[TickInput::default(); 2]),
+                Frames::encode(&[
+                    TickInput {
+                        act: act.then_some(Act::Cast { slot: 0, power: 50 }),
+                        ..TickInput::default()
+                    },
+                    TickInput::default(),
+                ]),
+            ],
+        };
+        let mut e = InputEcho::default();
+        let mut log = vec![bundle(false)];
+        e.scan(&log, 10, SeatId(1), 1_000);
+        assert_eq!(e.delay_ms(), None);
+        e.sent(1_000);
+        log.push(bundle(false));
+        e.scan(&log, 10, SeatId(1), 1_040);
+        assert_eq!(e.delay_ms(), None, "movement is not an echo");
+        log.push(bundle(true));
+        e.scan(&log, 10, SeatId(1), 1_080);
+        assert_eq!(e.delay_ms(), Some(80));
+        // Seat 0's actions are someone else's.
+        e.sent(2_000);
+        e.scan(&log, 10, SeatId(1), 2_100);
+        assert_eq!(e.delay_ms(), Some(80));
+        // Bundles 40 ms apart are no stutter (1 040 → 1 080); a gap over 100 ms is, for 10 s.
+        assert_eq!(e.stutters_10s(), 0, "no bundle arrived at 2 100 ms");
+        log.push(bundle(false));
+        e.scan(&log, 10, SeatId(1), 2_140);
+        assert_eq!(e.stutters_10s(), 1, "1 060 ms after the last bundle");
+        log.push(bundle(false));
+        e.scan(&log, 10, SeatId(1), 2_180);
+        assert_eq!(e.stutters_10s(), 1);
+        log.push(bundle(false));
+        e.scan(&log, 10, SeatId(1), 2_330);
+        assert_eq!(e.stutters_10s(), 2);
+        log.push(bundle(false));
+        e.scan(&log, 10, SeatId(1), 12_400);
+        assert_eq!(e.stutters_10s(), 1, "older stutters age out after 10 s");
+    }
+
+    #[test]
+    fn a_standing_depth_drains_one_tick_a_frame_and_jitter_is_left_alone() {
+        let mut b = LiveBuffer::default();
+        // 0.5 s never below 4 ticks: four ticks of standing excess, one extra tick a frame.
+        let extra: u32 = (0..31).map(|_| b.frame(4, 16)).sum();
+        assert!(extra <= 1);
+        let drained: Vec<u32> = (0..6).map(|_| b.frame(4, 16)).collect();
+        assert_eq!(drained.iter().sum::<u32>(), 4 - extra);
+        // Jitter that reaches empty in each window leaves nothing to drain.
+        let mut j = LiveBuffer::default();
+        let extra: u32 = (0..300).map(|i| j.frame([0, 2, 4][i % 3], 16)).sum();
+        assert_eq!(extra, 0);
     }
 }

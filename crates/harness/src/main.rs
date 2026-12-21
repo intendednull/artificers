@@ -90,8 +90,10 @@ fn main() -> ExitCode {
         Some("join") => ExitCode::from(harness::join::main_join(&args[1..])),
         #[cfg(feature = "online")]
         Some("host") => ExitCode::from(harness::join::main_host(&args[1..])),
+        #[cfg(feature = "online")]
+        Some("live-probe") => ExitCode::from(harness::live_probe::main(&args[1..])),
         #[cfg(not(feature = "online"))]
-        Some("join" | "host") => {
+        Some("join" | "host" | "live-probe") => {
             eprintln!(
                 "artificers-cli join/host need the `online` feature: cargo build -p harness --features online"
             );
