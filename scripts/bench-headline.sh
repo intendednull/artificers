@@ -112,11 +112,12 @@ bash -n "$stage/run.sh"
 (cd "$stage" && sha256sum bin/* >SHA256SUMS)
 
 # 2. Provision, push, run, pull, tear down: one fly-dispatch compute run.
+# Writable by the command user on both backends (a Machine's agent user can't create /work);
+# no home path in the repo (rule 10).
+root=/tmp/bench-headline
 if [[ $backend == machine ]]; then
-  root=/work
   host_args=(--backend machine --profile "$profile")
 else
-  root=/tmp/bench-headline # writable for the Sprite user; no home path in the repo (rule 10)
   host_args=(--needs cpu=8,mem=8G)
 fi
 run_args=(compute run --json --job "$job" --count 1 "${host_args[@]}" --ttl 75m --timeout 60m
