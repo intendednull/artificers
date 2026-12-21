@@ -140,6 +140,18 @@ fn tint_cloud(base: vec3<f32>, id: u32, uv: vec2<f32>, fine: f32, time: f32) -> 
     }
 }
 
+// Light a cloud throws on the stone beside it, in the cloud's own color.
+fn rim_light(id: u32, channel: vec3<f32>) -> vec3<f32> {
+    switch id {
+        case 2u: { return vec3(0.33, 0.80, 0.16); }
+        case 3u: { return vec3(1.0, 0.07, 0.45); }
+        case 4u: { return vec3(0.10, 0.45, 1.0); }
+        case 5u: { return vec3(0.33, 0.14, 0.85); }
+        case 7u: { return vec3(1.0, 0.79, 0.08); }
+        default: { return channel; }
+    }
+}
+
 fn fire_halo(uv: vec2<f32>, inv_gs: vec2<f32>) -> f32 {
     let rad_a = 0.9;
     let rad_b = 1.343;
@@ -194,10 +206,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if rim_a < 0.02 {
             discard;
         }
+        let id = flavor_at(in.uv, gs);
         let rim_col = vec3(1.0, 0.44, 0.08) * glow_f
-            + vec3(1.0, 0.46, 0.03) * glow_m
-            + vec3(0.16, 0.91, 0.04) * glow_b
-            + vec3(0.24, 0.78, 1.0) * glow_e;
+            + rim_light(id, vec3(1.0, 0.46, 0.03)) * glow_m
+            + rim_light(id, vec3(0.16, 0.91, 0.04)) * glow_b
+            + vec3(0.24, 0.85, 0.84) * glow_e;
         return vec4(rim_col, rim_a);
     }
 

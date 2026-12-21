@@ -22,6 +22,26 @@ pub(crate) enum Flavor {
     Snow,
 }
 
+const NEUTRAL: usize = 0;
+const STEAM: usize = 1;
+const BRINE: usize = 2;
+const ETHER: usize = 3;
+const MIASMA: usize = 4;
+const FLAME: usize = 5;
+
+/// The up to eight neighbours of a cell in a row-major grid.
+fn around(i: usize, width: usize, len: usize, mut visit: impl FnMut(usize)) {
+    let (x, y) = (i % width, i / width);
+    for yy in y.saturating_sub(1)..=(y + 1).min(len / width - 1) {
+        for xx in x.saturating_sub(1)..=(x + 1).min(width - 1) {
+            let j = yy * width + xx;
+            if j != i {
+                visit(j);
+            }
+        }
+    }
+}
+
 impl Flavor {
     pub(crate) fn named(name: &str) -> Self {
         match name {
@@ -42,79 +62,133 @@ impl Flavor {
         }
     }
 
-    /// Diffusion can carry physical density one cell past a discrete
-    /// material label. Extend only a matching gas family into that fringe.
+    /// The simulation labels the dominant plume, and drifting gas runs ahead of
+    /// that label. Carry the nearest Element's look through the rest of its own
+    /// connected cloud, so no part falls back to the look of its channel.
     pub(crate) fn field(tables: &sim::Tables, gas: &sim::GasSnapshot) -> Vec<Self> {
         let mut palette = [Self::Plain; 256];
         for (slot, m) in palette.iter_mut().zip(&tables.materials) {
             *slot = Self::named(&m.name);
         }
-        let width = usize::from(gas.w);
-        let height = usize::from(gas.h);
-        let mut out = Vec::with_capacity(gas.flavor.len());
-        for (i, &mat) in gas.flavor.iter().enumerate() {
-            let mut tone = palette[usize::from(mat)];
+        let n = gas.flavor.len();
+        let channels = [
+            &gas.neutral[..n],
+            &gas.steam[..n],
+            &gas.brine[..n],
+            &gas.ether[..n],
+            &gas.miasma[..n],
+            &gas.flame[..n],
+        ];
+        // Density and channel of the thickest gas in each cell.
+        let mut dense = vec![(0, 0); n];
+        let mut out = vec![Self::Plain; n];
+        let mut cloud = Vec::new();
+        let mut unnamed = false;
+        for i in 0..n {
+            let here = channels.map(|field| field[i]);
+            if here == [0; 6] {
+                out[i] = palette[usize::from(gas.flavor[i])];
+                continue;
+            }
+            let mut most = (0, 0);
+            for (c, &amount) in here.iter().enumerate() {
+                if amount > most.0 {
+                    most = (amount, c);
+                }
+            }
             // The converted fraction of a dense cloud can overtake the
             // remaining source before its moving residue is exhausted.
             // Tie goes to the typed source. A trace never retints the plume.
-            let dominant = gas.steam[i]
-                .max(gas.miasma[i])
-                .max(gas.neutral[i])
-                .max(gas.flame[i])
-                .max(gas.ether[i])
-                .max(gas.brine[i]);
-            if dominant > 0
-                && gas.steam[i] == dominant
-                && (tone == Self::Plain
-                    || dominant
-                        > gas.brine[i]
-                            .max(gas.miasma[i])
-                            .max(gas.neutral[i])
-                            .max(gas.flame[i])
-                            .max(gas.ether[i]))
-            {
+            let mut tone = palette[usize::from(gas.flavor[i])];
+            let leads = |c: usize| here.iter().enumerate().all(|(k, &d)| k == c || d < here[c]);
+            if here[STEAM] == most.0 && (tone == Self::Plain || leads(STEAM)) {
                 tone = Self::Water;
-            } else if gas.flame[i]
-                > gas.brine[i]
-                    .max(gas.miasma[i])
-                    .max(gas.neutral[i])
-                    .max(gas.steam[i])
-                    .max(gas.ether[i])
-                && tone != Self::Lava
-            {
+            } else if tone != Self::Plain && tone != Self::Lava && leads(FLAME) {
                 tone = Self::Fire;
             }
-            if tone == Self::Plain && (gas.brine[i] > 0 || gas.miasma[i] > 0) {
-                let (x, y) = (i % width, i / width);
-                let mut best = 0;
-                for yy in y.saturating_sub(1)..=(y + 1).min(height - 1) {
-                    for xx in x.saturating_sub(1)..=(x + 1).min(width - 1) {
-                        let j = yy * width + xx;
-                        let candidate = palette[usize::from(gas.flavor[j])];
-                        let weight = match candidate {
-                            Self::Acid | Self::Slime | Self::Hex | Self::Electricity
-                                if gas.brine[i] > 0 =>
-                            {
-                                gas.brine[j]
-                            }
-                            Self::Oil | Self::Powder | Self::Brimstone if gas.miasma[i] > 0 => {
-                                gas.miasma[j]
-                            }
-                            _ => 0,
-                        };
-                        if weight > best {
-                            best = weight;
-                            tone = candidate;
-                        }
-                    }
+            unnamed |= tone == Self::Plain;
+            dense[i] = most;
+            out[i] = tone;
+            cloud.push(i);
+        }
+        let width = usize::from(gas.w);
+        if unnamed {
+            Self::spread(&mut out, &dense, &channels, &cloud, width);
+            for &i in &cloud {
+                if out[i] == Self::Plain {
+                    out[i] = match dense[i].1 {
+                        MIASMA => Self::Oil,
+                        FLAME => Self::Fire,
+                        _ => Self::Plain,
+                    };
                 }
             }
-            if tone == Self::Plain && dominant > 0 && gas.miasma[i] == dominant {
-                tone = Self::Oil;
-            }
-            out.push(tone);
         }
+        Self::rim(&mut out, &dense, &cloud, width);
         out
+    }
+
+    /// The channel whose density draws this look.
+    fn channel(self) -> Option<usize> {
+        Some(match self {
+            Self::Plain => return None,
+            Self::Ice | Self::Snow => NEUTRAL,
+            Self::Water => STEAM,
+            Self::Acid | Self::Slime | Self::Hex | Self::Electricity => BRINE,
+            Self::Flux => ETHER,
+            Self::Oil | Self::Powder | Self::Brimstone => MIASMA,
+            Self::Fire | Self::Lava => FLAME,
+        })
+    }
+
+    /// Breadth first from every labelled cell, so a cell takes the nearest
+    /// label. Each step stays inside one channel's gas.
+    fn spread(
+        out: &mut [Self],
+        dense: &[(u16, usize)],
+        channels: &[&[u16]; 6],
+        cloud: &[usize],
+        width: usize,
+    ) {
+        // An uninfused cast shares the neutral channel with Ice and Snow. It has
+        // no label to defend it, so a passing frost cloud must not claim it all.
+        const NEUTRAL_REACH: u8 = 12;
+        let mut queue: Vec<(usize, u8)> = cloud
+            .iter()
+            .filter(|&&i| out[i].channel().is_some_and(|c| channels[c][i] > 0))
+            .map(|&i| (i, 0))
+            .collect();
+        let mut next = 0;
+        while next < queue.len() {
+            let (i, steps) = queue[next];
+            next += 1;
+            let tone = out[i];
+            let Some(c) = tone.channel() else { continue };
+            if c == NEUTRAL && steps >= NEUTRAL_REACH {
+                continue;
+            }
+            around(i, width, out.len(), |j| {
+                if out[j] == Self::Plain && dense[j].0 > 0 && dense[j].1 == c {
+                    out[j] = tone;
+                    queue.push((j, steps.saturating_add(1)));
+                }
+            });
+        }
+    }
+
+    /// The renderer blends density into the empty cell beside a cloud. Name that
+    /// cell too, or the cloud keeps a thin border in its channel's color.
+    fn rim(out: &mut [Self], dense: &[(u16, usize)], cloud: &[usize], width: usize) {
+        let mut best = vec![0; out.len()];
+        for &i in cloud {
+            let (tone, amount) = (out[i], dense[i].0);
+            around(i, width, out.len(), |j| {
+                if dense[j].0 == 0 && amount > best[j] && (best[j] > 0 || out[j] == Self::Plain) {
+                    best[j] = amount;
+                    out[j] = tone;
+                }
+            });
+        }
     }
 
     /// The billow shading supplies the underlying volume. Marks use the

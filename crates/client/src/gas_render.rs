@@ -672,6 +672,52 @@ mod tests {
     }
 
     #[test]
+    fn a_drifting_cloud_keeps_its_own_look_to_the_edge() {
+        use flavor::Flavor;
+        let data = crate::scene::GameData::load().unwrap();
+        let w = usize::from(GAS_W);
+        let row = 10 * w;
+        for (name, look) in [
+            ("Slime", Flavor::Slime),
+            ("HexOoze", Flavor::Hex),
+            ("Electricity", Flavor::Electricity),
+            ("Gunpowder", Flavor::Powder),
+            ("Brimstone", Flavor::Brimstone),
+            ("Ice", Flavor::Ice),
+            ("Snow", Flavor::Snow),
+            ("Lava", Flavor::Lava),
+        ] {
+            let mut gas = empty_gas();
+            let field = match name {
+                "Slime" | "HexOoze" | "Electricity" => &mut gas.brine,
+                "Ice" | "Snow" => &mut gas.neutral,
+                "Lava" => &mut gas.flame,
+                _ => &mut gas.miasma,
+            };
+            // One labelled cell, a plume that ran on ahead, then a gap.
+            field[row + 2..row + 12].fill(900);
+            field[row + 20] = 900;
+            gas.flavor[row + 2] = data.mat(name).0;
+            let tones = Flavor::field(&data.tables, &gas);
+            assert!(
+                tones[row + 1..=row + 12].iter().all(|t| *t == look),
+                "{name}"
+            );
+            assert!(tones[row + 5 - w] == look && tones[row + 5 + w] == look);
+            assert_ne!(tones[row + 20], look, "{name} crossed clear air");
+        }
+        // A plain cast stays white where it merely touches a frost cloud.
+        let mut gas = empty_gas();
+        gas.neutral[row..row + 40].fill(900);
+        gas.flavor[row] = data.mat("Ice").0;
+        let tones = Flavor::field(&data.tables, &gas);
+        assert_eq!(
+            (tones[row + 12], tones[row + 13]),
+            (Flavor::Ice, Flavor::Plain)
+        );
+    }
+
+    #[test]
     fn neutral_fuel_flame_and_steam_pack_into_independent_channels() {
         let n = usize::from(GAS_W) * usize::from(GAS_H);
         let mut snap = empty_gas();
