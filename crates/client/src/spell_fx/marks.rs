@@ -277,6 +277,26 @@ pub(super) fn ball(
     }
 }
 
+/// A caret for At Peak and a zigzag for On Bounce, beside the colored link
+/// that marks every trigger. The two must differ without relying on color.
+pub(super) fn trigger(kind: TriggerKind, at: Vec2, rect: &mut Rect<'_>) {
+    match kind {
+        TriggerKind::Apex => {
+            for i in -2i32..=2 {
+                let p = at + Vec2::new(i as f32, i.abs() as f32 - 5.);
+                dot(rect, p, 1, ARC);
+            }
+        }
+        TriggerKind::OnBounce => {
+            for i in -3i32..=3 {
+                let p = at + Vec2::new(i as f32, if i % 2 == 0 { 5. } else { 3. });
+                dot(rect, p, 1, RUBBER);
+            }
+        }
+        _ => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

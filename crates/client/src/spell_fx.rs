@@ -445,6 +445,9 @@ pub fn draw_tip(
             let d = 2. * f32::from(k) - f32::from(arms - 1);
             dot(rect, anchor - dir * 2. + side * d, 1, colour);
         }
+        if let Some(kind) = b.trigger {
+            marks::trigger(kind, anchor, rect);
+        }
     }
 }
 
