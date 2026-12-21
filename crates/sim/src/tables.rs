@@ -12,7 +12,11 @@
 //! Names (`name` fields) are for events, the LLM interface and errors. The sim never branches on
 //! them.
 
+mod vapor;
 use serde::{Deserialize, Serialize};
+pub use vapor::{
+    Condensation, FieldContact, FieldReactions, HeatResponse, VaporChannel, VaporForm,
+};
 
 use crate::{
     Angle, Calamity, CellFlags, DamageKind, Fx, MatId, ModuleRef, Phase, SfxClass, SpellRef,
@@ -381,6 +385,8 @@ pub struct ReactionTable {
     pub n: u8,
     /// `n * n` entries, row-major by `a`.
     pub rules: Vec<Option<ReactionRule>>,
+    /// Vapor products and contacts for the same materials.
+    pub field: FieldReactions,
 }
 
 impl ReactionTable {
@@ -388,6 +394,7 @@ impl ReactionTable {
         ReactionTable {
             n,
             rules: vec![None; usize::from(n) * usize::from(n)],
+            field: FieldReactions::default(),
         }
     }
 
@@ -402,6 +409,24 @@ impl ReactionTable {
     }
 }
 
+/// A contact can name a vapor directly without allocating a fake cell
+/// material. Vapor ids are the Element material (Air for bare Gas).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReactionProduct {
+    Pixel(MatId),
+    Vapor(MatId),
+}
+
+impl ReactionProduct {
+    /// The underlying pixel when a reaction consumes a cell.
+    pub const fn pixel(self) -> MatId {
+        match self {
+            Self::Pixel(m) => m,
+            Self::Vapor(_) => MatId::AIR,
+        }
+    }
+}
+
 /// One compiled reaction (tech §3.2).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReactionRule {
@@ -410,8 +435,8 @@ pub struct ReactionRule {
     /// Probability per sample as a threshold out of 65 536: fires when `rng & 0xFFFF < p`.
     /// `p = 65 535` is treated as certain (`1.00` in RON).
     pub p: u16,
-    pub a_becomes: Option<MatId>,
-    pub b_becomes: Option<MatId>,
+    pub a_becomes: Option<ReactionProduct>,
+    pub b_becomes: Option<ReactionProduct>,
     pub a_flag: Option<FlagOp>,
     pub b_flag: Option<FlagOp>,
     /// Added to the cell's `aux` (e.g. `-1` spends one unit of corrosion budget).
@@ -432,7 +457,7 @@ pub enum FlagOp {
 /// A by-product cell spawned by a reaction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpawnRule {
-    pub mat: MatId,
+    pub product: ReactionProduct,
     pub at: SpawnAt,
     /// Probability threshold out of 65 536, as [`ReactionRule::p`].
     pub p: u16,

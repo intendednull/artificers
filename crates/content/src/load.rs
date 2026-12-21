@@ -13,10 +13,11 @@ use crate::schema::ContentSet;
 pub type Files = BTreeMap<String, String>;
 
 /// The sim-facing files, one per [`ContentSet`] field (plus the `spellbooks/` folder).
-pub const SIM_FILES: [&str; 9] = [
+pub const SIM_FILES: [&str; 10] = [
     "flags.ron",
     "materials.ron",
     "element-families.ron",
+    "vapor-forms.json",
     "blasts.ron",
     "statuses.ron",
     "modules.ron",
@@ -66,6 +67,18 @@ pub fn load(files: &Files) -> Result<ContentSet, Vec<ContentError>> {
     let mut e = Vec::new();
     let materials = parse(files, "materials.ron", &mut e);
     let elements = parse(files, "element-families.ron", &mut e);
+    let file = "vapor-forms.json";
+    let vapors = files
+        .get(file)
+        .ok_or_else(|| ContentError::MissingFile { file: file.into() })
+        .and_then(|src| {
+            serde_json::from_str(src).map_err(|err| ContentError::Parse {
+                file: file.into(),
+                message: err.to_string(),
+            })
+        })
+        .map_err(|err| e.push(err))
+        .ok();
     let blasts = parse(files, "blasts.ron", &mut e);
     let statuses = parse(files, "statuses.ron", &mut e);
     let modules = parse(files, "modules.ron", &mut e);
@@ -87,6 +100,7 @@ pub fn load(files: &Files) -> Result<ContentSet, Vec<ContentError>> {
     match (
         materials,
         elements,
+        vapors,
         blasts,
         statuses,
         modules,
@@ -98,6 +112,7 @@ pub fn load(files: &Files) -> Result<ContentSet, Vec<ContentError>> {
         (
             Some(materials),
             Some(elements),
+            Some(vapors),
             Some(blasts),
             Some(statuses),
             Some(modules),
@@ -108,6 +123,7 @@ pub fn load(files: &Files) -> Result<ContentSet, Vec<ContentError>> {
         ) if e.is_empty() => Ok(ContentSet {
             materials,
             elements,
+            vapors,
             statuses,
             modules,
             utilities,

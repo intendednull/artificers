@@ -21,6 +21,7 @@
 //   scripts/ui-walk.mjs --mobile [--size WxH] [--safe-area t,r,b,l]   mobile CompactTouch suites (844x390 & 800x360)
 //   scripts/ui-walk.mjs --arenas [--mobile]               lobby gallery, custom level and four local matches
 //   scripts/ui-walk.mjs --map-slots                        ninth map, confirm, preservation after reload
+//   scripts/ui-walk.mjs --element-map [--mobile]         standalone map, contact and recipe links
 //   scripts/ui-walk.mjs --spell-links [--mobile]         incoming and copied single-spell links
 //   scripts/ui-walk.mjs --relay                          tests/ui/relay/ suites against the real relay
 //   scripts/ui-walk.mjs --shared-lab [--long]             three local guests, shared Practice, match and return
@@ -115,7 +116,7 @@ const testingMaps = !!opt['map-slots'];
 const trialCasts = !!opt['trial-casts'];
 if (trialCasts && mobile) throw Error('--trial-casts uses desktop input');
 const livePick = !!opt['live-pick'];
-const localChecks = [opt.arenas, livePick, mobileInput, trialCasts, opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
+const localChecks = [opt['element-map'],opt.arenas, livePick, mobileInput, trialCasts, opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
 const checkWelcome = !!opt.welcome || (!files.length && !relay && !p2p && !localChecks.length && !opt.probe);
 if (testingMaps && mobile) throw Error('Map slots currently require desktop');
 if (localChecks.length) {
@@ -135,7 +136,7 @@ if (localChecks.length) {
 }
 
 // --- Static server for dist/.
-const root = join(repo, opt.dist ?? 'dist');
+const root = join(repo, opt['element-map'] ? 'docs' : opt.dist ?? 'dist');
 const mime = {
   '.html': 'text/html',
   '.js': 'text/javascript',
@@ -283,7 +284,7 @@ if (hub) {
 if ((hub || checkWelcome) && mobile && opt['safe-area']) {
   await send('Emulation.setSafeAreaInsetsOverride', { insets: safeArea });
 }
-if (!e2e && !p2p && !partyWalk) await send('Page.navigate', { url: pageUrl + (links?.recipe ?? '') });
+if (!opt['element-map'] && !e2e && !p2p && !partyWalk) await send('Page.navigate', { url: pageUrl + (links?.recipe ?? '') });
 
 const evaluate = async (expr, sid = session) => {
   const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, sid);
@@ -293,6 +294,20 @@ const evaluate = async (expr, sid = session) => {
 const ui = (method, arg) =>
   evaluate(`window.__artificers_ui.${method}(${arg === undefined ? '' : JSON.stringify(arg)})`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+if (opt['element-map']) {
+  const {walkMap} = await import('./element-map-walk.mjs');
+  try {
+    await walkMap({send, evaluate, baseUrl, shotDir, sleep, W, H});
+    if (consoleErrors.length) throw Error('Map exceptions: '+consoleErrors.join(' '));
+    console.log('pass element map, contact links and all vapor recipes at '+W+'x'+H);
+  } finally {
+    ws.close();
+    proc.kill();
+    server.close();
+  }
+  process.exit(0);
+}
 
 if (e2e) {
   const { runE2e } = await import('./relay-e2e.mjs');

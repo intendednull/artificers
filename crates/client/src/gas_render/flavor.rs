@@ -54,17 +54,35 @@ impl Flavor {
         let mut out = Vec::with_capacity(gas.flavor.len());
         for (i, &mat) in gas.flavor.iter().enumerate() {
             let mut tone = palette[usize::from(mat)];
-            // A reaction and the diffused fringe of a cast have no infusion.
-            // Use the dominant channel so a trace of steam cannot recolor a
-            // different plume. Give typed fuel dust priority over generic oil.
+            // The converted fraction of a dense cloud can overtake the
+            // remaining source before its moving residue is exhausted.
+            // Tie goes to the typed source. A trace never retints the plume.
             let dominant = gas.steam[i]
                 .max(gas.miasma[i])
                 .max(gas.neutral[i])
                 .max(gas.flame[i])
                 .max(gas.ether[i])
                 .max(gas.brine[i]);
-            if tone == Self::Plain && dominant > 0 && gas.steam[i] == dominant {
+            if dominant > 0
+                && gas.steam[i] == dominant
+                && (tone == Self::Plain
+                    || dominant
+                        > gas.brine[i]
+                            .max(gas.miasma[i])
+                            .max(gas.neutral[i])
+                            .max(gas.flame[i])
+                            .max(gas.ether[i]))
+            {
                 tone = Self::Water;
+            } else if gas.flame[i]
+                > gas.brine[i]
+                    .max(gas.miasma[i])
+                    .max(gas.neutral[i])
+                    .max(gas.steam[i])
+                    .max(gas.ether[i])
+                && tone != Self::Lava
+            {
+                tone = Self::Fire;
             }
             if tone == Self::Plain && (gas.brine[i] > 0 || gas.miasma[i] > 0) {
                 let (x, y) = (i % width, i / width);

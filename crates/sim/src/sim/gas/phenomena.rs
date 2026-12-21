@@ -37,6 +37,20 @@ pub(in crate::sim) struct Infusion {
 }
 
 impl Infusion {
+    /// The same moving contact payload for a field product and a cast.
+    pub(super) fn from_form(form: crate::tables::VaporForm) -> Self {
+        if form.element == MatId::AIR {
+            return Self::default();
+        }
+        Self {
+            species: Some(form.channel.into()),
+            element: form.element,
+            deposit: form.settles,
+            settles: form.settles.is_some(),
+            ..Default::default()
+        }
+    }
+
     pub(in crate::sim) fn track(&mut self, id: u32, vapor: Vapor) {
         self.watch = Some(id);
         self.species = Some(vapor);
@@ -266,21 +280,12 @@ impl Sim {
         let Some((species, _, _)) = n.gas_emit else {
             return Infusion::default();
         };
-        let element = n
+        let base = n
             .element
-            .and_then(|m| self.tables.mat(m))
-            .map(|m| m.name.as_str());
-        let deposit = n.deposit.or_else(|| match element {
-            Some("Slime" | "HexOoze" | "Gunpowder" | "Brimstone" | "Snow") => n.element,
-            Some("Lava") => self
-                .tables
-                .materials
-                .iter()
-                .position(|m| m.name == "Ember")
-                .and_then(|i| u8::try_from(i).ok())
-                .map(MatId),
-            _ => None,
-        });
+            .and_then(|m| self.tables.reactions.field.form(m))
+            .map(Infusion::from_form)
+            .unwrap_or_default();
+        let deposit = n.deposit.or(base.deposit);
         if n.duration <= 100
             && n.element.is_none()
             && !n.erode
@@ -293,7 +298,7 @@ impl Sim {
         Infusion {
             species: Some(Vapor::for_node(n, species)),
             watch: None,
-            element: n.element.unwrap_or(MatId::AIR),
+            element: base.element,
             deposit,
             settles: n.deposit.is_none() && deposit.is_some(),
             erode: n.erode,
@@ -474,15 +479,19 @@ impl Sim {
         for offset in 0..GAS_N {
             let i = (start + offset) % GAS_N;
             let c = g.effects.clouds[i];
-            if !c.travels() || c.density(g, i) < 170 || g.solid[i] != 0 {
+            let rules = &self.tables.reactions.field;
+            let density = c.density(g, i);
+            if !c.travels() || g.solid[i] != 0 || density == 0 {
                 continue;
             }
-            let corrosive = c.species == Some(Vapor::Reactive(GasSpecies::Brine))
-                && self
-                    .tables
-                    .mat(c.element)
-                    .is_some_and(|mat| mat.name == "Acid");
-            if !corrosive && !c.erode && !c.shatter && c.deposit.is_none() && c.transmute.is_none()
+            let corrosive = density >= rules.corrode_at
+                && rules
+                    .form(c.element)
+                    .is_some_and(|v| v.corrosive && Some(Vapor::from(v.channel)) == c.species);
+            let payload = density >= 170;
+            if !corrosive
+                && (!payload
+                    || (!c.erode && !c.shatter && c.deposit.is_none() && c.transmute.is_none()))
             {
                 continue;
             }
@@ -507,20 +516,22 @@ impl Sim {
                     if m == MatId::AIR || matches!(self.info(m).phase, Phase::Gas | Phase::Energy) {
                         continue;
                     }
-                    let action = if let Some(mat) = c.transmute {
+                    let action = if payload && let Some(mat) = c.transmute {
                         Some(StampRule::Transmute { mat })
-                    } else if c.shatter {
+                    } else if payload && c.shatter {
                         (self.info(m).hardness <= MAX_CONTACT_POWER).then_some(StampRule::Shatter {
                             power: MAX_CONTACT_POWER,
                         })
-                    } else if c.erode
-                        || (corrosive
-                            && self.tables.mat(m).is_some_and(|m| {
-                                m.tags.contains(crate::tables::MatTags::CORRODIBLE)
-                            }))
-                    {
+                    } else if payload && c.erode {
                         Some(StampRule::Erase {
                             power: MAX_CONTACT_POWER,
+                        })
+                    } else if corrosive
+                        && rules.surface_contact(c.element, m)
+                            == Some(crate::tables::FieldContact::Corrode)
+                    {
+                        Some(StampRule::Erase {
+                            power: rules.corrode_hardness,
                         })
                     } else {
                         None
@@ -528,7 +539,8 @@ impl Sim {
                     if let Some(rule) = action {
                         changes.push((sx as u16, sy as u16, rule));
                     }
-                    if let Some(mat) = c.deposit
+                    if payload
+                        && let Some(mat) = c.deposit
                         && (!c.settles || tick.is_multiple_of(3 * CONTACT_CADENCE))
                         && changes.len() < MAX_CONTACTS
                         && self.cell_mat(sx - dx, sy - dy) == Some(MatId::AIR)

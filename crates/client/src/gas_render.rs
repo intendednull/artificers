@@ -486,6 +486,120 @@ mod tests {
         assert_eq!(reaction, sample(true));
     }
 
+    /// Drive the real CA path as well as the spell compiler. Only the test
+    /// table varies the Metal by-product, so every form can be checked while
+    /// the shipped content still has only three physical vapor products.
+    #[test]
+    fn every_reaction_plume_uses_the_emitter_channel_color_and_motif() {
+        use sim::tables::VaporChannel;
+        use sim::{Act, Level, MatchInit, MatchMode, Sim, TickInput, WindPreset};
+        use std::sync::Arc;
+        let files = content::builtin::files();
+        let set = content::load(&files).unwrap();
+        let original = Arc::new(content::compile(&set).unwrap());
+        let element = |key: &str| {
+            sim::MatId(
+                original
+                    .materials
+                    .iter()
+                    .position(|m| m.name == key)
+                    .unwrap() as u8,
+            )
+        };
+        let sample = |tables: &Arc<sim::Tables>, form: &content::elements::Vapor, cast: bool| {
+            let name = form.element.as_deref().unwrap_or("Air");
+            let mut init = MatchInit::duel(51, tables);
+            init.config.mode = MatchMode::Sandbox;
+            init.config.wind = WindPreset::Calm;
+            init.seats.truncate(1);
+            init.level = Level::flat(256, 144);
+            init.level.spawns = vec![(24, 115)];
+            init.level.cells[116 * 256..].fill(element("Bedrock"));
+            let book = &mut init.seats[0].spellbook;
+            for s in book.spells.iter_mut().chain(&mut book.ultimates) {
+                s.0.clear()
+            }
+            let recipe = if form.element.is_some() {
+                format!("gas element:{name}")
+            } else {
+                "gas".into()
+            };
+            book.spells[0] = content::starter::recipe(tables, 0, &recipe).unwrap();
+            if !cast {
+                for (y, material) in [(114, "Acid"), (115, "Metal")] {
+                    init.level.cells[y * 256 + 96..y * 256 + 160].fill(element(material));
+                }
+            }
+            let mut sim = Sim::new(tables.clone(), &init).unwrap();
+            for i in 0..10 {
+                sim.tick(
+                    TickInput {
+                        act: (cast && i == 0).then_some(Act::Cast {
+                            slot: 0,
+                            power: 100,
+                        }),
+                        ..Default::default()
+                    },
+                    &mut Vec::new(),
+                );
+            }
+            let gas = sim.gas_snapshot().expect("active product");
+            let mut feed = GasFeed::default();
+            feed.pack(&gas, tables);
+            let channel = match form.channel {
+                VaporChannel::Fuel => &gas.miasma,
+                VaporChannel::Flame => &gas.flame,
+                VaporChannel::Neutral => &gas.neutral,
+                VaporChannel::Steam => &gas.steam,
+                VaporChannel::Heavy => &gas.brine,
+                VaporChannel::Buoyant => &gas.ether,
+            };
+            let i = (0..channel.len())
+                .filter(|&i| gas.flavor[i] == element(name).0 && channel[i] > 0)
+                .max_by_key(|&i| channel[i])
+                .unwrap_or_else(|| panic!("missing {name} cast={cast}"));
+            let density = match form.channel {
+                VaporChannel::Fuel => feed.dens_bytes[4 * i],
+                VaporChannel::Flame => feed.dens_bytes[4 * i + 1],
+                VaporChannel::Steam => feed.dens_bytes[4 * i + 2],
+                VaporChannel::Heavy => feed.vel_bytes[4 * i + 2],
+                VaporChannel::Buoyant => feed.vel_bytes[4 * i + 3],
+                VaporChannel::Neutral => feed.neutral_bytes[2 * i],
+            };
+            assert_ne!(density, 0, "{name} not visible on GPU");
+            let tone = flavor::Flavor::field(tables, &gas)[i];
+            assert_eq!(tone, flavor::Flavor::named(name));
+            assert_eq!(feed.neutral_bytes[2 * i + 1], tone as u8);
+            let marks = [0.15, 0.45, 0.5, 0.68, 0.78]
+                .map(|u| tone.shade([0.6, 0.5, 0.3], Vec2::new(u, 0.5), u, 0.));
+            let mut restored = Sim::restore(tables.clone(), &sim.snapshot()).unwrap();
+            assert_eq!(gas.flavor, restored.gas_snapshot().unwrap().flavor);
+            for _ in 0..5 {
+                sim.tick(TickInput::default(), &mut Vec::new());
+                restored.tick(TickInput::default(), &mut Vec::new());
+            }
+            assert_eq!(sim.state_hash(), restored.state_hash());
+            (tone, marks)
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        for form in &set.vapors {
+            let emitted = sample(&original, form, true);
+            assert!(seen.insert(emitted.0 as u8));
+            let direct = format!("Vapor_{}", form.element.as_deref().unwrap_or("Neutral"));
+            for product in std::iter::once(&direct).chain(&form.products) {
+                let mut f = files.clone();
+                let raw = f.get_mut("element-families.ron").unwrap();
+                *raw = raw.replacen("into: ToxicGas", &format!("into: {product}"), 1);
+                let t = Arc::new(content::compile(&content::load(&f).unwrap()).unwrap());
+                if product == "ToxicGas" {
+                    assert_eq!(t.content_hash, original.content_hash);
+                }
+                assert_eq!(sample(&t, form, false), emitted, "{product}");
+            }
+        }
+        assert_eq!(seen.len(), 14);
+    }
+
     fn empty_gas() -> sim::GasSnapshot {
         let n = usize::from(GAS_W) * usize::from(GAS_H);
         sim::GasSnapshot {
@@ -528,6 +642,33 @@ mod tests {
         assert!(hot.contains(&(9, 4, [255, 175, 93])));
         gas.steam[2] = 1100;
         assert!(!draw(&gas).contains(&(16, 4, [255, 175, 93])));
+    }
+
+    #[test]
+    fn hot_mist_changes_identity_only_after_the_product_overtakes_its_source() {
+        use flavor::Flavor;
+        let data = crate::scene::GameData::load().unwrap();
+        let mut gas = empty_gas();
+        for i in 1..=3 {
+            gas.flavor[i] = data.mat("Acid").0;
+            gas.brine[i] = 900;
+            gas.steam[i] = 898 + i as u16;
+            gas.flavor[i + 3] = data.mat("Brimstone").0;
+            gas.miasma[i + 3] = 900;
+            gas.flame[i + 3] = 898 + i as u16;
+        }
+        let colors = Flavor::field(&data.tables, &gas);
+        assert_eq!(
+            &colors[1..7],
+            &[
+                Flavor::Acid,
+                Flavor::Acid,
+                Flavor::Water,
+                Flavor::Brimstone,
+                Flavor::Brimstone,
+                Flavor::Fire
+            ]
+        );
     }
 
     #[test]

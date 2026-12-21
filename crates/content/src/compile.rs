@@ -54,7 +54,7 @@ pub fn compile(set: &ContentSet) -> Result<Tables, Vec<ContentError>> {
     }
     let sfx_classes = c.sfx(set);
     let blasts = c.blasts(set, &materials);
-    let reactions = c.reactions(set, &materials);
+    let mut reactions = c.reactions(set, &materials);
     let statuses = c.statuses(set);
     let modules = c.modules(set, &materials);
     let utilities = c.utilities(set);
@@ -63,6 +63,8 @@ pub fn compile(set: &ContentSet) -> Result<Tables, Vec<ContentError>> {
     if !c.errors.is_empty() {
         return Err(c.errors);
     }
+    reactions.field =
+        crate::elements::field_rules(set, &materials, &modules).map_err(|e| vec![e])?;
     let mut tables = Tables {
         content_hash: 0,
         materials,
@@ -342,6 +344,24 @@ impl Ctx {
             self.unknown(file, item, "material", &name.0);
         }
         id
+    }
+
+    fn product(
+        &mut self,
+        file: &str,
+        item: &str,
+        name: &Name,
+    ) -> Option<sim::tables::ReactionProduct> {
+        use sim::tables::ReactionProduct;
+        if let Some(vapor) = name.0.strip_prefix("Vapor_") {
+            if vapor == "Neutral" {
+                return Some(ReactionProduct::Vapor(MatId::AIR));
+            }
+            self.mat(file, item, &Name(vapor.into()))
+                .map(ReactionProduct::Vapor)
+        } else {
+            self.mat(file, item, name).map(ReactionProduct::Pixel)
+        }
     }
 
     fn blast(&mut self, file: &str, item: &str, name: &str) -> Option<u8> {
@@ -676,13 +696,17 @@ impl Ctx {
             });
             let mut spawn = Vec::new();
             for (m, at, sp) in &r.spawn {
-                let mat = self.mat(file, item, m);
+                let mat = self.product(file, item, m);
                 let sp = prob(*sp);
                 if sp.is_none() {
                     self.invalid(file, item, "spawn probability must be in 0.0..=1.0");
                 }
                 if let (Some(mat), Some(p)) = (mat, sp) {
-                    spawn.push(SpawnRule { mat, at: *at, p });
+                    spawn.push(SpawnRule {
+                        product: mat,
+                        at: *at,
+                        p,
+                    });
                 }
             }
             let effect = r.effect.as_ref().map(|e| match e {
@@ -706,8 +730,14 @@ impl Ctx {
             let rule = ReactionRule {
                 verbs,
                 p,
-                a_becomes: r.a_becomes.as_ref().and_then(|m| self.mat(file, item, m)),
-                b_becomes: r.b_becomes.as_ref().and_then(|m| self.mat(file, item, m)),
+                a_becomes: r
+                    .a_becomes
+                    .as_ref()
+                    .and_then(|m| self.product(file, item, m)),
+                b_becomes: r
+                    .b_becomes
+                    .as_ref()
+                    .and_then(|m| self.product(file, item, m)),
                 a_flag: r.a_flag.map(flag_op),
                 b_flag: r.b_flag.map(flag_op),
                 a_aux: r.a_aux,

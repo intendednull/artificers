@@ -1,17 +1,45 @@
 //! Exchange between the pixel simulation and the fluid field. A reaction
 //! transfers its product once. No second copy lingers in the pixel grid.
-use super::{GAS_H, GAS_W, GasField, GasSpecies, Infusion, NO_SEAT, SALT_GAS, Sim};
+use super::{GAS_H, GAS_W, GasField, Infusion, NO_SEAT, SALT_GAS, Sim, Vapor};
+use crate::tables::{ReactionProduct, VaporForm};
 use crate::{Cell, MatId};
 
 impl Sim {
+    pub(in crate::sim) fn product_cell(
+        &mut self,
+        x: u16,
+        y: u16,
+        product: ReactionProduct,
+        seed: u64,
+    ) -> Cell {
+        match product {
+            ReactionProduct::Pixel(m) => {
+                let c = self.new_cell(m, seed);
+                self.reaction_product(x, y, c)
+            }
+            ReactionProduct::Vapor(element) => {
+                if let Some(form) = self.tables.reactions.field.form(element) {
+                    self.release_vapor(x, y, form);
+                }
+                self.new_cell(MatId::AIR, 0)
+            }
+        }
+    }
+
+    /// Transfer designated by-products, leaving a single copy of the material.
+    pub(in crate::sim) fn reaction_product(&mut self, x: u16, y: u16, c: Cell) -> Cell {
+        let Some(form) = self.tables.reactions.field.product(c.mat) else {
+            return c;
+        };
+        self.release_vapor(x, y, form);
+        self.new_cell(MatId::AIR, 0)
+    }
+
     /// Add one cell's worth of vapor. Defer mask resync to the normal fluid
     /// pass, otherwise boiling a lake would rescan the world per pixel.
-    pub(in crate::sim) fn reaction_product(&mut self, x: u16, y: u16, c: Cell) -> Cell {
-        let species = match self.tables.mat(c.mat).map(|m| m.name.as_str()) {
-            Some("Steam") => GasSpecies::Steam,
-            Some("ToxicGas" | "OilVapor") => GasSpecies::Miasma,
-            _ => return c,
-        };
+    fn release_vapor(&mut self, x: u16, y: u16, form: VaporForm) {
+        let vapor = Vapor::from(form.channel);
+        let infusion = Infusion::from_form(form);
         let (w, h) = (self.state.w, self.state.h);
         let (gx, gy) = GasField::world_to_gas(i32::from(x), i32::from(y), w, h);
         // The field's outer ring is a permanent wall. A write there would
@@ -24,17 +52,10 @@ impl Sim {
                 // the source cell on the next obstacle mask refresh.
                 if (1..i32::from(GAS_H) - 1).contains(&row) {
                     let i = GasField::idx(gx as usize, row as usize);
-                    g.add_species(
-                        i,
-                        super::Vapor::Reactive(species),
-                        amount,
-                        NO_SEAT,
-                        Infusion::default(),
-                    );
+                    g.add_species(i, vapor, amount, NO_SEAT, infusion);
                 }
             }
         }
-        self.new_cell(MatId::AIR, 0)
     }
 
     /// Steam from any source can condense on ice. Walk a bounded number
@@ -43,17 +64,10 @@ impl Sim {
         if !self.state.tick.is_multiple_of(4) {
             return;
         }
-        let mat = |name: &str| {
-            self.tables
-                .materials
-                .iter()
-                .position(|m| m.name == name)
-                .and_then(|i| u8::try_from(i).ok())
-                .map(MatId)
-        };
-        let (Some(water), Some(ice)) = (mat("Water"), mat("Ice")) else {
+        let Some(drop) = self.tables.reactions.field.condensation else {
             return;
         };
+        let (water, ice) = (drop.into, drop.surface);
         let (w, h) = (self.state.w, self.state.h);
         let Some(g) = self.state.gas.as_ref() else {
             return;
@@ -62,7 +76,7 @@ impl Sim {
         let offset = (self.state.tick / 4) as usize % super::GAS_N;
         for i in (offset..super::GAS_N)
             .chain(0..offset)
-            .filter(|&i| g.steam[i] >= 400)
+            .filter(|&i| g.steam[i] >= drop.amount)
             .take(32)
         {
             let gx = i % usize::from(GAS_W);
@@ -85,7 +99,7 @@ impl Sim {
         }
         for (i, x, y) in drops {
             if let Some(g) = self.state.gas.as_mut() {
-                g.steam[i] -= 400;
+                g.steam[i] -= drop.amount;
             }
             let c = self.new_cell(water, SALT_GAS ^ u64::from(self.state.tick));
             self.put(x, y, c);

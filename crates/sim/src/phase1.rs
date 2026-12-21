@@ -5,6 +5,7 @@
 //! Ids are dense (`0..17`), not CD's `0..27`: fixtures and the harness address materials by
 //! glyph and name only.
 
+use crate::tables::ReactionProduct::Pixel;
 use crate::tables::{
     AuxRole, BlastProps, Burn, FlagRules, MatProps, MatTags, ReactionEffect, ReactionRule,
     ReactionTable, SpawnAt, SpawnRule, Surface,
@@ -60,7 +61,7 @@ fn rule(per10k: u32) -> ReactionRule {
 
 fn spawn(mat: MatId, at: SpawnAt, per10k: u32) -> SpawnRule {
     SpawnRule {
-        mat,
+        product: Pixel(mat),
         at,
         p: p(per10k),
     }
@@ -212,6 +213,52 @@ impl Tables {
         debug_assert_eq!(materials.len(), usize::from(N));
 
         let mut reactions = ReactionTable::empty(N);
+        // Small standalone oracle used by the CA scenes and gas solver tests.
+        use crate::tables::{
+            Condensation, FieldReactions, HeatResponse, ReactionVerb as Verb, VaporChannel as Flow,
+            VaporForm,
+        };
+        let f = &mut reactions.field;
+        f.forms = vec![None; usize::from(N)];
+        f.products = vec![None; usize::from(N)];
+        f.products[usize::from(STEAM.0)] = Some(WATER);
+        for (element, channel) in [
+            (AIR, Flow::Neutral),
+            (WATER, Flow::Steam),
+            (ICE, Flow::Neutral),
+            (OIL, Flow::Fuel),
+            (ACID, Flow::Heavy),
+            (FIRE, Flow::Flame),
+            (LAVA, Flow::Flame),
+            (ELECTRICITY, Flow::Heavy),
+            (GUNPOWDER, Flow::Fuel),
+        ] {
+            f.forms[usize::from(element.0)] = Some(VaporForm {
+                element,
+                channel,
+                settles: None,
+                cold: element == ICE,
+                corrosive: element == ACID,
+            });
+        }
+        f.hot = FieldReactions::bit(FIRE) | FieldReactions::bit(LAVA);
+        f.corrode_at = 170;
+        f.corrode_hardness = 130;
+        f.flame_above = 220;
+        f.ignite_above = 1100;
+        f.condensation = Some(Condensation {
+            surface: ICE,
+            into: WATER,
+            amount: 400,
+        });
+        for (channel, verb, above) in [
+            (Flow::Fuel, Verb::Ignite, 80),
+            (Flow::Heavy, Verb::Heat, 200),
+            (Flow::Buoyant, Verb::Ignite, 140),
+        ] {
+            f.heating[channel as usize] = Some(HeatResponse { verb, above });
+        }
+        f.classify_surfaces(&materials);
         let mut set = |a: MatId, b: MatId, r: ReactionRule| {
             reactions.rules[usize::from(a.0) * usize::from(N) + usize::from(b.0)] = Some(r);
         };
@@ -222,8 +269,8 @@ impl Tables {
             LAVA,
             WATER,
             ReactionRule {
-                a_becomes: Some(STONE),
-                b_becomes: Some(STEAM),
+                a_becomes: Some(Pixel(STONE)),
+                b_becomes: Some(Pixel(STEAM)),
                 sfx: Some(sfx::SIZZLE),
                 ..rule(5000)
             },
@@ -232,8 +279,8 @@ impl Tables {
             WATER,
             LAVA,
             ReactionRule {
-                a_becomes: Some(STEAM),
-                b_becomes: Some(STONE),
+                a_becomes: Some(Pixel(STEAM)),
+                b_becomes: Some(Pixel(STONE)),
                 sfx: Some(sfx::SIZZLE),
                 ..rule(5000)
             },
@@ -243,7 +290,7 @@ impl Tables {
             WATER,
             FIRE,
             ReactionRule {
-                b_becomes: Some(AIR),
+                b_becomes: Some(Pixel(AIR)),
                 spawn: vec![spawn(STEAM, SpawnAt::Adjacent, 3000)],
                 sfx: Some(sfx::SIZZLE),
                 ..rule(5000)
@@ -253,7 +300,7 @@ impl Tables {
             FIRE,
             WATER,
             ReactionRule {
-                a_becomes: Some(STEAM),
+                a_becomes: Some(Pixel(STEAM)),
                 sfx: Some(sfx::SIZZLE),
                 ..rule(5000)
             },
@@ -262,7 +309,7 @@ impl Tables {
             EMBER,
             WATER,
             ReactionRule {
-                a_becomes: Some(STEAM),
+                a_becomes: Some(Pixel(STEAM)),
                 sfx: Some(sfx::SIZZLE),
                 ..rule(5000)
             },
@@ -313,7 +360,7 @@ impl Tables {
                 GUNPOWDER,
                 ig,
                 ReactionRule {
-                    a_becomes: Some(AIR),
+                    a_becomes: Some(Pixel(AIR)),
                     effect: Some(ReactionEffect::Explode {
                         blast: BLAST_GUNPOWDER,
                     }),
@@ -327,7 +374,7 @@ impl Tables {
                 ig,
                 GUNPOWDER,
                 ReactionRule {
-                    b_becomes: Some(AIR),
+                    b_becomes: Some(Pixel(AIR)),
                     effect: Some(ReactionEffect::Explode {
                         blast: BLAST_GUNPOWDER,
                     }),
@@ -341,7 +388,7 @@ impl Tables {
                 ICE,
                 ig,
                 ReactionRule {
-                    a_becomes: Some(WATER),
+                    a_becomes: Some(Pixel(WATER)),
                     sfx: Some(sfx::SIZZLE),
                     ..rule(per10k)
                 },
@@ -351,7 +398,7 @@ impl Tables {
             STEAM,
             ICE,
             ReactionRule {
-                a_becomes: Some(WATER),
+                a_becomes: Some(Pixel(WATER)),
                 ..rule(1000)
             },
         );
@@ -368,7 +415,7 @@ impl Tables {
                 b,
                 ReactionRule {
                     a_aux: -1,
-                    b_becomes: Some(if b == ICE { WATER } else { AIR }),
+                    b_becomes: Some(Pixel(if b == ICE { WATER } else { AIR })),
                     spawn: by
                         .map(|m| vec![spawn(m, SpawnAt::Above, 2000)])
                         .unwrap_or_default(),

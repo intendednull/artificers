@@ -4,9 +4,9 @@ Open the [interactive reaction map](https://artificers.fly.dev/element-map.html)
 
 ## What the map verifies
 
-The first pass preserves gameplay. The [family and verb data](../content/element-families.ron) independently generates the 63 active ordered cell contacts. The other 721 are inert in the pair table. The harness compiles both sets of rules, checks each outcome, rate, effect and audio class, compares the content hashes, and replays the stored matches with the generated table.
+SIM 34 uses one compiled table for terrain and field contacts. The [family and verb data](../content/element-families.ron) generates 63 active ordered cell contacts. The other 721 are inert in the pair table. The old [pair list](../content/reactions.ron) is a test fixture. The generator checks every product, rate, flag, effect and sound class against it. The [vapor catalog](../content/vapor-forms.json) supplies uninfused Gas and 13 Element plumes. The remaining 47 active contacts involve vapor. Altogether the map covers 42 forms and 1,764 ordered pairs.
 
-The [vapor catalog](../content/vapor-forms.json) adds uninfused Gas and the 13 Element plumes. The harness casts all 14 in an empty lane to verify each material and flow channel. The map describes current field behavior separately. The fluid solver still owns that behavior. A symbol for a gas cell identifies a pixel stored in a map. An open circle marks vapor carried by the fluid simulation.
+Try [Acid with Metal](https://artificers.fly.dev/element-map.html#Acid/Metal). The result links to Gas with Brimstone. Switch the two inputs to see why the order matters. [Brimstone with Water](https://artificers.fly.dev/element-map.html#Brimstone/Water) shows the chances of both by-products. A square marks a pixel material and a circle marks a flowing vapor. The address preserves the selected pair.
 
 In the matrix, the row samples the column. A rate applies to one sample. Swapping the forms can change both the outcome and its likelihood. Inert means no specific contact rule in that direction. Gravity, direct hits, residual films, explosions, and electrical or freezing spell events still apply independently.
 
@@ -17,18 +17,18 @@ cargo run -p harness --example reaction_map -- --write
 cargo run -p harness --example reaction_map -- --check
 cargo test -p content --lib elements
 cargo test -p harness --example reaction_map
+cargo test -p client --bin client gas_render::tests
+node scripts/ui-walk.mjs --element-map
+node scripts/ui-walk.mjs --element-map --mobile --size 800x360
 ```
 
 Use `--json` for a machine-readable copy. Regenerate the HTML whenever the source data or simulation identity changes. The check rejects stale generated output, unknown references, duplicate claims, a mismatched plume or any changed replay trail.
 
 ## Why
 
-The game needs one coherent way to decide what happens when two things meet, in every phase. Today two systems handle contact.
+A spell and a terrain reaction can produce the same substance. The compiled form supplies the flow channel, Element identity, contact rules and residue for both sources. The renderer uses the same Element identity to select tint and pattern. A reaction transfers a qualifying product into the field once. Smoke and gas pixels placed on a map keep their cellular behavior.
 
-* `content/reactions.ron` holds about 45 ordered pair rules between the 28 cell materials, some expanded through tags such as Igniter, Flammable and Conductive. Most of the 784 ordered pairs are unaddressed, and nothing shows which pairs are inert on purpose.
-* The fluid gas field hard-codes its own reactions in `crates/sim/src/sim/gas.rs` and `gas/reactions.rs`: Miasma ignites, Brine boils and conducts, Steam condenses. A one-way bridge moves Steam, Toxic Gas and Oil Vapor cells into the field.
-
-The family table connects Ice, Snow, Water and Steam while retaining the three different workshop choices. Existing reaction products enter the fluid field through the bridge. Steam uses the Water channel. Oil Vapor and Toxic Gas use the combustible channel shared with Oil. Aether also burns. A chilled spell can turn Aether or Steam into Snow. Passive condensation beside Ice produces Water.
+Ice, Snow and Water remain separate choices in Spellcraft. Steam joins the Water plume. Oil Vapor joins Oil. Toxic Gas from Acid corroding Metal or from wet Brimstone joins Brimstone. The latter two share fuel physics, but only Brimstone sheds yellow grains. Aether also burns. A chilled spell can turn Aether or Steam into Snow. Passive condensation beside Ice produces Water.
 
 The goal is not to specify every interaction. It is a small model that produces consistent results, plus a map that shows every pair so designers can choose which gaps to fill.
 
@@ -80,7 +80,9 @@ A handful of verbs keyed on properties replace most pair rules. A meeting can ap
 
 Signature pairs are the exceptions that make the world characterful. Keep them short and named. Glass from Sand and Lava stops being a signature because Sand's ladder covers it.
 
-Each verb carries a per-form rate, so the tuned probabilities in `reactions.ron` survive the move unchanged. A pair rule may still override a verb's rate or result. That keeps today's feel while the structure changes.
+Each cell response has a per-sample rate. The field rules use density thresholds. Heat, ignition and boiling read those thresholds once per tick. Charged arcs, freezing pulses and explosions are events with separate work limits. A passive pair of cells does not automatically trigger a spell event.
+
+A material used as a reaction product normally creates a pixel. The `products` entries in the vapor catalog identify the gas pixels that transfer into the field. Authors can also use `Vapor_Acid`, `Vapor_Ice` or any other vapor ID from the matrix as a direct product, even when there is no corresponding gas pixel. Ladder links stay within their family. The compiler rejects duplicate product destinations and unknown forms. A palette or caption edit leaves the simulation identity alone.
 
 ### New reactions the ladders give
 
@@ -106,19 +108,19 @@ Ice, Snow and Water stay separate Element choices in the workshop (operator, 202
 
 ## Rollout
 
-1. **Data and map.** Derive and verify the existing pair rules offline. This is the current pass. Golden replays and state hashes stay identical.
-2. **Switch the simulator to verbs.** Route pixel and field reactions through the same verb table. Extend the gas bridge to every gas form. Bump `SIM_VERSION`.
-3. **Fill gaps from the map.** Add the new ladder reactions one at a time, each with a fixture, and check them in rendered playtests.
+1. **Data and map, complete.** The initial offline comparison preserved hashes and replays.
+2. **Shared contacts, SIM 34.** The simulator consumes the family rules and vapor forms. Its content hash and snapshot format changed. Replays recorded with old versions remain available for inspection.
+3. **New pairs, future work.** Try the proposed ladder reactions one at a time with a fixture and a rendered playtest.
 
 Determinism rules apply throughout: integer rates, ordered tables rather than hash maps, and bounded per-tick work under the existing ignition, conduction and gas caps.
 
 ## Acceptance checks
 
-* Step 1 reproduces every current reaction. Replays and hashes are unchanged.
-* Every gas form produced by a reaction matches the same form emitted by Gas with that Element in field channel, tint and effect.
-* Each verb has a fixture test on at least one pair from each phase it touches.
-* The generated map covers every form pair, and the conflict test passes.
-* Per-tick reaction work stays within the existing caps under a flood scene.
+* `independent_oracle_matches_every_compiled_cell_field` and `all_784_pairs_have_the_expected_verbs_and_map_rates` compare both directions of every cell contact, including the inert ones.
+* `every_reaction_plume_uses_the_emitter_channel_color_and_motif` tests all 14 vapor products through actual contact, spell, snapshot and renderer paths. It varies a single reaction in memory for plumes without a natural source. `quenched_lava_and_water_gas_share_channel_tint_and_scald` also checks the damage event.
+* `field_contact_thresholds_and_inert_rules_drive_the_solver` changes and removes each heating response. `fluid_exchange` and `gas_condensation` cover terrain, steam, cold surfaces, films and explicit coatings.
+* `published_map_covers_every_cell_and_workshop_cloud` checks the complete generated file. `--element-map` checks the selected square, recipe links, directional swap and keyboard navigation.
+* `flooded_field_bounds_ignition_conduction_and_snow_work` saturates the field and checks 32 surface ignitions per tick, 256 cells per discharge and 24 sites per freezing pulse. The original and restored states must agree through subsequent ticks.
 
 ## Open questions
 

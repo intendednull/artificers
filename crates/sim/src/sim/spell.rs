@@ -586,24 +586,24 @@ impl Components {
         }
         if id == "gas" {
             n.width = scale(n.width, n.size_pct).min(PLUME_WIDTH_CAP);
-            use crate::GasSpecies::{Brine, Ether, Miasma, Steam};
-            // Element chooses the gas itself. Only Create Terrain coats a
-            // surface. Retain explicit pre-27 species on imported recipes.
-            let species = match name {
-                Some("Acid" | "Slime" | "HexOoze" | "Electricity") => Brine,
-                Some("Water") => Steam,
-                Some("ArcaneFlux") => Ether,
-                Some("Oil" | "Brimstone" | "Gunpowder") => Miasma,
-                Some("Fire" | "Lava") => {
-                    n.burning_gas = true;
-                    Miasma
-                }
-                None if n.gas_emit.is_some() => n.gas_emit.map_or(Miasma, |g| g.0),
-                _ => {
-                    n.neutral_gas = true;
-                    n.cryo |= name == Some("Snow");
-                    Miasma
-                }
+            use super::gas::Vapor;
+            // Numeric Element ids select the same resolved form as a
+            // reaction. Retain explicit species from pre-emitter archives.
+            let vapor = if n.element.is_none()
+                && let Some((species, ..)) = n.gas_emit
+            {
+                Vapor::Reactive(species)
+            } else if let Some(form) = t.reactions.field.form(n.element.unwrap_or(MatId::AIR)) {
+                n.cryo |= form.cold;
+                form.channel.into()
+            } else {
+                Vapor::Neutral
+            };
+            n.neutral_gas = vapor == Vapor::Neutral;
+            n.burning_gas = vapor == Vapor::Burning;
+            let species = match vapor {
+                Vapor::Reactive(s) => s,
+                Vapor::Neutral | Vapor::Burning => crate::GasSpecies::Miasma,
             };
             if n.neutral_gas {
                 n.damage = 0;
@@ -4236,7 +4236,7 @@ impl Sim {
             let s = MatId(i as u8); // < 64
             if p.phase == Phase::Solid
                 && let Some(rule) = t.reactions.get(s, fire)
-                && let Some(l) = rule.a_becomes
+                && let Some(crate::tables::ReactionProduct::Pixel(l)) = rule.a_becomes
                 && self.info(l).phase == Phase::Liquid
             {
                 to[usize::from(l.0) & 63] = Some(s);
@@ -4253,7 +4253,7 @@ impl Sim {
                     continue;
                 }
                 if let Some(rule) = t.reactions.get(l, MatId(j as u8))
-                    && let Some(s) = rule.a_becomes
+                    && let Some(crate::tables::ReactionProduct::Pixel(s)) = rule.a_becomes
                     && self.info(s).phase == Phase::Solid
                 {
                     to[i] = Some(s);

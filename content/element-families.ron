@@ -47,6 +47,20 @@
         (id: Electricity, properties: [Electric], rules: [Conduct(100)]),
     ],
 
+    // Density is in field units (0..4096). Heating thresholds are exclusive.
+    // Each channel is uniform in motion and heat response. The individual
+    // vapor form supplies color, film, corrosion and the identity of a product.
+    field: (
+        hot: [Fire, Lava],
+        heating: [(Fuel, Ignite, 80), (Buoyant, Ignite, 140), (Heavy, Heat, 200)],
+        flame_above: 220,
+        ignite_above: 1100,
+        // Steam beside Ice spends its density only when a drop fits.
+        condense: (surface: Ice, vapor: Steam, amount: 400),
+        corrode_at: 170,
+        corrode_hardness: 130,
+    ),
+
     // The remaining douses are directional and have different products.
     // Signature names distinguish authored exceptions from the property rules above.
     exceptions: [

@@ -128,7 +128,7 @@ A Ball can hit a wall and release a Liquid jet there. Liquid uses the ordinary c
 
 Both Liquid and Gas work on exposed surfaces. Transmute converts touched cells into the chosen material. Shatter breaks susceptible solids into debris. When several such modifiers apply to one surface, Transmute takes precedence over Shatter, then Dig.
 
-Reactions that produce steam enter the same fluid field, with the same name and look, as Gas with Water. Newly produced Toxic Gas and Oil Vapor enter it as combustible vapor, the same as Gas with Oil. Players see one name and one look for each gas, whatever produced it. Ice can condense steam from either source into ordinary Water. Inert smoke and gas pixels authored into older maps still have their existing cellular behavior. This is the start of a shared vocabulary for changes of state. [Element reactions across phases](element-reactions.md) defines the model that organizes every element by phase, with a small set of reaction verbs and a generated reaction map.
+Steam from Lava meeting Water looks and scalds like Gas with Water. Oil Vapor becomes the same cloud as Gas with Oil. Toxic Gas from [Acid corroding Metal](https://artificers.fly.dev/element-map.html#Acid/Metal) or wet Brimstone has the same yellow flecks, fuel behavior and settling grains as Gas with Brimstone. Ice can condense steam from either source into ordinary Water. Smoke and gas pixels placed directly on maps keep their cellular behavior. [Element reactions across phases](element-reactions.md) explains the shared table and the generated map.
 
 ### Current defaults for playtesting
 
@@ -183,13 +183,13 @@ Selecting an unavailable shortcut disarms the previous spell. Q arms Swift for a
 
 ## Acceptance checks
 
-These checks cover the SIM 33 emitter library and the shared cooldown curve introduced in SIM 31. The [coverage map](playtest/coverage-map.md) lists the commands. Its [measurement owners](playtest/coverage-map.md#measurement-owners) track gaps in device and network automation.
+These checks cover the SIM 34 emitter library and the shared cooldown curve introduced in SIM 31. The [coverage map](playtest/coverage-map.md) lists the commands. Its [measurement owners](playtest/coverage-map.md#measurement-owners) track gaps in device and network automation.
 
 | Behavior | Evidence |
 | --- | --- |
 | The workshop, presets and scripted books share one vocabulary. Codes convert or fail, and a seat cannot introduce retired runes. | `every_workshop_lesson_is_active_and_available_to_humans_and_bots`, `raw_retired_books_cannot_bypass_the_workshop_at_start_or_late_join`, `open_snapshots_refuse_retired_recipes_on_encode_and_restore` |
 | Each purchase changes the compiled cast or its recovery. Idle choices are explained and free. | `every_binding_changes_the_cast_or_is_explained_and_free` and `ordered_modifiers_only_charge_for_effective_purchases` compare complete casts, charges and timers. |
-| Every Element plume is distinct. Steam from Lava and Water and Gas with Water share the same field, tint and scald. | `spell_fx_render_composable_emitters_in_the_cavern` and `quenched_lava_and_water_gas_share_channel_tint_and_scald` |
+| Every Element plume is distinct. Steam from Lava and Water and Gas with Water share the same field, tint and scald. | `spell_fx_render_composable_emitters_in_the_cavern`, `every_reaction_plume_uses_the_emitter_channel_color_and_motif` and `quenched_lava_and_water_gas_share_channel_tint_and_scald` |
 | Both modes price the same recipe and ignore excess Cooldown levels. | `price_counts_active_split_rays_and_charges_only_useful_levels`, `a_cast_and_a_brush_use_the_same_rounded_wait_as_the_preview_after_restore` and `cooldown_limits_accept_the_new_ceiling_and_reject_the_next_tick_or_turn` |
 | Power changes direct damage and blast damage on every ray. No price threshold grants a higher hit cap or locks a shortcut. | `power_reaches_every_ray_and_the_blast_without_a_second_line_hit`, `every_power_purchase_on_a_stream_increases_the_actual_hit`, `workshop_spells_open_ready_on_every_key_and_recover_after_casting` |
 | Steppers show the actual change on the chosen stage and stop charging at the ceiling. | `a_triggered_emitter_previews_its_own_stats_and_stops_at_the_limit` and `enhancements_stop_charging_only_when_all_affected_stats_have_capped` |

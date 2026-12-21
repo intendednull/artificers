@@ -219,3 +219,99 @@ fn invalid_forms_and_ladders_fail_during_load_or_compile() {
         "unknown form Flux",
     );
 }
+
+#[test]
+fn field_profiles_are_complete_unambiguous_and_gameplay_only() {
+    let mut s = shipped();
+    let live = compile(&s).unwrap();
+    let field = &live.reactions.field;
+    assert_eq!(field.forms.iter().flatten().count(), 14);
+    assert_eq!(field.products.iter().flatten().count(), 3);
+    let id =
+        |name: &str| sim::MatId(live.materials.iter().position(|m| m.name == name).unwrap() as u8);
+    for (pixel, element) in [
+        ("Steam", "Water"),
+        ("ToxicGas", "Brimstone"),
+        ("OilVapor", "Oil"),
+    ] {
+        assert_eq!(
+            field.product(id(pixel)).unwrap(),
+            field.form(id(element)).unwrap()
+        );
+    }
+    assert_eq!(field.product(id("Smoke")), None);
+    s.vapors.reverse();
+    s.vapors[0].color = "#453918".into();
+    s.vapors[1].label = "Test caption".into();
+    assert_eq!(live, compile(&s).unwrap());
+    let mut missing = s.clone();
+    missing.vapors.pop();
+    assert!(compile(&missing).is_err());
+    let mut ambiguous = s.clone();
+    ambiguous.vapors.push(s.vapors[0].clone());
+    assert!(compile(&ambiguous).is_err());
+    for (name, bad) in [
+        ("Water", "Steam"),
+        ("Water", "OilVapor"),
+        ("Brimstone", "Fire"),
+        ("Oil", "Absent"),
+    ] {
+        let mut invalid = s.clone();
+        invalid
+            .vapors
+            .iter_mut()
+            .find(|f| f.element.as_deref() == Some(name))
+            .unwrap()
+            .products
+            .push(bad.into());
+        assert!(compile(&invalid).is_err(), "{name} accepted {bad}");
+    }
+    let oil = s
+        .vapors
+        .iter_mut()
+        .find(|f| f.element.as_deref() == Some("Oil"))
+        .unwrap();
+    oil.settles = Some("Oil".into());
+    let altered = compile(&s).unwrap();
+    assert_ne!(altered.content_hash, live.content_hash);
+    assert_eq!(
+        altered.reactions.field.form(id("Oil")).unwrap().settles,
+        Some(id("Oil"))
+    );
+    reject("hot: [Fire, Lava]", "hot: [Fire, Fire]", "unique hot");
+    reject("(Fuel, Ignite, 80)", "(Fuel, Heat, 80)", "invalid Fuel");
+    reject(
+        "(Fuel, Ignite, 80)",
+        "(Fuel, Ignite, 80), (Fuel, Ignite, 81)",
+        "conflicting",
+    );
+    reject("surface: Ice", "surface: Wood", "cold surface");
+    reject("ignite_above: 1100", "ignite_above: 4096", "unreachable");
+    reject("into: ToxicGas", "into: Vapor_NotAForm", "unknown material");
+    reject(
+        "(id: Acid),",
+        "(id: Acid, hotter: Vapor_Slime),",
+        "same family",
+    );
+}
+
+#[test]
+fn ladder_can_emit_a_field_form_without_a_cell_material() {
+    let s = changed(
+        "(id: Acid),",
+        "(id: Acid, hotter: Vapor_Acid, rules: [Heat([(Fire, 50)])]),",
+    )
+    .unwrap();
+    let t = compile(&s).unwrap();
+    let get =
+        |name: &str| sim::MatId(t.materials.iter().position(|m| m.name == name).unwrap() as u8);
+    let rule = t.reactions.get(get("Acid"), get("Fire")).unwrap();
+    assert_eq!(rule.verbs, Verb::Heat.into());
+    assert_eq!(
+        rule.a_becomes,
+        Some(sim::tables::ReactionProduct::Vapor(get("Acid")))
+    );
+    assert!(!t.materials.iter().any(|m| m.name == "Vapor_Acid"));
+    let original = compile(&shipped()).unwrap();
+    assert!(original.reactions.get(get("Acid"), get("Fire")).is_none());
+}

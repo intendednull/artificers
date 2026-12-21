@@ -18,9 +18,9 @@ use serde::{Deserialize, Serialize};
 use crate::cell::{Cell, CellFlags};
 use crate::fixed::FX_ONE;
 use crate::sim::actors::{NO_SEAT, clamp_speed, seat};
-use crate::sim::ca::{GAS_BLOCKED, GAS_FLAMMABLE, MatInfo, cell_rng, tick_key};
+use crate::sim::ca::{GAS_BLOCKED, GAS_FLAMMABLE, GAS_HOT, MatInfo, cell_rng, tick_key};
 use crate::sim::{CHUNK, DIRTY_GAS, MAX_SEATS, Sim, status};
-use crate::tables::{GasSpecies, StatusKind};
+use crate::tables::{FieldReactions, GasSpecies, ReactionVerb, StatusKind, VaporChannel};
 use crate::{ARTIFICER_H, DamageCause, DamageKind, MatId, STATUS_KINDS, SeatId, SimEvent};
 
 /// Coarse fluid grid dimensions (`1/8` of `512×288`).
@@ -63,6 +63,19 @@ pub(super) enum Vapor {
     Reactive(GasSpecies),
     Neutral,
     Burning,
+}
+
+impl From<VaporChannel> for Vapor {
+    fn from(channel: VaporChannel) -> Self {
+        match channel {
+            VaporChannel::Neutral => Self::Neutral,
+            VaporChannel::Flame => Self::Burning,
+            VaporChannel::Fuel => Self::Reactive(GasSpecies::Miasma),
+            VaporChannel::Heavy => Self::Reactive(GasSpecies::Brine),
+            VaporChannel::Buoyant => Self::Reactive(GasSpecies::Ether),
+            VaporChannel::Steam => Self::Reactive(GasSpecies::Steam),
+        }
+    }
 }
 
 impl Vapor {
@@ -392,15 +405,12 @@ impl GasField {
 
     /// Rebuilds the `64×36` obstacle mask AND records `hot` (Fire/Lava/BURNING) and one
     /// `flammable` pixel per cell from the real world grid (Opus S3/S4).
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn sync_mask(
         &mut self,
         cells: &[Cell],
         world_w: u16,
         world_h: u16,
         infos: &[MatInfo],
-        burning_as: MatId,
-        lava_mat: MatId,
         changed: Option<ChunkChanges<'_>>,
     ) {
         // Resample only coarse cells whose pixels may have changed since this field's last sync.
@@ -457,10 +467,7 @@ impl GasField {
                             // One precomputed byte: phase Solid/Powder/Liquid, explosive or burns.
                             let class = info.gas_class;
                             blocked += u32::from(class & GAS_BLOCKED);
-                            if m == burning_as
-                                || (lava_mat != MatId::AIR && m == lava_mat)
-                                || cell.flags.contains(CellFlags::BURNING)
-                            {
+                            if class & GAS_HOT != 0 || cell.flags.contains(CellFlags::BURNING) {
                                 is_hot = 1;
                             } else if fx == u16::MAX && class & GAS_FLAMMABLE != 0 {
                                 fx = x as u16;
@@ -1117,7 +1124,17 @@ impl GasField {
     }
 
     /// Advances one deterministic, mirror-symmetric integer fluid tick (Opus B1, S4, S7).
-    pub fn step(&mut self, world_w: u16, world_h: u16) -> (bool, Vec<(i32, i32)>) {
+    pub fn step(
+        &mut self,
+        world_w: u16,
+        world_h: u16,
+        rules: &FieldReactions,
+    ) -> (bool, Vec<(i32, i32)>) {
+        // Resolve once per tick. The same reaction applies to a hot pixel
+        // sample and to a neighboring flame front.
+        let fuel = rules.above(VaporChannel::Fuel, ReactionVerb::Ignite);
+        let buoyant = rules.above(VaporChannel::Buoyant, ReactionVerb::Ignite);
+        let heavy = rules.above(VaporChannel::Heavy, ReactionVerb::Heat);
         self.ensure_scratch();
         self.step_demo(world_w, world_h);
 
@@ -1144,18 +1161,18 @@ impl GasField {
 
                 // Hot CA cells (Fire, Lava, BURNING) ignite overlapping gas (Opus S4).
                 if self.hot[i] != 0 {
-                    if m > 80 {
+                    if m > i32::from(fuel) {
                         let burn = (m * 4 / 5).max(220);
                         self.miasma[i] = Self::clamp_dens(i32::from(self.miasma[i]) - burn);
                         self.flame[i] = Self::clamp_dens(i32::from(self.flame[i]) + burn + 720);
                     }
-                    if e > 140 {
+                    if e > i32::from(buoyant) {
                         let burn = (e * 3 / 4).max(220);
                         self.ether[i] = Self::clamp_dens(i32::from(self.ether[i]) - burn);
                         self.flame[i] = Self::clamp_dens(i32::from(self.flame[i]) + burn + 600);
                         self.vy_tmp[i] = Self::clamp_vel(i32::from(self.vy_tmp[i]) + 460);
                     }
-                    if b > 200 {
+                    if b > i32::from(heavy) {
                         let boil = (b * 2 / 3).max(220);
                         self.brine[i] = Self::clamp_dens(i32::from(self.brine[i]) - boil);
                         self.steam[i] = Self::clamp_dens(i32::from(self.steam[i]) + boil + 560);
@@ -1201,10 +1218,10 @@ impl GasField {
             for gx in 1..gw - 1 {
                 let i = Self::idx(gx, gy);
                 let f = self.d2_tmp[i];
-                if f > 220 {
+                if f > rules.flame_above {
                     // Use the recorded flammable pixel inside this cell (Opus S4).
                     if ignites.len() < MAX_CA_IGNITES_PER_TICK
-                        && f > 1100
+                        && f > rules.ignite_above
                         && self.flam_x[i] != u16::MAX
                     {
                         ignites.push((i32::from(self.flam_x[i]), i32::from(self.flam_y[i])));
@@ -1219,7 +1236,7 @@ impl GasField {
                         if self.solid[ni] != 0 {
                             continue;
                         }
-                        if self.miasma[ni] > 80 {
+                        if self.miasma[ni] > fuel {
                             let burn = (i32::from(self.miasma[ni]) * 4 / 5).max(220);
                             self.miasma[ni] = Self::clamp_dens(i32::from(self.miasma[ni]) - burn);
                             self.flame[ni] =
@@ -1231,7 +1248,7 @@ impl GasField {
                             if src_owner != NO_SEAT {
                                 self.owner[ni] = src_owner;
                             }
-                        } else if self.ether[ni] > 140 {
+                        } else if self.ether[ni] > buoyant {
                             let burn = (i32::from(self.ether[ni]) * 3 / 4).max(220);
                             self.ether[ni] = Self::clamp_dens(i32::from(self.ether[ni]) - burn);
                             self.flame[ni] =
@@ -1242,7 +1259,7 @@ impl GasField {
                             if src_owner != NO_SEAT {
                                 self.owner[ni] = src_owner;
                             }
-                        } else if self.brine[ni] > 200 {
+                        } else if self.brine[ni] > heavy {
                             let boil = (i32::from(self.brine[ni]) * 2 / 3).max(220);
                             self.brine[ni] = Self::clamp_dens(i32::from(self.brine[ni]) - boil);
                             self.steam[ni] =
@@ -1947,20 +1964,18 @@ impl Sim {
     /// Lazily allocates `State::gas` and refreshes its obstacle mask if needed.
     pub(super) fn ensure_gas(&mut self) -> &mut GasField {
         let (w, h) = (self.state.w, self.state.h);
-        let burn = self.tables.flags.burning_as;
-        let lava = self.lava_mat_id();
         // A new field syncs once (it is not `mask_synced`, so fully); an existing one when dirty.
         let fresh = self.state.gas.is_none();
         let g = self.state.gas.get_or_insert_with(GasField::new);
         if fresh || g.mask_dirty || g.last_world_w != w || g.last_world_h != h {
-            self.sync_gas_mask(burn, lava);
+            self.sync_gas_mask();
         }
         self.state.gas.as_mut().expect("gas allocated above")
     }
 
     /// `GasField::sync_mask` on the current cells, resampling only chunks changed since the last
     /// sync, then marks every chunk as synced. Only called where a sync happened before.
-    fn sync_gas_mask(&mut self, burning_as: MatId, lava: MatId) {
+    fn sync_gas_mask(&mut self) {
         let (w, h) = (self.state.w, self.state.h);
         if let Some(g) = self.state.gas.as_mut() {
             let changes = ChunkChanges {
@@ -1971,15 +1986,7 @@ impl Sim {
             let changes = (!FULL_GAS_SYNC.with(core::cell::Cell::get)).then_some(changes);
             #[cfg(not(test))]
             let changes = Some(changes);
-            g.sync_mask(
-                &self.state.cells,
-                w,
-                h,
-                self.mats.as_ref(),
-                burning_as,
-                lava,
-                changes,
-            );
+            g.sync_mask(&self.state.cells, w, h, self.mats.as_ref(), changes);
             for b in &mut self.chunk_dirty {
                 *b &= !DIRTY_GAS;
             }
@@ -2196,11 +2203,11 @@ impl Sim {
                 || g.hot.len() != GAS_N
         });
         if needs_sync {
-            self.sync_gas_mask(burn_as, lava);
+            self.sync_gas_mask();
         }
         let (still_active, ignites) = {
             let g = self.state.gas.as_mut().expect("checked is_some");
-            let (flowing, ignites) = g.step(w, h);
+            let (flowing, ignites) = g.step(w, h, &self.tables.reactions.field);
             (flowing || g.effects.anchored(), ignites)
         };
 
@@ -2212,7 +2219,7 @@ impl Sim {
                     && m != MatId::AIR
                 {
                     let info = self.info(m);
-                    if info.explosive || info.burn.is_some() {
+                    if info.gas_class & GAS_FLAMMABLE != 0 {
                         let rr = cell_rng(key, ix as u16, iy as u16);
                         let c = self.new_cell(burn_as, rr);
                         self.put(ix as u16, iy as u16, c);
@@ -2462,6 +2469,91 @@ mod tests {
             }
         }
         if den == 0 { 0 } else { num * 100 / den }
+    }
+
+    #[test]
+    fn field_contact_thresholds_and_inert_rules_drive_the_solver() {
+        let mut sim = test_sim();
+        let data = sim.tables.clone();
+        let fresh = sim.ensure_gas().clone();
+        let i = GasField::idx(22, 18);
+        for channel in [
+            VaporChannel::Fuel,
+            VaporChannel::Buoyant,
+            VaporChannel::Heavy,
+        ] {
+            let mut rules = data.reactions.field.clone();
+            let above = rules.heating[channel as usize].unwrap().above;
+            let reacts = |field: &FieldReactions, n: u16| {
+                let mut g = fresh.clone();
+                g.hot[i] = 1;
+                match channel {
+                    VaporChannel::Fuel => g.miasma[i] = n,
+                    VaporChannel::Buoyant => g.ether[i] = n,
+                    VaporChannel::Heavy => g.brine[i] = n,
+                    _ => unreachable!(),
+                }
+                g.step(512, 288, field);
+                if channel == VaporChannel::Heavy {
+                    g.steam[i] > 0
+                } else {
+                    g.flame[i] > 0
+                }
+            };
+            assert!(!reacts(&rules, above));
+            assert!(reacts(&rules, above + 1));
+            rules.heating[channel as usize].as_mut().unwrap().above += 1;
+            assert!(!reacts(&rules, above + 1));
+            assert!(reacts(&rules, above + 2));
+            rules.heating[channel as usize] = None;
+            assert!(!reacts(&rules, GAS_DENS_MAX));
+        }
+    }
+
+    #[test]
+    fn flooded_field_bounds_ignition_conduction_and_snow_work() {
+        let mut sim = test_sim();
+        let data = sim.tables.clone();
+        // One real fuel sample in each open coarse cell. A restored mask
+        // must derive the same contact coordinates from the actual arena.
+        let wood = MatId(
+            data.materials
+                .iter()
+                .position(|m| m.name == "Wood")
+                .unwrap() as u8,
+        );
+        for y in 1..GAS_H - 1 {
+            for x in 1..GAS_W - 1 {
+                let c = sim.new_cell(wood, 0);
+                sim.put(x * 8, y * 8, c);
+            }
+        }
+        let g = sim.ensure_gas();
+        for i in 0..GAS_N {
+            if g.solid[i] == 0 {
+                assert_ne!(g.flam_x[i], u16::MAX);
+                g.flame[i] = GAS_DENS_MAX;
+                g.steam[i] = GAS_DENS_MAX;
+                g.ether[i] = GAS_DENS_MAX;
+                g.brine[i] = GAS_DENS_MAX;
+            }
+        }
+        assert_eq!(
+            g.arc_electrify_brine(240, 144, 512, 288).len(),
+            BRINE_ARC_FLOOD_CAP
+        );
+        assert_eq!(
+            g.cryo_condense(240, 144, 512, 288, 6).len(),
+            MAX_SNOW_SPAWNS_PER_TICK
+        );
+        let (_, sources) = g.step(512, 288, &data.reactions.field);
+        assert_eq!(sources.len(), MAX_CA_IGNITES_PER_TICK);
+        let mut restored = Sim::restore(data, &sim.snapshot()).unwrap();
+        for _ in 0..12 {
+            sim.tick(TickInput::default(), &mut Vec::new());
+            restored.tick(TickInput::default(), &mut Vec::new());
+            assert_eq!(sim.state_hash(), restored.state_hash());
+        }
     }
 
     #[test]
@@ -2817,7 +2909,7 @@ mod tests {
         g.vx[GasField::idx(1, 1)] = 12;
         g.vy[GasField::idx(2, 2)] = -11;
         g.press[GasField::idx(3, 3)] = 17;
-        let (still_active, _) = g.step(512, 288);
+        let (still_active, _) = g.step(512, 288, &crate::Tables::phase1_stub().reactions.field);
         assert!(!still_active, "empty-density field must sleep immediately");
         assert!(g.vx.iter().all(|&v| v == 0), "residual vx must be cleared");
         assert!(g.vy.iter().all(|&v| v == 0), "residual vy must be cleared");

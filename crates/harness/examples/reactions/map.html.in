@@ -65,6 +65,8 @@ aside h2{color:var(--gold)}.line{justify-content:space-between}
 .pair select{width:100%;font-size:13px;padding:4px 2px}.pair button{padding:5px 7px;align-self:end;color:var(--sea);font-size:18px;height:36px;line-height:1}
 #detail{min-height:150px;border-block:1px solid var(--edge);margin:16px 0;padding:14px 0}
 #detail h3{font:normal 25px/1.15 Georgia,serif;margin:8px 0 10px}
+#detail .links{display:flex;align-items:center;justify-content:space-between;padding:7px 0;border-top:1px solid var(--edge);gap:7px;font-size:13px}
+#detail .links a{font-size:12px;padding:5px 0}
 #detail p{color:#d4dddf;font-size:14px}.chips{display:flex;gap:4px;flex-wrap:wrap}
 .chips span{padding:2px 5px 2px 0;color:var(--mark);font-weight:600;font-size:13px;min-height:18px}
 .badge{padding:2px 7px;font:12px/1.4 ui-monospace,monospace;border-radius:4px;background:#263641;color:var(--sea)}
@@ -97,15 +99,23 @@ footer code{color:#a6bccb} [hidden]{display:none!important}
  .scroller,#list{max-height:calc(100dvh - 308px)}
 }
 @media(min-width:561px) and (max-height:480px) {
- main{padding-inline:10px}header{height:42px}.wordmark svg{width:24px;height:24px}
- .hero{padding:9px 0}.hero h1{font-size:26px}.hero p{display:none}.fact{display:flex;align-items:baseline;gap:6px}.fact strong{font-size:16px}
+ main{padding-inline:10px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:6px 12px}
+ header{display:contents}.wordmark{grid-area:1/1;font-size:14px}.wordmark .kicker{display:none}.wordmark svg{width:22px;height:22px}
+ #download{grid-area:1/3;min-height:32px;margin-top:4px}
+ .layout,footer{grid-column:1/-1}
+ .hero{grid-area:1/2;padding:6px 0 0;align-items:center;justify-content:space-evenly}.hero h1{font-size:20px}.hero p{display:none}.fact{display:flex;align-items:baseline;gap:6px}.fact strong{font-size:16px}
  .layout{grid-template-columns:minmax(0,1fr) 268px;gap:7px}
  aside{display:block;order:initial;position:sticky;top:5px;max-height:calc(100dvh - 10px);overflow:auto;padding:11px}
- aside .pair{margin-top:9px}#detail{margin:9px 0;padding:0;border:none}#detail h3{font-size:19px}
+ .hero .facts{gap:10px}aside .line{flex-wrap:nowrap;gap:3px}aside .line .kicker{letter-spacing:.06em}
+ aside .pair{margin-top:5px}#detail{margin:5px 0;padding:0;border:none}#detail h3{font-size:19px}
+ #detail .links{padding:2px 0;gap:2px}#detail .links .matname{font-size:12px}
+ .scroller thead th{height:115px}.scroller thead .col{font-size:11px;padding:4px 0;max-height:114px}
+ .scroller{scroll-padding-top:116px}
  aside details{margin-top:8px}
  .controls{padding:6px;gap:5px}.search{flex-basis:92px}.controls button,.controls select{font-size:12px;padding:4px 7px}.legend{padding:4px 6px;gap:0 3px}
  .legend button{padding:1px 4px;min-height:24px}.scroller,#list{max-height:85vh}
 }
+@media(min-width:561px) and (max-width:740px) and (max-height:480px){.facts{display:none}}
 </style>
 <main>
  <header>
@@ -147,7 +157,7 @@ footer code{color:#a6bccb} [hidden]{display:none!important}
    <div id="family"></div>
    <details><summary>How to read this map</summary>
     <p>Rows sample columns. The reverse direction can have a different rate or outcome. Percentages are chances per sampled contact. Two letters in the inspector mean both effects belong to that rule.</p>
-    <p>Cell rules come from the compiled table. Vapor entries describe the existing fluid solver. They depend on density, nearby cells and a per-tick work limit. A family link shows a related form. Check its contact rule to see which exchanges actually occur.</p>
+    <p>Cell and vapor contacts come from the same compiled table. Vapor contacts depend on density, nearby cells and a per-tick work limit. A family link shows a related form. Check its contact rule to see which exchanges actually occur.</p>
     <p>Inert means no specific pair rule. Movement, gravity, stains, settling residue, and effects from a spell or explosion can still matter.</p>
     <p>Burning and charged pixels can stand in for Fire and Electricity. The reaction can clear a flag while preserving the underlying material. A charge cannot seed another conduction flood.</p>
     <p>Use arrow keys to move through the matrix. Home and End move to the first and last neighbor. Choose a verb to highlight its contacts, or switch to List to browse matches.</p>
@@ -181,7 +191,12 @@ function chips(r){
  for(const v of r?.verbs||['Inert']){const tag=colored(create('span'),v);tag.append(create('b','',icons[v]),v);box.append(tag)}
  return box;
 }
-let selectedA='Lava',selectedB='Water',filter='',list=false,visible=[],last,axes=[],cells=new Map(),rows=new Map(),cols=new Map();
+function linkedPair(){
+ const pair=location.hash.slice(1).split('/');
+ return pair.length===2&&pair.every(id=>byId.has(id))?pair:['Lava','Water']
+}
+let [selectedA,selectedB]=linkedPair();
+let filter='',list=false,visible=[],last,axes=[],cells=new Map(),rows=new Map(),cols=new Map();
 const number=n=>n.toLocaleString('en-US');
 for(const [n,name] of [[forms.length,'Forms'],[forms.length*forms.length,'Ordered pairs'],[rules.size,'Active']]){
  const box=create('div','fact');box.append(create('strong','',number(n)),create('span','tiny',name));$('facts').append(box)
@@ -233,6 +248,8 @@ function markAxes(a,b){
 function choose(a,b,reveal){
  if(!byId.has(a)||!byId.has(b))return;
  selectedA=a;selectedB=b;$('source').value=a;$('neighbor').value=b;
+ const link='#'+a+'/'+b;
+ if(location.hash!==link)try{history.replaceState(null,'',link)}catch{/* Offline viewers may prohibit URL edits. */}
  if(!visible.some(f=>f.id===a)&&reveal){$('search').value='';$('phase').value='';refresh();return}
  if(last){last.classList.remove('selected');last.tabIndex=-1;last.removeAttribute('aria-pressed')}
  last=cells.get(a+'|'+b);last.classList.add('selected');last.tabIndex=0;last.setAttribute('aria-pressed','true');
@@ -240,9 +257,19 @@ function choose(a,b,reveal){
  if(list)for(const row of $('list').querySelectorAll('button'))row.classList.toggle('chosen',row.dataset.key===a+'|'+b);
  if(reveal&&!list){
   const box=$('scroll'),r=last.getBoundingClientRect(),view=box.getBoundingClientRect();
-  if(r.top<view.top+134||r.bottom>view.bottom-12)box.scrollTop+=r.top-view.top-((132+box.clientHeight-r.height)/2);
-  if(r.left<view.left+146||r.right>view.right-16)box.scrollLeft+=r.left-view.left-box.clientWidth*.6;
+  const corner=$('matrix').tHead.rows[0].cells[0].getBoundingClientRect(),axis=corner.width;
+  const bottom=Math.min(view.bottom,innerHeight);
+  if(bottom>corner.bottom+r.height&&(r.top<corner.bottom+2||r.bottom>bottom-12))
+    box.scrollTop+=r.top-((corner.bottom+bottom-r.height)/2);
+  else if(bottom<=corner.bottom+r.height)box.scrollTop+=r.top-view.top-((corner.height+box.clientHeight-r.height)/2);
+  if(r.left<view.left+axis+2||r.right>view.right-16)
+    box.scrollLeft+=r.left-view.left-(axis+box.clientWidth-r.width)/2;
  }
+}
+function tryCloud(f,caption){
+ const link=create('a','',caption+' ↗');
+ link.href='https://artificers.fly.dev/#spell=1.gas'+(f.element?'.element-'+f.element:'');
+ link.rel='noreferrer';link.target='_blank';return link
 }
 function detail(){
  const a=byId.get(selectedA), b=byId.get(selectedB),r=lookup(a.id,b.id);
@@ -250,6 +277,11 @@ function detail(){
  const titleText=r?.signature||label(a)+' → '+label(b);
  const note=r?title(r.summary):'No specific reaction in this direction. Try swapping the two forms.';
  $('detail').replaceChildren(chips(r),create('h3','',titleText),create('p','',note));
+ for(const id of r?.vapors||[]){
+  const f=byId.get(id), output=create('div','links');
+  output.append(material(f),tryCloud(f,'Try Gas'+(f.element?' + '+title(f.element):'')));
+  $('detail').append(output)
+ }
  $('family').replaceChildren();
  for(const [index,f] of [a,b].entries()){
   const box=create('div','card'),h=create('h3');h.append(material(f));box.append(h);
@@ -268,7 +300,7 @@ function detail(){
   }
   if(line.childElementCount>1)box.append(line);
   if(isCloud(f)){
-   const link=create('a','','Try in Spellcraft ↗');link.href='https://artificers.fly.dev/#spell=1.gas'+(f.element?'.element-'+f.element:'');link.rel='noreferrer';link.target='_blank';box.append(link)
+   box.append(tryCloud(f,'Try in Spellcraft'))
   }
   $('family').append(box)
  }
@@ -335,6 +367,7 @@ function fit(){
  $('matrix').style.minWidth=(145+forms.length*unit)+'px';
  document.documentElement.style.setProperty('--unit',unit+'px')
 }
-renderTable();refresh();fit();choose('Lava','Water',true);new ResizeObserver(fit).observe($('scroll'));
+renderTable();refresh();fit();choose(selectedA,selectedB,true);new ResizeObserver(fit).observe($('scroll'));
+addEventListener('hashchange',()=>reset(...linkedPair()));
 </script>
 </html>

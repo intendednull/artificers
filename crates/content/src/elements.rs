@@ -11,6 +11,10 @@ use sim::{Phase, Tables};
 use crate::ContentError;
 use crate::schema::{CellFlag, ContentSet, Effect, FlagOp, Material, Name, Reaction, Reagent, Tag};
 
+mod vapors;
+pub use vapors::Vapor;
+pub(crate) use vapors::field_rules;
+
 pub(crate) const FILE: &str = "element-families.ron";
 
 /// Omitted pairs stay empty. The standard compiler rounds probabilities to thresholds.
@@ -29,7 +33,7 @@ pub fn describe(set: &ContentSet) -> Result<Value, String> {
     forms.sort_by_key(|c| c.mat.id);
     Ok(json!({
         "forms": forms.into_iter().map(|c| c.describe()).collect::<Vec<_>>(),
-        "rules": rules.iter().map(Claim::describe).collect::<Vec<_>>(),
+        "rules": rules.iter().map(|claim|claim.describe(set)).collect::<Vec<_>>(),
     }))
 }
 
@@ -74,6 +78,7 @@ pub fn verify_legacy(set: &ContentSet, live: &Tables, oracle: &str) -> Result<()
 #[serde(deny_unknown_fields)]
 pub struct Families {
     forms: Vec<Form>,
+    field: vapors::Field,
     exceptions: Vec<Exception>,
 }
 
@@ -238,6 +243,13 @@ impl Cell<'_> {
     }
 }
 
+fn vapor<'a>(set: &'a ContentSet, id: &Name) -> Option<&'a Vapor> {
+    let key = id.0.strip_prefix("Vapor_")?;
+    set.vapors
+        .iter()
+        .find(|v| v.element.as_deref().unwrap_or("Neutral") == key)
+}
+
 fn cells<'a>(set: &'a ContentSet, data: &'a Families) -> Result<Cells<'a>, String> {
     let mut cells = Cells::new();
     let mut ids = BTreeSet::new();
@@ -279,6 +291,13 @@ fn cells<'a>(set: &'a ContentSet, data: &'a Families) -> Result<Cells<'a>, Strin
                     &next.form.cooler
                 };
                 let Some(id) = link else { break };
+                if let Some(v) = vapor(set, id) {
+                    c.require(
+                        c.family() == v.family,
+                        "a vapor link within the same family",
+                    )?;
+                    break;
+                }
                 next = cell(&cells, id)?;
                 c.require(c.family() == next.family(), "a link within the same family")?;
             }
@@ -321,8 +340,12 @@ impl Claim {
         }
     }
 
-    fn describe(&self) -> Value {
+    fn describe(&self, set: &ContentSet) -> Value {
         let r = &self.rule;
+        // Show the resulting cloud rather than the transient product cell.
+        let plume = |name: &Name| {
+            vapor(set, name).or_else(|| set.vapors.iter().find(|v| v.products.contains(&name.0)))
+        };
         let (Reagent::Mat(a), Reagent::Mat(b)) = (&r.a, &r.b) else {
             unreachable!("claims are fully expanded")
         };
@@ -332,7 +355,11 @@ impl Claim {
             (b, &r.b_becomes, r.b_flag, r.b_aux),
         ] {
             if let Some(into) = product {
-                summary.push(format!("{} becomes {}", id.0, into.0));
+                if let Some(v) = plume(into) {
+                    summary.push(format!("{} releases {}", id.0, v.label));
+                } else {
+                    summary.push(format!("{} becomes {}", id.0, into.0));
+                }
             }
             if flag == Some(FlagOp::Set(CellFlag::Burning)) {
                 summary.push(format!("{} catches fire", id.0));
@@ -347,7 +374,8 @@ impl Claim {
                 SpawnAt::Below => "below",
                 SpawnAt::Adjacent => "adjacent",
             };
-            summary.push(format!("{:.0}% chance of {} {position}", p * 100.0, id.0));
+            let product = plume(id).map_or(&id.0, |v| &v.label);
+            summary.push(format!("{:.0}% chance of {product} {position}", p * 100.0));
         }
         if let Some(effect) = &r.effect {
             summary.push(match effect {
@@ -431,7 +459,7 @@ fn model(set: &ContentSet) -> Result<(Cells<'_>, Vec<Claim>), ContentError> {
             .chain(&r.b_becomes)
             .chain(r.spawn.iter().map(|p| &p.0))
         {
-            if !cells.contains_key(id) {
+            if !cells.contains_key(id) && vapor(set, id).is_none() {
                 return Err(ContentError::UnknownName {
                     file: FILE.into(),
                     item: format!("rule #{i} ({:?} + {:?})", r.a, r.b),

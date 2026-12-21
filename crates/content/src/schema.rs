@@ -46,6 +46,7 @@ pub struct ContentSet {
     pub materials: Vec<Material>,
     /// Form ladders and responses. Expansion uses the current materials at compile time.
     pub elements: crate::elements::Families,
+    pub vapors: Vec<crate::elements::Vapor>,
     pub statuses: Vec<Status>,
     pub modules: Vec<Module>,
     pub utilities: Vec<Utility>,

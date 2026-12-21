@@ -9,10 +9,11 @@ macro_rules! embed {
     };
 }
 
-const FILES: [(&str, &str); 17] = embed![
+const FILES: [(&str, &str); 18] = embed![
     "flags.ron",
     "materials.ron",
     "element-families.ron",
+    "vapor-forms.json",
     "blasts.ron",
     "statuses.ron",
     "modules.ron",

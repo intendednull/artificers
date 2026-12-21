@@ -46,7 +46,9 @@ use serde::{Deserialize, Serialize};
 use super::stamp::{StampRule, StampShape};
 use super::{CHUNK, DIRTY_ALL, Sim};
 use crate::rng::mix64;
-use crate::tables::{AuxRole, BlastProps, FlagOp, MatTags, ReactionEffect, ReactionRule, SpawnAt};
+use crate::tables::{
+    AuxRole, BlastProps, FlagOp, MatTags, ReactionEffect, ReactionProduct, ReactionRule, SpawnAt,
+};
 use crate::{Burn, Cell, CellFlags, MatId, Phase, Px, SimEvent, StampKind, Tables};
 
 /// Effects resolved per tick; the rest stay queued (tech §2.9: explosions ≤ 16 per tick).
@@ -187,7 +189,7 @@ pub(super) struct MatInfo {
     pub row: u64,
     /// A solid with no reactions, timers or flags to run: nothing to do when updated.
     pub inert: bool,
-    /// [`GAS_BLOCKED`] | [`GAS_FLAMMABLE`]: how the gas field's obstacle mask classifies a pixel
+    /// [`GAS_BLOCKED`] | [`GAS_FLAMMABLE`] | [`GAS_HOT`]: how the gas field's obstacle mask classifies a pixel
     /// of this material (`GasField::sync_mask`).
     pub gas_class: u8,
     /// Displacement key: a powder or liquid of density `d` may swap into this cell iff
@@ -248,8 +250,12 @@ pub(super) fn mat_infos(t: &Tables) -> std::sync::Arc<[MatInfo; 256]> {
                 GAS_BLOCKED
             } else {
                 0
-            } | if m.tags.contains(MatTags::EXPLOSIVE) || m.burn.is_some() {
+            } | if t.reactions.field.ignitable & bit(a) != 0 {
                 GAS_FLAMMABLE
+            } else {
+                0
+            } | if t.reactions.field.hot & bit(a) != 0 {
+                GAS_HOT
             } else {
                 0
             },
@@ -287,6 +293,8 @@ const DIRS: [(i16, i16); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
 pub(super) const GAS_BLOCKED: u8 = 1;
 /// [`MatInfo::gas_class`]: the material is explosive or burns.
 pub(super) const GAS_FLAMMABLE: u8 = 2;
+/// A persistent source of heat for neighboring vapor.
+pub(super) const GAS_HOT: u8 = 4;
 
 /// [`MatInfo::disp`] of cells nothing displaces.
 const DISP_NEVER: u16 = 0x1FF;
@@ -1102,18 +1110,26 @@ impl Sim {
         }
         let ra = mix64(r ^ 0xA);
         let rb = mix64(r ^ 0xB);
-        let na = self.react_side(t, a, av, rule.a_becomes, rule.a_flag, rule.a_aux, ra);
-        let nb = self.react_side(t, b, bv, rule.b_becomes, rule.b_flag, rule.b_aux, rb);
-        let na = if na.mat != a.mat {
-            self.reaction_product(x, y, na)
-        } else {
-            na
-        };
-        let nb = if nb.mat != b.mat {
-            self.reaction_product(nx, ny, nb)
-        } else {
-            nb
-        };
+        let na = self.react_side(
+            t,
+            (x, y),
+            a,
+            av,
+            rule.a_becomes,
+            rule.a_flag,
+            rule.a_aux,
+            ra,
+        );
+        let nb = self.react_side(
+            t,
+            (nx, ny),
+            b,
+            bv,
+            rule.b_becomes,
+            rule.b_flag,
+            rule.b_aux,
+            rb,
+        );
         if nb != b {
             self.put(nx, ny, nb);
         }
@@ -1135,8 +1151,7 @@ impl Sim {
             if let Some((sx, sy)) = at
                 && self.state.cells[self.idx(sx, sy)].mat == MatId::AIR
             {
-                let fresh = self.new_cell(s.mat, rs >> 16);
-                let fresh = self.reaction_product(sx, sy, fresh);
+                let fresh = self.product_cell(sx, sy, s.product, rs >> 16);
                 self.put(sx, sy, fresh);
             }
         }
@@ -1174,11 +1189,12 @@ impl Sim {
     /// One side of a fired reaction: the cell it leaves behind.
     #[allow(clippy::too_many_arguments)]
     fn react_side(
-        &self,
+        &mut self,
         t: &Tables,
+        at: (u16, u16),
         c: Cell,
         via: Via,
-        becomes: Option<MatId>,
+        becomes: Option<ReactionProduct>,
         flag: Option<FlagOp>,
         aux: i8,
         r: u64,
@@ -1188,12 +1204,13 @@ impl Sim {
             (Some(m), Some((stand, fl))) => {
                 let doused =
                     fl != CellFlags::BURNING || self.info(c.mat).burn.is_some_and(|b| b.dousable);
-                if m != stand && doused {
+                if m.pixel() != stand && doused {
                     c.flags.remove(fl);
                     c.aux = 0;
                 }
             }
-            (Some(m), None) => c = self.new_cell(m, r),
+            (Some(ReactionProduct::Pixel(m)), None) if m == c.mat => c = self.new_cell(m, r),
+            (Some(m), None) => c = self.product_cell(at.0, at.1, m, r),
             (None, _) => {}
         }
         if let Some(op) = flag {

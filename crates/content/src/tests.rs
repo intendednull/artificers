@@ -354,7 +354,10 @@ fn tag_rules_expand_and_names_resolve() {
     for solid in ["Stone", "Dirt", "Wood"] {
         let r = t.reactions.get(acid, mat_id(&t, solid)).expect(solid);
         assert_eq!(r.a_aux, -1);
-        assert_eq!(r.b_becomes, Some(MatId::AIR));
+        assert_eq!(
+            r.b_becomes,
+            Some(sim::tables::ReactionProduct::Pixel(MatId::AIR))
+        );
     }
     // Tag rules expand: Conductive = Water, Metal, from both sides.
     let zap = mat_id(&t, "Electricity");
@@ -371,7 +374,10 @@ fn tag_rules_expand_and_names_resolve() {
     }
     assert_eq!(t.reactions.get(zap, mat_id(&t, "Stone")), None);
     let metal = t.reactions.get(acid, mat_id(&t, "Metal")).unwrap();
-    assert_eq!(metal.b_becomes, Some(mat_id(&t, "ToxicGas")));
+    assert_eq!(
+        metal.b_becomes,
+        Some(sim::tables::ReactionProduct::Pixel(mat_id(&t, "ToxicGas")))
+    );
     assert_eq!(t.reactions.get(acid, mat_id(&t, "Bedrock")), None);
     let sfx = t.sfx_classes.iter().position(|c| c == "acid").unwrap() as u8;
     assert_eq!(metal.sfx, Some(sfx));
