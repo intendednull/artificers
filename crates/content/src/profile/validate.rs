@@ -9,7 +9,6 @@ use crate::items::{
 };
 use crate::level::LevelData;
 use crate::pixel::validate_min_opaque;
-use crate::share::SPELLBOOK_FORMAT;
 use crate::skin::Skin;
 
 use super::{
@@ -70,7 +69,7 @@ pub struct ImportReport {
     /// or, in a share bundle only, an unknown template `kind`; a stored profile keeps an unknown
     /// `kind` untouched.
     pub cleared_looks: Vec<[u8; 16]>,
-    /// Ids of live items kept despite failing content rules due to a `content_hash` stamp mismatch
+    /// Ids of spellbooks with repaired legacy names, items kept despite a `content_hash` stamp mismatch
     /// (§2.5), and of stored Format 3 spellbooks kept byte for byte whose only looks problem is a
     /// template `kind` from a newer build (`items-spec.md` §2), which the strict
     /// `decode_spellbook_doc` refuses. Each id appears at most once.
@@ -93,8 +92,7 @@ pub enum ItemContentVerdict {
 /// Validates a player display name or provenance credit text: 1–16 Unicode scalar values, no
 /// control characters (matches `proto` seat names; §2.2, §2.3, §6.4).
 pub fn valid_display_name(name: &str) -> bool {
-    let n = name.chars().count();
-    (1..=DISPLAY_NAME_MAX).contains(&n) && !name.chars().any(char::is_control)
+    sim::init::display_text_ok(name, DISPLAY_NAME_MAX)
 }
 
 /// Validates a live item name: 1–32 Unicode scalar values, no control characters (§2.2).
@@ -146,7 +144,7 @@ pub fn validate_item_content(kind: ItemKind, bytes: &[u8], tables: &Tables) -> I
     }
     match kind {
         // The verdict judges the book only, so the looks mode does not matter here.
-        ItemKind::Spellbook => check_spellbook_bytes(bytes, tables, LooksMode::Stored).verdict,
+        ItemKind::Spellbook => check_spellbook_bytes(bytes, tables, LooksMode::Stored, 0).verdict,
         ItemKind::Skin => validate_skin_bytes(bytes),
         ItemKind::Map => validate_map_bytes(bytes, tables),
     }
@@ -155,15 +153,14 @@ pub fn validate_item_content(kind: ItemKind, bytes: &[u8], tables: &Tables) -> I
 /// Result of checking one spellbook item's bytes.
 struct SpellbookCheck {
     verdict: ItemContentVerdict,
-    /// Canonical Format 2 bytes that replace a Format 3 item's bytes when it is kept: set when
-    /// its `looks` failed validation for this [`LooksMode`] (dropped) or were absent or default
-    /// (normalised, so the §4 duplicate rule still matches a Format 2 copy of the same book).
+    /// Canonical replacement bytes after an art or display-name migration.
     rewrite: Option<Vec<u8>>,
     /// `true` when `rewrite` drops `looks` that failed validation.
     looks_cleared: bool,
     /// `true` for a stored item kept byte for byte whose only looks problem is an unknown
     /// template `kind` (listed in [`ImportReport::needs_attention`]).
     future_kind: bool,
+    name_repaired: bool,
 }
 
 impl SpellbookCheck {
@@ -173,6 +170,7 @@ impl SpellbookCheck {
             rewrite: None,
             looks_cleared: false,
             future_kind: false,
+            name_repaired: false,
         }
     }
 }
@@ -236,57 +234,48 @@ fn book_verdict(book: &Spellbook, tables: &Tables) -> ItemContentVerdict {
 }
 
 /// Stored and imported books use the same bounds and exact decoder.
-fn parse_spellbook_item(bytes: &[u8]) -> Option<(u8, SpellbookDoc)> {
+fn parse_spellbook_item(bytes: &[u8], slot: u8) -> Option<(SpellbookDoc, bool)> {
     if bytes.len() > MAX_SPELLBOOK_BYTES {
         return None;
     }
-    Some((
-        *bytes.first()?,
-        crate::items::decode_spellbook_doc_raw(bytes).ok()?,
-    ))
+    crate::items::read_stored_document(bytes, slot).ok()
 }
 
-fn check_spellbook_bytes(bytes: &[u8], tables: &Tables, mode: LooksMode) -> SpellbookCheck {
-    let Some((format, doc)) = parse_spellbook_item(bytes) else {
+fn check_spellbook_bytes(
+    bytes: &[u8],
+    tables: &Tables,
+    mode: LooksMode,
+    slot: u8,
+) -> SpellbookCheck {
+    let Some((mut doc, name_repaired)) = parse_spellbook_item(bytes, slot) else {
         return SpellbookCheck::verdict(ItemContentVerdict::Malformed);
     };
-    if format == SPELLBOOK_FORMAT
-        || (format == crate::items::SPELLBOOK_FORMAT_NAMED && doc.looks.is_none())
-    {
-        return SpellbookCheck::verdict(book_verdict(&doc.book, tables));
+    let mut check = SpellbookCheck::verdict(book_verdict(&doc.book, tables));
+    check.name_repaired = name_repaired;
+    let mut rewrite = name_repaired;
+    if let Some(looks) = doc.looks.as_ref() {
+        match classify_looks(looks) {
+            LooksClass::UnknownKindOnly if mode == LooksMode::Stored => {
+                // Preserve all art, including template ids a newer build added.
+                check.future_kind = true;
+            }
+            LooksClass::UnknownKindOnly | LooksClass::BrokenPixels(_) => {
+                check.looks_cleared = true;
+                doc.looks = None;
+                rewrite = true;
+            }
+            LooksClass::Valid => rewrite |= looks.is_default(),
+        }
+    } else {
+        rewrite |= bytes[0] == crate::items::SPELLBOOK_FORMAT_ITEMS;
     }
-    let verdict = book_verdict(&doc.book, tables);
-    let (needs_rewrite, looks_cleared) = match doc.looks.as_ref() {
-        None => (true, false),
-        Some(looks) => match classify_looks(looks) {
-            LooksClass::BrokenPixels(_) => (true, true),
-            LooksClass::UnknownKindOnly => match mode {
-                LooksMode::Import => (true, true),
-                // Never rewrite or strip art saved by a newer build (§2.2, `items-spec.md` §2);
-                // flag it instead, since the strict decoder refuses it.
-                LooksMode::Stored => {
-                    return SpellbookCheck {
-                        future_kind: true,
-                        ..SpellbookCheck::verdict(verdict)
-                    };
-                }
-            },
-            LooksClass::Valid => (looks.is_default(), false),
-        },
-    };
-    if !needs_rewrite {
-        return SpellbookCheck::verdict(verdict);
+    if rewrite {
+        let Ok(canonical) = crate::items::encode_stored_document(&doc) else {
+            return SpellbookCheck::verdict(ItemContentVerdict::Malformed);
+        };
+        check.rewrite = Some(canonical);
     }
-    // The book alone always fits the cap its document fitted; refuse rather than panic if not.
-    match encode_spellbook_doc(&SpellbookDoc::unpainted(doc.book)) {
-        Ok(canonical) => SpellbookCheck {
-            verdict,
-            rewrite: Some(canonical),
-            looks_cleared,
-            future_kind: false,
-        },
-        Err(_) => SpellbookCheck::verdict(ItemContentVerdict::Malformed),
-    }
+    check
 }
 
 /// Decodes a stored profile spellbook item (Format 2 or 3) for opening and drawing, keeping art
@@ -304,7 +293,7 @@ fn check_spellbook_bytes(bytes: &[u8], tables: &Tables, mode: LooksMode) -> Spel
 /// [`ItemCodecError::InvalidLooks`]. An item that went through `decode` never has them.
 /// Format 2 bytes decode to `looks: None`.
 pub fn decode_stored_book(bytes: &[u8], tables: &Tables) -> Result<SpellbookDoc, ItemCodecError> {
-    let (_, doc) = parse_spellbook_item(bytes).ok_or(ItemCodecError::Malformed)?;
+    let (doc, _) = parse_spellbook_item(bytes, 0).ok_or(ItemCodecError::Malformed)?;
     validate_spellbook(tables, &doc.book).map_err(ItemCodecError::InvalidBook)?;
     if let Some(ref looks) = doc.looks
         && let LooksClass::BrokenPixels(err) = classify_looks(looks)
@@ -427,6 +416,15 @@ pub(crate) fn validate_body_entries(
     let mut kept_fields = Vec::with_capacity(body.fields.len());
     for mut field in core::mem::take(&mut body.fields) {
         field.updated = clamp_updated(field.updated, now_ms);
+        if field.key == FIELD_DISPLAY_NAME
+            && field.bytes.len() <= DISPLAY_NAME_MAX * 4
+            && let Ok(raw) = core::str::from_utf8(&field.bytes)
+        {
+            let mut name = raw.to_owned();
+            if sim::init::repair_legacy_text(&mut name, DISPLAY_NAME_MAX, "Guest") {
+                field.bytes = name.into_bytes();
+            }
+        }
         match validate_field(&field) {
             Ok(()) => kept_fields.push(field),
             Err(reason) => report.skipped.push(SkippedEntry {
@@ -490,6 +488,18 @@ pub(crate) fn validate_body_entries(
         }
 
         // Content validation (step 5).
+        let slot = item.slot.unwrap_or(0);
+        let mut repaired_title = false;
+        if item.kind == ItemKind::Spellbook
+            && matches!(item.bytes.first(), Some(2 | 3))
+            && !sim::init::display_text_ok(&item.name, ITEM_NAME_MAX)
+        {
+            repaired_title = sim::init::repair_legacy_text(
+                &mut item.name,
+                ITEM_NAME_MAX,
+                &format!("Codex {}", u16::from(slot) + 1),
+            );
+        }
         let check = match item.kind {
             ItemKind::Spellbook => {
                 let mode = if is_bundle {
@@ -497,7 +507,7 @@ pub(crate) fn validate_body_entries(
                 } else {
                     LooksMode::Stored
                 };
-                check_spellbook_bytes(&item.bytes, tables, mode)
+                check_spellbook_bytes(&item.bytes, tables, mode, slot)
             }
             ItemKind::Skin | ItemKind::Map => {
                 SpellbookCheck::verdict(validate_item_content(item.kind, &item.bytes, tables))
@@ -508,11 +518,12 @@ pub(crate) fn validate_body_entries(
             rewrite,
             looks_cleared,
             future_kind,
+            name_repaired,
         } = check;
         match verdict {
             ItemContentVerdict::Valid => {
                 apply_rewrite(&mut item, rewrite, looks_cleared, &mut report);
-                if future_kind {
+                if future_kind || name_repaired || repaired_title {
                     report.needs_attention.push(item.id);
                 }
                 report.kept += 1;

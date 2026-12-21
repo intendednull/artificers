@@ -57,7 +57,7 @@ impl Budget {
         self.exhausted.get()
     }
 
-    fn charge<E: de::Error>(&self, bytes: usize) -> Result<(), E> {
+    pub(super) fn charge<E: de::Error>(&self, bytes: usize) -> Result<(), E> {
         match self.left.get().checked_sub(bytes) {
             Some(rest) => {
                 self.left.set(rest);

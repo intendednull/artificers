@@ -227,20 +227,15 @@ fn read_backup(bytes: &[u8], at: u64) -> Result<(Profile, file::ImportReport), f
     let (file::Decoded::Profile(doc), mut report) = file::decode(bytes, &tables(), at)? else {
         return Err(file::ProfileError::NotAProfile);
     };
-    // The file report groups future template kinds with out-of-date
-    // gameplay. Only the latter must stay out of an editable slot. A valid
-    // stored book can safely show defaults for its unfamiliar art.
+    // Repaired legacy titles and newer art are advisory. Only books
+    // which still fail the current rules must stay out of editable slots.
     if !report.needs_attention.is_empty() {
         let items: BTreeMap<_, _> = doc.items.iter().map(|item| (item.id, item)).collect();
         let tables = tables();
         report.needs_attention.retain(|id| {
             !items.get(id).is_some_and(|item| {
                 item.kind == ItemKind::Spellbook
-                    && file::decode_stored_book(&item.bytes, &tables).is_ok_and(|book| {
-                        book.looks.is_some_and(|art| {
-                            art.items.iter().any(|look| look.item_kind().is_none())
-                        })
-                    })
+                    && file::decode_stored_book(&item.bytes, &tables).is_ok()
             })
         });
     }
@@ -1346,6 +1341,20 @@ mod tests {
         assert!(strict(&backup(&bad), now()).is_ok());
         let clean = Workshop::load(Some(&backup(&bad)));
         assert!(clean.writable && !clean.recoverable);
+    }
+
+    #[test]
+    fn a_repaired_legacy_title_stays_editable_in_its_original_slot() {
+        let (mut w, mut store) = load(&[]);
+        save(&mut w, &mut store, "book.1", &book("Tide"));
+        let mut old = tables().default_spellbook.clone();
+        old.name = " \u{200b} ".into();
+        w.doc.items[0].bytes = content::spellbook_bytes(&old);
+        let (loaded, fresh) = load(&backup(&w));
+        assert!(loaded.writable && loaded.attention.is_empty());
+        assert_eq!(fresh.load("book.1"), Some(book("Codex 2")));
+        let (_, next) = load(&backup(&loaded));
+        assert_eq!(next.load("book.1"), Some(book("Codex 2")));
     }
 
     #[test]

@@ -581,13 +581,22 @@ pub(crate) fn encode_stored_document(doc: &SpellbookDoc) -> Result<Vec<u8>, Item
 }
 
 /// Validate size and all names before any artwork or recipe migration.
-pub(crate) fn decode_spellbook_doc_raw(bytes: &[u8]) -> Result<SpellbookDoc, ItemCodecError> {
+fn decode_spellbook_doc_raw(bytes: &[u8]) -> Result<SpellbookDoc, ItemCodecError> {
+    read_stored_document(bytes, 0).map(|(doc, _)| doc)
+}
+
+/// Return whether the caller should replace the stored bytes after a legacy
+/// name repair. Keep the original structural limits for both unnamed layouts.
+pub(crate) fn read_stored_document(
+    bytes: &[u8],
+    slot: u8,
+) -> Result<(SpellbookDoc, bool), ItemCodecError> {
     if bytes.is_empty() || bytes.len() > SPELLBOOK_DOC_MAX {
         return Err(ItemCodecError::Malformed);
     }
     let (&format, body) = bytes.split_first().ok_or(ItemCodecError::Malformed)?;
     let limit = SPELLBOOK_DOC_MAX - 1;
-    let doc = match format {
+    let mut doc = match format {
         SPELLBOOK_FORMAT_V2 => {
             let old: UnnamedBook =
                 decode_postcard_exact(body, limit).map_err(|_| ItemCodecError::Malformed)?;
@@ -611,13 +620,20 @@ pub(crate) fn decode_spellbook_doc_raw(bytes: &[u8]) -> Result<SpellbookDoc, Ite
         }
         _ => return Err(ItemCodecError::Malformed),
     };
+    let repaired = format != SPELLBOOK_FORMAT_NAMED
+        && !book_name_ok(&doc.book.name)
+        && sim::init::repair_legacy_text(
+            &mut doc.book.name,
+            Spellbook::NAME_MAX,
+            &format!("Codex {}", u16::from(slot) + 1),
+        );
     if !book_name_ok(&doc.book.name) || !doc.book.spell_names_ok() {
         return Err(ItemCodecError::Malformed);
     }
-    Ok(doc)
+    Ok((doc, repaired))
 }
 
-/// Strictly decodes a Format 2 or Format 3 spellbook document and validates both `book` (via
+/// Strictly decodes a Format 2, 3 or 4 spellbook document and validates both `book` (via
 /// `validate_spellbook`) and `looks` (valid `kind`, `16×16` pixels `0..=31`, `>= 16` opaque).
 ///
 /// Format 2 bytes are losslessly up-converted to `SpellbookDoc { book, looks: None }`.

@@ -6,7 +6,7 @@
 //! | Offset | Size | Field |
 //! | :--- | :--- | :--- |
 //! | 0 | 4 | magic `ARRP` |
-//! | 4 | 2 | `format: u16` LE (= 1) |
+//! | 4 | 2 | `format: u16` LE (1 unnamed, 2 with labels) |
 //! | 6 | 2 | `flags: u16` LE (= 0; non-zero rejected) |
 //! | 8 | 4 | `body_len: u32` LE |
 //! | 12 | `body_len` | `postcard(ReplayFile)` (no trailing bytes) |
@@ -476,7 +476,10 @@ fn decode_budgeted_body(
     let mut de = postcard::Deserializer::from_bytes(body);
     let reader = budget::BudgetDeserializer::new(&mut de, &meter);
     let decoded = match format {
-        UNNAMED_FORMAT => legacy::File::deserialize(reader).map(legacy::File::upgrade),
+        UNNAMED_FORMAT => legacy::File::deserialize(reader).and_then(|file| {
+            meter.charge(file.upgrade_cost())?;
+            Ok(file.upgrade())
+        }),
         REPLAY_FILE_FORMAT => ReplayFile::deserialize(reader),
         _ => return Err(ReplayFileError::UnsupportedFormat(format)),
     };
@@ -720,9 +723,7 @@ fn validate_replay_structure(file: &ReplayFile) -> Result<(), ReplayFileError> {
             return Err(ReplayFileError::InvalidSeats("seat team id out of bounds"));
         }
         total_artificers = total_artificers.saturating_add(u32::from(seat.artificers));
-        if !valid_text(&seat.spellbook.name, MAX_BOOK_NAME_CHARS)
-            || !seat.spellbook.spell_names_ok()
-        {
+        if !Spellbook::display_name_ok(&seat.spellbook.name) || !seat.spellbook.spell_names_ok() {
             return Err(ReplayFileError::InvalidSeats(
                 "seat spellbook name exceeds cap or has control characters",
             ));
@@ -820,6 +821,7 @@ fn validate_replay_structure(file: &ReplayFile) -> Result<(), ReplayFileError> {
                     ));
                 }
                 for c in ctl {
+                    check_joined_book(c)?;
                     let seat = match c {
                         Ctl::Forfeit(s)
                         | Ctl::SeatLeft(s)
@@ -855,6 +857,7 @@ fn validate_replay_structure(file: &ReplayFile) -> Result<(), ReplayFileError> {
                 }
             }
             LogEntry::Ctl(ctl) => {
+                check_joined_book(ctl)?;
                 let seat = match ctl {
                     Ctl::Forfeit(s)
                     | Ctl::SeatLeft(s)
@@ -905,18 +908,19 @@ fn validate_replay_structure(file: &ReplayFile) -> Result<(), ReplayFileError> {
     Ok(())
 }
 
-fn valid_text(s: &str, max_chars: usize) -> bool {
-    let mut count = 0usize;
-    for ch in s.chars() {
-        if ch.is_control() {
-            return false;
-        }
-        count += 1;
-        if count > max_chars {
-            return false;
-        }
+fn check_joined_book(ctl: &Ctl) -> Result<(), ReplayFileError> {
+    if let Ctl::SeatJoined { start, .. } = ctl
+        && !crate::room_live::valid_spellbook_wire(&start.spellbook)
+    {
+        return Err(ReplayFileError::InvalidLog("invalid joining spellbook"));
     }
-    true
+    Ok(())
+}
+
+// Summary captions may be absent. Nonempty text must be safe to place
+// beside player labels, shortcut numbers and damage in a shared UI line.
+fn valid_text(s: &str, max_chars: usize) -> bool {
+    s.is_empty() || sim::init::display_text_ok(s, max_chars)
 }
 
 // ---------------------------------------------------------------------------------------------

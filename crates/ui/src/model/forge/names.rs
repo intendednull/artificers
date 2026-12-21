@@ -145,7 +145,7 @@ pub(super) fn clean_label(text: &str) -> String {
     // Truncate long pastes without splitting an encoded scalar. Exclude
     // forbidden direction controls without discarding the rest of a name.
     text.chars()
-        .filter(|&c| c == ' ' || Spellbook::display_name_ok(c.encode_utf8(&mut [0; 4])))
+        .filter(|&c| sim::init::display_char_ok(c))
         .take(BOOK_NAME_MAX)
         .collect()
 }

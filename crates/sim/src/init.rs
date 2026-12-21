@@ -91,6 +91,35 @@ pub const ULTIMATE_SLOTS: usize = 2;
 /// Total spell slots in a spellbook (`STANDARD_SLOTS + ULTIMATE_SLOTS`, flat `0..=6`).
 pub const SLOTS: usize = STANDARD_SLOTS + ULTIMATE_SLOTS;
 
+#[test]
+fn text_rejects_direction_controls_and_blank_glyphs_but_preserves_visible_names() {
+    for value in [
+        '\u{3164}',
+        '\u{115f}',
+        '\u{1160}',
+        '\u{ffa0}',
+        '\u{2800}',
+        '\u{ad}',
+        '\u{34f}',
+        '\u{180b}',
+        '\u{180f}',
+        '\u{fff9}',
+        '\u{fffb}',
+        '\u{e0000}',
+        '\u{e007f}',
+        '\u{202e}',
+        '\u{2066}',
+    ] {
+        assert!(!Spellbook::display_name_ok(&format!("A{value}B")));
+    }
+    for empty in ["  ", "\u{fe0f}", "\u{200c}\u{200d}", " \u{e0100} "] {
+        assert!(!Spellbook::display_name_ok(empty));
+    }
+    for visible in ["雪", "🌧\u{fe0f}", "🧑\u{200d}🚀", "E\u{301}clair", "صقيع"] {
+        assert!(Spellbook::display_name_ok(visible));
+    }
+}
+
 /// The 5+2 spellbook wire form (`artificer-spec.md` §1):
 /// `{name, spells: [SpellRef; 5], ultimates: [SpellRef; 2], swift}`.
 ///
@@ -108,6 +137,56 @@ pub struct Spellbook {
     /// Presentation metadata travels with the lobby book, outside the physics state.
     #[serde(default, deserialize_with = "read_spell_names")]
     pub spell_names: Box<[String; SLOTS]>,
+}
+
+/// Common one-line text rules for books, players and adjacent replay text.
+/// Keep joining marks and emoji variation selectors in visible text. They
+/// cannot stand in for a name on their own. Count scalars before filtering.
+pub fn display_char_ok(c: char) -> bool {
+    !c.is_control()
+        && !matches!(c,
+        '\u{00ad}' | '\u{034f}' | '\u{0600}'..='\u{0605}' | '\u{061c}' |
+        '\u{06dd}' | '\u{070f}' | '\u{0890}'..='\u{0891}' | '\u{08e2}' |
+        '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}' |
+        '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' |
+        '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}' |
+        '\u{fff9}'..='\u{fffb}' | '\u{110bd}' | '\u{110cd}' | '\u{13430}'..='\u{1343f}' |
+        '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e007f}')
+}
+
+pub fn display_text_ok(text: &str, max: usize) -> bool {
+    if text.len() > max.saturating_mul(4) {
+        return false;
+    }
+    let mut visible = false;
+    for (i, c) in text.chars().enumerate() {
+        if i >= max || !display_char_ok(c) {
+            return false;
+        }
+        visible |= !c.is_whitespace()
+            && !matches!(c,
+            '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}');
+    }
+    visible
+}
+
+/// Only on older file reads. A title outside the former structural bounds
+/// stays invalid so filtering cannot turn a malformed document into valid data.
+pub fn repair_legacy_text(text: &mut String, max: usize, fallback: &str) -> bool {
+    if display_text_ok(text, max)
+        || text.is_empty()
+        || text.len() > max.saturating_mul(4)
+        || text.chars().count() > max
+        || text.chars().any(char::is_control)
+    {
+        return false;
+    }
+    text.retain(display_char_ok);
+    if !display_text_ok(text, max) {
+        text.clear();
+        text.push_str(fallback);
+    }
+    true
 }
 
 fn read_spell_names<'de, D: serde::Deserializer<'de>>(
@@ -130,15 +209,7 @@ impl Spellbook {
     /// Untrusted display text must fit on one line. In particular, bidi
     /// overrides must not reorder the adjacent seat number or cost.
     pub fn display_name_ok(text: &str) -> bool {
-        !text.trim().is_empty()
-            && text.len() <= Self::NAME_MAX * 4
-            && text.chars().count() <= Self::NAME_MAX
-            && text.chars().all(|c| {
-                !c.is_control()
-                    && !matches!(c,
-                '\u{061c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}'
-                | '\u{2060}'..='\u{206f}' | '\u{feff}')
-            })
+        display_text_ok(text, Self::NAME_MAX)
     }
 
     pub fn spell_names_ok(&self) -> bool {

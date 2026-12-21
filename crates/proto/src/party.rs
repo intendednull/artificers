@@ -240,39 +240,11 @@ pub fn normalize_activity_room_code(raw: &str) -> Option<RoomCode> {
         .then_some(RoomCode(code))
 }
 
-/// Rejects control chars (`Cc`), Unicode format / zero-width / BiDi controls (`Cf`), and
-/// invisible filler characters that could spoof or blank display names.
-fn is_disallowed_name_char(c: char) -> bool {
-    c.is_control()
-        || matches!(
-            c,
-            '\u{00AD}' // soft hyphen
-            | '\u{034F}' // combining grapheme joiner
-            | '\u{061C}' // Arabic letter mark
-            | '\u{115F}' | '\u{1160}' // Hangul fillers
-            | '\u{17B4}' | '\u{17B5}' // Khmer invisible inherent vowels
-            | '\u{180B}'..='\u{180E}' // Mongolian variation / vowel separators
-            | '\u{200B}'..='\u{200F}' // ZWSP, ZWNJ, ZWJ, LRM, RLM
-            | '\u{2028}'..='\u{202F}' // line/para sep, BiDi embeddings/overrides, NNBSP
-            | '\u{2060}'..='\u{206F}' // word joiner, invisible ops, BiDi isolates, format controls
-            | '\u{3164}' // Hangul filler
-            | '\u{FEFF}' // BOM / ZWNBSP
-            | '\u{FFA0}' // halfwidth Hangul filler
-            | '\u{FFF9}'..='\u{FFFB}' // interlinear annotation controls
-            | '\u{1BCA0}'..='\u{1BCA3}' // shorthand format controls
-            | '\u{1D173}'..='\u{1D17A}' // musical format controls
-            | '\u{E0000}'..='\u{E007F}' // Unicode tag characters
-        )
-}
-
-/// Validates a party display name: 1–16 Unicode scalar values, ≤ 64 UTF-8 bytes, not whitespace-only,
-/// and free of control, zero-width, invisible filler, or BiDi override characters.
+/// Party handles also exclude zero-width joiners and narrow no-break spaces.
 pub fn valid_party_name(name: &str) -> bool {
-    let chars = name.chars().count();
     name.len() <= PARTY_MAX_NAME_BYTES
-        && (1..=PARTY_MAX_NAME_CHARS).contains(&chars)
-        && !name.trim().is_empty()
-        && !name.chars().any(is_disallowed_name_char)
+        && sim::init::display_text_ok(name, PARTY_MAX_NAME_CHARS)
+        && !name.contains(['\u{200c}', '\u{200d}', '\u{202f}'])
 }
 
 // ---------------------------------------------------------------------------------------------

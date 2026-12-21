@@ -1887,8 +1887,7 @@ pub(crate) fn err(out: &mut Vec<Out>, to: ConnId, code: ErrorCode) {
 }
 
 fn valid_name(name: &str) -> bool {
-    let n = name.chars().count();
-    (1..=16).contains(&n) && !name.chars().any(char::is_control)
+    sim::init::display_text_ok(name, 16)
 }
 
 pub(crate) fn new_seat(
@@ -1912,7 +1911,7 @@ pub(crate) fn new_seat(
 
 pub(crate) fn empty_spellbook() -> Spellbook {
     Spellbook {
-        name: String::new(),
+        name: "Codex".into(),
         spell_names: Default::default(),
         spells: core::array::from_fn(|_| SpellRef(Vec::new())),
         ultimates: core::array::from_fn(|_| SpellRef(Vec::new())),

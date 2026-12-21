@@ -2265,6 +2265,51 @@ fn book_item(id: u128, name: &str, stamp: ContentStamp, now: u64, bytes: Vec<u8>
 }
 
 #[test]
+fn an_older_title_never_costs_the_player_a_book_or_its_pixels() {
+    let tables = test_tables();
+    let stamp = ContentStamp::current(&tables);
+    for (old, expected) in [
+        ("A\u{200b}B", "AB"),
+        ("   ", "Codex 3"),
+        ("x\u{202e}y", "xy"),
+        ("\u{3164}", "Codex 3"),
+        ("A\u{e007f}B", "AB"),
+    ] {
+        for painted in [false, true] {
+            let b = valid_spellbook(&tables, old);
+            assert!(encode_spellbook_doc(&SpellbookDoc::unpainted(b.clone())).is_err());
+            let looks = painted.then(painted_looks);
+            let raw = if painted {
+                raw_format3(&SpellbookDoc {
+                    book: b.clone(),
+                    looks: looks.clone(),
+                })
+            } else {
+                let mut bytes = vec![SPELLBOOK_FORMAT];
+                bytes.extend_from_slice(&to_postcard(&crate::share::unnamed(&b)));
+                bytes
+            };
+            let item = make_item(1, ItemKind::Spellbook, old, Some(2), 31, stamp, None, raw);
+            let (migrated, report) = decode_raw_profile(&tables, stamp, vec![item], 32);
+            assert_eq!(report.kept, 1);
+            assert_eq!(report.needs_attention, vec![make_id(1)]);
+            assert!(report.skipped.is_empty() && report.cleared_looks.is_empty());
+            let i = &migrated.items[0];
+            assert_eq!(i.name, expected);
+            let result = decode_stored_book(&i.bytes, &tables).unwrap();
+            assert_eq!(result.book, valid_spellbook(&tables, expected));
+            assert_eq!(result.looks, looks);
+            let saved = encode(&migrated, 33).unwrap();
+            let (Decoded::Profile(next), report) = decode(&saved, &tables, 34).unwrap() else {
+                panic!()
+            };
+            assert_eq!(next.items, migrated.items);
+            assert!(report.needs_attention.is_empty());
+        }
+    }
+}
+
+#[test]
 fn format3_painted_book_is_kept_byte_for_byte_with_its_looks() {
     let tables = test_tables();
     let stamp = ContentStamp::current(&tables);

@@ -2337,8 +2337,7 @@ impl RoomCore {
 /// Validates a wire-supplied [`Spellbook`] (used by both lobby `SetSpellbook` and open-session
 /// `EnterSeat`) so `Start`/`OpenStart`/`Bundle` frames stay well within [`crate::MAX_MSG`].
 pub(crate) fn valid_spellbook_wire(book: &Spellbook) -> bool {
-    if (!book.name.is_empty() && !Spellbook::display_name_ok(&book.name)) || !book.spell_names_ok()
-    {
+    if !Spellbook::display_name_ok(&book.name) || !book.spell_names_ok() {
         return false;
     }
     // 100 points including up to sixteen six-point stamps. Each
@@ -2370,6 +2369,115 @@ fn mix64(mut x: u64) -> u64 {
 mod book_limits {
     use super::*;
     use sim::{MatId, ModuleRef, SpellRef, TombstoneMask};
+    #[test]
+    fn six_maximal_books_and_player_names_fit_all_roster_frames() {
+        // Reserve space even for the longest encodings a room could receive.
+        // This is stricter than the workshop. Each row or rune has a material,
+        // all labels are four-byte scalars, and even the clocks use full varints.
+        let mut book = empty_spellbook();
+        book.name.clear();
+        assert!(!valid_spellbook_wire(&book));
+        book.name = "🪄".repeat(Spellbook::NAME_MAX);
+        book.spell_names.fill("🌊".repeat(Spellbook::NAME_MAX));
+        book.spells[0] = SpellRef(vec![
+            ModuleRef {
+                module: u8::MAX,
+                material: Some(MatId(u8::MAX))
+            };
+            sim::BOOK_WIRE_MAX_MODULES
+        ]);
+        assert!(valid_spellbook_wire(&book));
+        let mut config = sim::MatchConfig::duel();
+        config.mode = MatchMode::Live;
+        config.hp = u16::MAX;
+        config.round_limit = u16::MAX;
+        config.sudden_death.start_round = u16::MAX;
+        config.phase_ticks = sim::PhaseTicks {
+            intro: u32::MAX,
+            action: Some(u32::MAX),
+            retreat: u32::MAX,
+            chaos_min: u32::MAX,
+            chaos_cap: u32::MAX,
+            resolve: u32::MAX,
+        };
+        let level = BlobHash(u128::MAX);
+        let seat = SeatStart {
+            team: TeamId(5),
+            artificers: 1,
+            spellbook: book.clone(),
+            tombstone: TombstoneMask::SOLID,
+            skin: Some(BlobHash(u128::MAX)),
+        };
+        let start = MatchStart {
+            seed: u64::MAX,
+            config: config.clone(),
+            level,
+            seats: vec![seat; usize::from(MAX_SEATS)],
+        };
+        let lobby = crate::LobbyState {
+            room: crate::RoomCode("ABC123".into()),
+            config,
+            level: Some(level),
+            started: true,
+            admin: SeatId(5),
+            llm_think_s: u16::MAX,
+            seats: (0..MAX_SEATS)
+                .map(|i| crate::LobbySeat {
+                    name: "🌎".repeat(16),
+                    team: TeamId(i),
+                    ready: true,
+                    kind: SeatKind::Bot(crate::BotKind::Tactical),
+                    spellbook: Some(book.clone()),
+                    skin: Some(BlobHash(u128::MAX)),
+                    tombstone: TombstoneMask::SOLID,
+                    owner: Some(ConnId(u16::MAX)),
+                    level_ack: LevelAck::Ok,
+                })
+                .collect(),
+        };
+        for (kind, msg) in [
+            (
+                "Welcome",
+                ServerMsg::Welcome {
+                    conn: ConnId(u16::MAX),
+                    seat: Some(SeatId(5)),
+                    token: Some(SeatToken([0; 16])),
+                    lobby: lobby.clone(),
+                    log_from: u32::MAX,
+                },
+            ),
+            ("LobbyState", ServerMsg::LobbyState(lobby)),
+            (
+                "Start",
+                ServerMsg::Log {
+                    seq: u32::MAX,
+                    entry: LogEntry::Start(start.clone()),
+                },
+            ),
+            (
+                "OpenStart",
+                ServerMsg::Log {
+                    seq: u32::MAX,
+                    entry: LogEntry::OpenStart {
+                        epoch: u32::MAX,
+                        start,
+                    },
+                },
+            ),
+        ] {
+            let mut bytes = crate::encode(&msg);
+            eprintln!("{kind} {} bytes", bytes.len());
+            assert!(
+                bytes.len() + 128 <= crate::MAX_ROSTER_MSG as usize,
+                "{kind} has no headroom"
+            );
+            assert_eq!(crate::decode_server(&bytes), Ok(msg));
+            assert_eq!(crate::check_client_size(&bytes), Err(ErrorCode::TooLarge));
+            bytes.resize(crate::MAX_ROSTER_MSG as usize + 1, 0);
+            assert_eq!(crate::decode_server(&bytes), Err(ErrorCode::TooLarge));
+        }
+    }
+
     #[test]
     fn six_large_stencils_fit_start_and_join_batches_reserve_space_for_strokes() {
         let mut book = sim::Tables::minimal().default_spellbook;

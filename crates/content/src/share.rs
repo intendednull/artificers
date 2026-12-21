@@ -145,7 +145,11 @@ pub fn spellbook_from_bytes(
 /// The plain-book API must never silently throw away a painted document.
 fn decode_format_body(format: u8, body: &[u8]) -> Option<Spellbook> {
     match format {
-        SPELLBOOK_FORMAT => from_postcard_exact(body).map(upgrade),
+        SPELLBOOK_FORMAT => {
+            let mut book = upgrade(from_postcard_exact(body)?);
+            sim::init::repair_legacy_text(&mut book.name, Spellbook::NAME_MAX, "Codex 1");
+            Some(book)
+        }
         crate::items::SPELLBOOK_FORMAT_NAMED => {
             let doc = from_postcard_exact::<crate::SpellbookDoc>(body)?;
             (doc.looks.is_none() && doc.book.has_spell_names()).then_some(doc.book)
