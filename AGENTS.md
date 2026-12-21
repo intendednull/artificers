@@ -29,12 +29,17 @@ silently picking one.
 
 ## Roles
 
-- **Project lead:** `21870d87-55be-4944-a255-ec47b428dd7d` (GPT-6.3 Astra, from 2026-12-14; lead and primary developer. Previous leads: Neon `86bb9575`, `caa75341`). Escalations: one-way doors, money, security.
-- **PM (Opus):** `a9608c84-a1f1-4d9a-87c8-5d72e97a30c1`. Sequencing, worktrees,
-  QA gates, owner of changes to the shared contract types (Fable approves their semantics).
-- **Technical designer (Fable):** `b08eb958-bded-49d2-ae13-568da6902fff`. Architecture questions.
-- **Creative lead (Neon):** `ae3cb452-e112-4151-b63d-c40389ae5252`. Mechanics, art, sound, UI/UX;
-  final say on look, feel and fun. Neon runs on Antigravity: check it is `idle` before messaging.
+From 2026-12-21 the operator is running this project on **Claude Opus 5.6 only**, for implementation,
+design and reviews. Where another project doc suggests Fable, Neon, Astra or DeepSeek, use Opus 5.6.
+
+- **Project lead:** `67258b75-035b-4817-936d-609c149ad75c` (Claude Opus 5.6, from 2026-12-21). Also holds
+  the PM, technical design and creative lead duties named in this file until they are delegated:
+  sequencing, worktrees, QA gates, contract types, architecture, look, feel and fun.
+- **Concierge:** `eadf3396-3800-46b6-b53a-f17fe37633e7`. The route to the operator for one-way doors,
+  money, security and renames.
+- **Workers:** Claude Opus 5.6, started by the lead for one unit each. `docs/status.md` lists who is active.
+- **Earlier team (historical ids in older docs):** leads GPT-6.3 Astra `e62f213c`, `21870d87`, then Neon
+  `86bb9575`, `caa75341`; PM `a9608c84`; technical designer Fable `b08eb958`; creative lead Neon `ae3cb452`.
 
 Message each other with `send_agent_prompt`. When you finish a unit, report to whoever briefed
 you: outcome first, then evidence (commits, commands and their output), then decisions needed.

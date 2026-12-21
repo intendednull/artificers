@@ -4,9 +4,27 @@
 
 PM-maintained. Newest state at the top of each section.
 
-## Team transfer · 2026-12-21
+## Now · 2026-12-21 (Opus 5.6 team)
 
-Start with the [lead handoff](handoff/lead-transition.md) for the local SIM 35 candidate, verification still due and the four worker reports.
+The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
+Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
+
+**v0.35.0 (SIM 35, protocol 8).** The last tide of a Live Trial rises over the whole arena, so an
+idle room always ends. Each relay seat has its own allowance of input messages.
+
+**Next, in order:**
+
+1. Refresh the player's held controls every 50 ms, so one lost message no longer stops a walk
+   (client only; built and unit tested, rendered walk and full CI due).
+2. SIM 36: five bugs from the spell library QA pass. Liquid aimed at nearby ground makes nothing; a
+   payload released inside terrain its own spell made is lost; the Fuse Garden starter never lights
+   its powder; Force on plain Liquid charges for no effect; Line with Trail promises the chosen
+   element but lays Fire.
+3. The rendered half of that QA pass.
+4. League rounds with the current library. Round 1 is played. The league scripts are being fixed
+   first, because most losses were falls on the pilot's own turn, so it says little about spell strength.
+5. Workshop redesign. Desktop and mobile prototypes are with the operator.
+6. The gas shortcut on its own with full parity checks, then relay metrics after a privacy review.
 
 ## Spellcraft, SIM 34 and protocol 8 (2026-12-21)
 
