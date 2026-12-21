@@ -41,6 +41,12 @@ use crate::{
     STROKE_MAX_RADIUS, ShotPreview, SimEvent, Spellbook, StampKind, Stroke, Tables,
 };
 
+/// A ray stops on the last clear pixel. Keep the reason it stopped
+/// alongside that pixel so Warp cannot sidestep a blocked destination.
+fn blocks_warp(hit: PreviewHit) -> bool {
+    matches!(hit, PreviewHit::Artificer(_) | PreviewHit::OutOfBounds)
+}
+
 // ------------------------------------------------------------------------ tuning (TUNE(neon))
 
 /// Direct-hit soft cap per cast for standard slots (`0..=4`), split across copies.
@@ -3527,7 +3533,7 @@ impl Sim {
             && let Some(gas) = b.node.gas_emit
         {
             let anchor = spell_profile!(self, plume_ns, self.step_gas_brush(b, left, gas, out));
-            return self.finish_brush_tick(b, left, anchor, out);
+            return self.finish_brush_tick(b, left, anchor, None, out);
         }
         let Some(mat) = b.node.mat.filter(|m| self.tables.mat(*m).is_some()) else {
             return false;
@@ -3608,7 +3614,7 @@ impl Sim {
             }
         }
         let (hx, hy) = point(i32::from(b.head));
-        self.finish_brush_tick(b, left, (hx, hy), out)
+        self.finish_brush_tick(b, left, (hx, hy), None, out)
     }
 
     fn finish_brush_tick(
@@ -3616,11 +3622,12 @@ impl Sim {
         b: &mut Body,
         left: u8,
         (hx, hy): (i32, i32),
+        contact: Option<PreviewHit>,
         out: &mut Vec<SimEvent>,
     ) -> bool {
         self.travel_stream(b);
         if left == 1 {
-            self.arrive_warp(b, (hx, hy), false);
+            self.arrive_warp(b, (hx, hy), contact.is_some_and(blocks_warp));
         }
         self.pulse_segment(b, b.px(), (hx, hy), out);
         b.x = (hx << 8) | 0x80;
@@ -3721,7 +3728,7 @@ impl Sim {
         if left == 1 {
             // Warp lands at the real nozzle tip. A trailing trigger can
             // independently stay in the heart of the cloud.
-            self.arrive_warp(b, end, matches!(hit, Some(PreviewHit::Artificer(_))));
+            self.arrive_warp(b, end, hit.is_some_and(blocks_warp));
             if b.node.lightning {
                 let o = Origin {
                     owner: b.owner,
@@ -4810,10 +4817,7 @@ impl Sim {
             let (_, hit) = self.trace_preview_copy(&o, &node, dir, power, 0, &mut path);
             if let Some(endpoint) = hit {
                 at = endpoint.at;
-                blocked = matches!(
-                    endpoint.hit,
-                    PreviewHit::Artificer(_) | PreviewHit::OutOfBounds
-                );
+                blocked = blocks_warp(endpoint.hit);
             } else if let Some(&end) = path.last() {
                 at = end;
             }

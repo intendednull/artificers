@@ -110,12 +110,16 @@ impl Sim {
         let caster_team = self.caster_team(b.owner);
         let muzzle = b.stage == 0 && node.phase_step == 0;
         let rule = surface(&node);
+        // Only the last attempted step decides the landing. The jet can
+        // resume if a player hit earlier moves clear of the stream.
+        let mut contact = None;
 
         // Sweep even the invisible nozzle gap. Thin cover in front of the
         // caster must block the stream unless Dig actually pierced it.
         for step in progress(k)..progress(k + 1) {
             let next = tip(origin, dir, b.head.saturating_add(1));
             let hit = self.jet_hit(&node, b.owner, next);
+            contact = hit;
             if hit.is_none() {
                 b.head = b.head.saturating_add(1);
             } else if let Some(PreviewHit::Artificer(id)) = hit
@@ -198,6 +202,6 @@ impl Sim {
             }
         }
         let end = tip(origin, dir, b.head);
-        self.finish_brush_tick(b, left, (end.x, end.y), out)
+        self.finish_brush_tick(b, left, (end.x, end.y), contact, out)
     }
 }

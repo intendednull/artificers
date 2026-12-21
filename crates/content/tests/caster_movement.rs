@@ -212,6 +212,97 @@ fn warp_on_each_carrier_uses_the_same_first_arrival_as_the_guide() {
     }
 }
 
+/// Compare the same direction and real launch across static terrain,
+/// including contact with a rival. Flight is free to change if the world
+/// moves during the cast, which the next test covers separately.
+#[test]
+fn warp_guide_matches_the_first_ray_on_flat_ground_walls_and_occupied_landings() {
+    for carrier in [
+        "liquid:Water",
+        "gas",
+        "line",
+        "ball",
+        "ball straight",
+        "ball sticky",
+        "brush:Water",
+    ] {
+        for extra in [
+            "",
+            "phase_step",
+            "range_up range_up",
+            "split",
+            "split split",
+            "size_up size_up",
+        ] {
+            let rail = format!("{carrier} warp {extra}");
+            for (case, aim) in [
+                ("flat", 0),
+                ("wall", 0),
+                ("rival", 0),
+                ("edge", 32768),
+                ("floor", 61440),
+                ("feet", 50176),
+                ("roof", 12288),
+                ("up", 8192),
+                ("shallow up", 1024),
+                ("shallow down", 64512),
+            ] {
+                let mut a = args(&rail, MatchMode::Live);
+                if case == "wall" {
+                    wall(&mut a, 110);
+                } else if case == "rival" {
+                    a.level.spawns[1].0 = 100;
+                }
+                let mut s = Sim::new(tables(), &a).unwrap();
+                let guide = s.warp_guide(ME, 0, aim, 100, None).unwrap();
+                if case == "rival" && carrier == "liquid:Water" && !extra.contains("split") {
+                    assert!(guide.centre.is_none(), "{rail} {guide:?}");
+                }
+                cast(&mut s, TickInput { aim, ..start() });
+                for tick in 1..=120 {
+                    if let Some((_, actual, _)) = s.recent_warps().next() {
+                        assert_eq!(guide, actual, "{rail} {case} at {tick}");
+                        break;
+                    }
+                    assert!(tick < 120, "missing Warp for {rail} {case}");
+                    if tick == 5 {
+                        s = resume(&mut s);
+                    }
+                    step(&mut s, TickInput::default());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_player_can_move_clear_of_a_warp_jet_before_it_finishes() {
+    let mut a = args("liquid:Water warp", MatchMode::Live);
+    a.level.spawns[1].0 = 85;
+    let mut s = Sim::new(tables(), &a).unwrap();
+    let blocked = s.warp_guide(ME, 0, 0, 100, None).unwrap();
+    assert!(blocked.centre.is_none());
+    let hp = s.artificers()[1].hp;
+    cast(&mut s, start());
+    for tick in 1..60 {
+        let mut opponent = TickInput::default();
+        if tick >= 22 {
+            assert!(
+                s.artificers()[1].hp < hp,
+                "the jet must hit before the rival moves"
+            );
+            opponent.buttons = buttons::HOVER;
+        }
+        s.tick_multi(&[TickInput::default(), opponent], &mut Vec::new());
+        if let Some((_, actual, _)) = s.recent_warps().next() {
+            assert!(actual.target.x > blocked.target.x);
+            assert_eq!(actual.centre, Some(pos(&s)));
+            return;
+        }
+    }
+    panic!("jet never resolved");
+}
+
 #[test]
 fn occupied_off_map_and_unsupported_warps_fail_in_preview_and_in_play() {
     for reason in ["occupied", "edge", "air", "hazard"] {
