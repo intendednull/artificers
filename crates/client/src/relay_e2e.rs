@@ -602,8 +602,24 @@ fn reloaded_guest_rejoins_mid_match_from_stored_token_and_converges() {
     let guest = thread::spawn(move || {
         let (mut c, _) = client(&guest_conns);
         open_rx.recv_timeout(Duration::from_secs(20)).unwrap();
+        click(&mut c, "station.hub.crafting");
+        click(&mut c, "tab.craft.custom.1");
+        typ(&mut c, "input.craft.book_name", "Kelpsong");
+        typ(&mut c, "input.craft.spell_name", "Highwater");
+        click(&mut c, "btn.craft.save_back");
         join_room(&mut c, "Hecate");
         wait_for_default_map(&mut c, 1);
+        c.act(UiAction::Select {
+            id: QaId::parse("select.lobby.spellbook.1").unwrap(),
+            option: "Custom 2: Kelpsong".into(),
+        });
+        until(&mut c, 10, "guest's spell title shared", |c| {
+            c.shell
+                .model
+                .room()
+                .and_then(|r| r.lobby.seats.get(1)?.spellbook.as_ref())
+                .is_some_and(|b| b.spell_names[0] == "Highwater")
+        });
         let saved_token = crate::play::current_seat_token().expect("relay seat token granted");
         joined_tx.send(()).unwrap();
         click(&mut c, "btn.lobby.toggle_ready");
@@ -630,6 +646,18 @@ fn reloaded_guest_rejoins_mid_match_from_stored_token_and_converges() {
         until(&mut reloaded, 20, "reloaded match screen", |c| {
             screen(c) == "screen.match_hud" && state()["running"] == true
         });
+        assert_eq!(
+            reloaded.shell.model.hud_book_ref().spell_names[0],
+            "Highwater"
+        );
+        assert_eq!(
+            reloaded.shell.snapshot().nodes[&QaId::parse("btn.hud.spell.0").unwrap()]
+                .tooltip
+                .as_ref()
+                .unwrap()
+                .title,
+            "Highwater"
+        );
         planned = None;
         until(&mut reloaded, 240, "reloaded guest result", |c| {
             play_turns(c, &mut planned);

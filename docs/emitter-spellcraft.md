@@ -22,7 +22,7 @@ Build the library from the ground up as good-quality building blocks that make s
 * Behavior choices carry no hidden damage, volume or cap changes. Potency comes from base stats and enhancements only.
 * The workshop, presets, starter books, the league runner and bots all use one library. A rune outside it does not compile in a new book. The redesign need not keep old recipes working: convert old substance and stat runes on import where they map cleanly, and drop the rest.
 
-### SIM 33 roster
+### SIM 34 roster
 
 The workshop groups 41 choices into 36 cards. There are five emitters, 18 modifiers, seven triggers and six enhancements. A material binding stays on its card. The simulator’s `workshop_rune` list defines current choices for the palette, the compiler used by [starter books](../content/workshop.json) and the automated draft checker. Archived module rows remain in the data for import and legacy replay fixtures. Changing a choice shows its effect on the total price, including any change to triggered payload cost.
 
@@ -172,6 +172,14 @@ Layer visual contributions from every component. Start with a recognizable emitt
 Treat all prices, percentages and falloffs as tuning hypotheses. Show remaining book points, per-spell cost and cooldown during editing. Keep invalid drafts editable, with a clear reason before save. Show where each emission begins and ends on the rail, and mark each trigger as the joint between two emissions.
 
 Have agents independently spend the same budget, fight across maps, sizes, seeds and seat orders, inspect results and revise builds. Record recipes, outcomes, match length, terrain loss, stalls and replay seeds. Reward absurd chain reactions and occasional one-turn knockouts. Investigate repeatable map wipes that consistently deny opponents a chance to play. Keep the behavior and art intact. Tune potency only through base stats and enhancement gains: Range, Size, Duration, Force, Power and cooldown. Defer balance judgments until the broader spell library is playable, and keep regular QA running while it grows. Check the results in rendered desktop and mobile playtests too.
+
+### Workshop clarity (2026-12-21)
+
+The Workshop names a spell from its active ingredients. **Acid Ball › Gas** signals a triggered release. **Line + Ball** launches both together. A starter keeps its authored title. Edit a shortcut’s title to override it, or clear the text to restore automatic naming. Each title can use up to 20 characters. A shared spell or book includes custom titles. Importing a book with a name already in use adds a number such as (2) to the book alone.
+
+An amber dot on a tab means an ingredient is Idle and free. A red dot marks an invalid draft. Inspect the tab for the reason. The tab, dock and cast preview use the same price, turn wait, live seconds, peak hit and blast damage per ray, and main reach or radius. Peaks can come from different stages. A follow-up still has to trigger. A wave radius includes the shockwave beyond the crater.
+
+Selecting an unavailable shortcut disarms the previous spell. Q arms Swift for an aimed free action. A close hazard or a lob about to clip a low ceiling marks the predicted contact with **may hit you**. This warning never blocks a cast. It uses the opening rays and current terrain. Later releases, spills and chain reactions can still catch you.
 
 ## Acceptance checks
 

@@ -3,13 +3,16 @@
 Living document (AGENTS rule 13). Each QA cycle widens it: move rows from **uncovered** to
 **covered**, and record which playtest findings became permanent automated regression tests.
 The PM and QA contributors update this table as they add coverage. The Lab runs
-with SIM_VERSION 33 and PROTO_VERSION 7, 36 workshop cards and 5 starter spellbooks (Geoclast, Ignis,
+with SIM_VERSION 34 and PROTO_VERSION 8, 36 workshop cards and 5 starter spellbooks (Geoclast, Ignis,
 Vial, Volta, Zephyr).
 
 ## 1. Automated suites (run in `scripts/ci.sh` or the walker)
 
 | Area | Covered by | Notes |
 | :--- | :--- | :--- |
+| Spell titles, import collisions and tab indicators | `--runes names`, `spell_status_distinguishes_idle_and_invalid_and_follows_the_recipe`, `imported_names_reserve_space_for_suffixes_and_preserve_all_spell_titles` | Check automatic names after a stage edit, override and clear, authored starters, Idle and invalid explanations. |
+| Replay and room labels | `six_maximal_books_and_player_names_fit_all_roster_frames`, `an_older_title_never_costs_the_player_a_book_or_its_pixels`, `a_repaired_legacy_title_stays_editable_in_its_original_slot`, `unnamed_bundle_and_separate_join_keep_their_recipes_and_repair_old_titles`, `real_snapshot_guest_rejects_an_unapproved_same_size_map_and_rejoins_after_disconnect`, `reloaded_guest_rejoins_mid_match_from_stored_token_and_converges` | Try both old profile layouts with damaged titles, current room and share validation, a dynamic seat in an older replay, six full books, late join and a reload with a fresh client. |
+| Aiming and comparison | `dock_cast_and_editor_quote_the_same_per_ray_numbers_and_both_clocks`, `rejected_hotkeys_and_dock_clicks_disarm_until_a_ready_choice`, `cooldown_shortcut_drops_touch_paint_before_release_then_swift_needs_a_new_pull`, `aim_warnings`, `aim_warning_marks_the_actual_impact_and_clears_with_aim` | Cover a weak lob, roof, adjacent wall, Split, actual blast damage on both sides of the shockwave boundary, Brush and a rejected choice while charging. |
 | Rune gestures (#1273aeca) | `--runes gestures`, `pair_deadline_is_inclusive_consumed_once_and_never_shared_with_another_pointer`, `mobile_long_press_does_not_prime_a_pair_and_only_two_quick_taps_add_a_rune` | Mouse and touch inspect first, pair within 450 ms, drag once. Include a tap whose down and up events reach the same frame. Desktop also checks adding and removing with the keyboard. `five_runes_fit_beside_the_append_target_before_and_after_paging` checks that five occupied tiles and a drop target fit on either side of a longer edit. |
 | Lab interaction (#30977b1c, #0eff4e29, #412f22c8) | `--hub` on both layouts, `title_shortcuts_yield_to_remapped_movement_keys` | Check the actual rendered facing on ascent and travel, the nearest prompt above its station and the alternate hint when E is used for movement. |
 | Field reach (#d7c79f65) | `persistent_triggers`, `real_disc_union_keeps_holes_and_detached_spills_with_no_interior_seams`, `either_direction_has_marks_at_full_reach_even_in_reduced_flash`, `gas_boundaries_follow_whole_cells_and_the_damage_threshold_on_a_nonstandard_map` | Both well directions, arming, active watch points, stroke thickness, vapor, spill and contact damage. Recheck over dark and bright terrain. |

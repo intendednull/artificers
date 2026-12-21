@@ -1536,7 +1536,9 @@ mod tests {
         let mut level = content::LevelData::from_blob(&other.level_blob).unwrap();
         level.meta.title = "Other arena".into();
         other.level_blob = level.to_blob().unwrap();
-        room.add(60, config());
+        let mut named_host = config();
+        named_host.loadout.book.spell_names[6] = "Hightide".into();
+        room.add(60, named_host);
         room.run(60);
         room.add(60, other.clone());
         room.run(60);
@@ -1566,7 +1568,9 @@ mod tests {
             assert_eq!(room.traces[i].borrow().enters, 0);
         }
 
-        room.add(30, config());
+        let mut named_guest = config();
+        named_guest.loadout.book.spell_names[0] = "Ripple".into();
+        room.add(30, named_guest);
         room.run(840);
         let guest = &mut room.peers[3];
         let tick = guest
@@ -1580,6 +1584,10 @@ mod tests {
         assert!(guest.take_repaint());
         assert_eq!(guest.local_seat(), Some(SeatId(1)));
         assert_eq!(guest.sim().unwrap().artificers().len(), 3);
+        // Snapshot bytes contain physics only. The roster restores titles
+        // even for a host whose OpenStart predates the log window.
+        assert_eq!(guest.books()[0].spell_names[6], "Hightide");
+        assert_eq!(guest.books()[1].spell_names[0], "Ripple");
         room.assert_agree(&[0, 3], tick + 120);
         room.traces[3].borrow_mut().interrupt = true;
         room.run(480);
@@ -1588,6 +1596,10 @@ mod tests {
         assert_eq!(guest.local_seat(), Some(SeatId(1)));
         assert!(guest.events.contains(&HubEvent::Reconnected));
         assert_eq!(guest.epoch(), 1);
+        for p in [0, 3] {
+            assert_eq!(room.peers[p].books()[0].spell_names[6], "Hightide");
+            assert_eq!(room.peers[p].books()[1].spell_names[0], "Ripple");
+        }
         room.assert_agree(&[0, 3], tick + 360);
     }
 

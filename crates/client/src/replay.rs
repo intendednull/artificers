@@ -564,10 +564,16 @@ pub struct RecordedStart {
 }
 
 fn sanitize_text(s: &str, max_chars: usize) -> String {
-    s.chars()
-        .filter(|c| !c.is_control())
+    let text: String = s
+        .chars()
+        .filter(|&c| sim::init::display_char_ok(c))
         .take(max_chars)
-        .collect()
+        .collect();
+    if sim::init::display_text_ok(&text, max_chars) {
+        text
+    } else {
+        String::new()
+    }
 }
 
 /// Builds a canonical [`ReplayFile`] from a completed match's logged `MatchStart`, blobs,

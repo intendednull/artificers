@@ -1997,7 +1997,7 @@ mod tests {
                 ] {
                     assert!(chips.contains(&s), "{spec}: {chips:?} missing {s}");
                 }
-                let old = m.screen.clone();
+                let old = m.screen;
                 m.screen = Screen::Match { sandbox: true };
                 for live in [false, true] {
                     m.hud.facts.live = live.then(|| crate::HudLive {

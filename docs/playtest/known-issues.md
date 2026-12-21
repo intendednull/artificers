@@ -4,7 +4,7 @@ Living document (AGENTS rule 13). QA briefings point playtesters here so known i
 re-reported, and so recently fixed items are re-verified by a *different* seat or archetype than the
 one that found them. (The "firewalled naive first-timer" archetype is deliberately **not** given this
 file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units update it.
-QA5 baseline from 2026-12-12. Refreshed 2026-12-21 (`SIM_VERSION = 33`, `PROTO_VERSION = 7`, 36 workshop cards, 5 starter books incl. `Zephyr`).
+QA5 baseline from 2026-12-12. Refreshed 2026-12-21 (`SIM_VERSION = 34`, `PROTO_VERSION = 8`, 36 workshop cards, 5 starter books incl. `Zephyr`).
 
 [Measurement owners](coverage-map.md#measurement-owners) lists the automated evidence for closing
 an issue. Recheck with another scripted seat or agent. File a missing reproduction against
@@ -238,11 +238,22 @@ as a result. No balance or naming changes follow automatically from this list.
 | Client lead | Exercise first-visit hints, joining, movement and aim, Pass spacing, practice paint, the Anvil toolbar and results controls at 844×390 and 800×360. Include the short roster and full cast log. | #0d232420 #8331e9ba #6c3a9a91 #31e70821 #99842496 #a8130908 #712d7ee3 #10afe607 |
 | Client lead | Run a host and two followers through replacement rooms, rematch, rejoin after start, sit-out, stale presence and map sync. Check the room, host, book and Ready state after each transition. | #0d232420 #8331e9ba #12730e9c #60e8054f #e072931f #39cf95b4 #f4a4ed25 #97c1152e #a0587cf9 #dbc98acc #3a668c56 #a82ded9b #8ad63eac #219e102e #ce147c9b #e59e462f #6f051c93 #ec407c94 #712d7ee3 #0582c60b #e63bc54f #3fded7dc #10afe607 |
 | Live Trial builder and client lead | Compare a relay host reload during a duel with a guest reload. Check duplicate-tab detection, absence, catch-up and forfeit notices. Passing guest tests leave the host case open. | #dbc98acc #a82ded9b #fbef5a06 #8ad63eac |
-| Spellcraft advisor | Review custom spell labels, Idle shortcut hints, import names, overhead or self-hit warnings, instant Swift actions and the armed slot after a refused selection. Compare preview and dock for two near-identical builds. Naming changes need operator approval. | #0d232420 #c607a610 #31e70821 #e072931f #f4a4ed25 #219e102e #0e41558e #458f602e #33130582 #ec407c94 #21dbb3e7 #ba34354a #3fded7dc |
 | Client lead | Script invalid and successful map saves and reloads, wardrobe swatches and tools, editing during a party, and a lobby map change. Check feedback, validation bounds, selected documents, presence and epitaph visibility. | #c607a610 #39cf95b4 #219e102e #0e41558e #d04a5cc7 #ce147c9b #e59e462f |
 | Client lead | Exercise replay speed, highlights and exit, history, health, Swift details, copying a build and scorecard wording. Check retained books and a forfeit ending. | #dbc98acc #a82ded9b #8ad63eac #219e102e #0e41558e |
 | Project lead | Compare duel capacity, party entry, difficulty, default selection, team setup, turn order, elevations and opening tips across two, four and six players. Changes to match rules require a design decision. | #12730e9c #60e8054f #31e70821 #964e3164 #e072931f #39cf95b4 #99842496 #a0587cf9 #fbef5a06 #dbc98acc #3a668c56 #a82ded9b #219e102e #6f051c93 #ec407c94 #21dbb3e7 #ba34354a #10afe607 |
 | Project lead | Record hazard ticks while aiming and at respawn, different retreat and turn timers, gravity cues, timeouts and the first lava tick on seeded maps. Pacing suggestions conflict. Keep the current timing until review. | #0d232420 #8331e9ba #60e8054f #c607a610 #6c3a9a91 #99842496 #97c1152e #a0587cf9 #fbef5a06 #dbc98acc #3a668c56 #a82ded9b #d04a5cc7 #6f051c93 #ec407c94 #21dbb3e7 #ba34354a #0582c60b #e63bc54f #3fded7dc #8ad63eac #964e3164 |
+
+### Workshop review, SIM 34
+
+The Workshop items from #0d232420 #c607a610 #31e70821 #e072931f #f4a4ed25 #219e102e #0e41558e #458f602e #33130582 #ec407c94 #21dbb3e7 #ba34354a and #3fded7dc have regression coverage in [the coverage map](coverage-map.md). The separate questions about hazard timing, team setup and spawn order remain in the table above. The world continues to run during actions.
+
+Two independent reads of the display text and file handling found two release risks. The advisor rechecked and cleared both in `0676301c`.
+
+* **R1.** A previously permitted invisible name could hide a stored spellbook. The old readers now repair the title, keep the pixels and recipe, and flag the rewrite once. The game keeps a repaired book in its active slot.
+* **R2.** Maximum roster tests cover six books, each with 148 material-bearing entries, seven full labels, full names and the largest configuration encodings. Welcome takes 7,408 bytes, LobbyState 7,381, Start 6,946 and OpenStart 6,951. The limit stays at 8,192 bytes with at least 128 bytes of test margin. Ordinary input frames stay at 4,096.
+* **S1, S2 and S5.** Shared validation rejects invisible-only names, direction overrides and empty wire book names. Visible joined characters remain usable in spell names. Party handles have extra restrictions.
+* **S3.** The old replay reader handles both kinds of seat join under the allocation budget. The turn viewer explains that it cannot play a recording with live bundles.
+* **S4.** A late snapshot join and a new client reconnecting with a saved seat both recover titles through room metadata. The title bytes stay outside the simulation hash.
 
 ## §3 Accepted by design (do not report)
 
