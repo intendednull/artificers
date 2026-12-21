@@ -35,7 +35,7 @@ fn level(slab: Option<usize>) -> Level {
         for x in 0..W {
             let floor = usize::from(FLOOR_Y) + usize::from((96..=138).contains(&x));
             let in_slab = slab.is_some_and(|left| (left..=left + 10).contains(&x) && y >= 72);
-            cells[y * W + x] = if x < 3 || x >= W - 3 || y < 3 || y >= H - 3 {
+            cells[y * W + x] = if !(3..W - 3).contains(&x) || !(3..H - 3).contains(&y) {
                 bedrock
             } else if y >= floor || in_slab {
                 stone
