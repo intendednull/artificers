@@ -631,6 +631,10 @@ mod tests {
         };
         gas.steam[1] = 199;
         assert!(draw(&gas).is_empty());
+        // Detectable, yet too thin to see: no outline around clear air.
+        gas.steam[1] = 380;
+        assert!(gas.cloud_contact(1).0);
+        assert!(draw(&gas).is_empty());
         gas.steam[1] = 1099;
         let faint = draw(&gas);
         assert_eq!(faint.len(), 4);
