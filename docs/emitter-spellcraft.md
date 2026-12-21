@@ -75,7 +75,7 @@ A link carries a recipe without an aim. If it matches a lesson, the preview star
 
 * **Fault Seeds** uses Line → Pulse → Ball → When Near → Line + Shatter. A line of planted traps turns the floor into rubble when someone approaches.
 * **Thunderhead** uses a Weightless Ball → Pulse → Lobbed Ball + Electricity. The rising carrier releases arcing projectiles below it.
-* **Fuse Garden** uses Line + Transmute (Gunpowder) → Fuse (Short) → Gas + Element (Fire). Aim through rock to lay a powder fuse and ignite it. Open air provides no material to convert.
+* **Fuse Garden** uses Line + Transmute (Gunpowder) + Trail → Fuse (Short) → Gas + Element (Fire). Aim through rock to lay a powder fuse. Trail lights it, and a burst of flame follows at the far end. Open air provides no material to convert.
 
 ### Choosing the release
 

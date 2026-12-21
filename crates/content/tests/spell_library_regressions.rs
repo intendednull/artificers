@@ -70,6 +70,13 @@ fn open(degrees: i32, power: u8, dummy: u16) -> Row {
     }
 }
 
+fn wall(degrees: i32, power: u8, dummy: u16) -> Row {
+    Row {
+        slab: Some(44),
+        ..open(degrees, power, dummy)
+    }
+}
+
 #[derive(PartialEq, Eq, Debug)]
 struct World {
     cells: Vec<MatId>,
@@ -308,4 +315,30 @@ fn a_payload_does_not_leak_through_existing_cover() {
     let w = cast(&row, "ball on_impact liquid:Water");
     assert!(w.within("Water", 0..60) > 0);
     assert_eq!(w.within("Water", 60..W), 0);
+}
+
+/// B3. Fuse Garden laid its powder and never lit it. The recipe comes from the
+/// shipped starter, so these aims keep guarding it if the starter changes.
+#[test]
+fn fuse_garden_lights_its_own_powder() {
+    let books: serde_json::Value =
+        serde_json::from_str(include_str!("../../../content/workshop.json")).unwrap();
+    let recipe = books
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|b| b["spells"].as_array().unwrap())
+        .find(|s| s[0] == "Fuse Garden")
+        .and_then(|s| s[1].as_str())
+        .unwrap();
+    assert!(recipe.contains("transmute:Gunpowder"), "{recipe}");
+    for (stage, row) in [
+        ("slab, level", wall(0, 92, 118)),
+        ("slab, -5", wall(-5, 92, 118)),
+        ("floor, -30", open(-30, 92, 118)),
+    ] {
+        let w = cast(&row, recipe);
+        assert!(w.blasts >= 1, "{stage}: no blast");
+        assert!(w.count("Gunpowder") < 10, "{stage}: powder left over");
+    }
 }

@@ -52,7 +52,7 @@ These are the current results for [the five starter books](../content/workshop.j
 | Vial | Solvent | 7 | 7 | 0 | 7.5s | 2 |
 | Vial | Geyser | 12 | 12 | 0 | 20s | 4 |
 | Vial | Cavern Mist | 17 | 17 | 0 | 30.5s | 6 |
-| Vial | Fuse Garden | 18 | 18 | 0 | 31s | 6 |
+| Vial | Fuse Garden | 20 | 20 | 0 | 32s | 6 |
 | Geoclast | Stone Brush | 3 | 3 | 0 | 1.2s | 0 |
 | Geoclast | Ice Rampart | 9 | 9 | 0 | 12.5s | 3 |
 | Geoclast | Drill Bit | 5 | 5 | 0 | 2.5s | 1 |

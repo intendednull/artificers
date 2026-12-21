@@ -32,7 +32,7 @@
       ["Solvent", "gas dig range_up"],
       ["Geyser", "ball on_impact liquid:Acid"],
       ["Cavern Mist", "ball dig on_impact gas element:ArcaneFlux"],
-      ["Fuse Garden", "line transmute:Gunpowder short_fuse gas element:Fire"]
+      ["Fuse Garden", "line transmute:Gunpowder trail short_fuse gas element:Fire"]
     ]
   },
   {
