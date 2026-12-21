@@ -542,6 +542,23 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_lava_spell_explains_its_longer_wait_and_frees_cooldown_levels() {
+        let mut m = super::super::tests::workshop();
+        for key in ["ball", "volcano", "cooldown_up"] {
+            tap(&mut m, key);
+        }
+        let snapshot = m.view();
+        let stats = &snapshot.nodes[&ids::READOUT_CRAFT_SPELL_STATS.id()].value;
+        assert_eq!(stats.as_deref(), Some("6 turns · 30s live"));
+        let summary = |i| {
+            let node = &snapshot.nodes[&ids::SLOT_CRAFT_RUNE.at(i).unwrap()];
+            node.tooltip.as_ref().unwrap().summary.clone()
+        };
+        assert!(summary(1).contains("at least 30s"), "{}", summary(1));
+        assert!(summary(2).contains("free"), "{}", summary(2));
+    }
+
     /// QA B5: with no Element, Trail on a Line lays Fire and must say so.
     #[test]
     fn trail_on_a_line_says_it_lays_fire() {

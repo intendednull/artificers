@@ -422,6 +422,9 @@ impl Context<'_> {
             }
         }
         Some(self.conflict(owner, key, Some(i)).unwrap_or(match key {
+            "cooldown_up" if self.places_lava() => {
+                "Lava spells wait at least 30s. This level cannot shorten that, so it is free."
+            }
             "cooldown_up" => {
                 "Free at the 1.2s minimum. This level can cost points again if the wait grows."
             }
@@ -722,7 +725,15 @@ impl Context<'_> {
                 ));
             }
         }
+        if index.is_some_and(|i| sim::places_lava(self.t, self.rail[i])) {
+            tip.summary.push_str(" Lava spells wait at least 30s.");
+        }
         true
+    }
+
+    fn places_lava(&self) -> bool {
+        let mut runes = self.rail.iter().zip(&self.active);
+        runes.any(|(r, on)| *on && sim::places_lava(self.t, *r))
     }
 
     /// Keep the emitter first and count repeated effects only once.
@@ -834,7 +845,7 @@ impl Context<'_> {
                 {
                     continue;
                 }
-                let before = sim::spell_cooldown(sim::spell_weight(self.t, self.rail));
+                let before = sim::cooldown_turns(sim::spell_base_cooldown_ticks(self.t, self.rail));
                 let after = sim::spell_cooldown_turns(self.t, self.rail);
                 name = format!(
                     "Cooldown {}",
