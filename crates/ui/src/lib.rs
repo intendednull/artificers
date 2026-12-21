@@ -573,6 +573,9 @@ pub struct HudLive {
     pub recovery_ticks: u16,
     /// Ticks until Sudden Death begins; `None` once it has, or when the match has none.
     pub sudden_death_in: Option<u32>,
+    /// Final play after the last row of the rising tide.
+    #[serde(default)]
+    pub final_ticks: Option<u32>,
     /// Sudden Death has begun.
     pub sudden_death: bool,
     /// Ticks until the local Artificer is placed by the fallback, while it is down. Its seat may

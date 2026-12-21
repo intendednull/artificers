@@ -450,6 +450,7 @@ impl UiModel {
                 Some(t) if t > sim::RESPAWN_PICK_TICKS => "Knocked out".into(),
                 Some(t) => format!("Choose respawn · {}s", t.div_ceil(60)),
                 None if l.lives == 0 => "Eliminated · Watching".into(),
+                None if l.final_ticks.is_some() => "Lives, then HP".into(),
                 None if !mine => "Watching".into(),
                 None if l.shield_ticks > 0 => "Shielded".into(),
                 None => "Live Trial".into(),
@@ -956,6 +957,12 @@ impl UiModel {
             // Live Trial: the clock that matters is Sudden Death (hidden while syncing).
             match l.sudden_death_in {
                 _ if l.syncing => "—".to_owned(),
+                _ if l.final_ticks.is_some() => format!(
+                    "{}s",
+                    l.final_ticks
+                        .unwrap_or_default()
+                        .div_ceil(sim::TICKS_PER_SECOND)
+                ),
                 _ if l.sudden_death => "SD".to_owned(),
                 Some(t) => {
                     let s = t.div_ceil(sim::TICKS_PER_SECOND);
@@ -1983,6 +1990,39 @@ mod tests {
             s.nodes[&ids::HUD_NET_TRANSPORT.id()].value.as_deref(),
             Some("Relay 52ms · input 85ms · stutters 0/10s")
         );
+    }
+
+    #[test]
+    fn full_tide_clock_counts_down_without_obscuring_a_respawn_or_sync() {
+        for layout in [crate::LayoutMode::Desktop, crate::LayoutMode::CompactTouch] {
+            let mut m = local_action_model();
+            m.set_layout(layout);
+            for (ticks, down, syncing, banner, clock) in [
+                (720, None, false, "Lives, then HP", "12s"),
+                (61, None, false, "Lives, then HP", "2s"),
+                (1, None, false, "Lives, then HP", "1s"),
+                (200, Some(150), false, "Choose respawn · 3s", "4s"),
+                (200, None, true, "Syncing…", "—"),
+            ] {
+                m.hud.facts.live = Some(crate::HudLive {
+                    lives: 1,
+                    final_ticks: Some(ticks),
+                    sudden_death: true,
+                    down_ticks: down,
+                    syncing,
+                    ..Default::default()
+                });
+                let s = m.view();
+                assert_eq!(
+                    s.nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref(),
+                    Some(banner)
+                );
+                assert_eq!(
+                    s.nodes[&ids::HUD_TIMER_TURN.id()].value.as_deref(),
+                    Some(clock)
+                );
+            }
+        }
     }
 
     fn local_action_model() -> UiModel {

@@ -476,6 +476,37 @@ impl Sim {
         })
     }
 
+    /// The last tide can run out of rows on an arena with an open drain.
+    /// Score whole teams, including down players' remaining lives. Only
+    /// standing health can break a tie. A seat that left has no vote.
+    fn live_tiebreak(&self, teams: &[u8]) -> Outcome {
+        let mut best = None;
+        let mut result = Outcome::Draw;
+        for &team in teams {
+            let mut score = (0u32, 0u32);
+            for w in self
+                .state
+                .artificers
+                .iter()
+                .filter(|w| w.team == team && self.in_play(w))
+            {
+                if let Some(life) = self.live_life(crate::ArtificerId(w.id)) {
+                    score.0 += u32::from(life.lives);
+                }
+                if w.standing() {
+                    score.1 += u32::from(w.hp);
+                }
+            }
+            if best.is_none_or(|prior| score > prior) {
+                best = Some(score);
+                result = Outcome::Win(TeamId(team));
+            } else if best == Some(score) {
+                result = Outcome::Draw;
+            }
+        }
+        result
+    }
+
     pub(super) fn win_check(&mut self, out: &mut Vec<SimEvent>) -> bool {
         let mut teams: Vec<u8> = self
             .state
@@ -489,6 +520,9 @@ impl Sim {
         let outcome = match teams.as_slice() {
             [] => Some(Outcome::Draw),
             [team] if self.state.turn.teams_at_start > 1 => Some(Outcome::Win(TeamId(*team))),
+            _ if self.live_final_ticks().is_some_and(|left| left <= 1) => {
+                Some(self.live_tiebreak(&teams))
+            }
             _ => None,
         };
         if let Some(o) = outcome {
@@ -914,6 +948,40 @@ mod tests {
     use crate::{
         Act, MatchInit, Needs, Outcome, SeatId, Sim, SimEvent, Tables, TeamId, TickInput, TurnPhase,
     };
+
+    #[test]
+    fn live_tiebreak_scores_team_lives_before_health_including_down_seats() {
+        let tables = Arc::new(Tables::minimal());
+        let mut init = MatchInit::duel(7, &tables);
+        init.config.mode = crate::MatchMode::Live;
+        let mut game = Sim::new(tables, &init).unwrap();
+        let ids = [0, 1];
+        let a = usize::from(game.state.artificers[0].id);
+        let b = usize::from(game.state.artificers[1].id);
+        assert_eq!(game.live_tiebreak(&ids), Outcome::Draw);
+        game.state.artificers[0].hp = 1;
+        assert_eq!(game.live_tiebreak(&ids), Outcome::Win(TeamId(1)));
+        game.state.live.as_mut().unwrap().actors[b].lives = 1;
+        assert_eq!(game.live_tiebreak(&ids), Outcome::Win(TeamId(0)));
+        game.state.artificers[0].hp = 0;
+        game.state.artificers[0].alive = false;
+        game.state.live.as_mut().unwrap().actors[a].down = 120;
+        assert_eq!(game.live_tiebreak(&ids), Outcome::Win(TeamId(0)));
+        game.state.live.as_mut().unwrap().actors[a].lives = 1;
+        assert_eq!(game.live_tiebreak(&ids), Outcome::Win(TeamId(1)));
+        // A teammate counts toward the team's total. Leaving cancels the
+        // down player's claim even if the old actor row is still present.
+        let mut teammate = game.state.artificers[1];
+        teammate.team = 0;
+        teammate.id = 2;
+        teammate.seat = 2;
+        teammate.hp = 10;
+        game.state.artificers.push(teammate);
+        game.state.live.as_mut().unwrap().actors[2].lives = 1;
+        assert_eq!(game.live_tiebreak(&ids), Outcome::Win(TeamId(0)));
+        game.state.turn.removed = 1;
+        assert_eq!(game.live_tiebreak(&ids), Outcome::Win(TeamId(1)));
+    }
 
     #[test]
     fn forfeit_during_retreat_ends_match_immediately() {
