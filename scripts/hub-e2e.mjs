@@ -2,6 +2,7 @@
 // The walk starts on the real guest's first page load. Use CDP for all actions.
 // Bridge queries only read the rendered UI, coverage and live simulation.
 import { strict as assert } from 'node:assert';
+import { approachAnvil } from './walk-input.mjs';
 
 // The walker serves the static distribution from an ephemeral origin. Count attempts,
 // including failed requests, from before navigation through the return from Practice.
@@ -297,7 +298,7 @@ export async function runHubWalk({
       await keyEvent('keyUp', 'KeyA');
     }
     await until(view, v => ready(v) && v.hub.player_pos[1] >= spawnY - 1, 'landing');
-    const atAnvil = await hold('KeyA', h => h.nearest_station === 'crafting', 'walking to the Anvil');
+    const atAnvil = await approachAnvil((await synced()).hub, hold);
     assert(atAnvil.moved_from_spawn && atAnvil.player_pos[0] < spawnX - 8, 'A did not move left');
     assert.equal(atAnvil.nearest_station, 'crafting');
     await checkPrompt('crafting');

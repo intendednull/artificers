@@ -32,3 +32,19 @@ export function checkPassCasts(before, after) {
   if (casts && after.recent_casts.slice(-casts).some(c => c.artificer === before.active_wizard))
     throw Error('Pass released a spell for the player');
 }
+
+// The faster Lab walk can cross a station between observing contact and
+// releasing the key. Always use the position *after* release. A leftward
+// jump can also land at the Anvil or carry the walker straight past it.
+export async function approachAnvil(hub, hold) {
+  const x = 140; // Lab station centre, in world pixels
+  for (let i = 0; i < 4 && hub.nearest_station !== 'crafting'; i++) {
+    const right = hub.player_pos[0] < x;
+    hub = await hold(right ? 'KeyD' : 'KeyA', h =>
+      h.nearest_station === 'crafting' || (right ? h.player_pos[0] >= x : h.player_pos[0] <= x),
+    'walking to the Anvil');
+  }
+  if (hub.nearest_station !== 'crafting')
+    throw Error('Could not stop at the Anvil, last position ' + hub.player_pos);
+  return hub;
+}

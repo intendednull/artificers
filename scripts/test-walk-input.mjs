@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { checkSharedArena, selectSharedArena } from './arena-e2e.mjs';
 import { peerResult } from './p2p-e2e.mjs';
-import { checkPassCasts, readyAndStart, tapTouch } from './walk-input.mjs';
+import { approachAnvil, checkPassCasts, readyAndStart, tapTouch } from './walk-input.mjs';
 
 test('a tap queues release before a slow input acknowledgement or frame sync', async () => {
   const point = { id: 23, x: 100, y: 40 };
@@ -122,4 +122,28 @@ test('network summaries use the trail of the active play style',()=>{
   const result={live:true,live_hashes:91,live_hash:'10920:ab',hashes:0,hash:null};
   assert.equal(peerResult(result),'91 live checkpoints, last 10920:ab');
   assert.equal(peerResult({live:false,hashes:8,hash:'ab'}),'8 turns, hash ab');
+});
+
+test('a jump can land at the Anvil and a late release can walk past it', async () => {
+  const at = (x, nearest_station = null) => ({player_pos: [x, 235], nearest_station});
+  const arrived = at(151, 'crafting');
+  assert.equal(await approachAnvil(arrived, () => assert.fail('already there')), arrived);
+  const keys = [];
+  const result = await approachAnvil(at(190), async (key, stop) => {
+    keys.push(key);
+    if (keys.length === 1) {
+      assert(!stop(at(180)));
+      assert(stop(at(160, 'crafting')));
+      return at(103);
+    }
+    assert(!stop(at(104)));
+    assert(stop(at(117, 'crafting')));
+    return arrived;
+  });
+  assert.deepEqual(keys, ['KeyA', 'KeyD']);
+  assert.equal(result, arrived);
+  await assert.rejects(approachAnvil(at(72), async (_, stop) => {
+    assert(stop(at(180)), 'release after crossing even when no station was sampled');
+    return at(72);
+  }), /Could not stop/);
 });
