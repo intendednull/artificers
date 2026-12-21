@@ -187,6 +187,9 @@ pub(super) struct MatInfo {
     pub row: u64,
     /// A solid with no reactions, timers or flags to run: nothing to do when updated.
     pub inert: bool,
+    /// [`GAS_BLOCKED`] | [`GAS_FLAMMABLE`]: how the gas field's obstacle mask classifies a pixel
+    /// of this material (`GasField::sync_mask`).
+    pub gas_class: u8,
     /// Displacement key: a powder or liquid of density `d` may swap into this cell iff
     /// `disp <= d`. `Air` is 0 (always), other liquids, gases and energy `density + 1`, everything
     /// else above any density.
@@ -214,6 +217,7 @@ pub(super) fn mat_infos(t: &Tables) -> std::sync::Arc<[MatInfo; 256]> {
                 keep_out: 0,
                 row: 0,
                 inert: true,
+                gas_class: GAS_BLOCKED, // phase Solid, neither explosive nor burning
                 disp: DISP_NEVER,
                 quiet: true,
             };
@@ -240,6 +244,15 @@ pub(super) fn mat_infos(t: &Tables) -> std::sync::Arc<[MatInfo; 256]> {
             keep_out: m.keep_out,
             row,
             inert: m.phase == Phase::Solid && row == 0 && matches!(m.aux, AuxRole::None),
+            gas_class: if matches!(m.phase, Phase::Solid | Phase::Powder | Phase::Liquid) {
+                GAS_BLOCKED
+            } else {
+                0
+            } | if m.tags.contains(MatTags::EXPLOSIVE) || m.burn.is_some() {
+                GAS_FLAMMABLE
+            } else {
+                0
+            },
             disp: if a == MatId::AIR {
                 0
             } else if matches!(m.phase, Phase::Liquid | Phase::Gas | Phase::Energy) {
@@ -269,6 +282,11 @@ pub(super) fn cell_rng(key: u64, x: u16, y: u16) -> u64 {
 
 /// `(dx, dy)` of neighbour directions 0 up, 1 right, 2 down, 3 left (as [`neighbour`]).
 const DIRS: [(i16, i16); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
+
+/// [`MatInfo::gas_class`]: the material's phase is `Solid`, `Powder` or `Liquid`.
+pub(super) const GAS_BLOCKED: u8 = 1;
+/// [`MatInfo::gas_class`]: the material is explosive or burns.
+pub(super) const GAS_FLAMMABLE: u8 = 2;
 
 /// [`MatInfo::disp`] of cells nothing displaces.
 const DISP_NEVER: u16 = 0x1FF;

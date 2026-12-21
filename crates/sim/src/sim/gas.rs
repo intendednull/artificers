@@ -15,10 +15,10 @@ mod reactions;
 use phenomena::{Infusion, Phenomena};
 use serde::{Deserialize, Serialize};
 
-use crate::cell::{Cell, CellFlags, Phase};
+use crate::cell::{Cell, CellFlags};
 use crate::fixed::FX_ONE;
 use crate::sim::actors::{NO_SEAT, clamp_speed, seat};
-use crate::sim::ca::{MatInfo, cell_rng, tick_key};
+use crate::sim::ca::{GAS_BLOCKED, GAS_FLAMMABLE, MatInfo, cell_rng, tick_key};
 use crate::sim::{MAX_SEATS, Sim, status};
 use crate::tables::{GasSpecies, StatusKind};
 use crate::{ARTIFICER_H, DamageCause, DamageKind, MatId, STATUS_KINDS, SeatId, SimEvent};
@@ -361,15 +361,15 @@ impl GasField {
                         if m != MatId::AIR
                             && let Some(info) = infos.get(usize::from(m.0))
                         {
-                            if matches!(info.phase, Phase::Solid | Phase::Powder | Phase::Liquid) {
-                                blocked += 1;
-                            }
+                            // One precomputed byte: phase Solid/Powder/Liquid, explosive or burns.
+                            let class = info.gas_class;
+                            blocked += u32::from(class & GAS_BLOCKED);
                             if m == burning_as
                                 || (lava_mat != MatId::AIR && m == lava_mat)
                                 || cell.flags.contains(CellFlags::BURNING)
                             {
                                 is_hot = 1;
-                            } else if fx == u16::MAX && (info.explosive || info.burn.is_some()) {
+                            } else if fx == u16::MAX && class & GAS_FLAMMABLE != 0 {
                                 fx = x as u16;
                                 fy = y as u16;
                             }
