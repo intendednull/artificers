@@ -7,6 +7,7 @@
 //   - If the WebGL context is already lost, auto-reloads at most once per 30 s (`sessionStorage`).
 //   - Re-requests screen wake lock when active.
 //   - Notifies Rust so relay `net::Session` retries at once with backoff reset.
+// - A visible tab can also regain network access without any change in visibility.
 // - Screen wake lock (`navigator.wakeLock.request('screen')`): feature-detected, silent failure.
 // - `?perf=1` / F9 playtest perf inspector (`data-qa="overlay.shell.perf"`, Copy / Save report)
 //   + `window.__artificers_perf`, `window.__artificers_perf_report()` and
@@ -592,6 +593,18 @@ export function lifecycle_init(perfEnabled, gpuDebugEnabled, onVisible, onContex
     window.addEventListener('webglcontextlost', handleLost, true);
   }
 
+  // A network switch can finish while Live Trial's placement clock is
+  // running. Wake the existing relay retry, without reloading the page or
+  // touching the wake lock. Only a visible tab can act on the new socket.
+  const wakeRelay = () => {
+    if (document.visibilityState !== 'visible' || contextLost) return;
+    try {
+      onVisibleFn?.();
+    } catch {
+      // The wasm instance can already be shutting down.
+    }
+  };
+  window.addEventListener('online', wakeRelay);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
     if (contextLost) {
@@ -607,11 +620,7 @@ export function lifecycle_init(perfEnabled, gpuDebugEnabled, onVisible, onContex
     if (wantWakeLock) {
       requestWakeLock();
     }
-    try {
-      if (onVisibleFn) onVisibleFn();
-    } catch {
-      // Ignore errors from visibility callback.
-    }
+    wakeRelay();
   });
 }
 

@@ -2,16 +2,17 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { checkSharedArena, selectSharedArena } from './arena-e2e.mjs';
 import { peerResult } from './p2p-e2e.mjs';
-import { livePicker, respawnWindow, verifyRejoinPick } from './live-pick.mjs';
+import { livePicker, openPickSpot, respawnWindow, verifyRejoinPick } from './live-pick.mjs';
 import { approachAnvil, checkPassCasts, readyAndStart, tapTouch } from './walk-input.mjs';
 
 test('a relay rejoin must place the guest by choice inside the original knockout window', () => {
-  const opening = {tick:1068, respawn:{down:538, alive:false, sent:{count:2}}};
+  const guest = {your_seats:[1], lives:[4,3,4]};
+  const opening = {...guest, tick:1068, respawn:{down:538, alive:false, sent:{count:2}}};
   const window = respawnWindow(opening);
-  const state = (tick, placement, count=3) => ({tick, respawn:{placement, sent:{count}}});
+  const state = (tick, placement, count=3) => ({...guest, tick, respawn:{placement, sent:{count}}});
   const click = {at:1520};
   const accepted = {tick:1540, fallback:false};
-  assert.deepEqual(window,{start:1068, end:1606, sent:2});
+  assert.deepEqual(window,{start:1068, end:1606, sent:2, seat:1, lives:3});
   assert.equal(verifyRejoinPick(window,state(1320,{tick:802,fallback:true})),null);
   assert.equal(verifyRejoinPick(window,state(1580,accepted),click),accepted);
   assert.equal(verifyRejoinPick(window,state(1615,{tick:1606,fallback:false}),click).tick,1606);
@@ -19,7 +20,24 @@ test('a relay rejoin must place the guest by choice inside the original knockout
   assert.throws(()=>verifyRejoinPick(window,state(13632,{tick:13632,fallback:false}),{at:13594}),/without a choice/);
   assert.throws(()=>verifyRejoinPick(window,state(1610,null)),/original window/);
   assert.throws(()=>verifyRejoinPick(window,state(1580,accepted,2),click),/guest/);
+  assert.throws(()=>verifyRejoinPick(window,{...state(1580,accepted), lives:[4,2,3]},click),/different guest/);
+  assert.throws(()=>verifyRejoinPick(window,{...state(1580,accepted), your_seats:[2]},click),/different guest/);
+  assert.throws(()=>respawnWindow({...opening, lives:[]}),/Missing guest/);
   assert.throws(()=>respawnWindow(state(1608,null)),/must be down/);
+});
+
+test('a Live Trial picker waits for the overview and uses an exposed arena pixel', () => {
+  const snapshot = {nodes:{
+    'canvas.hud.world': {bounds:{x:0, y:0, w:960, h:540}},
+    'hud.banner.turn': {bounds:{x:740, y:0, w:180, h:40}},
+  }};
+  const state = {map:[1024,576], spots:[[512,288],[860,16]],
+    view:{size:[960,540], center:[0,0], ppc:1}};
+  assert.equal(openPickSpot(snapshot,state),null,'previous camera would crop this map');
+  state.view.ppc = 960/1024;
+  assert.deepEqual(openPickSpot(snapshot,state),{spot:[512,288],pt:{x:480,y:270}});
+  state.spots.shift();
+  assert.equal(openPickSpot(snapshot,state),null,'do not click a HUD control');
 });
 
 test('the picker distinguishes a last-tick click from a fallback even with the same quick HUD change', async () => {
@@ -35,6 +53,23 @@ test('the picker distinguishes a last-tick click from a fallback even with the s
     assert.equal(driver.picks.length, Number(!fallback));
     assert.equal(driver.failures.length, Number(fallback));
   }
+});
+
+test('a respawn click delivers release in order even with a slow browser acknowledgement', async () => {
+  const events = [];
+  let done;
+  const wait = new Promise(resolve => { done = resolve; });
+  const picker = livePicker(() => {}, (command, event) => {
+    assert.equal(command, 'Input.dispatchMouseEvent');
+    events.push(event.type);
+    return wait;
+  });
+  const result = picker.step({name:'guest'}, {nodes:{'hud.banner.turn':{value:'Choose respawn · 3s'}}},
+    {tick:1234, respawn:{open:true, alive:false, down:150, sent:{count:0}, map:[100,60],
+      spots:[[50,30]], view:{center:[0,0],ppc:1,size:[100,60]}}});
+  assert.deepEqual(events, ['mouseMoved', 'mousePressed', 'mouseReleased']);
+  done();
+  await result;
 });
 
 test('a tap queues release before a slow input acknowledgement or frame sync', async () => {

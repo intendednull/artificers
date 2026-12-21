@@ -7,7 +7,9 @@ file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units 
 QA5 baseline from 2026-12-12. Refreshed 2026-12-21 (`SIM_VERSION = 33`, `PROTO_VERSION = 7`, 36 workshop cards, 5 starter books incl. `Zephyr`).
 
 ## §1 Recently fixed: re-verify with a rotated seat
-- **Resuming while down.** The first relay walk treated the next observed pick as a successful rejoin even if the original timer had elapsed. Check the simulation’s placement event against the deadline at the drop. A fast HUD change alone cannot tell a click from a fallback.
+- **Desktop saves.** The early desktop preview has no disk store or backup picker. Verify the session warning appears on the first visit and before an edit. Use the browser for saved work. Confirm the browser still offers backups when its storage fails.
+- **Phone respawn.** Check that the spell dock, aim row and movement ring clear the way while down. A tap through a player card or the Feedback pill must reach the arena without opening a menu or casting.
+- **Resuming while down.** The first relay walk treated the next observed pick as a successful rejoin even if the original timer had elapsed. Check the simulation’s placement event against the deadline at the drop. A fast HUD change alone cannot tell a click from a fallback. Try a five-second outage on Sunken Orchard both with and without a browser network-return signal. If the guest is behind, its displayed time can exceed the remaining time on the host. An input that arrives late must not replace the automatic landing.
 - **Archived delivery snapshots.** Warp or Carry on a legacy Meteor Orb could leave a flight in a state that restore correctly refused. Keep the movement flag on workshop emitters only. Try both mixed recipes with `lab1_all_modules_random_custom_spellbooks_roundtrip`.
 - **Power or Force comparison.** A close backstop used to stop both shots at the same position. Recheck that the target loses more health with Power and travels farther with Force. Confirm every example is reachable from the lesson title on phone and desktop.
 - **Five-rune spells.** The append tile used to push the first emitter off-screen while the arrows took up two more spaces. Check Ball → Warp → On Impact → Gas → Carry on a phone, add a sixth rune, then refund it. The first and last occupied tiles and the drop target should all be visible.
@@ -142,7 +144,6 @@ QA5 baseline from 2026-12-12. Refreshed 2026-12-21 (`SIM_VERSION = 33`, `PROTO_V
 
 - **Live Trial gaps (2026-12-20, [live-trial.md](../handoff/live-trial.md))**:
   - The post-match cast log stamps every Live cast 0:00, because it groups by turn.
-  - Pick-anywhere respawn waits on operator approval of `Act::Respawn`.
   - P2P host input delay is not built.
   - Phone tick cost is unmeasured on a real device.
 

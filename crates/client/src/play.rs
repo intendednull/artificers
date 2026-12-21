@@ -5355,6 +5355,7 @@ mod tests {
         // (peer: 0 host / 1 guest, artificer, picked feet, frames since the pick)
         let mut picked: Option<(usize, sim::ArtificerId, (u16, u16), u32)> = None;
         let mut placed = None;
+        let mut due = 0;
         // The host's human also casts at its own feet, so a knockout never waits on the bots.
         a.aim = 49_152;
         for frame in 0..(60 * 60) {
@@ -5384,6 +5385,9 @@ mod tests {
                         .find(|s| (s.x, s.y) != fallback)
                         .copied()
                         .unwrap_or(spots[0]);
+                    let remaining = sim.live_life(me).unwrap().down;
+                    assert_eq!(net.bridge_respawn()["down"], remaining);
+                    due = sim.tick_count() + u32::from(remaining);
                     net.queue_respawn(spot.x, spot.y);
                     picked = Some((peer, me, (spot.x, spot.y), 0));
                     break;
@@ -5422,7 +5426,7 @@ mod tests {
                 )
             })
         };
-        let (_, _, feet, _) = picked.unwrap_or_else(|| {
+        let (seat, _, feet, _) = picked.unwrap_or_else(|| {
             panic!(
                 "a human was knocked out and could pick: finished {}, host {:?}, guest {:?}, guest catching up {}",
                 host.finished(),
@@ -5432,6 +5436,18 @@ mod tests {
             )
         });
         let (fallback, at, frames) = placed.expect("the picked Artificer was placed");
+        let state = if seat == 0 {
+            host.bridge_respawn()
+        } else {
+            guest.bridge_respawn()
+        };
+        assert_eq!(state["placement"]["fallback"], fallback);
+        assert!(
+            state["placement"]["tick"]
+                .as_u64()
+                .is_some_and(|t| t > 0 && t <= u64::from(due))
+        );
+        assert_eq!(state["down"], 0);
         assert!(!fallback, "placed by the pick, not the fallback");
         assert!(
             frames < 2 * 60,

@@ -6,6 +6,18 @@ The [original comparison](#original-full-simulation-before-and-after-enhancement
 
 Live Trial limits cellular work to 24,576 awake cells per tick and carries the cursor forward. In the original two-seat check its Wasm median was 2.51–2.56 ms. The worst spell p99 was 3.64 ms. A plain Line control still spiked to 24.19 ms at p99. This measures simulation in Wasmtime. A browser on a phone also has to render, handle input and keep up with the network.
 
+## Final SIM 33 parity
+
+We also checked the second terrain optimization and the gas classification table on top of
+the Live Trial respawn merge. Using the same `ca_bench` source with rustc 1.97.1
+(8bab26f4f 2026-07-14) and Wasmtime 45.0.2, we compared `9525eeca` with `42a522ec`.
+The digest of the sequence of per-tick hashes and the final state hash agreed between
+both revisions on both targets for all ten casts in full simulation and two-seat Live Trial.
+Each target simulated 6,000 ticks per revision. The
+[second scan measurements](../perf/2026-12-21-ca-scan.md#increment-2-inline-fast-paths-and-chunk-local-wakes)
+on a separate worker put the full-grid Wasm control at 11.59 / 17.11 ms.
+The 99th percentile still exceeds 16.7 ms before rendering.
+
 ## Same SIM 33 spells with the faster scan
 
 On 2026-12-21 UTC we compared the Spellcraft branch before (`900572c8`) and after (`665c707c`) integration of the first cellular scan optimization. Both builds include Carry, Warp and enlarged enhancements. Neither includes the subsequent respawn merge. We used rustc 1.97.1 (8bab26f4f 2026-07-14), Cargo's optimized development profile, Wasmtime 45.0.2 and one pinned worker. The host was shared. No Linux CPU quota was in effect and all five observed throttling counters stayed constant throughout this series.
@@ -103,6 +115,30 @@ The same terrain with two seats ran once on each target, with phase counters ena
 A five-second interruption within Live Trial's history uses **150 two-tick bundles in three pages**, with at most 64 entries per page. The table includes decoding the actual encoded log, advancing both seats and computing scheduled hashes. The local cost was 436–602 ms on native and 752–778 ms on Wasm. Socket setup, page scheduling, framing, level transfer and rendering are additional. The room requests a wake within 10 ms to continue a pending replay. A client also has its own per-frame catch-up budget. Active player inputs can make these logs larger.
 
 A separate loopback check on the SIM 33 movement build at `60f738c9` used two muted Chromium pages at 960 × 540 on Sunken Orchard, the 1024 × 576 starter map, and a bot. With `E2E_LIVE_AWAY_MS=5000` and `scripts/ui-walk.mjs --e2e --live --arena "Sunken Orchard"`, the guest socket closed at tick 620. After 5,119 ms offline it was 306 ticks behind. It reached the recorded host tick 962 and left catch-up within 2,350 ms of allowing the connection again, including reconnect backoff and rendering. The match ended at tick 14,891 with the same outcome, 125 confirmed hashes on each peer, equal final live hashes and zero console errors. This uses an actual large arena with different terrain from the synthetic Flood scene.
+
+After the respawn merge we repeated the same outage with a stricter check. A successful
+placement now requires a new click on the same seat and life and a non-fallback event no later
+than the original deadline. One attempt hit the automatic fallback at tick 1,574 despite a
+click. The guest was still showing a stale countdown. Time spent offline, waiting to retry,
+catching up and waiting for mouse acknowledgements all comes out of the same ten seconds.
+
+With the HUD and camera sampled together and mouse events sent in order without waiting a
+frame between them, the socket closed at tick 990. The guest missed 292 ticks over 5,164 ms
+and recovered through the sampled host tick in 3,274 ms after reconnects were allowed. The
+click took effect at tick 1,551, nine ticks before automatic placement. All four clicks in
+the match produced non-fallback placements. Both pages finished at tick 14,048 with 118
+checkpoints apiece, the same final hash and no console errors. This run used ordinary
+reconnect timers. A five-second outage leaves little margin for slow rendering or a second
+network stall.
+
+We also tested a browser reporting that connectivity had returned. With
+`E2E_LIVE_AWAY_MS=5000 E2E_LIVE_ONLINE=1` the walker delivers an `online` event after
+unblocking sockets. A visible tab asks the existing session to retry immediately. The
+guest missed 304 ticks in 5,216 ms and recovered through the sampled host tick in 2,010 ms.
+The simulation accepted the guest’s placement at tick 1,403 with the same three lives.
+The deadline was tick 1,516. Both peers finished at tick 13,653 with 114 checkpoints, equal
+final live hashes, four confirmed choices and zero console errors. These single runs exercise
+different reconnect paths. They do not predict latency on a physical phone or real mobile network.
 
 The largest raw snapshot in the full series was 2,459,457 B, leaving 161,983 B inside the 2,621,440 B raw envelope. A short Live Trial reconnect replays inputs from the retained history. It does **not** transfer the entire 2.46 MB sample. The default ring retains 10,800 ticks and the fast-forward threshold is 1,800. Shared Lab and open Practice use a separate snapshot path limited to Medium maps, 1 MiB compressed and 60 KiB chunks. The L measurement cannot establish a phone download time for that path.
 

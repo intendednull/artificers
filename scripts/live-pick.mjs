@@ -7,11 +7,22 @@
 // A later knockout or a timeout can also make the picker disappear.
 // Pin this window to the sim tick of its own fallback, even across a
 // reconnect that reconstructs the match from the log.
-export function respawnWindow(st) {
+function clickWindow(st) {
   const remaining = st.respawn?.down;
   if (!Number.isInteger(remaining) || remaining <= 0 || st.respawn.alive)
     throw Error('The guest must be down at the socket drop');
   return {start:st.tick, end:st.tick + remaining, sent:st.respawn.sent.count};
+}
+
+// The relay fixture has one Artificer per seat and exactly one local guest.
+// Lives are decremented at knockout, so they must match at placement.
+export function respawnWindow(st) {
+  const window = clickWindow(st);
+  const seat = st.your_seats?.[0];
+  const lives = st.lives?.[seat];
+  if (st.your_seats?.length !== 1 || !Number.isInteger(seat) || !Number.isInteger(lives) || lives < 1)
+    throw Error('Missing guest seat or remaining lives at disconnect');
+  return {...window, seat, lives};
 }
 
 export function verifyRejoinPick(window, st, click) {
@@ -19,6 +30,9 @@ export function verifyRejoinPick(window, st, click) {
   if (p && p.tick > window.start) {
     if (p.tick > window.end || p.fallback !== false)
       throw Error('The original respawn window ended without a choice at tick ' + window.end);
+    if (st.your_seats?.length !== 1 || st.your_seats[0] !== window.seat ||
+        st.lives?.[window.seat] !== window.lives)
+      throw Error('The placement is for a different guest seat or life');
     if (!click) return null; // the HUD can trail the simulation by a frame
     if (click.at < window.start || click.at >= p.tick || st.respawn.sent.count <= window.sent)
       throw Error('The placement did not follow the rejoined guest’s click');
@@ -37,6 +51,29 @@ export function cellToScreen(view, map, [x, y]) {
   return { x: view.size[0] / 2 + wx * view.ppc, y: view.size[1] / 2 - wy * view.ppc };
 }
 
+// A newly opened window can still have the previous camera for one
+// frame. Pick only visible arena pixels once the whole map fits. The
+// desktop HUD receives mouse presses over its controls.
+export function openPickSpot(snapshot, r) {
+  const {size:[width, height], ppc} = r.view;
+  if (r.map[0] * ppc > width + 1 || r.map[1] * ppc > height + 1) return null;
+  const panels = Object.entries(snapshot.nodes).flatMap(([id,n]) => {
+    const b = n.bounds;
+    if (!b || id === 'canvas.hud.world' || id.startsWith('screen.') ||
+        b.w <= 0 || b.h <= 0 || b.w >= width || b.h >= height) return [];
+    return [b];
+  });
+  // Prefer the candidate nearest the enemies when it is reachable.
+  for (const spot of [...r.spots].reverse()) {
+    const pt = cellToScreen(r.view, r.map, spot);
+    if (pt.x < 1 || pt.y < 1 || pt.x >= width - 1 || pt.y >= height - 1) continue;
+    if (panels.some(b => pt.x >= b.x - 6 && pt.x <= b.x + b.w + 6 &&
+                        pt.y >= b.y - 6 && pt.y <= b.y + b.h + 6)) continue;
+    return {spot,pt};
+  }
+  return null;
+}
+
 export function livePicker(log, send) {
   const pending = new Map(); // page name -> pick window and attempted click
   const picks = [];
@@ -51,13 +88,17 @@ export function livePicker(log, send) {
       const pend = pending.get(p.name);
       const r = st.respawn;
       if (open && !pend && r?.open && r.view && r.spots?.length) {
-        // The candidate nearest the enemies (the list runs farthest first): not the fallback.
-        const spot = r.spots[r.spots.length - 1];
-        const pt = cellToScreen(r.view, r.map, spot);
-        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y }, p.sid);
-        await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', buttons: 1, clickCount: 1 }, p.sid);
-        await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', buttons: 0, clickCount: 1 }, p.sid);
-        pending.set(p.name, { window: respawnWindow(st), label });
+        const candidate = openPickSpot(s, r);
+        if (!candidate) return;
+        const {spot, pt} = candidate;
+        // The three commands travel on the same ordered connection. Waiting for a
+        // rendered frame after each one can consume the last second of a real pick.
+        await Promise.all([
+          send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y }, p.sid),
+          send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', buttons: 1, clickCount: 1 }, p.sid),
+          send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', buttons: 0, clickCount: 1 }, p.sid),
+        ]);
+        pending.set(p.name, { window: clickWindow(st), label });
         log(`${p.name}: clicked spot ${JSON.stringify(spot)} to drop in at tick ${st.tick} (${banner})${label ? ' ' + label : ''}`);
       } else if (pend && !st.catching_up) {
         const {start, end, sent} = pend.window;
@@ -71,7 +112,7 @@ export function livePicker(log, send) {
           log(`${p.name}: dropped in ${after} ticks after the click (${banner})`);
         } else {
           failures.push(pick);
-          log(`${p.name}: no confirmed choice between ticks ${start} and ${end}`);
+          log(`${p.name}: no confirmed choice between ticks ${start} and ${end}, sent ${r?.sent?.count - sent}, event ${JSON.stringify(event)}`);
         }
       }
     },

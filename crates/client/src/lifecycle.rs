@@ -5,8 +5,8 @@
 //!   `artificers.seat.v1` rejoins relay rooms; local/P2P matches note that they do not survive a
 //!   reload). Auto-reloads on `visibilitychange -> visible` with context lost at most once per
 //!   30 s (`sessionStorage`).
-//! - **Visibility reconnect:** on `visibilitychange -> visible`, notifies [`crate::play`] so relay
-//!   `net::Session` resets backoff and retries immediately.
+//! - **Reconnect:** when the visible page regains its network or returns to the foreground,
+//!   [`crate::play`] asks the relay session to reset its backoff and retry immediately.
 //! - **Screen wake lock:** requested while in a lobby room or match, re-requested on `visible`,
 //!   released on leave (feature-detected, silent failure).
 //! - **Perf guardrails:**

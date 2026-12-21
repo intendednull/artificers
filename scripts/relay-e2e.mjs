@@ -11,6 +11,11 @@
 //   end:   the guest forfeits after a few turns (--full: play to the natural end); both pages
 //          must report the same outcome and the same last confirmed turn hash.
 //
+// --live drops the guest while down. E2E_LIVE_AWAY_MS optionally holds the connection offline.
+// Add E2E_LIVE_ONLINE=1 to signal a network return. Otherwise only normal retry timers run.
+// A non-fallback placement must beat the original deadline on the same seat and life even if the
+// match otherwise finishes in sync. Keeping the guest offline beyond that deadline should fail.
+//
 // Enter the Simulator with real clicks. Lobby and gameplay commands use the test bridge.
 import { knockOutSelf, livePicker, respawnWindow, verifyRejoinPick } from './live-pick.mjs';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -304,8 +309,12 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
       checkDeadline('match loop');
       for (const p of [host, guest]) {
         if (over.has(p.name)) continue;
-        const st = await play(p);
-        const s = await p.snap();
+        // Live humans use real clicks. Sample the camera, countdown and HUD
+        // together, since a rejoining guest can catch up by hundreds of ticks
+        // between two round trips to the browser.
+        const [st, s] = live
+          ? await p.eval('[window.__artificers_game.state(), window.__artificers_ui.snapshot()]')
+          : [await play(p), await p.snap()];
         if (s.open_modals.includes('modal.post_match')) {
           over.add(p.name);
           firstOverAt ??= Date.now();
@@ -338,7 +347,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
             const clicked = picker.picks.find(k => k.label === 'after rejoin' && k.page === guest.name);
             rejoinPlacement = verifyRejoinPick(rejoinWindow, st, clicked);
             if (rejoinPlacement)
-              log(`confirmed guest pick at tick ${rejoinPlacement.tick}, original fallback due at ${rejoinWindow.end}`);
+              log(`confirmed guest pick at tick ${rejoinPlacement.tick}, original fallback due at ${rejoinWindow.end}, seat ${rejoinWindow.seat}, ${rejoinWindow.lives} lives`);
           }
         }
         // Live Trial: the guest knocks itself out (seconds, not minutes of waiting for the bot)
@@ -368,7 +377,12 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
             const [head,tail]=await Promise.all([host.game('state'),guest.game('state')]);
             if (!n || head.tick<=tail.tick) throw Error('The simulated outage did not produce a backlog');
             backlog={start:Date.now(),target:head.tick,away:Date.now()-start,gap:head.tick-tail.tick};
-            await p.eval('window.__blockWs = false');
+            if (process.env.E2E_LIVE_ONLINE === '1') {
+              await p.eval("(() => { window.__blockWs = false; window.dispatchEvent(new Event('online')); })()");
+              log('guest: visible network returned');
+            } else {
+              await p.eval('window.__blockWs = false');
+            }
           }
         }
         if (!live && p === guest && dropped && !reconnected) {

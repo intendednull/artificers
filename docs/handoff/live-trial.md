@@ -186,19 +186,46 @@ Verification on the branch rebased onto e55c25fc, rustc 1.97.1:
     fallback with the shield.
   - `ui-walk --e2e --live` (two pages, two local relays and the dev proxy): the guest knocks itself out, its socket
     is closed during the knockout beat (tick 1010), it reconnects in 1.1 s, and its next pick (clicked at tick 1100)
-    drops it 38 ticks later. **Unverified:** the walk did not yet check that this pick belongs to the same
-    knockout and life as the disconnect (a long-outage variant counted a later knockout's pick); the tightened
-    walk will assert the respawn event's knockout, life count, window and non-fallback placement. Six picks by click over the match, each landing 28–40 ticks after the click, none by fallback; same
-    outcome and final live hash at tick 6960 (58 checkpoints); 0 console errors; no relay process outlives the walk.
+    appears to drop it 38 ticks later. This SIM 32 walk checked the banner only. It could also
+    count a later knockout’s pick and cannot establish a same-life recovery. The final live hash
+    agreed at tick 6960 (58 checkpoints). See the SIM 33 placement checks below.
   - `ui-walk --p2p --live`, run twice: host and guest each knock themselves out and pick; six picks a run, 44–62
     ticks after the click, none by fallback; identical outcome and live hashes (56 and 48 checkpoints); HostLeft
     and clipboard parts pass; 0 console errors.
 
-Known gaps (backlog):
-- Fixed after v0.32.0 (with SIM 33): on a phone a spot under the dock, a card or the Feedback pill could not be
-  tapped while picking. Now, while the player is down on touch, the dock, move pad, aim row and joystick ring are
-  hidden, and the cards (at 35 % opacity) and the Feedback pill let taps through to the picker; the banner and
-  Pause stay. `ui-walk --live-pick --mobile` taps the dock area, a card and Feedback and checks each reaches the
-  picker.
+### SIM 33 placement checks
+
+On touch, the dock, move pad, aim row and joystick ring now clear the map during a knockout.
+The cards dim to 35% opacity. A tap passes through the cards and Feedback to the picker.
+The banner and Pause stay available. `ui-walk --live-pick --mobile` checks the formerly covered spots.
+
+The relay walk records the guest’s tick, remaining countdown and number of clicks sent in the same
+browser task that closes its WebSocket. It now requires an actual `Respawned` event caused by a new
+click before or on the deadline. The last event survives rapid catch-up between frames. The driver
+waits for the whole arena to fit and avoids screen controls. The newest check also compares the
+single guest seat and remaining lives with the values at the socket drop.
+
+Three separate `ui-walk --e2e --live` matches with a socket drop on the default map passed on
+the SIM 33 development web build. Each had five confirmed clicks and no automatic placements
+after a click. All ended with the same outcome and final live hash on both peers and zero console
+errors. The third run also asserted seat 1 and three lives.
+
+| Drop tick | Click tick | Placement tick | Deadline | Final tick | Checkpoints |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 982 | 1,088 | 1,129 | 1,560 | 7,172 | 60 |
+| 970 | 1,090 | 1,127 | 1,560 | 6,741 | 57 |
+| 990 | 1,086 | 1,127 | 1,560 | 7,800 | 65 |
+
+A two-page WebRTC check of the optimized client also reached a common outcome and final
+hash at tick 7,924, with 67 checkpoints apiece. Both players placed by click. The remaining
+parts of `--p2p --live` checked the host closing its page and clipboard access being denied.
+There were no console errors.
+
+A [longer outage on Sunken Orchard](../playtest/enhancement-flood.md) exercises missed inputs,
+render delays and the deadline together. The simulation keeps counting while the player is offline.
+When a browser reports that the network is back, a visible tab retries immediately. The ordinary
+backoff still handles dropped connections with no browser event.
+
+### Remaining gaps
 - The post-match cast log stamps every Live cast 0:00, because it groups by turn.
 - Phone tick cost on a real device is unmeasured.
