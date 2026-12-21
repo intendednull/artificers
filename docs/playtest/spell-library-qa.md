@@ -88,7 +88,17 @@ Element it lays Fire. Results match Line + Element (Fire) at the same 5p. The sa
 
 ### Regression recipes for B1 to B5
 
-All five are approved for one batch after v0.35.0. B1 to B3 change the simulation and need a `SIM_VERSION` bump.
+**Fixed in SIM 36.** `crates/content/tests/spell_library_regressions.rs` casts every row below and checks the
+resulting world. The "Now" column describes SIM 35.
+
+- **B1.** A choked jet pours at the point where it stops, about as much as a clear throw lands.
+- **B2.** The payload steps out to the nearest open cell across the spell's own material. Payloads that already
+  worked inside it, such as blasts and fire in powder, stay where they were.
+- **B3.** B2 did not light the powder, because the flame leaves at the far end of the Line. The starter now adds
+  Trail and costs 20 points instead of 18. The three aims below set off 26, 45 and 82 blasts.
+- **B4.** Force is Idle on every Liquid without Carry, Explode or Gravity Well. No Element, Volcano or Dig used it.
+- **B5.** The hint now reads "Lay fire along the whole Line."
+
 Each `batch` line below reproduces the result on `1452ee3b`. Expected results describe the outcome, since exact
 counts depend on the fix. Measurements run for 480 ticks.
 

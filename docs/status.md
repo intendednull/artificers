@@ -16,10 +16,10 @@ idle room always ends. Each relay seat has its own allowance of input messages.
 
 1. Refresh the player's held controls every 50 ms, so one lost message no longer stops a walk
    (client only; built and unit tested, rendered walk and full CI due).
-2. SIM 36: five bugs from the spell library QA pass. Liquid aimed at nearby ground makes nothing; a
-   payload released inside terrain its own spell made is lost; the Fuse Garden starter never lights
-   its powder; Force on plain Liquid charges for no effect; Line with Trail promises the chosen
-   element but lays Fire.
+2. SIM 36, built on `feat/sim-36` and waiting to merge: the five bugs from the
+   [spell library QA pass](playtest/spell-library-qa.md), a 30 second minimum wait on lava spells,
+   a "may hit you" warning that follows payloads, and a Live Trial summary that no longer calls the
+   rising lava self-damage.
 3. The rendered half of that QA pass.
 4. League rounds with the current library. Round 1 is played. The league scripts are being fixed
    first, because most losses were falls on the pilot's own turn, so it says little about spell strength.
