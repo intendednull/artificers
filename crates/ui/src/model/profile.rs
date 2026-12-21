@@ -31,7 +31,8 @@ pub(super) struct Panel {
     spare: bool,
     recoverable: bool,
     allow_fresh: bool,
-    files: bool,
+    // None until the host reports whether it can export a backup.
+    files: Option<bool>,
 }
 
 impl Panel {
@@ -40,6 +41,10 @@ impl Panel {
             seed,
             ..Self::default()
         }
+    }
+
+    pub(super) fn session_without_backup(&self) -> bool {
+        self.session_only && self.files == Some(false)
     }
 
     pub(super) fn edit(&mut self, text: String) {
@@ -171,7 +176,7 @@ impl UiModel {
                 {
                     self.profile.page = Page::Home;
                 }
-                self.profile.files = files;
+                self.profile.files = Some(files);
             }
             Event::Notice(text) => {
                 if active {
@@ -222,7 +227,7 @@ impl UiModel {
                         .tip("Your default player name in new rooms. Up to 16 characters."),
                 );
                 v.put(ids::BTN_PROFILE_SAVE_NAME, button("Save name"));
-                if p.files {
+                if p.files == Some(true) {
                     v.put(ids::BTN_PROFILE_EXPORT, button("Save backup"));
                     v.put(ids::BTN_PROFILE_IMPORT, button("Open backup"));
                 }
@@ -235,7 +240,11 @@ impl UiModel {
                 (
                     p.state.as_str(),
                     p.counts.as_str(),
-                    "Backups include your name, art and epitaph. Keep them private.",
+                    if p.session_without_backup() {
+                        "Play at artificers.fly.dev to keep your books between sessions."
+                    } else {
+                        "Backups include your name, art and epitaph. Keep them private."
+                    },
                 )
             }
             Page::Recovery => {

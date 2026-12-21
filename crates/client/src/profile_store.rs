@@ -283,7 +283,11 @@ fn strict(bytes: &[u8], at: u64) -> Result<(Profile, BTreeSet<Id>), Unreadable> 
     Ok((doc, report.needs_attention.into_iter().collect()))
 }
 
-const MEMORY: &str = "Session only · save a backup";
+const MEMORY: &str = if cfg!(target_arch = "wasm32") {
+    "Session only · save a backup"
+} else {
+    "Session only · edits last until you quit"
+};
 const BLOCKED: &str = "Stored copy unreadable · session only";
 const SAVED: &str = "Saved in this browser";
 const MISSING: &str = "Storage full · save a backup";
@@ -370,13 +374,11 @@ impl Workshop {
     }
 
     /// Never imply that changes will survive a reload after a refused
-    /// read, a quota error or a failed write. The backup remains available.
-    #[cfg(any(target_arch = "wasm32", test))]
+    /// read, a quota error or a failed write. The browser can still export a backup.
     pub(crate) fn session_only(&self) -> bool {
         !self.writable || self.state == MISSING
     }
 
-    #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn needs_update(&self) -> bool {
         self.download_only
     }

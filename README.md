@@ -27,8 +27,15 @@ Walk up to the **Runic Anvil** and press **E**, or tap it from across the room. 
 runes across seven shortcuts with a shared budget of 100 points. Start with Ball, Line,
 Gas, Liquid or Brush. Drag Dig onto a Ball to bore through a wall, or try it on a Line
 to cut a tunnel instantly. Try Ball → On Impact → Liquid to spray water where the ball lands.
-Use the + and − controls on an enhancement to spend or refund points. See the
-[Spellcraft guide](docs/emitter-spellcraft.md) for more combinations.
+Click or tap once to inspect a rune, then again within 450 ms to add it. Use the same
+gesture to remove a rune from the rail. Dragging adds or moves a rune in one step.
+Use the + and − controls on an enhancement to spend or refund points.
+
+Try [Ball + Warp → On Impact → Gas + Carry](https://artificers.fly.dev/#spell=1.ball.warp.on_impact.gas.carry).
+Aim at clear ground. You’ll land where the Ball hits, then ride the updraft from the cloud.
+A crossed rune warns you when a landing is blocked. In **Try combos**, select the lesson
+title to jump to any of 27 comparisons, including a rocket jump and the difference between Power
+and Force. See the [Spellcraft guide](docs/emitter-spellcraft.md) for more combinations.
 
 The workshop shows both [wait times](docs/spell-cooldowns.md) while you build.
 A 12-point Geyser takes 20 seconds to recharge in Live Trial and skips four of
@@ -48,6 +55,12 @@ On a keyboard, press **F8** to write a note while editing or playing. You
 can also [use the private form](https://artificers.fly.dev/feedback/index.html).
 No player account is required. You choose whether to include the screen,
 layout and build. [How feedback is filed, stored and read](docs/handoff/feedback.md).
+
+## Desktop preview
+
+[Download an early-access build](https://github.com/intendednull/artificers/releases) for Linux,
+macOS or Windows to try Spellcraft, local matches and bots. **Desktop edits last until you quit.**
+For saved books, backup files and online rooms, use [the browser game](https://artificers.fly.dev/).
 
 ## Run locally
 

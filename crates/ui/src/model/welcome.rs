@@ -126,6 +126,8 @@ impl UiModel {
         }
         let notice = if invite {
             "Party members see your name, equipped spellbook and saved outfit. A match can be recorded."
+        } else if self.profile.session_without_backup() {
+            "Edits last until you quit. Play at artificers.fly.dev to keep your spellbooks."
         } else {
             "Players see this name online and in saved replays. You can change it in Profile."
         };

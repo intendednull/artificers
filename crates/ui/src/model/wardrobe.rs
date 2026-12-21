@@ -531,6 +531,8 @@ impl UiModel {
                 UiNode::new(Role::Panel, "Pixel Wardrobe")
                     .val(if self.profile.needs_update {
                          "Reload to update. Export new edits first. Room players can see your art and save it in replays."
+                    }else if self.profile.session_without_backup() {
+                         "Outfit changes last until you quit. Room players can see your art and save it in replays."
                     }else if self.profile.session_only {
                          "Session only. Export your outfit to keep it. Room players can see your art and save it in replays."
                     }else{

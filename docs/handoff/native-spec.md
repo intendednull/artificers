@@ -4,6 +4,12 @@ Author: Fable (technical designer, `b08eb958`), 2026-12-12, with Neon's (`ae3cb4
 This contract describes the planned desktop features from `Nat-0` to `Nat-4`.
 The [release workflow](../../.github/workflows/native.yml) defines the current packages.
 
+**Current release status, v0.32.0 and v0.33.0.** These are local previews with desktop audio.
+The public relay, clipboard, version check and disk-backed saves below remain planned. The
+release workflow checks that the network crate builds with TLS separately from building
+the game. That check alone does not establish cross-play. Verify each capability against a
+packaged client before advertising it.
+
 ## 0. Decisions
 
 | Decision | By |
@@ -253,15 +259,17 @@ added later with no format change.
   system (the unverified part is `aws-lc-rs` on Windows and macOS), binary sizes, and sim
   benchmarks native against the browser build on every map size that exists, with
   `rustc --version`.
-- Rule 5 names only `main` as pushable. Release tags need one added sentence there; the PM owns
-  that edit.
+- Rule 5 authorizes a release tag on the exact deployed commit. Check the public web build
+  first and inspect all four draft archives before publishing.
 
 ### Release notes template
 
 ```markdown
 # Artificers <tag> (early access)
 
-Plays online with the web and mobile game at https://artificers.fly.dev. Sim <N>, protocol <M>.
+This is a local preview for Spellcraft, bots and hot-seat games. Edits last until you quit.
+For saved books and public rooms, use [Artificers on the web](https://artificers.fly.dev).
+Simulation <N>, protocol <M>.
 
 ## Download
 | System | File | Open after extraction |
@@ -281,10 +289,9 @@ These early-access builds have no verified publisher signature, so your system m
 - **Linux:** make the file executable (`chmod +x artificers`). It needs a Vulkan-capable driver.
 
 ## Good to know
-- When the game updates, this build stops joining online rooms and asks you to download the new
-  release. Local play keeps working.
-- Online play goes through the Artificers relay. Direct (P2P) rooms are browser-only for now.
-- Your profile and replays are in the folder shown under Settings → Profile → Open Data Folder.
+- Desktop profiles, spellbooks, settings and replays stay in memory for this session.
+- Use the browser for online play, spell links, clipboard sharing and profile backups.
+- Visit the releases page for updates.
 
 ## Changes
 - <list>

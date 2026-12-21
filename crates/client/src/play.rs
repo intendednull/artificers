@@ -106,7 +106,6 @@ impl ClientStorage {
         }
     }
 
-    #[cfg(target_arch = "wasm32")]
     pub(crate) fn sync_save_notice(&self, model: &mut ui::UiModel) {
         model.set_save_notice(
             self.workshop.as_ref().is_some_and(|doc| doc.session_only()),

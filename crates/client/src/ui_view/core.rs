@@ -70,7 +70,14 @@ fn build_shell(mode: Mode, relay_up: bool, storage: ClientStorage) -> Shell {
         }
     }
     s.boot();
-    #[cfg(target_arch = "wasm32")]
+    // Desktop currently has a session store and no file picker. Find out
+    // before the first editor opens, even if Profile has never been visited.
+    #[cfg(not(target_arch = "wasm32"))]
+    if mode == Mode::Real {
+        for status in s.storage.profile(ui::ProfileOp::Inspect) {
+            s.act(status);
+        }
+    }
     s.storage.sync_save_notice(&mut s.model);
     s
 }
@@ -890,6 +897,22 @@ pub fn canvas_size(id: &QaId, label: &str) -> (i32, i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_desktop_workshop_explains_that_edits_expire_before_the_first_save() {
+        use ui::ids;
+        let mut shell = new_shell(Mode::Real, true);
+        let title = shell.snapshot();
+        let badge = &title.nodes[&ids::BADGE_TITLE_PROFILE_PREVIEW.id()];
+        assert_eq!(badge.label, "Session only");
+        assert!(badge.value.as_deref().unwrap().contains("quit"));
+        shell.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        let editor = shell.snapshot();
+        let notice = &editor.nodes[&ids::TOAST_PROFILE_NOTICE.id()].label;
+        assert!(notice.contains("quit"));
+        assert!(!notice.contains("Back up"));
+    }
 
     #[test]
     fn label_dims_parse() {

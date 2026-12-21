@@ -744,6 +744,8 @@ impl UiModel {
                     ids::TOAST_PROFILE_NOTICE,
                     if self.profile.needs_update {
                         "Reload to update · edits stay in this tab"
+                    } else if self.profile.session_without_backup() {
+                        "Session only · edits last until you quit"
                     } else {
                         "Session only · Back up in Settings / Profile"
                     },
@@ -2048,6 +2050,11 @@ impl UiModel {
             UiNode::new(Role::Readout, "Reload to update")
                 .val("Reload to update · Save protected")
                 .tip("A different version wrote this save. Export any new edits before reloading.")
+                .sel(true)
+        } else if self.profile.session_without_backup() {
+            UiNode::new(Role::Readout, "Session only")
+                .val("Session only · edits last until you quit")
+                .tip("Play at artificers.fly.dev to keep your spellbooks between sessions.")
                 .sel(true)
         } else if self.profile.session_only {
             UiNode::new(Role::Readout, "Session only")
