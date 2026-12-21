@@ -21,6 +21,19 @@ pub(super) struct Follow {
     pub releases: Vec<((i32, i32), (i32, i32))>,
     /// Where a flight ended by itself, at its peak or on its fuse.
     pub burst: Option<Px>,
+    /// Where the ray ended for any reason inside the arena. Empty while a
+    /// short preview leaves the shot in flight.
+    pub end: Option<Px>,
+}
+
+impl Follow {
+    pub(super) fn settle(&mut self, instant: bool, impact: Option<PreviewImpact>, path: &[Px]) {
+        self.end = match impact {
+            Some(hit) => (hit.hit != PreviewHit::OutOfBounds).then_some(hit.at),
+            None if instant => path.last().copied(),
+            None => self.burst,
+        };
+    }
 }
 
 /// One release still to follow.
@@ -262,8 +275,13 @@ impl Sim {
         let dy = at.y - at.y.clamp(y, y + i32::from(ARTIFICER_H) - 1);
         let touches = |r: u16| dx * dx + dy * dy <= i32::from(r).pow(2);
         let hot = |m| self.hot(m);
-        if n.volcano && dx.abs() <= 2 && (0..=17).contains(&dy) {
-            return true;
+        if n.volcano {
+            // The cone stands on the ground below, with lava up its vent.
+            let vent = self.vent_floor(at);
+            let feet = y + i32::from(ARTIFICER_H) - 1;
+            if dx.abs() <= 2 && vent.y >= y && vent.y - 17 <= feet {
+                return true;
+            }
         }
         if n.ball && hot(n.element) {
             // Splash grows in rings, then spills into adjacent open cells.

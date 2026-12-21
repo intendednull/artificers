@@ -5041,13 +5041,31 @@ impl Sim {
                     used += 1;
                     path
                 };
+                let mut follow = Follow::default();
+                let report = (GUIDE && node.volcano).then_some(&mut follow);
                 let (instant, impact) =
-                    self.trace_preview_copy(&o, node, dir, power, max_ticks, path, None);
+                    self.trace_preview_copy(&o, node, dir, power, max_ticks, path, report);
+                follow.settle(instant, impact, path);
                 if primary {
                     (out.instant, out.impact) = (instant, impact);
                 }
                 if GUIDE && node.ball {
                     fill_guide(&o, path);
+                }
+                if GUIDE
+                    && node.volcano
+                    && let Some(end) = follow.end
+                    && let drop = self.vent_floor(end).y
+                    && drop > end.y
+                {
+                    // Show where the cone lands below the end of this ray.
+                    if used == paths.len() {
+                        paths.push(Vec::new());
+                    }
+                    let fall = &mut paths[used];
+                    fall.clear();
+                    fall.extend((end.y..=drop).map(|y| Px { x: end.x, y }));
+                    used += 1;
                 }
             }
         }

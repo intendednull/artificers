@@ -232,3 +232,30 @@ fn aim_warning_follows_a_payload_through_the_player_it_hits() {
         assert_eq!(hurts_me(&mut s, 0, 100), expected, "rival at {rival}: cast");
     }
 }
+
+/// The guide shows the vent dropping to the ground, and warns when that is
+/// where the caster stands.
+#[test]
+fn aim_guide_shows_where_a_volcano_lands() {
+    for (recipe, aim, expected) in [
+        ("gas volcano", UP, true),
+        ("ball straight airburst line volcano", UP, true),
+        ("gas volcano", UP / 4, false),
+    ] {
+        let mut s = world(MatchMode::Live, recipe, 0, 0);
+        let (path, risk) = guide(&s, aim, 60);
+        assert_eq!(!risk.is_empty(), expected, "{recipe}: warning");
+        if recipe.starts_with("gas") {
+            let end = path.path.last().unwrap();
+            let fall = path.extra_paths.last().unwrap();
+            assert_eq!(fall.first(), Some(end), "{recipe}: starts at the tip");
+            assert_eq!(*fall.last().unwrap(), Px { x: end.x, y: 103 });
+        }
+        if expected {
+            assert!(hurts_me(&mut s, aim, 60), "{recipe}: cast");
+        }
+    }
+    // A shot still in the air at the edge of the drawn arc has no landing.
+    let s = world(MatchMode::Live, "ball weightless volcano", 0, 0);
+    assert!(guide(&s, UP, 20).0.extra_paths.is_empty());
+}

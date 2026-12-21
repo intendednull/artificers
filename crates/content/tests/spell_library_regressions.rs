@@ -437,3 +437,37 @@ fn a_payload_released_on_terrain_still_leaves_the_surface() {
         "{back} before the slab, {ahead} beyond"
     );
 }
+
+/// Columns of new Stone and the lowest gap under them.
+fn cone(row: &Row, recipe: &str) -> (usize, usize) {
+    let (w, idle) = (cast(row, recipe), idle(row));
+    let stone = mat("Stone");
+    let new = |x: usize, y: usize| w.cells[y * W + x] == stone && idle.cells[y * W + x] != stone;
+    let mut hanging = 0;
+    let mut columns = 0;
+    for x in 3..W - 3 {
+        if let Some(low) = (3..H - 3).rev().find(|&y| new(x, y)) {
+            columns += 1;
+            let below = w.cells[(low + 1) * W + x];
+            hanging += usize::from(below == MatId::AIR || below == mat("Lava"));
+        }
+    }
+    (columns, hanging)
+}
+
+/// A vent opened in the air used to hang there and drip lava.
+#[test]
+fn a_volcano_stands_on_the_ground_below_it() {
+    for recipe in [
+        "gas volcano",
+        "ball airburst line volcano",
+        "ball lob on_impact line volcano duration_up",
+        "ball straight short_fuse gas volcano",
+    ] {
+        for degrees in [0, 25] {
+            let (columns, hanging) = cone(&open(degrees, 80, 150), recipe);
+            assert!(columns >= 20, "{recipe} at {degrees}: {columns} columns");
+            assert_eq!(hanging, 0, "{recipe} at {degrees}: floating stone");
+        }
+    }
+}
