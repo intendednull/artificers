@@ -45,7 +45,8 @@ test('Helium authors use the current catalog and the actual book compiler',()=>{
         readFileSync('playtests/league/sim26/round-'+round.round+'.jsonl','utf8'));
     }
     const catalog=read(join(build,'catalog.json'));
-    assert.equal(catalog.runes.length,39);
+    assert.equal(catalog.runes.length,41);
+    assert.ok(['carry','warp'].every(name=>catalog.runes.some(r=>r.rune===name)));
     const orchard=catalog.maps.find(m=>m.id==='sunken_orchard');
     assert.deepEqual(orchard.size,[1024,576]);
     assert.equal(orchard.gravity_pct,65);
@@ -56,7 +57,7 @@ test('Helium authors use the current catalog and the actual book compiler',()=>{
     assert.equal(timing.base_ticks_by_price.length,catalog.points+1);
     assert.equal(timing.base_ticks_by_price[12],1200);
     assert.equal(timing.floor_ticks,72);
-    assert.equal(new Set(catalog.runes.map(r=>r.card)).size,34);
+    assert.equal(new Set(catalog.runes.map(r=>r.card)).size,36);
     assert.ok(catalog.runes.every(r=>!['miasma','brine','lightning','steam','aether','cryo','shed_echo','proximity','triple_cast','twin_fork','cluster_nova','starburst_ring'].includes(r.rune)));
     const rows=read(sample);
     for(const row of rows) {
@@ -97,6 +98,11 @@ test('unscored checks explain the active price and both cooldown units',()=>{
     assert.deepEqual(report.pricesBeforeCooldown,[6,12,14,3,2,41,2]);
     assert.deepEqual(report.cooldowns,[0,4,4,0,0,8,0]);
     assert.deepEqual(report.liveSeconds,[1.2,20,20,1.2,1.2,42.25,1.2]);
+    const moves=['ball carry','line carry','gas carry','liquid:Water carry','brush:Water carry',
+      'ball warp on_impact gas carry','line warp'];
+    writeFileSync(file,JSON.stringify([{...draft,spells:moves}]));
+    const [movement]=JSON.parse(invoke('check',file));
+    assert.deepEqual(movement.prices,[6,7,7,7,7,19,6]);
     assert.equal(existsSync(join(dir,'round-1.jsonl')),false);
   }finally{rmSync(dir,{recursive:true,force:true});}
 });

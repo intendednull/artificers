@@ -1079,7 +1079,20 @@ for (const f of files) {
   const t0 = Date.now();
   for (let i = 0; i < suite.steps.length; i++) {
     try {
-      await runStep(suite.steps[i]);
+      // Fixture Click is the same activation as UiAction::Click in the
+      // headless walker. Drive the physical pointer sequence here.
+      // walkEmitters still sends individual taps to test the deadline.
+      const step=suite.steps[i];
+      if (step.do==='click' && step.id?.startsWith('card.craft.rune.')) {
+        await editRune(step.id);
+      } else if (step.do==='click' && step.id?.startsWith('slot.craft.rune.') && (await node(step.id)).selected) {
+        const before=recipeState(await ui('snapshot'));
+        await runStep(step);
+        // A preceding selection can already be the first half of the pair.
+        if (recipeState(await ui('snapshot'))===before) await runStep(step);
+      } else {
+        await runStep(step);
+      }
       const snap = await ui('snapshot');
       const clock = suite.steps[i].expect?.node === 'hud.timer.turn';
       if (clock) checkLiveHud(snap);
@@ -1483,13 +1496,17 @@ if (!relay && files.some(f => ['suite_d_world_canvas.json','suite_y_touch_canvas
 // UI-2 in the shipped catalog. A card entering the viewport is not an
 // activation. Double-tap to place, check the selected slot, then double-tap to refund.
 // This also catches mismatches between the rendered grid and scroll hitboxes.
-const recipeSlots = snap => Object.entries(snap.nodes)
-  .filter(([key, n]) => key.startsWith('slot.craft.rune.') && n.enabled && n.label !== '(empty)');
-const recipeState = snap => JSON.stringify([
-  recipeSlots(snap).map(([key, n]) => [key, n.label, n.value]),
-  snap.nodes['meter.craft.spell_budget'].value,
-  snap.nodes['readout.craft.spell_stats'].value,
-]);
+function recipeSlots(snap) {
+  return Object.entries(snap.nodes)
+    .filter(([key, n]) => key.startsWith('slot.craft.rune.') && n.enabled && n.label !== '(empty)');
+}
+function recipeState(snap) {
+  return JSON.stringify([
+    recipeSlots(snap).map(([key, n]) => [key, n.label, n.value]),
+    snap.nodes['meter.craft.spell_budget'].value,
+    snap.nodes['readout.craft.spell_stats'].value,
+  ]);
+}
 
 async function openWorkshop() {
   await ui('cmd', { reset: { relay_down: false, real: true, layout: mobile ? 'compact_touch' : 'desktop' } });

@@ -72,6 +72,11 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
   const full = live || process.argv.includes('--full');
   const overallSecs = Number(process.env.E2E_TIMEOUT_S ?? (full ? 600 : 240));
   const awayMs = Number(process.env.E2E_AWAY_MS ?? 60_000);
+  // Opt-in live backlog measurement. Keep the normal single-drop walk
+  // unchanged. A guest in the log window can replay missed bundles.
+  const liveAway = live ? Number(process.env.E2E_LIVE_AWAY_MS ?? 0) : 0;
+  if (!Number.isSafeInteger(liveAway) || liveAway<0 || liveAway>60_000)
+    throw Error('E2E_LIVE_AWAY_MS must be an integer from 0 to 60000');
   const peerGraceMs = Number(process.env.E2E_PEER_GRACE_MS ?? 20_000);
   const t0 = Date.now();
   const deadline = t0 + overallSecs * 1000;
@@ -278,6 +283,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     //  4. Match finishes with identical outcome and final confirmed turn hash on both pages.
     let dropped = false;
     let reconnected = false;
+    let backlog = null;
     // The away-grace and context-loss stages are keyed on turns; Live Trial covers the drop.
     let awayDone = live;
     let guestPlayedAfterAway = false;
@@ -313,9 +319,18 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
           );
         }
         if (p === guest && !dropped && (live ? st.tick >= 600 : st.turn >= 2)) {
+          if (liveAway) await p.eval('window.__blockWs = true');
           const n = await p.eval('(() => { const s = window.__sockets.filter((w) => w.readyState === 1); s.forEach((w) => w.close()); return s.length; })()');
           dropped = true;
           log(`guest: closed ${n} open socket(s) at turn ${st.turn}, tick ${st.tick}`);
+          if (liveAway) {
+            const start=Date.now();
+            await sleep(liveAway);
+            const [head,tail]=await Promise.all([host.game('state'),guest.game('state')]);
+            if (!n || head.tick<=tail.tick) throw Error('The simulated outage did not produce a backlog');
+            backlog={start:Date.now(),target:head.tick,away:Date.now()-start,gap:head.tick-tail.tick};
+            await p.eval('window.__blockWs = false');
+          }
         }
         if (p === guest && dropped && !reconnected) {
           const t = val(s, 'hud.net.transport') ?? '';
@@ -327,6 +342,10 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
             reconnected = true;
             log(`guest: reconnected (transport ${st.transport}, HUD "${t}")`);
           }
+        }
+        if (p===guest && reconnected && backlog && !st.catching_up && st.tick>=backlog.target) {
+          log(`live recovery: ${backlog.away}ms blocked, ${backlog.gap} ticks behind, ${Date.now()-backlog.start}ms to recover through tick ${backlog.target} including reconnect`);
+          backlog=null;
         }
         // 60 s hidden-tab away test: close guest socket, block reconnects for 60 s, verify
         // host advances through guest's forfeited turns while guest keeps its seat & resumes.
@@ -485,6 +504,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
       await sleep(50);
     }
     if (!reconnected) throw new Error('the guest never reconnected');
+    if (backlog) throw new Error('The live guest did not catch up within the match');
     if (!awayDone) throw new Error('the 60s away-grace test never ran');
     if (!ctxReloaded) throw new Error('the guest never reloaded via context-lost overlay');
     const hostCleared = await host.eval("localStorage.getItem('artificers.seat.v1') === null");
