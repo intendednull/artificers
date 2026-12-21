@@ -2003,6 +2003,9 @@ async function walkEmitters(part) {
     await reachCard('warp');
     await runStep({do:'drag',from:'slot.craft.rune.4',to:'slot.craft.rune.1'});
     const remote=await check();
+    if (remote['slot.craft.rune.0']?.label !== 'Ball' || !remote['slot.craft.rune.5']?.bounds ||
+        remote['btn.craft.rail_prev'] || remote['btn.craft.rail_next'])
+      throw Error('Paging hid the opening Ball on a five-rune spell');
     if(remote['slot.craft.rune.1'].label!=='Warp'||remote['slot.craft.rune.4'].label!=='Carry · Lift'
         || price(remote)!==19 || slots(remote).some(([,r]) => r.value==='Idle'))
       throw Error('Warp did not route to the first stage '+summary(remote));

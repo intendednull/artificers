@@ -1289,8 +1289,9 @@ impl UiModel {
         let opening = rail::launch_readout(t, rail, &targets);
         let modern = t.modules.iter().any(|m| m.id == "ball");
         let len = rail::window_len(t, &slots);
-        let start = f.start.min(len.saturating_sub(rail::WINDOW));
-        if len > rail::WINDOW {
+        let visible = rail::visible_len(len);
+        let start = f.start.min(len - visible);
+        if len > visible {
             v.put(
                 ids::BTN_CRAFT_RAIL_PREV,
                 UiNode::new(Role::Button, "<")
@@ -1300,13 +1301,12 @@ impl UiModel {
             v.put(
                 ids::BTN_CRAFT_RAIL_NEXT,
                 UiNode::new(Role::Button, ">")
-                    .on(start + rail::WINDOW < len)
+                    .on(start + visible < len)
                     .tip("Show next runes"),
             );
         }
         // One open end shows where to append. The number of visible
         // cards is independent from the maximum transport length.
-        let visible = rail::WINDOW.min(len);
         for ordinal in start..start + visible {
             let s = slots.get(ordinal).map_or(rail.len(), |g| g.start);
             let target = targets.get(s).copied().flatten();
@@ -1901,6 +1901,33 @@ mod tests {
                 .label
                 .contains("When the stuck Ball detonates")
         );
+    }
+
+    #[test]
+    fn five_runes_fit_beside_the_append_target_before_and_after_paging() {
+        let mut m = workshop();
+        let slot = |i| ids::SLOT_CRAFT_RUNE.at(i).unwrap();
+        let add = |m: &mut UiModel, name| {
+            m.update(UiAction::Click(ids::CARD_CRAFT_RUNE.named(name).unwrap()));
+        };
+        let check = |m: &UiModel| {
+            let view = m.view();
+            assert_eq!(view.nodes[&slot(0)].label, "Ball");
+            assert_eq!(view.nodes[&slot(4)].label, "Carry · Lift");
+            assert_eq!(view.nodes[&slot(5)].label, "(empty)");
+            assert!(!view.nodes.contains_key(&ids::BTN_CRAFT_RAIL_NEXT.id()));
+            assert!(!view.nodes.contains_key(&ids::BTN_CRAFT_RAIL_PREV.id()));
+        };
+        for id in ["ball", "warp", "on_impact", "gas", "carry"] {
+            add(&mut m, id);
+        }
+        check(&m);
+        add(&mut m, "force_up");
+        let view = m.view();
+        assert!(view.nodes[&ids::BTN_CRAFT_RAIL_PREV.id()].enabled);
+        assert_eq!(view.nodes[&slot(6)].label, "(empty)");
+        m.update(UiAction::Click(ids::BTN_CRAFT_TUNE_DOWN.id()));
+        check(&m);
     }
 
     #[test]

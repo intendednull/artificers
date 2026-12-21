@@ -4,7 +4,7 @@ Design for the workshop, practice cavern, matches and agents, agreed in December
 
 ## Building a spell
 
-Start with how the spell enters the world. Drag a rune into the sequence, rearrange it and fire the result in the practice cavern. One click or tap inspects a card or selects a rail tile. A second on the same target within 450 ms adds the card or removes the tile, including its whole stack. Dragging remains a single gesture. With a keyboard, Tab to a rune and use Enter or Space to add or select it. Delete or Backspace removes the focused selection.
+Start with how the spell enters the world. Drag a rune into the sequence, rearrange it and fire the result in the practice cavern. One click or tap inspects a card or selects a rail tile. A second on the same target within 450 ms adds the card or removes the tile, including its whole stack. Dragging remains a single gesture. With a keyboard, Tab to a rune and use Enter or Space to add or select it. Delete or Backspace removes the focused selection. Up to five filled tiles fit beside the drop target. Longer recipes page in overlapping groups.
 
 * **Emitters** define delivery. Ball launches one projectile, Line reaches instantly along the aim to a finite endpoint, Gas channels a rolling plume, Liquid projects a jet that falls and pools, and Brush follows a freehand stroke within reach of the caster.
 * **Modifiers** change behavior. This includes elements, material selection, Trail, Dig, Bounce, Explode, Create Terrain, attraction and Split. Re-express distinctive behaviors from the existing library as single-purpose blocks, or cut them. Canister is a carrier recipe. Element is the only way to choose what a spell is made of, so there are no substance runes: Miasma Vent and Aether Plume are Gas with an Element, and Miasma is Gas with a flammable Element.
@@ -57,7 +57,7 @@ The point budget is the only intended limit on enhancement purchases. A future m
 
 Carry follows one actual path per caster. With simultaneous emitters, the first that has a movement rune controls the caster. A second movement carrier in the same stage is Idle and free. A trigger can hand movement to the next emission. A Split gives movement to the first emitted ray and every other ray still casts its effects. Ride follows the Ball to its first contact. Grapple pulls toward the end of the Line. Lift requires the caster to be inside the active plume. Recoil pushes back while the jet flows. Dash follows the drawn stroke from the caster. The rail names the motion next to Carry. The 24 side-by-side lessons include Ride or grapple, Catch the lift, Rocket jump and Dash or recoil. Force scales acceleration and Range scales reach.
 
-Warp tries to land the caster at the first Ball impact, Line endpoint, last painted cell, stopped jet tip or end of the first puff. A silhouette shows clear footing and a crossed rune marks a blocked landing on the opening emission. The game rechecks the landing against the current terrain when the spell arrives. An occupied or off-map destination must never displace a rival. Ball + Warp → On Impact → Gas + Carry should lift the caster inside the new cloud. Explosive + Force also supports a rocket jump without a new card.
+Warp tries to land the caster at the first Ball impact, Line endpoint, last painted cell, stopped jet tip or end of the first puff. A silhouette shows clear footing and a crossed rune marks a blocked landing on the opening emission. The game rechecks the landing against the current terrain and players when the spell arrives. A jet still hitting a rival cannot carry a Warp beside them. If the rival moves away, the jet can advance and the new tip is checked. An occupied or off-map destination must never displace a rival. Ball + Warp → On Impact → Gas + Carry should lift the caster inside the new cloud. Explosive + Force also supports a rocket jump without a new card.
 
 Both actions belong only to the original Artificer for the current life. Release on hover, recast, knockout, seat loss or respawn. Sweep the whole body against terrain, stop short of a wall and never prolong Chaos, refill hover, refresh a cast or grant a shield.
 
@@ -165,7 +165,7 @@ Have agents independently spend the same budget, fight across maps, sizes, seeds
 
 ## Acceptance checks
 
-The following checks cover the emitter library and its SIM 31 cooldowns. The [coverage map](playtest/coverage-map.md) lists the commands and remaining device checks.
+These checks cover the SIM 33 emitter library and the shared cooldown curve introduced in SIM 31. The [coverage map](playtest/coverage-map.md) lists the commands and remaining device checks.
 
 | Behavior | Evidence |
 | --- | --- |

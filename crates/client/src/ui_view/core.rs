@@ -936,8 +936,8 @@ mod tests {
                 count += 1;
             }
         }
-        // 25 emitter bindings, 67 modifier/enhancement bindings and eight triggers.
-        assert_eq!(count, 100);
+        // 25 emitter bindings, 69 modifier/enhancement bindings and eight triggers.
+        assert_eq!(count, 102);
     }
 
     #[test]

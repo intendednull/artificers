@@ -4,7 +4,13 @@
 use super::*;
 use std::ops::Range;
 
-pub(super) const WINDOW: usize = 5;
+const WINDOW: usize = 5;
+
+/// Before paging, two arrow targets can make room for the append tile.
+/// Keep the complete five-rune recipe visible on both layouts.
+pub(super) fn visible_len(len: usize) -> usize {
+    if len <= WINDOW + 1 { len } else { WINDOW }
+}
 
 pub(super) fn id<'a>(t: &'a sim::Tables, r: &ModuleRef) -> &'a str {
     t.modules
@@ -222,6 +228,7 @@ impl UiModel {
         if let Some(ordinal) = groups.iter().position(|g| g.contains(&raw)) {
             self.forge.slot = u8::try_from(groups[ordinal].start).ok();
             let len = window_len(&self.cat.tables, &groups);
+            let width = visible_len(len);
             let end = if ordinal + 1 == groups.len() {
                 len
             } else {
@@ -231,9 +238,14 @@ impl UiModel {
                 .forge
                 .start
                 .min(ordinal)
-                .min(len.saturating_sub(WINDOW))
-                .max(end.saturating_sub(WINDOW));
+                .min(len - width)
+                .max(end.saturating_sub(width));
         }
+    }
+
+    fn clamp_window(&mut self) {
+        let len = window_len(&self.cat.tables, &self.rail_groups());
+        self.forge.start = self.forge.start.min(len - visible_len(len));
     }
 
     pub(super) fn shift_window(&mut self, forward: bool) {
@@ -243,10 +255,7 @@ impl UiModel {
         } else {
             window.saturating_sub(WINDOW - 1)
         };
-        self.forge.start = self
-            .forge
-            .start
-            .min(window_len(&self.cat.tables, &self.rail_groups()).saturating_sub(WINDOW));
+        self.clamp_window();
         self.forge.slot = None;
     }
 
@@ -259,10 +268,7 @@ impl UiModel {
             spell.0.drain(group);
         }
         self.forge.slot = None;
-        self.forge.start = self
-            .forge
-            .start
-            .min(window_len(&self.cat.tables, &self.rail_groups()).saturating_sub(WINDOW));
+        self.clamp_window();
     }
 
     pub(super) fn tune(&mut self, up: bool) {
@@ -296,9 +302,7 @@ impl UiModel {
                     self.focus_rune(raw);
                 } else {
                     self.forge.slot = None;
-                    self.forge.start = self.forge.start.min(
-                        window_len(&self.cat.tables, &self.rail_groups()).saturating_sub(WINDOW),
-                    );
+                    self.clamp_window();
                 }
             }
         }
