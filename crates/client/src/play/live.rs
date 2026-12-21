@@ -1,6 +1,6 @@
 //! Live Trial on the client (`live-and-wego-spec.md` §2.1, Live-3): every seat moves, aims and
-//! casts at once. The room's sequencer owns the clock. This client samples its human and bot
-//! seats at 60 Hz, sends them as `LiveInput`, and simulates only logged bundles through a small
+//! casts at once. The room's sequencer owns the clock. The client sends changes, actions and
+//! periodic held controls as `LiveInput` and simulates only logged bundles through a small
 //! adaptive jitter buffer. There is no speculation and no rollback, so the turn-based driver's
 //! `push_local` path is never used here.
 
@@ -13,8 +13,46 @@ use ui::HudLive;
 
 use super::{CATCHUP_SLICE_MS, HumanFrame, MAX_CATCHUP_TICKS, Net, agent_bot_kind};
 
-/// Samples a frame may produce (a slow frame does not burst-send inputs).
-const MAX_SAMPLES: u32 = 4;
+/// The sequencer holds buttons and aim (never the action) for 15 ticks.
+/// Refresh after ten to leave five for jitter. Send a moving cursor more
+/// often, but every action always carries the exact aim sampled with it.
+const HOLD_REFRESH_MS: u64 =
+    proto::REPEAT_HOLD_TICKS as u64 * 2 * 1000 / (3 * sim::TICKS_PER_SECOND as u64);
+const AIM_REFRESH_MS: u64 = 100;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct SentControls {
+    last: Option<(u64, u8, u16)>,
+    bot_pick: bool,
+}
+
+impl SentControls {
+    /// Called once per seat and frame. A tick the room is already repeating
+    /// is discarded here and never reappears as a queued sample.
+    fn update(&mut self, now: u64, input: &TickInput, bot: bool) -> bool {
+        let auto_pick = bot && matches!(input.act, Some(Act::Respawn { .. }));
+        if let Some((at, buttons, aim)) = self.last {
+            let age = now.saturating_sub(at);
+            if age < HOLD_REFRESH_MS {
+                // A waiting bot proposes the same action every frame until
+                // placement. Retry periodically in case the ground moved.
+                if auto_pick && self.bot_pick {
+                    return false;
+                }
+                if input.act.is_none()
+                    && input.buttons == buttons
+                    && (input.aim == aim || age < AIM_REFRESH_MS)
+                {
+                    return false;
+                }
+            }
+        }
+        self.last = Some((now, input.buttons, input.aim));
+        self.bot_pick = auto_pick;
+        true
+    }
+}
+
 /// Target jitter buffer in ticks (§2.1: adaptive 2–6).
 const TARGET_BUFFER: u32 = 3;
 /// Beyond this backlog the client catches up in time slices instead of pacing.
@@ -303,12 +341,11 @@ impl Net {
             m.live_units = units % 1000;
             units / 1000
         };
-        let samples = elapsed.min(MAX_SAMPLES);
         self.pump();
         let picked = self.send_waiting_pick(human);
         self.advance_live(elapsed, dt_ms);
-        if !self.catching_up() {
-            self.sample_live(samples, human, picked);
+        if elapsed > 0 && !self.catching_up() {
+            self.sample_live(human, picked);
         }
         if let Some(ls) = self.session.lockstep_mut() {
             ls.flush_live_inputs();
@@ -341,6 +378,7 @@ impl Net {
             return None;
         }
         ls.flush_live_inputs();
+        self.m.as_mut()?.live_controls[usize::from(seat.0)].update(self.now, &input, false);
         self.input_echo.sent(self.now);
         self.session.flush();
         Some(seat)
@@ -413,60 +451,48 @@ impl Net {
         }
     }
 
-    /// One input per 60 Hz sample for each seat this client drives. A cast, stroke or Swift
-    /// rides the first sample only, so a frame never repeats an action.
-    fn sample_live(&mut self, samples: u32, human: &mut HumanFrame, picked: Option<SeatId>) {
-        if samples == 0 {
-            return;
-        }
+    /// One fresh sample per seat, even on a frame spanning several ticks.
+    /// A host can drive five bots. Sending the identical control state every
+    /// frame used the room's entire message budget and lost real actions.
+    fn sample_live(&mut self, human: &mut HumanFrame, picked: Option<SeatId>) {
         let Some(local) = self.m.as_ref().map(|m| m.local.clone()) else {
             return;
         };
-        // One keyboard drives one Artificer. Any other local human seat stands idle.
         let me = self.local_human_seat();
         for seat in local {
-            if self.human_seat(seat) {
-                if Some(seat) != me {
+            let bot = !self.human_seat(seat);
+            let i = usize::from(seat.0);
+            let input = if bot {
+                let (Some(ls), Some(m)) = (self.session.lockstep(), self.m.as_mut()) else {
+                    continue;
+                };
+                let Some(bot) = m.live_bots.get_mut(i).and_then(Option::as_mut) else {
+                    continue;
+                };
+                bot.input(&ls.sim().world, &m.info)
+            } else {
+                // One keyboard drives one Artificer. An early pick has
+                // already consumed its action, independently of bot seats.
+                if Some(seat) != me || Some(seat) == picked {
                     continue;
                 }
-                // The pick already used this human's first sample. Other
-                // seats, including host-driven bots, keep the full frame.
-                let sent = u32::from(Some(seat) == picked);
-                let act = if sent == 0 {
-                    self.human_act(human)
-                } else {
-                    None
-                };
-                if act.is_some() {
-                    let now = self.now;
-                    self.input_echo.sent(now);
+                TickInput {
+                    buttons: human.buttons,
+                    aim: human.aim,
+                    act: self.human_act(human),
                 }
-                for k in sent..samples {
-                    let frame = TickInput {
-                        buttons: human.buttons,
-                        aim: human.aim,
-                        act: if k == 0 { act } else { None },
-                    };
-                    if let Some(ls) = self.session.lockstep_mut() {
-                        ls.push_live_input(seat, frame);
-                    }
-                }
+            };
+            let Some(previous) = self.m.as_mut().and_then(|m| m.live_controls.get_mut(i)) else {
+                continue;
+            };
+            if !previous.update(self.now, &input, bot) {
                 continue;
             }
-            let i = usize::from(seat.0);
-            let (Some(ls), Some(m)) = (self.session.lockstep_mut(), self.m.as_mut()) else {
-                continue;
-            };
-            let Some(bot) = m.live_bots.get_mut(i).and_then(Option::as_mut) else {
-                continue;
-            };
-            let input = bot.input(&ls.sim().world, &m.info);
-            for k in 0..samples {
-                let frame = TickInput {
-                    act: if k == 0 { input.act } else { None },
-                    ..input
-                };
-                ls.push_live_input(seat, frame);
+            if let Some(ls) = self.session.lockstep_mut() {
+                let sent = ls.push_live_input(seat, input);
+                if sent && !bot && input.act.is_some() {
+                    self.input_echo.sent(self.now);
+                }
             }
         }
     }
@@ -562,6 +588,83 @@ mod buffer_tests {
     use super::{InputEcho, LiveBuffer, LiveSync};
     use proto::{Frames, LogEntry, SeatId};
     use sim::{Act, TickInput};
+
+    #[test]
+    fn live_trial_six_seats_share_one_connection_without_starving_actions() {
+        // One full minute. The human moves the pointer every tick. Each bot
+        // alternates movement at its real decision period.
+        let cfg = proto::RoomConfig::new(proto::RoomCode("HOLDS1".into()), proto::RoomKind::Relay);
+        let mut seats = [super::SentControls::default(); 6];
+        let mut refreshed = [0u32; 6];
+        let mut count = [0u32; 6];
+        let mut previous = [TickInput::default(); 6];
+        let budget = u64::from(cfg.rate.burst) * 1000;
+        let mut credit = budget;
+        let mut last = 0;
+        for tick in 0u32..3600 {
+            let now = u64::from(tick) * 1000 / 60;
+            credit = budget.min(credit + (now - last) * u64::from(cfg.rate.per_sec));
+            last = now;
+            // Reserve a ping each second and the live hash every two.
+            let mut messages =
+                u64::from(tick.is_multiple_of(60)) + u64::from(tick.is_multiple_of(120));
+            for (i, period) in [40, 21, 12, 20, 11, 22].into_iter().enumerate() {
+                let cast = tick.is_multiple_of(if i == 0 { 61 } else { period * 4 });
+                let input = TickInput {
+                    buttons: if (tick / period).is_multiple_of(2) {
+                        sim::buttons::LEFT
+                    } else {
+                        sim::buttons::RIGHT
+                    },
+                    aim: if i == 0 || cast {
+                        tick as u16
+                    } else {
+                        previous[i].aim
+                    },
+                    act: cast.then_some(Act::Cast { slot: 1, power: 91 }),
+                };
+                let send = seats[i].update(now, &input, i != 0);
+                if send {
+                    messages += 1;
+                    count[i] += 1;
+                    refreshed[i] = tick;
+                    previous[i] = input;
+                } else {
+                    assert!(input.act.is_none(), "a cast must be sent immediately");
+                    assert_eq!(input.buttons, previous[i].buttons, "missing button edge");
+                }
+                assert!(tick - refreshed[i] < proto::REPEAT_HOLD_TICKS);
+            }
+            credit = credit
+                .checked_sub(messages * 1000)
+                .expect("rate limit reached");
+        }
+        eprintln!("One-minute control messages per seat: {count:?}");
+        assert!(count.iter().sum::<u32>() < 3600);
+    }
+
+    #[test]
+    fn live_trial_repeat_controls_only_skip_redundant_holds_and_bot_pick_retries() {
+        let mut sent = super::SentControls::default();
+        let mut input = TickInput::default();
+        assert!(sent.update(0, &input, false));
+        assert!(!sent.update(1, &input, false));
+        input.buttons = sim::buttons::HOVER;
+        assert!(sent.update(2, &input, false));
+        input.buttons = 0;
+        assert!(sent.update(3, &input, false));
+        input.aim = 777;
+        assert!(!sent.update(4, &input, false));
+        assert!(sent.update(3 + super::AIM_REFRESH_MS, &input, false));
+        input.act = Some(Act::Swift { power: 90 });
+        assert!(sent.update(104, &input, false));
+        assert!(sent.update(105, &input, false));
+        input.act = Some(Act::Respawn { x: 101, y: 31 });
+        assert!(sent.update(106, &input, true));
+        assert!(!sent.update(107, &input, true));
+        assert!(sent.update(106 + super::HOLD_REFRESH_MS, &input, true));
+        assert!(sent.update(107 + super::HOLD_REFRESH_MS, &input, false));
+    }
 
     #[test]
     fn a_reconnect_syncs_until_the_backlog_has_stayed_small_for_half_a_second() {

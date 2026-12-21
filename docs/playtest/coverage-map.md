@@ -10,6 +10,7 @@ Vial, Volta, Zephyr).
 
 | Area | Covered by | Notes |
 | :--- | :--- | :--- |
+| Live input delivery | `live_trial_six_seats_share_one_connection_without_starving_actions`, `live_trial_bots_move_cast_score_and_both_peers_agree`, `live_trial_pick_leaves_even_on_a_frame_without_a_tick` | Check movement changes, held control refresh, casts and respawns under the normal room limit. Verify one placement in both peers’ logs even if the click arrives between ticks. |
 | Map selection on a small phone | Mobile Suite L, `lobby_preview_accepts_late_uploads_and_forgets_rejections_on_room_change` | Select a six-spawn map at 800 × 360 with 44 px side insets. Measure the sync badge during the pending state and verify both labels and the tooltip. |
 | Unscored model drafts | `cargo test -p harness --example league` and `node --test scripts/test-league-pilots.mjs` after building the runner | Check the same display name rules, title and share round trip, hit, blast, size, waits and the reaction map version. Neither test plays a round. |
 | Live clocks and results | Desktop and phone Suite L, real F and G, `scorecard_explains_a_full_tide_without_claiming_all_rivals_died` | Check the timer at 1:30, 1:28 and SD on both layouts. Verify any early finish against the real match and check the complete cast log. Show the winning or tied lives and HP if the last tide decides the result. |

@@ -257,6 +257,28 @@ first second. The desktop walk on the SIM 34 candidate checked 142 casts through
 Both real Live walks check all lines for a time, caster and spell, monotonic order and
 progress beyond 0:00.
 
+### Sending controls under the 60-message room limit
+
+A connection can drive one human and five bots. Sending one message for each seat at
+60 Hz competed with casts, pings and picks. Live Trial now sends the latest sample on
+a button change or action. Every action carries its aim. Changes to aim alone go out
+at most every 100 ms. The client refreshes an unchanged hold after 166 ms, leaving
+five ticks of margin before the room stops repeating held buttons and aim. An unplaced
+bot waits the same interval before it requests another spot. A player's pick goes
+out before replaying any missed frames, even when the current frame spans no whole
+tick. Reconnect and changes in seat ownership clear the remembered controls.
+
+These are client changes. The server still spends one token per message. Clients
+never queue omitted samples to send later. The room still logs every simulation
+tick. A long network stall can still delay an action past the deadline.
+
+On rustc 1.97.1, the zero-tick placement test failed 12 of 12 trials at `2ff30f1e`
+under the original room limit. With the same limit and the new sender, it passed
+20 of 20. The one-minute, six-seat input test used 3,281 input messages, plus
+60 pings and 30 hash reports. It checks the token balance at each frame.
+The two-peer test runs the actual room and checks that neither connection was
+rate limited, the bots acted and the live checkpoints agreed.
+
 ### Remaining gaps
 - The Live Trial builder owns automated Android Chrome and LTE/3G tests. The client lead owns
   hardware timing. Track both under [measurement owners](../playtest/coverage-map.md#measurement-owners).

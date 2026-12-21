@@ -893,6 +893,8 @@ pub struct Match {
     live_units: u32,
     /// The jitter buffer's standing-excess tracker (`live.rs`).
     live_buffer: live::LiveBuffer,
+    /// Client-side hold refresh for each owned Live Trial seat.
+    live_controls: [live::SentControls; proto::MAX_SEATS as usize],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1287,6 +1289,7 @@ impl Net {
             live_bots: vec![None],
             live_units: 0,
             live_buffer: live::LiveBuffer::default(),
+            live_controls: Default::default(),
         });
         net.sandbox = Some(SandboxRuntime {
             shared: practice::Shared::default(),
@@ -1651,7 +1654,12 @@ impl Net {
         for e in self.session.drain_events() {
             match &e {
                 SessionEvent::Failed(f) => bevy::log::warn!("session failed: {f:?}"),
-                SessionEvent::Reconnected => self.reconnects += 1,
+                SessionEvent::Reconnected => {
+                    self.reconnects += 1;
+                    if let Some(m) = self.m.as_mut() {
+                        m.live_controls.fill(live::SentControls::default());
+                    }
+                }
                 SessionEvent::Lobby(_)
                 | SessionEvent::BlobReady(_)
                 | SessionEvent::Ephemeral { .. } => continue,
@@ -1686,7 +1694,10 @@ impl Net {
         let Some(m) = &mut self.m else {
             return;
         };
-        m.local = local;
+        if m.local != local {
+            m.live_controls.fill(live::SentControls::default());
+            m.local = local;
+        }
         for (i, slot) in m.bots.iter_mut().enumerate() {
             let seat = SeatId(i as u8); // ≤ MAX_SEATS
             let kind = owned_bots
@@ -2008,6 +2019,7 @@ impl Net {
             live_bots,
             live_units: 0,
             live_buffer: live::LiveBuffer::default(),
+            live_controls: Default::default(),
         });
         self.records.clear();
         self.recent_casts.clear();
@@ -5374,6 +5386,14 @@ mod tests {
             room_host.pump(now);
             host.step(16, &mut human);
             guest.step(16, &mut guest_human);
+            for net in [&host, &guest] {
+                assert!(
+                    !net.events
+                        .iter()
+                        .any(|e| matches!(e, SessionEvent::Error(proto::ErrorCode::RateLimited))),
+                    "room refused Live Trial input"
+                );
+            }
             let sim = host.sim().unwrap();
             for seat in 0..4 {
                 moved[seat] |= start_x(sim, seat) != start[seat];
