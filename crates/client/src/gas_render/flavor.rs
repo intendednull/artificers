@@ -209,7 +209,7 @@ impl Flavor {
             Self::Acid => (base, [0.93, 1., 0.24], rim(fine - 0.78, 0.055) * 0.58),
             Self::Slime => {
                 let ring = rim(v.length() - 0.30, 0.09);
-                (tone([0.13, 1.05, 0.80]), [0.74, 1., 0.83], ring * 0.83)
+                (tone([0.42, 0.78, 0.26]), [0.86, 0.55, 1.], ring * 0.90)
             }
             Self::Hex => (
                 tone([1.10, 0.12, 0.73]),
@@ -218,9 +218,13 @@ impl Flavor {
             ),
             Self::Electricity => {
                 let bolt = rim(v.y - 0.45 * v.x, 0.105);
-                (tone([0.38, 0.42, 1.10]), [0.94, 1., 0.52], bolt)
+                (tone([0.18, 0.50, 1.10]), [0.92, 1., 1.], bolt)
             }
-            Self::Oil => (base, [1., 0.86, 0.30], rim(fine - 0.5, 0.05) * 0.32),
+            Self::Oil => (
+                tone([0.52, 0.32, 0.86]),
+                [0.36, 0.80, 0.82],
+                rim(fine - 0.5, 0.07) * 0.72,
+            ),
             Self::Powder => (
                 tone([0.60, 0.40, 0.35]),
                 [1., 0.65, 0.16],
@@ -231,8 +235,21 @@ impl Flavor {
                 [1., 1., 0.62],
                 rim(v.x - v.y, 0.095) * 0.63,
             ),
-            Self::Water => (base, [1., 0.96, 0.86], rim(fine - 0.68, 0.075) * 0.26),
-            Self::Flux => (base, [0.7, 1., 1.], rim(cross, 0.07) * rim(diamond, 0.45)),
+            Self::Water => {
+                // Three rising wisps per tile, the usual sign for steam.
+                let (p, q) = ((tile.x * 3.).rem_euclid(1.), tile.y.rem_euclid(1.));
+                let wave = p - 0.5 + 0.17 * (std::f32::consts::TAU * q).sin();
+                (
+                    base,
+                    [0.30, 0.55, 0.78],
+                    rim(wave, 0.20) * rim(v.y, 0.44) * 0.80,
+                )
+            }
+            Self::Flux => (
+                base,
+                [0.98, 0.78, 1.],
+                rim(cross, 0.09) * rim(diamond, 0.48),
+            ),
             Self::Fire => return base,
             Self::Lava => (
                 [base[0] * 0.95, base[1] * 0.36, base[2] * 0.48],

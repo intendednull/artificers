@@ -114,10 +114,10 @@ pub fn gas_colors(species: Option<sim::GasSpecies>, burning: bool) -> ElementCol
     }
     match species {
         None => ElementColors::from_hex("#F3F6FF", "#CBDBEE", "#FFFFFF"),
-        Some(Miasma) => ElementColors::from_hex("#FFB02A", "#F58012", "#FFF397"),
+        Some(Miasma) => c_oil(),
         Some(Brine) => ElementColors::from_hex("#89FF30", "#52CD1B", "#DBFF9C"),
-        Some(Ether) => ElementColors::from_hex("#55DBFF", "#21A3F6", "#DBFAFF"),
-        Some(Steam) => ElementColors::from_hex("#FFD2AA", "#CB9588", "#FFF4E1"),
+        Some(Ether) => c_arcane(),
+        Some(Steam) => ElementColors::from_hex("#CFE6F5", "#7FA9C7", "#FFFFFF"),
     }
 }
 
@@ -139,7 +139,7 @@ fn gas_element(name: &str) -> ElementColors {
     use sim::GasSpecies::{Brine, Ether, Miasma, Steam};
     let species = match name {
         "Acid" => Some(Brine),
-        "Slime" => return ElementColors::from_hex("#41F7B8", "#149576", "#BCFFE4"),
+        "Slime" => return c_slime(),
         "HexOoze" => return c_hexooze(),
         "Electricity" => return c_electric(),
         "Ice" => return c_ice(),

@@ -125,14 +125,19 @@ fn tint_cloud(base: vec3<f32>, id: u32, uv: vec2<f32>, fine: f32, time: f32) -> 
     let star = min(v.x, v.y);
     switch id {
         case 1u: { return mix(base, vec3(0.84, 1.0, 0.05), stroke(fine - 0.78, 0.055) * 0.58); }
-        case 2u: { return mix(light * vec3(0.015, 1.1, 0.61), vec3(0.51, 1.0, 0.65), stroke(length(v) - 0.30, 0.09) * 0.83); }
+        case 2u: { return mix(light * vec3(0.15, 0.57, 0.055), vec3(0.71, 0.26, 1.0), stroke(length(v) - 0.30, 0.09) * 0.90); }
         case 3u: { return mix(light * vec3(1.2, 0.015, 0.50), vec3(1.0, 0.54, 1.0), stroke(diamond - 0.32, 0.09)); }
-        case 4u: { return mix(light * vec3(0.12, 0.15, 1.2), vec3(0.88, 1.0, 0.23), stroke(v.y - 0.45 * v.x, 0.105)); }
-        case 5u: { return mix(base, vec3(1.0, 0.71, 0.07), stroke(fine - 0.5, 0.05) * 0.32); }
+        case 4u: { return mix(light * vec3(0.027, 0.21, 1.2), vec3(0.83, 1.0, 1.0), stroke(v.y - 0.45 * v.x, 0.105)); }
+        case 5u: { return mix(light * vec3(0.23, 0.084, 0.71), vec3(0.11, 0.60, 0.64), stroke(fine - 0.5, 0.07) * 0.72); }
         case 6u: { return mix(light * vec3(0.32, 0.13, 0.10), vec3(1.0, 0.38, 0.02), stroke(diamond, 0.25)); }
         case 7u: { return mix(light * vec3(1.0, 0.79, 0.015), vec3(1.0, 1.0, 0.34), stroke(v.x - v.y, 0.095) * 0.63); }
-        case 8u: { return mix(base, vec3(1.0, 0.91, 0.71), stroke(fine - 0.68, 0.075) * 0.26); }
-        case 9u: { return mix(base, vec3(0.45, 1.0, 1.0), stroke(star, 0.07) * stroke(diamond, 0.45)); }
+        case 8u: {
+            // Three rising wisps per tile, the usual sign for steam.
+            let p = fract((uv + vec2(0.14, 0.16) * time) * vec2(3.0, 1.0));
+            let wave = p.x - 0.5 + 0.17 * sin(6.2832 * p.y);
+            return mix(base, vec3(0.073, 0.26, 0.57), stroke(wave, 0.20) * stroke(v.y, 0.44) * 0.80);
+        }
+        case 9u: { return mix(base, vec3(0.95, 0.57, 1.0), stroke(star, 0.09) * stroke(diamond, 0.48)); }
         case 11u: { return mix(base * vec3(0.89, 0.11, 0.20), vec3(1.0, 0.27, 0.004), stroke(fine - 0.45, 0.055)); }
         case 12u: { return mix(light * vec3(0.08, 0.69, 1.0), vec3(0.79, 1.0, 1.0), stroke(diamond - 0.40, 0.10) * 0.89); }
         case 13u: { return mix(light * vec3(0.57, 0.54, 1.0), vec3(1.0), stroke(star, 0.11) * stroke(diamond, 0.52)); }
@@ -239,12 +244,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         if s > 0.03 {
             let sa = clamp(s * 0.55, 0.0, 0.58);
-            col = mix(col, vec3(0.64, 0.44, 0.32), select(sa, 1.0, a < 0.05));
+            col = mix(col, vec3(0.55, 0.70, 0.82), select(sa, 1.0, a < 0.05));
             a = max(a, sa);
         }
         if et > 0.03 {
             let ea = clamp(et * 0.80, 0.0, 0.82);
-            col = mix(col, vec3(0.16, 0.52, 0.96), select(ea, 1.0, a < 0.05));
+            col = mix(col, vec3(0.06, 0.62, 0.64), select(ea, 1.0, a < 0.05));
             a = max(a, ea);
         }
         if br > 0.03 {
@@ -375,14 +380,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         alpha = max(alpha, wa);
     }
 
-    // Water casts warm, creamy steam, with firelight along the surface.
+    // Water casts pale blue-white steam, with firelight along the surface.
     if s > 0.02 {
         let macro_shade = clamp((d_raw.b - d_lit.b) * 2.8, -0.45, 0.50);
         let sl = clamp(0.42 + (lobe - 0.48) * 0.72 + puff_lit * 0.65 + macro_shade * 0.55, 0.0, 1.2);
         let warm = clamp(halo_f * 1.6, 0.0, 1.0);
-        let s_shadow = vec3(0.056, 0.033, 0.047);
-        let s_mid = vec3(0.55, 0.36, 0.27);
-        let s_crest = vec3(1.0, 0.89, 0.66);
+        let s_shadow = vec3(0.045, 0.085, 0.14);
+        let s_mid = vec3(0.40, 0.58, 0.74);
+        let s_crest = vec3(0.90, 0.98, 1.0);
         var sc = select(
             mix(s_mid, s_crest, clamp((sl - 0.52) / 0.55, 0.0, 1.0)),
             mix(s_shadow, s_mid, sl / 0.52),
@@ -412,13 +417,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         alpha = max(alpha, ba);
     }
 
-    // 2c. Buoyant Aether Bloom frost-vapor puffs (deep sapphire valleys -> icy cerulean crests).
+    // 2c. Buoyant Arcane Flux: violet valleys, cyan body and orchid crests, as in the liquid.
     if et > 0.02 {
         let macro_shade = clamp((be_raw.y - be_lit.y) * 3.0, -0.45, 0.50);
         let el = clamp(0.34 + (lobe - 0.5) * 0.62 + puff_lit * 0.72 + macro_shade * 0.55, 0.0, 1.25);
-        let eth_shadow = vec3(0.006, 0.025, 0.11);
-        let eth_mid = vec3(0.038, 0.39, 0.82);
-        let eth_crest = vec3(0.76, 0.96, 1.0);
+        let eth_shadow = vec3(0.070, 0.012, 0.17);
+        let eth_mid = vec3(0.035, 0.58, 0.60);
+        let eth_crest = vec3(0.78, 0.55, 1.0);
         let ec = select(
             mix(eth_mid, eth_crest, clamp((el - 0.52) / 0.52, 0.0, 1.0)),
             mix(eth_shadow, eth_mid, el / 0.52),
