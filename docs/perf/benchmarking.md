@@ -203,6 +203,45 @@ Sprite (`ab`) or fork many Sprites and shard the matrix:
   hosts for the job. Do not keep a Machine around for exploration or builds; use Sprites for
   those.
 
+### Headline run (one command, no human in the loop)
+
+`scripts/bench-headline.sh` turns the Machine recipe above into a single repeatable command.
+Any agent can re-measure with it (AGENTS.md rule 14):
+
+```sh
+scripts/bench-headline.sh BASE_REF NEW_REF       # defaults: origin/main HEAD
+BACKEND=sprite REPS=1 ROUNDS=1 CASES="control brush" scripts/bench-headline.sh e55c25fc HEAD  # cheap rehearsal
+DRY_RUN=1 scripts/bench-headline.sh              # build and stage only, print the fly-dispatch plan
+```
+
+It re-enters `nix develop .#headless` if needed and takes these steps:
+
+1. It builds `ca_bench` (native release and `wasm32-wasip1` release) at both refs. Each ref gets a
+   detached worktree and its own target dir under `target/headline/`. The **same** bench source
+   (this checkout's `crates/harness/examples/ca_bench.rs`) is used for both refs, so both sides run
+   identical measurement code. The builds use `JOBS=2` by default for the shared host.
+2. It stages a payload: the binaries, their glibc loader and shared libraries from the Nix
+   closure (so the host image's glibc does not matter), a manifest with both SHAs, rustc and
+   Wasmtime versions, and a generated `run.sh`.
+3. One `fly-dispatch compute run` brings up one host. By default that is a dedicated-CPU
+   Machine, `--profile heavy` (16 vCPU). The run pushes the payload and executes `run.sh`. On the
+   host it downloads the upstream Wasmtime release matching the local version. It runs `ROUNDS`
+   interleaved native rounds (base, new), then Wasm, then two-seat Live Trial on native and Wasm,
+   each `ca_bench --reps REPS` with wall-clock timing. The run then pulls the results and tears
+   the host down.
+4. It checks `compute ls --job <job>` for 0 hosts. If a host is left, it runs `compute down` and
+   fails.
+5. It writes `target/headline/<job>/summary.md`. The summary holds the host spec, the list-price
+   cost, and the p50 / p99 per case and mode for base and new. It also says whether the final
+   hashes of base and new match per case: "yes" is expected for behaviour-identical work, and
+   "no" is informational for a deliberate SIM change. The raw `result.txt`, `run.json` and the
+   payload stay beside it.
+
+The script exits 0 only when the host run succeeded and no host is left up. Headline numbers come
+from `BACKEND=machine`. A Sprite run is a rehearsal of the pipeline: it uses shared vCPU and is
+good only for direction. For behaviour-identical work, run the parity checks in §6 separately;
+the headline run measures only.
+
 ## 5. Client benchmarks
 
 ```sh
@@ -324,6 +363,19 @@ done
 The golden replay corpus is unchanged; never re-record it for a performance change. The new
 benchmark scenarios are not golden replays, but their `final_hash` across native/wasm and across
 before/after is checked too.
+
+For automaton or gas work, `ca_bench` also prints a **per-tick trail digest**: the state hashes
+after every tick, folded together. Two builds with the same `trail` agree on every intermediate
+state, not just the last. Diff these lines between the two builds, on both targets:
+
+```sh
+ca_bench                                                 # ten L Flood casts, 300 ticks
+ca_bench --live                                          # the same casts, two-seat Live Trial
+ca_bench --ticks 120 --scenes churn,liquids,fire,blast,react,paint
+wasmtime run ca_bench.wasm [the same arguments]
+```
+
+Strip the timing columns first, e.g. `sed -E 's/p50_us=.* hash=/hash=/'`.
 
 ## 7. Adding a scenario or benchmark
 
