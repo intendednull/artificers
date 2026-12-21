@@ -62,6 +62,15 @@ fn gallows_fallback_cannot_outlive_a_full_lava_tide() {
     }
     assert_eq!(sim.live_final_ticks(), None);
     let outcome = sim.turn().outcome.unwrap();
+    assert_eq!(outcome, sim::Outcome::Draw);
+    let score = sim.live_tide_score().expect("several teams still playing");
+    assert!(score.0 > 0);
+    assert_eq!(
+        Sim::restore(sim.tables().clone(), &sim.snapshot())
+            .unwrap()
+            .live_tide_score(),
+        Some(score)
+    );
     assert_eq!(
         events
             .iter()

@@ -28,8 +28,10 @@ post-match screen.
   - The timer counts down to Sudden Death (m:ss, then "SD"). In SIM 34, the final
     rise starts a visible 12-second countdown. A drained map cannot otherwise guarantee
     that a match finishes. The ordinary win check takes priority. If several teams remain
-    at zero, compare their remaining lives, then standing HP, then draw. Respawn prompts
-    take priority over the explanation. Both clocks hide while the client is syncing.
+    at zero, compare their remaining lives, then standing HP, then draw. The result card shows
+    the top score when the tide decides a win or a draw. A knockout on the last tick can still
+    win outright. Respawn prompts take priority over the explanation. Both clocks hide during
+    sync. Once a pick is available the banner offers **Choose respawn** without a stale timer.
   - The round counter shows your lives, and `hud.artificer.<idx>.lives` shows pips for every Artificer.
 - **Lives (sim).** Each Artificer has 4 lives. A knockout with a life left puts it down for a 2 s
   knockout beat (120 ticks). Then its player has 8 s (480 ticks) to click or tap anywhere on the map
@@ -243,8 +245,19 @@ render delays and the deadline together. The simulation keeps counting while the
 When a browser reports that the network is back, a visible tab retries immediately. The ordinary
 backoff still handles dropped connections with no browser event.
 
+### Reading the clock and cast log
+
+Real four-player matches can finish before the 90-second check on Gallows Bridges.
+The desktop and phone walks require either a visible SD timer during play or a result
+confirmed by the local sequencer by tick 5,580. Both scripted Suite L walks keep six
+players alive through SD so that clock placement is always checked.
+
+The scorecard uses the simulation tick of every cast. Several bots can cast in the
+first second. The desktop walk on the SIM 34 candidate checked 142 casts through 1:18.
+Both real Live walks check all lines for a time, caster and spell, monotonic order and
+progress beyond 0:00.
+
 ### Remaining gaps
-- The post-match cast log stamps every Live cast 0:00, because it groups by turn.
 - The Live Trial builder owns automated Android Chrome and LTE/3G tests. The client lead owns
   hardware timing. Track both under [measurement owners](../playtest/coverage-map.md#measurement-owners).
 

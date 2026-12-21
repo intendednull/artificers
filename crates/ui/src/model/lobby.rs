@@ -1435,7 +1435,7 @@ impl UiModel {
             let (sd_summary, sd_chip) = match c.sudden_death.calamity {
                 Some(Calamity::LavaTide) => (
                     if live {
-                        "Rising Lava Tide floods the arena from below after 90 / 120 / 150 seconds on Small / Medium / Large maps."
+                        "Lava rises after 90 / 120 / 150 seconds on Small / Medium / Large maps. Play continues for 12 seconds after the last rise. Most remaining lives wins, with standing HP as the tiebreaker."
                     } else {
                         "Rising Lava Tide floods the arena from below after the chosen round. Other calamity modes are Coming Soon."
                     },

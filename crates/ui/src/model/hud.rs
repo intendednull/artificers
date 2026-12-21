@@ -1384,6 +1384,10 @@ impl UiModel {
             }
             Modal::PostMatch => {
                 let post = h.post.as_ref();
+                let tide = post.and_then(|p| p.tide_score).map(|(lives, hp)| {
+                    let unit = if lives == 1 { "life" } else { "lives" };
+                    format!("{lives} {unit} · {hp} HP")
+                });
                 let winner = match post.and_then(|p| p.outcome) {
                     Some(sim::Outcome::Win(team)) => {
                         let names: Vec<String> = post
@@ -1395,9 +1399,16 @@ impl UiModel {
                                     .collect()
                             })
                             .unwrap_or_default();
-                        format!("{} — Last Artificer Standing", names.join(" & "))
+                        let team = names.join(" & ");
+                        match tide {
+                            Some(score) => format!("{team} — Tide · {score}"),
+                            None => format!("{team} — Last Artificer Standing"),
+                        }
                     }
-                    Some(sim::Outcome::Draw) => "Mutual Annihilation — Draw".to_owned(),
+                    Some(sim::Outcome::Draw) => match tide {
+                        Some(score) => format!("Tide draw · {score}"),
+                        None => "Mutual Annihilation — Draw".to_owned(),
+                    },
                     None => "No Contest".to_owned(),
                 };
                 v.put(
@@ -2057,6 +2068,42 @@ mod tests {
         }
     }
 
+    #[test]
+    fn scorecard_explains_a_full_tide_without_claiming_all_rivals_died() {
+        for (outcome, score, expected) in [
+            (
+                sim::Outcome::Win(TeamId(0)),
+                (1, 45),
+                "Morgana — Tide · 1 life · 45 HP",
+            ),
+            (sim::Outcome::Draw, (2, 83), "Tide draw · 2 lives · 83 HP"),
+        ] {
+            let mut m = local_action_model();
+            let _ = m.update(UiAction::MatchOver(Box::new(crate::PostMatchFacts {
+                outcome: Some(outcome),
+                tide_score: Some(score),
+                rows: vec![crate::PostMatchRow {
+                    name: "Morgana".to_owned(),
+                    team: TeamId(0),
+                    survived_ticks: 12451,
+                    damage_dealt: 0,
+                    env_damage: 0,
+                    self_damage: 0,
+                    kos: 0,
+                }],
+                highlight: None,
+                cast_log: vec![],
+                has_replay: false,
+            })));
+            assert_eq!(
+                m.view().nodes[&ids::READOUT_POST_WINNER.id()]
+                    .value
+                    .as_deref(),
+                Some(expected)
+            );
+        }
+    }
+
     fn local_action_model() -> UiModel {
         let cat = Arc::new(Catalog::stub());
         let mut m = UiModel::new(cat, 1);
@@ -2458,6 +2505,7 @@ mod tests {
 
         let post = |outcome: Option<Outcome>, highlight: Option<&str>| PostMatchFacts {
             cast_log: Vec::new(),
+            tide_score: None,
             has_replay: false,
             outcome,
             rows: Vec::new(),
@@ -2804,6 +2852,7 @@ mod tests {
         let facts = || {
             Box::new(crate::PostMatchFacts {
                 cast_log: Vec::new(),
+                tide_score: None,
                 has_replay: false,
                 outcome: Some(sim::Outcome::Win(TeamId(0))),
                 rows: vec![crate::PostMatchRow {
@@ -2951,6 +3000,7 @@ mod tests {
         })));
         let _ = m.update(UiAction::MatchOver(Box::new(crate::PostMatchFacts {
             cast_log: Vec::new(),
+            tide_score: None,
             has_replay: false,
             outcome: Some(sim::Outcome::Win(TeamId(0))),
             rows: Vec::new(),

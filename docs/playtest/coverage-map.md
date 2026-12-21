@@ -10,6 +10,7 @@ Vial, Volta, Zephyr).
 
 | Area | Covered by | Notes |
 | :--- | :--- | :--- |
+| Live clocks and results | Desktop and phone Suite L, real F and G, `scorecard_explains_a_full_tide_without_claiming_all_rivals_died` | Check the timer at 1:30, 1:28 and SD on both layouts. Verify any early finish against the real match and check the complete cast log. Show the winning or tied lives and HP if the last tide decides the result. |
 | Drained arenas | `live_full_tide`, `live_tiebreak_scores_team_lives_before_health_including_down_seats`, `full_tide_clock_counts_down_without_obscuring_a_respawn_or_sync` | Four idle players on Gallows Bridges, the last scheduled rise, all 720 remaining ticks and a restored game. Test disabled Sudden Death, a player down, a departure, uneven team lives, a tie on lives and a draw. |
 | Spell names in saved books | `--runes names`, `--profile`, `--spell-links` and `--replay` | Follow a custom title through a numbered import, concurrent browser edits, backup restoration, the link and its Undo, then Save + Duel with a blank book name. Compare the live scorecard to the downloaded replay and its builds. The phone route retains the authored starter check. |
 | Field chemistry | `elements::tests`, `--element-map`, `gas_render::tests`, `field_contact_thresholds_and_inert_rules_drive_the_solver`, `flooded_field_bounds_ignition_conduction_and_snow_work` | All 784 cell pairs, 14 forms through real reactions and rendering, Steam damage, per-verb thresholds, restore, reaction map and every link at 1280×720, 800×360 and 390×740. |

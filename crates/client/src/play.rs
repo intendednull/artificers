@@ -2584,6 +2584,7 @@ impl Net {
         let highlight = Some(highlight(&rows, &cast_log));
         Some(PostMatchFacts {
             outcome,
+            tide_score: ls.sim().world.live_tide_score(),
             rows,
             highlight,
             cast_log,

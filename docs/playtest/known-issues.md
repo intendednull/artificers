@@ -11,6 +11,7 @@ an issue. Recheck with another scripted seat or agent. File a missing reproducti
 the owning track rather than requiring a player to reproduce it.
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **Live Trial results.** The first six casts can all occur in the first second. The desktop and phone checks now inspect the entire log in time order. They accept a short match at the clock check only if the real simulation has already ended and the result is on screen. Both versions of Suite L require the SD timer.
 - **Drained Live Trial.** Gallows Bridges could finish its last lava rise and leave four idle Artificers on the same fallback ledge at full health indefinitely. The old four-player browser walk and a deterministic no-input reproduction both stayed open past 450 seconds. Keep the existing browser timeout. The no-input regression checks the 12-second endgame, interrupted and restored, as well as play with Sudden Death off.
 - **Blank title on Save + Duel.** A saved book could have a valid Codex title while the duel tried to use the blank draft. The room now receives the saved copy. `save_and_duel_equips_the_validated_title_even_after_clearing_the_book_name` verifies the title and the equipped book. The desktop `--replay` walk starts with an empty book title and a custom spell name.
 - **Workshop header.** On an 800 × 360 viewport with 44-pixel side insets, the new spell title field initially put Save 11 pixels into the right inset. Check both name fields, the Idle dot and Save using `--runes names --mobile --size 800x360 --safe-area 0,44,16,44`. Every button keeps a 44-pixel touch target.
@@ -158,7 +159,6 @@ the owning track rather than requiring a player to reproduce it.
 ## §2 Known open
 
 - **Live Trial gaps (2026-12-20, [live-trial.md](../handoff/live-trial.md))**:
-  - The post-match cast log stamps every Live cast 0:00, because it groups by turn.
   - P2P host input delay is not built.
   - The Live Trial builder owns Android emulation with LTE/3G. The client lead owns automated device tick and frame measurements.
 

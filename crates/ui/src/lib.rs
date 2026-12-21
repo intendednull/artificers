@@ -783,6 +783,9 @@ pub struct PaintedCell {
 pub struct PostMatchFacts {
     /// `None` = no contest (desync).
     pub outcome: Option<sim::Outcome>,
+    /// Lives and standing HP of the leading team(s) in a final tide decision.
+    #[serde(default)]
+    pub tide_score: Option<(u32, u32)>,
     /// One row per artificer.
     pub rows: Vec<PostMatchRow>,
     /// Award card text, if any (`badge.post.highlight`).

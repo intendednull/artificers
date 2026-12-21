@@ -476,6 +476,43 @@ impl Sim {
         })
     }
 
+    fn team_tide_score(&self, team: u8) -> (u32, u32) {
+        let mut score = (0, 0);
+        for w in self
+            .state
+            .artificers
+            .iter()
+            .filter(|w| w.team == team && self.in_play(w))
+        {
+            if let Some(life) = self.live_life(ArtificerId(w.id)) {
+                score.0 += u32::from(life.lives);
+            }
+            if w.standing() {
+                score.1 += u32::from(w.hp);
+            }
+        }
+        score
+    }
+
+    /// Top remaining lives and standing HP for a result decided by the final
+    /// tide. A natural knockout, including one on the final tick, takes priority.
+    /// The score can be recovered after restore without new serialized state.
+    pub fn live_tide_score(&self) -> Option<(u32, u32)> {
+        if self.state.config.mode != MatchMode::Live
+            || self.state.turn.outcome.is_none()
+            || self.state.turn.tide < self.state.h
+            || self.match_decided()
+        {
+            return None;
+        }
+        self.state
+            .artificers
+            .iter()
+            .filter(|w| self.in_play(w))
+            .map(|w| self.team_tide_score(w.team))
+            .max()
+    }
+
     /// The last tide can run out of rows on an arena with an open drain.
     /// Score whole teams, including down players' remaining lives. Only
     /// standing health can break a tie. A seat that left has no vote.
@@ -483,20 +520,7 @@ impl Sim {
         let mut best = None;
         let mut result = Outcome::Draw;
         for &team in teams {
-            let mut score = (0u32, 0u32);
-            for w in self
-                .state
-                .artificers
-                .iter()
-                .filter(|w| w.team == team && self.in_play(w))
-            {
-                if let Some(life) = self.live_life(crate::ArtificerId(w.id)) {
-                    score.0 += u32::from(life.lives);
-                }
-                if w.standing() {
-                    score.1 += u32::from(w.hp);
-                }
-            }
+            let score = self.team_tide_score(team);
             if best.is_none_or(|prior| score > prior) {
                 best = Some(score);
                 result = Outcome::Win(TeamId(team));
