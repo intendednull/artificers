@@ -1350,26 +1350,40 @@ mod tests {
 
     #[test]
     fn a_stored_book_that_would_lose_pixels_requires_recovery_but_manual_import_keeps_the_book() {
-        let (mut saved, mut mem) = load(&[]);
-        save(&mut saved, &mut mem, "book.0", &book("Ember"));
         let mut looks = content::ItemLooks::default_templates();
         looks.items[0].pixels = Some(vec![0; 256]);
-        let malformed =
-            content::SpellbookDoc::with_looks(proto::decode(&book("Ember")).unwrap(), looks);
-        let mut raw = vec![content::SPELLBOOK_FORMAT_ITEMS];
-        raw.extend_from_slice(&proto::encode(&malformed));
-        saved.doc.items[0].bytes = raw;
-        let bytes = backup(&saved);
-        let mut failed = Workshop::load(Some(&bytes));
-        assert!(!failed.writable && failed.recoverable);
-        let Event::Preview(summary) = failed.preview(&bytes, now()).unwrap() else {
-            panic!()
-        };
-        assert!(summary.contains("1 art reset"));
-        failed.apply(false, now()).unwrap();
-        failed.populate(&mut mem);
-        assert_eq!(mem.load("book.0"), Some(book("Ember")));
-        assert!(!failed.writable);
+        let mut b: sim::Spellbook = proto::decode(&book("Ember")).unwrap();
+        for named in [false, true] {
+            if named {
+                b.spell_names[0] = "Kindling".to_owned();
+            }
+            let (mut saved, mut mem) = load(&[]);
+            save(&mut saved, &mut mem, "book.0", &proto::encode(&b));
+            // Bypass the encoder's pixel checks, but use the actual document
+            // layout. In particular Format 3 predates shortcut labels.
+            let raw = if named {
+                let mut raw = vec![content::items::SPELLBOOK_FORMAT_NAMED];
+                raw.extend_from_slice(&proto::encode(&(&b, Some(&looks))));
+                raw
+            } else {
+                let mut raw = content::spellbook_bytes(&b);
+                raw[0] = content::SPELLBOOK_FORMAT_ITEMS;
+                raw.extend_from_slice(&proto::encode(&Some(&looks)));
+                raw
+            };
+            saved.doc.items[0].bytes = raw;
+            let bytes = backup(&saved);
+            let mut failed = Workshop::load(Some(&bytes));
+            assert!(!failed.writable && failed.recoverable);
+            let Event::Preview(summary) = failed.preview(&bytes, now()).unwrap() else {
+                panic!()
+            };
+            assert!(summary.contains("1 art reset"));
+            failed.apply(false, now()).unwrap();
+            failed.populate(&mut mem);
+            assert_eq!(mem.load("book.0"), Some(proto::encode(&b)));
+            assert!(!failed.writable);
+        }
     }
 
     #[test]
