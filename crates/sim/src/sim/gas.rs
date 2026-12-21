@@ -140,11 +140,14 @@ impl GasSnapshot {
     }
 }
 
-// Test hooks: force a full resample on every sync, and count coarse cells a sync skipped.
+// Test hooks: force a full resample on every sync, and count coarse cells a sync skipped; force
+// the full advection of all-zero scalar fields, and count the advections that took the shortcut.
 #[cfg(test)]
 thread_local! {
     static FULL_GAS_SYNC: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
     static SKIPPED_GAS_CELLS: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
+    static FULL_ADVECTION: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+    static ZERO_ADVECTIONS: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
 }
 
 /// Upper clamps of a back-trace source in fixed point (`GasField::sample_back_cell`).
@@ -1753,8 +1756,46 @@ impl GasField {
         core::mem::swap(&mut self.effects.clouds, &mut self.cloud_tmp);
     }
 
+    /// The advection of an all-zero scalar `field` into `tmp`, without tracing it.
+    ///
+    /// Each advection pass writes every interior cell of `tmp` (borders keep whatever the scratch
+    /// held) and then swaps. When every cell of `field` is zero, every bilinear sample, wall
+    /// fallback and diffusion term is zero, so each pass's decay ends at or below zero and
+    /// `clamp_dens` writes 0. Zeroing the interior and swapping gives the same arrays, border
+    /// cells included. Returns false, touching nothing, when some cell is not zero.
+    fn advect_zero(field: &mut Vec<u16>, tmp: &mut Vec<u16>) -> bool {
+        if field.iter().any(|&d| d != 0) {
+            return false;
+        }
+        #[cfg(test)]
+        {
+            if FULL_ADVECTION.with(core::cell::Cell::get) {
+                return false;
+            }
+            ZERO_ADVECTIONS.with(|n| n.set(n.get() + 1));
+        }
+        let gw = usize::from(GAS_W);
+        for row in tmp
+            .chunks_exact_mut(gw)
+            .skip(1)
+            .take(usize::from(GAS_H) - 2)
+        {
+            row[1..gw - 1].fill(0);
+        }
+        core::mem::swap(field, tmp);
+        true
+    }
+
     /// Neutral vapor and Miasma share transport and diffusion only.
     fn advect_vapor(&mut self, neutral: bool) {
+        let target = if neutral {
+            &mut self.neutral
+        } else {
+            &mut self.miasma
+        };
+        if Self::advect_zero(target, &mut self.d_tmp) {
+            return;
+        }
         let field = if neutral { &self.neutral } else { &self.miasma };
         let gw = usize::from(GAS_W);
         let gh = usize::from(GAS_H);
@@ -1786,6 +1827,9 @@ impl GasField {
     }
 
     fn advect_scalar_brine(&mut self) {
+        if Self::advect_zero(&mut self.brine, &mut self.d_tmp) {
+            return;
+        }
         let gw = usize::from(GAS_W);
         let gh = usize::from(GAS_H);
         for gy in 1..gh - 1 {
@@ -1807,6 +1851,9 @@ impl GasField {
     }
 
     fn advect_scalar_ether(&mut self) {
+        if Self::advect_zero(&mut self.ether, &mut self.d_tmp) {
+            return;
+        }
         let gw = usize::from(GAS_W);
         let gh = usize::from(GAS_H);
         for gy in 1..gh - 1 {
@@ -1832,6 +1879,9 @@ impl GasField {
     }
 
     fn advect_scalar_steam(&mut self) {
+        if Self::advect_zero(&mut self.steam, &mut self.d_tmp) {
+            return;
+        }
         let gw = usize::from(GAS_W);
         let gh = usize::from(GAS_H);
         for gy in 1..gh - 1 {
@@ -1858,6 +1908,9 @@ impl GasField {
     }
 
     fn advect_scalar_flame(&mut self) {
+        if Self::advect_zero(&mut self.flame, &mut self.d2_tmp) {
+            return;
+        }
         let gw = usize::from(GAS_W);
         let gh = usize::from(GAS_H);
         for gy in 1..gh - 1 {
@@ -1879,6 +1932,9 @@ impl GasField {
     }
 
     fn advect_scalar_gust(&mut self) {
+        if Self::advect_zero(&mut self.gust, &mut self.d2_tmp) {
+            return;
+        }
         let gw = usize::from(GAS_W);
         let gh = usize::from(GAS_H);
         for gy in 1..gh - 1 {
@@ -3517,6 +3573,143 @@ mod tests {
                     incremental, drained,
                     "{w}x{h}: render dirty drain changed the run"
                 );
+            }
+        }
+    }
+
+    /// Per tick: the state hash, and the gas field with its two density scratch buffers (whose
+    /// border cells reach the live fields through the advection swaps).
+    type AdvectionTick = (u64, Option<(GasField, Vec<u16>, Vec<u16>)>);
+
+    /// A scripted run through every gas channel and the reactions between them: two fuels with
+    /// different identities (Oil and Gunpowder, the stub's stand-ins for Brimstone and Oil),
+    /// steam, heavy and buoyant vapor, neutral and cold plumes, ignition by hot cells and a
+    /// spark, boiling over lava, gust, cryo, an arc, an explosion, and gas written into the
+    /// field's outer ring. Channels empty out and refill, so the all-zero shortcut and the full
+    /// pass alternate. `full` disables the shortcut; `restore_at` round-trips a snapshot.
+    fn advection_trail(full: bool, restore_at: Option<u32>) -> Vec<AdvectionTick> {
+        FULL_ADVECTION.with(|f| f.set(full));
+        let (w, h) = (512u16, 288u16);
+        let mut sim = test_sim_sized(w, h);
+        let [oil, gunpowder, water, ice, acid, lava, fire] =
+            ["Oil", "Gunpowder", "Water", "Ice", "Acid", "Lava", "Fire"].map(|n| stub_mat(&sim, n));
+        let form = |sim: &Sim, m: MatId| {
+            let f = sim.tables.reactions.field.forms[usize::from(m.0)].expect("stub vapor form");
+            (Vapor::from(f.channel), Infusion::from_form(f))
+        };
+        let cell = |mat| crate::Cell {
+            mat,
+            ..crate::Cell::AIR
+        };
+        let mut out = Vec::new();
+        let mut trail = Vec::new();
+        let cloud = |sim: &mut Sim, m: Option<MatId>, x: i32, y: i32, r: u8, amt: u16| {
+            let (vapor, infusion) =
+                m.map_or((Vapor::Neutral, Infusion::default()), |m| form(sim, m));
+            sim.emit_cloud(vapor, x, y, r, amt, (0, infusion));
+        };
+        for tick in 0..140u32 {
+            match tick {
+                0 => cloud(&mut sim, Some(water), 256, 100, 2, 2000),
+                3 | 70 => {
+                    cloud(&mut sim, Some(oil), 150, 150, 3, 2600);
+                    cloud(&mut sim, Some(gunpowder), 360, 150, 3, 2600);
+                }
+                6 => {
+                    cloud(&mut sim, Some(acid), 256, 200, 3, 3000);
+                    cloud(&mut sim, Some(ice), 100, 80, 2, 2400);
+                    cloud(&mut sim, None, 420, 90, 2, 2400);
+                    sim.emit_gas(GasSpecies::Ether, 300, 220, 2, 2200, 0);
+                }
+                10 => {
+                    for x in 230..290 {
+                        sim.put(x, 250, cell(lava));
+                    }
+                    for x in 130..170 {
+                        sim.put(x, 175, cell(fire));
+                    }
+                }
+                14 => sim.gas_on_spark(360, 150, 0),
+                18 => sim.gas_gust_jet(60, 140, 16384, 0, 300, 24, 600, 900),
+                22 => sim.gas_impulse_radial(256, 150, 4, 500, 800, 600, 0),
+                26 => {
+                    sim.gas_on_cryo(100, 80, 30);
+                    sim.gas_on_arc(256, 200, SeatId(0), &mut out);
+                }
+                30 => sim.gas_on_explosion(300, 150, 20, 0),
+                _ => {}
+            }
+            // Outer-ring gas moves to the next field in the swap chain; a flame ring value
+            // reaches Gust after Gust has emptied, through the shortcut's swap.
+            if let Some(g) = sim.state.gas.as_mut() {
+                if tick == 1 {
+                    g.gust[GasField::idx(0, 5)] = 400;
+                }
+                if tick % 7 == 0 {
+                    g.steam[GasField::idx(usize::from(GAS_W) - 1, 20)] = 350;
+                    g.flame[GasField::idx(10, 0)] = 300;
+                }
+            }
+            sim.tick(TickInput::default(), &mut out);
+            out.clear();
+            if restore_at == Some(tick) {
+                let bytes = sim.snapshot();
+                sim = Sim::restore(sim.tables.clone(), &bytes).expect("restore");
+            }
+            let gas = sim
+                .state
+                .gas
+                .as_ref()
+                .map(|g| (g.clone(), g.d_tmp.clone(), g.d2_tmp.clone()));
+            trail.push((sim.state_hash(), gas));
+        }
+        FULL_ADVECTION.with(|f| f.set(false));
+        trail
+    }
+
+    #[test]
+    fn zero_field_advection_matches_the_full_pass_every_tick() {
+        for restore_at in [None, Some(33)] {
+            let reference = advection_trail(true, restore_at);
+            ZERO_ADVECTIONS.with(|n| n.set(0));
+            let fast = advection_trail(false, restore_at);
+            assert!(
+                ZERO_ADVECTIONS.with(core::cell::Cell::get) > 0,
+                "the all-zero shortcut must run"
+            );
+            assert_eq!(reference.len(), fast.len(), "both runs cover every tick");
+            for (t, (a, b)) in reference.iter().zip(&fast).enumerate() {
+                assert_eq!(a, b, "restore {restore_at:?}: tick {t} differs");
+            }
+            // Coverage: each channel carries gas on some tick (the full pass) and is empty on
+            // another tick while the field is still awake (the shortcut).
+            let channels = |g: &GasField| {
+                [
+                    &g.neutral, &g.miasma, &g.brine, &g.ether, &g.steam, &g.flame, &g.gust,
+                ]
+                .map(|c| c.iter().any(|&d| d != 0))
+            };
+            let mut full_seen = [false; 7];
+            let mut zero_seen = [false; 7];
+            for (_, gas) in &fast {
+                if let Some((g, _, _)) = gas {
+                    for (k, live) in channels(g).into_iter().enumerate() {
+                        full_seen[k] |= live;
+                        zero_seen[k] |= !live;
+                    }
+                }
+            }
+            assert_eq!(full_seen, [true; 7], "every channel carries gas");
+            assert_eq!(zero_seen, [true; 7], "every channel empties while awake");
+            // The two fuels keep their identities apart.
+            let flavors: std::collections::BTreeSet<u8> = fast
+                .iter()
+                .filter_map(|(_, gas)| gas.as_ref())
+                .flat_map(|(g, _, _)| g.snapshot(0).flavor)
+                .collect();
+            for m in ["Oil", "Gunpowder"] {
+                let id = stub_mat(&test_sim_sized(64, 36), m).0;
+                assert!(flavors.contains(&id), "{m} plume seen");
             }
         }
     }
