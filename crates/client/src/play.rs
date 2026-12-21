@@ -470,6 +470,32 @@ pub fn set_human(f: impl FnOnce(&mut HumanFrame)) {
     HUMAN.with(|h| f(&mut h.borrow_mut()));
 }
 
+/// Drop only unsent local casts. A tick already submitted to lockstep stays authoritative.
+pub(crate) fn cancel_queued_casts() {
+    set_human(|h| {
+        h.buttons &= !sim::buttons::CHARGE;
+        h.power = None;
+        h.stroke = None;
+        h.charge = None;
+    });
+    let cast = |a: &Act| {
+        matches!(
+            a,
+            Act::Cast { .. } | Act::CastStroke { .. } | Act::Swift { .. }
+        )
+    };
+    with_net(|n| {
+        if let Some(m) = &mut n.m
+            && m.pending.as_ref().is_some_and(cast)
+        {
+            m.pending = None;
+        }
+        if let Some(sb) = &mut n.sandbox {
+            sb.queue.retain(|a| !cast(a));
+        }
+    });
+}
+
 /// A local match is running (the world shows it; C2's mouse cast goes through the model).
 pub fn match_running() -> bool {
     with_net(|n| n.m.as_ref().is_some_and(|m| !m.over_sent)).unwrap_or(false)
@@ -4284,8 +4310,7 @@ impl Plugin for PlayPlugin {
 
 /// C2's controls → [`HumanFrame`]; a released charge becomes a world click through the UI
 /// model (which validates cooldown and owns the cast warning), aimed by C2 and powered by the
-/// charge. `hud.selected_spell` and `input.wand` stay in strict lockstep so every slot `0..=6`
-/// and `Swift` casts the exact selected spell.
+/// charge. A stale release can never reselect its old slot or cast the new selection.
 fn forward_input(
     mut input: ResMut<crate::input::LocalInput>,
     mut paint: Option<ResMut<crate::paint::PaintState>>,
@@ -4304,15 +4329,22 @@ fn forward_input(
             h.charge = None;
             h.end_turn = false;
             h.power = None;
+            h.stroke = None;
         });
         return;
     }
-    // Keep `input.wand` synced with the HUD dock's selected spell.
-    if let Some(w) = crate::ui_view::selected_spell() {
-        input.wand = w;
-    }
-    let pending = input.pending_take();
-    let paint_commit = paint.as_mut().and_then(|p| p.take_commit());
+    let (armed, _) = crate::ui_view::cast_selection();
+    let pending = input.pending_take().filter(|act| match act {
+        Act::Cast { slot, .. } | Act::CastStroke { slot, .. } => {
+            armed == ui::CastSelection::Spell(*slot)
+        }
+        Act::Swift { .. } => armed == ui::CastSelection::Swift,
+        _ => true,
+    });
+    let paint_commit = paint
+        .as_mut()
+        .and_then(|p| p.take_commit())
+        .filter(|(slot, _)| armed == ui::CastSelection::Spell(*slot));
     let paint_charge = paint
         .as_ref()
         .filter(|p| p.drawing)
@@ -4322,8 +4354,7 @@ fn forward_input(
             .charge()
             .map(|c| (c * 100.0).round().clamp(1.0, 100.0) as u8)
     });
-    let mut cast_slot = None;
-    let mut swift = false;
+    let mut cast = false;
     set_human(|h| {
         h.buttons = input.buttons;
         h.aim = input.aim;
@@ -4333,13 +4364,13 @@ fn forward_input(
         }
         match pending {
             Some(Act::EndTurn) => h.end_turn = true,
-            Some(Act::Cast { slot, power }) => {
+            Some(Act::Cast { power, .. }) => {
                 h.power = Some(power);
-                cast_slot = Some(slot);
+                cast = true;
             }
-            Some(Act::Swift { power }) => {
-                h.power = Some(power);
-                swift = true;
+            Some(Act::Swift { .. }) => {
+                h.power = None;
+                cast = true;
             }
             Some(Act::CastStroke { slot, stroke }) => {
                 h.stroke = Some((slot, stroke));
@@ -4348,13 +4379,7 @@ fn forward_input(
             Some(Act::Sandbox(_) | Act::Respawn { .. }) | None => {}
         }
     });
-    if let Some(slot) = cast_slot {
-        // Honour explicit slot requests (e.g. scripted cast / rebound input) so `UiModel` and
-        // `LocalInput` never disagree on which slot fires.
-        if crate::ui_view::selected_spell() != Some(slot) {
-            crate::ui_view::select_spell(slot);
-            input.wand = slot;
-        }
+    if cast {
         let cell = windows
             .iter()
             .next()
@@ -4363,9 +4388,6 @@ fn forward_input(
             .and_then(|(c, rig)| rig.screen_to_cell(c, actors.size));
         let (x, y) = cell.map_or((0, 0), |c| (c.x, c.y));
         crate::ui_view::world_click(x, y);
-    }
-    if swift {
-        crate::ui_view::trigger_swift();
     }
 }
 
@@ -6390,7 +6412,16 @@ mod tests {
             });
             c.tick(32);
         }
+        let arena = || UiAction::Canvas {
+            id: QaId::parse("canvas.hud.world").unwrap(),
+            op: ui::CanvasOp::ClickAt { x: 260, y: 120 },
+        };
+        let before_swift = state()["cast_seq"].clone();
         click(&mut c, "btn.hud.utility");
+        c.tick(32);
+        assert_eq!(state()["cast_seq"], before_swift);
+        assert_eq!(c.shell.model.cast_selection(), ui::CastSelection::Swift);
+        c.act(arena());
         c.tick(32);
         // Swift stays enabled and ready in Trial Lab so repeated KeyQ casts never lock on USED.
         let util_after_1 =
@@ -6399,7 +6430,12 @@ mod tests {
             util_after_1.enabled && util_after_1.value.as_deref() == Some("ready"),
             "Trial Lab Swift must stay enabled & ready after casting: {util_after_1:?}"
         );
+        click(&mut c, "btn.hud.spell.0");
+        let before_key = state()["cast_seq"].clone();
         c.act(UiAction::Key("KeyQ".into()));
+        c.tick(32);
+        assert_eq!(state()["cast_seq"], before_key);
+        c.act(arena());
         c.tick(32);
 
         let st = state();
@@ -6488,6 +6524,24 @@ mod tests {
             c.shell.model.hud_facts().spell_cooldowns[5] > 0,
             "toggling No Cooldowns OFF must show the real cooldown on Crater Fan"
         );
+        // Disarming also supersedes input waiting for a 60 Hz sample.
+        let before = state()["cast_seq"].clone();
+        click(&mut c, "btn.hud.spell.0");
+        c.act(UiAction::Canvas {
+            id: QaId::parse("canvas.hud.world").unwrap(),
+            op: ui::CanvasOp::ClickAt { x: 266, y: 120 },
+        });
+        set_human(|h| {
+            h.power = Some(80);
+            h.stroke = Some((0, sim::Stroke::from_slice(&[(10, 20), (20, 20)]).unwrap()));
+        });
+        click(&mut c, "btn.hud.spell.5");
+        assert_eq!(c.shell.model.cast_selection(), ui::CastSelection::Disarmed);
+        HUMAN.with(|h| {
+            assert!(h.borrow().stroke.is_none() && h.borrow().power.is_none());
+        });
+        c.tick(32);
+        assert_eq!(state()["cast_seq"], before);
         for _ in 0..420 {
             c.tick(16);
             if c.shell.model.hud_facts().spell_cooldowns[5] == 0 {

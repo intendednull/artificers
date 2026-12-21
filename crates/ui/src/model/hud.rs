@@ -32,20 +32,49 @@ pub(super) fn live_seconds(ticks: u16) -> String {
 /// How long the 2-tap `Pass?` confirmation stays armed in `CompactTouch` (mobile spec §3.6, §7.1).
 pub const PASS_CONFIRM_MS: u32 = 1800;
 
+/// Exactly one action owns a new world gesture. A rejected selection has no fallback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CastSelection {
+    Spell(u8),
+    Swift,
+    Disarmed,
+}
+
+impl Default for CastSelection {
+    fn default() -> Self {
+        Self::Spell(0)
+    }
+}
+
+impl CastSelection {
+    fn from_button(id: &QaId) -> Option<Self> {
+        if id.as_str() == "btn.hud.utility" {
+            return Some(Self::Swift);
+        }
+        let slot = id
+            .as_str()
+            .strip_prefix("btn.hud.spell.")?
+            .parse::<u8>()
+            .ok()?;
+        (usize::from(slot) < sim::SLOTS).then_some(Self::Spell(slot))
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct HudState {
     pub(super) active: bool,
     sandbox: bool,
     pub(super) facts: HudFacts,
     pub(super) net: Option<TransportState>,
-    pub selected_spell: u8,
+    armed: CastSelection,
+    selection_revision: u64,
     cheatsheet: bool,
     post: Option<PostMatchFacts>,
     pub(super) readout: Option<String>,
     no_cooldowns: bool,
     paint_mat: u8,
-    /// Why the last cast was refused (shown on `badge.hud.cast_warn`).
-    warn: Option<String>,
+    /// Show a current reason for the failed selection until the player picks a ready action.
+    refused: Option<CastSelection>,
     /// Remaining ms on the 2-tap `Pass?` confirmation window (`CompactTouch`).
     pub(super) pass_confirm_ms: u32,
     /// True while the previous `HudFacts` update was already in our own `Action` phase.
@@ -126,18 +155,30 @@ impl UiModel {
     /// Re-syncs the running Trial Lab sim after saving edits in Spellcraft while preserving
     /// the current `no_cooldowns` setting.
     pub(super) fn refresh_sandbox_book(&mut self, book: sim::Spellbook) -> Vec<UiEffect> {
-        self.hud.warn = None;
+        self.hud.refused = None;
         self.sandbox_start_effects(book, self.hud.no_cooldowns)
     }
 
-    /// Sets the HUD's selected spell slot (`0..=6`), keeping client input and HUD dock in lockstep.
-    pub fn set_selected_spell(&mut self, slot: u8) {
-        let next = slot.min((sim::SLOTS - 1) as u8);
-        if self.hud.selected_spell != next || self.hud.warn.is_some() {
-            self.hud.selected_spell = next;
-            self.hud.warn = None;
-            self.bump_view();
+    pub fn cast_selection(&self) -> CastSelection {
+        self.hud.armed
+    }
+
+    /// A selection can be cancelled and restored within the same input frame.
+    pub fn selection_revision(&self) -> u64 {
+        self.hud.selection_revision
+    }
+
+    pub fn armed_spell(&self) -> Option<u8> {
+        match self.hud.armed {
+            CastSelection::Spell(slot) => Some(slot),
+            CastSelection::Swift | CastSelection::Disarmed => None,
         }
+    }
+
+    /// Scripted casts use the same checks as the dock.
+    pub fn set_selected_spell(&mut self, slot: u8) {
+        self.select_cast(CastSelection::Spell(slot));
+        self.bump_view();
     }
 
     /// The seat the HUD speaks for: the active seat when it is a human seat this client owns
@@ -184,7 +225,7 @@ impl UiModel {
     /// A short, playable version of the cast for narrow docks. The full tooltip
     /// stays available. Only the selected recipe needs this when the dock changes.
     pub fn hud_short_cast(&self, limit: usize) -> Option<String> {
-        let (spell, _) = self.hud_book_ref().slot(self.hud.selected_spell)?;
+        let (spell, _) = self.hud_book_ref().slot(self.armed_spell()?)?;
         short_cast(&self.cat.tables, spell, limit)
     }
 
@@ -329,7 +370,7 @@ impl UiModel {
             }
             None => (
                 "Swift Utility".to_owned(),
-                "Instant utility cast.",
+                "Aim, then cast in the arena.",
                 1,
                 &["Swift"],
             ),
@@ -340,7 +381,7 @@ impl UiModel {
                 title: format!("Swift: {title}"),
                 summary: desc.to_owned(),
                 chips: vec![
-                    "Swift".to_owned(),
+                    "Swift: free action".to_owned(),
                     format!("Cooldown {delay}"),
                     if cd > 0 {
                         format!("Ready in {cd}s")
@@ -360,9 +401,9 @@ impl UiModel {
         };
         crate::Tooltip {
             title: format!("Swift: {title}"),
-            summary: format!("Instant free cast (doesn't end turn). {desc}"),
+            summary: format!("{desc} You can still cast a spell."),
             chips: vec![
-                "Swift".to_owned(),
+                "Swift: free action".to_owned(),
                 format!("{base_cd}-turn CD"),
                 status_chip,
             ],
@@ -511,48 +552,103 @@ impl UiModel {
         let my_action = self.my_turn() && self.hud.facts.phase == Some(TurnPhase::Action);
         if !my_action {
             self.hud.pass_confirm_ms = 0;
-        } else if !self.hud.prev_my_action && !self.hud.no_cooldowns {
+        } else if !self.hud.prev_my_action
+            && !self.hud.no_cooldowns
+            && let Some(w) = self.armed_spell()
+        {
             // MF-P2-1: when a turn starts with the previously selected spell on cooldown,
             // auto-select the first ready slot (`0..7`) so the player never wastes an aim.
-            let w = self.hud.selected_spell.min((sim::SLOTS - 1) as u8);
             if self.hud.facts.spell_cooldowns[usize::from(w)] > 0
                 && let Some(ready) = (0..sim::SLOTS as u8)
                     .find(|&i| self.hud.facts.spell_cooldowns[usize::from(i)] == 0)
             {
-                self.hud.selected_spell = ready;
-                self.hud.warn = None;
+                self.select_cast(CastSelection::Spell(ready));
             }
         }
         self.hud.prev_my_action = my_action;
     }
 
-    fn warn_spell_cooldown(&mut self, w: u8, cd: u8) {
-        let name = format!("Spell {}", w + 1);
-        self.hud.warn = Some(if self.hud.facts.live.is_some() {
+    fn cast_block(&self, choice: CastSelection) -> Option<String> {
+        let f = &self.hud.facts;
+        if !self.can_act() {
+            return Some(
+                if f.catching_up {
+                    "Catching up. Casting is paused."
+                } else if self.live_sidelined() {
+                    "You can’t cast while down or out."
+                } else if !self.my_turn() {
+                    "Wait for your turn."
+                } else {
+                    "You can only cast during the action phase."
+                }
+                .into(),
+            );
+        }
+        let cd = match choice {
+            CastSelection::Spell(w) => {
+                let Some(&cd) = f.spell_cooldowns.get(usize::from(w)) else {
+                    return Some("Spell unavailable.".into());
+                };
+                if !self.hud.no_cooldowns
+                    && cd == 0
+                    && let Some(live) = f.live.filter(|l| l.recovery_ticks > 0)
+                {
+                    return Some(format!(
+                        "Recovering for {}",
+                        live_seconds(live.recovery_ticks)
+                    ));
+                }
+                cd
+            }
+            CastSelection::Swift if f.swift_used && !self.hud.sandbox => {
+                return Some("Swift already used this turn.".into());
+            }
+            CastSelection::Swift => f.swift_cooldown,
+            CastSelection::Disarmed => return Some("Select a ready spell or Swift.".into()),
+        };
+        if self.hud.no_cooldowns || cd == 0 {
+            return None;
+        }
+        let name = match choice {
+            CastSelection::Spell(w) => format!("Spell {}", w + 1),
+            _ => "Swift".into(),
+        };
+        Some(if f.live.is_some() {
             format!("{name} recharges in {cd}s")
         } else {
             format!(
                 "{name} is on cooldown for {cd} turn{}",
                 if cd == 1 { "" } else { "s" }
             )
-        });
-        self.reject_derived(ids::BADGE_HUD_CAST_WARN.id());
+        })
     }
 
-    pub(super) fn disabled_hud_key_feedback(&mut self, id: &QaId) {
-        if !self.can_act() || self.hud.no_cooldowns {
-            return;
-        }
-        if let Some(w) = id
-            .as_str()
-            .strip_prefix("btn.hud.spell.")
-            .and_then(|i| i.parse::<u8>().ok())
-            && usize::from(w) < sim::SLOTS
-        {
-            let cd = self.hud.facts.spell_cooldowns[usize::from(w)];
-            if cd > 0 {
-                self.warn_spell_cooldown(w, cd);
+    fn select_cast(&mut self, choice: CastSelection) {
+        let blocked = self.cast_block(choice).is_some();
+        let next = if blocked {
+            CastSelection::Disarmed
+        } else {
+            choice
+        };
+        if self.hud.armed != next || blocked {
+            self.hud.selection_revision = self.hud.selection_revision.wrapping_add(1);
+            self.hud.armed = next;
+            if let Some(aim) = &mut self.hud.facts.aim {
+                aim.power = 0;
             }
+        }
+        self.hud.refused = blocked.then_some(choice);
+        if blocked {
+            self.reject_derived(ids::BADGE_HUD_CAST_WARN.id());
+        }
+    }
+
+    pub(super) fn disabled_cast_selection(&mut self, id: &QaId) {
+        if self.modals.is_empty()
+            && matches!(self.screen, Screen::Match { .. })
+            && let Some(choice) = CastSelection::from_button(id)
+        {
+            self.select_cast(choice);
         }
     }
 
@@ -618,28 +714,18 @@ impl UiModel {
             return Vec::new();
         }
         self.hud.pass_confirm_ms = 0;
-        if let Some(i) = s
-            .strip_prefix("btn.hud.spell.")
-            .and_then(|i| i.parse::<u8>().ok())
-        {
-            self.hud.selected_spell = i.min((sim::SLOTS - 1) as u8);
-            self.hud.warn = None;
+        if let Some(choice) = CastSelection::from_button(id) {
+            self.select_cast(choice);
             return Vec::new();
         }
         match s {
             "btn.practice.return_lab" if self.hud.sandbox => return self.go_title(),
             "btn.hud.pause" => self.open(Modal::Pause),
             "btn.hud.touch.cancel_cast" => {
-                self.hud.warn = None;
+                self.hud.refused = None;
                 if let Some(aim) = &mut self.hud.facts.aim {
                     aim.power = 0;
                 }
-            }
-            "btn.hud.utility" => {
-                return vec![UiEffect::MatchAct {
-                    act: Act::Swift { power: 100 },
-                    target: None,
-                }];
             }
             "toggle.sandbox.no_cooldowns" => {
                 self.hud.no_cooldowns = !self.hud.no_cooldowns;
@@ -756,23 +842,19 @@ impl UiModel {
                 if !self.can_act() {
                     return Vec::new();
                 }
-                let w = self.hud.selected_spell.min((sim::SLOTS - 1) as u8);
-                let cd = if self.hud.no_cooldowns {
-                    0
-                } else {
-                    self.hud.facts.spell_cooldowns[usize::from(w)]
-                };
-                if cd > 0 {
-                    self.warn_spell_cooldown(w, cd);
+                if self.hud.armed == CastSelection::Disarmed {
                     return Vec::new();
                 }
-                self.hud.warn = None;
+                // A cooldown or recovery can start between press and release.
+                self.select_cast(self.hud.armed);
+                let act = match self.hud.armed {
+                    CastSelection::Spell(slot) => Act::Cast { slot, power: 100 },
+                    CastSelection::Swift => Act::Swift { power: 100 },
+                    CastSelection::Disarmed => return Vec::new(),
+                };
                 self.hud.pass_confirm_ms = 0;
                 vec![UiEffect::MatchAct {
-                    act: Act::Cast {
-                        slot: w,
-                        power: 100,
-                    },
+                    act,
                     target: Some((x, y)),
                 }]
             }
@@ -964,7 +1046,7 @@ impl UiModel {
                 let recovering = f.live.is_some_and(|l| l.recovery_ticks > 0) && !h.no_cooldowns;
                 let mut spell_node = UiNode::new(Role::Button, label)
                     .on(act && cd == 0 && !recovering)
-                    .sel(h.selected_spell == w)
+                    .sel(h.armed == CastSelection::Spell(w))
                     .val(if cd > 0 {
                         self.cooldown_label(cd)
                     } else {
@@ -984,6 +1066,7 @@ impl UiModel {
                 ),
             )
             .on(act && !swift_used && swift_cd == 0)
+            .sel(h.armed == CastSelection::Swift)
             .val(if swift_used {
                 "USED".to_owned()
             } else if swift_cd > 0 {
@@ -1047,8 +1130,11 @@ impl UiModel {
                 );
                 v.put(
                     ids::HUD_SELECTED_SPELL,
-                    UiNode::new(Role::Hud, "Selected Spell")
-                        .val((h.selected_spell + 1).to_string()),
+                    UiNode::new(Role::Hud, "Selected Spell").val(match h.armed {
+                        CastSelection::Spell(w) => (w + 1).to_string(),
+                        CastSelection::Swift => "Swift".into(),
+                        CastSelection::Disarmed => "None".into(),
+                    }),
                 );
             }
             Some(TurnPhase::Retreat) => {
@@ -1074,9 +1160,12 @@ impl UiModel {
             }
             _ => {}
         }
-        if let Some(w) = &h.warn {
+        if let Some(choice) = h.refused {
             let mut n = UiNode::new(Role::Badge, "Cannot cast");
-            n.error_text = Some(w.clone());
+            n.error_text = Some(
+                self.cast_block(choice)
+                    .unwrap_or_else(|| "Select a ready spell or Swift.".into()),
+            );
             v.put(ids::BADGE_HUD_CAST_WARN, n);
         }
         for wz in &f.artificers {
@@ -2041,11 +2130,139 @@ mod tests {
     }
 
     #[test]
+    fn rejected_hotkeys_and_dock_clicks_disarm_until_a_ready_choice() {
+        use crate::{CanvasOp, CastSelection, UiEffect};
+        for layout in [crate::LayoutMode::Desktop, crate::LayoutMode::CompactTouch] {
+            for live in [false, true] {
+                let mut m = local_action_model();
+                m.set_layout(layout);
+                let mut f = m.hud_facts().clone();
+                if live {
+                    f.phase = Some(TurnPhase::Sandbox);
+                    f.live = Some(crate::HudLive {
+                        lives: 3,
+                        ..Default::default()
+                    });
+                }
+                f.spell_cooldowns[2] = 3;
+                f.swift_cooldown = 2;
+                m.update(UiAction::HudFacts(Box::new(f.clone())));
+                let world = || UiAction::Canvas {
+                    id: ids::CANVAS_HUD_WORLD.id(),
+                    op: CanvasOp::ClickAt { x: 84, y: 25 },
+                };
+                for action in [
+                    UiAction::Key("Digit3".into()),
+                    UiAction::Click(ids::BTN_HUD_SPELL.at(2).unwrap()),
+                    UiAction::Key("KeyQ".into()),
+                    UiAction::Click(ids::BTN_HUD_UTILITY.id()),
+                ] {
+                    m.update(UiAction::Key("Digit2".into()));
+                    assert_eq!(m.armed_spell(), Some(1));
+                    m.hud.facts.aim = Some(crate::HudAim {
+                        angle: 300,
+                        power: 63,
+                    });
+                    let rev = m.selection_revision();
+                    assert!(m.update(action).is_empty());
+                    assert_ne!(m.selection_revision(), rev);
+                    assert_eq!(m.cast_selection(), CastSelection::Disarmed);
+                    assert_eq!(m.hud.facts.aim.unwrap().power, 0);
+                    let snap = m.view();
+                    let reason = snap.nodes[&ids::BADGE_HUD_CAST_WARN.id()]
+                        .error_text
+                        .as_deref()
+                        .unwrap();
+                    assert!(reason.contains(if live { "recharges" } else { "cooldown" }));
+                    assert!(!snap.nodes[&ids::BTN_HUD_SPELL.at(1).unwrap()].selected);
+                    assert_eq!(
+                        snap.nodes[&ids::HUD_SELECTED_SPELL.id()].value.as_deref(),
+                        Some("None")
+                    );
+                    assert!(m.can_move());
+                    assert!(m.update(world()).is_empty());
+                }
+                f.spell_cooldowns[2] = 0;
+                f.swift_cooldown = 0;
+                m.update(UiAction::HudFacts(Box::new(f)));
+                assert!(m.update(world()).is_empty());
+                m.update(UiAction::Key("Digit3".into()));
+                assert!(matches!(
+                    m.update(world()).as_slice(),
+                    [UiEffect::MatchAct {
+                        act: sim::Act::Cast { slot: 2, .. },
+                        ..
+                    }]
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn swift_uses_a_fresh_aimed_click_and_ignores_primary_recovery() {
+        use crate::{CanvasOp, CastSelection, UiEffect};
+        for live in [false, true] {
+            let mut m = local_action_model();
+            if live {
+                let mut f = m.hud_facts().clone();
+                f.phase = Some(TurnPhase::Sandbox);
+                f.live = Some(crate::HudLive {
+                    lives: 3,
+                    recovery_ticks: 15,
+                    ..Default::default()
+                });
+                m.update(UiAction::HudFacts(Box::new(f)));
+                m.update(UiAction::Key("Digit2".into()));
+                assert_eq!(m.cast_selection(), CastSelection::Disarmed);
+                assert!(
+                    m.view().nodes[&ids::BADGE_HUD_CAST_WARN.id()]
+                        .error_text
+                        .as_deref()
+                        .unwrap()
+                        .contains("Recovering")
+                );
+            }
+            for action in [
+                UiAction::Key("KeyQ".into()),
+                UiAction::Click(ids::BTN_HUD_UTILITY.id()),
+            ] {
+                assert!(m.update(action).is_empty());
+                assert_eq!(m.cast_selection(), CastSelection::Swift);
+                assert_eq!(m.armed_spell(), None);
+                let s = m.view();
+                let utility = &s.nodes[&ids::BTN_HUD_UTILITY.id()];
+                assert!(utility.selected);
+                assert!(
+                    utility
+                        .tooltip
+                        .as_ref()
+                        .unwrap()
+                        .chips
+                        .iter()
+                        .any(|c| c == "Swift: free action")
+                );
+                assert!(!s.nodes.contains_key(&ids::BADGE_HUD_CAST_WARN.id()));
+                assert!(matches!(
+                    m.update(UiAction::Canvas {
+                        id: ids::CANVAS_HUD_WORLD.id(),
+                        op: CanvasOp::ClickAt { x: 12, y: 51 },
+                    })
+                    .as_slice(),
+                    [UiEffect::MatchAct {
+                        act: sim::Act::Swift { power: 100 },
+                        target: Some((12, 51)),
+                    }]
+                ));
+            }
+        }
+    }
+
+    #[test]
     fn turn_start_auto_selects_first_ready_spell_when_selected_on_cooldown() {
         let mut m = local_action_model();
         // Player selects Slot 2 (index 2) and casts; next turn starts with Slot 2 on cooldown.
         m.update(UiAction::Click(ids::BTN_HUD_SPELL.at(2).unwrap()));
-        assert_eq!(m.hud.selected_spell, 2);
+        assert_eq!(m.armed_spell(), Some(2));
 
         let mut facts = m.hud_facts().clone();
         facts.phase = Some(TurnPhase::Retreat);
@@ -2057,7 +2274,7 @@ mod tests {
         facts.spell_cooldowns[0] = 1;
         facts.spell_cooldowns[2] = 1;
         m.update(UiAction::HudFacts(Box::new(facts)));
-        assert_eq!(m.hud.selected_spell, 1);
+        assert_eq!(m.armed_spell(), Some(1));
         let snap = m.view();
         assert!(snap.nodes[&ids::BTN_HUD_SPELL.at(1).unwrap()].selected);
         assert!(snap.nodes[&ids::BTN_HUD_SPELL.at(1).unwrap()].enabled);

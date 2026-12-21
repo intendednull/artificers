@@ -93,7 +93,7 @@ pub const GLOSSARY: &[KeywordEntry] = &[
     },
     KeywordEntry {
         key: "Swift",
-        summary: "An instant utility with its own cooldown. You can still cast a spell.",
+        summary: "Select Swift, aim, then cast. It has its own cooldown and leaves your spell available.",
     },
     KeywordEntry {
         key: "Ultimate",

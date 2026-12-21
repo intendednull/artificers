@@ -374,16 +374,21 @@ fn setup(
     });
 }
 
-/// The match HUD's selected spell (`btn.hud.spell.N` with `selected`), if a match is shown.
-pub fn selected_spell() -> Option<u8> {
+/// Read the model directly so Swift and an explicitly empty selection stay distinct.
+pub fn cast_selection() -> (ui::CastSelection, u64) {
     core::with(|c| {
-        let snap = c.shell.snapshot_arc();
-        (0..sim::SLOTS as u8).find(|&i| {
-            ui::ids::BTN_HUD_SPELL
-                .at(u16::from(i))
-                .and_then(|id| snap.nodes.get(&id))
-                .is_some_and(|n| n.selected)
-        })
+        let model = &c.shell.model;
+        let active = matches!(model.screen(), ui::model::Screen::Match { .. })
+            && model.modals().is_empty()
+            && !model.feedback_active();
+        (
+            if active {
+                model.cast_selection()
+            } else {
+                ui::CastSelection::Disarmed
+            },
+            model.selection_revision(),
+        )
     })
 }
 
@@ -403,13 +408,6 @@ pub fn select_spell(slot: u8) {
     core::with(|c| {
         c.shell.model.set_selected_spell(slot);
         c.synced = false;
-    });
-}
-
-/// Triggers the HUD's Swift utility button (`btn.hud.utility`) through `UiModel`.
-pub fn trigger_swift() {
-    core::with(|c| {
-        c.act(UiAction::Click(ui::ids::BTN_HUD_UTILITY.id()));
     });
 }
 

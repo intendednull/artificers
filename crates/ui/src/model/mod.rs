@@ -44,7 +44,7 @@ pub use forge::{
     Combo, ForgeState, Ingredient, RuneMenu, RuneOption, variant_name, workshop_card,
     workshop_card_id, workshop_warnings,
 };
-pub use hud::HudState;
+pub use hud::{CastSelection, HudState};
 pub use lobby::OpeningMove;
 pub use lobby::RoomState;
 pub use party::{FollowPrompt, PartyUiState};
@@ -581,6 +581,7 @@ impl UiModel {
                 if self.actionable(&id) {
                     self.click(&id)
                 } else {
+                    self.disabled_cast_selection(&id);
                     Vec::new()
                 }
             }
@@ -1267,9 +1268,7 @@ impl UiModel {
         match self.key_target(key) {
             Some(id) if self.actionable(&id) => self.click(&id),
             Some(id) => {
-                if self.modals.is_empty() && matches!(self.screen, Screen::Match { .. }) {
-                    self.disabled_hud_key_feedback(&id);
-                }
+                self.disabled_cast_selection(&id);
                 Vec::new()
             }
             None => Vec::new(),

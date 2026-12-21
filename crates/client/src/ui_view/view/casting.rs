@@ -198,11 +198,9 @@ pub(super) fn dock(
                     slot.insert((
                         QaTag((*id).clone()),
                         layer,
-                        if button.enabled {
-                            Hit::Node((*id).clone())
-                        } else {
-                            Hit::Blocker
-                        },
+                        // A cooling button is still a selection attempt. The HUD
+                        // disarms the old gesture and explains why it was refused.
+                        Hit::Node((*id).clone()),
                     ));
                 }
                 slot.with_children(|face| {

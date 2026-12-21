@@ -1222,7 +1222,7 @@ impl UiModel {
         let util_name = active_util.map_or("—".to_owned(), |u| crate::human_id(&u.id));
         let (util_desc, util_kws) = active_util.map_or(
             (
-                "Instant free utility cast that does not end your turn.",
+                "Aim, then cast in the arena. You can still cast a spell.",
                 &["Swift"][..],
             ),
             |u| crate::keywords::utility_summary(&u.id),
@@ -1235,7 +1235,7 @@ impl UiModel {
                 .tip_full(
                     format!("Swift: {util_name}"),
                     util_desc,
-                    ["Swift", "Instant · Doesn't end turn"],
+                    ["Swift: free action", "Doesn't end turn"],
                     util_kws.iter().copied(),
                 ),
         );
@@ -1257,7 +1257,7 @@ impl UiModel {
                         .tip_full(
                             format!("Swift: {u_title}"),
                             u_desc,
-                            ["Swift".to_owned(), cd_label],
+                            ["Swift: free action".to_owned(), cd_label],
                             u_kws.iter().copied(),
                         ),
                 );

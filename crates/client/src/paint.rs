@@ -305,6 +305,7 @@ impl Plugin for PaintPlugin {
                 Update,
                 paint_input
                     .in_set(GameSet::Input)
+                    .after(crate::input::sync_selection)
                     .before(crate::input::read_input),
             )
             .add_systems(
@@ -514,22 +515,17 @@ fn paint_input(
         let _ = pointer.take_slingshot_release();
         return;
     }
-    // Keep selected slot synced with the match HUD dock when UI is active.
-    if has_ui.is_some()
-        && let Some(sel) = crate::ui_view::selected_spell()
-    {
-        input.wand = sel;
-    }
     let in_match = matches!(&*source, WorldSource::Match(_));
     let human_turn = !in_match || crate::play::with_net(|n| n.human_turn()).unwrap_or(false);
     let phase_ok = actors.turn.is_some_and(|t| {
         (t.phase == TurnPhase::Action && !t.cast_this_turn) || t.phase == TurnPhase::Sandbox
     });
 
-    let active_w = (cfg.local_input && !actors.stand_in && human_turn && phase_ok)
-        .then(|| actors.active())
-        .flatten()
-        .filter(|w| w.alive);
+    let active_w =
+        (input.spell_armed() && cfg.local_input && !actors.stand_in && human_turn && phase_ok)
+            .then(|| actors.active())
+            .flatten()
+            .filter(|w| w.alive);
 
     let slot = input.wand.min((sim::SLOTS - 1) as u8);
     let ready_spec = active_w.and_then(|w| {
@@ -737,6 +733,10 @@ fn paint_input(
             } else if paint.drawing
                 && (pointer.mouse.left_just_released || !pointer.mouse.left_pressed)
             {
+                if gate.pointer_captured {
+                    paint.cancel();
+                    return;
+                }
                 let commit = paint.stroke.map(|s| (paint.slot, s));
                 paint.cancel();
                 if let Some((c_slot, stroke)) = commit {
@@ -1436,6 +1436,73 @@ mod tests {
             .insert_resource(PaintState::default())
             .add_systems(Update, paint_input);
         app
+    }
+
+    #[test]
+    fn cooldown_shortcut_drops_touch_paint_before_release_then_swift_needs_a_new_pull() {
+        let mut app = paint_test_app();
+        app.init_resource::<Time<Real>>().add_systems(
+            Update,
+            (
+                crate::input::sync_selection.before(paint_input),
+                crate::input::read_input.after(paint_input),
+            ),
+        );
+        app.world_mut().resource_mut::<Actors>().artificers[0].cooldowns[1] = 2;
+        {
+            let mut pointer = app.world_mut().resource_mut::<Pointer>();
+            pointer.touches.insert(
+                17,
+                TouchRole::Slingshot {
+                    anchor: Vec2::new(500., 180.),
+                    current: Vec2::new(530., 180.),
+                },
+            );
+            pointer.refresh_slingshot();
+        }
+        app.update();
+        assert!(app.world().resource::<PaintState>().drawing);
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.press(KeyCode::Digit2);
+            keys.press(KeyCode::KeyD);
+        }
+        app.update();
+        assert!(!app.world().resource::<LocalInput>().spell_armed());
+        assert!(!app.world().resource::<PaintState>().drawing);
+        assert!(!app.world().resource::<PaintState>().paint_mode);
+        assert!(
+            app.world_mut()
+                .resource_mut::<PaintState>()
+                .take_commit()
+                .is_none()
+        );
+        assert!(matches!(
+            app.world().resource::<Pointer>().touches[&17],
+            TouchRole::Cancelled
+        ));
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.clear();
+            keys.press(KeyCode::KeyQ);
+        }
+        app.update();
+        let mut input = app.world_mut().resource_mut::<LocalInput>();
+        assert_eq!(input.pending_take(), None);
+        assert_ne!(input.buttons & sim::buttons::RIGHT, 0);
+        assert!(!input.spell_armed());
+        {
+            let mut pointer = app.world_mut().resource_mut::<Pointer>();
+            pointer.touches.clear();
+            pointer.slingshot_release = Some(crate::pointer::SlingshotRelease {
+                aim_dir: Vec2::Y,
+                power: 83,
+            });
+        }
+        app.update();
+        let mut input = app.world_mut().resource_mut::<LocalInput>();
+        assert_eq!(input.aim, 16384);
+        assert_eq!(input.pending_take(), Some(Act::Swift { power: 100 }));
     }
 
     #[test]

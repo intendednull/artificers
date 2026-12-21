@@ -24,7 +24,7 @@ Run from the repository root (the playtest worktree root):
 - `{"op":"hover","id":"<node.id>"}` — hover over a UI node to inspect tooltips
 - `{"op":"select","id":"<select.id>","option":"<Label>"}` — choose an option in a dropdown
 - `{"op":"type","id":"<input.id>","text":"Hello","submit":false}` — click input, clear, type text (`submit:true` presses Enter)
-- `{"op":"key","key":"Digit2"}` — press a key (`Digit1`..`Digit7` select spells, `KeyE` interacts in Lab, `KeyQ` swift cast, `Space` jump/hover, `Escape`, `F8`, etc.)
+- `{"op":"key","key":"Digit2"}` — press a key (`Digit1`..`Digit7` select spells, `KeyE` interacts in Lab, `KeyQ` selects Swift, `Space` jump/hover, `Escape`, `F8`, etc.)
 - `{"op":"hold","key":"KeyD","ms":400}` — hold a movement/action key (`KeyA` left, `KeyD` right, `Space` jump/hover; or `{"op":"hold","id":"hold.hud.touch.right","ms":400}` on touch)
 - `{"op":"wait","ms":800}` — wait N ms
 - `{"op":"wait","until":{"my_turn":true,"phase":"action"},"timeout_ms":65000}` — wait cleanly until it is your turn (or match ends in `modal.post_match`!)
@@ -48,6 +48,7 @@ Every message MUST begin with `[agent playtest] <YourName> (<role>): ` and be <=
 - On touch / mobile (where F8 doesn't exist): first click `btn.hub.menu` -> `btn.feedback.open` (or `btn.hud.pause` -> `btn.feedback.open` or post-match `btn.feedback.open`), then pass `--already-open` to `seat-ctl.mjs feedback`!
 
 ## Aiming & Turn Flow Tips
+- Select Swift with `KeyQ` or its dock button, then aim and use `click_at` or a slingshot drag. Swift is a free action. Selecting an unavailable spell or Swift clears your selection and cancels any charge or brush stroke.
 - Read `## Arena State (read-only)` in `ui.md`: it shows every Artificer's HP, status, world `(x,y)`, and approximate viewport `approx_screen (sx,sy)` plus your 7 spell slots and cooldowns!
 - To cast on desktop: select spell (`Digit1`..`Digit7` or click dock button), optionally move (`hold KeyA/KeyD/Space`), then `click_at` toward target `(sx, sy)` (or higher `y` for lobbed arcs over cover!) with `hold_ms` between `150` (short lob) and `750` (full power).
 - Right after casting, you get a short **Retreat** window (`turn_phase: retreat`) — batch a move (`{"op":"wait","ms":150}`, `{"op":"hold","key":"KeyA","ms":450}`) so you actually take cover after firing!

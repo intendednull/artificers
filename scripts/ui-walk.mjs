@@ -1295,7 +1295,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_a_title_settings.json') 
     }
     await mouseClick(center((await node('btn.settings.close')).bounds));
 
-    // 3. Start a real Quick Duel, verify HUD shows [V] on Swift, press KeyV, and confirm Swift cast!
+    // 3. Rebound Swift selects first. Only the next arena gesture may fire it.
     await startQuickDuel('Quick Duel');
     const turnSnap = await waitLive(
       (s) => s.active_screen === 'screen.match_hud' && s.nodes['hud.phase']?.value === 'action' && s.nodes['hud.banner.turn']?.value === 'Your Turn',
@@ -1306,11 +1306,41 @@ if (!mobile && files.some((f) => basename(f) === 'suite_a_title_settings.json') 
       throw new Error(`HUD utility did not reflect rebound [V] key (got ${JSON.stringify(utilBefore)})`);
     }
     await press('KeyV');
+    const armedSwift = (await ui('snapshot')).nodes['btn.hud.utility'];
+    if (!armedSwift.selected || armedSwift.value !== 'ready') {
+      throw Error('Rebound Swift did not stay armed for an aimed cast');
+    }
+    const aimPoint = { x: Math.round(W * 0.66), y: Math.round(H * 0.34) };
+    await mouseClick(aimPoint);
     await waitLive(
       (s) => s.nodes['btn.hud.utility']?.value === 'USED',
-      'rebound KeyV firing Swift utility in live match',
+      'aiming and casting Swift after rebound KeyV',
       5000,
     );
+    // Trying the spent utility again must drop a held spell and leave the turn open.
+    const afterSwift = await evaluate('window.__artificers_game.state().cast_seq');
+    await press('Digit1');
+    await mouse('mousePressed', aimPoint);
+    try {
+      await waitLive(s => Number(s.nodes['hud.aim.power']?.value) > 0, 'charge before disarm', 4000);
+      await press('KeyV');
+    } finally {
+      await mouse('mouseReleased', aimPoint);
+    }
+    const disarmed = await waitLive(s => s.nodes['hud.selected_spell']?.value === 'None' &&
+      Number(s.nodes['hud.aim.power']?.value) === 0, 'disarm while charging', 3000);
+    if (!disarmed.nodes['badge.hud.cast_warn']?.error_text?.includes('used')) {
+      throw Error('Missing reason for refusing a spent Swift');
+    }
+    await press('Digit1');
+    await mouseClick(center((await node('btn.hud.utility', { enabled: false })).bounds));
+    await mouseClick(aimPoint);
+    const refused = await ui('snapshot');
+    if (refused.nodes['hud.selected_spell']?.value !== 'None' ||
+        refused.nodes['hud.phase']?.value !== 'action' ||
+        (await evaluate('window.__artificers_game.state().cast_seq')) !== afterSwift) {
+      throw Error('A disabled Swift dock click leaked a previous cast');
+    }
 
     // 4. Reset to defaults via Pause -> Settings -> Controls and verify localStorage clears overrides.
     await mouseClick(center((await node('btn.hud.pause')).bounds));
@@ -1330,7 +1360,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_a_title_settings.json') 
     failed++;
     console.log(`FAIL Keys-1 Real Rebind + Persistence + Live Match Cast (${secs}s): ${keysFailure}`);
   } else {
-    console.log(`pass Keys-1 Real Rebind + Persistence + Live Match Cast (Swift Q->V, artificers.keys.v1 reload, live KeyV cast, reset defaults, ${secs}s)`);
+    console.log(`pass Keys-1 Real Rebind + Persistence + Live Match Cast (Swift Q->V, aimed cast, held charge cancellation, disabled dock, reset defaults, ${secs}s)`);
   }
   results.push({ suite: 'keys1_real_rebind_match', pass: !keysFailure, failure: keysFailure });
 }
@@ -2485,6 +2515,11 @@ if (trialCasts || (!mobile && files.some((f) => basename(f) === 'suite_f_real_ma
       await waitGame((s) => s.player_alive === true, `Trial Lab player alive before Swift #${repeat + 1}`, 4000);
       const beforeSwift = (await evaluate(`window.__artificers_game.state()`)).cast_seq ?? 0;
       await press('KeyQ');
+      if (!(await ui('snapshot')).nodes['btn.hud.utility']?.selected ||
+          ((await evaluate('window.__artificers_game.state()')).cast_seq ?? 0) !== beforeSwift) {
+        throw Error('Trial Lab Q must arm Swift without firing');
+      }
+      await mouseClick(arenaPt);
       const afterSwift = await waitGame(
         (s) => (s.cast_seq ?? 0) > beforeSwift,
         `Trial Lab Swift (KeyQ) cast #${repeat + 1}`,
@@ -3351,6 +3386,16 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     await waitMobAlive('Swift');
     const beforeMobSwift = (await evaluate(`window.__artificers_game.state()`)).cast_seq ?? 0;
     await touchTap(center((await node('btn.hud.utility')).bounds));
+    if (!(await ui('snapshot')).nodes['btn.hud.utility']?.selected ||
+        ((await evaluate('window.__artificers_game.state()')).cast_seq ?? 0) !== beforeMobSwift) {
+      throw Error('Mobile Swift must stay armed until a slingshot release');
+    }
+    const swiftFinger = nextTouchId++;
+    await touchDispatch('touchStart', [{ id: swiftFinger, x: anchor.x, y: anchor.y }]);
+    await synced();
+    await touchDispatch('touchMove', [{ id: swiftFinger, x: anchor.x - 64, y: anchor.y + 24 }]);
+    await synced();
+    await touchDispatch('touchEnd', [{ id: swiftFinger, x: anchor.x - 64, y: anchor.y + 24 }]);
     const swT0 = Date.now();
     let swOk = false;
     while (Date.now() - swT0 < 6000) {
@@ -3361,7 +3406,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
       }
       await sleep(32);
     }
-    if (!swOk) throw new Error('mobile Trial Lab Swift tap did not emit SwiftCast');
+    if (!swOk) throw new Error('mobile Trial Lab Swift slingshot did not emit SwiftCast');
     await ui('cmd', { manual_clock: true });
   } catch (e) {
     mobFailure = e.message;

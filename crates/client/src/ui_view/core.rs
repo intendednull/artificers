@@ -392,7 +392,14 @@ impl Core {
         if cancel_cast {
             self.cancel_cast_pending = true;
         }
+        let previous_selection = self.shell.model.selection_revision();
         self.shell.act(action);
+        if self.mode == Mode::Real
+            && self.shell.model.selection_revision() != previous_selection
+            && matches!(self.shell.model.screen(), ui::model::Screen::Match { .. })
+        {
+            crate::play::cancel_queued_casts();
+        }
         let next_snap = self.shell.snapshot_arc();
         if choose_rune
             && next_snap

@@ -61,7 +61,8 @@ pub mod walk;
 pub use catalog::Catalog;
 pub use keys::{KeyAction, KeyBinds, KeyContext};
 pub use model::{
-    RuneMenu, RuneOption, UiModel, variant_name, workshop_card, workshop_card_id, workshop_warnings,
+    CastSelection, RuneMenu, RuneOption, UiModel, variant_name, workshop_card, workshop_card_id,
+    workshop_warnings,
 };
 
 use std::collections::BTreeMap;

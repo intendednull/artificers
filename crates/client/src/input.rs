@@ -15,7 +15,7 @@
 //! | `Spell1`–`Spell5` (1–5), `Ultimate1` (6/E), `Ultimate2` (7/R) | select spell |
 //! | `Cast` (hold left button / pull-back slingshot) | charge (`CHARGE` bit); release casts selected spell |
 //! | `CancelOrPan` (right button) | cancel active cast charge, or pan camera |
-//! | `Swift` (Q) | swift utility at full power |
+//! | `Swift` (Q) | select Swift, then aim and cast it at full power |
 //! | `PassTurn` (Enter) | end turn |
 //!
 //! All keyboard/mouse match inputs route through `ui::KeyBinds` (`Keys-0`, `seats-and-keys-spec.md`).
@@ -27,7 +27,7 @@ use std::sync::OnceLock;
 
 use bevy::prelude::*;
 use sim::{Act, TickInput, buttons};
-use ui::{KeyAction, KeyBinds};
+use ui::{CastSelection, KeyAction, KeyBinds};
 
 use crate::camera::CameraRig;
 use crate::game::{Actors, cell_to_world};
@@ -246,8 +246,10 @@ pub struct LocalInput {
     pub aim: u16,
     /// Unit aim vector in world space (y up), for the camera look-ahead and the staff sprite.
     pub aim_dir: Vec2,
-    /// Selected spell `0..=6`. Power is determined by the recipe.
+    /// Last numbered slot, used for the staff sprite. Check `spell_armed` before using it.
     pub wand: u8,
+    armed: CastSelection,
+    selection_revision: u64,
     /// Seconds the desktop cast button has been held, while charging.
     pub charging: Option<f32>,
     /// Instant pull-distance power fraction (`0.05..=1.0`) while a touch slingshot is pulled
@@ -263,6 +265,8 @@ impl Default for LocalInput {
             aim: 0,
             aim_dir: Vec2::X,
             wand: 0,
+            armed: CastSelection::default(),
+            selection_revision: 0,
             charging: None,
             slingshot_power: None,
             pending: None,
@@ -271,6 +275,53 @@ impl Default for LocalInput {
 }
 
 impl LocalInput {
+    pub fn spell_armed(&self) -> bool {
+        matches!(self.armed, CastSelection::Spell(_))
+    }
+
+    /// A new selection owns only gestures begun after the change. Never consume
+    /// movement, the joystick, a pass request or a respawn along with a cast.
+    fn select(
+        &mut self,
+        next: CastSelection,
+        revision: u64,
+        pointer: &mut Pointer,
+        paint: Option<&mut crate::paint::PaintState>,
+    ) {
+        if self.armed == next && self.selection_revision == revision {
+            return;
+        }
+        self.armed = next;
+        self.selection_revision = revision;
+        if let CastSelection::Spell(slot) = next {
+            self.wand = slot;
+        }
+        self.charging = None;
+        self.slingshot_power = None;
+        self.buttons &= !buttons::CHARGE;
+        if matches!(
+            self.pending,
+            Some(Act::Cast { .. } | Act::CastStroke { .. } | Act::Swift { .. })
+        ) {
+            self.pending = None;
+        }
+        pointer.abort_slingshot();
+        if let Some(paint) = paint {
+            paint.cancel();
+            paint.paint_mode = false;
+            paint.hover_cell = None;
+            paint.spec = None;
+        }
+    }
+
+    fn cast(&mut self, power: u8) {
+        self.pending = match self.armed {
+            CastSelection::Spell(slot) => Some(Act::Cast { slot, power }),
+            CastSelection::Swift => Some(Act::Swift { power: 100 }),
+            CastSelection::Disarmed => return,
+        };
+    }
+
     fn cancel_actions(&mut self) {
         self.charging = None;
         self.slingshot_power = None;
@@ -323,10 +374,61 @@ impl Plugin for InputPlugin {
             .init_resource::<LocalInput>()
             .add_systems(
                 Update,
-                (read_input, scripted_cast)
+                (sync_selection, read_input, scripted_cast)
                     .chain()
                     .in_set(crate::game::GameSet::Input),
             );
+    }
+}
+
+/// UI keys and dock taps run in PreUpdate. Apply their result before either
+/// the Brush or the normal release handler can inspect an in-flight gesture.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn sync_selection(
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    gate: Res<InputGate>,
+    actors: Res<Actors>,
+    has_ui: Option<Res<crate::ui_view::input::HitList>>,
+    mut paint: Option<ResMut<crate::paint::PaintState>>,
+    mut pointer: ResMut<Pointer>,
+    mut input: ResMut<LocalInput>,
+    _main: bevy::ecs::system::NonSendMarker,
+) {
+    if has_ui.is_some() {
+        let (next, revision) = crate::ui_view::cast_selection();
+        input.select(next, revision, &mut pointer, paint.as_deref_mut());
+    } else if !gate.keys_captured {
+        // Direct simulation / headless play has no HUD to route shortcuts.
+        let choice = with_keybinds(false, |binds| {
+            if action_just_pressed(binds, KeyAction::Swift, &keys, &mouse) {
+                return Some(CastSelection::Swift);
+            }
+            (0..sim::SLOTS as u8)
+                .find(|&slot| {
+                    KeyAction::for_spell_slot(slot)
+                        .is_some_and(|a| action_just_pressed(binds, a, &keys, &mouse))
+                })
+                .map(CastSelection::Spell)
+        });
+        if let Some(choice) = choice {
+            let ready = actors.active().is_some_and(|a| match choice {
+                CastSelection::Spell(slot) => a.cooldowns[usize::from(slot)] == 0,
+                CastSelection::Swift => {
+                    a.swift_cooldown == 0
+                        && !actors
+                            .turn
+                            .is_some_and(|t| t.swift_used && t.phase != sim::TurnPhase::Sandbox)
+                }
+                CastSelection::Disarmed => false,
+            });
+            let next = if ready {
+                choice
+            } else {
+                CastSelection::Disarmed
+            };
+            input.select(next, 0, &mut pointer, paint.as_deref_mut());
+        }
     }
 }
 
@@ -362,14 +464,6 @@ pub(crate) fn read_input(
     let mut b = 0;
     let ui_present = has_ui.is_some();
     let in_lab = lab.as_deref().is_some_and(crate::hub::Lab::active);
-    // Keep `input.wand` synced with the HUD dock's selected spell BEFORE reading any cast/slingshot
-    // release on this frame so `hud.selected_spell` and `input.wand` are one single source of truth.
-    if ui_present
-        && !in_lab
-        && let Some(w) = crate::ui_view::selected_spell()
-    {
-        input.wand = w;
-    }
     let live_human_turn = if !in_lab && actors.match_generation > 0 {
         crate::play::with_net(|n| n.human_turn()).unwrap_or(false)
     } else {
@@ -380,7 +474,8 @@ pub(crate) fn read_input(
             && actors
                 .turn
                 .is_some_and(|t| t.phase == sim::TurnPhase::Retreat));
-    let can_cast_local = crate::sprites::is_local_human_turn(&actors, live_human_turn);
+    let can_cast_local = input.armed != CastSelection::Disarmed
+        && crate::sprites::is_local_human_turn(&actors, live_human_turn);
 
     let cancel_pressed = if !gate.keys_captured {
         with_keybinds(ui_present, |binds| {
@@ -395,21 +490,6 @@ pub(crate) fn read_input(
             }
             if action_pressed(binds, KeyAction::Down, &keys, &mouse) {
                 b |= buttons::DOWN;
-            }
-            // When `UiViewPlugin` is present, `ui_view::input` already routes spell selection and
-            // Swift keys through `UiModel::hud_key` / `hud_mouse` in `PreUpdate`; avoid double-firing
-            // Swift or overriding a disabled cooling slot here.
-            if !ui_present && !in_lab {
-                for i in 0..sim::SLOTS as u8 {
-                    if let Some(act) = KeyAction::for_spell_slot(i)
-                        && action_just_pressed(binds, act, &keys, &mouse)
-                    {
-                        input.wand = i;
-                    }
-                }
-                if action_just_pressed(binds, KeyAction::Swift, &keys, &mouse) {
-                    input.pending = Some(Act::Swift { power: 100 });
-                }
             }
             if !in_lab && action_just_pressed(binds, KeyAction::PassTurn, &keys, &mouse) {
                 input.pending = Some(Act::EndTurn);
@@ -466,10 +546,7 @@ pub(crate) fn read_input(
         if can_cast_local {
             input.aim_dir = rel.aim_dir;
             input.aim = angle_of(rel.aim_dir);
-            input.pending = Some(Act::Cast {
-                slot: input.wand,
-                power: rel.power,
-            });
+            input.cast(rel.power);
         }
         input.slingshot_power = None;
         input.charging = None;
@@ -553,10 +630,7 @@ pub(crate) fn read_input(
                             (rig.screen_to_world(cursor) - from).length()
                         },
                     );
-                    input.pending = Some(Act::Cast {
-                        slot: input.wand,
-                        power: live_click_power(dist),
-                    });
+                    input.cast(live_click_power(dist));
                     input.charging = None;
                     b &= !buttons::CHARGE;
                 } else if cast_start {
@@ -571,10 +645,9 @@ pub(crate) fn read_input(
                     if !cast_held {
                         let power =
                             ((*s / FULL_CHARGE_SECS).min(1.0) * 100.0).round().max(1.0) as u8;
-                        input.pending = Some(Act::Cast {
-                            slot: input.wand,
-                            power,
-                        });
+                        if !gate.pointer_captured {
+                            input.cast(power);
+                        }
                         input.charging = None;
                         b &= !buttons::CHARGE;
                     }
@@ -595,6 +668,8 @@ fn scripted_cast(
     time: Res<Time<Real>>,
     mut done: Local<bool>,
     mut input: ResMut<LocalInput>,
+    has_ui: Option<Res<crate::ui_view::input::HitList>>,
+    _main: bevy::ecs::system::NonSendMarker,
 ) {
     let Some(at) = cfg.cast_at else {
         return;
@@ -603,18 +678,53 @@ fn scripted_cast(
         return;
     }
     *done = true;
+    if has_ui.is_some() {
+        crate::ui_view::select_spell(cfg.cast_spell);
+        if crate::ui_view::cast_selection().0 != CastSelection::Spell(cfg.cast_spell) {
+            return;
+        }
+    }
     input.aim_dir = Vec2::from_angle(cfg.aim_deg.to_radians());
     input.aim = angle_of(input.aim_dir);
     input.wand = cfg.cast_spell;
-    input.pending = Some(Act::Cast {
-        slot: input.wand,
-        power: 85,
-    });
+    input.armed = CastSelection::Spell(cfg.cast_spell);
+    input.cast(85);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejected_selection_cancels_charges_even_if_same_slot_was_rearmed_this_frame() {
+        let mut input = LocalInput {
+            buttons: buttons::RIGHT | buttons::CHARGE,
+            charging: Some(0.7),
+            slingshot_power: Some(0.4),
+            pending: Some(Act::Cast { slot: 0, power: 70 }),
+            ..Default::default()
+        };
+        assert!(input.spell_armed());
+        let mut pointer = Pointer::default();
+        pointer.slingshot_release = Some(crate::pointer::SlingshotRelease {
+            aim_dir: Vec2::Y,
+            power: 100,
+        });
+        input.select(CastSelection::Spell(0), 2, &mut pointer, None);
+        assert_eq!(input.buttons, buttons::RIGHT);
+        assert_eq!(input.charge(), None);
+        assert_eq!(input.pending_take(), None);
+        assert!(pointer.take_slingshot_release().is_none());
+        input.select(CastSelection::Disarmed, 3, &mut pointer, None);
+        input.cast(95);
+        assert!(!input.spell_armed());
+        assert_eq!(input.pending_take(), None);
+        input.select(CastSelection::Swift, 4, &mut pointer, None);
+        assert!(!input.spell_armed());
+        assert_eq!(input.pending_take(), None);
+        input.cast(95);
+        assert_eq!(input.pending_take(), Some(Act::Swift { power: 100 }));
+    }
 
     #[test]
     fn feedback_drops_held_cast_and_queued_input_but_preserves_selection() {

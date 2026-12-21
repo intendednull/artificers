@@ -3494,11 +3494,20 @@ fn spawn_hud_actions_compact(
 
     if let Some((id, n)) = find("btn.hud.utility") {
         let ready = n.enabled && n.value.as_deref() == Some("ready");
+        let selected = ready && n.selected;
         let alpha = if ready { 0.92 } else { 0.45 };
-        let border = if ready { local_color } else { t.ink_border };
+        let border = if selected {
+            t.brass_bright
+        } else if ready {
+            local_color
+        } else {
+            t.ink_border
+        };
         let fill = t
             .metal
-            .plate(if ready {
+            .plate(if selected {
+                Finish::ApexSelected
+            } else if ready {
                 Finish::Ready
             } else {
                 Finish::Cooling
@@ -3520,12 +3529,7 @@ fn spawn_hud_actions_compact(
             BaseBorder::all(border),
         ));
         if let Some(layer) = live {
-            e.insert((QaTag(id.clone()), layer));
-            if n.enabled {
-                e.insert(Hit::Node(id.clone()));
-            } else {
-                e.insert(Hit::Blocker);
-            }
+            e.insert((QaTag(id.clone()), layer, Hit::Node(id.clone())));
         }
         let short = match strip_key_prefix(&n.label) {
             "Vine Grapple" => "Grapple",
