@@ -1,0 +1,287 @@
+# Spell library QA, December 2026
+
+**Status:** Part 1 (simulator, compiler and Workshop text) is complete. Part 2 (rendered frames)
+has not started, so nothing here judges how an effect *looks*. "Visible" below means that cells,
+vapor, bodies or players changed.
+
+**Build:** SIM 35 candidate at `1452ee3b`, rustc 1.97.1 (8bab26f4f 2026-07-14), release profile.
+Judged as a player would, under rule 12: wildly strong is fine, confusing or invisible is not.
+No behaviour was changed.
+
+## Short version
+
+Most of the library works: every Element does something on every emitter in open ground, and Idle
+reasons are nearly always correct. The problems cluster in four places.
+
+1. **Liquid vanishes when aimed at nearby ground or cover.** You pay, wait and see nothing.
+2. **Anything released inside terrain you just made is lost**, which includes the Fuse Garden starter.
+3. **A few cards charge points for no change**, mainly Force on Liquid and Shatter or solid Transmute on Liquid.
+4. **The Workshop hides what players need to choose well:** triggers read "0 pts", and lava, clouds and
+   fields show no damage.
+
+## How it was checked
+
+`crates/harness/examples/spell_qa.rs` casts real recipes through the Workshop model and simulator,
+then compares each cast with the same recipe without the card.
+
+| Mode | Coverage | Rows |
+| --- | --- | ---: |
+| `singles` | Every choice on 5 emitters, in the open and behind a stone slab | 780 |
+| `pairs` | Pairs of choices on each emitter | 5,916 |
+| `chains` | 8 first emissions × 8 triggers × 6 payloads × 2 stages | 768 |
+| `starters`, `lessons` | 35 starters in both stages, 27 lessons at their own aim | 97 |
+| `palette` | 36 cards after nothing and after each emitter | 216 |
+| `wall` | Liquid and Gas at several wall distances | 135 |
+| `value` | 54 recipes at 60, 120, 200 and 280 px | 216 |
+| `batch` | Targeted follow-ups to the leads | about 180 |
+
+```sh
+nix develop .#headless -c cargo build --release -p harness --example spell_qa
+target/release/examples/spell_qa singles liquid
+echo 'open|-20|92|150|liquid:Water' | target/release/examples/spell_qa batch
+```
+
+A `batch` line is `stage|degrees|power|dummy x|recipe`. A dash uses the default. The practice
+stage is 160 × 120, with the caster at x 24 and floor at y 92. `wall` adds a slab at x 44 to 54.
+Pixel counts are peak changed cells. Acid, Fire and Explode vary by tens to hundreds of cells
+between seeds, so small differences on those are not treated as findings.
+
+## Findings, by how much a player would notice
+
+### Clear bugs
+
+**B1. Liquid aimed at nearby ground or cover produces nothing.**
+- Recipe: `liquid:Water` standing on level ground and aiming −20° or steeper, or with a wall 16 px away or closer. Zero cells appear.
+  Lava and Acid do the same. A wall 20 px away gets 41 cells and one 80 px away gets 200.
+- Range ×4 and Size ×4 do not help. The Flood and High Tide starters do nothing behind the slab.
+  Brush (Water) leaves 133 cells at the same −20° aim and Line + Element (Water) leaves 134.
+- Cause: `step_liquid` pours only after the jet's head passes the 12 px nozzle gap. A jet stopped
+  inside the gap never pours.
+- Fix: when the jet is stopped early, pour from the last clear cell outside the caster. Gas already
+  shortens its nozzle this way.
+
+**B2. A payload released inside terrain the spell just made is lost.**
+- Recipes: `brush:Stone on_impact liquid:Water` (13p), `brush:Stone short_fuse gas element:Fire`,
+  `ball create_terrain:Stone on_impact liquid:Water` (18p), `line create_terrain:Stone on_impact gas element:Fire` (21p).
+  Zero change from the payload.
+- Ball and Line payloads vanish too. Brush and exploding Ball payloads work. Water and other soft
+  material is fine for Gas. Adding Dig to the payload was not tested.
+- Pulse and When Near still release something in the open cavern, probably from the end of the stroke that is clear.
+- Fix: move the release point back to the nearest open cell beside the new terrain.
+
+**B3. The Fuse Garden starter never lights its fuse.**
+- Recipe: `line transmute:Gunpowder short_fuse gas element:Fire` (18p, 31 s). At seven angles through the
+  slab and into the floor, all the Gunpowder was still there after 8 s. Swapping in On Impact did not help.
+- Cause: the fire is released at the far end of the Line. That is either open air beyond the powder or
+  inside the powder, where B2 removes it.
+- Working alternatives: `ball transmute:Gunpowder on_impact gas element:Fire` (18p) set off 52 blasts and
+  `line transmute:Gunpowder trail` (9p) set off 26. Fixing B2 alone may not fix the slab case.
+
+**B4. Force on Liquid charges 2 points a level and does nothing.**
+- Recipe: `liquid:Water force_up*5` (13p) matches `liquid:Water` (3p) at 60, 100 and 130 px. The jet has
+  no push of its own. Force does work here with Explode or Gravity Well. With Carry the travel was the same,
+  but the cavern ceiling may have hidden a difference.
+- Fix: mark it Idle with the reason Gas and Brush already use, or give the jet a push (see Q1).
+
+**B5. Line + Trail describes the wrong thing.** The hint says "Lay down your chosen element", but with no
+Element it lays Fire. Results match Line + Element (Fire) at the same 5p. The same is true on Liquid.
+
+### Weak or invisible for the price
+
+**W1. Ball + Electricity barely discharges.** The card says "Electricity delivers a shock". On a Ball it adds
+about 28 to 53 spark cells for 6 ticks and 1 damage. Line adds a 12-damage arc, Gas 62 and Liquid
+40 to 75. Power does not raise the spark. This weakens Arc, Chain Fork and Thunderhead (20p for 1 to 2 shock damage).
+Fix: give the Ball the same contact arc as Line.
+
+**W2. Liquid + Transmute into a solid, and Liquid + Shatter, are nearly invisible.** Transmute (Ice) changes 4 cells for 4p,
+Transmute (Sand) 13 to 51, Shatter 13 to 35. Dig cuts 44 or more and lets the water through. Gas + Transmute also changes only a thin skin
+(19 cells for Ice at the slab). Fix: soak several cells deep.
+
+**W3. Ball + Fire is a brief flicker.** 64 cells for 24 ticks, 0 to 1 damage and no Burning.
+The Ember Dart starter leaves about 40 fire cells and missed the practice dummy at the default aim.
+
+**W4. Fire or Trail on the default Water jet fizzles.** 21 to 23 fire cells and a puff of steam for 2p.
+The same card on Oil gives 267 fire cells and an Inferno. Fix: warn on Water, or make the steam worth seeing.
+
+**W5. Gas + Trail drops only 5 to 21 cells** along the plume, much less than Trail on a Ball or Line.
+
+**W6. Brush + Dig + Electricity** adds 6 spark cells for 2p. Ice there chills but shows no cells.
+
+### Wording and Workshop presentation
+
+**T1. Triggers always read "0 pts" in the palette**, though a joined trigger costs 1 to 4 points and needs another
+emitter. With an empty rail all modifiers, triggers and enhancements read 0. Show the real step price, such as "from 6 pts with Ball".
+
+**T2. Idle cards read "0 pts" plus "No effect".** Zero looks like a bargain. Lead with "Needs a Ball" and drop the price.
+
+**T3. The stats line omits damage over time.** It shows the carrier Ball or a hit of 5 for Lava, Volcano and Gas.
+League notes call these cards impossible to value. Suggested: "Lava: burns while touching".
+
+**T4. Nothing states a Ball's landing distance or a Fan's width**, which league pilots asked for. Players cannot tell that a Fan spreads past a distant target.
+
+**T5. When Near turns a Ball into a mine.** It flew past dummies 36 to 76 px away that a plain Ball hits, and strikes
+only once it has landed and gone off. Suggested: "Lands as a trap. It does not hit on the way."
+
+**T6. On Impact, At Peak and On Bounce are the same card on Gas and Liquid,** and nearly so on Line and Brush. Two carry a note, but only after placement.
+
+**T7. "Place this rune after an emitter"** did not help pilots who wrote `on_impact volcano`. Name the missing piece: "Add Ball, Line, Gas, Liquid or Brush after On Impact."
+
+**T8. Small text problems.** Ball + Size says to select an emitter to see its width, but the readout shows only speed
+and bounces. Blink always mentions Brush. Element hints say "Select Element" on Element itself.
+
+### Lessons and starters that do not show their claim
+
+| Item | What happens | Suggested fix |
+| --- | --- | --- |
+| Sticky charge | A and B both blast at tick 29 with equal damage. Only the extra Gas differs. | Aim at 20°, power 80: tick 38 against 29. Or use the long fuse. |
+| Gravity Well | Pull drags the caster 101 px and the dummy 15. "Draw players in" reads as a self-pull. | Aim farther from the caster. |
+| Rocket jump | Both versions move the caster 129 px, probably stopped by the ceiling. | Lower the blast or raise the ceiling. |
+| Pick a flight | Paths differ, but neither shot touches anything. | Aim so one hits and one clears. |
+| Chase the spark | Version B left no fire cells within the capture. | Recheck in Part 2. |
+| Fault Seeds | Works in the open. Behind the slab it only hits the caster. | None needed. |
+
+### Design questions
+
+- **Q1.** Should Liquid push players? It would give Force a job there and make the card feel like a hose.
+- **Q2.** Liquid delivers less liquid than its rivals: `liquid:Water` 215 cells for 3p, `brush:Water` about 1,000 for 3p,
+  Line + Element (Water) 945 for 5p. Should the jet carry more?
+- **Q3.** Acid, Slime, Hex and Electricity clouds hurt a stationary caster about as much as the target (roughly 220 to 250 over 15 s). Intended comedy, or should the aim guide warn?
+- **Q4.** An even Split straddles the aim. `ball split` and `line split` miss a target that the single version hits. Should one ray follow the aim?
+- **Q5 (operator, naming).** Volcano and Gravity Well read like emitters to league pilots. Keep the names and explain them better, or rename?
+
+## Matrix
+
+**Good** works and is noticeable. **Weak** is charged but easy to miss. **None** is charged with no change.
+**Idle** is free with a correct reason. Letters refer to findings. These are simulator verdicts, not visual ones.
+Every Liquid cell also carries B1.
+
+### Modifiers and enhancements
+
+| Card | Ball | Line | Gas | Liquid | Brush |
+| --- | --- | --- | --- | --- | --- |
+| Explode | Good | Good | Good | Good | Good |
+| Dig | Good | Good | Good | Good | Good |
+| Shatter | Good | Good | Good | Weak W2 | Good |
+| Volcano | Good | Good | Good | Good | Good |
+| Gravity Well, Pull | Good | Good | Good | Good | Weak: moved the dummy 2 px |
+| Gravity Well, Push | Good | Good | Good | Good | Weak: moved the dummy 1 to 2 px |
+| Trail | Good | Good B5 | Weak W5 | Weak W4 | Good |
+| Split, Fan | Good Q4 | Good Q4 | Good | Good | Good |
+| Split, Ring | Good | Good | Good | Good | Good |
+| Blink | Good | Good | Good | Good | Good |
+| Carry | Good | Good | Good | Good, 17 px | Good |
+| Warp | Good | Good | Good | Good | Good |
+| Bounce | Good | Idle | Idle | Idle | Idle |
+| Straight, Lob, Weightless | Good | Idle | Idle | Idle | Idle |
+| Seek, Boomerang | Good | Idle | Idle | Idle | Idle |
+| Sticky | Good | Idle | Idle | Idle | Idle |
+| Range | Good | Good | Weak: no change in the small cavern | Good | Good |
+| Size | Good | Good | Good | Good | Good |
+| Power | Good | Good | Idle | Good | Idle |
+| Force | Weak at one level | Good | Idle | **None B4** | Idle |
+| Duration | Idle | Idle | Good | Idle | Idle |
+| Cooldown −1 | Idle at 1.2 s | Idle at 1.2 s | Idle at 1.2 s | Idle at 1.2 s | Idle at 1.2 s |
+
+Power and Force become active on Gas or Brush when Explode or another source of push or damage is added.
+Force also becomes active with a Gas element, but five levels moved the dummy no farther with Water, Fire or
+Slime. Lava was mixed. The cavern edge limits this test, so it is a lead and not a finding.
+
+### Element
+
+| Element | Ball | Line | Gas | Liquid (over Water) | Brush (over Stone) |
+| --- | --- | --- | --- | --- | --- |
+| Fire | Weak W3 | Good | Good | Weak W4 | Good |
+| Lava | Good | Good | Good | Good | Good |
+| Water | Good | Good | Good, steam | Idle, already Water | Good |
+| Ice | Good | Good | Good | Good, same as Snow | Good |
+| Snow | Good | Good | Good | Good, same as Ice | Good |
+| Electricity | Weak W1 | Good | Good | Good | Good |
+| Acid | Good | Good | Good | Good | Good |
+| Oil, Slime, Hex Ooze | Good | Good | Good | Good | Good |
+| Arcane Flux | Good | Good | Good, strong lift | Good | Good |
+| Gunpowder, Brimstone | Good | Good | Good, same numbers | Good | Good |
+
+A Ball + Element splash is a small 64-cell puddle. Lava and Acid are the only ones that change the fight by themselves.
+
+### Create Terrain and Transmute
+
+| Card | Ball | Line | Gas | Liquid | Brush |
+| --- | --- | --- | --- | --- | --- |
+| Create Terrain, solid | Good | Good | Good | Good | Good, Stone Idle on a Stone Brush |
+| Create Terrain, powder | Good | Good | Good | Good | Good |
+| Create Terrain, liquid | Good | Good | Good | Good | Good |
+| Transmute, solid | Good | Good | Weak W2 | Weak W2 | Good |
+| Transmute, powder | Good | Good | Good | Weak W2 | Good |
+| Transmute, liquid | Good | Good | Good | Good | Good |
+
+Transmute into Stone cannot show anything on a stone slab. In open air Transmute correctly does nothing on a Line or Liquid.
+
+### Triggers
+
+Payloads tried: Ball, exploding Ball, Line, Gas + Fire, Liquid (Water) and Brush (Ice).
+
+| Trigger | Ball | Line | Gas | Liquid | Brush (Stone) |
+| --- | --- | --- | --- | --- | --- |
+| On Impact | Good | Good | Good | Good | **None B2** except Brush and exploding Ball |
+| At Peak | Good | Same as endpoint T6 | Same as On Impact | Same as On Impact | **None B2**, same exceptions |
+| On Bounce | Same as On Impact without Bounce | Same as On Impact | Same | Same | **None B2**, same exceptions |
+| Fuse, Short and Long | Good | Good | Good | Good | **None B2**, same exceptions |
+| Pulse | Good | Good | Good | Good | Good |
+| When Near | Good T5 | Idle, works with a field | Good | Good | Good |
+| On Expire | Idle, works with a field | Idle, works with a field | Good | Idle, works with a field | Idle, works with a field |
+
+Beside the slab, Ball or Line payloads often hit the same wall and add nothing visible. That is expected.
+Only `ball`, `ball bounce`, `ball straight` and `line black_hole` were tried beyond the plain emitters.
+
+### Starters and lessons
+
+All 35 starters and 27 lesson pairs cast without rejection. Fuse Garden is broken (B3). Arc, Chain Fork,
+Thunderhead (W1) and Ember Dart (W3) are weak. Flood and High Tide fail beside cover (B1). Windbreak and
+Drill Bit need a target or wall to show their purpose. The other 26 did something matching their description in at least one stage.
+
+## What the unused cards deliver
+
+League pilots chose Split with Explode and skipped Gas, Volcano and Gravity Well. These casts used a flat
+512 px arena, no wind and a **target that never moves**, taking the best aim of a sweep and 15 s of damage.
+
+### Does a five-ray Fan land?
+
+| Spell | Cost | 60 px | 120 px | 200 px | 280 px |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ball + Explode | 5 | 62 | 61 | 55 | 51 |
+| Ball + Explode + Power ×2 | 9 | 72 | 71 | 65 | 61 |
+| Ball + Explode + Fan ×4 | 9 | 85 | 94 | 55 | 51 |
+| Ball + Explode + Ring ×4 | 9 | 26 | 0 | 0 | 0 |
+
+- **Fan:** at 60 px two rays hit and three blasts reach. At 120 px it is two and three. From 200 px one ray
+  lands, so it equals the 5p Ball. It is more forgiving up close: 60% of aims hit something against 35% for Power, and 14% against 10% at 280 px.
+- **Ring** thrown from the hand mostly hits its caster (71 to 75 self-damage). Released On Impact (18p) it deals
+  124 to 127 at every distance.
+- Seek + Fan (11p) keeps two blasts on target at range: 87, 94, 75 and 72.
+
+### Damage from hazards on the same target
+
+| Spell | Cost | 15 s damage | Notes |
+| --- | ---: | ---: | --- |
+| Liquid (Lava) | 3 | 420 to 460 | Within about 120 px only |
+| Ball + Element (Lava) | 4 | 420 to 460 | |
+| Ball + Transmute (Lava) | 6 | 420 to 460 | |
+| Ball + Volcano | 8 | 420 to 460 | |
+| Gas + Electricity | 5 | 200 to 280 | 26 to 70 in the first second |
+| Gas + Hex Ooze | 5 | 168 to 234 | |
+| Gas + Slime | 5 | 168 to 215 | |
+| Gas + Acid | 5 | 95 to 174 | |
+| Gas + Water (steam) | 5 | 12 to 17 | |
+
+These are ceilings. In the first second Lava deals about 5 to 40 and most clouds 0 to 18, so a player who
+walks away takes little. Their real value is denying ground. Line, Brush and Liquid Lava also deal about 375 to 450 to a stationary caster.
+
+- **Gravity Well, Pull** adds no damage and moved this target about 14 px. **Push** threw it 148 to 180 px.
+- **Boomerang** misses from 200 px. Weightless loses reach past 120 px. Sticky and Bounce ×2 match plain Explode.
+
+## Not checked
+
+- Nothing was rendered: readability, colour, cause and effect, reduced flash and phone layout wait for Part 2.
+- Moving targets, wind, uneven terrain, Turn-Based field lifetimes and more than two players.
+- Three or more modifiers together, apart from starters, lessons and the value recipes.
+- "Hold the vortex": both versions matched for 8 s, too short to see the Duration difference.
