@@ -102,6 +102,10 @@ const RING: Angle = Angle::MAX;
 const TRIGGER_POWER: u8 = 60;
 /// Airburst fires at the apex or after this many ticks of flight (CD §3.3: 1.2 s).
 const APEX_TICKS: u16 = 72;
+/// A peak reached before this much flight waits for it. A nearly level
+/// Airburst then opens clear of its caster, beyond the 29 px reach of a
+/// plain blast from half power up, but still above level ground.
+const APEX_MIN_TICKS: u16 = 8;
 /// A projectile that has not hit anything after this many ticks detonates where it is.
 const BODY_LIFETIME: u16 = 600;
 /// Wind acceleration on a body at wind 100 % and `wind_pct` 100, Fx/tick².
@@ -1243,6 +1247,17 @@ pub(super) struct Body {
 }
 
 impl Body {
+    /// Whether a rising shot tops out this tick, given its climb `vy0`
+    /// before gravity. An earlier peak counts once the shot is clear.
+    fn peaked(&self, vy0: Fx) -> bool {
+        let rose = self.dy < 0 || self.bounced;
+        match self.age.cmp(&APEX_MIN_TICKS) {
+            std::cmp::Ordering::Less => false,
+            std::cmp::Ordering::Equal => rose && self.vy >= 0,
+            std::cmp::Ordering::Greater => vy0 < 0 && self.vy >= 0,
+        }
+    }
+
     /// Free bodies can be moved by wind, gusts and explosions.
     pub(super) fn live(&self) -> bool {
         !matches!(
@@ -2173,7 +2188,7 @@ impl Sim {
         b.vx = n.velocity(i64::from(b.vx) + dv_x + boom_ax);
 
         match n.trigger {
-            Some(TriggerKind::Apex) if (vy0 < 0 && b.vy >= 0) || b.age >= APEX_TICKS => {
+            Some(TriggerKind::Apex) if b.peaked(vy0) || b.age >= APEX_TICKS => {
                 return Step::Apex;
             }
             Some(TriggerKind::Timer { ticks }) if b.age >= ticks => return Step::Fuse,

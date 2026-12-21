@@ -259,3 +259,21 @@ fn aim_guide_shows_where_a_volcano_lands() {
     let s = world(MatchMode::Live, "ball weightless volcano", 0, 0);
     assert!(guide(&s, UP, 20).0.extra_paths.is_empty());
 }
+
+/// Only peaks too close to the caster wait. Steeper throws open at the top.
+#[test]
+fn aim_guide_ends_where_an_airburst_opens() {
+    let s = world(MatchMode::Live, "ball airburst ball explosive", 0, 0);
+    for power in [60, 100] {
+        let flat = guide(&s, UP / 45, power);
+        assert_eq!(flat.0.path.len(), 8);
+        assert!(flat.0.path.last().unwrap().x >= 64 + 35 * i32::from(power) / 60);
+        assert!(flat.1.is_empty(), "{power}: {:?}", flat.1);
+        assert!(!hurts_me(&mut s.clone(), UP / 45, power), "{power}");
+    }
+    for aim in [UP / 4, UP / 2, UP * 3 / 4] {
+        let arc = guide(&s, aim, 60).0.path;
+        let top = arc.iter().map(|p| p.y).min().unwrap();
+        assert!(arc.len() > 8 && arc.last().unwrap().y == top);
+    }
+}

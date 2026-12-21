@@ -471,3 +471,17 @@ fn a_volcano_stands_on_the_ground_below_it() {
         }
     }
 }
+
+/// A slightly raised throw peaks at once. It used to open on the caster.
+#[test]
+fn an_almost_level_airburst_opens_clear_of_the_caster() {
+    for degrees in [2, 5, 8] {
+        let w = cast(&open(degrees, 92, 150), "ball airburst brush:Ice");
+        assert!(w.within("Ice", 70..W) > 40, "{degrees}: too little laid");
+        assert_eq!(w.within("Ice", 0..70), 0, "{degrees}: beside the caster");
+        for power in [55, 100] {
+            let w = cast(&open(degrees, power, 150), "ball airburst ball explosive");
+            assert_eq!((w.blasts, w.actors[0].2), (1, 200), "{degrees} at {power}");
+        }
+    }
+}
