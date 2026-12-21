@@ -11,6 +11,7 @@ an issue. Recheck with another scripted seat or agent. File a missing reproducti
 the owning track rather than requiring a player to reproduce it.
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **Black flash on zoom, knockout and drop-in.** Whenever the camera's scale or the window changed, the arena was black for one rendered frame with the HUD still up. New textures could be bound to a material before they existed on the GPU (`crates/client/src/render_order.rs`). `--live-pick` now samples every rendered frame and fails on a black one, or on one that still shows the old zoom. Any new `Material2d` that reads a texture made at run time needs `render_order::after_images`.
 - **Missed casts and placement.** The original sender repeated identical controls for every owned bot until the room refused live messages. The client now sends changes and periodic refreshes. Keep the test with one human and two bots on one connection and the second player on another. While reconnecting, show the respawn action as soon as the arena accepts it, hide stale seconds and send the choice before replaying the backlog. Check the original deadline on Sunken Orchard after a five-second simulated outage.
 - **Selected map on short phones.** On an 800 × 360 display the two-line map title and Live Trial rules could push the spawn count below the settings area. The preview now reserves the caption and any phone warning before sizing the image. `--arenas` measures the preview against the bottom of the settings column for each biome. Keep the check with side insets and the shorter height.
 - **Map status on phones.** A pending map change with six seats wrapped the top status to 66 px, five pixels above the safe area at 800 × 360. A short status now fits the top row. Keep the full explanation in its tooltip. Phone Suite L checks the pending badge before advancing to Ready.
@@ -161,9 +162,6 @@ the owning track rather than requiring a player to reproduce it.
 
 ## §2 Known open
 
-- **One black frame when the zoom changes.** Each zoom step, and the respawn view opening or closing, draws one frame with
-  no arena behind the HUD. Sampling every frame of `--live-pick` shows it (2026-12-21). It predates SIM 35. The fix and a
-  permanent per-frame check are due in the next client release.
 - **Phone network readout.** At 800 × 360 the "Relay … stutters" line sits over the Live Trial clock in the top banner
   (`--e2e --final-tide`, phone shots, 2026-12-21). Move or shorten it on phones and measure the two boxes in the walk.
 - **Arena damage in the match summary.** A Live Trial where nobody casts lists the tide's lava as self-damage and can

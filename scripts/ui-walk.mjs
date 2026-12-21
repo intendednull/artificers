@@ -11,7 +11,9 @@
 //   scripts/ui-walk.mjs --feedback [--mobile]          private note, discarded draft and simulated failure + retry (loopback only)
 //   scripts/ui-walk.mjs --hub [--mobile]                walk the local Lab and enter live Practice from a fresh launch
 //   scripts/ui-walk.mjs --e2e --final-tide             idle desktop & reduced-flash phone, local relay only
-//   scripts/ui-walk.mjs --live-pick [--mobile]          Live Trial: zoom in, get knocked out, drop in on the far side of a Large map
+//   scripts/ui-walk.mjs --live-pick [--mobile]          Live Trial: zoom in, get knocked out, drop in on the far side of a Large map;
+//                                                       no rendered frame goes black or shows the old zoom (blank-frames.mjs)
+//   ... --query 'blit=sprite&fx=0'                      extra page options (crates/client/src/config.rs)
 //   scripts/ui-walk.mjs --welcome [--mobile]            first visit, saved name, invitation and temporary guest
 //   scripts/ui-walk.mjs --profile [--mobile]               local save, multi-tab merge, real backup and denied storage
 //   scripts/ui-walk.mjs --mobile-input [gameplay]          phone DOM and gestures, or just the two duels, Pass and Trial Lab
@@ -199,7 +201,8 @@ if (relay && !external && !(await healthy())) {
 const stopRelay = () => { if (relayProc) try { process.kill(-relayProc.pid, 'SIGTERM'); } catch {} };
 process.on('exit', stopRelay);
 const baseUrl = relay ? `${RELAY}/index.html` : `http://127.0.0.1:${port}/index.html`;
-const pageUrl = mobile ? `${baseUrl}?layout=compact_touch` : baseUrl;
+const query = [mobile && 'layout=compact_touch', opt.query].filter(Boolean).join('&');
+const pageUrl = query ? `${baseUrl}?${query}` : baseUrl;
 const hub = opt.hub ? await import('./hub-e2e.mjs') : null;
 const hubNetwork = hub?.monitorHubNetwork(pageUrl);
 const links = testingLinks ? await import('./spell-link-e2e.mjs') : null;
@@ -292,6 +295,10 @@ if (hub) {
 }
 if ((hub || checkWelcome) && mobile && opt['safe-area']) {
   await send('Emulation.setSafeAreaInsetsOverride', { insets: safeArea });
+}
+if (livePick) {
+  const {samplerSource} = await import('./blank-frames.mjs');
+  await send('Page.addScriptToEvaluateOnNewDocument', {source: samplerSource});
 }
 if (!opt['element-map'] && !e2e && !p2p && !partyWalk) await send('Page.navigate', { url: pageUrl + (links?.recipe ?? '') });
 
@@ -1248,7 +1255,7 @@ if (livePick) {
   try {
     const {walkLivePick} = await import('./live-pick-walk.mjs');
     const r = await walkLivePick({
-      ui, send, evaluate, runStep, click, mobile, W, H, shotDir,
+      ui, send, evaluate, runStep, click, mobile, W, H, shotDir, touchDispatch, synced,
       tap: async (p) => {
         const pt = { id: nextTouchId++, x: p.x, y: p.y };
         await touchDispatch('touchStart', [pt]);

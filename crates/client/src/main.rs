@@ -39,6 +39,7 @@ mod quad_batch;
 #[cfg(test)]
 mod relay_e2e;
 mod relay_link;
+mod render_order;
 mod replay;
 mod respawn_pick;
 mod scene;

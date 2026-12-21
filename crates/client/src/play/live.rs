@@ -13,11 +13,20 @@ use ui::HudLive;
 
 use super::{CATCHUP_SLICE_MS, HumanFrame, MAX_CATCHUP_TICKS, Net, agent_bot_kind};
 
-/// The sequencer holds buttons and aim (never the action) for 15 ticks.
-/// Refresh after ten to leave five for jitter. Send a moving cursor more
-/// often, but every action always carries the exact aim sampled with it.
+/// How often the player's own controls go out unchanged. TCP notices a lost message only when
+/// a later one is acknowledged, so on this sparse stream the refresh interval is most of the
+/// stall: at 166 ms, one lost refresh outlasted the room's hold and stopped a held walk for
+/// 100-170 ms, and a lost release ran on as long. At 50 ms the stall (50 ms plus a round trip)
+/// ends inside the hold, and a release is recovered sooner too
+/// (`docs/handoff/live-trial.md` "Held controls under packet loss").
+const PLAYER_REFRESH_MS: u64 = 50;
+/// The same for a bot seat, and how often a waiting bot retries its respawn pick. The sequencer
+/// holds buttons and aim (never the action) for 15 ticks; ten leaves five for jitter. Bots share
+/// the player's connection, so its refreshes also recover their lost messages.
 const HOLD_REFRESH_MS: u64 =
     proto::REPEAT_HOLD_TICKS as u64 * 2 * 1000 / (3 * sim::TICKS_PER_SECOND as u64);
+/// A bot's turning aim goes out more often than a hold. Every action always carries the exact
+/// aim sampled with it.
 const AIM_REFRESH_MS: u64 = 100;
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -29,11 +38,16 @@ pub(super) struct SentControls {
 impl SentControls {
     /// Called once per seat and frame. A tick the room is already repeating
     /// is discarded here and never reappears as a queued sample.
-    fn update(&mut self, now: u64, input: &TickInput, bot: bool) -> bool {
+    pub(super) fn update(&mut self, now: u64, input: &TickInput, bot: bool) -> bool {
         let auto_pick = bot && matches!(input.act, Some(Act::Respawn { .. }));
         if let Some((at, buttons, aim)) = self.last {
             let age = now.saturating_sub(at);
-            if age < HOLD_REFRESH_MS {
+            let refresh = if bot {
+                HOLD_REFRESH_MS
+            } else {
+                PLAYER_REFRESH_MS
+            };
+            if age < refresh {
                 // A waiting bot proposes the same action every frame until
                 // placement. Retry periodically in case the ground moved.
                 if auto_pick && self.bot_pick {
@@ -673,16 +687,16 @@ mod buffer_tests {
         let mut refreshed = [0u32; 6];
         let mut count = [0u32; 6];
         let mut previous = [TickInput::default(); 6];
-        let budget = u64::from(cfg.rate.burst) * 1000;
-        let mut credit = budget;
+        // Each seat spends its own allowance, as in the room.
+        let budget = u64::from(cfg.live_rate.burst) * 1000;
+        let mut credit = [budget; 6];
         let mut last = 0;
         for tick in 0u32..3600 {
             let now = u64::from(tick) * 1000 / 60;
-            credit = budget.min(credit + (now - last) * u64::from(cfg.rate.per_sec));
+            for c in &mut credit {
+                *c = budget.min(*c + (now - last) * u64::from(cfg.live_rate.per_sec));
+            }
             last = now;
-            // Reserve a ping each second and the live hash every two.
-            let mut messages =
-                u64::from(tick.is_multiple_of(60)) + u64::from(tick.is_multiple_of(120));
             for (i, period) in [40, 21, 12, 20, 11, 22].into_iter().enumerate() {
                 let cast = tick.is_multiple_of(if i == 0 { 61 } else { period * 4 });
                 let input = TickInput {
@@ -700,7 +714,7 @@ mod buffer_tests {
                 };
                 let send = seats[i].update(now, &input, i != 0);
                 if send {
-                    messages += 1;
+                    credit[i] = credit[i].checked_sub(1000).expect("rate limit reached");
                     count[i] += 1;
                     refreshed[i] = tick;
                     previous[i] = input;
@@ -710,12 +724,9 @@ mod buffer_tests {
                 }
                 assert!(tick - refreshed[i] < proto::REPEAT_HOLD_TICKS);
             }
-            credit = credit
-                .checked_sub(messages * 1000)
-                .expect("rate limit reached");
         }
         eprintln!("One-minute control messages per seat: {count:?}");
-        assert!(count.iter().sum::<u32>() < 3600);
+        assert!(count.iter().sum::<u32>() < 4200);
     }
 
     #[test]
@@ -730,7 +741,8 @@ mod buffer_tests {
         assert!(sent.update(3, &input, false));
         input.aim = 777;
         assert!(!sent.update(4, &input, false));
-        assert!(sent.update(3 + super::AIM_REFRESH_MS, &input, false));
+        assert!(!sent.update(2 + super::PLAYER_REFRESH_MS, &input, false));
+        assert!(sent.update(3 + super::PLAYER_REFRESH_MS, &input, false));
         input.act = Some(Act::Swift { power: 90 });
         assert!(sent.update(104, &input, false));
         assert!(sent.update(105, &input, false));
@@ -739,6 +751,14 @@ mod buffer_tests {
         assert!(!sent.update(107, &input, true));
         assert!(sent.update(106 + super::HOLD_REFRESH_MS, &input, true));
         assert!(sent.update(107 + super::HOLD_REFRESH_MS, &input, false));
+        // A bot's hold waits longer than a player's; its aim goes out in between.
+        let mut bot = super::SentControls::default();
+        let mut hold = TickInput::default();
+        assert!(bot.update(0, &hold, true));
+        assert!(!bot.update(super::HOLD_REFRESH_MS - 1, &hold, true));
+        hold.aim = 5;
+        assert!(!bot.update(super::AIM_REFRESH_MS - 1, &hold, true));
+        assert!(bot.update(super::AIM_REFRESH_MS, &hold, true));
     }
 
     #[test]

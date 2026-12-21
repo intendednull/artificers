@@ -12,13 +12,15 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 **v0.35.0 (SIM 35, protocol 8) is live**, deployed and tagged at `943e7f62` on 2026-12-21. The last tide of a Live
 Trial stays lethal over the whole arena, so an idle room always ends. Each relay seat has its own allowance of input messages.
 
+**Client update after v0.35.0 (same SIM and protocol).** The player's held controls refresh every 50 ms, so one lost
+message no longer stops a walk. The arena no longer goes black for a frame when the zoom changes. `--live-pick` checks
+every rendered frame.
+
 **In progress, for the next release:**
 
-1. Client: the player's held controls refresh every 50 ms, so one lost message no longer stops a walk. The arena no
-   longer goes black for a frame when the zoom changes (`fix/held-input-loss`).
-2. SIM 36: the five bugs from the [spell library QA](playtest/known-issues.md), a lava price that matches its damage,
-   a longer-sighted "may hit you" warning and fair labels for arena damage (`feat/sim-36`).
-3. The rendered half of the spell library QA (`qa/spell-library`).
+1. SIM 36: the five bugs from the spell library QA, a 30 s wait for lava spells, a longer-sighted "may hit you" warning
+   and fair labels for arena damage (`feat/sim-36`).
+2. The rendered half of the spell library QA (`qa/spell-library`).
 
 **After that:** league round 2 with the same ten entrants, now on guided scripts ([records](../playtests/league/README.md)).
 Then the gas shortcut on its own with full parity checks, and relay metrics after a privacy review.

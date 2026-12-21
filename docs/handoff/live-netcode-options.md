@@ -545,7 +545,7 @@ confirmed delay at 40 ms RTT it needs P0–P3: 40 + 8 (sample) + ~8 (bundle wait
 **Frame rate (measured 2026-12-21, SIM 34).** A slow device used to add up to a whole frame: the client read and
 sent input only once per rendered frame. Early input (`crates/client/src/early_input.rs`) sends key presses and arena
 clicks from the browser's input events between frames, through the same bindings, gates and pending act, and the
-same per-seat `SentControls` as the frame (changes and acts at once, held controls refreshed every 166 ms), with a
+same per-seat `SentControls` as the frame (changes and acts at once, held controls refreshed every 50 ms), with a
 60 Hz timer so a slow device's refresh is not late. It stays within the room's 60 messages a second per connection:
 a press, a release or a cast is one message. Click until the room's bundle reaches the other player, loopback relay,
 no network delay (`cargo nextest run -p client -E 'test(input_delay_against_frame_rate)' --run-ignored only
@@ -668,6 +668,24 @@ else, including `LiveInput` the room refuses anyway (another phase, a bad or uno
 still spends the general bucket. Tests: `crates/proto/tests/live_input_rate.rs` (a minute at 60 Hz with bots,
 refusal over the limit and isolation from other seats and the general bucket, the uncovered cases, a host change,
 a relay handoff, and an open session across an epoch reset).
+
+**A sparse sender makes its own TCP stalls (measured 2026-12-21).** The in-process link used to charge every loss
+a fixed `max(2 RTT, 200 ms)`, whatever was sent next. `scripts/netem-sparse-tcp.sh` times the kernel instead (Linux
+6.18, `tc netem`, 2.5 % loss, 24-byte messages up, 30 a second down, 40 connections for 50 s; about a minute):
+
+| RTT | Sent every | Extra delay of late messages p50 / p90 / p99 | Interval + RTT |
+| :--- | :--- | :---: | :---: |
+| 40 ms | 166 ms | 205 / 207 / 462 ms | 206 ms |
+| 40 ms | 50 ms | 40 / 91 / 304 ms | 90 ms |
+| 100 ms | 166 ms | 100 / 267 / 433 ms | 266 ms |
+| 100 ms | 50 ms | 54 / 150 / 250 ms | 150 ms |
+
+A lost message waits for the acknowledgement of the *next* one, and messages behind it wait too. `Recovery::Tcp` in
+the client's netem tests models this (`netem_tcp_stall_is_the_send_interval_plus_a_round_trip`); the older `Rto` and
+`Fast` models are unchanged, though every netem session now starts losing messages only once play begins, so their
+reruns differ slightly from earlier figures. It leaves out lost acknowledgements, tail-loss probes and
+the congestion window. The consequence: sending held controls every 50 ms instead of 166 ms shortens the stall below
+the room's 250 ms hold. Results: [live-trial.md](live-trial.md#held-controls-under-packet-loss).
 
 ### Privacy review of the relay link metrics (lead, 2026-12-21)
 
