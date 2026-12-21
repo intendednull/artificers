@@ -279,6 +279,29 @@ under the original room limit. With the same limit and the new sender, it passed
 The two-peer test runs the actual room and checks that neither connection was
 rate limited, the bots acted and the live checkpoints agreed.
 
+### Five seconds offline on Sunken Orchard
+
+In two early SIM 34 walks, the reconnect banner hid the action until fallback. Showing
+the action alone still let one click miss the deadline. A second run placed the player
+with only 13 ticks to spare. The current client sends the click before advancing the
+backlog. Use the original seat, remaining lives and placement event as the checks.
+
+On 2026-12-21, rustc 1.97.1 and the optimized web build, two muted Chromium pages
+at 960 × 540 used the local two-relay proxy and Mesa. Run
+`E2E_LIVE_AWAY_MS=5000 node scripts/ui-walk.mjs --e2e --live --arena "Sunken Orchard"`
+with the local relay serving that build. No online event was injected. At tick 998 the guest
+lost its connection for 5,158 ms and fell behind by 296 ticks. It caught up through the
+sampled host tick in 1,904 ms including reconnect. Its click took effect at tick 1,425
+on seat 1 with three lives, 105 ticks before the original 1,530 deadline.
+All four clicks led to a chosen placement. Both pages reached tick 13,795 with a win
+for seat 0, 115 checkpoints apiece and the same final live hash. These are observations
+from a single stress run. The time left varies with frame rate and reconnect timing.
+
+The same browser build passed `node scripts/ui-walk.mjs --p2p --live --arena "Helix Laboratory"`
+on the same viewport. Both pages picked three times, then recorded the same outcome and
+final live hash at tick 8,746 with 73 checkpoints. The host-leave and clipboard-denial
+checks also passed. Neither network run recorded a console error.
+
 ### Remaining gaps
 - The Live Trial builder owns automated Android Chrome and LTE/3G tests. The client lead owns
   hardware timing. Track both under [measurement owners](../playtest/coverage-map.md#measurement-owners).
