@@ -3942,21 +3942,32 @@ fn aim_arc(
     let exploring = lab.as_deref().is_some_and(crate::hub::Lab::active)
         && input.charge().is_none()
         && pointer.slingshot.is_none();
-    let show_guide = !exploring
+    let can_preview = !exploring
         && cfg.local_input
         && !actors.stand_in
         && !deadzone_cancel
-        && (!in_match || crate::play::with_net(|n| n.human_turn()).unwrap_or(false))
+        && (!in_match || crate::play::with_net(|n| n.human_turn()).unwrap_or(false));
+    let track_ball =
+        can_preview && !in_paint_mode && input.charge().is_none() && pointer.slingshot.is_none();
+    let show_guide = can_preview
         && actors.turn.is_some_and(|t| {
             t.phase == TurnPhase::Sandbox || (t.phase == TurnPhase::Action && !t.cast_this_turn)
         });
     let mut landing = None;
     let mut arc = |sim: &sim::Sim, w: &sim::ArtificerView| {
+        // Keep the actual landing in sight during retreat. Starting a new
+        // aim always gives the next cast priority over a previous Ball.
+        if track_ball {
+            landing = sim.flying_warp_guide(w.id);
+        }
+        if !show_guide {
+            return;
+        }
         let power = input
             .charge()
             .map_or(100, |c| (c * 100.0).round().clamp(1.0, 100.0) as u8);
         let stroke = paint.as_ref().and_then(|p| p.stroke.as_ref());
-        if !in_paint_mode || stroke.is_some() {
+        if landing.is_none() && (!in_paint_mode || stroke.is_some()) {
             landing = sim.warp_guide(w.id, input.wand, input.aim, power, stroke);
         }
         if !cfg.fx.juice || in_paint_mode {
@@ -3970,7 +3981,9 @@ fn aim_arc(
             aim_marks(&j.preview, actors.size, j.tune.arc_every, &mut dots);
         }
     };
-    if show_guide && let Some(w) = actors.active() {
+    if (show_guide || track_ball)
+        && let Some(w) = actors.active()
+    {
         match &*source {
             WorldSource::Sim { sim, .. } => arc(sim, w),
             WorldSource::Match(_) => {

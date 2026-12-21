@@ -802,15 +802,18 @@ impl LiveTestbox {
         for (a, b, age) in sim.recent_warps() {
             travel::arrival(a, b, age, (W, H), self.reduced_flash, &mut rect);
         }
-        if !self.preview.path.is_empty()
-            && let Some(target) = sim.warp_guide(
+        let landing = if !self.preview.path.is_empty() {
+            sim.warp_guide(
                 ArtificerId(0),
                 self.active_slot,
                 self.last_aim,
                 self.last_power,
                 None,
             )
-        {
+        } else {
+            sim.flying_warp_guide(ArtificerId(0))
+        };
+        if let Some(target) = landing {
             travel::guide(target, (W, H), self.reduced_flash, &mut rect);
         }
         for tip in sim.body_adornments() {

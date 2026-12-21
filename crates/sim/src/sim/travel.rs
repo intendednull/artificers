@@ -183,16 +183,7 @@ impl Sim {
             }
         }
         if arriving {
-            let blocked = matches!(
-                step,
-                Step::Gone
-                    | Step::Impact {
-                        artificer: Some(_),
-                        ..
-                    }
-                    | Step::Settled { artificer: Some(_) }
-            );
-            self.arrive_warp(b, at, blocked);
+            self.arrive_warp(b, at, step.blocks_warp());
         }
     }
 

@@ -304,6 +304,161 @@ fn a_player_can_move_clear_of_a_warp_jet_before_it_finishes() {
 }
 
 #[test]
+fn warp_on_a_companion_or_trigger_follows_its_own_emission() {
+    // Compare the preview against actual release events on a static floor.
+    // Only the first Brush follows the freehand stroke. Its companion and
+    // later Brushes follow the direction supplied to that emission.
+    for rail in [
+        "brush:Water brush:Water warp",
+        "brush:Water brush:Water warp split",
+        "brush:Water on_impact line warp",
+        "line on_impact ball warp",
+        "line phase_step on_impact brush:Water warp",
+        "line on_impact line on_impact ball warp",
+        "line airburst ball warp",
+        "line short_fuse ball warp",
+        "line pulse ball warp",
+        "ball pulse ball warp",
+        "ball straight short_fuse line warp",
+        "ball short_fuse line warp",
+        "ball bounce timed_fuse line warp",
+        "ball sticky timed_fuse line warp",
+        "ball duration_up duration_up short_fuse line warp",
+        "ball airburst ball warp",
+        "ball bounce on_bounce ball warp",
+        "ball on_impact line warp",
+        "gas on_impact line warp",
+        "gas pulse line warp",
+        "liquid:Water on_impact line warp",
+        "liquid:Water short_fuse line warp",
+        "liquid:Water pulse line warp",
+    ] {
+        let mut s = sandbox(rail);
+        let st = stroke();
+        let before = s.state_hash();
+        let guide = s.warp_guide(ME, 0, 0, 100, rail.starts_with("brush").then_some(&st));
+        assert_eq!(s.state_hash(), before, "{rail} preview edited the match");
+        cast(&mut s, input(rail));
+        let mut landed = false;
+        for _ in 0..700 {
+            if let Some((_, actual, _)) = s.recent_warps().next() {
+                assert_eq!(guide, Some(actual), "{rail}");
+                landed = true;
+                break;
+            }
+            step(&mut s, TickInput::default());
+        }
+        assert!(landed, "{rail} never reached a landing decision");
+    }
+    // A future player's position or a drifting cloud is unknowable. Never
+    // draw a guaranteed destination at the original trigger position.
+    for rail in [
+        "gas on_expire line warp",
+        "ball when_near line warp",
+        "line when_near ball warp",
+    ] {
+        let s = sandbox(rail);
+        assert_eq!(s.warp_guide(ME, 0, 0, 100, None), None, "{rail}");
+    }
+}
+
+#[test]
+fn a_plume_can_deflect_a_warp_ball_and_the_flying_marker_follows_it() {
+    let mut s = sandbox("gas on_impact ball warp");
+    let aim = 4096;
+    let opening = s.warp_guide(ME, 0, aim, 100, None).unwrap();
+    assert_eq!(s.flying_warp_guide(ME), None);
+    cast(&mut s, TickInput { aim, ..start() });
+    let mut last = None;
+    for _ in 0..120 {
+        if let Some((_, actual, _)) = s.recent_warps().next() {
+            assert_ne!(actual, opening, "the gas must change this flight");
+            assert_eq!(
+                Some(actual),
+                last,
+                "refresh from the last airborne position"
+            );
+            assert_eq!(s.flying_warp_guide(ME), None);
+            return;
+        }
+        let before = s.state_hash();
+        last = s.flying_warp_guide(ME);
+        assert_eq!(s.state_hash(), before);
+        step(&mut s, TickInput::default());
+    }
+    panic!("the Ball did not arrive");
+}
+
+/// Every deterministic release on the five emitter shapes plus a rebounding
+/// Ball. Exercise both sides of the caster, shallow and high arcs, the map
+/// border and a downward shot beside the caster's feet.
+#[test]
+fn warp_guide_tracks_arrival_across_angles_and_trigger_directions() {
+    let mut landings = 0;
+    let mut never_released = 0;
+    for from in [
+        "brush:Water",
+        "gas",
+        "liquid:Water",
+        "line",
+        "ball",
+        "ball bounce",
+    ] {
+        for release in [
+            "on_impact",
+            "on_bounce",
+            "airburst",
+            "short_fuse",
+            "timed_fuse",
+            "pulse",
+        ] {
+            for to in ["ball", "line", "gas", "brush:Water", "liquid:Water"] {
+                let rail = format!("{from} {release} {to} warp");
+                for aim in [0, 512, 4096, 6144, 24576, 32768, 49152, 63488] {
+                    let mut s = sandbox(&rail);
+                    let drawn = stroke();
+                    let mut expected =
+                        s.warp_guide(ME, 0, aim, 100, from.starts_with("brush").then_some(&drawn));
+                    cast(
+                        &mut s,
+                        TickInput {
+                            aim,
+                            ..input(&rail)
+                        },
+                    );
+                    let mut actual = None;
+                    for _ in 0..260 {
+                        if let Some((_, at, _)) = s.recent_warps().next() {
+                            actual = Some(at);
+                            break;
+                        }
+                        if s.bodies().is_empty() {
+                            break;
+                        }
+                        // After release the live Ball can be steered by its parent plume.
+                        if let Some(updated) = s.flying_warp_guide(ME) {
+                            expected = Some(updated);
+                        }
+                        step(&mut s, TickInput::default());
+                    }
+                    assert_eq!(expected, actual, "{rail}, aim {aim}");
+                    if actual.is_some() {
+                        landings += 1;
+                    } else {
+                        assert!(s.bodies().is_empty(), "{rail}, aim {aim} still in flight");
+                        never_released += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(landings > 0 && never_released > 0);
+    eprintln!(
+        "Warp comparison checked {landings} arrivals and {never_released} shots without a release."
+    );
+}
+
+#[test]
 fn occupied_off_map_and_unsupported_warps_fail_in_preview_and_in_play() {
     for reason in ["occupied", "edge", "air", "hazard"] {
         let mut a = args(

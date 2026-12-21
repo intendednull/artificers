@@ -15,6 +15,7 @@ mod growth;
 mod liquid;
 pub(super) mod persistent;
 mod sticky;
+mod warp;
 use crate::enhancement::{
     self as bounds, PULSE_SPACING, ball_radius_hundredths, element_volume, scale, stamp_side,
 };
@@ -45,6 +46,43 @@ use crate::{
 /// alongside that pixel so Warp cannot sidestep a blocked destination.
 fn blocks_warp(hit: PreviewHit) -> bool {
     matches!(hit, PreviewHit::Artificer(_) | PreviewHit::OutOfBounds)
+}
+
+/// Interpolate crossings once for both actual releases and the Warp guide.
+/// A marker on the last pixel belongs to the next nonempty segment.
+fn pulse_markers(
+    from: (i32, i32),
+    to: (i32, i32),
+    start: u32,
+    limit: u8,
+) -> (u32, impl Iterator<Item = (i32, i32)>) {
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let length = isqrt(((i64::from(dx).pow(2) + i64::from(dy).pow(2)) * 256) as u64) as u32;
+    let end = start + length;
+    let limit = u32::from(limit);
+    let first = start.div_ceil(PULSE_SPACING).max(1);
+    let marks = (first..limit.min(end.div_ceil(PULSE_SPACING))).map(move |k| {
+        let rem = k * PULSE_SPACING - start;
+        let travel = |v: i32| (i64::from(v) * i64::from(rem) / i64::from(length)) as i32;
+        (from.0 + travel(dx), from.1 + travel(dy))
+    });
+    (end.min(limit * PULSE_SPACING), marks)
+}
+
+fn gas_nozzle(
+    origin: (i32, i32),
+    end: (i32, i32),
+    dir: (i32, i32),
+    stage: u8,
+    phase_step: u16,
+) -> (i32, i32) {
+    // Start clear of the caster where possible, but never past the first hit.
+    let offset = if stage == 0 && phase_step == 0 { 12 } else { 0 };
+    let nozzle = |a: i32, b: i32, d: i32| (a + d * offset / Q14).clamp(a.min(b), a.max(b));
+    (
+        nozzle(origin.0, end.0, dir.0),
+        nozzle(origin.1, end.1, dir.1),
+    )
 }
 
 // ------------------------------------------------------------------------ tuning (TUNE(neon))
@@ -1193,6 +1231,20 @@ pub(super) enum Step {
     Expired,
 }
 
+impl Step {
+    pub(super) fn blocks_warp(self) -> bool {
+        matches!(
+            self,
+            Self::Gone
+                | Self::Impact {
+                    artificer: Some(_),
+                    ..
+                }
+                | Self::Settled { artificer: Some(_) }
+        )
+    }
+}
+
 /// Grid writes a tick of flight asks for; applied by the pipeline, ignored by the preview.
 #[derive(Default)]
 pub(super) struct Writes {
@@ -1904,20 +1956,11 @@ impl Sim {
         if !b.node.pulse || from == to {
             return;
         }
-        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
-        let length = isqrt(((i64::from(dx).pow(2) + i64::from(dy).pow(2)) * 256) as u64) as u32;
-        // Only inspect crossings on this segment, even on a long rail.
-        let start = b.pulse_distance;
-        let end = start + length;
-        let limit = u32::from(b.node.pulse_limit);
-        let first = start.div_ceil(PULSE_SPACING).max(1);
-        for k in first..limit.min(end.div_ceil(PULSE_SPACING)) {
-            let mark = k * PULSE_SPACING;
-            let travel =
-                |v: i32| (i64::from(v) * i64::from(mark - start) / i64::from(length)) as i32;
-            self.fire_child(b, from.0 + travel(dx), from.1 + travel(dy), (dx, dy), out);
+        let (distance, marks) = pulse_markers(from, to, b.pulse_distance, b.node.pulse_limit);
+        for (x, y) in marks {
+            self.fire_child(b, x, y, (to.0 - from.0, to.1 - from.1), out);
         }
-        b.pulse_distance = end.min(limit * PULSE_SPACING);
+        b.pulse_distance = distance;
     }
 
     // -------------------------------------------------------------------- flight (pure)
@@ -2857,11 +2900,7 @@ impl Sim {
                 let fire = !matches!(b.node.trigger, Some(TriggerKind::OnBounce))
                     || b.bounce_triggers == 0;
                 if fire {
-                    let dir = match (artificer, b.node.trigger) {
-                        (_, Some(TriggerKind::Apex)) => (0, Q14),
-                        (Some(_), _) => (0, -Q14),
-                        (None, _) => self.outward(free.0, free.1, (b.vx, b.vy)),
-                    };
+                    let dir = self.impact_direction(b, free, artificer);
                     self.fire_child(b, free.0, free.1, dir, out);
                 }
                 false
@@ -2894,6 +2933,14 @@ impl Sim {
                 }
                 false
             }
+        }
+    }
+
+    fn impact_direction(&self, b: &Body, free: (i32, i32), artificer: Option<usize>) -> (i32, i32) {
+        match (artificer, b.node.trigger) {
+            (_, Some(TriggerKind::Apex)) => (0, Q14),
+            (Some(_), _) => (0, -Q14),
+            (None, _) => self.outward(free.0, free.1, (b.vx, b.vy)),
         }
     }
 
@@ -3670,17 +3717,7 @@ impl Sim {
         let reach = b.node.range.min(b.age.saturating_mul(speed));
         let (end, hit) = self.ray(origin, dir, reach, b.owner, None);
         let by = self.seat_byte(b.owner);
-        // Start clear of the caster where possible, but never past the first hit.
-        let offset = if b.stage == 0 && b.node.phase_step == 0 {
-            12
-        } else {
-            0
-        };
-        let nozzle = |a: i32, b: i32, d: i32| (a + d * offset / Q14).clamp(a.min(b), a.max(b));
-        let from = (
-            nozzle(origin.0, end.0, dir.0),
-            nozzle(origin.1, end.1, dir.1),
-        );
+        let from = gas_nozzle(origin, end, dir, b.stage, b.node.phase_step);
         let mut infusion = self.cloud_effect(&b.node);
         if b.node.watches_cloud() || b.node.carry {
             infusion.track(b.id, super::gas::Vapor::for_node(&b.node, gas.0));
@@ -4500,16 +4537,8 @@ impl Sim {
                 },
             ));
         }
-        let power = if node.power > 0 {
-            node.power
-        } else {
-            DRILL_POWER
-        };
-        let cutting = node.erode
-            || node.shatter
-            || node.transmute.is_some()
-            || self.tables.modules[usize::from(node.module)].id != "line";
-        let len = self.drill_len((o.x, o.y), dir, node.range, if cutting { power } else { 0 });
+        let power = self.line_power(node);
+        let len = self.drill_len((o.x, o.y), dir, node.range, power);
         let len_u16 = u16::try_from(len.max(0)).unwrap_or(0);
         self.travel_line(o, node, (o.x + dir.0 * len / Q14, o.y + dir.1 * len / Q14));
         let key = tick_key(self.state.seed, self.state.tick, SALT_SPELL ^ u64::from(id));
@@ -4521,7 +4550,7 @@ impl Sim {
             len: len_u16,
             width,
         };
-        if cutting {
+        if power != 0 {
             let rule = if let Some(mat) = node.transmute {
                 StampRule::Transmute { mat }
             } else if node.shatter {
@@ -4644,8 +4673,26 @@ impl Sim {
             at: Px { x: end.0, y: end.1 },
             mat: MatId::AIR,
         });
+        let child_dir = self.line_release(o, dir, len);
+        self.instant_child(o, stage, node, end, child_dir, out);
+    }
+
+    fn line_power(&self, node: &Node) -> u8 {
+        let power = if node.power > 0 {
+            node.power
+        } else {
+            DRILL_POWER
+        };
+        let cutting = node.erode
+            || node.shatter
+            || node.transmute.is_some()
+            || self.tables.modules[usize::from(node.module)].id != "line";
+        if cutting { power } else { 0 }
+    }
+
+    fn line_release(&self, o: &Origin, dir: (i32, i32), len: i32) -> (i32, i32) {
         let next_p = (o.x + dir.0 * (len + 1) / Q14, o.y + dir.1 * (len + 1) / Q14);
-        let child_dir = if !self.on_grid(next_p.0, next_p.1) || len == 0 {
+        if !self.on_grid(next_p.0, next_p.1) || len == 0 {
             let (gx, gy) = (i32::from(self.state.w), i32::from(self.state.h));
             if next_p.1 >= gy {
                 (-dir.0, -dir.1)
@@ -4656,8 +4703,7 @@ impl Sim {
             }
         } else {
             dir
-        };
-        self.instant_child(o, stage, node, end, child_dir, out);
+        }
     }
 
     /// The drill's bore length: `range`, or up to the first cell on its centre line harder than
@@ -4717,113 +4763,6 @@ impl Sim {
     }
 
     // -------------------------------------------------------------------- preview
-
-    /// A separate, read-only travel query. Use the first emitted ray,
-    /// including its true Blink offset, independent of the centre aim ray.
-    pub fn warp_guide(
-        &self,
-        owner: ArtificerId,
-        slot: u8,
-        aim: Angle,
-        power: u8,
-        stroke: Option<&Stroke>,
-    ) -> Option<crate::view::WarpLanding> {
-        let w = self.state.artificers.get(self.artificer_index(owner.0)?)?;
-        let rail = &self.book(w.seat)?.slot(slot)?.0.0;
-        if !w.standing()
-            || !rail.iter().any(|r| {
-                self.tables
-                    .modules
-                    .get(usize::from(r.module))
-                    .is_some_and(|m| m.id == "warp")
-            })
-        {
-            return None;
-        }
-        let (node, offset) = self
-            .root_group(w, slot)?
-            .into_iter()
-            .find(|(n, _)| n.warp)?;
-        let base = rotate(aim_dir(aim), offset);
-        let c = w.centre();
-        let (x, y) = if node.phase_step > 0 && node.kind != DeliveryKind::Paint {
-            self.phase_step_origin((c.x, c.y), base, node.phase_step)
-        } else {
-            (c.x, c.y)
-        };
-        let o = Origin {
-            owner: w.id,
-            book: w.seat,
-            slot,
-            journey: 0,
-            x,
-            y,
-        };
-        let dir = copy_dir(base, &node, 0);
-        let mut at = Px { x, y };
-        let mut blocked = false;
-        if node.ball {
-            // For Bounce, Dig and Sticky it is the first contact that
-            // matters. Stop there even when the projectile would continue.
-            let mut body = self.new_body(&o, 0, &node, dir, power);
-            let mut wr = Writes::default();
-            for _ in 0..BODY_LIFETIME {
-                wr.clear();
-                let step = self.advance(&mut body, &mut wr, &[]);
-                let p = match step {
-                    Step::Impact { free, .. } => free,
-                    _ => body.px(),
-                };
-                at = Px { x: p.0, y: p.1 };
-                if step != Step::Flying || body.burrowing {
-                    blocked = matches!(
-                        step,
-                        Step::Gone
-                            | Step::Impact {
-                                artificer: Some(_),
-                                ..
-                            }
-                            | Step::Settled { artificer: Some(_) }
-                    );
-                    break;
-                }
-            }
-        } else if node.kind == DeliveryKind::Paint {
-            let fallback = self.straight_stroke_for_cast((x, y), 0, &node, base, power);
-            let range = node.range.saturating_add(node.phase_step);
-            let turned = rotate_stroke(
-                self.state.w,
-                self.state.h,
-                c,
-                range,
-                stroke.unwrap_or(&fallback),
-                copy_angle_offset(&node, 0),
-            );
-            let planned = plan_stroke(
-                self.state.w,
-                self.state.h,
-                c,
-                range,
-                node.cells.min(STROKE_MAX_INK),
-                &turned,
-            );
-            let &(x, y) = planned.pixels.last()?;
-            at = Px {
-                x: x.into(),
-                y: y.into(),
-            };
-        } else {
-            let mut path = Vec::new();
-            let (_, hit) = self.trace_preview_copy(&o, &node, dir, power, 0, &mut path);
-            if let Some(endpoint) = hit {
-                at = endpoint.at;
-                blocked = blocks_warp(endpoint.hit);
-            } else if let Some(&end) = path.last() {
-                at = end;
-            }
-        }
-        self.preview_landing(owner, at, blocked)
-    }
 
     /// Compile the same lead ray once for an aim search. Borrowing the
     /// world prevents reuse after movement, a cast or a change of book.
@@ -4984,17 +4923,7 @@ impl Sim {
                 return (true, impact);
             }
             DeliveryKind::Drill => {
-                let power = if node.power > 0 {
-                    node.power
-                } else {
-                    DRILL_POWER
-                };
-                let cutting = node.erode
-                    || node.shatter
-                    || node.transmute.is_some()
-                    || self.tables.modules[usize::from(node.module)].id != "line";
-                let len =
-                    self.drill_len((o.x, o.y), dir, node.range, if cutting { power } else { 0 });
+                let len = self.drill_len((o.x, o.y), dir, node.range, self.line_power(node));
                 for k in 1..=len {
                     path.push(Px {
                         x: o.x + dir.0 * k / Q14,
