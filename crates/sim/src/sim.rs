@@ -961,6 +961,7 @@ impl Sim {
         out: &mut crate::ShotPreview,
     ) -> Result<(), crate::RejectReason> {
         self.preview::<false, false>(artificer, slot, aim, power, max_ticks, out)
+            .map(drop)
     }
 
     /// The same frozen-world lead path as preview_shot, plus every other ray
@@ -976,6 +977,7 @@ impl Sim {
         out: &mut crate::ShotPreview,
     ) -> Result<(), crate::RejectReason> {
         self.preview::<true, false>(artificer, slot, aim, power, max_ticks, out)
+            .map(drop)
     }
 
     /// Fill large gaps along the actual sweeps, starting at each ray's
@@ -989,6 +991,22 @@ impl Sim {
         max_ticks: u16,
         out: &mut crate::ShotPreview,
     ) -> Result<(), crate::RejectReason> {
+        self.guide_warnings(artificer, slot, aim, power, max_ticks, out)
+            .map(drop)
+    }
+
+    /// Fill the same guide and return the positions of risky contacts in
+    /// its opening volley. Includes Split companions. A warning is purely
+    /// advisory and never changes the shot, its preview or its legality.
+    pub fn guide_warnings(
+        &self,
+        artificer: ArtificerId,
+        slot: u8,
+        aim: crate::Angle,
+        power: u8,
+        max_ticks: u16,
+        out: &mut crate::ShotPreview,
+    ) -> Result<Vec<crate::Px>, crate::RejectReason> {
         self.preview::<true, true>(artificer, slot, aim, power, max_ticks, out)
     }
 

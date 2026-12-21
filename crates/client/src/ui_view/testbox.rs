@@ -132,6 +132,7 @@ pub struct LiveTestbox {
     events: Vec<SimEvent>,
     /// Reusable shot preview buffer.
     preview: ShotPreview,
+    warnings: Vec<Px>,
     /// True when the pixel buffer needs uploading to `self.image`.
     dirty_image: bool,
     /// Player-facing compact status text rendered under `canvas.craft.testbox`.
@@ -193,6 +194,8 @@ impl LiveTestbox {
             let automatic = adopt || (changed && op.is_none());
             if self.spell_valid && (retry || (automatic && !self.reduced_flash)) {
                 self.cast_now(self.last_aim, self.last_power);
+            } else if self.spell_valid {
+                self.refresh_guide();
             }
         }
         if let Some(ui::TestboxOp::Fire { x, y, .. }) = op {
@@ -258,6 +261,7 @@ impl LiveTestbox {
         self.ticks_since_fire = SETTLE_TICKS;
         self.settle_until = SETTLE_TICKS;
         self.preview = ShotPreview::default();
+        self.warnings.clear();
         self.element_rgb = crate::elements::spell_element(tables, book, slot).tip;
         self.dirty_image = true;
 
@@ -516,17 +520,26 @@ impl LiveTestbox {
 
         // Refresh aim-arc preview when no active projectiles are flying (keeps view crisp).
         if bodies.is_empty() && arts.first().is_some_and(|a| a.alive) {
-            let _ = sim.preview_guide(
-                ArtificerId(0),
-                self.active_slot,
-                self.last_aim,
-                self.last_power,
-                36,
-                &mut self.preview,
-            );
+            self.refresh_guide();
         } else {
             self.preview.path.clear();
             self.preview.extra_paths.clear();
+            self.warnings.clear();
+        }
+    }
+
+    fn refresh_guide(&mut self) {
+        if let Some(sim) = &self.sim {
+            self.warnings = sim
+                .guide_warnings(
+                    ArtificerId(0),
+                    self.active_slot,
+                    self.last_aim,
+                    self.last_power,
+                    36,
+                    &mut self.preview,
+                )
+                .unwrap_or_default();
         }
     }
 
@@ -880,6 +893,13 @@ impl LiveTestbox {
             labels.draw(at, left, total, (W, H), |x, y, w, h, [r, g, b]| {
                 fill_rect(&mut px, x, y, w, h, [r, g, b, 255]);
             });
+        }
+        if !self.warnings.is_empty() {
+            let mut rect = |x, y, w, h, color| fill_rect(&mut px, x, y, w, h, color);
+            for &at in &self.warnings {
+                crate::spell_fx::warning::contact(at, self.reduced_flash, &mut rect);
+            }
+            crate::spell_fx::warning::cavern_label(&mut rect);
         }
         px
     }
@@ -1313,6 +1333,48 @@ fn draw_ring(px: &mut [u8], cx: i32, cy: i32, r: i32, c: [u8; 4]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aim_warning_marks_the_actual_impact_and_clears_with_aim() {
+        let cat = crate::play::real_catalog();
+        let mut fonts = Assets::<Font>::default();
+        let mut images = Assets::<Image>::default();
+        let theme = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
+        let mut book = cat.tables.default_spellbook.clone();
+        book.spells[0] =
+            content::starter::recipe(&cat.tables, 0, "ball straight explosive").unwrap();
+        let mut tb = LiveTestbox::default();
+        tb.reset(&cat.tables, &book, 0);
+        tb.last_aim = 49152;
+        tb.refresh_guide();
+        let at = tb.preview.impact.unwrap().at;
+        assert_eq!(tb.warnings, vec![at]);
+        for (reduced, tint) in [(false, [255, 102, 69, 255]), (true, [228, 143, 93, 255])] {
+            tb.reduced_flash = reduced;
+            let frame = tb.render_rgba(&theme);
+            let offset = ((at.y * i32::from(W) + at.x) * 4) as usize;
+            assert_eq!(frame[offset..offset + 4], tint);
+            // The tiny label remains visible even when the compact
+            // layout has no separate text readout under the cavern.
+            let label = &frame[..usize::from(W) * 13 * 4];
+            assert!(
+                label
+                    .chunks_exact(4)
+                    .filter(|p| *p == [255, 249, 210, 255])
+                    .count()
+                    > 60
+            );
+        }
+        tb.last_aim = 0;
+        tb.refresh_guide();
+        assert!(tb.warnings.is_empty());
+        let frame = tb.render_rgba(&theme);
+        assert!(
+            !frame[..usize::from(W) * 13 * 4]
+                .chunks_exact(4)
+                .any(|p| p == [255, 249, 210, 255])
+        );
+    }
 
     #[test]
     fn spell_fx_render_composable_emitters_in_the_cavern() {

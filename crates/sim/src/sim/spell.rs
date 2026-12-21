@@ -12,6 +12,7 @@
 //! grid-clipped terrain writes and at most two `Conduct` effects per arc.
 
 mod growth;
+mod guide;
 mod liquid;
 pub(super) mod persistent;
 mod sticky;
@@ -159,6 +160,8 @@ pub(super) const FAULT_WIDTH_CAP: u16 = 36;
 const MINE_ARM_TICKS: u16 = 60;
 /// Cryo freezes and chills within this radius, or the blast's crater if larger.
 const CRYO_RADIUS: u16 = 10;
+const PLUME_CRYO_RADIUS: u16 = 26;
+const CHILL_MARGIN: i32 = 8;
 /// Preserve the original splash pattern around impact. A larger payload
 /// keeps spreading through neighbouring open cells after these rings.
 const SPLASH_RADIUS: i32 = 28;
@@ -3802,7 +3805,7 @@ impl Sim {
             self.place_field(b, end.0, end.1, by);
         }
         if b.node.cryo && (left.is_multiple_of(8) || left == 1) {
-            self.freeze(end.0, end.1, 26, out);
+            self.freeze(end.0, end.1, PLUME_CRYO_RADIUS, out);
         }
         if !b.node.neutral_gas
             && !b.hit
@@ -4227,7 +4230,7 @@ impl Sim {
             self.state.artificers.iter().map(|w| w.stains).collect();
         for (i, w) in self.state.artificers.iter_mut().enumerate() {
             let c = w.centre();
-            if w.alive && (c.x - x).pow(2) + (c.y - y).pow(2) <= (r + 8).pow(2) {
+            if w.alive && (c.x - x).pow(2) + (c.y - y).pow(2) <= (r + CHILL_MARGIN).pow(2) {
                 w.stains[StatusKind::Chilled as usize] = 100;
                 w.stains[StatusKind::Burning as usize] = 0;
                 status::report(&t, w, &before[i], out);
@@ -4830,7 +4833,8 @@ impl Sim {
         power: u8,
         max_ticks: u16,
         out: &mut ShotPreview,
-    ) -> Result<(), RejectReason> {
+    ) -> Result<Vec<Px>, RejectReason> {
+        let mut warnings = Vec::new();
         out.path.clear();
         // Reuse the existing per-ray buffers while aiming. Taking them here
         // also leaves an empty result on every early rejection.
@@ -4879,29 +4883,36 @@ impl Sim {
             });
             for k in std::iter::once(lead).chain(companions) {
                 let dir = copy_dir(aim_d, node, k);
-                if index == 0 && k == lead {
-                    (out.instant, out.impact) =
-                        self.trace_preview_copy(&o, node, dir, power, max_ticks, &mut out.path);
-                    if GUIDE && node.ball {
-                        fill_guide(&o, &mut out.path);
-                    }
+                let primary = index == 0 && k == lead;
+                let path = if primary {
+                    &mut out.path
                 } else {
                     if used == paths.len() {
                         paths.push(Vec::new());
                     }
                     let path = &mut paths[used];
                     path.clear();
+                    used += 1;
+                    path
+                };
+                let (instant, impact) =
                     self.trace_preview_copy(&o, node, dir, power, max_ticks, path);
-                    if GUIDE && node.ball {
+                if primary {
+                    (out.instant, out.impact) = (instant, impact);
+                }
+                if GUIDE {
+                    if let Some(at) = self.guide_warning(&w, node, &o, impact, path) {
+                        warnings.push(at);
+                    }
+                    if node.ball {
                         fill_guide(&o, path);
                     }
-                    used += 1;
                 }
             }
         }
         paths.truncate(used);
         out.extra_paths = paths;
-        Ok(())
+        Ok(warnings)
     }
 
     /// Traces a single copy's trajectory for [`Sim::preview`], sharing [`Sim::advance`],

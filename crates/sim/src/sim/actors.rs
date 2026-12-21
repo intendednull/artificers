@@ -190,6 +190,12 @@ pub(super) fn blast_damage(base: u16, power_pct: u16) -> u16 {
     ((u32::from(base) * u32::from(power_pct) / 100).min(u32::from(u16::MAX))) as u16
 }
 
+/// The shockwave reaches farther than the crater. Actor damage and the
+/// frozen-world aim guide both measure this from the actor's centre.
+pub(super) fn blast_reach(b: &crate::tables::BlastProps, crater_pct: u16) -> i32 {
+    i32::from(super::ca::scaled_blast_radius(b, crater_pct)) + BLAST_REACH
+}
+
 impl Sim {
     /// The cell at `(x, y)`, or `None` off the grid.
     pub(super) fn cell_mat(&self, x: i32, y: i32) -> Option<MatId> {
@@ -803,7 +809,7 @@ impl Sim {
             return;
         };
         let imp_pct = i64::from(impulse_pct);
-        let reach = i32::from(super::ca::scaled_blast_radius(b, crater_pct)) + BLAST_REACH;
+        let reach = blast_reach(b, crater_pct);
         let reach64 = i64::from(reach);
         let (x, y) = (i32::from(x), i32::from(y));
         let push = |vx: &mut Fx, vy: &mut Fx, dx: i32, dy: i32, limit: Fx| -> Option<i32> {

@@ -3714,6 +3714,30 @@ fn aim_label_position(actor: Vec2, view: Vec2, ppc: f32) -> Vec2 {
     Vec2::new(actor.x.clamp(-x_max, x_max), y.clamp(-y_max, y_max))
 }
 
+/// Keep one message by the nearest unsafe contact. Leave space for the
+/// charge readout, player tag and upper and lower HUD on a short screen.
+fn warning_position(impact: Vec2, actor: Vec2, view: Vec2, ppc: f32) -> Vec2 {
+    let limit = (view * 0.5 - Vec2::new(62., 66.)).max(Vec2::ZERO);
+    let numbers = aim_label_position(actor, view, ppc.max(1.));
+    let offset = 14. + 6. * ppc;
+    let x = impact.x.clamp(-limit.x, limit.x);
+    let side = if impact.y >= actor.y { 1. } else { -1. };
+    let y = [
+        impact.y + offset * side,
+        impact.y - offset * side,
+        numbers.y + 22.,
+        numbers.y - 22.,
+    ]
+    .into_iter()
+    .find(|y| {
+        y.abs() <= limit.y
+            && (y - numbers.y).abs() >= 19.
+            && ((x - actor.x).abs() > 62. || (y - actor.y).abs() >= offset)
+    })
+    .unwrap_or_else(|| if numbers.y >= 0. { -limit.y } else { limit.y });
+    Vec2::new(x, y)
+}
+
 /// Lights for the post pass: flashes, projectiles, the active spell tip, eyes, a few sparks.
 fn push_lights(
     j: &mut Juice,
@@ -3917,6 +3941,9 @@ fn aim_marks(preview: &ShotPreview, size: (u16, u16), every: u8, marks: &mut Vec
 /// Render the same launch angles and flight samples as the practice cavern.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn aim_arc(
+    mut commands: Commands,
+    mut warning_label: Local<Option<Entity>>,
+    rig: Res<CameraRig>,
     cfg: Res<Config>,
     lab: Option<Res<crate::hub::Lab>>,
     data: Res<GameData>,
@@ -3933,6 +3960,7 @@ fn aim_arc(
 ) {
     let j = &mut *juice;
     let mut dots = Vec::new();
+    let mut warnings = Vec::new();
     let in_match = matches!(&*source, WorldSource::Match(_));
     let deadzone_cancel = pointer.slingshot.is_some_and(|s| s.in_deadzone);
     let in_paint_mode = paint.as_ref().is_some_and(|p| p.paint_mode);
@@ -3944,6 +3972,7 @@ fn aim_arc(
         && pointer.slingshot.is_none();
     let can_preview = !exploring
         && cfg.local_input
+        && input.spell_armed()
         && !actors.stand_in
         && !deadzone_cancel
         && (!in_match || crate::play::with_net(|n| n.human_turn()).unwrap_or(false));
@@ -3954,6 +3983,8 @@ fn aim_arc(
             t.phase == TurnPhase::Sandbox || (t.phase == TurnPhase::Action && !t.cast_this_turn)
         });
     let mut landing = None;
+    // Query the mode before borrowing the match for preview below.
+    let click_cast = in_match && show_guide && crate::play::live_match_running();
     let mut arc = |sim: &sim::Sim, w: &sim::ArtificerView| {
         // Keep the actual landing in sight during retreat. Starting a new
         // aim always gives the next cast priority over a previous Ball.
@@ -3963,21 +3994,35 @@ fn aim_arc(
         if !show_guide {
             return;
         }
-        let power = input
-            .charge()
-            .map_or(100, |c| (c * 100.0).round().clamp(1.0, 100.0) as u8);
+        let power = if let Some(c) = input.charge() {
+            crate::pointer::slingshot_power_u8(c)
+        } else if click_cast
+            && !pointer.touch_active()
+            && let Some(cursor) = pointer.mouse.pos
+        {
+            let from = cell_to_world(px(w.pos), actors.size);
+            crate::input::live_click_power((rig.screen_to_world(cursor) - from).length())
+        } else {
+            100
+        };
         let stroke = paint.as_ref().and_then(|p| p.stroke.as_ref());
         if landing.is_none() && (!in_paint_mode || stroke.is_some()) {
             landing = sim.warp_guide(w.id, input.wand, input.aim, power, stroke);
         }
-        if !cfg.fx.juice || in_paint_mode {
+        if !cfg.fx.juice {
+            return;
+        }
+        if in_paint_mode {
+            if let Some(stroke) = stroke {
+                warnings = sim.stroke_warnings(w.id, input.wand, stroke);
+            }
             return;
         }
         let ticks = (u32::from(j.tune.arc_ms) * 60 / 1000) as u16;
-        if sim
-            .preview_guide(w.id, input.wand, input.aim, power, ticks, &mut j.preview)
-            .is_ok()
+        if let Ok(risks) =
+            sim.guide_warnings(w.id, input.wand, input.aim, power, ticks, &mut j.preview)
         {
+            warnings = risks;
             aim_marks(&j.preview, actors.size, j.tune.arc_every, &mut dots);
         }
     };
@@ -4094,6 +4139,47 @@ fn aim_arc(
             },
         );
     }
+    for &at in &warnings {
+        crate::spell_fx::warning::contact(
+            at,
+            cfg.fx.reduced_flash,
+            &mut |x, y, w, h, [r, g, b, _]| {
+                let size = Vec2::new(w as f32, h as f32);
+                let centre = Vec2::new(x as f32, y as f32) + size * 0.5;
+                arc.push(
+                    cell_to_world(centre, actors.size),
+                    size,
+                    0.,
+                    Color::srgb_u8(r, g, b),
+                );
+            },
+        );
+    }
+    if let Some(w) = actors.active()
+        && let Some(at) = warnings
+            .iter()
+            .min_by_key(|p| (p.x - w.pos.x).pow(2) + (p.y - w.pos.y).pow(2))
+    {
+        let label = warning_label.get_or_insert_with(|| {
+            spawn_text(
+                &mut commands,
+                crate::spell_fx::warning::TEXT,
+                &j.body_font,
+                16.,
+                color_of(AMBER),
+                1.5,
+            )
+            .0
+        });
+        let screen = |p| (cell_to_world(px(p), actors.size) - rig.center) * rig.ppc;
+        let pos = warning_position(screen(*at), screen(w.pos), rig.view, rig.ppc);
+        commands.entity(*label).insert((
+            Transform::from_translation(pos.round().extend(Z_TEXT)),
+            Visibility::Inherited,
+        ));
+    } else if let Some(label) = *warning_label {
+        commands.entity(label).insert(Visibility::Hidden);
+    }
     arc.commit(&mut meshes);
 }
 
@@ -4180,6 +4266,23 @@ mod tests {
                 assert!(point.is_finite());
                 assert!(point.x.abs() <= (view.x / 2. - 64.).max(0.));
                 assert!(point.y.abs() <= (view.y / 2. - 58.).max(0.));
+            }
+        }
+    }
+
+    #[test]
+    fn aim_warning_stays_in_view_and_clear_of_power_numbers() {
+        for view in [Vec2::new(640., 320.), Vec2::new(1280., 720.)] {
+            for actor in [Vec2::ZERO, view * 0.48, view * -0.48] {
+                for ppc in [0.8_f32, 2., 4.] {
+                    let numbers = aim_label_position(actor, view, ppc.max(1.));
+                    for offset in [Vec2::ZERO, Vec2::X, Vec2::Y, Vec2::NEG_Y] {
+                        let at = warning_position(actor + offset * (ppc * 18.), actor, view, ppc);
+                        assert!(at.x.abs() <= view.x / 2. - 62.);
+                        assert!(at.y.abs() <= view.y / 2. - 66.);
+                        assert!((at.y - numbers.y).abs() >= 19.);
+                    }
+                }
             }
         }
     }

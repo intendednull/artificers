@@ -3,6 +3,7 @@
 mod marks;
 pub(crate) mod tracer;
 pub(crate) mod travel;
+pub(crate) mod warning;
 use bevy::math::Vec2;
 use sim::{
     ArtificerId, Px, SimEvent, SpellRef, Tables,
