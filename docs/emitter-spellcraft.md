@@ -65,6 +65,8 @@ Both actions belong only to the original Artificer for the current life. Release
 
 Choose **Try combos** and open the lesson title to jump to any of the 27 examples. The A and B buttons replay the selected recipe from the same launch. Browsing lessons preserves the draft and its Undo. **Use** copies the selected spell into the indicated shortcut. The selector stays out of personal comparisons and shared spell previews.
 
+A link carries a recipe without an aim. If it matches a lesson, the preview starts both rows at that lesson’s angle and power. When two lessons use the same recipe, the first one supplies the launch. Other links keep the standard comparison aim. In the regular editor, a new Warp draft whose automatic shot would land on the dummy tries an arc and then a lower shot. It only changes the default if the actual guide finds clear footing. A player’s own aim always takes precedence.
+
 * **Ball speed** compares a straight shot with a 60-level Range stack. At full throw strength the fast Ball reaches the target in one tick. The tracer keeps the swept path visible.
 * **Range or Size** spends six points on either six Range levels or three Size levels. Compare the length and thickness of the two ice bridges.
 * **Power or Force** spends ten points on damage or knockback. Compare the target’s health and where it comes to rest.
@@ -173,7 +175,7 @@ Have agents independently spend the same budget, fight across maps, sizes, seeds
 
 ## Acceptance checks
 
-These checks cover the SIM 33 emitter library and the shared cooldown curve introduced in SIM 31. The [coverage map](playtest/coverage-map.md) lists the commands and remaining device checks.
+These checks cover the SIM 33 emitter library and the shared cooldown curve introduced in SIM 31. The [coverage map](playtest/coverage-map.md) lists the commands. Its [measurement owners](playtest/coverage-map.md#measurement-owners) track gaps in device and network automation.
 
 | Behavior | Evidence |
 | --- | --- |
@@ -191,6 +193,7 @@ These checks cover the SIM 33 emitter library and the shared cooldown curve intr
 | Carry and Warp respect walls, the original life, the first Split ray and the retreat clock. | [Movement tests](../crates/content/tests/caster_movement.rs) cover five carriers, hazard checks, delayed links, a remote updraft, an interrupted ride, snapshots, release and rocket jumps. |
 | Sticky charges follow their host. Fuse survives turn changes without extending Chaos. | [Charge fixtures](../crates/content/tests/sticky_fuses.rs) also align two separate casts on the same release tick across a restore. |
 | Practice keeps running while long effects are active. Both casts in each lesson produce visibly different results. | `long_effects_finish_in_practice_without_a_trigger` and `emitter_lessons_fire_two_distinct_casts_from_the_same_aim` check the cavern lifetime and compare sampled frames for all 27 pairs. The three enhancement examples also check time to impact, bridge width and length, and the target’s health and position. |
+| Opening a shared updraft actually moves the player. Manually aiming at occupied ground still blocks a Warp. | `shared_warp_and_lift_lands_on_clear_ground_and_rises_on_first_play` and `a_warp_draft_offers_a_landing_without_overriding_manual_aim` use the actual cavern simulation. |
 
 ## Agent league and starter books
 

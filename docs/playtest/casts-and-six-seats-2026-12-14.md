@@ -1,6 +1,6 @@
 # Play notes after the rune redesign
 
-Four follow-up recordings use real Chromium input on SIM 19. The multiplayer trials are local matches with three human-controlled seats driven by the test script, two Easy bots and one Tactical bot. The phone layouts use touch emulation. No physical handset was involved.
+Four follow-up recordings use real Chromium input on SIM 19. The multiplayer trials are local matches with three human-controlled seats driven by the test script, two Easy bots and one Tactical bot. The phone layouts use touch emulation. For follow-up automated hardware runs, see the [client lead’s measurement scope](coverage-map.md#measurement-owners).
 
 ## What worked
 
@@ -11,6 +11,6 @@ Four follow-up recordings use real Chromium input on SIM 19. The multiplayer tri
 
 ## Calls
 
-Keep the long fuses, falling hazards, catastrophic self-hits and strong defenses. Give viewers a short lead-in to a highlight and leave the right side of the arena visible until they open the cast log. Keep an unambiguous seat number on both the compact lobby and the health roster. Future party trials should include real remote teams, different device classes and a rotating person at the controls.
+Keep the long fuses, falling hazards, catastrophic self-hits and strong defenses. Give viewers a short lead-in to a highlight and leave the right side of the arena visible until they open the cast log. Keep an unambiguous seat number on both the compact lobby and the health roster. Future party trials should include real remote teams, different device classes and scripted seat rotation.
 
 The cast and terrain guides are predictions of the opening flight. The fuse indicator follows live ticks. A player moving into a falling wall after launch can invalidate a prediction. Source-by-source explosion attribution still needs event IDs if casts can overlap in real-time play.

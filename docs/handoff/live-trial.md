@@ -104,7 +104,7 @@ Toolchain `rustc 1.97.1 (8bab26f4f 2026-07-14)` from the flake. Each worktree ha
 
 Cost: a 6-seat Tactical match under continuous combat takes 20.6 s of wall time for 10,140 ticks
 in a native release build. That is about 2.0 ms per tick for the sim plus six bots; idle seats cost
-0.02 ms per tick. Phones are unmeasured.
+0.02 ms per tick. The Live Trial builder owns Android emulation. The client lead owns device timing.
 
 Matches run shorter than the spec's 2.5–4.5 minutes because bots trade blasts constantly. Under rule 12
 this is reported, not tuned.
@@ -228,4 +228,5 @@ backoff still handles dropped connections with no browser event.
 
 ### Remaining gaps
 - The post-match cast log stamps every Live cast 0:00, because it groups by turn.
-- Phone tick cost on a real device is unmeasured.
+- The Live Trial builder owns automated Android Chrome and LTE/3G tests. The client lead owns
+  hardware timing. Track both under [measurement owners](../playtest/coverage-map.md#measurement-owners).

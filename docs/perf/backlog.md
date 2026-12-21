@@ -67,8 +67,11 @@ bump and re-recorded goldens before implementation. Measured evidence is in
 - **World Canvas / Anvil / Wardrobe per-frame work** — already revision/key guarded; no timing
   benchmark per editor screen (phase 5 `perf-frame.mjs` covers title/spellcraft/match/trial/chaos/
   bench maps).
-- **Real-GPU / real-device timing** — SwiftShader CPU-side deltas are measured; absolute frame
-  rates on phones/desktops remain operator/device F9 reports (`scripts/perf-summary.mjs`).
+- **GPU and device timing.** The client lead owns automated frame and GPU runs on target
+  hardware. The Live Trial builder owns Android Chrome emulation and network profiles.
+  Collect the inspector report from the browser driver, then run `scripts/perf-summary.mjs`.
+  Keep SwiftShader deltas and device measurements separate. Track these
+  [automation gaps](../playtest/coverage-map.md#measurement-owners) until a repeatable run exists.
 
 ## 3. WASM size / load-time follow-ups (phase 6)
 

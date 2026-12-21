@@ -72,12 +72,12 @@ benchmarks (correctness is covered by CA fixtures and golden replays).
 
 | Category | Coverage | Status |
 | :--- | :--- | :---: |
-| Starter books Ignis/Volta/Vial/Geoclast | spells, volley (normal + no-cooldown scripted casts) | M |
-| Every shipped module (all 54: 12 delivery kinds, triggers OnImpact/Timer/Apex/OnBounce, modifiers, behaviours Trail/Cryo/Dig/Homing/PhaseStep/Boomerang/ShedEcho/Vortex/Burrow, all ultimate-only Apex/Tier1/Tier2/Terrain-Flux/Paint runes) | `runes` crafted six-seat books cover every module at least once; cast in 42-tick slot cycle | M |
-| Paint delivery / `CastStroke` / pen strokes / brush streams | `paint` (CastStroke Runic Painter + Worldforge Citadel), `runes` (paint modules) | M |
-| Dig/carve/shatter/fault/transmute/constructs/durability tiers | `dig` (Geoclast/Volta aimed down), `runes`, `blast`, `paint` | M |
+| Ignis, Volta, Vial, Geoclast and Zephyr | `runes` uses all five. `spells` and `volley` use the first four with and without cooldowns. | M |
+| SIM 33 workshop, 41 choices on 36 cards | `runes` uses six books. `runes_books` rejects any missing active workshop choice, including Carry or Warp. The input script rotates seats and casts a Swift every eighth round. | M |
+| Brush and `CastStroke` | `paint` alternates Stone Brush and an enhanced Ice Brush across shortcuts 1 and 6 | M |
+| Dig, Shatter, Create Terrain and material damage | `dig` (Geoclast/Volta aimed down), `runes`, `blast`, `paint` | M |
 | All six swift utilities (Blink, Bridge Wood/Ice, Grapple, Gust, Cleanse) | `runes` (one per seat, scripted Swift), `live` | E |
-| Statuses Wet/Oiled/Burning/Corroding/Choking/Chilled | contact stains in `alchemy` (painted hazards on spawns), `live`, `runes`; Cryo in `runes`/`live` | E |
+| Statuses Wet/Oiled/Burning/Corroding/Choking/Chilled | contact stains in `alchemy` (painted hazards on spawns), `live`, `runes` | E |
 | Trigger chains / secondary casts | `runes` trigger+delivery pairs; starter books in spells/volley | E |
 | Body modes Fly/Brush/Pillar/Pen/Marker/Stuck | runes, dig, paint, spells, volley, alchemy | E |
 | Many projectiles/body cap, many artificers (SpawnDummy up to 16) | volley, runes, alchemy, live | M/E |
@@ -110,7 +110,7 @@ benchmarks (correctness is covered by CA fixtures and golden replays).
 | Cell upload packing (full grid, row runs, 32×32 chunk; S/M/L) | `perf-client` `time_cell_pack` | M |
 | `MatchView::sync` sim→client shadow + dirty rects (idle/edit; S/M/L) | `perf-client` `time_match_sync` | M |
 | Native headless frame benchmark (sim ticks, pack/write, CPU frame time, dirty chunks) | `scripts/perf-render.mjs --modes native` (runs native client `--headless --bench`, repeated, JSON); needs a GPU driver (headless Fly Sprite has no Vulkan) | M (GPU host) |
-| Browser rendered frames, draw calls, uniforms, WASM heap, F9 inspector | `scripts/perf-render.mjs --modes browser` (wraps `web-bench.mjs --query bench=1`, repeated, JSON; verified on SwiftShader Sprite); `scripts/perf-chaos.mjs` / F9 for chaos/real-device (manual) | M (bench) / manual (chaos) |
+| Browser rendered frames, draw calls, uniforms, WASM heap, F9 inspector | `scripts/perf-render.mjs --modes browser` (wraps `web-bench.mjs --query bench=1`, repeated, JSON; verified on SwiftShader Sprite); `scripts/perf-chaos.mjs` records the inspector report via CDP | M (software rendering) / — (mobile hardware) |
 | Browser client frame breakdown outside the sim (V8 profile + trace + rAF/GL + renderer main CPU) | `scripts/perf-frame.mjs` on title/spellcraft/match/trial/chaos/bench-storm/bench-starter (`docs/perf/breakdown-client.md`); `bench_scene` isolates one bench map | M (SwiftShader CPU deltas) |
 | UI layout, input, screens, visual parity | `scripts/ui-walk.mjs`, `cargo nextest -p client`, UI suites | G |
 | Audio synthesis/cache/music streaming | client tests, browser audio-cache script; not in timing benchmarks | G/— |
@@ -121,16 +121,18 @@ benchmarks (correctness is covered by CA fixtures and golden replays).
 1. **Lockstep resync and donor snapshot chunk transfer** — rollback/resimulation is measured by
    `time_net_paths`; resync and snapshot chunk assembly/compression remain correctness-tested but
    not timed. The expensive parts (`Sim::snapshot`/`restore`/`state_hash`) are measured.
-2. **Chaos browser runs / real-device mobile** — `scripts/perf-render.mjs` automates the client
-   BENCH scenes in native headless and browser SwiftShader; `scripts/perf-chaos.mjs` (Ultimates,
-   draw counts, F9 report) and real-device mobile F9 reports remain manual by design. `scripts/perf-frame.mjs` covers the client frame outside the sim on representative screens/maps; real-GPU absolute frame rates remain manual.
+2. **Mobile performance.** Use `scripts/perf-render.mjs` for native and browser benchmark scenes,
+   `scripts/perf-chaos.mjs` for the browser inspector report and `scripts/perf-frame.mjs` for the
+   client frame outside the sim. The Live Trial builder owns Android Chrome emulation and
+   synthetic network profiles. The client lead owns the automated hardware run for comparison.
 3. **Per-system tick breakdown** — now measured natively and in wasm via the non-default
    `profile` feature (`docs/perf/breakdown.md`); `sim` stays integer-only with a harness clock
    callback, compiled out unless enabled. Fine-grained reaction/movement timing inside CA still
    relies on callgrind function/line attribution.
 4. **`DECAL` / tombstone rendering** — correctness covered, not a perf scenario.
-5. **Browser matrix on real GPUs** — SwiftShader deltas only; `--gpu`/real-device runs remain
-   operator-driven.
+5. **GPU coverage.** SwiftShader gives software-rendered deltas. The client lead owns scripted
+   GPU captures with the same scene, input, renderer settings and frame history. See
+   [measurement owners](../playtest/coverage-map.md#measurement-owners) for the required evidence.
 
 ## 10. How to extend
 

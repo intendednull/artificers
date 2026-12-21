@@ -80,7 +80,7 @@ Workload: 240 measured ticks (after 30 warmup ticks) of continuous casting acros
 **Calibration finding (`LIVE_CELL_BUDGET = 24_576`):**
 - On L `1024×576` with 6 seats casting continuously under `wasm32-wasip1`, unbounded CA climbs to **6.75 ms mean / 8.60 ms p99 / 9.50 ms max**, which threatens frame budget during 4-tick jitter catch-up (`4 × 8.6 ms = 34.4 ms > 16.67 ms`).
 - `LIVE_CELL_BUDGET = 24_576` (24 full 32×32 chunks, or ~45–55 partially-dirty chunks per tick) cuts L 6-seat Wasm32 cost by **4.6× mean / 4.2× max** to **1.46 ms mean / 2.16 ms p99 / 2.25 ms max** — keeping even a 4-tick catch-up burst under **9 ms** on desktop Wasm32 while keeping S/M gameplay near full speed.
-- Note: real-phone numbers remain unmeasured until Mobile browser smoke runs; guidance threshold for phones on L maps can use `Live-3` client telemetry.
+- The Live Trial builder owns Android Chrome automation. The client lead owns [hardware timing](../playtest/coverage-map.md#measurement-owners) for mobile guidance on L maps.
 
 ### 2.2 Compressed Snapshot Sizes & Serialize / Restore Timings (`hub-spec.md` §5.5, §8)
 

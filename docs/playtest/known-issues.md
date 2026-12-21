@@ -6,6 +6,10 @@ one that found them. (The "firewalled naive first-timer" archetype is deliberate
 file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units update it.
 QA5 baseline from 2026-12-12. Refreshed 2026-12-21 (`SIM_VERSION = 33`, `PROTO_VERSION = 7`, 36 workshop cards, 5 starter books incl. `Zephyr`).
 
+[Measurement owners](coverage-map.md#measurement-owners) lists the automated evidence for closing
+an issue. Recheck with another scripted seat or agent. File a missing reproduction against
+the owning track rather than requiring a player to reproduce it.
+
 ## §1 Recently fixed: re-verify with a rotated seat
 - **Desktop saves.** The early desktop preview has no disk store or backup picker. Verify the session warning appears on the first visit and before an edit. Use the browser for saved work. Confirm the browser still offers backups when its storage fails.
 - **Phone respawn.** Check that the spell dock, aim row and movement ring clear the way while down. A tap through a player card or the Feedback pill must reach the arena without opening a menu or casting.
@@ -13,6 +17,7 @@ QA5 baseline from 2026-12-12. Refreshed 2026-12-21 (`SIM_VERSION = 33`, `PROTO_V
 - **Archived delivery snapshots.** Warp or Carry on a legacy Meteor Orb could leave a flight in a state that restore correctly refused. Keep the movement flag on workshop emitters only. Try both mixed recipes with `lab1_all_modules_random_custom_spellbooks_roundtrip`.
 - **Power or Force comparison.** A close backstop used to stop both shots at the same position. Recheck that the target loses more health with Power and travels farther with Force. Confirm every example is reachable from the lesson title on phone and desktop.
 - **Five-rune spells.** The append tile used to push the first emitter off-screen while the arrows took up two more spaces. Check Ball → Warp → On Impact → Gas → Carry on a phone, add a sixth rune, then refund it. The first and last occupied tiles and the drop target should all be visible.
+- **Shared movement previews.** The generic throw used to aim the updraft example at a dummy and strand the caster. Open the link on a fresh visit. The opening shot should land on the floor and lift the caster. Re-aim at the dummy with Straight to check a blocked landing.
 - **Warp on later emissions.** A second Brush used to borrow the first Brush’s freehand gesture in the guide. Compare the preview and landing with two Brushes, then Line → On Impact → Ball + Warp and a Pulse chain. A Warp after a sensor or field expiry has no reliable marker before release. Gas can bend a Ball after it leaves the cloud. Use `a_plume_can_deflect_a_warp_ball_and_the_flying_marker_follows_it` to confirm the landing marker follows it. Recheck loose and Sticky charges separately.
 - **Warp on a stream.** A Water jet used to show a blocked Warp over a rival and move the caster beside them anyway. Check the final contact against the silhouette with and without Blink. A rival who moves clear before the jet finishes should leave the new tip usable.
 - **Movement spells.** A fast first ray could move its rider into the muzzle of a sibling in the same tick. Try a rising three-way Split and check that all three rays survive launch. Compare Warp targets against the actual tip of Gas, including when a trigger remains in the middle of the cloud. Exercise long grapples through a restore and knock out the caster before a delayed Warp.
@@ -132,20 +137,20 @@ QA5 baseline from 2026-12-12. Refreshed 2026-12-21 (`SIM_VERSION = 33`, `PROTO_V
 | Item | Fixed in | Re-verify by |
 | :--- | :--- | :--- |
 | QA3 R1–R8 (move_to fall damage, event order, retreat snap, blast radius, sky expiry, fall coords, `artificers-cli host --help`) | P4 | Verified by QA4 (Neon CLI); re-check in a visual browser seat |
-| No real clipboard; P2P host could not paste the answer | CLIP a54e7a8 | A human or visual-seat P2P host on a second browser |
+| No real clipboard; P2P host could not paste the answer | CLIP a54e7a8 | Browser QA runs `--p2p` with two isolated browser contexts |
 | Page reload lost the relay seat | CLIP a54e7a8 | Visual seat reloads mid-match on the live deploy (passed scripted on deploy #4) |
 | Mana / overcast confusion | M1 0725baf | QA5 first-timer: does cooldown-only casting read clearly? |
 | Players could not tell which wizard was theirs | U1 47dd7c7 | QA5 first-timer (the original reporter's situation) |
 | Q4-1 turn-1 heavy alpha strike (heavy wands start on cd 1); Q4-5 Napalm Brush self-burn (Gunpowder fan, nozzle 22 px) | Q4F 9f16044 | QA5 Mechanic/Chaos Auditor, flat ground and ledges |
 | Q4-2 blink_step coords, Q4-3 airburst preview, Q4-4 cooldown wording, Q4-6 decided match ends at once, Q4-7 chain-blast grouping, Q4-8 falling powder lifting wizards | Q4F 9f16044 | QA5 CLI and visual seats |
-| **P0 black world / invisible sprites on Adreno 650 WebGL2** (Firefox + Chrome on Android): Bevy 0.20.1's shared sprite quad uses compressed `Unorm16x2` UVs that unpack to 0 on that GPU | P0 fix (`sprite_fix.rs`: uncompressed sprite quad; `Mesh2d` world blit default) | Operator's phone on plain artificers.fly.dev and `?probe=sprites` (four crisp quadrants per square). Regression test `sprite_fix::tests::sprite_quads_get_float32x2_uvs`. **Re-check on every Bevy upgrade.** |
+| **P0 black world / invisible sprites on Adreno 650 WebGL2** (Firefox + Chrome on Android): Bevy 0.20.1's shared sprite quad uses compressed `Unorm16x2` UVs that unpack to 0 on that GPU | P0 fix (`sprite_fix.rs`: uncompressed sprite quad; `Mesh2d` world blit default) | The client lead owns an automated Adreno 650 capture of the normal scene and `?probe=sprites` (four crisp quadrants per square). Regression test `sprite_fix::tests::sprite_quads_get_float32x2_uvs`. **Re-check on every Bevy upgrade.** |
 
 ## §2 Known open
 
 - **Live Trial gaps (2026-12-20, [live-trial.md](../handoff/live-trial.md))**:
   - The post-match cast log stamps every Live cast 0:00, because it groups by turn.
   - P2P host input delay is not built.
-  - Phone tick cost is unmeasured on a real device.
+  - The Live Trial builder owns Android emulation with LTE/3G. The client lead owns automated device tick and frame measurements.
 
 - **RQA-3 (relay QA follow-up)** — Tracked from relay QA Wave 5 alongside RQA-1 and RQA-2 (fixed on `fix/relay-rqa-anvil-kit-docs`). Verify end-to-end against live relay once deployed.
 - **Gas cloud longevity (F3)** — Playtest observation that gas clouds persist longer than expected in some matches; tune after live post-Zephyr rounds.

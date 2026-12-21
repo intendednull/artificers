@@ -138,7 +138,9 @@ guest missed 304 ticks in 5,216 ms and recovered through the sampled host tick i
 The simulation accepted the guest’s placement at tick 1,403 with the same three lives.
 The deadline was tick 1,516. Both peers finished at tick 13,653 with 114 checkpoints, equal
 final live hashes, four confirmed choices and zero console errors. These single runs exercise
-different reconnect paths. They do not predict latency on a physical phone or real mobile network.
+different reconnect paths. The Live Trial builder owns the Android Chrome and synthetic mobile
+network runs. The client lead owns hardware timing. Keep these loopback results separate from
+both in the [measurement ledger](coverage-map.md#measurement-owners).
 
 The largest raw snapshot in the full series was 2,459,457 B, leaving 161,983 B inside the 2,621,440 B raw envelope. A short Live Trial reconnect replays inputs from the retained history. It does **not** transfer the entire 2.46 MB sample. The default ring retains 10,800 ticks and the fast-forward threshold is 1,800. Shared Lab and open Practice use a separate snapshot path limited to Medium maps, 1 MiB compressed and 60 KiB chunks. The L measurement cannot establish a phone download time for that path.
 

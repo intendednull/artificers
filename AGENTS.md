@@ -105,6 +105,12 @@ you: outcome first, then evidence (commits, commands and their output), then dec
     in `docs/playtest/coverage-map.md` (covered vs uncovered; finding → test) and
     `docs/playtest/known-issues.md` (suppression and regression-watch ledger). Judge findings under rule 12
     (operator directive, 2026-12-12).
+14. **Measurements run without a human in the loop.** Every measurement the project relies on
+    (performance, latency and network behaviour, visuals, mobile and device behaviour, balance and
+    playtest signals) must be reproducible by an agent or collected automatically: scripted harnesses
+    and walks, headless or emulated devices, synthetic network conditions, and anonymous aggregate
+    telemetry. A check that needs a person to run or reproduce it is not done until it has an automated
+    equivalent, so re-measuring never waits on anyone (operator, 2026-12-21).
 
 ## Layout (target, tech §1)
 

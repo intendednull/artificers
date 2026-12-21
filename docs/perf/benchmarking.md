@@ -43,7 +43,7 @@ Rules for all benchmarks:
 | Native headless client `--bench` | Frame time, sim/ticks, pack/write/upload stats per scene | `cargo run -p client -- --headless --bench --secs 3 --no-audio`; uses the offscreen renderer. |
 | `scripts/web-bench.mjs --query 'bench=1'` | Browser frame benchmark (`BENCH` lines, `BENCH DONE`) | Trunk `dist/` build, headless Chromium + SwiftShader; see script header. |
 | `scripts/perf-chaos.mjs` | Browser chaos profile: frame percentiles, draw counts, uniform uploads, WASM heap, F9 inspector report | Most realistic end-to-end browser load; SwiftShader deltas only. |
-| `scripts/perf-summary.mjs` | Summarizes F9 perf reports collected from real devices | `node scripts/perf-summary.mjs reports/*.json`. |
+| `scripts/perf-summary.mjs` | Summarizes inspector reports captured by the device runner | `node scripts/perf-summary.mjs reports/*.json`. |
 | F9 perf inspector | In-game 10 s frame p50/p95/p99/max, hitches with cause attribution, device/GPU, WASM heap | Always-on cheap ring; report schema `artificers.perf.v1`; `window.__artificers_perf_report()`. |
 
 ## 3. Sim benchmark scenarios
@@ -60,12 +60,12 @@ six-seat open Sandbox (respawns, no win condition) with scripted deterministic c
 | `liquids` | Four tall water/oil/acid/lava columns with stone dividers | Heavy liquid flow, displacement, acid/lava/water reactions. |
 | `fire` | Wooden lattice, oil, scattered fire/ember | Burning, flame/smoke emission, ignition spread, wood → ember. |
 | `blast` | Powder-keg blocks on wood shelves, scattered igniters | Gunpowder chain explosions, crater carving, halo ignition. |
-| `spells` | Six seats, shipped spellbooks, scripted casts on normal live cooldowns | Projectiles, standard spells and Ultimates, terrain changes, CA reacting. |
-| `volley` | Six seats, `NoCooldowns(true)`, one scripted cast per tick cycling all 7 slots | Many simultaneous projectiles and large Ultimate effects up to the body cap; effects queue pressure. |
+| `spells` | Six seats, shipped spellbooks, scripted casts on normal live cooldowns | Projectiles, spell chains and reactive terrain. |
+| `volley` | Six seats, `NoCooldowns(true)`, one scripted cast per tick cycling all 7 slots | Many simultaneous projectiles and large effects approaching the body cap. Track queue pressure. |
 | `react` | Every shipped material/reaction family mixed above the terrain | Acid corrosion, lava/water, ice/snow, gas flash, slime+flux/electricity, brimstone/water, sand/lava, conduction, gunpowder chains. |
-| `paint` | Six Geoclast seats sending scripted `CastStroke` polylines | Runic Painter / Worldforge Citadel paint/pen path, overlapping Fill discs. |
-| `dig` | Six Geoclast/Volta seats aiming digging/carving/shatter/fault/boulder/transmute casts down into terrain | Durability tiers, stamps, shatter waves, carving. |
-| `runes` | Six seats with crafted books covering every shipped module at least once + all six swift utilities | All deliveries/triggers/modifiers/behaviours/Ultimates, swifts, body/effect mix. |
+| `paint` | Six Geoclast seats sending scripted `CastStroke` polylines | Stone and enhanced Ice strokes on the first and sixth shortcuts. |
+| `dig` | Six Geoclast and Volta seats aiming their seven spells at the terrain | Durability tiers, stamps, shatter waves, carving. |
+| `runes` | Five starters and a sixth book exercising the remaining active workshop choices and six Swift utilities | All five emitters, modifiers, triggers, enhancements and Swift actions. |
 | `live` | Six-seat Live Trial (`MatchMode::Live`) with casts, movement/hover and swifts | Live timers, rotation, statuses, win/death paths, normal cooldowns. |
 | `alchemy` | Six-seat open Sandbox using `SandboxOp::Paint` (all 28 materials on spawns), `SpawnDummy`, casts | Alchemy Lab paint/erase, up to 16 artificers, contact statuses, effects chains. |
 | `tide` | Turn-based duel, short phases, `start_round=1` LavaTide, high HP | Rising Lava Tide row writes + turn machine over a default 60/300 run. |
@@ -249,8 +249,12 @@ nix develop --command node scripts/perf-frame.mjs --dist dist \
 
 `?bench=1&bench_scene=<scene>` runs one benchmark scene in isolation (e.g. `storm`). See
 `docs/perf/breakdown-client.md` for the scenario list, columns and which numbers are trustworthy
-under SwiftShader. `scripts/perf-chaos.mjs` and the F9 inspector remain the manual
-chaos/real-device tools (`node scripts/perf-summary.mjs *.json` for collected F9 reports).
+under SwiftShader. `scripts/perf-chaos.mjs` drives the game over CDP and reads
+`window.__artificers_perf_report()`. Use the same hook for unattended device runs and
+`node scripts/perf-summary.mjs reports/*.json` for the captured inspector reports. Keep raw
+reports local. The client lead owns hardware captures, the Live Trial builder owns Android
+emulation, and the [measurement ledger](../playtest/coverage-map.md#measurement-owners)
+tracks which combinations still lack a runner.
 
 Cold-load timeline and WASM size: `scripts/perf-load.mjs` measures fresh-context download,
 `WebAssembly.instantiateStreaming` duration, first rAF and title-ready time (serves `.br` siblings

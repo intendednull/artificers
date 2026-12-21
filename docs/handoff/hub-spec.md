@@ -114,7 +114,8 @@ state machine and its protocol do not change (§4.4).
 - **Solo: a local Sandbox `Sim` on a bundled 512 × 288 map**, drawn by the existing world
   renderer. No session, no relay, nothing fetched before the first frame. The client already
   runs a sim behind the title (the attract scene), so start-up cost does not grow. A quiet tick
-  measured 0.12 ms on desktop wasm; phones are unmeasured.
+  measured 0.12 ms on desktop wasm. The client lead owns the
+  [automated phone comparison](../playtest/coverage-map.md#measurement-owners).
 - **Stations are rectangles in the Lab level's metadata** and exist only in the client.
   The four station actions work in the headless model without any positions.
   The plinths use indestructible terrain.

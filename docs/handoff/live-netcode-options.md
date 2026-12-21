@@ -118,7 +118,8 @@ What this settles:
     tick has to shrink too. A profile build (`--features profile`) of a 6-seat live match is the next measurement.
 - **Wasm and phones.**
   - Desktop wasm32 ran 1.3–2.1× native on live ticks ([live1-lab1.md](live1-lab1.md) §2.1). Use 1.5×.
-  - Phones are unmeasured. This doc assumes a mid-range phone is 3–5× slower than desktop wasm, which is about
+  - The client lead owns [automated hardware timing](../playtest/coverage-map.md#measurement-owners).
+    This doc assumes a mid-range phone is 3–5× slower than desktop wasm, which is about
     5–8× native. That is an **assumption**; the measurement plan in §7 replaces it.
 - The advisor quoted a live tick of about 2.5 ms p50. That fits an in-browser number on a slower device better than
   the native 0.4–0.7 ms above. Both are used below as bounds.
@@ -561,8 +562,9 @@ after.
 4. **Remote input change rate λ**, per seat per second under the sim mask (§1). It replaces this doc's estimate of
    about 5/s and sets P8/P9 glitch rates.
 5. **Prediction corrections** (after P6): count, size in pixels, and cause (hit, terrain, status).
-6. **Device tick cost.** Live tick p50/p99 and clone time on one real phone and one desktop, S/M/L, 2/6 seats, each
-   with `rustc --version`. This replaces the phone multiplier this doc assumes.
+6. **Device tick cost.** The client lead owns scripted measurements of live tick p50/p99 and clone time
+   on phone and desktop hardware, S/M/L, 2/6 seats, with `rustc --version`. The Live Trial builder
+   owns the Android emulator comparison. Hardware data replaces the assumed phone multiplier.
 7. **Network-condition matrix**, scripted and muted:
    - relay and P2P;
    - RTT 20 / 40 / 80 / 150 ms;

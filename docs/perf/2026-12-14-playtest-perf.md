@@ -38,7 +38,7 @@ shockwave rings, core flash, scorch and damage number. Nothing was made smaller.
 Not settled on SwiftShader: frames with a >100 ms gap. main had 1–4 per ~130 chaos frames. The
 batched build had 6–8 per ~150 before padding each layer's mesh to a power-of-two quad bucket, and
 2–3 per ~150 after. The counts are small and SwiftShader raster dominates frame gaps (~60 ms), so
-confirm this on real devices with the inspector.
+the client lead tracks this as an automated device comparison using inspector captures.
 
 Status (2026-12-14): `fix-perf-cache` is live (33c7a69) and `fix-ui-perf` is live (51b9482).
 `fix-wasm-memory`, `perf-inspect` and `perf-bot-sim-borrow` are rebased on SIM 17 and going
@@ -145,16 +145,16 @@ happening?") that a bare FPS number cannot.
 relay endpoint (`POST /api/perf`, 64 KiB body cap, per-IP rate limit, in-memory ring of the last
 ~200 reports plus one structured log line each). The operator would read them with the summary
 script. It needs a critical security review under hard rule 7, because it is a public write
-endpoint carrying device strings, and an operator decision on retention. Until then, friends paste
-reports into chat.
+endpoint carrying device strings, and an operator decision on retention. For current
+measurements, capture the report locally with the browser driver. See
+[measurement owners](../playtest/coverage-map.md#measurement-owners).
 
 ## 4. Recommended next
 
-1. **Deploy, then run a real playtest with the inspector.** Ask friends to open
-   `preview-two.example/?perf=1` (or press F9), play as usual, and press **Copy report** after
-   anything feels laggy. Paste reports into chat, save them as `.json`, and run
-   `node scripts/perf-summary.mjs *.json`. This confirms the fixes on real GPUs (including the
-   Adreno 650) and settles the >100 ms-gap question that SwiftShader can't.
+1. **Revisit the frame gaps on hardware.** Under rule 14, the client lead owns a scripted
+   replay that reads the inspector from the page and counts gaps above 100 ms. Include an
+   Adreno 650 run and use `node scripts/perf-summary.mjs reports/*.json`. Keep this open
+   until an agent can collect the device results.
 2. **Finding 1 (full-grid compare)** with Fable: the largest steady per-frame cost left in every
    match, and it grows with map size.
 3. **Finding 2 (projectile glows into a `QuadBatch`)**, plus the paint overlay (finding 8): the

@@ -218,7 +218,7 @@ The Bevy app holds the sim in a resource. One system in `Update` decides how man
 
 Constraints that come with WebGL2: no compute shaders and no storage textures, hence the CPU automaton; plain WGSL/WESL that naga can lower to GLSL ES 3.0; integer textures are read with `textureLoad` only.
 
-**Confirmed by the C1 render spike:** sub-rectangle upload through `RenderQueue::write_texture` works on WebGL2 with Bevy 0.20, and the world shader reads the integer texture with `textureLoad`. **Keep `Msaa::Off` on the world camera:** 4× MSAA tripled frame time on software GL, and nearest-sampled pixel art gains nothing from it. The spike measured on software GL and the developer's GPU; the 60 fps budget on the §2.9 reference laptop is still unmeasured.
+**Confirmed by the C1 render spike:** sub-rectangle upload through `RenderQueue::write_texture` works on WebGL2 with Bevy 0.20, and the world shader reads the integer texture with `textureLoad`. **Keep `Msaa::Off` on the world camera:** 4× MSAA tripled frame time on software GL, and nearest-sampled pixel art gains nothing from it. The spike measured on software GL and the developer's GPU; the client lead owns an [automated reference-laptop run](playtest/coverage-map.md#measurement-owners) against the 60 fps target in §2.9.
 
 ### 2.9 Performance budgets
 

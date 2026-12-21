@@ -429,10 +429,12 @@ is the aim pointer; a second one there turns both into pinch.
 
 ### 7.6 Perf and size (Mob-3)
 
-No phone has run the game yet, so these are guardrails and a way to get numbers, not budgets met.
+The phone targets below remain open. The Live Trial builder owns the Android Chrome emulator
+and synthetic network runs. The client lead owns [hardware runs](../playtest/coverage-map.md#measurement-owners)
+for power, timing and GPU fidelity.
 
-1. **`?perf=1` on-screen readout first:** fps, frame CPU ms, max tick ms, wasm memory bytes. It is
-   how the operator reports from a real phone.
+1. **`?perf=1` readout.** Collect fps, frame CPU ms, max tick ms and Wasm memory bytes from
+   `window.__artificers_perf_report()` in the browser driver. Record the renderer and device class.
 2. **Frame time:** aim for 60 fps, accept 30. Start at full quality; if the average frame time over
    the first seconds of a match is above 20 ms, switch to `light=0` and remember it in
    `localStorage`. `?fx=` and `?light=` still override. A Settings toggle is a follow-up (it needs

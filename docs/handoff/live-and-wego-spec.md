@@ -109,11 +109,12 @@ Live play never lets the world settle, so the automaton is the limit, not the ne
   Simultaneous each seat may own at most `max(16, 256 / seats)` of them; a cast beyond that is
   rejected with a new `RejectReason`. One player cannot starve the rest.
 - **Measurements are a deliverable of the first Live unit**, not a gate: tick cost under
-  continuous casting on S, M and L, native and wasm, for 2, 4, 8 and 16 seats, and one real phone,
+  continuous casting on S, M and L, native and wasm, for 2, 4, 8 and 16 seats, and a scripted phone run,
   each with `rustc --version`. `LIVE_CELL_BUDGET` and the guidance thresholds (which devices and
   map sizes get a warning) are set from them.
 - Known today (S, desktop wasm, measured): a quiet tick 0.12 ms; a flood scene 4.0 ms mean,
-  18 ms at p99. Phones are unmeasured.
+  18 ms at p99. The Live Trial builder owns emulated Android Chrome. The client lead owns
+  [device timing](../playtest/coverage-map.md#measurement-owners).
 
 ### 2.4 Bots, LLM seats, hashes
 

@@ -30,7 +30,7 @@ Vial, Volta, Zephyr).
 | First visit | `--welcome` desktop and touch, headless welcome tests, party walk | Name by pointer and Enter, guest fallback, withheld invitations, declined party, storage refusal, reload and the Profile editor. |
 | Local Artificer Lab | A, G, `--hub` desktop and touch, client and UI hub tests | Each station by pointer and shortcut, A/D/W, E at the Anvil, the four in-world targets and absence of menu buttons, unobstructed station artwork, thumb movement, 56-pixel targets, suppressed casting and clean Reset Lab, uninterrupted local play with no service request, the world-disabled fallback and held mouse casts in real Practice and Quick Duel. The client test drops the player and 18 consecutive dummies through the floor and casts again after respawn. |
 | Mobile Quick Duel | `node --test scripts/test-walk-input.mjs`, `node scripts/ui-walk.mjs --mobile-input gameplay` | Delay input acknowledgements and map readiness, avoid toggling Ready twice, and fail at the missed transition. Start two duels. Use a slingshot in the first and confirm Pass in the second. Check aim, turn handoff and the absence of a player cast. |
-| Live Trial (real time) | sim `lives` tests, content `live1_immediate_death_and_win_check`, harness `real_sim_live_trial_reactive_bots_play_a_whole_match_over_the_sequencer`, `artificers-cli live`, suites L (desktop and CompactTouch), real `suite_f_live_trial.json`, `ui-walk --p2p --live`, `ui-walk --e2e --live` | Four lives, the down timer, fallback placement, the shield, snapshot restore while down, play-style choice, no hot seat, seconds on the dock, Sudden Death clock, bots playing 2–6 seats to a winner, and hash agreement across peers, the relay and P2P. Not covered yet: the P2P host input delay, phones on real devices. |
+| Live Trial (real time) | sim `lives` tests, content `live1_immediate_death_and_win_check`, harness `real_sim_live_trial_reactive_bots_play_a_whole_match_over_the_sequencer`, `artificers-cli live`, suites L (desktop and CompactTouch), real `suite_f_live_trial.json`, `ui-walk --p2p --live`, `ui-walk --e2e --live` | Four lives, the down timer, fallback placement, the shield, snapshot restore while down, play-style choice, no hot seat, seconds on the dock, Sudden Death clock, bots playing 2–6 seats to a winner, and hash agreement across peers, the relay and P2P. The [measurement owners](#measurement-owners) track P2P delay and device runs. |
 | Live Trial pick-anywhere respawn (SIM 32, PROTO 7) | sim `lives` tests (window, last-tick pick, simultaneous picks in seat order, restore mid-window, Turn-Based refusal), content `live_trial_shield` (a picked spot in both seat orders), harness `live_respawn_pick`, proto `a_peer_from_before_act_respawn_is_refused_at_hello`, client `live_trial_human_pick_drops_in_over_the_relay`, real `suite_h_live_respawn_pick.json` (desktop click) and `suite_i_live_respawn_pick_phone.json` (touch tap) | No pick during the 2 s knockout beat; 8 s window on the banner; one click or tap drops in at once with the shield and casts nothing; an invalid spot is refused and the window goes on; unpicked seats fall back at 10 s; bots pick every respawn. |
 | Live Trial clock | Suite L on both layouts, real `suite_f_live_trial.json`, `suite_g_live_trial_phone.json` and `suite_l_live_clock_off.json` | Measure the timer between banner and lives inside the safe area. Check the transition from 1:30 to 1:28, the SD marker on Gallows Bridges and the infinity symbol with Sudden Death off. Live Trial leaves the phone’s Pass area clear for aiming. Practice keeps its untimed display. |
 | Spell wait and price | `content/tests/cooldown_curve.rs`, `cooldown_limits_accept_the_new_ceiling_and_reject_the_next_tick_or_turn`, `node scripts/ui-walk.mjs --runes cooldown` | Cast all 35 starters once per mode and compare both waits with the published table. Check Split, the extra emitter, a dormant branch, a last fractional reduction, the zero-cost Idle tile, refunds, casts and painted strokes. Restore accepts 12 turns or 3,600 ticks and rejects the next value. |
@@ -64,7 +64,7 @@ Vial, Volta, Zephyr).
 | Lobby book and arena | Suites B and G, lobby model tests, client lobby art | Edit the equipped book, cancel an alternate selection, preserve Ready rules. Check all four first-turn trios against authored names and readiness. Ten distinct maps, one texture allocation, custom aspect ratios and unknown hashes. |
 | Single-spell links | UI links module, real client catalog test, C + G, `scripts/ui-walk.mjs --spell-links` on both layouts | All rune and material choices, malformed and oversized links, full-page and same-page arrivals, clipboard scope, existing drafts and busy sessions, destination selection, discard, save, reload. |
 | Compare your own spell | Suites C and G, UI combo tests and client custom pair test | All 119 alternatives for five distinct runes, repeated materials, idle markers, wrapping at either end, a real three-shot versus four-shot first volley, identical state after re-aim and return, Undo and Back. |
-| Touch Wardrobe | Mobile suites W and G, desktop E and H, and UI model tests | Explicit entry, colour and seven custom swatches, four layers, pose, history, rejection and repair, export, stored skin and discard. Check on physical phones separately. |
+| Touch Wardrobe | Mobile suites W and G, desktop E and H, and UI model tests | Explicit entry, colour and seven custom swatches, four layers, pose, history, rejection and repair, export, stored skin and discard. The client lead owns automated device input coverage. |
 | Damaged profiles and newer art | Profile tests, A/E/G, Anvil tests and `ui-walk.mjs --profile` | Denied reads never enable recovery. Original bytes must round-trip. R1 covers newer headers, both differing stamp fields and same-build corruption. Recheck a late tab write between recovery taps and the per-slot notice for unsupported artwork. |
 | Practice art | client testbox stage and live image tests | Saved costume changes the image without another cast or hash change. Positive and negative vertical aim point the Focus correctly. Six shape masks stay distinct when colour is removed. |
 | Spellcraft with a Party | H, client layout tests, UI-8 | Keep Save & Back and Save + Duel accessible at 1280 × 720. Copy Invite remains accessible while a draft is open. |
@@ -72,9 +72,9 @@ Vial, Volta, Zephyr).
 | Save + Duel | C and G, client local duel tests, UI draft validation | Custom and preset launches, selected recipe in the real match and rematch, no carry into ordinary Quick Duel, invalid drafts, Trial Lab and existing rooms. |
 | Powder Mill chain | client post-match highlight regression | Preserve the largest explosion count from the confirmed log on a damage-free round. Damage and self-harm still take priority. |
 | Rune pairs and practice aim | UI forge combo tests, client testbox tests, C/G and `--runes` | Partial drafts and preset undo, matching ingredients, actual opening counts, differing pixels, material output and tap direction. All four forks directly reachable. |
-| Local saves and backup files | Client profile_store tests, A/E/G and `ui-walk.mjs --profile` | Full reload, two tabs, backup preview, merge and confirmed replacement, device data isolation and unavailable storage. [Details](guest-saves-2026-12-14.md). Hardware file picker checks remain. |
+| Local saves and backup files | Client profile_store tests, A/E/G and `ui-walk.mjs --profile` | Full reload, two tabs, backup preview, merge and confirmed replacement, device data isolation and unavailable storage. [Details](guest-saves-2026-12-14.md). The client lead owns scripted platform file picker checks. |
 | Determinism, native vs wasm (INV-2) | `ci.sh` seeds 1/7/42 hash trails; golden corpus `tests/replays/*.json` (3 matches: 2× duel, 1× 3-player) | Corpus re-recorded once per SIM_VERSION bump |
-| Sim invariants under bots | `harness` bot matches; C4 100-match soak (`cargo test -p harness --test c4_soak -- --ignored`) | Soak is manual, not in CI |
+| Sim invariants under bots | `harness` bot matches; C4 100-match soak (`cargo test -p harness --test c4_soak -- --ignored`) | The harness runs the soak on demand outside CI |
 | Cellular automaton / chain reactions | `tests/ca/**` fixtures; `content` C4 tests incl. the 64×64 gunpowder block | |
 | Ball, Line and Dig | sim `ball_dig_spins_before_cutting_then_drops_and_hops_once`, `ball_falling_back_through_its_bore_matches_preview`, `ball_bounce_fork_inherits_budget_and_preview_tracks_lead`, client `spell_fx` | Test spin-up, breakthrough, a return through the same bore, 32 children after five splits, reflective terrain and a moving cutting edge. Inspect visibility in a crowded mobile match. |
 | Long spell links | `scripts/test-shell-kb.mjs`, `scripts/spell-link-e2e.mjs` | The browser queue accepts a 4,096-character fragment and rejects longer input. The browser walk checks a round trip with 30 Range purchases. |
@@ -87,7 +87,7 @@ Vial, Volta, Zephyr).
 | Shipped Spellcraft library | ui-walk --runes and --runes --mobile | Activate each real card with the pointer, check slot and material, remove it and verify the recipe, weight and wait return unchanged |
 | Terrain and gas reactions | content `fluid_exchange` | Water quenches lava into Stone and a steam cloud. Acid on Metal releases Miasma. Steam cast against Ice condenses into Water, including after a mid-cast restore. Stone serves as a control. |
 | Offline model brief | `cargo test -p harness --example league` and `node --test scripts/test-league-pilots.mjs` | Check both units of wait, paid and idle levels, physics, mirrored seats and the 15-arena rotation. These checks prepare data without playing a round. |
-| League opponents | `agent::league::tests`, `league_opponents_require_a_deliberate_opt_in`, `dynamic_bot_ownership_sync_creates_and_clears_bots_on_migration` | Compare every map offset with the reference aim and check all three scripts. Default rooms keep ordinary bots with emitter presets. Recheck opt-in P2P with a human guest. |
+| League opponents | `agent::league::tests`, `league_opponents_require_a_deliberate_opt_in`, `dynamic_bot_ownership_sync_creates_and_clears_bots_on_migration` | Compare every map offset with the reference aim and check all three scripts. Default rooms keep ordinary bots with emitter presets. The Spellcraft lead owns a two-browser scripted guest check for opt-in play. |
 | Neutral plume and element choice | `neutral_plume_has_no_hazard_and_never_becomes_fuel_during_the_fuse`, `gas_elements_are_vapors_and_acid_erodes_without_leaving_raw_liquid`, `the_cold_plume_freezes_the_pool_at_its_tip` | Check actor effects, flame, corrosion, cold, fuse venting and mid-channel restore in the real simulator. |
 | Gas and Liquid contact, SIM 27 | `emitter_spellcraft` gas_size, the_liquid_front, digging_jets, liquid_and_gas_transmute | Compare live plume coverage on 160, 512 and 1,024 px maps. Compare predicted and realized reach, the liquid core between two walls, transformation priority, rubble and mid-stream restore. |
 | Enchanted clouds and lasting effects | `sim::gas::tests`, `pips_follow_turns_and_reduced_flash_keeps_the_marker_still` | Check shallow erosion, deposition on contact, electrical discharge, ignition, multi-turn attraction, repeated eruptions and mid-effect restore. Recheck the duration markers during replay seeks. |
@@ -121,6 +121,26 @@ Vial, Volta, Zephyr).
 | QA4 | `artificers-cli match` CLI, Neon vs tactical bot (incl. seat 2); one online match **on the live deploy** | Pure cooldowns, chain reactions, Volta order |
 | QA5 | `scripts/qa-seat.mjs` live rendered Chromium (`--mute-audio`), real CDP mouse/key/touch + `screen.png` vision (`docs/playtest/qa-report-5.md`) | Desktop `1280×720` (**4-player** Relay FFA on `Gallows Bridges` with custom Spellforge book `ChaosPyre`, to Round 18 Rising Lava Tide); Mobile `844×390` touch Relay duel on `Drowned Apothecary`; Spellforge (desktop + mobile), World Canvas (desktop + mobile gate), Pixel Wardrobe (desktop + mobile gate); `Mesh2d` default world blit verified; 0 console errors |
 
+## Measurement owners
+
+[Rule 14](../../AGENTS.md) applies to every measurement. Record the revision, toolchain,
+scenario and inputs, command, measured quantity and output location. For visuals, include
+the viewport, renderer, input sequence and the frame or event to compare. An agent must
+be able to repeat the check from a clean session. An observation can start an investigation.
+Keep its coverage open until the check can be reproduced without a person.
+
+| Owner | Repeatable today | Open automation and evidence needed to close it |
+| --- | --- | --- |
+| Live Trial builder | `--e2e --live` drops a socket while the guest is down. `E2E_LIVE_AWAY_MS=5000` blocks reconnects. `E2E_LIVE_ONLINE=1` also signals network return. | Script real Chrome in a headless Android emulator, exercise LTE and 3G profiles, and record latency distributions and final checkpoint agreement. Investigate rootless network emulation in isolated user and network namespaces. Check P2P host delay separately from relay delay. |
+| Client lead | `--mobile`, `--live-pick --mobile` and `--runes movement --mobile` use desktop Chromium with emulated touch. The coverage here includes 844×390 and 800×360 with cutouts. | Automate iOS Safari and Android device runs for native input, browser controls, keyboard, file pickers and restore after backgrounding. Record frame and tick p50/p99, GPU probe pixels and power measurements on identified hardware. Keep emulated timing separate from hardware results. |
+| Client lead | `--runes lessons`, `--arenas`, `--hub`, and the cavern framebuffer test exercise actual rendered scenes. | Add scripted frame comparisons for the Lab windows during motion, the Adreno 650 sprite probe, other GPU drivers and the reference laptop. Include camera, material and UI states with each case. |
+| Simulation optimizer | `scripts/bench-enhancement-flood.sh`, `ca_bench`, golden replays and Wasmtime comparisons. | Time resync and snapshot assembly under load and publish paired distributions with matching trails. Distinguish a short log replay from a donor transfer. |
+| Spellcraft lead | `workshop_matrix`, the scripted starter matches and offline draft checks use the game compiler. | Keep future balance signals tied to the submitted book and script, seed, arena, seats, simulation version and replay. For playtest or UX findings, add a reproducible agent task or a walker assertion before closing the issue. |
+
+Use anonymous aggregate counters for any telemetry. This ledger enables no collection or
+uploads. The public repository should contain only sanitized evidence. Agents can rerun the
+tests below with disposable profiles, muted browsers and synthetic input.
+
 ## 3. Uncovered (widen next)
 
 - **[Lab parallax during movement](known-issues.md#lab-parallax)** — The Lab walks check
@@ -129,12 +149,12 @@ Vial, Volta, Zephyr).
   Verify that the moving layer covers the windows, stays inside the Lab and leaves stationary
   scene edges aligned. Compare with the idle frame and exclude animated station pixels.
 - **Rendered visual playtests (remaining archetypes)**: QA5 completed the Visual, Mobile Touch, and Creative-UI audit (`1280×720` + `844×390`, `docs/playtest/qa-report-5.md`); a **firewalled Naive First-Timer** seat (no specs / no known-issues) and `800×360` live playtest remain for QA6+.
-- **Real-device mobile smoke checks**: emulated 844×390 and 800×360 touch are covered by `ui-walk.mjs --mobile`
-  and `qa-seat.mjs` (live-playtested at 844×390 in QA5); physical iOS Safari / Android Chrome smoke checks remain uncovered.
+- **Mobile automation.** The Live Trial builder owns Android emulator and network profiles.
+  The client lead owns hardware and iOS Safari runs. See [scope and closure criteria](#measurement-owners).
 - **Player counts** above four over the network and 2v2 teams. Six-seat local matches with three human seats and three bots were recorded in the browser on desktop and phone.
-- **Map sizes** in live multiplayer. Small, medium, large and a compact custom arena are covered in replay tests. Real multiplayer on a medium or large arena remains to be exercised.
+- **Multiplayer maps.** The Live Trial builder covers Medium Cinder Rail and Large Sunken Orchard with two relay clients. Repeat across the latency and seat-count matrix.
 - **Custom spellbooks across multiplayer transports.** Local Trial Lab covers the seven equal shortcuts. Recheck the same mixed delivery in relay and P2P play.
-- **Firefox and Safari** for P2P and the client; only Chromium is exercised.
+- **Firefox and Safari.** The client lead owns running the browser and P2P scripts on these engines. The current driver uses Chromium.
 - **Long sessions**: rematches, many rooms per Machine, relay memory over hours.
 - **Other Sudden Death modes** (Rising Lava Tide reached at Round 18 in QA5; Alchemical Storm / Ceiling Collapse / Arcane Meltdown not yet live-played).
 
@@ -146,7 +166,7 @@ flow end to end.
 
 | Flow | Automated today | Agent-playtested | Example creative task for a seat |
 | :--- | :--- | :--- | :--- |
-| Spellcraft (seven equal shortcuts, gold at weight 9) | Suite C (headless + browser) | **yes (QA5)** — desktop + mobile `844×390`; crafted `ChaosPyre` & played in 4p Relay (`Q5-3`, `Q5-8`) | "Craft a chaotic Ultimate and win a duel with it" |
+| Spellcraft (seven equal shortcuts, shared budget) | Suite C (headless + browser) | **yes (QA5)** — desktop + mobile `844×390`; crafted `ChaosPyre` & played in 4p Relay (`Q5-3`, `Q5-8`) | "Craft a chain reaction and win a duel with it" |
 | World Canvas (S/M/L + custom sizes after Map-0/2) | Suite D | **yes (QA5)** — desktop paint/stamp/spawn/save + mobile Play-First gate (`Q5-4`, `Q5-9`) | "Paint a map with a chain-reaction trap and play it" |
 | Pixel Wardrobe / Artificer look | Suite E; assembled preview `canvas.wardrobe.preview` (Suite E desktop, Suite G mobile gate; `Q5-5` preview part → `ui::docs` preview tests) | **yes (QA5)** — desktop preset/paint/epitaph/save + mobile Play-First gate (`Q5-5`, `Q5-13`) | "Make an Artificer look and share it with a friend" |
 | Profiles: export / import / merge / sync (Prof-1/2) | not built | no | "Import a friend's profile without losing your own" |
@@ -164,6 +184,7 @@ flow end to end.
 | A phone tap on a player card or Feedback missed the respawn map | `--live-pick --mobile --size 800x360` taps through both targets and checks a far-side pick with a shield and no cast. |
 | The desktop preview did not warn a player about losing a book on exit | `the_desktop_workshop_explains_that_edits_expire_before_the_first_save` checks the Lab badge and the first visit to the Anvil. `unavailable_storage_is_visible_before_editing_without_a_storage_write` checks the separate browser backup guidance. |
 | A mixed archive applied Warp to a retired delivery and failed its next restore | `live1_lab1::lab1_all_modules_random_custom_spellbooks_roundtrip` pins both Carry and Warp on a split Meteor Orb. `apex_runes_and_meteor_blast_match_artificer_spec` keeps their appended addresses stable. |
+| An imported updraft hit the training dummy and left the caster behind | `shared_warp_and_lift_lands_on_clear_ground_and_rises_on_first_play` asserts both the first landing and the following rise. `a_warp_draft_offers_a_landing_without_overriding_manual_aim` checks blocked shots against a real dummy. |
 | The backstop obscured Force in the Power comparison | `emitter_lessons_fire_two_distinct_casts_from_the_same_aim` compares actual damage and final displacement from identical starts. |
 | QA3 R1 (`move_to` airborne fall damage) | `crates/harness/tests/match_cli.rs` `r1_m1_t6_move_to_lands_safely_and_preview_warns_fall_momentum` (fresh-match form since SIM 11) |
 | QA3 R2 (status-damage line order) | `match_cli.rs` `r2_causal_status_damage_and_pre_landing_moved_on_m1_log` |
@@ -189,7 +210,7 @@ flow end to end.
 
 * `cargo test -p content --test emitter_spellcraft --test fluid_exchange` exercises the common budget, long spells, recovery, custom stencil codec and scaling, Brush range and width, Dig versus plain Line, triggered Liquid, vapor exchange and save/restore.
 * `cargo test -p sim reaction_at_the_gas_boundary_cannot_become_miasma_after_restore` covers skipped edge cells in the shared gas buffer. The wider regression is `lab1_all_modules_random_custom_spellbooks_roundtrip`.
-* `node scripts/ui-walk.mjs --runes focused` exercises pointer placement, shape editing, page navigation, tuning and a terminal split. Repeat with `--mobile --size 800x360` for touch emulation. Actual device input and a full emitter by modifier matrix remain open.
+* `node scripts/ui-walk.mjs --runes focused` exercises pointer placement, shape editing, page navigation, tuning and a terminal split. Repeat with `--mobile --size 800x360` for touch emulation. The client lead owns scripted device input. The later SIM 33 matrix covers ordered rune pairs.
 * `saved_codex_reopens_without_replacing_other_spells_with_a_preset`, `consecutive_levels_move_together_and_keep_their_price_and_link` and `bounce_hints_distinguish_terminal_splits_from_endpoint_releases` check stored drafts, tuning and contextual trigger hints.
 * `six_large_stencils_fit_start_and_join_batches_reserve_space_for_strokes` checks the 4 KiB wire budget for seven-recipe books with many stencil rows.
 
@@ -206,7 +227,7 @@ The emitter pass used the flake with `rustc 1.97.1 (8bab26f4f 2026-07-14)`. Thes
 | `node scripts/ui-walk.mjs --runes focused` at 1280×720 | Mouse workflow passed |
 | `node scripts/ui-walk.mjs --runes focused --mobile --size 800x360` | Touch workflow passed after reserving space above the stencil grid |
 
-The browser checks use muted headless Chromium. A full 50,000-case snapshot mutation run and a 70,000-cast flood remain outside this pass. A separate generator validates 10,000 complete books against the budget. Recheck real touch hardware and pairing with a remote client before release.
+The browser checks use muted headless Chromium. A full 50,000-case snapshot mutation run and a 70,000-cast flood remain outside this pass. A separate generator validates 10,000 complete books against the budget. The client lead owns automated device touch. The Live Trial builder owns the paired network runs.
 
 ### SIM 27 workshop sweep
 
@@ -244,7 +265,7 @@ Tested in the flake with `rustc 1.97.1 (8bab26f4f 2026-07-14)`.
 * The workshop has 34 cards, 39 raw variants and 20 practice comparisons. Use `node scripts/ui-walk.mjs --runes focused` with a local web build, then repeat with `--mobile --size 800x360`. Check all 13 elemental plumes, shape costs, Split controls, delayed trigger hints, the comparison buttons and bounds.
 * The same walk supports a targeted `--runes` section. Use `rail`, `cascade`, `elements`, `split`, `timing`, `lessons` or `library`. With no section it runs the complete workflow and places and removes every card.
 * `node scripts/ui-walk.mjs --spell-links` exercised a local copy of the production web bundle at 1280×720 and 844×390. The phone reserved 20 px at both sides and 12 px at the bottom. Both walks verified opening, copying and pricing the three example links for Sticky, When Near and On Expire, along with import, Undo, explicit save and reload. Both reported zero layout findings and console errors.
-* `node scripts/ui-walk.mjs --runes --mobile --size 800x360 --safe-area 0,44,16,44` placed and removed all 34 cards and checked both sides of every lesson, including the inline material and shape controls. `--runes rail --mobile --size 844x390 --safe-area 0,20,12,20` checked the taller layout. Zero layout findings and zero console errors on either walk. These checks used Chromium touch emulation. Physical device coverage remains open.
+* `node scripts/ui-walk.mjs --runes --mobile --size 800x360 --safe-area 0,44,16,44` placed and removed all 34 cards and checked both sides of every lesson, including the inline material and shape controls. `--runes rail --mobile --size 844x390 --safe-area 0,20,12,20` checked the taller layout. Zero layout findings and zero console errors on either walk. These checks used Chromium touch emulation. The client lead tracks automated device input [above](#measurement-owners).
 * `cargo test --locked -p net` passed 56 checks across the transport, seat changes, duplicate tabs and session recovery.
 * `node scripts/ui-walk.mjs --trial-casts` exercises a charged cast or a freehand stroke on all seven Trial Lab shortcuts. The check reads the actual paint metadata, verifies one cast per release, rebinds a shortcut and recasts edited Line and Gas recipes. It also checks both Swift casts and that an opponent’s staff does not follow the local cursor.
 * `node scripts/ui-walk.mjs --replay` passed on a 960×540 desktop and an 800×360 touch viewport with 44 px side insets and a 16 px bottom inset. The toolbar check measures Feedback, Cast Log and Exit on a playable match and the corresponding controls in the archived summary. Both walks reimported a downloaded match, rejected a truncated file, verified the final state and compared the casts with the scorecard.
@@ -273,7 +294,7 @@ Run these from the full flake with a local browser build.
 
 * `node --test scripts/test-walk-input.mjs` checks delayed input acknowledgements, map readiness, remeasurement, an already-ready player, a lost tap and a fast bot reply after Pass. The full CI script runs these tests.
 * `node scripts/ui-walk.mjs --mobile-input gameplay --size 844x390` starts the real-time input checks directly. The first duel exercises movement, controls and casting. The second starts with a fresh room and verifies two-tap Pass. Trial Lab then exercises spell slots and Swift. Omit `gameplay` to include the portrait gate, keyboard, menus and editor gestures.
-* The SIM 30 release passed the gameplay sequence at 800×360 with `--safe-area 0,44,16,44` and at 844×390 with Chromium CPU throttled fourfold during each lobby transition. The desktop `--trial-casts` check also passed at 1280×720. Each used a local copy of the deployed bundle with a temporary profile and reported zero layout or console errors. These are browser emulations. Hardware timing remains unmeasured.
+* The SIM 30 release passed the gameplay sequence at 800×360 with `--safe-area 0,44,16,44` and at 844×390 with Chromium CPU throttled fourfold during each lobby transition. The desktop `--trial-casts` check also passed at 1280×720. Each used a local copy of the deployed bundle with a temporary profile and reported zero layout or console errors. These are browser emulations. The client lead owns separate hardware timing runs.
 
 ### Live Trial and mobile controls
 
@@ -311,7 +332,7 @@ env E2E_TIMEOUT_S=2000 E2E_PEER_GRACE_MS=40000 node scripts/ui-walk.mjs --p2p --
 env E2E_TIMEOUT_S=2000 E2E_PEER_GRACE_MS=40000 node scripts/ui-walk.mjs --e2e --live --arena "Cinder Rail" --step-timeout 100 --size 960x540
 ```
 
-The longer timeouts give the software renderer time to draw. Game timers are unchanged. The map checks use rendered Chromium on desktop and emulated phone layouts. They cover the initial map, all four new matches, the editor shelf, a copy of Helix Laboratory and the return to the Lab. Use a physical phone for frame pacing and battery measurements.
+The longer timeouts give the software renderer time to draw. Game timers are unchanged. The map checks use rendered Chromium on desktop and emulated phone layouts. They cover the initial map, all four new matches, the editor shelf, a copy of Helix Laboratory and the return to the Lab. The client lead owns automated device frame pacing and power measurements.
 
 ### SIM 33 movement and enhancements
 
@@ -329,4 +350,4 @@ Checked with rustc 1.97.1 (8bab26f4f 2026-07-14) and Wasmtime 45.0.2. Use the sa
 | `node scripts/ui-walk.mjs --hub` | Repeat with the same phone flags. Approach all four stations, turn on takeoff, enter and leave Practice, walk both directions and use the keyboard prompt. |
 | `E2E_LIVE_AWAY_MS=5000 node scripts/ui-walk.mjs --e2e --live --arena "Sunken Orchard"` | A guest must actually fall behind, reconnect, clear the backlog, finish the match and agree with the host on the result and final hash. For a drop during a knockout, require a non-fallback placement in the same window. A later pick never counts. |
 
-For the earlier Volcano reports (#af23140a and #ffa98494), run `cargo test -p harness --test monolith_bench -- --ignored --nocapture` followed by `cargo test -p client -- --ignored --nocapture --test-threads=1` with `MONOLITH_CSV_DIR` pointing to the same scratch directory. The current spell is Caldera. In the native SIM 33 check, Powder Mill produced 56 explosions with a peak of 16 in one tick. Its simulation p99 was 0.918 ms. Replaying those explosions through the client’s presentation update took 0.325 ms at p99 with hitstop on and 0.411 ms with it off. Rendering and real phone frame pacing still need separate checks.
+For the earlier Volcano reports (#af23140a and #ffa98494), run `cargo test -p harness --test monolith_bench -- --ignored --nocapture` followed by `cargo test -p client -- --ignored --nocapture --test-threads=1` with `MONOLITH_CSV_DIR` pointing to the same scratch directory. The current spell is Caldera. In the native SIM 33 check, Powder Mill produced 56 explosions with a peak of 16 in one tick. Its simulation p99 was 0.918 ms. Replaying those explosions through the client’s presentation update took 0.325 ms at p99 with hitstop on and 0.411 ms with it off. The client lead owns separate rendered frame and device timing checks under [measurement owners](#measurement-owners).
