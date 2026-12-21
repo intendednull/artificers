@@ -234,3 +234,27 @@ export async function walkArenas({
   assert.equal(await current(),custom);
   return seen.size;
 }
+
+// Local gallery checks exercise actual pointer input. Network checks use
+// the same selection action to wait for both peers to acknowledge the map.
+export async function selectSharedArena({host, guest, until, arena}) {
+  const options=await host.ui('options',mapId);
+  assert(options.some(o=>o.label===arena), 'Unknown arena '+arena);
+  await host.act({Select:{id:mapId,option:arena}});
+  for (const peer of [host,guest]) {
+    const snapshot=await until(peer,'acknowledged preview of '+arena,30,s=>
+      s.nodes[mapId]?.value===arena &&
+      s.nodes['panel.lobby.arena']?.value===arena &&
+      !s.nodes['badge.lobby.map_syncing']);
+    assert.equal(snapshot.nodes[mapId].enabled,peer===host,'Only the host should be able to change maps');
+  }
+}
+
+export async function checkSharedArena({host, guest, arena}) {
+  const states=await Promise.all([host.game('state'),guest.game('state')]);
+  for (const state of states) {
+    assert.equal(state.level_title,arena);
+    assert(state.level_hash,'Missing map hash at match start');
+  }
+  assert.equal(states[0].level_hash,states[1].level_hash,'Peers loaded different terrain');
+}
