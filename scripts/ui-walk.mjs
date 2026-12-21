@@ -833,6 +833,19 @@ function checkLiveHud(snap) {
   }
 }
 
+// The capacity error can exist in the model but sit below a scroll
+// clip on a phone. Require a visible explanation above the start bar.
+function checkMapCapacity(snap) {
+  const error = snap.nodes['err.lobby.cannot_start'];
+  const start = snap.nodes['btn.lobby.start_match'];
+  const {left, top, right, bottom} = reportedSafeArea;
+  const b = error?.bounds;
+  if (!b || b.w <= 0 || b.h <= 0 || b.x < left - 1 || b.y < top - 1 ||
+      b.x + b.w > W - right + 1 || b.y + b.h > H - bottom + 1 ||
+      !start?.bounds || start.enabled || b.y + b.h > start.bounds.y + 1)
+    throw Error('Map capacity is hidden or Start is available: ' + JSON.stringify({b,start:start?.bounds}));
+}
+
 function checkPracticeHud(snap) {
   checkLayout(snap);
   if (snap.nodes['hud.timer.turn']?.bounds) throw Error('Practice unexpectedly shows a clock');
@@ -1108,6 +1121,9 @@ for (const f of files) {
       const snap = await ui('snapshot');
       const clock = suite.steps[i].expect?.node === 'hud.timer.turn';
       if (clock) checkLiveHud(snap);
+      if (step.expect?.node === 'err.lobby.cannot_start' &&
+          snap.nodes['err.lobby.cannot_start']?.label?.startsWith('This map fits'))
+        checkMapCapacity(snap);
       if (mobile) await releaseStaleTouches(snap);
       await maybeShot(snap, tag, i, clock);
       await sampleAudio(snap, real);

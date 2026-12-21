@@ -1022,20 +1022,25 @@ impl UiModel {
         if mode.fits_map(n, doc.spawns.len()) {
             return None;
         }
-        let fits = (1..=proto::MAX_SEATS)
-            .filter(|&k| mode.fits_map(k, doc.spawns.len()))
-            .max()
-            .unwrap_or(0);
-        let suggestion = self
+        let map = self
             .cat
             .arenas
             .iter()
             .find(|(_, d)| mode.fits_map(n, d.spawns.len()))
-            .map(|(name, _)| format!(", or choose a bigger map such as {name}"))
-            .unwrap_or_default();
-        let extra = n.saturating_sub(fits);
+            .map_or("a map with more starts", |(name, _)| name.as_str());
+        // Capacity is not monotonic in Squad. Two seats need four
+        // spawns, even on a three-spawn map. Removing a player won't help.
+        let spawns = doc.spawns.len();
+        let each = mode.artificers_per_seat(n);
+        if each > 1 {
+            let needed = usize::from(n) * usize::from(each);
+            return Some(format!(
+                "Squad needs {needed} spawn points. This map has {spawns}. Try {map}."
+            ));
+        }
+        let extra = usize::from(n) - spawns;
         Some(format!(
-            "This map fits up to {fits} players. Remove {extra} seat{}{suggestion}.",
+            "This map fits up to {spawns} players. Remove {extra} seat{} or try {map}.",
             if extra == 1 { "" } else { "s" }
         ))
     }
@@ -1763,6 +1768,34 @@ mod tests {
                 .nodes
                 .contains_key(&ids::READOUT_LOBBY_OPENING.id())
         );
+    }
+
+    #[test]
+    fn two_squad_seats_need_four_spawns_even_if_the_map_has_three() {
+        let mut sh = HeadlessShell::stub();
+        sh.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
+        sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
+        let mut room = sh.model.room.clone().unwrap();
+        assert_eq!(room.lobby.seats.len(), 2);
+        room.lobby.config.mode = sim::MatchMode::Squad;
+        for count in 2..=4 {
+            let mut custom = sh.model.catalog().arenas[0].1.clone();
+            custom.name = format!("Map {count}");
+            custom.spawns.truncate(count);
+            room.lobby.level = Some(sim::BlobHash::of(&custom.to_bytes()));
+            sh.model.maps.push(custom);
+            let reason = sh.model.capacity_error(&room);
+            if count < 4 {
+                let message = reason.unwrap();
+                assert!(message.contains(&format!("needs 4 spawn points. This map has {count}.")));
+                assert!(!message.contains("Remove"));
+                room.lobby.config.mode = sim::MatchMode::Duel;
+                assert!(sh.model.capacity_error(&room).is_none());
+                room.lobby.config.mode = sim::MatchMode::Squad;
+            } else {
+                assert!(reason.is_none());
+            }
+        }
     }
 
     #[test]

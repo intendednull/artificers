@@ -6158,7 +6158,15 @@ mod tests {
             why.contains("This map fits up to 4 players") && why.contains("Remove 1 seat"),
             "{why}"
         );
-        assert!(why.contains("bigger map such as"), "{why}");
+        let recommendation = c
+            .shell
+            .model
+            .catalog()
+            .arenas
+            .iter()
+            .find(|(_, map)| map.spawns.len() >= seats)
+            .unwrap();
+        assert!(why.contains(&recommendation.0), "{why}");
 
         c.act(UiAction::Select {
             id: QaId::parse("select.lobby.map").unwrap(),

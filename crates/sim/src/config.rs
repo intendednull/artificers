@@ -36,11 +36,6 @@ pub enum MatchMode {
 }
 
 impl MatchMode {
-    /// Artificers each seat controls, from the mode and the seat count (tech §4.3). The one rule
-    /// shared by the sequencer (building `MatchStart`) and the lobby UI.
-    ///
-    /// Duel 1; Squad 2 with two seats (hot-seat 2v2 on one device each side), 1 with four;
-    /// FreeForAll 1; Sandbox 1; Live 1.
     /// Whether a map with `spawns` spawn points holds `seats` seats in this mode. Every
     /// Artificer needs a spawn of its own: the lobby gate and the match build
     /// (`content::resolve`, [`crate::Sim::new`]) all ask [`spawns_hold`], so they cannot disagree.
@@ -51,6 +46,8 @@ impl MatchMode {
         )
     }
 
+    /// The lobby and the sequencer both use this count. Each player in a
+    /// two-seat Squad controls two Artificers. All other seats control one.
     pub const fn artificers_per_seat(self, seats: u8) -> u8 {
         match self {
             MatchMode::Squad if seats <= 2 => 2,

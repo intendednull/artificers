@@ -116,7 +116,7 @@ impl LevelDoc {
     }
 
     /// [`LevelDoc::starter`] with a pedestal at each of `spawn_xs`.
-    pub fn starter_with_spawns(stone: MatId, variant: u8, spawn_xs: &[u16]) -> LevelDoc {
+    pub(crate) fn starter_with_spawns(stone: MatId, variant: u8, spawn_xs: &[u16]) -> LevelDoc {
         let mut d = LevelDoc::empty();
         d.name = THEMES
             .get(usize::from(variant))
