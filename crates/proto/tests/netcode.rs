@@ -1814,8 +1814,8 @@ fn handoff_playing_restarts_deadlines_and_finishes_match() {
 /// code, corrupt blobs, truncation, trailing bytes, and arbitrary fuzz bytes without panicking.
 #[test]
 fn handoff_import_refuses_version_mismatch_and_malformed_bytes() {
-    // PROTO_VERSION 6 for Live-2 + Lab-2, 7 for `Act::Respawn`; handoff carries it verbatim.
-    assert_eq!(PROTO_VERSION, 7);
+    // Protocol 8 carries display labels and level capacity in the room handoff.
+    assert_eq!(PROTO_VERSION, 8);
     assert_eq!(HANDOFF_VERSION, 1);
 
     let mut net = Net::new(19);
@@ -1972,10 +1972,28 @@ fn handoff_preserves_partial_hash_votes_and_canon_desync_check() {
 }
 
 #[test]
+fn a_peer_without_named_books_and_level_capacity_is_refused_at_hello() {
+    let mut room = new_room();
+    let mut old = hello("Previous", Role::Player, None, None);
+    if let ClientMsg::Hello { proto, .. } = &mut old {
+        *proto = 7;
+    }
+    let outs = room.handle(0, ConnId(1), old, [2; 16]);
+    assert!(outs.contains(&Out::Send(
+        ConnId(1),
+        ServerMsg::Error {
+            code: ErrorCode::VersionMismatch
+        }
+    )));
+    assert!(outs.contains(&Out::Close(ConnId(1))));
+    assert!(room.lobby().seats.iter().all(|s| s.owner.is_none()));
+}
+
+#[test]
 fn a_peer_from_before_act_respawn_is_refused_at_hello() {
     // PROTO 7 appended `Act::Respawn` (Live Trial pick-anywhere respawn). A PROTO 6 peer cannot
     // decode it, so the room refuses that peer before it joins.
-    assert_eq!(PROTO_VERSION, 7);
+    assert_eq!(PROTO_VERSION, 8);
     let mut room = new_room();
     let mut old = hello("Old", Role::Player, None, None);
     if let ClientMsg::Hello { proto, .. } = &mut old {

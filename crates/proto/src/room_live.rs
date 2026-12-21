@@ -57,8 +57,6 @@ const MAX_ROOM_CONNS: usize = MAX_SEATS as usize + MAX_SPECTATORS as usize;
 const LIVE_REPLAY_WAKE_MS: u64 = 10;
 /// How long a completed snapshot record is kept so a post-assembly `SnapshotReject` can fail over.
 const COMPLETED_SNAPSHOT_KEEP_MS: u64 = 10_000;
-/// Maximum spellbook name bytes accepted in `EnterSeat` and lobby `SetSpellbook`.
-const MAX_ENTER_BOOK_NAME_BYTES: usize = 64;
 
 /// Bundles over which a seat's smallest queue length is watched before a standing backlog is
 /// drained (0.5 s at 60 Hz in two-tick bundles).
@@ -2339,7 +2337,8 @@ impl RoomCore {
 /// Validates a wire-supplied [`Spellbook`] (used by both lobby `SetSpellbook` and open-session
 /// `EnterSeat`) so `Start`/`OpenStart`/`Bundle` frames stay well within [`crate::MAX_MSG`].
 pub(crate) fn valid_spellbook_wire(book: &Spellbook) -> bool {
-    if book.name.len() > MAX_ENTER_BOOK_NAME_BYTES || book.name.chars().any(char::is_control) {
+    if (!book.name.is_empty() && !Spellbook::display_name_ok(&book.name)) || !book.spell_names_ok()
+    {
         return false;
     }
     // 100 points including up to sixteen six-point stamps. Each
@@ -2374,7 +2373,7 @@ mod book_limits {
     #[test]
     fn six_large_stencils_fit_start_and_join_batches_reserve_space_for_strokes() {
         let mut book = sim::Tables::minimal().default_spellbook;
-        book.name = "x".repeat(MAX_ENTER_BOOK_NAME_BYTES);
+        book.name = "🔥".repeat(Spellbook::NAME_MAX);
         for spell in book.spells.iter_mut().chain(&mut book.ultimates) {
             spell.0.clear();
         }
@@ -2404,6 +2403,33 @@ mod book_limits {
             }),
         };
         assert!(crate::encode(&msg).len() <= crate::MAX_MSG as usize);
+        let mut named = start.clone();
+        named
+            .spellbook
+            .spell_names
+            .fill("🌀".repeat(Spellbook::NAME_MAX));
+        assert!(valid_spellbook_wire(&named.spellbook));
+        let exchange = ServerMsg::Log {
+            seq: u32::MAX,
+            entry: LogEntry::Start(sim::MatchStart {
+                seed: u64::MAX,
+                config: sim::MatchConfig::duel(),
+                level: BlobHash(u128::MAX),
+                seats: vec![named.clone(); 6],
+            }),
+        };
+        let frame = crate::encode(&exchange);
+        assert!(
+            frame.len() > crate::MAX_MSG as usize && frame.len() <= crate::MAX_ROSTER_MSG as usize
+        );
+        assert_eq!(crate::decode_server(&frame), Ok(exchange));
+        assert_eq!(
+            crate::check_client_size(&frame),
+            Err(crate::ErrorCode::TooLarge)
+        );
+        assert!(joins_fit(&[], &named));
+        named.spellbook.spell_names[5].push('x');
+        assert!(!valid_spellbook_wire(&named.spellbook));
         let mut ctl = Vec::new();
         let mut joined = 0;
         for seat in 0..MAX_SEATS {

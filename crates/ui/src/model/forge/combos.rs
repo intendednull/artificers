@@ -638,6 +638,7 @@ pub(super) struct Trial {
     source: Source,
     pick: usize,
     spells: [SpellRef; 2],
+    labels: [String; 2],
     book: Spellbook,
     display: Combo,
 }
@@ -683,6 +684,7 @@ impl Trial {
             source: Source::Example(pair),
             pick: 0,
             spells,
+            labels: Default::default(),
             book,
             display,
         })
@@ -756,8 +758,13 @@ impl UiModel {
             self.forge.trial = Trial::build(&self.cat.tables, slot, example);
         } else if let Some((original, _)) = self.book_on_rail().slot(slot) {
             let original = original.clone();
+            let label = self.book_on_rail().spell_names[usize::from(slot)].clone();
             if let Some(t) = self.forge.trial.as_mut() {
                 t.compare(&self.cat.tables, slot, &original);
+                if t.display.personal {
+                    t.labels.fill(label.clone());
+                    t.book.spell_names[usize::from(slot)] = label;
+                }
             }
         }
         self.forge.testbox_readout = None;
@@ -845,6 +852,7 @@ impl UiModel {
             return;
         };
         *selected = trial.spells[pick].clone();
+        book.spell_names[usize::from(f.spell)].clone_from(&trial.labels[pick]);
         f.slot = None;
         f.start = 0;
         f.sel = BookSel::Custom(custom);
@@ -888,6 +896,7 @@ impl UiModel {
                     t.pick = usize::from(id == "btn.combo.b");
                     if let Some((s, _)) = t.book.slot_mut(f.spell) {
                         *s = t.spells[t.pick].clone();
+                        t.book.spell_names[usize::from(f.spell)].clone_from(&t.labels[t.pick]);
                     }
                     f.testbox_readout = None;
                     // An explicit tap always fires, including the active row.
@@ -924,7 +933,7 @@ impl UiModel {
         });
         v.put(ids::BTN_SHARE_SPELL,button(if t.pick == 0 {"Copy A link"} else {"Copy B link"})
             .on(can_copy)
-            .tip("Copy only the selected row's runes and materials. Try it from Title or paste in Spellcraft."));
+            .tip("Copy the selected spell and its custom name, if any. Paste the link in Spellcraft."));
         let label = if let Some(dest) = t.incoming() {
             v.put(
                 ids::BTN_COMBO_MINE,

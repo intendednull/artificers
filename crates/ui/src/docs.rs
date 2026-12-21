@@ -1374,6 +1374,9 @@ pub fn book_code(book: &Spellbook) -> String {
 }
 
 pub fn parse_book_code_result(code: &str) -> Result<Spellbook, BookCodeError> {
+    if code.len() > content::share::SPELLBOOK_CODE_MAX {
+        return Err(BookCodeError::Invalid);
+    }
     let trimmed: String = code.chars().filter(|c| !c.is_whitespace()).collect();
     if let Some((p, _)) = trimmed.split_once('.')
         && p.eq_ignore_ascii_case(OLD_BOOK_CODE)

@@ -2257,7 +2257,7 @@ impl UiModel {
             v.put(
                 ids::BTN_SHARE_SPELL,
                 UiNode::new(Role::Button, format!("Link spell {}", self.forge.spell + 1))
-                    .tip("Copy just this recipe. The link excludes names and artwork."),
+                    .tip("Copy this spell and its optional custom name. Book names and artwork stay private."),
             );
         }
         v.put(

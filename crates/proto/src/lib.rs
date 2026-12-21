@@ -47,10 +47,13 @@ pub use sim::{
 };
 
 /// Bumped on any wire-format change. `Hello` carries it.
-pub const PROTO_VERSION: u16 = 7;
+pub const PROTO_VERSION: u16 = 8;
 
 /// Maximum message size in bytes (tech §4.3); blob and snapshot chunks may use [`MAX_BLOB_MSG`].
 pub const MAX_MSG: u32 = 4 * 1024;
+/// Server rosters can contain six books with seven UTF-8 names each.
+/// Clients, party traffic and individual input bundles keep the 4 KiB cap.
+pub const MAX_ROSTER_MSG: u32 = 8 * 1024;
 pub const MAX_BLOB_MSG: u32 = 64 * 1024;
 /// Ticks per Live / Open-Session bundle (`live-and-wego-spec.md` §2.1: 30 Hz bundles at 60 Hz sim).
 pub const BUNDLE_TICKS: u32 = 2;
@@ -627,13 +630,15 @@ pub fn check_client_size(bytes: &[u8]) -> Result<(), ErrorCode> {
     Ok(())
 }
 
-/// Checks a server frame against the size caps before decoding: only `ServerMsg::Blob` (tag 2)
-/// and `ServerMsg::SnapshotChunk` (tag 12) may exceed [`MAX_MSG`] (up to [`MAX_BLOB_MSG`]).
+/// Limit large frames by their outer tag before allocating. Only the two
+/// start variants of Log can actually use the roster allowance.
 pub fn check_server_size(bytes: &[u8]) -> Result<(), ErrorCode> {
-    let len = bytes.len();
-    let tag = bytes.first().copied();
-    let large_ok = matches!(tag, Some(BLOB_TAG | SERVER_SNAPSHOT_CHUNK_TAG));
-    if len > MAX_BLOB_MSG as usize || (len > MAX_MSG as usize && !large_ok) {
+    let limit = match bytes.first().copied() {
+        Some(BLOB_TAG | SERVER_SNAPSHOT_CHUNK_TAG) => MAX_BLOB_MSG,
+        Some(0 | 1 | 3) => MAX_ROSTER_MSG,
+        _ => MAX_MSG,
+    };
+    if bytes.len() > limit as usize {
         return Err(ErrorCode::TooLarge);
     }
     Ok(())
@@ -650,7 +655,13 @@ pub fn decode_client(bytes: &[u8]) -> Result<ClientMsg, ErrorCode> {
 /// Decodes a sequencer frame with the size caps applied; see [`decode_client`].
 pub fn decode_server(bytes: &[u8]) -> Result<ServerMsg, ErrorCode> {
     check_server_size(bytes)?;
-    decode(bytes).map_err(|DecodeError| ErrorCode::Malformed)
+    let msg: ServerMsg = decode(bytes).map_err(|DecodeError| ErrorCode::Malformed)?;
+    if bytes.len() > MAX_MSG as usize
+        && matches!(&msg, ServerMsg::Log {entry, ..} if !matches!(entry, LogEntry::Start(_) | LogEntry::OpenStart { .. }))
+    {
+        return Err(ErrorCode::TooLarge);
+    }
+    Ok(msg)
 }
 
 #[cfg(test)]

@@ -1,9 +1,11 @@
-//! A short fragment for exactly one playable recipe. No book names,
-//! custom artwork, free text, network addresses or credentials are encoded.
+//! A short fragment for exactly one playable recipe. Version 2 adds the
+//! selected slot's optional name as bounded hex UTF-8. It never includes the
+//! book name, player identity, artwork, room or other slots.
 //! Opening a link runs practice. Only Use changes an unsaved draft.
 use super::*;
 
 const PREFIX: &str = "#spell=1.";
+const NAMED: &str = "#spell=2.";
 const MAX_FRAGMENT: usize = 4096;
 const MAX_PASTE: usize = 8192;
 const INVALID_LINK: &str = "Cannot open this spell. Check the link or reload.";
@@ -103,6 +105,49 @@ fn decode(t: &sim::Tables, code: &str) -> Option<SpellRef> {
     check.spells.into_iter().next()
 }
 
+fn encode_shared(t: &sim::Tables, spell: &SpellRef, label: &str) -> Option<String> {
+    let code = encode(t, spell)?;
+    if label.is_empty() {
+        return Some(code);
+    }
+    if !Spellbook::display_name_ok(label) {
+        return None;
+    }
+    let mut result = String::from(NAMED);
+    use std::fmt::Write;
+    for byte in label.as_bytes() {
+        write!(result, "{byte:02x}").ok()?;
+    }
+    result.push('.');
+    result.push_str(code.strip_prefix(PREFIX)?);
+    (result.len() <= MAX_FRAGMENT).then_some(result)
+}
+
+fn decode_shared(t: &sim::Tables, code: &str) -> Option<(SpellRef, String)> {
+    if code.len() > MAX_FRAGMENT {
+        return None;
+    }
+    let Some(named) = code.strip_prefix(NAMED) else {
+        return Some((decode(t, code)?, String::new()));
+    };
+    let (hex, recipe) = named.split_once('.')?;
+    if !hex.len().is_multiple_of(2)
+        || hex.len() > Spellbook::NAME_MAX * 8
+        || !hex.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    let bytes = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
+        .collect::<Option<Vec<_>>>()?;
+    let label = String::from_utf8(bytes).ok()?;
+    if !Spellbook::display_name_ok(&label) {
+        return None;
+    }
+    Some((decode(t, &format!("{PREFIX}{recipe}"))?, label))
+}
+
 /// A paste is never followed as a URL. Read just the permitted fragment.
 /// A short fragment also works by itself in native/offline play.
 fn pasted(text: &str) -> Option<&str> {
@@ -125,8 +170,10 @@ fn pasted(text: &str) -> Option<&str> {
             return None;
         }
     }
-    (fragment.len() <= MAX_FRAGMENT && fragment.starts_with(PREFIX) && !fragment[1..].contains('#'))
-        .then_some(fragment)
+    (fragment.len() <= MAX_FRAGMENT
+        && (fragment.starts_with(PREFIX) || fragment.starts_with(NAMED))
+        && !fragment[1..].contains('#'))
+    .then_some(fragment)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -139,13 +186,20 @@ pub(super) struct Incoming {
 impl Trial {
     fn shared(
         t: &sim::Tables,
-        shared: SpellRef,
+        shared: (SpellRef, String),
         destination: Incoming,
         local: &Spellbook,
         preview_slot: u8,
     ) -> Option<Self> {
         let mine = local.slot(destination.slot)?.0.clone();
-        let spells = [shared, mine];
+        let spells = [shared.0, mine];
+        let labels = [
+            shared.1,
+            local
+                .spell_names
+                .get(usize::from(destination.slot))?
+                .clone(),
+        ];
         // A shared lesson should show the same move as the lesson itself.
         // In particular, firing a Warp straight at the practice dummy
         // blocks the landing and misses the updraft. Links carry no aim,
@@ -156,13 +210,18 @@ impl Trial {
             .map_or((4, 90), |demo| demo.launch);
         let mut book = practice_book(t);
         *book.slot_mut(preview_slot)?.0 = spells[0].clone();
+        book.spell_names[usize::from(preview_slot)].clone_from(&labels[0]);
         let display = Combo {
             title: format!(
                 "Codex {} · Spell {}",
                 destination.book + 1,
                 destination.slot + 1
             ),
-            rule: "A is shared. B is yours. Save to keep changes.".into(),
+            rule: if labels[0].is_empty() {
+                "A is shared. B is yours. Save to keep changes.".into()
+            } else {
+                format!("A · {}. B is yours. Save to keep changes.", labels[0])
+            },
             launch,
             recipes: spells.each_ref().map(|s| glyphs(t, s)),
             result: [
@@ -180,6 +239,7 @@ impl Trial {
             source: Source::Link(destination),
             pick: 0,
             spells,
+            labels,
             book,
             display,
         })
@@ -201,7 +261,11 @@ impl UiModel {
             return None;
         }
         let (book, slot) = self.forge_preview();
-        encode(&self.cat.tables, book.slot(slot)?.0)
+        encode_shared(
+            &self.cat.tables,
+            book.slot(slot)?.0,
+            book.spell_names.get(usize::from(slot))?,
+        )
     }
 
     pub(in crate::model) fn copy_spell_link(&mut self) -> Vec<UiEffect> {
@@ -210,7 +274,7 @@ impl UiModel {
         })
     }
 
-    fn preview_incoming(&mut self, spell: SpellRef, destination: Incoming) -> bool {
+    fn preview_incoming(&mut self, spell: (SpellRef, String), destination: Incoming) -> bool {
         let Some(local) = self
             .forge
             .work
@@ -255,7 +319,7 @@ impl UiModel {
             self.toast(ids::TOAST_PROFILE_NOTICE, SESSION_BUSY);
             return;
         }
-        let Some(shared) = decode(&self.cat.tables, fragment) else {
+        let Some(shared) = decode_shared(&self.cat.tables, fragment) else {
             self.toast(ids::TOAST_PROFILE_NOTICE, INVALID_LINK);
             return;
         };
@@ -270,7 +334,7 @@ impl UiModel {
             return false;
         }
         pasted(text)
-            .and_then(|s| decode(&self.cat.tables, s))
+            .and_then(|s| decode_shared(&self.cat.tables, s))
             .is_some_and(|s| self.preview_incoming(s, self.selected_destination(false)))
     }
 
@@ -283,7 +347,7 @@ impl UiModel {
         };
         dest.book = (dest.book + book_delta) % self.books.len() as u8;
         dest.slot = (dest.slot as isize + slot_delta).rem_euclid(SLOTS as isize) as u8;
-        self.preview_incoming(trial.spells[0].clone(), dest);
+        self.preview_incoming((trial.spells[0].clone(), trial.labels[0].clone()), dest);
     }
 }
 
@@ -346,6 +410,56 @@ mod tests {
         ] {
             assert!(pasted(&format!("{bad}{LINK}")).is_none());
         }
+    }
+
+    #[test]
+    fn a_shared_override_follows_a_not_b_and_survives_destination_changes() {
+        let mut m = title();
+        let label = "Rain ✦ 雨";
+        let shared = decode(&m.cat.tables, LINK).unwrap();
+        let named = encode_shared(&m.cat.tables, &shared, label).unwrap();
+        assert!(named.starts_with(NAMED) && !named.contains(label));
+        let destination = m.selected_destination(true);
+        m.books[usize::from(destination.book)].spell_names[usize::from(destination.slot)] =
+            "Mine".into();
+        m.update(UiAction::TrySpell(named.clone()));
+        assert_eq!(m.current_spell_link().unwrap(), named);
+        click(&mut m, ids::BTN_COMBO_NEXT);
+        click(&mut m, ids::BTN_COMBO_PREV);
+        click(&mut m, ids::BTN_COMBO_B);
+        if let Some(local) = m.current_spell_link() {
+            assert_eq!(decode_shared(&m.cat.tables, &local).unwrap().1, "Mine");
+        }
+        click(&mut m, ids::BTN_COMBO_USE);
+        assert_eq!(
+            m.active_book().spell_names[usize::from(destination.slot)],
+            label
+        );
+        click(&mut m, ids::BTN_CRAFT_CLEAR_SPELL);
+        assert_eq!(
+            m.active_book().spell_names[usize::from(destination.slot)],
+            "Mine"
+        );
+        assert!(m.preview_pasted_spell(LINK));
+        click(&mut m, ids::BTN_COMBO_USE);
+        assert!(m.active_book().spell_names[usize::from(destination.slot)].is_empty());
+    }
+
+    #[test]
+    fn named_fragments_validate_bytes_before_opening_a_draft() {
+        let m = title();
+        let recipe = LINK.strip_prefix(PREFIX).unwrap();
+        for token in ["", "z0", "0", "0a", "e280ae", "ff", "20", "ä"] {
+            assert!(decode_shared(&m.cat.tables, &format!("{NAMED}{token}.{recipe}")).is_none());
+        }
+        let max = "🌧".repeat(20);
+        let shared = decode(&m.cat.tables, LINK).unwrap();
+        let code = encode_shared(&m.cat.tables, &shared, &max).unwrap();
+        assert_eq!(
+            decode_shared(&m.cat.tables, &code),
+            Some((shared.clone(), max.clone()))
+        );
+        assert!(encode_shared(&m.cat.tables, &shared, &(max + "x")).is_none());
     }
 
     #[test]

@@ -113,9 +113,11 @@ impl Equipment {
         if content::upgrade_workshop_book(tables, &mut book).is_err() {
             return Err(HubError::InvalidSpellbook);
         }
-        // Room and snapshot limits count bytes, while the editor counts characters.
-        book.name.retain(|ch| !ch.is_control());
-        book.name.truncate(book.name.floor_char_boundary(64));
+        // The same scalar limit applies to a local draft and a shared session.
+        // A valid 20-character UTF-8 name can occupy up to 80 bytes.
+        if !sim::Spellbook::display_name_ok(&book.name) || !book.spell_names_ok() {
+            return Err(HubError::InvalidSpellbook);
+        }
         let (artwork, tombstone) = match loadout.skin {
             Some(skin) => {
                 // Apply the same coverage and privacy filters as the normal match path.

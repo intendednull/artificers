@@ -33,6 +33,7 @@ use sim::{MatchMode, SeatId, TeamId, validate_spellbook};
 use crate::{BlobHash, Ctl, LogEntry, MAX_SEATS, Replay};
 
 mod budget;
+mod legacy;
 
 // ---------------------------------------------------------------------------------------------
 // Container and validation constants
@@ -40,8 +41,9 @@ mod budget;
 /// Fixed 4-byte magic prefix of `.artreplay` containers (§4).
 pub const REPLAY_MAGIC: [u8; 4] = *b"ARRP";
 /// Current `.artreplay` container format version (§4).
-pub const REPLAY_FILE_FORMAT: u16 = 1;
-/// Required flags word for format v1 (§4–§5: non-zero flags are rejected).
+pub const REPLAY_FILE_FORMAT: u16 = 2;
+const UNNAMED_FORMAT: u16 = 1;
+/// Required flags word for both supported formats (§4–§5: non-zero flags are rejected).
 pub const REPLAY_FILE_FLAGS: u16 = 0;
 /// Header size in bytes: `magic(4) + format(2) + flags(2) + body_len(4)`.
 pub const REPLAY_HEADER_LEN: usize = 12;
@@ -212,7 +214,7 @@ pub enum ReplayFileError {
     Truncated,
     /// Leading 4 bytes are not `ARRP`.
     BadMagic([u8; 4]),
-    /// Container `format` is not [`REPLAY_FILE_FORMAT`] (1).
+    /// Container format is newer than this reader or unrecognized.
     UnsupportedFormat(u16),
     /// Container `flags` is non-zero.
     UnsupportedFlags(u16),
@@ -390,7 +392,7 @@ where
         return Err(ReplayFileError::BadMagic(magic));
     }
     let format = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if format != REPLAY_FILE_FORMAT {
+    if !matches!(format, UNNAMED_FORMAT | REPLAY_FILE_FORMAT) {
         return Err(ReplayFileError::UnsupportedFormat(format));
     }
     let flags = u16::from_le_bytes([bytes[6], bytes[7]]);
@@ -426,7 +428,7 @@ where
     }
 
     let body = &bytes[REPLAY_HEADER_LEN..payload_end];
-    let file = decode_budgeted_body(body, MAX_REPLAY_DECODE_BYTES)?;
+    let file = decode_budgeted_body(format, body, MAX_REPLAY_DECODE_BYTES)?;
 
     validate_replay_structure(&file)?;
 
@@ -465,10 +467,19 @@ where
 /// Decodes a `postcard(ReplayFile)` body with no trailing bytes, charging the decode against a
 /// `budget`-byte memory budget (see [`MAX_REPLAY_DECODE_BYTES`]). Valid bodies decode to exactly
 /// what `postcard::from_bytes` would produce.
-fn decode_budgeted_body(body: &[u8], budget: usize) -> Result<ReplayFile, ReplayFileError> {
+fn decode_budgeted_body(
+    format: u16,
+    body: &[u8],
+    budget: usize,
+) -> Result<ReplayFile, ReplayFileError> {
     let meter = budget::Budget::new(budget);
     let mut de = postcard::Deserializer::from_bytes(body);
-    let decoded = ReplayFile::deserialize(budget::BudgetDeserializer::new(&mut de, &meter));
+    let reader = budget::BudgetDeserializer::new(&mut de, &meter);
+    let decoded = match format {
+        UNNAMED_FORMAT => legacy::File::deserialize(reader).map(legacy::File::upgrade),
+        REPLAY_FILE_FORMAT => ReplayFile::deserialize(reader),
+        _ => return Err(ReplayFileError::UnsupportedFormat(format)),
+    };
     let file = match decoded {
         Ok(file) => file,
         Err(_) if meter.exhausted() => {
@@ -709,7 +720,9 @@ fn validate_replay_structure(file: &ReplayFile) -> Result<(), ReplayFileError> {
             return Err(ReplayFileError::InvalidSeats("seat team id out of bounds"));
         }
         total_artificers = total_artificers.saturating_add(u32::from(seat.artificers));
-        if !valid_text(&seat.spellbook.name, MAX_BOOK_NAME_CHARS) {
+        if !valid_text(&seat.spellbook.name, MAX_BOOK_NAME_CHARS)
+            || !seat.spellbook.spell_names_ok()
+        {
             return Err(ReplayFileError::InvalidSeats(
                 "seat spellbook name exceeds cap or has control characters",
             ));
@@ -1149,10 +1162,10 @@ mod tests {
 
         // 4. Unsupported format version
         let mut bad_ver = bytes.clone();
-        bad_ver[4..6].copy_from_slice(&2u16.to_le_bytes());
+        bad_ver[4..6].copy_from_slice(&3u16.to_le_bytes());
         assert_eq!(
             decode_replay_file(&bad_ver, &mut ok_blob),
-            Err(ReplayFileError::UnsupportedFormat(2))
+            Err(ReplayFileError::UnsupportedFormat(3))
         );
 
         // 5. Non-zero flags
@@ -1456,11 +1469,15 @@ mod tests {
 
     /// Smallest budget `decode_budgeted_body` accepts `body` under.
     fn min_budget(body: &[u8]) -> usize {
+        min_budget_for(REPLAY_FILE_FORMAT, body)
+    }
+
+    fn min_budget_for(format: u16, body: &[u8]) -> usize {
         let (mut lo, mut hi) = (0usize, MAX_REPLAY_DECODE_BYTES);
-        assert!(decode_budgeted_body(body, hi).is_ok());
+        assert!(decode_budgeted_body(format, body, hi).is_ok());
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
-            if decode_budgeted_body(body, mid).is_ok() {
+            if decode_budgeted_body(format, body, mid).is_ok() {
                 hi = mid;
             } else {
                 lo = mid + 1;
@@ -1529,25 +1546,48 @@ mod tests {
     fn budgeted_decode_matches_plain_postcard_and_legit_files_charge_little() {
         let bytes = legacy_fixture();
         let body = &bytes[REPLAY_HEADER_LEN..bytes.len() - REPLAY_TRAILER_LEN];
-        let plain: ReplayFile = postcard::from_bytes(body).unwrap();
-        assert_eq!(
-            decode_budgeted_body(body, MAX_REPLAY_DECODE_BYTES),
-            Ok(plain.clone())
+        let plain: legacy::File = postcard::from_bytes(body).unwrap();
+        let upgraded = plain.upgrade();
+        assert!(
+            upgraded
+                .replay
+                .start
+                .seats
+                .iter()
+                .all(|s| !s.spellbook.has_spell_names())
         );
-        let need = min_budget(body);
+        assert_eq!(
+            decode_budgeted_body(UNNAMED_FORMAT, body, MAX_REPLAY_DECODE_BYTES),
+            Ok(upgraded)
+        );
+        let need = min_budget_for(UNNAMED_FORMAT, body);
         println!("legacy SIM 18 fixture charges {need} B");
         assert!(need < 1024 * 1024, "fixture charges {need} B");
         assert_eq!(
-            decode_budgeted_body(body, need - 1),
+            decode_budgeted_body(UNNAMED_FORMAT, body, need - 1),
             Err(ReplayFileError::DecodeBudgetExceeded { budget: need - 1 })
         );
 
         let sample = encode_replay_file(&sample_replay_file()).unwrap();
         let sample_body = &sample[REPLAY_HEADER_LEN..sample.len() - REPLAY_TRAILER_LEN];
         assert_eq!(
-            decode_budgeted_body(sample_body, MAX_REPLAY_DECODE_BYTES),
+            decode_budgeted_body(REPLAY_FILE_FORMAT, sample_body, MAX_REPLAY_DECODE_BYTES),
             Ok(sample_replay_file())
         );
+    }
+
+    #[test]
+    fn named_replay_keeps_every_display_slot_and_rejects_unsafe_labels() {
+        let mut file = sample_replay_file();
+        file.replay.start.seats[0].spellbook.spell_names[6] = "Fjord ✦".into();
+        let bytes = encode_replay_file(&file).unwrap();
+        assert_eq!(decode_replay_file(&bytes, &mut ok_blob).unwrap(), file);
+        for invalid in ["bidi\u{202e}", "first\nsecond", "123456789012345678901"] {
+            file.replay.start.seats[0].spellbook.spell_names[6] = invalid.into();
+            assert!(encode_replay_file(&file).is_err());
+            let raw = container(&postcard::to_allocvec(&file).unwrap());
+            assert!(decode_replay_file(&raw, &mut ok_blob).is_err());
+        }
     }
 
     #[test]
@@ -1568,7 +1608,9 @@ mod tests {
     fn longest_legit_shaped_replay_fits_the_decode_budget() {
         let bytes = legacy_fixture();
         let body = &bytes[REPLAY_HEADER_LEN..bytes.len() - REPLAY_TRAILER_LEN];
-        let mut file: ReplayFile = postcard::from_bytes(body).unwrap();
+        let mut file = postcard::from_bytes::<legacy::File>(body)
+            .unwrap()
+            .upgrade();
         let ticks: u32 = file
             .replay
             .log

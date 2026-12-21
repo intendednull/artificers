@@ -477,7 +477,7 @@ impl Core {
                         if let Some(code) = text.strip_prefix("#p=") {
                             let full = crate::party::invite_link(code);
                             crate::clipboard::write_text(&full);
-                        } else if text.starts_with("#spell=1.") {
+                        } else if text.starts_with("#spell=1.") || text.starts_with("#spell=2.") {
                             // Never copy the page's existing room, party, query,
                             // replay or diagnostic context along with a spell.
                             let link = web_sys::window()

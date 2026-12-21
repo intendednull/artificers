@@ -106,8 +106,21 @@ pub struct Spellbook {
     pub swift: UtilityId,
     /// Optional per-slot display labels. Empty means use a starter or composite name.
     /// Presentation metadata travels with the lobby book, outside the physics state.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_spell_names")]
     pub spell_names: Box<[String; SLOTS]>,
+}
+
+fn read_spell_names<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Box<[String; SLOTS]>, D::Error> {
+    let names = Box::<[String; SLOTS]>::deserialize(d)?;
+    if names
+        .iter()
+        .any(|s| !s.is_empty() && !Spellbook::display_name_ok(s))
+    {
+        return Err(serde::de::Error::custom("invalid spell label"));
+    }
+    Ok(names)
 }
 
 impl Spellbook {

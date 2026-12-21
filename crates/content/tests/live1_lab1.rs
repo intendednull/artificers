@@ -85,6 +85,46 @@ fn seat_init(_t: &Tables, team: u8, book: Spellbook) -> SeatInit {
     }
 }
 
+#[test]
+fn display_labels_leave_snapshots_and_physics_identical_in_every_mode() {
+    let t = tables();
+    for mode in [MatchMode::Duel, MatchMode::Live, MatchMode::Sandbox] {
+        let mut init = MatchInit::duel(103, &t);
+        init.config.mode = mode;
+        init.level = flat_arena(&t, 256, 144, vec![(41, 113), (210, 113)]);
+        let mut plain = Sim::new(t.clone(), &init).unwrap();
+        init.seats[0].spellbook.spell_names[0] = "Star shower".into();
+        init.seats[1].spellbook.spell_names[6] = "🌧".repeat(20);
+        let mut named = Sim::new(t.clone(), &init).unwrap();
+        for tick in 0..24 {
+            assert_eq!(plain.state_hash(), named.state_hash());
+            assert!(plain.snapshot() == named.snapshot(), "{mode:?} tick {tick}");
+            let input = TickInput {
+                act: (tick == 6).then_some(Act::Cast { slot: 0, power: 70 }),
+                ..Default::default()
+            };
+            for world in [&mut plain, &mut named] {
+                if mode == MatchMode::Live {
+                    world.tick_multi(&[input, TickInput::default()], &mut Vec::new());
+                } else {
+                    world.tick(input, &mut Vec::new());
+                }
+            }
+        }
+        if mode == MatchMode::Sandbox {
+            let book = init.seats[0].spellbook.clone();
+            let mut original = book.clone();
+            original.spell_names = Default::default();
+            for (s, b) in [(&mut named, book), (&mut plain, original)] {
+                s.add_seat(SeatId(2), seat_start(2, b), None, &mut Vec::new())
+                    .unwrap();
+            }
+            assert!(named.snapshot() == plain.snapshot());
+            assert_eq!(named.state_hash(), plain.state_hash());
+        }
+    }
+}
+
 fn seat_start(team: u8, book: Spellbook) -> SeatStart {
     SeatStart {
         team: TeamId(team),
@@ -3142,7 +3182,7 @@ fn live1_lab1_inv2_determinism_trail() {
 
     let a = run_all();
     let b = run_all();
-    assert_eq!(SIM_VERSION, 33);
+    assert_eq!(SIM_VERSION, 34);
     assert_eq!(a, b, "INV-1: repeat runs must match");
     let line: Vec<String> = a.iter().map(|(k, h)| format!("{k}={h:016x}")).collect();
     eprintln!("INV2_TRAIL: sim_version={SIM_VERSION} {}", line.join(" "));
