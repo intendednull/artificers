@@ -4,6 +4,10 @@
 
 PM-maintained. Newest state at the top of each section.
 
+## Team transfer · 2026-12-21
+
+Start with the [lead handoff](handoff/lead-transition.md) for the local SIM 35 candidate, verification still due and the four worker reports.
+
 ## Spellcraft, SIM 34 and protocol 8 (2026-12-21)
 
 The [current Workshop design](emitter-spellcraft.md) takes precedence over older spell and slot
