@@ -91,6 +91,10 @@ export async function knockOutSelf(p, send, log, budgetMs = 30_000, others = [])
   const t0 = Date.now();
   for (let clicks = 0; ; clicks++) {
     const st = await p.game('state');
+    if (st.respawn?.down > 0) {
+      log(`${p.name}: knocked itself out at tick ${st.tick} after ${clicks} clicks`);
+      return st;
+    }
     const s = await p.snap();
     const banner = s.nodes['hud.banner.turn']?.value ?? '';
     if (banner === 'Knocked out' || st.respawn?.open) {

@@ -326,10 +326,15 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
           );
         }
         const dropNow = p === guest && !dropped && (live ? st.tick >= 600 : st.turn >= 2);
+        if (live && p === guest && dropped && !reconnected && st.reconnects >= 1) {
+          reconnected = true;
+          log(`guest: reconnected at tick ${st.tick} (transport ${st.transport})`);
+        }
         if (live && !dropNow && (p !== guest || !dropped || reconnected)) {
           const rejoin = p === guest && dropped && !rejoinPlacement;
           await picker.step(p, s, st, rejoin ? 'after rejoin' : '');
           if (rejoin) {
+            log(`guest: verifying pick at tick ${st.tick}, down=${st.respawn?.down}, open=${st.respawn?.open}, catchup=${st.catching_up}, sent=${st.respawn?.sent?.count}`);
             const clicked = picker.picks.find(k => k.label === 'after rejoin' && k.page === guest.name);
             rejoinPlacement = verifyRejoinPick(rejoinWindow, st, clicked);
             if (rejoinPlacement)
@@ -339,13 +344,22 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
         // Live Trial: the guest knocks itself out (seconds, not minutes of waiting for the bot)
         // and loses its socket during the 2 s knockout beat, then must rejoin and pick.
         if (dropNow) {
+          if (live && !st.respawn?.down) await knockOutSelf(guest, send, log);
+          // Read the actual clock in the same browser task as the drop.
+          // Several CDP round trips can consume the whole knockout beat.
+          const {n, before} = await p.eval(`(() => {
+            const before = ${live} ? window.__artificers_game.state() : null;
+            if (${liveAway}) window.__blockWs = true;
+            const sockets = window.__sockets.filter(w => w.readyState === 1);
+            sockets.forEach(w => w.close());
+            return {n:sockets.length, before};
+          })()`);
+          if (!n) throw Error('No live socket to close');
           if (live) {
-            if (!st.respawn?.down) await knockOutSelf(guest, send, log);
-            rejoinWindow = respawnWindow(await guest.game('state'));
+            rejoinWindow = respawnWindow(before);
             droppedAt = rejoinWindow.start;
+            log(`guest: original fallback due at tick ${rejoinWindow.end}`);
           }
-          if (liveAway) await p.eval('window.__blockWs = true');
-          const n = await p.eval('(() => { const s = window.__sockets.filter((w) => w.readyState === 1); s.forEach((w) => w.close()); return s.length; })()');
           dropped = true;
           log(`guest: closed ${n} open socket(s) at turn ${st.turn}, tick ${droppedAt ?? st.tick}`);
           if (liveAway) {
@@ -357,7 +371,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
             await p.eval('window.__blockWs = false');
           }
         }
-        if (p === guest && dropped && !reconnected) {
+        if (!live && p === guest && dropped && !reconnected) {
           const t = val(s, 'hud.net.transport') ?? '';
           if (/Reconnecting/.test(t)) {
             log('guest: HUD shows Reconnecting');
