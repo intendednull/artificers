@@ -255,19 +255,27 @@ fn apex_runes_and_meteor_blast_match_artificer_spec() {
     let t = compile(&set).unwrap();
     assert_eq!(
         t.modules.len(),
-        96,
-        "91 stable module addresses and five new choices"
+        98,
+        "the 96 existing addresses followed by Carry and Warp"
     );
     assert_eq!(
         t.modules[91..]
             .iter()
             .map(|m| m.id.as_str())
             .collect::<Vec<_>>(),
-        ["split", "split_ring", "sticky", "when_near", "on_expire"]
+        [
+            "split",
+            "split_ring",
+            "sticky",
+            "when_near",
+            "on_expire",
+            "carry",
+            "warp"
+        ]
     );
     assert_eq!(
         t.modules.iter().filter(|m| sim::workshop_rune(m)).count(),
-        39
+        41
     );
     for (i, m) in t.modules[..20].iter().enumerate() {
         assert!(

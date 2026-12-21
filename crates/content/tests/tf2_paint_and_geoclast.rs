@@ -216,8 +216,8 @@ fn tf2_runes_52_53_and_geoclast_validation() {
     let t = tables();
     assert_eq!(
         t.modules.len(),
-        96,
-        "58 original modules plus 38 workshop rows including archived choices"
+        98,
+        "58 original modules plus 40 workshop rows including archived choices"
     );
     const { assert!(sim::SIM_VERSION >= 15) };
 

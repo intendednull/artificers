@@ -2,9 +2,63 @@
 
 A 60 Hz frame has **16.7 ms** for simulation, rendering and input. The [cellular scan measurements](../perf/2026-12-21-ca-scan.md) identified the busiest part of Flood as the first hundred ticks while loose material falls. On a separate worker, changing how the simulation visits active terrain reduced the full-grid Wasm control from 17.93 / 25.52 ms to 13.97 / 20.92 ms at p50 / p99. That still leaves some ticks above a frame, even before drawing.
 
-The original comparison below ran while the development machine shared a **three-CPU quota** across jobs. Waiting for scheduling counted toward wall time. In particular the 40–60 ms tails are poor estimates of the work a spell adds. The hashes, placements, raw byte sizes and transfer counts remain useful. Compare timings only within a run series.
+The [original comparison](#original-full-simulation-before-and-after-enhancement-changes) ran while the development machine shared a **three-CPU quota** across jobs. Waiting for scheduling counted toward wall time. In particular the 40–60 ms tails are poor estimates of the work a spell adds. The hashes, placements, raw byte sizes and transfer counts remain useful. Compare timings only within a run series.
 
-Live Trial limits cellular work to 24,576 awake cells per tick and carries the cursor forward. In the two-seat check its Wasm median was 2.51–2.56 ms. The worst spell p99 was 3.64 ms. A plain Line control still spiked to 24.19 ms at p99. This measures simulation in Wasmtime. A browser on a phone also has to render, handle input and keep up with the network.
+Live Trial limits cellular work to 24,576 awake cells per tick and carries the cursor forward. In the original two-seat check its Wasm median was 2.51–2.56 ms. The worst spell p99 was 3.64 ms. A plain Line control still spiked to 24.19 ms at p99. This measures simulation in Wasmtime. A browser on a phone also has to render, handle input and keep up with the network.
+
+## Same SIM 33 spells with the faster scan
+
+On 2026-12-21 UTC we compared the Spellcraft branch before (`900572c8`) and after (`665c707c`) integration of the first cellular scan optimization. Both builds include Carry, Warp and enlarged enhancements. Neither includes the subsequent respawn merge. We used rustc 1.97.1 (8bab26f4f 2026-07-14), Cargo's optimized development profile, Wasmtime 45.0.2 and one pinned worker. The host was shared. No Linux CPU quota was in effect and all five observed throttling counters stayed constant throughout this series.
+
+Each measurement below is the median of three 300-tick runs. Times are wall-clock **p50 / p99 ms per tick**. The two builds agreed on final state hashes, prices, emitted volumes and sampled snapshot sizes in all 240 runs. Every one of the 120 five-second Live Trial input replays also reached its uninterrupted hash. The largest snapshot was 2,459,460 B.
+
+**Full grid.** All ten Wasm medians fell below 16.7 ms, with the control falling from 16.68 to 13.53 ms. Every p99 still exceeded 16.7 ms. The Acid cloud p99 was nearly flat, rising 0.09 ms. A fast simulation tick cannot guarantee a rendered frame in budget.
+
+| Cast | Native before | Native after | Wasm before | Wasm after | Peak raw B |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Line control | 8.76 / 13.70 | 7.18 / 10.72 | 16.68 / 25.19 | 13.53 / 19.58 | 2,438,463 |
+| Water jet | 9.43 / 13.33 | 9.37 / 11.27 | 17.51 / 27.66 | 14.75 / 21.11 | 2,438,165 |
+| Water Ball | 8.95 / 13.57 | 6.96 / 11.89 | 16.62 / 24.89 | 13.47 / 19.53 | 2,438,568 |
+| Acid cloud | 8.90 / 13.48 | 7.16 / 10.57 | 22.18 / 25.42 | 13.33 / 25.51 | 2,459,304 |
+| Explosive Ball | 8.95 / 13.53 | 7.05 / 10.67 | 20.55 / 30.74 | 13.65 / 19.19 | 2,438,559 |
+| Stone Brush with Dig | 8.88 / 13.52 | 8.23 / 10.64 | 22.68 / 31.30 | 13.62 / 20.11 | 2,438,491 |
+| Volcano with Duration | 8.78 / 13.87 | 7.03 / 10.71 | 22.29 / 31.19 | 13.20 / 18.94 | 2,438,513 |
+| Gravity Well | 8.98 / 14.45 | 6.96 / 10.99 | 22.24 / 30.41 | 16.13 / 23.48 | 2,438,573 |
+| Water Ball, 100 Size levels | 8.78 / 13.93 | 6.97 / 10.69 | 19.30 / 31.98 | 14.54 / 24.22 | 2,438,628 |
+| Acid cloud, 100 Size levels | 8.99 / 13.53 | 7.01 / 10.64 | 22.02 / 30.26 | 15.88 / 24.37 | 2,459,460 |
+
+**Live Trial.** Wasm medians fell on every row. Some native medians rose, including Brush, the well and Volcano. Acid cloud p99 rose from 4.08 to 4.24 ms on Wasm. These are measurements under changing load, so use the [dedicated scan comparison](../perf/2026-12-21-ca-scan.md) to isolate the CPU cost. The replay columns include decoding and catching up on five seconds of input without rendering or network time. All powers and limits are unchanged between the two builds.
+
+| Cast | Native before | Native after | Wasm before | Wasm after | Wasm replay ms before | Wasm replay ms after | Peak raw B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Line control | 1.75 / 2.28 | 1.89 / 2.49 | 3.50 / 4.35 | 3.16 / 3.79 | 1064.8 | 834.9 | 2,437,945 |
+| Water jet | 1.97 / 2.73 | 1.62 / 2.32 | 3.09 / 4.55 | 2.58 / 4.04 | 927.9 | 816.1 | 2,437,664 |
+| Water Ball | 1.90 / 2.70 | 1.55 / 2.07 | 3.45 / 4.04 | 2.54 / 3.64 | 1000.9 | 822.8 | 2,438,091 |
+| Acid cloud | 1.86 / 2.34 | 1.69 / 2.51 | 2.66 / 4.08 | 2.59 / 4.24 | 916.7 | 793.8 | 2,458,798 |
+| Explosive Ball | 2.02 / 2.80 | 1.80 / 2.51 | 2.87 / 4.18 | 2.64 / 3.88 | 817.5 | 728.6 | 2,438,488 |
+| Stone Brush with Dig | 1.69 / 2.25 | 1.89 / 2.58 | 3.26 / 4.11 | 2.40 / 3.81 | 932.8 | 781.8 | 2,437,585 |
+| Volcano with Duration | 1.68 / 2.36 | 1.91 / 2.44 | 3.73 / 4.49 | 2.59 / 3.52 | 1093.1 | 876.2 | 2,438,250 |
+| Gravity Well | 1.60 / 2.76 | 1.92 / 2.42 | 2.81 / 4.51 | 2.47 / 4.15 | 938.5 | 796.0 | 2,438,056 |
+| Water Ball, 100 Size levels | 1.97 / 2.83 | 1.64 / 2.46 | 3.34 / 3.96 | 2.79 / 3.68 | 938.1 | 881.1 | 2,438,151 |
+| Acid cloud, 100 Size levels | 2.04 / 2.85 | 1.76 / 2.54 | 2.75 / 4.24 | 2.50 / 4.13 | 852.6 | 859.7 | 2,458,893 |
+
+Build `enhancement_flood` for native and `wasm32-wasip1` on each revision as in [Reproduction and host load](#reproduction-and-host-load). Use separate targets and the current script for both modes.
+
+```sh
+scripts/bench-enhancement-flood.sh "$BASE_TARGET" "$NEW_TARGET"
+scripts/bench-enhancement-flood.sh --live "$BASE_TARGET" "$NEW_TARGET"
+```
+
+The columns below follow execution order. Each load reading is the 1 / 5 / 15 minute average immediately before all ten cases. We discarded an incomplete start when the shared load rose above 12 and restarted at the first case.
+
+| Pass | Native before | Native after | Wasm after | Wasm before |
+| --- | ---: | ---: | ---: | ---: |
+| full 1 | 4.45 / 7.02 / 6.25 | 4.36 / 6.77 / 6.19 | 4.40 / 6.58 / 6.14 | 4.15 / 6.23 / 6.04 |
+| full 2 | 4.13 / 5.86 / 5.93 | 4.24 / 5.71 / 5.88 | 4.34 / 5.58 / 5.83 | 4.78 / 5.52 / 5.79 |
+| full 3 | 5.88 / 5.65 / 5.82 | 6.46 / 5.81 / 5.87 | 6.56 / 5.89 / 5.89 | 6.39 / 5.96 / 5.92 |
+| live 1 | 6.94 / 6.24 / 6.02 | 6.88 / 6.27 / 6.03 | 6.97 / 6.31 / 6.05 | 6.90 / 6.33 / 6.06 |
+| live 2 | 6.92 / 6.38 / 6.09 | 6.85 / 6.38 / 6.09 | 6.66 / 6.36 / 6.09 | 6.61 / 6.37 / 6.10 |
+| live 3 | 6.44 / 6.35 / 6.09 | 7.02 / 6.48 / 6.14 | 7.81 / 6.68 / 6.21 | 7.69 / 6.71 / 6.23 |
 
 ## Original full simulation before and after enhancement changes
 
