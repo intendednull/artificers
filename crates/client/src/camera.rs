@@ -29,7 +29,8 @@ use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseSc
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::sprite::Anchor;
-use bevy::window::ExitCondition;
+use bevy::sprite_render::SpriteMeshMaterial;
+use bevy::window::{ExitCondition, PrimaryWindow};
 use bevy::winit::WinitPlugin;
 use sim::TurnPhase;
 
@@ -38,6 +39,7 @@ use crate::fonts::Fonts;
 use crate::game::{Actors, GameSet, cell_to_world, world_to_cell};
 use crate::input::{InputGate, LocalInput};
 use crate::pointer::Pointer;
+use crate::render_order::retarget;
 
 /// Native headless render target size (3× the canonical grid).
 pub const HEADLESS_SIZE: (u32, u32) = (1536, 864);
@@ -241,6 +243,10 @@ pub struct CameraPlugin;
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
         let zoom = app.world().resource::<Config>().zoom;
+        // The blit: a `ColorMaterial` under `?blit=mesh`, else a sprite, which Bevy also draws
+        // through a material.
+        crate::render_order::after_images::<ColorMaterial>(app);
+        crate::render_order::after_images::<SpriteMeshMaterial>(app);
         app.init_resource::<CameraKick>()
             .insert_resource(CameraRig {
                 center: Vec2::ZERO,
@@ -441,7 +447,7 @@ fn spawn_cameras(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn drive_camera(
     time: Res<Time<Real>>,
     cfg: Res<Config>,
@@ -460,10 +466,19 @@ fn drive_camera(
     mut pointer: ResMut<Pointer>,
     mut rig: ResMut<CameraRig>,
     mut kick: ResMut<CameraKick>,
-    screen: Query<&Camera, With<ScreenCamera>>,
+    (window, screen): (
+        Query<&Window, With<PrimaryWindow>>,
+        Query<&Camera, With<ScreenCamera>>,
+    ),
     _main: bevy::ecs::system::NonSendMarker,
 ) {
-    let Some(view) = screen.single().ok().and_then(Camera::logical_viewport_size) else {
+    // The window has its new size already; the camera's is last frame's, which would leave bare
+    // sides for a frame after a resize or a rotation. Headless has no window.
+    let view = match window.single() {
+        Ok(w) => Some(w.size()).filter(|s| s.x > 0.0 && s.y > 0.0),
+        Err(_) => screen.single().ok().and_then(Camera::logical_viewport_size),
+    };
+    let Some(view) = view else {
         return;
     };
     rig.view = view;
@@ -671,7 +686,7 @@ fn place_world(
     mut rig: ResMut<CameraRig>,
     mut images: ResMut<Assets<Image>>,
     mut color_mats: ResMut<Assets<ColorMaterial>>,
-    mut world_cam: Query<(&mut Transform, &mut RenderTarget), With<WorldCamera>>,
+    mut world_cam: Query<(&mut Transform, &mut RenderTarget, &mut Projection), With<WorldCamera>>,
     mut blit_sprites: Query<
         (&mut Transform, &mut Sprite, Option<&WorldBlitHalf>),
         (
@@ -698,7 +713,7 @@ fn place_world(
         ),
     >,
 ) {
-    let Ok((mut cam_tf, mut target)) = world_cam.single_mut() else {
+    let Ok((mut cam_tf, mut target, mut projection)) = world_cam.single_mut() else {
         return;
     };
     let ppc = rig.ppc.max(0.01);
@@ -708,7 +723,7 @@ fn place_world(
     if size != rig.target_size {
         rig.target_size = size;
         let rt = world_target(&mut images, size, cfg.int_scale);
-        *target = RenderTarget::Image(rt.clone().into());
+        retarget(&mut target, &mut projection, rt.clone());
         new_rt = Some(rt);
     } else if let RenderTarget::Image(rt) = &*target
         && let Some(mut img) = images.get_mut(&rt.handle)

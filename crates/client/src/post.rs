@@ -39,6 +39,7 @@ use crate::camera::{WorldBlit, WorldBlitHalf, WorldCamera, half_rect};
 use crate::config::{Config, ShowStage};
 use crate::game::{Actors, GameSet};
 use crate::palette::hex_linear;
+use crate::render_order::{after_images, retarget};
 use crate::scene::{GameData, WorldSource};
 use crate::world_render::{CellFeed, CellTexture};
 
@@ -338,6 +339,9 @@ impl Plugin for PostPlugin {
         if cfg.fx_override && !cfg.fx.post() {
             return;
         }
+        after_images::<EmitMaterial>(app);
+        after_images::<BlurMaterial>(app);
+        after_images::<PostMaterial>(app);
         app.add_plugins((
             Material2dPlugin::<EmitMaterial>::default(),
             Material2dPlugin::<BlurMaterial>::default(),
@@ -644,7 +648,10 @@ fn update(
     world_cam: Query<(&Transform, &RenderTarget), With<WorldCamera>>,
     mut blit_sprites: Query<(&mut Sprite, Option<&WorldBlitHalf>), With<WorldBlit>>,
     blit_meshes: Query<&MeshMaterial2d<ColorMaterial>, With<WorldBlit>>,
-    mut pass_cams: Query<(&PassCamera, &mut RenderTarget, &mut Camera), Without<WorldCamera>>,
+    mut pass_cams: Query<
+        (&PassCamera, &mut RenderTarget, &mut Projection, &mut Camera),
+        Without<WorldCamera>,
+    >,
 ) {
     let (source, lab, feed) = stage;
     // Look out from the dry gallery. The ordinary weather preference
@@ -676,9 +683,9 @@ fn update(
             post.out_size = size;
             post.out_int_scale = cfg.int_scale;
             post.out = cell_target(&mut images, size, cfg.int_scale);
-            for (pc, mut target, _) in &mut pass_cams {
+            for (pc, mut target, mut projection, _) in &mut pass_cams {
                 if pc.0 == COMPOSITE_LAYER {
-                    *target = RenderTarget::Image(post.out.clone().into());
+                    retarget(&mut target, &mut projection, post.out.clone());
                 }
             }
         } else if post.out_int_scale != cfg.int_scale {
@@ -693,7 +700,7 @@ fn update(
         }
     }
     // Toggle offscreen light & composite cameras at runtime (skipping composite saves ~0.3 ms/frame).
-    for (pc, _, mut cam) in &mut pass_cams {
+    for (pc, _, _, mut cam) in &mut pass_cams {
         let want = match pc.0 {
             EMIT_LAYER | BLUR_H_LAYER | BLUR_V_LAYER => cfg.fx.light,
             COMPOSITE_LAYER => post_active,
@@ -753,7 +760,7 @@ fn update(
             for f in &mut fresh {
                 *f = Some(light_target(&mut images, lsize));
             }
-            for (pc, mut target, _) in &mut pass_cams {
+            for (pc, mut target, mut projection, _) in &mut pass_cams {
                 let i = match pc.0 {
                     EMIT_LAYER => 0,
                     BLUR_H_LAYER => 1,
@@ -761,7 +768,7 @@ fn update(
                     _ => continue,
                 };
                 if let Some(h) = &fresh[i] {
-                    *target = RenderTarget::Image(h.clone().into());
+                    retarget(&mut target, &mut projection, h.clone());
                 }
             }
             if let Some(mut m) = blurs.get_mut(&post.blur_h)

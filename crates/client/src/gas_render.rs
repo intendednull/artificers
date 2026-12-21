@@ -104,6 +104,7 @@ pub struct GasRenderPlugin;
 impl Plugin for GasRenderPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "gas.wesl");
+        crate::render_order::after_images::<GasMaterial>(app);
         app.add_plugins(Material2dPlugin::<GasMaterial>::default())
             .init_resource::<GasFeed>()
             .add_systems(Update, sync_gas_overlay.after(crate::game::GameSet::Tick));

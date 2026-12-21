@@ -202,6 +202,7 @@ pub struct WorldRenderPlugin;
 impl Plugin for WorldRenderPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "world.wesl");
+        crate::render_order::after_images::<CellMaterial>(app);
         app.add_plugins(Material2dPlugin::<CellMaterial>::default());
         let probe = app.world().resource::<Probe>().clone();
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {

@@ -6,11 +6,37 @@
 import assert from 'node:assert/strict';
 import {mkdir, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
+import {checkFrames} from './blank-frames.mjs';
 import {cellToScreen} from './live-pick.mjs';
+import {checkPassCasts} from './walk-input.mjs';
 
 const MAP = 'Sunken Orchard';
 
-export async function walkLivePick({ui, send, evaluate, runStep, click, tap, mobile, W, H, shotDir, log}) {
+export async function walkLivePick({ui, send, evaluate, runStep, click, tap, touchDispatch, synced, mobile, W, H, shotDir, log}) {
+  // Two fingers `scale` times as far apart, a few pixels a frame.
+  const pinch = async (scale) => {
+    const at = (d) => [-1, 1].map((k, i) => ({x: W / 2 + k * d, y: H / 2, id: 900 + i}));
+    await touchDispatch('touchStart', at(60));
+    for (let i = 1; i <= 6; i++) { await touchDispatch('touchMove', at(60 * scale ** (i / 6))); await synced(); }
+    await touchDispatch('touchEnd', []);
+    await synced();
+  };
+  // Zoom, resize and rotate, then judge every frame the match rendered.
+  const endWalk = async (r) => {
+    for (const s of mobile ? [1.6, 1.6, 0.4] : []) await pinch(s);
+    for (const [width, height] of [[H, W], [W, H], [Math.round(W * 0.7), Math.round(H * 0.8)], [W, H]]) {
+      await send('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 1, mobile});
+      await until((st) => st.respawn.view.size[0] === width && st.respawn.view.size[1] === height, `the ${width}x${height} view`, 3_000);
+      await ui('cmd', {advance: 100});
+      await synced();
+    }
+    await checkFrames(evaluate, log, async (json) => {
+      if (!shotDir) return;
+      await mkdir(shotDir, {recursive: true});
+      await writeFile(join(shotDir, `live-pick-frames-${W}x${H}.json`), json);
+    });
+    return r;
+  };
   const game = () => evaluate('window.__artificers_game.state()');
   const shot = async (name) => {
     if (!shotDir) return;
@@ -55,13 +81,15 @@ export async function walkLivePick({ui, send, evaluate, runStep, click, tap, mob
   assert.deepEqual([mw, mh], [1024, 576], `${MAP} is a Large map`);
   // Zoom in first (mouse wheel), so the arena no longer fits: only the pick view brings the
   // far side on screen. A phone at 800×360 cannot fit a Large map at one pixel per cell even
-  // unzoomed.
+  // unzoomed, unless it scales by fractions.
   const fits = (v) => mw * v.ppc <= v.size[0] + 1 && mh * v.ppc <= v.size[1] + 1;
   if (!mobile) {
     for (let i = 0; i < 5; i++) {
       await send('Input.dispatchMouseEvent', {type: 'mouseWheel', x: W / 2, y: H / 2, deltaX: 0, deltaY: -100});
       await ui('cmd', {advance: 50});
     }
+  } else if (fits(start.respawn.view)) {
+    await pinch(2); // fractional scaling (`--query 'fx=1&intscale=0'`) fits it on a phone too
   }
   const zoomed = (await game()).respawn.view;
   assert(zoomed && !fits(zoomed), `the arena does not fit before the knockout: ${JSON.stringify(zoomed)}`);
@@ -134,7 +162,7 @@ export async function walkLivePick({ui, send, evaluate, runStep, click, tap, mob
     log(`tap under the usual dock at (${under.x.toFixed(0)}, ${under.y.toFixed(0)}) sent cell ${JSON.stringify(after.respawn.sent.cell)}; window still open: ${after.respawn.open}`);
     if (!after.respawn.open) {
       log('that spot was valid, so the player dropped in there; the far-side tap is covered on desktop');
-      return {tick: after.tick, at: after.respawn.me, picked: after.respawn.sent.cell};
+      return endWalk({tick: after.tick, at: after.respawn.me, picked: after.respawn.sent.cell});
     }
     // The player cards and the Feedback pill let taps through while the player is down.
     for (const id of ['hud.artificer.0.hp', 'btn.feedback.open']) {
@@ -149,11 +177,11 @@ export async function walkLivePick({ui, send, evaluate, runStep, click, tap, mob
       log(`tap on ${id} at (${pt.x.toFixed(0)}, ${pt.y.toFixed(0)}) sent cell ${JSON.stringify(st.respawn.sent.cell)}; window still open: ${st.respawn.open}`);
       if (!st.respawn.open) {
         log('that spot was valid, so the player dropped in there; the far-side tap is covered on desktop');
-        return {tick: st.tick, at: st.respawn.me, picked: st.respawn.sent.cell};
+        return endWalk({tick: st.tick, at: st.respawn.me, picked: st.respawn.sent.cell});
       }
     }
   }
-  const castsBefore = (await game()).cast_seq ?? 0; // after the self-knockout casts
+  const beforePick = await game(); // after the self-knockout casts
   // A phone tap holds the finger down for a frame, as a real tap does.
   await (mobile ? tap(scr) : click(scr));
   const placed = await until((st) => st.respawn.alive, 'the drop-in', 1_000).catch(async (e) => {
@@ -169,7 +197,8 @@ export async function walkLivePick({ui, send, evaluate, runStep, click, tap, mob
     `placed at the far-side pick: ${JSON.stringify(at)} vs (${tx}, ${ty})`);
   assert(Math.abs(at[0] - outAt[0]) >= mw / 3, 'the pick is on the far side from the knockout');
   assert.equal(placed.b, 'Shielded', 'the selection click cast nothing: the spawn shield is up');
-  assert.equal((await game()).cast_seq ?? 0, castsBefore, 'no cast on the selection click');
+  // The player is Artificer 0; the bots cast as they please.
+  checkPassCasts({...beforePick, active_wizard: 0}, await game());
 
   // The camera returns to the Artificer at the player's own zoom.
   await ui('cmd', {advance: 500});
@@ -178,5 +207,5 @@ export async function walkLivePick({ui, send, evaluate, runStep, click, tap, mob
   const wx = at[0] - mw / 2;
   assert(Math.abs(after.center[0] - wx) < size[0] / after.ppc / 2, 'the Artificer is back in view');
   await shot('live-pick-dropped');
-  return {tick: placed.st.tick, at, picked: [tx, ty]};
+  return endWalk({tick: placed.st.tick, at, picked: [tx, ty]});
 }
