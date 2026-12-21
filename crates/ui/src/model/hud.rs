@@ -486,6 +486,13 @@ impl UiModel {
             .is_some_and(|l| l.down_ticks.is_some() || l.lives == 0)
     }
 
+    /// In a Live Trial on a touch layout: the local Artificer is down or out, so the arena under
+    /// the player cards and the Feedback pill takes taps for the respawn pick
+    /// (`lives-spec.md` §6).
+    pub fn touch_pick_through(&self) -> bool {
+        self.layout == crate::LayoutMode::CompactTouch && self.live_sidelined()
+    }
+
     /// A Live Trial cooldown in whole seconds, rounded up (`ready` at 0).
     fn cooldown_label(&self, cd: u8) -> String {
         if self.hud.facts.live.is_some() {
@@ -948,65 +955,72 @@ impl UiModel {
             );
         }
         v.put(ids::BTN_HUD_PAUSE, UiNode::new(Role::Button, "Pause"));
-        v.put(ids::HUD_DOCK_SPELLS, UiNode::new(Role::Panel, "Spells"));
+        // On a phone, a Live Trial player who is down or out can neither move nor cast, and the
+        // dock, move pad and aim row would cover arena it may want to tap to drop in on
+        // (`lives-spec.md` §6). The banner, cards and Pause stay.
         let act = self.can_act();
-        let hover = self.active_hover();
-        let book = self.hud_book_ref();
-        for w in 0..sim::SLOTS as u8 {
-            let cd = if h.no_cooldowns {
-                0
-            } else {
-                f.spell_cooldowns[usize::from(w)]
-            };
-            let Some((spell, _)) = book.slot(w) else {
-                continue;
-            };
-            let hint = KeyAction::for_spell_slot(w)
-                .map(|a| self.keybinds.hint(a))
-                .unwrap_or_else(|| (w + 1).to_string());
-            let name = self
-                .spell_name(book, w)
-                .unwrap_or_else(|| format!("Spell {}", w + 1));
-            // Keep HUD Ultimate labels free of raw `★` (which triggers glyph fallback in
-            // PixelifySans); the view renders a dedicated pixel star icon + gold trim instead.
-            let label = format!("[{hint}] {name}");
-            let recovering = f.live.is_some_and(|l| l.recovery_ticks > 0) && !h.no_cooldowns;
-            let mut spell_node = UiNode::new(Role::Button, label)
-                .on(act && cd == 0 && !recovering)
-                .sel(h.selected_spell == w)
-                .val(if cd > 0 {
-                    self.cooldown_label(cd)
+        let touch_sidelined =
+            self.layout == crate::LayoutMode::CompactTouch && self.live_sidelined();
+        if !touch_sidelined {
+            v.put(ids::HUD_DOCK_SPELLS, UiNode::new(Role::Panel, "Spells"));
+            let hover = self.active_hover();
+            let book = self.hud_book_ref();
+            for w in 0..sim::SLOTS as u8 {
+                let cd = if h.no_cooldowns {
+                    0
                 } else {
-                    "ready".to_owned()
-                });
-            spell_node.tooltip = Some(self.spell_tooltip(spell, &name, cd));
-            v.fam(ids::BTN_HUD_SPELL, usize::from(w), spell_node);
+                    f.spell_cooldowns[usize::from(w)]
+                };
+                let Some((spell, _)) = book.slot(w) else {
+                    continue;
+                };
+                let hint = KeyAction::for_spell_slot(w)
+                    .map(|a| self.keybinds.hint(a))
+                    .unwrap_or_else(|| (w + 1).to_string());
+                let name = self
+                    .spell_name(book, w)
+                    .unwrap_or_else(|| format!("Spell {}", w + 1));
+                // Keep HUD Ultimate labels free of raw `★` (which triggers glyph fallback in
+                // PixelifySans); the view renders a dedicated pixel star icon + gold trim instead.
+                let label = format!("[{hint}] {name}");
+                let recovering = f.live.is_some_and(|l| l.recovery_ticks > 0) && !h.no_cooldowns;
+                let mut spell_node = UiNode::new(Role::Button, label)
+                    .on(act && cd == 0 && !recovering)
+                    .sel(h.selected_spell == w)
+                    .val(if cd > 0 {
+                        self.cooldown_label(cd)
+                    } else {
+                        "ready".to_owned()
+                    });
+                spell_node.tooltip = Some(self.spell_tooltip(spell, &name, cd));
+                v.fam(ids::BTN_HUD_SPELL, usize::from(w), spell_node);
+            }
+            let swift_cd = if h.no_cooldowns { 0 } else { f.swift_cooldown };
+            let swift_used = f.swift_used && !h.sandbox;
+            let swift_hint = self.keybinds.hint(KeyAction::Swift);
+            let mut swift_node = UiNode::new(
+                Role::Button,
+                format!(
+                    "[{swift_hint}] {}",
+                    self.swift_name().unwrap_or_else(|| "Swift".into())
+                ),
+            )
+            .on(act && !swift_used && swift_cd == 0)
+            .val(if swift_used {
+                "USED".to_owned()
+            } else if swift_cd > 0 {
+                self.cooldown_label(swift_cd)
+            } else {
+                "ready".to_owned()
+            });
+            swift_node.tooltip = Some(self.swift_tooltip(swift_cd, swift_used));
+            v.put(ids::BTN_HUD_UTILITY, swift_node);
+            v.put(
+                ids::HUD_BAR_HOVER,
+                UiNode::new(Role::Meter, "Hover").val(format!("{hover}/100")),
+            );
         }
-        let swift_cd = if h.no_cooldowns { 0 } else { f.swift_cooldown };
-        let swift_used = f.swift_used && !h.sandbox;
-        let swift_hint = self.keybinds.hint(KeyAction::Swift);
-        let mut swift_node = UiNode::new(
-            Role::Button,
-            format!(
-                "[{swift_hint}] {}",
-                self.swift_name().unwrap_or_else(|| "Swift".into())
-            ),
-        )
-        .on(act && !swift_used && swift_cd == 0)
-        .val(if swift_used {
-            "USED".to_owned()
-        } else if swift_cd > 0 {
-            self.cooldown_label(swift_cd)
-        } else {
-            "ready".to_owned()
-        });
-        swift_node.tooltip = Some(self.swift_tooltip(swift_cd, swift_used));
-        v.put(ids::BTN_HUD_UTILITY, swift_node);
-        v.put(
-            ids::HUD_BAR_HOVER,
-            UiNode::new(Role::Meter, "Hover").val(format!("{hover}/100")),
-        );
-        if self.layout == crate::LayoutMode::CompactTouch {
+        if self.layout == crate::LayoutMode::CompactTouch && !touch_sidelined {
             if self.touch_controls == crate::TouchControlMode::Buttons {
                 let can_move = self.can_move();
                 for (id, label, bit) in [
@@ -1042,7 +1056,7 @@ impl UiModel {
             }
         }
         match phase {
-            Some(TurnPhase::Action | TurnPhase::Sandbox) => {
+            Some(TurnPhase::Action | TurnPhase::Sandbox) if !touch_sidelined => {
                 v.put(ids::HUD_WORLD_AIM_ARC, UiNode::new(Role::Hud, "Aim Arc"));
                 let aim = f.aim.unwrap_or(crate::HudAim { angle: 0, power: 0 });
                 v.put(
@@ -1787,6 +1801,64 @@ mod tests {
                 s.nodes[&ids::HUD_SELECTED_SPELL.id()].value.as_deref(),
                 Some(expected_slot),
                 "key {key}"
+            );
+        }
+    }
+
+    /// `lives-spec.md` §6: while a Live Trial player is down, a phone hides the dock, the move pad
+    /// and the aim row so the whole arena is tappable for the respawn pick; the banner, cards
+    /// and Pause stay. Desktop keeps its dock.
+    #[test]
+    fn a_phone_clears_the_dock_and_pads_while_the_player_is_down() {
+        let dock = [
+            ids::HUD_DOCK_SPELLS.id(),
+            ids::BTN_HUD_UTILITY.id(),
+            ids::HUD_BAR_HOVER.id(),
+            ids::HUD_AIM_POWER.id(),
+        ];
+        for controls in [
+            crate::TouchControlMode::Joystick,
+            crate::TouchControlMode::Buttons,
+        ] {
+            let mut m = local_action_model();
+            m.touch_controls = controls;
+            m.hud.facts.live = Some(crate::HudLive {
+                lives: 4,
+                ..Default::default()
+            });
+            let s = m.view();
+            assert!(dock.iter().all(|id| s.nodes.contains_key(id)), "standing");
+            assert!(!m.touch_pick_through(), "cards take taps while standing");
+            assert!(
+                s.nodes
+                    .keys()
+                    .any(|k| k.as_str().starts_with("btn.hud.spell."))
+            );
+
+            for down in [sim::RESPAWN_PICK_TICKS + 60, 300] {
+                m.hud.facts.live.as_mut().unwrap().down_ticks = Some(down);
+                let s = m.view();
+                for id in &dock {
+                    assert!(!s.nodes.contains_key(id), "{id:?} while down");
+                }
+                assert!(
+                    !s.nodes
+                        .keys()
+                        .any(|k| k.as_str().starts_with("btn.hud.spell."))
+                );
+                assert!(!s.nodes.contains_key(&ids::HOLD_HUD_TOUCH_LEFT.id()));
+                assert!(s.nodes[&ids::BTN_HUD_PAUSE.id()].enabled, "Pause stays");
+                assert!(
+                    s.nodes.contains_key(&ids::HUD_BANNER_TURN.id()),
+                    "banner stays"
+                );
+            }
+
+            m.set_layout(crate::LayoutMode::Desktop);
+            let s = m.view();
+            assert!(
+                s.nodes.contains_key(&ids::HUD_DOCK_SPELLS.id()),
+                "desktop keeps its dock"
             );
         }
     }

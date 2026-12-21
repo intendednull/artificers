@@ -66,6 +66,12 @@ export async function walkLivePick({ui, send, evaluate, runStep, click, tap, mob
   const zoomed = (await game()).respawn.view;
   assert(zoomed && !fits(zoomed), `the arena does not fit before the knockout: ${JSON.stringify(zoomed)}`);
   log(`before the knockout: ${zoomed.ppc.toFixed(2)} px per cell`);
+  // The dock's area: the union of the spell keys' rects while standing.
+  const keys = Object.entries((await ui('snapshot')).nodes)
+    .filter(([id, n]) => id.startsWith('btn.hud.spell.') && n.bounds?.w > 0).map(([, n]) => n.bounds);
+  assert(keys.length > 0, 'the spell dock is on screen while standing');
+  const x0 = Math.min(...keys.map((b) => b.x)), y0 = Math.min(...keys.map((b) => b.y));
+  const dockRect = {x: x0, y: y0, w: Math.max(...keys.map((b) => b.x + b.w)) - x0, h: Math.max(...keys.map((b) => b.y + b.h)) - y0};
 
   // Knock the player out fast: the Ultimate, clicked at its own feet (a headless probe puts it
   // down in about 5 s), rather than waiting minutes for a bot.
@@ -101,12 +107,9 @@ export async function walkLivePick({ui, send, evaluate, runStep, click, tap, mob
   const cover = (pt) => Object.entries(snap.nodes).find(([id, n]) => id !== 'canvas.hud.world' && !id.startsWith('screen.') && n.bounds &&
     n.bounds.w > 0 && n.bounds.w < size[0] && n.bounds.h < size[1] && pt.x >= n.bounds.x - 8 &&
     pt.x <= n.bounds.x + n.bounds.w + 8 && pt.y >= n.bounds.y - 8 && pt.y <= n.bounds.y + n.bounds.h + 8)?.[0];
-  for (const c of open.st.respawn.spots) {
-    const pt = cellToScreen(open.st.respawn.view, [mw, mh], c);
-    log(`spot ${JSON.stringify(c)} at (${pt.x.toFixed(0)}, ${pt.y.toFixed(0)}): ${cover(pt) ?? 'open'}`);
-  }
   const spots = open.st.respawn.spots.filter((c) => !cover(cellToScreen(open.st.respawn.view, [mw, mh], c)));
   assert(spots.length > 0, `the sim offers candidate spots on open arena (${open.st.respawn.spots.length} in all)`);
+  log(`${spots.length} of ${open.st.respawn.spots.length} candidate spots show on open arena`);
   const [tx, ty] = spots.reduce((a, b) => (Math.abs(b[0] - outAt[0]) > Math.abs(a[0] - outAt[0]) ? b : a));
   const scr = cellToScreen(open.st.respawn.view, [mw, mh], [tx, ty]);
   log(`picking cell (${tx}, ${ty}) at screen (${scr.x.toFixed(0)}, ${scr.y.toFixed(0)})`);
@@ -115,6 +118,41 @@ export async function walkLivePick({ui, send, evaluate, runStep, click, tap, mob
     await ui('cmd', {advance: 50});
   }
   await shot('live-pick-window');
+  if (mobile) {
+    // The phone clears the dock while the player is down: its area is open arena now, and a tap
+    // there reaches the picker (the sim then takes or refuses the spot on its own merits).
+    const under = {x: dockRect.x + dockRect.w / 2, y: dockRect.y + dockRect.h / 2};
+    const now = await ui('snapshot');
+    const coveredBy = cover(under);
+    const keysLeft = Object.keys(now.nodes).filter((id) => id.startsWith('btn.hud.spell.'));
+    assert(keysLeft.length === 0 && !coveredBy, `the dock area is clear while down (${coveredBy ?? keysLeft})`);
+    const before = (await game()).respawn.sent.count;
+    await tap(under);
+    const after = await game();
+    assert(after.respawn.sent.count === before + 1 && after.respawn.sent.cell,
+      `a tap under the usual dock reaches the picker: ${JSON.stringify(after.respawn.sent)}`);
+    log(`tap under the usual dock at (${under.x.toFixed(0)}, ${under.y.toFixed(0)}) sent cell ${JSON.stringify(after.respawn.sent.cell)}; window still open: ${after.respawn.open}`);
+    if (!after.respawn.open) {
+      log('that spot was valid, so the player dropped in there; the far-side tap is covered on desktop');
+      return {tick: after.tick, at: after.respawn.me, picked: after.respawn.sent.cell};
+    }
+    // The player cards and the Feedback pill let taps through while the player is down.
+    for (const id of ['hud.artificer.0.hp', 'btn.feedback.open']) {
+      const b = (await ui('snapshot')).nodes[id]?.bounds;
+      if (!b) continue;
+      const pt = {x: b.x + b.w / 2, y: b.y + b.h / 2};
+      const was = (await game()).respawn.sent.count;
+      await tap(pt);
+      const st = await game();
+      assert(st.respawn.sent.count === was + 1, `a tap on ${id} reaches the picker: ${JSON.stringify(st.respawn.sent)}`);
+      assert((await ui('snapshot')).open_modals.length === 0, `a tap on ${id} opens nothing`);
+      log(`tap on ${id} at (${pt.x.toFixed(0)}, ${pt.y.toFixed(0)}) sent cell ${JSON.stringify(st.respawn.sent.cell)}; window still open: ${st.respawn.open}`);
+      if (!st.respawn.open) {
+        log('that spot was valid, so the player dropped in there; the far-side tap is covered on desktop');
+        return {tick: st.tick, at: st.respawn.me, picked: st.respawn.sent.cell};
+      }
+    }
+  }
   const castsBefore = (await game()).cast_seq ?? 0; // after the self-knockout casts
   // A phone tap holds the finger down for a frame, as a real tap does.
   await (mobile ? tap(scr) : click(scr));

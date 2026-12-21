@@ -782,10 +782,19 @@ pub fn pointer_and_keys(
                     );
                     continue;
                 }
+                // While a Live Trial player is down on a phone, the player cards and the Feedback
+                // pill let taps through to the arena: they cover spots it may want to drop in on.
+                let pick_through = in_match && c.shell.model.touch_pick_through();
+                let arena_hit = |id: &QaId| {
+                    id.as_str() == "canvas.hud.world"
+                        || (pick_through
+                            && (id.as_str().starts_with("hud.artificer.")
+                                || *id == ui::ids::BTN_FEEDBACK_OPEN.id()))
+                };
                 if !modal
                     && ((lab && hit_under.is_none())
                         || (in_match
-                            && matches!(&hit_under, Some((_, Hit::Node(id))) if id.as_str()=="canvas.hud.world")))
+                            && matches!(&hit_under, Some((_, Hit::Node(id))) if arena_hit(id))))
                 {
                     // Floating left-thumb virtual joystick captures touches landing in the left
                     // thumb zone without interfering with right-side slingshot or pinch-zoom.

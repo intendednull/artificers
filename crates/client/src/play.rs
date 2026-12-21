@@ -5175,6 +5175,12 @@ mod tests {
 
     /// Two relay peers in a started Live Trial, the host driving an Easy and a Tactical bot.
     fn live_trial_room(code: &str) -> (RoomHost<Loopback>, Net, Net) {
+        live_trial_room_with_hp(code, None)
+    }
+
+    /// [`live_trial_room`] with every Artificer starting at `hp` (a lobby config field), so a
+    /// test can make a knockout certain without depending on a map or a spell.
+    fn live_trial_room_with_hp(code: &str, hp: Option<u16>) -> (RoomHost<Loopback>, Net, Net) {
         let mut room_host = RoomHost::new(
             RoomConfig::new(RoomCode(code.into()), RoomKind::Relay),
             entropy(),
@@ -5186,6 +5192,9 @@ mod tests {
         host.session.set_level(blob).unwrap();
         let mut cfg = host.session.lobby().unwrap().config.clone();
         cfg.mode = MatchMode::Live;
+        if let Some(hp) = hp {
+            cfg.hp = hp;
+        }
         host.session.lobby_op(LobbyOp::SetConfig(cfg)).unwrap();
         host.session
             .lobby_op(LobbyOp::AddBot(BotKind::Easy))
@@ -5340,15 +5349,25 @@ mod tests {
     /// it there long before the fallback would, and both peers agree on every live hash.
     #[test]
     fn live_trial_human_pick_drops_in_over_the_relay() {
-        let (mut room_host, mut host, mut guest) = live_trial_room("LIVEPICK");
+        // One HP each: the first damage of any kind is a knockout, on any map.
+        let (mut room_host, mut host, mut guest) = live_trial_room_with_hp("LIVEPICK", Some(1));
         let mut now = wall_ms();
         let (mut a, mut b) = (HumanFrame::default(), HumanFrame::default());
         // (peer: 0 host / 1 guest, artificer, picked feet, frames since the pick)
         let mut picked: Option<(usize, sim::ArtificerId, (u16, u16), u32)> = None;
         let mut placed = None;
-        for _ in 0..(150 * 60) {
+        // The host's human also casts at its own feet, so a knockout never waits on the bots.
+        a.aim = 49_152;
+        for frame in 0..(60 * 60) {
             now += 16;
             room_host.pump(now);
+            if picked.is_none()
+                && frame % 6 == 0
+                && host.local_pick().is_none()
+                && let Some(m) = host.m.as_mut()
+            {
+                m.pending = Some(Act::Cast { slot: 6, power: 20 });
+            }
             host.step(16, &mut a);
             guest.step(16, &mut b);
             if picked.is_none() {
@@ -5393,7 +5412,26 @@ mod tests {
                 break;
             }
         }
-        let (_, _, feet, _) = picked.expect("a human was knocked out and could pick");
+        let diag = |net: &Net| {
+            net.sim().map(|s| {
+                (
+                    s.tick_count(),
+                    s.artificers()
+                        .iter()
+                        .map(|w| (w.seat, s.live_life(w.id)))
+                        .collect::<Vec<_>>(),
+                )
+            })
+        };
+        let (_, _, feet, _) = picked.unwrap_or_else(|| {
+            panic!(
+                "a human was knocked out and could pick: finished {}, host {:?}, guest {:?}, guest catching up {}",
+                host.finished(),
+                diag(&host),
+                diag(&guest),
+                guest.catching_up()
+            )
+        });
         let (fallback, at, frames) = placed.expect("the picked Artificer was placed");
         assert!(!fallback, "placed by the pick, not the fallback");
         assert!(

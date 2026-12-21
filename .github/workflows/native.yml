@@ -306,7 +306,10 @@ jobs:
         run: |
           set -euo pipefail
           tag="${GITHUB_REF_NAME}"
+          # This job has no checkout, so name the repository (v0.32.0's publish failed without it).
           gh release create "$tag" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
             --draft \
             --title "Artificers ${tag} (early access)" \
             --generate-notes \

@@ -185,15 +185,20 @@ Verification on the branch rebased onto e55c25fc, rustc 1.97.1:
   - Real suites H (desktop) and I (phone): no pick during the knockout beat, the 8 s window on the banner, the
     fallback with the shield.
   - `ui-walk --e2e --live` (two pages, two local relays and the dev proxy): the guest knocks itself out, its socket
-    is closed during the knockout beat, it reconnects in 1.1 s and picks in the same window (38 ticks after its
-    click). Six picks by click over the match, each landing 28–40 ticks after the click, none by fallback; same
+    is closed during the knockout beat (tick 1010), it reconnects in 1.1 s, and its next pick (clicked at tick 1100)
+    drops it 38 ticks later. **Unverified:** the walk did not yet check that this pick belongs to the same
+    knockout and life as the disconnect (a long-outage variant counted a later knockout's pick); the tightened
+    walk will assert the respawn event's knockout, life count, window and non-fallback placement. Six picks by click over the match, each landing 28–40 ticks after the click, none by fallback; same
     outcome and final live hash at tick 6960 (58 checkpoints); 0 console errors; no relay process outlives the walk.
   - `ui-walk --p2p --live`, run twice: host and guest each knock themselves out and pick; six picks a run, 44–62
     ticks after the click, none by fallback; identical outcome and live hashes (56 and 48 checkpoints); HostLeft
     and clipboard parts pass; 0 console errors.
 
 Known gaps (backlog):
-- On a phone, a spot under a HUD card or button cannot be tapped while picking; the spec's CompactTouch picker hides
-  the dock and move pad.
+- Fixed after v0.32.0 (with SIM 33): on a phone a spot under the dock, a card or the Feedback pill could not be
+  tapped while picking. Now, while the player is down on touch, the dock, move pad, aim row and joystick ring are
+  hidden, and the cards (at 35 % opacity) and the Feedback pill let taps through to the picker; the banner and
+  Pause stay. `ui-walk --live-pick --mobile` taps the dock area, a card and Feedback and checks each reaches the
+  picker.
 - The post-match cast log stamps every Live cast 0:00, because it groups by turn.
 - Phone tick cost on a real device is unmeasured.

@@ -1077,8 +1077,17 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                 };
                 e.insert((t.metal.plate(finish), BorderColor::all(Color::NONE)));
             } else if r.panel {
+                // A phone player choosing a respawn sees the arena through the player cards,
+                // which let taps through (`ui_view/input.rs`).
+                let see_through = compact
+                    && is_match
+                    && r.name == "wizards"
+                    && ctx
+                        .hud
+                        .live
+                        .is_some_and(|l| l.down_ticks.is_some() || l.lives == 0);
                 e.insert((
-                    BackgroundColor(t.slate_bg.with_alpha(0.92)),
+                    BackgroundColor(t.slate_bg.with_alpha(if see_through { 0.35 } else { 0.92 })),
                     BorderColor::all(t.ink_border),
                 ));
             }

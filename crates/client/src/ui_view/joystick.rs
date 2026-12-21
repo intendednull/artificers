@@ -392,7 +392,10 @@ pub fn update(
             && m.modals().is_empty()
             && ((lab && pointer.joystick.is_some())
                 || (m.touch_controls() == TouchControlMode::Joystick
-                    && matches!(m.screen(), ui::model::Screen::Match { .. })));
+                    && matches!(m.screen(), ui::model::Screen::Match { .. })
+                    // A Live Trial player who is down has nothing to move; the arena under
+                    // the ring takes respawn-pick taps.
+                    && !m.touch_pick_through()));
         (show, lab || m.can_move(), c.safe_area, m.hud_seat())
     });
 
