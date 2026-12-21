@@ -573,6 +573,9 @@ impl Context<'_> {
             ("ball", "trail") if !self.has(owner, "element") => {
                 "Leave fire behind the Ball. Add Element to change the trail material."
             }
+            ("line", "trail") => {
+                "Lay fire along the whole Line. Add Element instead to choose the material."
+            }
             ("liquid", "trail")
                 if matches!(self.material(owner, "element"), Some("Snow" | "Ice")) =>
             {

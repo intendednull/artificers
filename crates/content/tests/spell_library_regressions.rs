@@ -385,3 +385,12 @@ fn force_still_works_on_a_jet_that_pushes() {
     let plain = cast(&row, "liquid:Water explosive").moved;
     assert_eq!((blast, plain), (76, 32));
 }
+
+/// B5. Trail alone on a Line lays Fire, exactly as Element (Fire) does.
+#[test]
+fn a_line_with_only_trail_lays_fire() {
+    let row = open(0, 92, 130);
+    let trail = cast(&row, "line trail");
+    assert_eq!(trail, cast(&row, "line element:Fire"));
+    assert_ne!(trail, cast(&row, "line"));
+}

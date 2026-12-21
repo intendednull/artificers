@@ -542,6 +542,21 @@ mod tests {
         );
     }
 
+    /// QA B5: with no Element, Trail on a Line lays Fire and must say so.
+    #[test]
+    fn trail_on_a_line_says_it_lays_fire() {
+        let mut m = super::super::tests::workshop();
+        for key in ["line", "trail"] {
+            tap(&mut m, key);
+        }
+        let snapshot = m.view();
+        let tip = snapshot.nodes[&ids::SLOT_CRAFT_RUNE.at(1).unwrap()]
+            .tooltip
+            .as_ref()
+            .unwrap();
+        assert!(tip.summary.contains("Lay fire"), "{}", tip.summary);
+    }
+
     #[test]
     fn sticky_removes_bore_readouts_and_range_governs_launch_speed() {
         let mut m = super::super::tests::workshop();
