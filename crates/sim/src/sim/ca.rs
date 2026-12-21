@@ -530,10 +530,9 @@ impl Sim {
     }
 
     #[inline]
-    fn keep_awake(&mut self, x: u16, y: u16) {
+    fn keep_awake(&mut self, ci: usize, x: u16, y: u16) {
         let lx = (x % CHUNK) as u8;
         let ly = (y % CHUNK) as u8;
-        let ci = self.chunk_of(x, y);
         self.state.awake[ci].include(lx, ly, lx, ly);
     }
 
@@ -571,9 +570,9 @@ impl Sim {
         self.wake(x, y);
     }
 
-    /// Writes `cell` in place at the scan position (a timer tick): keeps only this cell awake.
-    fn set_here(&mut self, i: usize, x: u16, y: u16, cell: Cell) {
-        let ci = self.chunk_of(x, y);
+    /// Writes `cell` in place at the scan position (a timer tick, chunk `ci`): keeps only this
+    /// cell awake.
+    fn set_here(&mut self, i: usize, ci: usize, x: u16, y: u16, cell: Cell) {
         let old = self.state.cells[i];
         if word(old) != word(cell) {
             if old.mat != cell.mat {
@@ -646,65 +645,70 @@ impl Sim {
 
     /// Vertical fall by one cell: both cells are behind the bottom-to-top scan (no MOVED).
     #[inline(always)]
-    fn swap_down(&mut self, x: u16, y: u16) {
-        let wu = usize::from(self.state.w);
-        let i = usize::from(y) * wu + usize::from(x);
-        let j = i + wu;
-        let ci0 = self.chunk_of(x, y);
+    fn swap_down(&mut self, i: usize, ci0: usize, x: u16, y: u16) {
+        let j = i + usize::from(self.state.w);
         let ci1 = if y % CHUNK == CHUNK - 1 {
             ci0 + usize::from(self.cw)
         } else {
             ci0
         };
         self.swap_write(i, j, ci0, ci1, false);
-        let (w, h) = (self.state.w, self.state.h);
-        self.wake_rect(
-            x.saturating_sub(1),
-            y.saturating_sub(1),
-            (x + 1).min(w - 1),
-            (y + 2).min(h - 1),
-        );
+        self.wake_around(ci0, x, y, [1, 1, 1, 2]);
     }
 
-    /// Vertical rise by one cell: the target row is still ahead of the scan.
+    /// Moves the scan cell `(x, y)` (flat index `i`) to `(x + dx, y + dy)`, `|dx| <= 1`,
+    /// `-1 <= dy <= 0`, on the grid; the same writes and wake rectangle as [`Sim::swap`].
     #[inline(always)]
-    fn swap_up(&mut self, x: u16, y: u16) {
+    #[allow(clippy::too_many_arguments)]
+    fn swap_near(&mut self, i: usize, ci0: usize, x: u16, y: u16, dx: i16, dy: i16) {
         let wu = usize::from(self.state.w);
-        let i = usize::from(y) * wu + usize::from(x);
-        let j = i - wu;
-        let ci0 = self.chunk_of(x, y);
-        let ci1 = if y.is_multiple_of(CHUNK) {
-            ci0 - usize::from(self.cw)
-        } else {
-            ci0
-        };
-        let moved = self.ahead(x, y - 1);
+        let (nx, ny) = (x.wrapping_add_signed(dx), y.wrapping_add_signed(dy));
+        let j = i
+            .wrapping_add_signed(isize::from(dx))
+            .wrapping_sub(if dy < 0 { wu } else { 0 });
+        let ci1 = self.chunk_of(nx, ny);
+        let moved = self.ahead(nx, ny);
         self.swap_write(i, j, ci0, ci1, moved);
-        let (w, h) = (self.state.w, self.state.h);
-        self.wake_rect(
-            x.saturating_sub(1),
-            y.saturating_sub(2),
-            (x + 1).min(w - 1),
-            (y + 1).min(h - 1),
-        );
+        let l = 1 + u16::from(dx < 0);
+        let r = 1 + u16::from(dx > 0);
+        let u = 1 + u16::from(dy < 0);
+        self.wake_around(ci0, x, y, [l, u, r, 1]);
     }
 
-    /// Diagonal fall by one cell: both cells are behind the bottom-to-top scan.
+    /// Diagonal fall by one cell to column `nx = x ± 1`: both cells are behind the bottom-to-top
+    /// scan.
     #[inline(always)]
-    fn swap_diag_down(&mut self, x: u16, y: u16, nx: u16) {
-        let wu = usize::from(self.state.w);
-        let i = usize::from(y) * wu + usize::from(x);
-        let j = usize::from(y + 1) * wu + usize::from(nx);
-        let ci0 = self.chunk_of(x, y);
+    fn swap_diag_down(&mut self, i: usize, ci0: usize, x: u16, y: u16, nx: u16) {
+        let j = usize::from(y + 1) * usize::from(self.state.w) + usize::from(nx);
         let ci1 = self.chunk_of(nx, y + 1);
         self.swap_write(i, j, ci0, ci1, false);
+        let left = if nx < x { [2, 1, 1, 2] } else { [1, 1, 2, 2] };
+        self.wake_around(ci0, x, y, left);
+    }
+
+    /// [`Sim::wake_rect`] of `x - l ..= x + r` × `y - u ..= y + d` (`[l, u, r, d]`, clipped to the
+    /// grid) for the cell `(x, y)` in chunk `ci`. When the rectangle lies inside that chunk and
+    /// the grid (the common case) this is one [`Span::include`] with no clipping.
+    #[inline(always)]
+    fn wake_around(&mut self, ci: usize, x: u16, y: u16, [l, u, r, d]: [u16; 4]) {
         let (w, h) = (self.state.w, self.state.h);
-        self.wake_rect(
-            x.min(nx).saturating_sub(1),
-            y.saturating_sub(1),
-            (x.max(nx) + 1).min(w - 1),
-            (y + 2).min(h - 1),
-        );
+        let (lx, ly) = (x % CHUNK, y % CHUNK);
+        if lx >= l && lx + r < CHUNK && ly >= u && ly + d < CHUNK && x + r < w && y + d < h {
+            // All four < CHUNK = 32.
+            self.state.awake[ci].include(
+                (lx - l) as u8,
+                (ly - u) as u8,
+                (lx + r) as u8,
+                (ly + d) as u8,
+            );
+        } else {
+            self.wake_rect(
+                x.saturating_sub(l),
+                y.saturating_sub(u),
+                (x + r).min(w - 1),
+                (y + d).min(h - 1),
+            );
+        }
     }
 
     // ---------------------------------------------------------------- automaton
@@ -786,6 +790,7 @@ impl Sim {
                 }
                 let bx = cx * CHUNK;
                 let base = row_base + usize::from(bx);
+                let ci = usize::from(cy) * usize::from(cw) + usize::from(cx);
                 // Bit `lx` set: the cell at `bx + lx` needs an update (see `needs_update`). Air
                 // and inert solids are skipped without a data-dependent branch per cell.
                 let mut todo = self.needs_update(m, base, sp.x0, sp.x1);
@@ -805,7 +810,7 @@ impl Sim {
                         ltr,
                         row_hit: false,
                     });
-                    self.update(t, m, key, x, y, i, c);
+                    self.update(t, m, key, x, y, i, ci, c);
                     // A write the scan meets later in this segment set MOVED on that cell (and
                     // `row_hit`): rebuild the rest of the mask so the scan visits it.
                     if self.scan.is_some_and(|p| p.row_hit) {
@@ -837,7 +842,7 @@ impl Sim {
         todo << x0
     }
 
-    /// Updates the cell `c` at `(x, y)`, flat index `i` (`c == cells[i]`).
+    /// Updates the cell `c` at `(x, y)`, flat index `i`, chunk `ci` (`c == cells[i]`).
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
     fn update(
@@ -848,11 +853,13 @@ impl Sim {
         x: u16,
         y: u16,
         i: usize,
+        ci: usize,
         c: Cell,
     ) {
         if c.flags.contains(CellFlags::MOVED) {
             self.state.cells[i].flags.remove(CellFlags::MOVED);
-            self.mark_changed(x, y);
+            self.chunk_dirty[ci] = true;
+            self.render_dirty[ci] = true;
             return;
         }
         let info = &m[usize::from(c.mat.0)];
@@ -873,7 +880,7 @@ impl Sim {
                     return;
                 }
                 c.aux -= 1;
-                self.set_here(i, x, y, c);
+                self.set_here(i, ci, x, y, c);
                 timer = true;
             }
             AuxRole::Decay { p, on_expire } => {
@@ -895,13 +902,13 @@ impl Sim {
                         return;
                     }
                     c.aux -= 1;
-                    self.set_here(i, x, y, c);
+                    self.set_here(i, ci, x, y, c);
                     self.burn_emit(t, b, x, y, r);
                     timer = true;
                 }
                 None => {
                     c.flags.remove(CellFlags::BURNING);
-                    self.set_here(i, x, y, c);
+                    self.set_here(i, ci, x, y, c);
                 }
             }
         }
@@ -912,7 +919,7 @@ impl Sim {
             } else {
                 c.aux -= 1;
             }
-            self.set_here(i, x, y, c);
+            self.set_here(i, ci, x, y, c);
             timer = true;
         }
 
@@ -928,10 +935,21 @@ impl Sim {
         // 3. Movement.
         let moved = match info.phase {
             Phase::Solid => false,
-            Phase::Powder => self.fall(m, info, i, x, y, r, false),
-            Phase::Liquid => self.fall(m, info, i, x, y, r, true),
-            Phase::Gas => self.rise(info, i, x, y, r),
-            Phase::Energy => info.density > 0 && (r >> 51) & 3 == 0 && self.rise(info, i, x, y, r),
+            Phase::Powder | Phase::Liquid => {
+                // The common case inline: a straight fall into a cell this one displaces.
+                if y + 1 < self.state.h
+                    && self.displaces_at(m, info.density, i + usize::from(self.state.w))
+                {
+                    self.swap_down(i, ci, x, y);
+                    true
+                } else {
+                    self.fall(m, info, i, ci, x, y, r, info.phase == Phase::Liquid)
+                }
+            }
+            Phase::Gas => self.rise(info, i, ci, x, y, r),
+            Phase::Energy => {
+                info.density > 0 && (r >> 51) & 3 == 0 && self.rise(info, i, ci, x, y, r)
+            }
         };
 
         // 4. Keep-awake.
@@ -940,7 +958,7 @@ impl Sim {
                 || ((info.row != 0 || flagged)
                     && self.reactive_neighbour(t, m, i, x, y, info.row, c)))
         {
-            self.keep_awake(x, y);
+            self.keep_awake(ci, x, y);
         }
     }
 
@@ -1214,13 +1232,16 @@ impl Sim {
         self.put(x, y, air);
     }
 
-    /// Powders and liquids: down, then diagonally down, then (liquids) sideways.
+    /// Powders and liquids: down, then diagonally down, then (liquids) sideways. The scan tries
+    /// the straight fall inline first; calling this again for it is harmless (a pure check).
     #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
     fn fall(
         &mut self,
         m: &[MatInfo; 256],
         info: &MatInfo,
         i: usize,
+        ci: usize,
         x: u16,
         y: u16,
         r: u64,
@@ -1235,7 +1256,7 @@ impl Sim {
         let wi = i32::from(w);
         let density = info.density;
         if self.displaces_at(m, density, i + wu) {
-            self.swap_down(x, y);
+            self.swap_down(i, ci, x, y);
             return true;
         }
         let first: i32 = if (r >> 50) & 1 == 0 { -1 } else { 1 };
@@ -1248,7 +1269,7 @@ impl Sim {
             let di = (i as isize + wu as isize + s as isize) as usize;
             let si = (i as isize + s as isize) as usize;
             if self.displaces_at(m, density, di) && self.displaces_at(m, density, si) {
-                self.swap_diag_down(x, y, nx);
+                self.swap_diag_down(i, ci, x, y, nx);
                 return true;
             }
         }
@@ -1300,59 +1321,50 @@ impl Sim {
     }
 
     /// Gases and flames: up (drifting), then sideways; into `Air` only.
-    fn rise(&mut self, info: &MatInfo, i: usize, x: u16, y: u16, r: u64) -> bool {
-        let w = self.state.w;
-        let wu = usize::from(w);
-        let side: i32 = if (r >> 50) & 1 == 0 { -1 } else { 1 };
-        let dx = match self.drift(info, 0, r) {
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn rise(&mut self, info: &MatInfo, i: usize, ci: usize, x: u16, y: u16, r: u64) -> bool {
+        let wu = usize::from(self.state.w);
+        let side: i16 = if (r >> 50) & 1 == 0 { -1 } else { 1 };
+        let dx: i16 = match self.drift(info, 0, r) {
             0 => [-1, 0, 1][((r >> 52) % 3) as usize],
-            d => d,
+            d => d as i16, // wind.signum()
+        };
+        // Candidates in order: without drift up, `side` and up, `side`, `-side`; with drift
+        // `dx` and up, up, `dx`, `-dx`. The same four slots, picked without a branch.
+        let (a, b, c) = if dx == 0 {
+            (0, side, side)
+        } else {
+            (dx, 0, dx)
         };
         // Flames only lick upward; gases also spread along ceilings.
         let n = if info.phase == Phase::Energy { 2 } else { 4 };
-        let wi = i32::from(w);
+        let w = self.state.w;
         macro_rules! try_dir {
             ($ddx:expr, $ddy:expr) => {{
-                let ddx = $ddx;
-                let ddy = $ddy;
-                let nx = i32::from(x) + ddx;
-                let ny = i32::from(y) + ddy;
-                if ny >= 0 {
-                    if nx < 0 || nx >= wi {
+                let ddx: i16 = $ddx;
+                let ddy: i16 = $ddy;
+                if ddy == 0 || y > 0 {
+                    // Off the side edge: into the abyss.
+                    if (i32::from(x) + i32::from(ddx)) as u32 >= u32::from(w) {
                         self.delete(x, y, r);
                         return true;
                     }
-                    let ni = (i as isize + ddx as isize - if ddy < 0 { wu as isize } else { 0 })
-                        as usize;
+                    let ni = i
+                        .wrapping_add_signed(isize::from(ddx))
+                        .wrapping_sub(if ddy < 0 { wu } else { 0 });
                     if self.state.cells[ni].mat == MatId::AIR {
-                        if ddx == 0 {
-                            if ddy < 0 {
-                                self.swap_up(x, y);
-                            } else {
-                                self.swap(x, y, x, ny as u16);
-                            }
-                        } else {
-                            self.swap(x, y, nx as u16, ny as u16);
-                        }
+                        self.swap_near(i, ci, x, y, ddx, ddy);
                         return true;
                     }
                 }
             }};
         }
-        if dx == 0 {
-            try_dir!(0, -1);
-            try_dir!(side, -1);
-            if n == 4 {
-                try_dir!(side, 0);
-                try_dir!(-side, 0);
-            }
-        } else {
-            try_dir!(dx, -1);
-            try_dir!(0, -1);
-            if n == 4 {
-                try_dir!(dx, 0);
-                try_dir!(-dx, 0);
-            }
+        try_dir!(a, -1);
+        try_dir!(b, -1);
+        if n == 4 {
+            try_dir!(c, 0);
+            try_dir!(-c, 0);
         }
         false
     }
@@ -1636,7 +1648,7 @@ impl Sim {
                             self.apply_flag(t, &mut c, FlagOp::Set(CellFlags::BURNING), rr);
                             self.put(xx, yy, c);
                         } else {
-                            self.keep_awake(xx, yy);
+                            self.keep_awake(self.chunk_of(xx, yy), xx, yy);
                         }
                         continue;
                     }

@@ -7,10 +7,13 @@
 //!
 //! ```sh
 //! cargo build --release -p harness --example ca_bench
-//! target/release/examples/ca_bench [--ticks N] [--reps N] [--no-trail] [--wall] [--scenes a,b] [case ...]
+//! target/release/examples/ca_bench [--ticks N] [--reps N] [--no-trail] [--wall] [--live] [--scenes a,b] [case ...]
 //! cargo build --release -p harness --example ca_bench --target wasm32-wasip1
 //! wasmtime run target/wasm32-wasip1/release/examples/ca_bench.wasm [args]
 //! ```
+//!
+//! `--live` runs two seats in Live Trial (`MatchMode::Live`, the budgeted automaton) through
+//! `tick_multi`, as `enhancement_flood --live` does.
 //!
 //! With `--features profile`, `PHASES=1` also prints each tick's phase times in µs.
 //!
@@ -63,9 +66,14 @@ fn setup(
         }
     }
     let mut init = MatchInit::duel(SEED, &tables);
-    init.config.mode = MatchMode::Sandbox;
     init.config.wind = WindPreset::Calm;
-    init.seats.truncate(1);
+    if live() {
+        // Two-seat Live Trial: the budgeted automaton path (as `enhancement_flood --live`).
+        init.config.mode = MatchMode::Live;
+    } else {
+        init.config.mode = MatchMode::Sandbox;
+        init.seats.truncate(1);
+    }
     init.level = level_sized(&tables, 1024, 576, SEED, scene).unwrap();
     let (x, y) = init.level.spawns[0];
     for row in y - 41..=y {
@@ -117,7 +125,11 @@ fn run(mut s: Sim, action: Act, aim: u16, ticks: usize, trail_on: bool) -> Run {
         };
         events.clear();
         let start = clock::now_ns();
-        s.tick(input, &mut events);
+        if live() {
+            s.tick_multi(&[input, TickInput::default()], &mut events);
+        } else {
+            s.tick(input, &mut events);
+        }
         samples.push(u128::from(clock::now_ns() - start) / 1000);
         #[cfg(feature = "profile")]
         if std::env::var("PHASES").is_ok() {
@@ -192,6 +204,12 @@ mod clock {
     }
 }
 
+static LIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn live() -> bool {
+    LIVE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 fn pct(sorted: &[u128], p: usize) -> u128 {
     sorted[(sorted.len() * p).div_ceil(100) - 1]
 }
@@ -209,6 +227,7 @@ fn main() {
             "--reps" => reps = args.next().unwrap().parse().unwrap(),
             "--no-trail" => trail_on = false,
             "--wall" => clock::WALL.store(true, std::sync::atomic::Ordering::Relaxed),
+            "--live" => LIVE.store(true, std::sync::atomic::Ordering::Relaxed),
             // Run the cases on these L scenes instead of Flood, e.g. `--scenes fire,blast`.
             "--scenes" => {
                 scenes = args
@@ -223,8 +242,9 @@ fn main() {
     }
     let (t, _) = harness::play::content().unwrap();
     println!(
-        "SIM {} L 1024x576 seed={SEED} ticks={ticks} reps={reps} trail={trail_on} clock={}",
+        "SIM {} L 1024x576 seed={SEED} ticks={ticks} reps={reps} trail={trail_on} live={} clock={}",
         sim::SIM_VERSION,
+        live(),
         if clock::wall() { "wall" } else { "thread-cpu" }
     );
     for (scene, (name, base, size, range, duration)) in scenes
