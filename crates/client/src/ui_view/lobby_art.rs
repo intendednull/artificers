@@ -65,29 +65,41 @@ impl Preview {
     }
 }
 
-fn offset(x: usize, y: usize) -> usize {
-    (y * WIDTH + x) * 4
+enum PreviewScale {
+    Lobby,
+    Card,
+}
+
+fn terrain(doc: &LevelDoc, palette: &[[u8; 4]]) -> Option<Vec<u8>> {
+    raster(doc, palette, PreviewScale::Lobby)
 }
 
 /// Scale uniformly, centring wide and tall custom maps. A sliver of
-/// background on all four sides keeps the edge flags visible.
-fn terrain(doc: &LevelDoc, palette: &[[u8; 4]]) -> Option<Vec<u8>> {
+/// background on all four sides keeps the edge flags visible. Render
+/// the actual output grid so a one-cell shelf never falls between two
+/// samples when a smaller picture is needed.
+fn raster(doc: &LevelDoc, palette: &[[u8; 4]], scale: PreviewScale) -> Option<Vec<u8>> {
     let (w, h) = (usize::from(doc.w), usize::from(doc.h));
     if !(1..=1024).contains(&w) || !(1..=576).contains(&h) || doc.cells.len() != w.checked_mul(h)? {
         return None;
     }
     let biome = crate::biome::Biome::new(&doc.name, doc.theme);
-    let sky = biome.sky();
-    let mut pixels = vec![0u8; WIDTH * HEIGHT * 4];
-    let (fit_w, fit_h) = (WIDTH - 12, HEIGHT - 12);
+    let divisor = match scale {
+        PreviewScale::Lobby => 1,
+        PreviewScale::Card => 2,
+    };
+    let (width, height) = (WIDTH / divisor, HEIGHT / divisor);
+    let offset = |x: usize, y: usize| (y * width + x) * 4;
+    let mut pixels = vec![0u8; width * height * 4];
+    let (fit_w, fit_h) = (width - 12 / divisor, height - 12 / divisor);
     let (pw, ph) = if w * fit_h >= h * fit_w {
         (fit_w, (fit_w * h / w).max(1))
     } else {
         ((w * fit_h / h).max(1), fit_h)
     };
-    let (left, top) = ((WIDTH - pw) / 2, (HEIGHT - ph) / 2);
-    for y in 0..HEIGHT {
-        for x in 0..WIDTH {
+    let (left, top) = ((width - pw) / 2, (height - ph) / 2);
+    for y in 0..height {
+        for x in 0..width {
             let dst = offset(x, y);
             let in_map = (left..left + pw).contains(&x) && (top..top + ph).contains(&y);
             if !in_map {
@@ -119,8 +131,7 @@ fn terrain(doc: &LevelDoc, palette: &[[u8; 4]]) -> Option<Vec<u8>> {
             if mat == 0 {
                 let x = sx * crate::biome::WIDTH / w;
                 let y = sy * crate::biome::HEIGHT / h;
-                let start = (y * crate::biome::WIDTH + x) * 4;
-                pixels[dst..dst + 4].copy_from_slice(&sky[start..start + 4]);
+                pixels[dst..dst + 4].copy_from_slice(&biome.sky_pixel(x, y));
                 continue;
             }
             let base = palette
@@ -137,15 +148,18 @@ fn terrain(doc: &LevelDoc, palette: &[[u8; 4]]) -> Option<Vec<u8>> {
     }
     // Hollow diamonds mark potential spawn sites, never current seat
     // ownership. They have a dark outline even over snow and lava.
+    let rise = 10 / divisor;
+    let radius = 8 / divisor;
+    let extent = radius as i32;
     for &(x, y) in &doc.spawns {
         if x >= doc.w || y >= doc.h {
             continue;
         }
-        let cx = (left + usize::from(x) * pw / w).clamp(10, WIDTH - 11);
-        let cy = (top + usize::from(y) * ph / h).clamp(19, HEIGHT - 2) - 10;
-        for dy in -8i32..=8 {
-            for dx in -8i32..=8 {
-                let d = dx.abs() + dy.abs();
+        let cx = (left + usize::from(x) * pw / w).clamp(rise, width - rise - 1);
+        let cy = (top + usize::from(y) * ph / h).clamp(rise + radius + 1, height - 2) - rise;
+        for dy in -extent..=extent {
+            for dx in -extent..=extent {
+                let d = (dx.abs() + dy.abs()) * divisor as i32;
                 let color = match d {
                     0..=2 => [255, 248, 195, 255],
                     3..=4 | 7..=8 => [9, 11, 17, 255],
@@ -178,9 +192,14 @@ mod tests {
         doc.cells = std::sync::Arc::new(cells);
         doc.theme = 1;
         let image = terrain(&doc, &[]).unwrap();
-        let i = offset(11, 6);
+        let i = (6 * WIDTH + 11) * 4;
         let expected = crate::biome::Biome::new(&doc.name, 1).terrain(0, 0, 3, 0, [0; 4]);
         assert_eq!(image[i..i + 4], expected);
+        // The occupied column is odd at lobby resolution. Taking every
+        // other pixel from that image used to discard it on the card.
+        let card = raster(&doc, &[], PreviewScale::Card).unwrap();
+        let c = (3 * WIDTH / 2 + 5) * 4;
+        assert_eq!(card[c..c + 4], expected);
         doc.theme = 4;
         assert_ne!(terrain(&doc, &[]).unwrap(), image);
     }
@@ -192,6 +211,7 @@ mod tests {
             .map(|i| [i as u8, 30, 40, 255])
             .collect();
         let mut unique = std::collections::BTreeSet::new();
+        let mut cards = std::collections::BTreeSet::new();
         for (_, doc) in &cat.arenas {
             let bytes = doc.to_bytes();
             let image = terrain(doc, &palette).unwrap();
@@ -204,6 +224,15 @@ mod tests {
                 13 * doc.spawns.len()
             );
             assert!(unique.insert(sim::BlobHash::of(&image).0));
+            let card = raster(doc, &palette, PreviewScale::Card).unwrap();
+            assert_eq!(card.len(), WIDTH * HEIGHT);
+            assert_eq!(
+                card.chunks_exact(4)
+                    .filter(|c| *c == [255, 248, 195, 255])
+                    .count(),
+                5 * doc.spawns.len()
+            );
+            assert!(cards.insert(sim::BlobHash::of(&card).0));
             assert_eq!(doc.to_bytes(), bytes);
         }
         assert_eq!(unique.len(), content::builtin::LEVELS.len());
@@ -536,16 +565,8 @@ impl Shelf {
         self.docs.clear();
         self.images.clear();
         for doc in docs {
-            let mut small = Vec::with_capacity(WIDTH * HEIGHT);
-            if let Some(pixels) = terrain(doc, &palette) {
-                for row in pixels.chunks_exact(WIDTH * 4).step_by(2) {
-                    for color in row.chunks_exact(4).step_by(2) {
-                        small.extend_from_slice(color);
-                    }
-                }
-            } else {
-                small.resize(WIDTH * HEIGHT, 0);
-            }
+            let small = raster(doc, &palette, PreviewScale::Card)
+                .unwrap_or_else(|| vec![0; WIDTH * HEIGHT]);
             let mut handle = None;
             super::canvas::put(
                 &mut handle,

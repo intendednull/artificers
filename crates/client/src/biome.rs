@@ -182,194 +182,196 @@ impl Biome {
     // A fixed-size matte, generated once when the board changes. Three
     // ridges of diminishing contrast frame a light well in the sky.
     pub fn sky(self) -> Vec<u8> {
-        use Skyline::*;
-        let [top, haze, light, ..] = self.inks.map(rgb);
         let mut out = Vec::with_capacity(WIDTH * HEIGHT * 4);
-        for y in 0..HEIGHT as i32 {
-            for x in 0..WIDTH as i32 {
-                let dx = x - self.sun;
-                let dy = y - 66;
-                let rr = dx * dx + dy * dy;
-                let mut col = blend(top, haze, y * 2 - 12);
-                let dust = roll(x, y);
-                if !matches!(self.scene, Glass | Vault) {
-                    col = blend(col, light, 65 - rr / 163);
-                    match self.scene {
-                        Aurora => {
-                            // Folds of polar light, with fine vertical striations.
-                            let fold = (x % 142 - 71).abs();
-                            let bottom = 45 + fold * fold / 144 + roll(x / 2, 13) / 29;
-                            if y < bottom {
-                                col = blend(col, rgb(0x60ffd9), (y - bottom + 40) * 2);
-                            }
-                        }
-                        Rail => {
-                            // Exhaust drifting across the red sky in three plumes.
-                            let u = (x + 2 * y) % 162 - 81;
-                            if y < 80 && u.abs() < 37 - y / 3 + roll(x / 6, y / 4) / 20 {
-                                col = blend(col, top, 63 + y);
-                            }
-                        }
-                        Kilns => {
-                            // Bands split the disc behind drifting furnace smoke.
-                            if rr < 36 * 36 && (dy < 0 || y % 6 > dy / 9) {
-                                col = blend(col, light, 123 - dy);
-                            }
-                        }
-                        Peaks => {
-                            if (22 * 22..26 * 26).contains(&rr) || (32 * 32..33 * 33).contains(&rr)
-                            {
-                                col = blend(col, light, 106);
-                            } else if rr < 22 * 22 {
-                                col = blend(top, haze, 57);
-                            }
-                        }
-                        Grove | Spires => {
-                            if rr < 25 * 25 && (dx + 9) * (dx + 9) + (dy + 7) * (dy + 7) > 23 * 23 {
-                                col = blend(col, light, 157);
-                            }
-                        }
-                        _ => {
-                            if rr < 20 * 20 || (768..828).contains(&rr) {
-                                col = blend(col, light, if rr < 400 { 146 } else { 57 });
-                            }
-                        }
-                    }
-                    if y < 82 && dust == 1 {
-                        col = blend(col, light, 91);
-                    }
-                    // Wind-sheared banks of cloud.
-                    if roll((x + y / 3) / 27, y / 3) > 212 && y > 38 {
-                        col = blend(col, haze, 42);
-                    }
-                }
-                for layer in 0..3 {
-                    let step = 42 - layer * 10;
-                    let u = x + layer * 117;
-                    let block = u / step;
-                    let a = roll(block, self.sun) / 4;
-                    let b = roll(block + 1, self.sun) / 4;
-                    let ridge = 80 + layer * 55 + (a * (step - u % step) + b * (u % step)) / step;
-                    let ink = blend(top, haze, 146 - layer * 59);
-                    let d = (u % step - step / 2).abs();
-                    let above = ridge - y;
-                    let height = 18 + a;
-                    let lit = blend(ink, light, 72);
-                    let mut solid = above <= 0;
-                    let mut lamp = false;
-                    match self.scene {
-                        Grove => {
-                            let crown = above - height;
-                            let r = step / 2;
-                            solid |= d < 3 && crown < 0
-                                || d * d + crown * crown < r * r + roll(u / 3, y / 3) / 4;
-                            lamp = solid && crown > 0 && dust < 11;
-                        }
-                        Pines | Aurora => {
-                            let j = u % 17 - 8;
-                            let h = height + roll(u / 17, layer) / 9;
-                            let tip = h - above;
-                            solid |= tip > 0 && (j == 0 || j.abs() * 7 < tip % 19 + tip / 3);
-                        }
-                        Peaks => {
-                            solid |= above < height - 3 * d;
-                            lamp = solid && above > 0 && u % step < step / 2;
-                        }
-                        Spires => {
-                            solid |= d < step / 3 && above < height - 2 * d
-                                || d == 0 && above < height + 10;
-                            lamp = solid && x % 4 == 1 && y % 7 < 2 && roll(x, y / 7) > 192;
-                        }
-                        Rail => {
-                            let stack = (x + layer * 53) % 162 - 81;
-                            solid |= above < height / 3 || stack.abs() < 6 && above < height + 11;
-                            lamp = solid && stack.abs() < 6 && (height - above) % 12 == 0;
-                        }
-                        Kilns => {
-                            solid |= d < step / 3 && above < height / 2 || d < 4 && above < height;
-                            lamp = solid
-                                && (above == height - 5 || y % 9 == 1 && x % 5 < 2 && dust < 40);
-                        }
-                        Glass | Vault => {}
-                    }
-                    if solid {
-                        col = if lamp {
-                            blend(ink, lit, if self.scene == Peaks { 72 } else { 225 })
-                        } else {
-                            ink
-                        };
-                    }
-                }
-                if self.scene == Rail {
-                    // Riveted gantry cranes. The crossbeam, trolley and hook
-                    // sit well behind the playable line and never get a rim.
-                    let u = (x + 27) % 178 - 89;
-                    let v = y - 32 - ((x + 27) / 178 % 2) * 13;
-                    let mast = (u + 42).abs();
-                    let boom = (-71..66).contains(&u);
-                    let steel = blend(top, haze, 40);
-                    if mast < 10
-                        && v >= -26
-                        && (mast >= 7 || (v + 30) % 18 == mast + 1 || (v + 30) % 18 == 17 - mast)
-                        || boom
-                            && (0..9).contains(&v)
-                            && (!(2..=6).contains(&v) || (u + v) % 9 == 0)
-                        || (0..56).contains(&v) && (u == 39 || u == 46)
-                        || (55..60).contains(&v) && (37..49).contains(&u)
-                        || boom && v < 0 && (v + 24 - mast / 4).abs() < 1
-                    {
-                        col = steel;
-                    }
-                    if (-6..10).contains(&u) && (-8..12).contains(&v) {
-                        col = if v < 0 && u % 4 != 0 {
-                            blend(steel, light, 87)
-                        } else {
-                            steel
-                        };
-                    }
-                }
-                if matches!(self.scene, Glass | Vault) {
-                    let bay = x / 64;
-                    let u = (x % 64 - 32).abs();
-                    let j = y - 76 - roll(bay, self.sun) / 6;
-                    let beam = blend(top, haze, 61);
-                    if self.scene == Glass {
-                        if u > 27 || y % 58 < 3 {
-                            col = beam;
-                        }
-                        if u < 17 && j.abs() < 61 {
-                            col = blend(top, haze, 87 - u * 3);
-                            if j.abs() > 51 {
-                                col = beam;
-                            }
-                            if j.abs() == 50 || u == 14 || (u == 8 && dust > 243) {
-                                col = blend(col, light, 85);
-                            }
-                        }
-                        if (y - 31 - (x % 128 - 64).abs() / 3).abs() < 2 {
-                            col = beam;
-                        }
-                    } else {
-                        if u > 25 || (y < 76 && u * u + (76 - y) * (76 - y) > 26 * 26) {
-                            col = beam;
-                        }
-                        if u == 24 && y % 23 < 17 {
-                            col = blend(col, light, 44);
-                        }
-                        if y < 14 + roll(x / 6, 17) / 5 {
-                            col = top;
-                        }
-                    }
-                }
-                let shaft = (x + y / 3) % 107;
-                if shaft < 15 || shaft == 18 {
-                    col = blend(col, light, (180 - y) / 13);
-                }
-                out.extend(col);
-                out.push(255);
+        for y in 0..HEIGHT {
+            for x in 0..WIDTH {
+                out.extend(self.sky_pixel(x, y));
             }
         }
         out
+    }
+
+    /// Sample the same backdrop for a preview without constructing the
+    /// full-sized sky behind terrain or between gallery pixels.
+    pub(super) fn sky_pixel(self, x: usize, y: usize) -> [u8; 4] {
+        use Skyline::*;
+        let [top, haze, light, ..] = self.inks.map(rgb);
+        let (x, y) = (x as i32, y as i32);
+        let dx = x - self.sun;
+        let dy = y - 66;
+        let rr = dx * dx + dy * dy;
+        let mut col = blend(top, haze, y * 2 - 12);
+        let dust = roll(x, y);
+        if !matches!(self.scene, Glass | Vault) {
+            col = blend(col, light, 65 - rr / 163);
+            match self.scene {
+                Aurora => {
+                    // Folds of polar light, with fine vertical striations.
+                    let fold = (x % 142 - 71).abs();
+                    let bottom = 45 + fold * fold / 144 + roll(x / 2, 13) / 29;
+                    if y < bottom {
+                        col = blend(col, rgb(0x60ffd9), (y - bottom + 40) * 2);
+                    }
+                }
+                Rail => {
+                    // Exhaust drifting across the red sky in three plumes.
+                    let u = (x + 2 * y) % 162 - 81;
+                    if y < 80 && u.abs() < 37 - y / 3 + roll(x / 6, y / 4) / 20 {
+                        col = blend(col, top, 63 + y);
+                    }
+                }
+                Kilns => {
+                    // Bands split the disc behind drifting furnace smoke.
+                    if rr < 36 * 36 && (dy < 0 || y % 6 > dy / 9) {
+                        col = blend(col, light, 123 - dy);
+                    }
+                }
+                Peaks => {
+                    if (22 * 22..26 * 26).contains(&rr) || (32 * 32..33 * 33).contains(&rr) {
+                        col = blend(col, light, 106);
+                    } else if rr < 22 * 22 {
+                        col = blend(top, haze, 57);
+                    }
+                }
+                Grove | Spires => {
+                    if rr < 25 * 25 && (dx + 9) * (dx + 9) + (dy + 7) * (dy + 7) > 23 * 23 {
+                        col = blend(col, light, 157);
+                    }
+                }
+                _ => {
+                    if rr < 20 * 20 || (768..828).contains(&rr) {
+                        col = blend(col, light, if rr < 400 { 146 } else { 57 });
+                    }
+                }
+            }
+            if y < 82 && dust == 1 {
+                col = blend(col, light, 91);
+            }
+            // Wind-sheared banks of cloud.
+            if roll((x + y / 3) / 27, y / 3) > 212 && y > 38 {
+                col = blend(col, haze, 42);
+            }
+        }
+        for layer in 0..3 {
+            let step = 42 - layer * 10;
+            let u = x + layer * 117;
+            let block = u / step;
+            let a = roll(block, self.sun) / 4;
+            let b = roll(block + 1, self.sun) / 4;
+            let ridge = 80 + layer * 55 + (a * (step - u % step) + b * (u % step)) / step;
+            let ink = blend(top, haze, 146 - layer * 59);
+            let d = (u % step - step / 2).abs();
+            let above = ridge - y;
+            let height = 18 + a;
+            let lit = blend(ink, light, 72);
+            let mut solid = above <= 0;
+            let mut lamp = false;
+            match self.scene {
+                Grove => {
+                    let crown = above - height;
+                    let r = step / 2;
+                    solid |= d < 3 && crown < 0
+                        || d * d + crown * crown < r * r + roll(u / 3, y / 3) / 4;
+                    lamp = solid && crown > 0 && dust < 11;
+                }
+                Pines | Aurora => {
+                    let j = u % 17 - 8;
+                    let h = height + roll(u / 17, layer) / 9;
+                    let tip = h - above;
+                    solid |= tip > 0 && (j == 0 || j.abs() * 7 < tip % 19 + tip / 3);
+                }
+                Peaks => {
+                    solid |= above < height - 3 * d;
+                    lamp = solid && above > 0 && u % step < step / 2;
+                }
+                Spires => {
+                    solid |=
+                        d < step / 3 && above < height - 2 * d || d == 0 && above < height + 10;
+                    lamp = solid && x % 4 == 1 && y % 7 < 2 && roll(x, y / 7) > 192;
+                }
+                Rail => {
+                    let stack = (x + layer * 53) % 162 - 81;
+                    solid |= above < height / 3 || stack.abs() < 6 && above < height + 11;
+                    lamp = solid && stack.abs() < 6 && (height - above) % 12 == 0;
+                }
+                Kilns => {
+                    solid |= d < step / 3 && above < height / 2 || d < 4 && above < height;
+                    lamp = solid && (above == height - 5 || y % 9 == 1 && x % 5 < 2 && dust < 40);
+                }
+                Glass | Vault => {}
+            }
+            if solid {
+                col = if lamp {
+                    blend(ink, lit, if self.scene == Peaks { 72 } else { 225 })
+                } else {
+                    ink
+                };
+            }
+        }
+        if self.scene == Rail {
+            // Riveted gantry cranes. The crossbeam, trolley and hook
+            // sit well behind the playable line and never get a rim.
+            let u = (x + 27) % 178 - 89;
+            let v = y - 32 - ((x + 27) / 178 % 2) * 13;
+            let mast = (u + 42).abs();
+            let boom = (-71..66).contains(&u);
+            let steel = blend(top, haze, 40);
+            if mast < 10
+                && v >= -26
+                && (mast >= 7 || (v + 30) % 18 == mast + 1 || (v + 30) % 18 == 17 - mast)
+                || boom && (0..9).contains(&v) && (!(2..=6).contains(&v) || (u + v) % 9 == 0)
+                || (0..56).contains(&v) && (u == 39 || u == 46)
+                || (55..60).contains(&v) && (37..49).contains(&u)
+                || boom && v < 0 && (v + 24 - mast / 4).abs() < 1
+            {
+                col = steel;
+            }
+            if (-6..10).contains(&u) && (-8..12).contains(&v) {
+                col = if v < 0 && u % 4 != 0 {
+                    blend(steel, light, 87)
+                } else {
+                    steel
+                };
+            }
+        }
+        if matches!(self.scene, Glass | Vault) {
+            let bay = x / 64;
+            let u = (x % 64 - 32).abs();
+            let j = y - 76 - roll(bay, self.sun) / 6;
+            let beam = blend(top, haze, 61);
+            if self.scene == Glass {
+                if u > 27 || y % 58 < 3 {
+                    col = beam;
+                }
+                if u < 17 && j.abs() < 61 {
+                    col = blend(top, haze, 87 - u * 3);
+                    if j.abs() > 51 {
+                        col = beam;
+                    }
+                    if j.abs() == 50 || u == 14 || (u == 8 && dust > 243) {
+                        col = blend(col, light, 85);
+                    }
+                }
+                if (y - 31 - (x % 128 - 64).abs() / 3).abs() < 2 {
+                    col = beam;
+                }
+            } else {
+                if u > 25 || (y < 76 && u * u + (76 - y) * (76 - y) > 26 * 26) {
+                    col = beam;
+                }
+                if u == 24 && y % 23 < 17 {
+                    col = blend(col, light, 44);
+                }
+                if y < 14 + roll(x / 6, 17) / 5 {
+                    col = top;
+                }
+            }
+        }
+        let shaft = (x + y / 3) % 107;
+        if shaft < 15 || shaft == 18 {
+            col = blend(col, light, (180 - y) / 13);
+        }
+        [col[0], col[1], col[2], 255]
     }
 }
 
