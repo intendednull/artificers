@@ -326,6 +326,52 @@ pub struct ContactDamage {
     pub turn_cap: Option<u16>,
 }
 
+/// The same contact vocabulary is used for material and vapor forms.
+/// Discriminants are bit positions in a compiled contact. A phase exchange
+/// can transfer heat in both directions in one sample.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum ReactionVerb {
+    Heat,
+    Chill,
+    Douse,
+    Corrode,
+    Conduct,
+    Ignite,
+    Detonate,
+    Signature,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReactionVerbs(u8);
+
+impl ReactionVerbs {
+    pub const fn contains(self, verb: ReactionVerb) -> bool {
+        self.0 & (1 << verb as u8) != 0
+    }
+
+    pub fn iter(self) -> impl Iterator<Item = ReactionVerb> {
+        use ReactionVerb::*;
+        [
+            Heat, Chill, Douse, Corrode, Conduct, Ignite, Detonate, Signature,
+        ]
+        .into_iter()
+        .filter(move |&verb| self.contains(verb))
+    }
+}
+
+impl From<ReactionVerb> for ReactionVerbs {
+    fn from(verb: ReactionVerb) -> Self {
+        Self(1 << verb as u8)
+    }
+}
+
+impl FromIterator<ReactionVerb> for ReactionVerbs {
+    fn from_iter<I: IntoIterator<Item = ReactionVerb>>(iter: I) -> Self {
+        Self(iter.into_iter().fold(0, |bits, v| bits | (1 << v as u8)))
+    }
+}
+
 /// The dense `N×N` reaction pair table (tech §2.4, §3.2). Entry `(a, b)` applies when a cell of
 /// `a` samples a neighbour of `b`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -358,6 +404,8 @@ impl ReactionTable {
 /// One compiled reaction (tech §3.2).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReactionRule {
+    /// Empty only for the legacy fixture and explicit migration checks.
+    pub verbs: ReactionVerbs,
     /// Probability per sample as a threshold out of 65 536: fires when `rng & 0xFFFF < p`.
     /// `p = 65 535` is treated as certain (`1.00` in RON).
     pub p: u16,

@@ -669,6 +669,7 @@ impl Ctx {
                 c
             });
             let rule = ReactionRule {
+                verbs: Default::default(),
                 p,
                 a_becomes: r.a_becomes.as_ref().and_then(|m| self.mat(F, item, m)),
                 b_becomes: r.b_becomes.as_ref().and_then(|m| self.mat(F, item, m)),

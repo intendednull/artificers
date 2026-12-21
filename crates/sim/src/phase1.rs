@@ -44,6 +44,7 @@ const BLAST_GUNPOWDER: u8 = 0;
 
 fn rule(per10k: u32) -> ReactionRule {
     ReactionRule {
+        verbs: Default::default(),
         p: p(per10k),
         a_becomes: None,
         b_becomes: None,
