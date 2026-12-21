@@ -1,5 +1,6 @@
 //! Pixel layers shared by the live world and the practice cavern. All positions
 //! are in cells, with positive y down. The match batches these into one mesh.
+mod dye;
 mod marks;
 pub(crate) mod tracer;
 pub(crate) mod travel;
@@ -452,6 +453,7 @@ pub struct Sweeps {
     beams: Vec<Beam>,
     recovery: Vec<(Vec2, u8, f32)>,
     sparks: Vec<(Vec2, Vec<Rgba>, f32)>,
+    pub dye: dye::Dye,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -514,6 +516,7 @@ impl Sweeps {
         self.beams.clear();
         self.recovery.clear();
         self.sparks.clear();
+        self.dye.clear();
     }
 
     /// Instantaneous beams have no BodyView. Match spawn and impact by ID

@@ -411,6 +411,9 @@ impl LiveTestbox {
                     .map(|(_, spell)| spell)
             },
         );
+        self.sweeps
+            .dye
+            .step(sim.cells(), (W, H), sim.tables(), 1, sim.body_adornments());
         for ev in &self.events {
             match *ev {
                 SimEvent::Stamp {
@@ -685,6 +688,12 @@ impl LiveTestbox {
             let o = i * 4;
             px[o..o + 4].copy_from_slice(&col);
         }
+
+        self.sweeps
+            .dye
+            .draw(W, tables, self.reduced_flash, &mut |x, y, w, h, color| {
+                fill_rect(&mut px, x, y, w, h, color);
+            });
 
         // 2b. Reactive gas/fluid overlay clipped against solid CA cells (mirrors `gas.wesl`).
         if let Some(gas) = sim.gas_snapshot() {

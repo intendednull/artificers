@@ -46,6 +46,8 @@ use crate::quad_batch::QuadBatch;
 use crate::scene::{GameData, WorldSource};
 
 const Z_SCORCH: f32 = 2.0;
+/// Over the world cells, under clouds and actors.
+const Z_DYE: f32 = 4.0;
 const Z_PARTICLE: f32 = 12.0;
 const Z_CORE_FLASH: f32 = 12.6;
 const Z_ARC: f32 = 13.0;
@@ -804,6 +806,7 @@ fn setup(
     };
     let batches = FxBatches {
         parts: layer(None, Z_PARTICLE),
+        dye: layer(None, Z_DYE),
         core: layer(Some(core_flash_img), Z_CORE_FLASH),
         scorch: layer(Some(scorch_img), Z_SCORCH),
         arc: layer(None, Z_ARC),
@@ -1329,6 +1332,15 @@ fn events(
             },
         );
     }
+    let mut jets = Vec::new();
+    source.for_each_emitter(|tip| jets.push(tip));
+    j.sweeps.dye.step(
+        source.cells(),
+        source.size(),
+        &data.tables,
+        clock.frame_ticks.len() as u32,
+        jets.into_iter(),
+    );
     let slow_mo_enabled = fx.hitstop && !fx.reduced_flash;
     for e in &clock.frame_events {
         match *e {
@@ -3086,6 +3098,8 @@ struct SimFx<'w, 's> {
 #[derive(Resource)]
 struct FxBatches {
     parts: QuadBatch,
+    /// Element color on infused Liquid streams.
+    dye: QuadBatch,
     core: QuadBatch,
     scorch: QuadBatch,
     arc: QuadBatch,
@@ -3302,6 +3316,25 @@ fn simulate(
         crate::spell_fx::draw_tip(tip, &data.tables, actors.size, fx.reduced_flash, &mut rect);
     });
     batches.parts.commit(meshes);
+    batches.dye.clear();
+    j.sweeps
+        .dye
+        .draw(
+            actors.size.0,
+            &data.tables,
+            fx.reduced_flash,
+            &mut |x, y, w, h, [r, g, b, a]| {
+                let size = Vec2::new(w as f32, h as f32);
+                let centre = Vec2::new(x as f32, y as f32) + size * 0.5;
+                batches.dye.push(
+                    cell_to_world(centre, actors.size),
+                    size,
+                    0.,
+                    Color::srgba_u8(r, g, b, a),
+                );
+            },
+        );
+    batches.dye.commit(meshes);
     sim_fx.load.particles = u32::try_from(j.parts.len() + ring_px.len()).unwrap_or(u32::MAX);
 
     // Core fireball / muzzle flash burst sprites.
@@ -5004,6 +5037,7 @@ mod tests {
                 let mut cmds = world.commands();
                 let batches = FxBatches {
                     parts: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_PARTICLE),
+                    dye: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_DYE),
                     core: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_CORE_FLASH),
                     scorch: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_SCORCH),
                     arc: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_ARC),
