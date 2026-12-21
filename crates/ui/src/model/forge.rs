@@ -2007,9 +2007,7 @@ mod tests {
                     let dock = &m.view().nodes[&ids::BTN_HUD_SPELL.at(0).unwrap()];
                     assert!(dock.tooltip.as_ref().unwrap().chips.starts_with(chips));
                     let line = m.hud_cast_stats().unwrap();
-                    let turn_value = if layout == crate::LayoutMode::CompactTouch {
-                        format!("{turns}T")
-                    } else if turns == 0 {
+                    let turn_value = if turns == 0 {
                         "Every turn".into()
                     } else {
                         format!("{turns} turn")

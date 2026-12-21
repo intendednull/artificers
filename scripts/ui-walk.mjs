@@ -2587,8 +2587,13 @@ if (trialCasts || (!mobile && files.some((f) => basename(f) === 'suite_f_real_ma
       await waitLive(s => s.nodes['btn.craft.clear_spell']?.label === 'Undo clear'
         && s.nodes['slot.craft.rune.0']?.label === '(empty)', 'empty rail after Clear spell', 8000);
       const runePoint = center((await node('card.craft.rune.' + edit.rune)).bounds);
+      // This walk uses the real clock. A second hover plus a press held
+      // for two rendered frames can put clicks more than 450ms apart on
+      // software rendering. Send the second click at the same position.
       await mouseClick(runePoint);
-      await mouseClick(runePoint);
+      await mouse('mousePressed',runePoint);
+      await mouse('mouseReleased',runePoint);
+      await synced();
       const { nodes } = await waitLive(s => s.nodes['slot.craft.rune.0']?.label === edit.label,
         'placed ' + edit.rune, 8000);
       if (nodes[tab].label !== 'Spell ' + (edit.slot + 1) || gold(nodes[tab])

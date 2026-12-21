@@ -11,6 +11,9 @@ an issue. Recheck with another scripted seat or agent. File a missing reproducti
 the owning track rather than requiring a player to reproduce it.
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **Workshop header.** On an 800 × 360 viewport with 44-pixel side insets, the new spell title field initially put Save 11 pixels into the right inset. Check both name fields, the Idle dot and Save using `--runes names --mobile --size 800x360 --safe-area 0,44,16,44`. Every button keeps a 44-pixel touch target.
+- **Timed clicks in practice.** Sending a second hover and waiting multiple frames on a busy software renderer could miss the 450 ms pairing window. `--trial-casts` sends the second press and release without a redundant hover. The exact interval has a separate controlled-clock test.
+- **Reaction map.** On short landscape screens the selected contact could fall below the viewport. `--element-map` checks the selected cell with hit testing and exercises the direct recipe links and keyboard navigation.
 - **Map capacity.** A five-seat lobby on a four-spawn map used to start and then lose the
   room. Check that Start stays disabled on Drowned Apothecary and Gallows Bridges and that
   the error suggests an arena that fits all five. Repeat in both turn-based and live modes.

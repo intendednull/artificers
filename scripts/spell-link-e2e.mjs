@@ -38,9 +38,10 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
     if (safeArea) await ui('cmd',{safe_area:safeArea});
     return state();
   };
+  let sampleNumber=0;
   const fresh = async fragment => {
     const url = new URL(page);
-    url.searchParams.set('sample','1');
+    url.searchParams.set('sample',String(++sampleNumber));
     url.hash = fragment;
     await evaluate('window.__previousSpellPage = true');
     await send('Page.navigate',{url:url.href});
@@ -120,10 +121,10 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
   assert(await evaluate('window.__copiedSpell') === page.origin + '/' + longRecipe, 'Long spell changed during import');
   await tap('btn.combo.back');
   // A custom label is presentation metadata. Share and undo it atomically
-  // with the destination recipe, including after a complete page load.
+  // with the destination recipe. Test the full reload separately below.
   const label = 'Verdigris';
   const named = '#spell=2.'+Buffer.from(label,'utf8').toString('hex')+'.ball.on_impact.gas.element-Acid';
-  snap = await fresh(named);
+  snap = await pasted(named);
   assert(snap.nodes['btn.combo.a']?.selected, 'The named link did not open');
   const namedDraft = await tap('btn.combo.use');
   assert(namedDraft['input.craft.spell_name']?.value===label, 'The shared title was not equipped');
@@ -212,4 +213,10 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
   await tap('tab.craft.spell.6');
   assert(await copy()===page.origin+'/'+canonical,'Discarding an example changed the saved spell');
   await tap('btn.craft.save_back');
+  // Change the query to force a new document, not just a fragment change.
+  const loaded=await fresh(named);
+  assert(loaded.nodes['btn.combo.a']?.selected,'Fresh load did not reopen a named spell');
+  const equipped=await tap('btn.combo.use');
+  assert(equipped['input.craft.spell_name']?.value===label,'Page load dropped a spell title');
+  assert(await copy()===page.origin+'/'+named,'Named link changed during navigation');
 }

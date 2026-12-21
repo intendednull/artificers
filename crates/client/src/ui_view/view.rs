@@ -93,6 +93,8 @@ pub enum Part {
     Error,
     /// Touch editor caption with the tool and grid readings on separate lines.
     CanvasStatus,
+    /// Power and extent from the current Workshop comparison.
+    SpellDetails,
     /// Meter fill width, from a `"a / b"` value.
     MeterFill,
     ChargeFill,
@@ -377,6 +379,13 @@ pub fn structure_key(
             let _ = write!(k, "={:?}:{}:{}", n.value, n.label, ultimate(n));
             if let Some(tip) = &n.tooltip {
                 k.push_str(&tip.summary);
+                if n.selected {
+                    // Identically named spells can have different per-ray
+                    // damage, extent and timing after an edit in the Lab.
+                    for chip in tip.chips.iter().take(4) {
+                        k.push_str(chip);
+                    }
+                }
             }
         } else if id.as_str() == "input.craft.spell_name" {
             // Text refresh handles each keystroke. Only the mode and slot
@@ -1380,8 +1389,10 @@ fn configure_compact_region(screen: &str, region: &str, rnode: &mut Node) -> boo
             rnode.top = Val::Px(4.0);
             rnode.width = Val::Auto;
             rnode.height = Val::Px(46.0);
-            rnode.padding = UiRect::axes(Val::Px(6.0), Val::Px(1.0));
-            rnode.column_gap = Val::Px(4.0);
+            // Keep both name fields readable with the Feedback and Duel
+            // controls present, including the 712px safe landscape viewport.
+            rnode.padding = UiRect::axes(Val::Px(3.0), Val::Px(1.0));
+            rnode.column_gap = Val::Px(2.0);
             rnode.flex_wrap = FlexWrap::NoWrap;
         }
         ("screen.spellcraft", "left") => {
@@ -2164,6 +2175,7 @@ fn spawn_forge_top_compact(
     live: Option<Layer>,
 ) {
     let t = ctx.theme;
+    let narrow = ctx.usable_viewport().x < 800.;
     let has_duel = items
         .iter()
         .any(|(_, id, _)| id.as_str() == "btn.craft.duel");
@@ -2218,14 +2230,7 @@ fn spawn_forge_top_compact(
                     column_gap: Val::Px(3.0),
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
-                    padding: UiRect::axes(
-                        Val::Px(if ctx.usable_viewport().x < 780. {
-                            4.
-                        } else {
-                            7.
-                        }),
-                        Val::Px(4.0),
-                    ),
+                    padding: UiRect::axes(Val::Px(if narrow { 2. } else { 5. }), Val::Px(4.0)),
                     border: UiRect::all(Val::Px(if is_save { 2.0 } else { 1.0 })),
                     flex_shrink: 0.0,
                     ..default()
@@ -2245,7 +2250,8 @@ fn spawn_forge_top_compact(
             e.with_children(|b| {
                 b.spawn((
                     Text::new(lbl),
-                    t.body_font_px(12.0),
+                    TextLayout::no_wrap(),
+                    t.body_font_px(if narrow { 11.0 } else { 12.0 }),
                     TextColor(if action {
                         t.void
                     } else if is_save {
@@ -3207,10 +3213,11 @@ fn spawn_forge_right_compact(
         Node {
             width: Val::Percent(100.0),
             min_height: Val::Px(26.0),
-            max_height: Val::Px(54.0),
+            max_height: Val::Px(58.0),
             overflow: Overflow::clip(),
             flex_shrink: 0.0,
-            align_items: AlignItems::Center,
+            flex_direction: FlexDirection::Column,
+            justify_content: JustifyContent::Center,
             padding: UiRect::axes(Val::Px(6.0), Val::Px(3.0)),
             border: UiRect::top(Val::Px(1.0)),
             ..default()
@@ -3219,6 +3226,17 @@ fn spawn_forge_right_compact(
         BorderColor::all(t.ink_border),
     ))
     .with_children(|bar| {
+        if let Some(node) = snap.nodes.get(&summary_id) {
+            bar.spawn((
+                Text::new(craft::spell_details(node)),
+                t.body_font_px(11.0),
+                TextColor(t.cyan),
+                Bind {
+                    id: summary_id.clone(),
+                    part: Part::SpellDetails,
+                },
+            ));
+        }
         bar.spawn((
             Text::new(inspect_text),
             Bind {
@@ -7645,6 +7663,17 @@ fn readout<'a>(
                 part: Part::Value,
             },
         ));
+        if s == "readout.craft.spell_stats" {
+            c.spawn((
+                Text::new(craft::spell_details(n)),
+                t.body_font(0.75),
+                TextColor(t.parchment),
+                Bind {
+                    id: id.clone(),
+                    part: Part::SpellDetails,
+                },
+            ));
+        }
         if let Some(err) = &n.error_text {
             c.spawn((
                 Text::new(err.clone()),
@@ -7689,6 +7718,7 @@ pub fn refresh(
             }
             Part::Value => value_text(&b.id, n),
             Part::CanvasStatus => touch_canvas::status(n),
+            Part::SpellDetails => craft::spell_details(n),
             Part::LabelValue => {
                 let (label, value) = match over {
                     Some((_, label, value)) => (label, value),

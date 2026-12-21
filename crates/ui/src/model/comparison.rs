@@ -10,13 +10,16 @@ pub(super) struct Comparison {
     pub power: Option<CastStats>,
 }
 
-pub(super) fn wait(ticks: u16) -> String {
-    let live = live_seconds(ticks);
+fn turns(ticks: u16) -> String {
     match sim::cooldown_turns(ticks) {
-        0 => format!("Every turn · {live} live"),
-        1 => format!("1 turn · {live} live"),
-        turns => format!("{turns} turns · {live} live"),
+        0 => "Every turn".into(),
+        1 => "1 turn".into(),
+        n => format!("{n} turns"),
     }
+}
+
+pub(super) fn wait(ticks: u16) -> String {
+    format!("{} · {} live", turns(ticks), live_seconds(ticks))
 }
 
 impl Comparison {
@@ -41,12 +44,12 @@ impl Comparison {
     fn line(&self, compact: bool) -> Option<String> {
         let p = self.power?;
         let size = extent(p.extent, compact);
-        let turns = sim::cooldown_turns(self.ticks);
+        let turns = turns(self.ticks);
         let live = live_seconds(self.ticks);
         let price = crate::fmt_pts(self.price);
         Some(if compact {
             format!(
-                "{price} · {turns}T/{live} · Hit {} · Blast {} · {size}",
+                "{price} · {turns}/{live} · Hit {} · Blast {} · {size}",
                 p.direct, p.blast
             )
         } else {

@@ -709,6 +709,15 @@ pub(super) fn rune_menu(
     });
 }
 
+/// Comparison chips are shared with the dock. Price and wait already
+/// have separate controls, so repeat just the per-ray power and extent.
+pub(super) fn spell_details(n: &UiNode) -> String {
+    n.tooltip
+        .as_ref()
+        .and_then(|tip| tip.chips.get(2..4))
+        .map_or_else(String::new, |pair| pair.join(" · "))
+}
+
 fn stage(n: &UiNode) -> Option<usize> {
     n.tooltip
         .as_ref()?
