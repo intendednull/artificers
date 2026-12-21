@@ -272,7 +272,6 @@ node scripts/ui-walk.mjs --mobile --size 800x360 --safe-area 0,44,16,44
 
 The Feedback check uses a loopback fixture. It opens and discards a note in each editor and the map picker, checks the same control after dismissal and verifies the request count. The full mobile walk also uses the party follow action, Eraser, Test Physics, Reset and Resize. Layout findings fail the walk even when a button's center still works.
 
-
 ### SIM 31 spell pricing and arena coverage
 
 These checks use rustc 1.97.1 (8bab26f4f 2026-07-14) inside the repository flake.
@@ -280,4 +279,20 @@ These checks use rustc 1.97.1 (8bab26f4f 2026-07-14) inside the repository flake
 * `cargo test -p content --test cooldown_curve` uses the published [starter waits](../spell-cooldowns.md) and the actual casting paths. It fires every shortcut in both modes, including freehand strokes. An extra inactive level cannot spend points or reduce the timer. The UI test `range_explains_when_its_price_includes_an_idle_cooldown_level` checks the charge and refund when it reactivates.
 * `cargo test -p ui --example opening_tips` checks each numeric guide from two spawn sides. The [guide audit](opening-guides.md) gives the longer trial and the Acid Trail caveat.
 * `cargo test -p harness --example league` tests the rotation and the physics of the selected level before any gameplay. For the [offline pilot checks](../../playtests/league/README.md), build the example and run `node --test scripts/test-league-pilots.mjs`. The three unscored Helium books cost 89, 92 and 97 points. No round ran.
-* `node scripts/ui-walk.mjs --runes cooldown` builds Ball → On Impact → Liquid with Acid, spends all useful Cooldown levels and refunds the last active level. Repeat with `--mobile --size 800x360 --safe-area 0,44,16,44`.
+* `node scripts/ui-walk.mjs --runes cooldown` builds Ball → On Impact → Liquid with Acid, spends all useful Cooldown levels, opens the Range price explanation by hover or long press and refunds the last active level. Repeat with `--mobile --size 800x360 --safe-area 0,44,16,44`.
+* `node scripts/ui-walk.mjs --spell-links --mobile --size 844x390` checks the two Geyser examples, including the waits and price after opening each link. Discarding the trial keeps the saved spell intact.
+
+### SIM 31 match confirmation
+
+With rustc 1.97.1 (8bab26f4f 2026-07-14), the relay reload test passed 12 consecutive runs after the fix. The two-browser Mossfall Vale game ended in a draw at tick 11,915. The host and guest each counted 34 confirmed turns and agreed on the final hash. Host and guest outcomes, ticks and hash counts also matched in Live Trial on Helix Laboratory and Cinder Rail. The Cinder Rail check closed the guest socket during play.
+
+```sh
+cargo test -p proto --test lockstep_rules
+cargo test -p net --test session lost_echo_of_the_last_input
+cargo nextest run -p client -E 'test(predicted_draw) | test(reloaded_guest_rejoins) | test(replay_and_scorecard_discard)'
+env E2E_TIMEOUT_S=2000 E2E_PEER_GRACE_MS=40000 node scripts/ui-walk.mjs --p2p --arena "Mossfall Vale" --step-timeout 100 --size 896x504
+env E2E_TIMEOUT_S=2000 E2E_PEER_GRACE_MS=40000 node scripts/ui-walk.mjs --p2p --live --arena "Helix Laboratory" --step-timeout 100 --size 896x504
+env E2E_TIMEOUT_S=2000 E2E_PEER_GRACE_MS=40000 node scripts/ui-walk.mjs --e2e --live --arena "Cinder Rail" --step-timeout 100 --size 960x540
+```
+
+The longer timeouts give the software renderer time to draw. Game timers are unchanged. The map checks use rendered Chromium on desktop and emulated phone layouts. They cover the initial map, all four new matches, the editor shelf, a copy of Helix Laboratory and the return to the Lab. Use a physical phone for frame pacing and battery measurements.
