@@ -668,3 +668,24 @@ else, including `LiveInput` the room refuses anyway (another phase, a bad or uno
 still spends the general bucket. Tests: `crates/proto/tests/live_input_rate.rs` (a minute at 60 Hz with bots,
 refusal over the limit and isolation from other seats and the general bucket, the uncovered cases, a host change,
 a relay handoff, and an open session across an epoch reset).
+
+### Privacy review of the relay link metrics (lead, 2026-12-21)
+
+**Verdict: do not ship the draft (`feat/relay-metrics`, `d13bc151`) as written.** It leaves out names, room codes, books
+and addresses, and it accepts only plain region codes. The gap is grouping. It prints one line per match with a row for
+each player: edge region, time counted, delay, input count and longest pause. The host adds a timestamp to every log
+line, so on a quiet server a row can be matched to a person who is known to have played then.
+[AGENTS.md](../../AGENTS.md) rule 14 asks for anonymous aggregates.
+
+Required before it ships:
+
+1. Add finished seats to in-memory histograms and print one summary an hour. Never print per match or per seat.
+2. Report a region only when it has at least 20 seat-matches in that summary. Fold the rest into `other`, and print
+   nothing when the whole summary has fewer than 20.
+3. Drop `match_ms` and `seats`. Report delay, spikes and input gaps as bucket counts.
+4. Forget a connection's region when it disconnects. The draft keeps it until the room closes.
+5. Test that no summary appears below the minimum and that the line has no per-match fields.
+6. Tell players in plain words, in the README and the game's settings, what is counted.
+
+Counts below the minimum carry over to the next hour and are lost on a restart. That is acceptable for this purpose.
+**Collecting it at all is an operator decision,** because it changes what the server records about players.
