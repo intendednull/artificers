@@ -197,7 +197,7 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             let Some(seat) = p.seat else { continue };
             if tick_frame {
-                let probe = (frame + i as u64) % PROBE_FRAMES == 0;
+                let probe = (frame + i as u64).is_multiple_of(PROBE_FRAMES);
                 let act = probe.then(|| {
                     p.probe_no += 1;
                     let id = (p.probe_no % 100 + 1) as u8; // 1..=100
