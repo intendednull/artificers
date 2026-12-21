@@ -26,6 +26,8 @@
 
 pub(crate) mod live;
 pub(crate) mod practice;
+#[allow(dead_code)] // The plan is drawn from the next commit on.
+mod predict;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -873,6 +875,8 @@ pub struct Net {
     live_sync: live::LiveSync,
     /// Live Trial: the local player's action echo delay (`live.rs`).
     input_echo: live::InputEcho,
+    /// Live Trial: the local player's controls the log has not shown yet (`predict.rs`).
+    own_input: predict::OwnInput,
     init: Rc<RefCell<Option<MatchInit>>>,
     recorded_start: Rc<RefCell<Option<crate::replay::RecordedStart>>>,
     tables: Arc<Tables>,
@@ -1272,6 +1276,7 @@ impl Net {
             live_stepped_at: None,
             live_sync: live::LiveSync::default(),
             input_echo: live::InputEcho::default(),
+            own_input: predict::OwnInput::default(),
             init,
             recorded_start,
             tables,
@@ -1723,6 +1728,7 @@ impl Net {
                 SessionEvent::Failed(f) => bevy::log::warn!("session failed: {f:?}"),
                 SessionEvent::Reconnected => {
                     self.reconnects += 1;
+                    self.own_input.restart();
                     if let Some(m) = self.m.as_mut() {
                         m.live_controls.fill(live::SentControls::default());
                     }
@@ -1764,6 +1770,7 @@ impl Net {
         if m.local != local {
             m.live_controls.fill(live::SentControls::default());
             m.local = local;
+            self.own_input.restart();
         }
         for (i, slot) in m.bots.iter_mut().enumerate() {
             let seat = SeatId(i as u8); // ≤ MAX_SEATS
@@ -8333,6 +8340,8 @@ mod tests {
         recovery: Recovery,
         /// Gilbert-Elliott bursts: mean burst length in frames (`None`: independent losses).
         burst: Option<u32>,
+        /// Nothing arrives at either end before this time.
+        stalled_until: std::cell::Cell<u64>,
     }
 
     struct NetemEnd {
@@ -8472,6 +8481,9 @@ mod tests {
 
         fn poll(&mut self) -> Option<net::TransportEvent> {
             let now = self.link.clock.get();
+            if now < self.link.stalled_until.get() {
+                return None;
+            }
             let mut p = self.pipe.borrow_mut();
             let dir = 1 - self.end;
             if self.link.recovery == Recovery::Tcp {
@@ -8573,6 +8585,7 @@ mod tests {
             rtt_ms,
             recovery,
             burst,
+            stalled_until: std::cell::Cell::new(0),
         });
         let mut room: RoomHost<NetemEnd> = RoomHost::new(
             RoomConfig::new(RoomCode("NETEM1".into()), RoomKind::Relay),
@@ -9135,6 +9148,7 @@ mod tests {
                 rtt_ms: rtt,
                 recovery: Recovery::Tcp,
                 burst: None,
+                stalled_until: std::cell::Cell::new(0),
             });
             let (mut up, mut down, pipe) = NetemEnd::pair(Rc::clone(&link), 1);
             let input = proto::encode(&proto::ClientMsg::LiveInput {
@@ -9191,6 +9205,98 @@ mod tests {
                 worst <= 50 + 17 + rtt_ms + 50,
                 "RTT {rtt_ms} ms, {frame_ms} ms frames: a lost release ran on {worst} ms"
             );
+        }
+    }
+    /// Every button change and action the client sends shows up in its own log once and in
+    /// order, and `OwnInput` sees it land, on the whole client: through jitter, lost messages
+    /// and a 300 ms stall that outlasts the room's hold.
+    #[test]
+    fn live_trial_own_changes_all_land_in_order() {
+        use sim::buttons::{HOVER, LEFT, RIGHT};
+        for (rtt_ms, stall) in [(40, false), (100, false), (100, true)] {
+            let NetemRoom {
+                link,
+                mut room,
+                mut peers,
+                pipes,
+                base,
+                mut t,
+            } = netem_room(2, rtt_ms, 0, 10, Recovery::Tcp, None, 11, Some(5_000));
+            let seat = usize::from(peers[1].local_human_seat().unwrap().0);
+            pipes[1].borrow_mut().bundles_sent.clear();
+            let mut humans = [HumanFrame::default(), HumanFrame::default()];
+            let mut pressed = vec![0u8];
+            let mut casts = Vec::new();
+            let mut rng = 0x2545_F491_4F6C_DD1Du64;
+            let (from, play) = (t, 10_000);
+            let (mut next_change, mut next_frame) = (t + 200, t + 1);
+            // The last second sends no changes, so that everything can land.
+            while t < from + play + 1_000 {
+                t += 1;
+                link.clock.set(t);
+                room.pump(base + t);
+                if stall && (t - from).is_multiple_of(3_000) {
+                    link.stalled_until.set(t + 300);
+                }
+                if t >= next_change && t < from + play {
+                    rng ^= rng << 13;
+                    rng ^= rng >> 7;
+                    rng ^= rng << 17;
+                    let was = humans[1].buttons;
+                    let choices = [0, LEFT, RIGHT, LEFT | HOVER, RIGHT | HOVER];
+                    let i = (rng >> 8) as usize % choices.len();
+                    let to = if choices[i] == was {
+                        choices[(i + 1) % choices.len()]
+                    } else {
+                        choices[i]
+                    };
+                    humans[1].buttons = to;
+                    pressed.push(to);
+                    if pressed.len().is_multiple_of(5) {
+                        // Slot 99 is refused by the sim but logged by the room.
+                        let power = casts.len() as u8 + 1; // well under 100 in ten seconds
+                        casts.push(power);
+                        peers[1].m.as_mut().unwrap().pending = Some(Act::Cast { slot: 99, power });
+                    }
+                    if pressed.len().is_multiple_of(7) {
+                        pipes[1].borrow_mut().drop_next_input = true;
+                    }
+                    next_change = t + 60 + (rng >> 32) % 300;
+                }
+                if t >= next_frame {
+                    for (peer, human) in peers.iter_mut().zip(&mut humans) {
+                        peer.step(17, human);
+                        peer.records.clear();
+                    }
+                    next_frame = t + 17;
+                }
+            }
+            let pipe = pipes[1].borrow();
+            let logged: Vec<TickInput> = pipe
+                .bundles_sent
+                .iter()
+                .flat_map(|(_, inputs)| inputs[seat].decode().collect::<Vec<_>>())
+                .collect();
+            let acts: Vec<u8> = logged
+                .iter()
+                .filter_map(|x| match x.act {
+                    Some(Act::Cast { slot: 99, power }) => Some(power),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(acts, casts, "RTT {rtt_ms} ms, stall {stall}");
+            let own = &peers[1].own_input;
+            assert!(own.settled(), "RTT {rtt_ms} ms, stall {stall}: {own:?}");
+            assert_eq!(own.counts.lost, 0, "RTT {rtt_ms} ms, stall {stall}");
+            assert_eq!(own.counts.sent, own.counts.landed);
+            assert!(own.counts.sent as usize >= pressed.len() - 1);
+            if !stall {
+                // Without a lapsed hold the log is exactly what was pressed.
+                let mut changes = vec![0u8];
+                changes.extend(logged.iter().map(|x| x.buttons));
+                changes.dedup();
+                assert_eq!(changes, pressed, "RTT {rtt_ms} ms");
+            }
         }
     }
 }

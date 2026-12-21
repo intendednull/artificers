@@ -405,6 +405,7 @@ impl Net {
         }
         ls.flush_live_inputs();
         self.m.as_mut()?.live_controls[usize::from(seat.0)].update(self.now, &input, false);
+        self.own_input.sent(self.now, &input);
         self.input_echo.sent(self.now);
         self.session.flush();
         Some(seat)
@@ -415,6 +416,7 @@ impl Net {
         let seat = self.local_human_seat();
         let reconnects = self.reconnects;
         let now = self.now;
+        let rtt = self.session.rtt();
         let Some(ls) = self.session.lockstep() else {
             return;
         };
@@ -426,6 +428,7 @@ impl Net {
         if let Some(seat) = seat {
             let log = ls.log();
             self.input_echo.scan(log, base, seat, now);
+            self.own_input.read(log, base, seat, now, rtt);
         }
     }
 
@@ -516,8 +519,11 @@ impl Net {
             }
             if let Some(ls) = self.session.lockstep_mut() {
                 let sent = ls.push_live_input(seat, input);
-                if sent && !bot && input.act.is_some() {
-                    self.input_echo.sent(self.now);
+                if sent && !bot {
+                    self.own_input.sent(self.now, &input);
+                    if input.act.is_some() {
+                        self.input_echo.sent(self.now);
+                    }
                 }
             }
         }
@@ -579,6 +585,7 @@ impl Net {
             return false;
         }
         ls.flush_live_inputs();
+        self.own_input.sent(now, &tick);
         if act.is_some() {
             self.input_echo.sent(now);
         }
