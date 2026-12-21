@@ -17,18 +17,25 @@ function compile(...args) {
 
 // LeagueStrategy compares dx² + dy². A diagonal can be farther than
 // near without reaching near+1, so preserve both sides of that boundary.
+// A maximum has the same open boundary: at exactly max the key still fires.
 function eligibleKeys(e, warnings) {
-  const transition=e.near**2+1;
-  const starts=new Set([0,transition]);
-  for(const rule of Object.values(e.aim??{})) starts.add((rule.min_distance??0)**2);
-  const cuts=[...starts].sort((a,b)=>a-b);
+  const starts=new Map([[0,'d ≥ 0']]);
+  const from=px=>starts.set(px**2,'d ≥ '+px);
+  const past=px=>starts.set(px**2+1,'d > '+px);
+  const rules=Object.values(e.aim??{});
+  for(const rule of rules) from(rule.min_distance??0);
+  for(const rule of rules) if(rule.max_distance!==undefined) past(rule.max_distance);
+  past(e.near);
+  const cuts=[...starts.keys()].sort((a,b)=>a-b);
   return cuts.map((distanceSquared,i)=>{
-    const next=cuts[i+1];
-    const order=distanceSquared<transition?'close':'far';
-    const slots=e[order].filter(key=>(e.aim?.[key]?.min_distance??0)**2<=distanceSquared);
-    const lower=distanceSquared===transition?'d > '+e.near:'d ≥ '+Math.sqrt(distanceSquared);
-    const upper=next===transition?'d ≤ '+e.near:next===undefined?'':'d < '+Math.sqrt(next);
-    const range=[lower,upper].filter(Boolean).join(' and ')+' px';
+    const next=starts.get(cuts[i+1]);
+    const order=distanceSquared<=e.near**2?'close':'far';
+    const slots=e[order].filter(key=>{
+      const {min_distance=0,max_distance=Infinity}=e.aim?.[key]??{};
+      return min_distance**2<=distanceSquared && distanceSquared<=max_distance**2;
+    });
+    const upper=next?.replace('≥','<').replace('>','≤');
+    const range=[starts.get(distanceSquared),upper].filter(Boolean).join(' and ')+' px';
     if(!slots.length) warnings.push('All seven actions blocked when '+range);
     if(slots.length===1) warnings.push('Only shortcut '+slots[0]+' can fire when '+range);
     return {range,order,distanceSquared,slots};
@@ -47,10 +54,11 @@ function inspect(entries) {
         const {books:[book]}=compile('--check',input);
         const warnings=book.spells.flatMap((s,index)=>s.warnings.map(w=>'Spell '+(index+1)+' · '+w));
         const choices=eligibleKeys(e,warnings);
+        if(e.pilot!=='guided') warnings.push('This script fires blind. Add "pilot":"guided" to aim around terrain, decline shots that hit you, move and retreat.');
         results.push({name:book.name,points:book.points,prices:book.spells.map(s=>s.points),
           titles:book.spells.map(s=>s.title),stats:book.spells.map(s=>s.stats),
           pricesBeforeCooldown:book.spells.map(s=>s.price_before_cooldown),
-          cooldowns:book.spells.map(s=>s.wait),liveSeconds:book.spells.map(s=>s.live_seconds),choices,warnings});
+          cooldowns:book.spells.map(s=>s.wait),liveSeconds:book.spells.map(s=>s.live_seconds),measured:book.spells.map(s=>s.measured),choices,warnings});
       } catch(e) {
         results.push({index:i+1,error:String(e.stderr||e.message).trim().slice(0,500)});
       }
@@ -147,9 +155,13 @@ function prepare(round,folder) {
       'Carry moves the caster with the first ray. Ball gives a ride, Line grapples, Gas lifts locally, Liquid pushes backward, and Brush dashes along a stroke. Warp moves the caster to clear footing on arrival. Hover, another cast or a knockout ends the link. Try ball warp on_impact gas carry.',
       'Sticky overrides Bounce and Dig. Duration before short_fuse or timed_fuse adds 5 seconds per level to the 0.5s or 1.5s delay. when_near watches a resting Ball, cloud, pool, Brush stroke or field. on_expire watches a cloud or field. Add a field to use either trigger with Line. Unsupported links and their payloads are Idle.',
       'A single surface can use one of transmute, shatter or dig. Choose one gas species per emitter. A Ball can dig before transforming terrain. Optional Create Terrain stencil suffix: ~ followed by 16 hex digits, least significant bit at top left.',
+      'Set "pilot":"guided". The script then plays each turn like a sensible player. It takes your priority list in order and looks for an aim that reaches the opponent through the actual terrain, wind and gravity, starting from your lift and power and staying near them. It declines a cast the in-game aim guide marks "may hit you" and tries your next spell, tilts a Fan up when its low rays would hit the ground beside you, walks when it has no good shot, steps out of fire, lava and acid, and retreats after casting. It never plays a cast forward, so chain reactions can still surprise it. You choose the book, the order, the distances and the preferred angles.',
+      'Read facts in catalog.json first. All of it is measured in the simulator: player health, what lift is measured from, where flights land by lift, power and gravity, how wide Split and Split Ring open, and what your own blast does to you.',
+      'The checker fires each of your spells on a level range. measured gives, per shortcut: damage_if_every_ray_lands, lands_px_at_your_aim, farthest_px, own_health_lost_at_your_feet and against_a_standing_target. That last one lets the guided script cast once at an opponent 100 and 220 px away who then only passes, so damage_if_they_stay_3_turns shows what a pool, field, gas or volcano is worth. A null cast means it found no safe shot.',
       'Set name (1–20 characters), spells (7 strings), near (0–2048 pixels), close and far (each a priority list of all keys 1–7), lift (−180..180°, positive up), power (1–100). Use integers. Line defaults to zero lift.',
       'Optional spell_names contains seven titles in shortcut order. Leave an entry empty to use its automatic title. Use up to 20 visible text characters for names, as in the Workshop. The checker reports peak hit and blast separately per ray. Later hits depend on triggers and distance.',
-      'Optional aim overrides per key: "aim":{"2":{"lift":18,"power":90,"min_distance":70}}. A rule below min_distance is skipped. The first eligible ready slot fires. If none qualifies the turn passes.',
+      'Optional aim overrides per key: "aim":{"2":{"lift":18,"power":90,"min_distance":70}}. An optional max_distance skips the key beyond that range. The first eligible ready slot with a good shot fires.',
+      'Optional "stand":[min,max] is the distance in px you want to keep. The script walks into that band when it is outside it. Leave it out to walk closer only when there is no shot.',
       'Include feedback with a concrete QA observation or test idea. Cite map, seed, seats and expected vs actual behavior for real match issues. Never invent results. No code, secrets or personal data.',
       previous?'Your previous submission: '+JSON.stringify(previous):'This is your first submission.'
     ];
@@ -174,9 +186,9 @@ function main() {
   requireThat(catalog.content===frozen.content && catalog.sim===frozen.sim,'Workshop changed since preparation');
   const pilots=roster(join(folder,'roster.json'));
   const entries=pilots.map(p=>{
-    const {name,spells,spell_names,near,close,far,lift,power,aim,feedback}=read(join(folder,'submissions',p.entrant+'.json'));
+    const {name,spells,spell_names,pilot,near,close,far,stand,lift,power,aim,feedback}=read(join(folder,'submissions',p.entrant+'.json'));
     requireThat(typeof feedback==='string' && feedback.trim() && feedback.length<=2000,'Missing or oversized feedback from '+p.entrant);
-    return {...p,name,spells,spell_names,near,close,far,lift,power,aim,feedback};
+    return {...p,name,spells,spell_names,pilot,near,close,far,stand,lift,power,aim,feedback};
   });
   requireThat(new Set(entries.map(e=>e.name)).size===entries.length,'Duplicate book name');
   const reports=inspect(entries);

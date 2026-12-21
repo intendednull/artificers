@@ -52,7 +52,11 @@ writeFileSync(prefix+'.jsonl',log,{flag:'wx'});
 save(prefix+'-table.json',table);
 save(prefix+'-feedback.json',feedback);
 save(prefix+'-podium.json',table.slice(0,3).map(({name})=>{
-  const {model,provider,entrant,near,close,far,lift,power,aim}=entries.find(e=>e.name===name);
-  return {name,model,provider,entrant,round,near,close,far,lift,power,aim,code:header.books.find(b=>b.name===name).code};
+  const {model,provider,entrant,pilot,near,close,far,stand,lift,power,aim}=entries.find(e=>e.name===name);
+  return {name,model,provider,entrant,round,pilot,near,close,far,stand,lift,power,aim,code:header.books.find(b=>b.name===name).code};
 }));
+// Whose spell decided each duel: the last cast without which the loser would still be standing.
+const decided={rival_spell:0,own_spell:0,arena:0,draw:0};
+for(const {winner,falls} of games) decided[winner===null?'draw':falls.findLast(f=>f.seat!==winner)?.caused_by??'arena']++;
+console.log('Decided by',JSON.stringify(decided));
 console.log('Round',round,games.length,'duels',table.map(e=>e.name+' '+[e.wins,e.losses,e.draws].join('/')).join(', '));

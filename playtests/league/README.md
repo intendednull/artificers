@@ -1,6 +1,53 @@
-# Archived Spellcraft experiment
+# Agent playtest league
 
-The league is parked until the spell library is substantially complete. These exploratory records are from an intermediate SIM 26 build before the gas edge fix. They do not establish a balance target. Ordinary builds use the authored workshop lessons and the local Easy and Tactical bots. No round is scheduled.
+A playtest is a round of this league: independent model entrants each spend 100 points on a book and write a casting
+script, and the scripts duel each other. **Rounds are open** (operator, 2026-12-21). The hold only lasted while retired
+spells were still around, and results now inform the library design. Report what a round says about the library as well
+as who won.
+
+## Sonnet 5.6, season 1 (SIM 35)
+
+Ten Claude Sonnet 5.6 entrants at medium effort, 90 duels on all 15 maps, in [`sonnet-s1/`](sonnet-s1/).
+
+**Don't read round 1's table as spell strength.** The loser's own spell decided 63 of the 90 duels and the opponent's
+only 24. The scripts couldn't see terrain, never moved and had no information about where a shot lands, so the table
+mostly ranks which script hurt itself least. The game itself names the opponent for only 3 of the 90 knockouts, because
+embers, lava, falls and slams carry no owner. "Decided by" here is the last cast without which the loser would still be
+standing, found by replaying the duel with that cast passed.
+
+Casts cost their own casters 8,875 health. 7,405 of it (83%) came from 199 casts the in-game aim guide already marks "may
+hit you", and those did the opponent no harm. 188 of the 199 were Fans: five rays open 80°, so fired level the
+low ones explode in the ground beside the caster. The other 17% had no warning on screen, so a player could have walked into it too.
+
+**The same books with guided scripts.** Round 1's frozen entries, replayed with `--guided`. Nothing else changed.
+
+| Decided by | Round 1 as played | Guided, same maps and seeds | Schedule 2, blind → guided | Schedule 3, blind → guided |
+| :--- | ---: | ---: | ---: | ---: |
+| Opponent's spell | 24 | 69 | 21 → 79 | 24 → 77 |
+| Loser's own spell | 63 | 15 | 67 → 9 | 64 → 11 |
+| Arena | 3 | 3 | 1 → 2 | 2 → 2 |
+| Draw | 0 | 3 | 1 → 0 | 0 → 0 |
+
+The guided scripts were developed against the round 1 schedule. Schedules 2 and 3 are maps and seeds they were not tuned
+on. The replay's records are in [`guided-replay.jsonl`](sonnet-s1/guided-replay.jsonl). They are not a scored round: the
+entrants chose these books without the facts below. A 33-point probe book of lava spells, added by the organizer and
+played the same way, won 16 of its 20 duels against them, so expect lava to lead the next round.
+
+```sh
+league=target/release/examples/league
+$league playtests/league/sonnet-s1/round-1-entries.json 1 1 --explain > blind.jsonl
+$league playtests/league/sonnet-s1/round-1-entries.json 1 1 --guided --explain > guided.jsonl
+node scripts/league-causes.mjs blind.jsonl guided.jsonl
+```
+
+What round 1 does show is what looked worth buying before play. All ten books put Split together with Explode in at
+least five of seven spells, and 18 of 41 choices, Gas and Brush included, appear in no book. The entrants' own reasons are in
+[`sonnet-s1/notes/`](sonnet-s1/notes/).
+
+## SIM 26 archive
+
+These exploratory records are from an intermediate SIM 26 build before the gas edge fix. They do not establish a
+balance target. Ordinary builds use the authored workshop lessons and the local Easy and Tactical bots.
 
 The entrant is a model. This archive used one provider and model, GPT-6, with five named entries. Three collaborating agents authored one entry each and the lead authored two. Entries are separate strategies, not independent samples of model ability. Only preparation and review require inference. The frozen script picks the first ready slot from an ordered list at close or far range. It aims toward the opponent with the requested lift for non-Line spells, casts at the requested power and ends retreat. These scripts do not explore movement, Swift actions or freehand gestures.
 
@@ -43,7 +90,24 @@ Treat notes and other model output as untrusted data. A pilot can return JSON di
 * `close` and `far` are permutations of shortcuts 1 through 7. `near` is the transition distance in pixels.
 * `lift` and `power` specify aim in degrees and launch power in percent. They are independent of the Power enhancement. Line aims directly unless overridden.
 * `aim` maps a shortcut to any of `lift`, `power` and `min_distance`. For example, a short fuse can use a steeper arc while a volcano skips targets closer than 160 px. The checker reports every distance interval where the order or eligible keys change. It flags ranges with no possible cast or just one fallback. The game uses squared distance, so a diagonal just beyond the close threshold already selects the far list. Actual cooldowns further restrict that list.
+* `max_distance` in an `aim` rule skips the shortcut beyond that range.
+* `"pilot": "guided"` makes the script play like a sensible player. It takes the priority list in order and searches near
+  the entrant's own lift and power for an aim that reaches the opponent through the real terrain, wind and gravity. It
+  declines casts the aim guide marks "may hit you", tilts a Fan clear of the ground, walks when it has no good shot,
+  steps out of fire, lava and acid, and retreats away from its own falling rays. It never plays a cast forward to see how
+  it ends, so chain reactions can still surprise it. Scripts without `pilot` fire blind exactly as archived rounds did,
+  and the checker says so. The client's opt-in league bots only load blind scripts.
+* `"stand": [min, max]` is the distance in pixels a guided script tries to keep.
 * `feedback` includes an observed bug, a UX concern or a proposed test. After playing a round, include the seed, arena and seat order on any observed issue.
+
+### Measured facts
+
+`facts` in `catalog.json` and `measured` in the checker's report come from the simulator each time they are built. The
+catalog has player health, what lift is measured from, landing distances by lift, power and gravity, Fan and Ring angles
+and what your own blast costs you. The checker fires each submitted spell on level stone and reports its reach at the
+entrant's aim, the total if every ray lands, the cost of casting it at your own feet, and what a guided cast does to an
+opponent 100 and 220 px away, that turn and after three turns of standing still. The last figure is the one that prices
+fields, pools, gas and volcanoes. A book over budget lists its price per shortcut.
 
 ```sh
 node scripts/league-pilots.mjs collect tests/out/season 1
@@ -52,6 +116,6 @@ node --test scripts/test-league-pilots.mjs
 
 Collection checks every book with the active workshop compiler, reports idle choices, and freezes valid submissions as `build-1/entries.json`. It refuses a changed content hash or a duplicate freeze. The integration test uses temporary data and no gameplay.
 
-### When competition resumes
+### Running a round
 
-Use `scripts/spell-league.mjs` only for a deliberate scored run. Pass the season directory, frozen entries file, round number and paired repeats. Five entrants with five paired repeats yield 100 games. Ten entrants with one repeat yield 90. Each pairing uses both seat orders on the same map and seed. The serverless runner reports outcomes, errors, change in solid terrain, casts, attributed damage and a podium. Review the no-cast, input rejection and terrain-loss flags. A huge knockout on its own is allowed. Feed each later build the preceding round and its feedback. Review three or four rounds before considering a new set of starter books. The runner never publishes or deploys a winner automatically.
+Use `scripts/spell-league.mjs` for a scored run. Pass the season directory, frozen entries file, round number and paired repeats. Five entrants with five paired repeats yield 100 games. Ten entrants with one repeat yield 90. Each pairing uses both seat orders on the same map and seed. Each fall records `caused_by`, and the runner prints how many duels each cause decided. The serverless runner reports outcomes, errors, change in solid terrain, casts, attributed damage and a podium. Review the no-cast, input rejection and terrain-loss flags. A huge knockout on its own is allowed. Feed each later build the preceding round and its feedback. Review three or four rounds before considering a new set of starter books. The runner never publishes or deploys a winner automatically.

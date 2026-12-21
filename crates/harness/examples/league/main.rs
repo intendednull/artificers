@@ -3,12 +3,15 @@ use serde_json::{Value, json};
 use sim::{MatchInit, Needs, Outcome, Sim, Spellbook, Tables, TickInput};
 use std::sync::Arc;
 
+mod explain;
+mod measure;
+
 struct Entry {
     book: Spellbook,
     script: agent::LeagueStrategy,
 }
 
-fn dictionary(t: &Tables, levels: &[(&str, content::LevelData)]) -> Value {
+fn dictionary(t: &Arc<Tables>, levels: &[(&str, content::LevelData)]) -> Value {
     let runes = t
         .modules
         .iter()
@@ -19,10 +22,14 @@ fn dictionary(t: &Tables, levels: &[(&str, content::LevelData)]) -> Value {
                 .iter()
                 .filter_map(|mat| t.mat(*mat).map(|p| p.name.as_str()))
                 .collect::<Vec<_>>();
-            json!({
+            let mut rune = json!({
                 "rune": m.id, "card": ui::workshop_card_id(&m.id), "price": m.pts,
                 "materials": materials, "effect": ui::keywords::module_summary(&m.id).0
-            })
+            });
+            if let Some(first) = materials.first() {
+                rune["write_as"] = json!(format!("{}:{first}", m.id));
+            }
+            rune
         })
         .collect::<Vec<_>>();
     let maps = levels
@@ -40,7 +47,7 @@ fn dictionary(t: &Tables, levels: &[(&str, content::LevelData)]) -> Value {
         .collect();
     json!({
         "sim": sim::SIM_VERSION, "content": format!("{:016x}", t.content_hash),
-        "points": sim::BOOK_MAX_PTS, "runes": runes, "maps": maps,
+        "points": sim::BOOK_MAX_PTS, "runes": runes, "maps": maps, "facts": measure::packet(t),
         "cooldown": {
             "base_ticks_by_price": base_ticks, "floor_ticks": sim::COOLDOWN_FLOOR_TICKS,
             "ticks_per_level": sim::COOLDOWN_LEVEL_TICKS, "ticks_per_turn": sim::TICKS_PER_TURN,
@@ -72,7 +79,18 @@ fn parse(t: &Tables, v: &Value) -> Result<Entry, String> {
         *book.slot_mut(i as u8).ok_or("missing shortcut")?.0 =
             content::starter::recipe(t, i, recipe.as_str().ok_or("recipe must be text")?)?;
     }
-    sim::validate_spellbook(t, &book).map_err(|e| format!("{name}: {e:?}"))?;
+    sim::validate_spellbook(t, &book).map_err(|e| {
+        let prices: Vec<_> = book
+            .spells
+            .iter()
+            .chain(&book.ultimates)
+            .map(|s| sim::spell_points(t, &s.0))
+            .collect();
+        format!(
+            "{name}: {e:?}. Points by shortcut: {prices:?}, budget {}",
+            sim::BOOK_MAX_PTS
+        )
+    })?;
     Ok(Entry {
         book,
         script: agent::LeagueStrategy::from_json(v)
@@ -118,6 +136,26 @@ fn strength(stats: sim::CastStats) -> Value {
     json!({"peak_hit":stats.direct,"peak_blast":stats.blast,"extent":kind,"px":px})
 }
 
+/// Fire all seven spells on the range at once. Each measurement only reads the shared tables.
+fn measurements(t: &Arc<Tables>, e: &Entry, script: &Value) -> Vec<Value> {
+    let spells: Vec<_> = e.book.spells.iter().chain(&e.book.ultimates).collect();
+    std::thread::scope(|scope| {
+        let jobs: Vec<_> = spells
+            .chunks(2)
+            .enumerate()
+            .map(|(pair, chunk)| {
+                scope.spawn(move || {
+                    let slots = chunk.iter().enumerate();
+                    slots
+                        .map(|(i, s)| measure::spell(t, s, script, pair * 2 + i))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
+    })
+}
+
 fn report(catalog: &ui::Catalog, e: &Entry) -> Value {
     let t = &catalog.tables;
     let spells = e
@@ -152,18 +190,46 @@ fn opening(t: &Tables, level: &content::LevelData, seed: u64) -> MatchInit {
     init
 }
 
+fn cause_name(t: &Tables, cause: &sim::DamageCause) -> String {
+    match cause {
+        sim::DamageCause::Contact { mat } => format!(
+            "Contact {}",
+            t.mat(*mat).map_or("unknown", |m| m.name.as_str())
+        ),
+        other => format!("{other:?}"),
+    }
+}
+
+/// The active seat's script input.
+fn seat_input(
+    sim: &Sim,
+    scripts: &mut [agent::LeaguePilot; 2],
+    players: [&Entry; 2],
+    info: &agent::MatchInfo,
+) -> TickInput {
+    let Needs::Input(seat) = sim.needs() else {
+        return TickInput::default();
+    };
+    let i = usize::from(seat.0);
+    scripts[i].input(sim, info, &players[i].script)
+}
+
 fn duel(
     t: &Arc<Tables>,
     map: &str,
     level: &content::LevelData,
     seed: u64,
     players: [&Entry; 2],
+    explain: bool,
 ) -> Value {
     let mut init = opening(t, level, seed);
     for (seat, entry) in init.seats.iter_mut().zip(players) {
         seat.spellbook = entry.book.clone();
     }
     let mut sim = Sim::new(t.clone(), &init).expect("valid duel");
+    let info = agent::MatchInfo::from_init(&init);
+    let mut scripts = [0, 1].map(|i| agent::LeaguePilot::new(sim::SeatId(i)));
+    let mut history: Vec<explain::Before> = Vec::new();
     let terrain = |s: &Sim| {
         s.cells()
             .iter()
@@ -173,15 +239,25 @@ fn duel(
     let before = terrain(&sim);
     let mut casts = [[0u32; 7]; 2];
     let mut damage = [[0u32; 7]; 2];
+    // Hits a player takes from their own spells, by the last slot they cast, and hits nobody
+    // is credited with. Without these a round decided by self-damage looks like a clean win.
+    let mut self_damage = [[0u32; 7]; 2];
+    let mut uncredited = [0u32; 2];
+    let mut last_hit: [Option<(&str, String)>; 2] = [None, None];
+    let mut falls = Vec::new();
     let mut denied = 0;
     let mut events = Vec::new();
     let mut last = [None; 2];
+    let mut asked = None;
     let winner = loop {
         assert!(sim.tick_count() < 100_000, "stalled duel {seed} {map}");
         let input = match sim.needs() {
             Needs::Input(seat) => {
-                let p = players[usize::from(seat.0)];
-                p.script.input(&sim, &p.book)
+                if asked != Some(sim.turn().turn) {
+                    asked = Some(sim.turn().turn);
+                    history.push(explain::Before::new(&sim, &scripts, seat));
+                }
+                seat_input(&sim, &mut scripts, players, &info)
             }
             Needs::Nothing => TickInput::default(),
             Needs::Finished(Outcome::Win(team)) => break Some(team.0),
@@ -189,7 +265,14 @@ fn duel(
             Needs::All => unreachable!(),
         };
         events.clear();
+        // Read before the tick: a fall can end the turn it happened in.
+        let acting = sim.turn().active_artificer.map(|a| usize::from(a.0));
+        let turn = sim.turn().turn;
+        let at = (explain && matches!(input.act, Some(sim::Act::Cast { .. }))).then(|| sim.clone());
         sim.tick(input, &mut events);
+        if let Some(now) = history.last_mut() {
+            now.saw(at, input, &events);
+        }
         for ev in &events {
             match *ev {
                 sim::SimEvent::Cast {
@@ -201,23 +284,65 @@ fn duel(
                 }
                 sim::SimEvent::Damage {
                     artificer,
-                    by: Some(seat),
+                    by,
                     amount,
+                    cause,
                     ..
-                } if seat.0 != artificer.0 => {
-                    let i = usize::from(seat.0);
-                    if let Some(j) = last[i] {
-                        damage[i][j] += u32::from(amount);
-                    }
+                } => {
+                    let v = usize::from(artificer.0);
+                    let amount = u32::from(amount);
+                    let source = match by {
+                        Some(seat) if seat.0 != artificer.0 => {
+                            let i = usize::from(seat.0);
+                            if let Some(j) = last[i] {
+                                damage[i][j] += amount;
+                            }
+                            "rival"
+                        }
+                        Some(_) => {
+                            if let Some(j) = last[v] {
+                                self_damage[v][j] += amount;
+                            }
+                            "self"
+                        }
+                        None => {
+                            uncredited[v] += amount;
+                            "none"
+                        }
+                    };
+                    last_hit[v] = Some((source, cause_name(t, &cause)));
+                }
+                sim::SimEvent::Knockout { artificer, .. }
+                | sim::SimEvent::RingOut { artificer, .. } => {
+                    let v = usize::from(artificer.0);
+                    let how = if matches!(ev, sim::SimEvent::RingOut { .. }) {
+                        "ring_out"
+                    } else {
+                        "knockout"
+                    };
+                    let (by, cause) = last_hit[v].clone().unwrap_or(("none", String::new()));
+                    falls.push(json!({"seat":v,"how":how,"last_hit_by":by,"last_cause":cause,
+                        "caused_by":explain::cause(&history, v, turn, players, &info),
+                        "turn":sim.turn().turn+1,"on_own_turn":acting==Some(v),"last_slot":last[v].map(|j| j + 1)}));
                 }
                 sim::SimEvent::InputRejected { .. } => denied += 1,
                 _ => {}
             }
         }
     };
-    json!({"map":map,"gravity_pct":level.meta.gravity_pct,"wind":level.meta.wind_profile,"seed":seed,"seats":players.map(|p|&p.book.name),"winner":winner,"turns":sim.turn().turn+1,
+    let mut row = json!({"map":map,"gravity_pct":level.meta.gravity_pct,"wind":level.meta.wind_profile,"seed":seed,"seats":players.map(|p|&p.book.name),"winner":winner,"turns":sim.turn().turn+1,
         "ticks":sim.tick_count(),"hash":format!("{:016x}",sim.state_hash()),"casts":casts,"damage":damage,"denied":denied,
-        "solid_loss_pct":100*before.saturating_sub(terrain(&sim))/before.max(1)})
+        "self_damage":self_damage,"uncredited_damage":uncredited,"falls":falls,
+        "solid_loss_pct":100*before.saturating_sub(terrain(&sim))/before.max(1)});
+    if explain {
+        let ends = history.iter().skip(1).map(|h| &h.sim).chain([&sim]);
+        row["trace"] = history
+            .iter()
+            .zip(ends)
+            .map(|(h, end)| explain::turn(h, end, players, &info))
+            .collect();
+    }
+    row
 }
 
 fn main() -> Result<(), String> {
@@ -225,7 +350,7 @@ fn main() -> Result<(), String> {
     let (t, _) = harness::play::content()?;
     let input = args
         .get(1)
-        .ok_or("use --catalog, --check FILE or FILE ROUND REPEATS")?;
+        .ok_or("use --catalog, --check FILE or FILE ROUND REPEATS [--guided] [--explain]")?;
     if input == "--catalog" {
         let levels = content::builtin::levels().map_err(|e| format!("{e:?}"))?;
         println!("{}", dictionary(&t, &levels));
@@ -237,9 +362,23 @@ fn main() -> Result<(), String> {
     } else {
         input
     };
-    let entrants: Vec<Value> =
+    let options = args.get(4..).unwrap_or_default();
+    if let Some(other) = options
+        .iter()
+        .find(|o| !["--explain", "--guided"].contains(&o.as_str()))
+    {
+        return Err(format!("unknown option {other}"));
+    }
+    let explain = options.iter().any(|o| o == "--explain");
+    let mut entrants: Vec<Value> =
         serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
+    if options.iter().any(|o| o == "--guided") {
+        // Compare frozen blind books with the same ones aimed by the guide.
+        for entry in &mut entrants {
+            entry["pilot"] = json!("guided");
+        }
+    }
     let entries = entrants
         .iter()
         .enumerate()
@@ -254,10 +393,18 @@ fn main() -> Result<(), String> {
             .ok_or("invalid round")?
     };
     let catalog = title_catalog(t.clone())?;
+    let mut books: Vec<_> = entries.iter().map(|e| report(&catalog, e)).collect();
+    if check {
+        for ((book, e), script) in books.iter_mut().zip(&entries).zip(&entrants) {
+            for (i, row) in measurements(&t, e, script).into_iter().enumerate() {
+                book["spells"][i]["measured"] = row;
+            }
+        }
+    }
     println!(
         "{}",
         json!({"sim":sim::SIM_VERSION,"content":format!("{:016x}",t.content_hash),
-        "round":round,"books":entries.iter().map(|e|report(&catalog,e)).collect::<Vec<_>>()})
+        "round":round,"books":books})
     );
     if check {
         return Ok(());
@@ -278,7 +425,7 @@ fn main() -> Result<(), String> {
                     let (name, level) = &levels[map];
                     let players = pair.map(|i| &entries[i]);
                     let t = &t;
-                    scope.spawn(move || duel(t, name, level, seed, players))
+                    scope.spawn(move || duel(t, name, level, seed, players, explain))
                 })
                 .collect();
             for job in results {
