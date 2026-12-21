@@ -2279,6 +2279,66 @@ mod tests {
         assert_eq!(shell.model.forge_preview().0, &original);
     }
 
+    /// Films any list of spells in the practice cavern for a visual review.
+    /// Each `SPELL_SHEET` line is `name|recipe|degrees|power|flash|ticks`, where
+    /// `-` keeps the default aim, `flash` is `full` or `reduced` and ticks are
+    /// comma separated. `SPELL_SHEET_FRAMES` must be an existing directory. Each
+    /// cast writes its 160 x 120 RGBA frames in order to `name.rgba`.
+    #[test]
+    #[ignore = "needs SPELL_SHEET and SPELL_SHEET_FRAMES"]
+    fn spell_sheet_films_a_recipe_list_in_the_cavern() {
+        let list = std::fs::read_to_string(std::env::var_os("SPELL_SHEET").unwrap()).unwrap();
+        let dir = std::path::PathBuf::from(std::env::var_os("SPELL_SHEET_FRAMES").unwrap());
+        let cat = crate::play::real_catalog();
+        let mut fonts = Assets::<Font>::default();
+        let mut images = Assets::<Image>::default();
+        let theme = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
+        for line in list.lines().filter(|l| !l.trim().is_empty()) {
+            let part: Vec<_> = line.split('|').map(str::trim).collect();
+            let [name, recipe, degrees, power, flash, ticks] = part[..] else {
+                panic!("expected six fields: {line}");
+            };
+            let mut book = cat.tables.default_spellbook.clone();
+            book.spells[0].0 = recipe
+                .split_whitespace()
+                .map(|item| {
+                    let (id, material) = item
+                        .split_once(':')
+                        .map_or((item, None), |(id, m)| (id, Some(cat.mat(m).unwrap())));
+                    ModuleRef {
+                        module: cat.module(id).unwrap(),
+                        material,
+                    }
+                })
+                .collect();
+            let mut tb = LiveTestbox {
+                caster: Some(stage::Caster::new(&ui::docs::SkinDoc::preset(0))),
+                reduced_flash: flash == "reduced",
+                ..Default::default()
+            };
+            tb.reset(&cat.tables, &book, 0);
+            assert!(tb.spell_valid, "{recipe}");
+            if degrees != "-" {
+                let degrees: i32 = degrees.parse().unwrap();
+                tb.last_aim = (degrees.rem_euclid(360) * 65536 / 360) as u16;
+            }
+            if power != "-" {
+                tb.last_power = power.parse().unwrap();
+            }
+            tb.cast_now(tb.last_aim, tb.last_power);
+            let mut now = 1;
+            let mut frames = Vec::new();
+            for tick in ticks.split(',').map(|t| t.trim().parse::<u32>().unwrap()) {
+                while now < tick {
+                    tb.step_one_tick();
+                    now += 1;
+                }
+                frames.extend(tb.render_rgba(&theme));
+            }
+            std::fs::write(dir.join(format!("{name}.rgba")), frames).unwrap();
+        }
+    }
+
     #[test]
     fn testbox_all_starter_slots_fire_in_isolation() {
         let cat = crate::play::real_catalog();

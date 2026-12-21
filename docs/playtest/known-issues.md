@@ -4,7 +4,7 @@ Living document (AGENTS rule 13). QA briefings point playtesters here so known i
 re-reported, and so recently fixed items are re-verified by a *different* seat or archetype than the
 one that found them. (The "firewalled naive first-timer" archetype is deliberately **not** given this
 file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units update it.
-QA5 baseline from 2026-12-12. Refreshed 2026-12-21 (`SIM_VERSION = 34`, `PROTO_VERSION = 8`, 36 workshop cards, 5 starter books incl. `Zephyr`).
+QA5 baseline from 2026-12-12. Refreshed 2026-12-21 (`SIM_VERSION = 35`, `PROTO_VERSION = 8`, 36 workshop cards, 5 starter books incl. `Zephyr`).
 
 [Measurement owners](coverage-map.md#measurement-owners) lists the automated evidence for closing
 an issue. Recheck with another scripted seat or agent. File a missing reproduction against
@@ -161,6 +161,13 @@ the owning track rather than requiring a player to reproduce it.
 
 ## §2 Known open
 
+- **One black frame when the zoom changes.** Each zoom step, and the respawn view opening or closing, draws one frame with
+  no arena behind the HUD. Sampling every frame of `--live-pick` shows it (2026-12-21). It predates SIM 35. The fix and a
+  permanent per-frame check are due in the next client release.
+- **Phone network readout.** At 800 × 360 the "Relay … stutters" line sits over the Live Trial clock in the top banner
+  (`--e2e --final-tide`, phone shots, 2026-12-21). Move or shorten it on phones and measure the two boxes in the walk.
+- **Arena damage in the match summary.** A Live Trial where nobody casts lists the tide's lava as self-damage and can
+  award "Own Worst Enemy" (same walk). Planned for the SIM 36 batch.
 - **Live Trial gaps (2026-12-20, [live-trial.md](../handoff/live-trial.md))**:
   - P2P host input delay is not built.
   - The Live Trial builder owns Android emulation with LTE/3G. The client lead owns automated device tick and frame measurements.
