@@ -3090,7 +3090,8 @@ impl Sim {
     fn impact_direction(&self, b: &Body, free: (i32, i32), artificer: Option<usize>) -> (i32, i32) {
         match (artificer, b.node.trigger) {
             (_, Some(TriggerKind::Apex)) => (0, Q14),
-            (Some(_), _) => (0, -Q14),
+            // Carry on through the player it hit, so the payload reaches them.
+            (Some(_), _) => (b.vx, b.vy),
             (None, _) => self.outward(free.0, free.1, (b.vx, b.vy)),
         }
     }

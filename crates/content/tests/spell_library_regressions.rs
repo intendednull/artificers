@@ -394,3 +394,46 @@ fn a_line_with_only_trail_lays_fire() {
     assert_eq!(trail, cast(&row, "line element:Fire"));
     assert_ne!(trail, cast(&row, "line"));
 }
+
+/// Health the target lost.
+fn hurt(w: &World) -> u16 {
+    200 - w.actors[1].2
+}
+
+/// The payload used to leave straight up and miss whoever the Ball had hit.
+#[test]
+fn a_payload_released_on_a_player_carries_on_into_them() {
+    // A flat throw that meets the target at 68.
+    let row = open(4, 100, 68);
+    let bare = hurt(&cast(&row, "ball"));
+    assert!(bare > 0, "the Ball itself must hit");
+    for recipe in [
+        "ball on_impact line element:Electricity",
+        "ball on_impact line",
+        "ball on_impact gas element:Fire",
+        "ball on_impact liquid:Lava",
+        "ball on_impact ball",
+    ] {
+        let dealt = hurt(&cast(&row, recipe));
+        assert!(dealt > bare, "{recipe}: {dealt}, Ball alone {bare}");
+    }
+    // The ink lands beyond the target instead of in a column above it.
+    let w = cast(&row, "ball on_impact line create_terrain:Ice");
+    assert!(w.within("Ice", 72..W) > 0, "beyond the target");
+    assert_eq!(w.within("Ice", 0..72), 0, "above or before the target");
+}
+
+/// Terrain hits still release away from the surface.
+#[test]
+fn a_payload_released_on_terrain_still_leaves_the_surface() {
+    let w = cast(
+        &wall(20, 100, 150),
+        "ball on_impact line create_terrain:Ice",
+    );
+    let ahead = w.within("Ice", 44..W);
+    let back = w.within("Ice", 0..44);
+    assert!(
+        back > 0 && ahead == 0,
+        "{back} before the slab, {ahead} beyond"
+    );
+}

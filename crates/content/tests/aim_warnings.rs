@@ -10,6 +10,10 @@ const ME: ArtificerId = ArtificerId(0);
 const UP: u16 = 16384;
 
 fn world(mode: MatchMode, recipe: &str, wall: usize, roof: usize) -> Sim {
+    world_with(mode, recipe, wall, roof, 224)
+}
+
+fn world_with(mode: MatchMode, recipe: &str, wall: usize, roof: usize, rival: u16) -> Sim {
     static DATA: OnceLock<Arc<Tables>> = OnceLock::new();
     let t = DATA.get_or_init(|| {
         Arc::new(content::compile(&content::load(&content::builtin::files()).unwrap()).unwrap())
@@ -18,7 +22,7 @@ fn world(mode: MatchMode, recipe: &str, wall: usize, roof: usize) -> Sim {
     init.config.mode = mode;
     init.config.wind = WindPreset::Calm;
     init.level = Level::flat(256, 128);
-    init.level.spawns = vec![(64, 103), (224, 103)];
+    init.level.spawns = vec![(64, 103), (rival, 103)];
     let stone = MatId(t.materials.iter().position(|m| m.name == "Stone").unwrap() as u8);
     for (y, row) in init.level.cells.chunks_mut(256).enumerate() {
         if y >= 104 || y == roof {
@@ -215,4 +219,16 @@ fn aim_warning_work_is_bounded_for_the_widest_chain() {
     }
     // Generous even for a debug build on a busy machine.
     assert!(clock.elapsed().as_secs() < 20);
+}
+
+/// A payload released on a player goes on into them, and so does the guide.
+#[test]
+fn aim_warning_follows_a_payload_through_the_player_it_hits() {
+    let recipe = "ball straight on_impact ball straight explosive";
+    for (rival, expected) in [(84, true), (150, false)] {
+        let mut s = world_with(MatchMode::Live, recipe, 0, 0, rival);
+        let (_, risk) = guide(&s, 0, 100);
+        assert_eq!(!risk.is_empty(), expected, "rival at {rival}: warning");
+        assert_eq!(hurts_me(&mut s, 0, 100), expected, "rival at {rival}: cast");
+    }
 }
