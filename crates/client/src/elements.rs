@@ -66,10 +66,20 @@ fn c_oil() -> ElementColors {
     ElementColors::from_hex("#A66BFF", "#7B3FE4", "#E3C2FF")
 }
 fn c_water() -> ElementColors {
-    ElementColors::from_hex("#5BA4CF", "#285D8A", "#CFEFFA")
+    ElementColors::from_hex("#3F93E0", "#285D8A", "#CFEFFA")
 }
 fn c_ice() -> ElementColors {
-    ElementColors::from_hex("#8CC2DC", "#6ED4F5", "#F2F7FC")
+    ElementColors::from_hex("#6EDCFA", "#6ED4F5", "#F2F7FC")
+}
+fn c_lava() -> ElementColors {
+    ElementColors::from_hex("#FF4D23", "#B01D04", "#FFCE4A")
+}
+fn c_snow() -> ElementColors {
+    ElementColors::from_hex("#E4E8FF", "#B4BCE0", "#FFFFFF")
+}
+/// Loose powder. The warm [`c_gunpowder`] belongs to lit shells and bombs.
+fn c_powder() -> ElementColors {
+    ElementColors::from_hex("#8E8482", "#564F50", "#FFB04A")
 }
 fn c_brimstone() -> ElementColors {
     ElementColors::from_hex("#F5DF4D", "#E8D438", "#FFFAD1")
@@ -146,7 +156,7 @@ fn gas_element(name: &str) -> ElementColors {
         "Snow" => return ElementColors::from_hex("#D5CBFF", "#9E96D3", "#FFFFFF"),
         "Gunpowder" => return ElementColors::from_hex("#CA8B73", "#925245", "#FFDA84"),
         "Brimstone" => return c_brimstone(),
-        "Lava" => return ElementColors::from_hex("#FF4D23", "#B01D04", "#FFCE4A"),
+        "Lava" => return c_lava(),
         "Water" => Some(Steam),
         "ArcaneFlux" => Some(Ether),
         "Oil" => Some(Miasma),
@@ -158,14 +168,16 @@ fn gas_element(name: &str) -> ElementColors {
 /// Element colours for a material by name (Neon V1 palette).
 pub fn material_colors(name: &str) -> ElementColors {
     match name {
-        "Fire" | "Ember" | "Lava" => c_fire(),
+        "Fire" | "Ember" => c_fire(),
+        "Lava" => c_lava(),
         "Electricity" => c_electric(),
         "Acid" => c_acid(),
         "Oil" | "OilVapor" => c_oil(),
         "Water" | "Steam" => c_water(),
-        "Ice" | "Snow" => c_ice(),
+        "Ice" => c_ice(),
+        "Snow" => c_snow(),
         "Brimstone" => c_brimstone(),
-        "Gunpowder" => c_gunpowder(),
+        "Gunpowder" => c_powder(),
         "Slime" => c_slime(),
         "ArcaneFlux" => c_arcane(),
         "HexOoze" => c_hexooze(),
@@ -501,11 +513,7 @@ mod tests {
             c_gunpowder()
         );
         assert_eq!(body_element(&t, ignis, 4, mod_id(&t, "flask"), 0), c_oil());
-        assert_eq!(
-            spell_element(&t, ignis, 6),
-            c_gunpowder(),
-            "Volcanic Monolith"
-        );
+        assert_eq!(spell_element(&t, ignis, 6), c_powder(), "Volcanic Monolith");
 
         // Vial (TF-Sim-Polish Terrain-Churn 5+2 starter book)
         let vial = by_name("Vial");

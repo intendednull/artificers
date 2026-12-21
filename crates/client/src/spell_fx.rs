@@ -239,6 +239,9 @@ pub fn draw_tip(
                 if radius >= 5 { 2 } else { 1 },
                 shine,
             );
+            if let Some(m) = pigment {
+                marks::ball(&m.name, b, centre, dir, radius, reduced, rect);
+            }
         }
         EmitterHead::Gas => {
             marks::gas(b, centre, reduced, rect);
