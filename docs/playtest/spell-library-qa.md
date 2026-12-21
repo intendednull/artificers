@@ -322,6 +322,20 @@ A `sheet.txt` line is `name|recipe|degrees|power|full or reduced|ticks`. Unless 
 
 ### Findings, worst first
 
+**Status on `fix/spell-looks`.** Seen in the practice cavern, before and after. Match, phone and shader cost are still to be checked.
+
+| Finding | Status |
+| --- | --- |
+| V1 | Fixed. A cloud keeps its Element's look to the edge, in the air and in the light it throws on stone. |
+| V2 | Fixed. The stream is dyed with the added Element, each with its own pattern. |
+| V3 | Fixed. Steam is pale blue-white, Flux cyan and violet, Oil violet, Slime green and Electricity blue with white bolts. |
+| V4 | Fixed on terrain. Brush contrast went from 11 to 29 for Gunpowder and from 18 to 41 for Oil. |
+| V5 | Fixed. Each Ball has its own outline as well as its own colour. |
+| V6, V7, V9 | Behaviour, being changed in SIM 36. |
+| V8 | Partly fixed. At Peak and On Bounce have different marks. The matching timing on Gas and Liquid is behaviour. |
+| V10 | Open. Needs new mechanics or card wording. |
+| V11 | Partly fixed. The outline goes when the cloud can no longer be seen. The splash shape is simulated cells. Gravity Well stacking and the Line cues are open. |
+
 **V1. Clouds change into another Element's colour (clear bug, cavern, match and phone).**
 - Recipes: `gas element:Slime`, `HexOoze` or `Electricity` turn acid green at the edges and around the caster.
   `gas element:Ice` or `Snow` get a white cap. `gas element:Gunpowder` or `Brimstone` get an orange, oil-like cap.
