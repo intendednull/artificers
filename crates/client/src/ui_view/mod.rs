@@ -803,6 +803,7 @@ fn sync(
             my_turn,
             local_seat,
             spell_colors,
+            cast_stats: my_turn.then(|| model.hud_cast_stats()).flatten(),
             short_cast: if my_turn {
                 model.hud_short_cast(view::caption_limit(snap.layout))
             } else {

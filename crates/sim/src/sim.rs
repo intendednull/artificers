@@ -68,8 +68,8 @@ pub use lives::{
 pub use respawn::RespawnSpot;
 pub(crate) use spell::enhancement_grows;
 pub use spell::{
-    brush_spec, emitter_kind, emitter_stats, fuse_ticks, near_radius, opening_shot, power_values,
-    spell_blast_radius, spell_shot_counts,
+    CastExtent, CastStats, brush_spec, cast_stats, emitter_kind, emitter_stats, fuse_ticks,
+    near_radius, opening_shot, power_values, spell_blast_radius, spell_shot_counts,
 };
 pub use stroke::{PlannedStroke, plan_stroke};
 

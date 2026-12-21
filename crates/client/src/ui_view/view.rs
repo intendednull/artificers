@@ -147,6 +147,8 @@ pub struct BuildCtx<'a> {
     pub spell_icons: [Option<Handle<Image>>; sim::SLOTS],
     /// Fallback when the selected recipe's description would hide the payload.
     pub short_cast: Option<String>,
+    /// The same compiled per-ray values shown by the Workshop and dock.
+    pub cast_stats: Option<String>,
     /// Window viewport in CSS px.
     pub viewport: Vec2,
     /// Active safe-area insets in CSS px (applied on `UiRoot` in `CompactTouch`).
@@ -3356,8 +3358,7 @@ fn spawn_hud_touch_pad(
     });
 }
 
-/// Keep the count and payload visible. A custom spell is named after its
-/// first delivery, which is normally already part of the cast description.
+/// Keep the count and payload visible. The dock tile already carries the title.
 fn spell_caption(spell: &UiNode, short: Option<&str>, limit: usize) -> String {
     let name = strip_key_prefix(&spell.label);
     let Some(tip) = &spell.tooltip else {
@@ -3393,9 +3394,10 @@ fn spawn_spell_caption(rg: &mut ChildSpawnerCommands, ctx: &BuildCtx, spell: &Ui
     let caption = spell_caption(spell, ctx.short_cast.as_deref(), caption_limit(ctx.layout));
     rg.spawn((
         Node {
-            padding: UiRect::horizontal(Val::Px(if compact { 6. } else { 12. })),
-            height: Val::Px(if compact { 21. } else { 27. }),
-            max_width: Val::Percent(if compact { 59. } else { 60. }),
+            flex_direction: FlexDirection::Column,
+            min_height: Val::Px(if compact { 21. } else { 27. }),
+            max_width: Val::Percent(if compact { 59. } else { 64. }),
+            padding: UiRect::axes(Val::Px(if compact { 5. } else { 8. }), Val::Px(3.)),
             overflow: Overflow::clip(),
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
@@ -3404,6 +3406,14 @@ fn spawn_spell_caption(rg: &mut ChildSpawnerCommands, ctx: &BuildCtx, spell: &Ui
         t.metal.plate(Finish::Inset),
     ))
     .with_children(|row| {
+        if let Some(stats) = &ctx.cast_stats {
+            row.spawn((
+                Text::new(stats.clone()),
+                TextLayout::no_wrap(),
+                t.body_font_px(if compact { 10.5 } else { 12.0 }),
+                TextColor(t.cyan),
+            ));
+        }
         row.spawn((
             Text::new(caption),
             TextLayout::no_wrap(),

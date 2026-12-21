@@ -383,6 +383,67 @@ pub fn power_values(t: &Tables, rail: &[ModuleRef], owner: usize) -> Option<(u16
     Some((n.damage, blast))
 }
 
+/// The principal distance in a cast comparison. A flying Ball has no fixed
+/// reach. Its contact radius keeps the same fractional precision as collision.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CastExtent {
+    Blast(u16),
+    Field(u16),
+    Sensor(u16),
+    Bore(u16),
+    Reach(u16),
+    BallHundredths(u16),
+}
+
+/// Peak direct and central blast damage per ray. These are independent maxima
+/// over the active stages. An unreleased follow-up never adds guaranteed damage.
+/// The first effect with the strongest shockwave takes precedence over reach.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CastStats {
+    pub direct: u16,
+    pub blast: u16,
+    pub extent: CastExtent,
+}
+
+pub fn cast_stats(t: &Tables, rail: &[ModuleRef]) -> Option<CastStats> {
+    let nodes = compile(t, rail, crate::spellbook::high_damage_cap(t, rail))?;
+    let first = nodes.first()?;
+    let mut best = None;
+    let mut direct = 0;
+    let mut field = 0;
+    let mut sensor = 0;
+    for n in &nodes {
+        direct = direct.max(n.damage);
+        field = field.max(n.vortex_radius);
+        if n.when_near {
+            sensor = sensor.max(n.near_radius);
+        }
+        if let Some(b) = n.blast.and_then(|i| t.blasts.get(usize::from(i))) {
+            let damage = super::actors::blast_damage(b.damage, n.power_pct);
+            let radius = super::actors::blast_reach(b, n.crater_pct) as u16;
+            best = best.max(Some((damage, radius)));
+        }
+    }
+    let extent = if let Some((_, radius)) = best {
+        CastExtent::Blast(radius)
+    } else if field != 0 {
+        CastExtent::Field(field)
+    } else if sensor != 0 {
+        CastExtent::Sensor(sensor)
+    } else if first.ball && first.burrow_distance != 0 {
+        CastExtent::Bore(first.burrow_distance)
+    } else if first.ball {
+        CastExtent::BallHundredths(ball_radius_hundredths(first.size_pct))
+    } else {
+        CastExtent::Reach(node_stats(t, first)?.range)
+    };
+    Some(CastStats {
+        direct,
+        blast: best.map_or(0, |p| p.0),
+        extent,
+    })
+}
+
 /// Compiled brush values shared by the hand-drawn preview and the sim.
 pub fn brush_spec(t: &Tables, rail: &[ModuleRef]) -> Option<(u16, u16, u16, MatId)> {
     let (r, stats, _, _) = opening_shot(t, rail)?;

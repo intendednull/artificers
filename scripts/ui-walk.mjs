@@ -822,14 +822,21 @@ function checkLiveHud(snap) {
       timer.y >= lives.y + lives.h || timer.y + timer.h <= lives.y) {
     throw Error('Live Trial clock missing or clipped ' + JSON.stringify({banner, timer, lives}));
   }
-  // Include the inspect cards and selected cast description. A seconds
-  // countdown on the dock alone can hide a tooltip still quoting turns.
+  // The inspect cards compare both clocks. A Live countdown and the
+  // Swift tooltip must still report the actual wait in seconds.
   const ids = Array.from({ length: 7 }, (_, i) => 'btn.hud.spell.' + i);
   for (const id of [...ids, 'btn.hud.utility']) {
     const tip = snap.nodes[id]?.tooltip;
     const labels = [tip?.summary, ...(tip?.chips ?? [])].join(' ');
-    if (!/\bCooldown \d+(?:\.\d+)?s\b/.test(labels) || /\b\d+[ -]turns?\b/.test(labels))
-      throw Error(id + ' lacks a live cooldown in seconds');
+    if (id === 'btn.hud.utility') {
+      if (!/\bCooldown \d+(?:\.\d+)?s\b/.test(labels) || /\b\d+[ -]turns?\b/.test(labels))
+        throw Error(id + ' lacks a live cooldown in seconds');
+      continue;
+    }
+    if (!/(?:Every turn|\d+ turns?) · \d+(?:\.\d+)?s live\b/.test(labels) ||
+        !/\bPeak hit \d+ · Blast \d+\b/.test(labels) || !/\d+(?:\.\d+)?px\b/.test(labels) ||
+        !/\b\d+ pts?\b/.test(labels) || /\b\d+[ -]turns?\b/.test(tip?.summary))
+      throw Error(id + ' lacks comparable waits, damage or effect size');
   }
 }
 

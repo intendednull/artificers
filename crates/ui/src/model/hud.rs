@@ -315,19 +315,17 @@ impl UiModel {
         } else {
             describe()
         };
-        let cost = sim::spell_points(tables, &spell.0);
-        let mut chips = vec![crate::fmt_pts(cost)];
+        let numbers = super::comparison::Comparison::read(tables, &spell.0);
+        let mut chips = numbers.chips();
         if breach.is_some() {
             chips.push("Break terrain".to_owned());
         }
         if let Some(clock) = live {
-            let delay = live_seconds(sim::live_spell_cd_ticks(tables, &spell.0));
             if reduced {
+                let delay = live_seconds(numbers.ticks);
                 let price = sim::spell_weight(tables, &spell.0);
                 let before = live_seconds(sim::cooldown_ticks_for(price, 0));
                 summary.push_str(&format!(" · Cooldown {before} to {delay}"));
-            } else {
-                chips.push(format!("Cooldown {delay}"));
             }
             chips.push(if cd > 0 {
                 format!("Ready in {cd}s")
@@ -344,8 +342,7 @@ impl UiModel {
                 if cd == 1 { "" } else { "s" }
             ));
         } else {
-            let base_cd = sim::spell_cooldown_turns(tables, &spell.0);
-            chips.push(format!("{base_cd}-turn CD · Ready"));
+            chips.push("Ready".to_owned());
         }
         let title = if is_ult {
             format!("Ultimate · {name}")
@@ -1655,7 +1652,7 @@ mod tests {
         }
         let ready = model.spell_tooltip(&spell("ball cooldown_up"), "Ball", 0);
         assert!(!ready.summary.contains("Cooldown"));
-        assert!(ready.chips.iter().any(|c| c == "Cooldown 1.2s"));
+        assert!(ready.chips.iter().any(|c| c == "Every turn · 1.2s live"));
         model.hud.facts.live.as_mut().unwrap().recovery_ticks = 35;
         let recovering = model.spell_tooltip(&dart, "Dart", 0);
         assert!(recovering.chips.iter().any(|c| c == "Recovering 0.6s"));

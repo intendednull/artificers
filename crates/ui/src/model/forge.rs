@@ -148,13 +148,7 @@ fn spell_label(slot: u8) -> String {
 }
 
 fn wait_label(t: &sim::Tables, rail: &[ModuleRef]) -> String {
-    let ticks = sim::spell_cooldown_ticks(t, rail);
-    let live = super::hud::live_seconds(ticks);
-    match sim::cooldown_turns(ticks) {
-        0 => format!("Every turn · {live} live"),
-        1 => format!("1 turn · {live} live"),
-        turns => format!("{turns} turns · {live} live"),
-    }
+    super::comparison::wait(sim::spell_cooldown_ticks(t, rail))
 }
 
 fn is_fork(m: &sim::tables::ModuleProps) -> bool {
@@ -1181,13 +1175,7 @@ impl UiModel {
             let label = spell_label(w);
             let name = self.cat.display_spell_name(&book, w);
             let hint = self.cat.breach_hint(spell, &name);
-            let mut chips = Vec::new();
-
-            chips.push(crate::fmt_pts(sim::spell_points(
-                &self.cat.tables,
-                &spell.0,
-            )));
-            chips.push(wait_label(&self.cat.tables, &spell.0));
+            let mut chips = super::comparison::Comparison::read(&self.cat.tables, &spell.0).chips();
             if hint.is_some() {
                 chips.push("Break terrain".to_owned());
             }
@@ -1651,7 +1639,12 @@ impl UiModel {
         };
         v.put(
             ids::READOUT_CRAFT_SPELL_STATS,
-            UiNode::new(Role::Readout, brief).val(wait_label(t, rail)),
+            UiNode::new(Role::Readout, brief).val(wait_label(t, rail)).tip_full(
+                self.cat.display_spell_name(&book, f.spell),
+                "Peak hit and blast are separate per-ray values. A follow-up must trigger first. Blasts weaken toward the wave edge.",
+                super::comparison::Comparison::read(t, rail).chips(),
+                std::iter::empty::<&str>(),
+            ),
         );
         self.forge_errors(v);
         let mut tb = UiNode::new(Role::Canvas, "Testbox 160×120").on(!spell_bad(f.spell));
@@ -1974,6 +1967,82 @@ mod tests {
                     .summary
                     .contains("Transmute takes priority")
             );
+        }
+    }
+
+    #[test]
+    fn dock_cast_and_editor_quote_the_same_per_ray_numbers_and_both_clocks() {
+        for layout in [crate::LayoutMode::Desktop, crate::LayoutMode::CompactTouch] {
+            let mut m = workshop();
+            m.set_layout(layout);
+            let t = m.cat.tables.clone();
+            let mut check = |spec: &str, reach: &str, hit: u16, exploding: Option<usize>| {
+                let spell = content::starter::recipe(&t, 0, spec).unwrap();
+                let blast = exploding.map_or(0, |i| sim::power_values(&t, &spell.0, i).unwrap().1);
+                let cost = crate::fmt_pts(sim::spell_points(&t, &spell.0));
+                let seconds =
+                    crate::model::hud::live_seconds(sim::spell_cooldown_ticks(&t, &spell.0));
+                let turns = sim::spell_cooldown_turns(&t, &spell.0);
+                let clock = super::wait_label(&t, &spell.0);
+                m.edit_book().spells[0] = spell;
+                let nodes = m.view().nodes;
+                let stats = &nodes[&ids::READOUT_CRAFT_SPELL_STATS.id()];
+                let chips = &stats.tooltip.as_ref().unwrap().chips;
+                assert_eq!(stats.value.as_ref(), Some(&clock));
+                for s in [
+                    cost.clone(),
+                    clock,
+                    format!("Peak hit {hit} · Blast {blast}"),
+                    reach.into(),
+                ] {
+                    assert!(chips.contains(&s), "{spec}: {chips:?} missing {s}");
+                }
+                let old = m.screen.clone();
+                m.screen = Screen::Match { sandbox: true };
+                for live in [false, true] {
+                    m.hud.facts.live = live.then(|| crate::HudLive {
+                        lives: 4,
+                        ..Default::default()
+                    });
+                    let dock = &m.view().nodes[&ids::BTN_HUD_SPELL.at(0).unwrap()];
+                    assert!(dock.tooltip.as_ref().unwrap().chips.starts_with(chips));
+                    let line = m.hud_cast_stats().unwrap();
+                    let turn_value = if layout == crate::LayoutMode::CompactTouch {
+                        format!("{turns}T")
+                    } else if turns == 0 {
+                        "Every turn".into()
+                    } else {
+                        format!("{turns} turn")
+                    };
+                    for v in [
+                        &seconds,
+                        &cost,
+                        &turn_value,
+                        &format!("Hit {hit}"),
+                        &format!("Blast {blast}"),
+                        reach.split_whitespace().last().unwrap(),
+                    ] {
+                        assert!(line.contains(v), "{line} misses {v}");
+                    }
+                }
+                m.screen = old;
+            };
+            check("ball size_up", "Ball radius 3.6px", 14, None);
+            check(
+                "ball split explosive size_up power_up cooldown_up",
+                "Wave radius 32px",
+                16,
+                Some(0),
+            );
+            check(
+                "ball on_impact line explosive power_up power_up",
+                "Wave radius 29px",
+                16,
+                Some(2),
+            );
+            check("line range_up bounce", "Reach 126px", 12, None);
+            check("ball dig range_up", "Dig 76px", 14, None);
+            check("gas", "Reach 116px", 0, None);
         }
     }
 

@@ -13,6 +13,7 @@
 
 pub mod anvil;
 mod canvas;
+mod comparison;
 mod forge;
 mod hub;
 mod hud;
