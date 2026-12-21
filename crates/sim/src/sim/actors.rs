@@ -518,7 +518,8 @@ impl Sim {
             } else {
                 0
             };
-            self.step_artificer(&t, &mut w, my_intent, panic, out);
+            let thrust = self.step_artificer(&t, &mut w, my_intent, panic, out);
+            self.count_hover(thrust);
             self.state.artificers[i] = w;
         }
     }
@@ -540,19 +541,33 @@ impl Sim {
             } else {
                 0
             };
-            self.step_artificer(&t, &mut w, my_intent, false, out);
+            let thrust = self.step_artificer(&t, &mut w, my_intent, false, out);
+            self.count_hover(thrust);
             self.state.artificers[i] = w;
         }
     }
 
-    fn step_artificer(
-        &mut self,
+    /// Counts one tick of hover thrust at column `x` for the tick's sound statistics.
+    fn count_hover(&mut self, thrust: Option<i32>) {
+        if let Some(x) = thrust {
+            let hover = &mut self.stats.hover;
+            hover.count = hover.count.saturating_add(1);
+            hover.x_sum = hover
+                .x_sum
+                .saturating_add(u64::try_from(x.max(0)).unwrap_or(0));
+        }
+    }
+
+    /// Moves `w`, a copy of an artificer, one tick through the cells as they are. Changes nothing
+    /// else, so [`Sim::predict_walk`] shares it. Returns the column it hovered at, if it did.
+    pub(super) fn step_artificer(
+        &self,
         t: &Tables,
         w: &mut Artificer,
         intent: u8,
         panic: bool,
         out: &mut Vec<SimEvent>,
-    ) {
+    ) -> Option<i32> {
         use crate::buttons::{HOVER, LEFT, RIGHT};
         if intent & HOVER != 0 {
             w.leave_journey();
@@ -647,6 +662,7 @@ impl Sim {
         let rope_climb =
             w.reel == 0 && intent & HOVER != 0 && self.overlapping_vertical_rope(px, py);
         w.hovering = !rope_climb && intent & HOVER != 0 && w.hover > 0;
+        let mut thrust = None;
         if rope_climb {
             w.vy = (w.vy - HOVER_THRUST).max(-HOVER_MAX_UP);
             w.fall_top = py;
@@ -654,12 +670,7 @@ impl Sim {
             w.hover = w.hover.saturating_sub(HOVER_DRAIN);
             w.vy = (w.vy - HOVER_THRUST).max(-HOVER_MAX_UP);
             w.fall_top = py;
-            self.stats.hover.count = self.stats.hover.count.saturating_add(1);
-            self.stats.hover.x_sum = self
-                .stats
-                .hover
-                .x_sum
-                .saturating_add(u64::try_from(w.centre().x.max(0)).unwrap_or(0));
+            thrust = Some(w.centre().x);
         }
         if grounded && w.vy >= 0 && w.reel == 0 {
             w.vy = 0;
@@ -785,6 +796,7 @@ impl Sim {
                 });
             }
         }
+        thrust
     }
 
     // -------------------------------------------------------------------- explosions (step 4)
