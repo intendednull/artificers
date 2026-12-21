@@ -177,7 +177,7 @@
    }
   },
   {
-   "note": "The countdown becomes SD at 90 seconds on Gallows Bridges."
+   "note": "At 90 seconds the active HUD must show SD. An earlier win must have a confirmed outcome."
   },
   {
    "do": "tick",
@@ -187,7 +187,8 @@
    "expect": {
     "node": "hud.timer.turn",
     "value": "SD"
-   }
+   },
+   "or_finished_by_tick": 5580
   },
   {
    "wait": {
@@ -207,7 +208,8 @@
      "btn.post.rematch",
      "btn.post.main_menu"
     ]
-   }
+   },
+   "check_live_log": true
   }
  ]
 }

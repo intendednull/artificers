@@ -202,6 +202,9 @@
     "value": "1:28"
    }
   },
+  {"note": "Keep the timer visible past 90 seconds even on runs where the real bots win early."},
+  {"do": "tick", "ms": 89000},
+  {"expect": {"node": "hud.timer.turn", "value": "SD"}},
   {
    "expect": {
     "enabled": true,

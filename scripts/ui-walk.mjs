@@ -824,6 +824,23 @@ function inspectLayout(snap, width, height, insets, issues) {
     }
 }
 
+function checkLiveCastLog(snap) {
+  const log = snap.nodes['panel.post.cast_log'];
+  const lines = log?.value?.split('\n') ?? [];
+  let seconds = -1;
+  for (const line of lines) {
+    const match = /^(\d+):([0-5]\d) · .+ · .+/.exec(line);
+    if (!match) throw Error('A live cast is missing its time, caster or spell');
+    const next = Number(match[1]) * 60 + Number(match[2]);
+    if (next < seconds) throw Error('Live cast times went backwards');
+    seconds = next;
+  }
+  // Three bots keep casting after the opening exchange. Several spells
+  // can really land at 0:00. Check the full log beyond the first screen.
+  if (seconds < 1) throw Error('The Live Trial cast log never advanced past 0:00');
+  console.log('  Live Trial cast log: '+lines.length+' casts through '+seconds+' seconds');
+}
+
 // Live Trial and practice share a sim phase. A model-only timer can pass
 // the value checks without ever appearing in the rendered top row.
 function checkLiveHud(snap) {
@@ -837,6 +854,9 @@ function checkLiveHud(snap) {
       timer.y >= lives.y + lives.h || timer.y + timer.h <= lives.y) {
     throw Error('Live Trial clock missing or clipped ' + JSON.stringify({banner, timer, lives}));
   }
+  if (snap.layout === 'compact_touch' &&
+      /^(Knocked out|Choose respawn)/.test(snap.nodes['hud.banner.turn']?.value ?? '') &&
+      !snap.nodes['hud.dock.spells']) return; // Taps go to the arena during a pick.
   // The inspect cards compare both clocks. A Live countdown and the
   // Swift tooltip must still report the actual wait in seconds.
   const ids = Array.from({ length: 7 }, (_, i) => 'btn.hud.spell.' + i);
@@ -1130,7 +1150,27 @@ for (const f of files) {
       // headless walker. Drive the physical pointer sequence here.
       // walkEmitters still sends individual taps to test the deadline.
       const step=suite.steps[i];
-      if (step.do==='click' && step.id?.startsWith('card.craft.rune.')) {
+      // The four-player bot match can end before Sudden Death. Only an
+      // actual game result can replace that one mid-match clock check.
+      // Both scripted Suite L walks always reach SD and check its bounds.
+      let finished = false;
+      if (step.or_finished_by_tick !== undefined) {
+        if (!real || step.expect?.node !== 'hud.timer.turn' || step.expect?.value !== 'SD')
+          throw Error('An early finish is only valid for the Live Trial SD check');
+        const snap = await ui('snapshot');
+        if (snap.open_modals.includes('modal.post_match')) {
+          const st = await evaluate('window.__artificers_game.state()');
+          if (!st.live || !(st.tick > 0 && st.tick <= step.or_finished_by_tick) ||
+              !(st.outcome === 'draw' || Number.isInteger(st.outcome?.win)) ||
+              !snap.nodes['readout.post.winner']?.bounds)
+            throw Error('Missing confirmed early Live Trial result at tick '+st.tick);
+          finished = true;
+          console.log('  Live Trial finished at tick '+st.tick+' before the SD check');
+        }
+      }
+      if (finished) {
+        await runStep({expect:{modals:['modal.post_match']}});
+      } else if (step.do==='click' && step.id?.startsWith('card.craft.rune.')) {
         await editRune(step.id);
       } else if (step.do==='click' && step.id?.startsWith('slot.craft.rune.') && (await node(step.id)).selected) {
         const before=recipeState(await ui('snapshot'));
@@ -1141,8 +1181,9 @@ for (const f of files) {
         await runStep(step);
       }
       const snap = await ui('snapshot');
-      const clock = suite.steps[i].expect?.node === 'hud.timer.turn';
+      const clock = !finished && step.expect?.node === 'hud.timer.turn';
       if (clock) checkLiveHud(snap);
+      if (step.check_live_log) checkLiveCastLog(snap);
       if (step.expect?.node === 'err.lobby.cannot_start' &&
           snap.nodes['err.lobby.cannot_start']?.label?.startsWith('This map fits'))
         checkMapCapacity(snap);

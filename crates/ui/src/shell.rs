@@ -807,8 +807,11 @@ impl ScriptedSim {
         if let Some(len) = phase_len(p) {
             self.facts.ticks_left = Some(len.saturating_sub(self.in_phase));
         }
-        if let Some(l) = &mut self.facts.live {
-            l.sudden_death_in = l.sudden_death_in.map(|t| t.saturating_sub(1));
+        if let Some(l) = &mut self.facts.live
+            && let Some(ticks) = l.sudden_death_in
+        {
+            l.sudden_death = ticks == 0;
+            l.sudden_death_in = ticks.checked_sub(1);
         }
         let local_turn = self.facts.active_seat == self.local;
         match p {

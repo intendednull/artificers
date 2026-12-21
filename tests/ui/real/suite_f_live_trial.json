@@ -46,12 +46,12 @@
     {"do": "canvas", "id": "canvas.hud.world", "op": "click_at", "x": 420, "y": 90},
     {"do": "tick", "ms": 6000},
 
-    {"note": "Gallows Bridges enters Sudden Death at 90 seconds. The clock must still be visible."},
+    {"note": "At 90 seconds the active HUD must show SD. An earlier win must have a confirmed outcome."},
     {"do": "tick", "ms": 84000},
-    {"expect": {"node": "hud.timer.turn", "value": "SD"}},
+    {"expect": {"node": "hud.timer.turn", "value": "SD"}, "or_finished_by_tick": 5580},
 
     {"note": "The bots keep playing until the match ends with a winner."},
     {"wait": {"until": {"modals": ["modal.post_match"]}, "timeout_ms": 360000}},
-    {"expect": {"nodes": ["readout.post.winner", "list.post.stats", "btn.post.rematch", "btn.post.main_menu"]}}
+    {"expect": {"nodes": ["readout.post.winner", "list.post.stats", "btn.post.rematch", "btn.post.main_menu"]}, "check_live_log": true}
   ]
 }
