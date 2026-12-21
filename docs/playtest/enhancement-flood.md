@@ -6,6 +6,61 @@ The [original comparison](#original-full-simulation-before-and-after-enhancement
 
 Live Trial limits cellular work to 24,576 awake cells per tick and carries the cursor forward. In the original two-seat check its Wasm median was 2.51–2.56 ms. The worst spell p99 was 3.64 ms. A plain Line control still spiked to 24.19 ms at p99. This measures simulation in Wasmtime. A browser on a phone also has to render, handle input and keep up with the network.
 
+## SIM 34 field contacts and gas updates
+
+This comparison uses v0.33.0 and the simulator in `eff28cef` on the same shared host. The new build combines incremental obstacle sampling, reuse of the advection lookup, named books and the shared reaction table. It retains every enhancement purchase in the benchmark. The run used rustc 1.97.1 (8bab26f4f 2026-07-14) and Wasmtime 45.0.2 on 2026-12-21 UTC. The [reproduction steps](#reproduction-and-host-load) apply. Run the script with `--live` first and then without it. Each pass uses one pinned worker, the L Flood arena at 1024 × 576, seed 530106 and 300 simulated ticks per case.
+
+The tables give **p50 / p99 ms per tick**, taking the median of three repetitions of each percentile. **16.7 ms** is the entire 60 Hz frame budget. This test measures simulation alone. The two 100-level tests use a special test price to exercise a larger recipe. They do not change the public book budget.
+
+Across all 240 runs, final hashes matched between native and WASI and across repetitions within each version. All 120 Live Trial input replays caught up to the uninterrupted state. Stored game versions and the content hash changed, so comparisons between versions use the same purchases, positions and inputs. Each run checked eight snapshot restores.
+
+### Two-seat Live Trial
+
+Every WebAssembly median was lower. The two 100-level stress rows had slightly higher p99 times, by 0.06 ms. The largest sampled raw state grew from 2,458,895 to 2,461,782 bytes. Replaying five seconds of inputs from three log pages took a median of 405.5 → 366.9 ms natively and 660.8 → 601.5 ms on WASI. These numbers include decoding and simulation. Network and drawing time are outside this test.
+
+| Cast | Native before | Native after | WASI before | WASI after | Peak raw B after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Line control | 1.36 / 2.10 | 1.22 / 1.75 | 2.21 / 2.85 | 2.00 / 2.45 | 2,461,004 |
+| Water jet | 1.33 / 1.90 | 1.21 / 1.65 | 2.19 / 2.82 | 1.94 / 2.48 | 2,460,498 |
+| Water Ball | 1.36 / 2.04 | 1.21 / 1.61 | 2.25 / 2.79 | 1.97 / 2.55 | 2,461,121 |
+| Acid cloud | 1.40 / 2.07 | 1.23 / 1.64 | 2.28 / 2.91 | 1.98 / 2.64 | 2,461,088 |
+| Explosive Ball | 1.37 / 2.03 | 1.22 / 1.71 | 2.19 / 2.71 | 2.00 / 2.65 | 2,461,782 |
+| Stone Brush with Dig | 1.34 / 1.96 | 1.20 / 1.66 | 2.15 / 2.72 | 1.99 / 2.52 | 2,460,654 |
+| Volcano with Duration | 1.34 / 1.73 | 1.22 / 1.63 | 2.17 / 2.67 | 1.97 / 2.48 | 2,461,303 |
+| Gravity Well | 1.30 / 1.83 | 1.21 / 1.57 | 2.14 / 2.60 | 2.00 / 2.55 | 2,461,115 |
+| Water Ball, 100 Size levels | 1.31 / 1.77 | 1.20 / 1.63 | 2.17 / 2.71 | 2.02 / 2.77 | 2,461,176 |
+| Acid cloud, 100 Size levels | 1.35 / 1.88 | 1.21 / 1.58 | 2.17 / 2.72 | 2.04 / 2.78 | 2,461,213 |
+
+### Full grid
+
+The full-grid control and every large cast still have WebAssembly p99 times above the frame budget. The slowest p99 in this run was 20.98 ms on a 100-level Water Ball. Individual cases vary with other tasks. Separate cycle and instruction checks help distinguish the cost of scanning a busy arena from scheduling delays. The largest sampled raw snapshot grew from 2,459,460 to 2,461,719 bytes. Tracking the material identity of reaction products can allocate the same grid of contact data used by spell vapor.
+
+To check whether the control's higher p99 reflected more work, we ran `perf stat -e instructions:u` on `ca_bench --no-trail control` with the same native profiles and a pinned CPU. The two alternating 300-tick samples counted 24.443227 and 24.443222 billion instructions on SIM 33 and 24.409728 and 24.409729 billion on SIM 34, down 0.14%. Native instructions include setup and cannot isolate WebAssembly scheduling or instruction cost. The simulation performance track will use the [dedicated benchmark](../perf/benchmarking.md) to isolate the slow full-grid ticks. No enhancement or cast was reduced.
+
+| Cast | Native before | Native after | WASI before | WASI after | Peak raw B after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Line control | 6.15 / 9.44 | 6.34 / 10.20 | 11.48 / 16.89 | 11.50 / 18.19 | 2,461,561 |
+| Water jet | 6.56 / 9.89 | 6.77 / 10.55 | 12.68 / 18.40 | 12.56 / 18.22 | 2,461,121 |
+| Water Ball | 6.24 / 9.70 | 6.38 / 10.04 | 11.77 / 17.23 | 11.69 / 17.17 | 2,461,666 |
+| Acid cloud | 6.35 / 9.78 | 6.55 / 10.14 | 11.68 / 17.02 | 12.00 / 16.88 | 2,461,597 |
+| Explosive Ball | 6.20 / 9.35 | 6.45 / 11.04 | 11.47 / 16.89 | 11.91 / 17.39 | 2,461,657 |
+| Stone Brush with Dig | 6.17 / 9.52 | 6.30 / 9.89 | 11.90 / 17.75 | 11.78 / 17.21 | 2,461,611 |
+| Volcano with Duration | 6.40 / 9.40 | 6.31 / 9.87 | 11.70 / 17.20 | 11.65 / 16.87 | 2,461,605 |
+| Gravity Well | 6.22 / 9.40 | 6.32 / 9.80 | 11.86 / 16.77 | 11.56 / 17.24 | 2,461,671 |
+| Water Ball, 100 Size levels | 6.22 / 9.75 | 6.31 / 9.89 | 11.90 / 16.73 | 12.02 / 20.98 | 2,461,716 |
+| Acid cloud, 100 Size levels | 6.24 / 9.83 | 6.29 / 9.87 | 14.29 / 21.30 | 11.92 / 17.49 | 2,461,719 |
+
+The 1 / 5 / 15 minute load averages below were sampled just before each block of ten spells. The five CPU quota counters stayed unchanged. The order of the columns here is the actual order of measurement.
+
+| Pass | Native before | Native after | WASI after | WASI before |
+| --- | ---: | ---: | ---: | ---: |
+| Live 1 | 8.65 / 6.38 / 5.39 | 8.91 / 6.52 / 5.44 | 8.70 / 6.55 / 5.47 | 8.78 / 6.67 / 5.52 |
+| Live 2 | 9.18 / 6.89 / 5.62 | 9.37 / 7.01 / 5.67 | 9.02 / 6.98 / 5.67 | 7.83 / 6.81 / 5.64 |
+| Live 3 | 6.76 / 6.63 / 5.59 | 6.26 / 6.52 / 5.57 | 6.08 / 6.48 / 5.56 | 7.15 / 6.69 / 5.64 |
+| Full 1 | 7.24 / 6.73 / 5.68 | 6.42 / 6.58 / 5.64 | 5.64 / 6.38 / 5.60 | 5.16 / 6.14 / 5.55 |
+| Full 2 | 3.89 / 5.66 / 5.42 | 3.43 / 5.44 / 5.35 | 3.10 / 5.23 / 5.28 | 2.81 / 4.86 / 5.15 |
+| Full 3 | 3.22 / 4.70 / 5.09 | 4.30 / 4.85 / 5.13 | 4.04 / 4.76 / 5.09 | 3.93 / 4.61 / 5.02 |
+
 ## Final SIM 33 parity
 
 We also checked the second terrain optimization and the gas classification table on top of

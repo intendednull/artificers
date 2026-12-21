@@ -3,6 +3,8 @@
 Author: Fable (technical designer, `b08eb958`), 2026-12-12, with Neon's (`ae3cb452`) UX, copy and
 caps. Status: **approved by the operator, nothing built.**
 
+**SIM 34 update.** The file writer now emits ARRP format 2 for spell titles. The format 1 reader decodes the original unnamed seat layout wherever a book was embedded, including joins in bundles. The `arrp1.` text envelope still transports either file version. The turn viewer inspects historical turn matches and reports unsupported live recordings. See [the migration review](../playtest/known-issues.md#workshop-review-sim-34).
+
 ## 0. Decisions
 
 | Decision | By |

@@ -4,6 +4,8 @@ Author: Fable (technical designer, `b08eb958`), 2026-12-12, with Neon's (`ae3cb4
 anvil scene and effects. Status: **locked, nothing built.** This file is the detail behind
 `docs/handoff/artificer-spec.md` §13.
 
+**SIM 34 update.** The unnamed layouts below remain readable and keep their original field order. Books with any per-shortcut title use `[4] ++ postcard(SpellbookDoc)` and the `arb4.` prefix, with or without custom paint. Removing the last override restores the lowest applicable format. The old book layout in formats 2 and 3 ends after Swift. The new one adds seven strings, empty for automatic titles. See [the format overview](../tech-architecture.md#36-ugc-formats).
+
 ## 0. Decisions
 
 | Decision | By |
