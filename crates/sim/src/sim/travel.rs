@@ -220,6 +220,20 @@ impl Sim {
         }
     }
 
+    /// The lift and its on-screen marker use the same cloud samples.
+    /// Include the nozzle gap and half a coarse cell.
+    pub(super) fn touches_lift(&self, b: &Body, wi: usize) -> bool {
+        let c = self.state.artificers[wi].centre();
+        let range = 12 + i32::from(self.state.w.div_ceil(crate::GAS_W)) / 2;
+        self.state.gas.as_ref().is_some_and(|g| {
+            g.watched_cloud(b.id, self.state.w, self.state.h)
+                .any(|(p, d)| {
+                    d >= super::gas::CLOUD_EDGE
+                        && (p.x - c.x).pow(2) + (p.y - c.y).pow(2) <= range * range
+                })
+        })
+    }
+
     pub(super) fn travel_stream(&mut self, b: &Body) {
         if !b.node.carry {
             return;
@@ -229,18 +243,7 @@ impl Sim {
         };
         let gain = i32::from(b.node.force_pct);
         let (dx, dy) = if b.node.gas_emit.is_some() {
-            // Include the nozzle gap and half a coarse cell. A distant
-            // payload cannot lift the caster from across the arena.
-            let c = self.state.artificers[wi].centre();
-            let range = 12 + i32::from(self.state.w.div_ceil(crate::GAS_W)) / 2;
-            let inside = self.state.gas.as_ref().is_some_and(|g| {
-                g.watched_cloud(b.id, self.state.w, self.state.h)
-                    .any(|(p, d)| {
-                        d >= super::gas::CLOUD_EDGE
-                            && (p.x - c.x).pow(2) + (p.y - c.y).pow(2) <= range * range
-                    })
-            });
-            if !inside {
+            if !self.touches_lift(b, wi) {
                 return;
             }
             (0, -120 * gain / 100)

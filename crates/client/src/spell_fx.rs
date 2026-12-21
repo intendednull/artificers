@@ -72,7 +72,7 @@ pub fn draw_tip(
 ) {
     let centre = point(b.at);
     if let Some(at) = b.carry_from {
-        travel::tether(at, b.at, rect);
+        travel::carry(at, b, reduced, rect);
     }
     if b.warp {
         travel::gate(b.at, 0., if reduced { 130 } else { 225 }, rect);
@@ -217,9 +217,15 @@ pub fn draw_tip(
             let shadow = tint.map(|c| c / 2);
             for y in -radius..=radius {
                 let w = ((r + 0.35).powi(2) - (y * y) as f32).sqrt() as i32;
-                rect(b.at.x - w, b.at.y + y, w * 2 + 1, 1, INK);
+                let glass = |mut c: Rgba| {
+                    if b.carry_from.is_some() {
+                        c[3] = 92;
+                    }
+                    c
+                };
+                rect(b.at.x - w, b.at.y + y, w * 2 + 1, 1, glass(INK));
                 if w > 0 && y.abs() < radius {
-                    rect(b.at.x - w + 1, b.at.y + y, w * 2 - 1, 1, tint);
+                    rect(b.at.x - w + 1, b.at.y + y, w * 2 - 1, 1, glass(tint));
                     let dark = [shadow[0], shadow[1], shadow[2], 255];
                     let rim = (1 + y).clamp(1, 2 * w - 1);
                     rect(b.at.x + w - rim, b.at.y + y, rim, 1, dark);

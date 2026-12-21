@@ -214,7 +214,7 @@ fn warp_on_each_carrier_uses_the_same_first_arrival_as_the_guide() {
 
 #[test]
 fn occupied_off_map_and_unsupported_warps_fail_in_preview_and_in_play() {
-    for reason in ["occupied", "edge", "air"] {
+    for reason in ["occupied", "edge", "air", "hazard"] {
         let mut a = args(
             if reason == "edge" {
                 "line warp range_up range_up range_up range_up range_up range_up range_up range_up range_up"
@@ -225,6 +225,18 @@ fn occupied_off_map_and_unsupported_warps_fail_in_preview_and_in_play() {
         );
         if reason == "occupied" {
             a.level.spawns[1].0 = 149;
+        }
+        if reason == "hazard" {
+            let lava = MatId(
+                tables()
+                    .materials
+                    .iter()
+                    .position(|m| m.name == "Lava")
+                    .unwrap() as u8,
+            );
+            for row in a.level.cells.chunks_mut(W).take(FEET + 1).skip(FEET - 24) {
+                row[130..170].fill(lava);
+            }
         }
         if reason == "air" {
             for row in a.level.cells.chunks_mut(W) {
@@ -270,6 +282,7 @@ fn warp_then_gas_carry_lifts_at_the_remote_impact_only() {
             let mut baseline = Sim::new(tables(), &control).unwrap();
             cast(&mut baseline, start());
             idle(&mut baseline, 35);
+            assert!(s.body_adornments().all(|b| b.carry_from.is_none()));
             assert_eq!(
                 p,
                 pos(&baseline),
@@ -321,7 +334,7 @@ fn a_tether_does_not_buy_extra_turn_time_or_hover() {
         let mut a = args(rail, MatchMode::Duel);
         a.config.phase_ticks = sim::PhaseTicks {
             intro: 1,
-            action: Some(10),
+            action: Some(220),
             retreat: 3,
             chaos_min: 1,
             chaos_cap: 54,
@@ -330,10 +343,42 @@ fn a_tether_does_not_buy_extra_turn_time_or_hover() {
         let mut s = Sim::new(tables(), &a).unwrap();
         idle(&mut s, 1);
         assert_eq!(s.turn().phase, TurnPhase::Action);
+        for _ in 0..50 {
+            step(
+                &mut s,
+                TickInput {
+                    buttons: buttons::HOVER,
+                    ..Default::default()
+                },
+            );
+        }
+        idle(&mut s, 100);
+        let mut plain = s.clone();
+        cast(
+            &mut plain,
+            TickInput {
+                act: Some(Act::Cast {
+                    slot: 1,
+                    power: 100,
+                }),
+                ..Default::default()
+            },
+        );
         cast(&mut s, input(rail));
         assert_eq!(s.turn().phase, TurnPhase::Retreat);
         // The casting tick is already the first retreat tick.
         let mut retreat = 1;
+        let caster = s.turn().active_artificer.unwrap();
+        let fuel = |sim: &Sim| {
+            sim.artificers()
+                .iter()
+                .find(|w| w.id == caster)
+                .unwrap()
+                .hover
+        };
+        let reserve = fuel(&s);
+        assert!(reserve > 0 && reserve < 100);
+        assert_eq!(reserve, fuel(&plain));
         for _ in 0..61 {
             if s.turn().phase == TurnPhase::Retreat {
                 retreat += 1;
@@ -344,6 +389,7 @@ fn a_tether_does_not_buy_extra_turn_time_or_hover() {
             step(&mut s, Default::default());
         }
         assert_eq!(retreat, 3, "{rail}");
+        assert!(fuel(&s) <= reserve, "{rail} awarded hover");
         assert_eq!(s.turn().turn, 1, "{rail}");
     }
 }
@@ -447,7 +493,7 @@ fn a_rocket_jump_is_the_existing_blast_with_more_force() {
     let speed = |rail| {
         let mut s = sandbox(rail);
         let mut input = start();
-        input.aim = (235_u32 * 65536 / 360) as u16;
+        input.aim = (197_u32 * 65536 / 360) as u16;
         input.act = Some(Act::Cast { slot: 0, power: 62 });
         let mut fastest = 0;
         for i in 0..12 {
@@ -476,4 +522,37 @@ fn leaving_a_seat_removes_its_tether_immediately() {
     sim.remove_seat(sim::SeatId(0));
     assert_eq!(sim.carry_links().count(), 0);
     assert_eq!(resume(&mut sim).carry_links().count(), 0);
+}
+
+#[test]
+fn a_warp_waiting_for_a_charge_cannot_hold_chaos_open() {
+    let world = |rail: &str| {
+        let mut a = args(rail, MatchMode::Duel);
+        wall(&mut a, 89);
+        wall(&mut a, 300);
+        a.config.phase_ticks = sim::PhaseTicks {
+            intro: 1,
+            action: Some(20),
+            retreat: 4,
+            chaos_min: 3,
+            chaos_cap: 90,
+            resolve: 1,
+        };
+        let mut s = Sim::new(tables(), &a).unwrap();
+        idle(&mut s, 1);
+        cast(&mut s, start());
+        s
+    };
+    let mut linked = world("ball straight sticky duration_up timed_fuse line warp");
+    let mut plain = world("ball straight sticky duration_up timed_fuse line");
+    for _ in 0..24 {
+        assert_eq!(linked.turn(), plain.turn());
+        if linked.turn().turn > 0 {
+            break;
+        }
+        step(&mut linked, Default::default());
+        step(&mut plain, Default::default());
+    }
+    assert_eq!(linked.turn().turn, 1);
+    assert!(linked.pending_fuses().next().is_some());
 }

@@ -70,13 +70,17 @@ impl Comparison {
         let launch = model.combo()?.launch;
         let tables = &model.catalog().tables;
         let short_range = model.comparison_spells()?.iter().any(|spell| {
+            let parts = || {
+                spell
+                    .0
+                    .iter()
+                    .filter_map(|r| tables.modules.get(usize::from(r.module)))
+            };
+            // A demonstration of movement needs a runway. Keep the slab for
+            // terrain lessons that actually rely on it.
             needs_surface(tables, spell)
-                || spell.0.iter().any(|r| {
-                    tables
-                        .modules
-                        .get(usize::from(r.module))
-                        .is_some_and(|m| m.kind == ModuleKind::Delivery(DeliveryKind::Drill))
-                })
+                || (parts().any(|m| m.kind == ModuleKind::Delivery(DeliveryKind::Drill))
+                    && !parts().any(|m| matches!(m.id.as_str(), "carry" | "warp")))
         });
         Some(Self {
             launch,

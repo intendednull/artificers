@@ -57,6 +57,57 @@ pub(crate) fn guide(landing: WarpLanding, size: (u16, u16), quiet: bool, rect: &
     }
 }
 
+/// Ride and Dash travel with the body. Lift and Recoil point in the
+/// direction the caster is actually being accelerated.
+pub(crate) fn carry(at: Px, b: sim::view::BodyAdornments, quiet: bool, rect: &mut Rect<'_>) {
+    use sim::view::EmitterHead::*;
+    let centre = point(at);
+    let aim = Vec2::new(b.heading.0 as f32, b.heading.1 as f32).normalize_or(Vec2::X);
+    let dir = match b.emitter {
+        Gas => Vec2::NEG_Y,
+        Liquid => -aim,
+        _ => aim,
+    };
+    let phase = if quiet {
+        0.
+    } else {
+        f32::from(b.age % 10) / 10.
+    };
+    for sign in [-1., 1.] {
+        let wing = dir.perp() * sign;
+        match b.emitter {
+            Gas | Liquid => {
+                for k in -2_i32..=2 {
+                    let p =
+                        centre + wing * (7. + k as f32) + dir * (6. + phase * 5. - k.abs() as f32);
+                    dot(rect, p - Vec2::ONE, 3, DARK);
+                }
+                for k in -2_i32..=2 {
+                    let p =
+                        centre + wing * (7. + k as f32) + dir * (6. + phase * 5. - k.abs() as f32);
+                    dot(rect, p, 1, MINT);
+                }
+            }
+            Ball | Brush => {
+                for k in 0..9 {
+                    let t = k as f32;
+                    let wide = if b.emitter == Ball {
+                        7. + (t * 0.36).sin() * 2.
+                    } else {
+                        7.
+                    };
+                    dot(
+                        rect,
+                        centre + wing * wide - dir * (t * 1.5 + phase * 3. - 2.),
+                        1,
+                        [119, 255, 207, 245 - 20 * k],
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// Alternating links make the tether distinct from the dotted aim arc.
 pub(crate) fn tether(from: Px, to: Px, rect: &mut Rect<'_>) {
     let a = point(from);

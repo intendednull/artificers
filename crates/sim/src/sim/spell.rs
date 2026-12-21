@@ -1431,6 +1431,7 @@ impl Sim {
                     .carry
                     .then(|| self.journey_owner(b))
                     .flatten()
+                    .filter(|&i| emitter != EmitterHead::Gas || self.touches_lift(b, i))
                     .map(|i| self.state.artificers[i].centre()),
                 warp: n.warp && self.journey_owner(b).is_some(),
                 contact: b.adhesive_contact(),
