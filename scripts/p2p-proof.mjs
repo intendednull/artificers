@@ -142,15 +142,15 @@ try {
   check(/invalid invite/.test(badInvite), `malformed invite refused (${badInvite})`);
 
   await host.evaluate(`p2p.host_new(${S}, 1); p2p_run(); true`);
-  const id = await host.evaluate('p2p.host_invite()');
+  await host.evaluate('p2p.host_invite()');
   const invite = await until('invite code', 20_000, () => host.evaluate('p2p.take_invite()'));
-  log(`invite ${id}: ${invite.length} chars: ${invite}`);
+  log(`Invite created (${invite.length} characters)`);
   const badAnswer = await host.evaluate(`(() => { try { p2p.host_accept('arp1-answer-ice'); return 'accepted'; } catch (e) { return String(e); } })()`);
   check(/InvalidAnswer/.test(badAnswer), `malformed answer refused (${badAnswer})`);
 
   await guest.evaluate(`p2p.guest_new(${S}, ${JSON.stringify(invite)}, 2); p2p_run(); true`);
   const answer = await until('answer code', 20_000, () => guest.evaluate('p2p.take_answer()'));
-  log(`answer: ${answer.length} chars: ${answer}`);
+  log(`Answer created (${answer.length} characters)`);
   const tHandshake = Date.now();
   await host.evaluate(`p2p.host_accept(${JSON.stringify(answer)})`);
 
