@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 const MAX_WATCHES: usize = 16;
-/// The whole grid is never walked or copied to find a spill. At most one
-/// maximum volume jet's worth of liquid can carry a tag at once.
+/// Sparse ownership is bounded independently of the amount of liquid drawn.
+/// Reserve space for all owners under the non-grid snapshot budget.
 const MAX_MARKS: usize = 4096;
 const OWNER_GRACE: u32 = 60;
 const WIRE_VIEW_LIMIT: usize = 64;
@@ -177,12 +177,12 @@ impl Watches {
             }
             let timed = matches!(w.source, Footprint::Pool | Footprint::Stroke(_));
             let units = if s.turn.phase == TurnPhase::Sandbox {
-                300
+                crate::LIVE_FIELD_TICKS_PER_TURN
             } else {
                 1
             };
             let total = if timed {
-                (node.duration / 100 + 1).min(10) * units
+                crate::enhancement::duration_turns(1, node.duration / 100) * units
             } else {
                 0
             };

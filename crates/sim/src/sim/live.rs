@@ -91,6 +91,8 @@ pub(super) struct LiveActor {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct LiveState {
     pub kind: LiveKind,
+    /// Only the walkable home room. Never inferred from a map's title or size.
+    pub lab_walk: bool,
     /// Bitmask of currently occupied seats (`0..MAX_SEATS`).
     pub occupied_seats: u8,
     /// Per-seat NoCooldowns toggle (open Sandbox only; always false in Live Trial).
@@ -162,6 +164,11 @@ impl Sim {
             .live
             .as_ref()
             .is_some_and(|l| l.kind == LiveKind::OpenSandbox)
+    }
+
+    /// The home room has faster traversal than an ordinary Practice room.
+    pub fn is_lab(&self) -> bool {
+        self.state.live.as_ref().is_some_and(|live| live.lab_walk)
     }
 
     /// Current per-tick awake cell budget (Live / open Sandbox), or `u32::MAX` in Turn-Based.
@@ -239,6 +246,7 @@ impl Sim {
         let (sd_start, _) = live_sd_params(self.state.w);
         let mut live = LiveState {
             kind,
+            lab_walk: false,
             occupied_seats: occupied,
             seat_no_cooldowns: [false; MAX_SEATS],
             ca_cursor: 0,

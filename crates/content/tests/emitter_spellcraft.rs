@@ -354,7 +354,7 @@ fn gas_size_widens_the_live_plume_even_in_the_practice_cavern() {
 }
 
 #[test]
-fn the_liquid_front_tracks_range_even_when_the_jet_reaches_its_volume_cap() {
+fn the_liquid_front_and_volume_keep_growing_past_the_old_jet_limit() {
     let t = tables();
     let reach = |size: usize, range: usize| {
         let book = recipe(
@@ -402,8 +402,11 @@ fn the_liquid_front_tracks_range_even_when_the_jet_reaches_its_volume_cap() {
     assert_eq!((wider.0, wider.1), (110, 5));
     assert!(wider.3 > base.3);
     assert_eq!((longer.0, longer.1), (132, 4));
-    let capped = reach(15, 20);
-    assert_eq!((capped.0, capped.1, capped.2), (550, 16, 4096));
+    let wide = reach(15, 20);
+    assert_eq!((wide.0, wide.1, wide.2), (550, 16, 8_800));
+    let huge = reach(31, 35);
+    assert_eq!((huge.0, huge.1, huge.2), (880, 29, 25_344));
+    assert!(huge.3 > 16_384 && wide.3 > 4096);
 }
 
 #[test]
@@ -797,24 +800,54 @@ fn inactive_choices_and_shadowed_materials_neither_apply_nor_charge() {
 #[test]
 fn enhancements_stop_charging_only_when_all_affected_stats_have_capped() {
     let t = tables();
-    for (base, key, limit) in [
-        ("ball", "range_up", 3),
-        ("ball dig", "range_up", 16),
-        ("line", "range_up", 44),
-        ("gas", "range_up", 40),
-        ("brush:Stone", "range_up", 42),
-        ("liquid:Water", "range_up", 42),
-        ("ball", "size_up", 10),
-        ("ball create_terrain:Ice", "size_up", 15),
-        ("ball element:Water", "size_up", 45),
-        ("line", "size_up", 18),
-        ("gas", "size_up", 32),
-        ("brush:Stone", "size_up", 11),
-        ("liquid:Water", "size_up", 15),
-        ("gas repulsion", "force_up", 9),
-        ("brush:Stone black_hole", "force_up", 9),
-        ("gas", "duration_up", 9),
+    for (base, key, steps) in [
+        ("ball", "range_up", 98),
+        ("ball dig", "range_up", 17),
+        ("line", "range_up", 45),
+        ("gas", "range_up", 41),
+        ("brush:Stone", "range_up", 43),
+        ("liquid:Water", "range_up", 43),
+        ("ball", "size_up", 49),
+        ("ball create_terrain:Ice", "size_up", 45),
+        ("ball element:Water", "size_up", 48),
+        ("line", "size_up", 48),
+        ("gas", "size_up", 48),
+        ("brush:Stone", "size_up", 48),
+        ("liquid:Water", "size_up", 48),
+        ("gas repulsion", "force_up", 45),
+        ("brush:Stone black_hole", "force_up", 45),
+        ("gas", "duration_up", 48),
     ] {
+        let text = format!("{base} {}", format!("{key} ").repeat(steps - 1));
+        let old = recipe(&t, &text);
+        let full = recipe(&t, &format!("{text}{key}"));
+        let (before, after) = (&old.spells[0].0, &full.spells[0].0);
+        assert!(
+            sim::validate_spellbook(&t, &full).is_ok(),
+            "{base} {key} × {steps}"
+        );
+        assert!(
+            sim::rune_activity(&t, after)[after.len() - 1],
+            "{base} {key}"
+        );
+        assert!(sim::spell_points(&t, after) > sim::spell_points(&t, before));
+        assert_eq!(
+            sim::fixture::same_cast(&t, before, after),
+            Some(false),
+            "{base} {key}"
+        );
+    }
+    // The last purchasable step reaches the farthest possible cell.
+    for (base, reach) in [
+        ("line", 105_u32),
+        ("ball dig", 64),
+        ("brush:Stone", 110),
+        ("gas", 116),
+        ("liquid:Oil", 110),
+    ] {
+        let key = "range_up";
+        let limit =
+            ((u32::from(sim::enhancement::WORLD_SPAN) - reach) * 5).div_ceil(reach) as usize;
         let text = format!("{base} {}", format!("{key} ").repeat(limit));
         let full = recipe(&t, &text);
         let more = recipe(&t, &format!("{text}{key}"));
@@ -835,7 +868,7 @@ fn enhancements_stop_charging_only_when_all_affected_stats_have_capped() {
     );
     assert_eq!(
         &sim::rune_activity(&t, &pulse.spells[0].0)[1..7],
-        &[true, true, true, true, true, false]
+        &[true; 6]
     );
     let mut previous = 0;
     for steps in 0..=15 {
@@ -1108,7 +1141,7 @@ fn active_sensors_and_fuses_match_their_displayed_values() {
             );
             assert_eq!(
                 sim::near_radius(&t, &b.spells[0].0, 0),
-                Some(((22 * (100 + 20 * n) / 100).min(160)) as u16)
+                Some((22 * (100 + 20 * n) / 100) as u16)
             );
         }
     }
@@ -1121,11 +1154,11 @@ fn active_sensors_and_fuses_match_their_displayed_values() {
             );
             assert_eq!(
                 sim::fuse_ticks(&t, &b.spells[0].0, 0),
-                Some(base + 300 * n.min(9) as u16)
+                Some(base + 300 * n as u16)
             );
             assert_eq!(
                 sim::book_points(&t, &b),
-                sim::book_points(&t, &plain) + 2 * n.min(9) as u16
+                sim::book_points(&t, &plain) + 2 * n as u16
             );
         }
     }

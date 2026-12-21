@@ -3,13 +3,12 @@
 //! still grow after the Ball itself reaches maximum speed.
 use super::*;
 
-pub(super) const REACH_CAP: u16 = 1024;
-pub(super) const JET_WIDTH_CAP: u16 = 16;
-pub(super) const PLUME_WIDTH_CAP: u16 = 160;
-pub(super) const MINE_REACH: u16 = 22;
-pub(super) const MINE_REACH_CAP: u16 = 160;
-pub(super) const PULSE_LIMIT: u16 = 8;
-pub(super) const TRANSFORM_RADIUS: u16 = 18;
+pub(super) const REACH_CAP: u16 = bounds::WORLD_SPAN;
+pub(super) const JET_WIDTH_CAP: u16 = bounds::WIDTH;
+pub(super) const PLUME_WIDTH_CAP: u16 = bounds::WIDTH;
+pub(super) const MINE_REACH: u16 = bounds::SENSOR_BASE;
+pub(super) const MINE_REACH_CAP: u16 = bounds::WORLD_SPAN;
+pub(super) const TRANSFORM_RADIUS: u16 = bounds::TRANSFORM_BASE;
 
 pub(super) fn workshop_blast(t: &Tables) -> Option<u8> {
     t.modules
@@ -17,18 +16,6 @@ pub(super) fn workshop_blast(t: &Tables) -> Option<u8> {
         .find(|m| m.id == "lobbed_bomb")?
         .stats
         .blast
-}
-
-pub(super) fn ball_radius_hundredths(pct: u16) -> u16 {
-    pct.min(300) * 3
-}
-
-pub(super) fn element_volume(pct: u16) -> u16 {
-    (64 * u32::from(pct) / 100).min(640) as u16
-}
-
-pub(super) fn stamp_side(pct: u16) -> u16 {
-    (32 * u32::from(pct) / 100).min(128) as u16
 }
 
 pub(crate) fn enhancement_grows(
@@ -46,19 +33,20 @@ pub(crate) fn enhancement_grows(
     let pct = 100 + 20 * prior;
     let below = |base: u16, cap: u16| u32::from(base) * u32::from(pct) / 100 < u32::from(cap);
     match key {
-        "range_up" if id == "ball" => {
-            if has("pulse") && 3 + prior < PULSE_LIMIT
+        "range_up" => {
+            if has("pulse") && bounds::PULSE_START + prior < bounds::PULSE_LIMIT
                 || (has("proximity") || has("when_near")) && below(MINE_REACH, MINE_REACH_CAP)
             {
                 return true;
             }
-            if has("dig") && !has("sticky") {
+            if id != "ball" {
+                below(s.range, REACH_CAP)
+            } else if has("dig") && !has("sticky") {
                 below(s.range, BURROW_DIST_CAP)
             } else {
-                i64::from(s.speed) * i64::from(pct) / 100 < i64::from(MAX_SPEED)
+                i64::from(s.speed) * i64::from(pct) / 100 < i64::from(bounds::BALL_SPEED)
             }
         }
-        "range_up" => below(s.range, REACH_CAP),
         "size_up" => {
             let grows = match id {
                 "ball" => ball_radius_hundredths(pct) != ball_radius_hundredths(pct + 20)

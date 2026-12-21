@@ -15,6 +15,23 @@ pub const ARTIFICER_H: u16 = 14;
 /// `crate::tables::StatusKind as usize`.
 pub const STATUS_KINDS: usize = 9;
 
+/// Render-only trace of a fast Ball's last swept segment. A body that
+/// spawned and hit during one frame still leaves its exact path on screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BallTrace {
+    pub from: Px,
+    pub to: Px,
+    pub speed: u16,
+    pub age: u8,
+    pub launch: bool,
+    pub contact: bool,
+    pub element: Option<MatId>,
+}
+
+impl BallTrace {
+    pub const TICKS: u32 = crate::TICKS_PER_SECOND / 2;
+}
+
 /// Presentation data for an instantaneous Line. Its body has already
 /// vanished by the time the renderer sees the spawn and impact events.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

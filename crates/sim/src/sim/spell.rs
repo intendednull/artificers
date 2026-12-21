@@ -8,13 +8,16 @@
 //! function, so the aim preview cannot drift from the real flight (Fable's ruling).
 //!
 //! **Bounded work.** A shared point budget, at most five rays per fan, 256 bodies
-//! total, 12 px of sweep per body per tick, fixed caps on every cell write (trail, brush, flask,
-//! drill, cryo), at most two `Conduct` effects per arc.
+//! total, at most an arena diagonal per component of a swept step,
+//! grid-clipped terrain writes and at most two `Conduct` effects per arc.
 
 mod growth;
 mod liquid;
 pub(super) mod persistent;
 mod sticky;
+use crate::enhancement::{
+    self as bounds, PULSE_SPACING, ball_radius_hundredths, element_volume, scale, stamp_side,
+};
 pub(crate) use growth::enhancement_grows;
 use growth::*;
 
@@ -89,7 +92,7 @@ const BRUSH_START: i32 = 22;
 /// Tunnel Drill fallbacks when module stats omit `width` / `power`, and max scaled width (§4.2).
 const DRILL_WIDTH: u16 = 14;
 const DRILL_POWER: u8 = 130;
-pub(super) const DRILL_WIDTH_CAP: u16 = 36;
+pub(super) const DRILL_WIDTH_CAP: u16 = bounds::WIDTH;
 /// Construct(Bridge) root cast start offset clear of caster hitbox (px).
 const BRIDGE_START: i32 = 8;
 /// Construct caps & Pillar growth tuning (`terrain-flux-spec.md` §4.1; TF-Sim-Polish overdrive).
@@ -103,8 +106,8 @@ const PILLAR_RISE_PX: i32 = 6;
 const BURROW_SPEED: Fx = 4 * 256;
 /// Ball spends eight ticks spinning up against the surface before it cuts.
 pub(super) const DRILL_PAUSE: u8 = 8;
-pub(super) const BURROW_DIST_CAP: u16 = 260;
-pub(super) const BURROW_WIDTH_CAP: u16 = 24;
+pub(super) const BURROW_DIST_CAP: u16 = bounds::WORLD_SPAN;
+pub(super) const BURROW_WIDTH_CAP: u16 = bounds::WIDTH;
 /// `DeliveryKind::Fault` fissure caps (`terrain-flux-spec.md` §4.4).
 pub(super) const FAULT_RANGE_CAP: u16 = 200;
 pub(super) const FAULT_WIDTH_CAP: u16 = 36;
@@ -120,17 +123,16 @@ pub(super) const ON_BOUNCE_MAX: u8 = 3;
 pub(super) const PHASE_STEP_MAX: u16 = 128;
 /// Boomerang constant pull back along the launch direction, Fx/tick².
 const BOOMERANG_ACCEL: Fx = 64;
-/// Default and maximum disc radii for `DeliveryKind::Transmute`, in cells
-/// (`transmute_orb` Ultimate capped at 40; standard `petrify_wave` capped at 42).
+/// Disc radii for Transmute, including the separate legacy Orb rule.
 const TRANSMUTE_RADIUS_DEFAULT: u16 = 28;
-pub(super) const TRANSMUTE_RADIUS_CAP: u16 = 42;
+pub(super) const TRANSMUTE_RADIUS_CAP: u16 = bounds::WORLD_SPAN;
 const TRANSMUTE_ULT_RADIUS_CAP: u16 = 40;
 /// ShedEcho drop cadence in ticks and maximum echoes dropped per middle-copy body.
 const SHED_INTERVAL: u16 = 15;
 pub(super) const SHED_ECHO_MAX: u8 = 3;
 /// Caps on Vortex pull radius (px) and acceleration strength (Fx/tick²).
-pub(super) const VORTEX_MAX_RADIUS: u16 = 160;
-pub(super) const VORTEX_MAX_STRENGTH: u16 = 256;
+pub(super) const VORTEX_MAX_RADIUS: u16 = bounds::WORLD_SPAN;
+pub(super) const VORTEX_MAX_STRENGTH: u16 = scale(256, bounds::MAX_PERCENT);
 /// Low-gravity / upward-accelerating bodies still rising above this y-coordinate cull cleanly.
 pub(super) const SKY_CULL_Y: i32 = -128;
 /// rng salt for spell cell writes.
@@ -387,8 +389,6 @@ struct Components {
 
 impl Components {
     fn apply(&self, t: &Tables, n: &mut Node) {
-        let scale =
-            |value: u16, pct: u16| (u32::from(value) * u32::from(pct) / 100).min(65535) as u16;
         let id = t.modules[usize::from(n.module)].id.as_str();
         n.ball = id == "ball";
         n.sticky = self.sticky && n.ball;
@@ -396,7 +396,7 @@ impl Components {
         n.repulsion = self.repulsion;
         n.power_pct = 100 + self.power;
         n.force_pct = 100 + self.force;
-        n.pulse_limit = (3 + self.reach / 20).min(PULSE_LIMIT) as u8;
+        n.pulse_limit = bounds::pulse_count(self.reach / bounds::STEP);
         n.impulse_pct = scale(n.impulse_pct, n.force_pct);
         n.vortex_strength = scale(n.vortex_strength, n.force_pct).min(VORTEX_MAX_STRENGTH);
         if id == "line" && self.force > 0 {
@@ -428,7 +428,7 @@ impl Components {
         n.erode = self.dig;
         n.transmute = self.transmute;
         n.shatter = self.shatter;
-        n.duration = (100 + self.duration).min(1000);
+        n.duration = (100 + self.duration).min(bounds::MAX_DURATION_PERCENT);
         n.size_pct = 100 + self.size;
         if self.explosive {
             n.blast = workshop_blast(t);
@@ -464,7 +464,7 @@ impl Components {
             let width = (u32::from(n.width) * u32::from(n.size_pct))
                 .clamp(200, u32::from(JET_WIDTH_CAP) * 100);
             n.width = width.div_ceil(100) as u16;
-            n.cells = (u32::from(n.range) * width / 100).min(4096) as u16;
+            n.cells = u16::try_from(u32::from(n.range) * width / 100).unwrap_or(u16::MAX);
         }
         if id == "gas" {
             n.width = scale(n.width, n.size_pct).min(PLUME_WIDTH_CAP);
@@ -493,7 +493,7 @@ impl Components {
             n.gas_emit = Some((species, super::gas::GAS_DENS_MAX, 5));
         }
         if let Some((_, _, r)) = &mut n.gas_emit {
-            *r = scale(u16::from(*r), n.size_pct).min(8) as u8;
+            *r = scale(u16::from(*r), n.size_pct).min(bounds::GAS_RADIUS) as u8;
         }
         if id == "brush" {
             n.mat = self
@@ -508,7 +508,7 @@ impl Components {
                 n.burrow_power = 130;
             } else {
                 n.speed = (i64::from(n.speed) * i64::from(100 + self.reach) / 100)
-                    .min(i64::from(MAX_SPEED)) as Fx;
+                    .min(i64::from(bounds::BALL_SPEED)) as Fx;
             }
             if self.proximity {
                 n.kind = DeliveryKind::Mine;
@@ -789,7 +789,7 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                 // unrelated ingredients, slot, cooldown and fan size.
                 let emitter = crate::workshop_rune(m);
                 let cap = if emitter {
-                    255
+                    u16::MAX
                 } else {
                     direct_cap / u16::from(copies)
                 };
@@ -913,7 +913,7 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
 
 /// Five seconds per Duration purchase, measured in simulation ticks.
 pub(super) fn fuse_extension(duration: u16) -> u16 {
-    300 * (duration.clamp(100, 1000) / 100 - 1)
+    crate::LIVE_FIELD_TICKS_PER_TURN * (duration.clamp(100, bounds::MAX_DURATION_PERCENT) / 100 - 1)
 }
 
 /// A fork stops at the next fork or the end of its trigger stage. One
@@ -1107,7 +1107,7 @@ pub(super) struct Body {
     /// Remaining spin-up ticks on a digging Ball. The fuse keeps running.
     pub drill_pause: u8,
     /// Distance traveled in sixteenths of a pixel, clamped at the last Pulse.
-    pub pulse_distance: u16,
+    pub pulse_distance: u32,
     /// Brush: fixed launch origin and direction (Q14),
     /// line length so far in px and cells placed.
     pub ox: i16,
@@ -1200,7 +1200,14 @@ impl Writes {
 fn rotate((x, y): (i32, i32), off: i32) -> (i32, i32) {
     let a = u16::try_from(off.unsigned_abs()).unwrap_or(u16::MAX);
     let (c, s) = (cos(a), sin(a) * off.signum());
-    ((x * c + y * s) / Q14, (-x * s + y * c) / Q14)
+    let (x, y, c, s, q) = (
+        i64::from(x),
+        i64::from(y),
+        i64::from(c),
+        i64::from(s),
+        i64::from(Q14),
+    );
+    (((x * c + y * s) / q) as i32, ((-x * s + y * c) / q) as i32)
 }
 
 /// Apply the visible Ball radius to contacts with players, including
@@ -1228,8 +1235,8 @@ fn split_branch(mut b: Body, k: u8, branches: u8) -> Body {
     };
     let off = ray_angle(spread, k, branches);
     let (vx, vy) = rotate((b.vx, b.vy), off);
-    b.vx = clamp_speed(vx);
-    b.vy = clamp_speed(vy);
+    b.vx = b.node.velocity(vx);
+    b.vy = b.node.velocity(vy);
     b
 }
 
@@ -1242,7 +1249,10 @@ fn aim_dir(aim: Angle) -> (i32, i32) {
 fn normalise((x, y): (i32, i32)) -> (i32, i32) {
     let len = isqrt((i64::from(x).pow(2) + i64::from(y).pow(2)) as u64);
     match i32::try_from(len) {
-        Ok(l) if l > 0 => (x * Q14 / l, y * Q14 / l),
+        Ok(l) if l > 0 => {
+            let axis = |v| (i64::from(v) * i64::from(Q14) / i64::from(l)) as i32;
+            (axis(x), axis(y))
+        }
         _ => (0, Q14),
     }
 }
@@ -1280,7 +1290,65 @@ fn lead_copy(node: &Node) -> u8 {
 /// Launch velocity for `dir` at `power` percent.
 fn launch_velocity(node: &Node, dir: (i32, i32), power: u8) -> (Fx, Fx) {
     let speed = node.speed * i32::from(power.clamp(1, 100)) / 100;
-    (speed * dir.0 / Q14, speed * dir.1 / Q14)
+    let axis = |v| (i64::from(speed) * i64::from(v) / i64::from(Q14)) as i32;
+    (axis(dir.0), axis(dir.1))
+}
+
+impl Node {
+    /// Artificers use a much shorter walk and collision sweep than a
+    /// projectile. Never decelerate a ranged Ball just for entering gas.
+    pub(super) fn motion_limit(&self) -> Fx {
+        if self.ball {
+            bounds::BALL_SPEED
+        } else {
+            MAX_SPEED
+        }
+    }
+
+    pub(super) fn valid_velocity(&self, v: Fx) -> bool {
+        (-self.motion_limit()..=self.motion_limit()).contains(&v)
+    }
+
+    pub(super) fn velocity(&self, v: impl Into<i64>) -> Fx {
+        let limit = i64::from(self.motion_limit());
+        v.into().clamp(-limit, limit) as Fx
+    }
+}
+
+/// Densify only fast gaps. Reuse the common case's buffer without a
+/// copy. The same integer interpolation as the sweep never jumps a wall.
+fn fill_guide(origin: &Origin, path: &mut Vec<Px>) {
+    let start = Px {
+        x: origin.x,
+        y: origin.y,
+    };
+    let mut last = start;
+    let mut first = None;
+    for (i, &p) in path.iter().enumerate() {
+        if last.x.abs_diff(p.x).max(last.y.abs_diff(p.y)) > 12 {
+            first = Some(i);
+            break;
+        }
+        last = p;
+    }
+    let Some(i) = first else {
+        return;
+    };
+    let tail = path.split_off(i);
+    for p in tail {
+        let delta = (p.x - last.x, p.y - last.y);
+        let steps = delta.0.abs().max(delta.1.abs());
+        if steps > 12 {
+            for k in (5..steps).step_by(5) {
+                path.push(Px {
+                    x: last.x + delta.0 * k / steps,
+                    y: last.y + delta.1 * k / steps,
+                });
+            }
+        }
+        path.push(p);
+        last = p;
+    }
 }
 
 /// Where a cast is fired from.
@@ -1675,7 +1743,7 @@ impl Sim {
     /// - `phase_step` adds its distance to `range`.
     /// - `copies` (`twin_fork`, `triple_cast`, `starburst_ring`, `cluster_nova`) rotate the stroke
     ///   about the caster by the fan angles.
-    /// - `crater_pct` scales brush radius (capped at `STROKE_MAX_RADIUS = 16`).
+    /// - `crater_pct` scales brush radius (capped at `STROKE_MAX_RADIUS`).
     /// - Copies beyond `MAX_LIVE_STROKES` (32) or `MAX_BODIES` (256) are dropped.
     pub(super) fn launch_paint(
         &mut self,
@@ -1801,23 +1869,23 @@ impl Sim {
         to: (i32, i32),
         out: &mut Vec<SimEvent>,
     ) {
-        const SPACING: u32 = 40 * 16;
         if !b.node.pulse || from == to {
             return;
         }
         let (dx, dy) = (to.0 - from.0, to.1 - from.1);
         let length = isqrt(((i64::from(dx).pow(2) + i64::from(dy).pow(2)) * 256) as u64) as u32;
-        let start = u32::from(b.pulse_distance);
+        // Only inspect crossings on this segment, even on a long rail.
+        let start = b.pulse_distance;
         let end = start + length;
-        for k in 1..u32::from(b.node.pulse_limit.min(8)) {
-            let mark = k * SPACING;
-            if start <= mark && mark < end {
-                let travel =
-                    |v: i32| (i64::from(v) * i64::from(mark - start) / i64::from(length)) as i32;
-                self.fire_child(b, from.0 + travel(dx), from.1 + travel(dy), (dx, dy), out);
-            }
+        let limit = u32::from(b.node.pulse_limit);
+        let first = start.div_ceil(PULSE_SPACING).max(1);
+        for k in first..limit.min(end.div_ceil(PULSE_SPACING)) {
+            let mark = k * PULSE_SPACING;
+            let travel =
+                |v: i32| (i64::from(v) * i64::from(mark - start) / i64::from(length)) as i32;
+            self.fire_child(b, from.0 + travel(dx), from.1 + travel(dy), (dx, dy), out);
         }
-        b.pulse_distance = end.min(8 * SPACING) as u16;
+        b.pulse_distance = end.min(limit * PULSE_SPACING);
     }
 
     // -------------------------------------------------------------------- flight (pure)
@@ -1853,8 +1921,8 @@ impl Sim {
                 .min_by_key(|&(d2, _, _)| d2);
             if let Some((_, dx, dy)) = target {
                 let (ux, uy) = normalise((dx, dy));
-                b.vx = clamp_speed(b.vx + HOMING_ACCEL * ux / Q14);
-                b.vy = clamp_speed(b.vy + HOMING_ACCEL * uy / Q14);
+                b.vx = b.node.velocity(b.vx + HOMING_ACCEL * ux / Q14);
+                b.vy = b.node.velocity(b.vy + HOMING_ACCEL * uy / Q14);
             }
         }
         let gravity = i64::from(GRAVITY) * i64::from(self.state.config.gravity.pct()) / 100;
@@ -1875,13 +1943,8 @@ impl Sim {
             (0, 0)
         };
         let net_ay = dv_y + boom_ay;
-        b.vy = clamp_speed(
-            (i64::from(b.vy) + net_ay).clamp(i64::from(-MAX_SPEED), i64::from(MAX_SPEED)) as i32,
-        );
-        b.vx = clamp_speed(
-            (i64::from(b.vx) + dv_x + boom_ax).clamp(i64::from(-MAX_SPEED), i64::from(MAX_SPEED))
-                as i32,
-        );
+        b.vy = n.velocity(i64::from(b.vy) + net_ay);
+        b.vx = n.velocity(i64::from(b.vx) + dv_x + boom_ax);
 
         match n.trigger {
             Some(TriggerKind::Apex) if (vy0 < 0 && b.vy >= 0) || b.age >= APEX_TICKS => {
@@ -1898,9 +1961,6 @@ impl Sim {
         let (x0, y0) = b.px();
         let (nx, ny) = (b.x + b.vx, b.y + b.vy);
         let low_grav_sky = b.vy <= 0 && (net_ay <= 0 || n.gravity_pct <= 25);
-        if (ny >> 8) < SKY_CULL_Y && low_grav_sky {
-            return Step::Gone;
-        }
         let (dx, dy) = ((nx >> 8) - x0, (ny >> 8) - y0);
         let steps = dx.abs().max(dy.abs());
         let (mut lx, mut ly) = (x0, y0);
@@ -1927,7 +1987,12 @@ impl Sim {
                 || cx >= i32::from(self.state.w)
                 || cy >= i32::from(self.state.h)
                 || (cy < SKY_CULL_Y && low_grav_sky)
+                || cy < -super::restore::BODY_POS_MARGIN
             {
+                // Keep the last swept pixel for previews, Pulse and the
+                // client trail, including shots that exit on the first tick.
+                b.x = (lx << 8) | 0x80;
+                b.y = (ly << 8) | 0x80;
                 return Step::Gone;
             }
             // Artificer hit test (ascending id). Mines fly through artificers.
@@ -2052,10 +2117,10 @@ impl Sim {
                     let hx = blocked(cx, ly);
                     let hy = blocked(lx, cy);
                     if hx || !hy {
-                        b.vx = clamp_speed(-b.vx * rest / 100);
+                        b.vx = b.node.velocity(-b.vx * rest / 100);
                     }
                     if hy || !hx {
-                        b.vy = clamp_speed(-b.vy * rest / 100);
+                        b.vy = b.node.velocity(-b.vy * rest / 100);
                     }
                     b.x = (lx << 8) | 0x80;
                     b.y = (ly << 8) | 0x80;
@@ -2409,14 +2474,8 @@ impl Sim {
                 }
             }
             if dvx != 0 || dvy != 0 {
-                b.vx = clamp_speed(
-                    (i64::from(b.vx) + dvx).clamp(i64::from(-MAX_SPEED), i64::from(MAX_SPEED))
-                        as i32,
-                );
-                b.vy = clamp_speed(
-                    (i64::from(b.vy) + dvy).clamp(i64::from(-MAX_SPEED), i64::from(MAX_SPEED))
-                        as i32,
-                );
+                b.vx = b.node.velocity(i64::from(b.vx) + dvx);
+                b.vy = b.node.velocity(i64::from(b.vy) + dvy);
             }
         }
     }
@@ -2440,10 +2499,37 @@ impl Sim {
                 Mode::Fly => {
                     wr.clear();
                     let from = b.px();
+                    let speed2 = i64::from(b.vx).pow(2) + i64::from(b.vy).pow(2);
                     let step = self.advance(&mut b, &mut wr, &[]);
                     self.apply_writes(&b, &wr);
-                    if b.node.pulse && b.node.ball && !matches!(step, Step::Gone) {
-                        let to = b.px();
+                    let to = match step {
+                        Step::Impact { at, .. } => at,
+                        _ => b.px(),
+                    };
+                    if b.node.ball && from != to && speed2 >= (24 * i64::from(crate::FX_ONE)).pow(2)
+                    {
+                        // Bounded presentation history. Keep actual per-tick
+                        // segments so a ricochet never cuts through a corner.
+                        if self.ball_traces.len() >= MAX_BODIES * 4 {
+                            self.ball_traces.pop_front();
+                        }
+                        self.ball_traces.push_back((
+                            self.state.tick,
+                            crate::view::BallTrace {
+                                from: Px {
+                                    x: from.0,
+                                    y: from.1,
+                                },
+                                to: Px { x: to.0, y: to.1 },
+                                speed: (isqrt(speed2 as u64) / crate::FX_ONE as u64) as u16,
+                                element: b.node.element.or(b.node.trail),
+                                launch: b.age == 1,
+                                contact: !matches!(step, Step::Flying | Step::Gone),
+                                age: 0,
+                            },
+                        ));
+                    }
+                    if b.node.pulse && b.node.ball {
                         self.pulse_segment(&mut b, from, to, out);
                     }
                     self.after_step(&mut b, step, out)
@@ -3695,17 +3781,7 @@ impl Sim {
             self.state.tick,
             SALT_SPELL ^ u64::from(b.id) ^ 0x504E,
         );
-        for &(px, py) in &batch[..count] {
-            self.stamp(
-                StampShape::Disc {
-                    cx: i32::from(px),
-                    cy: i32::from(py),
-                    r: u16::from(radius),
-                },
-                rule,
-                key,
-            );
-        }
+        self.stamp_stroke(&batch[..count], radius, rule, key);
         // Trail carries its own ink along the lower edge. In a digging
         // stroke put it just inside the tunnel so it can fall into the cut.
         if let Some(ink) = b.node.trail
@@ -4606,7 +4682,7 @@ impl Sim {
     /// The aim preview (Fable's ruling; tech §2.3, §5.3): where artificer `artificer`'s `wand` would
     /// go at `aim` and `power`, in the world as it is now. Pure: runs the same launch code and
     /// the same per-tick step ([`Sim::advance`]) as the tick pipeline, but writes nothing.
-    pub(super) fn preview<const ALL_RAYS: bool>(
+    pub(super) fn preview<const ALL_RAYS: bool, const GUIDE: bool>(
         &self,
         artificer: ArtificerId,
         slot: u8,
@@ -4665,6 +4741,9 @@ impl Sim {
                 if index == 0 && k == lead {
                     (out.instant, out.impact) =
                         self.trace_preview_copy(&o, node, dir, power, max_ticks, &mut out.path);
+                    if GUIDE && node.ball {
+                        fill_guide(&o, &mut out.path);
+                    }
                 } else {
                     if used == paths.len() {
                         paths.push(Vec::new());
@@ -4672,6 +4751,9 @@ impl Sim {
                     let path = &mut paths[used];
                     path.clear();
                     self.trace_preview_copy(&o, node, dir, power, max_ticks, path);
+                    if GUIDE && node.ball {
+                        fill_guide(&o, path);
+                    }
                     used += 1;
                 }
             }
@@ -4806,7 +4888,10 @@ impl Sim {
                     }
                     path.push(Px { x, y });
                 }
-                Step::Gone => return (false, impact(PreviewHit::OutOfBounds)),
+                Step::Gone => {
+                    path.push(Px { x, y });
+                    return (false, impact(PreviewHit::OutOfBounds));
+                }
                 Step::Impact {
                     at: hp,
                     free,

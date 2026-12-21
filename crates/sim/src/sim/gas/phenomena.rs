@@ -11,7 +11,7 @@ use crate::{GasSpecies, MatId, Phase, Px, RestoreError, Tables, TurnPhase};
 use serde::{Deserialize, Serialize};
 
 const MAX_ANCHORS: usize = 16;
-const MAX_DURATION: u16 = 10;
+use crate::enhancement::MAX_DURATION;
 const ERUPTION_INTERVAL: u8 = 90;
 const MAX_CONTACTS: usize = 32;
 const CONTACT_CADENCE: u32 = 6;
@@ -606,7 +606,7 @@ mod tests {
     }
 
     #[test]
-    fn ten_turn_limit_and_seventeenth_field_replaces_only_the_oldest() {
+    fn sustained_fields_exceed_ten_turns_and_the_seventeenth_replaces_only_the_oldest() {
         let t = std::sync::Arc::new(Tables::phase1_stub());
         let mut init = crate::MatchInit::duel(8, &t);
         init.config.phase_ticks.intro = 1;
@@ -614,7 +614,8 @@ mod tests {
         init.config.phase_ticks.resolve = 1;
         let mut sim = Sim::new(t, &init).unwrap();
         let mut n = sim.node_of(0, 0, 0).unwrap();
-        n.duration = u16::MAX;
+        assert_eq!(sim.field_duration(u16::MAX), MAX_DURATION);
+        n.duration = 1400;
         n.vortex_radius = 40;
         n.vortex_strength = 90;
         for x in 200..217 {
@@ -624,17 +625,17 @@ mod tests {
             sim.active_phenomena().map(|a| a.at.x).collect::<Vec<_>>(),
             (201..217).collect::<Vec<_>>()
         );
-        for remaining in (1..=10).rev() {
+        for remaining in (1..=14).rev() {
             assert_eq!(sim.active_phenomena().count(), 16);
             assert!(
                 sim.active_phenomena()
-                    .all(|a| a.total == 10 && a.left == remaining)
+                    .all(|a| a.total == 14 && a.left == remaining)
             );
             for _ in 0..4 {
                 sim.tick(crate::TickInput::default(), &mut vec![]);
             }
         }
-        assert_eq!(sim.turn().turn, 10);
+        assert_eq!(sim.turn().turn, 14);
         assert_eq!(sim.active_phenomena().count(), 0);
     }
 }

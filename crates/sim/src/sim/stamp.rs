@@ -307,6 +307,48 @@ impl Sim {
         self.apply_stamp_cell(x, y, rule, rider_mask, key);
     }
 
+    /// Resolve the exact union of a tick's nib positions in row order.
+    /// An oversized brush used to revisit almost every cell twelve times.
+    /// Even a folded stroke never bridges a gap in the stamped material.
+    pub(super) fn stamp_stroke(
+        &mut self,
+        pts: &[(u16, u16)],
+        radius: u8,
+        rule: StampRule,
+        key: u64,
+    ) {
+        let r = i32::from(radius);
+        let (max_x, max_y) = (i32::from(self.state.w) - 1, i32::from(self.state.h) - 1);
+        let mut spans = [(0, 0); 12];
+        for part in pts.chunks(spans.len()) {
+            let top = i32::from(part.iter().map(|p| p.1).min().unwrap_or(0));
+            let bottom = i32::from(part.iter().map(|p| p.1).max().unwrap_or(0));
+            for y in (top - r).max(0)..=(bottom + r).min(max_y) {
+                let mut used = 0;
+                for &(x, cy) in part {
+                    let rem = r * r - (i32::from(cy) - y).pow(2);
+                    if rem < 0 {
+                        continue;
+                    }
+                    let reach = rem.isqrt();
+                    spans[used] = (
+                        (i32::from(x) - reach).max(0),
+                        (i32::from(x) + reach).min(max_x),
+                    );
+                    used += 1;
+                }
+                spans[..used].sort_unstable();
+                let mut next = 0;
+                for &(from, to) in &spans[..used] {
+                    for x in from.max(next)..=to {
+                        self.stamp_cell(x as u16, y as u16, rule, 0, key);
+                    }
+                    next = next.max(to + 1);
+                }
+            }
+        }
+    }
+
     /// Executes one hole-free stamp (`shape × rule`) over the grid via an exact-integer
     /// bounding-box row scan.
     pub(super) fn stamp(&mut self, shape: StampShape, rule: StampRule, key: u64) {
@@ -517,6 +559,49 @@ mod tests {
     use super::*;
     use crate::{MatchInit, Tables};
     use std::sync::Arc;
+
+    #[test]
+    fn wide_folded_and_clipped_brush_batches_equal_the_individual_nibs() {
+        let t = Arc::new(Tables::phase1_stub());
+        let level = MatchInit::duel(43, &t);
+        let source = Sim::new(t, &level).unwrap();
+        for r in [1, 5, 16, 53, 196, 255] {
+            let mut batch = source.clone();
+            let mut reference = source.clone();
+            let pts = [
+                (0, 4),
+                (1, 5),
+                (2, 5),
+                (3, 4),
+                (4, 4),
+                (5, 5),
+                (6, 4),
+                (7, 4),
+                (7, 3),
+                (6, 2),
+                (5, 2),
+                (6, 2),
+            ];
+            let rule = StampRule::Fill {
+                mat: MatId(1),
+                caster_team: None,
+            };
+            batch.stamp_stroke(&pts, r, rule, 9);
+            for (x, y) in pts {
+                reference.stamp(
+                    StampShape::Disc {
+                        cx: x.into(),
+                        cy: y.into(),
+                        r: r.into(),
+                    },
+                    rule,
+                    9,
+                );
+            }
+            assert_eq!(batch.cells(), reference.cells());
+            assert_eq!(batch.state_hash(), reference.state_hash());
+        }
+    }
 
     /// Filling Air onto Air rewrites cells (new shade/flags) exactly like calling
     /// `apply_stamp_cell` for every disc cell; `stamp_cell` must not skip mat == Air.

@@ -230,8 +230,8 @@ impl Sim {
             if let Some(d) = self.in_cone(c, dir, r, b.x >> 8, b.y >> 8) {
                 let m = push(d);
                 let b = &mut self.state.bodies[i];
-                b.vx = clamp_speed(b.vx + m * dir.0 / Q14);
-                b.vy = clamp_speed(b.vy + m * dir.1 / Q14);
+                b.vx = b.node.velocity(b.vx + m * dir.0 / Q14);
+                b.vy = b.node.velocity(b.vy + m * dir.1 / Q14);
             }
         }
         // Cells: scan the cone's bounding box, far side first along the shove so a pushed

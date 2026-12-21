@@ -363,8 +363,8 @@ fn short_fuses_release_on_tick_thirty_even_on_a_moving_stream() {
 }
 
 #[test]
-fn maximum_fuse_delay_survives_the_projectile_lifetime_cap() {
-    for (timer, delay) in [("short_fuse", 2730), ("timed_fuse", 2790)] {
+fn ten_duration_levels_survive_the_projectile_lifetime_cap() {
+    for (timer, delay) in [("short_fuse", 3030), ("timed_fuse", 3090)] {
         let recipe = format!("ball straight {}{timer} line", "duration_up ".repeat(10));
         let mut sim = arena(&recipe, true, MatchMode::Sandbox, 300);
         let mut events = Vec::new();

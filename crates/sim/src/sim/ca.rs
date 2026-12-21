@@ -52,10 +52,10 @@ pub(super) const EFFECT_QUEUE_CAP: usize = 4096;
 pub(super) const CONDUCT_RADIUS: i32 = 120;
 /// Cells visited per flood-fill effect (tech §2.9).
 pub(super) const FLOOD_CAP: usize = 4096;
-/// Crater radius cap for carving blasts, so one explosion touches at most ~12 900 cells.
-pub(super) const BLAST_RADIUS_CAP: u16 = 64;
+/// A radius beyond the diagonal cannot reach another arena cell.
+pub(super) const BLAST_RADIUS_CAP: u16 = crate::enhancement::WORLD_SPAN;
 /// Radius cap for shatter wave blasts (`terrain-flux-spec.md` §4.4).
-pub(super) const SHATTER_RADIUS_CAP: u16 = 88;
+pub(super) const SHATTER_RADIUS_CAP: u16 = crate::enhancement::WORLD_SPAN;
 /// Ring radius expansion per tick for shatter wave blasts (`terrain-flux-spec.md` §4.4).
 const SHATTER_WAVE_STEP: u16 = 8;
 
@@ -252,8 +252,7 @@ pub(super) fn scaled_radius(radius: u16, crater_pct: u16) -> u16 {
     u16::try_from(r).unwrap_or(u16::MAX).min(BLAST_RADIUS_CAP)
 }
 
-/// A blast radius scaled by `CraterPct`, using [`SHATTER_RADIUS_CAP`] (88) for shatter blasts
-/// and [`BLAST_RADIUS_CAP`] (64) for carving blasts (`terrain-flux-spec.md` §4.4).
+/// Share the geometric radius between effects, previews and the workshop.
 pub(super) fn scaled_blast_radius(b: &BlastProps, crater_pct: u16) -> u16 {
     let cap = if b.shatter {
         SHATTER_RADIUS_CAP

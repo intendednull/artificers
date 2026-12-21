@@ -1,6 +1,7 @@
 //! Liquid channels along one ray. The moving front writes real material
 //! cells, which immediately enter normal falling-sand physics. Each tick
-//! visits at most 25 cross-sections of 16 lanes plus two outer edges.
+//! visits at most ceil(range / BRUSH_TICKS) cross-sections. The whole
+//! jet can deposit at most the u16 cell counter, including fractional lanes.
 
 use super::{
     BRUSH_START, BRUSH_TICKS, Body, DRILL_POWER, Node, Origin, PreviewHit, PreviewImpact, Px, Q14,
@@ -95,9 +96,9 @@ impl Sim {
         let node = b.node;
         let origin = (i32::from(b.ox), i32::from(b.oy));
         let dir = (i32::from(b.dx), i32::from(b.dy));
-        let width = i32::from(node.width.clamp(2, 16));
-        let steps = u32::from(node.range.clamp(1, 1024));
-        let volume = u32::from(node.cells).min(steps * width as u32).min(4096);
+        let width = i32::from(node.width.clamp(2, super::JET_WIDTH_CAP));
+        let steps = u32::from(node.range.clamp(1, super::REACH_CAP));
+        let volume = u32::from(node.cells).min(steps * width as u32);
         let k = u32::from(BRUSH_TICKS - left.min(BRUSH_TICKS));
         let progress = |tick: u32| steps * tick / u32::from(BRUSH_TICKS);
         let budget = |step: u32| volume * step / steps;

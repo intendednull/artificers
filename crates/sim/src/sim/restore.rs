@@ -37,6 +37,7 @@ use super::stamp::{StampRule, StampShape};
 use super::stroke::LiveStroke;
 use super::turn::{NONE, SANDBOX_MAX_ARTIFICERS, TurnState};
 use super::{CHUNK, MAX_H, MAX_SEATS, MAX_W, Sim, State};
+use crate::enhancement as bounds;
 use crate::spellbook::{SPELL_MAX_MODULES, validate_spellbook};
 use crate::tables::{ConstructShape, DeliveryKind, ModuleKind, StatMod, TriggerKind};
 use crate::trig::Q14;
@@ -56,14 +57,14 @@ const MAX_BOOK_NAME_BYTES: usize = 64;
 const SEAT_MASK_ALL: u8 = (1u8 << MAX_SEATS) - 1; // 0x3F for 6 seats
 /// Overflow-safe coordinate margin on all four grid sides for high-lob projectiles and
 /// timed-fuse markers of instant deliveries (`runic_bridge`, beams, drills) (B4, R1).
-const BODY_POS_MARGIN: i32 = 4096;
+pub(super) const BODY_POS_MARGIN: i32 = 4096;
 /// Maximum `next_body` accepted from untrusted snapshots so `wrapping_add(1)` cannot collide.
 const MAX_NEXT_BODY: u32 = 100_000_000;
 /// Maximum queued `Effect::Stamp` entries (at most one per live body; bounds per-tick stamp work).
 const MAX_QUEUED_STAMPS: usize = MAX_BODIES;
 /// Maximum Corridor length / width achievable by shipped beams & bridges (`obliteration_beam`).
-const MAX_CORRIDOR_LEN: u16 = 400;
-const MAX_CORRIDOR_WIDTH: u16 = DRILL_WIDTH_CAP + 4; // 40
+const MAX_CORRIDOR_LEN: u16 = bounds::WORLD_SPAN;
+const MAX_CORRIDOR_WIDTH: u16 = DRILL_WIDTH_CAP + 4;
 
 // MatchConfig validation bounds (M4; aligned with lobby + test ranges).
 const CONFIG_HP_MAX: u16 = 60_000;
@@ -514,7 +515,8 @@ fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
 
 fn validate_live_state(live: &LiveState, s: &State, chunks: usize) -> Result<(), RestoreError> {
     let max_cells = u32::from(MAX_W) * u32::from(MAX_H);
-    if (live.occupied_seats & !SEAT_MASK_ALL) != 0
+    if (live.lab_walk && live.kind != LiveKind::OpenSandbox)
+        || (live.occupied_seats & !SEAT_MASK_ALL) != 0
         || usize::from(live.ca_cursor) >= chunks
         || live.ca_budget < 1024
         || live.ca_budget > max_cells
@@ -554,7 +556,7 @@ fn validate_body(
         || (b.book != NO_SEAT && usize::from(b.book) >= s.books.len())
         || usize::from(b.slot) >= SLOTS
         || b.stage > crate::MAX_TRIGGERS
-        || b.pulse_distance > 8 * 40 * 16
+        || b.pulse_distance > u32::from(b.node.pulse_limit) * bounds::PULSE_SPACING
         || b.drill_pause > super::spell::DRILL_PAUSE
     {
         return Err(RestoreError::Malformed);
@@ -573,8 +575,8 @@ fn validate_body(
         || bx > gw + BODY_POS_MARGIN
         || by < -BODY_POS_MARGIN
         || by > gh + BODY_POS_MARGIN
-        || !(-MAX_SPEED..=MAX_SPEED).contains(&b.vx)
-        || !(-MAX_SPEED..=MAX_SPEED).contains(&b.vy)
+        || !b.node.valid_velocity(b.vx)
+        || !b.node.valid_velocity(b.vy)
         || b.bounces > b.node.bounces
         || b.bounce_triggers > ON_BOUNCE_MAX
         || b.shed_left > SHED_ECHO_MAX
@@ -658,7 +660,7 @@ fn validate_node(tables: &Tables, caps: &TableCaps, n: &Node) -> Result<(), Rest
         return Err(RestoreError::Malformed);
     };
     if m.kind != ModuleKind::Delivery(n.kind)
-        && !(m.id == "ball" && n.kind == DeliveryKind::Mine && n.range <= 160)
+        && !(m.id == "ball" && n.kind == DeliveryKind::Mine && n.range <= bounds::WORLD_SPAN)
     {
         return Err(RestoreError::Malformed);
     }
@@ -677,7 +679,7 @@ fn validate_node(tables: &Tables, caps: &TableCaps, n: &Node) -> Result<(), Rest
     // Immutable delivery stats inherited verbatim from `ModuleProps::stats` (with `ShedEcho`
     // optionally shrinking `range` on `Transmute`).
     let max_range = if matches!(m.id.as_str(), "gas" | "ball" | "brush" | "line" | "liquid") {
-        1024
+        bounds::WORLD_SPAN
     } else if n.kind == DeliveryKind::Transmute {
         m.stats.range.max(TRANSMUTE_RADIUS_CAP)
     } else {
@@ -723,29 +725,29 @@ fn validate_node(tables: &Tables, caps: &TableCaps, n: &Node) -> Result<(), Rest
         || n.ball != (m.id == "ball")
         || (n.neutral_gas && n.burning_gas)
         || ((n.neutral_gas || n.burning_gas) && (m.id != "gas" || n.gas_emit.is_none()))
-        || !(3..=8).contains(&n.pulse_limit)
+        || !(bounds::PULSE_START..=bounds::PULSE_LIMIT).contains(&u16::from(n.pulse_limit))
         || n.split > MAX_COPIES
-        || !(100..=1000).contains(&n.duration)
-        || !(100..=2100).contains(&n.size_pct)
+        || !(100..=bounds::MAX_DURATION_PERCENT).contains(&n.duration)
+        || !(100..=bounds::MAX_PERCENT).contains(&n.size_pct)
         || [n.deposit, n.element, n.transmute]
             .into_iter()
             .flatten()
             .any(|mat| mat == crate::MatId::AIR || tables.mat(mat).is_none())
         || n.blast
             .is_some_and(|bi| usize::from(bi) >= tables.blasts.len())
-        || !(100..=2100).contains(&n.power_pct)
-        || !(100..=2100).contains(&n.force_pct)
+        || !(100..=bounds::MAX_PERCENT).contains(&n.power_pct)
+        || !(100..=bounds::MAX_PERCENT).contains(&n.force_pct)
         || (n.sticky && !n.ball)
         || (n.pulse || n.when_near || n.on_expire) && n.trigger != Some(TriggerKind::OnImpact)
         || u8::from(n.pulse) + u8::from(n.when_near) + u8::from(n.on_expire) > 1
-        || (n.when_near && !(22..=160).contains(&n.near_radius))
+        || (n.when_near && !(bounds::SENSOR_BASE..=bounds::WORLD_SPAN).contains(&n.near_radius))
         || (!n.when_near && n.near_radius != 0)
         || (n.on_expire && m.id != "gas" && !n.volcano && n.vortex_radius == 0)
         || (n.wind_pct != m.stats.wind_pct && !(n.ball && n.wind_pct == 0))
         || n.range > max_range
         || (n.width != m.stats.width
-            && !((m.id == "gas" && n.width <= 160)
-                || (m.id == "liquid" && (2..=16).contains(&n.width))))
+            && !((m.id == "gas" && (1..=bounds::WIDTH).contains(&n.width))
+                || (m.id == "liquid" && (2..=bounds::WIDTH).contains(&n.width))))
         || n.power != m.stats.power
         || (n.impulse != m.stats.impulse
             && !(m.id == "line" && n.impulse == super::spell::HIT_IMPULSE))
@@ -754,16 +756,20 @@ fn validate_node(tables: &Tables, caps: &TableCaps, n: &Node) -> Result<(), Rest
             .is_some_and(|(mat, count)| tables.mat(mat).is_none() || count == 0)
         || n.trail.is_some_and(|mat| tables.mat(mat).is_none())
         || n.speed < 0
-        || n.speed > MAX_SPEED
+        || !n.valid_velocity(n.speed)
         || n.gravity_pct > caps.max_gravity_pct
         || n.emitter != crate::workshop_rune(m)
-        || n.damage > if n.emitter { 255 } else { ULTIMATE_DIRECT_CAP }
+        || (!n.emitter && n.damage > ULTIMATE_DIRECT_CAP)
         || n.impulse_pct > caps.max_impulse_pct
         || n.crater_pct > caps.max_crater_pct
         || n.bounces > max_bounces
         || n.copies == 0
         || n.copies > MAX_COPIES
-        || (n.cells > max_cells && !(m.id == "liquid" && n.cells <= 4096))
+        || if m.id == "liquid" {
+            n.cells > n.width.saturating_mul(n.range)
+        } else {
+            n.cells > max_cells
+        }
         || n.trail_radius > 2
         || n.homing > 512
         || n.phase_step > PHASE_STEP_MAX
@@ -771,8 +777,9 @@ fn validate_node(tables: &Tables, caps: &TableCaps, n: &Node) -> Result<(), Rest
         || n.vortex_strength > VORTEX_MAX_STRENGTH
         || n.burrow_distance > BURROW_DIST_CAP
         || n.burrow_width > BURROW_WIDTH_CAP
-        || n.gas_emit
-            .is_some_and(|(_, amt, rad)| amt > super::gas::GAS_DENS_MAX || rad == 0 || rad > 8)
+        || n.gas_emit.is_some_and(|(_, amt, rad)| {
+            amt > super::gas::GAS_DENS_MAX || rad == 0 || u16::from(rad) > bounds::GAS_RADIUS
+        })
         || n.gas_impulse
             .is_some_and(|(rad, str_)| rad == 0 || rad > 10 || str_ > 1024)
     {
@@ -805,7 +812,7 @@ fn validate_effect(
             if x >= w
                 || y >= h
                 || usize::from(blast) >= tables.blasts.len()
-                || !(100..=2100).contains(&power_pct)
+                || !(100..=bounds::MAX_PERCENT).contains(&power_pct)
                 || impulse_pct > caps.max_impulse_pct
                 || crater_pct > caps.max_crater_pct
                 || (by != NO_SEAT && usize::from(by) >= MAX_SEATS)
@@ -1048,6 +1055,61 @@ mod tests {
         ] {
             assert_eq!(restore(host, dx, dy).unwrap_err(), RestoreError::Malformed);
         }
+    }
+
+    #[test]
+    fn compiled_growth_limits_accept_the_last_unit_and_reject_one_more() {
+        let mut t = Tables::minimal();
+        t.modules[0].id = "ball".into();
+        t.modules[0].kind = ModuleKind::Delivery(DeliveryKind::Lob);
+        let t = Arc::new(t);
+        let s = base_duel(&t);
+        let mut b = valid_body(&s);
+        b.node.duration = bounds::MAX_DURATION_PERCENT;
+        b.node.size_pct = bounds::MAX_PERCENT;
+        b.node.power_pct = bounds::MAX_PERCENT;
+        b.node.force_pct = bounds::MAX_PERCENT;
+        b.node.speed = bounds::BALL_SPEED;
+        b.node.pulse_limit = bounds::PULSE_LIMIT as u8;
+        b.node.vortex_radius = bounds::WORLD_SPAN;
+        b.node.vortex_strength = VORTEX_MAX_STRENGTH;
+        b.node.range = bounds::WORLD_SPAN;
+        b.node.burrow_distance = bounds::WORLD_SPAN;
+        b.node.burrow_width = bounds::WIDTH;
+        b.pulse_distance = u32::from(bounds::PULSE_LIMIT) * bounds::PULSE_SPACING;
+        b.vx = -bounds::BALL_SPEED;
+        let read = |body: Body| {
+            round_trip_mutated(&t, &s, |snap| {
+                snap.state.bodies.push(body);
+                snap.state.next_body = 1;
+            })
+        };
+        read(b).unwrap();
+        let invalid: [fn(&mut Body); 13] = [
+            |b| b.node.duration += 1,
+            |b| b.node.size_pct += 1,
+            |b| b.node.power_pct += 1,
+            |b| b.node.force_pct += 1,
+            |b| b.node.speed += 1,
+            |b| b.node.pulse_limit += 1,
+            |b| b.node.vortex_radius += 1,
+            |b| b.node.vortex_strength += 1,
+            |b| b.node.range += 1,
+            |b| b.node.burrow_distance += 1,
+            |b| b.node.burrow_width += 1,
+            |b| b.pulse_distance += 1,
+            |b| b.vx -= 1,
+        ];
+        for edit in invalid {
+            let mut changed = b;
+            edit(&mut changed);
+            assert_eq!(read(changed).unwrap_err(), RestoreError::Malformed);
+        }
+        let live = base_live(&t);
+        let switched = round_trip_mutated(&t, &live, |snap| {
+            snap.state.live.as_mut().unwrap().lab_walk = true
+        });
+        assert_eq!(switched.unwrap_err(), RestoreError::Malformed);
     }
 
     #[test]

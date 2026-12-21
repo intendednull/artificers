@@ -298,7 +298,11 @@ impl GasField {
     /// collapse into tiny 1-cell wisps on Medium (768) or Large (1024) maps.
     #[inline]
     pub fn scale_ref_radius(ref_rad_g: i32, world_w: u16) -> i32 {
-        Self::scaled_radius(ref_rad_g, world_w, 8)
+        Self::scaled_radius(
+            ref_rad_g,
+            world_w,
+            i32::from(crate::enhancement::GAS_RADIUS),
+        )
     }
 
     fn scaled_radius(ref_rad_g: i32, world_w: u16, cap: i32) -> i32 {
@@ -492,7 +496,7 @@ impl GasField {
         let _ = postcard::serialize_with_flavor(&self.effects, super::Xxh3Flavor::new(hasher));
     }
 
-    /// Injects a cloud of `species` centered at `(wx, wy)` with coarse radius `rad_g` (`1..=8`).
+    /// Injects a cloud of `species` centered at `(wx, wy)` with radius `rad_g` on the coarse grid.
     #[allow(clippy::too_many_arguments)]
     fn emit_species(
         &mut self,
@@ -506,7 +510,7 @@ impl GasField {
         (by, infusion): (u8, Infusion),
     ) {
         let (cx, cy) = Self::world_to_gas(wx, wy, world_w, world_h);
-        let r = rad_g.clamp(1, 8);
+        let r = rad_g.clamp(1, i32::from(crate::enhancement::GAS_RADIUS));
         let r2 = r * r;
         let gw = i32::from(GAS_W);
         let gh = i32::from(GAS_H);
@@ -617,7 +621,8 @@ impl GasField {
         // four cells in the practice cavern. Keep fractional outer rings so
         // one purchase changes coverage on both small and large maps.
         let basic = Self::scale_ref_radius(2, w).clamp(1, 4);
-        let width_pct = (basic * i32::from(size_pct)).clamp(100, 1200);
+        let width_pct =
+            (basic * i32::from(size_pct)).clamp(100, i32::from(crate::enhancement::GAS_SIDE) * 100);
         let legacy_width = Self::scale_ref_radius(i32::from(radius) / 2, w).clamp(1, 4);
         let denom = steps.max(1);
         for step in 0..=steps {
@@ -634,7 +639,9 @@ impl GasField {
             let radius_pct = if size_pct <= 100 {
                 (step * legacy_width / denom).min(step / 2) * 100
             } else {
-                (step * width_pct / denom).min(step * 50)
+                // Size widens the cone as well as the final cross-section.
+                // A short nozzle or a wall must not silently erase investment.
+                (step * width_pct / denom).min(step * i32::from(size_pct) / 2)
             };
             let r = (radius_pct + 99) / 100;
             let taper = 100 - 60 * step / denom;
@@ -2135,7 +2142,7 @@ impl Sim {
                 let (vx, vy, m, br, ether, steam, fl, _) = g.sample_world(bx, by, w, h);
                 if ether >= 700 {
                     let lift = (i32::from(ether) * 110 / i32::from(GAS_DENS_MAX)).max(28);
-                    b.vy = clamp_speed(b.vy - lift);
+                    b.vy = b.node.velocity(b.vy - lift);
                 }
                 let (gx, gy) = GasField::world_to_gas(bx, by, w, h);
                 let i = GasField::idx(gx as usize, gy as usize);
@@ -2143,8 +2150,8 @@ impl Sim {
                 if steam >= 650
                     || ((g.neutral[i] == 0 || medium > 0) && (vx.abs() > 110 || vy.abs() > 110))
                 {
-                    b.vx = clamp_speed(b.vx + i32::from(vx) / 4);
-                    b.vy = clamp_speed(b.vy + i32::from(vy) / 4);
+                    b.vx = b.node.velocity(b.vx + i32::from(vx) / 4);
+                    b.vy = b.node.velocity(b.vy + i32::from(vy) / 4);
                 }
             }
         }

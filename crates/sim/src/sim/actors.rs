@@ -588,7 +588,10 @@ impl Sim {
         }
 
         // Horizontal intent.
-        let mut speed = WALK;
+        // Two seconds from the Lab spawn to the Sluice. Scale braking
+        // and steering with speed so the stations are still easy to stop at.
+        let pace = if self.is_lab() { 2 } else { 1 };
+        let mut speed = pace * WALK;
         if panic {
             speed = speed * PANIC_PCT / 100;
         }
@@ -600,10 +603,11 @@ impl Sim {
                 w.vx = dir * speed;
             } else {
                 // Sliding after knockback, or standing still.
-                w.vx -= w.vx.signum() * w.vx.abs().min(GROUND_DECEL);
+                w.vx -= w.vx.signum() * w.vx.abs().min(pace * GROUND_DECEL);
             }
         } else if dir != 0 && (w.vx * dir) < speed {
-            w.vx = (w.vx + dir * AIR_CONTROL).clamp(-speed.max(w.vx.abs()), speed.max(w.vx.abs()));
+            w.vx = (w.vx + dir * pace * AIR_CONTROL)
+                .clamp(-speed.max(w.vx.abs()), speed.max(w.vx.abs()));
         }
 
         // Vertical: hover, gravity.
@@ -794,9 +798,8 @@ impl Sim {
         let imp_pct = i64::from(impulse_pct);
         let reach = i32::from(super::ca::scaled_blast_radius(b, crater_pct)) + BLAST_REACH;
         let reach64 = i64::from(reach);
-        let max_mag = i64::from(MAX_SPEED) * 4;
         let (x, y) = (i32::from(x), i32::from(y));
-        let push = |vx: &mut Fx, vy: &mut Fx, dx: i32, dy: i32| -> Option<i32> {
+        let push = |vx: &mut Fx, vy: &mut Fx, dx: i32, dy: i32, limit: Fx| -> Option<i32> {
             let d2 = i64::from(dx) * i64::from(dx) + i64::from(dy) * i64::from(dy);
             if d2 >= reach64 * reach64 {
                 return None;
@@ -812,19 +815,15 @@ impl Sim {
             let mag = (i64::from(b.impulse).saturating_mul(imp_pct) / 100)
                 .saturating_mul(imp_weight)
                 / (reach64 * 4);
-            let mag = mag.min(max_mag);
+            let limit = i64::from(limit);
             let (ux, uy) = if d == 0 { (0, -1) } else { (dx, dy) };
             let dd = i64::from(d.max(1));
             let dvx = mag * i64::from(ux) / dd;
             // Strong upward launch bias (Juice-2: 60% vs 33%) so blasts loft artificers in
             // dramatic Worms-style arcs across the arena rather than skidding along the floor.
             let dvy = mag * i64::from(uy) / dd - mag * 60 / 100;
-            *vx = clamp_speed(
-                (i64::from(*vx) + dvx).clamp(i64::from(-MAX_SPEED), i64::from(MAX_SPEED)) as i32,
-            );
-            *vy = clamp_speed(
-                (i64::from(*vy) + dvy).clamp(i64::from(-MAX_SPEED), i64::from(MAX_SPEED)) as i32,
-            );
+            *vx = (i64::from(*vx) + dvx).clamp(-limit, limit) as Fx;
+            *vy = (i64::from(*vy) + dvy).clamp(-limit, limit) as Fx;
             Some(fall)
         };
         for i in 0..self.state.artificers.len() {
@@ -833,7 +832,7 @@ impl Sim {
                 continue;
             }
             let c = w.centre();
-            if let Some(fall) = push(&mut w.vx, &mut w.vy, c.x - x, c.y - y) {
+            if let Some(fall) = push(&mut w.vx, &mut w.vy, c.x - x, c.y - y, MAX_SPEED) {
                 let base = i64::from(blast_damage(b.damage, power_pct));
                 let dmg = (base * i64::from(fall) + reach64 - 1) / reach64;
                 status::hurt(
@@ -856,6 +855,7 @@ impl Sim {
                 &mut body.vy,
                 (body.x >> 8) - x,
                 (body.y >> 8) - y,
+                body.node.motion_limit(),
             );
         }
     }

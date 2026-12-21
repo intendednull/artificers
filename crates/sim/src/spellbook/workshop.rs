@@ -283,19 +283,12 @@ pub(super) fn candidates(
                 false
             }
             "duration_up" => {
-                let limit = if emitter == "gas"
+                emitter == "gas"
                     || field
                     || has("short_fuse")
                     || has("timed_fuse")
+                    || matches!(emitter, "brush" | "liquid") && has("when_near")
                     || owned().any(|(_, m)| family(id(t, *m)) == "vapor")
-                {
-                    9
-                } else if matches!(emitter, "brush" | "liquid") && has("when_near") {
-                    8
-                } else {
-                    0
-                };
-                owned().filter(|(j, m)| *j < i && id(t, **m) == key).count() < limit
             }
             "range_up" | "size_up" => grows(),
             "force_up" => {

@@ -21,6 +21,7 @@
 pub mod cell;
 pub mod config;
 mod cooldown;
+pub mod enhancement;
 pub mod event;
 pub mod fixed;
 pub mod init;
@@ -84,7 +85,7 @@ use serde::{Deserialize, Serialize};
 /// Bumped on **any** change to simulation behaviour (tech §2.2 rule 9).
 ///
 /// Peers and replays with a different `sim_id` cannot play together.
-pub const SIM_VERSION: u32 = 31;
+pub const SIM_VERSION: u32 = 33;
 
 /// Pixels a grounded artificer walks per [`SimEvent::Footstep`].
 pub const FOOTSTEP_PX: u16 = 6;

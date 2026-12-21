@@ -140,9 +140,8 @@ fn price_purchases(
                         .filter(|(j, r)| {
                             active[*j] && targets[*j] == targets[i] && id(t, **r) == "range_up"
                         })
-                        .take(5)
                         .count() as u16;
-                    rays = rays.saturating_mul(3 + levels);
+                    rays = rays.saturating_mul(u16::from(crate::enhancement::pulse_count(levels)));
                 }
             }
             ModuleKind::Modifier => {

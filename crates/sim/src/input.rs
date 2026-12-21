@@ -38,7 +38,7 @@ pub struct TickInput {
 /// Maximum waypoints in a [`Stroke`] (`terrain-flux-spec.md` §5.1).
 pub const STROKE_MAX_PTS: usize = 16;
 /// Maximum brush radius for `DeliveryKind::Paint`, in pixels (`terrain-flux-spec.md` §5.3).
-pub const STROKE_MAX_RADIUS: u16 = 16;
+pub const STROKE_MAX_RADIUS: u16 = crate::enhancement::STROKE_RADIUS;
 /// Maximum ink budget for `DeliveryKind::Paint`, in pixels (`terrain-flux-spec.md` §5.3).
 pub const STROKE_MAX_INK: u16 = 600;
 /// Maximum simultaneously live pen strokes in sim state (INV-8, `terrain-flux-spec.md` §5.3, §7).

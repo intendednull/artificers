@@ -53,8 +53,8 @@ use turn::{NONE, TurnState};
 
 /// Chunk edge in cells (tech §2.3). Edge chunks are clipped.
 const CHUNK: u16 = 32;
-const MAX_W: u16 = 1024;
-const MAX_H: u16 = 576;
+pub(crate) const MAX_W: u16 = 1024;
+pub(crate) const MAX_H: u16 = 576;
 const MAX_SEATS: usize = 6;
 
 /// Phase indices for the optional `profile` feature tick breakdown
@@ -88,6 +88,8 @@ pub struct Sim {
     /// Recent Line styles keyed by the matching BodySpawned event. Like
     /// render_dirty this is bounded presentation scratch, outside State.
     line_flashes: VecDeque<(u32, crate::view::LineFlash)>,
+    /// Same isolation rules as the render-dirty rectangles.
+    ball_traces: VecDeque<(u32, crate::view::BallTrace)>,
     /// Tick-local work budget shared by all trigger chains.
     emissions_left: u16,
     /// Optional non-state phase profiler clock (nanoseconds from the harness).
@@ -373,6 +375,16 @@ impl Sim {
         self.put(x, y, fresh);
     }
 
+    /// Home Lab only. This movement rule travels through shared snapshots
+    /// with the rest of the world's live state.
+    pub fn new_lab(tables: Arc<Tables>, init: &MatchInit) -> Result<Sim, InitError> {
+        let mut sim = Self::new_open_sandbox(tables, init)?;
+        if let Some(live) = &mut sim.state.live {
+            live.lab_walk = true;
+        }
+        Ok(sim)
+    }
+
     /// Builds an open multi-seat Sandbox session (`Lab-1`, `hub-spec.md` §5.1–§5.4).
     /// Allows `0..=6` initial seats; more seats may be added and removed dynamically with
     /// [`Sim::add_seat`] and [`Sim::remove_seat`].
@@ -500,6 +512,7 @@ impl Sim {
             flood: Vec::new(),
             stats: TickStats::default(),
             line_flashes: VecDeque::new(),
+            ball_traces: VecDeque::new(),
             emissions_left: 256,
             #[cfg(feature = "profile")]
             prof_clock: None,
@@ -835,6 +848,17 @@ impl Sim {
             .map(|(_, line)| *line)
     }
 
+    /// Newest first. Never part of a snapshot, replay or state hash.
+    pub fn recent_ball_traces(&self) -> impl Iterator<Item = crate::view::BallTrace> + '_ {
+        self.ball_traces.iter().rev().map_while(|(tick, trace)| {
+            let age = self.state.tick.wrapping_sub(*tick).saturating_sub(1);
+            (age < crate::view::BallTrace::TICKS).then_some(crate::view::BallTrace {
+                age: age as u8,
+                ..*trace
+            })
+        })
+    }
+
     /// Renderer-only material bindings, in the same ascending id order as bodies().
     /// Two simultaneous flasks can use the same delivery module with different materials.
     pub fn body_materials(&self) -> impl Iterator<Item = (BodyId, crate::MatId)> + '_ {
@@ -886,7 +910,7 @@ impl Sim {
         max_ticks: u16,
         out: &mut crate::ShotPreview,
     ) -> Result<(), crate::RejectReason> {
-        self.preview::<false>(artificer, slot, aim, power, max_ticks, out)
+        self.preview::<false, false>(artificer, slot, aim, power, max_ticks, out)
     }
 
     /// The same frozen-world lead path as preview_shot, plus every other ray
@@ -901,7 +925,21 @@ impl Sim {
         max_ticks: u16,
         out: &mut crate::ShotPreview,
     ) -> Result<(), crate::RejectReason> {
-        self.preview::<true>(artificer, slot, aim, power, max_ticks, out)
+        self.preview::<true, false>(artificer, slot, aim, power, max_ticks, out)
+    }
+
+    /// Fill large gaps along the actual sweeps, starting at each ray's
+    /// muzzle (including Blink). Bot previews keep per-tick timing.
+    pub fn preview_guide(
+        &self,
+        artificer: ArtificerId,
+        slot: u8,
+        aim: crate::Angle,
+        power: u8,
+        max_ticks: u16,
+        out: &mut crate::ShotPreview,
+    ) -> Result<(), crate::RejectReason> {
+        self.preview::<true, true>(artificer, slot, aim, power, max_ticks, out)
     }
 
     /// The turn machine's state.

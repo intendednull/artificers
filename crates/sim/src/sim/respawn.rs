@@ -159,8 +159,23 @@ impl Sim {
         if let Some((_, bx, by)) = midair_best {
             return (bx, by);
         }
-        // Final guaranteed fallback: top centre of the map (`lives-spec.md` §3).
-        (self.state.w / 2, 16u16.min(self.state.h.saturating_sub(1)))
+        // Last resort on a fully obstructed map. Prefer top centre, then
+        // the nearest column outside a well core on that same row.
+        let (cx, y) = (self.state.w / 2, 16u16.min(self.state.h.saturating_sub(1)));
+        let cy = i32::from(y) - (H - 1) + H / 2;
+        if self.inside_well_core(i32::from(cx), cy) {
+            for step in 1..=cx {
+                for x in [cx - step, cx + step] {
+                    if x >= ARTIFICER_W / 2
+                        && x <= self.state.w.saturating_sub(ARTIFICER_W / 2)
+                        && !self.inside_well_core(i32::from(x), cy)
+                    {
+                        return (x, y);
+                    }
+                }
+            }
+        }
+        (cx, y)
     }
 
     fn respawn_bounds(&self) -> (u16, u16, u16, u16) {
@@ -397,12 +412,25 @@ impl Sim {
         self.row_12_scan(px, r).0
     }
 
+    /// Skip the dense core while retaining space within the pull radius. Even a
+    /// map-wide field leaves viable respawns. One body height is enough
+    /// for the newly placed actor to stand clear of the centre.
+    fn inside_well_core(&self, x: i32, y: i32) -> bool {
+        self.anchored_vortexes().any(|(at, radius, _, _)| {
+            let r = i32::from(radius.min(ARTIFICER_H));
+            (at.x - x).pow(2) + (at.y - y).pow(2) <= r * r
+        })
+    }
+
     /// Rule 3: no hitbox overlap with any standing Artificer, and Euclidean distance `>= gap`
     /// from every standing enemy.
     #[inline]
     fn actors_ok(&self, team: u8, ignore_id: Option<u8>, px: i32, py: i32, gap: i32) -> bool {
         let cx = px + W / 2;
         let cy = py + H / 2;
+        if self.inside_well_core(cx, cy) {
+            return false;
+        }
         let gap2 = i64::from(gap) * i64::from(gap);
         for other in &self.state.artificers {
             if !other.standing() || ignore_id == Some(other.id) {
