@@ -10,6 +10,7 @@
 //   scripts/ui-walk.mjs --shots tests/out/ui             screenshot every new screen/modal/error state
 //   scripts/ui-walk.mjs --feedback [--mobile]          private note, discarded draft and simulated failure + retry (loopback only)
 //   scripts/ui-walk.mjs --hub [--mobile]                walk the local Lab and enter live Practice from a fresh launch
+//   scripts/ui-walk.mjs --live-pick [--mobile]          Live Trial: zoom in, get knocked out, drop in on the far side of a Large map
 //   scripts/ui-walk.mjs --welcome [--mobile]            first visit, saved name, invitation and temporary guest
 //   scripts/ui-walk.mjs --profile [--mobile]               local save, multi-tab merge, real backup and denied storage
 //   scripts/ui-walk.mjs --mobile-input [gameplay]          phone DOM and gestures, or just the two duels, Pass and Trial Lab
@@ -60,7 +61,7 @@ const files = [];
 for (let i = 0; i < argv.length; i++) {
   if (argv[i].startsWith('--')) {
     const k = argv[i].slice(2);
-    const flag = ['hub', 'welcome', 'shared-lab', 'long', 'live', 'mobile', 'suites-only', 'arenas'].includes(k);
+    const flag = ['hub', 'welcome', 'shared-lab', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick'].includes(k);
     const v = !flag && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : '1';
     opt[k] = v;
   } else files.push(argv[i]);
@@ -113,7 +114,8 @@ const testingLinks = !!opt['spell-links'];
 const testingMaps = !!opt['map-slots'];
 const trialCasts = !!opt['trial-casts'];
 if (trialCasts && mobile) throw Error('--trial-casts uses desktop input');
-const localChecks = [opt.arenas, mobileInput, trialCasts, opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
+const livePick = !!opt['live-pick'];
+const localChecks = [opt.arenas, livePick, mobileInput, trialCasts, opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
 const checkWelcome = !!opt.welcome || (!files.length && !relay && !p2p && !localChecks.length && !opt.probe);
 if (testingMaps && mobile) throw Error('Map slots currently require desktop');
 if (localChecks.length) {
@@ -717,6 +719,16 @@ async function runStep(step) {
         return path(pts);
       }
       const p = await canvasPoint(step.id, step.x, step.y);
+      if (step.op === 'tap_at') {
+        // A real one-finger tap (touchStart, touchEnd) at a canvas point, e.g. the Live Trial
+        // respawn pick on a phone.
+        await releaseAllTouches();
+        const pt = { id: nextTouchId++, x: p.x, y: p.y };
+        await touchDispatch('touchStart', [pt]);
+        await synced();
+        await touchDispatch('touchEnd', [pt]);
+        return synced();
+      }
       const useMouse = mobile && step.id === 'canvas.hud.world';
       if (useMouse) {
         await releaseAllTouches();
@@ -1133,6 +1145,34 @@ if (opt.arenas) {
       const {data} = await send('Page.captureScreenshot', {format:'png'});
       await mkdir(shotDir, {recursive:true});
       await writeFile(join(shotDir,'FAIL-arenas.png'),Buffer.from(data,'base64'));
+    }
+  }
+  await finishWalk();
+}
+if (livePick) {
+  try {
+    const {walkLivePick} = await import('./live-pick-walk.mjs');
+    const r = await walkLivePick({
+      ui, send, evaluate, runStep, click, mobile, W, H, shotDir,
+      tap: async (p) => {
+        const pt = { id: nextTouchId++, x: p.x, y: p.y };
+        await touchDispatch('touchStart', [pt]);
+        await synced();
+        await touchDispatch('touchEnd', [pt]);
+        await synced();
+      },
+      log: (m) => console.log('  live-pick: ' + m),
+    });
+    console.log(`pass Live Trial far-side respawn pick on a Large map (${mobile ? 'tap' : 'click'}, dropped at ${JSON.stringify(r.at)} for cell ${JSON.stringify(r.picked)}, tick ${r.tick})`);
+    results.push({suite: 'live-pick', pass: true});
+  } catch (error) {
+    failed++;
+    console.log('FAIL Live Trial far-side respawn pick: ' + error.stack);
+    results.push({suite: 'live-pick', pass: false, failure: error.message});
+    if (shotDir) {
+      const {data} = await send('Page.captureScreenshot', {format: 'png'});
+      await mkdir(shotDir, {recursive: true});
+      await writeFile(join(shotDir, 'FAIL-live-pick.png'), Buffer.from(data, 'base64'));
     }
   }
   await finishWalk();

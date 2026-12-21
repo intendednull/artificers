@@ -1045,7 +1045,19 @@ pub fn pointer_and_keys(
                                 aim_dir,
                                 power: slingshot_power_u8(pf),
                             });
+                        } else if st.in_deadzone && pointer.arena_finger_count() == 0 {
+                            // A still tap that casts nothing: the Live Trial respawn pick
+                            // (`respawn_pick.rs` ignores it outside the pick window).
+                            pointer.arena_tap = Some(pos);
                         }
+                    }
+                    Some(TouchRole::PinchPan { .. })
+                        if pointer.arena_finger_count() == 0
+                            && pos.distance(touch_logical_pos(t.start_position(), &window))
+                                < crate::pointer::SLINGSHOT_DEADZONE_PX =>
+                    {
+                        // A still tap on the open arena: the Live Trial respawn pick.
+                        pointer.arena_tap = Some(pos);
                     }
                     Some(TouchRole::UiWidget) if !long_press_consumed => {
                         if let Some(mut p) = tp {

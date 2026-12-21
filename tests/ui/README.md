@@ -73,7 +73,7 @@ Each step has exactly one of `do`, `wait`, `expect`, or only a `note`. Any step 
 | `{"do": "capture", "input": …}` | Injects a canonical keybind input (`key:KeyV`, `key:ShiftLeft`, `key:Escape`, `mouse:0`–`mouse:4`) while Settings → Controls is capturing. |
 | `{"do": "unbind", "id": …}` | Clears a `btn.controls.bind.<action>.<0\|1>` slot (browser: right-click on the slot). |
 | `{"do": "drag", "from": …, "to": …}` | Card or slot onto a slot (Spellforge rail). |
-| `{"do": "canvas", "id": …, "op": "click_at" \| "paint", "x": …, "y": …}` | Coordinate input in the canvas's own pixel space. |
+| `{"do": "canvas", "id": …, "op": "click_at" \| "tap_at" \| "paint", "x": …, "y": …}` | Coordinate input in the canvas's own pixel space. `tap_at` is a one-finger touch tap in the browser and a click headless. |
 | `{"do": "canvas", "id": …, "op": "drag_path", "path": [[x, y], …]}` | A stroke. |
 | `{"do": "tick", "ms": …}` | Lets simulated time pass (headless: 16 ms frames; browser: real time). |
 | `{"do": "reload"}` | Fresh model over the same storage (UI-9). |

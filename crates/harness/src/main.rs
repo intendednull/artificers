@@ -717,7 +717,7 @@ fn sp_live(args: &[String]) -> ExitCode {
         }
     };
     println!(
-        "live {} seed {} seats {}: {:?} after {} ticks ({} s); {} knockouts, {} respawns, {} explosions, {} s of sudden death",
+        "live {} seed {} seats {}: {:?} after {} ticks ({} s); {} knockouts, {} respawns ({} picked), {} explosions, {} s of sudden death",
         spec.map,
         spec.seed,
         spec.seats.len(),
@@ -726,6 +726,7 @@ fn sp_live(args: &[String]) -> ExitCode {
         r.ticks / sim::TICKS_PER_SECOND,
         r.knockouts,
         r.respawns,
+        r.picked_respawns,
         r.explosions,
         r.sudden_death_ticks / sim::TICKS_PER_SECOND,
     );

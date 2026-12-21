@@ -424,7 +424,9 @@ impl UiModel {
                 return "Catching up...".into();
             }
             return match l.down_ticks {
-                Some(t) => format!("Respawning in {}s", t.div_ceil(60)),
+                // `lives-spec.md` §6: 2 s of knockout, then the pick window.
+                Some(t) if t > sim::RESPAWN_PICK_TICKS => "Knocked out".into(),
+                Some(t) => format!("Choose respawn · {}s", t.div_ceil(60)),
                 None if l.lives == 0 => "Eliminated · Watching".into(),
                 None if !mine => "Watching".into(),
                 None if l.shield_ticks > 0 => "Shielded".into(),

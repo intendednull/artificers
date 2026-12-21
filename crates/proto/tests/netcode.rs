@@ -1814,8 +1814,8 @@ fn handoff_playing_restarts_deadlines_and_finishes_match() {
 /// code, corrupt blobs, truncation, trailing bytes, and arbitrary fuzz bytes without panicking.
 #[test]
 fn handoff_import_refuses_version_mismatch_and_malformed_bytes() {
-    // PROTO_VERSION bumped to 6 for Live-2 + Lab-2; handoff carries it verbatim.
-    assert_eq!(PROTO_VERSION, 6);
+    // PROTO_VERSION 6 for Live-2 + Lab-2, 7 for `Act::Respawn`; handoff carries it verbatim.
+    assert_eq!(PROTO_VERSION, 7);
     assert_eq!(HANDOFF_VERSION, 1);
 
     let mut net = Net::new(19);
@@ -1832,13 +1832,16 @@ fn handoff_import_refuses_version_mismatch_and_malformed_bytes() {
         ImportError::VersionMismatch
     );
 
-    // Wrong PROTO_VERSION -> VersionMismatch.
-    let mut bad_pv = valid.clone();
-    bad_pv[6..8].copy_from_slice(&(PROTO_VERSION + 1).to_le_bytes());
-    assert_eq!(
-        RoomCore::import(RoomConfig::new(room_code(), RoomKind::Relay), &bad_pv, 0).unwrap_err(),
-        ImportError::VersionMismatch
-    );
+    // Wrong PROTO_VERSION, newer or older (a PROTO 6 room from before `Act::Respawn`).
+    for pv in [PROTO_VERSION + 1, PROTO_VERSION - 1] {
+        let mut bad_pv = valid.clone();
+        bad_pv[6..8].copy_from_slice(&pv.to_le_bytes());
+        assert_eq!(
+            RoomCore::import(RoomConfig::new(room_code(), RoomKind::Relay), &bad_pv, 0)
+                .unwrap_err(),
+            ImportError::VersionMismatch
+        );
+    }
 
     // Mismatched sim_id -> VersionMismatch.
     let mut wrong_sim = RoomConfig::new(room_code(), RoomKind::Relay);
@@ -1966,4 +1969,38 @@ fn handoff_preserves_partial_hash_votes_and_canon_desync_check() {
             active: SeatId(1),
         }
     );
+}
+
+#[test]
+fn a_peer_from_before_act_respawn_is_refused_at_hello() {
+    // PROTO 7 appended `Act::Respawn` (Live Trial pick-anywhere respawn). A PROTO 6 peer cannot
+    // decode it, so the room refuses that peer before it joins.
+    assert_eq!(PROTO_VERSION, 7);
+    let mut room = new_room();
+    let mut old = hello("Old", Role::Player, None, None);
+    if let ClientMsg::Hello { proto, .. } = &mut old {
+        *proto = 6;
+    }
+    let outs = room.handle(0, ConnId(1), old, [2; 16]);
+    assert_eq!(
+        outs[0],
+        Out::Send(
+            ConnId(1),
+            ServerMsg::Error {
+                code: ErrorCode::VersionMismatch
+            }
+        )
+    );
+    assert!(outs.contains(&Out::Close(ConnId(1))));
+    assert!(room.lobby().seats.iter().all(|s| s.owner.is_none()));
+
+    // Appended last: earlier actions keep their wire tags, and the pick round-trips.
+    assert_eq!(encode(&sim::Act::EndTurn), [2]);
+    let pick = sim::TickInput {
+        act: Some(sim::Act::Respawn { x: 300, y: 120 }),
+        ..sim::TickInput::default()
+    };
+    let bytes = encode(&pick);
+    assert_eq!(proto::decode::<sim::TickInput>(&bytes).ok(), Some(pick));
+    assert_eq!(encode(&sim::Act::Respawn { x: 1, y: 2 })[0], 5);
 }

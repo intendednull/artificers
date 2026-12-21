@@ -156,6 +156,8 @@ pub struct CameraRig {
     pub view: Vec2,
     /// Current world target size in cells.
     pub target_size: UVec2,
+    /// The local player is choosing a Live Trial respawn: the whole arena is in view.
+    picking: bool,
 }
 
 impl CameraRig {
@@ -184,6 +186,7 @@ impl CameraRig {
             ppc,
             view,
             target_size: UVec2::ZERO,
+            picking: false,
         }
     }
 }
@@ -243,6 +246,7 @@ impl Plugin for CameraPlugin {
                 ppc: 1.0,
                 view: Vec2::ONE,
                 target_size: UVec2::ZERO,
+                picking: false,
             })
             .add_systems(Startup, spawn_cameras)
             .add_systems(
@@ -518,6 +522,15 @@ fn drive_camera(
         rig.last_active = active.map(|w| w.id);
         rig.follow = true;
     }
+    // Live Trial respawn pick (`lives-spec.md` §6): the whole arena fits while the window is
+    // open, so any spot can be picked. Dropping in returns the camera to the Artificer; the
+    // player's own zoom is kept for then.
+    let picking = actors.match_generation > 0
+        && crate::play::with_net(|n| n.local_pick().is_some()).unwrap_or(false);
+    if picking != rig.picking {
+        rig.picking = picking;
+        rig.follow = true;
+    }
     // Re-engage follow automatically on TurnIntro or projectile launch / Chaos (mobile spec §3.4).
     let phase = actors.turn.map(|t| t.phase);
     if phase != rig.last_phase {
@@ -550,8 +563,10 @@ fn drive_camera(
 
     // Pixels per cell: fit the whole arena (plus border) at 1×, then zoom.
     let fit = (view.x / (gw + 2.0)).min(view.y / (gh + 2.0));
-    let mut ppc = fit * rig.zoom;
-    if cfg.int_scale {
+    let mut ppc = fit * if rig.picking { 1.0 } else { rig.zoom };
+    // Whole pixels per cell keep the art crisp, but a Large map on a phone needs less than
+    // one pixel per cell to fit: the pick overview takes the exact fit.
+    if cfg.int_scale && !rig.picking {
         ppc = ppc.round().max(1.0);
     }
     rig.ppc = ppc;
@@ -559,7 +574,9 @@ fn drive_camera(
     if rig.follow {
         let wpos = |p: sim::Px| cell_to_world(Vec2::new(p.x as f32, p.y as f32), actors.size);
         let phase = actors.turn.map(|t| t.phase);
-        let target = if !actors.bodies.is_empty()
+        let target = if rig.picking {
+            Vec2::ZERO
+        } else if !actors.bodies.is_empty()
             && matches!(phase, Some(TurnPhase::Retreat | TurnPhase::Chaos))
         {
             let mut sum: Vec2 = actors.bodies.iter().map(|b| wpos(b.pos)).sum();
@@ -782,6 +799,7 @@ mod tests {
             ppc,
             view,
             target_size: UVec2::ZERO,
+            picking: false,
         }
     }
 

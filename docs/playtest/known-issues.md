@@ -4,7 +4,7 @@ Living document (AGENTS rule 13). QA briefings point playtesters here so known i
 re-reported, and so recently fixed items are re-verified by a *different* seat or archetype than the
 one that found them. (The "firewalled naive first-timer" archetype is deliberately **not** given this
 file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units update it.
-QA5 baseline from 2026-12-12. Refreshed 2026-12-20 (`SIM_VERSION = 31`, `PROTO_VERSION = 6`, 34 workshop cards, 5 starter books incl. `Zephyr`).
+QA5 baseline from 2026-12-12. Refreshed 2026-12-21 (`SIM_VERSION = 33`, `PROTO_VERSION = 7`, 36 workshop cards, 5 starter books incl. `Zephyr`).
 
 ## §1 Recently fixed: re-verify with a rotated seat
 - **Five-rune spells.** The append tile used to push the first emitter off-screen while the arrows took up two more spaces. Check Ball → Warp → On Impact → Gas → Carry on a phone, add a sixth rune, then refund it. The first and last occupied tiles and the drop target should all be visible.

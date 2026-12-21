@@ -2799,6 +2799,7 @@ impl Net {
             "live_hash": self.session.lockstep().and_then(|l| l.live_hash_trail().last()).map(|h| format!("{}:{:016x}", h.tick, h.hash)),
             "live_hashes": self.session.lockstep().map_or(0, |l| l.live_hash_trail().len()),
             "lives": sim.artificers().iter().map(|w| sim.live_life(w.id).map_or(0, |l| l.lives)).collect::<Vec<_>>(),
+            "respawn": self.bridge_respawn(),
         })
     }
 }
@@ -4321,7 +4322,8 @@ fn forward_input(
             Some(Act::CastStroke { slot, stroke }) => {
                 h.stroke = Some((slot, stroke));
             }
-            Some(Act::Sandbox(_)) | None => {}
+            // Sent by `respawn_pick.rs` straight to the match, never through the UI model.
+            Some(Act::Sandbox(_) | Act::Respawn { .. }) | None => {}
         }
     });
     if let Some(slot) = cast_slot {
@@ -5313,6 +5315,93 @@ mod tests {
         );
         assert!(h.len() >= 10, "live hashes: {}", h.len());
         let n = h.len().min(g.len());
+        assert_eq!(h[..n], g[..n], "peers agree on every live hash");
+    }
+
+    /// Pick-anywhere respawn on the real client driver (SIM 32): when a human's Artificer is down
+    /// with its window open, a queued pick travels as `Act::Respawn` through the relay, places
+    /// it there long before the fallback would, and both peers agree on every live hash.
+    #[test]
+    fn live_trial_human_pick_drops_in_over_the_relay() {
+        let (mut room_host, mut host, mut guest) = live_trial_room("LIVEPICK");
+        let mut now = wall_ms();
+        let (mut a, mut b) = (HumanFrame::default(), HumanFrame::default());
+        // (peer: 0 host / 1 guest, artificer, picked feet, frames since the pick)
+        let mut picked: Option<(usize, sim::ArtificerId, (u16, u16), u32)> = None;
+        let mut placed = None;
+        for _ in 0..(150 * 60) {
+            now += 16;
+            room_host.pump(now);
+            host.step(16, &mut a);
+            guest.step(16, &mut b);
+            if picked.is_none() {
+                for (peer, net) in [&mut host, &mut guest].into_iter().enumerate() {
+                    let Some(me) = net.local_pick() else {
+                        continue;
+                    };
+                    let sim = net.sim().unwrap();
+                    let mut spots = Vec::new();
+                    sim.respawn_spots(me, &mut spots);
+                    let fallback = sim.respawn_fallback(me);
+                    let spot = spots
+                        .iter()
+                        .rev()
+                        .find(|s| (s.x, s.y) != fallback)
+                        .copied()
+                        .unwrap_or(spots[0]);
+                    net.queue_respawn(spot.x, spot.y);
+                    picked = Some((peer, me, (spot.x, spot.y), 0));
+                    break;
+                }
+            } else if let Some((peer, me, _, frames)) = picked.as_mut() {
+                *frames += 1;
+                let net = if *peer == 0 { &host } else { &guest };
+                for (_, ev) in &net.records {
+                    for e in ev {
+                        if let SimEvent::Respawned {
+                            artificer,
+                            fallback,
+                            at,
+                        } = *e
+                            && artificer == *me
+                        {
+                            placed = Some((fallback, at, *frames));
+                        }
+                    }
+                }
+            }
+            host.records.clear();
+            guest.records.clear();
+            if placed.is_some() || host.finished() {
+                break;
+            }
+        }
+        let (_, _, feet, _) = picked.expect("a human was knocked out and could pick");
+        let (fallback, at, frames) = placed.expect("the picked Artificer was placed");
+        assert!(!fallback, "placed by the pick, not the fallback");
+        assert!(
+            frames < 2 * 60,
+            "placed within 2 s of the pick, not after the window: {frames} frames"
+        );
+        assert!(
+            (at.x - i32::from(feet.0)).abs() <= 16,
+            "near the pick: {at:?} vs feet {feet:?}"
+        );
+        // Let both peers reach the next live hash, then compare.
+        for _ in 0..(3 * 60) {
+            now += 16;
+            room_host.pump(now);
+            host.step(16, &mut a);
+            guest.step(16, &mut b);
+            host.records.clear();
+            guest.records.clear();
+        }
+        let (h, g) = (
+            host.session.lockstep().unwrap().live_hash_trail().to_vec(),
+            guest.session.lockstep().unwrap().live_hash_trail().to_vec(),
+        );
+        let n = h.len().min(g.len());
+        assert!(n >= 2, "live hashes: {n}");
         assert_eq!(h[..n], g[..n], "peers agree on every live hash");
     }
 

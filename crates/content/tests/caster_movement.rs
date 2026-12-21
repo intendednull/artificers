@@ -656,7 +656,12 @@ fn split_steers_one_ray_and_a_late_fuse_cannot_move_a_new_life() {
     assert!(tips[0].carry_from.is_some());
     assert_eq!(tips.iter().filter(|t| t.carry_from.is_some()).count(), 1);
     assert_eq!(pos(&split), tips[0].at);
+    for pick in [false, true] {
+        check_late_fuse_after_respawn(pick);
+    }
+}
 
+fn check_late_fuse_after_respawn(pick: bool) {
     // A remote trap outlives the caster. A respawned Artificer uses the
     // same seat and ID but has no connection to the old movement link.
     let mut a = args(
@@ -671,19 +676,35 @@ fn split_steers_one_ray_and_a_late_fuse_cannot_move_a_new_life() {
     let mut down = false;
     let mut respawned = false;
     let mut second_line = false;
+    let mut picked = false;
     for tick in 1..710 {
         let mut events = vec![];
         let buttons = if !down { buttons::LEFT } else { 0 };
+        let act = if pick && !picked && world.live_pick_open(ME) {
+            world = resume(&mut world);
+            Some(Act::Respawn {
+                x: 98,
+                y: FEET as u16,
+            })
+        } else {
+            None
+        };
         world.tick_multi(
             &[
                 TickInput {
                     buttons,
+                    act,
                     ..Default::default()
                 },
                 TickInput::default(),
             ],
             &mut events,
         );
+        if act.is_some() {
+            assert_eq!(world.live_life(ME).unwrap().shield, sim::SPAWN_SHIELD_TICKS);
+            assert_eq!(pos(&world).x, 98, "the picked spot must win");
+            picked = true;
+        }
         down |= !world.artificers()[0].alive;
         respawned |= down && world.artificers()[0].alive;
         if tick == 100 {
@@ -697,6 +718,7 @@ fn split_steers_one_ray_and_a_late_fuse_cannot_move_a_new_life() {
             "old payload moved a new life on tick {tick}"
         );
     }
+    assert_eq!(picked, pick);
     assert!(
         down && respawned && second_line,
         "down {down} respawn {respawned} payload {second_line}"

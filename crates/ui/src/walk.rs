@@ -67,7 +67,7 @@ pub struct Step {
     pub from: Option<QaId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<QaId>,
-    /// Canvas op: `click_at`, `paint`, `drag_path`.
+    /// Canvas op: `click_at`, `tap_at` (a one-finger tap in the browser), `paint`, `drag_path`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub op: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -669,7 +669,8 @@ fn run_step(shell: &mut HeadlessShell, step: &Step, cov: &mut Coverage) -> Resul
             let id = need(&step.id, "id")?;
             usable(shell, &id)?;
             let op = match need(&step.op, "op")?.as_str() {
-                "click_at" => CanvasOp::ClickAt {
+                // Headless has no fingers: a tap is a click at the same point.
+                "click_at" | "tap_at" => CanvasOp::ClickAt {
                     x: need(&step.x, "x")?,
                     y: need(&step.y, "y")?,
                 },

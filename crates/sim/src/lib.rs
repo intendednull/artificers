@@ -57,11 +57,11 @@ pub use input::{
     TickInput, buttons,
 };
 pub use sim::{
-    CellViolation, DOWN_TICKS, DirtyRect, GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot,
-    LIVE_CELL_BUDGET, LIVE_TRIAL_LIVES, LiveLife, PlannedStroke, RespawnSpot, SPAWN_SHIELD_TICKS,
-    Sim, brush_spec, emitter_kind, emitter_stats, fixture, fuse_ticks, live_spell_cd_ticks,
-    live_swift_cd_ticks, near_radius, opening_shot, plan_stroke, power_values, spell_blast_radius,
-    spell_shot_counts,
+    CellViolation, DOWN_TICKS, DOWN_TOTAL_TICKS, DirtyRect, GAS_DENS_MAX, GAS_H, GAS_W,
+    GasSnapshot, LIVE_CELL_BUDGET, LIVE_TRIAL_LIVES, LiveLife, PlannedStroke, RESPAWN_PICK_TICKS,
+    RespawnSpot, SPAWN_SHIELD_TICKS, Sim, brush_spec, emitter_kind, emitter_stats, fixture,
+    fuse_ticks, live_spell_cd_ticks, live_swift_cd_ticks, near_radius, opening_shot, plan_stroke,
+    power_values, spell_blast_radius, spell_shot_counts,
 };
 #[cfg(feature = "profile")]
 pub use sim::{PROFILE_PHASES, SpellProfile};

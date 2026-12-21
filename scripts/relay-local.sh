@@ -29,8 +29,13 @@ done
 
 if [[ ${1:-} != --smoke ]]; then
   echo "relay-local: proxy http://127.0.0.1:18080  (m-a :18081, m-b :18082); Ctrl-C to stop"
-  wait
-  exit
+  # Stop with the first process that exits, or on a signal. A bare `wait` once outlived its
+  # relays and spun at full CPU for hours; this loop sleeps and always ends with them.
+  trap 'exit 143' TERM INT HUP
+  while :; do
+    for pid in "${pids[@]}"; do kill -0 "$pid" 2>/dev/null || exit 0; done
+    sleep 1
+  done
 fi
 
 ws_headers=(-H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13'

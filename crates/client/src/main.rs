@@ -39,6 +39,7 @@ mod quad_batch;
 mod relay_e2e;
 mod relay_link;
 mod replay;
+mod respawn_pick;
 mod scene;
 mod seat_storage;
 mod shell;
@@ -81,6 +82,7 @@ fn main() {
         shell::ShellPlugin,
         lifecycle::LifecyclePlugin,
         sprite_fix::SpriteQuadFixPlugin,
+        respawn_pick::RespawnPickPlugin,
     ))
     .run();
 }

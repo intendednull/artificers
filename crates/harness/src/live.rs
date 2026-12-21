@@ -22,6 +22,8 @@ pub struct LiveReport {
     pub seats: Vec<LiveSeat>,
     pub knockouts: u32,
     pub respawns: u32,
+    /// Respawns placed by a seat's `Act::Respawn` pick rather than the fallback.
+    pub picked_respawns: u32,
     pub explosions: u32,
     /// Ticks spent with Sudden Death active.
     pub sudden_death_ticks: u32,
@@ -107,7 +109,10 @@ pub fn run_live(
                         report.seats[s].knockouts_taken += 1;
                     }
                 }
-                SimEvent::Respawned { .. } => report.respawns += 1,
+                SimEvent::Respawned { fallback, .. } => {
+                    report.respawns += 1;
+                    report.picked_respawns += u32::from(!fallback);
+                }
                 SimEvent::Explosion { .. } => report.explosions += 1,
                 _ => {}
             }

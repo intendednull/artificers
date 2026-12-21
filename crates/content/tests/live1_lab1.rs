@@ -887,22 +887,22 @@ fn live1_immediate_death_and_win_check() {
         "immediate ring-out: {out_tick:?}"
     );
     // Lives (`lives-spec.md` §2): the ring-out costs one of four lives, the match goes on, and the
-    // Artificer is placed back on solid ground after the knockout beat.
+    // Artificer is placed back on solid ground by the fallback when its pick window closes unpicked.
     let life = sim.live_life(victim).expect("live trial lives");
     assert_eq!(
         (life.lives, life.down),
-        (sim::LIVE_TRIAL_LIVES - 1, sim::DOWN_TICKS)
+        (sim::LIVE_TRIAL_LIVES - 1, sim::DOWN_TOTAL_TICKS)
     );
     assert_eq!(sim.needs(), Needs::All);
     let mut placed = false;
-    for _ in 0..sim::DOWN_TICKS {
+    for _ in 0..sim::DOWN_TOTAL_TICKS {
         ev.clear();
         sim.tick_multi(&[TickInput::default(), TickInput::default()], &mut ev);
         placed |= ev
             .iter()
             .any(|e| matches!(e, SimEvent::Respawned { artificer, .. } if *artificer == victim));
     }
-    assert!(placed, "placed back after {} ticks", sim::DOWN_TICKS);
+    assert!(placed, "placed back after {} ticks", sim::DOWN_TOTAL_TICKS);
     let w = *sim.artificers().iter().find(|w| w.id == victim).unwrap();
     assert!(
         w.alive && w.hp == w.max_hp && w.pos.x < 200,
@@ -3125,7 +3125,7 @@ fn live1_lab1_inv2_determinism_trail() {
 
     let a = run_all();
     let b = run_all();
-    assert_eq!(SIM_VERSION, 31);
+    assert_eq!(SIM_VERSION, 33);
     assert_eq!(a, b, "INV-1: repeat runs must match");
     let line: Vec<String> = a.iter().map(|(k, h)| format!("{k}={h:016x}")).collect();
     eprintln!("INV2_TRAIL: sim_version={SIM_VERSION} {}", line.join(" "));

@@ -1,11 +1,15 @@
 //! Lives in Live Trial (`lives-spec.md` §2 "Live Trial", `live-and-wego-spec.md` §2.2).
 //!
 //! A knocked-out Artificer with a life left is **down**: off the field, untargetable and still in
-//! play for the win check. After [`DOWN_TICKS`] it is placed by the deterministic fallback (the
-//! open spot farthest from enemies) with a [`SPAWN_SHIELD_TICKS`] shield that any cast ends.
+//! play for the win check. After a [`DOWN_TICKS`] knockout spectacle its seat may pick where to
+//! drop in with `Act::Respawn { x, y }` for [`RESPAWN_PICK_TICKS`]; the sim snaps the pick with
+//! `respawn_snap` (operator ruling, 2026-12-20). When the window closes unpicked, the
+//! deterministic fallback (the open spot farthest from enemies) places it. Either way it gets a
+//! [`SPAWN_SHIELD_TICKS`] shield that any cast ends.
 //! With no life left it is eliminated. Turn-Based, Simultaneous and open Sandbox are untouched:
 //! everything here is gated on `LiveKind::LiveTrial` and lives in [`LiveState`].
 
+use super::MAX_SEATS;
 use super::Sim;
 use super::actors::{Artificer, HOVER_FULL, NO_SEAT};
 use super::live::{LiveKind, MAX_INVULN_TICKS, MAX_LIVE_ACTORS};
@@ -13,8 +17,13 @@ use crate::{ARTIFICER_H, ARTIFICER_W, ArtificerId, STATUS_KINDS, SimEvent};
 
 /// Lives per Artificer in Live Trial until the lobby carries a Lives choice (`lives-spec.md` §0).
 pub const LIVE_TRIAL_LIVES: u8 = 4;
-/// Knockout spectacle before placement (`lives-spec.md` §2: down 120 ticks).
+/// Knockout spectacle before the pick window opens (`lives-spec.md` §2: down 120 ticks).
 pub const DOWN_TICKS: u16 = 120;
+/// How long a down Artificer's seat may pick its spot before the fallback places it
+/// (`lives-spec.md` §2: 480 ticks, 8 s).
+pub const RESPAWN_PICK_TICKS: u16 = 480;
+/// The whole time a knocked-out Artificer stays down when nobody picks.
+pub const DOWN_TOTAL_TICKS: u16 = DOWN_TICKS + RESPAWN_PICK_TICKS;
 /// Spawn shield after placement; casting ends it (`lives-spec.md` §2: `invuln = 120`).
 pub const SPAWN_SHIELD_TICKS: u16 = MAX_INVULN_TICKS;
 
@@ -23,7 +32,8 @@ pub const SPAWN_SHIELD_TICKS: u16 = MAX_INVULN_TICKS;
 pub struct LiveLife {
     /// Lives left, counting the current one; 0 = eliminated.
     pub lives: u8,
-    /// Ticks until a down Artificer is placed again; 0 when standing or eliminated.
+    /// Ticks until a down Artificer is placed by the fallback; 0 when standing or eliminated.
+    /// The pick window is open while `1..=RESPAWN_PICK_TICKS`.
     pub down: u16,
     /// Remaining spawn-shield ticks.
     pub shield: u16,
@@ -74,6 +84,13 @@ impl Sim {
         }
         let (start, _) = super::live::live_sd_params(self.state.w);
         Some(start.saturating_sub(self.state.tick))
+    }
+
+    /// Whether `artificer` is down with its pick window open: its seat's `Act::Respawn` would be
+    /// taken now.
+    pub fn live_pick_open(&self, artificer: ArtificerId) -> bool {
+        self.live_life(artificer)
+            .is_some_and(|l| (1..=RESPAWN_PICK_TICKS).contains(&l.down))
     }
 
     /// Whether `w` is down in Live Trial: knocked out with a life left, waiting for placement.
@@ -177,13 +194,50 @@ impl Sim {
         out.append(&mut tail);
     }
 
-    /// After deaths resolve: counts down and places down Artificers, then takes a life from each
-    /// fresh knockout. A seat that left is never placed again.
-    pub(super) fn step_live_lives(&mut self, out: &mut Vec<SimEvent>) {
+    /// After deaths resolve: places the seats' picks, counts down and places by fallback the
+    /// Artificers whose window closed, then takes a life from each fresh knockout. A seat that
+    /// left is never placed again.
+    ///
+    /// `picks` holds this tick's `Act::Respawn` inputs as `(seat, x, y)`, in the tick's rotating
+    /// seat order. Each is validated and placed in turn, so a pick sees the Artificers placed
+    /// before it. It places that seat's first down Artificer (lowest id) whose pick window is
+    /// open, at the snapped spot; a pick on the window's last tick beats the fallback. A pick
+    /// outside the window, or with no valid spot within snap range, is rejected with
+    /// `BadRespawn` and changes nothing.
+    pub(super) fn step_live_lives(
+        &mut self,
+        picks: &[Option<(u8, u16, u16)>; MAX_SEATS],
+        out: &mut Vec<SimEvent>,
+    ) {
         if !self.is_live_trial() {
             return;
         }
         let removed = self.state.turn.removed;
+        for &(seat, x, y) in picks.iter().flatten() {
+            let target = self.state.live.as_ref().and_then(|live| {
+                self.state.artificers.iter().find(|w| {
+                    w.seat == seat
+                        && !w.alive
+                        && live
+                            .actors
+                            .get(usize::from(w.id))
+                            .is_some_and(|a| (1..=RESPAWN_PICK_TICKS).contains(&a.down))
+                })
+            });
+            let spot = target.and_then(|w| {
+                self.respawn_snap_for(w.team, Some(w.id), x, y)
+                    .map(|feet| (w.id, feet))
+            });
+            match spot {
+                Some((id, feet)) if removed & (1 << (seat & 7)) == 0 => {
+                    self.place_live_respawn(id, Some(feet), out);
+                }
+                _ => out.push(SimEvent::InputRejected {
+                    seat: crate::SeatId(seat),
+                    reason: crate::RejectReason::BadRespawn,
+                }),
+            }
+        }
         let mut place: Vec<u8> = Vec::new();
         if let Some(live) = &mut self.state.live {
             for w in &self.state.artificers {
@@ -202,26 +256,27 @@ impl Sim {
                     // A fresh knockout: `Knockout` / `RingOut` was emitted where it happened.
                     a.lives -= 1;
                     if a.lives > 0 {
-                        a.down = DOWN_TICKS;
+                        a.down = DOWN_TOTAL_TICKS;
                     }
                 }
             }
         }
         for id in place {
-            self.place_live_respawn(id, out);
+            self.place_live_respawn(id, None, out);
         }
     }
 
-    /// Places a down Artificer at the fallback spot with full HP and hover and a spawn shield.
-    /// Cooldowns keep counting through the knockout, so dying never recharges a spell.
-    fn place_live_respawn(&mut self, id: u8, out: &mut Vec<SimEvent>) {
+    /// Places a down Artificer at `picked` (feet, already snapped) or else at the fallback spot,
+    /// with full HP and hover and a spawn shield. Cooldowns keep counting through the knockout,
+    /// so dying never recharges a spell.
+    fn place_live_respawn(&mut self, id: u8, picked: Option<(u16, u16)>, out: &mut Vec<SimEvent>) {
         // Sticky payloads on the old body never ride along to the new spot.
         self.detach_lost_hosts();
         let Some(i) = self.artificer_index(id) else {
             return;
         };
         let team = self.state.artificers[i].team;
-        let feet = self.respawn_fallback_for(team, Some(id));
+        let feet = picked.unwrap_or_else(|| self.respawn_fallback_for(team, Some(id)));
         let px = i32::from(feet.0) - i32::from(ARTIFICER_W) / 2;
         let py = i32::from(feet.1) - (i32::from(ARTIFICER_H) - 1);
         let w = &mut self.state.artificers[i];
@@ -255,11 +310,12 @@ impl Sim {
             a.hover_off_ticks = 0;
             a.hover_rem = 0;
             a.invuln = SPAWN_SHIELD_TICKS;
+            a.down = 0;
         }
         out.push(SimEvent::Respawned {
             artificer: ArtificerId(id),
             at: centre,
-            fallback: true,
+            fallback: picked.is_none(),
         });
     }
 }
@@ -268,11 +324,13 @@ impl Sim {
 mod tests {
     use std::sync::Arc;
 
-    use super::{DOWN_TICKS, LIVE_TRIAL_LIVES, SPAWN_SHIELD_TICKS};
+    use super::{
+        DOWN_TICKS, DOWN_TOTAL_TICKS, LIVE_TRIAL_LIVES, RESPAWN_PICK_TICKS, SPAWN_SHIELD_TICKS,
+    };
     use crate::sim::status;
     use crate::{
-        ArtificerId, DamageCause, DamageKind, MatchInit, MatchMode, Needs, Outcome, Sim, SimEvent,
-        Tables, TeamId, TickInput,
+        Act, ArtificerId, DamageCause, DamageKind, MatchInit, MatchMode, Needs, Outcome,
+        RejectReason, RespawnSpot, SeatId, Sim, SimEvent, Tables, TeamId, TickInput,
     };
 
     fn live_duel() -> Sim {
@@ -307,9 +365,9 @@ mod tests {
                 |e| matches!(e, SimEvent::Knockout { artificer, .. } if artificer.0 == victim)
             ));
             assert_eq!(life(&sim).lives, LIVE_TRIAL_LIVES - lost);
-            assert_eq!(life(&sim).down, DOWN_TICKS);
+            assert_eq!(life(&sim).down, DOWN_TOTAL_TICKS);
             assert_eq!(sim.needs(), Needs::All, "a down Artificer is still in play");
-            for _ in 1..DOWN_TICKS {
+            for _ in 1..DOWN_TOTAL_TICKS {
                 step(&mut sim, &mut out);
                 assert!(!out.iter().any(|e| matches!(e, SimEvent::Respawned { .. })));
             }
@@ -331,6 +389,307 @@ mod tests {
                 outcome: Outcome::Win(TeamId(0))
             }
         )));
+    }
+
+    /// One tick where `seat` sends `act` and every other seat idles.
+    fn step_with(sim: &mut Sim, seat: usize, act: Act, out: &mut Vec<SimEvent>) {
+        out.clear();
+        let mut inputs = [TickInput::default(); 2];
+        inputs[seat].act = Some(act);
+        sim.tick_multi(&inputs, out);
+    }
+
+    fn rejected(out: &[SimEvent], seat: u8) -> bool {
+        out.iter().any(|e| {
+            matches!(e, SimEvent::InputRejected { seat: s, reason: RejectReason::BadRespawn }
+                if *s == SeatId(seat))
+        })
+    }
+
+    fn respawned(out: &[SimEvent], id: u8) -> Option<bool> {
+        out.iter().find_map(|e| match e {
+            SimEvent::Respawned {
+                artificer,
+                fallback,
+                ..
+            } if artificer.0 == id => Some(*fallback),
+            _ => None,
+        })
+    }
+
+    /// Knocks `id` out and steps until its pick window has just opened.
+    fn down_until_pick(sim: &mut Sim, id: u8, out: &mut Vec<SimEvent>) {
+        knock_out(sim, id);
+        step(sim, out);
+        for _ in 0..DOWN_TICKS {
+            assert!(!sim.live_pick_open(ArtificerId(id)));
+            step(sim, out);
+        }
+        assert!(sim.live_pick_open(ArtificerId(id)));
+        assert_eq!(
+            sim.live_life(ArtificerId(id)).unwrap().down,
+            RESPAWN_PICK_TICKS
+        );
+    }
+
+    /// A valid spot for `id` far from where the fallback would put it.
+    fn other_spot(sim: &Sim, id: u8) -> RespawnSpot {
+        let mut spots = Vec::new();
+        sim.respawn_spots(ArtificerId(id), &mut spots);
+        let fb = sim.respawn_fallback(ArtificerId(id));
+        *spots
+            .iter()
+            .rev()
+            .find(|s| (s.x, s.y) != fb)
+            .expect("a second valid spot")
+    }
+
+    fn feet(sim: &Sim, id: u8) -> (u16, u16) {
+        let w = sim.state.artificers[sim.artificer_index(id).unwrap()];
+        let x = (w.x >> 8) + i32::from(crate::ARTIFICER_W) / 2;
+        let y = (w.y >> 8) + i32::from(crate::ARTIFICER_H) - 1;
+        (x as u16, y as u16)
+    }
+
+    #[test]
+    fn a_pick_in_the_window_places_at_the_snapped_spot_with_a_shield() {
+        let mut sim = live_duel();
+        let mut out = Vec::new();
+        let victim = sim.state.artificers[1].id;
+        let seat = sim.state.artificers[1].seat;
+        down_until_pick(&mut sim, victim, &mut out);
+        let spot = other_spot(&sim, victim);
+        let want = sim
+            .respawn_snap(ArtificerId(victim), spot.x, spot.y)
+            .unwrap();
+        step_with(
+            &mut sim,
+            usize::from(seat),
+            Act::Respawn {
+                x: spot.x,
+                y: spot.y,
+            },
+            &mut out,
+        );
+        assert_eq!(respawned(&out, victim), Some(false), "placed by the pick");
+        assert!(!rejected(&out, seat));
+        assert_eq!(feet(&sim, victim), want);
+        assert_ne!(want, sim.respawn_fallback(ArtificerId(victim)));
+        let life = sim.live_life(ArtificerId(victim)).unwrap();
+        assert_eq!((life.down, life.shield), (0, SPAWN_SHIELD_TICKS));
+        assert!(sim.check_actors_for_restore().is_ok());
+        // Nothing else places it later.
+        for _ in 0..DOWN_TOTAL_TICKS {
+            step(&mut sim, &mut out);
+            assert_eq!(respawned(&out, victim), None);
+        }
+    }
+
+    #[test]
+    fn picks_outside_the_window_or_off_any_valid_spot_are_rejected() {
+        let mut sim = live_duel();
+        let mut out = Vec::new();
+        let victim = sim.state.artificers[1].id;
+        let seat = sim.state.artificers[1].seat;
+        let spot = other_spot(&sim, victim);
+        let pick = Act::Respawn {
+            x: spot.x,
+            y: spot.y,
+        };
+
+        // A standing Artificer cannot pick.
+        let before = sim.state_hash();
+        step_with(&mut sim, usize::from(seat), pick, &mut out);
+        assert!(rejected(&out, seat));
+        assert_eq!(respawned(&out, victim), None);
+        assert_ne!(before, sim.state_hash(), "the tick still ran");
+
+        // During the 2 s knockout spectacle a pick is rejected and changes nothing.
+        knock_out(&mut sim, victim);
+        step(&mut sim, &mut out);
+        for _ in 0..DOWN_TICKS {
+            let down = sim.live_life(ArtificerId(victim)).unwrap().down;
+            step_with(&mut sim, usize::from(seat), pick, &mut out);
+            assert!(rejected(&out, seat));
+            assert_eq!(respawned(&out, victim), None);
+            assert_eq!(sim.live_life(ArtificerId(victim)).unwrap().down, down - 1);
+        }
+        assert!(sim.live_pick_open(ArtificerId(victim)));
+
+        // Off the grid's valid band (rule 1): no spot within snap range, so the window goes on.
+        step_with(
+            &mut sim,
+            usize::from(seat),
+            Act::Respawn { x: 0, y: 0 },
+            &mut out,
+        );
+        assert!(rejected(&out, seat));
+        assert_eq!(respawned(&out, victim), None);
+        assert_eq!(
+            sim.live_life(ArtificerId(victim)).unwrap().down,
+            RESPAWN_PICK_TICKS - 1
+        );
+
+        // Unpicked, the fallback places it when the window closes.
+        let mut fell_back = None;
+        for _ in 0..RESPAWN_PICK_TICKS {
+            step(&mut sim, &mut out);
+            if let Some(fb) = respawned(&out, victim) {
+                fell_back = Some(fb);
+                break;
+            }
+        }
+        assert_eq!(fell_back, Some(true));
+    }
+
+    #[test]
+    fn a_pick_on_the_last_window_tick_beats_the_fallback() {
+        let mut sim = live_duel();
+        let mut out = Vec::new();
+        let victim = sim.state.artificers[1].id;
+        let seat = sim.state.artificers[1].seat;
+        down_until_pick(&mut sim, victim, &mut out);
+        for _ in 1..RESPAWN_PICK_TICKS {
+            step(&mut sim, &mut out);
+        }
+        assert_eq!(sim.live_life(ArtificerId(victim)).unwrap().down, 1);
+        let spot = other_spot(&sim, victim);
+        let mut timed_out = sim.clone();
+        step_with(
+            &mut sim,
+            usize::from(seat),
+            Act::Respawn {
+                x: spot.x,
+                y: spot.y,
+            },
+            &mut out,
+        );
+        assert_eq!(respawned(&out, victim), Some(false));
+        step(&mut timed_out, &mut out);
+        assert_eq!(
+            respawned(&out, victim),
+            Some(true),
+            "without the pick the fallback places it"
+        );
+    }
+
+    #[test]
+    fn simultaneous_picks_of_one_spot_are_placed_in_turn_without_overlap() {
+        for delay in [0u32, 60] {
+            let mut sim = live_duel();
+            let mut out = Vec::new();
+            for _ in 0..delay {
+                step(&mut sim, &mut out);
+            }
+            let ids = [sim.state.artificers[0].id, sim.state.artificers[1].id];
+            knock_out(&mut sim, ids[0]);
+            knock_out(&mut sim, ids[1]);
+            step(&mut sim, &mut out);
+            for _ in 0..DOWN_TICKS {
+                step(&mut sim, &mut out);
+            }
+            assert!(ids.iter().all(|&id| sim.live_pick_open(ArtificerId(id))));
+            // Both seats click the same open spot on the same tick.
+            let spot = other_spot(&sim, ids[0]);
+            let pick = Some(Act::Respawn {
+                x: spot.x,
+                y: spot.y,
+            });
+            let inputs = [TickInput {
+                act: pick,
+                ..TickInput::default()
+            }; 2];
+            let mut replay = sim.clone();
+            // The input loop starts at seat `(tick / 60) % 2`.
+            let first = (sim.state.tick / super::super::live::ROTATION_PERIOD_TICKS) % 2;
+            let first_id = sim
+                .state
+                .artificers
+                .iter()
+                .find(|w| u32::from(w.seat) == first)
+                .unwrap()
+                .id;
+            let want = sim.respawn_snap(ArtificerId(first_id), spot.x, spot.y);
+            out.clear();
+            sim.tick_multi(&inputs, &mut out);
+            assert_eq!(
+                respawned(&out, first_id),
+                Some(false),
+                "delay {delay}: first in order"
+            );
+            assert_eq!(Some(feet(&sim, first_id)), want);
+            let first = ids.iter().position(|&i| i == first_id).unwrap();
+            let second_id = ids[1 - first];
+            match respawned(&out, second_id) {
+                Some(false) => {
+                    let (a, b) = (feet(&sim, first_id), feet(&sim, second_id));
+                    assert!(
+                        a.0.abs_diff(b.0) >= crate::ARTIFICER_W
+                            || a.1.abs_diff(b.1) >= crate::ARTIFICER_H,
+                        "delay {delay}: the second pick snapped clear of the first: {a:?} {b:?}"
+                    );
+                }
+                None => assert!(rejected(
+                    &out,
+                    sim.state.artificers[sim.artificer_index(second_id).unwrap()].seat
+                )),
+                Some(true) => panic!("a pick is never a fallback"),
+            }
+            // Deterministic: the same inputs give the same world.
+            let mut out2 = Vec::new();
+            replay.tick_multi(&inputs, &mut out2);
+            assert_eq!((replay.state_hash(), out2), (sim.state_hash(), out));
+        }
+    }
+
+    #[test]
+    fn a_restore_inside_the_pick_window_replays_the_pick_bit_for_bit() {
+        let mut sim = live_duel();
+        let mut out = Vec::new();
+        let victim = sim.state.artificers[1].id;
+        let seat = usize::from(sim.state.artificers[1].seat);
+        down_until_pick(&mut sim, victim, &mut out);
+        for _ in 0..90 {
+            step(&mut sim, &mut out);
+        }
+        let mut copy = Sim::restore(sim.tables.clone(), &sim.snapshot()).expect("restores");
+        assert_eq!(copy.state_hash(), sim.state_hash());
+        let spot = other_spot(&sim, victim);
+        let pick = Act::Respawn {
+            x: spot.x,
+            y: spot.y,
+        };
+        let mut out2 = Vec::new();
+        step_with(&mut sim, seat, pick, &mut out);
+        step_with(&mut copy, seat, pick, &mut out2);
+        assert_eq!(respawned(&out, victim), Some(false));
+        assert_eq!((out, copy.state_hash()), (out2, sim.state_hash()));
+    }
+
+    #[test]
+    fn turn_based_rejects_a_pick() {
+        let tables = Arc::new(Tables::minimal());
+        let mut sim = Sim::new(tables.clone(), &MatchInit::duel(7, &tables)).unwrap();
+        let mut out = Vec::new();
+        for _ in 0..400 {
+            if let Needs::Input(seat) = sim.needs() {
+                out.clear();
+                sim.tick(
+                    TickInput {
+                        act: Some(Act::Respawn { x: 100, y: 100 }),
+                        ..TickInput::default()
+                    },
+                    &mut out,
+                );
+                if rejected(&out, seat.0) {
+                    return;
+                }
+            } else {
+                out.clear();
+                sim.tick(TickInput::default(), &mut out);
+            }
+        }
+        panic!("the turn-based pick was never rejected");
     }
 
     #[test]
