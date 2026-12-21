@@ -157,7 +157,79 @@ fn stations(
             });
         }
         if let Some(layer) = live {
-            target.insert((QaTag(id.clone()), layer, Hit::Node(id)));
+            target.insert((QaTag(id.clone()), layer, Hit::Node(id.clone())));
+            if ctx.hub.active
+                && ctx.hub.lab_loaded
+                && ctx.hub.nearest == Some(station.id)
+                && snap.open_modals.is_empty()
+            {
+                let t = ctx.theme;
+                let station_node = &snap.nodes[&id];
+                let prompt = station_node.value.as_deref().unwrap_or("Click");
+                let height = if compact { 29. } else { 35. };
+                let width = (if compact { 143_f32 } else { 174. }
+                    + if prompt == "E" { 0. } else { 19. })
+                .min(usable.x);
+                let left = (x - width * 0.5).clamp(0., (usable.x - width).max(0.));
+                stage
+                    .spawn((
+                        StationPrompt(station.id),
+                        layer,
+                        Hit::Node(id),
+                        Node {
+                            position_type: PositionType::Absolute,
+                            top: Val::Px((foot - tall - height - 9.).max(0.)),
+                            left: Val::Px(left),
+                            width: Val::Px(width),
+                            height: Val::Px(height),
+                            align_items: AlignItems::Center,
+                            justify_content: JustifyContent::Center,
+                            column_gap: Val::Px(7.),
+                            border: UiRect::all(Val::Px(1.)),
+                            ..default()
+                        },
+                        t.metal.plate(Finish::Panel),
+                        BackgroundColor(t.void),
+                        BorderColor::all(t.brass_bright),
+                    ))
+                    .with_children(|row| {
+                        row.spawn((
+                            Node {
+                                min_width: Val::Px(20.),
+                                align_items: AlignItems::Center,
+                                justify_content: JustifyContent::Center,
+                                padding: UiRect::axes(Val::Px(5.), Val::Px(1.)),
+                                ..default()
+                            },
+                            BackgroundColor(t.cyan),
+                        ))
+                        .with_children(|key| {
+                            key.spawn((
+                                Text::new(prompt),
+                                t.body_font_px(if compact { 12. } else { 14. }),
+                                TextColor(t.void),
+                            ));
+                        });
+                        row.spawn((
+                            Text::new(station_node.label.clone()),
+                            TextLayout::no_wrap(),
+                            t.body_font_px(if compact { 13. } else { 16. }),
+                            TextColor(t.parchment),
+                        ));
+                        row.spawn((
+                            Node {
+                                position_type: PositionType::Absolute,
+                                left: Val::Px(x - left - 4.),
+                                bottom: Val::Px(-5.),
+                                width: Val::Px(7.),
+                                height: Val::Px(7.),
+                                ..default()
+                            },
+                            UiTransform::from_rotation(Rot2::degrees(45.)),
+                            BackgroundColor(t.brass_bright),
+                        ));
+                    });
+            }
         }
     }
 }

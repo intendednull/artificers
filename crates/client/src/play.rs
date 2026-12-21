@@ -421,6 +421,17 @@ pub fn set_rendered_wands(wands: Vec<RenderedWand>) {
     RENDERED_WANDS.with(|r| *r.borrow_mut() = wands);
 }
 
+/// Use the actual sprite decision for the Lab walk, including shared rooms.
+pub(crate) fn rendered_facing_left(player: ArtificerId) -> Option<bool> {
+    RENDERED_WANDS.with(|wands| {
+        wands
+            .borrow()
+            .iter()
+            .find(|w| w.id == player)
+            .map(|w| w.facing_left)
+    })
+}
+
 /// Called by the P2P host's 50 ms `setInterval` timer so a hidden host tab keeps pumping both
 /// `P2pHost` and its own `Session` even when `requestAnimationFrame` is paused (handoff i2b).
 #[cfg(target_arch = "wasm32")]

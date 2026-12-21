@@ -15,7 +15,7 @@
 //   scripts/ui-walk.mjs --mobile-input [gameplay]          phone DOM and gestures, or just the two duels, Pass and Trial Lab
 //   scripts/ui-walk.mjs --trial-casts                     desktop Trial Lab gestures, bindings, editing and bot isolation
 //   scripts/ui-walk.mjs --runes [focused] [--mobile]       emitter, tuning and shape workflow, plus the full palette unless focused
-//   scripts/ui-walk.mjs --runes PART [--mobile]            just rail, cascade, elements, split, timing, cooldown, lessons or library
+//   scripts/ui-walk.mjs --runes PART [--mobile]            just gestures, rail, cascade, elements, split, timing, cooldown, lessons or library
 //   scripts/ui-walk.mjs --replay [--mobile] [--replay-dir DIR]              local recording, browser file save, reload, seek and historical playback guard
 //   scripts/ui-walk.mjs --mobile [--size WxH] [--safe-area t,r,b,l]   mobile CompactTouch suites (844x390 & 800x360)
 //   scripts/ui-walk.mjs --arenas [--mobile]               lobby gallery, custom level and four local matches
@@ -77,7 +77,7 @@ const STEP_TIMEOUT = Number(opt['step-timeout'] ?? 20) * 1000;
 const FRAME_MS = 16;
 const WAIT_TIMEOUT_MS = 5000;
 const runePart = ['1', 'focused'].includes(opt.runes ?? '1') ? null : opt.runes;
-if (runePart && !['rail','cascade','elements','split','timing','cooldown','lessons','library'].includes(runePart))
+if (runePart && !['gestures','rail','cascade','elements','split','timing','cooldown','lessons','library'].includes(runePart))
   throw Error('Unknown --runes section ' + runePart);
 const ACTIONABLE = new Set(['Button', 'Toggle', 'Tab', 'TextInput', 'Select', 'Slider', 'Slot', 'Card', 'Swatch', 'Tool', 'Canvas', 'Hold']);
 const MIN_TOUCH_TARGET = 44;
@@ -1481,7 +1481,7 @@ if (!relay && files.some(f => ['suite_d_world_canvas.json','suite_y_touch_canvas
 }
 
 // UI-2 in the shipped catalog. A card entering the viewport is not an
-// activation. Place it, check the selected slot, then remove it with one tap.
+// activation. Double-tap to place, check the selected slot, then double-tap to refund.
 // This also catches mismatches between the rendered grid and scroll hitboxes.
 const recipeSlots = snap => Object.entries(snap.nodes)
   .filter(([key, n]) => key.startsWith('slot.craft.rune.') && n.enabled && n.label !== '(empty)');
@@ -1511,10 +1511,19 @@ async function workshopShot(name) {
   await writeFile(join(shotDir, `spellcraft-${name}-${W}x${H}.png`), Buffer.from(data,'base64'));
 }
 
+async function editRune(id) {
+  const before = recipeState(await ui('snapshot'));
+  const point = center((await node(id)).bounds);
+  await click(point);
+  if (recipeState(await ui('snapshot')) !== before)
+    throw Error('Single pointer action edited ' + id);
+  await click(center((await node(id)).bounds));
+}
+
 async function walkEmitters(part) {
   await openWorkshop();
   const hit = id => runStep({do:'click',id});
-  const add = name => hit('card.craft.rune.' + name);
+  const add = name => editRune('card.craft.rune.' + name);
   const tab = name => hit('filter.craft.category.' + name);
   const picker = 'select.craft.mat_param';
   const pick = option => runStep({do:'select',id:picker,option});
@@ -1530,7 +1539,7 @@ async function walkEmitters(part) {
   };
   const expectPicker = async (title, keys) => {
     if ((await ui('view')).open_select !== picker || (await node(picker)).label !== title)
-      throw Error(title + ' did not open on the first tap');
+      throw Error(title + ' did not open when the rune was added');
     const options = await ui('options', picker);
     if (options.map(o => o.label).join() !== keys.join() || options.some(({enabled, rect:r}) =>
         !enabled || !r || r.x < reportedSafeArea.left-1 || r.y < reportedSafeArea.top-1 ||
@@ -1551,6 +1560,48 @@ async function walkEmitters(part) {
         (!scrollable && cards.some(id => !nodes[id].bounds))) throw Error('Wrong rune palette or clipped card ' + cards.join());
     return nodes;
   };
+
+  if (!part || part === 'gestures') {
+    const card = 'card.craft.rune.ball', rail = 'slot.craft.rune.0';
+    const empty = recipeState(await ui('snapshot'));
+    await hit(card);
+    await runStep({do:'tick',ms:451});
+    await hit(card);
+    if (recipeState(await ui('snapshot')) !== empty) throw Error('Slow taps placed a Ball');
+    await runStep({do:'tick',ms:450});
+    await hit(card);
+    if ((await node(rail)).label !== 'Ball' || !(await node(rail)).selected)
+      throw Error('A pair at the 450 ms deadline should add exactly one Ball');
+    await hit(rail);
+    await runStep({do:'tick',ms:451});
+    if ((await node(rail)).label !== 'Ball') throw Error('An already selected tile vanished in one tap');
+    await editRune(rail);
+    if (recipeState(await ui('snapshot')) !== empty) throw Error('Rail refund did not restore the empty recipe');
+    await runStep({do:'drag',from:card,to:rail});
+    if ((await node(rail)).label !== 'Ball') throw Error('One drag did not add a Ball');
+    await editRune(rail);
+    if (recipeState(await ui('snapshot')) !== empty) throw Error('Drag primed another removal');
+    if (!mobile) {
+      const focus = async id => {
+        const visited = new Set();
+        while ((await ui('view')).focus !== id) {
+          await press('Tab');
+          const focused = (await ui('view')).focus;
+          if (!focused || visited.has(focused)) throw Error('Keyboard cannot reach ' + id);
+          visited.add(focused);
+        }
+      };
+      await focus(card);
+      await press('Enter');
+      if ((await node(rail)).label !== 'Ball') throw Error('Enter failed to add a focused card');
+      await focus(rail);
+      await press('Space');
+      if (!(await node(rail)).selected || (await node(rail)).label !== 'Ball')
+        throw Error('Space should select, never delete a rune');
+      await press('Delete');
+      if (recipeState(await ui('snapshot')) !== empty) throw Error('Delete did not refund the focused tile');
+    }
+  }
 
   if (!part || part === 'rail') {
     const palette = await expectCards(Object.values(library).flat(), true);
@@ -1682,7 +1733,7 @@ async function walkEmitters(part) {
       if (!summary(chosen).includes(effect) || price(chosen)!==price(base)+2 ||
           chosen['slot.craft.rune.1']?.value !== material) throw Error('Gas flavor or price mismatch for '+material+' · '+summary(chosen));
     }
-    await hit('slot.craft.rune.1');
+    await editRune('slot.craft.rune.1');
     if (price(await check())!==price(base)) throw Error('Element refund');
     await add('bounce');
     const idle = await check();
@@ -1744,7 +1795,7 @@ async function walkEmitters(part) {
     const four = await check();
     if (price(four) !== price(five)-2 || left(four) !== left(five)+2 || !four[up]?.enabled ||
         four['slot.craft.rune.1']?.value !== 'Ring · 4 rays') throw Error('Split refund lost a level, point or shape');
-    await hit('slot.craft.rune.1');
+    await editRune('slot.craft.rune.1');
     const single = await check();
     if (price(single) !== price(two)-2 || slots(single).length !== 3 || summary(single).includes('Ring'))
       throw Error('Removing the Split stack did not restore the original cast');
@@ -1941,7 +1992,7 @@ async function walkEmitters(part) {
 
 async function walkRuneLibrary() {
   await openWorkshop();
-  await runStep({do:'click', id:'card.craft.rune.ball'});
+  await editRune('card.craft.rune.ball');
   const before = await ui('snapshot');
   const ids = Object.keys(before.nodes).filter(id => id.startsWith('card.craft.rune.'));
   const pending = new Set(ids);
@@ -1986,7 +2037,7 @@ async function walkRuneLibrary() {
       if (!visible(snap, id)) continue;
       const card = snap.nodes[id];
       if (!card.enabled) throw new Error(id + ' unexpectedly disabled in the starter recipe');
-      await click(center(card.bounds));
+      await editRune(id);
       if ((await ui('view')).open_select === 'select.craft.mat_param') {
         const id='select.craft.mat_param';
         await runStep({do:'select', id, option:(await node(id)).value});
@@ -2006,7 +2057,7 @@ async function walkRuneLibrary() {
       if (card.tooltip?.chips.includes('Binds material') && (!binding?.bounds || binding.value !== chosen.value)) {
         throw new Error(id + ' did not expose its bound material');
       }
-      await click(center(chosen.bounds));
+      await editRune(slots.find(([, n]) => n.selected)[0]);
       snap = await ui('snapshot');
       if (recipeState(snap) !== original) throw new Error(id + ' removal changed the starter recipe');
       pending.delete(id);
@@ -2289,7 +2340,9 @@ if (trialCasts || (!mobile && files.some((f) => basename(f) === 'suite_f_real_ma
       await mouseClick(center((await node('btn.craft.clear_spell')).bounds));
       await waitLive(s => s.nodes['btn.craft.clear_spell']?.label === 'Undo clear'
         && s.nodes['slot.craft.rune.0']?.label === '(empty)', 'empty rail after Clear spell', 8000);
-      await mouseClick(center((await node('card.craft.rune.' + edit.rune)).bounds));
+      const runePoint = center((await node('card.craft.rune.' + edit.rune)).bounds);
+      await mouseClick(runePoint);
+      await mouseClick(runePoint);
       const { nodes } = await waitLive(s => s.nodes['slot.craft.rune.0']?.label === edit.label,
         'placed ' + edit.rune, 8000);
       if (nodes[tab].label !== 'Spell ' + (edit.slot + 1) || gold(nodes[tab])

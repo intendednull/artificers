@@ -1476,14 +1476,14 @@ fn sync_artificers(
         }
     }
 
-    let live_human_turn = if let Some(lab) = lab {
-        lab.active() && !lab.frozen()
-    } else if actors.match_generation > 0 {
-        crate::play::with_net(|n| n.human_turn()).unwrap_or(false)
-    } else {
-        true
-    };
-    let local_human_turn = is_local_human_turn(&actors, live_human_turn);
+    // The Lab has no aim input. Movement turns the body on the first
+    // directional step, even if the mouse in Practice last pointed away.
+    let local_human_turn = lab.is_none()
+        && is_local_human_turn(
+            &actors,
+            actors.match_generation == 0
+                || crate::play::with_net(|n| n.human_turn()).unwrap_or(false),
+        );
     let mut rendered_wands: Vec<crate::play::RenderedWand> = Vec::new();
 
     for (entity, ws, mut anim, mut tf, mut sprite, mut vis, kids) in &mut artificers {

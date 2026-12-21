@@ -4,6 +4,7 @@
 //! can predict it from `bounds`.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
@@ -163,6 +164,77 @@ pub struct Press {
     scrolling: bool,
     /// True when `StrokeStart` was already emitted on press for a live-paint editor canvas.
     live_stroke: bool,
+    /// Taken at press time so a cancelled press, drag or long press breaks a pair.
+    first_tap: Option<Duration>,
+    dragged: bool,
+}
+
+const RUNE_PAIR: Duration = Duration::from_millis(450);
+
+/// A selection can outlive the pointer gesture by minutes. Never use it
+/// alone to authorize removal, or share a pair across mouse and touch.
+#[derive(Default)]
+struct RuneTaps(Option<(QaId, bool, Duration)>);
+
+impl RuneTaps {
+    fn begin(&mut self, hit: Option<&Hit>, touch: bool) -> Option<Duration> {
+        let (id, was_touch, when) = self.0.take()?;
+        (was_touch == touch && matches!(hit, Some(Hit::Node(target)) if *target == id))
+            .then_some(when)
+    }
+
+    fn completed(
+        &mut self,
+        id: &QaId,
+        touch: bool,
+        now: Duration,
+        first: Option<Duration>,
+    ) -> bool {
+        if first
+            .and_then(|t| now.checked_sub(t))
+            .is_some_and(|age| age <= RUNE_PAIR)
+        {
+            self.0 = None;
+            true
+        } else {
+            self.0 = Some((id.clone(), touch, now));
+            false
+        }
+    }
+
+    fn dispatch(
+        &mut self,
+        c: &mut core::Core,
+        action: UiAction,
+        press: &Press,
+        now: Duration,
+        touch: Option<&mut super::tooltip::TooltipState>,
+    ) {
+        if let UiAction::Click(id) = &action {
+            let card = id.as_str().starts_with("card.craft.rune.");
+            if card || id.as_str().starts_with("slot.craft.rune.") {
+                let snap = c.shell.snapshot_arc();
+                let Some(n) = snap.nodes.get(id).filter(|n| n.enabled) else {
+                    return;
+                };
+                if press.dragged {
+                    return;
+                }
+                if n.label != "(empty)"
+                    && !self.completed(id, touch.is_some(), now, press.first_tap)
+                {
+                    if let (Some(tooltip), Some(tip)) = (touch, n.tooltip.clone()) {
+                        tooltip.inspect_rune(id.clone(), press.rect, tip);
+                    }
+                    if card || n.selected {
+                        c.act(UiAction::Hover(id.clone()));
+                        return;
+                    }
+                }
+            }
+        }
+        c.act(action);
+    }
 }
 
 /// Editor canvases whose brush/shape strokes paint continuously during pointer drag instead of
@@ -524,6 +596,7 @@ impl ModifierState {
 #[derive(Default)]
 pub struct InputLocals {
     press: Press,
+    rune_taps: RuneTaps,
     mouse_hold: Option<QaId>,
     touch_presses: BTreeMap<u64, Press>,
     hovered: Option<QaId>,
@@ -570,6 +643,7 @@ pub fn pointer_and_keys(
     } = world_ctx;
     let InputLocals {
         press,
+        rune_taps,
         mouse_hold,
         touch_presses,
         hovered,
@@ -619,10 +693,16 @@ pub fn pointer_and_keys(
             c.shell.model.set_feedback_active(false);
         }
         let snap = c.shell.snapshot_arc();
+        let tap_time = if c.manual_clock {
+            Duration::from_millis(c.manual_elapsed_ms)
+        } else {
+            time.as_deref().map_or(Duration::ZERO, Time::elapsed)
+        };
         if editor_guard.observe(&snap.active_screen, now_secs) {
             // Drop any in-flight press that started before entering the new screen so it can
             // never bleed onto an editor canvas (QA-Edge-Recovery P2-1).
             *press = Press::default();
+            rune_taps.0 = None;
             touch_presses.clear();
         }
         let modal = !snap.open_modals.is_empty();
@@ -685,6 +765,7 @@ pub fn pointer_and_keys(
                 let pos = touch_logical_pos(t.position(), &window);
                 let hit_under_layered = hits.at_with_layer(pos).map(|(r, l, h)| (*r, l, h.clone()));
                 let hit_under = hit_under_layered.as_ref().map(|(r, _, h)| (*r, h.clone()));
+                let first_tap = rune_taps.begin(hit_under.as_ref().map(|(_, h)| h), true);
                 if let Some((_, Hit::Node(id))) = &hit_under
                     && snap
                         .nodes
@@ -781,6 +862,8 @@ pub fn pointer_and_keys(
                     .and_then(|s| s.any_at(pos, min_layer))
                     .is_some_and(|s| s.key == "dropdown");
                 let mut tp = Press {
+                    first_tap,
+                    dragged: false,
                     hit: hit_under.as_ref().map(|u| u.1.clone()),
                     rect: hit_under.as_ref().map_or(Rect::default(), |u| u.0),
                     start: pos,
@@ -874,6 +957,7 @@ pub fn pointer_and_keys(
                     }
                     TouchRole::UiWidget => {
                         if let Some(tp) = touch_presses.get_mut(&tid) {
+                            tp.dragged |= pos.distance(tp.start) > 8.0;
                             if let Some(sid) = tp.slider.clone() {
                                 if let Some(opt) = slider_option_at_x(&hits, &sid, pos.x)
                                     && tp.last_slider_opt.as_deref() != Some(opt.as_str())
@@ -972,7 +1056,10 @@ pub fn pointer_and_keys(
                                         option: opt,
                                     });
                                 }
-                            } else if !p.scrolling {
+                            } else if !p.scrolling
+                                || (matches!(&p.hit, Some(Hit::Node(id)) if id.as_str().starts_with("card.craft.rune."))
+                                    && matches!(hits.at(pos), Some((_, Hit::Node(id))) if id.as_str().starts_with("slot.craft.rune.")))
+                            {
                                 if p.live_stroke
                                     && let Some(Hit::Node(ref id)) = p.hit
                                 {
@@ -1009,6 +1096,7 @@ pub fn pointer_and_keys(
                                     continue;
                                 }
                                 let moved = pos.distance(p.start) > 8.0;
+                                p.dragged |= moved;
                                 if matches!(
                                     (&p.hit, &release),
                                     (Some(Hit::Node(a)), Some(Hit::Node(b)))
@@ -1023,7 +1111,7 @@ pub fn pointer_and_keys(
                                         &action,
                                         UiAction::Click(id) if id.as_str() == "btn.lobby.copy_link"
                                     );
-                                    c.act(action);
+                                    rune_taps.dispatch(c, action, &p, tap_time, Some(&mut tooltip));
                                     if is_copy {
                                         maybe_share_room_link(c);
                                     }
@@ -1162,6 +1250,8 @@ pub fn pointer_and_keys(
                 *map_wheel = 0.;
             }
             for ev in wheel.read() {
+                rune_taps.0 = None;
+                press.first_tap = None;
                 if rail || c.arena_grid.is_some() {
                     *map_wheel += match ev.unit {
                         MouseScrollUnit::Line => ev.y - ev.x,
@@ -1238,6 +1328,8 @@ pub fn pointer_and_keys(
                         _ => None,
                     };
                     *press = Press {
+                        first_tap: rune_taps.begin(under.as_ref().map(|(_, h)| h), false),
+                        dragged: false,
                         hit: under.as_ref().map(|u| u.1.clone()),
                         rect: under.as_ref().map_or(Rect::default(), |u| u.0),
                         start: p,
@@ -1335,6 +1427,7 @@ pub fn pointer_and_keys(
             if pointer.mouse.left_pressed
                 && let Some(p) = cursor
             {
+                press.dragged |= p.distance(press.start) > 4.0;
                 if let Some(sid) = press.slider.clone() {
                     if let Some(opt) = slider_option_at_x(&hits, &sid, p.x)
                         && press.last_slider_opt.as_deref() != Some(opt.as_str())
@@ -1406,6 +1499,7 @@ pub fn pointer_and_keys(
                 } else {
                     let release = under.as_ref().map(|u| u.1.clone());
                     let moved = cursor.is_some_and(|p| p.distance(press.start) > 4.0);
+                    press.dragged |= moved;
                     if matches!(
                         (&pressed, &release),
                         (Some(Hit::Node(a)), Some(Hit::Node(b)))
@@ -1418,7 +1512,7 @@ pub fn pointer_and_keys(
                             &action,
                             UiAction::Click(id) if id.as_str() == "btn.lobby.copy_link"
                         );
-                        c.act(action);
+                        rune_taps.dispatch(c, action, press, tap_time, None);
                         if is_copy {
                             maybe_share_room_link(c);
                         }
@@ -1450,6 +1544,11 @@ pub fn pointer_and_keys(
             }
             if c.shell.model.feedback_active() || ev.state != ButtonState::Pressed {
                 continue;
+            }
+            rune_taps.0 = None;
+            press.first_tap = None;
+            for touch in touch_presses.values_mut() {
+                touch.first_tap = None;
             }
             // One physical press authorizes at most one transition. A held
             // Enter can span the name prompt, the Simulator and a room form.
@@ -1666,6 +1765,21 @@ pub fn pointer_and_keys(
                     }
                 }
                 match ev.key_code {
+                    KeyCode::Delete | KeyCode::Backspace
+                        if !ev.repeat && c.open_select.is_none() =>
+                    {
+                        if let Some(fid) = &c.focus
+                            && fid.as_str().starts_with("slot.craft.rune.")
+                            && cur_snap
+                                .nodes
+                                .get(fid)
+                                .is_some_and(|n| n.enabled && n.selected)
+                        {
+                            c.act(UiAction::Click(fid.clone()));
+                            c.synced = false;
+                            continue;
+                        }
+                    }
                     KeyCode::Tab => {
                         if c.open_select.take().is_some() {
                             c.scroll_offsets.remove("dropdown");
@@ -1768,6 +1882,13 @@ pub fn pointer_and_keys(
                             && node.enabled
                         {
                             match node.role {
+                                Role::Slot
+                                    if node.selected
+                                        && fid.as_str().starts_with("slot.craft.rune.") =>
+                                {
+                                    // Enter/Space select. Delete removes the focused selection.
+                                }
+                                Role::Card if ev.repeat => {}
                                 Role::Select => {
                                     c.scroll_offsets.remove("dropdown");
                                     c.open_select = Some(fid);
@@ -1980,6 +2101,58 @@ fn release_action(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pair_deadline_is_inclusive_consumed_once_and_never_shared_with_another_pointer() {
+        let card = ui::ids::CARD_CRAFT_RUNE.named("ball").unwrap();
+        let hit = Hit::Node(card.clone());
+        let mut taps = RuneTaps::default();
+        let mut tap = |ms, touch| {
+            let first = taps.begin(Some(&hit), touch);
+            taps.completed(&card, touch, Duration::from_millis(ms), first)
+        };
+        assert!(!tap(0, false));
+        assert!(tap(450, false));
+        assert!(!tap(451, false));
+        assert!(!tap(902, false));
+        assert!(!tap(915, true));
+        assert!(tap(916, true));
+        assert!(!tap(920, true));
+        assert!(taps.begin(None, true).is_none());
+        assert!(taps.begin(Some(&hit), true).is_none());
+    }
+
+    #[test]
+    fn rune_selection_survives_late_clicks_and_drags_but_a_pair_refunds_once() {
+        let mut c = core::Core::with_mode(crate::play::Mode::Stub);
+        c.act(UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
+        let id = ui::ids::CARD_CRAFT_RUNE.named("bouncy").unwrap();
+        let slot = ui::ids::SLOT_CRAFT_RUNE.at(0).unwrap();
+        let mut taps = RuneTaps::default();
+        let mut tap = |id: &QaId, ms: u64, dragged| {
+            let press = Press {
+                first_tap: taps.begin(Some(&Hit::Node(id.clone())), false),
+                dragged,
+                ..Default::default()
+            };
+            taps.dispatch(
+                &mut c,
+                UiAction::Click(id.clone()),
+                &press,
+                Duration::from_millis(ms),
+                None,
+            );
+            c.shell.snapshot_arc().nodes[&slot].label.clone()
+        };
+        assert_eq!(tap(&id, 0, false), "Spark Bolt");
+        assert_eq!(tap(&id, 100, false), "Bouncy");
+        assert_eq!(tap(&slot, 150, false), "Bouncy");
+        assert_eq!(tap(&slot, 601, false), "Bouncy");
+        assert_eq!(tap(&slot, 650, true), "Bouncy");
+        assert_eq!(tap(&slot, 700, false), "Bouncy");
+        assert_eq!(tap(&slot, 710, false), "Spark Bolt");
+        assert_eq!(tap(&slot, 720, false), "Spark Bolt");
+    }
 
     #[test]
     fn key_names_match_dom_codes() {

@@ -42,6 +42,11 @@ pub struct ScrollClip(pub &'static str);
 #[derive(Component, Clone, Debug)]
 pub struct QaTag(pub QaId);
 
+/// The nearby station prompt has its own visible bounds but activates
+/// the same station as the artwork beneath it.
+#[derive(Component)]
+pub(super) struct StationPrompt(pub &'static str);
+
 /// What a pointer press on this entity means.
 #[derive(Component, Clone, Debug, PartialEq, Eq)]
 pub enum Hit {
@@ -2309,7 +2314,7 @@ fn spawn_forge_left_compact(
                 spawn_forge_compact_slot(row, ctx, id, n, live);
             }
             if count < 3 {
-                craft::rail_hint(row, t, count);
+                craft::rail_hint(row, t, count, true);
             }
             craft::page_button(row, ctx, items, live, true);
         });
@@ -4282,7 +4287,7 @@ fn spawn_forge_rail_desktop(
                 widget_styled(row, ctx, id, n, live, false);
             }
             if slots.len() < 4 {
-                craft::rail_hint(row, t, slots.len());
+                craft::rail_hint(row, t, slots.len(), false);
             }
             craft::page_button(row, ctx, items, live, true);
         });

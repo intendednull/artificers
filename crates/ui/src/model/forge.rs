@@ -1387,7 +1387,7 @@ impl UiModel {
                         tip.summary.push_str(&format!(" {reason}"));
                     }
                     tip.summary.push_str(
-                        " Use + or - to adjust one level. Tap again to remove the whole stack.",
+                        " Use + or − for one level. Double-click or double-tap to remove the stack.",
                     );
                 }
                 if let Some(raw) = target.map(usize::from).filter(|&i| i != s)

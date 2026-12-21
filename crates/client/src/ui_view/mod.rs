@@ -1081,6 +1081,12 @@ type ChangedLayoutQuery<'w, 's> = Query<
 fn measure(
     window: Single<&Window, With<PrimaryWindow>>,
     tags: MeasureTagsQuery,
+    station_prompts: Query<(
+        &view::StationPrompt,
+        &ComputedNode,
+        &UiGlobalTransform,
+        &InheritedVisibility,
+    )>,
     hits: Query<(&Hit, &ComputedNode, &UiGlobalTransform, Option<&Layer>)>,
     thumbs: Query<
         (
@@ -1191,6 +1197,10 @@ fn measure(
         // Hit list & tooltip targets in paint order (UiStack), so later entries are on top.
         let mut list = Vec::new();
         let mut tip_list = Vec::new();
+        c.station_prompt = station_prompts
+            .iter()
+            .find(|(_, node, _, vis)| vis.get() && node.size.x > 0.)
+            .map(|(station, node, xf, _)| (station.0, to_qa_rect(logical(rect_of(node, xf)))));
         c.arena_controls.clear();
         c.arena_thumbs.clear();
         for (index, node, xf) in &thumbs {

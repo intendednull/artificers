@@ -126,6 +126,7 @@ impl Default for RuntimeVisuals {
 
 pub struct Core {
     pub hub: crate::hub::Status,
+    pub station_prompt: Option<(&'static str, Rect)>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) party_invite: Option<proto::PartyCode>,
     #[cfg(target_arch = "wasm32")]
@@ -138,6 +139,9 @@ pub struct Core {
     pub coverage: Coverage,
     /// Walkers drive time with `advance` instead of the frame clock (deterministic suites).
     pub manual_clock: bool,
+    /// The walker's elapsed time includes explicit advances while the
+    /// simulated match is paused in Spellcraft.
+    pub manual_elapsed_ms: u64,
     /// Frames the view has completed (layout measured).
     pub frame: u64,
     /// Node rects in viewport (CSS) px, from the last layout.
@@ -213,6 +217,7 @@ impl Core {
         coverage.observe(&shell.snapshot_arc());
         Core {
             hub: Default::default(),
+            station_prompt: None,
             #[cfg(target_arch = "wasm32")]
             party_invite: None,
             #[cfg(target_arch = "wasm32")]
@@ -223,6 +228,7 @@ impl Core {
             mode,
             coverage,
             manual_clock: false,
+            manual_elapsed_ms: 0,
             frame: 0,
             bounds: BTreeMap::new(),
             options: BTreeMap::new(),
@@ -571,6 +577,9 @@ impl Core {
 
     /// Time passes.
     pub fn tick(&mut self, dt_ms: u32) {
+        if self.manual_clock {
+            self.manual_elapsed_ms = self.manual_elapsed_ms.saturating_add(u64::from(dt_ms));
+        }
         #[cfg(target_arch = "wasm32")]
         {
             if self.shell.model.feedback_active() && !crate::feedback::active() {
@@ -793,6 +802,7 @@ impl Core {
             .map(|(act, slot)| json!({ "action": act.id(), "slot": slot }));
         json!({
             "hub": self.hub.report(),
+            "station_prompt": self.station_prompt,
             "frame": self.frame,
             "synced": self.synced,
             "settled": self.shell.settled(),

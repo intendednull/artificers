@@ -220,6 +220,17 @@ export async function runHubWalk({
   assert.equal(boot.hub.casts, 0);
   const [spawnX, spawnY] = boot.hub.player_pos;
   const first = await home();
+  async function checkPrompt(name) {
+    const v = await until(view, v => ready(v) && v.station_prompt?.[0] === name, 'label above ' + name);
+    const prompt = v.station_prompt[1];
+    const station = (await ui('snapshot')).nodes['station.hub.' + name];
+    assert.equal(station.value, mobile ? 'Tap' : 'E');
+    assert(prompt.w > 80 && prompt.h > 20 && prompt.y + prompt.h <= station.bounds.y + 1,
+      'Nearby station label must be visible above the object ' + JSON.stringify(prompt));
+    assert(prompt.x >= safeArea.left - 1 && prompt.x + prompt.w <= W - safeArea.right + 1 &&
+      prompt.y >= safeArea.top - 1, 'Station label outside safe area');
+  }
+  await checkPrompt('simulator');
   assert(first.nodes[PROFILE].value.includes('Artificer-'), 'Expected a fresh guest');
   network.check();
 
@@ -227,6 +238,7 @@ export async function runHubWalk({
   // Each panel replaces its parent, so dismissing it goes straight home.
   await press('Enter');
   await screen(HOME, SIMULATOR);
+  assert(!(await view()).station_prompt, 'Station label leaked through an open panel');
   await press('Escape');
   await home();
   await press('Escape');
@@ -265,23 +277,35 @@ export async function runHubWalk({
     const x = safeArea.left + (W - safeArea.left - safeArea.right) * 0.16;
     const y = safeArea.top + (H - safeArea.top - safeArea.bottom) * 0.4;
     await drag({ x, y }, { x: x - 40, y }, async () => {
-      await until(view, v => ready(v) && v.hub.moved_from_spawn && v.hub.player_pos[0] < spawnX - 8,
+      const left = await until(view, v => ready(v) && v.hub.moved_from_spawn && v.hub.player_pos[0] < spawnX - 8,
         'left joystick movement');
+      assert.equal(left.hub.facing_left, true, 'Joystick movement left the Artificer facing right');
     });
     assert(!(await view()).joystick, 'Joystick stayed held after touchEnd');
   } else {
     // Number keys must be harmless. W still hovers without opening World Canvas.
     await press('Digit7');
     await press('Digit1');
-    await hold('KeyW', h => h.player_pos[1] < spawnY - 2, 'upward motion on W');
+    await keyEvent('keyDown', 'KeyA');
+    try {
+      await keyEvent('keyDown', 'KeyW');
+      const jumping = await until(view, v => ready(v) && v.hub.player_pos[0] < spawnX &&
+        v.hub.player_pos[1] < spawnY - 2, 'leftward take-off');
+      assert.equal(jumping.hub.facing_left, true, 'Sprite waited until the apex to face left');
+    } finally {
+      await keyEvent('keyUp', 'KeyW');
+      await keyEvent('keyUp', 'KeyA');
+    }
     await until(view, v => ready(v) && v.hub.player_pos[1] >= spawnY - 1, 'landing');
     const atAnvil = await hold('KeyA', h => h.nearest_station === 'crafting', 'walking to the Anvil');
     assert(atAnvil.moved_from_spawn && atAnvil.player_pos[0] < spawnX - 8, 'A did not move left');
     assert.equal(atAnvil.nearest_station, 'crafting');
+    await checkPrompt('crafting');
     await press('KeyE');
     await closeStation(STATIONS.find(([id]) => id === 'crafting'));
     const x = (await view()).hub.player_pos[0];
-    await hold('KeyD', h => h.player_pos[0] > x + 12, 'walking right on D');
+    const right = await hold('KeyD', h => h.player_pos[0] > x + 12, 'walking right on D');
+    assert.equal(right.facing_left, false, 'Sprite did not turn back to the right');
   }
 
   const moved = await view();

@@ -39,13 +39,20 @@ impl UiModel {
     }
 
     pub(super) fn lab_stations(&self, v: &mut View) {
+        let hint = if self.layout() == crate::LayoutMode::CompactTouch {
+            "Tap"
+        } else if self.keybinds().is_movement_key("KeyE") {
+            "Click"
+        } else {
+            "E"
+        };
         for (id, name) in [
             (STATION_HUB_CUSTOMIZE, "Arcane Mirror"),
             (STATION_HUB_CRAFTING, "Runic Anvil"),
             (STATION_HUB_SIMULATOR, "Runic Simulator"),
             (STATION_HUB_WORLDS, "World Table"),
         ] {
-            v.put(id, UiNode::new(Role::Button, name));
+            v.put(id, UiNode::new(Role::Button, name).val(hint));
         }
     }
 

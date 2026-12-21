@@ -131,6 +131,7 @@ pub struct Status {
     pub lab_loaded: bool,
     pub nearest: Option<&'static str>,
     pub feet: Option<(i32, i32)>,
+    pub player: Option<sim::ArtificerId>,
     pub moved: bool,
     pub dummy: bool,
     pub sluice_drawn: bool,
@@ -152,6 +153,7 @@ impl Status {
             "shared":shared::report(),
             "active":self.active,"lab_loaded":self.lab_loaded,
             "nearest_station":self.nearest,"player_pos":self.feet,
+            "facing_left": self.player.and_then(crate::play::rendered_facing_left),
             "moved_from_spawn":self.moved,"dummy_alive":self.dummy,"sluice_drawn":self.sluice_drawn,
             "resets":self.resets,"casts":self.casts,
         })
@@ -483,6 +485,7 @@ fn present(
             Some(SeatId(0))
         };
         let player = me.and_then(|seat| actors.artificers.iter().find(|w| w.seat == Some(seat)));
+        lab.state.player = player.map(|w| w.id);
         lab.state.feet = player.map(|w| (w.pos.x, w.pos.y + 6));
         lab.state.nearest = player.and_then(|w| nearest(w.pos.x, w.pos.y)).map(|s| s.id);
         lab.state.dummy = actors

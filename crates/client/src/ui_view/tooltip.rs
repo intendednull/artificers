@@ -102,6 +102,17 @@ pub struct TooltipState {
 }
 
 impl TooltipState {
+    /// A quick first tap on a rune has the same inspect affordance as a
+    /// long press. The strip is transparent to input and clears on tap two.
+    pub(super) fn inspect_rune(&mut self, id: QaId, rect: Rect, tooltip: Tooltip) {
+        self.mobile_active = Some(MobileInspect {
+            id,
+            tooltip,
+            rect,
+            remaining_ms: MOBILE_DISMISS_MS,
+        });
+    }
+
     fn quiet_pointer(&mut self, instrument: bool, cursor: Option<Vec2>, click: bool) -> bool {
         if instrument && (!self.instrument_screen || click) {
             self.quiet_at = cursor;
@@ -680,7 +691,7 @@ mod tests {
     }
 
     #[test]
-    fn mobile_long_press_suppresses_release_click_while_short_tap_still_clicks() {
+    fn mobile_long_press_does_not_prime_a_pair_and_only_two_quick_taps_add_a_rune() {
         use std::time::Duration;
 
         use bevy::input::InputSystems;
@@ -690,7 +701,7 @@ mod tests {
         use super::super::view::Hit;
 
         // Reset shared UI core to CompactTouch on Spellcraft, where `card.craft.rune.bouncy` is
-        // enabled, carries a tooltip, and inserts before Spark Bolt on tap.
+        // enabled, carries a tooltip, and inserts before Spark Bolt on a double tap.
         let target_id = ui::ids::CARD_CRAFT_RUNE.named("bouncy").unwrap();
         let next_slot_id = ui::ids::SLOT_CRAFT_RUNE.at(1).unwrap();
         core::with(|c| {
@@ -827,7 +838,8 @@ mod tests {
             );
         });
 
-        // 2) Normal short tap (< 350 ms) dismisses strip and STILL emits UiAction::Click.
+        // A normal short tap inspects without activating. Holding first
+        // cannot contribute the first half of a pair.
         app.world_mut().write_message(TouchInput {
             phase: TouchPhase::Started,
             position: tap_pos,
@@ -858,11 +870,33 @@ mod tests {
         app.update();
 
         core::with(|c| {
+            assert_eq!(c.shell.snapshot_arc().nodes[&next_slot_id].label, "(empty)");
+        });
+        assert!(
+            app.world()
+                .resource::<TooltipState>()
+                .mobile_active
+                .is_some()
+        );
+        for phase in [TouchPhase::Started, TouchPhase::Ended] {
+            app.world_mut().write_message(TouchInput {
+                phase,
+                position: tap_pos,
+                window: win_entity,
+                force: None,
+                id: 3,
+            });
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_millis(50));
+            app.update();
+        }
+        core::with(|c| {
             let snap = c.shell.snapshot_arc();
             assert_eq!(
                 snap.nodes.get(&next_slot_id).map(|n| n.label.as_str()),
                 Some("Spark Bolt"),
-                "short tap (< 350 ms) must still fire UiAction::Click"
+                "only a pair of short taps should add a rune"
             );
             assert_eq!(
                 snap.nodes[&ui::ids::SLOT_CRAFT_RUNE.at(0).unwrap()].label,

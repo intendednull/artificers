@@ -376,11 +376,12 @@ pub(super) fn tab_heading(parent: &mut ChildSpawnerCommands, t: &Theme, text: &s
         });
 }
 
-pub(super) fn rail_hint(row: &mut ChildSpawnerCommands, t: &Theme, count: usize) {
-    let text = if count == 1 {
-        "Start with an emitter"
-    } else {
-        "Tap to add. Drag to reorder."
+pub(super) fn rail_hint(row: &mut ChildSpawnerCommands, t: &Theme, count: usize, compact: bool) {
+    let text = match (compact, count) {
+        (true, 1) => "Drag or double-tap an emitter",
+        (false, 1) => "Drag or double-click an emitter",
+        (true, _) => "Double-tap to add or remove",
+        (false, _) => "Double-click to add or remove",
     };
     row.spawn((
         Text::new(text),
@@ -668,17 +669,24 @@ pub(super) fn rune_menu(
                         }
                         let text = match menu.refund.cmp(&0) {
                             std::cmp::Ordering::Greater => format!(
-                                "Tap the selected rune again to remove it and refund {}.",
+                                "{} the rune on the rail to refund {}.",
+                                if compact {
+                                    "Double-tap"
+                                } else {
+                                    "Double-click"
+                                },
                                 ui::fmt_pts(menu.refund as u16)
                             ),
                             std::cmp::Ordering::Less => format!(
                                 "Removing this rune would reactivate others for {}.",
                                 ui::fmt_pts((-menu.refund) as u16)
                             ),
-                            std::cmp::Ordering::Equal => {
-                                "Tap the selected rune again to remove it. No point change."
-                                    .to_owned()
+                            std::cmp::Ordering::Equal => if compact {
+                                "Double-tap the rune on the rail to remove it for free."
+                            } else {
+                                "Double-click the rune on the rail to remove it for free."
                             }
+                            .to_owned(),
                         };
                         grid.spawn((
                             Node {

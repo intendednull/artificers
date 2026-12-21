@@ -2905,6 +2905,10 @@ mod tests {
             .rebind(KeyAction::Hover, 0, "key:KeyE".into())
             .unwrap();
         assert!(m.keybinds().is_movement_key("KeyE"));
+        let anvil = ids::STATION_HUB_CRAFTING.id();
+        assert_eq!(m.view().nodes[&anvil].value.as_deref(), Some("Click"));
+        m.set_layout(crate::LayoutMode::CompactTouch);
+        assert_eq!(m.view().nodes[&anvil].value.as_deref(), Some("Tap"));
         assert_eq!(
             m.key_target("KeyB"),
             Some(ids::STATION_HUB_WORLDS.id()),
