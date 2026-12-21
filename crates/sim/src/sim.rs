@@ -38,6 +38,7 @@ pub mod fixture;
 mod gas;
 mod live;
 mod lives;
+mod predict;
 mod respawn;
 mod restore;
 mod spell;
@@ -67,6 +68,7 @@ pub use lives::{
     DOWN_TICKS, DOWN_TOTAL_TICKS, LIVE_TRIAL_LIVES, LiveLife, RESPAWN_PICK_TICKS,
     SPAWN_SHIELD_TICKS,
 };
+pub use predict::{MAX_PREDICT_TICKS, PredictedWalk};
 pub use respawn::RespawnSpot;
 pub(crate) use spell::enhancement_grows;
 pub use spell::{
