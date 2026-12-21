@@ -31,6 +31,8 @@ silently picking one.
 
 From 2026-12-21 the operator is running this project on **Claude Opus 5.6 only**, for implementation,
 design and reviews. Where another project doc suggests Fable, Neon, Astra or DeepSeek, use Opus 5.6.
+The operator can name another model for one job, as with GPT-6.3 Astra for the Workshop's look and feel. League entrants
+also use the model the operator names.
 
 - **Project lead:** `67258b75-035b-4817-936d-609c149ad75c` (Claude Opus 5.6, from 2026-12-21). Also holds
   the PM, technical design and creative lead duties named in this file until they are delegated:

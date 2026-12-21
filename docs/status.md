@@ -9,22 +9,21 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**v0.35.0 (SIM 35, protocol 8).** The last tide of a Live Trial rises over the whole arena, so an
-idle room always ends. Each relay seat has its own allowance of input messages.
+**v0.35.0 (SIM 35, protocol 8) is live**, deployed and tagged at `943e7f62` on 2026-12-21. The last tide of a Live
+Trial stays lethal over the whole arena, so an idle room always ends. Each relay seat has its own allowance of input messages.
 
-**Next, in order:**
+**In progress, for the next release:**
 
-1. Refresh the player's held controls every 50 ms, so one lost message no longer stops a walk
-   (client only; built and unit tested, rendered walk and full CI due).
-2. SIM 36: five bugs from the spell library QA pass. Liquid aimed at nearby ground makes nothing; a
-   payload released inside terrain its own spell made is lost; the Fuse Garden starter never lights
-   its powder; Force on plain Liquid charges for no effect; Line with Trail promises the chosen
-   element but lays Fire.
-3. The rendered half of that QA pass.
-4. League rounds with the current library. Round 1 is played. The league scripts are being fixed
-   first, because most losses were falls on the pilot's own turn, so it says little about spell strength.
-5. Workshop redesign. Desktop and mobile prototypes are with the operator.
-6. The gas shortcut on its own with full parity checks, then relay metrics after a privacy review.
+1. Client: the player's held controls refresh every 50 ms, so one lost message no longer stops a walk. The arena no
+   longer goes black for a frame when the zoom changes (`fix/held-input-loss`).
+2. SIM 36: the five bugs from the [spell library QA](playtest/known-issues.md), a lava price that matches its damage,
+   a longer-sighted "may hit you" warning and fair labels for arena damage (`feat/sim-36`).
+3. The rendered half of the spell library QA (`qa/spell-library`).
+
+**After that:** league round 2 with the same ten entrants, now on guided scripts ([records](../playtests/league/README.md)).
+Then the gas shortcut on its own with full parity checks, and relay metrics after a privacy review.
+
+**With the operator:** three Workshop design studies. The lead recommends the third, `design/workshop-look`.
 
 ## Spellcraft, SIM 34 and protocol 8 (2026-12-21)
 
