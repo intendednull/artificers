@@ -187,6 +187,7 @@ pub struct BodyAdornments {
     pub lightning: bool,
     pub homing: bool,
     pub vortex: bool,
+    pub vortex_radius: u16,
     pub volcano: bool,
     pub build: bool,
     pub cryo: bool,

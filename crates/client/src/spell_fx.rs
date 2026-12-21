@@ -119,28 +119,23 @@ pub fn draw_tip(b: BodyAdornments, tables: &Tables, reduced: bool, rect: &mut Re
             dot(rect, centre + p * (r + 4.), 1, shine);
         }
     }
+    let mut edge = |x, y, w, h, [r, g, b]: [u8; 3]| rect(x, y, w, h, [r, g, b, 220]);
+    use crate::phenomena::boundary::Edge;
+    Edge::well(b.repulsion).ring(b.at, b.vortex_radius, reduced, &mut edge);
+    if b.mine && b.planted {
+        let sensor = if b.sensor_armed {
+            Edge::Sensor
+        } else {
+            Edge::Arming
+        };
+        sensor.ring(b.at, b.range, reduced, &mut edge);
+    }
     if b.mine {
         for sign in [-1., 1.] {
             for sign_y in [-1., 1.] {
                 let corner = centre + Vec2::new(sign, sign_y) * r;
                 dot(rect, corner, 2, INK);
                 dot(rect, corner, 1, MAGMA);
-            }
-        }
-        if b.planted {
-            // Draw only short marks at the actual sensing radius.
-            for i in 0..24 {
-                let p = Vec2::from_angle(std::f32::consts::TAU * i as f32 / 24.);
-                dot(
-                    rect,
-                    centre + p * f32::from(b.range),
-                    1,
-                    if b.sensor_armed {
-                        [255, 119, 75, 228]
-                    } else {
-                        [237, 203, 137, 145]
-                    },
-                );
             }
         }
     }

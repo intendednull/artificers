@@ -108,10 +108,26 @@ fn a_tripwire_uses_the_painted_bend_and_can_fire_only_once() {
     );
     let wire: Vec<_> = s.pending_wire(marker.id).collect();
     assert!(wire.len() <= 64);
+    let mut all = Vec::new();
+    assert_eq!(
+        s.trigger_footprint(marker.id, |p| all.push(p)),
+        Some(22 + 5)
+    );
+    assert!(
+        all.len() > wire.len(),
+        "the outer boundary needs the unsampled stroke"
+    );
+    assert!(all.iter().any(|p| p.x == 75 && p.y == 26));
     assert_eq!(wire.first(), Some(&Px { x: 56, y: 65 }));
     assert_eq!(wire.last(), Some(&Px { x: 123, y: 72 }));
     let mut copy = restored(&mut s);
     assert_eq!(wire, copy.pending_wire(marker.id).collect::<Vec<_>>());
+    let mut restored_path = Vec::new();
+    assert_eq!(
+        copy.trigger_footprint(marker.id, |p| restored_path.push(p)),
+        Some(27)
+    );
+    assert_eq!(all, restored_path);
     let hit = tick(&mut s, Some(dummy(75, 34)));
     assert_eq!(hit, tick(&mut copy, Some(dummy(75, 34))));
     assert_eq!(hit.len(), 1);
@@ -132,6 +148,10 @@ fn cloud_follows_its_own_remaining_vapor_and_fires_on_fade() {
     let marker = only(&s);
     assert_eq!(marker.source, TriggerSource::Cloud);
     assert!(marker.on_expire);
+    assert_eq!(
+        s.trigger_footprint(marker.id, |_| panic!("expiry has no sensor")),
+        None
+    );
     let mut copy = restored(&mut s);
     let mut activated = false;
     for _ in 0..900 {
@@ -156,6 +176,10 @@ fn a_persistent_cloud_fires_at_the_touched_wisp_instead_of_the_nozzle() {
     tick(&mut s, Some(cast()));
     assert!(wait(&mut s, 42).is_empty());
     assert_eq!(only(&s).source, TriggerSource::Cloud);
+    let mut wisps = Vec::new();
+    let marker = only(&s);
+    assert_eq!(s.trigger_footprint(marker.id, |p| wisps.push(p)), Some(22));
+    assert!(wisps.len() > 1 && wisps.contains(&marker.at));
     assert!(tick(&mut s, Some(dummy(260, 74))).is_empty());
     let shot = tick(&mut s, Some(dummy(104, 74)));
     assert_eq!(shot.len(), 1);
@@ -189,6 +213,13 @@ fn the_trigger_follows_falling_water_not_the_jet_or_an_existing_lake() {
     let marker = only(&s);
     assert_eq!((marker.source, marker.total), (TriggerSource::Pool, 900));
     assert!(marker.at.y > 160, "did not follow flow {marker:?}");
+    let mut pool = Vec::new();
+    assert_eq!(s.trigger_footprint(marker.id, |p| pool.push(p)), Some(22));
+    assert!(pool.len() > 1 && pool.contains(&marker.at));
+    assert!(
+        pool.iter().all(|p| p.x < 210 && p.y > 160),
+        "independent water must not extend the sensor"
+    );
     assert!(tick(&mut s, Some(dummy(280, 190))).is_empty());
     assert!(tick(&mut s, Some(dummy(130, 74))).is_empty());
     let mut resumed = restored(&mut s);

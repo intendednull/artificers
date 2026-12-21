@@ -1,6 +1,8 @@
 //! Persistent spell markers shared by the cavern and arena. Each pip is a
 //! remaining turn. In real time the same strip drains smoothly over five seconds.
 
+pub(crate) mod boundary;
+use boundary::Edge;
 use sim::view::{PendingTrigger, Phenomenon, TriggerSource};
 use sim::{Px, Sim};
 
@@ -12,11 +14,22 @@ pub(crate) struct Signal {
     trigger: PendingTrigger,
     wire: [Px; WIRE_LIMIT],
     len: usize,
+    outline: Option<Vec<Px>>,
 }
 
 pub(crate) fn pending(sim: &Sim) -> impl Iterator<Item = Signal> + '_ {
-    sim.pending_triggers()
-        .map(|trigger| Signal::new(trigger, sim.pending_wire(trigger.id)))
+    sim.pending_triggers().map(|trigger| {
+        let mut signal = Signal::new(trigger, sim.pending_wire(trigger.id));
+        if !trigger.on_expire && trigger.source != TriggerSource::Field {
+            let mut points = Vec::new();
+            let radius = sim.trigger_footprint(trigger.id, |p| points.push(p));
+            // A dispersed cloud has no live detection area even if its
+            // last peak is still visible for this simulation tick.
+            signal.outline =
+                Some(radius.map_or_else(Vec::new, |r| boundary::outline(points, r, sim.size())));
+        }
+        signal
+    })
 }
 
 impl Signal {
@@ -29,7 +42,12 @@ impl Signal {
                 len += 1;
             }
         }
-        Self { trigger, wire, len }
+        Self {
+            trigger,
+            wire,
+            len,
+            outline: None,
+        }
     }
 
     pub(crate) fn draw(
@@ -88,28 +106,19 @@ impl Signal {
             }
             return;
         }
-        let radius = f32::from(t.radius);
+        if let Some(edge) = &self.outline {
+            for p in edge {
+                mark(p.x, p.y, 1, 1, ember);
+            }
+        } else {
+            Edge::Sensor.ring(t.at, t.radius, reduced_flash, &mut mark);
+        }
         if self.len > 1 {
-            // A stitched path with studs at both ends. Paired dots either
-            // side show reach along the path, never a circle at its midpoint.
+            // The stitched centreline and two end studs remain visible
+            // independently of the full sensor outline.
             let wire = &self.wire[..self.len];
             let mut prev = None;
-            for (i, &p) in wire.iter().enumerate() {
-                if i.is_multiple_of(8) {
-                    let a = wire[i.saturating_sub(2)];
-                    let b = wire[(i + 2).min(wire.len() - 1)];
-                    let (dx, dy) = ((b.y - a.y) as f32, (a.x - b.x) as f32);
-                    let scale = radius / dx.hypot(dy).max(1.);
-                    for side in [-scale, scale] {
-                        mark(
-                            p.x + (dx * side).round() as i32,
-                            p.y + (dy * side).round() as i32,
-                            1,
-                            1,
-                            ember,
-                        );
-                    }
-                }
+            for &p in wire {
                 if prev.is_some_and(|a: Px| a.x.abs_diff(p.x) + a.y.abs_diff(p.y) < 4) {
                     continue;
                 }
@@ -123,18 +132,6 @@ impl Signal {
                 mark(p.x, p.y, 1, 1, gold);
             }
             return;
-        }
-        // The simulation supplies the current concentration peak / moving
-        // liquid pixel. Keep the dotted radius in world pixels at any zoom.
-        for i in 0..24 {
-            let (dy, dx) = (std::f32::consts::TAU * i as f32 / 24.).sin_cos();
-            mark(
-                x + (dx * radius).round() as i32,
-                y + (dy * radius).round() as i32,
-                1,
-                1,
-                ember,
-            );
         }
         if t.source != TriggerSource::Field {
             for d in [-1, 1] {
@@ -161,6 +158,7 @@ pub(crate) fn draw(
         [236, 206, 255]
     };
     let fire = [255, 152, 49];
+    Edge::well(field.repulsion).ring(field.at, field.vortex_radius, reduced_flash, &mut rect);
     if field.vortex_radius > 0 && field.repulsion {
         // Radial arrowheads leave a bright, square-cut core. Place the
         // lifetime strip above the core just as for attraction.

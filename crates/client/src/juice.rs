@@ -4017,6 +4017,20 @@ fn aim_arc(
             Color::srgb_u8(rgb[0], rgb[1], rgb[2]),
         );
     };
+    // Match and replay already own a coarse snapshot. The local Lab
+    // normally has no gas and never casts on its home screen.
+    let owned;
+    let gas = match &*source {
+        WorldSource::Match(m) => m.gas.as_ref(),
+        WorldSource::Sim { sim, .. } => {
+            owned = sim.gas_snapshot();
+            owned.as_ref()
+        }
+        WorldSource::Synthetic { .. } => None,
+    };
+    if let Some(gas) = gas {
+        crate::phenomena::boundary::cloud(gas, actors.size, cfg.fx.reduced_flash, &mut marker);
+    }
     source.for_each_phenomenon(|field| {
         crate::phenomena::draw(field, cfg.fx.reduced_flash, &mut marker);
     });
@@ -4630,7 +4644,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "perf benchmark: replay recorded Volcanic Monolith explosions through real juice::events + juice::simulate"]
+    #[ignore = "perf benchmark for recorded Caldera explosions in juice::events and juice::simulate"]
     fn bench_monolith_juice() {
         use std::collections::BTreeMap;
         use std::time::{Duration, Instant};
@@ -4671,6 +4685,10 @@ mod tests {
         fn run_case(label: &str, path: &str, hitstop: bool, tail_frames: u32) {
             let (min_t, max_t, by_tick) = load_events(path);
             let total_explosions: usize = by_tick.values().map(Vec::len).sum();
+            if total_explosions == 0 {
+                println!("{label} has no explosions to drive shake or hitstop");
+                return;
+            }
             let data = GameData::load().expect("load GameData");
             let mut cfg = Config::defaults();
             cfg.fx.juice = true;

@@ -3,7 +3,7 @@
 //! Waiting footprints do not occupy flight slots or affect turn quiescence.
 
 use super::{Body, Node, Origin, Sim, TRIGGER_POWER, normalise};
-use crate::sim::{State, actors::NO_SEAT};
+use crate::sim::{State, actors::NO_SEAT, gas::CLOUD_EDGE};
 use crate::view::{PendingTrigger, TriggerSource};
 use crate::{MAX_TRIGGERS, Px, RestoreError, STROKE_MAX_INK, SimEvent, Tables, TurnPhase};
 use serde::{Deserialize, Serialize};
@@ -14,8 +14,6 @@ const MAX_WATCHES: usize = 16;
 /// maximum volume jet's worth of liquid can carry a tag at once.
 const MAX_MARKS: usize = 4096;
 const OWNER_GRACE: u32 = 60;
-/// A last visible wisp can still catch fire before all its fuel is gone.
-const CLOUD_EDGE: u16 = 200;
 const WIRE_VIEW_LIMIT: usize = 64;
 
 /// A stroke is an eight-connected path. One byte per step preserves every
@@ -249,6 +247,14 @@ impl Node {
 }
 
 impl Watch {
+    fn detection_radius(&self) -> u16 {
+        self.radius
+            + match &self.source {
+                Footprint::Stroke(wire) => u16::from(wire.radius),
+                _ => 0,
+            }
+    }
+
     fn clock(&self, sim: &Sim) -> (u16, u16) {
         if matches!(self.source, Footprint::Field) {
             return sim
@@ -314,6 +320,67 @@ impl Sim {
                     (i.is_multiple_of(stride) || i == path.steps.len()).then_some(p)
                 })
             })
+    }
+
+    /// Every centre tested by When Near, and its inclusive radius in arena
+    /// pixels. Includes the actual brush nib, tagged liquid and moving gas.
+    /// This is a read-only view. The wire shown down the middle may be sampled.
+    pub fn trigger_footprint(&self, id: u32, visit: impl FnMut(Px)) -> Option<u16> {
+        let w = self
+            .state
+            .watches
+            .pending
+            .iter()
+            .find(|w| w.id == id && !w.on_expire)?;
+        self.footprint_anchor(w, visit)
+            .1
+            .then_some(w.detection_radius())
+    }
+
+    /// Returns the anchor used by expiry, even on the last fading frame.
+    /// The bool says whether there is still a detectable footprint.
+    fn footprint_anchor(&self, w: &Watch, mut visit: impl FnMut(Px)) -> (Px, bool) {
+        match &w.source {
+            Footprint::Cloud => {
+                let mut peak = 0;
+                let mut at = w.at;
+                if let Some(g) = &self.state.gas {
+                    for (p, d) in g.watched_cloud(w.id, self.state.w, self.state.h) {
+                        if d > peak {
+                            peak = d;
+                            at = p;
+                        }
+                        if d >= CLOUD_EDGE {
+                            visit(p);
+                        }
+                    }
+                }
+                (at, peak >= CLOUD_EDGE)
+            }
+            Footprint::Pool => {
+                let width = u32::from(self.state.w);
+                let mut first = None;
+                for (&i, &id) in &self.state.watches.liquid {
+                    if id == w.id {
+                        let p = Px {
+                            x: (i % width) as i32,
+                            y: (i / width) as i32,
+                        };
+                        first.get_or_insert(p);
+                        visit(p);
+                    }
+                }
+                (first.unwrap_or(w.at), first.is_some())
+            }
+            Footprint::Stroke(wire) => {
+                wire.points().for_each(visit);
+                (w.at, true)
+            }
+            Footprint::Field => {
+                visit(w.at);
+                (w.at, true)
+            }
+        }
     }
 
     fn owner_present(&self, seat: u8) -> bool {
@@ -462,12 +529,8 @@ impl Sim {
         }
         let mut nearest = None;
         let owner_grace = self.state.tick.wrapping_sub(w.born) < OWNER_GRACE;
-        let pad = match &w.source {
-            Footprint::Stroke(wire) => u16::from(wire.radius),
-            _ => 0,
-        };
-        let r = i64::from(w.radius + pad);
-        let mut visit = |at: Px| {
+        let r = i64::from(w.detection_radius());
+        let (at, present) = self.footprint_anchor(w, |at: Px| {
             if w.on_expire {
                 return;
             }
@@ -488,53 +551,9 @@ impl Sim {
                     }
                 }
             }
-        };
-        let expired = match &w.source {
-            Footprint::Cloud => {
-                let mut peak = 0;
-                if let Some(g) = &self.state.gas {
-                    for (p, d) in g.watched_cloud(w.id, self.state.w, self.state.h) {
-                        if d > peak {
-                            peak = d;
-                            w.at = p;
-                        }
-                        if d >= CLOUD_EDGE {
-                            visit(p);
-                        }
-                    }
-                }
-                peak < CLOUD_EDGE
-            }
-            Footprint::Pool => {
-                let width = u32::from(self.state.w);
-                let mut present = false;
-                for (&i, &id) in &self.state.watches.liquid {
-                    if id != w.id {
-                        continue;
-                    }
-                    let p = Px {
-                        x: (i % width) as i32,
-                        y: (i / width) as i32,
-                    };
-                    if !present {
-                        w.at = p;
-                    }
-                    present = true;
-                    visit(p);
-                }
-                !present || w.clock(self).0 == 0
-            }
-            Footprint::Stroke(wire) => {
-                for p in wire.points() {
-                    visit(p);
-                }
-                w.clock(self).0 == 0
-            }
-            Footprint::Field => {
-                visit(w.at);
-                w.clock(self).0 == 0
-            }
-        };
+        });
+        w.at = at;
+        let expired = !present || (!matches!(w.source, Footprint::Cloud) && w.clock(self).0 == 0);
         if expired {
             return if w.on_expire {
                 WatchResult::Fire(w.at, (0, 0))

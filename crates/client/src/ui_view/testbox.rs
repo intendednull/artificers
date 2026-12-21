@@ -641,6 +641,14 @@ impl LiveTestbox {
         // 2b. Reactive gas/fluid overlay clipped against solid CA cells (mirrors `gas.wesl`).
         if let Some(gas) = sim.gas_snapshot() {
             draw_gas_overlay(&mut px, sim.cells(), tables, &gas);
+            crate::phenomena::boundary::cloud(
+                &gas,
+                (W, H),
+                self.reduced_flash,
+                &mut |x, y, w, h, [r, g, b]| {
+                    fill_rect(&mut px, x, y, w, h, [r, g, b, 255]);
+                },
+            );
         }
 
         if !self.reduced_flash

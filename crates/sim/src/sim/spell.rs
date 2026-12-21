@@ -1370,6 +1370,7 @@ impl Sim {
                 lightning: n.lightning,
                 homing: n.homing > 0,
                 vortex: n.vortex_radius > 0,
+                vortex_radius: n.vortex_radius,
                 volcano: n.volcano,
                 build: n.deposit.is_some(),
                 cryo: n.cryo,

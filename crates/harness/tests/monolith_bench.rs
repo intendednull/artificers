@@ -1,4 +1,5 @@
-//! Reproducible `#[ignore]` performance benchmark for Ignis's **Volcanic Monolith** (slot 6).
+//! Reproducible `#[ignore]` performance benchmark for Ignis's **Caldera** (zero-based slot 6).
+//! Keep the existing filenames so the client benchmark can read the event logs.
 //!
 //! Measures per-tick simulation time, explosion counts, effect queue pressure, dirty rects,
 //! gunpowder cell counts, and (when built with `--features profile`) per-system tick breakdown.
@@ -21,7 +22,7 @@ use sim::{
 const SEED: u64 = 1;
 const SETTLE_TICKS: u32 = 30;
 const MEASURE_TICKS: u32 = 600;
-const MONOLITH_SLOT: u8 = 6; // Ignis ultimate #2: Volcanic Monolith
+const CALDERA_SLOT: u8 = 6;
 
 #[cfg(feature = "profile")]
 fn bench_clock_ns() -> u64 {
@@ -89,6 +90,13 @@ fn run_scenario(name: &str, level: Level, aim_deg: f64, power: u8, dump_path: Op
         .into_iter()
         .find(|b| b.name == "Ignis")
         .expect("Ignis spellbook");
+    let (spell, _) = ignis.slot(CALDERA_SLOT).unwrap();
+    assert!(
+        spell
+            .0
+            .iter()
+            .any(|r| tables.modules[usize::from(r.module)].id == "volcano")
+    );
     let gp = find_mat(&tables, "Gunpowder");
 
     let cfg = MatchConfig {
@@ -150,6 +158,7 @@ fn run_scenario(name: &str, level: Level, aim_deg: f64, power: u8, dump_path: Op
     let mut max_radius: u16 = 0;
     let mut radius_hist: std::collections::BTreeMap<u16, u64> = std::collections::BTreeMap::new();
     let mut cast_event_seen = false;
+    let mut volcano_ticks = 0;
 
     for i in 0..MEASURE_TICKS {
         let input = if i == 0 {
@@ -157,7 +166,7 @@ fn run_scenario(name: &str, level: Level, aim_deg: f64, power: u8, dump_path: Op
                 buttons: 0,
                 aim,
                 act: Some(Act::Cast {
-                    slot: MONOLITH_SLOT,
+                    slot: CALDERA_SLOT,
                     power,
                 }),
             }
@@ -213,6 +222,9 @@ fn run_scenario(name: &str, level: Level, aim_deg: f64, power: u8, dump_path: Op
             }
             last_explosion_tick = Some(i);
         }
+        if sim.active_phenomena().any(|f| f.volcano) {
+            volcano_ticks += 1;
+        }
         let bodies = sim.bodies().len() as u32;
         let effects_queued = sim.effects_queued();
         let awake_chunks = sim.stats().awake_chunks;
@@ -252,7 +264,12 @@ fn run_scenario(name: &str, level: Level, aim_deg: f64, power: u8, dump_path: Op
     let total_us: u64 = times.iter().sum();
     let mean_us = total_us / u64::from(MEASURE_TICKS);
 
-    println!("\n=== Volcanic Monolith Bench: {name} ({w}x{h}, {total_chunks} chunks) ===");
+    println!("\n=== Caldera on {name} ({w}x{h}, {total_chunks} chunks) ===");
+    println!("volcano_ticks={volcano_ticks}");
+    assert!(
+        cast_event_seen && volcano_ticks > 0,
+        "{name} did not exercise the Volcano field"
+    );
     println!(
         "aim_deg={aim_deg} power={power} cast_seen={cast_event_seen} rejected={total_rejected} gp_before={gp_before} peak_gp={peak_gp} gp_added={}",
         peak_gp.saturating_sub(gp_before)
@@ -384,14 +401,14 @@ fn load_level(name: &str) -> Level {
 }
 
 #[test]
-#[ignore = "perf benchmark: Volcanic Monolith sim profile"]
-fn bench_volcanic_monolith_sim() {
+#[ignore = "perf benchmark for the current Ignis Volcano spell"]
+fn bench_caldera_sim() {
     let (tables, _) = harness::play::content().expect("load shipped content");
 
     let csv_dir = std::env::var("MONOLITH_CSV_DIR").ok();
     let path_for = |file: &str| csv_dir.as_deref().map(|d| format!("{d}/{file}"));
 
-    // 1. Clean flat arena: unobstructed giant Gunpowder pillar detonation.
+    // 1. Flat arena with no other ignition sources.
     let p_flat = path_for("monolith_events_flat.csv");
     run_scenario(
         "flat_512x288",

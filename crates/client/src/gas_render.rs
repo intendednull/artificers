@@ -486,10 +486,9 @@ mod tests {
         assert_eq!(reaction, sample(true));
     }
 
-    #[test]
-    fn neutral_fuel_flame_and_steam_pack_into_independent_channels() {
+    fn empty_gas() -> sim::GasSnapshot {
         let n = usize::from(GAS_W) * usize::from(GAS_H);
-        let mut snap = sim::GasSnapshot {
+        sim::GasSnapshot {
             w: GAS_W,
             h: GAS_H,
             tick: 0,
@@ -503,7 +502,38 @@ mod tests {
             steam: vec![0; n],
             flame: vec![0; n],
             gust: vec![0; n],
+        }
+    }
+
+    #[test]
+    fn gas_boundaries_follow_whole_cells_and_the_damage_threshold_on_a_nonstandard_map() {
+        let mut gas = empty_gas();
+        let draw = |gas: &sim::GasSnapshot| {
+            let mut pixels = Vec::new();
+            crate::phenomena::boundary::cloud(gas, (513, 289), false, &mut |x, y, _, _, rgb| {
+                pixels.push((x, y, rgb))
+            });
+            pixels
         };
+        gas.steam[1] = 199;
+        assert!(draw(&gas).is_empty());
+        gas.steam[1] = 1099;
+        let faint = draw(&gas);
+        assert_eq!(faint.len(), 4);
+        assert!(faint.contains(&(9, 4, [191, 211, 231])));
+        assert!(faint.contains(&(16, 4, [191, 211, 231])));
+        gas.steam[1] = 1100;
+        let hot = draw(&gas);
+        assert_eq!(hot.len(), 8);
+        assert!(hot.contains(&(9, 4, [255, 175, 93])));
+        gas.steam[2] = 1100;
+        assert!(!draw(&gas).contains(&(16, 4, [255, 175, 93])));
+    }
+
+    #[test]
+    fn neutral_fuel_flame_and_steam_pack_into_independent_channels() {
+        let n = usize::from(GAS_W) * usize::from(GAS_H);
+        let mut snap = empty_gas();
         let mut feed = GasFeed::default();
         let data = crate::scene::GameData::load().unwrap();
         snap.flavor[2] = data.mat("Slime").0;

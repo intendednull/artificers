@@ -30,6 +30,11 @@ pub const GAS_N: usize = 64 * 36;
 
 /// Density scale (`0..=4096`). Preserves thin wisps without integer-truncation fadeout.
 pub const GAS_DENS_MAX: u16 = 4096;
+/// A wispy visible edge still matters to a When Near watch.
+pub(super) const CLOUD_EDGE: u16 = 200;
+const BURN_DENSITY: u16 = 900;
+const SCALD_DENSITY: u16 = 1100;
+const CHOKE_DENSITY: u16 = 900;
 /// Hard velocity clamp in fixed-point coarse cells/tick (`4.0` cells/tick).
 pub const MAX_VEL: i32 = 4 * FX_ONE;
 /// Hard pressure clamp (prevents runaway on extreme blasts).
@@ -89,6 +94,31 @@ pub struct GasSnapshot {
     pub steam: Vec<u16>,
     pub flame: Vec<u16>,
     pub gust: Vec<u16>,
+}
+
+impl GasSnapshot {
+    /// Coarse-cell silhouette for display. The outer edge is detectable
+    /// vapor. A second, hotter edge indicates direct contact damage.
+    pub fn cloud_contact(&self, cell: usize) -> (bool, bool) {
+        let at = |a: &[u16]| a.get(cell).copied().unwrap_or(0);
+        let flame = at(&self.flame);
+        let steam = at(&self.steam);
+        let mist = at(&self.brine);
+        let visible = [
+            flame,
+            steam,
+            mist,
+            at(&self.ether),
+            at(&self.neutral),
+            at(&self.miasma),
+        ]
+        .into_iter()
+        .any(|d| d >= CLOUD_EDGE);
+        (
+            visible,
+            flame >= BURN_DENSITY || mist >= CHOKE_DENSITY || steam >= SCALD_DENSITY,
+        )
+    }
 }
 
 /// Persistent integer-only gas simulation state + skipped reusable scratch buffers.
@@ -2063,7 +2093,7 @@ impl Sim {
                         a.grounded = false;
                     }
                 }
-                if flame >= 900 && tick.is_multiple_of(8) {
+                if flame >= BURN_DENSITY && tick.is_multiple_of(8) {
                     ignite_queue.push(wi);
                     dmg_queue.push((
                         wi,
@@ -2074,7 +2104,7 @@ impl Sim {
                         },
                         by,
                     ));
-                } else if brine >= 900 && tick.is_multiple_of(14) {
+                } else if brine >= CHOKE_DENSITY && tick.is_multiple_of(14) {
                     brine_stain_queue.push(wi);
                     dmg_queue.push((
                         wi,
@@ -2085,7 +2115,7 @@ impl Sim {
                         },
                         by,
                     ));
-                } else if steam >= 1100 && tick.is_multiple_of(12) {
+                } else if steam >= SCALD_DENSITY && tick.is_multiple_of(12) {
                     dmg_queue.push((
                         wi,
                         6,
