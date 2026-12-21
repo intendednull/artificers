@@ -403,6 +403,19 @@ pub fn world_click(x: i32, y: i32) {
     });
 }
 
+/// [`world_click`] from a browser event between frames (`early_input.rs`); `false` when the
+/// UI core is in use.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub fn try_world_click(x: i32, y: i32) -> bool {
+    core::try_with(|c| {
+        c.act(UiAction::Canvas {
+            id: ui::ids::CANVAS_HUD_WORLD.id(),
+            op: ui::CanvasOp::ClickAt { x, y },
+        })
+    })
+    .is_some()
+}
+
 /// Keeps `UiModel`'s selected spell in sync with an explicit slot request (e.g. scripted cast).
 pub fn select_spell(slot: u8) {
     core::with(|c| {

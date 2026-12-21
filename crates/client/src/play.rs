@@ -446,6 +446,26 @@ pub fn with_net<R>(f: impl FnOnce(&mut Net) -> R) -> Option<R> {
     NET.with(|n| n.borrow_mut().as_mut().map(f))
 }
 
+/// [`with_net`] from outside a frame (a browser event or timer): `None` while the net is in
+/// use, so an event dispatched in the middle of a frame never re-enters it.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) fn try_with_net<R>(f: impl FnOnce(&mut Net) -> R) -> Option<R> {
+    NET.with(|n| n.try_borrow_mut().ok()?.as_mut().map(f))
+}
+
+/// The last frame's buttons and aim for the local player (`early_input.rs`), and sets the aim
+/// an early click cast with. `None` while a frame holds them.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) fn try_human_aim(aim: Option<u16>) -> Option<(u8, u16)> {
+    HUMAN.with(|h| {
+        let mut h = h.try_borrow_mut().ok()?;
+        if let Some(a) = aim {
+            h.aim = a;
+        }
+        Some((h.buttons, h.aim))
+    })
+}
+
 #[cfg(test)]
 pub fn current_seat_token() -> Option<proto::SeatToken> {
     with_net(|n| n.session.token().cloned()).flatten()
@@ -837,6 +857,8 @@ pub struct Net {
     asked_books: Vec<SeatId>,
     /// Reconnects completed (the game bridge's `state`, for e2e checks).
     reconnects: u32,
+    /// When the last Live Trial frame stepped; the early input path's clock (`live.rs`).
+    live_stepped_at: Option<Instant>,
     /// Live Trial: replaying a missed log after a reconnect (`live.rs`).
     live_sync: live::LiveSync,
     /// Live Trial: the local player's action echo delay (`live.rs`).
@@ -1210,6 +1232,7 @@ impl Net {
             events: Vec::new(),
             asked_books: Vec::new(),
             reconnects: 0,
+            live_stepped_at: None,
             live_sync: live::LiveSync::default(),
             input_echo: live::InputEcho::default(),
             init,
@@ -1612,6 +1635,13 @@ impl Net {
     /// on modal open, and uses asynchronous lobby ops.
     pub fn is_remote(&self) -> bool {
         !matches!(self.link, Link::Local { .. } | Link::Sandbox)
+    }
+
+    /// The room runs on the wall clock (the relay, or a P2P host in this tab), so input sent
+    /// between rendered frames reaches it sooner (`early_input.rs`). A local room's clock
+    /// only moves with frames.
+    fn early_link(&self) -> bool {
+        self.is_remote()
     }
 
     /// The session's clock: the UI clock for a local room (deterministic tests), the wall clock
@@ -5450,6 +5480,169 @@ mod tests {
         assert!(h.len() >= 10, "live hashes: {}", h.len());
         let n = h.len().min(g.len());
         assert_eq!(h[..n], g[..n], "peers agree on every live hash");
+    }
+
+    /// One host clicking a cast every so often while it renders a frame every `frame_ms`, the
+    /// guest at 60 Hz, over a loopback relay. Each click's power tags it. With `early` the
+    /// clicks and a 60 Hz timer go through the early input path (`early_input.rs`) between
+    /// frames, and the frame path sees the same click at its next frame, as in a browser.
+    /// Returns, per click, the ms from the click until the room's log reaches the guest, and
+    /// how many casts with its tag the log holds. Clicks in the last second are left out.
+    fn live_click_run(frame_ms: u64, early: bool) -> (Vec<u64>, Vec<u32>) {
+        const RUN_MS: u64 = 12_000;
+        let (mut room_host, mut host, mut guest) = live_trial_room_with_hp("EARLY1", Some(5_000));
+        let base = wall_ms();
+        let (mut a, mut b) = (HumanFrame::default(), HumanFrame::default());
+        let seat = host.local_human_seat().unwrap();
+        let (mut next_host, mut next_guest, mut last_step) = (0u64, 0u64, 0u64);
+        let mut rng = 0x2545_F491u64;
+        let mut next_click = 2_000u64;
+        let mut clicks: Vec<(u8, u64)> = Vec::new(); // (tag, at)
+        let mut unseen: Vec<u8> = Vec::new(); // clicked since the host's last frame
+        let mut seen: Vec<Option<u64>> = Vec::new();
+        let mut casts: Vec<u32> = Vec::new();
+        let mut scanned = 0u32;
+        crate::early_input::test_publish(true);
+        for t in 0..RUN_MS {
+            room_host.pump(base + t);
+            if t == next_click && t < RUN_MS - 1_000 {
+                let tag = clicks.len() as u8 + 1;
+                clicks.push((tag, t));
+                seen.push(None);
+                casts.push(0);
+                unseen.push(tag);
+                if early {
+                    // What the browser glue does: the UI model queues the cast, the early path
+                    // marks the click taken and sends it with its power.
+                    host.m.as_mut().unwrap().pending = Some(Act::Cast {
+                        slot: 99,
+                        power: 100,
+                    });
+                    crate::early_input::test_mark_click();
+                    host.early_live(
+                        Some((t - last_step) as u32),
+                        live::EarlyInput {
+                            power: Some(tag),
+                            ..Default::default()
+                        },
+                    );
+                }
+                rng ^= rng << 13;
+                rng ^= rng >> 7;
+                rng ^= rng << 17;
+                // Every fourth click lands exactly as a frame starts.
+                next_click = if clicks.len() % 4 == 3 {
+                    next_host + frame_ms * 2
+                } else {
+                    t + frame_ms + 50 + rng % 200
+                };
+            }
+            if early && t % 17 == 0 && t != last_step {
+                host.early_live(Some((t - last_step) as u32), live::EarlyInput::default());
+            }
+            if t >= next_host {
+                next_host = t + frame_ms;
+                // The frame path sees each click once, at its next frame.
+                for tag in unseen.drain(..) {
+                    if crate::input::frame_casts_live_click() {
+                        host.m.as_mut().unwrap().pending = Some(Act::Cast {
+                            slot: 99,
+                            power: tag,
+                        });
+                    }
+                }
+                crate::early_input::test_publish(true);
+                host.step((t - last_step).max(1) as u32, &mut a);
+                last_step = t;
+                host.records.clear();
+            }
+            if t >= next_guest {
+                next_guest = t + 17;
+                guest.step(17, &mut b);
+                guest.records.clear();
+            }
+            // Read what has arrived every millisecond: a step applies and compacts the log.
+            guest.pump();
+            let ls = guest.session.lockstep().unwrap();
+            let log = ls.log();
+            let base_seq = ls.next_seq() - log.len() as u32;
+            for e in log
+                .iter()
+                .skip(scanned.max(base_seq).saturating_sub(base_seq) as usize)
+            {
+                if let proto::LogEntry::Bundle { inputs, .. } = e
+                    && let Some(f) = inputs.get(usize::from(seat.0))
+                {
+                    for x in f.decode() {
+                        if let Some(Act::Cast { slot: 99, power }) = x.act
+                            && let Some(i) = clicks.iter().position(|c| c.0 == power)
+                        {
+                            casts[i] += 1;
+                            seen[i].get_or_insert(t - clicks[i].1);
+                        }
+                    }
+                }
+            }
+            scanned = ls.next_seq();
+        }
+        let delays = seen.iter().flatten().copied().collect();
+        (delays, casts)
+    }
+
+    /// Live Trial input leaves between rendered frames (advisor, 2026-12-21): on a slow device
+    /// a click reaches the room about as fast as on a 60 fps one, and every click casts exactly
+    /// once, at every frame rate, including a click that lands as a frame starts. The room keeps
+    /// its real per-connection limit.
+    #[test]
+    fn early_input_casts_each_click_once_and_sooner_on_slow_frames() {
+        for frame_ms in [17u64, 100, 147] {
+            let (early, casts) = live_click_run(frame_ms, true);
+            assert!(
+                casts.len() >= 25,
+                "{frame_ms} ms frames: {} clicks",
+                casts.len()
+            );
+            assert!(
+                casts.iter().all(|&n| n == 1),
+                "{frame_ms} ms frames: casts per click {casts:?}"
+            );
+            let p95 = pct(&early, 0.95);
+            assert!(
+                p95 <= 70,
+                "{frame_ms} ms frames: click to room p95 {p95} ms"
+            );
+            if frame_ms >= 100 {
+                // Measured (loopback relay): frame-only p50/p95 59/114 ms at 10 fps and 69/164
+                // at 7 fps; early 22/32 and 15/31, as good as a 60 fps frame (22/40).
+                let (late, _) = live_click_run(frame_ms, false);
+                let (e50, l50) = (pct(&early, 0.5), pct(&late, 0.5));
+                let l95 = pct(&late, 0.95);
+                assert!(
+                    e50 + 15 <= l50 && p95 + frame_ms / 3 <= l95,
+                    "{frame_ms} ms frames: early p50/p95 {e50}/{p95} ms against frame-only {l50}/{l95}"
+                );
+            }
+        }
+    }
+
+    /// Input delay against the render frame rate, with and without the early input path:
+    /// prints click → room log at the guest, p50/p95, per frame rate (`live-netcode-options.md`
+    /// §10).
+    #[test]
+    #[ignore = "measurement: run by hand with --run-ignored only --no-capture"]
+    fn input_delay_against_frame_rate() {
+        for frame_ms in [17u64, 55, 100, 147] {
+            let (late, _) = live_click_run(frame_ms, false);
+            let (early, _) = live_click_run(frame_ms, true);
+            eprintln!(
+                "FPS host frame {frame_ms} ms ({:.0} fps): click->room seen frame-only p50 {} p95 {} ms, early p50 {} p95 {} ms",
+                1000.0 / frame_ms as f64,
+                pct(&late, 0.5),
+                pct(&late, 0.95),
+                pct(&early, 0.5),
+                pct(&early, 0.95),
+            );
+        }
     }
 
     /// Pick-anywhere respawn on the real client driver (SIM 32): when a human's Artificer is down

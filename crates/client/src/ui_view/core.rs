@@ -212,6 +212,18 @@ pub fn with<R>(f: impl FnOnce(&mut Core) -> R) -> R {
     f(core)
 }
 
+/// [`with`] from outside a frame (a browser event or timer, `early_input.rs`): `None` while
+/// the core is in use or not made yet, so an event dispatched mid-frame never re-enters it.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub fn try_with<R>(f: impl FnOnce(&mut Core) -> R) -> Option<R> {
+    let mut g = match CORE.try_lock() {
+        Ok(g) => g,
+        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return None,
+    };
+    g.as_mut().map(f)
+}
+
 // The JSON bridge half (`call` and what it reaches) only has a caller on wasm.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 impl Core {

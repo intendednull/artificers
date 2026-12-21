@@ -224,6 +224,10 @@ pub struct InputGate {
     pub feedback_captured: bool,
     pub pointer_captured: bool,
     pub keys_captured: bool,
+    /// The pointer cannot reach the world wherever it is (a report, a modal, touch, outside a
+    /// match); `pointer_captured` adds UI under the cursor. The early input path hit-tests
+    /// its own click position on top of this (`early_input.rs`).
+    pub world_blocked: bool,
 }
 
 /// Seconds of held charge for a full-power desktop cast.
@@ -237,6 +241,24 @@ const LIVE_FULL_POWER_PX: f32 = 180.0;
 pub fn live_click_power(dist_px: f32) -> u8 {
     let frac = (dist_px / LIVE_FULL_POWER_PX).clamp(0.0, 1.0);
     (20.0 + 80.0 * frac).round() as u8
+}
+
+/// A Live Trial click at `cursor` (world cells, y up) by an Artificer standing at `from`: the
+/// aim toward it (none on the Artificer itself) and the click's distance power. The frame
+/// path and the early path (`early_input.rs`) both cast through this.
+pub(crate) fn live_click(cursor: Vec2, from: Option<Vec2>) -> (Option<u16>, u8) {
+    let Some(from) = from else {
+        return (None, live_click_power(LIVE_FULL_POWER_PX));
+    };
+    let d = cursor - from;
+    let aim = (d.length_squared() > 1.0).then(|| angle_of(d.normalize()));
+    (aim, live_click_power(d.length()))
+}
+
+/// Whether the frame path casts a Live Trial click: not when the early input path already
+/// cast it between frames (exactly one cast per click).
+pub(crate) fn frame_casts_live_click() -> bool {
+    !crate::early_input::took_click()
 }
 
 #[derive(Resource, Debug)]
@@ -255,6 +277,9 @@ pub struct LocalInput {
     /// Instant pull-distance power fraction (`0.05..=1.0`) while a touch slingshot is pulled
     /// outside the 16 px deadzone (mobile spec §3.3).
     pub slingshot_power: Option<f32>,
+    /// Movement bits held by touch pads and the joystick this frame (the early input path
+    /// keeps them while it reads keys between frames, `early_input.rs`).
+    pub touch_bits: u8,
     pending: Option<Act>,
 }
 
@@ -269,6 +294,7 @@ impl Default for LocalInput {
             selection_revision: 0,
             charging: None,
             slingshot_power: None,
+            touch_bits: 0,
             pending: None,
         }
     }
@@ -507,7 +533,8 @@ pub(crate) fn read_input(
     } else {
         0
     };
-    b = combine_held_buttons(b, model_held | pointer.joystick_buttons());
+    input.touch_bits = model_held | pointer.joystick_buttons();
+    b = combine_held_buttons(b, input.touch_bits);
 
     if in_lab {
         // The workshop accepts movement only. Consume any charge or release
@@ -620,17 +647,22 @@ pub(crate) fn read_input(
                 if cast_start && crate::play::live_match_running() {
                     // Live Trial (§2.2): a click casts at once. Power follows the cursor's
                     // distance from the Artificer: 20 % at the feet, 100 % at 180 px or more.
-                    let dist = pointer.mouse.pos.zip(actors.active()).map_or(
-                        LIVE_FULL_POWER_PX,
-                        |(cursor, w)| {
-                            let from = cell_to_world(
-                                Vec2::new(w.pos.x as f32, w.pos.y as f32),
-                                actors.size,
-                            );
-                            (rig.screen_to_world(cursor) - from).length()
-                        },
-                    );
-                    input.cast(live_click_power(dist));
+                    let power =
+                        pointer
+                            .mouse
+                            .pos
+                            .map_or(live_click_power(LIVE_FULL_POWER_PX), |cursor| {
+                                let from = actors.active().map(|w| {
+                                    cell_to_world(
+                                        Vec2::new(w.pos.x as f32, w.pos.y as f32),
+                                        actors.size,
+                                    )
+                                });
+                                live_click(rig.screen_to_world(cursor), from).1
+                            });
+                    if frame_casts_live_click() {
+                        input.cast(power);
+                    }
                     input.charging = None;
                     b &= !buttons::CHARGE;
                 } else if cast_start {

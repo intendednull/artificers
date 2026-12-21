@@ -30,6 +30,13 @@ impl HitList {
         self.at_with_layer(p).map(|(r, _, h)| (r, h))
     }
 
+    /// Something other than the open arena is under `p` (UI takes the pointer). The frame's
+    /// [`InputGate`](crate::input::InputGate) and the early input path both ask this.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub fn blocks_world(&self, p: Vec2) -> bool {
+        self.at(p).is_some_and(|(_, h)| !is_world_hit(h))
+    }
+
     pub fn at_with_layer(&self, p: Vec2) -> Option<(&Rect, u8, &Hit)> {
         // Highest layer wins; within a layer, the later (deeper/painted later) entity.
         self.0
@@ -39,6 +46,11 @@ impl HitList {
             .max_by_key(|(i, (_, l, _))| (*l, *i))
             .map(|(_, (r, l, h))| (r, *l, h))
     }
+}
+
+/// The open arena (`canvas.hud.world`): the one hit that leaves the pointer to the world.
+pub fn is_world_hit(h: &Hit) -> bool {
+    matches!(h, Hit::Node(id) if id.as_str() == "canvas.hud.world")
 }
 
 /// Measured metadata of one `Overflow::scroll_y()` container, in logical window px.
@@ -664,6 +676,7 @@ pub fn pointer_and_keys(
         gate.feedback_captured = true;
         gate.keys_captured = true;
         gate.pointer_captured = true;
+        gate.world_blocked = true;
         return;
     }
     pointer.sync_mouse(window.cursor_position(), &mouse);
@@ -1981,7 +1994,7 @@ pub fn pointer_and_keys(
         }
         mods.sync(&keys);
 
-        let world = matches!(&under, Some((_, Hit::Node(id))) if id.as_str() == "canvas.hud.world");
+        let world = under.as_ref().is_some_and(|(_, h)| is_world_hit(h));
         let sandbox_paint_active = in_sandbox
             && ((shift && world && !pointer.mouse.left_pressed)
                 || (press.shift
@@ -1998,12 +2011,12 @@ pub fn pointer_and_keys(
             touch_presses.clear();
             *mouse_hold = None;
         }
-        gate.pointer_captured = gate.feedback_captured
+        gate.world_blocked = gate.feedback_captured
             || (!in_match && !lab)
             || modal
             || pointer.touch_active()
-            || (under.is_some() && !world)
             || sandbox_paint_active;
+        gate.pointer_captured = gate.world_blocked || (under.is_some() && !world);
         gate.keys_captured = gate.feedback_captured
             || (!in_match && !lab)
             || modal

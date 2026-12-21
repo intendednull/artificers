@@ -542,6 +542,22 @@ confirmed delay at 40 ms RTT it needs P0–P3: 40 + 8 (sample) + ~8 (bundle wait
 75–80 ms. A single number that is not met today: **with P0–P2 alone, confirmed delay at 40 ms RTT should fall from
 ≈ 90 ms (150–600 ms after a hiccup) to ≈ 75–85 ms, with no hiccup memory.**
 
+**Frame rate (measured 2026-12-21, SIM 34).** A slow device used to add up to a whole frame: the client read and
+sent input only once per rendered frame. Early input (`crates/client/src/early_input.rs`) sends key presses and arena
+clicks from the browser's input events between frames, through the same bindings, gates and pending act, and the
+same per-seat `SentControls` as the frame (changes and acts at once, held controls refreshed every 166 ms), with a
+60 Hz timer so a slow device's refresh is not late. It stays within the room's 60 messages a second per connection:
+a press, a release or a cast is one message. Click until the room's bundle reaches the other player, loopback relay,
+no network delay (`cargo nextest run -p client -E 'test(input_delay_against_frame_rate)' --run-ignored only
+--no-capture`):
+
+| Host frame | Frame-only p50 / p95 | Early input p50 / p95 |
+| :--- | :---: | :---: |
+| 17 ms (60 fps) | 22 / 40 ms | 19 / 33 ms |
+| 55 ms (18 fps) | 32 / 73 ms | 17 / 31 ms |
+| 100 ms (10 fps) | 59 / 114 ms | 22 / 32 ms |
+| 147 ms (7 fps) | 69 / 164 ms | 15 / 31 ms |
+
 ## 7. Measurement plan
 
 Instrument first (P-M, about 2 days, client and relay only). Ship it with P0–P2 so every change has a before and an

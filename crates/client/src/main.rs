@@ -12,6 +12,7 @@ mod camera;
 mod churn;
 mod clipboard;
 mod config;
+mod early_input;
 mod elements;
 #[cfg(target_arch = "wasm32")]
 mod feedback;
@@ -83,6 +84,7 @@ fn main() {
         lifecycle::LifecyclePlugin,
         sprite_fix::SpriteQuadFixPlugin,
         respawn_pick::RespawnPickPlugin,
+        early_input::EarlyInputPlugin,
     ))
     .run();
 }

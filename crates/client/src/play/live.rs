@@ -53,6 +53,15 @@ impl SentControls {
     }
 }
 
+/// The local player's input as the early path (`early_input.rs`) sends it between frames.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct EarlyInput {
+    pub buttons: u8,
+    pub aim: u16,
+    /// Power for a click cast waiting in `m.pending` (the UI model queues it at 100).
+    pub power: Option<u8>,
+}
+
 /// Target jitter buffer in ticks (§2.1: adaptive 2–6).
 const TARGET_BUFFER: u32 = 3;
 /// Beyond this backlog the client catches up in time slices instead of pacing.
@@ -327,6 +336,10 @@ impl Net {
     }
 
     pub(super) fn step_live(&mut self, dt_ms: u32, human: &mut HumanFrame) {
+        // A zero step (the UI model acting mid-frame) is not a frame: the early clock stays.
+        if dt_ms > 0 {
+            self.live_stepped_at = Some(Instant::now());
+        }
         // A room in this tab can hold still: its sequencer reads this clock.
         if self.paused && !self.is_remote() {
             self.now = self.now.saturating_sub(u64::from(dt_ms));
@@ -495,6 +508,69 @@ impl Net {
                 }
             }
         }
+    }
+
+    /// Sends the local player's controls between rendered frames (`early_input.rs`), through
+    /// the seat's own [`SentControls`] like a frame's sample: a button press or release and an
+    /// act waiting in `m.pending` leave at once, and held controls are refreshed on time even
+    /// when frames come slower than the room's hold. `offset_ms` is the time since the last
+    /// frame (`None`: measured). Only for a room elsewhere (the relay or a P2P host), while the
+    /// local Artificer stands in a running Live Trial. Returns whether it sent.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub(crate) fn early_live(&mut self, offset_ms: Option<u32>, input: EarlyInput) -> bool {
+        // A click the UI model just queued carries its distance power, whether it leaves now
+        // or with the next frame.
+        if let (Some(Act::Cast { power, .. }), Some(p)) = (
+            self.m.as_mut().and_then(|m| m.pending.as_mut()),
+            input.power,
+        ) {
+            *power = p;
+        }
+        let offset_ms = offset_ms.unwrap_or_else(|| {
+            self.live_stepped_at.map_or(0, |t| {
+                u32::try_from(t.elapsed().as_millis()).unwrap_or(u32::MAX)
+            })
+        });
+        if !self.early_link() || !self.is_live_match() || self.catching_up() || !self.human_turn() {
+            return false;
+        }
+        let Some(seat) = self.local_human_seat() else {
+            return false;
+        };
+        let now = self.now + u64::from(offset_ms);
+        let Some(m) = self.m.as_mut() else {
+            return false;
+        };
+        if m.over_sent || !m.local.contains(&seat) {
+            return false;
+        }
+        let act = m.pending.filter(|a| !matches!(a, Act::EndTurn));
+        let tick = TickInput {
+            buttons: input.buttons,
+            aim: input.aim,
+            act,
+        };
+        let Some(sent) = m.live_controls.get_mut(usize::from(seat.0)) else {
+            return false;
+        };
+        if !sent.update(now, &tick, false) {
+            return false;
+        }
+        if act.is_some() {
+            m.pending = None;
+        }
+        let Some(ls) = self.session.lockstep_mut() else {
+            return false;
+        };
+        if !ls.push_live_input(seat, tick) {
+            return false;
+        }
+        ls.flush_live_inputs();
+        if act.is_some() {
+            self.input_echo.sent(now);
+        }
+        self.pump();
+        true
     }
 
     /// The local player's down Artificer while its Live Trial respawn pick window is open.

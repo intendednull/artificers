@@ -176,6 +176,12 @@ impl CameraRig {
 
     #[cfg(test)]
     pub(crate) fn for_test(center: Vec2, ppc: f32, view: Vec2) -> Self {
+        Self::from_view(center, ppc, view)
+    }
+
+    /// A still rig showing `center` at `ppc` in a `view`-sized viewport: the transform of a
+    /// frame already drawn (`early_input.rs` maps clicks between frames through it).
+    pub(crate) fn from_view(center: Vec2, ppc: f32, view: Vec2) -> Self {
         Self {
             center,
             vel: Vec2::ZERO,
