@@ -99,6 +99,11 @@ resulting world. The "Now" column describes SIM 35.
 - **B4.** Force is Idle on every Liquid without Carry, Explode or Gravity Well. No Element, Volcano or Dig used it.
 - **B5.** The hint now reads "Lay fire along the whole Line."
 
+SIM 36 also settles three questions from the rendered pass, checked in the same file and in
+`crates/content/tests/aim_warnings.rs`. On Impact against a player carries on into them, a Volcano released in the
+air drops to the first ground below, and At Peak waits at least 8 ticks. To see which casts a change alters, run
+`cargo run --release -p harness --example cast_census -- <entries.json>` on both builds and compare the lines.
+
 Each `batch` line below reproduces the result on `1452ee3b`. Expected results describe the outcome, since exact
 counts depend on the fix. Measurements run for 480 ticks.
 

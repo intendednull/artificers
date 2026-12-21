@@ -19,7 +19,9 @@ idle room always ends. Each relay seat has its own allowance of input messages.
 2. SIM 36, built on `feat/sim-36` and waiting to merge: the five bugs from the
    [spell library QA pass](playtest/spell-library-qa.md), a 30 second minimum wait on lava spells,
    a "may hit you" warning that follows payloads, and a Live Trial summary that no longer calls the
-   rising lava self-damage.
+   rising lava self-damage. It also settles three questions from the rendered QA: On Impact carries on
+   into the player the Ball hit, a Volcano released in the air drops to the ground, and a nearly level
+   At Peak throw no longer opens on its caster.
 3. The rendered half of that QA pass.
 4. League rounds with the current library. Round 1 is played. The league scripts are being fixed
    first, because most losses were falls on the pilot's own turn, so it says little about spell strength.
