@@ -652,6 +652,7 @@ impl LiveTestbox {
         let stone = mat_id(tables, "Stone", MatId::AIR);
         let crystal = mat_id(tables, "Crystal", MatId::AIR);
         let wood = mat_id(tables, "Wood", MatId::AIR);
+        let powder = mat_id(tables, "Gunpowder", MatId::AIR);
         let liquid_time = if self.reduced_flash {
             0.
         } else {
@@ -672,6 +673,9 @@ impl LiveTestbox {
             col[2] = (i32::from(col[2]) + delta).clamp(0, 255) as u8;
             if let Some(Some(ramp)) = theme.liquids.get(usize::from(cell.mat.0)) {
                 col = ramp.shade(sim.cells(), i, liquid_time);
+            } else if cell.mat == powder && cell.shade % 8 == 3 {
+                // The brass specks of the match's four-tone powder.
+                col = [168, 119, 63, 255];
             } else if cell.mat == stone || cell.mat == crystal || cell.mat == wood {
                 let above = i < w || sim.cells()[i - w].mat == MatId::AIR;
                 col = if cell.mat == wood {

@@ -56,13 +56,13 @@ Each material hashes `(x, y)` (or carries a 2-bit visual variant) across a 3-ton
 | `7` | `Crystal` | `#7A528F` / `#BA8CE0` / `#F3E6FF` | Soft `#D99BFF` (30%) | Sharp specular facets; flashes bright white on beam reflection |
 | `8` | `BouncyShroom` | `#235252` / `#369188` / `#D658A4` | Soft `#4AE3C6` (25%) | Bioluminescent ruin-fungus cap spots; squashes on bounce |
 | `9` | `Sand` | `#7A6648` / `#9E865F` / `#BFA67A` | None | Fine speckled limestone silt & ruin dust |
-| `10` | `Gunpowder` | `#1C1B21` / `#2A2830` / `#45404E` | None | Sparkling charcoal-nitrate grains |
+| `10` | `Gunpowder` | `#383338` / `#564F50` / `#7D7470` + `#A8773F` | None | Charcoal-nitrate grains peppered with brass specks, so the powder shows on a dark wall |
 | `11` | `Ember` | `#B83214` / `#F06418` / `#FFD059` | `#FF6A1A` (75%) | Flickering hot cinder pulse |
 | `12` | `Snow` | `#A6B4C7` / `#CFDCEB` / `#F2F7FC` | None | Cool twilight drift tint |
 | `13` | `Brimstone` | `#8C7719` / `#C9B022` / `#F5DF4D` | `#E8D438` (35%) | Sulfurous crystalline crumble; faint yellow haze |
 | `14` | `Ash` | `#444752` / `#5D616E` / `#7C808F` | None | Soft soot powder |
 | `15` | `Water` | `#1A3B5C` / `#285D8A` / `#5BA4CF` | None | Translucent `78%` alpha; bright `1 px` surface meniscus |
-| `16` | `Oil` | `#110D17` / `#1E1729` / `#38284D` | None | Slick iridescent-violet specular shimmer on top row |
+| `16` | `Oil` | `#2D2148` / `#533C86` / `#9A6FD6` | None | Slick iridescent-violet specular shimmer on top row |
 | `17` | `Acid` | `#3A8C18` / `#6CE026` / `#C7FF66` | `#80FF33` (85%) | Rising surface bubbles; virulent green bounce light |
 | `18` | `Lava` | `#A31B0B` / `#E84C14` / `#FFBF36` | `#FF5514` (100%) | Slow crust ripples; intense molten under-glow |
 | `19` | `Slime` | `#3B6B2E` / `#649E3C` / `#A862C9` | `#7BE048` (40%) | Thick viscous chartreuse-violet marbling |
