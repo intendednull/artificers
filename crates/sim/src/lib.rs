@@ -56,8 +56,6 @@ pub use input::{
     Act, MAX_LIVE_STROKES, STROKE_MAX_INK, STROKE_MAX_PTS, STROKE_MAX_RADIUS, SandboxOp, Stroke,
     TickInput, buttons,
 };
-#[cfg(feature = "profile")]
-pub use sim::PROFILE_PHASES;
 pub use sim::{
     CellViolation, DOWN_TICKS, DirtyRect, GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot,
     LIVE_CELL_BUDGET, LIVE_TRIAL_LIVES, LiveLife, PlannedStroke, RespawnSpot, SPAWN_SHIELD_TICKS,
@@ -65,6 +63,8 @@ pub use sim::{
     live_swift_cd_ticks, near_radius, opening_shot, plan_stroke, power_values, spell_blast_radius,
     spell_shot_counts,
 };
+#[cfg(feature = "profile")]
+pub use sim::{PROFILE_PHASES, SpellProfile};
 pub use spellbook::{
     BOOK_MAX_PTS, BOOK_WIRE_MAX_MODULES, MAX_COOLDOWN, MAX_TRIGGERS, SPELL_MAX_MODULES,
     SPELL_MAX_PTS, STAMP_PRESETS, SpellCost, SpellbookError, ULTIMATE_MAX_PTS, book_points,

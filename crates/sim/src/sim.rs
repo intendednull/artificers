@@ -5,6 +5,31 @@
 //! (`actors`) and the turn machine (`turn`). A3: the spell compiler and runtime (`spell`),
 //! statuses (`status`) and swift utilities (`swift`).
 
+/// Timings nest inside the existing phase counters. No callback is
+/// linked into ordinary builds and none of this enters State.
+#[cfg(feature = "profile")]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SpellProfile {
+    pub gas_ns: u64,
+    pub phenomena_ns: u64,
+    pub jet_ns: u64,
+    pub plume_ns: u64,
+}
+
+macro_rules! spell_profile {
+    ($sim:ident, $field:ident, $op:expr) => {{
+        #[cfg(feature = "profile")]
+        let start = $sim.prof_clock.map(|f| (f, f()));
+        let result = $op;
+        #[cfg(feature = "profile")]
+        if let Some((clock, at)) = start {
+            let counter = &mut $sim.spell_profile.$field;
+            *counter = counter.saturating_add(clock().saturating_sub(at));
+        }
+        result
+    }};
+}
+
 mod actors;
 mod ca;
 pub mod fixture;
@@ -99,6 +124,8 @@ pub struct Sim {
     prof_clock: Option<fn() -> u64>,
     #[cfg(feature = "profile")]
     prof_totals: [u64; PROFILE_PHASES],
+    #[cfg(feature = "profile")]
+    spell_profile: SpellProfile,
     #[cfg(feature = "profile")]
     prof_last: u64,
     #[cfg(feature = "profile")]
@@ -522,6 +549,8 @@ impl Sim {
             #[cfg(feature = "profile")]
             prof_totals: [0; PROFILE_PHASES],
             #[cfg(feature = "profile")]
+            spell_profile: SpellProfile::default(),
+            #[cfg(feature = "profile")]
             prof_last: 0,
             #[cfg(feature = "profile")]
             prof_ticks: 0,
@@ -533,6 +562,7 @@ impl Sim {
     pub fn set_profiler(&mut self, clock: Option<fn() -> u64>) {
         self.prof_clock = clock;
         self.prof_totals = [0; PROFILE_PHASES];
+        self.spell_profile = SpellProfile::default();
         self.prof_last = 0;
         self.prof_ticks = 0;
     }
@@ -541,6 +571,12 @@ impl Sim {
     #[cfg(feature = "profile")]
     pub fn profile_totals(&self) -> [u64; PROFILE_PHASES] {
         self.prof_totals
+    }
+
+    /// Decompose the body and gas portions of profile_totals().
+    #[cfg(feature = "profile")]
+    pub fn spell_profile(&self) -> SpellProfile {
+        self.spell_profile
     }
 
     /// Number of timed ticks since `set_profiler` / last reset.
@@ -635,7 +671,7 @@ impl Sim {
         #[cfg(feature = "profile")]
         self.prof_mark(5);
         self.step_turn(out);
-        self.step_gas(out);
+        spell_profile!(self, gas_ns, self.step_gas(out));
         self.detach_lost_hosts();
         #[cfg(feature = "profile")]
         self.prof_mark(6);

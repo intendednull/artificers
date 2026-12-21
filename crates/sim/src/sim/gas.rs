@@ -2014,7 +2014,7 @@ impl Sim {
         let tick = self.state.tick;
         let burn_as = self.tables.flags.burning_as;
         let lava = self.lava_mat_id();
-        self.step_phenomena(lava);
+        spell_profile!(self, phenomena_ns, self.step_phenomena(lava));
         self.condense_steam();
         let (still_active, ignites) = {
             let g = self.state.gas.as_mut().expect("checked is_some");
