@@ -35,8 +35,9 @@ away and rebuilt each time, never hashed and never sent.
   time.
 - **Which inputs are still pending.** The client keeps each button change and action it sent. When the log shows the
   next one in order, it is confirmed. Logged ticks the client holds but has not simulated are replayed exactly; pending
-  changes follow at their expected ticks. A change that is late stays predicted, so a stall does not pull the player
-  back. The list is cleared on reconnect, knockout, seat change and epoch change, and an entry expires after one second.
+  changes follow at their expected ticks. A change that is late stays predicted, but the ticks the log
+  shows without it are replayed without it: the body moves back by those ticks and keeps walking. The list is cleared on
+  reconnect and seat change, and an entry expires after one second. A knockout keeps it, because the log keeps going.
   If the room's 15-tick hold runs out, the log shows neutral and prediction follows it.
 - **Corrections.** The drawn position keeps the difference as an offset that fades over about 100 ms. Differences over
   64 px, respawns and teleports jump at once. The camera and the aim line follow the drawn position.

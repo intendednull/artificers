@@ -595,7 +595,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
       log(`${p.name}: ${fps.toFixed(1)} frames/s over the match`);
     }
     const sum = (s) =>
-      JSON.stringify({ outcome: s.outcome, hash: s.hash, hashes: s.hashes, live_hash: s.live_hash, live_hashes: s.live_hashes, lives: s.lives, input_ms: s.respawn?.input_delay_ms, stutters_10s: s.respawn?.stutters_10s, tick: s.tick, reconnects: s.reconnects });
+      JSON.stringify({ outcome: s.outcome, hash: s.hash, hashes: s.hashes, live_hash: s.live_hash, live_hashes: s.live_hashes, lives: s.lives, input_ms: s.respawn?.input_delay_ms, stutters_10s: s.respawn?.stutters_10s, predict: s.predict, tick: s.tick, reconnects: s.reconnects });
     log(`host  ${sum(hEnd)}`);
     log(`guest ${sum(gEnd)}`);
     const rejoinPick = picker.picks.find((k) => k.label === 'after rejoin');
