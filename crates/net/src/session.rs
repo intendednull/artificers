@@ -33,6 +33,12 @@ use crate::{Transport, TransportEvent};
 pub trait MatchFactory<S> {
     /// Decode and validate a level blob (tech §4.4): `true` sends `BlobOk`, `false` `BlobBad`.
     fn check_level(&mut self, hash: BlobHash, bytes: &[u8]) -> bool;
+    /// The spawn-point count of a level that passed [`MatchFactory::check_level`], reported to
+    /// the room with the acknowledgement ([`LobbyOp::LevelOk`]) so it can refuse a start the
+    /// map cannot hold. `None` sends a plain `BlobOk`.
+    fn level_spawns(&mut self, _hash: BlobHash, _bytes: &[u8]) -> Option<u8> {
+        None
+    }
     /// Builds the sim for a logged `Start` from the blobs received so far. An error means this
     /// peer acknowledged a level it cannot use; the session fails (tech §4.4).
     fn build(&mut self, start: &MatchStart, blobs: &BlobStore) -> Result<S, String>;
@@ -1510,10 +1516,12 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             return;
         };
         let ok = self.factory.check_level(level, bytes);
-        let op = if ok {
-            LobbyOp::BlobOk(level)
-        } else {
+        let op = if !ok {
             LobbyOp::BlobBad(level)
+        } else if let Some(spawns) = self.factory.level_spawns(level, bytes) {
+            LobbyOp::LevelOk { level, spawns }
+        } else {
+            LobbyOp::BlobOk(level)
         };
         if self.lobby_op(op).is_ok() {
             self.acked = Some(level);

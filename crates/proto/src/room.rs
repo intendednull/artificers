@@ -226,6 +226,9 @@ pub(crate) struct Seat {
     pub(crate) gone_since: Option<u64>,
     /// Out of the match (`SeatLeft` or `Concede` logged, or vacated in Open Session).
     pub(crate) out: bool,
+    /// Spawn points of the current level as this seat's client reported them
+    /// ([`LobbyOp::LevelOk`]); `None` until then, or after a plain `BlobOk`.
+    pub(crate) level_spawns: Option<u8>,
 }
 
 #[derive(Clone, Debug)]
@@ -369,6 +372,7 @@ impl RoomCore {
                     s,
                     token: seat.token.clone(),
                     out: seat.out,
+                    level_spawns: seat.level_spawns,
                 }
             })
             .collect();
@@ -542,6 +546,7 @@ impl RoomCore {
                     token: seat.token,
                     gone_since: (!seat.out && playing).then_some(now),
                     out: seat.out,
+                    level_spawns: seat.level_spawns,
                 }
             })
             .collect();
@@ -927,6 +932,7 @@ impl RoomCore {
                             token: Some(token.clone()),
                             gone_since: None,
                             out: false,
+                            level_spawns: None,
                         });
                     } else {
                         return refuse(out, ErrorCode::RoomFull);
@@ -1270,6 +1276,7 @@ impl RoomCore {
                     token,
                     gone_since: None,
                     out: false,
+                    level_spawns: None,
                 });
                 if kind == BotKind::LlmHarness {
                     let seat = SeatId((self.seats.len() - 1) as u8); // < MAX_SEATS
@@ -1307,6 +1314,7 @@ impl RoomCore {
                     token,
                     gone_since: None,
                     out: false,
+                    level_spawns: None,
                 });
             }
             LobbyOp::Kick(seat) => {
@@ -1354,22 +1362,30 @@ impl RoomCore {
                 self.level = Some(hash);
                 for s in &mut self.seats {
                     s.s.level_ack = LevelAck::Pending;
+                    s.level_spawns = None;
                 }
             }
             LobbyOp::Start => return self.start(now, from, fresh, out),
             LobbyOp::StartOpenSession => return self.start_open_session(now, from, fresh, out),
-            LobbyOp::BlobOk(hash) | LobbyOp::BlobBad(hash) => {
+            LobbyOp::BlobOk(hash)
+            | LobbyOp::BlobBad(hash)
+            | LobbyOp::LevelOk { level: hash, .. } => {
                 if self.level != Some(hash) {
                     return; // A stale ack for a previous level.
                 }
-                let ack = if matches!(op, LobbyOp::BlobOk(_)) {
-                    LevelAck::Ok
-                } else {
+                let ack = if matches!(op, LobbyOp::BlobBad(_)) {
                     LevelAck::Bad
+                } else {
+                    LevelAck::Ok
+                };
+                let spawns = match op {
+                    LobbyOp::LevelOk { spawns, .. } => Some(spawns),
+                    _ => None,
                 };
                 for s in &mut self.seats {
                     if s.s.owner == Some(from) {
                         s.s.level_ack = ack;
+                        s.level_spawns = spawns;
                     }
                 }
             }
@@ -1377,7 +1393,21 @@ impl RoomCore {
         self.broadcast_lobby(out);
     }
 
+    /// Whether a seat's client reported fewer spawn points for the current level than the seats
+    /// need: the same rule each client's match build applies ([`sim::MatchMode::fits_map`]).
+    pub(crate) fn map_too_small(&self) -> bool {
+        let seats = u8::try_from(self.seats.len()).unwrap_or(u8::MAX);
+        self.seats
+            .iter()
+            .filter_map(|s| s.level_spawns)
+            .min()
+            .is_some_and(|spawns| !self.config.mode.fits_map(seats, usize::from(spawns)))
+    }
+
     fn start(&mut self, now: u64, from: ConnId, fresh: [u8; 16], out: &mut Vec<Out>) {
+        if self.map_too_small() {
+            return err(out, from, ErrorCode::MapTooSmall);
+        }
         if self.config.mode == MatchMode::Live {
             return self.start_live_trial(now, from, fresh, out);
         }
@@ -1910,6 +1940,7 @@ struct HandoffSeat {
     s: LobbySeat,
     token: Option<SeatToken>,
     out: bool,
+    level_spawns: Option<u8>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -2173,6 +2204,116 @@ mod tests {
         let _ = room.handle(100, host, ClientMsg::Lobby(LobbyOp::Start), [9; 16]);
         assert!(matches!(room.phase(), RoomPhase::Playing { turn: 0, .. }));
         (room, host, guest)
+    }
+
+    /// A lobby of `bots + 2` seats in `mode` whose clients report `spawns` spawn points with
+    /// their level acknowledgement (`LobbyOp::LevelOk`, PROTO 8).
+    fn capacity_room(mode: MatchMode, bots: usize, spawns: u8) -> (RoomCore, ConnId, BlobHash) {
+        let mut room = relay_room();
+        let (host, guest) = (ConnId(1), ConnId(2));
+        let level = BlobHash(0xBEEF);
+        let _ = room.handle(0, host, hello_player("Host"), [1; 16]);
+        let _ = room.handle(10, guest, hello_player("Guest"), [2; 16]);
+        let mut config = room.lobby().config.clone();
+        config.mode = mode;
+        let _ = room.handle(
+            15,
+            host,
+            ClientMsg::Lobby(LobbyOp::SetConfig(config)),
+            [3; 16],
+        );
+        for _ in 0..bots {
+            let _ = room.handle(
+                20,
+                host,
+                ClientMsg::Lobby(LobbyOp::AddBot(BotKind::Easy)),
+                [3; 16],
+            );
+        }
+        let _ = room.handle(
+            30,
+            host,
+            ClientMsg::Lobby(LobbyOp::SetLevel(level)),
+            [4; 16],
+        );
+        for (t, c) in [(40, host), (50, guest)] {
+            let ok = LobbyOp::LevelOk { level, spawns };
+            let _ = room.handle(t, c, ClientMsg::Lobby(ok), [5; 16]);
+            let _ = room.handle(t + 5, c, ClientMsg::Lobby(LobbyOp::SetReady(true)), [7; 16]);
+        }
+        (room, host, level)
+    }
+
+    fn refused_too_small(outs: &[Out], host: ConnId) -> bool {
+        outs.contains(&Out::Send(
+            host,
+            ServerMsg::Error {
+                code: ErrorCode::MapTooSmall,
+            },
+        ))
+    }
+
+    #[test]
+    fn the_room_refuses_a_start_the_map_cannot_hold() {
+        // Free-for-all: five seats on four spawns are refused; on six they start.
+        let (mut room, host, _) = capacity_room(MatchMode::FreeForAll, 3, 4);
+        let outs = room.handle(100, host, ClientMsg::Lobby(LobbyOp::Start), [9; 16]);
+        assert!(refused_too_small(&outs, host), "{outs:?}");
+        assert_eq!(room.phase(), RoomPhase::Lobby);
+        let (mut room, host, _) = capacity_room(MatchMode::FreeForAll, 3, 6);
+        let outs = room.handle(100, host, ClientMsg::Lobby(LobbyOp::Start), [9; 16]);
+        assert!(!refused_too_small(&outs, host));
+        assert!(matches!(room.phase(), RoomPhase::Playing { .. }));
+
+        // Live Trial takes the same rule before its own checks.
+        let (mut room, host, _) = capacity_room(MatchMode::Live, 3, 4);
+        let outs = room.handle(100, host, ClientMsg::Lobby(LobbyOp::Start), [9; 16]);
+        assert!(refused_too_small(&outs, host));
+    }
+
+    #[test]
+    fn squad_counts_two_artificers_a_seat_when_there_are_two_seats() {
+        // Two-seat Squad puts two Artificers on each seat: four spawns needed, three refused.
+        let (mut room, host, _) = capacity_room(MatchMode::Squad, 0, 3);
+        let outs = room.handle(100, host, ClientMsg::Lobby(LobbyOp::Start), [9; 16]);
+        assert!(refused_too_small(&outs, host));
+        // Three-seat Squad is one Artificer a seat: three spawns hold it.
+        let (mut room, host, _) = capacity_room(MatchMode::Squad, 1, 3);
+        let outs = room.handle(100, host, ClientMsg::Lobby(LobbyOp::Start), [9; 16]);
+        assert!(!refused_too_small(&outs, host), "{outs:?}");
+    }
+
+    #[test]
+    fn a_map_change_forgets_the_old_spawn_count_and_handoff_keeps_it() {
+        let (mut room, host, _) = capacity_room(MatchMode::FreeForAll, 3, 4);
+        let adopted = RoomCore::import(room.cfg.clone(), &room.export(90), 95).unwrap();
+        assert!(
+            adopted.map_too_small(),
+            "the reported count survives a relay handoff"
+        );
+        // A new map clears every report until its own acknowledgements arrive.
+        let bigger = BlobHash(0xCAFE);
+        let _ = room.handle(
+            100,
+            host,
+            ClientMsg::Lobby(LobbyOp::SetLevel(bigger)),
+            [4; 16],
+        );
+        assert!(!room.map_too_small());
+        assert!(room.seats.iter().all(|s| s.level_spawns.is_none()));
+        // A stale ack for the old level changes nothing.
+        let stale = LobbyOp::LevelOk {
+            level: BlobHash(0xBEEF),
+            spawns: 2,
+        };
+        let _ = room.handle(110, host, ClientMsg::Lobby(stale), [5; 16]);
+        assert!(!room.map_too_small());
+        let fresh = LobbyOp::LevelOk {
+            level: bigger,
+            spawns: 6,
+        };
+        let _ = room.handle(120, host, ClientMsg::Lobby(fresh), [5; 16]);
+        assert!(!room.map_too_small());
     }
 
     fn cast_frames() -> Frames {

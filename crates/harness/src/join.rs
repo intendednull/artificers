@@ -104,6 +104,11 @@ impl MatchFactory<Sim> for Factory {
         content::LevelData::from_blob(bytes).is_ok()
     }
 
+    fn level_spawns(&mut self, _hash: BlobHash, bytes: &[u8]) -> Option<u8> {
+        let level = content::LevelData::from_blob(bytes).ok()?;
+        Some(u8::try_from(level.meta.spawns.len()).unwrap_or(u8::MAX))
+    }
+
     fn build(&mut self, start: &MatchStart, blobs: &BlobStore) -> Result<Sim, String> {
         let mut map = content::Blobs::new();
         for h in std::iter::once(start.level).chain(start.seats.iter().filter_map(|s| s.skin)) {

@@ -337,6 +337,13 @@ pub enum LobbyOp {
     /// Admin, lobby only: starts an open-session live Sandbox room immediately without a ready
     /// check (`hub-spec.md` §5.1). Requires `config.mode == MatchMode::Sandbox` and an acked level.
     StartOpenSession,
+    /// Like [`LobbyOp::BlobOk`], plus the level's spawn-point count as this client decoded it, so
+    /// the sequencer can refuse a start the map cannot hold ([`sim::MatchMode::fits_map`], the
+    /// rule every client's match build applies). Appended in PROTO 8.
+    LevelOk {
+        level: BlobHash,
+        spawns: u8,
+    },
 }
 
 /// Bot seat kinds (UA `btn.lobby.add_bot`, tech §4.3 seat ownership).
@@ -504,6 +511,9 @@ pub enum ErrorCode {
     TooLarge,
     RateLimited,
     Malformed,
+    /// `Start` refused: the level has fewer spawn points than the seats need
+    /// ([`sim::MatchMode::fits_map`]). Appended in PROTO 8.
+    MapTooSmall,
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -750,6 +750,11 @@ impl MatchFactory<RoomSim> for Factory {
         checked_level(hash, bytes, &self.tables).is_some()
     }
 
+    fn level_spawns(&mut self, hash: BlobHash, bytes: &[u8]) -> Option<u8> {
+        let level = checked_level(hash, bytes, &self.tables)?;
+        Some(u8::try_from(level.meta.spawns.len()).unwrap_or(u8::MAX))
+    }
+
     fn build(&mut self, start: &MatchStart, blobs: &BlobStore) -> Result<RoomSim, String> {
         let mut map = content::Blobs::new();
         let mut want = vec![start.level];
@@ -3403,7 +3408,10 @@ impl ClientRooms {
                 }
                 (OnlinePhase::InRoom, SessionEvent::Error(code)) => {
                     r.waiting_since = None;
-                    if matches!(code, ErrorCode::NotAdmin | ErrorCode::CannotStart) {
+                    if matches!(
+                        code,
+                        ErrorCode::NotAdmin | ErrorCode::CannotStart | ErrorCode::MapTooSmall
+                    ) {
                         out.push(UiAction::JoinFailed(code));
                     } else {
                         bevy::log::warn!("online: room refused a request: {code:?}");
@@ -6182,6 +6190,53 @@ mod tests {
             .and_then(|n| n.error_text.clone())
             .unwrap_or_default();
         assert!(!err.contains("fits up to"), "a six-spawn map fits: {err}");
+    }
+
+    /// PROTO 8: real clients acknowledge a level with its spawn count, so the relay itself refuses
+    /// a start the map cannot hold, even if a lobby gate were bypassed.
+    #[test]
+    fn the_relay_refuses_more_seats_than_the_map_holds_from_real_acks() {
+        let mut room_host = RoomHost::new(
+            RoomConfig::new(RoomCode("CAP8".into()), RoomKind::Relay),
+            entropy(),
+        );
+        let mut host = connect_relay_peer(&mut room_host, "CAP8", "Morgana");
+        let mut guest = connect_relay_peer(&mut room_host, "CAP8", "Hecate");
+        pump_relay(&mut room_host, &mut [&mut host, &mut guest], 8);
+        let index = content::builtin::levels()
+            .unwrap()
+            .iter()
+            .position(|(id, _)| *id == "gallows_bridges")
+            .unwrap();
+        let (_, blob) = level_table()[index].clone();
+        host.session.set_level(blob).unwrap();
+        for _ in 0..3 {
+            host.session
+                .lobby_op(LobbyOp::AddBot(BotKind::Easy))
+                .unwrap();
+        }
+        pump_relay(&mut room_host, &mut [&mut host, &mut guest], 16);
+        host.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        guest.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        pump_relay(&mut room_host, &mut [&mut host, &mut guest], 8);
+        let lobby = host.session.lobby().unwrap().clone();
+        assert_eq!(lobby.seats.len(), 5);
+        assert!(
+            lobby
+                .seats
+                .iter()
+                .all(|s| s.level_ack == proto::LevelAck::Ok)
+        );
+        host.session.lobby_op(LobbyOp::Start).unwrap();
+        pump_relay(&mut room_host, &mut [&mut host, &mut guest], 8);
+        assert!(!lobby.started && !host.session.lobby().unwrap().started);
+        assert!(
+            host.events
+                .iter()
+                .any(|e| matches!(e, SessionEvent::Error(ErrorCode::MapTooSmall))),
+            "{:?}",
+            host.events
+        );
     }
 
     /// If a room ever starts a match this client cannot build, it leaves with the real reason

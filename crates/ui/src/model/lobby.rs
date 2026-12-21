@@ -700,6 +700,9 @@ impl UiModel {
                 E::CannotStart => {
                     "The room could not start the match: check that everyone is Ready, the map has loaded, and it fits every player"
                 }
+                E::MapTooSmall => {
+                    "This map does not have a spawn point for every player: remove seats or choose a bigger map"
+                }
                 _ => "The room refused that request",
             };
             self.reject(ids::ERR_LOBBY_CANNOT_START, msg);

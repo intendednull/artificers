@@ -456,6 +456,7 @@ impl RoomCore {
                 token: None,
                 gone_since: Some(now),
                 out: false,
+                level_spawns: None,
             });
         }
         room.prepare_open_blobs();
@@ -1445,6 +1446,7 @@ impl RoomCore {
             token: conn_token,
             gone_since: None,
             out: false,
+            level_spawns: None,
         };
         while self.seats.len() <= slot {
             let mut empty = new_seat(
@@ -1459,6 +1461,7 @@ impl RoomCore {
                 token: None,
                 gone_since: None,
                 out: true,
+                level_spawns: None,
             });
         }
         self.seats[slot] = seat_entry;
