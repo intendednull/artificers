@@ -103,7 +103,16 @@ fn expand(recipe: &str) -> String {
     words.collect::<Vec<_>>().join(" ")
 }
 
+/// The untouched stage.
+fn idle(row: &Row) -> World {
+    run(row, "ball", false)
+}
+
 fn cast(row: &Row, recipe: &str) -> World {
+    run(row, recipe, true)
+}
+
+fn run(row: &Row, recipe: &str, fire: bool) -> World {
     let t = tables();
     let mut init = MatchInit::duel(0x5EED_0000, &t);
     init.config = MatchConfig {
@@ -142,7 +151,7 @@ fn cast(row: &Row, recipe: &str) -> World {
     let (mut blasts, mut flame, mut moved, mut slam) = (0, 0, 0, 0);
     for tick in 0..480 {
         events.clear();
-        let act = (tick == 0).then_some(Act::Cast {
+        let act = (fire && tick == 0).then_some(Act::Cast {
             slot: 0,
             power: row.power,
         });
@@ -233,4 +242,70 @@ fn a_choked_jet_pours_no_more_than_a_clear_one() {
             "{recipe}: {choked} choked, {clear} clear"
         );
     }
+}
+
+/// B2. A payload released inside terrain its own spell made used to vanish.
+/// The terrain itself must come out exactly as large as before.
+#[test]
+fn a_payload_leaves_the_terrain_its_spell_just_made() {
+    for (row, recipe, stone, water) in [
+        (
+            open(0, 88, 150),
+            "brush:Stone on_impact liquid:Water",
+            1129,
+            true,
+        ),
+        (
+            open(0, 88, 150),
+            "brush:Stone short_fuse gas element:Fire",
+            1129,
+            false,
+        ),
+        (
+            open(0, 92, 60),
+            "ball create_terrain:Stone on_impact liquid:Water",
+            420,
+            true,
+        ),
+        (
+            open(0, 92, 150),
+            "line create_terrain:Stone on_impact gas element:Fire",
+            550,
+            false,
+        ),
+    ] {
+        let w = cast(&row, recipe);
+        let laid = w.count("Stone") - idle(&row).count("Stone");
+        assert_eq!(laid, stone, "{recipe}: terrain");
+        if water {
+            assert!(w.count("Water") > 0, "{recipe}: no water");
+        } else {
+            assert!(w.flame > 0, "{recipe}: no flame");
+        }
+    }
+}
+
+/// Payloads that already went off inside their terrain keep doing so.
+#[test]
+fn a_contact_payload_still_lights_the_powder_around_it() {
+    for payload in ["ball element:Fire", "ball explosive"] {
+        let w = cast(
+            &open(0, 92, 118),
+            &format!("brush:Gunpowder on_impact {payload}"),
+        );
+        assert!(w.blasts > 50, "{payload}: {} blasts", w.blasts);
+    }
+}
+
+/// The release may only cross terrain the spell itself can have made.
+#[test]
+fn a_payload_does_not_leak_through_existing_cover() {
+    // Water fired at Stone cover: the jet's own material is not a way out.
+    let row = Row {
+        slab: Some(60),
+        ..open(0, 92, 118)
+    };
+    let w = cast(&row, "ball on_impact liquid:Water");
+    assert!(w.within("Water", 0..60) > 0);
+    assert_eq!(w.within("Water", 60..W), 0);
 }

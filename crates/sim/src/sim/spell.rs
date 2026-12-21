@@ -1978,6 +1978,83 @@ impl Sim {
         }
     }
 
+    /// Payloads that already work inside terrain stay where they are set.
+    /// Blasts crater it, bolts and burning Balls light powder and arcs run
+    /// through metal.
+    fn acts_inside(&self, n: &Node, x: i32, y: i32) -> bool {
+        let fuel = || {
+            self.cell_mat(x, y).is_some_and(|m| {
+                self.info(m).burn.is_some()
+                    || self
+                        .info_tags(m)
+                        .intersects(MatTags::EXPLOSIVE | MatTags::FLAMMABLE)
+            })
+        };
+        matches!(n.kind, DeliveryKind::Bolt | DeliveryKind::Arc)
+            || n.ball
+                && (n.blast.is_some()
+                    || n.element
+                        .is_some_and(|m| self.info_tags(m).contains(MatTags::IGNITER))
+                        && fuel())
+    }
+
+    /// A spell that lays terrain often ends inside it, where its payload
+    /// would be sealed in. Step out to the nearest open cell across that
+    /// same material, upwards first. Cells the spell cannot have made are
+    /// never crossed, so a payload cannot leave through existing cover.
+    fn surface_release(
+        &self,
+        n: &Node,
+        at: (i32, i32),
+        dir: (i32, i32),
+    ) -> ((i32, i32), (i32, i32)) {
+        const WAYS: [(i32, i32); 8] = [
+            (0, -1),
+            (-1, 0),
+            (1, 0),
+            (0, 1),
+            (-1, -1),
+            (1, -1),
+            (-1, 1),
+            (1, 1),
+        ];
+        let laid = |x: i32, y: i32| {
+            self.blocks(x, y)
+                && self.cell_mat(x, y).is_some_and(|m| {
+                    [n.mat, n.deposit, n.transmute, n.element, n.trail].contains(&Some(m))
+                })
+        };
+        if !laid(at.0, at.1) {
+            return (at, dir);
+        }
+        let mut open = [true; WAYS.len()];
+        for step in 1..=i32::from(STROKE_MAX_RADIUS) {
+            for (way, open) in WAYS.iter().zip(&mut open) {
+                if !*open {
+                    continue;
+                }
+                let p = (at.0 + way.0 * step, at.1 + way.1 * step);
+                if laid(p.0, p.1) {
+                    continue;
+                }
+                if self.on_grid(p.0, p.1) && !self.blocks(p.0, p.1) {
+                    // Keep the authored direction unless it points straight
+                    // back into the new terrain.
+                    let d = normalise(dir);
+                    let next = (p.0 + d.0 * 3 / Q14, p.1 + d.1 * 3 / Q14);
+                    let dir = if self.blocks(next.0, next.1) {
+                        (way.0 * Q14, way.1 * Q14)
+                    } else {
+                        dir
+                    };
+                    return (p, dir);
+                }
+                *open = false;
+            }
+        }
+        (at, dir)
+    }
+
     /// The trigger of `node` fired at `(x, y)`: launches the next cast of the spell.
     fn fire_child(&mut self, b: &Body, x: i32, y: i32, dir: (i32, i32), out: &mut Vec<SimEvent>) {
         if b.node.trigger.is_none() || b.node.awaits_footprint() {
@@ -1989,6 +2066,12 @@ impl Sim {
         let stage = b.stage + 1;
         let Some(child) = self.cast_group(b.book, b.slot, stage) else {
             return;
+        };
+        let sealed = !child.iter().any(|(n, _)| self.acts_inside(n, x, y));
+        let ((x, y), dir) = if sealed {
+            self.surface_release(&b.node, (x, y), dir)
+        } else {
+            ((x, y), dir)
         };
         let o = Origin {
             owner: b.owner,
