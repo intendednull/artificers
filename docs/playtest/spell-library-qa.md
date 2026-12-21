@@ -342,8 +342,8 @@ Two oddities were checked here with `batch`:
 
 - **Gunpowder with one exploding follow-up** (`ball straight transmute:Gunpowder on_impact ball explosive`, 20p) does light the powder,
   but about a second late. The follow-up leaves the impact and comes back down, so blasts start at tick 63 to 74. With
-  `split_ring*2` they start at tick 4 to 13. Damage then depends on where the target is: 14 to 189 across nine aims and
-  distances that hit. A player would read the delay as a miss. Design question: should a payload released on impact also set off the material there?
+  `split_ring*2` they start at tick 4 to 13. Damage then depends on where the target is: 14 to 200 in the six of nine
+  casts that touched it. A player would read the delay as a miss. Design question: should a payload released on impact also set off the material there?
 - **Line + Electricity throws its target** (267 px on the league range). The arc has strong built-in knockback that also lifts
   the target off the ground, and plain Line has none: 93 px against 0 at 60 px here, where the cavern wall stops it. It is intended in
   code, but the card mentions only a shock. Suggested text: "shocks and throws the target".
