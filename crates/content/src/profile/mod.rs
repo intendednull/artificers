@@ -261,7 +261,7 @@ pub const COLORBLIND_MODE_COUNT: u8 = 4;
 /// §2.4).
 ///
 /// Strictly excludes device-local graphics/layout/party-share settings (`bloom`, `rain`,
-/// `film_grain`, `shake`, `scale`, mobile quality tier, pixel-scale cap, layout override, and
+/// `film_grain`, `shake`, `scale`, `instant_movement`, mobile quality tier, pixel-scale cap, layout override, and
 /// Party Auto-Share toggles), which live in `artificers.device.v1` and never enter a profile.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncedSettings {

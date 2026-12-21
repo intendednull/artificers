@@ -957,6 +957,7 @@ struct VisualSettingsSnap {
     colorblind: u8,
     outline: u8,
     reduced_flash: bool,
+    instant_movement: bool,
 }
 
 impl VisualSettingsSnap {
@@ -970,11 +971,12 @@ impl VisualSettingsSnap {
             colorblind: s.colorblind,
             outline: s.outline,
             reduced_flash: s.reduced_flash,
+            instant_movement: s.instant_movement,
         }
     }
 }
 
-/// Applies all 8 Settings → Visuals & Accessibility fields to the live `Config`.
+/// Applies all 9 Settings → Visuals & Accessibility fields to the live `Config`.
 /// On the initial frame (`initial == true`), explicit launch overrides (`?fx=0`, `?light=0`) are
 /// preserved; any subsequent user change in Settings always takes effect immediately.
 pub(crate) fn apply_visual_settings_to_config(
@@ -982,6 +984,9 @@ pub(crate) fn apply_visual_settings_to_config(
     cfg: &mut crate::config::Config,
     initial: bool,
 ) {
+    if !(initial && cfg.instant_movement_override) {
+        cfg.instant_movement = s.instant_movement;
+    }
     if initial && cfg.fx_override {
         return;
     }
@@ -997,7 +1002,7 @@ pub(crate) fn apply_visual_settings_to_config(
     cfg.fx.reduced_flash = s.reduced_flash;
 }
 
-/// Pushes the 8 Settings → Visuals & Accessibility controls into live `Config` & `Theme`, and
+/// Pushes the 9 Settings → Visuals & Accessibility controls into live `Config` & `Theme`, and
 /// mirrors live `Config` back to `Core::runtime_visuals` for inspection (P1-1).
 fn visuals_out(
     mut cfg: ResMut<crate::config::Config>,
@@ -1043,7 +1048,9 @@ fn visuals_out(
             colorblind: cfg.fx.colorblind,
             outline_width: cfg.fx.outline_width,
             reduced_flash: cfg.fx.reduced_flash,
+            instant_movement: cfg.instant_movement,
         };
+        crate::play::set_human(|h| h.own_confirmed = !cfg.instant_movement);
     });
 }
 
@@ -1405,7 +1412,7 @@ mod tests {
     }
 
     #[test]
-    fn visual_settings_sync_all_eight_controls_into_config() {
+    fn visual_settings_sync_all_nine_controls_into_config() {
         let mut cfg = crate::config::Config::defaults();
         let s = ui::docs::Settings {
             bloom: false,
@@ -1416,6 +1423,7 @@ mod tests {
             colorblind: 2,
             outline: 2,
             reduced_flash: true,
+            instant_movement: false,
             ..ui::docs::Settings::default()
         };
         apply_visual_settings_to_config(&s, &mut cfg, true);
@@ -1427,6 +1435,7 @@ mod tests {
         assert_eq!(cfg.fx.colorblind, 2);
         assert_eq!(cfg.fx.outline_width, 2);
         assert!(cfg.fx.reduced_flash);
+        assert!(!cfg.instant_movement);
 
         // Explicit `?fx=0` launch override is preserved on initial sync, while later user edits apply.
         let mut overridden = crate::config::Config::defaults();

@@ -26,7 +26,6 @@
 
 pub(crate) mod live;
 pub(crate) mod practice;
-#[allow(dead_code)] // The plan is drawn from the next commit on.
 mod predict;
 
 use std::cell::RefCell;
@@ -486,6 +485,8 @@ pub struct HumanFrame {
     pub charge: Option<u8>,
     /// Freehand painted stroke ready to submit as `Act::CastStroke` (TF-2-ui).
     pub stroke: Option<(u8, sim::Stroke)>,
+    /// Instant Movement is off: draw the player's own Artificer only where the room put it.
+    pub own_confirmed: bool,
 }
 
 pub fn set_human(f: impl FnOnce(&mut HumanFrame)) {
@@ -877,6 +878,8 @@ pub struct Net {
     input_echo: live::InputEcho,
     /// Live Trial: the local player's controls the log has not shown yet (`predict.rs`).
     own_input: predict::OwnInput,
+    /// Live Trial: where the local player's Artificer is drawn (`predict.rs`).
+    own_body: predict::OwnBody,
     init: Rc<RefCell<Option<MatchInit>>>,
     recorded_start: Rc<RefCell<Option<crate::replay::RecordedStart>>>,
     tables: Arc<Tables>,
@@ -1277,6 +1280,7 @@ impl Net {
             live_sync: live::LiveSync::default(),
             input_echo: live::InputEcho::default(),
             own_input: predict::OwnInput::default(),
+            own_body: predict::OwnBody::default(),
             init,
             recorded_start,
             tables,
@@ -2047,6 +2051,8 @@ impl Net {
             return;
         };
         let local = self.session.owned_seats();
+        self.own_input = predict::OwnInput::default();
+        self.own_body = predict::OwnBody::default();
         self.skins = l
             .seats
             .iter()
@@ -2600,7 +2606,10 @@ impl Net {
                     id: w.id,
                     team: w.team,
                     hp: if w.alive { w.hp } else { 0 },
-                    hover: w.hover,
+                    hover: self
+                        .own_walk()
+                        .filter(|(id, _)| *id == w.id)
+                        .map_or(w.hover, |(_, walk)| walk.hover),
                     stain: top_stain(&w.stains),
                     danger: !catching_up && agent::world::danger(sim, w).is_some(),
                     name: w
@@ -2939,6 +2948,7 @@ impl Net {
             "full_tide": sim.full_lava_tide(),
             "lives": sim.artificers().iter().map(|w| sim.live_life(w.id).map_or(0, |l| l.lives)).collect::<Vec<_>>(),
             "respawn": self.bridge_respawn(),
+            "predict": self.bridge_predict(),
         })
     }
 }
@@ -8575,6 +8585,24 @@ mod tests {
         seed: u64,
         hp: Option<u16>,
     ) -> NetemRoom {
+        netem_room_with_bots(
+            seats, 0, rtt_ms, loss_ppm, jitter_ms, recovery, burst, seed, hp,
+        )
+    }
+
+    /// [`netem_room`] with `bots` Tactical bots, driven by the first peer.
+    #[allow(clippy::too_many_arguments)]
+    fn netem_room_with_bots(
+        seats: usize,
+        bots: usize,
+        rtt_ms: u64,
+        loss_ppm: u64,
+        jitter_ms: u64,
+        recovery: Recovery,
+        burst: Option<u32>,
+        seed: u64,
+        hp: Option<u16>,
+    ) -> NetemRoom {
         let clock = Rc::new(std::cell::Cell::new(0u64));
         let link = Rc::new(NetemLink {
             clock: Rc::clone(&clock),
@@ -8632,13 +8660,19 @@ mod tests {
             cfg.hp = hp;
         }
         peers[0].session.lobby_op(LobbyOp::SetConfig(cfg)).unwrap();
+        for _ in 0..bots {
+            peers[0]
+                .session
+                .lobby_op(LobbyOp::AddBot(BotKind::Tactical))
+                .unwrap();
+        }
         settle(&mut room, &mut peers, 1_000, &mut t);
         for p in peers.iter_mut() {
             p.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
         }
         settle(&mut room, &mut peers, 2_000, &mut t);
         let seated = peers[0].session.lobby().map_or(0, |l| l.seats.len());
-        assert_eq!(seated, seats, "every peer has a seat");
+        assert_eq!(seated, seats + bots, "every peer and bot has a seat");
         peers[0].session.lobby_op(LobbyOp::Start).unwrap();
         settle(&mut room, &mut peers, 2_000, &mut t);
         for (i, p) in peers.iter_mut().enumerate() {
@@ -9225,9 +9259,12 @@ mod tests {
             let seat = usize::from(peers[1].local_human_seat().unwrap().0);
             pipes[1].borrow_mut().bundles_sent.clear();
             let mut humans = [HumanFrame::default(), HumanFrame::default()];
+            // One peer predicts and the other does not.
+            humans[0].own_confirmed = true;
             let mut pressed = vec![0u8];
             let mut casts = Vec::new();
             let mut rng = 0x2545_F491_4F6C_DD1Du64;
+            let mut ahead = 0u32;
             let (from, play) = (t, 10_000);
             let (mut next_change, mut next_frame) = (t + 200, t + 1);
             // The last second sends no changes, so that everything can land.
@@ -9269,8 +9306,31 @@ mod tests {
                         peer.records.clear();
                     }
                     next_frame = t + 17;
+                    let sims = peers[0].sim().unwrap().artificers();
+                    let mut views = sims.clone();
+                    peers[0].draw_own(&mut views);
+                    assert_eq!(views, sims, "with the setting off, nothing moves");
+                    let sims = peers[1].sim().unwrap().artificers();
+                    let mut views = sims.clone();
+                    peers[1].draw_own(&mut views);
+                    ahead += u32::from(views != sims);
+                    for (view, sim) in views.iter().zip(&sims) {
+                        assert!(view == sim || usize::from(sim.seat.unwrap().0) == seat);
+                    }
                 }
             }
+            assert!(ahead > 100, "the body is drawn ahead of the sim: {ahead}");
+            let trails: Vec<_> = peers
+                .iter()
+                .map(|p| p.session.lockstep().unwrap().live_hash_trail().to_vec())
+                .collect();
+            let both = trails[0].len().min(trails[1].len());
+            assert!(both >= 4, "live hashes: {both}");
+            assert_eq!(
+                trails[0][..both],
+                trails[1][..both],
+                "drawing ahead never changes the state"
+            );
             let pipe = pipes[1].borrow();
             let logged: Vec<TickInput> = pipe
                 .bundles_sent
@@ -9297,6 +9357,296 @@ mod tests {
                 changes.dedup();
                 assert_eq!(changes, pressed, "RTT {rtt_ms} ms");
             }
+        }
+    }
+
+    /// What prediction does for, and to, one player who keeps changing direction among three
+    /// Tactical bots.
+    #[derive(Default)]
+    struct OwnResult {
+        /// Press after standing still → the drawn body moves, and the sim's body moves, ms.
+        drawn_ms: Vec<u64>,
+        sim_ms: Vec<u64>,
+        tally: predict::Tally,
+        /// Hits by another seat whose shot could be measured.
+        hits: u32,
+        /// Hits without a path to measure (Line spells and streams).
+        unmeasured: u32,
+        /// Pixels by which the drawn body was clear of the shot, for the hits where it was.
+        clear: Vec<u64>,
+        secs: u64,
+    }
+
+    /// Pixels between the 8 × 14 body centred on `c` and the nearest point of `from`..`to`.
+    fn body_gap(c: sim::Px, from: sim::Px, to: sim::Px) -> u64 {
+        let n = (to.x - from.x).abs().max((to.y - from.y).abs()).max(1);
+        (0..=n)
+            .map(|i| {
+                let x = from.x + (to.x - from.x) * i / n;
+                let y = from.y + (to.y - from.y) * i / n;
+                let dx = (c.x - 4 - x).max(x - (c.x + 3)).max(0);
+                let dy = (c.y - 7 - y).max(y - (c.y + 6)).max(0);
+                dx.max(dy) as u64
+            })
+            .min()
+            .unwrap_or(0)
+    }
+
+    fn own_run(rtt_ms: u64, loss_ppm: u64, secs: u64, seed: u64, bots: usize) -> OwnResult {
+        use sim::buttons::{HOVER, LEFT, RIGHT};
+        let NetemRoom {
+            link,
+            mut room,
+            mut peers,
+            base,
+            mut t,
+            ..
+        } = netem_room_with_bots(
+            2,
+            bots,
+            rtt_ms,
+            loss_ppm,
+            5,
+            Recovery::Tcp,
+            None,
+            seed,
+            Some(5_000),
+        );
+        let seat = peers[1].local_human_seat().unwrap();
+        let mut humans = [HumanFrame::default(), HumanFrame::default()];
+        let mut r = OwnResult {
+            secs,
+            ..OwnResult::default()
+        };
+        let mut rng = seed.wrapping_mul(0x2545_F491_4F6C_DD1D) | 1;
+        let end = t + secs * 1_000;
+        let (mut next_change, mut last_frame) = (t + 500, t);
+        // (pressed at, drawn x, sim x) until each has moved.
+        let mut press: Option<(u64, Option<i32>, Option<i32>)> = None;
+        while t < end {
+            t += 1;
+            link.clock.set(t);
+            room.pump(base + t);
+            let me = |p: &Net| {
+                p.sim()?
+                    .artificers()
+                    .into_iter()
+                    .find(|w| w.seat == Some(seat) && w.alive && w.hp > 0)
+            };
+            let drawn = |p: &Net| p.own_walk().map(|(_, w)| w.pos);
+            if t >= next_change {
+                rng ^= rng << 13;
+                rng ^= rng >> 7;
+                rng ^= rng << 17;
+                let resting = humans[1].buttons == 0;
+                humans[1].buttons = if resting {
+                    let way = if (rng >> 20) & 1 == 0 { LEFT } else { RIGHT };
+                    way | if (rng >> 21) & 3 == 0 { HOVER } else { 0 }
+                } else if (rng >> 22) & 1 == 0 {
+                    0
+                } else {
+                    (humans[1].buttons & !HOVER) ^ (LEFT | RIGHT)
+                };
+                press = me(&peers[1])
+                    .filter(|w| resting && w.grounded && w.vx == 0)
+                    .map(|w| {
+                        let at = drawn(&peers[1]).unwrap_or(w.pos);
+                        (t, Some(at.x), Some(w.pos.x))
+                    });
+                next_change = t + 350 + (rng >> 32) % 600;
+            }
+            if t < last_frame + 17 {
+                continue;
+            }
+            let dt = (t - last_frame) as u32;
+            last_frame = t;
+            let tick_before = peers[1].sim().map_or(0, Sim::tick_count);
+            for (peer, human) in peers.iter_mut().zip(&mut humans) {
+                peer.step(dt, human);
+            }
+            peers[0].records.clear();
+            let records = std::mem::take(&mut peers[1].records);
+            let Some(w) = me(&peers[1]) else {
+                press = None;
+                continue;
+            };
+            let shown = drawn(&peers[1]).unwrap_or(w.pos);
+            if let Some((at, d, s)) = press.as_mut() {
+                if d.is_some_and(|x| x != shown.x) {
+                    r.drawn_ms.push(t - *at);
+                    *d = None;
+                }
+                if s.is_some_and(|x| x != w.pos.x) {
+                    r.sim_ms.push(t - *at);
+                    *s = None;
+                }
+            }
+            let sim = peers[1].sim().unwrap();
+            let ran = sim.tick_count() - tick_before;
+            for (_, events) in &records {
+                for e in events {
+                    let SimEvent::Damage {
+                        artificer,
+                        at,
+                        cause,
+                        by: Some(by),
+                        ..
+                    } = *e
+                    else {
+                        continue;
+                    };
+                    if artificer != w.id || by == seat {
+                        continue;
+                    }
+                    // The shot's nearest path this frame and how far it reaches from it.
+                    let shot = match cause {
+                        sim::DamageCause::Hit => sim
+                            .recent_ball_traces()
+                            .filter(|s| u32::from(s.age) < ran)
+                            .map(|s| (body_gap(at, s.from, s.to), s.from, s.to))
+                            .min_by_key(|s| s.0)
+                            .filter(|s| s.0 <= 12),
+                        sim::DamageCause::Blast => events
+                            .iter()
+                            .filter_map(|e| match *e {
+                                SimEvent::Explosion { at: c, radius } => {
+                                    let gap = body_gap(at, c, c);
+                                    Some((gap.max(u64::from(radius)), c, c))
+                                }
+                                _ => None,
+                            })
+                            .filter(|s| body_gap(at, s.1, s.1) <= s.0)
+                            .min_by_key(|s| body_gap(at, s.1, s.1)),
+                        _ => continue,
+                    };
+                    let Some((reach, from, to)) = shot else {
+                        r.unmeasured += 1;
+                        continue;
+                    };
+                    r.hits += 1;
+                    let gap = body_gap(shown, from, to);
+                    if gap > reach {
+                        r.clear.push(gap - reach);
+                    }
+                }
+            }
+        }
+        r.tally = peers[1].own_body.tally;
+        r
+    }
+
+    fn own_report(label: &str, r: &OwnResult) {
+        let per_10s = |n: u32| f64::from(n) * 10.0 / r.secs as f64;
+        let (own, out) = (r.tally.own_timing, r.tally.outside);
+        let far = r.clear.iter().filter(|&&px| px > 2).count();
+        eprintln!(
+            "OWN {label}: press → drawn p50 {} p95 {} ms, → sim p50 {} p95 {} ms ({} presses); \
+             corrections per 10 s: own timing {:.2} ({:.2} over 4 px, max {}), outside {:.2} \
+             ({:.2} over 4 px, max {}); hits {} (+{} without a path), drawn body clear of the \
+             shot in {} ({} by over 2 px, p50 {} max {} px); with prediction off always 0",
+            pct(&r.drawn_ms, 0.5),
+            pct(&r.drawn_ms, 0.95),
+            pct(&r.sim_ms, 0.5),
+            pct(&r.sim_ms, 0.95),
+            r.drawn_ms.len(),
+            per_10s(own.count),
+            per_10s(own.over_4px),
+            own.max_px,
+            per_10s(out.count),
+            per_10s(out.over_4px),
+            out.max_px,
+            r.hits,
+            r.unmeasured,
+            r.clear.len(),
+            far,
+            pct(&r.clear, 0.5),
+            pct(&r.clear, 1.0),
+        );
+    }
+
+    /// Felt delay, corrections and near misses that hit, against RTT and loss, with three
+    /// Tactical bots shooting: `OWN_SEEDS` (default 4) runs of `OWN_SECS` (default 60) a row.
+    /// The sim's own body is what the player sees with prediction off, so each hit is judged
+    /// both ways in the same run.
+    #[test]
+    #[ignore = "measurement: run by hand with --run-ignored only --no-capture"]
+    fn netem_own_matrix() {
+        let env = |k: &str, d: u64| {
+            std::env::var(k)
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(d)
+        };
+        let (secs, seeds, jobs) = (
+            env("OWN_SECS", 60),
+            env("OWN_SEEDS", 4),
+            env("NETEM_JOBS", 3),
+        );
+        let mut runs = Vec::new();
+        for bots in [0, 3] {
+            for rtt_ms in [40, 100] {
+                for loss_ppm in [0, 10_000, 25_000] {
+                    runs.extend((0..seeds).map(|k| (bots, rtt_ms, loss_ppm, 7 + 1_000 * k)));
+                }
+            }
+        }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let rows = std::sync::Mutex::new(std::collections::BTreeMap::new());
+        std::thread::scope(|s| {
+            for _ in 0..jobs {
+                s.spawn(|| {
+                    loop {
+                        let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(&(bots, rtt, loss, seed)) = runs.get(n) else {
+                            break;
+                        };
+                        let r = own_run(rtt, loss, secs, seed, bots);
+                        let mut rows = rows.lock().unwrap();
+                        let row: &mut OwnResult = rows.entry((bots, rtt, loss)).or_default();
+                        row.drawn_ms.extend(r.drawn_ms);
+                        row.sim_ms.extend(r.sim_ms);
+                        row.clear.extend(r.clear);
+                        row.hits += r.hits;
+                        row.unmeasured += r.unmeasured;
+                        row.secs += r.secs;
+                        for (all, one) in [
+                            (&mut row.tally.own_timing, r.tally.own_timing),
+                            (&mut row.tally.outside, r.tally.outside),
+                        ] {
+                            all.count += one.count;
+                            all.over_4px += one.over_4px;
+                            all.max_px = all.max_px.max(one.max_px);
+                        }
+                    }
+                });
+            }
+        });
+        for ((bots, rtt, loss), r) in rows.into_inner().unwrap() {
+            let label = format!("{bots} bots, RTT {rtt} ms, loss {:.1}%", loss as f64 / 1e4);
+            own_report(&label, &r);
+        }
+    }
+
+    /// The local player's body answers a press in the next frame at any round trip, and one's
+    /// own timing rarely moves it.
+    #[test]
+    fn live_trial_own_body_answers_in_one_frame() {
+        for rtt_ms in [40, 100] {
+            let r = own_run(rtt_ms, 0, 30, 7, 0);
+            own_report(&format!("RTT {rtt_ms} ms"), &r);
+            assert!(r.drawn_ms.len() >= 10, "presses: {}", r.drawn_ms.len());
+            // One 17 ms frame to sample the press and draw it, one more to cross a pixel.
+            let worst = pct(&r.drawn_ms, 0.95);
+            assert!(worst <= 34, "RTT {rtt_ms} ms: moved after {worst} ms");
+            assert!(
+                pct(&r.sim_ms, 0.5) >= rtt_ms,
+                "the sim still waits for the room"
+            );
+            assert!(
+                r.tally.own_timing.over_4px <= 3,
+                "RTT {rtt_ms} ms, 30 s: {:?}",
+                r.tally
+            );
         }
     }
 }

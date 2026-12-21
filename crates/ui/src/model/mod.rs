@@ -1658,6 +1658,10 @@ impl UiModel {
                 s.reduced_flash = !s.reduced_flash;
                 visuals_changed = true;
             }
+            "toggle.settings.instant_movement" => {
+                s.instant_movement = !s.instant_movement;
+                visuals_changed = true;
+            }
             _ => return Vec::new(),
         }
         let mut out = vec![UiEffect::ApplySettings];
@@ -2150,6 +2154,11 @@ impl UiModel {
                 v.put(
                     ids::SELECT_SETTINGS_SCALE,
                     UiNode::new(Role::Select, "Pixel Scale").val(opt(docs::SCALE_OPTIONS, s.scale)),
+                );
+                v.put(
+                    ids::TOGGLE_SETTINGS_INSTANT_MOVEMENT,
+                    toggle("Instant Movement", s.instant_movement)
+                        .tip("Your Artificer moves as you press, before the room answers"),
                 );
             }
             2 => {

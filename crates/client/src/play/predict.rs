@@ -6,7 +6,7 @@
 use std::collections::VecDeque;
 
 use proto::LogEntry;
-use sim::{Act, SeatId, TickInput};
+use sim::{Act, ArtificerId, PredictedWalk, Px, SeatId, Sim, TickInput};
 
 const TICKS_PER_MS: f64 = sim::TICKS_PER_SECOND as f64 / 1000.0;
 /// Most ticks predicted past the confirmed sim (half a second). Behind by more, the body waits.
@@ -286,6 +286,127 @@ impl OwnInput {
     }
 }
 
+/// The slide after a correction falls to a third in this time: 95 % is gone in 100 ms.
+const SLIDE_MS: f32 = 35.0;
+/// A correction longer than this (a Warp, a respawn) is a jump, not a slide.
+const JUMP_PX: f32 = 64.0;
+
+/// Where the local player's Artificer is drawn: the predicted walk, with every correction
+/// spread over about 100 ms. The sim never sees it.
+#[derive(Clone, Debug, Default)]
+pub(super) struct OwnBody {
+    /// The pose to draw instead of the sim's. `None`: draw the sim's.
+    pub(super) drawn: Option<(ArtificerId, PredictedWalk)>,
+    /// Last frame's prediction: the tick it reached and where the body was then.
+    last: Option<(u32, Px)>,
+    /// Where the body was drawn last frame.
+    shown: Option<Px>,
+    /// Still to slide, pixels: the drawn position minus the true one.
+    slide: (f32, f32),
+    pub(super) tally: Tally,
+}
+
+/// What prediction got wrong, for the bridge and the measurements.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Tally {
+    /// Ticks the last frame was drawn ahead of the sim.
+    pub ahead: u32,
+    /// One of the player's changes landed on another tick than planned.
+    pub own_timing: Corrections,
+    /// Anything else: knockback, spells, terrain that changed.
+    pub outside: Corrections,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Corrections {
+    pub count: u32,
+    pub over_4px: u32,
+    pub max_px: u32,
+}
+
+impl OwnBody {
+    /// One rendered frame. `me` is the sim's Artificer: its id and position, or `None` while it
+    /// is down or gone. `plan` is `None` when the confirmed body should be drawn.
+    pub(super) fn frame(
+        &mut self,
+        sim: &Sim,
+        me: Option<(ArtificerId, Px)>,
+        plan: Option<&Plan>,
+        dt_ms: u32,
+    ) {
+        self.tally.ahead = 0;
+        let Some((id, real)) = me else {
+            // Nothing carries over to the next life.
+            *self = OwnBody {
+                tally: self.tally,
+                ..OwnBody::default()
+            };
+            return;
+        };
+        let walked = plan.and_then(|p| Some((p, sim.predict_walk(id, &p.buttons)?)));
+        let truth = walked.map_or(real, |(_, w)| w.pos);
+        let same_tick = walked.and_then(|(plan, w)| {
+            let (end, was) = self.last?;
+            // The new prediction for the tick the last one reached.
+            let n = end.checked_sub(plan.start)? as usize;
+            let now = if n == plan.buttons.len() {
+                w.pos
+            } else {
+                sim.predict_walk(id, plan.buttons.get(..n)?)?.pos
+            };
+            Some((was, now, plan.revised))
+        });
+        if let Some((was, now, own_timing)) = same_tick {
+            let off = (was.x - now.x, was.y - now.y);
+            if off != (0, 0) {
+                self.count(off, own_timing);
+                self.slide.0 += off.0 as f32;
+                self.slide.1 += off.1 as f32;
+            }
+        } else if (walked.is_some() || self.last.is_some())
+            && let Some(shown) = self.shown
+        {
+            // Prediction started, stopped or lost its place: slide from what was on screen.
+            self.slide = ((shown.x - truth.x) as f32, (shown.y - truth.y) as f32);
+        }
+        if self.slide.0.hypot(self.slide.1) > JUMP_PX {
+            self.slide = (0.0, 0.0);
+        }
+        let keep = (-(dt_ms as f32) / SLIDE_MS).exp();
+        self.slide.0 *= keep;
+        self.slide.1 *= keep;
+        let pos = Px {
+            x: truth.x + self.slide.0.round() as i32,
+            y: truth.y + self.slide.1.round() as i32,
+        };
+        self.last = walked.map(|(plan, w)| (plan.end(), w.pos));
+        self.shown = Some(pos);
+        self.drawn = match walked {
+            Some((plan, w)) => {
+                self.tally.ahead = plan.buttons.len() as u32; // ≤ MAX_AHEAD
+                Some((id, PredictedWalk { pos, ..w }))
+            }
+            // Sliding back to the sim's body: everything but the position is the sim's.
+            None if pos != real => sim
+                .predict_walk(id, &[])
+                .map(|w| (id, PredictedWalk { pos, ..w })),
+            None => None,
+        };
+    }
+
+    fn count(&mut self, off: (i32, i32), own_timing: bool) {
+        let px = off.0.abs().max(off.1.abs()).unsigned_abs();
+        let c = if own_timing {
+            &mut self.tally.own_timing
+        } else {
+            &mut self.tally.outside
+        };
+        c.count += 1;
+        c.over_4px += u32::from(px > 4);
+        c.max_px = c.max_px.max(px);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -482,5 +603,129 @@ mod tests {
         // The same hold after a reconnect is a change again.
         own.sent(1_600, &held(LEFT));
         assert_eq!(own.pending.len(), 1);
+    }
+
+    /// A Live Trial on the first built-in map, after the Artificers have landed.
+    fn live() -> (Sim, ArtificerId) {
+        let data = crate::scene::GameData::load().unwrap();
+        let mut init = sim::MatchInit::duel(42, &data.tables);
+        init.config.mode = sim::MatchMode::Live;
+        let mut sim = Sim::new(data.tables.clone(), &init).unwrap();
+        for _ in 0..180 {
+            sim.tick_multi(&[TickInput::default(); 2], &mut Vec::new());
+        }
+        let id = sim.artificers()[0].id;
+        (sim, id)
+    }
+
+    fn me(sim: &Sim, id: ArtificerId) -> Option<(ArtificerId, Px)> {
+        let w = sim.artificers().into_iter().find(|w| w.id == id)?;
+        Some((id, w.pos))
+    }
+
+    fn walk(sim: &Sim, buttons: &[u8]) -> Plan {
+        Plan {
+            start: sim.tick_count(),
+            buttons: buttons.to_vec(),
+            revised: false,
+        }
+    }
+
+    /// The way with more room, and the way back.
+    fn ways(sim: &Sim, id: ArtificerId) -> (u8, u8) {
+        let reach = |b: u8| {
+            let from = me(sim, id).unwrap().1.x;
+            (sim.predict_walk(id, &[b; 12]).unwrap().pos.x - from).abs()
+        };
+        let ways = if reach(RIGHT) >= reach(LEFT) {
+            (RIGHT, LEFT)
+        } else {
+            (LEFT, RIGHT)
+        };
+        assert!(reach(ways.0) >= 8, "the test needs open ground");
+        ways
+    }
+
+    #[test]
+    fn a_right_prediction_is_drawn_without_corrections() {
+        let (mut sim, id) = live();
+        let (on, _) = ways(&sim, id);
+        let mut own = OwnBody::default();
+        let mut buttons = vec![0u8; 6];
+        for tick in 0..24 {
+            own.frame(&sim, me(&sim, id), Some(&walk(&sim, &buttons)), 17);
+            let ahead = sim.predict_walk(id, &buttons).unwrap();
+            assert_eq!(own.drawn, Some((id, ahead)), "tick {tick}");
+            let input = TickInput {
+                buttons: buttons.remove(0),
+                ..TickInput::default()
+            };
+            sim.tick_multi(&[input, TickInput::default()], &mut Vec::new());
+            buttons.push(if tick < 12 { on } else { 0 });
+        }
+        assert_eq!(own.tally.own_timing, Corrections::default());
+        assert_eq!(own.tally.outside, Corrections::default());
+    }
+
+    #[test]
+    fn a_correction_slides_away_within_100_ms_and_is_counted_by_cause() {
+        let (sim, id) = live();
+        let (on, back) = ways(&sim, id);
+        let mut own = OwnBody::default();
+        own.frame(&sim, me(&sim, id), Some(&walk(&sim, &[on; 10])), 17);
+        let was = own.drawn.unwrap().1.pos;
+        let truth = sim.predict_walk(id, &[back; 10]).unwrap().pos;
+        let off = (was.x - truth.x).unsigned_abs();
+        assert!(off > 4);
+        let turned = Plan {
+            revised: true,
+            ..walk(&sim, &[back; 10])
+        };
+        own.frame(&sim, me(&sim, id), Some(&turned), 17);
+        let first = own.drawn.unwrap().1.pos;
+        assert!(first.x != truth.x, "no jump to the new place");
+        assert!((first.x - truth.x).unsigned_abs() < off, "but on the way");
+        for _ in 0..6 {
+            own.frame(&sim, me(&sim, id), Some(&walk(&sim, &[back; 10])), 17);
+        }
+        assert!((own.drawn.unwrap().1.pos.x - truth.x).abs() <= 1);
+        assert_eq!(own.tally.own_timing.count, 1);
+        assert_eq!(own.tally.own_timing.over_4px, 1);
+        assert_eq!(own.tally.outside.count, 0);
+    }
+
+    #[test]
+    fn turning_prediction_off_slides_back_and_then_draws_exactly_the_sims_body() {
+        let (sim, id) = live();
+        let (on, _) = ways(&sim, id);
+        let mut own = OwnBody::default();
+        // Never on: nothing is ever drawn differently.
+        own.frame(&sim, me(&sim, id), None, 17);
+        assert_eq!(own.drawn, None);
+        own.frame(&sim, me(&sim, id), Some(&walk(&sim, &[on; 10])), 17);
+        let real = me(&sim, id).unwrap().1;
+        for _ in 0..8 {
+            own.frame(&sim, me(&sim, id), Some(&walk(&sim, &[on; 10])), 17);
+        }
+        assert!(own.drawn.unwrap().1.pos != real);
+        own.frame(&sim, me(&sim, id), None, 17);
+        assert!(own.drawn.unwrap().1.pos != real, "a slide, not a jump");
+        for _ in 0..12 {
+            own.frame(&sim, me(&sim, id), None, 17);
+        }
+        assert_eq!(own.drawn, None);
+    }
+
+    #[test]
+    fn a_knocked_out_body_is_the_sims_and_the_next_life_starts_clean() {
+        let (sim, id) = live();
+        let (on, _) = ways(&sim, id);
+        let mut own = OwnBody::default();
+        own.frame(&sim, me(&sim, id), Some(&walk(&sim, &[on; 10])), 17);
+        own.frame(&sim, None, Some(&walk(&sim, &[on; 10])), 17);
+        assert_eq!(own.drawn, None);
+        own.frame(&sim, me(&sim, id), Some(&walk(&sim, &[0; 10])), 17);
+        let rest = sim.predict_walk(id, &[0; 10]).unwrap();
+        assert_eq!(own.drawn, Some((id, rest)), "no slide from the old life");
     }
 }

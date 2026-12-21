@@ -602,6 +602,10 @@ fn refresh_actors(
     }
     actors.size = source.size();
     actors.artificers = source.artificers();
+    // Only the running match has a player to draw ahead of the room; a replay has its own ids.
+    if matches!(*source, WorldSource::Match(_)) && !crate::replay::is_active() {
+        crate::play::with_net(|n| n.draw_own(&mut actors.artificers));
+    }
     actors.bodies = source.bodies();
     actors.turn = source.turn();
     // Most frames have identical equipment. Avoid reallocating up to

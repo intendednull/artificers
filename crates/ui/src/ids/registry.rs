@@ -291,6 +291,7 @@ pub const TOGGLE_SETTINGS_BLOOM: FixedId = FixedId("toggle.settings.bloom");
 pub const TOGGLE_SETTINGS_RAIN: FixedId = FixedId("toggle.settings.rain");
 pub const TOGGLE_SETTINGS_SCREEN_SHAKE: FixedId = FixedId("toggle.settings.screen_shake");
 pub const TOGGLE_SETTINGS_FILM_GRAIN: FixedId = FixedId("toggle.settings.film_grain");
+pub const TOGGLE_SETTINGS_INSTANT_MOVEMENT: FixedId = FixedId("toggle.settings.instant_movement");
 pub const SELECT_SETTINGS_SCALE: FixedId = FixedId("select.settings.scale");
 pub const TAB_SETTINGS_A11Y: FixedId = FixedId("tab.settings.a11y");
 pub const SELECT_SETTINGS_COLORBLIND: FixedId = FixedId("select.settings.colorblind");
@@ -922,6 +923,7 @@ pub const FIXED: &[FixedId] = &[
     TOGGLE_SETTINGS_RAIN,
     TOGGLE_SETTINGS_SCREEN_SHAKE,
     TOGGLE_SETTINGS_FILM_GRAIN,
+    TOGGLE_SETTINGS_INSTANT_MOVEMENT,
     SELECT_SETTINGS_SCALE,
     TAB_SETTINGS_A11Y,
     SELECT_SETTINGS_COLORBLIND,

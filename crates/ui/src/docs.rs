@@ -878,6 +878,15 @@ pub struct Settings {
     /// Outline width in px, 1 or 2.
     pub outline: u8,
     pub reduced_flash: bool,
+    /// Live Trial: draw the player's own Artificer where its latest controls put it, without
+    /// waiting for the room. Saved with the visuals only; the older binary record keeps its
+    /// layout.
+    #[serde(skip, default = "instant_movement_default")]
+    pub instant_movement: bool,
+}
+
+fn instant_movement_default() -> bool {
+    true
 }
 
 impl Default for Settings {
@@ -897,6 +906,7 @@ impl Default for Settings {
             colorblind: 0,
             outline: 1,
             reduced_flash: false,
+            instant_movement: instant_movement_default(),
         }
     }
 }
@@ -966,7 +976,7 @@ impl Settings {
     /// without requiring `serde_json` in `crates/ui`.
     pub fn visuals_to_json(&self) -> String {
         format!(
-            "{{\"version\":1,\"bloom\":{},\"rain\":{},\"shake\":{},\"film_grain\":{},\"scale\":{},\"colorblind\":{},\"outline\":{},\"reduced_flash\":{}}}",
+            "{{\"version\":1,\"bloom\":{},\"rain\":{},\"shake\":{},\"film_grain\":{},\"scale\":{},\"colorblind\":{},\"outline\":{},\"reduced_flash\":{},\"instant_movement\":{}}}",
             self.bloom,
             self.rain,
             usize::from(self.shake).min(SHAKE_STEPS.len() - 1),
@@ -975,6 +985,7 @@ impl Settings {
             usize::from(self.colorblind).min(COLORBLIND_OPTIONS.len() - 1),
             self.outline.clamp(1, 2),
             self.reduced_flash,
+            self.instant_movement,
         )
     }
 
@@ -996,6 +1007,7 @@ impl Settings {
         self.colorblind = parsed.colorblind;
         self.outline = parsed.outline;
         self.reduced_flash = parsed.reduced_flash;
+        self.instant_movement = parsed.instant_movement;
         true
     }
 }
@@ -1009,6 +1021,7 @@ struct ParsedVisualsPrefs {
     colorblind: u8,
     outline: u8,
     reduced_flash: bool,
+    instant_movement: bool,
 }
 
 struct ParsedAudioPrefs {
@@ -1275,6 +1288,7 @@ fn parse_visuals_prefs_json(raw: &str) -> Option<ParsedVisualsPrefs> {
         colorblind: d.colorblind,
         outline: d.outline,
         reduced_flash: d.reduced_flash,
+        instant_movement: d.instant_movement,
     };
     let mut j = Json(raw.as_bytes());
     if !j.eat(b'{') {
@@ -1301,6 +1315,7 @@ fn parse_visuals_prefs_json(raw: &str) -> Option<ParsedVisualsPrefs> {
                 }
                 "outline" => out.outline = j.u32_tok()?.clamp(1, 2) as u8,
                 "reduced_flash" => out.reduced_flash = j.bool_tok()?,
+                "instant_movement" => out.instant_movement = j.bool_tok()?,
                 _ => j.skip_value()?,
             }
             if j.eat(b',') {
@@ -1783,6 +1798,7 @@ mod tests {
             colorblind: 2,
             outline: 2,
             reduced_flash: true,
+            instant_movement: false,
             ..Settings::default()
         };
         assert_eq!(s.shake_scale(), 0.0);
@@ -1800,8 +1816,18 @@ mod tests {
                 loaded.colorblind,
                 loaded.outline,
                 loaded.reduced_flash,
+                loaded.instant_movement,
             ),
-            (false, false, 0, false, 1, 2, 2, true)
+            (false, false, 0, false, 1, 2, 2, true, false)
+        );
+        // The binary record keeps its old layout: it carries every field but this one.
+        let binary = Settings::from_bytes(&s.to_bytes()).unwrap();
+        assert_eq!(
+            binary,
+            Settings {
+                instant_movement: true,
+                ..s
+            }
         );
         // Partial + out-of-range JSON clamps cleanly and fills missing fields from defaults.
         let mut partial = Settings::default();
@@ -1813,6 +1839,10 @@ mod tests {
         assert_eq!(partial.colorblind, 3);
         assert!(!partial.bloom);
         assert!(partial.rain);
+        assert!(
+            partial.instant_movement,
+            "on in records saved before it existed"
+        );
         // Corrupt or oversized JSON is safely ignored.
         let before = partial.clone();
         assert!(!partial.apply_visuals_json("{broken"));
