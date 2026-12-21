@@ -45,7 +45,7 @@ impl Sim {
                         .modules
                         .get(usize::from(r.module))
                         .is_some_and(|m| matches!(m.id.as_str(), "carry" | "warp"))
-                })
+                }) && crate::uses_emitters(&self.tables, &rail.0)
             });
         let actor = &mut self.state.artificers[wi];
         actor.leave_journey();

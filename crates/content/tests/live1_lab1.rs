@@ -2323,6 +2323,22 @@ fn lab1_all_modules_random_custom_spellbooks_roundtrip() {
         spells_to_cast.push(sp);
     }
 
+    // An older delivery has no Carry or Warp path. Pin the combination
+    // independently of the order of the random catalogue above.
+    let archived = spell(&t, &[("split_ring", None), ("meteor_orb", None)]);
+    for motion in ["carry", "warp"] {
+        let mixed = spell(
+            &t,
+            &[("split_ring", None), (motion, None), ("meteor_orb", None)],
+        );
+        assert_eq!(
+            sim::fixture::same_cast(&t, &archived.0, &mixed.0),
+            Some(true),
+            "{motion}"
+        );
+        spells_to_cast.push(mixed);
+    }
+
     // Add 24 extra random multi-module combinations (modifiers + triggers + stacked mods).
     for _ in 0..24 {
         let d1 = deliveries[rng.range(deliveries.len())];

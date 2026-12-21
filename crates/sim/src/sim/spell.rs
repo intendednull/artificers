@@ -441,8 +441,11 @@ impl Components {
         let id = t.modules[usize::from(n.module)].id.as_str();
         n.ball = id == "ball";
         n.sticky = self.sticky && n.ball;
-        n.carry = self.carry;
-        n.warp = self.warp;
+        // Only a workshop emitter has a movement path. A raw archive
+        // can contain a new modifier beside an older delivery, but may
+        // never put unsupported movement flags in a live snapshot.
+        n.carry = n.emitter && self.carry;
+        n.warp = n.emitter && self.warp;
         n.near_radius = scale(MINE_REACH, 100 + self.reach).min(MINE_REACH_CAP);
         n.repulsion = self.repulsion;
         n.power_pct = 100 + self.power;

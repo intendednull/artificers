@@ -158,6 +158,8 @@ flow end to end.
 
 | Finding | Test |
 | :--- | :--- |
+| A mixed archive applied Warp to a retired delivery and failed its next restore | `live1_lab1::lab1_all_modules_random_custom_spellbooks_roundtrip` pins both Carry and Warp on a split Meteor Orb. `apex_runes_and_meteor_blast_match_artificer_spec` keeps their appended addresses stable. |
+| The backstop obscured Force in the Power comparison | `emitter_lessons_fire_two_distinct_casts_from_the_same_aim` compares actual damage and final displacement from identical starts. |
 | QA3 R1 (`move_to` airborne fall damage) | `crates/harness/tests/match_cli.rs` `r1_m1_t6_move_to_lands_safely_and_preview_warns_fall_momentum` (fresh-match form since SIM 11) |
 | QA3 R2 (status-damage line order) | `match_cli.rs` `r2_causal_status_damage_and_pre_landing_moved_on_m1_log` |
 | QA2 N1/N9/N12 (causal event lines, bounded retreat, off-map shots) | `match_cli.rs` `event_lines_are_causal_and_complete` |
