@@ -334,7 +334,7 @@ impl LiveTestbox {
             sim.tick(TickInput::default(), &mut ev);
         }
 
-        let (aim, power) = self.default_aim(tables, &test_book, slot);
+        let (aim, power) = self.default_aim(tables, &test_book, slot, &sim);
         self.last_aim = aim;
         self.last_power = power;
         self.sim = Some(sim);
@@ -532,14 +532,33 @@ impl LiveTestbox {
 
     /// Screen Y grows downwards but world angles are positive upwards.
     /// A shallow rise keeps the default shot out of the caster's footing.
-    fn default_aim(&self, tables: &Tables, book: &Spellbook, slot: u8) -> (u16, u8) {
+    fn default_aim(&self, tables: &Tables, book: &Spellbook, slot: u8, sim: &Sim) -> (u16, u8) {
         let (rise, power) = match primary_delivery_kind(tables, book, slot) {
             Some(DeliveryKind::Lob | DeliveryKind::Flask | DeliveryKind::Mine) => (0.28, 79),
             Some(DeliveryKind::Brush | DeliveryKind::Drill) => (0.0, 92),
             Some(DeliveryKind::Transmute) => (0.26, 84),
             _ => (0.026, 88),
         };
-        (crate::input::angle_of(Vec2::new(1.0, rise)), power)
+        let aim = crate::input::angle_of(Vec2::new(1.0, rise));
+        // Aim a new draft at open floor if the usual dummy shot would
+        // block Warp. The real guide decides. A manual shot, a comparison
+        // and any shot with no predictable landing keep their own aim.
+        if self.comparison.is_none()
+            && sim
+                .warp_guide(ArtificerId(0), slot, aim, power, None)
+                .is_some_and(|w| w.centre.is_none())
+        {
+            for (slope, strength) in [(0.16, 47), (-0.14, 60)] {
+                let candidate = crate::input::angle_of(Vec2::new(1.0, slope));
+                if sim
+                    .warp_guide(ArtificerId(0), slot, candidate, strength, None)
+                    .is_some_and(|w| w.centre.is_some())
+                {
+                    return (candidate, strength);
+                }
+            }
+        }
+        (aim, power)
     }
 
     fn aim_toward_point(&self, tx: i32, ty: i32) -> (u16, u8) {
@@ -1854,6 +1873,90 @@ mod tests {
             primary_delivery_kind(&shell.model.catalog().tables, local, slot),
             Some(DeliveryKind::Drill)
         );
+    }
+
+    #[test]
+    fn a_warp_draft_offers_a_landing_without_overriding_manual_aim() {
+        let t = &crate::play::real_catalog().tables;
+        let mut book = t.default_spellbook.clone();
+        // Straight removes the Ball's drop, so a manual shot at the
+        // dummy is a real impact even at the far end of the cavern.
+        book.spells[0] = content::starter::recipe(t, 0, "ball straight warp").unwrap();
+        let mut tb = LiveTestbox::default();
+        tb.reset(t, &book, 0);
+        let standard = crate::input::angle_of(Vec2::new(1.0, 0.026));
+        let ordinary = tb
+            .sim
+            .as_ref()
+            .unwrap()
+            .warp_guide(ArtificerId(0), 0, standard, 88, None);
+        assert!(
+            ordinary.unwrap().centre.is_none(),
+            "the initial aim is blocked"
+        );
+        let guide = tb.sim.as_ref().unwrap().warp_guide(
+            ArtificerId(0),
+            0,
+            tb.last_aim,
+            tb.last_power,
+            None,
+        );
+        assert!(guide.unwrap().centre.is_some());
+        let target = tb.sim.as_ref().unwrap().artificers()[1].pos;
+        let aimed = tb.aim_toward_point(target.x, target.y);
+        tb.fire_at(t, &book, 0, target.x, target.y);
+        assert_eq!((tb.last_aim, tb.last_power), aimed);
+        for _ in 0..90 {
+            tb.step_one_tick();
+            if let Some((_, arrival, _)) = tb.sim.as_ref().unwrap().recent_warps().next() {
+                assert!(
+                    arrival.centre.is_none(),
+                    "the dummy should block a direct shot"
+                );
+                return;
+            }
+        }
+        panic!("missing Warp result");
+    }
+
+    #[test]
+    fn shared_warp_and_lift_lands_on_clear_ground_and_rises_on_first_play() {
+        let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
+        shell.act(ui::UiAction::TrySpell(
+            "#spell=1.ball.warp.on_impact.gas.carry".into(),
+        ));
+        let mut images = Assets::<Image>::default();
+        let mut fonts = Assets::<Font>::default();
+        let theme = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
+        let mut tb = LiveTestbox::default();
+        tb.update(
+            &shell.model,
+            shell.sim.preview_op.take(),
+            0.,
+            &theme,
+            &mut images,
+        );
+        let origin = tb.sim.as_ref().unwrap().artificers()[0].pos;
+        let mut landing = None;
+        let mut rise = 0;
+        for _ in 0..100 {
+            tb.step_one_tick();
+            let sim = tb.sim.as_ref().unwrap();
+            if let Some((_, arrival, _)) = sim.recent_warps().next() {
+                landing = Some(
+                    arrival
+                        .centre
+                        .expect("the first shot must miss the dummy and land"),
+                );
+            }
+            if let Some(centre) = landing {
+                let pos = sim.artificers()[0].pos;
+                rise = rise.max(centre.y - pos.y);
+            }
+        }
+        let placed = landing.expect("the shared comparison must fire");
+        assert!(placed.x > origin.x + 15, "a remote landing at {placed:?}");
+        assert!(rise >= 4, "the cloud must lift the caster, rose {rise}px");
     }
 
     #[test]

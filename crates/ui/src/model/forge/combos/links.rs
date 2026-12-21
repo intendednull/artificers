@@ -146,6 +146,14 @@ impl Trial {
     ) -> Option<Self> {
         let mine = local.slot(destination.slot)?.0.clone();
         let spells = [shared, mine];
+        // A shared lesson should show the same move as the lesson itself.
+        // In particular, firing a Warp straight at the practice dummy
+        // blocks the landing and misses the updraft. Links carry no aim,
+        // so the first matching example supplies it for both rows.
+        let launch = lessons(t)
+            .iter()
+            .find(|demo| (0..2).any(|i| demo.resolve(t, i).as_ref() == Some(&spells[0])))
+            .map_or((4, 90), |demo| demo.launch);
         let mut book = practice_book(t);
         *book.slot_mut(preview_slot)?.0 = spells[0].clone();
         let display = Combo {
@@ -155,7 +163,7 @@ impl Trial {
                 destination.slot + 1
             ),
             rule: "A is shared. B is yours. Save to keep changes.".into(),
-            launch: (4, 90),
+            launch,
             recipes: spells.each_ref().map(|s| glyphs(t, s)),
             result: [
                 cadence(t, &spells[0]),
