@@ -3478,14 +3478,14 @@ impl Sim {
         if b.node.mat.is_none()
             && let Some(gas) = b.node.gas_emit
         {
-            let anchor = self.step_gas_brush(b, left, gas, out);
+            let anchor = spell_profile!(self, plume_ns, self.step_gas_brush(b, left, gas, out));
             return self.finish_brush_tick(b, left, anchor, out);
         }
         let Some(mat) = b.node.mat.filter(|m| self.tables.mat(*m).is_some()) else {
             return false;
         };
         if self.tables.modules[usize::from(b.node.module)].id == "liquid" {
-            return self.step_liquid(b, left, mat, out);
+            return spell_profile!(self, jet_ns, self.step_liquid(b, left, mat, out));
         }
         let thickness = 2;
         let total = u32::from(b.node.cells);

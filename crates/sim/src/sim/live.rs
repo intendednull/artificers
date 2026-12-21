@@ -585,7 +585,7 @@ impl Sim {
                 self.step_open_sandbox_respawns(out);
             }
         }
-        self.step_gas(out);
+        spell_profile!(self, gas_ns, self.step_gas(out));
         self.detach_lost_hosts();
         #[cfg(feature = "profile")]
         self.prof_mark(6);
