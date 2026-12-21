@@ -31,12 +31,50 @@ impl Edge {
         if repulsion { Self::Push } else { Self::Pull }
     }
 
-    pub(crate) fn ring(self, centre: Px, radius: u16, quiet: bool, mark: &mut Mark<'_>) {
+    pub(crate) fn ring(
+        self,
+        centre: Px,
+        radius: u16,
+        arena: (u16, u16),
+        quiet: bool,
+        mark: &mut Mark<'_>,
+    ) {
         if radius == 0 {
             return;
         }
         let ink = self.ink(quiet);
         let well = matches!(self, Self::Push | Self::Pull);
+        let (w, h) = (i32::from(arena.0), i32::from(arena.1));
+        if w == 0 || h == 0 {
+            return;
+        }
+        let covers = |x: i32, y: i32| {
+            (x - centre.x).pow(2) + (y - centre.y).pow(2) <= i32::from(radius).pow(2)
+        };
+        // Clip against the actual play area. The rim still signals when a
+        // map-wide field's entire circumference is off screen.
+        let r = i32::from(radius);
+        for x in [0, w - 1] {
+            if (centre.x - x).abs() <= r {
+                for y in (0..h).step_by(7) {
+                    if covers(x, y) {
+                        mark(x, y, 1, 1, ink);
+                    }
+                }
+            }
+        }
+        for y in [0, h - 1] {
+            if (centre.y - y).abs() <= r {
+                for x in (0..w).step_by(7) {
+                    if covers(x, y) {
+                        mark(x, y, 1, 1, ink);
+                    }
+                }
+            }
+        }
+        if covers(0, 0) && covers(w - 1, 0) && covers(0, h - 1) && covers(w - 1, h - 1) {
+            return;
+        }
         // Evenly spaced dashes, with an exact mark at all four axes.
         // Never round a mark beyond the last affected pixel.
         let segments = usize::from(radius).div_ceil(7).max(3) * 8;
@@ -45,6 +83,9 @@ impl Edge {
             let (dy, dx) = (std::f32::consts::TAU * k as f32 / segments as f32).sin_cos();
             let x = centre.x + (dx * r) as i32;
             let y = centre.y + (dy * r) as i32;
+            if !(0..w).contains(&x) || !(0..h).contains(&y) {
+                continue;
+            }
             let post = k.is_multiple_of(segments / 8);
             if well && post {
                 let sign = if matches!(self, Self::Push) { -1. } else { 1. };
@@ -252,15 +293,40 @@ mod tests {
         }
     }
     #[test]
+    fn arena_wide_fields_mark_every_affected_edge_without_filling_the_screen() {
+        let mut hits = Vec::new();
+        Edge::Pull.ring(
+            Px { x: 141, y: 13 },
+            sim::enhancement::WORLD_SPAN,
+            (160, 120),
+            true,
+            &mut |x, y, _, _, _| {
+                assert!(x == 0 || x == 159 || y == 0 || y == 119);
+                hits.push((x, y));
+            },
+        );
+        assert!(hits.len() <= 84);
+        for p in [(0, 21), (159, 49), (7, 0), (70, 119)] {
+            assert!(hits.contains(&p));
+        }
+    }
+
+    #[test]
     fn either_direction_has_marks_at_full_reach_even_in_reduced_flash() {
         for edge in [Edge::Push, Edge::Pull, Edge::Sensor, Edge::Arming] {
             for quiet in [true, false] {
                 let mut dots = Vec::new();
-                edge.ring(Px { x: 110, y: 110 }, 88, quiet, &mut |x, y, _, _, ink| {
-                    if ink == edge.ink(quiet) {
-                        dots.push((x, y));
-                    }
-                });
+                edge.ring(
+                    Px { x: 110, y: 110 },
+                    88,
+                    (220, 220),
+                    quiet,
+                    &mut |x, y, _, _, ink| {
+                        if ink == edge.ink(quiet) {
+                            dots.push((x, y));
+                        }
+                    },
+                );
                 for p in [(22, 110), (198, 110), (110, 22), (110, 198)] {
                     assert!(dots.contains(&p));
                 }

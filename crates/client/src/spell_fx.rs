@@ -60,7 +60,13 @@ fn dot(rect: &mut Rect<'_>, p: Vec2, size: i32, colour: Rgba) {
 
 /// Build the projectile around a dark rim and a tinted glass centre. A modifier
 /// adds its own moving mark without having to choose a single dominant effect.
-pub fn draw_tip(b: BodyAdornments, tables: &Tables, reduced: bool, rect: &mut Rect<'_>) {
+pub fn draw_tip(
+    b: BodyAdornments,
+    tables: &Tables,
+    arena: (u16, u16),
+    reduced: bool,
+    rect: &mut Rect<'_>,
+) {
     let centre = point(b.at);
     let dir = Vec2::new(b.heading.0 as f32, b.heading.1 as f32).normalize_or(Vec2::X);
     let side = dir.perp();
@@ -124,14 +130,14 @@ pub fn draw_tip(b: BodyAdornments, tables: &Tables, reduced: bool, rect: &mut Re
     }
     let mut edge = |x, y, w, h, [r, g, b]: [u8; 3]| rect(x, y, w, h, [r, g, b, 220]);
     use crate::phenomena::boundary::Edge;
-    Edge::well(b.repulsion).ring(b.at, b.vortex_radius, reduced, &mut edge);
+    Edge::well(b.repulsion).ring(b.at, b.vortex_radius, arena, reduced, &mut edge);
     if b.mine && b.planted {
         let sensor = if b.sensor_armed {
             Edge::Sensor
         } else {
             Edge::Arming
         };
-        sensor.ring(b.at, b.range, reduced, &mut edge);
+        sensor.ring(b.at, b.range, arena, reduced, &mut edge);
     }
     if b.mine {
         for sign in [-1., 1.] {
@@ -831,7 +837,7 @@ mod tests {
         let tables = Tables::minimal();
         let pixels = |b| {
             let mut out = Vec::new();
-            draw_tip(b, &tables, true, &mut |x, y, w, h, col| {
+            draw_tip(b, &tables, (160, 120), true, &mut |x, y, w, h, col| {
                 out.push((x, y, w, h, col))
             });
             out

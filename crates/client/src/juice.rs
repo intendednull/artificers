@@ -3289,7 +3289,7 @@ fn simulate(
     };
     j.sweeps.draw(fx.reduced_flash, &mut rect);
     source.for_each_emitter(|tip| {
-        crate::spell_fx::draw_tip(tip, &data.tables, fx.reduced_flash, &mut rect);
+        crate::spell_fx::draw_tip(tip, &data.tables, actors.size, fx.reduced_flash, &mut rect);
     });
     batches.parts.commit(meshes);
     sim_fx.load.particles = u32::try_from(j.parts.len() + ring_px.len()).unwrap_or(u32::MAX);
@@ -4048,7 +4048,7 @@ fn aim_arc(
         crate::phenomena::boundary::cloud(gas, actors.size, cfg.fx.reduced_flash, &mut marker);
     }
     source.for_each_phenomenon(|field| {
-        crate::phenomena::draw(field, cfg.fx.reduced_flash, &mut marker);
+        crate::phenomena::draw(field, actors.size, cfg.fx.reduced_flash, &mut marker);
     });
     source.for_each_trigger(|trigger| {
         trigger.draw(actors.size, cfg.fx.reduced_flash, &mut marker);

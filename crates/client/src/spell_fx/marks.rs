@@ -12,7 +12,9 @@ pub(super) fn enhancements(
     rect: &mut Rect<'_>,
 ) {
     if power > 100 {
-        let strength = ((power - 100) / 20).clamp(1, 8);
+        let levels = ((power - 100) / 20).max(1);
+        let strength = levels.min(8) + levels.saturating_sub(8).isqrt();
+        let core = if levels > 8 { HOT } else { GOLD };
         for i in 0..4 {
             let ray = Vec2::from_angle(std::f32::consts::FRAC_PI_4 * (2 * i + 1) as f32);
             for k in 0..=strength {
@@ -21,13 +23,14 @@ pub(super) fn enhancements(
                     rect,
                     centre + ray * d,
                     if k == 0 { 2 } else { 1 },
-                    if k == strength { MAGMA } else { GOLD },
+                    if k == strength { MAGMA } else { core },
                 );
             }
         }
     }
     if force > 100 {
-        let bands = ((force - 100) / 20).clamp(1, 4);
+        let levels = ((force - 100) / 20).max(1);
+        let bands = levels.min(4) + levels.saturating_sub(4).isqrt();
         for j in 0..bands {
             for i in -3i32..=3 {
                 let arrow = centre + dir * (r + 3. + 3. * f32::from(j) - i.abs() as f32 * 0.7);

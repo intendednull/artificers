@@ -115,8 +115,9 @@ pub(super) const FAULT_WIDTH_CAP: u16 = 36;
 const MINE_ARM_TICKS: u16 = 60;
 /// Cryo freezes and chills within this radius, or the blast's crater if larger.
 const CRYO_RADIUS: u16 = 10;
-/// Flask and brush cells spread at most this far from their point (Chebyshev rings; TF-Sim-v15: 22 → 28 for 640-cell deluges).
-const RELEASE_RADIUS: i32 = 28;
+/// Preserve the original splash pattern around impact. A larger payload
+/// keeps spreading through neighbouring open cells after these rings.
+const SPLASH_RADIUS: i32 = 28;
 /// OnBounce fires the payload on at most this many bounces per body (`artificer-spec.md` §14.2).
 pub(super) const ON_BOUNCE_MAX: u8 = 3;
 /// Maximum PhaseStep shift distance in px (caps stacked PhaseStep modifiers).
@@ -3936,6 +3937,7 @@ impl Sim {
         }
         let solid = matches!(self.info(mat).phase, Phase::Solid | Phase::Powder);
         let mut left = n;
+        self.flood.clear();
         macro_rules! try_cell {
             ($dx:expr, $dy:expr, $ring:expr) => {{
                 let dx = $dx;
@@ -3949,12 +3951,13 @@ impl Sim {
                     if self.open_for(mat, xx, yy, solid) {
                         let c = self.new_cell(mat, cell_rng(key, xx as u16, yy as u16));
                         self.put(xx as u16, yy as u16, c); // on the grid (open_for)
+                        self.flood.push((xx as u16, yy as u16));
                         left -= 1;
                     }
                 }
             }};
         }
-        for ring in 0..=RELEASE_RADIUS {
+        for ring in 0..=SPLASH_RADIUS {
             if ring == 0 {
                 try_cell!(0, 0, 0);
                 continue;
@@ -3968,6 +3971,27 @@ impl Sim {
             }
             for dx in -ring..=ring {
                 try_cell!(dx, ring, ring);
+            }
+        }
+        // The old splash visits only a few cells per ring. The open
+        // neighbours of each deposited cell form a bounded continuation.
+        // Writing the material marks a cell visited. At most four checks
+        // per delivered cell, including on a completely full map.
+        let mut next = 0;
+        while left > 0 && next < self.flood.len() {
+            let (cx, cy) = self.flood[next];
+            next += 1;
+            for (dx, dy) in [(0, -1), (-1, 0), (1, 0), (0, 1)] {
+                let (xx, yy) = (i32::from(cx) + dx, i32::from(cy) + dy);
+                if self.open_for(mat, xx, yy, solid) {
+                    let cell = self.new_cell(mat, cell_rng(key, xx as u16, yy as u16));
+                    self.put(xx as u16, yy as u16, cell);
+                    self.flood.push((xx as u16, yy as u16));
+                    left -= 1;
+                    if left == 0 {
+                        break;
+                    }
+                }
             }
         }
     }

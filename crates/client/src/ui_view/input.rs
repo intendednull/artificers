@@ -225,6 +225,8 @@ impl RuneTaps {
                 {
                     if let (Some(tooltip), Some(tip)) = (touch, n.tooltip.clone()) {
                         tooltip.inspect_rune(id.clone(), press.rect, tip);
+                    } else {
+                        c.inspect_on_release = Some(id.clone());
                     }
                     if card || n.selected {
                         c.act(UiAction::Hover(id.clone()));

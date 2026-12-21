@@ -1,5 +1,5 @@
-//! Persistent spell markers shared by the cavern and arena. Each pip is a
-//! remaining turn. In real time the same strip drains smoothly over five seconds.
+//! Persistent spell markers shared by the cavern and arena. Small counts
+//! use one pip per turn. Longer fields show a count above their progress bar.
 
 pub(crate) mod boundary;
 use boundary::Edge;
@@ -111,7 +111,7 @@ impl Signal {
                 mark(p.x, p.y, 1, 1, ember);
             }
         } else {
-            Edge::Sensor.ring(t.at, t.radius, reduced_flash, &mut mark);
+            Edge::Sensor.ring(t.at, t.radius, size, reduced_flash, &mut mark);
         }
         if self.len > 1 {
             // The stitched centreline and two end studs remain visible
@@ -145,6 +145,7 @@ impl Signal {
 
 pub(crate) fn draw(
     field: Phenomenon,
+    arena: (u16, u16),
     reduced_flash: bool,
     mut rect: impl FnMut(i32, i32, i32, i32, [u8; 3]),
 ) {
@@ -158,7 +159,13 @@ pub(crate) fn draw(
         [236, 206, 255]
     };
     let fire = [255, 152, 49];
-    Edge::well(field.repulsion).ring(field.at, field.vortex_radius, reduced_flash, &mut rect);
+    Edge::well(field.repulsion).ring(
+        field.at,
+        field.vortex_radius,
+        arena,
+        reduced_flash,
+        &mut rect,
+    );
     if field.vortex_radius > 0 && field.repulsion {
         // Radial arrowheads leave a bright, square-cut core. Place the
         // lifetime strip above the core just as for attraction.
@@ -219,6 +226,14 @@ pub(crate) fn draw(
     let count = i32::from(field.total).clamp(1, 10);
     let edge = x - count * 3 / 2;
     let top = y - if field.volcano { 22 } else { 10 };
+    crate::fuse::field_clock(
+        (x, top),
+        arena,
+        field.left,
+        field.total,
+        if field.volcano { fire } else { glow },
+        &mut rect,
+    );
     rect(edge - 1, top - 1, count * 3 + 1, 4, ink);
     let left = (count * i32::from(field.left) + i32::from(field.total) - 1)
         / i32::from(field.total.max(1));
@@ -314,6 +329,29 @@ mod tests {
     }
 
     #[test]
+    fn long_field_clock_changes_even_when_the_pip_count_does_not() {
+        let render = |left, total| {
+            let mut out = Vec::new();
+            crate::fuse::field_clock(
+                (0, -1),
+                (160, 120),
+                left,
+                total,
+                [255; 3],
+                |x, y, w, h, c| {
+                    assert!(x >= 0 && y >= 0 && x + w <= 160 && y + h <= 120);
+                    out.push((x, y, w, h, c));
+                },
+            );
+            out
+        };
+        assert_eq!(render(7, 9), vec![]);
+        assert_ne!(render(44, 45), render(45, 45));
+        assert_ne!(render(600, 1200), render(601, 1200));
+        assert_eq!(render(601, 1200), render(659, 1200));
+    }
+
+    #[test]
     fn pips_follow_turns_and_reduced_flash_keeps_the_marker_still() {
         let mut field = Phenomenon {
             at: sim::Px { x: 50, y: 50 },
@@ -326,7 +364,9 @@ mod tests {
         };
         let render = |f| {
             let mut pixels = vec![];
-            draw(f, true, |x, y, w, h, c| pixels.push((x, y, w, h, c)));
+            draw(f, (160, 120), true, |x, y, w, h, c| {
+                pixels.push((x, y, w, h, c))
+            });
             pixels
         };
         let first = render(field);
@@ -340,7 +380,9 @@ mod tests {
         field.tick += 9;
         assert_eq!(outward, render(field));
         let mut arrows = Vec::new();
-        draw(field, false, |x, y, w, h, c| arrows.push((x, y, w, h, c)));
+        draw(field, (160, 120), false, |x, y, w, h, c| {
+            arrows.push((x, y, w, h, c))
+        });
         assert_ne!(outward, arrows);
     }
 }

@@ -22,6 +22,49 @@ fn tenths(left: u16) -> u32 {
     (u32::from(left) * 10).div_ceil(sim::TICKS_PER_SECOND)
 }
 
+/// Exact remaining time for a long field. The segmented bar below it
+/// still shows how much of the original lifetime remains.
+pub(crate) fn field_clock(
+    at: (i32, i32),
+    arena: (u16, u16),
+    left: u16,
+    total: u16,
+    ink: [u8; 3],
+    mut rect: impl FnMut(i32, i32, i32, i32, [u8; 3]),
+) {
+    if total <= 10 || arena.0 < 24 || arena.1 < 16 {
+        return;
+    }
+    let seconds = total >= sim::LIVE_FIELD_TICKS_PER_TURN;
+    let value = if seconds {
+        u32::from(left).div_ceil(sim::TICKS_PER_SECOND)
+    } else {
+        u32::from(left)
+    };
+    let count = value.max(1).ilog10() as i32 + 1;
+    let w = (count + i32::from(seconds)) * 4 + 1;
+    let x = (at.0 - w / 2).clamp(0, i32::from(arena.0) - w);
+    let y = (at.1 - 8).clamp(0, i32::from(arena.1) - 7);
+    rect(x, y, w, 7, [13, 10, 31]);
+    let mut glyph = |slot: i32, rows: [u8; 5]| {
+        for (j, bits) in rows.iter().enumerate() {
+            for k in 0..3 {
+                if bits & (4 >> k) != 0 {
+                    rect(x + 1 + slot * 4 + k, y + 1 + j as i32, 1, 1, ink);
+                }
+            }
+        }
+    };
+    let mut n = value;
+    for i in (0..count).rev() {
+        glyph(i, DIGITS[n as usize % 10]);
+        n /= 10;
+    }
+    if seconds {
+        glyph(count, SECONDS);
+    }
+}
+
 /// One layout pass per frame. Offset overlapping charges on the same surface.
 #[derive(Default)]
 pub struct Labels(Vec<(i32, i32)>);
