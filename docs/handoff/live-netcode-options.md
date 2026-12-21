@@ -4,6 +4,7 @@ Author: Claude Opus 5.5 (netcode researcher), 2026-12-21, briefed by the Spellcr
 recommendation, not shipped code. The Live Trial builder owns implementation.
 Contract today: [live-and-wego-spec.md §2](live-and-wego-spec.md) (Fable), built in [live2-lab2.md](live2-lab2.md)
 and [live-trial.md](live-trial.md).
+Parts of §1, §4.1, §5 (P3) and §10 are out of date: see [tick-stamped-inputs.md](tick-stamped-inputs.md) §7.
 
 The operator's goal (2026-12-21) was **"let's try to get the live play to be snappy."** The operator's own idea is
 for the client to run slightly ahead: apply its own actions locally at once, send them, and show a small glitch if
