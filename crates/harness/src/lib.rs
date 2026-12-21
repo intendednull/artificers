@@ -144,9 +144,9 @@ fn runes_books(tables: &Tables) -> Result<Vec<sim::Spellbook>, String> {
     let mut extra = tables.default_spellbook.clone();
     extra.name = "Runes".into();
     for (slot, recipe) in [
-        "ball straight power_up cooldown_up",
-        "ball homing_drift phase_step explosive",
-        "ball boomerang element:Oil",
+        "ball straight power_up",
+        "ball homing_drift phase_step carry",
+        "ball boomerang warp",
         "ball sticky duration_up short_fuse line explosive",
         "ball lob airburst liquid:Lava",
         "line timed_fuse gas element:Slime",

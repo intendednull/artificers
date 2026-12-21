@@ -158,6 +158,7 @@ flow end to end.
 
 | Finding | Test |
 | :--- | :--- |
+| Carry and Warp were missing from the six-seat scripted load | `bench_scenarios_run_cleanly_and_deterministically` now includes a homing Blink ride and a returning Warp in the supplemental book. Its all-choice assertion still checks every active workshop variant. |
 | A mixed archive applied Warp to a retired delivery and failed its next restore | `live1_lab1::lab1_all_modules_random_custom_spellbooks_roundtrip` pins both Carry and Warp on a split Meteor Orb. `apex_runes_and_meteor_blast_match_artificer_spec` keeps their appended addresses stable. |
 | The backstop obscured Force in the Power comparison | `emitter_lessons_fire_two_distinct_casts_from_the_same_aim` compares actual damage and final displacement from identical starts. |
 | QA3 R1 (`move_to` airborne fall damage) | `crates/harness/tests/match_cli.rs` `r1_m1_t6_move_to_lands_safely_and_preview_warns_fall_momentum` (fresh-match form since SIM 11) |
