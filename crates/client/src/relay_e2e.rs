@@ -276,6 +276,17 @@ fn play_turns(c: &mut Core, planned: &mut Option<Value>) {
     c.tick(133); // 8 ticks: faster than real time
 }
 
+// A predicted last turn can have the same winner but no final hash.
+fn assert_same_confirmed_result(h: &Value, g: &Value) {
+    assert!(h["outcome"].is_object() || h["outcome"] == "draw", "{h}");
+    assert_eq!(h["outcome"], g["outcome"]);
+    assert_eq!(h["hash"], g["hash"]);
+    assert_eq!(h["hashes"], g["hashes"]);
+    assert_eq!(h["hashes"], h["turn"].as_u64().unwrap() + 1);
+    assert_eq!(h["tick"], g["tick"]);
+    assert_eq!(h["state_hash"], g["state_hash"]);
+}
+
 /// Two clients create and join a relay room, play a match to the end, and agree on the
 /// result and the final confirmed turn hash. Mid-match the guest's connection dies; it
 /// reconnects with its token (badge "Reconnecting", then back to the relay) and the match goes
@@ -383,10 +394,7 @@ fn two_clients_play_a_relay_match_with_a_reconnect() {
     server.join().unwrap();
     let (h, g) = (h.expect("host thread"), g.expect("guest thread"));
     eprintln!("host  {h}\nguest {g}");
-    assert!(h["outcome"].is_object() || h["outcome"] == "draw", "{h}");
-    assert_eq!(h["outcome"], g["outcome"]);
-    assert_eq!(h["hash"], g["hash"]);
-    assert_eq!(h["hashes"], g["hashes"]);
+    assert_same_confirmed_result(&h, &g);
     assert!(h["hashes"].as_u64().unwrap() > 2, "{h}");
 }
 
@@ -647,10 +655,7 @@ fn reloaded_guest_rejoins_mid_match_from_stored_token_and_converges() {
     server.join().unwrap();
     let (h, g) = (h.expect("host"), g.expect("guest"));
     eprintln!("reload host  {h}\nreload guest {g}");
-    assert!(h["outcome"].is_object() || h["outcome"] == "draw", "{h}");
-    assert_eq!(h["outcome"], g["outcome"]);
-    assert_eq!(h["hash"], g["hash"]);
-    assert_eq!(h["hashes"], g["hashes"]);
+    assert_same_confirmed_result(&h, &g);
 }
 
 /// Spawns one relay room server for an arbitrary 6-char `code`.

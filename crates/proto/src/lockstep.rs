@@ -1015,8 +1015,13 @@ impl<S: LockstepSim> Lockstep<S> {
         }
     }
 
-    /// The outcome once the sim has finished.
+    /// Publish a result only when all local input leading to it has been
+    /// confirmed. A late room control can still replace the final turn,
+    /// even after the displayed simulation has reached Resolve.
     pub fn outcome(&self) -> Option<Outcome> {
+        if self.is_speculating() {
+            return None;
+        }
         match self.d.sim.needs() {
             Needs::Finished(o) => Some(o),
             _ => None,

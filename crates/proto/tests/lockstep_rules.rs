@@ -162,3 +162,51 @@ fn removal_leaving_one_team_ends_action_at_once() {
     assert_eq!(ls.outcome(), Some(sim::Outcome::Win(TeamId(0))));
     assert!(ls.caught_up());
 }
+
+/// A leader can run through Resolve while the last input is still in
+/// flight. Its local draw is provisional. A competing control entry
+/// can still make this a win for the other peer.
+#[test]
+fn a_predicted_finish_waits_for_the_log_before_publishing_a_result() {
+    use sim::{Needs, Outcome};
+
+    let rules = FakeRules {
+        turn_limit: 1,
+        ..FakeRules::default()
+    };
+    let world = FakeSim::from_start(&start(2), rules);
+    for (entry, expected) in [
+        (input(0, 0, 0, true), Outcome::Draw),
+        (
+            LogEntry::Ctl(Ctl::Concede(SeatId(1))),
+            Outcome::Win(TeamId(0)),
+        ),
+    ] {
+        let mut leader = Lockstep::new(world.clone(), 0, vec![SeatId(0)]);
+        let mut guest = Lockstep::new(world.clone(), 0, Vec::new());
+        let mut events = Vec::new();
+        leader.advance(100, &mut events);
+        assert!(leader.push_local(
+            TickInput {
+                act: Some(Act::EndTurn),
+                ..Default::default()
+            },
+            &mut events
+        ));
+        leader.advance(100, &mut events);
+        assert!(leader.is_speculating());
+        assert_eq!(leader.sim().needs(), Needs::Finished(Outcome::Draw));
+        assert_eq!(leader.outcome(), None, "a draw can still be rolled back");
+        assert!(leader.hash_trail().is_empty());
+
+        for peer in [&mut leader, &mut guest] {
+            peer.on_log(1, entry.clone()).unwrap();
+            peer.advance(100, &mut events);
+            assert_eq!(peer.outcome(), Some(expected));
+            assert_eq!(peer.hash_trail().len(), 1);
+            assert!(!peer.is_speculating());
+        }
+        assert_eq!(leader.hash_trail(), guest.hash_trail());
+        assert_eq!(leader.sim().tick_count(), guest.sim().tick_count());
+    }
+}

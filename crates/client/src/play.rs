@@ -2503,10 +2503,7 @@ impl Net {
         let ls = self.session.lockstep()?;
         let m = self.m.as_ref()?;
         let end = ls.sim().tick_count();
-        let outcome = ls.outcome().or(match ls.sim().needs() {
-            Needs::Finished(o) => Some(o),
-            _ => None,
-        });
+        let outcome = ls.outcome();
         let cast_log = ls.sim().cast_log(m);
         let teams = &m.info;
         let rows: Vec<PostMatchRow> = m
@@ -2554,10 +2551,7 @@ impl Net {
         };
         let end = ls.sim().tick_count();
         let rounds = ls.sim().turn().round;
-        let outcome = ls.outcome().or(match ls.sim().needs() {
-            Needs::Finished(o) => Some(o),
-            _ => None,
-        });
+        let outcome = ls.outcome();
         let cast_log = ls.sim().cast_log(m);
         let map_title = crate::replay::builtin_level_title(recorded_start.start.level)
             .unwrap_or_else(|| "Custom Arena".into());
@@ -2583,13 +2577,11 @@ impl Net {
     }
 
     fn finished(&self) -> bool {
+        // Keep pumping the room while a predicted finish awaits its echo.
+        // Showing post-match here would also save an incomplete replay.
         self.session
             .lockstep()
-            .is_some_and(|l| l.outcome().is_some() || matches!(l.sim().needs(), Needs::Finished(_)))
-            || self
-                .session
-                .lockstep()
-                .is_some_and(|l| l.desync().is_some())
+            .is_some_and(|l| l.outcome().is_some() || l.desync().is_some())
     }
 
     /// `true` when at least two distinct teams would still have living artificers after `seat`
@@ -2774,10 +2766,7 @@ impl Net {
             "your_seats": if self.sandbox.is_some() {
                 Some(self.local_human_seat().into_iter().map(|s|s.0).collect::<Vec<_>>())
             } else { m.map(|m| m.local.iter().map(|s| s.0).collect::<Vec<_>>()) },
-            "outcome": self.session.lockstep().and_then(|ls|ls.outcome()).or(match sim.needs() {
-                Needs::Finished(o) => Some(o),
-                _ => None,
-            }).map(|o| match o {
+            "outcome": self.session.lockstep().and_then(|ls| ls.outcome()).map(|o| match o {
                 Outcome::Win(team) => json!({"win": team.0}),
                 Outcome::Draw => json!("draw"),
             }),
@@ -4617,6 +4606,63 @@ mod tests {
             view.dirty.clear();
             n.sync_view(&mut view, None).unwrap();
             assert!(view.dirty.is_empty());
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_predicted_draw_cannot_open_post_match_or_escape_to_the_bridge() {
+        let mut c = Core::new();
+        quick_duel(&mut c, 0);
+        with_net(|n| {
+            let mut init = MatchInit::duel(42, &n.tables);
+            init.config.round_limit = 1;
+            let sim = Sim::new(n.tables.clone(), &init).unwrap();
+            let driver = n.session.lockstep_mut().unwrap();
+            *driver = proto::Lockstep::new(RoomSim::new(sim, &init), 0, vec![SeatId(0), SeatId(1)]);
+            let mut events = Vec::new();
+            let pass = TickInput {
+                act: Some(Act::EndTurn),
+                ..Default::default()
+            };
+            driver.advance(600, &mut events);
+            // Deliver the first seat's pass, then withhold the last pass
+            // until the leader's predicted match has ended in a draw.
+            let first = driver.local_turn().unwrap();
+            driver
+                .on_log(
+                    1,
+                    proto::LogEntry::Input {
+                        seat: first,
+                        turn: 0,
+                        frames: proto::Frames::encode(&[pass]),
+                    },
+                )
+                .unwrap();
+            driver.advance(600, &mut events);
+            let last = driver.local_turn().unwrap();
+            assert_ne!(first, last);
+            assert!(driver.push_local(pass, &mut events));
+            driver.advance(600, &mut events);
+            assert_eq!(driver.sim().needs(), Needs::Finished(Outcome::Draw));
+            assert!(driver.is_speculating());
+            assert_eq!(driver.hash_trail().len(), 1);
+            assert!(!n.finished());
+            assert_eq!(n.post_match().unwrap().outcome, None);
+            assert!(n.state_json()["outcome"].is_null());
+
+            // The room had accepted a concession before that last pass.
+            let driver = n.session.lockstep_mut().unwrap();
+            driver
+                .on_log(2, proto::LogEntry::Ctl(proto::Ctl::Concede(first)))
+                .unwrap();
+            driver.advance(600, &mut events);
+            assert!(!driver.is_speculating());
+            assert_eq!(driver.hash_trail().len(), 2);
+            let winner = init.seats[usize::from(last.0)].team;
+            assert!(n.finished());
+            assert_eq!(n.post_match().unwrap().outcome, Some(Outcome::Win(winner)));
+            assert_eq!(n.state_json()["outcome"], json!({"win": winner.0}));
         })
         .unwrap();
     }

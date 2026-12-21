@@ -243,6 +243,40 @@ fn lobby_start_play_reconnect_and_converge() {
 }
 
 #[test]
+fn lost_echo_of_the_last_input_still_requires_a_reconnect() {
+    let mut w = World::new();
+    w.join("Ada", Role::Player);
+    w.join("Bo", Role::Player);
+    w.steps(3);
+    w.lobby_ready();
+    w.s(0).lobby_op(LobbyOp::Start).unwrap();
+    // The fixture plays 40 turns. play_frame has already run the local
+    // resolve, but the next pump has not yet echoed the input batch.
+    let leader = (0..50_000)
+        .find_map(|_| {
+            w.step();
+            w.clients.iter().position(|(s, ..)| {
+                s.lockstep().is_some_and(|ls| {
+                    // A prediction from turn 38 can already display 39.
+                    // Wait until the previous turn has actually settled.
+                    ls.hash_trail().len() == 39 && ls.is_speculating() && ls.local_turn().is_none()
+                })
+            })
+        })
+        .expect("a locally predicted final turn");
+    let ls = w.s(leader).lockstep().unwrap();
+    assert_eq!(ls.turn(), 39);
+    assert_eq!(ls.outcome(), None);
+    w.cut(leader);
+    w.step();
+    assert_eq!(w.s(leader).state(), &SessionState::Reconnecting);
+    w.play_until_over(50_000);
+    assert!(w.events(leader).contains(&SessionEvent::Reconnected));
+    w.assert_converged();
+    assert_eq!(w.s(leader).lockstep().unwrap().hash_trail().len(), 40);
+}
+
+#[test]
 fn reloaded_tab_reclaims_its_seat_and_replays_the_log() {
     let mut w = World::new();
     let a = w.join("Ada", Role::Player);
