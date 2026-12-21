@@ -401,6 +401,9 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
     owns hardware timing, file pickers, GPU captures and iOS Safari. Track reproductions and
     remaining gaps in the [measurement ledger](playtest/coverage-map.md#measurement-owners).
   - The reactive bot does not paint Brush strokes; it skips Paint deliveries.
+  - In the six-seat Helix Laboratory walk, names such as Easy Bot occur several times
+    in the results. Preserve the seat number or seat color beside duplicate names in
+    the winner line and cast log so players can identify the caster.
   - Bot matches run 1–2.5 minutes, shorter than the spec's 2.5–4.5. Judge under rule 12 in playtests
     before tuning.
 
