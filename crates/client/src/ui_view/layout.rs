@@ -772,6 +772,8 @@ pub fn place_modal(id: &QaId) -> Placement {
         ("tabs", 0)
     } else if s == "readout.settings.credits" {
         ("footer", 0)
+    } else if s == "readout.settings.instant_movement" {
+        ("body", 2) // under its toggle
     } else if s.starts_with("btn.") && !s.starts_with("btn.profile.") && FOOTER.contains(&last) {
         ("footer", 1)
     } else {
@@ -1030,6 +1032,16 @@ mod tests {
         assert_eq!(
             id_order("tab.settings.audio", "tab.settings.a11y"),
             core::cmp::Ordering::Less
+        );
+        // The line that explains a setting sits right under it.
+        let (toggle, line) = (
+            "toggle.settings.instant_movement",
+            "readout.settings.instant_movement",
+        );
+        assert_eq!(id_order(toggle, line), core::cmp::Ordering::Less);
+        assert_eq!(
+            place_modal(&QaId::parse(toggle).unwrap()).order,
+            place_modal(&QaId::parse(line).unwrap()).order
         );
         assert_eq!(
             id_order("slider.settings.master", "slider.settings.ambience"),

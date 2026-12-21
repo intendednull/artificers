@@ -8249,6 +8249,8 @@ mod tests {
         bundles_sent: Vec<(u64, Vec<proto::Frames>)>,
         /// `LiveInput` messages the client sent on this link.
         inputs_sent: u64,
+        /// The connection is gone, and whether each end has heard.
+        cut: Option<[bool; 2]>,
     }
 
     /// One message in flight on a [`Recovery::Tcp`] link.
@@ -8391,6 +8393,9 @@ mod tests {
             let l = &self.link;
             let now = l.clock.get();
             let mut p = self.pipe.borrow_mut();
+            if p.cut.is_some() {
+                return Err(net::SendError);
+            }
             let dir = self.end; // client end sends on 0, room end on 1
             // Redundancy only covers the input stream (up) and logged bundles (down).
             let carried = if dir == 0 {
@@ -8495,6 +8500,10 @@ mod tests {
                 return None;
             }
             let mut p = self.pipe.borrow_mut();
+            if let Some(heard) = p.cut.as_mut() {
+                let first = !std::mem::replace(&mut heard[self.end], true);
+                return first.then_some(net::TransportEvent::Closed(net::CloseReason::Remote));
+            }
             let dir = 1 - self.end;
             if self.link.recovery == Recovery::Tcp {
                 p.tcp_recover(&self.link);
@@ -8568,6 +8577,8 @@ mod tests {
         room: RoomHost<NetemEnd>,
         peers: Vec<Net>,
         pipes: Vec<Rc<RefCell<NetemPipe>>>,
+        /// Per peer: the connections it gets when it next dials.
+        dials: Vec<Rc<RefCell<VecDeque<AnyTransport>>>>,
         /// Wall clock at `t == 0`, ms.
         base: u64,
         /// The virtual clock, ms.
@@ -8621,15 +8632,27 @@ mod tests {
         );
         let mut peers = Vec::new();
         let mut pipes = Vec::new();
+        let mut dials = Vec::new();
         for i in 0..seats {
             let (client, server, pipe) = NetemEnd::pair(Rc::clone(&link), seed + i as u64);
             assert!(room.accept(server).is_some());
+            let dial = Rc::new(RefCell::new(VecDeque::from([AnyTransport(Box::new(
+                client,
+            ))])));
+            dials.push(Rc::clone(&dial));
             peers.push(Net::new(
                 Link::Remote,
                 "NETEM1",
                 &format!("P{i}"),
                 TransportKind::Relay,
-                once_transport(AnyTransport(Box::new(client))),
+                Box::new(move || {
+                    let next = dial.borrow_mut().pop_front();
+                    next.unwrap_or_else(|| {
+                        let (mut refused, _) = Loopback::pair();
+                        net::Transport::close(&mut refused);
+                        AnyTransport(Box::new(refused))
+                    })
+                }),
             ));
             pipes.push(pipe);
         }
@@ -8688,6 +8711,7 @@ mod tests {
             room,
             peers,
             pipes,
+            dials,
             base,
             t,
         }
@@ -8709,6 +8733,7 @@ mod tests {
             pipes,
             base,
             mut t,
+            ..
         } = netem_room(
             seats,
             rtt_ms,
@@ -8922,6 +8947,7 @@ mod tests {
             pipes,
             base,
             mut t,
+            ..
         } = netem_room(
             2,
             c.rtt_ms,
@@ -9255,6 +9281,7 @@ mod tests {
                 pipes,
                 base,
                 mut t,
+                ..
             } = netem_room(2, rtt_ms, 0, 10, Recovery::Tcp, None, 11, Some(5_000));
             let seat = usize::from(peers[1].local_human_seat().unwrap().0);
             pipes[1].borrow_mut().bundles_sent.clear();
@@ -9358,6 +9385,215 @@ mod tests {
                 assert_eq!(changes, pressed, "RTT {rtt_ms} ms");
             }
         }
+    }
+
+    /// Every tick of `seat`'s logged controls that `net` still holds.
+    fn logged_inputs(net: &Net, seat: SeatId) -> Vec<(u32, TickInput)> {
+        let log = net.session.lockstep().unwrap().log();
+        log.iter()
+            .filter_map(|e| match e {
+                proto::LogEntry::Bundle {
+                    first_tick, inputs, ..
+                } => Some((*first_tick, inputs.get(usize::from(seat.0))?)),
+                _ => None,
+            })
+            .flat_map(|(first, frames)| (first..).zip(frames.decode().collect::<Vec<_>>()))
+            .collect()
+    }
+
+    /// The button changes in `inputs`, in order, after neutral.
+    fn button_changes(inputs: &[(u32, TickInput)]) -> Vec<u8> {
+        let mut changes = vec![0u8];
+        changes.extend(inputs.iter().map(|(_, x)| x.buttons));
+        changes.dedup();
+        changes
+    }
+
+    fn same_live_hashes(peers: &[Net], at_least: usize) {
+        let [a, b] = [0, 1].map(|i| peers[i].session.lockstep().unwrap().live_hash_trail());
+        let both = a.len().min(b.len());
+        assert!(both >= at_least, "live hashes: {both}");
+        assert_eq!(a[..both], b[..both], "peers agree on every live hash");
+    }
+
+    /// The connection drops with a change on its way and the client dials again: prediction
+    /// stops, starts afresh from the log, and every later change lands once and in order.
+    #[test]
+    fn live_trial_own_changes_land_again_after_a_reconnect() {
+        use sim::buttons::{LEFT, RIGHT};
+        let NetemRoom {
+            link,
+            mut room,
+            mut peers,
+            pipes,
+            dials,
+            base,
+            mut t,
+        } = netem_room(2, 100, 0, 5, Recovery::Tcp, None, 23, Some(5_000));
+        let seat = peers[1].local_human_seat().unwrap();
+        let mut humans = [HumanFrame::default(), HumanFrame::default()];
+        let from = t;
+        let (mut next_change, mut next_frame) = (t + 200, t + 1);
+        let mut cut_at = None;
+        // Changes made once the client is back, and frames drawn ahead before and after.
+        let mut pressed = Vec::new();
+        let mut ahead = [0u32; 2];
+        let mut away = 0u32;
+        while t < from + 9_000 {
+            t += 1;
+            link.clock.set(t);
+            room.pump(base + t);
+            let back = peers[1].reconnects > 0;
+            if t >= next_change && t < from + 8_000 {
+                humans[1].buttons = match humans[1].buttons {
+                    0 => RIGHT,
+                    RIGHT => LEFT,
+                    _ => 0,
+                };
+                if back {
+                    pressed.push(humans[1].buttons);
+                }
+                next_change = t + 130;
+            }
+            if t < next_frame {
+                continue;
+            }
+            for (peer, human) in peers.iter_mut().zip(&mut humans) {
+                peer.step(17, human);
+                peer.records.clear();
+            }
+            next_frame = t + 17;
+            let playing = *peers[1].session.state() == net::SessionState::Playing;
+            if playing {
+                ahead[usize::from(back)] += u32::from(peers[1].own_body.tally.ahead > 0);
+            } else {
+                away += 1;
+                assert_eq!(
+                    peers[1].own_body.tally.ahead, 0,
+                    "nothing predicted offline"
+                );
+            }
+            let c = peers[1].own_input.counts;
+            if cut_at.is_none() && t > from + 3_000 && c.sent > c.landed + c.lost {
+                // With a change in flight. The next connection is ready when the client dials.
+                cut_at = Some(t);
+                pipes[1].borrow_mut().cut = Some([false; 2]);
+                let (client, server, _) = NetemEnd::pair(Rc::clone(&link), 99);
+                assert!(room.accept(server).is_some());
+                dials[1]
+                    .borrow_mut()
+                    .push_back(AnyTransport(Box::new(client)));
+            }
+        }
+        assert!(cut_at.is_some(), "a change was in flight");
+        assert_eq!(peers[1].reconnects, 1);
+        assert!(away > 0, "the client noticed");
+        assert!(ahead[0] > 60 && ahead[1] > 60, "drawn ahead: {ahead:?}");
+        let own = &peers[1].own_input;
+        assert!(own.settled(), "{own:?}");
+        let c = own.counts;
+        assert!(c.lost >= 1, "the change in flight died with the connection");
+        assert_eq!(c.sent, c.landed + c.lost);
+        assert!(pressed.len() > 10);
+        let logged = button_changes(&logged_inputs(&peers[0], seat));
+        assert!(
+            logged.ends_with(&pressed),
+            "every change after the reconnect, once and in order: {logged:?} vs {pressed:?}"
+        );
+        same_live_hashes(&peers, 3);
+    }
+
+    /// Changes sent just before a knockout and while down still reach the log, once and in
+    /// order, and are neither dropped nor drawn while the Artificer is down.
+    #[test]
+    fn live_trial_own_changes_land_through_a_knockout() {
+        use sim::buttons::{LEFT, RIGHT};
+        // One HP: the player's own cast at its feet knocks it out.
+        let NetemRoom {
+            link,
+            mut room,
+            mut peers,
+            base,
+            mut t,
+            ..
+        } = netem_room(2, 100, 0, 5, Recovery::Tcp, None, 31, Some(1));
+        let seat = peers[1].local_human_seat().unwrap();
+        let mut humans = [HumanFrame::default(), HumanFrame::default()];
+        humans[1].aim = 49_152;
+        let mut pressed = vec![0u8];
+        let (mut next_change, mut next_frame, mut frame) = (t + 100, t + 1, 0u32);
+        // (first tick seen down, changes then in flight), and the first tick seen standing again.
+        let mut knocked: Option<(u32, u32)> = None;
+        let mut risen = None;
+        let mut end = t + 60_000;
+        while t < end {
+            t += 1;
+            link.clock.set(t);
+            room.pump(base + t);
+            if t >= next_change && end - t > 1_000 {
+                humans[1].buttons = match humans[1].buttons {
+                    0 => RIGHT,
+                    RIGHT => LEFT,
+                    _ => 0,
+                };
+                pressed.push(humans[1].buttons);
+                next_change = t + 70;
+            }
+            if t < next_frame {
+                continue;
+            }
+            frame += 1;
+            if knocked.is_none() && frame.is_multiple_of(6) {
+                peers[1].m.as_mut().unwrap().pending = Some(Act::Cast { slot: 6, power: 20 });
+            }
+            for (peer, human) in peers.iter_mut().zip(&mut humans) {
+                peer.step(17, human);
+                peer.records.clear();
+            }
+            next_frame = t + 17;
+            assert!(!peers[1].finished(), "the match goes on");
+            let sim = peers[1].sim().unwrap();
+            let me = sim
+                .artificers()
+                .into_iter()
+                .find(|w| w.seat == Some(seat))
+                .unwrap();
+            let down = !me.alive || sim.live_life(me.id).is_some_and(|l| l.down > 0);
+            let tick = sim.tick_count();
+            if down {
+                assert_eq!(
+                    peers[1].own_walk(),
+                    None,
+                    "a body that is down is the sim's"
+                );
+                if knocked.is_none() {
+                    let c = peers[1].own_input.counts;
+                    knocked = Some((tick, c.sent - c.landed - c.lost));
+                    end = t + 6_000;
+                }
+            } else if knocked.is_some() && risen.is_none() {
+                risen = Some(tick);
+            }
+        }
+        let (fell, in_flight) = knocked.expect("the player's own cast knocked it out");
+        let rose = risen.expect("it stood up again");
+        assert!(in_flight >= 1, "a change was on its way at the knockout");
+        let own = &peers[1].own_input;
+        assert!(own.settled(), "{own:?}");
+        assert_eq!(own.counts.lost, 0);
+        assert_eq!(own.counts.sent, own.counts.landed);
+        let logged = logged_inputs(&peers[0], seat);
+        assert_eq!(button_changes(&logged), pressed);
+        let while_down: Vec<_> = logged
+            .iter()
+            .filter(|(tick, _)| (fell..rose).contains(tick))
+            .copied()
+            .collect();
+        assert!(
+            button_changes(&while_down).len() > in_flight as usize + 2,
+            "changes sent before and during the knockout landed during it"
+        );
+        same_live_hashes(&peers, 3);
     }
 
     /// What prediction does for, and to, one player who keeps changing direction among three

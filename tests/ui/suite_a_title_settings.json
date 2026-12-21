@@ -58,6 +58,7 @@
     {"expect": {"node": "toggle.settings.screen_shake", "value": "0%"}},
     {"do": "click", "id": "toggle.settings.film_grain"},
     {"expect": {"node": "toggle.settings.instant_movement", "selected": true}},
+    {"expect": {"node": "readout.settings.instant_movement", "label_contains": "as soon as you press"}},
     {"do": "click", "id": "toggle.settings.instant_movement"},
     {"expect": {"node": "toggle.settings.instant_movement", "selected": false}},
     {"do": "select", "id": "select.settings.scale", "option": "Smooth Fit"},

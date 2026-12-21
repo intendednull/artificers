@@ -276,8 +276,10 @@ impl OwnInput {
         self.pending.is_empty()
     }
 
-    /// The connection or the seat changed: start again from the log.
+    /// The connection or the seat changed: start again from the log. Whatever was on its way
+    /// counts as lost; if it did arrive, the log shows it.
     pub(super) fn restart(&mut self) {
+        self.counts.lost += self.pending.len() as u32; // a second of changes at most
         *self = OwnInput {
             next_seq: self.next_seq,
             counts: self.counts,

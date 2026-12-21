@@ -2157,8 +2157,15 @@ impl UiModel {
                 );
                 v.put(
                     ids::TOGGLE_SETTINGS_INSTANT_MOVEMENT,
-                    toggle("Instant Movement", s.instant_movement)
-                        .tip("Your Artificer moves as you press, before the room answers"),
+                    toggle("Instant Movement", s.instant_movement),
+                );
+                v.put(
+                    ids::READOUT_SETTINGS_INSTANT_MOVEMENT,
+                    UiNode::new(
+                        Role::Readout,
+                        "Your Artificer moves as soon as you press. Turn off to see it exactly \
+                         where the server has it.",
+                    ),
                 );
             }
             2 => {
