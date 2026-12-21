@@ -200,6 +200,50 @@ the owning track rather than requiring a player to reproduce it.
   very bad network. If a duplicated tab follows an invite link, its `Leave` removes the member the original tab still
   uses, and the original tab drops out of the old party with `BadToken`. All rare; watch, no fix planned.
 
+## December playtest triage, SIM 33
+
+The 36 older reports combine several observations apiece. Each row tracks one topic, so
+the same receipt can appear in more than one row. A resolved topic does not close the
+unrelated parts of a report. Keep the raw messages and the seen list private.
+
+### Resolved or superseded
+
+| Topic | Decision | Receipts |
+| --- | --- | --- |
+| Budget and runes | Apex promotion, first-turn locks, bare price numbers and internal card IDs referred to the retired workshop. Seven equal shortcuts now share 100 points. Paid steps and Idle explanations have compiler and browser tests. | #0d232420 #12730e9c #31e70821 #39cf95b4 #99842496 #fbef5a06 #0e41558e #d04a5cc7 #458f602e #0582c60b #3fded7dc #10afe607 |
+| Book selection and invalid drafts | Restoring the equipped Codex, displaying the correct destination and rejecting invalid saves have dedicated tests. A concurrent host edit is a separate case below. | #12730e9c #60e8054f #c607a610 #99842496 #97c1152e #3a668c56 #0e41558e #d04a5cc7 #458f602e #33130582 #0582c60b |
+| Damage and history | Scoring now stops at remaining health and excludes self and teammate knockouts. The full scrollable cast history and material-name deduplication have regression tests. | #0d232420 #12730e9c #60e8054f #c607a610 #964e3164 #e072931f #39cf95b4 #0e41558e #458f602e #6f051c93 |
+| Map capacity | Starter previews show spawn counts. In the five-seat walk the host must see a compatible alternative before launching. The protocol follow-up remains in the backlog. | #a0587cf9 #e59e462f #712d7ee3 #e63bc54f #10afe607 |
+| Feedback text entry | The old phone driver missed text input. The 844×390 Chromium touch walk passed typing, cancel, failure, retry and receipt using a local fixture. Android keyboard coverage remains with the Live Trial builder. | #8331e9ba #6c3a9a91 #99842496 #a8130908 |
+| Lab and practice | The Lab now identifies nearby stations. The practice cavern has a real dummy and damage feedback. A party kick retiring its old Practice room is intentional. See the party rotation entry below. | #6c3a9a91 #31e70821 #964e3164 #458f602e #10afe607 |
+
+Rerun `workshop_matrix`, `workshop_spells_open_ready_on_every_key_and_recover_after_casting`,
+`new_room_equips_the_players_codex_and_leaves_bots_and_peers_alone`,
+`overkill_and_post_ko_damage_credit_only_remaining_hp`, `self_and_teammate_kos_are_not_credited`,
+`cast_log_knockouts_count_only_opponents` and `post_match_cast_log_shows_every_entry_including_early_highlights`.
+The [coverage map](coverage-map.md) has the five-seat lobby walk and the shared recipe checks.
+Use `node scripts/ui-walk.mjs --feedback --mobile --size 844x390` with a local build
+for the form. That walk uses synthetic input and a local endpoint.
+
+### Follow-ups
+
+These are reports to test or design choices to review. Follow the
+[measurement rules](coverage-map.md#measurement-owners) before treating an observation
+as a result. No balance or naming changes follow automatically from this list.
+
+| Owner | Next check | Receipts |
+| --- | --- | --- |
+| Client lead | Check team identifiers and the winner summary in 3v3 and three pairs. Rotate seats and verify allies and winners are identifiable without colour. | #0d232420 #8331e9ba #12730e9c #60e8054f #6c3a9a91 #31e70821 #964e3164 #e072931f #39cf95b4 #99842496 #97c1152e #a8130908 #6f051c93 #ec407c94 #21dbb3e7 #ba34354a |
+| Client lead | Check for stale status and danger icons after elimination, overlapping stains, self-hit callouts, spectator hover and usable screen area. Compare an active player and spectator with six seats. Respawn picking is a separate state. | #8331e9ba #c607a610 #6c3a9a91 #31e70821 #964e3164 #39cf95b4 #99842496 #97c1152e #3a668c56 #a8130908 #ec407c94 #712d7ee3 #e63bc54f #3fded7dc #10afe607 |
+| Client lead | Exercise first-visit hints, joining, movement and aim, Pass spacing, practice paint, the Anvil toolbar and results controls at 844×390 and 800×360. Include the short roster and full cast log. | #0d232420 #8331e9ba #6c3a9a91 #31e70821 #99842496 #a8130908 #712d7ee3 #10afe607 |
+| Client lead | Run a host and two followers through replacement rooms, rematch, rejoin after start, sit-out, stale presence and map sync. Check the room, host, book and Ready state after each transition. | #0d232420 #8331e9ba #12730e9c #60e8054f #e072931f #39cf95b4 #f4a4ed25 #97c1152e #a0587cf9 #dbc98acc #3a668c56 #a82ded9b #8ad63eac #219e102e #ce147c9b #e59e462f #6f051c93 #ec407c94 #712d7ee3 #0582c60b #e63bc54f #3fded7dc #10afe607 |
+| Live Trial builder and client lead | Compare a relay host reload during a duel with a guest reload. Check duplicate-tab detection, absence, catch-up and forfeit notices. Passing guest tests leave the host case open. | #dbc98acc #a82ded9b #fbef5a06 #8ad63eac |
+| Spellcraft advisor | Review custom spell labels, Idle shortcut hints, import names, overhead or self-hit warnings, instant Swift actions and the armed slot after a refused selection. Compare preview and dock for two near-identical builds. Naming changes need operator approval. | #0d232420 #c607a610 #31e70821 #e072931f #f4a4ed25 #219e102e #0e41558e #458f602e #33130582 #ec407c94 #21dbb3e7 #ba34354a #3fded7dc |
+| Client lead | Script invalid and successful map saves and reloads, wardrobe swatches and tools, editing during a party, and a lobby map change. Check feedback, validation bounds, selected documents, presence and epitaph visibility. | #c607a610 #39cf95b4 #219e102e #0e41558e #d04a5cc7 #ce147c9b #e59e462f |
+| Client lead | Exercise replay speed, highlights and exit, history, health, Swift details, copying a build and scorecard wording. Check retained books and a forfeit ending. | #dbc98acc #a82ded9b #8ad63eac #219e102e #0e41558e |
+| Project lead | Compare duel capacity, party entry, difficulty, default selection, team setup, turn order, elevations and opening tips across two, four and six players. Changes to match rules require a design decision. | #12730e9c #60e8054f #31e70821 #964e3164 #e072931f #39cf95b4 #99842496 #a0587cf9 #fbef5a06 #dbc98acc #3a668c56 #a82ded9b #219e102e #6f051c93 #ec407c94 #21dbb3e7 #ba34354a #10afe607 |
+| Project lead | Record hazard ticks while aiming and at respawn, different retreat and turn timers, gravity cues, timeouts and the first lava tick on seeded maps. Pacing suggestions conflict. Keep the current timing until review. | #0d232420 #8331e9ba #60e8054f #c607a610 #6c3a9a91 #99842496 #97c1152e #a0587cf9 #fbef5a06 #dbc98acc #3a668c56 #a82ded9b #d04a5cc7 #6f051c93 #ec407c94 #21dbb3e7 #ba34354a #0582c60b #e63bc54f #3fded7dc #8ad63eac #964e3164 |
+
 ## §3 Accepted by design (do not report)
 
 - **Big burst KOs, runaway chain reactions, seat-1 win skew** in soaks: rule 12 (wildly OP party balance). Report
