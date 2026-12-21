@@ -1,3 +1,4 @@
+// Frozen migration oracle for tests and the reaction map. The game loads element-families.ron.
 // Reactions (tech §3.2, CD §2.2). Entry (a, b) applies when a cell of `a` samples a neighbour `b`.
 // Every non-air awake cell samples, solids included. Important pairs are written from both sides
 // so a short-lived flame still lights the fuel before it dies.

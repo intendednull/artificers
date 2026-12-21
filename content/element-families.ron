@@ -1,4 +1,4 @@
-// Design data only. Phase and tags come from materials.ron. The family defaults to the
+// Cell contact rules. Phase and tags come from materials.ron. The family defaults to the
 // form's own ID. A link names the next form, never a reaction by itself. All numbers
 // are percentages, per directed sample (or per successful reaction for a spawn).
 (

@@ -12,7 +12,7 @@ macro_rules! embed {
 const FILES: [(&str, &str); 17] = embed![
     "flags.ron",
     "materials.ron",
-    "reactions.ron",
+    "element-families.ron",
     "blasts.ron",
     "statuses.ron",
     "modules.ron",

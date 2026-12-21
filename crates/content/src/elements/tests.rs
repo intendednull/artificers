@@ -1,51 +1,130 @@
 use super::*;
+use crate::{builtin, compile, load};
+
+const ORACLE: &str = include_str!("../../../../content/reactions.ron");
 
 fn shipped() -> ContentSet {
-    crate::load(&crate::builtin::files()).unwrap()
+    load(&builtin::files()).unwrap()
+}
+
+fn changed(find: &str, replace: &str) -> Result<ContentSet, Vec<ContentError>> {
+    let mut files = builtin::files();
+    let text = files.get_mut(FILE).unwrap();
+    assert!(text.contains(find), "missing fixture {find}");
+    *text = text.replacen(find, replace, 1);
+    load(&files)
 }
 
 #[test]
-fn independent_derivation_matches_every_compiled_field_and_hash() {
-    let mut set = shipped();
-    let reference = crate::compile(&set).unwrap();
-    set.reactions.clear();
-    set.reactions = derive(&set).unwrap();
-    let derived = crate::compile(&set).unwrap();
+fn independent_oracle_matches_every_compiled_cell_field() {
+    let set = shipped();
+    let live = compile(&set).unwrap();
+    assert_eq!(live.reactions.n, 28);
+    assert_eq!(live.reactions.rules.len(), 28 * 28);
+    assert_eq!(live.reactions.rules.iter().flatten().count(), 63);
+    assert_eq!(live.compute_content_hash(), live.content_hash);
+    verify_legacy(&set, &live, ORACLE).unwrap();
 
-    assert_eq!(derived.reactions.n, 28);
-    assert_eq!(derived.reactions.rules.len(), 28 * 28);
-    assert_eq!(derived.reactions.rules.iter().flatten().count(), 63);
-    // Compare whole rules, including absent rows, ordered by-products, flags,
-    // budget deltas, effects and sounds. Report the directed pair on failure.
-    for a in &set.materials {
-        for b in &set.materials {
-            let (x, y) = (sim::MatId(a.id), sim::MatId(b.id));
-            assert_eq!(
-                derived.reactions.get(x, y),
-                reference.reactions.get(x, y),
-                "{} sampling {}",
-                a.name,
-                b.name
-            );
-        }
+    // A changed reference must fail even when all active pair IDs still agree.
+    let altered = ORACLE.replacen("p: 0.04", "p: 0.08", 1);
+    assert!(
+        verify_legacy(&set, &live, &altered)
+            .unwrap_err()
+            .contains("Acid sampling Stone")
+    );
+    assert!(verify_legacy(&set, &live, "[]").is_err());
+    assert!(verify_legacy(&set, &live, "broken").is_err());
+}
+
+#[test]
+fn shipped_loader_requires_the_active_source_and_ignores_any_oracle() {
+    let mut files = builtin::files();
+    assert!(crate::SIM_FILES.contains(&FILE));
+    assert!(!crate::SIM_FILES.contains(&"reactions.ron"));
+    assert!(!files.contains_key("reactions.ron"));
+    let live = compile(&load(&files).unwrap()).unwrap();
+    files.insert("reactions.ron".into(), "deliberately invalid".into());
+    assert_eq!(live, compile(&load(&files).unwrap()).unwrap());
+    files.remove(FILE);
+    assert!(matches!(load(&files).unwrap_err().as_slice(),
+        [ContentError::MissingFile { file }] if file == FILE));
+}
+
+#[test]
+fn edits_to_loaded_rates_and_material_tags_drive_gameplay_and_map() {
+    let base = shipped();
+    let original = compile(&base).unwrap();
+    let mut edited = changed(
+        "Corrode(rate: 4, into: Air)",
+        "Corrode(rate: 50, into: Air)",
+    )
+    .unwrap();
+    let id = |name: &str| sim::MatId(base.materials.iter().find(|m| m.name == name).unwrap().id);
+    let (acid, stone, current) = (id("Acid"), id("Stone"), id("Electricity"));
+    // Mutation after load must still affect the next compile, including tag expansion.
+    edited.materials[usize::from(stone.0)]
+        .tags
+        .push(Tag::Conductive);
+    let live = compile(&edited).unwrap();
+    assert_ne!(original.content_hash, live.content_hash);
+    assert_eq!(live.reactions.get(acid, stone).unwrap().p, 32768);
+    for (x, y) in [(stone, current), (current, stone)] {
+        assert!(original.reactions.get(x, y).is_none());
+        assert_eq!(
+            live.reactions.get(x, y).unwrap().verbs,
+            Verb::Conduct.into()
+        );
     }
-    assert_eq!(derived.reactions, reference.reactions);
-    assert_eq!(derived.compute_content_hash(), reference.content_hash);
-    assert_eq!(derived.content_hash, reference.content_hash);
-    assert_eq!(derived, reference);
+    let map = describe(&edited).unwrap();
+    let rules = map["rules"].as_array().unwrap();
+    assert_eq!(rules.len(), 65);
+    assert!(
+        rules
+            .iter()
+            .any(|r| r["a"] == "Acid" && r["b"] == "Stone" && r["rate"] == 50)
+    );
+    assert!(
+        rules.iter().any(|r| r["a"] == "Stone"
+            && r["b"] == "Electricity"
+            && r["verbs"] == json!(["Conduct"]))
+    );
+    assert!(verify_legacy(&edited, &live, ORACLE).is_err());
+}
+
+fn expected_verbs(a: &str, b: &str) -> ReactionVerbs {
+    use Verb::*;
+    let verbs: &[Verb] = match (a, b) {
+        ("Lava", "Water") | ("Water", "Lava") => &[Heat, Chill],
+        ("Fire", "Water") | ("Water", "Fire") => &[Douse],
+        ("Fire", "Snow") => &[Douse, Heat],
+        ("Ember", "Water") => &[Douse, Chill],
+        ("Steam", "Ice") => &[Chill],
+        ("Sand", "Lava") | ("Ice", "Ember" | "Fire" | "Lava") | ("Snow", "Ember" | "Lava") => {
+            &[Heat]
+        }
+        ("Acid", "Stone" | "Dirt" | "Wood" | "Ice" | "Metal") => &[Corrode],
+        ("Electricity", "Water" | "Metal") | ("Water" | "Metal", "Electricity") => &[Conduct],
+        ("Gunpowder", "Fire" | "Ember" | "Lava" | "Electricity")
+        | ("Fire" | "Ember" | "Lava" | "Electricity", "Gunpowder") => &[Detonate],
+        ("Wood" | "Oil" | "Brimstone" | "BouncyShroom", "Fire" | "Ember" | "Lava")
+        | ("Fire" | "Ember" | "Lava", "Wood" | "Oil" | "Brimstone")
+        | ("Fire", "BouncyShroom")
+        | ("ToxicGas" | "OilVapor", "Fire" | "Ember" | "Lava" | "Electricity") => &[Ignite],
+        ("Slime", "ArcaneFlux" | "Electricity") | ("Brimstone", "Water") => &[Signature],
+        _ => &[],
+    };
+    verbs.iter().copied().collect()
 }
 
 #[test]
-fn map_describes_exactly_the_active_directed_pairs() {
-    let mut set = shipped();
-    let expected = crate::compile(&set).unwrap().reactions;
-    set.reactions.clear();
+fn all_784_pairs_have_the_expected_verbs_and_map_rates() {
+    let set = shipped();
+    let live = compile(&set).unwrap();
     let map = describe(&set).unwrap();
-    let derived = derive(&set).unwrap();
     let forms = map["forms"].as_array().unwrap();
     let rules = map["rules"].as_array().unwrap();
     assert_eq!(forms.len(), set.materials.len());
-    assert_eq!(rules.len(), expected.rules.iter().flatten().count());
+    assert_eq!(rules.len(), 63);
     for a in &set.materials {
         let form = &forms[usize::from(a.id)];
         assert_eq!(form["id"], a.name);
@@ -55,26 +134,25 @@ fn map_describes_exactly_the_active_directed_pairs() {
         }
         for b in &set.materials {
             let entry = rules.iter().find(|r| r["a"] == a.name && r["b"] == b.name);
-            let rule = expected.get(sim::MatId(a.id), sim::MatId(b.id));
+            let rule = live.reactions.get(sim::MatId(a.id), sim::MatId(b.id));
+            let verbs = expected_verbs(&a.name, &b.name);
             assert_eq!(
-                entry.is_some(),
                 rule.is_some(),
+                verbs != ReactionVerbs::default(),
                 "{} sampling {}",
                 a.name,
                 b.name
             );
+            assert_eq!(entry.is_some(), rule.is_some());
             if let Some(entry) = entry {
-                assert!(!entry["verbs"].as_array().unwrap().is_empty());
+                let rule = rule.unwrap();
+                let labels: Vec<Verb> = serde_json::from_value(entry["verbs"].clone()).unwrap();
+                assert_eq!(labels.len(), verbs.iter().count());
+                assert_eq!(labels.into_iter().collect::<ReactionVerbs>(), verbs);
+                assert_eq!(rule.verbs, verbs);
                 assert!(entry["summary"].as_str().unwrap().len() > 1);
-                let percent = entry["rate"].as_u64().unwrap();
-                let raw = derived
-                    .iter()
-                    .find(|r| {
-                        r.a == Reagent::Mat(Name(a.name.clone()))
-                            && r.b == Reagent::Mat(Name(b.name.clone()))
-                    })
-                    .unwrap();
-                assert_eq!(percent as f64 / 100.0, raw.p);
+                let rate = entry["rate"].as_u64().unwrap();
+                assert_eq!(((rate * 65536 + 50) / 100).min(65535), u64::from(rule.p));
             }
         }
     }
@@ -83,46 +161,45 @@ fn map_describes_exactly_the_active_directed_pairs() {
     assert_eq!(by_id("Sand")["hotter"], "Crystal");
     assert_eq!(by_id("Steam")["cooler"], "Water");
     let pair = |a: &str, b: &str| rules.iter().find(|r| r["a"] == a && r["b"] == b).unwrap();
-    assert_eq!(pair("Lava", "Water")["verbs"], json!(["Heat", "Chill"]));
-    assert_eq!(pair("Fire", "Snow")["verbs"], json!(["Douse", "Heat"]));
     assert_eq!(pair("Wood", "Fire")["rate"], 12);
     assert_eq!(pair("Fire", "Wood")["rate"], 65);
     assert_eq!(pair("Slime", "Electricity")["signature"], "Slime burst");
 }
 
 fn reject(find: &str, replace: &str, reason: &str) {
-    let text = DATA.replacen(find, replace, 1);
-    assert_ne!(text, DATA);
-    let set = shipped();
-    let err = parse(&text)
-        .and_then(|data| {
-            let cells = cells(&set, &data)?;
-            expand(&cells, &data).map(|_| ())
-        })
-        .expect_err("bad family data must fail");
+    let err = changed(find, replace)
+        .and_then(|set| compile(&set))
+        .unwrap_err();
     assert!(
-        err.contains(reason),
-        "{replace} should fail with {reason}, got {err}"
+        err.iter()
+            .any(|e| e.to_string().contains(FILE) && e.to_string().contains(reason)),
+        "{replace} should fail with {reason}, got {err:?}"
     );
 }
 
 #[test]
-fn ambiguous_and_invalid_claims_fail_before_compilation() {
-    reject("(Fire, 65)", "(Fire, 65), (Fire, 65)", "duplicate reaction");
+fn ambiguous_and_invalid_claims_fail_during_load_or_compile() {
+    reject("(Fire, 65)", "(Fire, 65), (Fire, 65)", "both cover");
     reject(
         "a: Brimstone, b: [Water]",
         "a: Electricity, b: [Metal]",
-        "duplicate reaction",
+        "both cover",
     );
     reject("rate: 45", "rate: 101", "1..=100");
     reject("Above, 50", "Above, 0", "1..=100");
     reject("(Lava, 30)", "(Lava, 101)", "1..=100");
     reject("(Ember, 38)", "(Water, 38)", "Igniter");
     reject("Slime burst", "  ", "signature name");
+    reject("sfx: slime_flux", "sfx: Missing", "unknown sfx class");
+    reject(
+        "Explode(\"slime_flux\")",
+        "Explode(\"missing\")",
+        "unknown blast",
+    );
 }
 
 #[test]
-fn invalid_forms_and_ladders_fail_before_compilation() {
+fn invalid_forms_and_ladders_fail_during_load_or_compile() {
     reject("(id: Bedrock),", "", "unknown form Bedrock");
     reject(
         "(id: Bedrock),",
@@ -134,8 +211,8 @@ fn invalid_forms_and_ladders_fail_before_compilation() {
     reject("cooler: Stone", "cooler: Ice", "same family");
     reject("cooler: Stone", "cooler: Lava", "acyclic");
     reject("cooler: Ash, ", "", "temperature link");
-    reject("into: Air", "into: Missing", "unknown form Missing");
-    reject("ToxicGas, Above", "Missing, Above", "unknown form Missing");
+    reject("into: Air", "into: Missing", "unknown material");
+    reject("ToxicGas, Above", "Missing, Above", "unknown material");
     reject(
         "ArcaneFlux, Electricity",
         "Flux, Electricity",

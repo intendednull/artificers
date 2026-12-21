@@ -444,43 +444,33 @@ fn parse_errors_name_the_file() {
 
 #[test]
 fn unknown_names_name_file_and_item() {
-    let mut set = shipped();
-    set.reactions[0].b_becomes = Some(Name("Unobtainium".into()));
+    let mut files = builtin::files();
+    let forms = files.get_mut("element-families.ron").unwrap();
+    *forms = forms.replacen("into: Air", "into: Unobtainium", 1);
+    let mut set = load(&files).unwrap();
     set.modules[0].stats.as_mut().unwrap().blast = Some("nope".into());
     let e = errors_of(&set);
     assert!(has(&e, |e| matches!(e,
         ContentError::UnknownName { file, item, kind: "material", name }
-            if file == "reactions.ron" && item.starts_with("rule #0") && name == "Unobtainium")));
+            if file == "element-families.ron" && item.contains("Stone") && name == "Unobtainium")));
     assert!(has(&e, |e| matches!(e,
         ContentError::UnknownName { file, item, kind: "blast", .. }
             if file == "modules.ron" && item == "spark_bolt")));
     // Display carries file and item too.
-    assert!(e[0].to_string().starts_with("reactions.ron: rule #0"));
+    assert!(e[0].to_string().starts_with("element-families.ron: rule #"));
 }
 
 #[test]
 fn overlapping_reaction_rules_conflict() {
-    let mut set = shipped();
-    // `Electricity + Tag(Conductive)` already covers (Electricity, Metal).
-    let first = set
-        .reactions
-        .iter()
-        .position(|r| r.b == crate::schema::Reagent::Tag(Tag::Conductive))
-        .unwrap();
-    let mut dup = set.reactions[first].clone();
-    dup.b = crate::schema::Reagent::Mat(Name("Metal".into()));
-    set.reactions.push(dup);
-    let last = (set.reactions.len() - 1) as u16;
+    // Conduct already claims this pair via Metal's Conductive tag.
+    let mut files = builtin::files();
+    let forms = files.get_mut("element-families.ron").unwrap();
+    *forms = forms.replace("a: Brimstone, b: [Water]", "a: Electricity, b: [Metal]");
+    let set = load(&files).unwrap();
     let e = errors_of(&set);
-    assert_eq!(
-        e,
-        vec![ContentError::ReactionConflict {
-            a: "Electricity".into(),
-            b: "Metal".into(),
-            first: first as u16,
-            second: last,
-        }]
-    );
+    assert!(matches!(e.as_slice(),
+        [ContentError::ReactionConflict { a, b, first, second }]
+            if a == "Electricity" && b == "Metal" && first < second));
 }
 
 #[test]
@@ -672,11 +662,12 @@ fn invalid_spellbooks_are_rejected_with_their_name() {
 
 #[test]
 fn probabilities_out_of_range_are_rejected() {
-    let mut set = shipped();
-    set.reactions[3].p = 1.5;
-    assert!(has(&errors_of(&set), |e| matches!(e,
-        ContentError::Invalid { file, message, .. }
-            if file == "reactions.ron" && message.contains("0.0..=1.0"))));
+    let mut files = builtin::files();
+    let forms = files.get_mut("element-families.ron").unwrap();
+    *forms = forms.replacen("rate: 45", "rate: 101", 1);
+    assert!(has(&load(&files).unwrap_err(), |e| matches!(e,
+        ContentError::Parse { file, message }
+            if file == "element-families.ron" && message.contains("1..=100"))));
 }
 
 #[test]

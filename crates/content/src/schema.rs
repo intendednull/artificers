@@ -44,7 +44,8 @@ impl<'de> Deserialize<'de> for Name {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ContentSet {
     pub materials: Vec<Material>,
-    pub reactions: Vec<Reaction>,
+    /// Form ladders and responses. Expansion uses the current materials at compile time.
+    pub elements: crate::elements::Families,
     pub statuses: Vec<Status>,
     pub modules: Vec<Module>,
     pub utilities: Vec<Utility>,
@@ -251,7 +252,8 @@ pub struct Obs {
 // ---------------------------------------------------------------------------------------------
 // §3.2 Reactions
 
-/// One reaction rule (tech §3.2). Unset outcomes leave that side unchanged.
+/// One expanded contact outcome (tech §3.2). Also reads the migration oracle.
+/// Unset outcomes leave that side unchanged.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename = "Reaction")]
 pub struct Reaction {

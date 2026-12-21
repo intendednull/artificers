@@ -95,8 +95,8 @@ pub enum ContentError {
         kind: &'static str,
         name: String,
     },
-    /// Two rules for the same ordered material pair after tag expansion (tech §3.2).
-    /// `first` and `second` are 0-based rule indices in `reactions.ron`.
+    /// Two rules for the same ordered material pair (tech §3.2).
+    /// `first` and `second` are zero-based indices in the expansion.
     ReactionConflict {
         a: String,
         b: String,
@@ -129,7 +129,7 @@ impl core::fmt::Display for ContentError {
                 second,
             } => write!(
                 f,
-                "reactions.ron: rules #{first} and #{second} both cover ({a}, {b})"
+                "element-families.ron: rules #{first} and #{second} both cover ({a}, {b})"
             ),
             ContentError::Invalid {
                 file,

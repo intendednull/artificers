@@ -5,8 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sim::tables::{
     AuxRole, BlastProps, Burn, CalamityProps, ContactDamage, FlagOp, FlagRules, MatProps, MatTags,
-    ModuleKind, ModuleProps, ModuleStats, ReactionEffect, ReactionRule, ReactionTable, SpawnRule,
-    StainProps, StatusKind, StatusProps, Surface, UtilityKind, UtilityProps,
+    ModuleKind, ModuleProps, ModuleStats, ReactionEffect, ReactionRule, ReactionTable,
+    ReactionVerbs, SpawnRule, StainProps, StatusKind, StatusProps, Surface, UtilityKind,
+    UtilityProps,
 };
 use sim::{
     CellFlags, FX_ONE, Fx, MatId, ModuleRef, Phase, SfxClass, SpellRef, Spellbook, Tables,
@@ -37,8 +38,8 @@ const ALL_STATUS: [StatusKind; 9] = [
 /// Checks, reporting every failure with its file and item:
 /// - materials: ids dense from 0 (`Air`) and below `MatId::LIMIT`, unique names and glyphs,
 ///   lifetimes `1 <= min <= max`, `surface` on solids only, render colours `#RRGGBB`;
-/// - reactions: every name resolves, `0 <= p <= 1`, a tag matches at least one material, and no
-///   two rules cover the same ordered pair after tag expansion;
+/// - elements: each material has one form, links stay within families, rates are in 1..=100,
+///   and no two verbs or exceptions independently claim the same ordered contact;
 /// - blasts, modules, utilities: unique ids, names resolve, kind-specific requirements
 ///   (Flask/Brush/Trail take materials, Bridge paints one);
 /// - statuses and calamities: at most one row each; kinds without a row compile to an inert row;
@@ -283,6 +284,29 @@ fn flag_op(op: schema::FlagOp) -> FlagOp {
     match op {
         schema::FlagOp::Set(f) => FlagOp::Set(flag(f)),
         schema::FlagOp::Clear(f) => FlagOp::Clear(flag(f)),
+    }
+}
+
+/// Build an oracle with its own tag expansion. No active family rules enter this path.
+pub(crate) fn legacy_reactions(
+    set: &ContentSet,
+    legacy: Vec<schema::Reaction>,
+) -> Result<ReactionTable, String> {
+    let mut c = Ctx::default();
+    let materials = c.materials(set);
+    if !c.errors.is_empty() {
+        return Err(format!("{:?}", c.errors));
+    }
+    c.sfx(set);
+    c.blasts(set, &materials);
+    let rows = legacy
+        .into_iter()
+        .map(|r| (r, ReactionVerbs::default()))
+        .collect();
+    let table = c.reaction_table("reactions.ron", rows, &materials);
+    match c.errors.first() {
+        Some(error) => Err(error.to_string()),
+        None => Ok(table),
     }
 }
 
@@ -601,11 +625,11 @@ impl Ctx {
         out
     }
 
-    // -- reactions.ron ------------------------------------------------------------------------
+    // -- element-families.ron -----------------------------------------------------------------
 
-    fn reagent(&mut self, item: &str, r: &Reagent, mats: &[MatProps]) -> Vec<MatId> {
+    fn reagent(&mut self, file: &str, item: &str, r: &Reagent, mats: &[MatProps]) -> Vec<MatId> {
         match r {
-            Reagent::Mat(n) => self.mat("reactions.ron", item, n).into_iter().collect(),
+            Reagent::Mat(n) => self.mat(file, item, n).into_iter().collect(),
             Reagent::Tag(t) => {
                 let bit = tag_bit(*t);
                 let ids: Vec<MatId> = (0..mats.len())
@@ -613,11 +637,7 @@ impl Ctx {
                     .map(|i| MatId(i as u8))
                     .collect();
                 if ids.is_empty() {
-                    self.invalid(
-                        "reactions.ron",
-                        item,
-                        format!("tag {t:?} matches no material"),
-                    );
+                    self.invalid(file, item, format!("tag {t:?} matches no material"));
                 }
                 ids
             }
@@ -625,27 +645,41 @@ impl Ctx {
     }
 
     fn reactions(&mut self, set: &ContentSet, mats: &[MatProps]) -> ReactionTable {
-        const F: &str = "reactions.ron";
+        match crate::elements::derive(set) {
+            Ok(rows) => self.reaction_table(crate::elements::FILE, rows, mats),
+            Err(e) => {
+                self.errors.push(e);
+                ReactionTable::empty(mats.len() as u8)
+            }
+        }
+    }
+
+    fn reaction_table(
+        &mut self,
+        file: &str,
+        rows: Vec<(schema::Reaction, ReactionVerbs)>,
+        mats: &[MatProps],
+    ) -> ReactionTable {
         let n = mats.len() as u8; // <= MatId::LIMIT
         let mut table = ReactionTable::empty(n);
         let mut owner: Vec<Option<u16>> = vec![None; table.rules.len()];
-        if set.reactions.len() > usize::from(u16::MAX) {
-            self.invalid(F, "reactions", "too many rules");
+        if rows.len() > usize::from(u16::MAX) {
+            self.invalid(file, "reactions", "too many rules");
             return table;
         }
-        for (i, r) in set.reactions.iter().enumerate() {
+        for (i, (r, verbs)) in rows.into_iter().enumerate() {
             let item = format!("rule #{i} ({:?} + {:?})", r.a, r.b);
             let item = item.as_str();
             let p = prob(r.p).unwrap_or_else(|| {
-                self.invalid(F, item, "p must be in 0.0..=1.0");
+                self.invalid(file, item, "p must be in 0.0..=1.0");
                 0
             });
             let mut spawn = Vec::new();
             for (m, at, sp) in &r.spawn {
-                let mat = self.mat(F, item, m);
+                let mat = self.mat(file, item, m);
                 let sp = prob(*sp);
                 if sp.is_none() {
-                    self.invalid(F, item, "spawn probability must be in 0.0..=1.0");
+                    self.invalid(file, item, "spawn probability must be in 0.0..=1.0");
                 }
                 if let (Some(mat), Some(p)) = (mat, sp) {
                     spawn.push(SpawnRule { mat, at: *at, p });
@@ -653,10 +687,10 @@ impl Ctx {
             }
             let effect = r.effect.as_ref().map(|e| match e {
                 Effect::Explode(b) => ReactionEffect::Explode {
-                    blast: self.blast(F, item, b).unwrap_or(0),
+                    blast: self.blast(file, item, b).unwrap_or(0),
                 },
                 Effect::FlashFill(b) => ReactionEffect::FlashFill {
-                    blast: self.blast(F, item, b).unwrap_or(0),
+                    blast: self.blast(file, item, b).unwrap_or(0),
                 },
                 Effect::Conduct => ReactionEffect::Conduct,
                 Effect::Warp => ReactionEffect::Warp,
@@ -665,15 +699,15 @@ impl Ctx {
             let sfx = r.sfx.as_ref().and_then(|s| {
                 let c = self.sfx.get(&s.0).copied();
                 if c.is_none() {
-                    self.unknown(F, item, "sfx class", &s.0);
+                    self.unknown(file, item, "sfx class", &s.0);
                 }
                 c
             });
             let rule = ReactionRule {
-                verbs: Default::default(),
+                verbs,
                 p,
-                a_becomes: r.a_becomes.as_ref().and_then(|m| self.mat(F, item, m)),
-                b_becomes: r.b_becomes.as_ref().and_then(|m| self.mat(F, item, m)),
+                a_becomes: r.a_becomes.as_ref().and_then(|m| self.mat(file, item, m)),
+                b_becomes: r.b_becomes.as_ref().and_then(|m| self.mat(file, item, m)),
                 a_flag: r.a_flag.map(flag_op),
                 b_flag: r.b_flag.map(flag_op),
                 a_aux: r.a_aux,
@@ -682,18 +716,13 @@ impl Ctx {
                 effect,
                 sfx,
             };
-            let a_ids = self.reagent(item, &r.a, mats);
-            let b_ids = self.reagent(item, &r.b, mats);
+            let a_ids = self.reagent(file, item, &r.a, mats);
+            let b_ids = self.reagent(file, item, &r.b, mats);
             for &a in &a_ids {
                 for &b in &b_ids {
                     let k = usize::from(a.0) * usize::from(n) + usize::from(b.0);
                     if let Some(first) = owner[k] {
-                        self.errors.push(ContentError::ReactionConflict {
-                            a: mats[usize::from(a.0)].name.clone(),
-                            b: mats[usize::from(b.0)].name.clone(),
-                            first,
-                            second: i as u16,
-                        });
+                        self.invalid(file, item, format!("also covered by rule #{first}"));
                     } else {
                         owner[k] = Some(i as u16);
                         table.rules[k] = Some(rule.clone());

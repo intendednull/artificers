@@ -1,29 +1,30 @@
-//! Offline cell reaction model for the element map. The shipped loader still reads
-//! reactions.ron. Neither derivation nor map generation consults those pair rules.
+//! Cell reaction authoring. Both the game and the reaction map expand the same loaded
+//! family data against the current material tags. Expansion happens only during compilation.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sim::{Phase, tables::SpawnAt};
+use sim::tables::{ReactionVerb as Verb, ReactionVerbs, SpawnAt};
+use sim::{Phase, Tables};
 
+use crate::ContentError;
 use crate::schema::{CellFlag, ContentSet, Effect, FlagOp, Material, Name, Reaction, Reagent, Tag};
 
-const DATA: &str = include_str!("../../../content/element-families.ron");
+pub(crate) const FILE: &str = "element-families.ron";
 
-/// Produce fully expanded, ordered reactions for the normal content compiler.
-/// Omitted pairs stay empty. Only the compiler rounds probabilities to thresholds.
-pub fn derive(set: &ContentSet) -> Result<Vec<Reaction>, String> {
-    let data = parse(DATA)?;
-    let cells = cells(set, &data)?;
-    Ok(expand(&cells, &data)?.into_iter().map(|c| c.rule).collect())
+/// Omitted pairs stay empty. The standard compiler rounds probabilities to thresholds.
+pub(crate) fn derive(set: &ContentSet) -> Result<Vec<(Reaction, ReactionVerbs)>, ContentError> {
+    let (_, claims) = model(set)?;
+    Ok(claims
+        .into_iter()
+        .map(|c| (c.rule, c.verbs.iter().copied().collect()))
+        .collect())
 }
 
 /// Describe the same expansion, including inert forms and only active pairs.
 pub fn describe(set: &ContentSet) -> Result<Value, String> {
-    let data = parse(DATA)?;
-    let cells = cells(set, &data)?;
-    let rules = expand(&cells, &data)?;
+    let (cells, rules) = model(set).map_err(|e| e.to_string())?;
     let mut forms: Vec<_> = cells.values().collect();
     forms.sort_by_key(|c| c.mat.id);
     Ok(json!({
@@ -32,22 +33,59 @@ pub fn describe(set: &ContentSet) -> Result<Value, String> {
     }))
 }
 
-#[derive(Deserialize)]
+/// Migration check for tests and the map generator. Only the caller embeds the old input.
+/// The oracle predates verb identities, so compare every other field of every directed pair.
+pub fn verify_legacy(set: &ContentSet, live: &Tables, oracle: &str) -> Result<(), String> {
+    let old = crate::ron_options()
+        .from_str::<Vec<Reaction>>(oracle)
+        .map_err(|e| format!("reactions.ron: {e}"))?;
+    let reference = crate::compile::legacy_reactions(set, old)?;
+    let active = &live.reactions;
+    if active.n != reference.n || active.rules.len() != reference.rules.len() {
+        return Err("Reaction table dimensions differ from the migration oracle".into());
+    }
+    for a in &set.materials {
+        for b in &set.materials {
+            let (x, y) = (sim::MatId(a.id), sim::MatId(b.id));
+            let mut expected = reference.get(x, y).cloned();
+            let actual = active.get(x, y);
+            if let (Some(rule), Some(other)) = (&mut expected, actual) {
+                if other.verbs == ReactionVerbs::default() {
+                    return Err(format!(
+                        "Missing reaction verb for {} sampling {}",
+                        a.name, b.name
+                    ));
+                }
+                rule.verbs = other.verbs;
+            }
+            if actual != expected.as_ref() {
+                return Err(format!(
+                    "Reaction changed for {} sampling {}: expected {expected:?}, got {actual:?}",
+                    a.name, b.name
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Authored cell data from `element-families.ron`. Loaded independently of material tags.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Families {
+pub struct Families {
     forms: Vec<Form>,
     exceptions: Vec<Exception>,
 }
 
-fn parse(text: &str) -> Result<Families, String> {
-    crate::ron_options()
-        .from_str(text)
-        .map_err(|e| format!("element-families.ron: {e}"))
-}
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(try_from = "u8")]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "u8", into = "u8")]
 struct Rate(u8);
+
+impl From<Rate> for u8 {
+    fn from(rate: Rate) -> Self {
+        rate.0
+    }
+}
 
 impl TryFrom<u8> for Rate {
     type Error = String;
@@ -75,7 +113,7 @@ enum Property {
     Flammable,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Form {
     id: Name,
@@ -93,7 +131,7 @@ struct Form {
 
 type Spawn = (Name, SpawnAt, Rate);
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 enum Response {
     Heat(Vec<(Name, Rate)>),
@@ -114,13 +152,13 @@ enum Response {
     Detonate(Rate),
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 enum ExceptionKind {
     Douse,
     Signature(String),
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Exception {
     kind: ExceptionKind,
@@ -254,18 +292,12 @@ struct Claim {
     b: u8,
     rule: Reaction,
     rate: Rate,
-    verbs: &'static [&'static str],
+    verbs: &'static [Verb],
     signature: Option<String>,
 }
 
 impl Claim {
-    fn new(
-        a: Cell,
-        b: Cell,
-        rate: Rate,
-        verbs: &'static [&'static str],
-        sfx: Option<&str>,
-    ) -> Self {
+    fn new(a: Cell, b: Cell, rate: Rate, verbs: &'static [Verb], sfx: Option<&str>) -> Self {
         Self {
             a: a.mat.id,
             b: b.mat.id,
@@ -362,14 +394,36 @@ fn expand(cells: &Cells, data: &Families) -> Result<Vec<Claim>, String> {
     for exception in &data.exceptions {
         exception.apply(cells, &mut claims)?;
     }
+    Ok(claims)
+}
+
+fn model(set: &ContentSet) -> Result<(Cells<'_>, Vec<Claim>), ContentError> {
+    let invalid = |message| ContentError::Invalid {
+        file: FILE.into(),
+        item: "cell forms".into(),
+        message,
+    };
+    let cells = cells(set, &set.elements).map_err(invalid)?;
+    let mut claims = expand(&cells, &set.elements).map_err(invalid)?;
+    if claims.len() > usize::from(u16::MAX) {
+        return Err(invalid("too many reaction rules".into()));
+    }
 
     // Never let an exception silently mask a verb or another exception.
     claims.sort_by_key(|claim| (claim.a, claim.b));
     let mut last = None;
-    for claim in &claims {
+    for (i, claim) in claims.iter().enumerate() {
         let r = &claim.rule;
         if last.replace((claim.a, claim.b)) == Some((claim.a, claim.b)) {
-            return Err(format!("duplicate reaction {:?} + {:?}", r.a, r.b));
+            let (Reagent::Mat(a), Reagent::Mat(b)) = (&r.a, &r.b) else {
+                return Err(invalid("unexpanded reaction".into()));
+            };
+            return Err(ContentError::ReactionConflict {
+                a: a.0.clone(),
+                b: b.0.clone(),
+                first: (i - 1) as u16,
+                second: i as u16,
+            });
         }
         for id in r
             .a_becomes
@@ -377,10 +431,17 @@ fn expand(cells: &Cells, data: &Families) -> Result<Vec<Claim>, String> {
             .chain(&r.b_becomes)
             .chain(r.spawn.iter().map(|p| &p.0))
         {
-            cell(cells, id)?;
+            if !cells.contains_key(id) {
+                return Err(ContentError::UnknownName {
+                    file: FILE.into(),
+                    item: format!("rule #{i} ({:?} + {:?})", r.a, r.b),
+                    kind: "material",
+                    name: id.0.clone(),
+                });
+            }
         }
     }
-    Ok(claims)
+    Ok((cells, claims))
 }
 
 impl Response {
@@ -399,12 +460,12 @@ impl Response {
                     let mut hit = if heating {
                         b.require(b.has(Property::Hot), "Hot")?;
                         let sound = c.tagged(Tag::Meltable).then_some("quench");
-                        Claim::new(c, b, *rate, &["Heat"], sound)
+                        Claim::new(c, b, *rate, &[Verb::Heat], sound)
                     } else if c.has(Property::Hot) && b.has(Property::Douses) {
-                        Claim::new(c, b, *rate, &["Douse", "Chill"], Some("quench"))
+                        Claim::new(c, b, *rate, &[Verb::Douse, Verb::Chill], Some("quench"))
                     } else {
                         b.require(b.has(Property::Cold), "Cold")?;
-                        Claim::new(c, b, *rate, &["Chill"], None)
+                        Claim::new(c, b, *rate, &[Verb::Chill], None)
                     };
                     hit.rule.a_becomes = target.clone();
                     out.push(hit);
@@ -424,7 +485,8 @@ impl Response {
                     (c, b, &c.form.cooler, &b.form.hotter),
                     (b, c, &b.form.hotter, &c.form.cooler),
                 ] {
-                    let mut hit = Claim::new(a, b, *rate, &["Heat", "Chill"], Some("quench"));
+                    let mut hit =
+                        Claim::new(a, b, *rate, &[Verb::Heat, Verb::Chill], Some("quench"));
                     hit.rule.a_becomes = left.clone();
                     hit.rule.b_becomes = right.clone();
                     out.push(hit);
@@ -437,7 +499,7 @@ impl Response {
             } => {
                 c.require(c.tagged(Tag::Corrodible), "Corrodible")?;
                 for &acid in cells.values().filter(|a| a.tagged(Tag::Corrosive)) {
-                    let mut hit = Claim::new(acid, c, *rate, &["Corrode"], Some("acid"));
+                    let mut hit = Claim::new(acid, c, *rate, &[Verb::Corrode], Some("acid"));
                     hit.rule.a_aux = -1;
                     hit.rule.b_becomes = Some(into.clone());
                     hit.rule.spawn = spawn(products);
@@ -454,11 +516,11 @@ impl Response {
                 c.require(!gas || from.is_empty(), "only vapor-side flashes")?;
                 for &b in cells.values() {
                     if gas && b.spark() {
-                        let mut hit = Claim::new(c, b, *rate, &["Ignite"], Some("gas_flash"));
+                        let mut hit = Claim::new(c, b, *rate, &[Verb::Ignite], Some("gas_flash"));
                         hit.rule.effect = Some(Effect::FlashFill("gas_flash".into()));
                         out.push(hit);
                     } else if !gas && b.tagged(Tag::Igniter) {
-                        let mut hit = Claim::new(c, b, *rate, &["Ignite"], Some("fire"));
+                        let mut hit = Claim::new(c, b, *rate, &[Verb::Ignite], Some("fire"));
                         hit.rule.a_flag = Some(FlagOp::Set(CellFlag::Burning));
                         out.push(hit);
                     }
@@ -466,7 +528,7 @@ impl Response {
                 for (id, rate) in from {
                     let source = cell(cells, id)?;
                     source.require(source.tagged(Tag::Igniter), "Igniter")?;
-                    let mut hit = Claim::new(source, c, *rate, &["Ignite"], Some("fire"));
+                    let mut hit = Claim::new(source, c, *rate, &[Verb::Ignite], Some("fire"));
                     hit.rule.b_flag = Some(FlagOp::Set(CellFlag::Burning));
                     out.push(hit);
                 }
@@ -475,7 +537,7 @@ impl Response {
                 c.require(c.has(Property::Electric), "Electric")?;
                 for &other in cells.values().filter(|m| m.tagged(Tag::Conductive)) {
                     for (a, b) in [(c, other), (other, c)] {
-                        let mut hit = Claim::new(a, b, *rate, &["Conduct"], Some("electric"));
+                        let mut hit = Claim::new(a, b, *rate, &[Verb::Conduct], Some("electric"));
                         hit.rule.effect = Some(Effect::Conduct);
                         out.push(hit);
                     }
@@ -485,7 +547,7 @@ impl Response {
                 c.require(c.tagged(Tag::Explosive), "Explosive")?;
                 for &spark in cells.values().filter(|m| m.spark()) {
                     for (a, b) in [(c, spark), (spark, c)] {
-                        let mut hit = Claim::new(a, b, *rate, &["Detonate"], Some("gunpowder"));
+                        let mut hit = Claim::new(a, b, *rate, &[Verb::Detonate], Some("gunpowder"));
                         let target = if a.mat.id == c.mat.id {
                             &mut hit.rule.a_becomes
                         } else {
@@ -524,17 +586,17 @@ impl Exception {
                     };
                     hot.require(hot.has(Property::Hot), "Hot")?;
                     wet.require(wet.has(Property::Douses), "Douses")?;
-                    let verbs: &'static [&str] = if product.is_some() && *product == wet.form.hotter
+                    let verbs: &'static [Verb] = if product.is_some() && *product == wet.form.hotter
                     {
-                        &["Douse", "Heat"]
+                        &[Verb::Douse, Verb::Heat]
                     } else {
-                        &["Douse"]
+                        &[Verb::Douse]
                     };
                     Claim::new(a, b, self.rate, verbs, Some("quench"))
                 }
                 ExceptionKind::Signature(name) => {
                     a.require(!name.trim().is_empty(), "a signature name")?;
-                    let mut hit = Claim::new(a, b, self.rate, &["Signature"], None);
+                    let mut hit = Claim::new(a, b, self.rate, &[Verb::Signature], None);
                     hit.signature = Some(name.clone());
                     hit
                 }

@@ -16,7 +16,7 @@ pub type Files = BTreeMap<String, String>;
 pub const SIM_FILES: [&str; 9] = [
     "flags.ron",
     "materials.ron",
-    "reactions.ron",
+    "element-families.ron",
     "blasts.ron",
     "statuses.ron",
     "modules.ron",
@@ -65,7 +65,7 @@ fn parse_text<T: DeserializeOwned>(
 pub fn load(files: &Files) -> Result<ContentSet, Vec<ContentError>> {
     let mut e = Vec::new();
     let materials = parse(files, "materials.ron", &mut e);
-    let reactions = parse(files, "reactions.ron", &mut e);
+    let elements = parse(files, "element-families.ron", &mut e);
     let blasts = parse(files, "blasts.ron", &mut e);
     let statuses = parse(files, "statuses.ron", &mut e);
     let modules = parse(files, "modules.ron", &mut e);
@@ -86,7 +86,7 @@ pub fn load(files: &Files) -> Result<ContentSet, Vec<ContentError>> {
     }
     match (
         materials,
-        reactions,
+        elements,
         blasts,
         statuses,
         modules,
@@ -97,7 +97,7 @@ pub fn load(files: &Files) -> Result<ContentSet, Vec<ContentError>> {
     ) {
         (
             Some(materials),
-            Some(reactions),
+            Some(elements),
             Some(blasts),
             Some(statuses),
             Some(modules),
@@ -107,7 +107,7 @@ pub fn load(files: &Files) -> Result<ContentSet, Vec<ContentError>> {
             Some(flags),
         ) if e.is_empty() => Ok(ContentSet {
             materials,
-            reactions,
+            elements,
             statuses,
             modules,
             utilities,
