@@ -302,6 +302,49 @@ const LESSONS: &[Example] = &[
             ],
         ],
     },
+    Example {
+        title: "Ride or grapple",
+        launch: (9, 84),
+        rule: "Carry follows its emitter. Hover or cast again to detach.",
+        result: ["Ride to first contact.", "Follow the Line with a grapple."],
+        recipes: [&[BALL, rune("carry")], &[LINE, rune("carry")]],
+    },
+    Example {
+        title: "Catch the lift",
+        launch: (9, 47),
+        rule: "Warp at impact to catch your own updraft.",
+        result: [
+            "The plume lifts you only when close.",
+            "Arrive inside the new plume.",
+        ],
+        recipes: [
+            &[BALL, HIT, GAS, rune("carry")],
+            &[BALL, rune("warp"), HIT, GAS, rune("carry")],
+        ],
+    },
+    Example {
+        title: "Rocket jump",
+        launch: (235, 62),
+        rule: "Aim at the ground beside your feet. Force adds kick to the same blast.",
+        result: ["Jump with the blast.", "Launch farther with extra Force."],
+        recipes: [
+            &[BALL, rune("explosive")],
+            &[BALL, rune("explosive"), rune("force_up"), rune("force_up")],
+        ],
+    },
+    Example {
+        title: "Dash or recoil",
+        launch: (5, 88),
+        rule: "Carry follows a stroke but pushes against a stream.",
+        result: [
+            "Dash along the water stroke.",
+            "Let the jet push you backward.",
+        ],
+        recipes: [
+            &[bound("brush", "Water"), rune("carry")],
+            &[WATER, rune("carry")],
+        ],
+    },
 ];
 
 fn lessons(t: &sim::Tables) -> &'static [Example] {
@@ -376,6 +419,11 @@ fn glyphs(t: &sim::Tables, spell: &SpellRef) -> Vec<Ingredient> {
             } else {
                 rail::label(&m.id)
             };
+            if m.id == "carry"
+                && let Some(i) = targets[group.start]
+            {
+                label = rail::carry_name(rail::id(t, &spell.0[usize::from(i)])).into();
+            }
             if split::is_level(&m.id)
                 && let Some((rays, ring, _)) = sim::split_info(t, &spell.0, group.start)
             {

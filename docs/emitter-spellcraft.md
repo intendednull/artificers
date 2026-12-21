@@ -22,9 +22,9 @@ Build the library from the ground up as good-quality building blocks that make s
 * Behavior choices carry no hidden damage, volume or cap changes. Potency comes from base stats and enhancements only.
 * The workshop, presets, starter books, the league runner and bots all use one library. A rune outside it does not compile in a new book. The redesign need not keep old recipes working: convert old substance and stat runes on import where they map cleanly, and drop the rest.
 
-### SIM 29 roster
+### SIM 33 roster
 
-The workshop groups 39 choices into 34 cards. There are five emitters, 16 modifiers, seven triggers and six enhancements. A material binding stays on its card. The simulator’s `workshop_rune` list defines current choices for the palette, the compiler used by [starter books](../content/workshop.json) and the automated draft checker. Archived module rows remain in the data for import and legacy replay fixtures. Changing a choice shows its effect on the total price, including any change to triggered payload cost.
+The workshop groups 41 choices into 36 cards. There are five emitters, 18 modifiers, seven triggers and six enhancements. A material binding stays on its card. The simulator’s `workshop_rune` list defines current choices for the palette, the compiler used by [starter books](../content/workshop.json) and the automated draft checker. Archived module rows remain in the data for import and legacy replay fixtures. Changing a choice shows its effect on the total price, including any change to triggered payload cost.
 
 | Player choice | Card or setting | Base points | What changes |
 | --- | --- | --- | --- |
@@ -34,8 +34,8 @@ The workshop groups 39 choices into 34 cards. There are five emitters, 16 modifi
 | Motion | Flight | 1–2 | Lob adds gravity. Straight ignores wind and gravity. Weightless rises and drifts. |
 | Motion | Bounce | 1 per rebound | Spend a rebound each time a Ball splits on a bounce. |
 | Motion | Seek, Boomerang | 2 each | Steer toward a rival or curve back toward the caster. |
-| Caster movement (approved) | Carry | 4 | Ride a Ball, Grapple along a Line, Lift inside Gas, Recoil from Liquid or Dash along a Brush stroke. |
-| Caster movement (approved) | Warp | 3 | Move the caster to legal footing at the emission’s arrival. The preview shows the landing or marks it blocked. |
+| Caster movement | Carry | 4 | Ride a Ball, Grapple along a Line, Lift inside Gas, Recoil from Liquid or Dash along a Brush stroke. |
+| Caster movement | Warp | 3 | Move the caster to legal footing at the emission’s arrival. The preview shows the landing or marks it blocked. |
 | Origin | Blink | 2 | Shift the start forward up to 48 px per purchase, capped at 128 px. Brush gains reach. |
 | Terrain | Dig, Shatter | 3 each | Cut a passage or leave falling rubble. |
 | Terrain | Transmute, Create Terrain | 4, 6 | Convert existing cells or place new material. |
@@ -53,11 +53,11 @@ The workshop groups 39 choices into 34 cards. There are five emitters, 16 modifi
 
 The point budget is the only intended limit on enhancement purchases. A future match setting may let a room choose its book budget. Integer representation, deterministic work per tick, snapshots and transport still have finite capacity. Optimize the implementation to raise those limits when they bind. An engine limit must be visible as **max** and excess levels must be Idle and free.
 
-### Approved movement blocks
+### Moving the caster
 
-Carry follows one actual path per caster. A Split gives movement to the first emitted ray and every other ray still casts its effects. Ride follows the Ball to its first contact. Grapple pulls toward the end of the Line. Lift requires the caster to be inside the active plume. Recoil pushes back while the jet flows. Dash follows the drawn stroke from the caster. The rail names the motion next to Carry. Force scales acceleration and Range scales reach.
+Carry follows one actual path per caster. With simultaneous emitters, the first that has a movement rune controls the caster. A second movement carrier in the same stage is Idle and free. A trigger can hand movement to the next emission. A Split gives movement to the first emitted ray and every other ray still casts its effects. Ride follows the Ball to its first contact. Grapple pulls toward the end of the Line. Lift requires the caster to be inside the active plume. Recoil pushes back while the jet flows. Dash follows the drawn stroke from the caster. The rail names the motion next to Carry. The 24 side-by-side lessons include Ride or grapple, Catch the lift, Rocket jump and Dash or recoil. Force scales acceleration and Range scales reach.
 
-Warp tries to land the caster at the first Ball impact, Line endpoint, last painted cell, stopped jet tip or end of the first puff. Preview the destination with a silhouette and cross out the rune when landing is blocked. An occupied or off-map destination must never displace a rival. Ball + Warp → On Impact → Gas + Carry should lift the caster inside the new cloud. Explosive + Force also supports a rocket jump without a new card.
+Warp tries to land the caster at the first Ball impact, Line endpoint, last painted cell, stopped jet tip or end of the first puff. A silhouette shows clear footing and a crossed rune marks a blocked landing on the opening emission. The game rechecks the landing against the current terrain when the spell arrives. An occupied or off-map destination must never displace a rival. Ball + Warp → On Impact → Gas + Carry should lift the caster inside the new cloud. Explosive + Force also supports a rocket jump without a new card.
 
 Both actions belong only to the original Artificer for the current life. Release on hover, recast, knockout, seat loss or respawn. Sweep the whole body against terrain, stop short of a wall and never prolong Chaos, refill hover, refresh a cast or grant a shield.
 
@@ -180,6 +180,7 @@ The following checks cover the emitter library and its SIM 31 cooldowns. The [co
 | On one surface Transmute beats Shatter and Shatter beats Dig. | `one_surface_prefers_transmute_then_shatter_then_dig_in_any_order` compares the cost, active runes, compiled spell and every cell against each winner alone in 32 cases. |
 | Full-budget speed cannot tunnel through thin terrain. Extreme fields leave the next player an action and allow both modes to finish. | [Enhancement stress tests](../crates/content/tests/enhancement_extremes.rs) check the guide, actual collision, tracer, restore, respawn and Sudden Death. |
 | Clouds, spills and tripwires use their actual footprints. A sensor fires once. | [Persistent trigger fixtures](../crates/content/tests/persistent_triggers.rs) cover moving material, owner grace, curved paths, removal and restoration. |
+| Carry and Warp respect walls, the original life, the first Split ray and the retreat clock. | [Movement tests](../crates/content/tests/caster_movement.rs) cover five carriers, hazard checks, delayed links, a remote updraft, an interrupted ride, snapshots, release and rocket jumps. |
 | Sticky charges follow their host. Fuse survives turn changes without extending Chaos. | [Charge fixtures](../crates/content/tests/sticky_fuses.rs) also align two separate casts on the same release tick across a restore. |
 | Practice keeps running while long effects are active. Both casts in each lesson produce visibly different results. | `long_effects_finish_in_practice_without_a_trigger` and `emitter_lessons_fire_two_distinct_casts_from_the_same_aim` check the cavern lifetime and compare sampled frames for all 20 pairs. |
 

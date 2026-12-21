@@ -85,6 +85,19 @@ pub(super) fn level(
         .count()
 }
 
+/// The same Carry card follows the selected emission, including after
+/// a drag into a different stage.
+pub(super) fn carry_name(emitter: &str) -> &'static str {
+    match emitter {
+        "ball" => "Carry · Ride",
+        "line" => "Carry · Grapple",
+        "gas" => "Carry · Lift",
+        "liquid" => "Carry · Recoil",
+        "brush" => "Carry · Dash",
+        _ => "Carry",
+    }
+}
+
 pub(super) fn bonus(name: &str, levels: usize) -> String {
     match name {
         "range_up" | "size_up" | "power_up" | "force_up" => format!("+{}%", 20 * levels),

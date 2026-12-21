@@ -2,6 +2,7 @@
 //! are in cells, with positive y down. The match batches these into one mesh.
 mod marks;
 pub(crate) mod tracer;
+pub(crate) mod travel;
 use bevy::math::Vec2;
 use sim::{
     ArtificerId, Px, SimEvent, SpellRef, Tables,
@@ -10,7 +11,7 @@ use sim::{
 };
 
 type Rgba = [u8; 4];
-type Rect<'a> = dyn FnMut(i32, i32, i32, i32, Rgba) + 'a;
+pub(crate) type Rect<'a> = dyn FnMut(i32, i32, i32, i32, Rgba) + 'a;
 const INK: Rgba = [18, 20, 37, 255];
 const BRASS: Rgba = [209, 134, 62, 255];
 const GOLD: Rgba = [255, 202, 101, 255];
@@ -40,6 +41,8 @@ fn cast_sparks(t: &Tables, spell: &SpellRef) -> Vec<Rgba> {
                 "explosive" | "power_up" | "volcano" => MAGMA,
                 "range_up" | "force_up" | "cooldown_up" => ARC,
                 "size_up" | "bounce" | "boomerang" => RUBBER,
+                "carry" => RUBBER,
+                "warp" => RUNE,
                 "dig" | "shatter" => BRASS,
                 _ if matches!(m.kind, sim::tables::ModuleKind::Trigger(_)) => RUNE,
                 _ => GOLD,
@@ -62,6 +65,12 @@ fn dot(rect: &mut Rect<'_>, p: Vec2, size: i32, colour: Rgba) {
 /// adds its own moving mark without having to choose a single dominant effect.
 pub fn draw_tip(b: BodyAdornments, tables: &Tables, reduced: bool, rect: &mut Rect<'_>) {
     let centre = point(b.at);
+    if let Some(at) = b.carry_from {
+        travel::tether(at, b.at, rect);
+    }
+    if b.warp {
+        travel::gate(b.at, 0., if reduced { 130 } else { 225 }, rect);
+    }
     let dir = Vec2::new(b.heading.0 as f32, b.heading.1 as f32).normalize_or(Vec2::X);
     let side = dir.perp();
     let t = f32::from(b.age);

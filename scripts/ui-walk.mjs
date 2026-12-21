@@ -15,7 +15,7 @@
 //   scripts/ui-walk.mjs --mobile-input [gameplay]          phone DOM and gestures, or just the two duels, Pass and Trial Lab
 //   scripts/ui-walk.mjs --trial-casts                     desktop Trial Lab gestures, bindings, editing and bot isolation
 //   scripts/ui-walk.mjs --runes [focused] [--mobile]       emitter, tuning and shape workflow, plus the full palette unless focused
-//   scripts/ui-walk.mjs --runes PART [--mobile]            just gestures, rail, cascade, elements, split, timing, cooldown, lessons or library
+//   scripts/ui-walk.mjs --runes PART [--mobile]            just gestures, rail, cascade, elements, split, timing, cooldown, movement, lessons or library
 //   scripts/ui-walk.mjs --replay [--mobile] [--replay-dir DIR]              local recording, browser file save, reload, seek and historical playback guard
 //   scripts/ui-walk.mjs --mobile [--size WxH] [--safe-area t,r,b,l]   mobile CompactTouch suites (844x390 & 800x360)
 //   scripts/ui-walk.mjs --arenas [--mobile]               lobby gallery, custom level and four local matches
@@ -77,7 +77,7 @@ const STEP_TIMEOUT = Number(opt['step-timeout'] ?? 20) * 1000;
 const FRAME_MS = 16;
 const WAIT_TIMEOUT_MS = 5000;
 const runePart = ['1', 'focused'].includes(opt.runes ?? '1') ? null : opt.runes;
-if (runePart && !['gestures','rail','cascade','elements','split','timing','cooldown','lessons','library'].includes(runePart))
+if (runePart && !['gestures','rail','cascade','elements','split','timing','cooldown','movement','lessons','library'].includes(runePart))
   throw Error('Unknown --runes section ' + runePart);
 const ACTIONABLE = new Set(['Button', 'Toggle', 'Tab', 'TextInput', 'Select', 'Slider', 'Slot', 'Card', 'Swatch', 'Tool', 'Canvas', 'Hold']);
 const MIN_TOUCH_TARGET = 44;
@@ -1549,7 +1549,7 @@ async function walkEmitters(part) {
   const library = {
     delivery: ['ball','line','gas','brush','liquid'],
     modifier: ['element','dig','create_terrain','bounce','explosive','trail','split','straight',
-      'black_hole','shatter','transmute','sticky','volcano','homing_drift','boomerang','phase_step'],
+      'black_hole','shatter','transmute','sticky','volcano','homing_drift','boomerang','phase_step','carry','warp'],
     trigger: ['on_impact','on_bounce','short_fuse','pulse','airburst','when_near','on_expire'],
     enhancement: ['range_up','size_up','duration_up','cooldown_up','power_up','force_up'],
   };
@@ -1944,6 +1944,52 @@ async function walkEmitters(part) {
     await wait(24, '1 turn · 5s live');
   }
 
+  if (!part || part === 'movement') {
+    const reachCard = async name => {
+      const id='card.craft.rune.'+name;
+      for (let page=0;page<10;page++) {
+        const n = await check();
+        if (n[id]?.bounds) return add(name);
+        const positions=Object.entries(n).filter(([k,c])=>k.startsWith('card.craft.rune.') && c.bounds)
+          .map(([,c])=>center(c.bounds)).sort((a,b)=>a.y-b.y);
+        const from=positions.at(-1);
+        if(!from) throw Error('Empty movement palette');
+        if(mobile) {
+          const dy=Math.min(100,from.y-positions[0].y);
+          await touchPath(Array.from({length:6},(_,i)=>({x:from.x,y:from.y-dy*i/5})));
+        } else {
+          await send('Input.dispatchMouseEvent', {type:'mouseMoved', ...from});
+          await synced();
+          await send('Input.dispatchMouseEvent', {type:'mouseWheel', ...from, deltaX:0, deltaY:120});
+          await synced();
+        }
+      }
+      throw Error('Unreachable movement card '+id);
+    };
+    if (!part) await hit('btn.craft.clear_spell');
+    await tab('delivery');
+    await add('ball');
+    await tab('modifier');
+    await reachCard('carry');
+    let ride=await check();
+    if(price(ride)!==6 || ride['slot.craft.rune.1'].label!=='Carry · Ride') throw Error('Ride did not bind to Ball');
+    await tab('trigger');
+    await add('on_impact');
+    await tab('delivery');
+    await add('gas');
+    await runStep({do:'drag',from:'slot.craft.rune.1',to:'slot.craft.rune.3'});
+    const lift=await check();
+    if(lift['slot.craft.rune.3'].label!=='Carry · Lift') throw Error('Dragging Carry failed to change its motion');
+    await tab('modifier');
+    await reachCard('warp');
+    await runStep({do:'drag',from:'slot.craft.rune.4',to:'slot.craft.rune.1'});
+    const remote=await check();
+    if(remote['slot.craft.rune.1'].label!=='Warp'||remote['slot.craft.rune.4'].label!=='Carry · Lift'
+        || price(remote)!==19 || slots(remote).some(([,r]) => r.value==='Idle'))
+      throw Error('Warp did not route to the first stage '+summary(remote));
+    await workshopShot('warp-and-lift');
+  }
+
   if (!part || part === 'lessons') {
     if (!part) await hit('btn.craft.clear_spell');
     await tab('delivery');
@@ -1972,7 +2018,7 @@ async function walkEmitters(part) {
     const beforeLessons = recipeState(await ui('snapshot'));
     await hit('btn.craft.combos');
     const seen = new Set();
-    for (let i=0; i<20; i++) {
+    for (let i=0; i<24; i++) {
       const lesson = await check();
       const title = lesson['readout.combo.rule']?.label;
       if (!title || seen.has(title)) throw Error('Missing or repeated lesson '+title);
@@ -1985,7 +2031,7 @@ async function walkEmitters(part) {
       await hit('btn.combo.next');
     }
     for (const title of ['Through the wall','Shape the ruins','Set a trap','Move Split','Split on bounce',
-        'Fan or ring','Sticky charge','Longer fuse','On expiry']) {
+        'Fan or ring','Sticky charge','Longer fuse','On expiry','Ride or grapple','Catch the lift','Rocket jump','Dash or recoil']) {
       if (!seen.has(title)) throw Error('Missing lesson '+title);
     }
     if ((await node('readout.combo.rule')).label !== 'Through the wall') throw Error('Lesson navigation failed to wrap');
@@ -2050,7 +2096,7 @@ async function walkRuneLibrary() {
       checkLayout(placed);
       const slots = recipeSlots(placed);
       const chosen = slots.find(([, n]) => n.selected)?.[1];
-      const expectedLabel = ({Fuse:'Short', Flight:'Straight', 'Gravity Well':'Black Hole'})[card.label] ?? card.label;
+      const expectedLabel = ({Fuse:'Short', Flight:'Straight', 'Gravity Well':'Black Hole', Carry:'Carry · Ride'})[card.label] ?? card.label;
       if (slots.length !== size + 1 || chosen?.label !== expectedLabel || !chosen.bounds) {
         throw new Error(id + ' failed to place its own rune in the selected slot: ' + recipeState(placed));
       }
@@ -2120,7 +2166,7 @@ if (opt.runes || (!mobileInput && !relay && !opt.replay && !opt.profile && !test
     failed++;
     console.log(`FAIL Rune library (${secs}s): ${wheelFailure}`);
   } else {
-    const coverage = runePart ?? 'Emitter, shape, points, long rail, Split, Fuse, When Near, On Expire and 20 lessons';
+    const coverage = runePart ?? 'Emitter, shape, points, long rail, Split, Fuse, When Near, On Expire and 24 lessons';
     console.log(`pass ${coverage} (${count ? count+' cards placed and removed via' : 'focused'} ${mobile ? 'touch' : 'mouse'}, ${secs}s)`);
   }
   results.push({ suite: mobile ? 'mobile_rune_library' : 'desktop_wheel_scroll', pass: !wheelFailure, failure: wheelFailure });

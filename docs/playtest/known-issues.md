@@ -7,6 +7,7 @@ file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units 
 QA5 baseline from 2026-12-12. Refreshed 2026-12-20 (`SIM_VERSION = 31`, `PROTO_VERSION = 6`, 34 workshop cards, 5 starter books incl. `Zephyr`).
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **Movement spells.** A fast first ray could move its rider into the muzzle of a sibling in the same tick. Try a rising three-way Split and check that all three rays survive launch. Compare Warp targets against the actual tip of Gas, including when a trigger remains in the middle of the cloud. Exercise long grapples through a restore and knock out the caster before a delayed Warp.
 - **Enhancement growth (#530de106).** Recheck the first purchase above each former plateau, including a tenth Duration, a fast one-tick Ball, broad liquid and a large brush. Compare the action’s actual footprint and cost against the stepper. Unused purchases at the edge of the arena should be free.
 - **Lab traversal (#9f7d830c).** Compare the walk to the exit before and after a friend joins. Check a late join, reset and return from Practice. Only the Lab gets the faster pace.
 - **Rune edits (#1273aeca).** Inspect a selected stack after a pause. It must survive one tap, disappear on a quick pair and refund the correct price. Try immediately after a drag, a long press and a scroll.

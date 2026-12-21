@@ -16,6 +16,8 @@ fn one_per_emitter(key: &str) -> bool {
             | "shatter"
             | "explosive"
             | "sticky"
+            | "carry"
+            | "warp"
             | "trail"
             | "cryo"
             | "lightning"
@@ -230,8 +232,13 @@ impl Context<'_> {
             );
         }
         let inert_cloud = emitter == "gas" && matches!(element, None | Some("Ice" | "Snow"));
-        if key == "force_up" && (emitter == "brush" || inert_cloud) && !well && !has("explosive") {
-            return Some("Add Explode or Gravity Well to give Force something to push.");
+        if key == "force_up"
+            && (emitter == "brush" || inert_cloud)
+            && !well
+            && !has("explosive")
+            && !has("carry")
+        {
+            return Some("Add Explode, Gravity Well or Carry to give Force something to push.");
         }
         if key == "power_up" && !has("explosive") && (emitter == "brush" || inert_cloud) {
             return Some("Power needs a damaging hit or blast. Try adding Explode.");
@@ -424,7 +431,8 @@ impl Context<'_> {
             "duration_up" => "This timer is at its maximum duration.",
             "range_up" => "Range has reached this emission’s limit.",
             "size_up" => "Size has reached this emission’s limit.",
-            "force_up" => "Gravity Well has reached maximum force.",
+            "force_up" => "This emission has no additional force to apply.",
+            "carry"|"warp" => "A previous emitter moves you in this stage. Add a trigger between them to move twice.",
             "create_terrain" => "This Brush already paints that material.",
             "phase_step" => "Blink has reached 128 px.",
             "element" => "The emitter already uses this material.",
@@ -435,6 +443,35 @@ impl Context<'_> {
     pub fn hint(&self, owner: usize, key: &str) -> Option<&'static str> {
         let emitter = rail::id(self.t, self.rail.get(owner)?);
         Some(match (emitter, key) {
+            ("ball", "carry") => {
+                "Ride the first Ball until it touches something. Hover to let go. Force adds momentum on release."
+            }
+            ("line", "carry") => {
+                "Grapple toward the Line tip. A wall stops you. Hover to release the tether."
+            }
+            ("gas", "carry") => {
+                "Lift yourself while you touch the new plume. Force increases the updraft."
+            }
+            ("liquid", "carry") => {
+                "Recoil against the pouring jet. Aim down to jump. Force increases thrust."
+            }
+            ("brush", "carry") => {
+                "Dash along your painted path, starting from your feet. A wall stops you. Force adds momentum at the end."
+            }
+            (_, "force_up") if self.has(owner, "carry") => {
+                "Increase the strength of Carry by 20%. This also affects hits, blasts and wells."
+            }
+            ("ball", "warp") => {
+                "Warp to footing near the first impact. A hit on a player blocks the jump."
+            }
+            ("line", "warp") => {
+                "Warp near the Line tip. A crossed rune means there is nowhere to stand."
+            }
+            ("gas", "warp") => "Warp near the front of the first plume when the stream ends.",
+            ("liquid", "warp") => {
+                "Warp to clear footing at the stopped jet tip when it finishes pouring."
+            }
+            ("brush", "warp") => "Warp near the last painted pixel. Draw toward open ground.",
             ("ball", "dig") => {
                 "The Ball spins up on contact, bores through rock, then drops. Range extends the bore. Size widens it."
             }
@@ -605,6 +642,12 @@ impl Context<'_> {
         if let Some(msg) = self.hint(owner, &m.id) {
             tip.summary = msg.into();
         }
+        if m.id == "carry" {
+            tip.title = rail::carry_name(rail::id(self.t, &self.rail[owner])).into();
+        }
+        if matches!(m.id.as_str(), "carry" | "warp") {
+            tip.chips.push("First ray".into());
+        }
         if let Some(i) = index {
             let emitter = rail::id(self.t, &self.rail[owner]);
             if m.id == "element"
@@ -741,6 +784,7 @@ impl Context<'_> {
                     format!("{mat} edge")
                 }
                 ("element", Some(mat)) => mat.to_owned(),
+                ("carry", _) => rail::carry_name(emitter).into(),
                 ("black_hole", _) => "Pull".into(),
                 ("repulsion", _) => "Push".into(),
                 ("create_terrain", Some(mat)) => format!("Build {mat}"),

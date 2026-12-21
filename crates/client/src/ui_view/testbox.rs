@@ -791,6 +791,24 @@ impl LiveTestbox {
 
         let mut rect = |x, y, w, h, color| fill_rect(&mut px, x, y, w, h, color);
         self.sweeps.draw(self.reduced_flash, &mut rect);
+        use crate::spell_fx::travel;
+        for (a, b) in sim.carry_links() {
+            travel::tether(a, b, &mut rect);
+        }
+        for (a, b, age) in sim.recent_warps() {
+            travel::arrival(a, b, age, (W, H), self.reduced_flash, &mut rect);
+        }
+        if !self.preview.path.is_empty()
+            && let Some(target) = sim.warp_guide(
+                ArtificerId(0),
+                self.active_slot,
+                self.last_aim,
+                self.last_power,
+                None,
+            )
+        {
+            travel::guide(target, (W, H), self.reduced_flash, &mut rect);
+        }
         for tip in sim.body_adornments() {
             crate::spell_fx::draw_tip(tip, tables, self.reduced_flash, &mut rect);
         }
@@ -1898,7 +1916,7 @@ mod tests {
         // Check the initial body counts for the first four delivery lessons.
         // Compare actual rendered frames for every lesson, including delayed releases.
         let launch_counts = [[0, 1], [1, 1], [2, 1], [2, 1]];
-        for index in 0..20 {
+        for index in 0..24 {
             let pair = shell.model.combo().unwrap().clone();
             assert!(
                 seen.insert(pair.title.clone()),

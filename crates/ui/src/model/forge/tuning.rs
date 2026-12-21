@@ -278,6 +278,40 @@ mod tests {
     }
 
     #[test]
+    fn carry_names_its_motion_after_a_stage_change_and_activates_force() {
+        for (emitter, mode) in [
+            ("ball", "Ride"),
+            ("line", "Grapple"),
+            ("brush", "Dash"),
+            ("gas", "Lift"),
+            ("liquid", "Recoil"),
+        ] {
+            let mut m = super::super::tests::workshop();
+            tap(&mut m, emitter);
+            tap(&mut m, "carry");
+            let id = |i| ids::SLOT_CRAFT_RUNE.at(i).unwrap();
+            let card = ids::CARD_CRAFT_RUNE.named("carry").unwrap();
+            let expected = format!("Carry · {mode}");
+            let v = m.view();
+            assert_eq!(v.nodes[&id(1)].label, expected);
+            assert_eq!(v.nodes[&id(1)].tooltip.as_ref().unwrap().title, expected);
+            assert_eq!(v.nodes[&card].value.as_deref(), Some("0"));
+            tap(&mut m, "force_up");
+            assert_ne!(m.view().nodes[&id(2)].value.as_deref(), Some("Idle"));
+        }
+        let mut m = super::super::tests::workshop();
+        for key in ["ball", "carry", "on_impact", "gas"] {
+            tap(&mut m, key);
+        }
+        let slot = |i| ids::SLOT_CRAFT_RUNE.at(i).unwrap();
+        m.update(UiAction::Drag {
+            from: slot(1),
+            to: slot(3),
+        });
+        assert_eq!(m.view().nodes[&slot(3)].label, "Carry · Lift");
+    }
+
+    #[test]
     fn idle_runes_show_zero_and_trigger_stages_remain_distinct() {
         let mut m = super::super::tests::workshop();
         let slot = |i| ids::SLOT_CRAFT_RUNE.at(i).unwrap();

@@ -1396,6 +1396,9 @@ impl UiModel {
                     && let Some(receiver) = rail.get(raw)
                 {
                     let name = rail::label(rail::id(t, receiver));
+                    if m.id == "carry" {
+                        n.label = rail::carry_name(rail::id(t, receiver)).into();
+                    }
                     let index = slots
                         .iter()
                         .position(|g| g.start == raw)
@@ -1793,7 +1796,7 @@ mod tests {
                 .values()
                 .filter(|n| n.role == crate::Role::Card)
                 .count(),
-            34
+            36
         );
         for m in &m.cat.tables.modules {
             assert_eq!(

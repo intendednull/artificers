@@ -417,7 +417,7 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             &["Trigger"],
         ),
         "force_up" => (
-            "Add 20% knockback or increase a gravity field’s pull or push by 20%.",
+            "Add 20% to knockback, a gravity field’s pull or push, or Carry movement.",
             &["Enhancement"],
         ),
         "power_up" => (
@@ -427,6 +427,14 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
         "split" | "split_ring" => (
             "Add one ray per level, up to five, each at full Power. Choose a Fan or Ring. Try Split after On Bounce.",
             &["Modifier", "Split"],
+        ),
+        "carry" => (
+            "Move with your spell. Ride a Ball, grapple with a Line, lift in Gas, recoil from Liquid or dash along a Brush stroke.",
+            &["Modifier"],
+        ),
+        "warp" => (
+            "Jump to nearby footing when the spell arrives. Aim for the landing silhouette. A cross means the jump is blocked.",
+            &["Modifier"],
         ),
         "sticky" => (
             "Attach a Ball to the first surface or player for 0.3s. Pair it with Fuse for a timed charge. Sticky overrides Bounce and Dig.",

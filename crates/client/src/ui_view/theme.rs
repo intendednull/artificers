@@ -321,6 +321,11 @@ pub fn hex(s: &str) -> Option<Color> {
 
 impl Theme {
     pub fn rune_icon(&self, id: &str, material: Option<&str>) -> Handle<Image> {
+        let id = if id.starts_with("Carry · ") {
+            "carry"
+        } else {
+            id
+        };
         let key = self
             .rune_icons
             .get_key_value(id)

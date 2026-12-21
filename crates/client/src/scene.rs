@@ -131,6 +131,8 @@ pub struct MatchView {
     adornments: Vec<sim::view::BodyAdornments>,
     lines: Vec<sim::view::LineFlash>,
     traces: Vec<sim::view::BallTrace>,
+    warps: Vec<(sim::Px, sim::view::WarpLanding, u8)>,
+    grapples: Vec<(sim::Px, sim::Px)>,
     // Replace on each sync, including rollback, reconnect and replay seeks.
     fuses: Vec<(sim::Px, u16, u16)>,
     phenomena: Vec<sim::view::Phenomenon>,
@@ -180,6 +182,10 @@ impl MatchView {
         self.lines.extend(sim.recent_lines());
         self.traces.clear();
         self.traces.extend(sim.recent_ball_traces());
+        self.warps.clear();
+        self.warps.extend(sim.recent_warps());
+        self.grapples.clear();
+        self.grapples.extend(sim.carry_links());
         self.fuses.clear();
         self.fuses.extend(sim.pending_fuses());
         self.phenomena.clear();
@@ -236,6 +242,10 @@ impl MatchView {
         self.lines.extend(sim.recent_lines());
         self.traces.clear();
         self.traces.extend(sim.recent_ball_traces());
+        self.warps.clear();
+        self.warps.extend(sim.recent_warps());
+        self.grapples.clear();
+        self.grapples.extend(sim.carry_links());
         self.fuses.clear();
         self.fuses.extend(sim.pending_fuses());
         self.phenomena.clear();
@@ -326,6 +336,30 @@ impl WorldSource {
                 .ok()
                 .map(|i| m.adornments[i]),
             Self::Synthetic { .. } => None,
+        }
+    }
+
+    pub fn draw_travel(&self, quiet: bool, rect: &mut crate::spell_fx::Rect<'_>) {
+        use crate::spell_fx::travel::{arrival, tether};
+        let size = self.size();
+        match self {
+            Self::Sim { sim, .. } => {
+                for (a, b) in sim.carry_links() {
+                    tether(a, b, rect);
+                }
+                for (a, b, age) in sim.recent_warps() {
+                    arrival(a, b, age, size, quiet, rect);
+                }
+            }
+            Self::Match(m) => {
+                for &(a, b) in &m.grapples {
+                    tether(a, b, rect);
+                }
+                for &(a, b, age) in &m.warps {
+                    arrival(a, b, age, size, quiet, rect);
+                }
+            }
+            Self::Synthetic { .. } => {}
         }
     }
 

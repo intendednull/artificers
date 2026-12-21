@@ -565,7 +565,7 @@ mod tests {
             }
             m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
         }
-        assert_eq!(pairs, 170);
+        assert_eq!(pairs, 180);
     }
 
     #[test]

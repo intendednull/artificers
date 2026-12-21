@@ -3288,6 +3288,7 @@ fn simulate(
         );
     };
     j.sweeps.draw(fx.reduced_flash, &mut rect);
+    source.draw_travel(fx.reduced_flash, &mut rect);
     source.for_each_emitter(|tip| {
         crate::spell_fx::draw_tip(tip, &data.tables, fx.reduced_flash, &mut rect);
     });
@@ -3941,20 +3942,26 @@ fn aim_arc(
     let exploring = lab.as_deref().is_some_and(crate::hub::Lab::active)
         && input.charge().is_none()
         && pointer.slingshot.is_none();
-    let aiming = cfg.fx.juice
-        && !exploring
+    let show_guide = !exploring
         && cfg.local_input
         && !actors.stand_in
         && !deadzone_cancel
-        && !in_paint_mode
         && (!in_match || crate::play::with_net(|n| n.human_turn()).unwrap_or(false))
         && actors.turn.is_some_and(|t| {
             t.phase == TurnPhase::Sandbox || (t.phase == TurnPhase::Action && !t.cast_this_turn)
         });
+    let mut landing = None;
     let mut arc = |sim: &sim::Sim, w: &sim::ArtificerView| {
         let power = input
             .charge()
             .map_or(100, |c| (c * 100.0).round().clamp(1.0, 100.0) as u8);
+        let stroke = paint.as_ref().and_then(|p| p.stroke.as_ref());
+        if !in_paint_mode || stroke.is_some() {
+            landing = sim.warp_guide(w.id, input.wand, input.aim, power, stroke);
+        }
+        if !cfg.fx.juice || in_paint_mode {
+            return;
+        }
         let ticks = (u32::from(j.tune.arc_ms) * 60 / 1000) as u16;
         if sim
             .preview_guide(w.id, input.wand, input.aim, power, ticks, &mut j.preview)
@@ -3963,7 +3970,7 @@ fn aim_arc(
             aim_marks(&j.preview, actors.size, j.tune.arc_every, &mut dots);
         }
     };
-    if aiming && let Some(w) = actors.active() {
+    if show_guide && let Some(w) = actors.active() {
         match &*source {
             WorldSource::Sim { sim, .. } => arc(sim, w),
             WorldSource::Match(_) => {
@@ -4057,6 +4064,23 @@ fn aim_arc(
     source.for_each_fuse(|at, left, total| {
         labels.draw(at, left, total, actors.size, &mut marker);
     });
+    if let Some(landing) = landing {
+        crate::spell_fx::travel::guide(
+            landing,
+            actors.size,
+            cfg.fx.reduced_flash,
+            &mut |x, y, w, h, [r, g, b, a]| {
+                let size = Vec2::new(w as f32, h as f32);
+                let pos = Vec2::new(x as f32, y as f32) + size * 0.5;
+                arc.push(
+                    cell_to_world(pos, actors.size),
+                    size,
+                    0.,
+                    Color::srgba_u8(r, g, b, a),
+                );
+            },
+        );
+    }
     arc.commit(&mut meshes);
 }
 
