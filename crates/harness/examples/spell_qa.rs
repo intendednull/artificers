@@ -8,8 +8,8 @@
 //! ```
 //! Modes: `value <distance>` (best aim against one target, by price), `wall`
 //! (emitters against cover at each distance), `singles`, `pairs`, `chains`, `starters`, `lessons`, `palette`,
-//! `batch` (one `stage|degrees|power|dummy x|recipe` per input line), `noise`
-//! and `cast <open|wall> <degrees> <power> <recipe>`. A second argument
+//! `batch` (one `stage|degrees|power|dummy x|recipe` per input line), `noise`,
+//! `book` (Workshop import code per seven recipe lines) and `cast <open|wall> <degrees> <power> <recipe>`. A second argument
 //! limits `singles`, `pairs` and `chains` to one opening emitter, so slices can
 //! run side by side.
 
@@ -682,6 +682,20 @@ fn main() {
                 json!({"recipe":lab.text(&rail),"state":lab.state(&rail),"words":lab.words(&rail,0),
                 "did":summary(&t,&a,&idle[usize::from(stage.slab)])}),
             );
+        }
+        Some("book") => {
+            // One Workshop import code per seven recipe lines, for browser captures.
+            let lines: Vec<_> = std::io::stdin().lines().map_while(Result::ok).collect();
+            for recipes in lines.chunks(7) {
+                let mut book = t.default_spellbook.clone();
+                book.name = "Spell QA".into();
+                *book.spell_names = Default::default();
+                let slots = book.spells.iter_mut().chain(&mut book.ultimates);
+                for (i, slot) in slots.enumerate() {
+                    slot.0 = lab.recipe(&expand(recipes.get(i).map_or("ball", String::as_str)));
+                }
+                println!("{}", content::share::spellbook_code(&book));
+            }
         }
         Some("batch") => {
             for line in std::io::stdin().lines().map_while(Result::ok) {
