@@ -2326,6 +2326,7 @@ mod tests {
             .expect("Ignis");
         let parity_book = sim::Spellbook {
             name: "Parity7".into(),
+            spell_names: Default::default(),
             spells: [
                 ignis.spells[0].clone(),
                 ignis.spells[1].clone(),

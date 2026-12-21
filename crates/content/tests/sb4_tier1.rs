@@ -51,6 +51,7 @@ fn bolt(t: &Tables) -> SpellRef {
 fn make_book(t: &Tables, std0: SpellRef, ult0: SpellRef) -> Spellbook {
     let b = Spellbook {
         name: "SB4".into(),
+        spell_names: Default::default(),
         spells: [std0, bolt(t), bolt(t), bolt(t), bolt(t)],
         ultimates: [ult0, bolt(t)],
         swift: UtilityId(0),
@@ -238,6 +239,7 @@ fn tier1_indices_definitions_and_ultimate_rules_match_spec() {
         };
         let book = Spellbook {
             name: "Apex".into(),
+            spell_names: Default::default(),
             spells: [apex_spell, bolt(&t), bolt(&t), bolt(&t), bolt(&t)],
             ultimates: [bolt(&t), bolt(&t)],
             swift: UtilityId(0),
@@ -313,6 +315,7 @@ fn rail_lens_flattens_arc_and_boosts_direct_damage() {
     let t = tables();
     let book = Spellbook {
         name: "Rail".into(),
+        spell_names: Default::default(),
         spells: [
             spell(&t, &[("lobbed_bomb", None)]),
             spell(&t, &[("rail_lens", None), ("lobbed_bomb", None)]),
@@ -345,6 +348,7 @@ fn rail_lens_flattens_arc_and_boosts_direct_damage() {
     // 2. Direct damage boost: rail_lens + spark_bolt (12 * 120% = 14) vs plain spark_bolt (12).
     let dmg_book = Spellbook {
         name: "RailDmg".into(),
+        spell_names: Default::default(),
         spells: [
             spell(&t, &[("spark_bolt", None)]),
             spell(&t, &[("rail_lens", None), ("spark_bolt", None)]),

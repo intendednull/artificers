@@ -286,6 +286,7 @@ fn random_legal_book(t: &Tables, p: &Pools, seed: u64) -> Spellbook {
     let book = (0..128)
         .map(|_| Spellbook {
             name: format!("Rnd{seed}"),
+            spell_names: Default::default(),
             spells: core::array::from_fn(|_| random_spell(t, p, &mut r)),
             ultimates: core::array::from_fn(|_| random_spell(t, p, &mut r)),
             swift: UtilityId((r.next() as usize % t.utilities.len()) as u8),

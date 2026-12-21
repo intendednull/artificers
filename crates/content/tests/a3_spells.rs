@@ -77,6 +77,7 @@ fn custom(t: &Tables, wands: [&[(&str, Option<&str>)]; 4], swift: &str) -> Spell
     };
     let b = Spellbook {
         name: "Test".into(),
+        spell_names: Default::default(),
         spells: [w(wands[0]), w(wands[1]), w(wands[2]), w(wands[3]), bolt()],
         ultimates: [bolt(), bolt()],
         swift: utility(t, swift),

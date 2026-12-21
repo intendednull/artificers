@@ -138,6 +138,7 @@ impl Tables {
             sfx_classes: Vec::new(),
             default_spellbook: Spellbook {
                 name: "Default".into(),
+                spell_names: Default::default(),
                 spells: core::array::from_fn(|_| {
                     SpellRef(vec![ModuleRef {
                         module: 0,

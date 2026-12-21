@@ -106,6 +106,7 @@ fn cd_test_book(t: &Tables, swift_id: &str) -> Spellbook {
     let light = spell(t, &[bolt]);
     let book = Spellbook {
         name: "LiveCD".into(),
+        spell_names: Default::default(),
         spells: [
             light.clone(),
             spell(t, &[lens, lens, bolt]),

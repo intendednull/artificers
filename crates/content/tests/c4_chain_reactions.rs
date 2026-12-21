@@ -39,6 +39,7 @@ fn bomb_book(t: &Tables) -> Spellbook {
     }]);
     let b = Spellbook {
         name: "BombTest".into(),
+        spell_names: Default::default(),
         spells: [
             bomb,
             spark.clone(),

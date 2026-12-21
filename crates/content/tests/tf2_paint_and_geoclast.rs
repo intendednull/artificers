@@ -61,6 +61,7 @@ fn bolt(t: &Tables) -> SpellRef {
 fn make_book(t: &Tables, stds: [SpellRef; 5], ults: [SpellRef; 2], swift: UtilityId) -> Spellbook {
     let b = Spellbook {
         name: "TF2".into(),
+        spell_names: Default::default(),
         spells: stds,
         ultimates: ults,
         swift,
@@ -255,6 +256,7 @@ fn tf2_runes_52_53_and_geoclast_validation() {
     // Material restrictions still apply. World Brush can paint Metal in the first slot.
     let bad_metal_book = Spellbook {
         name: "BadMetal".into(),
+        spell_names: Default::default(),
         spells: [
             spell(&t, &[("runic_painter", Some("Metal"))]),
             bolt(&t),

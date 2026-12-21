@@ -61,6 +61,7 @@ fn bolt(t: &Tables) -> SpellRef {
 fn make_book(t: &Tables, stds: [SpellRef; 5], ults: [SpellRef; 2]) -> Spellbook {
     let b = Spellbook {
         name: "SB5".into(),
+        spell_names: Default::default(),
         spells: stds,
         ultimates: ults,
         swift: UtilityId(0),
@@ -263,6 +264,7 @@ fn tier2_indices_definitions_and_ultimate_rules_match_spec() {
     for apex in apex_spells {
         let book = Spellbook {
             name: "Apex".into(),
+            spell_names: Default::default(),
             spells: [apex, bolt(&t), bolt(&t), bolt(&t), bolt(&t)],
             ultimates: [bolt(&t), bolt(&t)],
             swift: UtilityId(0),
@@ -1427,6 +1429,7 @@ fn two_thousand_random_noita_combo_books_flood_stress_holds_invariants() {
         let b = (0..128)
             .map(|_| Spellbook {
                 name: format!("Noita{seed}"),
+                spell_names: Default::default(),
                 spells: core::array::from_fn(|_| make_spell(&mut r)),
                 ultimates: core::array::from_fn(|_| make_spell(&mut r)),
                 swift: UtilityId((r.next() as usize % t.utilities.len()) as u8),

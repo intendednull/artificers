@@ -77,6 +77,7 @@ fn book() -> Spellbook {
     };
     Spellbook {
         name: "Test".into(),
+        spell_names: Default::default(),
         spells: [m(1), m(0), m(2), m(0), m(0)],
         ultimates: [m(0), m(0)],
         swift: UtilityId(0),

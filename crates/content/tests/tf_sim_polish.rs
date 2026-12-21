@@ -83,6 +83,7 @@ fn bolt(t: &Tables) -> SpellRef {
 fn make_book(t: &Tables, stds: [SpellRef; 5], ults: [SpellRef; 2], swift: UtilityId) -> Spellbook {
     let b = Spellbook {
         name: "Test".into(),
+        spell_names: Default::default(),
         spells: stds,
         ultimates: ults,
         swift,

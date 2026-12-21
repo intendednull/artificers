@@ -1065,6 +1065,7 @@ fn brief_observation_budget_on_starters_and_worst_case() {
     // Long module names stress the brief serialization limit.
     let heavy_book = sim::Spellbook {
         name: "Heavy".into(),
+        spell_names: Default::default(),
         spells: [
             sim::SpellRef(vec![
                 plain("canister"),

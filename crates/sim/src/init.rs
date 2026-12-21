@@ -94,7 +94,7 @@ pub const SLOTS: usize = STANDARD_SLOTS + ULTIMATE_SLOTS;
 /// The 5+2 spellbook wire form (`artificer-spec.md` §1):
 /// `{name, spells: [SpellRef; 5], ultimates: [SpellRef; 2], swift}`.
 ///
-/// Postcard bytes match a flat `[SpellRef; 7]`. Cooldown is derived from `Tables`, never stored.
+/// Recipe order matches a flat `[SpellRef; 7]`. Cooldown is derived from `Tables`, never stored.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Spellbook {
     /// Display name, 1–20 chars (UA `input.forge.book_name`). Not used by the sim.
@@ -104,6 +104,10 @@ pub struct Spellbook {
     /// Last two recipes (flat slots `5..=6`).
     pub ultimates: [SpellRef; ULTIMATE_SLOTS],
     pub swift: UtilityId,
+    /// Optional per-slot display labels. Empty means use a starter or composite name.
+    /// Presentation metadata travels with the lobby book, outside the physics state.
+    #[serde(default)]
+    pub spell_names: [String; SLOTS],
 }
 
 impl Spellbook {

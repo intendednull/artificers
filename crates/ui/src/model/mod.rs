@@ -2497,6 +2497,7 @@ mod tests {
         }]);
         let mut book = Spellbook {
             name: "Heavy".into(),
+            spell_names: Default::default(),
             spells: std::array::from_fn(|_| heavy.clone()),
             ultimates: std::array::from_fn(|_| heavy.clone()),
             swift: UtilityId(0),

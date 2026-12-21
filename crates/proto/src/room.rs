@@ -1883,6 +1883,7 @@ pub(crate) fn new_seat(
 pub(crate) fn empty_spellbook() -> Spellbook {
     Spellbook {
         name: String::new(),
+        spell_names: Default::default(),
         spells: core::array::from_fn(|_| SpellRef(Vec::new())),
         ultimates: core::array::from_fn(|_| SpellRef(Vec::new())),
         swift: UtilityId(0),

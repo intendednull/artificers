@@ -223,6 +223,7 @@ fn book(def: &SpellbookDef, tables: &Tables) -> Result<Spellbook, Vec<ContentErr
     };
     let book = Spellbook {
         name: def.name.clone(),
+        spell_names: Default::default(),
         spells,
         ultimates,
         swift,

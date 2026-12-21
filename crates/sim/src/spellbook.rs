@@ -603,6 +603,7 @@ mod tests {
     ) -> Spellbook {
         Spellbook {
             name: "t".into(),
+            spell_names: Default::default(),
             spells,
             ultimates,
             swift: UtilityId(0),

@@ -297,6 +297,7 @@ impl Catalog {
         let bolt = || spell(&[("spark_bolt", None)]);
         let book = |name: &str, wands: [SpellRef; 4], swift: u8| Spellbook {
             name: name.into(),
+            spell_names: Default::default(),
             spells: [
                 wands[0].clone(),
                 wands[1].clone(),
