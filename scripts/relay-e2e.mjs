@@ -345,7 +345,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
           const rejoin = p === guest && dropped && !rejoinPlacement;
           await picker.step(p, s, st, rejoin ? 'after rejoin' : '');
           if (rejoin) {
-            log(`guest: verifying pick at tick ${st.tick}, down=${st.respawn?.down}, open=${st.respawn?.open}, catchup=${st.catching_up}, sent=${st.respawn?.sent?.count}`);
+            log(`guest: verifying pick at tick ${st.tick}, down=${st.respawn?.down}, open=${st.respawn?.open}, catchup=${st.catching_up}, syncing=${st.respawn?.syncing}, prompt=${val(s, "hud.banner.turn")?.startsWith("Choose respawn")}, spots=${st.respawn?.spots?.length}, sent=${st.respawn?.sent?.count}`);
             const clicked = picker.picks.find(k => k.label === 'after rejoin' && k.page === guest.name);
             rejoinPlacement = verifyRejoinPick(rejoinWindow, st, clicked);
             if (rejoinPlacement)

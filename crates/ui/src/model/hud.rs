@@ -442,7 +442,14 @@ impl UiModel {
                 return "Catching up...".into();
             }
             if l.syncing {
-                // A countdown replayed from a stale tick would be wrong; show none until caught up.
+                // The arena accepts a pick before the clock settles. During
+                // that interval show the action, without a stale countdown.
+                if l.down_ticks
+                    .is_some_and(|n| (1..=sim::RESPAWN_PICK_TICKS).contains(&n))
+                    && self.hud.net != Some(crate::TransportState::Reconnecting)
+                {
+                    return "Choose respawn".into();
+                }
                 return "Syncing…".into();
             }
             return match l.down_ticks {
@@ -1954,7 +1961,7 @@ mod tests {
         let mut m = local_action_model();
         m.hud.facts.live = Some(crate::HudLive {
             lives: 3,
-            down_ticks: Some(400),
+            down_ticks: Some(sim::RESPAWN_PICK_TICKS + 1),
             sudden_death_in: Some(3_000),
             syncing: true,
             ..Default::default()
@@ -1974,7 +1981,32 @@ mod tests {
             Some("Syncing...")
         );
 
+        // At the same boundary as Sim::live_pick_open the player can
+        // choose, even if the jitter buffer is still draining.
+        for ticks in [sim::RESPAWN_PICK_TICKS, 1] {
+            m.hud.facts.live.as_mut().unwrap().down_ticks = Some(ticks);
+            let s = m.view();
+            assert_eq!(
+                s.nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref(),
+                Some("Choose respawn")
+            );
+            assert_eq!(
+                s.nodes[&ids::HUD_TIMER_TURN.id()].value.as_deref(),
+                Some("—")
+            );
+            assert_eq!(
+                s.nodes[&ids::HUD_NET_TRANSPORT.id()].value.as_deref(),
+                Some("Syncing...")
+            );
+        }
+        m.hud.facts.catching_up = true;
+        assert_eq!(
+            m.view().nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref(),
+            Some("Catching up...")
+        );
+        m.hud.facts.catching_up = false;
         let live = m.hud.facts.live.as_mut().unwrap();
+        live.down_ticks = Some(400);
         live.syncing = false;
         live.input_delay_ms = Some(85);
         let s = m.view();
