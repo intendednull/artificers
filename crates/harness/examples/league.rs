@@ -173,6 +173,12 @@ fn duel(
     let before = terrain(&sim);
     let mut casts = [[0u32; 7]; 2];
     let mut damage = [[0u32; 7]; 2];
+    // Hits a player takes from their own spells, by the last slot they cast, and hits nobody
+    // is credited with. Without these a round decided by self-damage looks like a clean win.
+    let mut self_damage = [[0u32; 7]; 2];
+    let mut uncredited = [0u32; 2];
+    let mut last_hit: [Option<(&str, String)>; 2] = [None, None];
+    let mut falls = Vec::new();
     let mut denied = 0;
     let mut events = Vec::new();
     let mut last = [None; 2];
@@ -189,6 +195,8 @@ fn duel(
             Needs::All => unreachable!(),
         };
         events.clear();
+        // Read before the tick: a fall can end the turn it happened in.
+        let acting = sim.turn().active_artificer.map(|a| usize::from(a.0));
         sim.tick(input, &mut events);
         for ev in &events {
             match *ev {
@@ -201,14 +209,54 @@ fn duel(
                 }
                 sim::SimEvent::Damage {
                     artificer,
-                    by: Some(seat),
+                    by,
                     amount,
+                    cause,
                     ..
-                } if seat.0 != artificer.0 => {
-                    let i = usize::from(seat.0);
-                    if let Some(j) = last[i] {
-                        damage[i][j] += u32::from(amount);
-                    }
+                } => {
+                    let v = usize::from(artificer.0);
+                    let amount = u32::from(amount);
+                    let source = match by {
+                        Some(seat) if seat.0 != artificer.0 => {
+                            let i = usize::from(seat.0);
+                            if let Some(j) = last[i] {
+                                damage[i][j] += amount;
+                            }
+                            "rival"
+                        }
+                        Some(_) => {
+                            if let Some(j) = last[v] {
+                                self_damage[v][j] += amount;
+                            }
+                            "self"
+                        }
+                        None => {
+                            uncredited[v] += amount;
+                            "none"
+                        }
+                    };
+                    let cause = match cause {
+                        sim::DamageCause::Contact { mat } => format!(
+                            "Contact {}",
+                            t.mat(mat).map_or("unknown", |m| m.name.as_str())
+                        ),
+                        other => format!("{other:?}"),
+                    };
+                    last_hit[v] = Some((source, cause));
+                }
+                sim::SimEvent::Knockout { artificer, .. }
+                | sim::SimEvent::RingOut { artificer, .. } => {
+                    let v = usize::from(artificer.0);
+                    let how = if matches!(ev, sim::SimEvent::RingOut { .. }) {
+                        "ring_out"
+                    } else {
+                        "knockout"
+                    };
+                    let (by, cause) = last_hit[v].clone().unwrap_or(("none", String::new()));
+                    falls.push(
+                        json!({"seat":v,"how":how,"last_hit_by":by,"last_cause":cause,
+                        "turn":sim.turn().turn+1,"on_own_turn":acting==Some(v),"last_slot":last[v].map(|j| j + 1)}),
+                    );
                 }
                 sim::SimEvent::InputRejected { .. } => denied += 1,
                 _ => {}
@@ -217,6 +265,7 @@ fn duel(
     };
     json!({"map":map,"gravity_pct":level.meta.gravity_pct,"wind":level.meta.wind_profile,"seed":seed,"seats":players.map(|p|&p.book.name),"winner":winner,"turns":sim.turn().turn+1,
         "ticks":sim.tick_count(),"hash":format!("{:016x}",sim.state_hash()),"casts":casts,"damage":damage,"denied":denied,
+        "self_damage":self_damage,"uncredited_damage":uncredited,"falls":falls,
         "solid_loss_pct":100*before.saturating_sub(terrain(&sim))/before.max(1)})
 }
 

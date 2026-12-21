@@ -1,6 +1,27 @@
-# Archived Spellcraft experiment
+# Agent playtest league
 
-The league is parked until the spell library is substantially complete. These exploratory records are from an intermediate SIM 26 build before the gas edge fix. They do not establish a balance target. Ordinary builds use the authored workshop lessons and the local Easy and Tactical bots. No round is scheduled.
+A playtest is a round of this league: independent model entrants each spend 100 points on a book and write a casting
+script, and the scripts duel each other. **Rounds are open** (operator, 2026-12-21). The hold only lasted while retired
+spells were still around, and results now inform the library design. Report what a round says about the library as well
+as who won.
+
+## Sonnet 5.6, season 1 (SIM 35)
+
+Ten Claude Sonnet 5.6 entrants at medium effort, 90 duels on all 15 maps, in [`sonnet-s1/`](sonnet-s1/).
+
+**Don't read round 1's table as spell strength.** Only 3 of 90 duels ended on a hit credited to the opponent. In 55 the
+loser fell on their own turn, most often to embers, lava or their own blast. The scripts can't see terrain, never move
+and had no information about where a shot lands, so the table mostly ranks which script hurt itself least. `falls`,
+`self_damage` and `uncredited_damage` in each duel record show this. `damage` alone hides it.
+
+What round 1 does show is what looked worth buying before play. All ten books put Split together with Explode in at
+least five of seven spells, and 18 of 41 choices, Gas and Brush included, appear in no book. The entrants' own reasons are in
+[`sonnet-s1/notes/`](sonnet-s1/notes/).
+
+## SIM 26 archive
+
+These exploratory records are from an intermediate SIM 26 build before the gas edge fix. They do not establish a
+balance target. Ordinary builds use the authored workshop lessons and the local Easy and Tactical bots.
 
 The entrant is a model. This archive used one provider and model, GPT-6, with five named entries. Three collaborating agents authored one entry each and the lead authored two. Entries are separate strategies, not independent samples of model ability. Only preparation and review require inference. The frozen script picks the first ready slot from an ordered list at close or far range. It aims toward the opponent with the requested lift for non-Line spells, casts at the requested power and ends retreat. These scripts do not explore movement, Swift actions or freehand gestures.
 
@@ -52,6 +73,6 @@ node --test scripts/test-league-pilots.mjs
 
 Collection checks every book with the active workshop compiler, reports idle choices, and freezes valid submissions as `build-1/entries.json`. It refuses a changed content hash or a duplicate freeze. The integration test uses temporary data and no gameplay.
 
-### When competition resumes
+### Running a round
 
-Use `scripts/spell-league.mjs` only for a deliberate scored run. Pass the season directory, frozen entries file, round number and paired repeats. Five entrants with five paired repeats yield 100 games. Ten entrants with one repeat yield 90. Each pairing uses both seat orders on the same map and seed. The serverless runner reports outcomes, errors, change in solid terrain, casts, attributed damage and a podium. Review the no-cast, input rejection and terrain-loss flags. A huge knockout on its own is allowed. Feed each later build the preceding round and its feedback. Review three or four rounds before considering a new set of starter books. The runner never publishes or deploys a winner automatically.
+Use `scripts/spell-league.mjs` for a scored run. Pass the season directory, frozen entries file, round number and paired repeats. Five entrants with five paired repeats yield 100 games. Ten entrants with one repeat yield 90. Each pairing uses both seat orders on the same map and seed. The serverless runner reports outcomes, errors, change in solid terrain, casts, attributed damage and a podium. Review the no-cast, input rejection and terrain-loss flags. A huge knockout on its own is allowed. Feed each later build the preceding round and its feedback. Review three or four rounds before considering a new set of starter books. The runner never publishes or deploys a winner automatically.

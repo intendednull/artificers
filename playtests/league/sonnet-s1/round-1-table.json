@@ -1,0 +1,542 @@
+[
+  {
+    "name": "Gravedigger Hail",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-05",
+    "points": 100,
+    "wins": 15,
+    "losses": 3,
+    "draws": 0,
+    "spells": [
+      {
+        "recipe": "ball straight dig split split explosive power_up range_up range_up",
+        "casts": 9,
+        "damage": 36,
+        "winningCasts": 6
+      },
+      {
+        "recipe": "ball straight phase_step split split split split explosive power_up cooldown_up",
+        "casts": 21,
+        "damage": 92,
+        "winningCasts": 17
+      },
+      {
+        "recipe": "ball homing_drift split split split split explosive power_up power_up",
+        "casts": 10,
+        "damage": 14,
+        "winningCasts": 7
+      },
+      {
+        "recipe": "ball straight volcano duration_up",
+        "casts": 18,
+        "damage": 0,
+        "winningCasts": 15
+      },
+      {
+        "recipe": "line split split split split explosive range_up",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball lob split split split split explosive power_up",
+        "casts": 7,
+        "damage": 0,
+        "winningCasts": 4
+      },
+      {
+        "recipe": "line split split explosive range_up range_up range_up range_up range_up range_up range_up",
+        "casts": 6,
+        "damage": 0,
+        "winningCasts": 3
+      }
+    ]
+  },
+  {
+    "name": "Fivefold Broadside",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-10",
+    "points": 99,
+    "wins": 11,
+    "losses": 7,
+    "draws": 0,
+    "spells": [
+      {
+        "recipe": "ball split split split split explosive homing_drift power_up power_up",
+        "casts": 17,
+        "damage": 128,
+        "winningCasts": 10
+      },
+      {
+        "recipe": "ball straight split split split split explosive power_up power_up",
+        "casts": 14,
+        "damage": 7,
+        "winningCasts": 7
+      },
+      {
+        "recipe": "ball split split split split explosive homing_drift power_up power_up",
+        "casts": 10,
+        "damage": 7,
+        "winningCasts": 5
+      },
+      {
+        "recipe": "ball straight dig split split split split explosive power_up",
+        "casts": 1,
+        "damage": 0,
+        "winningCasts": 1
+      },
+      {
+        "recipe": "ball airburst ball explosive homing_drift split_ring split_ring split_ring split_ring",
+        "casts": 6,
+        "damage": 0,
+        "winningCasts": 3
+      },
+      {
+        "recipe": "ball split split split split explosive power_up power_up",
+        "casts": 1,
+        "damage": 0,
+        "winningCasts": 1
+      },
+      {
+        "recipe": "ball explosive",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      }
+    ]
+  },
+  {
+    "name": "Powderwright",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-09",
+    "points": 100,
+    "wins": 11,
+    "losses": 7,
+    "draws": 0,
+    "spells": [
+      {
+        "recipe": "ball straight explosive split split split split power_up",
+        "casts": 6,
+        "damage": 0,
+        "winningCasts": 5
+      },
+      {
+        "recipe": "ball straight dig explosive split split split split power_up",
+        "casts": 6,
+        "damage": 32,
+        "winningCasts": 5
+      },
+      {
+        "recipe": "ball straight transmute:Gunpowder on_impact ball explosive split_ring split_ring",
+        "casts": 18,
+        "damage": 762,
+        "winningCasts": 11
+      },
+      {
+        "recipe": "line explosive range_up range_up range_up range_up range_up range_up split split",
+        "casts": 4,
+        "damage": 0,
+        "winningCasts": 3
+      },
+      {
+        "recipe": "ball straight on_impact liquid:Lava split_ring",
+        "casts": 4,
+        "damage": 14,
+        "winningCasts": 3
+      },
+      {
+        "recipe": "ball straight homing_drift explosive split split",
+        "casts": 3,
+        "damage": 0,
+        "winningCasts": 2
+      },
+      {
+        "recipe": "ball straight explosive split split",
+        "casts": 3,
+        "damage": 56,
+        "winningCasts": 2
+      }
+    ]
+  },
+  {
+    "name": "Bellfall Volley",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-02",
+    "points": 100,
+    "wins": 10,
+    "losses": 8,
+    "draws": 0,
+    "spells": [
+      {
+        "recipe": "ball straight dig explosive power_up split split",
+        "casts": 16,
+        "damage": 64,
+        "winningCasts": 8
+      },
+      {
+        "recipe": "ball straight explosive power_up split split split split",
+        "casts": 17,
+        "damage": 0,
+        "winningCasts": 9
+      },
+      {
+        "recipe": "ball homing_drift explosive split split split split",
+        "casts": 5,
+        "damage": 0,
+        "winningCasts": 2
+      },
+      {
+        "recipe": "ball straight dig explosive on_impact ball explosive split_ring split_ring split_ring split_ring",
+        "casts": 15,
+        "damage": 239,
+        "winningCasts": 8
+      },
+      {
+        "recipe": "ball straight black_hole duration_up on_expire ball explosive split_ring split_ring split_ring split_ring",
+        "casts": 9,
+        "damage": 14,
+        "winningCasts": 3
+      },
+      {
+        "recipe": "line range_up element:Electricity power_up",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      }
+    ]
+  },
+  {
+    "name": "Brass Hound Barrage",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-07",
+    "points": 100,
+    "wins": 9,
+    "losses": 9,
+    "draws": 0,
+    "spells": [
+      {
+        "recipe": "ball homing_drift explosive split split split split power_up power_up",
+        "casts": 18,
+        "damage": 50,
+        "winningCasts": 9
+      },
+      {
+        "recipe": "ball split split split split explosive power_up power_up size_up",
+        "casts": 16,
+        "damage": 11,
+        "winningCasts": 8
+      },
+      {
+        "recipe": "ball airburst ball split_ring split_ring split_ring split_ring explosive",
+        "casts": 13,
+        "damage": 28,
+        "winningCasts": 6
+      },
+      {
+        "recipe": "line range_up range_up split split split explosive power_up power_up",
+        "casts": 8,
+        "damage": 0,
+        "winningCasts": 5
+      },
+      {
+        "recipe": "ball straight dig split split split split explosive power_up",
+        "casts": 2,
+        "damage": 32,
+        "winningCasts": 2
+      },
+      {
+        "recipe": "ball split split split split transmute:Lava size_up size_up",
+        "casts": 3,
+        "damage": 0,
+        "winningCasts": 3
+      },
+      {
+        "recipe": "ball straight explosive",
+        "casts": 1,
+        "damage": 28,
+        "winningCasts": 1
+      }
+    ]
+  },
+  {
+    "name": "Shardstorm Sexton",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-06",
+    "points": 100,
+    "wins": 9,
+    "losses": 9,
+    "draws": 0,
+    "spells": [
+      {
+        "recipe": "ball split split split split explosive power_up power_up size_up",
+        "casts": 19,
+        "damage": 12,
+        "winningCasts": 9
+      },
+      {
+        "recipe": "ball split split split split explosive power_up power_up size_up",
+        "casts": 14,
+        "damage": 0,
+        "winningCasts": 8
+      },
+      {
+        "recipe": "ball straight split split split split explosive power_up size_up",
+        "casts": 8,
+        "damage": 0,
+        "winningCasts": 5
+      },
+      {
+        "recipe": "ball airburst ball split split split split explosive power_up",
+        "casts": 17,
+        "damage": 0,
+        "winningCasts": 9
+      },
+      {
+        "recipe": "ball split split homing_drift explosive power_up power_up size_up",
+        "casts": 10,
+        "damage": 0,
+        "winningCasts": 6
+      },
+      {
+        "recipe": "ball split split split explosive power_up power_up size_up",
+        "casts": 4,
+        "damage": 0,
+        "winningCasts": 2
+      },
+      {
+        "recipe": "ball split split homing_drift",
+        "casts": 3,
+        "damage": 0,
+        "winningCasts": 1
+      }
+    ]
+  },
+  {
+    "name": "Five-Finger Ruin",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-04",
+    "points": 99,
+    "wins": 7,
+    "losses": 11,
+    "draws": 0,
+    "spells": [
+      {
+        "recipe": "ball straight explosive split split split split power_up power_up",
+        "casts": 18,
+        "damage": 38,
+        "winningCasts": 7
+      },
+      {
+        "recipe": "ball explosive split split split split power_up power_up power_up",
+        "casts": 11,
+        "damage": 0,
+        "winningCasts": 5
+      },
+      {
+        "recipe": "line explosive split split split split power_up power_up power_up",
+        "casts": 1,
+        "damage": 95,
+        "winningCasts": 1
+      },
+      {
+        "recipe": "ball homing_drift explosive split split power_up power_up",
+        "casts": 16,
+        "damage": 76,
+        "winningCasts": 7
+      },
+      {
+        "recipe": "ball airburst split split split split ball explosive",
+        "casts": 4,
+        "damage": 0,
+        "winningCasts": 3
+      },
+      {
+        "recipe": "ball straight explosive power_up power_up power_up",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball straight explosive split split",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      }
+    ]
+  },
+  {
+    "name": "Splinterstorm Eight",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-08",
+    "points": 100,
+    "wins": 7,
+    "losses": 11,
+    "draws": 0,
+    "spells": [
+      {
+        "recipe": "ball straight explosive power_up split split split split",
+        "casts": 18,
+        "damage": 54,
+        "winningCasts": 9
+      },
+      {
+        "recipe": "line range_up explosive power_up split split split split",
+        "casts": 9,
+        "damage": 0,
+        "winningCasts": 5
+      },
+      {
+        "recipe": "ball homing_drift explosive power_up size_up split split split split",
+        "casts": 20,
+        "damage": 10,
+        "winningCasts": 10
+      },
+      {
+        "recipe": "ball explosive size_up split split split split",
+        "casts": 7,
+        "damage": 0,
+        "winningCasts": 3
+      },
+      {
+        "recipe": "ball homing_drift on_impact ball explosive split_ring split_ring split_ring split_ring",
+        "casts": 13,
+        "damage": 72,
+        "winningCasts": 7
+      },
+      {
+        "recipe": "ball straight dig explosive split",
+        "casts": 5,
+        "damage": 0,
+        "winningCasts": 3
+      },
+      {
+        "recipe": "ball explosive on_impact liquid:Lava size_up",
+        "casts": 3,
+        "damage": 0,
+        "winningCasts": 3
+      }
+    ]
+  },
+  {
+    "name": "Hailstorm Ledger",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-01",
+    "points": 100,
+    "wins": 6,
+    "losses": 12,
+    "draws": 0,
+    "spells": [
+      {
+        "recipe": "ball homing_drift airburst split split split split ball explosive power_up",
+        "casts": 17,
+        "damage": 31,
+        "winningCasts": 6
+      },
+      {
+        "recipe": "ball homing_drift explosive split split split split power_up power_up",
+        "casts": 14,
+        "damage": 0,
+        "winningCasts": 4
+      },
+      {
+        "recipe": "line element:Electricity power_up power_up range_up",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball straight explosive split split split split power_up",
+        "casts": 5,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball lob homing_drift explosive split split split split power_up",
+        "casts": 9,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball homing_drift on_impact ball explosive split_ring split_ring split_ring split_ring power_up",
+        "casts": 12,
+        "damage": 102,
+        "winningCasts": 3
+      },
+      {
+        "recipe": "ball homing_drift",
+        "casts": 1,
+        "damage": 0,
+        "winningCasts": 0
+      }
+    ]
+  },
+  {
+    "name": "Fivefold Ruin",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-03",
+    "points": 99,
+    "wins": 5,
+    "losses": 13,
+    "draws": 0,
+    "spells": [
+      {
+        "recipe": "ball split split split split homing_drift explosive size_up power_up",
+        "casts": 20,
+        "damage": 5,
+        "winningCasts": 5
+      },
+      {
+        "recipe": "ball split split split split homing_drift explosive power_up",
+        "casts": 17,
+        "damage": 43,
+        "winningCasts": 3
+      },
+      {
+        "recipe": "line split split explosive power_up range_up range_up range_up range_up",
+        "casts": 6,
+        "damage": 0,
+        "winningCasts": 2
+      },
+      {
+        "recipe": "ball split split split split homing_drift explosive on_impact liquid:Lava",
+        "casts": 13,
+        "damage": 0,
+        "winningCasts": 2
+      },
+      {
+        "recipe": "ball split split straight dig explosive range_up power_up",
+        "casts": 4,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball split split lob explosive",
+        "casts": 4,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball split split explosive power_up",
+        "casts": 2,
+        "damage": 0,
+        "winningCasts": 0
+      }
+    ]
+  }
+]

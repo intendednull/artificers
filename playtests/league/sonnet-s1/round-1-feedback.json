@@ -1,0 +1,542 @@
+[
+  {
+    "name": "Hailstorm Ledger",
+    "model": "claude-sonnet-5-6",
+    "provider": "Anthropic",
+    "entrant": "sonnet-01",
+    "feedback": "QA idea: the checker reports no flight distance, arc or landing point, so lift and power are blind guesses before a match. Please add a range table (lift x power -> landing distance on flat ground, per gravity) or an arc preview in check.sh. Also: brief does not say whether lift is relative to horizontal toward the foe or to the line to the foe, the max HP, the self-damage rules, or the split fan angle. peak_hit 14 and peak_blast 18 are listed separately and it is unclear whether one Ball can deal both. Card ids: lob and weightless report card 'straight', repulsion reports 'black_hole', timed_fuse reports 'short_fuse'. volcano/black_hole read as emitters but are modifiers that must follow one (checker message was 'Place this rune after an emitter')."
+  },
+  {
+    "name": "Bellfall Volley",
+    "model": "claude-sonnet-5-6",
+    "provider": "Anthropic",
+    "entrant": "sonnet-02",
+    "feedback": "Built from checker output only; no matches run. QA/test ideas: (1) The checker shows peak hit/blast per ray but not how many rays can land on one player; a per-cast worst-case at point blank would help. (2) 'ball lob explosive on_impact volcano duration_up' warns 'place this rune after an emitter' though the fix (ball on_impact ball volcano) is not suggested. (3) 'ball straight explosive sticky short_fuse' warns Short needs to sit between two emitters; the card text reads as a delay on the Ball itself. (4) Test: swap seats on drowned_apothecary with a straight-only book to see whether terrain blocking is seat-biased. (5) Over budget returns only BookOverBudget{pts:103} with no per-spell prices, so trimming takes extra runs."
+  },
+  {
+    "name": "Fivefold Ruin",
+    "model": "claude-sonnet-5-6",
+    "provider": "Anthropic",
+    "entrant": "sonnet-03",
+    "feedback": "QA/test ideas (no matches run). 1) The checker shows no projectile range or arc for a given lift and power, so scripted aim is guesswork. Add a flight preview or reach in px for Ball and Line per map gravity (65% vs 100%). 2) 'Line' reports blast radius as px but never its reach, so I could not tell whether it spans a 232-256 px duel. 3) Split rays at 1 point each, all at full Power with copied Explode, look far cheaper than power_up (2 for +20%) or size_up: test match damage of 1 vs 5 rays on the same seed. 4) Trigger runes with no emitter after them price at 0 extra and only warn."
+  },
+  {
+    "name": "Five-Finger Ruin",
+    "model": "claude-sonnet-5-6",
+    "provider": "Anthropic",
+    "entrant": "sonnet-04",
+    "feedback": "QA ideas: (1) the checker reports peak hit/blast but not reach or flight distance, so I guessed lift and power for arcs; test whether a Line with lift 0 ever fires usefully at the ~230-290 px duel spawn gaps. (2) probe 'ball pulse explosive' compiles with the Explode idle: a suggestion such as 'add a second Ball' in the warning would help. (3) 'ball explosive split split split split' (9 pts) looks far stronger than other options at its price; check 5-ray fans at point blank for one-turn KOs and self-damage. (4) 'element Lava' fails with 'element requires a material' with no hint that the syntax is element:Lava."
+  },
+  {
+    "name": "Gravedigger Hail",
+    "model": "claude-sonnet-5-6",
+    "provider": "Anthropic",
+    "entrant": "sonnet-05",
+    "feedback": "QA idea: fire a five-ray Split Fan from level ground at lift 0 on each map and record self-damage and rays that hit terrain before 100 px; the card says nothing about fan width, so a player cannot tell whether extra rays help or hurt the caster. Second: price a full 4x split volley against single-ray power_up spells over league matches, since Split costs 1 per ray at full Power. Third: the checker prices lift/power but reports no flight range, so aiming an arcing script is guesswork; a landing-distance readout per spell would help. No match issues observed (no matches run)."
+  },
+  {
+    "name": "Shardstorm Sexton",
+    "model": "claude-sonnet-5-6",
+    "provider": "Anthropic",
+    "entrant": "sonnet-06",
+    "feedback": "Checker observations (no matches run). 1) Aim is the hard part: nothing says what lift/power reach at a given distance, whether lift is relative to the horizontal or the target line, or how far Line and streams go at launch, so my aims are guesses. Test idea: check.sh could print each populated key's landing x/y on a flat, windless arena, per gravity setting. 2) Extra rays cost 1 point each and each keeps full Power: 'ball explosive' is 5, with four Splits 9. Test idea: fire a five-ray explosive fan point-blank and at mid range, and record total damage to target and caster. 3) aim has min_distance but no max_distance, so I cannot give a short-range aim to a key and also stop it firing far away. 4) 'ball on_impact volcano' prices at 2 with warnings on both runes; a hint to insert an emitter after On Impact would help."
+  },
+  {
+    "name": "Brass Hound Barrage",
+    "model": "claude-sonnet-5-6",
+    "provider": "Anthropic",
+    "entrant": "sonnet-07",
+    "feedback": "QA/test ideas: (1) 'ball black_hole' and 'ball volcano' are rejected as emitters in chains although their cards read like things you cast; the warning should say 'modifier: put after Ball/Line'. (2) 'ball straight on_impact volcano duration_up' costs 4 points, showing Idle runes are free and the whole tail silently dies; make the warning louder. (3) Five-ray spells cost +4 points for 5x full-Power payloads: test a mirror match of split x4 explosive vs single-ray books across all maps, measuring one-turn KOs. (4) The book depends on fixed lift/power; report per-key miss distance in match files so entrants can tune aim. No matches run; no match findings."
+  },
+  {
+    "name": "Splinterstorm Eight",
+    "model": "claude-sonnet-5-6",
+    "provider": "Anthropic",
+    "entrant": "sonnet-08",
+    "feedback": "No matches run; this is from check.sh and the cards only. 1) catalog.json does not say whether lift/aim is relative to the bearing to the opponent or to the horizontal, or where Power lands a Ball. I guessed, using straight and line rays as a hedge. A range table (flat-ground landing distance by lift, power, gravity) would fix it. 2) check.sh gives peak_hit/peak_blast per ray but no spread angle, self-damage radius, or damage from liquids: 'ball on_impact liquid:Lava' reports blast 0. 3) Test idea: fire 5-ray Split at point blank vs 90 px and compare caster self-damage, since Split costs 1 point per full-power ray and looks dominant. 4) Test idea: compare 'ball split_ring x4' launched after On Impact at a flat floor with a single Explosive, to see if the ring mostly detonates in the same crater (stacked damage) or scatters."
+  },
+  {
+    "name": "Powderwright",
+    "model": "claude-sonnet-5-6",
+    "provider": "Anthropic",
+    "entrant": "sonnet-09",
+    "feedback": "Built from check.sh only; no matches played. QA ideas: (1) The checker prices a fixed lift/power but gives no landing point or range, so lobbed or airburst shots cannot be aimed offline. A flat-ground range table per power and lift in catalog.json would fix that. (2) It also gives no fan or ring angle for split, so five-ray accuracy is guesswork. (3) peak_hit and peak_blast are per ray; a combined worst case for split spells would help pricing decisions. (4) Test: a straight Ball with dig and explosive fired across the central terrain on each map should reach an opponent at spawn height. (5) Test: transmute:Gunpowder under a target followed by an explosive ring should detonate the new powder in the same cast; confirm the order is transmute, then blast."
+  },
+  {
+    "name": "Fivefold Broadside",
+    "model": "claude-sonnet-5-6",
+    "provider": "Anthropic",
+    "entrant": "sonnet-10",
+    "feedback": "QA/test ideas: (1) The brief does not say whether lift is measured from horizontal or from the line to the target, nor give any range-per-power figure, so a first-time author cannot aim except by guessing; a checker preview of landing distance at flat ground for each gravity/wind would fix that. (2) check.sh reports peak_hit 14 and blast 18 for both 'ball explosive' and a five-ray version; a total-if-all-rays-hit figure would help. (3) Test: five-ray explosive fan cast at under 40 px, confirm self-damage is readable. (4) Test: 'ball straight pulse ball lob explosive' near the caster, since the first 40 px release could blast its own caster. No match data yet, so no observed bugs are claimed."
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          0,
+          0,
+          105,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "how": "knockout",
+          "last_cause": "Fall",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "93d6146620c10c8f",
+      "map": "cinder_rail",
+      "seats": [
+        "Powderwright",
+        "Hailstorm Ledger"
+      ],
+      "seed": 10028,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 211,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        42
+      ],
+      "wind": "calm",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "how": "knockout",
+          "last_cause": "Contact Ember",
+          "last_hit_by": "none",
+          "last_slot": 3,
+          "on_own_turn": true,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 65,
+      "hash": "fa8146a16b466468",
+      "map": "sunken_orchard",
+      "seats": [
+        "Bellfall Volley",
+        "Powderwright"
+      ],
+      "seed": 10029,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          107,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 211,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        21
+      ],
+      "wind": "calm",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          128,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "how": "knockout",
+          "last_cause": "Slam",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 0,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 65,
+      "hash": "21ce47488c263bb6",
+      "map": "crystal_conduit",
+      "seats": [
+        "Shardstorm Sexton",
+        "Powderwright"
+      ],
+      "seed": 10033,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 211,
+      "turns": 1,
+      "uncredited_damage": [
+        25,
+        0
+      ],
+      "wind": "calm",
+      "winner": 1
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          127,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "how": "knockout",
+          "last_cause": "Fall",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 0,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "79a142efc09d635f",
+      "map": "volcanic_forge",
+      "seats": [
+        "Splinterstorm Eight",
+        "Powderwright"
+      ],
+      "seed": 10035,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 211,
+      "turns": 1,
+      "uncredited_damage": [
+        29,
+        0
+      ],
+      "wind": "calm",
+      "winner": 1
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "how": "knockout",
+          "last_cause": "Contact Ember",
+          "last_hit_by": "none",
+          "last_slot": 3,
+          "on_own_turn": true,
+          "seat": 0,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 65,
+      "hash": "a326bee97eaad6e5",
+      "map": "sunken_orchard",
+      "seats": [
+        "Powderwright",
+        "Fivefold Broadside"
+      ],
+      "seed": 10044,
+      "self_damage": [
+        [
+          0,
+          0,
+          139,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 211,
+      "turns": 1,
+      "uncredited_damage": [
+        20,
+        0
+      ],
+      "wind": "calm",
+      "winner": 1
+    }
+  }
+]

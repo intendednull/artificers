@@ -1,0 +1,722 @@
+[
+  {
+    "entrant": "sonnet-01",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "Hailstorm Ledger",
+    "spells": [
+      "ball homing_drift airburst split split split split ball explosive power_up",
+      "ball homing_drift explosive split split split split power_up power_up",
+      "line element:Electricity power_up power_up range_up",
+      "ball straight explosive split split split split power_up",
+      "ball lob homing_drift explosive split split split split power_up",
+      "ball homing_drift on_impact ball explosive split_ring split_ring split_ring split_ring power_up",
+      "ball homing_drift"
+    ],
+    "spell_names": [
+      "Hail Bloom",
+      "Five Falls",
+      "Spark Lance",
+      "Flat Volley",
+      "Mortar Five",
+      "Aftershock Ring",
+      "Pebble"
+    ],
+    "near": 90,
+    "close": [
+      3,
+      4,
+      2,
+      5,
+      6,
+      1,
+      7
+    ],
+    "far": [
+      1,
+      2,
+      6,
+      5,
+      4,
+      7,
+      3
+    ],
+    "lift": 35,
+    "power": 60,
+    "aim": {
+      "1": {
+        "lift": 42,
+        "power": 62,
+        "min_distance": 100
+      },
+      "2": {
+        "lift": 30,
+        "power": 60,
+        "min_distance": 60
+      },
+      "3": {
+        "lift": 0,
+        "power": 100
+      },
+      "4": {
+        "lift": 4,
+        "power": 85,
+        "min_distance": 50
+      },
+      "5": {
+        "lift": 55,
+        "power": 65,
+        "min_distance": 80
+      },
+      "6": {
+        "lift": 40,
+        "power": 58,
+        "min_distance": 70
+      },
+      "7": {
+        "lift": 20,
+        "power": 65
+      }
+    },
+    "feedback": "QA idea: the checker reports no flight distance, arc or landing point, so lift and power are blind guesses before a match. Please add a range table (lift x power -> landing distance on flat ground, per gravity) or an arc preview in check.sh. Also: brief does not say whether lift is relative to horizontal toward the foe or to the line to the foe, the max HP, the self-damage rules, or the split fan angle. peak_hit 14 and peak_blast 18 are listed separately and it is unclear whether one Ball can deal both. Card ids: lob and weightless report card 'straight', repulsion reports 'black_hole', timed_fuse reports 'short_fuse'. volcano/black_hole read as emitters but are modifiers that must follow one (checker message was 'Place this rune after an emitter')."
+  },
+  {
+    "entrant": "sonnet-02",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "Bellfall Volley",
+    "spells": [
+      "ball straight dig explosive power_up split split",
+      "ball straight explosive power_up split split split split",
+      "ball homing_drift explosive split split split split",
+      "ball straight dig explosive on_impact ball explosive split_ring split_ring split_ring split_ring",
+      "ball straight black_hole duration_up on_expire ball explosive split_ring split_ring split_ring split_ring",
+      "line range_up element:Electricity power_up",
+      ""
+    ],
+    "spell_names": [
+      "Mole Trident",
+      "Comet Hand",
+      "Lantern Lob",
+      "Ring of Moles",
+      "Grave Bell",
+      "Static Lance",
+      "Pebble"
+    ],
+    "near": 105,
+    "close": [
+      6,
+      7,
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "far": [
+      2,
+      1,
+      4,
+      5,
+      3,
+      7,
+      6
+    ],
+    "lift": 0,
+    "power": 90,
+    "aim": {
+      "3": {
+        "lift": 35,
+        "power": 70
+      }
+    },
+    "feedback": "Built from checker output only; no matches run. QA/test ideas: (1) The checker shows peak hit/blast per ray but not how many rays can land on one player; a per-cast worst-case at point blank would help. (2) 'ball lob explosive on_impact volcano duration_up' warns 'place this rune after an emitter' though the fix (ball on_impact ball volcano) is not suggested. (3) 'ball straight explosive sticky short_fuse' warns Short needs to sit between two emitters; the card text reads as a delay on the Ball itself. (4) Test: swap seats on drowned_apothecary with a straight-only book to see whether terrain blocking is seat-biased. (5) Over budget returns only BookOverBudget{pts:103} with no per-spell prices, so trimming takes extra runs."
+  },
+  {
+    "entrant": "sonnet-03",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "Fivefold Ruin",
+    "spells": [
+      "ball split split split split homing_drift explosive size_up power_up",
+      "ball split split split split homing_drift explosive power_up",
+      "line split split explosive power_up range_up range_up range_up range_up",
+      "ball split split split split homing_drift explosive on_impact liquid:Lava",
+      "ball split split straight dig explosive range_up power_up",
+      "ball split split lob explosive",
+      "ball split split explosive power_up"
+    ],
+    "spell_names": [
+      "Fivefold Ruin",
+      "Second Volley",
+      "Trident Lance",
+      "Molten Rain",
+      "Bore Shot",
+      "Heavy Lob",
+      "Spare Spark"
+    ],
+    "near": 70,
+    "close": [
+      3,
+      5,
+      2,
+      7,
+      1,
+      6,
+      4
+    ],
+    "far": [
+      1,
+      2,
+      4,
+      3,
+      6,
+      5,
+      7
+    ],
+    "lift": 40,
+    "power": 60,
+    "aim": {
+      "1": {
+        "lift": 40,
+        "power": 60
+      },
+      "2": {
+        "lift": 30,
+        "power": 68
+      },
+      "3": {
+        "lift": 0,
+        "power": 100
+      },
+      "4": {
+        "lift": 45,
+        "power": 55,
+        "min_distance": 90
+      },
+      "5": {
+        "lift": 3,
+        "power": 90
+      },
+      "6": {
+        "lift": 52,
+        "power": 70,
+        "min_distance": 90
+      },
+      "7": {
+        "lift": 20,
+        "power": 75
+      }
+    },
+    "feedback": "QA/test ideas (no matches run). 1) The checker shows no projectile range or arc for a given lift and power, so scripted aim is guesswork. Add a flight preview or reach in px for Ball and Line per map gravity (65% vs 100%). 2) 'Line' reports blast radius as px but never its reach, so I could not tell whether it spans a 232-256 px duel. 3) Split rays at 1 point each, all at full Power with copied Explode, look far cheaper than power_up (2 for +20%) or size_up: test match damage of 1 vs 5 rays on the same seed. 4) Trigger runes with no emitter after them price at 0 extra and only warn."
+  },
+  {
+    "entrant": "sonnet-04",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "Five-Finger Ruin",
+    "spells": [
+      "ball straight explosive split split split split power_up power_up",
+      "ball explosive split split split split power_up power_up power_up",
+      "line explosive split split split split power_up power_up power_up",
+      "ball homing_drift explosive split split power_up power_up",
+      "ball airburst split split split split ball explosive",
+      "ball straight explosive power_up power_up power_up",
+      "ball straight explosive split split"
+    ],
+    "spell_names": [
+      "Palm Volley",
+      "Falling Knuckles",
+      "Gauntlet",
+      "Hunting Fingers",
+      "Scattered Grasp",
+      "Flick",
+      "Backhand"
+    ],
+    "near": 95,
+    "close": [
+      3,
+      6,
+      1,
+      4,
+      7,
+      2,
+      5
+    ],
+    "far": [
+      1,
+      4,
+      2,
+      5,
+      6,
+      7,
+      3
+    ],
+    "lift": 30,
+    "power": 65,
+    "aim": {
+      "1": {
+        "lift": 0,
+        "power": 100
+      },
+      "2": {
+        "lift": 40,
+        "power": 62
+      },
+      "3": {
+        "lift": 0,
+        "power": 100
+      },
+      "4": {
+        "lift": 30,
+        "power": 65
+      },
+      "5": {
+        "lift": 45,
+        "power": 62
+      },
+      "6": {
+        "lift": 0,
+        "power": 100
+      },
+      "7": {
+        "lift": 12,
+        "power": 100
+      }
+    },
+    "feedback": "QA ideas: (1) the checker reports peak hit/blast but not reach or flight distance, so I guessed lift and power for arcs; test whether a Line with lift 0 ever fires usefully at the ~230-290 px duel spawn gaps. (2) probe 'ball pulse explosive' compiles with the Explode idle: a suggestion such as 'add a second Ball' in the warning would help. (3) 'ball explosive split split split split' (9 pts) looks far stronger than other options at its price; check 5-ray fans at point blank for one-turn KOs and self-damage. (4) 'element Lava' fails with 'element requires a material' with no hint that the syntax is element:Lava."
+  },
+  {
+    "entrant": "sonnet-05",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "Gravedigger Hail",
+    "spells": [
+      "ball straight dig split split explosive power_up range_up range_up",
+      "ball straight phase_step split split split split explosive power_up cooldown_up",
+      "ball homing_drift split split split split explosive power_up power_up",
+      "ball straight volcano duration_up",
+      "line split split split split explosive range_up",
+      "ball lob split split split split explosive power_up",
+      "line split split explosive range_up range_up range_up range_up range_up range_up range_up"
+    ],
+    "spell_names": [
+      "Gravedigger",
+      "Fivefold Lance",
+      "Hungry Swarm",
+      "Cinder Wellspring",
+      "Point Blank Fan",
+      "Bronze Hail",
+      "Long Reach"
+    ],
+    "near": 110,
+    "close": [
+      5,
+      2,
+      1,
+      3,
+      7,
+      6,
+      4
+    ],
+    "far": [
+      2,
+      4,
+      3,
+      1,
+      6,
+      7,
+      5
+    ],
+    "lift": 2,
+    "power": 100,
+    "aim": {
+      "1": {
+        "min_distance": 50,
+        "lift": 2,
+        "power": 100
+      },
+      "2": {
+        "lift": 2,
+        "power": 100,
+        "min_distance": 60
+      },
+      "3": {
+        "lift": 28,
+        "power": 65,
+        "min_distance": 70
+      },
+      "4": {
+        "lift": 3,
+        "power": 100,
+        "min_distance": 90
+      },
+      "6": {
+        "lift": 42,
+        "power": 68,
+        "min_distance": 120
+      }
+    },
+    "feedback": "QA idea: fire a five-ray Split Fan from level ground at lift 0 on each map and record self-damage and rays that hit terrain before 100 px; the card says nothing about fan width, so a player cannot tell whether extra rays help or hurt the caster. Second: price a full 4x split volley against single-ray power_up spells over league matches, since Split costs 1 per ray at full Power. Third: the checker prices lift/power but reports no flight range, so aiming an arcing script is guesswork; a landing-distance readout per spell would help. No match issues observed (no matches run)."
+  },
+  {
+    "entrant": "sonnet-06",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "Shardstorm Sexton",
+    "spells": [
+      "ball split split split split explosive power_up power_up size_up",
+      "ball split split split split explosive power_up power_up size_up",
+      "ball straight split split split split explosive power_up size_up",
+      "ball airburst ball split split split split explosive power_up",
+      "ball split split homing_drift explosive power_up power_up size_up",
+      "ball split split split explosive power_up power_up size_up",
+      "ball split split homing_drift"
+    ],
+    "spell_names": [
+      "Low Broadside",
+      "High Broadside",
+      "Level Scatter",
+      "Skyburst",
+      "Hound Volley",
+      "Short Trident",
+      "Pebbles"
+    ],
+    "near": 90,
+    "close": [
+      6,
+      5,
+      7,
+      3,
+      1,
+      2,
+      4
+    ],
+    "far": [
+      1,
+      4,
+      2,
+      5,
+      3,
+      6,
+      7
+    ],
+    "lift": 35,
+    "power": 60,
+    "aim": {
+      "1": {
+        "lift": 30,
+        "power": 65,
+        "min_distance": 80
+      },
+      "2": {
+        "lift": 48,
+        "power": 68,
+        "min_distance": 80
+      },
+      "3": {
+        "lift": 6,
+        "power": 85
+      },
+      "4": {
+        "lift": 45,
+        "power": 58,
+        "min_distance": 100
+      },
+      "5": {
+        "lift": 32,
+        "power": 58
+      },
+      "6": {
+        "lift": 22,
+        "power": 42
+      },
+      "7": {
+        "lift": 40,
+        "power": 55
+      }
+    },
+    "feedback": "Checker observations (no matches run). 1) Aim is the hard part: nothing says what lift/power reach at a given distance, whether lift is relative to the horizontal or the target line, or how far Line and streams go at launch, so my aims are guesses. Test idea: check.sh could print each populated key's landing x/y on a flat, windless arena, per gravity setting. 2) Extra rays cost 1 point each and each keeps full Power: 'ball explosive' is 5, with four Splits 9. Test idea: fire a five-ray explosive fan point-blank and at mid range, and record total damage to target and caster. 3) aim has min_distance but no max_distance, so I cannot give a short-range aim to a key and also stop it firing far away. 4) 'ball on_impact volcano' prices at 2 with warnings on both runes; a hint to insert an emitter after On Impact would help."
+  },
+  {
+    "entrant": "sonnet-07",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "Brass Hound Barrage",
+    "spells": [
+      "ball homing_drift explosive split split split split power_up power_up",
+      "ball split split split split explosive power_up power_up size_up",
+      "ball airburst ball split_ring split_ring split_ring split_ring explosive",
+      "line range_up range_up split split split explosive power_up power_up",
+      "ball straight dig split split split split explosive power_up",
+      "ball split split split split transmute:Lava size_up size_up",
+      "ball straight explosive"
+    ],
+    "spell_names": [
+      "Hounds of Brass",
+      "Thunderhead",
+      "Falling Censer",
+      "Three-Prong Lance",
+      "Tomb Auger",
+      "Floor Is Lava",
+      "Spare Spark"
+    ],
+    "near": 90,
+    "close": [
+      4,
+      5,
+      7,
+      1,
+      2,
+      6,
+      3
+    ],
+    "far": [
+      1,
+      2,
+      3,
+      4,
+      6,
+      5,
+      7
+    ],
+    "lift": 30,
+    "power": 65,
+    "aim": {
+      "1": {
+        "lift": 30,
+        "power": 65
+      },
+      "2": {
+        "lift": 38,
+        "power": 60
+      },
+      "3": {
+        "lift": 45,
+        "power": 62,
+        "min_distance": 90
+      },
+      "4": {
+        "lift": 0,
+        "power": 80
+      },
+      "5": {
+        "lift": 0,
+        "power": 85
+      },
+      "6": {
+        "lift": 22,
+        "power": 72,
+        "min_distance": 70
+      },
+      "7": {
+        "lift": 0,
+        "power": 85
+      }
+    },
+    "feedback": "QA/test ideas: (1) 'ball black_hole' and 'ball volcano' are rejected as emitters in chains although their cards read like things you cast; the warning should say 'modifier: put after Ball/Line'. (2) 'ball straight on_impact volcano duration_up' costs 4 points, showing Idle runes are free and the whole tail silently dies; make the warning louder. (3) Five-ray spells cost +4 points for 5x full-Power payloads: test a mirror match of split x4 explosive vs single-ray books across all maps, measuring one-turn KOs. (4) The book depends on fixed lift/power; report per-key miss distance in match files so entrants can tune aim. No matches run; no match findings."
+  },
+  {
+    "entrant": "sonnet-08",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "Splinterstorm Eight",
+    "spells": [
+      "ball straight explosive power_up split split split split",
+      "line range_up explosive power_up split split split split",
+      "ball homing_drift explosive power_up size_up split split split split",
+      "ball explosive size_up split split split split",
+      "ball homing_drift on_impact ball explosive split_ring split_ring split_ring split_ring",
+      "ball straight dig explosive split",
+      "ball explosive on_impact liquid:Lava size_up"
+    ],
+    "spell_names": [
+      "Hand of Spears",
+      "Five Lances",
+      "Seeking Flock",
+      "Sky Fist",
+      "Crown of Ruin",
+      "Borer Pair",
+      "Slag Gift"
+    ],
+    "near": 64,
+    "close": [
+      2,
+      6,
+      1,
+      3,
+      4,
+      7,
+      5
+    ],
+    "far": [
+      3,
+      1,
+      5,
+      2,
+      4,
+      6,
+      7
+    ],
+    "lift": 20,
+    "power": 70,
+    "aim": {
+      "1": {
+        "lift": 2,
+        "power": 85,
+        "min_distance": 40
+      },
+      "2": {
+        "lift": 0
+      },
+      "3": {
+        "lift": 28,
+        "power": 68,
+        "min_distance": 50
+      },
+      "4": {
+        "lift": 45,
+        "power": 58,
+        "min_distance": 80
+      },
+      "5": {
+        "lift": 35,
+        "power": 66,
+        "min_distance": 70
+      },
+      "6": {
+        "lift": 1,
+        "power": 80
+      },
+      "7": {
+        "lift": 30,
+        "power": 66,
+        "min_distance": 90
+      }
+    },
+    "feedback": "No matches run; this is from check.sh and the cards only. 1) catalog.json does not say whether lift/aim is relative to the bearing to the opponent or to the horizontal, or where Power lands a Ball. I guessed, using straight and line rays as a hedge. A range table (flat-ground landing distance by lift, power, gravity) would fix it. 2) check.sh gives peak_hit/peak_blast per ray but no spread angle, self-damage radius, or damage from liquids: 'ball on_impact liquid:Lava' reports blast 0. 3) Test idea: fire 5-ray Split at point blank vs 90 px and compare caster self-damage, since Split costs 1 point per full-power ray and looks dominant. 4) Test idea: compare 'ball split_ring x4' launched after On Impact at a flat floor with a single Explosive, to see if the ring mostly detonates in the same crater (stacked damage) or scatters."
+  },
+  {
+    "entrant": "sonnet-09",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "Powderwright",
+    "spells": [
+      "ball straight explosive split split split split power_up",
+      "ball straight dig explosive split split split split power_up",
+      "ball straight transmute:Gunpowder on_impact ball explosive split_ring split_ring",
+      "line explosive range_up range_up range_up range_up range_up range_up split split",
+      "ball straight on_impact liquid:Lava split_ring",
+      "ball straight homing_drift explosive split split",
+      "ball straight explosive split split"
+    ],
+    "spell_names": [
+      "Broadside",
+      "Mole Rack",
+      "Powder Keg",
+      "Long Spike",
+      "Magma Crown",
+      "Hound Trio",
+      "Quick Jab"
+    ],
+    "near": 60,
+    "close": [
+      7,
+      6,
+      1,
+      4,
+      2,
+      3,
+      5
+    ],
+    "far": [
+      3,
+      1,
+      2,
+      5,
+      4,
+      6,
+      7
+    ],
+    "lift": 0,
+    "power": 100,
+    "feedback": "Built from check.sh only; no matches played. QA ideas: (1) The checker prices a fixed lift/power but gives no landing point or range, so lobbed or airburst shots cannot be aimed offline. A flat-ground range table per power and lift in catalog.json would fix that. (2) It also gives no fan or ring angle for split, so five-ray accuracy is guesswork. (3) peak_hit and peak_blast are per ray; a combined worst case for split spells would help pricing decisions. (4) Test: a straight Ball with dig and explosive fired across the central terrain on each map should reach an opponent at spawn height. (5) Test: transmute:Gunpowder under a target followed by an explosive ring should detonate the new powder in the same cast; confirm the order is transmute, then blast."
+  },
+  {
+    "entrant": "sonnet-10",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "Fivefold Broadside",
+    "spells": [
+      "ball split split split split explosive homing_drift power_up power_up",
+      "ball straight split split split split explosive power_up power_up",
+      "ball split split split split explosive homing_drift power_up power_up",
+      "ball straight dig split split split split explosive power_up",
+      "ball airburst ball explosive homing_drift split_ring split_ring split_ring split_ring",
+      "ball split split split split explosive power_up power_up",
+      "ball explosive"
+    ],
+    "spell_names": [
+      "Seeker Volley",
+      "Level Broadside",
+      "High Volley",
+      "Mole Volley",
+      "Falling Crown",
+      "Flat Volley",
+      "Pocket Bomb"
+    ],
+    "near": 130,
+    "close": [
+      2,
+      4,
+      6,
+      7,
+      1,
+      3,
+      5
+    ],
+    "far": [
+      1,
+      2,
+      3,
+      5,
+      6,
+      4,
+      7
+    ],
+    "lift": 35,
+    "power": 65,
+    "aim": {
+      "1": {
+        "lift": 35,
+        "power": 65
+      },
+      "2": {
+        "lift": 4,
+        "power": 85
+      },
+      "3": {
+        "lift": 55,
+        "power": 72
+      },
+      "4": {
+        "lift": 2,
+        "power": 90
+      },
+      "5": {
+        "lift": 50,
+        "power": 68,
+        "min_distance": 90
+      },
+      "6": {
+        "lift": 22,
+        "power": 72
+      },
+      "7": {
+        "lift": 30,
+        "power": 60
+      }
+    },
+    "feedback": "QA/test ideas: (1) The brief does not say whether lift is measured from horizontal or from the line to the target, nor give any range-per-power figure, so a first-time author cannot aim except by guessing; a checker preview of landing distance at flat ground for each gravity/wind would fix that. (2) check.sh reports peak_hit 14 and blast 18 for both 'ball explosive' and a five-ray version; a total-if-all-rays-hit figure would help. (3) Test: five-ray explosive fan cast at under 40 px, confirm self-damage is readable. (4) Test: 'ball straight pulse ball lob explosive' near the caster, since the first 40 px release could blast its own caster. No match data yet, so no observed bugs are claimed."
+  }
+]
