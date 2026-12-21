@@ -178,6 +178,13 @@ fn seat_hint(w: u16, h: u16, spawns: usize) -> String {
     }
 }
 
+fn compact_map_height(usable_height: f32, warning_height: f32) -> f32 {
+    // The settings column ends above Ready. Reserve the map and rules rows,
+    // including a wrapped rule summary, then the caption and optional warning.
+    let column = usable_height * layout::COMPACT_LOBBY_BODY_PCT / 100.;
+    (column - 120. - 20. - warning_height).max(36.)
+}
+
 pub(super) fn map(
     parent: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -211,7 +218,7 @@ pub(super) fn map(
     let (w, h) = if compact {
         (
             (viewport.x * 0.355 - 16.).min(350.),
-            (viewport.y - 240. - extra).max(50.),
+            compact_map_height(viewport.y, extra),
         )
     } else {
         (
@@ -271,7 +278,20 @@ pub(super) fn map(
 
 #[cfg(test)]
 mod tests {
-    use super::seat_hint;
+    use super::{compact_map_height, seat_hint};
+
+    #[test]
+    fn short_phones_leave_room_for_spawn_counts_and_map_advice() {
+        for height in [344., 360., 374., 390., 430.] {
+            for extra in [0., 20.] {
+                let h = compact_map_height(height, extra);
+                assert!(h >= 64., "the thumbnail should still show the spawn marks");
+                // The Live Trial summary occupies 116 px before the image.
+                // A line of details needs another 18, including the gap.
+                assert!(116. + h + 18. + extra <= height * 0.655);
+            }
+        }
+    }
 
     #[test]
     fn lobby_never_suggests_more_players_than_can_join() {

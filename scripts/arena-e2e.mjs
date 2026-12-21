@@ -171,6 +171,11 @@ export async function walkArenas({
     assert.equal(await current(),name);
     const preview=(await snapshot()).nodes['panel.lobby.arena'];
     assert(preview?.bounds && preview.value===name, 'Wrong selected preview for '+name);
+    if (mobile) {
+      const end = safeArea.top + (H - safeArea.top - safeArea.bottom) * 0.82;
+      const {y,h} = preview.bounds;
+      assert(y+h <= end+1, 'Spawn counts or device advice clipped below the map for '+name);
+    }
     await shot('lobby-'+index);
     await hit('btn.lobby.toggle_ready');
     await wait({node:'btn.lobby.start_match',enabled:true});

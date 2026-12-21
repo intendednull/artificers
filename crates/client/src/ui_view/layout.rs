@@ -457,11 +457,24 @@ const TITLE_COMPACT: ScreenLayout = ScreenLayout {
     backdrop: Backdrop::World,
 };
 
+/// Percentage of the usable height shared by the two middle panels.
+pub(super) const COMPACT_LOBBY_BODY_PCT: f32 = 65.5;
+
 const LOBBY_COMPACT: ScreenLayout = ScreenLayout {
     regions: &[
         r("top", [1.0, 1.5, 98.0, -1.0], Flow::Row, true),
-        r("players", [1.0, 16.5, 57.5, 65.5], Flow::Column, true),
-        r("settings", [59.5, 16.5, 39.5, 65.5], Flow::Column, true),
+        r(
+            "players",
+            [1.0, 16.5, 57.5, COMPACT_LOBBY_BODY_PCT],
+            Flow::Column,
+            true,
+        ),
+        r(
+            "settings",
+            [59.5, 16.5, 39.5, COMPACT_LOBBY_BODY_PCT],
+            Flow::Column,
+            true,
+        ),
         r(
             "party_follow",
             [18.0, 66.0, 64.0, -1.0],
