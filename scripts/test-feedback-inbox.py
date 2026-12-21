@@ -75,6 +75,59 @@ class TestInbox(unittest.TestCase):
                 self.assertEqual(out.stat().st_mode&0o777,0o600)
             self.assertEqual(secret.read_text(),'example only')
 
+    def test_terminal_text_cannot_inject_controls(self):
+        body=json.dumps({'version':1,'submitted_at':1800000000,'note':{
+            'kind':'bug','message':'line one\x1b[2J‮gnp.exe\n#deadbeef  Bug  fake header'}}).encode()
+        text=reader['render_text'](reader['parse_report'](FIRST,body))
+        self.assertNotIn('\x1b',text)
+        self.assertNotIn('‮',text)
+        head,*lines=text.split('\n')
+        self.assertTrue(head.startswith('#aaaaaaaa  Bug'))
+        self.assertTrue(all(line.startswith('    | ') for line in lines))
+        self.assertEqual(len(lines),2)
+
+    def test_json_record_fields(self):
+        viewer=Fixture()
+        rows,skipped=reader['reports'](viewer,viewer.keys())
+        self.assertEqual(skipped,1)
+        self.assertEqual(rows[0]['id'],'aaaaaaaa')
+        self.assertEqual(rows[0]['area'],'Lab')
+        self.assertEqual(rows[0]['submitted'],'2026-12-15T00:00:00Z')
+        json.dumps(rows)
+
+    def test_select_by_date_and_seen_without_bodies(self):
+        from datetime import date
+        names=[FIRST,SECOND]  # 2027-01-15 08:00:00 and 07:59:59 UTC
+        select=reader['select']
+        self.assertEqual(select(names,since=date(2027,1,15)),names)
+        self.assertEqual(select(names,since=date(2027,1,16)),[])
+        self.assertEqual(select(names,seen={FIRST}),[SECOND])
+
+    def test_ids_resolve_exactly(self):
+        resolve=reader['resolve_ids']
+        self.assertEqual(resolve([FIRST,SECOND],['#aaaaaaaa','BBBBBBBB']),[FIRST,SECOND])
+        for bad in ['cccccccc','aaaa','../x']:
+            with self.assertRaises(Error):
+                resolve([FIRST,SECOND],[bad])
+
+    def test_seen_list_is_private_and_validated(self):
+        with TemporaryDirectory() as directory:
+            path=Path(directory)/'state'/'seen'
+            self.assertEqual(reader['read_seen'](path),set())
+            reader['write_seen'](path,{FIRST})
+            self.assertEqual(path.stat().st_mode&0o777,0o600)
+            self.assertEqual(path.parent.stat().st_mode&0o777,0o700)
+            self.assertEqual(reader['read_seen'](path),{FIRST})
+            path.write_text('not a key\n')
+            with self.assertRaises(Error):
+                reader['read_seen'](path)
+            link=Path(directory)/'link'
+            link.symlink_to(path)
+            with self.assertRaises(Error):
+                reader['read_seen'](link)
+            with self.assertRaises(Error):
+                reader['write_seen'](path,{'../escape'})
+
 
 if __name__ == '__main__':
     unittest.main()
