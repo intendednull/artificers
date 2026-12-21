@@ -1565,6 +1565,8 @@ async function walkEmitters(part) {
     const card = 'card.craft.rune.ball', rail = 'slot.craft.rune.0';
     const empty = recipeState(await ui('snapshot'));
     await hit(card);
+    if (!(await ui('view')).tooltip?.startsWith(card+':')) throw Error('First action should inspect the rune');
+    await workshopShot('inspect-rune');
     await runStep({do:'tick',ms:451});
     await hit(card);
     if (recipeState(await ui('snapshot')) !== empty) throw Error('Slow taps placed a Ball');

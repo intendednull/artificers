@@ -810,7 +810,7 @@ impl LiveTestbox {
             travel::guide(target, (W, H), self.reduced_flash, &mut rect);
         }
         for tip in sim.body_adornments() {
-            crate::spell_fx::draw_tip(tip, tables, self.reduced_flash, &mut rect);
+            crate::spell_fx::draw_tip(tip, tables, (W, H), self.reduced_flash, &mut rect);
         }
 
         // 6. Expanding explosion / impact shockwave rings.
@@ -823,9 +823,14 @@ impl LiveTestbox {
         }
 
         for field in sim.active_phenomena() {
-            crate::phenomena::draw(field, self.reduced_flash, |x, y, w, h, [r, g, b]| {
-                fill_rect(&mut px, x, y, w, h, [r, g, b, 255]);
-            });
+            crate::phenomena::draw(
+                field,
+                (W, H),
+                self.reduced_flash,
+                |x, y, w, h, [r, g, b]| {
+                    fill_rect(&mut px, x, y, w, h, [r, g, b, 255]);
+                },
+            );
         }
         for trigger in crate::phenomena::pending(sim) {
             trigger.draw((W, H), self.reduced_flash, |x, y, w, h, [r, g, b]| {

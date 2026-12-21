@@ -213,7 +213,7 @@ fn ordinary_line_stops_at_cover_and_dig_carves_it() {
 #[test]
 fn ball_element_size_scales_the_released_volume() {
     let t = tables();
-    for (levels, expected) in [(0, 64), (1, 76), (5, 128)] {
+    for (levels, expected) in [(0, 64), (1, 76), (5, 128), (45, 640), (48, 678)] {
         let book = recipe(
             &t,
             &format!("ball element:Water {}", "size_up ".repeat(levels)),

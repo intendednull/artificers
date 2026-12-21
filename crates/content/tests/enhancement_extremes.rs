@@ -59,6 +59,44 @@ fn restore(s: &mut Sim) -> Sim {
 }
 
 #[test]
+fn one_hundred_size_levels_deposit_every_purchased_water_cell_beside_a_wall() {
+    let mut t = tables();
+    for m in &mut Arc::make_mut(&mut t).modules {
+        if m.id == "size_up" {
+            m.pts = 0;
+        }
+    }
+    let mut a = init(
+        &t,
+        MatchMode::Sandbox,
+        &format!("ball straight element:Water {}", "size_up ".repeat(100)),
+    );
+    let water = MatId(t.materials.iter().position(|m| m.name == "Water").unwrap() as u8);
+    let bed = a.level.cells[192 * 87];
+    for row in a.level.cells.chunks_mut(192) {
+        row[120..].fill(bed);
+    }
+    let mut s = Sim::new(t, &a).unwrap();
+    let mut ev = Vec::new();
+    for tick in 0..16 {
+        ev.clear();
+        s.tick(
+            if tick == 0 {
+                fire(0)
+            } else {
+                TickInput::default()
+            },
+            &mut ev,
+        );
+        if ev.iter().any(|e| matches!(e, SimEvent::Impact { .. })) {
+            break;
+        }
+    }
+    assert_eq!(s.cells().iter().filter(|c| c.mat == water).count(), 1_344);
+    restore(&mut s);
+}
+
+#[test]
 fn full_budget_ball_hits_a_single_cell_wall_before_the_first_frame_ends() {
     let t = tables();
     let recipe = format!("ball {}", "range_up ".repeat(98));

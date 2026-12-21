@@ -178,6 +178,8 @@ pub struct Core {
     pub cancel_cast_pending: bool,
     /// Last tapped/inspected Spellforge module card for the CompactTouch tap-to-inspect bar (§2.5).
     pub inspected_module: Option<QaId>,
+    /// A deliberate first click can inspect without a second mouse move.
+    pub inspect_on_release: Option<QaId>,
     /// Live floating virtual joystick state mirrored from `Pointer` for bridge inspection (Mob-Joystick).
     pub joystick_state: Option<crate::pointer::JoystickState>,
     /// Preserved vertical scroll offsets (UI logical px) per `ScrollClip` container key across rebuilds.
@@ -248,6 +250,7 @@ impl Core {
             safe_area: SafeAreaInsets::default(),
             cancel_cast_pending: false,
             inspected_module: None,
+            inspect_on_release: None,
             joystick_state: None,
             scroll_offsets: BTreeMap::new(),
             active_tooltip: None,
@@ -692,6 +695,7 @@ impl Core {
         self.select_all = false;
         self.cancel_cast_pending = false;
         self.inspected_module = None;
+        self.inspect_on_release = None;
         self.joystick_state = None;
         self.scroll_offsets.clear();
         self.active_tooltip = None;

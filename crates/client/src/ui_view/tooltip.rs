@@ -212,11 +212,12 @@ pub fn update(
         // frame as one nominal 60 Hz step so a 2-frame tap never exceeds `MOBILE_LONG_PRESS_MS`.
         let step_dt_ms = if c.manual_clock { 16.0 } else { dt_ms };
 
+        let inspect = c.inspect_on_release.take();
         let desired: Option<(QaId, Tooltip, Rect)> = match layout {
             LayoutMode::Desktop => {
                 state.touch_hold = None;
                 state.mobile_active = None;
-                let quiet = state.quiet_pointer(
+                let mut quiet = state.quiet_pointer(
                     matches!(
                         snap.active_screen.as_str(),
                         "screen.spellcraft" | "screen.match_hud"
@@ -224,6 +225,16 @@ pub fn update(
                     window.cursor_position(),
                     mouse.pressed(MouseButton::Left) || mouse.just_released(MouseButton::Left),
                 );
+                if let Some(requested) = inspect
+                    && window
+                        .cursor_position()
+                        .and_then(|p| targets.at(p))
+                        .is_some_and(|(_, id)| id == requested)
+                {
+                    state.quiet_at = None;
+                    state.warm_ms = DESKTOP_WARM_MS;
+                    quiet = false;
+                }
                 if open_select || quiet || mouse.pressed(MouseButton::Left) {
                     state.hover_id = None;
                     state.hover_ms = 0.0;
@@ -336,7 +347,7 @@ pub fn update(
     });
 
     let _ = open_select;
-    let Some((id, tip, anchor_win)) = desired else {
+    let Some((id, mut tip, anchor_win)) = desired else {
         if *vis != Visibility::Hidden {
             *vis = Visibility::Hidden;
         }
@@ -344,6 +355,26 @@ pub fn update(
     };
 
     let compact = layout == LayoutMode::CompactTouch;
+    // A full starter book can leave no space beside the rail for a hint.
+    if id.as_str().starts_with("card.craft.rune.") {
+        tip.chips.push(
+            if compact {
+                "Double-tap to add"
+            } else {
+                "Double-click to add"
+            }
+            .into(),
+        );
+    } else if id.as_str().starts_with("slot.craft.rune.") && tip.title != "(empty)" {
+        tip.chips.push(
+            if compact {
+                "Double-tap to remove"
+            } else {
+                "Double-click to remove"
+            }
+            .into(),
+        );
+    }
     let key = (id.clone(), tip.clone(), layout);
     let content_changed = state.shown_key.as_ref() != Some(&key);
     if content_changed {
