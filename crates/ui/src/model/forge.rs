@@ -275,7 +275,9 @@ pub(super) fn cast_summary_for(
                     TriggerKind::OnImpact if m.id == "on_expire" => "On Expire".into(),
                     TriggerKind::OnImpact if m.id == "pulse" => {
                         let limit = targets[i].map_or(3, |raw| {
-                            (3 + ctx.active_level(usize::from(raw), "range_up")).min(8)
+                            sim::enhancement::pulse_count(
+                                ctx.active_level(usize::from(raw), "range_up") as u16,
+                            )
                         });
                         format!("Every 40 px and at the end (up to {limit} times)")
                     }

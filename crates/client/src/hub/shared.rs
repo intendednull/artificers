@@ -65,6 +65,7 @@ impl Lab {
                     .and_then(|(x, y)| Some((u16::try_from(x).ok()?, u16::try_from(y).ok()?)));
                 live.follow(ActivityKind::Lab, |name| {
                     Some(HubConfig {
+                        lab_walk: true,
                         tables: data.tables.clone(),
                         level_blob: self.level.to_blob().ok()?,
                         name,

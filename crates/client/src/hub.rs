@@ -115,8 +115,7 @@ fn sandbox(
     };
     // The open Sandbox rules handle instant local respawns and reclaim
     // knocked-out dummies, even before a second player arrives.
-    let sim = Sim::new_open_sandbox(data.tables.clone(), &init)
-        .map_err(|e| format!("Workshop: {e:?}"))?;
+    let sim = Sim::new_lab(data.tables.clone(), &init).map_err(|e| format!("Workshop: {e:?}"))?;
     Ok(WorldSource::Sim {
         sim: Box::new(sim),
         spawns: init.level.spawns,

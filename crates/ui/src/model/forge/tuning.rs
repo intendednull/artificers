@@ -26,7 +26,10 @@ fn measurement(
             && !has("repulsion")
             && !has("volcano");
         let base = if tripwire { 2 } else { 1 };
-        return ((base + count).min(10), "turns");
+        return (
+            usize::from(sim::enhancement::duration_turns(base, count as u16)),
+            "turns",
+        );
     }
     if let Some(s) = sim::emitter_stats(t, rail, owner) {
         let emitter = rail::id(t, &rail[owner]);
@@ -37,7 +40,10 @@ fn measurement(
             }
             "range_up" => return (usize::from(s.range), "px"),
             "size_up" if matches!(emitter, "line" | "ball") && has("create_terrain") => {
-                return ((32 * scale / 100).min(128), "px");
+                return (
+                    usize::from(sim::enhancement::stamp_side(scale as u16)),
+                    "px",
+                );
             }
             "size_up" if emitter == "ball" && has("dig") => {
                 return (usize::from(s.width), "px");
@@ -118,12 +124,13 @@ pub(super) fn stepper(v: &mut View, t: &sim::Tables, rail: &[ModuleRef], raw: us
         let (next, next_fee) = sim::spell_points_and_cooldown_fee(t, &trial);
         let capped = enabled
             && add
-            && (split_info.is_some_and(|(rays, _, _)| rays >= 5) || active && next == current);
+            && (split_info.is_some_and(|(rays, _, _)| rays >= 5)
+                || (active || key == "cooldown_up") && next == current);
         let mut extra = String::new();
         let change = if !enabled {
-            "Rail full".to_owned()
+            "max · rail full".to_owned()
         } else if capped {
-            "At limit".to_owned()
+            "max".to_owned()
         } else if !active {
             "Idle".to_owned()
         } else if key == "cooldown_up" {
@@ -169,7 +176,13 @@ pub(super) fn stepper(v: &mut View, t: &sim::Tables, rail: &[ModuleRef], raw: us
         } else if before == after && next != current && key == "range_up" {
             // Ball speed can top out before its Pulse limit.
             let pulses = |rs: &[ModuleRef], at| {
-                (3 + rail::level(t, rs, &sim::rune_targets(t, rs), at, "range_up")).min(8)
+                sim::enhancement::pulse_count(rail::level(
+                    t,
+                    rs,
+                    &sim::rune_targets(t, rs),
+                    at,
+                    "range_up",
+                ) as u16)
             };
             format!(
                 "{} to {} pulses",
@@ -414,8 +427,8 @@ mod tests {
     }
 
     #[test]
-    fn duration_tap_on_a_pending_fuse_stays_on_carrier_and_caps_at_nine_levels() {
-        for (choice, limit) in [("short_fuse", "45.5s"), ("timed_fuse", "46.5s")] {
+    fn duration_tap_on_a_pending_fuse_stays_on_carrier_beyond_nine_levels() {
+        for (choice, delay) in [("short_fuse", "65.5s"), ("timed_fuse", "66.5s")] {
             let mut m = super::super::tests::workshop();
             tap(&mut m, "ball");
             tap(&mut m, "short_fuse");
@@ -431,14 +444,14 @@ mod tests {
             tap(&mut m, "line");
             m.update(UiAction::Click(ids::SLOT_CRAFT_RUNE.at(1).unwrap()));
             let up = ids::BTN_CRAFT_TUNE_UP.id();
-            for _ in 1..9 {
+            for _ in 1..13 {
                 m.update(UiAction::Click(up.clone()));
             }
             assert_eq!(
                 fuse::delay(&m.cat.tables, &m.forge_preview().0.spells[0].0, 0).as_deref(),
-                Some(limit)
+                Some(delay)
             );
-            assert!(!m.view().nodes[&up].enabled);
+            assert!(m.view().nodes[&up].enabled);
         }
     }
 
@@ -517,7 +530,7 @@ mod tests {
     }
 
     #[test]
-    fn tripwires_preview_detection_radius_and_two_to_ten_turn_lifetime() {
+    fn tripwires_preview_detection_radius_and_lifetime_beyond_ten_turns() {
         for carrier in ["brush", "liquid"] {
             let mut m = super::super::tests::workshop();
             for key in [carrier, "duration_up", "range_up", "when_near", "gas"] {
@@ -540,7 +553,8 @@ mod tests {
             }
             let snap = m.view();
             assert_eq!(snap.nodes[&down].value.as_deref(), Some("10 to 9 turns"));
-            assert!(!snap.nodes[&up].enabled);
+            assert!(snap.nodes[&up].enabled);
+            assert_eq!(snap.nodes[&up].value.as_deref(), Some("10 to 11 turns"));
         }
     }
 
@@ -598,14 +612,44 @@ mod tests {
             m.update(UiAction::Click(up.clone()));
         }
         let view = m.view();
-        assert!(!view.nodes[&up].enabled);
-        assert_eq!(view.nodes[&up].value.as_deref(), Some("At limit"));
+        assert!(view.nodes[&up].enabled);
+        assert_eq!(
+            view.nodes[&up].value.as_deref(),
+            Some("13.6 to 15.3 px/tick")
+        );
         assert_eq!(
             view.nodes[&down].value.as_deref(),
-            Some("12.0 to 11.9 px/tick")
+            Some("13.6 to 11.9 px/tick")
         );
         assert!(view.nodes[&down].enabled);
         assert!(view.nodes[&down].label.contains("Refund 1 pt"));
+    }
+
+    #[test]
+    fn range_shows_max_only_at_world_span_and_a_free_excess_level_can_be_removed() {
+        let mut m = super::super::tests::workshop();
+        let up = ids::BTN_CRAFT_TUNE_UP.id();
+        let down = ids::BTN_CRAFT_TUNE_DOWN.id();
+        let meter = ids::METER_CRAFT_SPELL_BUDGET.id();
+        tap(&mut m, "line");
+        tap(&mut m, "range_up");
+        let levels = (usize::from(sim::enhancement::WORLD_SPAN) - 105).div_ceil(21);
+        for _ in 1..levels {
+            assert!(m.view().nodes[&up].enabled);
+            m.update(UiAction::Click(up.clone()));
+        }
+        let capped = m.view();
+        assert_eq!(capped.nodes[&up].value.as_deref(), Some("max"));
+        assert!(!capped.nodes[&up].enabled);
+        let first_size = m.forge_preview().0.spells[0].0.len();
+        tap(&mut m, "range_up");
+        let with_idle = m.view();
+        assert_eq!(with_idle.nodes[&meter].value, capped.nodes[&meter].value);
+        assert_eq!(m.forge_preview().0.spells[0].0.len(), first_size + 1);
+        assert!(with_idle.nodes[&down].label.contains("0 pts"));
+        m.update(UiAction::Click(down.clone()));
+        assert_eq!(m.forge_preview().0.spells[0].0.len(), first_size);
+        assert!(m.view().nodes[&down].label.contains("Refund 1 pt"));
     }
 
     #[test]

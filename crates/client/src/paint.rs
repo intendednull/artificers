@@ -14,8 +14,6 @@ use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 use bevy::window::PrimaryWindow;
-#[cfg(test)]
-use sim::STROKE_MAX_RADIUS;
 use sim::{Act, MatId, PlannedStroke, Px, STROKE_MAX_PTS, Spellbook, Stroke, Tables, TurnPhase};
 
 use crate::camera::{CameraRig, SCREEN_LAYER};
@@ -1209,11 +1207,11 @@ mod tests {
         // Slot 1: bastion_dome -> not Paint.
         assert!(paint_slot_spec(&tables, geo, 1).is_none());
 
-        // Slot 5 (U1): cataclysm_charge (CraterPct 200) + world_brush[Metal] -> reach 380, ink 560, radius 16 (capped!).
+        // Slot 5 (U1): cataclysm_charge (CraterPct 200) + world_brush[Metal] -> reach 380, ink 560, radius 26.
         let s5 = paint_slot_spec(&tables, geo, 5).expect("slot 5 is Paint");
         assert_eq!(s5.reach, 380);
         assert_eq!(s5.ink, 560);
-        assert_eq!(s5.brush_radius, STROKE_MAX_RADIUS);
+        assert_eq!(s5.brush_radius, 26);
         assert!(s5.ultimate);
         assert_eq!(tables.mat(s5.mat).map(|m| m.name.as_str()), Some("Metal"));
 

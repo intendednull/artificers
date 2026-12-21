@@ -406,7 +406,7 @@ impl LiveTestbox {
                     self.rings.push(FxRing {
                         x: at.x,
                         y: at.y,
-                        max_r: i32::from(radius).clamp(6, 36),
+                        max_r: i32::from(radius).max(6),
                         age: 0,
                         max_age: 16,
                         color: [255, 200, 96, 255],
@@ -500,7 +500,7 @@ impl LiveTestbox {
 
         // Refresh aim-arc preview when no active projectiles are flying (keeps view crisp).
         if bodies.is_empty() && arts.first().is_some_and(|a| a.alive) {
-            let _ = sim.preview_volley(
+            let _ = sim.preview_guide(
                 ArtificerId(0),
                 self.active_slot,
                 self.last_aim,
@@ -723,6 +723,28 @@ impl LiveTestbox {
         }
 
         // 5. Glowing projectile trails & live bodies.
+        for trace in sim.recent_ball_traces() {
+            crate::spell_fx::tracer::draw(
+                trace,
+                tables,
+                self.reduced_flash,
+                |a, b, width, color| {
+                    let steps = (b - a).abs().max_element().ceil().max(1.) as i32;
+                    let width = width.round().max(1.) as i32;
+                    for i in 0..=steps {
+                        let p = a.lerp(b, i as f32 / steps as f32).round().as_ivec2();
+                        fill_rect(
+                            &mut px,
+                            p.x - width / 2,
+                            p.y - width / 2,
+                            width,
+                            width,
+                            color,
+                        );
+                    }
+                },
+            );
+        }
         let mut bindings = sim.body_materials().peekable();
         let mut tips = sim.body_adornments().peekable();
         for b in sim.bodies() {

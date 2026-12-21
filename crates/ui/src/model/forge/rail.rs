@@ -88,7 +88,7 @@ pub(super) fn level(
 pub(super) fn bonus(name: &str, levels: usize) -> String {
     match name {
         "range_up" | "size_up" | "power_up" | "force_up" => format!("+{}%", 20 * levels),
-        "duration_up" => format!("+{}%", 100 * levels.min(9)),
+        "duration_up" => format!("+{}%", 100 * levels),
         "cooldown_up" => format!("−{levels} turn{}", if levels == 1 { "" } else { "s" }),
         _ => String::new(),
     }
@@ -180,11 +180,8 @@ pub(super) fn launch_readout(
             if level(t, rail, targets, i, "dig") > 0
                 && level(t, rail, targets, i, "sticky") == 0 =>
         {
-            format!(
-                "Bore {} px · width {} px",
-                stats.range.min(260),
-                (usize::from(stats.width) * size / 100).min(24)
-            )
+            let bore = sim::emitter_stats(t, rail, i)?;
+            format!("Bore {} px · width {} px", bore.range, bore.width)
         }
         "ball" => format!(
             "Full power {:.1} px/tick · bounces {}",
@@ -194,7 +191,7 @@ pub(super) fn launch_readout(
         _ => return None,
     };
     if matches!(id(t, &r), "ball" | "line") && level(t, rail, targets, i, "create_terrain") > 0 {
-        let side = (32 * size / 100).min(128);
+        let side = sim::enhancement::stamp_side(size as u16);
         text.push_str(&format!(" · stamp {side}×{side} px"));
     }
     Some((i as u8, text))

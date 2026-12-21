@@ -99,6 +99,7 @@ impl Net {
         shared.world.follow(proto::ActivityKind::Practice, |name| {
             let map = arena();
             Some(HubConfig {
+                lab_walk: false,
                 tables: self.tables.clone(),
                 level_blob: map.to_blob().ok()?,
                 name,

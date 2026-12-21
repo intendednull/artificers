@@ -373,7 +373,7 @@ mod tests {
         }
         let capped = m.view();
         assert!(!capped.nodes[&up].enabled);
-        assert_eq!(capped.nodes[&up].value.as_deref(), Some("At limit"));
+        assert_eq!(capped.nodes[&up].value.as_deref(), Some("max"));
         choose(&mut m, "split_ring");
         assert_eq!(
             m.view().nodes[&slot].value.as_deref(),

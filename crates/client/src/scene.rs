@@ -130,6 +130,7 @@ pub struct MatchView {
     body_materials: Vec<(sim::BodyId, MatId)>,
     adornments: Vec<sim::view::BodyAdornments>,
     lines: Vec<sim::view::LineFlash>,
+    traces: Vec<sim::view::BallTrace>,
     // Replace on each sync, including rollback, reconnect and replay seeks.
     fuses: Vec<(sim::Px, u16, u16)>,
     phenomena: Vec<sim::view::Phenomenon>,
@@ -177,6 +178,8 @@ impl MatchView {
         self.adornments.extend(sim.body_adornments());
         self.lines.clear();
         self.lines.extend(sim.recent_lines());
+        self.traces.clear();
+        self.traces.extend(sim.recent_ball_traces());
         self.fuses.clear();
         self.fuses.extend(sim.pending_fuses());
         self.phenomena.clear();
@@ -231,6 +234,8 @@ impl MatchView {
         self.adornments.extend(sim.body_adornments());
         self.lines.clear();
         self.lines.extend(sim.recent_lines());
+        self.traces.clear();
+        self.traces.extend(sim.recent_ball_traces());
         self.fuses.clear();
         self.fuses.extend(sim.pending_fuses());
         self.phenomena.clear();
@@ -321,6 +326,14 @@ impl WorldSource {
                 .ok()
                 .map(|i| m.adornments[i]),
             Self::Synthetic { .. } => None,
+        }
+    }
+
+    pub fn for_each_trace(&self, draw: impl FnMut(sim::view::BallTrace)) {
+        match self {
+            Self::Sim { sim, .. } => sim.recent_ball_traces().for_each(draw),
+            Self::Match(m) => m.traces.iter().copied().for_each(draw),
+            Self::Synthetic { .. } => {}
         }
     }
 

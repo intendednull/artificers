@@ -1,7 +1,7 @@
 //! Tenths of a second and a burning wick, both driven by simulation ticks.
 //! Identical in the practice cavern and match. No flashing or wall clock.
 
-const LENGTH: i32 = 18;
+const LENGTH: i32 = 19;
 const WIDTH: i32 = LENGTH + 2;
 const HEIGHT: i32 = 10;
 const DIGITS: [[u8; 5]; 10] = [
@@ -19,9 +19,7 @@ const DIGITS: [[u8; 5]; 10] = [
 const SECONDS: [u8; 5] = [0, 3, 4, 2, 6];
 
 fn tenths(left: u16) -> u32 {
-    (u32::from(left) * 10)
-        .div_ceil(sim::TICKS_PER_SECOND)
-        .min(999)
+    (u32::from(left) * 10).div_ceil(sim::TICKS_PER_SECOND)
 }
 
 /// One layout pass per frame. Offset overlapping charges on the same surface.
@@ -81,6 +79,19 @@ impl Labels {
                 }
             }
         };
+        // At 100s and beyond, switch to whole seconds rounded up so
+        // long charges stay true to the clock inside the same footprint.
+        if value >= 1000 {
+            let sec = value.div_ceil(10);
+            let digits = if sec >= 1000 { 4 } else { 3 };
+            let mut n = sec;
+            for place in (0..digits).rev() {
+                glyph(place * 4, DIGITS[n % 10]);
+                n /= 10;
+            }
+            glyph(digits * 4, SECONDS);
+            return;
+        }
         if value >= 100 {
             glyph(0, DIGITS[value / 100]);
         }
@@ -98,7 +109,7 @@ mod tests {
 
     #[test]
     fn wick_shrinks_without_flicker_or_leaving_the_arena() {
-        for total in [30, 90, 2790] {
+        for total in [30, 90, 2790, 14_790, u16::MAX] {
             let mut lengths = Vec::new();
             for left in (1..=total).rev() {
                 let mut widths = Vec::new();
@@ -138,8 +149,8 @@ mod tests {
     #[test]
     fn seconds_round_up_until_release_and_stacked_charges_are_readable() {
         assert_eq!(
-            [2790, 2730, 90, 60, 30, 1, 0].map(tenths),
-            [465, 455, 15, 10, 5, 1, 0]
+            [14_790, 6030, 2790, 2730, 90, 60, 30, 1, 0].map(tenths),
+            [2465, 1005, 465, 455, 15, 10, 5, 1, 0]
         );
         let mut labels = Labels::default();
         for left in [330, 299] {

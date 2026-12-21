@@ -51,7 +51,10 @@ impl Context<'_> {
         } else {
             return None;
         };
-        let turns = (base + self.active_level(owner, "duration_up")).min(10);
+        let turns = usize::from(sim::enhancement::duration_turns(
+            base,
+            self.active_level(owner, "duration_up") as u16,
+        ));
         if live {
             // A cloud sustains its source for the extra levels, then
             // disperses naturally. Fields and sensors have a fixed lifetime.
@@ -418,10 +421,7 @@ impl Context<'_> {
             "split" | "split_ring" => {
                 "Split has reached five rays. Additional levels cost nothing."
             }
-            "duration_up" if fuse::delay(self.t, self.rail, owner).is_some() => {
-                "This Fuse already has nine extra Duration levels."
-            }
-            "duration_up" => "Duration has reached ten turns.",
+            "duration_up" => "This timer is at its maximum duration.",
             "range_up" => "Range has reached this emission’s limit.",
             "size_up" => "Size has reached this emission’s limit.",
             "force_up" => "Gravity Well has reached maximum force.",
@@ -498,16 +498,16 @@ impl Context<'_> {
                 "Watch the cloud after the stream ends. The caster is immune to this trigger for one second."
             }
             ("liquid", "when_near") => {
-                "Watch the finished pool for two turns. Duration adds a turn, up to ten. The caster is immune for one second."
+                "Watch the finished pool for two turns. Each Duration level adds one turn. The caster is immune for one second."
             }
             ("brush", "when_near") => {
-                "Draw a tripwire that lasts two turns. Duration adds a turn, up to ten. The caster is immune for one second."
+                "Draw a tripwire that lasts two turns. Each Duration level adds one turn. The caster is immune for one second."
             }
             ("ball", "when_near") => {
                 "Arm a resting Ball next turn or after 1s in practice. Anyone nearby can trigger the next emission."
             }
             (_, "range_up") if self.has(owner, "when_near") => {
-                "Range also increases the detection radius from 22 px up to 160 px."
+                "Range also increases the detection radius from its 22 px base."
             }
             ("ball", "sticky") => {
                 "Stick to the first surface or player. Hold for 0.3s by default. Add Fuse for a timed charge. Sticky overrides Dig and Bounce."
@@ -518,24 +518,20 @@ impl Context<'_> {
             (_, "duration_up")
                 if self.has(owner, "short_fuse") || self.has(owner, "timed_fuse") =>
             {
-                "Each level adds 5s to the Fuse, up to nine extra levels. Fields also gain one turn per level."
+                "Each level adds 5s to the Fuse. Fields also gain one turn per level."
             }
             ("ball", "range_up") if self.active_level(owner, "dig") > 0 => {
-                "Add 20% of the base bore distance, up to 260 px. Use Size for a wider tunnel."
+                "Add 20% of the base bore distance. Use Size for a wider tunnel."
             }
             ("ball", "range_up") => "Add 20% of base launch speed to send the Ball farther.",
             ("liquid", "size_up") => {
-                "Thicken the jet up to 16 px. Range controls how far it projects."
+                "Thicken the jet and pour more material. Range controls how far it projects."
             }
             ("gas", "size_up") => "Widen the plume. Use Range to push it farther past cover.",
-            ("brush", "size_up") => {
-                "Widen your stroke up to a 16 px radius. Range changes where you can draw."
-            }
-            ("line", "size_up") => {
-                "Widen the Line up to 36 px. Terrain shapes grow up to 128 px across."
-            }
+            ("brush", "size_up") => "Widen your stroke. Range changes where you can draw.",
+            ("line", "size_up") => "Widen the Line and grow any terrain stamp at its endpoint.",
             ("ball", "size_up") if self.active_level(owner, "dig") > 0 => {
-                "Widen the bore up to 24 px. Range controls drilling distance."
+                "Widen the bore. Range controls drilling distance."
             }
             ("ball", "trail") if !self.has(owner, "element") => {
                 "Leave fire behind the Ball. Add Element to change the trail material."
@@ -568,7 +564,7 @@ impl Context<'_> {
                 "Choose a replacement liquid or infuse the original jet with heat, cold, electricity or powder."
             }
             (_, "pulse") => {
-                "Release every 40 px and at the end. Up to three releases, plus one per Range level, capped at eight. Short paths may release fewer."
+                "Release every 40 px and at the end. Up to three releases, plus one per Range level. Short paths may release fewer."
             }
             ("line", "element") => {
                 "Lay the material along the Line immediately. Add Dig to cut through stone first."
@@ -641,9 +637,7 @@ impl Context<'_> {
             && (fuse::is_fuse(&m.id) || m.id == "duration_up")
             && let Some(delay) = fuse::delay(self.t, self.rail, owner)
         {
-            tip.summary = format!(
-                "Release {delay} after cast. Each Duration level adds 5s, up to nine extra levels."
-            );
+            tip.summary = format!("Release {delay} after cast. Each Duration level adds 5s.");
             if let Some(turns) = self.duration_label(owner, false) {
                 tip.chips.push(turns)
             }

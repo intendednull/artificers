@@ -165,6 +165,7 @@ fn scenario(test: impl FnOnce(&mut Scenario) + Send + 'static) {
             .find(|(id, _)| *id == "powder_mill")
             .unwrap();
         let config = HubConfig {
+            lab_walk: false,
             name: "Juniper".into(),
             loadout: HubLoadout {
                 book: tables.default_spellbook.clone(),

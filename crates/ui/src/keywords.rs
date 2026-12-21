@@ -373,7 +373,7 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             &["Modifier"],
         ),
         "range_up" => (
-            "Each level adds 20% of base reach. A drilling Ball can bore up to 260 px.",
+            "Add 20% of base reach, flight speed or drilling distance per level.",
             &["Enhancement"],
         ),
         "size_up" => (
@@ -381,7 +381,7 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             &["Enhancement"],
         ),
         "duration_up" => (
-            "Add one turn to a field or cloud, up to ten turns. Before Fuse, each level also adds 5s.",
+            "Add one turn to a field or cloud. Before Fuse, each level also adds 5s.",
             &["Enhancement"],
         ),
         "cooldown_up" => (
@@ -413,7 +413,7 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             &["Modifier"],
         ),
         "pulse" => (
-            "Release every 40 px and at the end. Up to three pulses, plus one per Range level, capped at eight. Short paths may release fewer.",
+            "Release every 40 px and at the end. Up to three pulses, plus one per Range level. Short paths may release fewer.",
             &["Trigger"],
         ),
         "force_up" => (

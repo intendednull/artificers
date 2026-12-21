@@ -1753,15 +1753,19 @@ async function walkEmitters(part) {
     await add('range_up');
     await hit('btn.craft.tune_up');
     await hit('btn.craft.tune_up');
-    const capped = await check();
-    if (capped['btn.craft.tune_up']?.enabled || capped['btn.craft.tune_up']?.value !== 'At limit' ||
-        capped['btn.craft.tune_down']?.value !== '12.0 to 11.9 px/tick' ||
-        price(capped) !== price(power)+3) throw Error('Ball speed cap or price disagrees with compiler');
-    await workshopShot('range-limit');
-    await hit('btn.craft.tune_down');
+    const fast = await check();
+    if (!fast[up]?.enabled || fast[up]?.value !== '13.6 to 15.3 px/tick' ||
+        fast[down]?.value !== '13.6 to 11.9 px/tick' ||
+        price(fast) !== price(power)+3) throw Error('Ball stopped growing at the old speed limit');
+    await hit(down);
     const resumed = await check();
-    if (!resumed['btn.craft.tune_up']?.enabled || price(resumed) !== price(capped)-1)
-      throw Error('Refund failed to re-enable Range');
+    if (!resumed[up]?.enabled || price(resumed) !== price(fast)-1)
+      throw Error('Refund failed to reverse one step of Range');
+    for (let i=2; i<16; i++) await hit(up);
+    const tracer = await check();
+    if (price(tracer) !== price(power)+16 || tracer[up]?.value !== '35.7 to 37.4 px/tick')
+      throw Error('Fast Ball lost the exact speed or price of an enhancement');
+    await workshopShot('fast-ball');
   }
 
   if (!part || part === 'split') {
@@ -1787,7 +1791,7 @@ async function walkEmitters(part) {
     }
     await pick('split_ring');
     const five = await check();
-    if (five[up]?.enabled || five[up]?.value !== 'At limit' || price(five) !== price(two)+6 ||
+    if (five[up]?.enabled || five[up]?.value !== 'max' || price(five) !== price(two)+6 ||
         left(five) !== left(two)-6 || slots(five).length !== 4 || five['slot.craft.rune.1']?.value !== 'Ring · 5 rays')
       throw Error('Ring did not preserve Split levels and price up to the five-ray cap');
     await workshopShot('split-limit');

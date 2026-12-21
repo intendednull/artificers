@@ -1,6 +1,7 @@
 //! Pixel layers shared by the live world and the practice cavern. All positions
 //! are in cells, with positive y down. The match batches these into one mesh.
 mod marks;
+pub(crate) mod tracer;
 use bevy::math::Vec2;
 use sim::{
     ArtificerId, Px, SimEvent, SpellRef, Tables,
@@ -65,8 +66,10 @@ pub fn draw_tip(b: BodyAdornments, tables: &Tables, reduced: bool, rect: &mut Re
     let side = dir.perp();
     let t = f32::from(b.age);
     let radius = match b.emitter {
-        EmitterHead::Ball => i32::from((b.size_pct.min(300) * 3).div_ceil(100)),
-        EmitterHead::Brush | EmitterHead::Liquid => i32::from(b.width / 2).clamp(2, 16),
+        EmitterHead::Ball => {
+            i32::from(sim::enhancement::ball_radius_hundredths(b.size_pct).div_ceil(100))
+        }
+        EmitterHead::Brush | EmitterHead::Liquid => i32::from(b.width / 2).max(2),
         EmitterHead::Gas => i32::from(b.width / 6).clamp(3, 9),
     };
     let r = radius as f32;
@@ -253,8 +256,9 @@ pub fn draw_tip(b: BodyAdornments, tables: &Tables, reduced: bool, rect: &mut Re
         }
         EmitterHead::Brush => {
             // Dash the actual diameter around the moving nib.
-            for k in 0..20 {
-                let p = Vec2::from_angle(std::f32::consts::TAU * k as f32 / 20.);
+            let marks = radius.max(20);
+            for k in 0..marks {
+                let p = Vec2::from_angle(std::f32::consts::TAU * k as f32 / marks as f32);
                 dot(
                     rect,
                     centre + p * r,
@@ -563,7 +567,7 @@ impl Sweeps {
             self.cuts.push(Sweep {
                 from,
                 to,
-                width: f32::from(size).clamp(4., 36.),
+                width: f32::from(size).max(4.),
                 age: 0.,
                 travel: (span / 660.).clamp(0.13, 0.32),
             });

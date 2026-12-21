@@ -40,6 +40,7 @@ type Spot = (u16, u16);
 
 #[derive(Clone)]
 pub struct HubConfig {
+    pub lab_walk: bool,
     pub tables: Arc<Tables>,
     /// A trusted canonical `LevelData::to_blob` with six valid spawn points.
     pub level_blob: Vec<u8>,
@@ -266,6 +267,7 @@ impl HubSession {
         setup: Setup,
     ) -> Result<Self, HubError> {
         let HubConfig {
+            lab_walk,
             tables,
             level_blob,
             name,
@@ -295,6 +297,7 @@ impl HubSession {
             kind,
         );
         let factory = HubMatchFactory {
+            lab_walk,
             tables: tables.clone(),
             map: map.clone(),
         };
@@ -1076,6 +1079,7 @@ mod tests {
                 };
                 assert!(level.validate(&tables).ok());
                 HubConfig {
+                    lab_walk: false,
                     level_blob: level.to_blob().unwrap(),
                     name: "Artificer".into(),
                     loadout: HubLoadout {

@@ -76,17 +76,18 @@ impl UiModel {
 
     pub(in crate::model) fn view_stamp(&self, v: &mut View) {
         let mask = self.forge.stamp;
-        let mut size = 32;
+        let mut size_pct = 100;
         if let Some((s, _)) = self.book_on_rail().slot(self.forge.spell)
             && let Some(raw) = self.forge.slot
         {
             let t = &self.cat.tables;
             let targets = sim::rune_targets(t, &s.0);
             if let Some(i) = targets[usize::from(raw)] {
-                size += 32 * rail::level(t, &s.0, &targets, usize::from(i), "size_up") / 5;
+                size_pct += sim::enhancement::STEP
+                    * rail::level(t, &s.0, &targets, usize::from(i), "size_up") as u16;
             }
         }
-        let size = size.min(128);
+        let size = sim::enhancement::stamp_side(size_pct);
         v.put(
             ids::READOUT_STAMP_FOOTPRINT,
             UiNode::new(

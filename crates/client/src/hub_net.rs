@@ -56,6 +56,7 @@ pub(crate) fn sandbox_config() -> MatchConfig {
 }
 
 pub(crate) struct HubMatchFactory {
+    pub(crate) lab_walk: bool,
     pub(crate) tables: Arc<Tables>,
     pub(crate) map: HubMap,
 }
@@ -79,8 +80,12 @@ impl MatchFactory<Sim> for HubMatchFactory {
         let blobs = content::Blobs::from([(start.level, self.map.blob.to_vec())]);
         let init = content::resolve_open_sandbox(start, &blobs, &self.tables)
             .map_err(|_| "Invalid open session start".to_owned())?;
-        Sim::new_open_sandbox(self.tables.clone(), &init)
-            .map_err(|_| "Invalid open session world".to_owned())
+        let make = if self.lab_walk {
+            Sim::new_lab
+        } else {
+            Sim::new_open_sandbox
+        };
+        make(self.tables.clone(), &init).map_err(|_| "Invalid open session world".to_owned())
     }
 
     fn encode_snapshot(&mut self, world: &Sim) -> Option<Vec<u8>> {
@@ -88,8 +93,17 @@ impl MatchFactory<Sim> for HubMatchFactory {
     }
 
     fn restore_snapshot(&mut self, bytes: &[u8]) -> Result<Sim, String> {
-        content::snapshot::restore_open(self.tables.clone(), bytes, self.map.hash, self.map.size)
-            .map_err(|_| "Invalid open session snapshot".to_owned())
+        let world = content::snapshot::restore_open(
+            self.tables.clone(),
+            bytes,
+            self.map.hash,
+            self.map.size,
+        )
+        .map_err(|_| "Invalid open session snapshot".to_owned())?;
+        if world.is_lab() != self.lab_walk {
+            return Err("Mismatched Lab movement rules".to_owned());
+        }
+        Ok(world)
     }
 }
 
@@ -110,6 +124,7 @@ mod tests {
         let mut blobs = BlobStore::default();
         let hash = blobs.insert(original.clone());
         let mut factory = HubMatchFactory {
+            lab_walk: false,
             tables: tables.clone(),
             map: HubMap::new(original.clone(), &tables).unwrap(),
         };
@@ -122,12 +137,23 @@ mod tests {
         let bytes = factory.encode_snapshot(&source).unwrap();
         let mut recovered = factory.restore_snapshot(&bytes).unwrap();
         assert_eq!(source.state_hash(), recovered.state_hash());
+        assert!(!recovered.is_lab());
+        factory.lab_walk = true;
+        assert!(factory.restore_snapshot(&bytes).is_err());
+        let mut lab = factory.build_open_sandbox(&start, &blobs).unwrap();
+        let snapshot = factory.encode_snapshot(&lab).unwrap();
+        let mut resumed = factory.restore_snapshot(&snapshot).unwrap();
+        assert!(resumed.is_lab());
+        assert_eq!(lab.state_hash(), resumed.state_hash());
+        factory.lab_walk = false;
+        assert!(factory.restore_snapshot(&snapshot).is_err());
 
         level.meta.title = "A different arena".into();
         let other = level.to_blob().unwrap();
         assert!(!factory.check_level(hash, &other));
         assert!(!factory.check_level(BlobHash::of(&other), &original));
         let mut other_factory = HubMatchFactory {
+            lab_walk: false,
             tables: tables.clone(),
             map: HubMap::new(other, &tables).unwrap(),
         };

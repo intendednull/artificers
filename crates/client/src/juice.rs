@@ -3261,6 +3261,22 @@ fn simulate(
         batches.parts.push(quad(pos), Vec2::splat(sz), 0.0, color);
     }
     j.sweeps.step(dt);
+    source.for_each_trace(|trace| {
+        crate::spell_fx::tracer::draw(
+            trace,
+            &data.tables,
+            fx.reduced_flash,
+            |a, b, width, [r, g, blue, alpha]| {
+                let delta = b - a;
+                batches.parts.push(
+                    cell_to_world((a + b) * 0.5 + Vec2::splat(0.5), actors.size),
+                    Vec2::new(delta.length() + 0.5, width),
+                    -delta.to_angle(),
+                    Color::srgba_u8(r, g, blue, alpha),
+                );
+            },
+        );
+    });
     let mut rect = |x: i32, y: i32, w: i32, h: i32, [r, g, b, a]: [u8; 4]| {
         let size = Vec2::new(w as f32, h as f32);
         let centre = Vec2::new(x as f32, y as f32) + size * 0.5;
@@ -3941,7 +3957,7 @@ fn aim_arc(
             .map_or(100, |c| (c * 100.0).round().clamp(1.0, 100.0) as u8);
         let ticks = (u32::from(j.tune.arc_ms) * 60 / 1000) as u16;
         if sim
-            .preview_volley(w.id, input.wand, input.aim, power, ticks, &mut j.preview)
+            .preview_guide(w.id, input.wand, input.aim, power, ticks, &mut j.preview)
             .is_ok()
         {
             aim_marks(&j.preview, actors.size, j.tune.arc_every, &mut dots);

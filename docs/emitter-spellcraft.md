@@ -48,7 +48,7 @@ The workshop groups 39 choices into 34 cards. There are five emitters, 16 modifi
 | Timing | Fuse | 1 | Short starts at 0.5 seconds and Long at 1.5 seconds. Each Duration level adds 5 seconds. |
 | Timing | When Near | 2 | Release once when a player comes near the resting Ball, cloud, spill, painted stroke or field. |
 | Timing | On Expire | 2 | Release once where a field ends or the cloud fades. |
-| Timing | Pulse | 4 | Release every 40 px and at the endpoint. Start with up to three releases. Each Range level adds one to the limit, up to eight. A shortened path can yield fewer. |
+| Timing | Pulse | 4 | Release every 40 px and at the endpoint. Start with up to three releases. Each Range level buys one more release. A shortened path can yield fewer. |
 | Strength | Range, Size, Duration, Force, Power, Cooldown −1 | 1, 2, 2, 2, 2, 4 per level | Buy more of one property. A step shows its price and effect. |
 
 The point budget is the only intended limit on enhancement purchases. A future match setting may let a room choose its book budget. Integer representation, deterministic work per tick, snapshots and transport still have finite capacity. Optimize the implementation to raise those limits when they bind. An engine limit must be visible as **max** and excess levels must be Idle and free.
@@ -72,8 +72,8 @@ Both actions belong only to the original Artificer for the current life. Release
 A trigger joins two emissions. An incompatible trigger and its whole downstream branch stay Idle and cost zero. For example, a plain Line ends immediately. Give it Gravity Well or Volcano to use When Near or On Expire. If an emitter also places a field, the field owns that trigger.
 
 * **Sticky** holds a Ball for 0.3 seconds on a surface or a moving character. A Fuse keeps counting from launch. Losing the host drops the charge without restarting the timer. Sticky takes priority over Dig and Bounce. A link that releases immediately on contact leaves Sticky Idle.
-* **Fuse** counts simulation seconds from launch in both modes. For 10.5 seconds, attach two Duration levels to the carrier before choosing Short. The nine-level maximum gives 45.5 seconds with Short or 46.5 seconds with Long. The countdown stays visible across turns. Waiting charges consume body capacity and allow Chaos to finish.
-* **When Near** starts at 22 px. Range increases the radius up to 160 px. A resting Ball arms on the next turn or after one second in real time. A charge on a player ignores that host. Other sensors give their owner one second of grace. Each sensor launches just once. A tripwire follows the entire stroke, and a pool follows the liquid that was actually poured. Both last two turns by default and up to ten with Duration.
+* **Fuse** counts simulation seconds from launch in both modes. For 10.5 seconds, attach two Duration levels to the carrier before choosing Short. Ten levels give 50.5 seconds with Short or 51.5 seconds with Long. The countdown stays visible across turns. Waiting charges consume body capacity and allow Chaos to finish.
+* **When Near** starts at 22 px. Range increases the radius by 20% of its base per level. A resting Ball arms on the next turn or after one second in real time. A charge on a player ignores that host. Other sensors give their owner one second of grace. Each sensor launches just once. A tripwire follows the entire stroke, and a pool follows the liquid that was actually poured. Both last two turns by default and gain one per Duration level.
 * **On Expire** follows the cloud while it drifts or the field until its scheduled end. Evicting a field or removing its owner cancels the pending release. The game tracks at most 16 pending footprint triggers and 4,096 moving liquid pixels, sampling each spill under pressure.
 * **Split** uses the same plus and minus controls as the enhancements. A Fan widens in front of the caster. A Ring starts along the aim and distributes its rays evenly around a circle. The first four levels on an emission count. The last paid shape sets the pattern. A Split after a terminal On Bounce spends rebounds independently of a Split at launch. For a trail of extra projectiles use Pulse followed by Ball.
 
@@ -95,7 +95,7 @@ For Ball and Line, configure Create Terrain inside the rune. Pick material and a
 
 A Ball can release Gas on impact. A bouncing Ball with On Bounce followed by Split splits the existing ball into two children. Each inherits the remaining bounces, including the same split behavior. With five bounces this can produce 32 final children. When Split leads into another emitter, it launches copies of that next emission. No Repeat button, recursion setting or generation slider. Finite inherited resources and deterministic work limits must prevent infinite loops, even with nested fans.
 
-Duration can keep clouds and phenomena active across turns. Try a black hole pulling in nearby players and projectiles for up to ten turns or a volcano erupting periodically from the map. Repulsion reverses the pull on nearby players and projectiles while the carrier travels and after the field settles. Make remaining lifetime readable. Persistent effects must allow turns to finish.
+Duration can keep clouds and phenomena active across turns. Try a black hole pulling in nearby players and projectiles for a dozen turns or a volcano erupting periodically from the map. Repulsion reverses the pull on nearby players and projectiles while the carrier travels and after the field settles. Make remaining lifetime readable. Persistent effects must allow turns to finish.
 
 ### Fluid exchange
 
@@ -114,7 +114,7 @@ Bare Gas creates an inert white plume. It carries surface modifiers and follows 
 
 The gas field carries the material with the moving cloud. Acid, Slime, Hex Ooze and Electricity share heavy flow, with distinct visuals and surface effects. Slime bubbles, Hex Ooze sparkles with diamonds and Electricity shows arcs. Gunpowder and Brimstone settle as dust. Slime and Hex Ooze leave thin films, Snow settles in flakes and Lava sheds embers. Create Terrain replaces that residue with an explicit coating.
 
-A Ball can hit a wall and release a Liquid jet there. Liquid uses the ordinary cells, flow and reactions of its selected material. A cosmetic layer adds moving highlights, surface edges and material-specific texture in practice and matches. Range controls jet reach and Size controls stream thickness. A jet can reach 1,024 px and span 16 px. Above 4,096 cells, the same volume spreads across the full width and reach. Thin cover inside the nozzle gap stops the stream. Trail changes the core of the jet or leaves material at the tip of a gas plume. A fire trail can ignite combustible vapor.
+A Ball can hit a wall and release a Liquid jet there. Liquid uses the ordinary cells, flow and reactions of its selected material. A cosmetic layer adds moving highlights, surface edges and material-specific texture in practice and matches. Range controls jet reach and Size controls stream thickness. A 100-point jet with 31 Size levels and 35 Range levels reaches 880 px in open space. Its 29 lanes share up to 25,344 cells. Partial lanes still add volume. The 4,096-cell watch budget affects tracking only. Thin cover inside the nozzle gap stops the stream. Trail changes the core of the jet or leaves material at the tip of a gas plume. A fire trail can ignite combustible vapor.
 
 Both Liquid and Gas work on exposed surfaces. Transmute converts touched cells into the chosen material. Shatter breaks susceptible solids into debris. When several such modifiers apply to one surface, Transmute takes precedence over Shatter, then Dig.
 
@@ -129,12 +129,31 @@ Reactions that produce steam enter the same fluid field, with the same name and 
 
 * The whole book has 100 points. Empty shortcuts provide a basic Ball. At least one recipe must be authored. Each additional emitter within a spell costs five extra points, plus one per extra incoming ray. A dormant or overridden component is Idle and costs zero. The on-wire book fits 148 entries including stencil bytes. This holds even the most stencil-heavy 100-point purchase. The draft editor allows 192 entries in a sequence.
 * Put a modifier or enhancement after its emitter. Modifiers between a trigger and the next emitter apply to that next emitter. A terminal On Bounce with Split divides the existing projectile. Up to 256 bodies and a per-tick launch budget bound work. The five visible rail positions scroll across a longer spell.
-* Each Range level adds 20% for one point. Each Size, Power or Force level adds 20% of its respective base for two points. Each Duration level adds 100% for two points. Caps differ by mechanic. These are initial settings for experimentation.
-* Duration adds one turn per purchase to a vortex or volcano, counting the cast turn. The limit is ten turns. In real time, one turn is five seconds. A row of pips shows remaining life. The seventeenth simultaneous field replaces the oldest. Volcano vents erupt every 90 ticks.
+* Each Range level adds 20% for one point. Each Size, Power or Force level adds 20% of its respective base for two points. Each Duration level adds 100% for two points. The stepper previews the exact result on the selected emission.
+* Duration adds one turn per purchase to a vortex or volcano, counting the cast turn. In real time, one turn is five seconds. A row of pips shows remaining life. The seventeenth simultaneous field replaces the oldest. Volcano vents erupt every 90 ticks.
 * Duration sustains gas at the nozzle or burst while the original species survives there. The Live Trial readout shows the extra seconds of sustain. Drifting vapor can outlast its source. Currents carry its terrain effect around cover. Every six ticks, at most 32 exposed pixels across all clouds can change. A material stamp still respects protected space around players.
-* The 64×36 fluid grid scales its nozzle to the map before applying Size. Enhanced plumes can reach twelve coarse cells to either side. Fractional edges let the first Size purchase affect the practice cavern too.
+* The 64×36 fluid grid scales its nozzle to the map before applying Size. Enhanced plumes fan out across the grid until an edge or solid surface interrupts them. Fractional edges let the first Size purchase affect the practice cavern too.
+
+### Engine limits
+
+The [mechanical units](../crates/sim/src/enhancement.rs) derive from geometry, integer representation and the rail. The current 100 points apply to the whole book. There is no separate level cap for balance. The stepper shows **max** when another purchase has no effect. An excess level stays Idle and free. Improve performance by reducing redundant work while preserving reach, strength and duration.
+
+| Property | Current limit | Why |
+| --- | --- | --- |
+| Straight reach, drilling distance, field and sensor radius | 1,175 px | The diagonal covers the largest allowed world, 1,024 × 576. |
+| Ball velocity | 1,175 px per tick per axis | Bound one swept step to the largest world. The regular Artificer movement limit remains separate. |
+| Line width, bore and stream width | Twice the diagonal | A centreline can cover either side of the map. The Brush and wire radius uses an 8-bit field, up to 255 px. |
+| Liquid volume and damage per event | 65,535 | The stored cell and damage counters are unsigned 16-bit values. |
+| Gas | 64 × 36 cells | Spreading beyond the fluid grid cannot reach new cells. |
+| Time | Up to 193 five-second units including the two-unit base of a tripwire | A 192-entry rail leaves up to 191 purchases. Each live timer fits in 65,535 ticks. |
+| Simultaneous effects | 256 bodies, 16 fields, 16 pending footprint triggers, 4,096 tracked liquid points | Bound simulation work and non-grid snapshot storage. |
+| Cooldown and Split | 1.2–60 seconds and two to five rays | These explicit rules define the wait curve and casting pattern. |
+
+A future 1,000-point room would first need compact enhancement counts. One level currently occupies one of 192 draft entries, and a book can transmit 148 entries. Revisit the 8-bit target indices and Pulse count, 16-bit clocks and liquid volume, Brush radius, shot velocity and snapshot validation when changing that encoding. Geometry can still make a level redundant before the budget runs out.
 
 ## Presentation and tuning
+
+A Ball travelling at least 24 pixels per tick leaves its swept path for half a second. It has a launch ring, speed lines and a short impact flash. Reduced flash retains the trail and omits the impact burst. The guide samples along fast segments so a first-tick hit is still visible. Guide samples and traces are presentation data and never change the simulation clock.
 
 Gravity Well shows its full radius while moving and after it lands. The edge arrows point toward the pull or away from a push. Amber dots mark When Near’s detection boundary, including the nib of a painted line and each separate part of a drifting cloud or spill. Sparse flecks mark the plume, with paired warm marks where gas can cause contact damage. Actors can touch gas with their head or feet too. The boundaries remain legible with reduced flash.
 
@@ -157,8 +176,9 @@ The following checks cover the emitter library and its SIM 31 cooldowns. The [co
 | Power changes direct damage and blast damage on every ray. No price threshold grants a higher hit cap or locks a shortcut. | `power_reaches_every_ray_and_the_blast_without_a_second_line_hit`, `every_power_purchase_on_a_stream_increases_the_actual_hit`, `workshop_spells_open_ready_on_every_key_and_recover_after_casting` |
 | Steppers show the actual change on the chosen stage and stop charging at the ceiling. | `a_triggered_emitter_previews_its_own_stats_and_stops_at_the_limit` and `enhancements_stop_charging_only_when_all_affected_stats_have_capped` |
 | Pulse adds releases with Range. Opening and rebound Split purchases stay separate. | `a_pulse_follows_actual_distance_and_releases_more_as_range_grows`, `split_levels_follow_their_carrier_and_charge_each_released_ray`, `four_way_ring_starts_on_aim_and_the_live_rays_follow_preview` |
-| Duration stops at ten turns for fields and the seventeenth replaces the oldest. Eviction cannot trigger expiry. | `ten_turn_limit_and_seventeenth_field_replaces_only_the_oldest` and `eviction_cancels_expiry_and_branching_rays_each_own_one_release` |
+| Duration continues past ten turns and the seventeenth field replaces the oldest. Eviction cannot trigger expiry. | `sustained_fields_exceed_ten_turns_and_the_seventeenth_replaces_only_the_oldest` and `eviction_cancels_expiry_and_branching_rays_each_own_one_release` |
 | On one surface Transmute beats Shatter and Shatter beats Dig. | `one_surface_prefers_transmute_then_shatter_then_dig_in_any_order` compares the cost, active runes, compiled spell and every cell against each winner alone in 32 cases. |
+| Full-budget speed cannot tunnel through thin terrain. Extreme fields leave the next player an action and allow both modes to finish. | [Enhancement stress tests](../crates/content/tests/enhancement_extremes.rs) check the guide, actual collision, tracer, restore, respawn and Sudden Death. |
 | Clouds, spills and tripwires use their actual footprints. A sensor fires once. | [Persistent trigger fixtures](../crates/content/tests/persistent_triggers.rs) cover moving material, owner grace, curved paths, removal and restoration. |
 | Sticky charges follow their host. Fuse survives turn changes without extending Chaos. | [Charge fixtures](../crates/content/tests/sticky_fuses.rs) also align two separate casts on the same release tick across a restore. |
 | Practice keeps running while long effects are active. Both casts in each lesson produce visibly different results. | `long_effects_finish_in_practice_without_a_trigger` and `emitter_lessons_fire_two_distinct_casts_from_the_same_aim` check the cavern lifetime and compare sampled frames for all 20 pairs. |
