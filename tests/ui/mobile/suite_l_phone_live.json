@@ -112,13 +112,14 @@
    }
   },
   {
-   "note": "Five seats need a map with five spawn points or more (Drowned Apothecary has four)."
+   "note": "All six seats need spawn points. Drowned Apothecary has four. Check the sync badge inside the safe area while the new map loads."
   },
   {
    "do": "select",
    "id": "select.lobby.map",
    "option": "Crystal Conduit"
   },
+  {"expect": {"node": "badge.lobby.map_syncing"}},
   {
    "wait": {
     "settled": true

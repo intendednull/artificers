@@ -895,18 +895,18 @@ function checkPracticeHud(snap) {
     throw Error('Trial Lab no-cooldowns toggle did not default to on');
 }
 
-// --- Screenshots, one per distinct screen, modal, visible error or explicit clock check.
+// --- Screenshots, one per distinct screen, modal, visible error or explicit status check.
 const shotKeys = new Set();
-async function maybeShot(snap, suiteTag, i, clock = false) {
+async function maybeShot(snap, suiteTag, i, checkpoint) {
   checkLayout(snap);
   if (!shotDir) return;
   const errs = Object.keys(snap.nodes).filter((k) => k.startsWith('err.')).sort();
   const top = snap.open_modals.at(-1) ?? snap.active_screen;
   const tabs = Object.entries(snap.nodes).filter(([k, n]) => n.role === 'Tab' && n.selected && /^tab\.(settings|wardrobe|anvil)\./.test(k)).map(([k]) => k.split('.').pop());
-  const key = clock ? `${suiteTag}-timer-${i}` : `${top}|${errs.join(',')}|${tabs.join(',')}`;
+  const key = checkpoint ? `${suiteTag}-${checkpoint}-${i}` : `${top}|${errs.join(',')}|${tabs.join(',')}`;
   if (shotKeys.has(key)) return;
   shotKeys.add(key);
-  const name = (clock ? key : `${top}${tabs.length ? '@' + tabs.join('+') : ''}${errs.length ? '--' + errs.join('+') : ''}`).replace(/[^a-z0-9_.+-]/gi, '_').slice(0, 150);
+  const name = (checkpoint ? key : `${top}${tabs.length ? '@' + tabs.join('+') : ''}${errs.length ? '--' + errs.join('+') : ''}`).replace(/[^a-z0-9_.+-]/gi, '_').slice(0, 150);
   const { data } = await send('Page.captureScreenshot', { format: 'png' });
   await mkdir(join(shotDir, `${W}x${H}`), { recursive: true });
   await writeFile(join(shotDir, `${W}x${H}`, `${name}.png`), Buffer.from(data, 'base64'));
@@ -1188,7 +1188,13 @@ for (const f of files) {
           snap.nodes['err.lobby.cannot_start']?.label?.startsWith('This map fits'))
         checkMapCapacity(snap);
       if (mobile) await releaseStaleTouches(snap);
-      await maybeShot(snap, tag, i, clock);
+      const syncing = step.expect?.node === 'badge.lobby.map_syncing';
+      if (syncing) {
+        const b = snap.nodes['badge.lobby.map_syncing']?.bounds;
+        if (!b || b.h <= 0 || b.w <= 0 || b.y < reportedSafeArea.top - 1)
+          throw Error('The map sync status does not fit above the players');
+      }
+      await maybeShot(snap, tag, i, clock ? 'timer' : syncing ? 'map-sync' : null);
       await sampleAudio(snap, real);
     } catch (e) {
       failure = { step: i, msg: e.message, def: suite.steps[i] };

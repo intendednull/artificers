@@ -7581,10 +7581,14 @@ mod tests {
             seat: Some(SeatId(1)),
         });
         let pending_ui = view.snapshot();
-        assert!(
-            pending_ui
-                .nodes
-                .contains_key(&ui::ids::BADGE_LOBBY_MAP_SYNCING.id())
+        let syncing = ui::ids::BADGE_LOBBY_MAP_SYNCING.id();
+        assert_eq!(pending_ui.nodes[&syncing].label, "Map syncing to peers…");
+        view.set_layout(ui::LayoutMode::CompactTouch);
+        let compact = view.snapshot();
+        assert_eq!(compact.nodes[&syncing].label, "Map sync…");
+        assert_eq!(
+            compact.nodes[&syncing].tooltip.as_ref().unwrap().summary,
+            "Waiting for everyone to load this map."
         );
         assert!(
             !pending_ui

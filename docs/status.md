@@ -4,6 +4,23 @@
 
 PM-maintained. Newest state at the top of each section.
 
+## Spellcraft, SIM 34 and protocol 8 (2026-12-21)
+
+The [current Workshop design](emitter-spellcraft.md) takes precedence over older spell and slot
+descriptions below. One 100-point book funds seven equal shortcuts. Five emitters, 18 modifiers,
+seven triggers and six enhancements make 36 cards. The Workshop has 27 paired lessons. It names
+each spell as the recipe changes. Players can keep a custom title on shares and replays.
+
+[Element reactions](element-reactions.md) use the same contact rules in the simulator and
+[interactive map](element-map.html). There are 42 forms and 110 directed contacts. Additional
+phase transitions remain proposals. [Measurements](playtest/enhancement-flood.md) separate
+the full-grid stress case from real-time matches. [Unscored league preparation](../playtests/league/README.md)
+now includes the checked reaction map, scripted aim and the same per-ray numbers as the Workshop.
+Starter books still come from the authored roster.
+
+The [QA ledger](playtest/coverage-map.md) lists the regression checks. Use a browser for persistent
+storage, sharing and public rooms. The desktop preview keeps work only until the app closes.
+
 ## Artificers release candidate (2026-12-15 UTC)
 
 The public repository and browser app use **Artificers**. The game opens in the shared

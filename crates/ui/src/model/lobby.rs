@@ -1385,7 +1385,15 @@ impl UiModel {
         {
             v.put(
                 ids::BADGE_LOBBY_MAP_SYNCING,
-                UiNode::new(Role::Badge, "Map syncing to peers…"),
+                UiNode::new(
+                    Role::Badge,
+                    if compact {
+                        "Map sync…"
+                    } else {
+                        "Map syncing to peers…"
+                    },
+                )
+                .tip("Waiting for everyone to load this map."),
             );
         }
         if harness {

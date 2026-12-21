@@ -104,7 +104,7 @@
    }
   },
   {
-   "note": "Five seats need a map with five spawn points or more (Drowned Apothecary has four)."
+   "note": "All six seats need spawn points. Drowned Apothecary has four."
   },
   {
    "do": "select",
