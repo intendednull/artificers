@@ -128,6 +128,21 @@ thread_local! {
     static SKIPPED_GAS_CELLS: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
 }
 
+/// Upper clamps of a back-trace source in fixed point (`GasField::sample_back_cell`).
+const BACK_MAX_X: i32 = (GAS_W as i32 - 2) * FX_ONE + 128;
+const BACK_MAX_Y: i32 = (GAS_H as i32 - 2) * FX_ONE + 128;
+
+// `GasField::back` packs a back-trace into bytes: `x0` is the source cell (`BACK_MAX_X >> 8` at
+// most) or the cell itself (`< GAS_W`), likewise `y0`; `fx` and `fy` are `& 0xFF`. Changing the
+// field size or fixed-point scale must not let any of them truncate.
+const _: () = assert!(
+    (GAS_W as i32 - 1) <= u8::MAX as i32
+        && (BACK_MAX_X >> 8) <= u8::MAX as i32
+        && (GAS_H as i32 - 1) <= u8::MAX as i32
+        && (BACK_MAX_Y >> 8) <= u8::MAX as i32,
+    "GasField::back packs back-trace cells into u8"
+);
+
 /// The automaton chunks whose cells changed since the last gas mask sync: `Sim::chunk_dirty`
 /// with its [`DIRTY_GAS`] bit, chunks per row, chunk side `CHUNK` pixels.
 #[derive(Clone, Copy)]
@@ -211,6 +226,13 @@ pub struct GasField {
     /// every chunk marked changed, so the first sync after either is full regardless.
     #[serde(skip)]
     mask_synced: bool,
+    /// `sample_back_cell` of every open interior cell, packed `[x0, y0, fx, fy]`, for the scalar
+    /// advection passes of one `step`: velocity and walls do not change between them.
+    #[serde(skip)]
+    back: Vec<[u8; 4]>,
+    /// `back` matches the current velocity and walls (set and cleared inside `step`).
+    #[serde(skip)]
+    back_valid: bool,
 }
 
 impl PartialEq for GasField {
@@ -279,6 +301,8 @@ impl GasField {
             o_tmp: vec![NO_SEAT; GAS_N],
             cloud_tmp: Vec::new(),
             mask_synced: false,
+            back: vec![[0; 4]; GAS_N],
+            back_valid: false,
             effects: Phenomena::default(),
         }
     }
@@ -293,6 +317,9 @@ impl GasField {
             self.d_tmp = vec![0; GAS_N];
             self.d2_tmp = vec![0; GAS_N];
             self.o_tmp = vec![NO_SEAT; GAS_N];
+        }
+        if self.back.len() != GAS_N {
+            self.back = vec![[0; 4]; GAS_N];
         }
         if self.hot.len() != GAS_N {
             self.hot = vec![0; GAS_N];
@@ -1280,6 +1307,7 @@ impl GasField {
         self.project();
 
         self.turn_corners();
+        self.fill_back_cache();
 
         // 4. Advect owner ONCE from dominant species (Opus S7), then advect each species.
         self.advect_owner_dominant();
@@ -1295,6 +1323,7 @@ impl GasField {
         self.advect_scalar_steam();
         self.advect_scalar_flame();
         self.advect_scalar_gust();
+        self.back_valid = false;
 
         // 5. Sleep check.
         let mut max_d = 0u16;
@@ -1367,35 +1396,50 @@ impl GasField {
     fn project(&mut self) {
         let gw = usize::from(GAS_W);
         let gh = usize::from(GAS_H);
+        // Fixed-length views: with the constant loop bounds below every `i ± 1` and `i ± gw`
+        // is provably in range, so the indexing carries no bounds checks. Same arithmetic.
+        let Self {
+            solid,
+            vx,
+            vy,
+            div,
+            press,
+            ..
+        } = self;
+        let solid: &[u8; GAS_N] = solid[..GAS_N].try_into().expect("GAS_N cells");
+        let fvx: &mut [i16; GAS_N] = (&mut vx[..GAS_N]).try_into().expect("GAS_N cells");
+        let fvy: &mut [i16; GAS_N] = (&mut vy[..GAS_N]).try_into().expect("GAS_N cells");
+        let div: &mut [i32; GAS_N] = (&mut div[..GAS_N]).try_into().expect("GAS_N cells");
+        let press: &mut [i16; GAS_N] = (&mut press[..GAS_N]).try_into().expect("GAS_N cells");
         for gy in 1..gh - 1 {
             for gx in 1..gw - 1 {
                 let i = Self::idx(gx, gy);
-                if self.solid[i] != 0 {
-                    self.div[i] = 0;
-                    self.press[i] = 0;
+                if solid[i] != 0 {
+                    div[i] = 0;
+                    press[i] = 0;
                     continue;
                 }
-                let vx_l = if self.solid[i - 1] != 0 {
+                let vx_l = if solid[i - 1] != 0 {
                     0
                 } else {
-                    i32::from(self.vx[i - 1])
+                    i32::from(fvx[i - 1])
                 };
-                let vx_r = if self.solid[i + 1] != 0 {
+                let vx_r = if solid[i + 1] != 0 {
                     0
                 } else {
-                    i32::from(self.vx[i + 1])
+                    i32::from(fvx[i + 1])
                 };
-                let vy_u = if self.solid[i - gw] != 0 {
+                let vy_u = if solid[i - gw] != 0 {
                     0
                 } else {
-                    i32::from(self.vy[i - gw])
+                    i32::from(fvy[i - gw])
                 };
-                let vy_d = if self.solid[i + gw] != 0 {
+                let vy_d = if solid[i + gw] != 0 {
                     0
                 } else {
-                    i32::from(self.vy[i + gw])
+                    i32::from(fvy[i + gw])
                 };
-                self.div[i] = -((vx_r - vx_l) + (vy_d - vy_u)) >> 1;
+                div[i] = -((vx_r - vx_l) + (vy_d - vy_u)) >> 1;
             }
         }
         for _ in 0..GS_ITERS {
@@ -1405,40 +1449,40 @@ impl GasField {
                     let mut gx = start_x;
                     while gx < gw - 1 {
                         let i = Self::idx(gx, gy);
-                        if self.solid[i] == 0 {
-                            let s_l = self.solid[i - 1];
-                            let s_r = self.solid[i + 1];
-                            let s_u = self.solid[i - gw];
-                            let s_d = self.solid[i + gw];
+                        if solid[i] == 0 {
+                            let s_l = solid[i - 1];
+                            let s_r = solid[i + 1];
+                            let s_u = solid[i - gw];
+                            let s_d = solid[i + gw];
                             let p = if (s_l | s_r | s_u | s_d) == 0 {
-                                (self.div[i]
-                                    + i32::from(self.press[i - 1])
-                                    + i32::from(self.press[i + 1])
-                                    + i32::from(self.press[i - gw])
-                                    + i32::from(self.press[i + gw]))
+                                (div[i]
+                                    + i32::from(press[i - 1])
+                                    + i32::from(press[i + 1])
+                                    + i32::from(press[i - gw])
+                                    + i32::from(press[i + gw]))
                                     >> 2
                             } else {
-                                let mut sum = self.div[i];
+                                let mut sum = div[i];
                                 let mut cnt = 0i32;
                                 if s_l == 0 {
-                                    sum += i32::from(self.press[i - 1]);
+                                    sum += i32::from(press[i - 1]);
                                     cnt += 1;
                                 }
                                 if s_r == 0 {
-                                    sum += i32::from(self.press[i + 1]);
+                                    sum += i32::from(press[i + 1]);
                                     cnt += 1;
                                 }
                                 if s_u == 0 {
-                                    sum += i32::from(self.press[i - gw]);
+                                    sum += i32::from(press[i - gw]);
                                     cnt += 1;
                                 }
                                 if s_d == 0 {
-                                    sum += i32::from(self.press[i + gw]);
+                                    sum += i32::from(press[i + gw]);
                                     cnt += 1;
                                 }
                                 if cnt > 0 { sum / cnt } else { 0 }
                             };
-                            self.press[i] = p.clamp(-MAX_PRESS, MAX_PRESS) as i16;
+                            press[i] = p.clamp(-MAX_PRESS, MAX_PRESS) as i16;
                         }
                         gx += 2;
                     }
@@ -1448,57 +1492,89 @@ impl GasField {
         for gy in 1..gh - 1 {
             for gx in 1..gw - 1 {
                 let i = Self::idx(gx, gy);
-                if self.solid[i] != 0 {
-                    self.vx[i] = 0;
-                    self.vy[i] = 0;
+                if solid[i] != 0 {
+                    fvx[i] = 0;
+                    fvy[i] = 0;
                     continue;
                 }
-                let p_c = i32::from(self.press[i]);
-                let p_l = if self.solid[i - 1] != 0 {
+                let p_c = i32::from(press[i]);
+                let p_l = if solid[i - 1] != 0 {
                     p_c
                 } else {
-                    i32::from(self.press[i - 1])
+                    i32::from(press[i - 1])
                 };
-                let p_r = if self.solid[i + 1] != 0 {
+                let p_r = if solid[i + 1] != 0 {
                     p_c
                 } else {
-                    i32::from(self.press[i + 1])
+                    i32::from(press[i + 1])
                 };
-                let p_u = if self.solid[i - gw] != 0 {
+                let p_u = if solid[i - gw] != 0 {
                     p_c
                 } else {
-                    i32::from(self.press[i - gw])
+                    i32::from(press[i - gw])
                 };
-                let p_d = if self.solid[i + gw] != 0 {
+                let p_d = if solid[i + gw] != 0 {
                     p_c
                 } else {
-                    i32::from(self.press[i + gw])
+                    i32::from(press[i + gw])
                 };
-                let vx = i32::from(self.vx[i]) - ((p_r - p_l) >> 1);
-                let vy = i32::from(self.vy[i]) - ((p_d - p_u) >> 1);
+                let vx = i32::from(fvx[i]) - ((p_r - p_l) >> 1);
+                let vy = i32::from(fvy[i]) - ((p_d - p_u) >> 1);
                 // No through-flow at a face. Preserve the tangential component so that
                 // a jet hitting a pillar splits and runs along its sides.
-                self.vx[i] =
-                    if (vx < 0 && self.solid[i - 1] != 0) || (vx > 0 && self.solid[i + 1] != 0) {
-                        0
-                    } else {
-                        Self::clamp_vel(vx)
-                    };
-                self.vy[i] =
-                    if (vy < 0 && self.solid[i - gw] != 0) || (vy > 0 && self.solid[i + gw] != 0) {
-                        0
-                    } else {
-                        Self::clamp_vel(vy)
-                    };
+                fvx[i] = if (vx < 0 && solid[i - 1] != 0) || (vx > 0 && solid[i + 1] != 0) {
+                    0
+                } else {
+                    Self::clamp_vel(vx)
+                };
+                fvy[i] = if (vy < 0 && solid[i - gw] != 0) || (vy > 0 && solid[i + gw] != 0) {
+                    0
+                } else {
+                    Self::clamp_vel(vy)
+                };
             }
         }
+    }
+
+    /// Fills `back` for the scalar advection passes that follow (`step` only).
+    fn fill_back_cache(&mut self) {
+        let gw = usize::from(GAS_W);
+        let gh = usize::from(GAS_H);
+        for gy in 1..gh - 1 {
+            for gx in 1..gw - 1 {
+                let i = Self::idx(gx, gy);
+                if self.solid[i] == 0 {
+                    let (x0, y0, fx, fy) = self.sample_back_cell(gx, gy);
+                    // x0 < GAS_W, y0 < GAS_H, fx and fy in 0..256.
+                    self.back[i] = [x0 as u8, y0 as u8, fx as u8, fy as u8];
+                }
+            }
+        }
+        self.back_valid = true;
+    }
+
+    /// [`Self::sample_back_cell`] of the open interior cell `(gx, gy)` (index `i`), from `back`
+    /// while it is valid.
+    #[inline]
+    fn back_at(&self, gx: usize, gy: usize, i: usize) -> (usize, usize, i32, i32) {
+        if !self.back_valid {
+            return self.sample_back_cell(gx, gy);
+        }
+        let [x0, y0, fx, fy] = self.back[i];
+        let cached = (
+            usize::from(x0),
+            usize::from(y0),
+            i32::from(fx),
+            i32::from(fy),
+        );
+        debug_assert_eq!(cached, self.sample_back_cell(gx, gy));
+        cached
     }
 
     #[inline]
     fn sample_back_cell(&self, gx: usize, gy: usize) -> (usize, usize, i32, i32) {
         let i = Self::idx(gx, gy);
-        let max_x = (i32::from(GAS_W) - 2) * FX_ONE + 128;
-        let max_y = (i32::from(GAS_H) - 2) * FX_ONE + 128;
+        let (max_x, max_y) = (BACK_MAX_X, BACK_MAX_Y);
         // A fast backtrace can cross up to four cells. Keep the local value if a wall
         // lies between this cell and the source, even when the source itself is open.
         let vx = i32::from(self.vx[i]);
@@ -1639,7 +1715,7 @@ impl GasField {
                     self.o_tmp[i] = NO_SEAT;
                     continue;
                 }
-                let (x0, y0, _fx, _fy) = self.sample_back_cell(gx, gy);
+                let (x0, y0, _fx, _fy) = self.back_at(gx, gy, i);
                 let src = Self::idx(x0, y0);
                 self.advect_infusion(i, src);
                 if self.solid[src] == 0
@@ -1666,7 +1742,7 @@ impl GasField {
                     self.d_tmp[i] = 0;
                     continue;
                 }
-                let (x0, y0, fx, fy) = self.sample_back_cell(gx, gy);
+                let (x0, y0, fx, fy) = self.back_at(gx, gy, i);
                 let fb = i32::from(field[i]);
                 let adv = Self::bilerp_u16(field, &self.solid, x0, y0, fx, fy, fb);
                 let lap = i32::from(field[i - 1])
@@ -1696,7 +1772,7 @@ impl GasField {
                     self.d_tmp[i] = 0;
                     continue;
                 }
-                let (x0, y0, fx, fy) = self.sample_back_cell(gx, gy);
+                let (x0, y0, fx, fy) = self.back_at(gx, gy, i);
                 let fb = i32::from(self.brine[i]);
                 let adv = Self::bilerp_u16(&self.brine, &self.solid, x0, y0, fx, fy, fb);
                 // Heavy mist leaves a wet wake instead of evacuating the pool on impact.
@@ -1717,7 +1793,7 @@ impl GasField {
                     self.d_tmp[i] = 0;
                     continue;
                 }
-                let (x0, y0, fx, fy) = self.sample_back_cell(gx, gy);
+                let (x0, y0, fx, fy) = self.back_at(gx, gy, i);
                 let fb = i32::from(self.ether[i]);
                 let adv = Self::bilerp_u16(&self.ether, &self.solid, x0, y0, fx, fy, fb);
                 let lap = i32::from(self.ether[i - 1])
@@ -1742,7 +1818,7 @@ impl GasField {
                     self.d_tmp[i] = 0;
                     continue;
                 }
-                let (x0, y0, fx, fy) = self.sample_back_cell(gx, gy);
+                let (x0, y0, fx, fy) = self.back_at(gx, gy, i);
                 let fb = i32::from(self.steam[i]);
                 let adv = Self::bilerp_u16(&self.steam, &self.solid, x0, y0, fx, fy, fb);
                 let lap = i32::from(self.steam[i - 1])
@@ -1768,7 +1844,7 @@ impl GasField {
                     self.d2_tmp[i] = 0;
                     continue;
                 }
-                let (x0, y0, fx, fy) = self.sample_back_cell(gx, gy);
+                let (x0, y0, fx, fy) = self.back_at(gx, gy, i);
                 let fb = i32::from(self.flame[i]);
                 let adv = Self::bilerp_u16(&self.flame, &self.solid, x0, y0, fx, fy, fb);
                 // Burning gas leaves a luminous wake as hot smoke rises.
@@ -1789,7 +1865,7 @@ impl GasField {
                     self.d2_tmp[i] = 0;
                     continue;
                 }
-                let (x0, y0, fx, fy) = self.sample_back_cell(gx, gy);
+                let (x0, y0, fx, fy) = self.back_at(gx, gy, i);
                 let fb = i32::from(self.gust[i]);
                 let adv = Self::bilerp_u16(&self.gust, &self.solid, x0, y0, fx, fy, fb);
                 let next = adv * 246 / 256;
