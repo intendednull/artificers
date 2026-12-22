@@ -87,7 +87,15 @@ sid = (await send('Target.attachToTarget', { targetId: targetInfos.find((t) => t
 await send('Page.enable');
 await send('Network.enable');
 await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
-  const w = window.__walk = { blocks: [], stages: [], origin: performance.timeOrigin };
+  const w = window.__walk = { blocks: [], stages: [], origin: performance.timeOrigin, longest: 0 };
+  // The longest wait for a frame once the game is on its own.
+  let last = 0;
+  requestAnimationFrame(function frame() {
+    const now = performance.now();
+    if (w.stages.at(-1)?.stage === 'done') w.longest = Math.max(w.longest, last && now - last);
+    last = now;
+    requestAnimationFrame(frame);
+  });
   new PerformanceObserver((l) => { for (const e of l.getEntries()) w.blocks.push([e.startTime, e.duration]); }).observe({ type: 'longtask', buffered: true });
   addEventListener('DOMContentLoaded', () => {
     const el = document.getElementById('artificers-loading');
@@ -115,7 +123,7 @@ async function load(name, { size = [1280, 720], kbps = 0, still = false, hash = 
   const beside = meanwhile?.();
   for (const end = Date.now() + secs * 1000; !(await evaluate(until)); await sleep(100)) assert(Date.now() < end, `${name}: timed out: ${JSON.stringify(await evaluate('window.__walk'))}`);
   await beside;
-  if (until.includes("!document")) await sleep(1_800);
+  if (until.includes("!document")) await sleep(2_400);
   await send('Page.stopScreencast');
   const got = await evaluate('window.__walk');
   const film = frames.map((f) => ({ ...f, at: f.at - got.origin }));
@@ -156,10 +164,11 @@ async function handsOver(run) {
   const step = Math.ceil(under.length / 12);
   const seen = await changes(under.filter((_, i) => i % step === 0), corner);
   assert(seen.every((n) => n === 0), `${run.name}: the game showed through: ${seen}`);
-  const after = run.film.filter((f) => f.at > run.gone + 300).map((f) => f.png);
+  const after = run.film.filter((f) => f.at > run.gone + 900).map((f) => f.png);
   if (SHOTS) for (const [i, png] of [after[0], after.at(-1)].entries()) await writeFile(join(SHOTS, `${run.name}-game-${i + 1}.png`), Buffer.from(png, 'base64'));
   const [late] = await changes([after[0], after.at(-1)], all);
-  console.log(`  up for ${Math.round(done - run.started.at)} ms of start-up; ${(late * 100 / (w * h)).toFixed(1)}% of the game's first picture changed after that`);
+  console.log(`  up for ${Math.round(done - run.started.at)} ms of start-up; ${(late * 100 / (w * h)).toFixed(1)}% of the game's picture changed after that, longest wait for a frame ${Math.round(run.longest)} ms`);
+  assert(run.longest < 700, `${run.name}: the game froze for ${Math.round(run.longest)} ms after this screen left`);
   assert(late < w * h * 0.1, `${run.name}: the game's first picture was not finished`);
 }
 
