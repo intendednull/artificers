@@ -76,6 +76,9 @@ builds are published.
 2. **Bots that think without freezing the page** (`feat/bot-thinks-in-slices`). The whole turn is planned inside one tick: for the
    Tactical Bot a median of 0.38 s and up to 3.8 s in the browser, right at the start of its turn. It fits feedback #1538854a. The search
    becomes resumable and runs a few milliseconds per frame. Ships with the better bots.
+3. **A loading screen that shows progress, and easier long spells** (`feat/loading-and-long-spells`), from feedback. Something moves and a bar
+   fills while the game loads (#7d93de4b). In Spellcraft the rail scrolls while you drag, shows more of a long spell, and a rune can be
+   stepped along without dragging (#5fc21df6).
 
 **After that:** the gas shortcut on its own with full parity checks, and relay metrics after a privacy review.
 
