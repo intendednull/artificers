@@ -13,6 +13,7 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 refused respawn pick, the phone connection readout is clear of the Live Trial clock, and the "may hit you" warning is gone.
 It includes two changes by CLyonsDev that were already live in the browser: [layered battle music](music-guide.md) (PR #38) and the
 gas shader compiling during the load (PR #39), so the first gas no longer freezes play for 1 to 1.5 seconds.
+The desktop builds are published.
 
 **In the browser since 2026-12-22, on top of v0.36.3** (client only, so no tag; the next desktop build has it): a hover gauge above your
 own Artificer (#65030dcb), leaving Practice puts you by the door you came in through (#f3f2ed49), the doorway shows the practice area
