@@ -14,7 +14,8 @@ Trial stays lethal over the whole arena, so an idle room always ends. Each relay
 
 **Client update after v0.35.0 (same SIM and protocol).** The player's held controls refresh every 50 ms, so one lost
 message no longer stops a walk. The arena no longer goes black for a frame when the zoom changes. `--live-pick` checks
-every rendered frame.
+every rendered frame. A two-browser Live Trial on the live site passed at `7cb66cae`: a dropped connection, a rejoin, six
+respawn picks, the same outcome and final state hash on both pages, and no console errors.
 
 **In progress, for the next release:**
 
