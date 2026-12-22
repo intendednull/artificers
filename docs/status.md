@@ -11,7 +11,8 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 
 **v0.36.2 (SIM 36, protocol 8) is live**, deployed and tagged at `fbbb4437` on 2026-12-22. Harmful gases stay visible where
 clouds pile up: mixed gases show as drifting patches, each in its own look, and a gas dense enough to hurt keeps a quarter
-of the cloud. Phone drawing work rises 1.55% with five overlapping clouds and 0.35% with one. A new test compiles every
+of the cloud. At phone size, drawing work rises 1.5% with five overlapping clouds
+(1.4% with lighting off, as on slow devices) and 0.3% with one. A new test compiles every
 shader we ship (`shader_check.rs`).
 
 **v0.36.1 (SIM 36, protocol 8)** was deployed and tagged at `fe0c08d1` on 2026-12-21. It adds Instant Movement: the
