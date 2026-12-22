@@ -610,6 +610,33 @@ fn a_larger_quantity_that_falls_is_louder() {
 }
 
 #[test]
+fn a_larger_flow_changes_from_the_small_loop_to_the_large_loop() {
+    let levels = [(1, 4), (16, 4), (90, 8)].map(|(n, radius)| {
+        let p = Pour::new("Water", n, radius, 300);
+        (p.loop_peak("water_flow"), p.loop_peak("water_rush"))
+    });
+    let [small, medium, large] = levels;
+    assert!(small.0 > 2 * small.1, "{levels:?}");
+    assert!(medium.0 > 0 && medium.1 > 0, "{levels:?}");
+    assert!(large.1 > 2 * large.0, "{levels:?}");
+    // A liquid with one loop uses it for all sizes.
+    let oil = [(1, 4), (90, 8)].map(|(n, r)| Pour::new("Oil", n, r, 300).loop_peak("oil_flow"));
+    assert!(oil[1] > 2 * oil[0], "{oil:?}");
+}
+
+#[test]
+fn only_a_large_quantity_of_water_plays_the_wave_crash() {
+    let crash = |liquid, n, radius| {
+        let p = Pour::new(liquid, n, radius, 300);
+        let mut clips = p.clips().into_iter();
+        clips.any(|c| c.clip.starts_with("wave_crash") && c.gain > 200)
+    };
+    assert!(!crash("Water", 1, 4) && !crash("Water", 16, 4));
+    assert!(crash("Water", 90, 8) && crash("Acid", 90, 8));
+    assert!(!crash("Oil", 90, 8) && !crash("Slime", 90, 8));
+}
+
+#[test]
 fn a_larger_pour_is_louder_and_deeper() {
     let pours = [(1, 2), (4, 4), (64, 8)].map(|(n, radius)| Pour::new("Water", n, radius, 300));
     let loudest = |p: &Pour| p.clips().iter().map(|c| c.gain).max().unwrap();

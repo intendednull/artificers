@@ -80,7 +80,7 @@ The file is presentation data. It is not part of `content_hash`.
 | Profile | Materials | Clips |
 | :--- | :--- | :--- |
 | Fire | Fire, Ember | loop, burst |
-| Water | Water, Ice, Snow | splash, drop, flow |
+| Water | Water, Ice, Snow | splash, wave crash, drop, small flow, large flow (`Rush`) |
 | Oil | Oil | splash, flow |
 | Slime | Slime, Hex Ooze | splash, flow |
 | ThinLiquid | Acid, Arcane Flux | none (pours as Water) |
@@ -170,6 +170,8 @@ A `Pour` episode follows the same steps, with these differences:
 - The `flow` loop of the liquid plays while the size is more than 100. Its level follows the activity.
 - The `flow` loop also plays while 8 cells or more fall through the air, before the first splash. Its level follows the
   number of cells that fall. The louder of the two levels applies.
+- If a liquid has a `Rush` loop, that loop replaces the `flow` loop between the sizes 400 and 950, with constant power.
+- A large quantity plays the `Crash` clip. A liquid without a `Crash` clip plays a second `Splash` clip.
 - The splashes are 6 dB quieter while the same liquid also reacts.
 
 The first version added a maximum of two groups of clips, and then only the synthesized sizzle continued. In the
@@ -223,13 +225,13 @@ a voice, and starts the voice again if its clips ended. Each list entry has the 
 
 - Keep one lossless master outside the repository. Make an Ogg Opus file for the browser and an Ogg Vorbis file for
   native builds from that master. The native builds can decode Ogg Vorbis today.
-- Use 48 kHz. Use mono for one-shots and stereo for loops. Put a content hash in each file name.
+- Use 48 kHz. Use mono for one-shots, and for loops with a mono source. Use stereo for the other loops. Put a content hash in each file name.
 - `manifest.json` gives the file, the length and the loop points of each clip. `element-sounds.ron` gives the role and
   the gain.
 - `CREDITS.md` gives the title, the author, the source page, the license and the SHA-256 value of each source.
 - Only CC0 and CC BY sounds are permitted. NonCommercial, NoDerivatives, ShareAlike and royalty-free pack licenses are
   not permitted, because the repository is public.
-- Stage 1 must add a maximum of 900 KB to the download and 16 MB of decoded audio. The clips load after the
+- Stage 1 must add a maximum of 900 KB to the download and 20 MB of decoded audio. The clips load after the
   first menu music track. The first limits were 600 KB and 12 MB. The liquid sounds need the larger limits.
 
 ### 8.1 Clips for stage 1

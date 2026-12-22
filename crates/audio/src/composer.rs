@@ -50,6 +50,8 @@ const MIN_LANDINGS: u32 = 16;
 /// A liquid at this size or less has no `Flow` loop, and it does not repeat its accents.
 const SETTLED_SIZE: u16 = 100;
 const REPEAT_SIZE: u16 = 250;
+/// The sizes between which the `Rush` loop replaces the `Flow` loop, with constant power.
+const RUSH_SIZES: (u16, u16) = (400, 950);
 /// Fewer cells than this that fall at the same time start no `Flow` loop.
 const MIN_FALLING: u32 = 8;
 /// The attenuation of a splash while its liquid also reacts, in hundredths of a decibel.
@@ -303,23 +305,22 @@ impl Composer {
     }
 
     /// The level of a loop of `profile` in per mille, and the position of the largest reaction,
-    /// or `None` if no episode changes that loop. `role` is `Loop` or `Flow`.
+    /// or `None` if no episode changes that loop. `role` is `Loop`, `Flow` or
+    /// `Rush`.
     pub fn loop_level(
         &self,
         profile: ProfileIx,
         role: ClipRole,
         now: u64,
     ) -> Option<(u16, (i32, i32))> {
+        if role != ClipRole::Loop {
+            return self.flow_level(profile, role);
+        }
         let product = self.sounds.is_product(profile);
         let level = |e: &Episode| {
             let gesture = e.selection.gesture;
             let activity = self.sounds.size_of_activity(gesture, e.reference);
             let follow = || self.following(activity);
-            if role == ClipRole::Flow {
-                e.played?;
-                let flows = gesture == Gesture::Pour && e.selection.target == Some(profile);
-                return (flows && activity > SETTLED_SIZE).then(follow);
-            }
             if gesture == Gesture::Pour {
                 return None;
             }
@@ -337,18 +338,41 @@ impl Composer {
             let strength = u32::from(activity.min(e.largest));
             Some((1000 - change * strength / u32::from(e.largest.max(1))) as u16)
         };
-        let loudest = self
-            .episodes
+        self.episodes
             .iter()
             .filter_map(|e| Some((e.size, level(e)?, e.position)))
             .max_by_key(|&(size, _, _)| size)
-            .map(|(_, level, position)| (level, position));
-        let fall = self.falls.get(&profile).filter(|_| role == ClipRole::Flow);
-        let fall = fall.map(|f| {
-            let size = self.sounds.size_of_activity(Gesture::Pour, f.activity);
-            (self.following(size), f.position)
-        });
-        loudest.into_iter().chain(fall).max_by_key(|l| l.0)
+            .map(|(_, level, position)| (level, position))
+    }
+
+    /// The level of the `Flow` or `Rush` loop of a liquid that falls, lands or flows.
+    fn flow_level(&self, profile: ProfileIx, role: ClipRole) -> Option<(u16, (i32, i32))> {
+        let size = |activity| self.sounds.size_of_activity(Gesture::Pour, activity);
+        let pours = |e: &&Episode| {
+            e.selection.gesture == Gesture::Pour && e.selection.target == Some(profile)
+        };
+        let lands = self
+            .episodes
+            .iter()
+            .filter(|e| e.played.is_some())
+            .filter(pours)
+            .map(|e| (size(e.reference), e.position))
+            .filter(|l| l.0 > SETTLED_SIZE);
+        let falls = self.falls.get(&profile);
+        let falls = falls.map(|f| (size(f.activity), f.position));
+        let (size, position) = lands.chain(falls).max_by_key(|l| l.0)?;
+        let part = if self.sounds.has_rush(profile) {
+            let (low, high) = (u32::from(RUSH_SIZES.0), u32::from(RUSH_SIZES.1));
+            let rush = (u32::from(size).clamp(low, high) - low) * 1000 / (high - low);
+            match role {
+                ClipRole::Rush => rush,
+                _ => 1000 - rush,
+            }
+        } else {
+            1000
+        };
+        let level = u32::from(self.following(size)) * (part * 1000).isqrt() / 1000;
+        (part > 0).then_some((level as u16, position))
     }
 }
 

@@ -50,12 +50,16 @@ pub enum ClipRole {
     Loop,
     /// The continuous sound of a liquid that moves.
     Flow,
+    /// The same for a large quantity. It replaces `Flow` when the quantity increases.
+    Rush,
     /// One drop of a liquid.
     Drop,
     /// The start of a fire. From the target.
     Burst,
     /// The impact of the agent.
     Splash,
+    /// A large quantity of the agent that lands. An agent without this role uses `Splash`.
+    Crash,
     /// The product of the reaction.
     Quench,
     /// Shared weight for large reactions.
@@ -519,6 +523,12 @@ impl CSounds {
         clips.iter().any(|c| c.1 == ClipRole::Quench)
     }
 
+    /// True if `p` has a `Rush` loop.
+    pub fn has_rush(&self, p: ProfileIx) -> bool {
+        let clips = &self.profiles[usize::from(p)].clips;
+        clips.iter().any(|c| c.1 == ClipRole::Rush)
+    }
+
     fn gesture(&self, g: Gesture) -> Option<&CGesture> {
         self.gestures.iter().find(|h| h.gesture == g)
     }
@@ -607,13 +617,18 @@ impl CSounds {
     /// A clip for `role`. `turn` selects one of several clips.
     pub fn clip(&self, s: Selection, role: ClipRole, turn: u32) -> Option<(&str, i32)> {
         let owner = match role {
-            ClipRole::Loop | ClipRole::Flow | ClipRole::Burst => Some(s.target?),
-            ClipRole::Splash | ClipRole::Drop => Some(s.agent?),
+            ClipRole::Loop | ClipRole::Flow | ClipRole::Rush | ClipRole::Burst => Some(s.target?),
+            ClipRole::Splash | ClipRole::Crash | ClipRole::Drop => Some(s.agent?),
             ClipRole::Quench | ClipRole::Impact => None,
         };
         let clips: Vec<_> = match owner {
             Some(p) => self.profiles[usize::from(p)].clips.iter().collect(),
             None => self.profiles.iter().flat_map(|p| &p.clips).collect(),
+        };
+        let crash = clips.iter().any(|c| c.1 == ClipRole::Crash);
+        let role = match role {
+            ClipRole::Crash if !crash => ClipRole::Splash,
+            role => role,
         };
         let of_role: Vec<_> = clips.into_iter().filter(|c| c.1 == role).collect();
         let c = of_role.get(turn as usize % of_role.len().max(1))?;

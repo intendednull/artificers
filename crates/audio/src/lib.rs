@@ -1638,7 +1638,8 @@ impl AudioDirector {
         let Some(c) = &self.composition else { return };
         let patch = c.patch;
         let count = c.composer.sounds.profiles.len() as ProfileIx;
-        let keys = (0..count).flat_map(|p| [(p, ClipRole::Loop), (p, ClipRole::Flow)]);
+        let keys = (0..count)
+            .flat_map(|p| [ClipRole::Loop, ClipRole::Flow, ClipRole::Rush].map(|role| (p, role)));
         for (profile, role) in keys {
             let Some(c) = &self.composition else { return };
             if role == ClipRole::Loop && c.loop_patches.iter().any(|&(_, p)| p == profile) {

@@ -27,7 +27,7 @@ CROSSFADE_S = 0.25
 EDGE_FADE_S = 0.002
 END_FADE_S = 0.05
 MAX_DOWNLOAD_BYTES = 900 * 1024
-MAX_DECODED_BYTES = 16 * 1024 * 1024
+MAX_DECODED_BYTES = 20 * 1024 * 1024
 SOUNDS = Path(__file__).resolve().parent.parent / "content" / "element-sounds.ron"
 
 
@@ -83,7 +83,7 @@ def main(table_path, output):
         if not 0.01 < peak <= 1:
             raise SystemExit(f"{name}: the peak level is {20 * np.log10(peak + 1e-9):.1f} dB")
         opus = run(["ffmpeg", "-v", "error", "-f", "f32le", "-ar", str(RATE), "-ac", str(channels),
-                    "-i", "-", "-c:a", "libopus", "-b:a", "96k" if loop else "64k",
+                    "-i", "-", "-c:a", "libopus", "-b:a", "96k" if channels == 2 else "64k",
                     "-map_metadata", "-1", "-fflags", "+bitexact", "-flags:a", "+bitexact",
                     "-f", "ogg", "-"], x.astype("<f4").tobytes())
         file = f"{name}-{hashlib.sha256(opus).hexdigest()[:10]}.opus"
