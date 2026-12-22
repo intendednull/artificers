@@ -259,6 +259,7 @@ the project license (\`MIT OR Apache-2.0\`):
 - \`web/favicon.svg\`, \`web/favicon.ico\` — first-party favicon (rune glyph in the Runic Artifice palette), hand-written SVG by Gemini 4 Neon; the ICO is rasterized from it.
 - Procedural pixel bitmaps (UI glyphs, icons, artificer/wizard sprites) generated at runtime in \`crates/client\`.
 - Procedural audio synthesis patches (\`content/audio.ron\`, \`crates/audio\`, \`crates/client/src/audio.js\`).
+- Element sound clips (\`web/sfx/*.opus\`, \`crates/client/assets/sfx/*.ogg\`) — original procedural sounds that OpenAI ChatGPT made for Artificers, without samples or recordings. See [\`web/sfx/CREDITS.md\`](web/sfx/CREDITS.md).
 - Shaders (\`crates/client/src/{blur,light,post,world}.wesl\`).
 
 No third-party images, icons, or sound-effect sample packs are bundled.
@@ -385,11 +386,42 @@ check_assets() {
     done <<<"$tracked_audio"
   fi
 
-  # 3. Verify no unexpected third-party audio files exist outside web/music/.
+  # 3. Verify that the element sound clips, the manifest and the credits agree, that each file name has
+  # the hash of the file, and that the download is not larger than 900 KB.
+  local clip_files clip bytes=0 hash
+  clip_files=$(git ls-files 'web/sfx/*.opus' | sed 's|^web/sfx/||' | sort)
+  if ! diff -u <(printf '%s\n' "$clip_files") <(jq -r '.clips[].file' web/sfx/manifest.json | sort) >&2; then
+    echo "license-audit: FAIL: web/sfx audio files drift from web/sfx/manifest.json" >&2
+    fail=1
+  fi
+  if ! diff -u <(git ls-files 'crates/client/assets/sfx/*.ogg' | sed 's|.*/||' | sort) \
+    <(jq -r '.clips | keys[] + ".ogg"' web/sfx/manifest.json | sort) >&2; then
+    echo "license-audit: FAIL: crates/client/assets/sfx audio files drift from web/sfx/manifest.json" >&2
+    fail=1
+  fi
+  while IFS= read -r clip; do
+    [[ -z "$clip" ]] && continue
+    hash=$(sha256sum "web/sfx/$clip" | cut -c1-10)
+    bytes=$((bytes + $(wc -c < "web/sfx/$clip")))
+    if [[ "$clip" != *"-$hash.opus" ]]; then
+      echo "license-audit: FAIL: the hash in the file name is wrong: web/sfx/$clip" >&2
+      fail=1
+    fi
+    if ! grep -Fq "\`$clip\` | \`${clip%-*}.ogg\`" web/sfx/CREDITS.md; then
+      echo "license-audit: FAIL: clip missing from web/sfx/CREDITS.md: $clip" >&2
+      fail=1
+    fi
+  done <<<"$clip_files"
+  if [[ "$bytes" -gt $((900 * 1024)) ]]; then
+    echo "license-audit: FAIL: the web/sfx clips are larger than 900 KB ($bytes bytes)" >&2
+    fail=1
+  fi
+
+  # 4. Verify no unexpected third-party audio files exist in other directories.
   local extra_audio
-  extra_audio=$(git ls-files '*.m4a' '*.opus' '*.ogg' '*.mp3' '*.wav' | grep -v '^web/music/' || true)
+  extra_audio=$(git ls-files '*.m4a' '*.opus' '*.ogg' '*.mp3' '*.wav' | grep -vE '^(web/music|web/sfx|crates/client/assets/sfx)/' || true)
   if [[ -n "$extra_audio" ]]; then
-    echo "license-audit: FAIL: undocumented audio files outside web/music/:" >&2
+    echo "license-audit: FAIL: undocumented audio files outside web/music/, web/sfx/ and crates/client/assets/sfx/:" >&2
     printf '  %s\n' "$extra_audio" >&2
     fail=1
   fi
@@ -401,7 +433,7 @@ check_assets() {
   local font_n audio_n
   font_n=$(git ls-files '*.ttf' '*.otf' '*.woff' '*.woff2' | wc -l | tr -d ' ')
   audio_n=$(git ls-files 'web/music/*.m4a' 'web/music/*.opus' 'web/music/*.ogg' 'web/music/*.mp3' 'web/music/*.wav' | wc -l | tr -d ' ')
-  echo "license-audit: assets ok ($font_n repo fonts + 1 embedded Bevy FiraMono, $audio_n music tracks verified against manifest.json & CREDITS.md)"
+  echo "license-audit: assets ok ($font_n repo fonts + 1 embedded Bevy FiraMono, $audio_n music tracks and $(wc -l <<<"$clip_files" | tr -d ' ') element sound clips verified against manifest.json & CREDITS.md)"
 }
 
 check_notices_drift() {

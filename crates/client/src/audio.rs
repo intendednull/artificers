@@ -120,7 +120,8 @@ impl Plugin for AudioPlugin {
             if silent {
                 backend::Backend::null()
             } else {
-                let (audio_backend, pending) = backend::init_live(&data.present.audio, &tones);
+                let (audio_backend, pending) =
+                    backend::init_live(&data.present.audio, &tones, &sounds.clip_names());
                 app.insert_resource(pending).add_plugins(AudioOutputPlugin);
                 audio_backend
             }
@@ -186,8 +187,7 @@ fn drive(
     let dir = &mut *dir;
     dir.director
         .set_streamed_music(backend::streamed_music_active());
-    #[cfg(target_arch = "wasm32")]
-    dir.director.set_clips_ready(backend::clips_ready());
+    dir.director.set_clips_ready(dir.backend.clips_ready());
     let frame_cues: Vec<Cue> = cues.read().map(|AudioCue(c)| c.clone()).collect();
     if !dir.started {
         dir.started = true;
@@ -360,10 +360,6 @@ mod backend {
         audio_init(&p, &t, &c);
     }
 
-    pub fn clips_ready() -> bool {
-        audio_clips_ready()
-    }
-
     pub fn streamed_music_active() -> bool {
         audio_streamed_active()
     }
@@ -376,6 +372,10 @@ mod backend {
             if let Ok(json) = serde_json::to_string(batch) {
                 audio_apply(&json);
             }
+        }
+
+        pub fn clips_ready(&self) -> bool {
+            audio_clips_ready()
         }
 
         /// Time spent in the director system this frame (QA readout).
@@ -392,6 +392,7 @@ mod backend {
     use std::time::Duration;
 
     use audio::AudioCommand;
+    use audio::clip_player::ClipStore;
     use audio::synth::{
         CommandReceiver, CommandSender, DEFAULT_QUEUE_CAPACITY, PatchTable, Synth, command_queue,
     };
@@ -525,14 +526,30 @@ mod backend {
     pub fn init_live(
         patches: &content::present::AudioPatches,
         tones: &[(f32, f32)],
+        clip_names: &[&str],
     ) -> (Backend, PendingSynth) {
-        let table = PatchTable::from_patches(patches);
+        let table = PatchTable::from_patches(patches).with_clips(clip_names);
         let (tx, rx) = command_queue(DEFAULT_QUEUE_CAPACITY);
         let synth = Synth::new(patches, tones, NATIVE_SAMPLE_RATE);
+        let clips = synth.clip_store();
+        let store = clips.clone();
+        let names: Vec<String> = clip_names.iter().map(|n| (*n).into()).collect();
+        let decoder = std::thread::Builder::new()
+            .name("clip-decoder".into())
+            .spawn(move || match crate::element_clips::decode(&names) {
+                Ok(bank) => {
+                    let _ = store.set(bank);
+                }
+                Err(e) => warn!("element sound clips: {e}"),
+            });
+        if let Err(e) = decoder {
+            warn!("element sound clips: no decoder thread: {e}");
+        }
         (
             Backend::Live {
                 table,
                 tx,
+                clips,
                 commands: 0,
             },
             PendingSynth(Mutex::new(Some(SynthDecoder::new(synth, rx)))),
@@ -546,6 +563,7 @@ mod backend {
         Live {
             table: PatchTable,
             tx: CommandSender,
+            clips: ClipStore,
             commands: u64,
         },
     }
@@ -564,15 +582,21 @@ mod backend {
                     table,
                     tx,
                     commands,
+                    ..
                 } => {
                     *commands += batch.len() as u64;
                     for cmd in batch {
-                        if let Some(resolved) = table.translate(cmd) {
+                        table.translate_each(cmd, |resolved| {
                             let _ = tx.push(resolved);
-                        }
+                        });
                     }
                 }
             }
+        }
+
+        /// True after the decoder thread completes. The synthesized patches play before that.
+        pub fn clips_ready(&self) -> bool {
+            matches!(self, Self::Live { clips, .. } if clips.get().is_some())
         }
 
         pub fn stat(&mut self, _rust_us: u32) {}
@@ -695,7 +719,7 @@ mod tests {
 
         let data = GameData::load().unwrap();
         let tones = footstep_tones(&data.tables);
-        let (mut audio_backend, pending) = backend::init_live(&data.present.audio, &tones);
+        let (mut audio_backend, pending) = backend::init_live(&data.present.audio, &tones, &[]);
         let mut decoder = {
             // Take the decoder directly without touching any OS audio device.
             let stream = backend::SynthStream::from_pending_for_test(&pending);
@@ -722,6 +746,54 @@ mod tests {
             samples.iter().any(|s| s.abs() > 1e-3),
             "queued patch should render audible samples"
         );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn native_backend_decodes_and_plays_the_element_clips() {
+        let data = GameData::load().unwrap();
+        let sounds = element_sounds();
+        let names = sounds.clip_names();
+        let (mut audio_backend, pending) = backend::init_live(&data.present.audio, &[], &names);
+        let stream = backend::SynthStream::from_pending_for_test(&pending);
+        let mut decoder = bevy::audio::Decodable::decoder(&stream);
+
+        let start = std::time::Instant::now();
+        while !audio_backend.clips_ready() {
+            assert!(
+                start.elapsed().as_secs() < 60,
+                "the clips are not ready after 60 s"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let peak = |samples: Vec<f32>| {
+            assert!(samples.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+            samples.iter().fold(0.0f32, |p, s| p.max(s.abs()))
+        };
+        for (i, name) in names.iter().enumerate() {
+            let voice = audio::VoiceId(100 + i as u32);
+            audio_backend.apply_batch(&[AudioCommand::PlayClips {
+                voice,
+                bus: audio::Bus::Sfx,
+                gain: 1000,
+                pan: 0,
+                looping: false,
+                clips: vec![audio::ClipStart {
+                    clip: (*name).into(),
+                    delay_ms: 0,
+                    rate: 1000,
+                    gain: 1000,
+                    length_ms: None,
+                    fade_out_ms: 0,
+                }],
+            }]);
+            assert!(
+                peak(decoder.by_ref().take(48_000).collect()) > 0.01,
+                "{name} is silent"
+            );
+            audio_backend.apply_batch(&[AudioCommand::Stop { voice }]);
+            let _ = decoder.by_ref().take(9_600).count();
+        }
     }
 
     #[test]

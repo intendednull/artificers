@@ -36,6 +36,7 @@
 //! pairs. `min_gap` drops re-triggers of a patch within that many frames. Loops (continuous
 //! classes, the retreat pulse, the ambient bed) are held outside the one-shot budget.
 
+pub mod clip_player;
 mod composer;
 mod config;
 mod element_sounds;

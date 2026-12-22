@@ -1,6 +1,6 @@
-"""Prepares the element sound clips for the browser build.
+"""Prepares the element sound clips for the browser build and the native build.
 
-Usage: python scripts/prepare_element_clips.py <clip table> <output folder>
+Usage: python scripts/prepare_element_clips.py <clip table> [<browser folder> <native folder>]
 
 The clip table is a JSON file. Source paths are relative to it:
   {"clips": {"splash_1": {"source": "w.wav", "start_s": 0, "length_s": null, "gain_db": 0},
@@ -10,7 +10,8 @@ with a mono source.
 
 Each clip of content/element-sounds.ron must be in the table. One-shots become mono files and
 loops become stereo files. A loop gets a crossfade of its end into its start. The program writes
-Ogg Opus files at 48 kHz with a content hash in the name, and manifest.json.
+Ogg Opus files at 48 kHz with a content hash in the name, and manifest.json, to the browser folder
+(web/sfx). It writes mono Ogg Vorbis files to the native folder (crates/client/assets/sfx).
 It needs ffmpeg and numpy.
 """
 import hashlib
@@ -28,7 +29,8 @@ EDGE_FADE_S = 0.002
 END_FADE_S = 0.05
 MAX_DOWNLOAD_BYTES = 900 * 1024
 MAX_DECODED_BYTES = 20 * 1024 * 1024
-SOUNDS = Path(__file__).resolve().parent.parent / "content" / "element-sounds.ron"
+ROOT = Path(__file__).resolve().parent.parent
+SOUNDS = ROOT / "content" / "element-sounds.ron"
 
 
 def run(args, data=None):
@@ -62,12 +64,18 @@ def faded(x):
     return x
 
 
-def main(table_path, output):
+def encode(x, codec):
+    return run(["ffmpeg", "-v", "error", "-f", "f32le", "-ar", str(RATE), "-ac", str(x.shape[1]),
+                "-i", "-", *codec, "-map_metadata", "-1", "-fflags", "+bitexact",
+                "-flags:a", "+bitexact", "-f", "ogg", "-"], x.astype("<f4").tobytes())
+
+
+def main(table_path, browser, native):
     table = json.loads(table_path.read_text("utf-8"))["clips"]
     names = re.findall(r'\(name: "(\w+)", role:', SOUNDS.read_text("utf-8"))
     if set(names) != set(table):
         raise SystemExit(f"the table and {SOUNDS.name} differ: {sorted(set(names) ^ set(table))}")
-    files, manifest, decoded = {}, {}, 0
+    files, native_files, manifest, decoded = {}, {}, {}, 0
     for name in names:
         clip = table[name]
         loop = clip.get("loop", False)
@@ -82,10 +90,9 @@ def main(table_path, output):
         peak = np.abs(x).max()
         if not 0.01 < peak <= 1:
             raise SystemExit(f"{name}: the peak level is {20 * np.log10(peak + 1e-9):.1f} dB")
-        opus = run(["ffmpeg", "-v", "error", "-f", "f32le", "-ar", str(RATE), "-ac", str(channels),
-                    "-i", "-", "-c:a", "libopus", "-b:a", "96k" if channels == 2 else "64k",
-                    "-map_metadata", "-1", "-fflags", "+bitexact", "-flags:a", "+bitexact",
-                    "-f", "ogg", "-"], x.astype("<f4").tobytes())
+        opus = encode(x, ["-c:a", "libopus", "-b:a", "96k" if channels == 2 else "64k"])
+        native_files[f"{name}.ogg"] = encode(x.mean(axis=1, keepdims=True),
+                                             ["-c:a", "libvorbis", "-q:a", "5"])
         file = f"{name}-{hashlib.sha256(opus).hexdigest()[:10]}.opus"
         files[file] = opus
         manifest[name] = {"file": file, "duration_s": round(len(x) / RATE, 6)}
@@ -95,17 +102,22 @@ def main(table_path, output):
         print(f"{name:16} {len(x) / RATE:6.2f} s {len(opus) / 1024:6.1f} KB "
               f"peak {20 * np.log10(peak):6.1f} dB")
     size = sum(map(len, files.values()))
-    print(f"total {size / 1024:.0f} KB, decoded {decoded / 1024 / 1024:.1f} MB")
+    print(f"total {size / 1024:.0f} KB, decoded {decoded / 1024 / 1024:.1f} MB, "
+          f"native {sum(map(len, native_files.values())) / 1024:.0f} KB")
     if size > MAX_DOWNLOAD_BYTES or decoded > MAX_DECODED_BYTES:
         raise SystemExit("the clips are larger than the limits")
-    output.mkdir(parents=True, exist_ok=True)
-    for file, data in files.items():
-        (output / file).write_bytes(data)
+    for folder, group in ((browser, files), (native, native_files)):
+        folder.mkdir(parents=True, exist_ok=True)
+        for old in [*folder.glob("*.opus"), *folder.glob("*.ogg")]:
+            old.unlink()
+        for file, data in group.items():
+            (folder / file).write_bytes(data)
     text = json.dumps({"clips": manifest}, indent=2) + "\n"
-    (output / "manifest.json").write_text(text, "utf-8", newline="\n")
+    (browser / "manifest.json").write_text(text, "utf-8", newline="\n")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (2, 4):
         raise SystemExit(__doc__)
-    main(Path(sys.argv[1]), Path(sys.argv[2]))
+    folders = sys.argv[2:] or [ROOT / "web/sfx", ROOT / "crates/client/assets/sfx"]
+    main(Path(sys.argv[1]), *map(Path, folders))

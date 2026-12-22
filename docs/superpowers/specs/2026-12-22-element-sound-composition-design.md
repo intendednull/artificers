@@ -217,8 +217,8 @@ a voice, and starts the voice again if its clips ended. Each list entry has the 
 
 - **Browser** (`crates/client/src/audio.js`): decode each file once and keep the buffer. Play each clip with an
   `AudioBufferSourceNode`.
-- **Native** (`crates/audio/src/synth.rs`): the client decodes the files and gives the samples to `Synth`. The
-  `audio` crate gets no new dependency. The render function must not allocate memory or lock.
+- **Native** (`crates/audio/src/clip_player.rs`): the client decodes the files on a different thread and gives the
+  samples to `Synth`. The `audio` crate gets no new dependency. The render function must not allocate memory or lock.
 - **Fallback:** until all the clips in `element-sounds.ron` are ready, the director plays the existing synthesized patches. The
   same rule applies if a file does not load.
 - **Existing patches:** when a composed sound plays, the director does not play the burst of the same sound class.
@@ -227,10 +227,12 @@ a voice, and starts the voice again if its clips ended. Each list entry has the 
 
 - Keep one lossless master outside the repository. Make an Ogg Opus file for the browser and an Ogg Vorbis file for
   native builds from that master. The native builds can decode Ogg Vorbis today.
-- Use 48 kHz. Use mono for one-shots, and for loops with a mono source. Use stereo for the other loops. Put a content hash in each file name.
+- Use 48 kHz. Use mono for one-shots, and for loops with a mono source. Use stereo for the other loops. Put a content hash in each browser file name.
+- `scripts/prepare_element_clips.py` makes the browser files in `web/sfx/` and the native files in
+  `crates/client/assets/sfx/`. The native files are mono and are part of the program file.
 - `manifest.json` gives the file, the length and the loop points of each clip. `element-sounds.ron` gives the role and
   the gain.
-- `CREDITS.md` gives the title, the author, the source page, the license and the SHA-256 value of each source.
+- `CREDITS.md` gives the author, the source file, the license and the SHA-256 value of each source.
 - Only CC0 and CC BY sounds are permitted. NonCommercial, NoDerivatives, ShareAlike and royalty-free pack licenses are
   not permitted, because the repository is public.
 - Stage 1 must add a maximum of 900 KB to the download and 20 MB of decoded audio. The clips load after the
@@ -255,7 +257,7 @@ The complete list for all stages, with a description of each sound, is in
 
 ## 9. Tests
 
-- **Simulation:** each entry has the correct verbs, materials, count and position. A full list counts the
+- **Simulation:** each entry has the expected verbs, materials, count and position. A full list counts the
   dropped contacts. The state hashes of all golden replays stay the same.
 - **Coverage:** each contact of the sound classes `quench` and `fire` has a gesture or an override. The
   test fails if a new reaction has neither. This test uses the compiled reaction table.
@@ -263,8 +265,8 @@ The complete list for all stages, with a description of each sound, is in
   increases adds a maximum of two groups of clips.
 - **Limits:** the existing voice limit tests also run with composed sounds.
 - **Playback:** the native output has no NaN values and stays in the range from -1 to 1. A missing clip selects the
-  synthesized patch. A browser walk confirms that the clips load and that the console has no errors.
-- **Assets:** a check compares the manifest, the files and the credits. It fails if a clip has no license entry, if a
+  synthesized patch. A browser walk shows that the clips load and that the console has no errors.
+- **Assets:** `scripts/license-audit.sh --check` compares the manifest, the files and the credits. It fails if a clip has no license entry, if a
   hash is wrong, or if the total size is too large.
 - **Performance:** the tick time of the reaction benchmarks must not increase by more than 2%.
 - **Listening files:** extend the `render_wavs` example. It writes each gesture at each anchor, and one reaction that
