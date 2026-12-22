@@ -21,6 +21,7 @@ import { knockOutSelf, livePicker } from './live-pick.mjs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { selectSharedArena, checkSharedArena } from './arena-e2e.mjs';
+import { matchKeepsRunning } from './feedback-e2e.mjs';
 import { acceptWelcome, assertNoWelcome } from './welcome-e2e.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -360,6 +361,11 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
     log('both peers previewed and started on '+arena);
   }
   log('match started on both pages');
+  for (const p of [host, guest]) {
+    await matchKeepsRunning({ send, evaluate, sid: p.sid, tick: async () => (await p.game('state')).tick,
+      capture: () => p.shot(`05-p2p-feedback-${p.name}`) });
+  }
+  log('the feedback form says the match keeps running, on the host and the guest');
   // Frame rate per page over the match, to tell CPU starvation from the network path.
   const frames0 = await Promise.all([host, guest].map(async (p) => [(await p.ui('view')).frame, Date.now()]));
 

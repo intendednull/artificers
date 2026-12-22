@@ -34,6 +34,25 @@ export async function acceptFixture(req,res) {
   res.end();
 }
 
+// Opens the form over a running match in one page of a multiplayer walk, and checks that it says
+// the match goes on, and that it does. `tick` reads the match clock.
+export async function matchKeepsRunning({send,evaluate,sid,tick,capture}) {
+  const key = async (key,code) => { for (const type of ['rawKeyDown','keyUp']) await send('Input.dispatchKeyEvent',{type,key,code:key,windowsVirtualKeyCode:code},sid); };
+  const until = async (test,why) => {
+    for (const end = Date.now()+20000; Date.now()<end; await new Promise(r=>setTimeout(r,60))) { const v = await test(); if (v) return v; }
+    throw Error('Feedback timeout waiting for '+why);
+  };
+  const dialog = 'document.querySelector("dialog[data-qa=\\"overlay.feedback\\"]")';
+  await key('F8',119);
+  const line = await until(()=>evaluate('(()=>{const t='+dialog+'?.querySelector("iframe")?.contentDocument?.getElementById("timer");return t&&!t.hidden&&t.textContent})()',sid),'the pause line');
+  assert.equal(line,'Online matches keep running while you write.');
+  const before = await tick();
+  await until(async()=>(await tick())>before,'the match to go on behind the form');
+  await capture?.();
+  await key('Escape',27);
+  await until(()=>evaluate(dialog+'===null',sid),'the form to close');
+}
+
 export async function walk({ui,send,evaluate,mobile,sleep,click,press,center,synced,checkLayout,shotDir,full}) {
   const lab = () => ui('snapshot');
   const frame = 'document.querySelector("dialog[data-qa=\\"overlay.feedback\\"] iframe")';

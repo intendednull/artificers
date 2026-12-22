@@ -6,6 +6,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { acceptWelcome, countWelcomeContacts } from './welcome-e2e.mjs';
 import { installAudit, coverCodes } from './party-e2e.mjs';
+import { matchKeepsRunning } from './feedback-e2e.mjs';
 import { assertLabHome } from './hub-e2e.mjs';
 
 const HOME = 'screen.title';
@@ -99,7 +100,7 @@ export async function runSharedLab({
     const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId }, '');
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true }, '');
     const p = {
-      name, touch, nextFinger: 2,
+      name, touch, sid: sessionId, nextFinger: 2,
       width: mobile && !touch ? 1280 : W,
       height: mobile && !touch ? 720 : H,
       send: (method, args = {}) => send(method, args, sessionId),
@@ -547,6 +548,11 @@ export async function runSharedLab({
     await labWitness(first, staying);
     if (mobile) await connected(all);
     await shot(second, 'practice');
+    await matchKeepsRunning({
+      send, evaluate: (source) => host.eval(source), sid: host.sid,
+      tick: async () => (await host.shared()).tick, capture: () => shot(host, 'practice-feedback'),
+    }).catch(() => { throw new WalkFailure('The feedback form did not say that shared Practice keeps running'); });
+    log('the feedback form says shared Practice keeps running');
     phase('edit a book while a peer adds a dummy');
     const edited = await editInPractice(host, second, practice);
     if (mobile) {
