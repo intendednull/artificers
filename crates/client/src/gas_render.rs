@@ -476,7 +476,7 @@ mod tests {
                 let tone = flavor::Flavor::field(t, &gas)[i];
                 assert_eq!(tone, flavor::Flavor::Water);
                 assert_eq!(feed.neutral_bytes[2 * i + 1], tone as u8);
-                let color = tone.shade([0.77, 0.64, 0.56], Vec2::ZERO, 0.68, 0.);
+                let color = tone.shade([0.77, 0.64, 0.56], 1., Vec2::ZERO, Vec2::ZERO, 0.68, 0.);
                 return (amount, color);
             }
             panic!("no scald on the target (cast={cast})");
@@ -570,8 +570,16 @@ mod tests {
             let tone = flavor::Flavor::field(tables, &gas)[i];
             assert_eq!(tone, flavor::Flavor::named(name));
             assert_eq!(feed.neutral_bytes[2 * i + 1], tone as u8);
-            let marks = [0.15, 0.45, 0.5, 0.68, 0.78]
-                .map(|u| tone.shade([0.6, 0.5, 0.3], Vec2::new(u, 0.5), u, 0.));
+            let marks = [0.15, 0.45, 0.5, 0.68, 0.78].map(|u| {
+                tone.shade(
+                    [0.6, 0.5, 0.3],
+                    1.,
+                    Vec2::new(u, 0.5),
+                    Vec2::new(u, 0.5),
+                    u,
+                    0.,
+                )
+            });
             let mut restored = Sim::restore(tables.clone(), &sim.snapshot()).unwrap();
             assert_eq!(gas.flavor, restored.gas_snapshot().unwrap().flavor);
             for _ in 0..5 {
@@ -598,6 +606,37 @@ mod tests {
             }
         }
         assert_eq!(seen.len(), 14);
+    }
+
+    #[test]
+    fn cloud_marks_are_scattered_and_go_when_the_cloud_goes() {
+        use flavor::Flavor;
+        let base = [0.4; 3];
+        for tone in [Flavor::Slime, Flavor::Hex, Flavor::Ice, Flavor::Snow, Flavor::Flux] {
+            let marked = |alpha: f32, x: f32, y: f32| {
+                let at = |a| tone.shade(base, a, Vec2::ZERO, Vec2::new(x, y), 0., 0.);
+                at(alpha) != at(0.)
+            };
+            // Each place holds one mark or none, and no two rows line up.
+            let (mut empty, mut rows) = (0, std::collections::BTreeSet::new());
+            for row in 0..20 {
+                let mut spans = Vec::new();
+                for place in 0..20 {
+                    let hits: Vec<_> = (0..400)
+                        .filter(|k| {
+                            let (u, v) = ((k % 20) as f32, (k / 20) as f32);
+                            let x = place as f32 + (u + 0.5) / 20. - row as f32 * 0.38;
+                            marked(1., x, row as f32 + (v + 0.5) / 20.)
+                        })
+                        .collect();
+                    empty += usize::from(hits.is_empty());
+                    spans.push(hits.first().copied());
+                }
+                assert!(rows.insert(spans));
+            }
+            assert!((90..180).contains(&empty), "{empty} of 400 places empty");
+            assert!((0..400).all(|k| !marked(0.15, k as f32 * 0.13, k as f32 * 0.31)));
+        }
     }
 
     fn empty_gas() -> sim::GasSnapshot {

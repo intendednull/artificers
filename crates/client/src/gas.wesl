@@ -115,32 +115,69 @@ fn stroke(dist: f32, width: f32) -> f32 {
     return clamp(1.0 - abs(dist) / width, 0.0, 1.0);
 }
 
+// One mark carried by the cloud: the offset from its center, then its radius.
+// The position hash scatters them, sizes them from half to full and leaves about
+// a third of the places empty. Each property belongs to its place, so a mark
+// never pulses or pops.
+fn mark_at(flow: vec2<f32>) -> vec3<f32> {
+    let row = floor(flow.y);
+    let at = vec2(flow.x + row * 0.38, flow.y);
+    let seed = hash2(i32(floor(at.x)), i32(row));
+    if seed < 0.33 { return vec3(9.0, 9.0, 0.18); }
+    let radius = 0.18 + 0.18 * fract(seed * 7.0);
+    let spread = fract(vec2(seed * 41.0, seed * 237.0)) * 2.0 - vec2(1.0);
+    return vec3(abs(fract(at) - vec2(0.5) - spread * (0.43 - radius)), radius);
+}
+
+fn facet(flow: vec2<f32>) -> f32 {
+    let p = mark_at(flow);
+    return stroke(p.x + p.y - p.z, 0.075);
+}
+
+fn star(flow: vec2<f32>) -> f32 {
+    let p = mark_at(flow);
+    return stroke(min(p.x, p.y), 0.10) * clamp(1.5 - (p.x + p.y) / (p.z * 0.95), 0.0, 1.0);
+}
+
+// Short jagged arcs, two places long.
+fn bolt(flow: vec2<f32>) -> f32 {
+    let row = floor(flow.y);
+    let along = flow.x * 0.5 + row * 0.38;
+    let seed = hash2(i32(floor(along)), i32(row));
+    if seed < 0.33 { return 0.0; }
+    let zig = (abs(fract(along * 2.0) - 0.5) - 0.25) * select(-0.9, 0.9, fract(seed * 7.0) > 0.5);
+    let y = flow.y - row - 0.5 - 0.2 * (fract(seed * 41.0) * 2.0 - 1.0);
+    return stroke(y - zig, 0.10);
+}
+
 // Match the practice renderer in linear color. A common billow forms the
 // moving volume. Element-specific rings, facets and arcs follow its folds.
-fn tint_cloud(base: vec3<f32>, id: u32, uv: vec2<f32>, fine: f32, time: f32) -> vec3<f32> {
+fn tint_cloud(base: vec3<f32>, alpha: f32, id: u32, uv: vec2<f32>, flow: vec2<f32>, fine: f32, time: f32) -> vec3<f32> {
     if id == 0u || id == 10u { return base; }
     let light = max(base.r, max(base.g, base.b));
-    let v = abs(fract(uv + vec2(0.14, 0.16) * time) - vec2(0.5));
+    let at = uv + vec2(0.14, 0.16) * time;
+    let v = abs(fract(at) - vec2(0.5));
+    // Marks go when the cloud behind them goes.
+    let fade = smoothstep(0.15, 0.70, alpha);
     let diamond = v.x + v.y;
-    let star = min(v.x, v.y);
     switch id {
-        case 1u: { return mix(base, vec3(0.84, 1.0, 0.05), stroke(fine - 0.78, 0.055) * 0.58); }
-        case 2u: { return mix(light * vec3(0.018, 0.42, 0.147), vec3(0.71, 0.26, 1.0), stroke(length(v) - 0.30, 0.09) * 0.90); }
-        case 3u: { return mix(light * vec3(1.2, 0.015, 0.50), vec3(1.0, 0.54, 1.0), stroke(diamond - 0.32, 0.09)); }
-        case 4u: { return mix(light * vec3(0.027, 0.21, 1.2), vec3(0.83, 1.0, 1.0), stroke(v.y - 0.45 * v.x, 0.105)); }
-        case 5u: { return mix(light * vec3(0.23, 0.084, 0.71), vec3(0.11, 0.60, 0.64), stroke(fine - 0.5, 0.07) * 0.72); }
-        case 6u: { return mix(light * vec3(0.32, 0.13, 0.10), vec3(1.0, 0.38, 0.02), stroke(diamond, 0.25)); }
-        case 7u: { return mix(light * vec3(1.0, 0.79, 0.015), vec3(1.0, 1.0, 0.34), stroke(v.x - v.y, 0.095) * 0.63); }
+        case 1u: { return mix(base, vec3(0.84, 1.0, 0.05), stroke(fine - 0.78, 0.055) * 0.58 * fade); }
+        case 2u: { let ring = mark_at(flow); return mix(light * vec3(0.018, 0.42, 0.147), vec3(0.71, 0.26, 1.0), stroke(length(ring.xy) - ring.z, 0.075) * 0.90 * fade); }
+        case 3u: { return mix(light * vec3(1.2, 0.015, 0.50), vec3(1.0, 0.54, 1.0), facet(flow) * fade); }
+        case 4u: { return mix(light * vec3(0.027, 0.21, 1.2), vec3(0.83, 1.0, 1.0), bolt(flow) * fade); }
+        case 5u: { return mix(light * vec3(0.23, 0.084, 0.71), vec3(0.11, 0.60, 0.64), stroke(fine - 0.5, 0.07) * 0.72 * fade); }
+        case 6u: { return mix(light * vec3(0.32, 0.13, 0.10), vec3(1.0, 0.38, 0.02), stroke(diamond, 0.25) * fade); }
+        case 7u: { return mix(light * vec3(1.0, 0.79, 0.015), vec3(1.0, 1.0, 0.34), stroke(v.x - v.y, 0.095) * 0.63 * fade); }
         case 8u: {
             // Three rising wisps per tile, the usual sign for steam.
             let p = fract((uv + vec2(0.14, 0.16) * time) * vec2(3.0, 1.0));
             let wave = p.x - 0.5 + 0.17 * sin(6.2832 * p.y);
-            return mix(base, vec3(0.073, 0.26, 0.57), stroke(wave, 0.20) * stroke(v.y, 0.44) * 0.80);
+            return mix(base, vec3(0.073, 0.26, 0.57), stroke(wave, 0.20) * stroke(v.y, 0.44) * 0.80 * fade);
         }
-        case 9u: { return mix(base, vec3(0.95, 0.57, 1.0), stroke(star, 0.09) * stroke(diamond, 0.48)); }
-        case 11u: { return mix(base * vec3(0.89, 0.11, 0.20), vec3(1.0, 0.27, 0.004), stroke(fine - 0.45, 0.055)); }
-        case 12u: { return mix(light * vec3(0.08, 0.69, 1.0), vec3(0.79, 1.0, 1.0), stroke(diamond - 0.40, 0.10) * 0.89); }
-        case 13u: { return mix(light * vec3(0.57, 0.54, 1.0), vec3(1.0), stroke(star, 0.11) * stroke(diamond, 0.52)); }
+        case 9u: { return mix(base, vec3(0.95, 0.57, 1.0), star(flow) * fade); }
+        case 11u: { return mix(base * vec3(0.89, 0.11, 0.20), vec3(1.0, 0.27, 0.004), stroke(fine - 0.45, 0.055) * fade); }
+        case 12u: { return mix(light * vec3(0.08, 0.69, 1.0), vec3(0.79, 1.0, 1.0), facet(flow) * 0.89 * fade); }
+        case 13u: { return mix(light * vec3(0.57, 0.54, 1.0), vec3(1.0), star(flow) * fade); }
         default: { return base; }
     }
 }
@@ -269,7 +306,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             a = max(a, fa);
         }
         if f < 0.025 {
-            col = tint_cloud(col, flavor_at(in.uv, gs), vec2(0.25), 0.25, 0.0);
+            col = tint_cloud(col, 1.0, flavor_at(in.uv, gs), vec2(0.25), vec2(0.25), 0.25, 0.0);
         }
         // Faint grid outline so exact 64×36 sim cells read clearly!
         let cell_f = fract(in.uv * vec2<f32>(gs));
@@ -477,7 +514,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     let id = flavor_at(uv_warped, gs);
     if alpha > 0.01 && (f <= 0.015 || id == 11u) {
-        col = tint_cloud(col, id, px * 0.040 - drift * 0.18 + warp * 0.24, fine, t);
+        // Marks ride the same flow offset as the swirl.
+        let flow = px * 0.040 - drift * 0.32 + warp * 0.50 + vec2(0.15, 0.34) * t;
+        col = tint_cloud(col, alpha, id, px * 0.040 - drift * 0.18 + warp * 0.24, flow, fine, t);
     }
     // Limit bounce light to the outskirts, keeping the soot valleys dark.
     let glow = min(halo_f * 0.82, 0.52) * (1.0 - smoothstep(0.04, 0.25, f));

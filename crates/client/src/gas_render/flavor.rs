@@ -42,6 +42,17 @@ fn around(i: usize, width: usize, len: usize, mut visit: impl FnMut(usize)) {
     }
 }
 
+/// The position hash of `gas.wesl`.
+pub(crate) fn hash2(ix: i32, iy: i32) -> f32 {
+    let mut h = (ix as u32)
+        .wrapping_mul(747_796_405)
+        .wrapping_add((iy as u32).wrapping_mul(2_891_336_453))
+        .wrapping_add(1_442_695_041);
+    h = ((h >> ((h >> 28) + 4)) ^ h).wrapping_mul(277_803_737);
+    h ^= h >> 22;
+    (h & 0xffff) as f32 / 65536.0
+}
+
 impl Flavor {
     pub(crate) fn named(name: &str) -> Self {
         match name {
@@ -191,9 +202,59 @@ impl Flavor {
         }
     }
 
+    /// One mark carried by the cloud: the offset from its center, then its
+    /// radius. The position hash scatters them, sizes them from half to full and
+    /// leaves about a third of the places empty. Every property belongs to its
+    /// place, so a mark never pulses or pops.
+    fn mark(flow: Vec2) -> Option<(Vec2, f32)> {
+        let row = flow.y.floor();
+        let at = Vec2::new(flow.x + row * 0.38, flow.y);
+        let seed = hash2(at.x.floor() as i32, row as i32);
+        let radius = 0.18 + 0.18 * (seed * 7.).fract();
+        let spread = Vec2::new((seed * 41.).fract(), (seed * 237.).fract()) * 2. - Vec2::ONE;
+        let p = at - at.floor() - Vec2::splat(0.5) - spread * (0.43 - radius);
+        (seed >= 0.33).then_some((p.abs(), radius))
+    }
+
+    fn bubble(flow: Vec2, distance: impl Fn(Vec2) -> f32) -> f32 {
+        Self::mark(flow).map_or(0., |(p, radius)| {
+            (1. - (distance(p) - radius).abs() / 0.075).clamp(0., 1.)
+        })
+    }
+
+    fn star(flow: Vec2) -> f32 {
+        Self::mark(flow).map_or(0., |(p, radius)| {
+            (1. - p.min_element() / 0.10).clamp(0., 1.)
+                * (1.5 - (p.x + p.y) / (radius * 0.95)).clamp(0., 1.)
+        })
+    }
+
+    /// Short jagged arcs, two places long.
+    fn bolt(flow: Vec2) -> f32 {
+        let row = flow.y.floor();
+        let along = flow.x * 0.5 + row * 0.38;
+        let seed = hash2(along.floor() as i32, row as i32);
+        if seed < 0.33 {
+            return 0.;
+        }
+        let x = along * 2.;
+        let zig = ((x - x.floor() - 0.5).abs() - 0.25) * 0.9;
+        let zig = if (seed * 7.).fract() > 0.5 { zig } else { -zig };
+        let y = flow.y - row - 0.5 - 0.2 * ((seed * 41.).fract() * 2. - 1.);
+        (1. - (y - zig).abs() / 0.10).clamp(0., 1.)
+    }
+
     /// The billow shading supplies the underlying volume. Marks use the
     /// same flow coordinates as the plume, so they follow its moving folds.
-    pub(crate) fn shade(self, base: [f32; 3], uv: Vec2, fine: f32, time: f32) -> [f32; 3] {
+    pub(crate) fn shade(
+        self,
+        base: [f32; 3],
+        alpha: f32,
+        uv: Vec2,
+        flow: Vec2,
+        fine: f32,
+        time: f32,
+    ) -> [f32; 3] {
         if self == Self::Plain {
             return base;
         }
@@ -201,23 +262,25 @@ impl Flavor {
         let tile = uv + Vec2::new(time * 0.14, time * 0.16);
         let v = (tile - tile.floor() - Vec2::splat(0.5)).abs();
         let diamond = v.x + v.y;
-        let cross = v.x.min(v.y);
+        // Marks go when the cloud behind them goes.
+        let body = ((alpha - 0.15) / 0.55).clamp(0., 1.);
+        let fade = body * body * (3. - 2. * body);
         let rim = |dist: f32, width: f32| (1. - dist.abs() / width).clamp(0., 1.);
         let tone = |rgb: [f32; 3]| rgb.map(|c| c * light);
         let (color, mark, amount) = match self {
             Self::Plain => return base,
             Self::Acid => (base, [0.93, 1., 0.24], rim(fine - 0.78, 0.055) * 0.58),
             Self::Slime => {
-                let ring = rim(v.length() - 0.30, 0.09);
+                let ring = Self::bubble(flow, |p| p.length());
                 (tone([0.14, 0.68, 0.42]), [0.86, 0.55, 1.], ring * 0.90)
             }
             Self::Hex => (
                 tone([1.10, 0.12, 0.73]),
                 [1., 0.76, 1.],
-                rim(diamond - 0.32, 0.09),
+                Self::bubble(flow, |p| p.x + p.y),
             ),
             Self::Electricity => {
-                let bolt = rim(v.y - 0.45 * v.x, 0.105);
+                let bolt = Self::bolt(flow);
                 (tone([0.18, 0.50, 1.10]), [0.92, 1., 1.], bolt)
             }
             Self::Oil => (
@@ -248,7 +311,7 @@ impl Flavor {
             Self::Flux => (
                 base,
                 [0.98, 0.78, 1.],
-                rim(cross, 0.09) * rim(diamond, 0.48),
+                Self::star(flow),
             ),
             Self::Fire => return base,
             Self::Lava => (
@@ -259,14 +322,14 @@ impl Flavor {
             Self::Ice => (
                 tone([0.31, 0.85, 1.]),
                 [0.90, 1., 1.],
-                rim(diamond - 0.40, 0.10) * 0.89,
+                Self::bubble(flow, |p| p.x + p.y) * 0.89,
             ),
             Self::Snow => (
                 tone([0.78, 0.76, 1.]),
                 [1., 1., 1.],
-                rim(cross, 0.11) * rim(diamond, 0.52),
+                Self::star(flow),
             ),
         };
-        std::array::from_fn(|i| color[i] + (mark[i] - color[i]) * amount)
+        std::array::from_fn(|i| color[i] + (mark[i] - color[i]) * amount * fade)
     }
 }

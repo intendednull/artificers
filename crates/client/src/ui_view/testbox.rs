@@ -1054,15 +1054,7 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
             a[2] + (b[2] - a[2]) * t,
         ]
     };
-    let hash2 = |ix: i32, iy: i32| -> f32 {
-        let mut h = (ix as u32)
-            .wrapping_mul(747_796_405)
-            .wrapping_add((iy as u32).wrapping_mul(2_891_336_453))
-            .wrapping_add(1_442_695_041);
-        h = ((h >> ((h >> 28) + 4)) ^ h).wrapping_mul(277_803_737);
-        h ^= h >> 22;
-        (h & 0xffff) as f32 / 65536.0
-    };
+    use crate::gas_render::flavor::hash2;
     let vnoise = |px_: f32, py_: f32| -> f32 {
         let ix = px_.floor() as i32;
         let iy = py_.floor() as i32;
@@ -1273,8 +1265,9 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
             let sample = usize::from(warped.fx >= 0.5) + 2 * usize::from(warped.fy >= 0.5);
             let flavor = flavors[warped.indices[sample]];
             let pattern = pos * 0.084 - drift * 0.18 + warp * 0.24;
+            let flow = pos * 0.084 - drift * 0.32 + warp * 0.50 + Vec2::new(0.15, 0.34) * t;
             if flame <= 0.015 || flavor == crate::gas_render::flavor::Flavor::Lava {
-                col = flavor.shade(col, pattern, fine, t);
+                col = flavor.shade(col, alpha, pattern, flow, fine, t);
             }
             let o = idx * 4;
             let inv = 1.0 - alpha;
