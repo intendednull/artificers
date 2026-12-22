@@ -150,7 +150,8 @@ fn gas_element(name: &str) -> ElementColors {
     use sim::GasSpecies::{Brine, Ether, Miasma, Steam};
     let species = match name {
         "Acid" => Some(Brine),
-        "Slime" => return c_slime(),
+        // Deeper and bluer than the slime itself, so its fog is never taken for Acid.
+        "Slime" => return ElementColors::from_hex("#2FB874", "#1E7A50", "#D49BFF"),
         "HexOoze" => return c_hexooze(),
         "Electricity" => return c_electric(),
         "Ice" => return c_ice(),

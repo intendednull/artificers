@@ -125,7 +125,7 @@ fn tint_cloud(base: vec3<f32>, id: u32, uv: vec2<f32>, fine: f32, time: f32) -> 
     let star = min(v.x, v.y);
     switch id {
         case 1u: { return mix(base, vec3(0.84, 1.0, 0.05), stroke(fine - 0.78, 0.055) * 0.58); }
-        case 2u: { return mix(light * vec3(0.15, 0.57, 0.055), vec3(0.71, 0.26, 1.0), stroke(length(v) - 0.30, 0.09) * 0.90); }
+        case 2u: { return mix(light * vec3(0.018, 0.42, 0.147), vec3(0.71, 0.26, 1.0), stroke(length(v) - 0.30, 0.09) * 0.90); }
         case 3u: { return mix(light * vec3(1.2, 0.015, 0.50), vec3(1.0, 0.54, 1.0), stroke(diamond - 0.32, 0.09)); }
         case 4u: { return mix(light * vec3(0.027, 0.21, 1.2), vec3(0.83, 1.0, 1.0), stroke(v.y - 0.45 * v.x, 0.105)); }
         case 5u: { return mix(light * vec3(0.23, 0.084, 0.71), vec3(0.11, 0.60, 0.64), stroke(fine - 0.5, 0.07) * 0.72); }
@@ -148,7 +148,7 @@ fn tint_cloud(base: vec3<f32>, id: u32, uv: vec2<f32>, fine: f32, time: f32) -> 
 // Light a cloud throws on the stone beside it, in the cloud's own color.
 fn rim_light(id: u32, channel: vec3<f32>) -> vec3<f32> {
     switch id {
-        case 2u: { return vec3(0.33, 0.80, 0.16); }
+        case 2u: { return vec3(0.05, 0.72, 0.33); }
         case 3u: { return vec3(1.0, 0.07, 0.45); }
         case 4u: { return vec3(0.10, 0.45, 1.0); }
         case 5u: { return vec3(0.33, 0.14, 0.85); }

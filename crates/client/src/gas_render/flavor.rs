@@ -209,7 +209,7 @@ impl Flavor {
             Self::Acid => (base, [0.93, 1., 0.24], rim(fine - 0.78, 0.055) * 0.58),
             Self::Slime => {
                 let ring = rim(v.length() - 0.30, 0.09);
-                (tone([0.42, 0.78, 0.26]), [0.86, 0.55, 1.], ring * 0.90)
+                (tone([0.14, 0.68, 0.42]), [0.86, 0.55, 1.], ring * 0.90)
             }
             Self::Hex => (
                 tone([1.10, 0.12, 0.73]),

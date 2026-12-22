@@ -1535,7 +1535,7 @@ mod tests {
                             "frost" => g > r + 55 && b > g + 12,
                             "acid-mist" => g > r + 45 && g > b + 65,
                             "shock" => b > g + 50 && b > r + 50,
-                            "slime" => g > r + 40 && r > b + 12,
+                            "slime" => g > r + 40 && b > r + 12,
                             "hex" => r > b + 20 && b > g + 35,
                             "powder" => r > b + 16 && g < 115,
                             "sulfur" => g > b + 80 && r > g,
