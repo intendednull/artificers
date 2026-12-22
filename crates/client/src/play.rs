@@ -2957,7 +2957,7 @@ impl Net {
             .active_artificer
             .and_then(|id| sim.artificers().into_iter().find(|w| w.id == id))
             .is_some_and(|w| w.alive && w.hp > 0);
-        json!({
+        let mut state = json!({
             "running": true,
             "sandbox": self.sandbox.is_some(),
             "no_cooldowns": self.sandbox.as_ref().map(|s| s.no_cooldowns),
@@ -3002,13 +3002,16 @@ impl Net {
             "live_hashes": self.session.lockstep().map_or(0, |l| l.live_hash_trail().len()),
             "full_tide": sim.full_lava_tide(),
             "lives": sim.artificers().iter().map(|w| sim.live_life(w.id).map_or(0, |l| l.lives)).collect::<Vec<_>>(),
-            "map": [sim.size().0, sim.size().1],
-            "view": crate::respawn_pick::pick_view().map(|(c, ppc, v)| json!({
-                "center": [c.x, c.y], "ppc": ppc, "size": [v.x, v.y],
-            })),
             "respawn": self.bridge_respawn(),
             "predict": self.bridge_predict(),
-        })
+        });
+        // Beside the macro, which is at its size limit.
+        state["map"] = json!([sim.size().0, sim.size().1]);
+        state["view"] = crate::respawn_pick::pick_view().map_or(
+            Value::Null,
+            |(c, ppc, v)| json!({"center": [c.x, c.y], "ppc": ppc, "size": [v.x, v.y]}),
+        );
+        state
     }
 }
 
