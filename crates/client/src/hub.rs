@@ -24,6 +24,10 @@ pub const HEIGHT: f32 = art::H as f32;
 #[cfg(test)]
 const DUMMY: (u16, u16) = (458, 235);
 const SPAWN: u16 = 232;
+/// The doorway to Practice, in cells: where walking right leaves the Lab, and where walking
+/// back out of Practice puts you.
+pub(crate) const DOOR: i32 = 490;
+pub(crate) const INSIDE_DOOR: (u16, u16) = (474, 235);
 const REACH: i32 = 32;
 const STAGE: f32 = 236.;
 
@@ -159,6 +163,47 @@ impl Status {
     }
 }
 
+/// The solo room with its first seat moved to the doorway.
+fn by_the_door(level: &content::LevelData) -> content::LevelData {
+    let mut level = level.clone();
+    if let Some(first) = level.meta.spawns.first_mut() {
+        *first = [INSIDE_DOOR.0, INSIDE_DOOR.1];
+    }
+    level
+}
+
+/// Keeps a player who just came out of Practice from walking straight back in. The doorway
+/// opens again once Right has been up for a few frames. A few, because joining a room or
+/// starting the solo one blanks the held keys for a frame.
+#[derive(Default)]
+struct Door {
+    shut: bool,
+    released: u8,
+}
+
+impl Door {
+    const RELEASED_FRAMES: u8 = 4;
+
+    fn shut(&mut self) {
+        *self = Self {
+            shut: true,
+            released: 0,
+        };
+    }
+
+    /// Does this frame's input walk through? `feet` is `None` until the player has a body.
+    fn passes(&mut self, feet: Option<i32>, right: bool) -> bool {
+        let Some(x) = feet else {
+            return false;
+        };
+        if self.shut {
+            self.released = if right { 0 } else { self.released + 1 };
+            self.shut = self.released < Self::RELEASED_FRAMES;
+        }
+        !self.shut && right && x >= DOOR
+    }
+}
+
 #[derive(Resource)]
 pub struct Lab {
     pub state: Status,
@@ -173,6 +218,9 @@ pub struct Lab {
     skin_doc: Option<ui::docs::SkinDoc>,
     pub practice: bool,
     arrived: bool,
+    /// Set on walking out of Practice, until the Lab has placed the player by the door.
+    through_door: bool,
+    door: Door,
     frozen: bool,
     ui_only: bool,
     pub visible: bool,
@@ -225,7 +273,12 @@ impl Lab {
                 || self.skin_doc.as_ref() != Some(skin)
             {
                 self.last_request = reset;
-                match sandbox(data, &self.level, book.clone()) {
+                let level = if std::mem::take(&mut self.through_door) {
+                    std::borrow::Cow::Owned(by_the_door(&self.level))
+                } else {
+                    std::borrow::Cow::Borrowed(&self.level)
+                };
+                match sandbox(data, &level, book.clone()) {
                     Ok(next) => {
                         *source = next;
                         self.skin = skin.match_skin();
@@ -275,6 +328,8 @@ impl Lab {
 #[derive(Component)]
 enum Part {
     Sluice,
+    /// Practice, seen through the Lab's east doorway. The offset is in pixels of its picture.
+    Beyond(Vec2),
     Sky,
     Frame,
     Station(Vec<Handle<Image>>),
@@ -302,6 +357,8 @@ impl Plugin for LabPlugin {
             last_request: 0,
             practice: false,
             arrived: false,
+            through_door: false,
+            door: Door::default(),
             frozen: false,
             visible: false,
             ui_only: cfg.lab_ui_only,
@@ -342,7 +399,20 @@ fn decorate(
     mut images: ResMut<Assets<Image>>,
     mut lab: ResMut<Lab>,
 ) {
-    let mut scenery = Sprite::from_image(sluice::plate(&assets, &mut images));
+    let plate = sluice::plate(&assets, &mut images);
+    let (mid, size) = sluice::doorway();
+    for (i, (offset, alpha)) in sluice::BLEND.into_iter().enumerate() {
+        let mut view = Sprite::from_image(plate.clone());
+        view.custom_size = Some(size);
+        view.color = Color::WHITE.with_alpha(alpha);
+        commands.spawn((
+            view,
+            Transform::from_translation(mid.extend(-4.5 + i as f32 * 0.01)),
+            Visibility::Hidden,
+            Part::Beyond(offset),
+        ));
+    }
+    let mut scenery = Sprite::from_image(plate);
     scenery.custom_size = Some(Vec2::new(WIDTH, HEIGHT));
     commands.spawn((
         scenery,
@@ -429,10 +499,11 @@ fn present(
         }
     }
     for (part, mut visibility, mut sprite, mut tf) in &mut parts {
-        let show = if matches!(part, Part::Sluice) {
-            drawn
-        } else {
-            on
+        let show = match part {
+            Part::Sluice => drawn,
+            // Until the picture has loaded, the doorway shows the sky.
+            Part::Beyond(_) => on && images.contains(&sprite.image),
+            _ => on,
         };
         if !show {
             if *visibility != Visibility::Hidden {
@@ -470,8 +541,23 @@ fn present(
                         .round()
                         .clamp(-5., 5.)
                 });
-                if tf.translation.x != offset {
-                    tf.translation.x = offset;
+                // Clip what slides out past the walls. A phone has empty screen beside the Lab.
+                let left = (-offset).max(0.);
+                let rect = Rect::new(left, 0., left + WIDTH - offset.abs(), HEIGHT);
+                if sprite.rect != Some(rect) {
+                    sprite.rect = Some(rect);
+                    tf.translation.x = offset * 0.5;
+                }
+            }
+            Part::Beyond(offset) => {
+                let Some(image) = images.get(&sprite.image) else {
+                    continue;
+                };
+                let mut rect = sluice::beyond(lab.state.feet.map(|(x, _)| x), image.size_f32());
+                rect.min += *offset;
+                rect.max += *offset;
+                if sprite.rect != Some(rect) {
+                    sprite.rect = Some(rect);
                 }
             }
             Part::Frame | Part::Sluice => {}
@@ -499,10 +585,11 @@ fn present(
             .count();
         lab.state.casts = lab.state.casts.wrapping_add(casts as u64);
     }
-    let right = lab.active()
-        && !lab.frozen()
-        && lab.state.feet.is_some_and(|(x, _)| x >= 490)
-        && input.buttons & sim::buttons::RIGHT != 0;
+    let right = lab.active() && !lab.frozen() && {
+        let feet = lab.state.feet.map(|(x, _)| x);
+        lab.door
+            .passes(feet, input.buttons & sim::buttons::RIGHT != 0)
+    };
     let left = lab.practice
         && actors.local_seat.is_some()
         && actors.artificers.iter().any(|a| {
@@ -528,6 +615,12 @@ fn present(
             _ => return,
         };
         lab.arrived = true;
+        if left {
+            // A shared room is asked for this spot too (`spawn_at`).
+            lab.state.feet = Some((INSIDE_DOOR.0.into(), INSIDE_DOOR.1.into()));
+            lab.through_door = true;
+            lab.door.shut();
+        }
         c.act(action);
     });
 }
@@ -617,6 +710,56 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, sim::SimEvent::Cast { .. }))
         );
+    }
+
+    /// Out of Practice you stand inside the door you went in by, with room to walk off. A held
+    /// Right only takes you back in after you let go of it.
+    #[test]
+    fn walking_out_of_practice_lands_inside_the_door_and_stays_there() {
+        let data = GameData::load().unwrap();
+        let room = map(&data);
+        let book = data.tables.default_spellbook.clone();
+        let start = |level: &content::LevelData| {
+            let WorldSource::Sim { sim, .. } = sandbox(&data, level, book.clone()).unwrap() else {
+                unreachable!()
+            };
+            sim
+        };
+        let feet = |s: &Sim| (s.artificers()[0].pos.x, s.artificers()[0].pos.y + 6);
+        assert_eq!(feet(&start(&room)).0, i32::from(SPAWN), "the usual start");
+
+        let mut sim = start(&by_the_door(&room));
+        assert_eq!(feet(&sim), (474, 235));
+        assert!(feet(&sim).0 < DOOR);
+        let mut door = Door::default();
+        door.shut();
+        let mut events = Vec::new();
+        let mut walk = |sim: &mut Sim, door: &mut Door, buttons: u8, frames: u32| {
+            let mut through = false;
+            for _ in 0..frames {
+                sim.tick(
+                    TickInput {
+                        buttons,
+                        ..default()
+                    },
+                    &mut events,
+                );
+                through |= door.passes(Some(feet(sim).0), buttons & sim::buttons::RIGHT != 0);
+            }
+            through
+        };
+        // Joining a room blanks the held keys for a frame or two.
+        assert!(!walk(&mut sim, &mut door, 0, 2));
+        assert!(!walk(&mut sim, &mut door, sim::buttons::RIGHT, 120));
+        assert!(
+            feet(&sim).0 >= DOOR,
+            "still held, and standing in the doorway"
+        );
+        assert!(!walk(&mut sim, &mut door, sim::buttons::LEFT, 30));
+        assert!(feet(&sim).0 < DOOR);
+        assert!(walk(&mut sim, &mut door, sim::buttons::RIGHT, 120));
+        // Nobody walks through before they have a body in the room.
+        assert!(!Door::default().passes(None, true));
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use super::*;
 const SHADOW: Rgb = 0x382631;
 
-// A deep, vaulted opening, lit from the other side. The wall carries the
+// A deep, vaulted opening onto the waterworks, lit from the other side. The wall carries the
 // same ivy, bronze courses and oblique evening light as the big windows.
 pub(super) fn back(c: &mut Canvas) {
     for y in 151..236 {
@@ -11,7 +11,12 @@ pub(super) fn back(c: &mut Canvas) {
             let h = (194i32 - y).max(0);
             let d = (((x - 479i32) * (x - 479) + h * h) as u32).isqrt();
             let tone = match d {
-                0..=29 => mix(0x674c72, 0xe29780, (y - 164).clamp(0, 38), 38),
+                // Open: `Part::Beyond` shows Practice itself through here.
+                0..=29 => {
+                    let i = ((y * c.w + x) * 4) as usize;
+                    c.rgba[i..i + 4].fill(0);
+                    continue;
+                }
                 30..=31 => 0x251e34,
                 32 => BRASS,
                 33..=34 => 0x392c38,
@@ -28,21 +33,50 @@ pub(super) fn back(c: &mut Canvas) {
             c.dot(x, y, tone);
         }
     }
-    for x in 450..509 {
-        let ridge = 212 + ((x - 451) / 6 * 17 % 8);
-        c.rect(x, ridge, 1, 236 - ridge, 0x52435c);
-        c.rect(x, 224 + fleck(x / 5, 1, 4), 1, 12, 0x262b42);
+    // The far side of the wall is thick: its lit inner edge stands between you and the view.
+    for y in 165..236 {
+        for x in 450..509 {
+            let h = (194i32 - y).max(0);
+            let d = (((x - 479i32) * (x - 479) + h * h) as u32).isqrt() as i32;
+            let depth = 29 - d;
+            if depth < 0 {
+                continue;
+            }
+            match depth {
+                0 => c.dot(x, y, INK),
+                1..=3 => {
+                    let lit = if x < 479 { 0x6b4438 } else { 0x3d2d38 };
+                    c.dot(
+                        x,
+                        y,
+                        if y % 12 == 3 {
+                            INK
+                        } else {
+                            mix(lit, INK, depth - 1, 5)
+                        },
+                    );
+                }
+                4..=8 => c.tint(x, y, INK, 150 - 28 * (depth - 4)),
+                _ => {}
+            }
+        }
     }
-    for x in [457, 498] {
-        c.rect(x, 207, 5, 23, 0x42384e);
-        c.rect(x - 2, 205, 9, 3, 0x4a3c53);
-        c.rect(x - 2, 205, 9, 1, 0xbd7769);
-    }
-    // The far railing and a thin glint from the cistern.
-    c.rect(450, 229, 59, 7, INK);
-    c.rect(450, 230, 59, 2, 0x216773);
-    for x in (451..509).step_by(5) {
-        c.rect(x, 230, 3, 1, 0x63c7ae);
+    // Worn flagstones lead through, catching the lamp on the other side.
+    for y in 231..236 {
+        let inset = (235 - y) * 2;
+        for x in 453 + inset..506i32 - inset {
+            let seam = (x - 479) * 5 / (y - 226) % 9 == 0;
+            let warm = 14 - (x - 474i32).abs().min(28) / 2;
+            c.dot(
+                x,
+                y,
+                if seam || y == 231 {
+                    0x2c2430
+                } else {
+                    mix(0x46404f, 0xe9a05c, warm, 20)
+                },
+            );
+        }
     }
     for x in [436, 504] {
         c.rect(x, 190, 12, 46, INK);
@@ -86,6 +120,18 @@ pub(super) fn front(c: &mut Canvas) {
         c.rect(x, 236, 14, 6, STEEL);
         c.rect(x, 236, 14, 1, 0xd99e74);
         c.rect(x + 2, 239, 11, 2, IRON);
+    }
+    // Lamplight falls through the doorway onto the Lab's paving.
+    for y in 236..243 {
+        let reach = 34 - (y - 236) * 3;
+        for x in 474 - reach..=474 + reach {
+            c.tint(
+                x,
+                y,
+                0xffb060,
+                (reach - (x - 474i32).abs()) * 5 * (243 - y) / 7,
+            );
+        }
     }
     c.rect(399, 248, 113, 5, INK);
     c.rect(399, 249, 113, 2, 0x1b5d66);
