@@ -40,17 +40,26 @@ for id in "${ids[@]}"; do
   [[ ! -f $build/packet.md ]] || cp "$build/packet.md" "$dir/"
   cat > "$dir/check.sh" <<C
 #!/usr/bin/env bash
-# Compile, price and measure submission.json. Plays no match.
+# Compile, price and measure books. Plays no match.
+#   ./check.sh                    checks submission.json
+#   ./check.sh a.json b.json ...  checks each file, one report entry per file in that order
+# Each run has its own scratch file, so several can run at once.
 set -euo pipefail
 cd "$dir"
-"$node" -e 'fs.writeFileSync(".check.json","["+fs.readFileSync(process.argv[1]??"submission.json","utf8")+"]")' "\$@"
-LEAGUE_RUNNER="$tools/league" "$node" "$tools/league-pilots.mjs" check .check.json
+scratch=\$(mktemp)
+trap 'rm -f "\$scratch"' EXIT
+"$node" -e 'const [out,...files]=process.argv.slice(1);
+const books=(files.length?files:["submission.json"]).map(f=>{
+  try{return JSON.parse(fs.readFileSync(f,"utf8"))}catch(e){console.error(f+": "+e.message);process.exit(1)}
+});
+fs.writeFileSync(out,JSON.stringify(books))' "\$scratch" "\$@"
+LEAGUE_RUNNER="$tools/league" "$node" "$tools/league-pilots.mjs" check "\$scratch"
 C
   chmod +x "$dir/check.sh"
   # Prove this folder works before anyone starts in it.
   sample=$dir/.sample.json
   echo '{"name":"Sample","spells":["ball explosive","","","","","",""],"pilot":"guided","near":90,"close":[1,2,3,4,5,6,7],"far":[1,2,3,4,5,6,7],"lift":10,"power":90}' > "$sample"
   "$dir/check.sh" "$sample" > /dev/null || { echo "The checker fails in $dir" >&2; exit 1; }
-  rm "$sample" "$dir/.check.json"
+  rm "$sample"
 done
 echo "Handed round $round to ${#ids[@]} entrants in $season/pilots"

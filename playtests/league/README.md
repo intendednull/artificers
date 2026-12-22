@@ -55,7 +55,7 @@ The same ten entrants with the round 1 records and the [round 2 packet](sonnet-s
 guided. 90 duels on all 15 maps, in [`sonnet-s1/`](sonnet-s1/) as `round-2*`.
 
 **Don't read this table as spell strength either.** The side that acted first won 89 of the 90 duels. 84 ended on turn 1,
-and in 85 the loser never cast a spell. Every pairing plays both seat orders, so nearly every book finished level.
+and in 84 the loser never cast a spell. Every pairing plays both seat orders, so nearly every book finished level.
 
 | Book | Entrant | Points | Won | Lost | Drawn |
 | :--- | :--- | ---: | ---: | ---: | ---: |
@@ -177,8 +177,9 @@ scripts/league-handout.sh give "$S" 2
 ```
 
 `give` makes one folder per entrant under `$S/pilots/`, with the brief, the packet, the data and a `check.sh` that needs
-nothing from the repository. It compiles a sample book through each one before it reports success. Start each entrant in
-its own folder. When they are done, freeze the entries and play:
+nothing from the repository. It compiles a sample book through each one before it reports success.
+`./check.sh a.json b.json` checks several candidates in one report, and separate runs can go at the same time. Start each
+entrant in its own folder. When they are done, freeze the entries and play:
 
 ```sh
 scripts/league-handout.sh take "$S" 2    # submissions in, names anyone who is missing one
