@@ -1211,6 +1211,15 @@ thread_local! {
         const { RefCell::new(None) };
 }
 
+/// Whether an emulated network drives the clock: no time passes on it within a frame, so that a
+/// busy machine cannot change a measurement.
+fn emulated_clock() -> bool {
+    #[cfg(test)]
+    return EMULATED_CLOCK.with_borrow(Option::is_some);
+    #[cfg(not(test))]
+    false
+}
+
 /// Milliseconds on the wall clock (remote sessions: pings, liveness and reconnect backoff run
 /// in real time even when a walker drives the UI clock by hand).
 pub(crate) fn wall_ms() -> u64 {
@@ -9711,7 +9720,7 @@ mod tests {
         views: [OwnView; VIEWS.len()],
         /// Presses the drawn body answered after its first frame, by cause: (all, among the
         /// first three of a match).
-        slow: std::collections::BTreeMap<&'static str, (u32, u32)>,
+        slow: std::collections::BTreeMap<String, (u32, u32)>,
         secs: u64,
     }
 
@@ -9815,7 +9824,7 @@ mod tests {
         let mut casts = VecDeque::new();
         // Presses so far, where the prediction was before the last one, and why the body stood
         // still on its first frame.
-        let (mut presses, mut predicted, mut still) = (0u32, None, None);
+        let (mut presses, mut predicted, mut still) = (0u32, None, None::<&str>);
         while t < end {
             t += 1;
             link.clock.set(t);
@@ -10026,7 +10035,7 @@ mod tests {
                 if d.is_some_and(|x| x != shown.x) {
                     r.drawn_ms.push(t - *at);
                     if let Some(why) = still {
-                        let slow = r.slow.entry(why).or_default();
+                        let slow = r.slow.entry(why.to_owned()).or_default();
                         slow.0 += 1;
                         slow.1 += u32::from(presses <= 3);
                     }
@@ -10167,6 +10176,93 @@ mod tests {
         r
     }
 
+    impl OwnResult {
+        fn save(&self) -> serde_json::Value {
+            let t = |c: predict::Corrections| [c.count, c.over_4px, c.max_px];
+            let views: Vec<_> = self
+                .views
+                .iter()
+                .map(|v| {
+                    serde_json::json!([
+                        v.clear, v.missed, v.ghosts, v.crossed, v.moved, v.pause, v.stopped
+                    ])
+                })
+                .collect();
+            serde_json::json!([
+                self.drawn_ms,
+                self.sim_ms,
+                [self.hits, self.flown, self.unmeasured],
+                self.damage,
+                self.lead,
+                [self.unpredicted, self.empty],
+                self.gaps,
+                views,
+                self.slow,
+                self.secs,
+                [t(self.tally.own_timing), t(self.tally.outside)]
+            ])
+        }
+
+        fn load(v: serde_json::Value) -> Option<Self> {
+            use serde_json::from_value as get;
+            let mut v = get::<Vec<serde_json::Value>>(v).ok()?.into_iter();
+            let mut next = || v.next();
+            let (drawn_ms, sim_ms) = (get(next()?).ok()?, get(next()?).ok()?);
+            let [hits, flown, unmeasured] = get(next()?).ok()?;
+            let (damage, lead) = (get(next()?).ok()?, get(next()?).ok()?);
+            let [unpredicted, empty] = get(next()?).ok()?;
+            let gaps = get(next()?).ok()?;
+            let views = get::<Vec<_>>(next()?)
+                .ok()?
+                .into_iter()
+                .map(|v| {
+                    let (clear, missed, ghosts, crossed, moved, pause, stopped) = get(v).ok()?;
+                    Some(OwnView {
+                        clear,
+                        missed,
+                        ghosts,
+                        crossed,
+                        moved,
+                        pause,
+                        stopped,
+                    })
+                })
+                .collect::<Option<Vec<_>>>()?
+                .try_into()
+                .ok()?;
+            let (slow, secs) = (get(next()?).ok()?, get(next()?).ok()?);
+            let [own_timing, outside] =
+                get::<[[u32; 3]; 2]>(next()?)
+                    .ok()?
+                    .map(|[count, over_4px, max_px]| predict::Corrections {
+                        count,
+                        over_4px,
+                        max_px,
+                    });
+            let tally = predict::Tally {
+                ahead: 0,
+                own_timing,
+                outside,
+            };
+            Some(Self {
+                drawn_ms,
+                sim_ms,
+                hits,
+                flown,
+                unmeasured,
+                damage,
+                lead,
+                unpredicted,
+                empty,
+                gaps,
+                views,
+                slow,
+                secs,
+                tally,
+            })
+        }
+    }
+
     fn own_report(label: &str, r: &OwnResult) {
         let per_10s = |n: u32| f64::from(n) * 10.0 / r.secs as f64;
         let (own, out) = (r.tally.own_timing, r.tally.outside);
@@ -10236,6 +10332,10 @@ mod tests {
     /// Tactical bots shooting: `OWN_SEEDS` (default 4) runs of `OWN_SECS` (default 60) a row.
     /// The sim's own body is what the player sees with prediction off, so each hit is judged
     /// both ways in the same run.
+    ///
+    /// The clock is emulated, so a busy machine only makes this slower. That is checked: the
+    /// first run of every row is made twice, and the limit is no difference in any number. With `OWN_OUT`, a directory, every
+    /// finished run is kept there and not made again.
     #[test]
     #[ignore = "measurement: run by hand with --run-ignored only --no-capture"]
     fn netem_own_matrix() {
@@ -10262,19 +10362,49 @@ mod tests {
         }
         let next = std::sync::atomic::AtomicUsize::new(0);
         let rows = std::sync::Mutex::new(std::collections::BTreeMap::new());
+        let dir = std::env::var_os("OWN_OUT").map(std::path::PathBuf::from);
+        let kept_or_made = |(bots, rtt, loss, seed)| {
+            let name = format!("{bots}-{rtt}-{loss}-{seed}-{secs}.json");
+            let file = dir.as_ref().map(|d| d.join(name));
+            let kept = file.as_ref().and_then(|f| std::fs::read(f).ok());
+            if let Some(r) = kept
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .and_then(OwnResult::load)
+            {
+                return r;
+            }
+            let began = Instant::now();
+            let r = own_run(rtt, loss, secs, seed, bots, true);
+            if bots > 0 {
+                let off = own_run(rtt, loss, secs, seed, bots, false);
+                assert_eq!(r.damage, off.damage, "the same hits either way");
+            }
+            if seed == 7 {
+                let again = own_run(rtt, loss, secs, seed, bots, true);
+                assert!(r.save() == again.save(), "{bots} {rtt} {loss}: not steady");
+            }
+            if let Some(f) = file {
+                // Whole or not at all: an interrupted write must not count as a run.
+                let part = f.with_extension("part");
+                std::fs::write(&part, r.save().to_string()).unwrap();
+                std::fs::rename(part, f).unwrap();
+            }
+            eprintln!(
+                "{bots} bots {rtt} ms {loss} ppm seed {seed}: {:?}",
+                began.elapsed()
+            );
+            r
+        };
         std::thread::scope(|s| {
             for _ in 0..jobs {
                 s.spawn(|| {
                     loop {
                         let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(&(bots, rtt, loss, seed)) = runs.get(n) else {
+                        let Some(&run) = runs.get(n) else {
                             break;
                         };
-                        let r = own_run(rtt, loss, secs, seed, bots, true);
-                        if bots > 0 {
-                            let off = own_run(rtt, loss, secs, seed, bots, false);
-                            assert_eq!(r.damage, off.damage, "the same hits either way");
-                        }
+                        let (bots, rtt, loss, _) = run;
+                        let r = kept_or_made(run);
                         let mut rows = rows.lock().unwrap();
                         let row: &mut OwnResult = rows.entry((bots, rtt, loss)).or_default();
                         row.drawn_ms.extend(r.drawn_ms);

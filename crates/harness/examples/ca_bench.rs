@@ -73,6 +73,9 @@ fn setup(
     if live() {
         // Two-seat Live Trial: the budgeted automaton path (as `enhancement_flood --live`).
         init.config.mode = MatchMode::Live;
+        if PREDICT.load(std::sync::atomic::Ordering::Relaxed) {
+            init.config.hp = 5_000; // the flood wears a 120 HP walker down in 86 ticks
+        }
     } else {
         init.config.mode = MatchMode::Sandbox;
         init.seats.truncate(1);

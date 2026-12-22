@@ -78,6 +78,10 @@ fn it_lands_where_the_real_tick_lands_on_every_built_in_map() {
         let mut out = Vec::new();
         for window in 0..90 {
             let plan: Vec<u8> = (0..AHEAD).map(|i| script(window * AHEAD + i)).collect();
+            if !me(&sim).alive {
+                // The rest of the script from the start again, at another point of it.
+                (_, _, sim) = start(&spec).expect("match starts");
+            }
             let from = me(&sim);
             let predicted = sim.predict_walk(from.id, &plan);
             let ground = around(&sim, from.pos);

@@ -548,7 +548,10 @@ impl Net {
             // Present only the freshest ticks of a backlog; never burst-play it all.
             let behind = catchup && budget - ran >= 8;
             self.record(turn_before, ev, behind);
-            if catchup && start.elapsed().as_millis() >= u128::from(catchup_slice_ms(dt_ms)) {
+            if catchup
+                && !super::emulated_clock()
+                && start.elapsed().as_millis() >= u128::from(catchup_slice_ms(dt_ms))
+            {
                 break;
             }
         }
