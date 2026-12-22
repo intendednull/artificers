@@ -312,16 +312,16 @@ fn sync_gas_overlay(
 
 impl GasFeed {
     fn pack(&mut self, snap: &sim::GasSnapshot, tables: &sim::Tables) {
-        let palette = flavor::Flavor::field(tables, snap);
+        let looks = flavor::Flavor::layers(tables, snap);
         let n = usize::from(snap.w) * usize::from(snap.h);
         self.dens_bytes.resize(n * 4, 0);
         self.vel_bytes.resize(n * 4, 128);
         self.neutral_bytes.resize(n * 2, 0);
         let inv_d = 255.0 / f32::from(GAS_DENS_MAX);
         // Velocity stored in FX_ONE=256 units, clamp range ±4.0 cells/tick -> 0..=255.
-        for (i, &flavor) in palette.iter().enumerate() {
+        for (i, layers) in looks.iter().enumerate() {
             let o = i * 4;
-            self.neutral_bytes[i * 2 + 1] = flavor as u8;
+            self.neutral_bytes[i * 2 + 1] = layers.iter().fold(0, |code, look| code | look.bits());
             self.neutral_bytes[i * 2] =
                 (f32::from(snap.neutral[i]) * inv_d).clamp(0.0, 255.0) as u8;
             self.dens_bytes[o] = (f32::from(snap.miasma[i]) * inv_d).clamp(0.0, 255.0) as u8;
@@ -476,7 +476,6 @@ mod tests {
                 assert_ne!(feed.dens_bytes[4 * i + 2], 0, "missing GPU steam density");
                 let tone = flavor::Flavor::field(t, &gas)[i];
                 assert_eq!(tone, flavor::Flavor::Water);
-                assert_eq!(feed.neutral_bytes[2 * i + 1], tone as u8);
                 let color = tone.shade([0.77, 0.64, 0.56], 1., Vec2::ZERO, Vec2::ZERO, 0.68, 0.);
                 return (amount, color);
             }
@@ -570,7 +569,7 @@ mod tests {
             assert_ne!(density, 0, "{name} not visible on GPU");
             let tone = flavor::Flavor::field(tables, &gas)[i];
             assert_eq!(tone, flavor::Flavor::named(name));
-            assert_eq!(feed.neutral_bytes[2 * i + 1], tone as u8);
+            assert_eq!(feed.neutral_bytes[2 * i + 1] & tone.bits(), tone.bits());
             let marks = [0.15, 0.45, 0.5, 0.68, 0.78].map(|u| {
                 tone.shade(
                     [0.6, 0.5, 0.3],
@@ -796,6 +795,47 @@ mod tests {
         assert_eq!(
             (tones[row + 12], tones[row + 13]),
             (Flavor::Ice, Flavor::Plain)
+        );
+    }
+
+    #[test]
+    fn every_gas_in_a_shared_cell_has_its_own_look() {
+        use flavor::Flavor;
+        let data = crate::scene::GameData::load().unwrap();
+        let row = 10 * usize::from(GAS_W);
+        // Electricity runs through Gunpowder, then through plain white smoke.
+        let mut gas = empty_gas();
+        gas.brine[row + 2..row + 16].fill(900);
+        gas.miasma[row + 5..row + 9].fill(2000);
+        gas.neutral[row + 9..row + 20].fill(2000);
+        gas.flavor[row + 2..row + 5].fill(data.mat("Electricity").0);
+        gas.flavor[row + 5..row + 9].fill(data.mat("Gunpowder").0);
+        let layers = Flavor::layers(&data.tables, &gas);
+        for (i, [white, heavy, oil, _]) in layers.iter().enumerate().take(row + 20).skip(row + 2) {
+            let step = i - row;
+            assert!(*white == Flavor::Plain, "smoke is tinted at {step}");
+            if step < 16 {
+                assert!(*heavy == Flavor::Electricity, "{step}");
+            }
+            if (5..9).contains(&step) {
+                assert!(*oil == Flavor::Powder, "{step}");
+            }
+        }
+        // Two Elements of one channel cannot share a cell. Each keeps its side.
+        let mut gas = empty_gas();
+        gas.brine[row + 2..row + 12].fill(900);
+        gas.flavor[row + 2..row + 7].fill(data.mat("Slime").0);
+        gas.flavor[row + 7..row + 12].fill(data.mat("Electricity").0);
+        let layers = Flavor::layers(&data.tables, &gas);
+        assert!(
+            layers[row + 2..row + 7]
+                .iter()
+                .all(|l| l[1] == Flavor::Slime)
+        );
+        assert!(
+            layers[row + 7..row + 12]
+                .iter()
+                .all(|l| l[1] == Flavor::Electricity)
         );
     }
 

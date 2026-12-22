@@ -3,7 +3,7 @@
 // The 64×36 integer snapshot arrives in two RGBA8 textures and one RG8 texture.
 //   0 gas_dens: R = combustible gas, G = flame, B = steam, A = gust (0..1)
 //   1 gas_vel:  RG = velocity * 0.125 + 0.5, B = acid mist, A = aether
-//   6 gas_neutral: R = neutral density, G = elemental identity (unfiltered)
+//   6 gas_neutral: R = neutral density, G = the look of each gas (unfiltered)
 //   2 cells:    the real Rgba8Uint world cell texture (exact pixel-accurate terrain clip!)
 //   3 lut:      the real material LUT (row 4 .g bit 0 = F_SHADED for solid/powder)
 //   4 params:   GasParams uniform (time, mode: 0=enhanced / 1=raw, grid_w, grid_h)
@@ -106,9 +106,20 @@ fn neutral_density(uv: vec2<f32>) -> f32 {
 
 // These IDs follow gas_render/flavor.rs. Read them without interpolation:
 // two overlapping materials must never blend into a third by accident.
-fn flavor_at(uv: vec2<f32>, size: vec2<i32>) -> u32 {
+//
+// One byte names the look of each gas in the cell on its own: white, heavy, oil
+// and flame. Zero is the plain look of that gas. Steam and Flux have only one.
+fn looks_at(uv: vec2<f32>, size: vec2<i32>) -> vec4<u32> {
     let p = clamp(vec2<i32>(floor(uv * vec2<f32>(size))), vec2(0), size - vec2(1));
-    return u32(round(textureLoad(gas_neutral, p, 0).g * 255.0));
+    let code = u32(round(textureLoad(gas_neutral, p, 0).g * 255.0));
+    let white = (code >> 5u) & 3u;
+    let oil = (code >> 3u) & 3u;
+    return vec4(
+        select(0u, white + 11u, white > 0u),
+        code & 7u,
+        select(0u, oil + 4u, oil > 0u),
+        (code >> 7u) * 11u,
+    );
 }
 
 fn stroke(dist: f32, width: f32) -> f32 {
@@ -249,10 +260,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if rim_a < 0.02 {
             discard;
         }
-        let id = flavor_at(in.uv, gs);
+        let looks = looks_at(in.uv, gs);
         let rim_col = vec3(1.0, 0.44, 0.08) * glow_f
-            + rim_light(id, vec3(0.33, 0.14, 0.85)) * glow_m
-            + rim_light(id, vec3(0.16, 0.91, 0.04)) * glow_b
+            + rim_light(looks.z, vec3(0.33, 0.14, 0.85)) * glow_m
+            + rim_light(looks.y, vec3(0.16, 0.91, 0.04)) * glow_b
             + vec3(0.24, 0.85, 0.84) * glow_e;
         return vec4(rim_col, rim_a);
     }
@@ -269,6 +280,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let g = d.a;
         let br = vb.b;
         let et = vb.a;
+        let looks = looks_at(in.uv, gs);
         var col = vec3(0.0);
         var a = 0.0;
         if g > 0.03 {
@@ -277,37 +289,35 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         if white > 0.03 {
             let wa = clamp(white * 0.90, 0.0, 0.90);
-            col = mix(col, vec3(0.90, 0.94, 1.0), select(wa, 1.0, a < 0.05));
+            col = mix(col, tint_cloud(vec3(0.90, 0.94, 1.0), 1.0, looks.x, vec2(0.25), vec2(0.25), 0.25, 0.0), select(wa, 1.0, a < 0.05));
             a = max(a, wa);
         }
         if s > 0.03 {
             let sa = clamp(s * 0.55, 0.0, 0.58);
-            col = mix(col, vec3(0.55, 0.70, 0.82), select(sa, 1.0, a < 0.05));
+            col = mix(col, tint_cloud(vec3(0.55, 0.70, 0.82), 1.0, 8u, vec2(0.25), vec2(0.25), 0.25, 0.0), select(sa, 1.0, a < 0.05));
             a = max(a, sa);
         }
         if et > 0.03 {
             let ea = clamp(et * 0.80, 0.0, 0.82);
-            col = mix(col, vec3(0.06, 0.62, 0.64), select(ea, 1.0, a < 0.05));
+            col = mix(col, tint_cloud(vec3(0.06, 0.62, 0.64), 1.0, 9u, vec2(0.25), vec2(0.25), 0.25, 0.0), select(ea, 1.0, a < 0.05));
             a = max(a, ea);
         }
         if br > 0.03 {
             let ba = clamp(br * 0.84, 0.0, 0.86);
-            col = mix(col, vec3(0.17, 0.88, 0.02), select(ba, 1.0, a < 0.05));
+            col = mix(col, tint_cloud(vec3(0.17, 0.88, 0.02), 1.0, looks.y, vec2(0.25), vec2(0.25), 0.25, 0.0), select(ba, 1.0, a < 0.05));
             a = max(a, ba);
         }
         if m > 0.025 {
             let ma = clamp(m * 0.86, 0.0, 0.86);
-            col = mix(col, vec3(0.33, 0.12, 1.0), select(ma, 1.0, a < 0.05));
+            col = mix(col, tint_cloud(vec3(0.33, 0.12, 1.0), 1.0, looks.z, vec2(0.25), vec2(0.25), 0.25, 0.0), select(ma, 1.0, a < 0.05));
             a = max(a, ma);
         }
         if f > 0.025 {
-            let fc = select(vec3(0.95, 0.16, 0.015), vec3(1.0, 0.78, 0.12), f > 0.55);
+            var fc = select(vec3(0.95, 0.16, 0.015), vec3(1.0, 0.78, 0.12), f > 0.55);
+            fc = tint_cloud(fc, 1.0, looks.w, vec2(0.25), vec2(0.25), 0.25, 0.0);
             let fa = clamp(f * 1.05, 0.0, 0.96);
             col = mix(col, fc, select(fa, 1.0, a < 0.05));
             a = max(a, fa);
-        }
-        if f < 0.025 {
-            col = tint_cloud(col, 1.0, flavor_at(in.uv, gs), vec2(0.25), vec2(0.25), 0.25, 0.0);
         }
         // Faint grid outline so exact 64×36 sim cells read clearly!
         let cell_f = fract(in.uv * vec2<f32>(gs));
@@ -388,6 +398,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
 
+    // Looks belong to whole coarse cells. Shift the lookup by up to half a cell
+    // along the folds, so two clouds meet in a wavy seam and not in steps.
+    let seam = clamp((vec2(fine, puff.x) - vec2(0.5)) * 2.0, vec2(-0.5), vec2(0.5));
+    let looks = looks_at(uv_warped + seam * inv_gs, gs);
+    // Marks ride the same flow offset as the swirl.
+    let flow = px * 0.040 - drift * 0.32 + warp * 0.50 + vec2(0.15, 0.34) * t;
+    let mark_uv = px * 0.040 - drift * 0.18 + warp * 0.24;
+
     var col = vec3(0.0);
     var alpha = 0.0;
 
@@ -414,7 +432,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let pearl = vec3(0.68, 0.73, 0.80);
         let wc = select(mix(pearl, vec3(1.0), light * 2.0 - 1.0), mix(valley, pearl, light * 2.0), light < 0.5);
         let wa = smoothstep(0.018, 0.32, white * shape) * 0.95;
-        col = mix(col, wc, wa);
+        col = mix(col, tint_cloud(wc, wa, looks.x, mark_uv, flow, fine, t), wa);
         alpha = max(alpha, wa);
     }
 
@@ -433,7 +451,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         );
         sc = mix(sc, vec3(0.96, 0.46, 0.16), warm * 0.68);
         let sa = smoothstep(0.02, 0.42, s) * 0.88;
-        col = mix(col, sc, sa);
+        col = mix(col, tint_cloud(sc, sa, 8u, mark_uv, flow, fine, t), sa);
         alpha = max(alpha, sa);
     }
 
@@ -451,7 +469,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         );
         bc = mix(bc, vec3(0.75, 1.0, 0.38), clamp(g * 0.35 + max(speed - 0.9, 0.0) * 0.18, 0.0, 0.38));
         let ba = smoothstep(0.018, 0.34, br) * 0.94;
-        col = mix(col, bc, ba);
+        col = mix(col, tint_cloud(bc, ba, looks.y, mark_uv, flow, fine, t), ba);
         alpha = max(alpha, ba);
     }
 
@@ -468,7 +486,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             el < 0.52,
         );
         let ea = smoothstep(0.018, 0.32, et) * 0.92;
-        col = mix(col, ec, ea);
+        col = mix(col, tint_cloud(ec, ea, 9u, mark_uv, flow, fine, t), ea);
         alpha = max(alpha, ea);
     }
 
@@ -491,7 +509,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         mc = mix(mc, oil_rim, rim_edge * 0.24 * smoothstep(0.12, 0.55, m));
 
         let ma = smoothstep(0.015, 0.36, m) * 0.95;
-        col = mix(col, mc, ma);
+        col = mix(col, tint_cloud(mc, ma, looks.z, mark_uv, flow, fine, t), ma);
         alpha = max(alpha, ma);
     }
 
@@ -510,20 +528,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let spark = hash2(ipx.x, ipx.y + i32(t * 24.0));
         fc += vec3(1.0, 0.82, 0.36) * smoothstep(0.949, 0.999, spark) * heat;
         let fa = smoothstep(0.026, 0.22, f) * 0.99;
-        col = mix(col, fc, fa);
+        col = mix(col, tint_cloud(fc, fa, looks.w, mark_uv, flow, fine, t), fa);
         alpha = max(alpha, fa);
-    }
-    // Labels are whole coarse cells. Shift the lookup by up to half a cell along
-    // the folds, so two clouds meet in a wavy seam and not a flight of steps.
-    let seam = clamp((vec2(fine, puff.x) - vec2(0.5)) * 2.0, vec2(-0.5), vec2(0.5));
-    var id = flavor_at(uv_warped + seam * inv_gs, gs);
-    // Past the edge there is no label. Keep the cloud's own, or its border falls
-    // back to the color of the channel.
-    if id == 0u { id = flavor_at(uv_warped, gs); }
-    if alpha > 0.01 && (f <= 0.015 || id == 11u) {
-        // Marks ride the same flow offset as the swirl.
-        let flow = px * 0.040 - drift * 0.32 + warp * 0.50 + vec2(0.15, 0.34) * t;
-        col = tint_cloud(col, alpha, id, px * 0.040 - drift * 0.18 + warp * 0.24, flow, fine, t);
     }
     // Limit bounce light to the outskirts, keeping the soot valleys dark.
     let glow = min(halo_f * 0.82, 0.52) * (1.0 - smoothstep(0.04, 0.25, f));

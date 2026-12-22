@@ -435,6 +435,10 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   - Measure with `cargo run --release -p harness --example cast_census`. The last field of each line is the warning.
 - **Scatter the last two cloud patterns (next visual batch):** Brimstone's crossed lines and Gunpowder's embers still sit in
   regular rows. Give them the scatter the other marks have: `mark_at` in `gas.wesl` and its twin in `gas_render/flavor.rs`.
+- **Gas that is never the thickest anywhere keeps its plain channel color** (rare): it has no named cell to take its look from,
+  so heavy gas shows Acid green and oily gas shows violet. Counted on `121ec934` in the practice cavern, over 196 pairs of
+  clouds for 150 ticks each: 18,198 of 8.6 million visible gas cells (0.2%), on 1.2% of ticks, at most 211 cells at once.
+  Mostly near Fire, Lava and Electricity. A fix is a label per gas in the sim, or remembering the last look in the client.
 - **Live Trial follow-ups** (Live Trial builder, 2026-12-20; see [live-trial.md](handoff/live-trial.md)):
   - Done: pick-anywhere respawn (SIM 32, v0.32.0) and the shared cooldown curve (SIM 31).
   - **PROTO 8.** Clients send the spawn count from a validated level. The room, lobby and match builder check `MatchMode::fits_map`. When any client reports too few spawns, the room refuses Start. Changing maps clears acknowledgements.
