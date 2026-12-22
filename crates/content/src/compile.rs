@@ -272,6 +272,7 @@ fn tag_bit(t: Tag) -> MatTags {
         Tag::Bouncy => MatTags::BOUNCY,
         Tag::Anchor => MatTags::ANCHOR,
         Tag::Soft => MatTags::SOFT,
+        Tag::LongWait => MatTags::LONG_WAIT,
     }
 }
 
@@ -1003,12 +1004,14 @@ impl Ctx {
                     rise_px,
                     mat,
                     warning_rounds,
+                    hp_per_second,
                 } => self
                     .mat(F, "LavaTide", mat)
                     .map(|mat| CalamityProps::LavaTide {
                         rise_px: *rise_px,
                         mat,
                         warning_rounds: *warning_rounds,
+                        hp_per_second: *hp_per_second,
                     }),
             };
             let Some(props) = props else { continue };

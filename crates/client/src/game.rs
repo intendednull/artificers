@@ -716,7 +716,7 @@ fn refresh_actors(
 }
 
 /// Client-only artificers standing on the spawn pedestals (see the module docs).
-fn stand_ins(spawns: &[(u16, u16)]) -> Vec<ArtificerView> {
+pub(crate) fn stand_ins(spawns: &[(u16, u16)]) -> Vec<ArtificerView> {
     spawns
         .iter()
         .enumerate()
@@ -742,6 +742,7 @@ fn stand_ins(spawns: &[(u16, u16)]) -> Vec<ArtificerView> {
             stains: [0; sim::view::STATUS_KINDS],
             grounded: true,
             hovering: false,
+            jumping: false,
             alive: true,
             standing_on: None,
             cooldowns: [0; sim::SLOTS],

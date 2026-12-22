@@ -1,5 +1,6 @@
 // Sudden-death calamities (CD §1.4). Phase 1 ships Rising Lava Tide only.
 // (CD: "or Acid on Ice/Metal maps" needs a per-level choice; not modelled yet.)
 [
-  LavaTide(rise_px: 14, mat: Lava, warning_rounds: 1),
+  // The tide burns at its own rate, whatever pooled Lava does: it has to end the match.
+  LavaTide(rise_px: 14, mat: Lava, warning_rounds: 1, hp_per_second: 30),
 ]

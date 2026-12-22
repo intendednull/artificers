@@ -76,6 +76,42 @@ pub(crate) struct EarlyInput {
     pub power: Option<u8>,
 }
 
+/// How long "Not safe there" stays up. Picking again takes it away at once.
+const REFUSED_MS: u32 = 1_500;
+
+/// Respawn picks the room has not answered, and the one it last refused.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PickAnswers {
+    /// Cells of the picks on their way, oldest first. The room answers them in order.
+    sent: std::collections::VecDeque<(u16, u16)>,
+    refused: Option<(u16, u16)>,
+    left_ms: u32,
+}
+
+impl PickAnswers {
+    fn sent(&mut self, cell: (u16, u16)) {
+        if self.sent.len() >= 8 {
+            self.sent.pop_front();
+        }
+        self.sent.push_back(cell);
+        self.refused = None;
+    }
+
+    fn refuse(&mut self) {
+        if let Some(cell) = self.sent.pop_front() {
+            self.refused = Some(cell);
+            self.left_ms = REFUSED_MS;
+        }
+    }
+
+    fn frame(&mut self, dt_ms: u32, open: bool) {
+        self.left_ms = self.left_ms.saturating_sub(dt_ms);
+        if self.left_ms == 0 || !open {
+            self.refused = None;
+        }
+    }
+}
+
 /// Target jitter buffer in ticks (§2.1: adaptive 2–6).
 const TARGET_BUFFER: u32 = 3;
 /// Beyond this backlog the client catches up in time slices instead of pacing.
@@ -354,7 +390,7 @@ impl Net {
             self.live_stepped_at = Some(Instant::now());
         }
         // A room in this tab can hold still: its sequencer reads this clock.
-        if self.paused && !self.is_remote() {
+        if self.paused && self.pauses_here() {
             self.now = self.now.saturating_sub(u64::from(dt_ms));
             self.pump();
             return;
@@ -380,6 +416,8 @@ impl Net {
         }
         self.pump();
         self.watch_live(dt_ms);
+        let open = self.local_pick().is_some();
+        self.pick_answers.frame(dt_ms, open);
         self.place_own(dt_ms, !human.own_confirmed);
     }
 
@@ -423,6 +461,17 @@ impl Net {
         (own == id && self.is_live_match()).then_some(at)
     }
 
+    /// [`Net::own_pose`] and the predicted speed: a Ball takes the caster's speed with it.
+    pub(crate) fn own_launch(&self, id: sim::ArtificerId) -> Option<sim::Pose> {
+        let at = self.own_pose(id)?;
+        let (_, walk) = self.own_body.drawn?;
+        Some(sim::Pose {
+            at,
+            vx: walk.vx,
+            vy: walk.vy,
+        })
+    }
+
     /// Moves the local player's Artificer in `artificers`, the views about to be drawn, to
     /// where its own controls have already taken it.
     pub(crate) fn draw_own(&self, artificers: &mut [sim::ArtificerView]) {
@@ -436,6 +485,7 @@ impl Net {
             w.facing = walk.facing;
             w.grounded = walk.grounded;
             w.hovering = walk.hovering;
+            w.jumping = walk.jumping;
             w.hover = walk.hover;
         }
     }
@@ -488,6 +538,9 @@ impl Net {
         self.m.as_mut()?.live_controls[usize::from(seat.0)].update(self.now, &input, false);
         self.own_input.sent(self.clock(), &input);
         self.input_echo.sent(self.now);
+        if let Act::Respawn { x, y } = act {
+            self.pick_answers.sent((x, y));
+        }
         self.session.flush();
         Some(seat)
     }
@@ -556,7 +609,7 @@ impl Net {
             }
             self.max_tick_ns = self.max_tick_ns.max(tick_t0.elapsed().as_nanos() as u64);
             ran += 1;
-            // Present only the freshest ticks of a backlog; never burst-play it all.
+            // The ticks before the freshest are held and shown with them (`catch_up.rs`).
             let behind = catchup && budget - ran >= 8;
             self.record(turn_before, ev, behind);
             if catchup
@@ -695,6 +748,46 @@ impl Net {
             .map(|w| w.id)
     }
 
+    /// Reads the room's answer to the local player's picks from the tick just played. The sim
+    /// also refuses a pick that came too late or whose Artificer already stands. Those need no
+    /// message: only a pick refused while the window stays open does.
+    pub(super) fn read_pick_answer(&mut self, ev: &[sim::SimEvent]) {
+        let seat = self.local_human_seat();
+        let refused = ev.iter().any(|e| {
+            matches!(e, sim::SimEvent::InputRejected { seat: s, reason: sim::RejectReason::BadRespawn }
+                if Some(*s) == seat)
+        });
+        let Some(sim) = self.sim().filter(|_| self.is_live_match()) else {
+            return;
+        };
+        let down = (sim.artificers().iter())
+            .find(|w| w.seat.is_some() && w.seat == seat)
+            .and_then(|w| sim.live_life(w.id))
+            .map_or(0, |l| l.down);
+        if down == 0 {
+            self.pick_answers = PickAnswers::default();
+        } else if refused && down < sim::RESPAWN_PICK_TICKS {
+            self.pick_answers.refuse();
+        }
+    }
+
+    /// The cell of a pick the room just refused, while the player can still pick another.
+    pub(crate) fn refused_pick(&self) -> Option<(u16, u16)> {
+        self.pick_answers.refused
+    }
+
+    /// As if the room had just refused a pick at `cell`.
+    #[cfg(test)]
+    pub(crate) fn refuse_pick_at(&mut self, cell: (u16, u16)) {
+        self.pick_answers.sent(cell);
+        self.pick_answers.refuse();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn forget_pick_answers(&mut self) {
+        self.pick_answers = PickAnswers::default();
+    }
+
     /// The game bridge's view of the local respawn pick (two-tab and walk checks): whether the
     /// window is open, the local Artificer's centre, the map size, and the camera.
     pub(super) fn bridge_respawn(&self) -> serde_json::Value {
@@ -732,6 +825,9 @@ impl Net {
             "map": [sim.size().0, sim.size().1],
             "spots": spots.iter().map(|s| [s.x, s.y]).collect::<Vec<_>>(),
             "sent": {"count": sent, "screen": sent_at.map(|p| [p.x, p.y]), "cell": sent_cell.map(|c| [c.0, c.1])},
+            "refused": self.refused_pick().map(|c| [c.0, c.1]),
+            "refused_box": crate::respawn_pick::refused_box()
+                .map(|r| [r.min.x, r.min.y, r.width(), r.height()]),
             "syncing": self.live_sync.syncing(),
             "input_delay_ms": self.input_echo.delay_ms(),
             "stutters_10s": self.input_echo.stutters_10s(),

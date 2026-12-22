@@ -40,8 +40,8 @@ use crate::trig::{Q14, cos, isqrt, sin};
 use crate::{ARTIFICER_H, ARTIFICER_W};
 use crate::{
     Angle, ArtificerId, BodyId, CellFlags, DamageCause, DamageKind, Fx, MAX_LIVE_STROKES, MatId,
-    ModuleRef, Phase, PreviewHit, PreviewImpact, Px, RejectReason, STROKE_MAX_INK, STROKE_MAX_PTS,
-    STROKE_MAX_RADIUS, ShotPreview, SimEvent, Spellbook, StampKind, Stroke, Tables,
+    ModuleRef, Phase, Pose, PreviewHit, PreviewImpact, Px, RejectReason, STROKE_MAX_INK,
+    STROKE_MAX_PTS, STROKE_MAX_RADIUS, ShotPreview, SimEvent, Spellbook, StampKind, Stroke, Tables,
 };
 
 /// A ray stops on the last clear pixel. Keep the reason it stopped
@@ -1530,6 +1530,16 @@ pub(super) struct Origin {
     /// Pixel position.
     pub x: i32,
     pub y: i32,
+    /// The caster's velocity. Only the opening release takes any of it.
+    pub motion: (Fx, Fx),
+}
+
+/// What a Ball gains from its caster along its own direction `dir` (Q14): their speed that way,
+/// so nobody runs into the back of their own shot. Never less than nothing.
+fn momentum((vx, vy): (Fx, Fx), dir: (i32, i32)) -> (Fx, Fx) {
+    let along = (i64::from(vx) * i64::from(dir.0) + i64::from(vy) * i64::from(dir.1)).max(0);
+    let axis = |v: i32| (along / i64::from(Q14) * i64::from(v) / i64::from(Q14)) as i32;
+    (axis(dir.0), axis(dir.1))
 }
 
 impl Sim {
@@ -1718,7 +1728,11 @@ impl Sim {
 
     /// A fresh flying body for copy `k` of `node`.
     fn new_body(&self, o: &Origin, stage: u8, node: &Node, dir: (i32, i32), power: u8) -> Body {
-        let (vx, vy) = launch_velocity(node, dir, power);
+        let (mut vx, mut vy) = launch_velocity(node, dir, power);
+        if node.ball && stage == 0 {
+            let more = momentum(o.motion, dir);
+            (vx, vy) = (node.velocity(vx + more.0), node.velocity(vy + more.1));
+        }
         let (dx, dy) = (
             i16::try_from(dir.0).unwrap_or(0),
             i16::try_from(dir.1).unwrap_or(0),
@@ -2112,6 +2126,7 @@ impl Sim {
             slot: b.slot,
             x,
             y,
+            motion: (0, 0),
         };
         // A spark born inside a gas stream lights the fuel at launch. Waiting for a
         // terrain impact lets the bolt fly completely out of the cloud.
@@ -2967,6 +2982,7 @@ impl Sim {
             slot: b.slot,
             x,
             y,
+            motion: (0, 0),
         };
         let mut echo = self.new_body(&o, b.stage, &echo_node, (0, Q14), TRIGGER_POWER);
         echo.shed_left = 0;
@@ -3961,6 +3977,7 @@ impl Sim {
                     slot: b.slot,
                     x: origin.0,
                     y: origin.1,
+                    motion: (0, 0),
                 };
                 let arc = Node {
                     range: reach,
@@ -4991,6 +5008,7 @@ impl Sim {
                 slot,
                 x,
                 y,
+                motion: (w.vx, w.vy),
             };
             (out.instant, out.impact) = self.trace_preview_copy(
                 &o,
@@ -5005,11 +5023,15 @@ impl Sim {
         })
     }
 
-    /// Artificer `wi`, standing with its hitbox centred on `from` where a guide gives one. A
-    /// client that draws the player ahead of the room starts the guide where it draws them.
-    pub(super) fn posed(&self, wi: usize, from: Option<Px>) -> Artificer {
+    /// Artificer `wi` in the pose `from` where a guide gives one. A client that draws the player
+    /// ahead of the room starts the guide where it draws them, and as fast.
+    pub(super) fn posed(&self, wi: usize, from: Option<Pose>) -> Artificer {
         let mut w = self.state.artificers[wi];
-        if let Some(at) = from {
+        if let Some(Pose { at, vx, vy }) = from {
+            (w.vx, w.vy) = (
+                vx.clamp(-MAX_SPEED, MAX_SPEED),
+                vy.clamp(-MAX_SPEED, MAX_SPEED),
+            );
             let c = w.centre();
             w.x += (at.x.clamp(0, i32::from(self.state.w)) - c.x) * crate::FX_ONE;
             w.y += (at.y.clamp(0, i32::from(self.state.h)) - c.y) * crate::FX_ONE;
@@ -5021,14 +5043,14 @@ impl Sim {
     /// go at `aim` and `power`, in the world as it is now. Pure: runs the same launch code and
     /// the same per-tick step ([`Sim::advance`]) as the tick pipeline, but writes nothing.
     #[allow(clippy::too_many_arguments)] // one aim, a starting pose and the path to fill
-    pub(super) fn preview<const ALL_RAYS: bool, const GUIDE: bool>(
+    pub(super) fn preview<const ALL_RAYS: bool, const GUIDE: bool, const WARN: bool>(
         &self,
         artificer: ArtificerId,
         slot: u8,
         aim: Angle,
         power: u8,
         max_ticks: u16,
-        from: Option<Px>,
+        from: Option<Pose>,
         out: &mut ShotPreview,
     ) -> Result<Vec<Px>, RejectReason> {
         out.path.clear();
@@ -5073,6 +5095,7 @@ impl Sim {
                 slot,
                 x,
                 y,
+                motion: (w.vx, w.vy),
             };
             let lead = lead_copy(node);
             let companions = (0..node.copies).filter(|&k| {
@@ -5122,12 +5145,16 @@ impl Sim {
         }
         paths.truncate(used);
         out.extra_paths = paths;
-        Ok(if GUIDE {
-            let falls = &mut out.extra_paths;
-            self.volley_warnings(&w, posed, slot, &shots, aim_dir(aim), power, falls)
-        } else {
-            Vec::new()
-        })
+        // Following the later stages is the dear part. Without warnings it only has to show where
+        // a later Volcano lands.
+        Ok(
+            if GUIDE && (WARN || self.later_volcano(w.seat, slot, &shots)) {
+                let falls = &mut out.extra_paths;
+                self.volley_warnings::<WARN>(&w, posed, slot, &shots, aim_dir(aim), power, falls)
+            } else {
+                Vec::new()
+            },
+        )
     }
 
     /// Traces a single copy's trajectory for [`Sim::preview`], sharing [`Sim::advance`],
@@ -5489,6 +5516,7 @@ mod tests {
             slot: 0,
             x: 128,
             y: 24,
+            motion: (0, 0),
         };
         (sim, o, node)
     }

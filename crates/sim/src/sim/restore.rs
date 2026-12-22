@@ -20,7 +20,9 @@ use serde::de::DeserializeSeed;
 
 #[cfg(test)]
 use super::Snapshot;
-use super::actors::{HOVER_FULL, MAX_BODIES, MAX_SPEED, NO_SEAT};
+use super::actors::{
+    HOVER_FULL, JUMP_EARLY_TICKS, JUMP_GRACE_TICKS, MAX_BODIES, MAX_SPEED, NO_SEAT,
+};
 use super::ca::{EFFECT_QUEUE_CAP, Effect, SHATTER_RADIUS_CAP, Span};
 use super::gas::GasField;
 use super::live::{
@@ -432,8 +434,13 @@ fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
             || w.cooldowns.iter().any(|&c| c > MAX_COOLDOWN)
             || w.swift_cd > 10
             || w.stride >= FOOTSTEP_PX
+            || w.jump.grace > JUMP_GRACE_TICKS
+            || w.jump.early > JUMP_EARLY_TICKS
+            || (w.jump.rising && !w.jump.held)
             || w.contact_acc > 10_000
             || w.capped_contact > 1_000
+            || w.lingered > crate::LINGER_LIMIT
+            || (w.lingered > 0 && s.live.is_some())
             || w.reel
                 > if w.travel.pull_pct != 0 {
                     super::travel::GRAPPLE_TICKS
@@ -1002,6 +1009,19 @@ mod tests {
         Sim::new(tables.clone(), &init).expect("live")
     }
 
+    #[test]
+    fn lingering_damage_stays_within_its_limit_and_out_of_live_trials() {
+        let tables = Arc::new(Tables::phase1_stub());
+        let set = |n: u16| move |s: &mut Snapshot| s.state.artificers[0].lingered = n;
+        let sim = base_duel(&tables);
+        let limit = crate::LINGER_LIMIT;
+        assert!(round_trip_mutated(&tables, &sim, set(limit)).is_ok());
+        assert!(round_trip_mutated(&tables, &sim, set(limit + 1)).is_err());
+        let live = base_live(&tables);
+        assert!(round_trip_mutated(&tables, &live, set(0)).is_ok());
+        assert!(round_trip_mutated(&tables, &live, set(1)).is_err());
+    }
+
     fn valid_body(sim: &Sim) -> Body {
         let node = sim.node_of(0, 0, 0).expect("root node");
         Body {
@@ -1256,7 +1276,7 @@ mod tests {
         );
 
         // 4. Artificer stride/coords/cooldown/hp/id/fall_top bounds.
-        for case in 0..6 {
+        for case in 0..9 {
             assert_eq!(
                 round_trip_mutated(&tables, &duel, |s| {
                     let w: &mut Artificer = &mut s.state.artificers[0];
@@ -1266,6 +1286,9 @@ mod tests {
                         2 => w.cooldowns[0] = crate::MAX_COOLDOWN + 1,
                         3 => w.hp = w.max_hp + 1,
                         4 => w.id = 20,
+                        5 => w.jump.grace = JUMP_GRACE_TICKS + 1,
+                        6 => w.jump.early = JUMP_EARLY_TICKS + 1,
+                        7 => w.jump.rising = true,
                         _ => w.fall_top = i32::MIN,
                     }
                 })

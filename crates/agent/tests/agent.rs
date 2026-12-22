@@ -1261,3 +1261,37 @@ fn brief_observation_budget_on_starters_and_worst_case() {
         "stress brief exceeded 800 tokens: {stress_tokens}"
     );
 }
+
+/// With an empty tank a bot still climbs a 28 px step, by jumping.
+#[test]
+fn an_empty_tank_does_not_strand_a_bot() {
+    let (mut sim, info) = duel("drowned_apothecary", 11, sim::WindPreset::Calm);
+    let seat = sim.turn().active_seat.unwrap();
+    let me = sim.turn().active_artificer.unwrap();
+    let mut ev = Vec::new();
+    let view = |sim: &sim::Sim| {
+        let all = sim.artificers();
+        *all.iter().find(|w| w.id == me).unwrap()
+    };
+    let press = |up: bool| sim::TickInput {
+        buttons: if up { sim::buttons::HOVER } else { 0 },
+        ..sim::TickInput::default()
+    };
+    // Dry, and back on the ground.
+    while view(&sim).hover > 0 || !view(&sim).grounded {
+        let up = view(&sim).hover > 0 && sim.tick_count() % 10 < 6;
+        sim.tick(press(up), &mut ev);
+    }
+    let from = view(&sim).pos.y;
+    let plan = TurnPlan::from_json(r#"[{"hover": {"dir": "up", "ticks": 60}}]"#).expect("parses");
+    let mut ctl = agent::Controller::new(seat);
+    ctl.set_plan(&sim, &plan);
+    let mut top = from;
+    for _ in 0..60 {
+        let input = ctl.input(&sim, &info);
+        sim.tick(input, &mut ev);
+        top = top.min(view(&sim).pos.y);
+    }
+    assert!(from - top >= 30, "rose {} px", from - top);
+    assert_eq!(view(&sim).hover, 0);
+}

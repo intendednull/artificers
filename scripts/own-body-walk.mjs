@@ -175,14 +175,19 @@ async function steps({host, guest, send, shotDir, consoleErrors, checkDeadline, 
   assert(drawnMs <= Math.max(50, gap * 1.25) && good.every((x) => x.drawn < x.room), `drawn after ${drawnMs} ms`);
 
   // 2. Hover up, let go and aim to the side while falling: the widest gap is the picture.
+  // Slow frames can miss the fast part of a drop, so it gets three.
   const fallFrom = await now();
-  await aim(150, -30);
-  await key('hover', true);
-  await sleep(2_000);
-  await want('gap');
-  await key('hover', false);
-  for (let i = 0; i < 6; i++) { await aim(150, -30); await sleep(150); }
-  const fall = await picture('fall');
+  let fall;
+  for (let drop = 0; drop < 3 && !(fall?.score > 25); drop++) {
+    if (drop) await sleep(2_000); // the tank fills again
+    await aim(150, -30);
+    await key('hover', true);
+    await sleep(2_000);
+    await want('gap');
+    await key('hover', false);
+    for (let i = 0; i < 6; i++) { await aim(150, -30); await sleep(150); }
+    fall = await picture('fall');
+  }
   log(`own-body: the shot started ${fall.score} px below the drawn body at tick ${fall.frame.tick}`);
   assert(fall.score > 25, `the fall was too short for the picture: ${fall.score} px`);
   assert.equal(overLimit(await frames(fallFrom)).length, 0, 'the fall broke the limit');
@@ -201,7 +206,8 @@ async function steps({host, guest, send, shotDir, consoleErrors, checkDeadline, 
     await sleep(900);
     const got = await frames(from);
     const moved = Math.max(...got.map((f) => far(f.room, got[0].room)));
-    if (got.some((f) => f.down)) break;
+    // Knocked out by this blast or by a bot: try again in the next life.
+    if (got.some((f) => f.down)) continue;
     if (moved < 8) continue;
     thrown = {slot, moved};
     // Once the room's body has stood still for five frames, the drawn one stands there too.

@@ -13,6 +13,7 @@
 //   scripts/ui-walk.mjs --e2e --final-tide             idle desktop & reduced-flash phone, local relay only
 //   scripts/ui-walk.mjs --live-pick [--mobile]          Live Trial: zoom in, get knocked out, drop in on the far side of a Large map;
 //                                                       no rendered frame goes black or shows the old zoom (blank-frames.mjs)
+//   scripts/ui-walk.mjs --jump [--mobile] [--shots DIR] a duel: tap, hold, second press and a jump on an empty tank
 //   scripts/ui-walk.mjs --e2e --own-body [--shots DIR] two pages at a 100 ms round trip: the guest's own body walks, falls,
 //                                                       is thrown, drops in again and is never drawn over 6 px from the room's
 //   scripts/ui-walk.mjs --e2e --own-body --hidden-page [--shots DIR] the guest's page is hidden for 30 s instead
@@ -55,7 +56,8 @@
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { readFile, mkdtemp, writeFile, readdir, mkdir } from 'node:fs/promises';
-import { join, extname, dirname, basename } from 'node:path';
+import { join, extname, dirname, basename, resolve } from 'node:path';
+import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { checkPassCasts, readyAndStart, tapTouch } from './walk-input.mjs';
@@ -68,7 +70,7 @@ const files = [];
 for (let i = 0; i < argv.length; i++) {
   if (argv[i].startsWith('--')) {
     const k = argv[i].slice(2);
-    const flag = ['hub', 'welcome', 'shared-lab', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'final-tide', 'own-body', 'hidden-page'].includes(k);
+    const flag = ['hub', 'welcome', 'shared-lab', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'jump', 'final-tide', 'own-body', 'hidden-page'].includes(k);
     const v = !flag && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : '1';
     opt[k] = v;
   } else files.push(argv[i]);
@@ -134,7 +136,7 @@ const testingMaps = !!opt['map-slots'];
 const trialCasts = !!opt['trial-casts'];
 if (trialCasts && mobile) throw Error('--trial-casts uses desktop input');
 const livePick = !!opt['live-pick'];
-const localChecks = [opt['element-map'],opt.arenas, livePick, mobileInput, trialCasts, opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
+const localChecks = [opt['element-map'],opt.arenas, livePick, opt.jump, mobileInput, trialCasts, opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
 const checkWelcome = !!opt.welcome || (!files.length && !relay && !p2p && !localChecks.length && !opt.probe);
 if (testingMaps && mobile) throw Error('Map slots currently require desktop');
 if (localChecks.length) {
@@ -154,7 +156,9 @@ if (localChecks.length) {
 }
 
 // --- Static server for dist/.
-const root = join(repo, opt['element-map'] ? 'docs' : opt.dist ?? 'dist');
+const root = resolve(repo, opt['element-map'] ? 'docs' : opt.dist ?? 'dist');
+if (!opt['element-map'] && !process.env.RELAY_ORIGIN && !existsSync(join(root, 'index.html')))
+  throw Error(`no web build in ${root}: run trunk build, or pass --dist`);
 const mime = {
   '.html': 'text/html',
   '.js': 'text/javascript',
@@ -914,6 +918,13 @@ function checkLiveHud(snap) {
       timer.y >= lives.y + lives.h || timer.y + timer.h <= lives.y) {
     throw Error('Live Trial clock missing or clipped ' + JSON.stringify({banner, timer, lives}));
   }
+  // Long numbers once pushed the network readout over the clock on a phone.
+  const net = snap.nodes['hud.net.transport']?.bounds;
+  for (const box of [banner, timer, lives]) {
+    if (net && net.x < box.x + box.w - 1 && box.x < net.x + net.w - 1 &&
+        net.y < box.y + box.h - 1 && box.y < net.y + net.h - 1)
+      throw Error('The network readout covers the top banner ' + JSON.stringify({net, box}));
+  }
   if (snap.layout === 'compact_touch' &&
       /^(Knocked out|Choose respawn)/.test(snap.nodes['hud.banner.turn']?.value ?? '') &&
       !snap.nodes['hud.dock.spells']) return; // Taps go to the arena during a pick.
@@ -1323,6 +1334,20 @@ if (livePick) {
       await mkdir(shotDir, {recursive: true});
       await writeFile(join(shotDir, 'FAIL-live-pick.png'), Buffer.from(data, 'base64'));
     }
+  }
+  await finishWalk();
+}
+if (opt.jump) {
+  try {
+    const {walkJump} = await import('./jump-walk.mjs');
+    const r = await walkJump({ui, send, evaluate, runStep, touchDispatch, synced, mobile, W, H, shotDir,
+      log: (m) => console.log('  jump: ' + m)});
+    console.log(`pass Jump (${mobile ? 'thumbstick' : 'keyboard'}, px risen: ${JSON.stringify(r)})`);
+    results.push({suite: 'jump', pass: true});
+  } catch (error) {
+    failed++;
+    console.log('FAIL Jump: ' + error.stack);
+    results.push({suite: 'jump', pass: false, failure: error.message});
   }
   await finishWalk();
 }

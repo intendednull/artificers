@@ -98,18 +98,17 @@ struct Price {
     floor: u16,
 }
 
-/// A liquid that burns hard for as long as you touch it. Today that is only
-/// Lava, at 30 health a second. Acid takes 4.
-fn scorching(t: &Tables, m: crate::MatId) -> bool {
-    t.mat(m).is_some_and(|m| {
-        m.phase == crate::Phase::Liquid && m.contact_damage.is_some_and(|d| d.hp_per_second >= 20)
-    })
+/// The content marks what spells have to wait for: today only Lava. Asking for the mark and not
+/// for the damage keeps every wait as it is when damage is tuned.
+fn long_wait(t: &Tables, m: crate::MatId) -> bool {
+    t.mat(m)
+        .is_some_and(|m| m.tags.contains(crate::tables::MatTags::LONG_WAIT))
 }
 
 /// Whether this rune places lava while it is active. It asks about the
 /// material, so every way of placing it follows one rule.
 pub fn places_lava(t: &Tables, r: ModuleRef) -> bool {
-    r.material.is_some_and(|m| scorching(t, m)) || id(t, r) == "volcano"
+    r.material.is_some_and(|m| long_wait(t, m)) || id(t, r) == "volcano"
 }
 
 fn lava_floor(t: &Tables, rail: &[ModuleRef], active: &[bool]) -> u16 {

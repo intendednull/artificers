@@ -21,6 +21,7 @@ import { knockOutSelf, livePicker } from './live-pick.mjs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { selectSharedArena, checkSharedArena } from './arena-e2e.mjs';
+import { matchKeepsRunning } from './feedback-e2e.mjs';
 import { acceptWelcome, assertNoWelcome } from './welcome-e2e.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -195,8 +196,39 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
       log(`${p.name}: turn ${st.turn} (round ${st.round}, ${hps}) casting slot ${slot} @ ${aim.toFixed(1)}°`);
       const r = await p.game('act', { steps: [{ cast: { slot, aim_deg: aim, power, retreat: 'stay' } }] });
       if (r.error) log(`${p.name}: plan refused on turn ${st.turn}: ${r.error}`);
+      else if (p.name === 'host' && !frozen) await freezeGuest(st);
     }
     return st;
+  }
+
+  // The guest's page stops for a second just as the host casts. It must still show that cast
+  // once it is level again (`play/catch_up.rs`): `recent_casts` lists only what was shown.
+  let frozen = false;
+  async function freezeGuest(before) {
+    frozen = true;
+    await guest.eval(`(() => {
+      const w = window.__thaw = { gaps: [], at: 0 };
+      setTimeout(() => {
+        const t = performance.now();
+        while (performance.now() - t < 1000);
+        w.at = performance.now();
+        let last = w.at;
+        const frame = () => { const n = performance.now(); w.gaps.push(n - last); last = n; if (n - w.at < 3000) requestAnimationFrame(frame); };
+        requestAnimationFrame(frame);
+      }, 0);
+    })()`);
+    const casts = async (p) => (await p.game('state')).recent_casts.filter((c) => c.tick > before.tick && c.artificer === before.active_wizard && c.kind === 'cast');
+    const until2 = async (what, test) => {
+      for (const end = Date.now() + 20_000; Date.now() < end; await sleep(100)) { const v = await test(); if (v) return v; }
+      throw new Error('p2p-e2e: ' + what);
+    };
+    const [cast] = await until2('the host never cast', async () => { const c = await casts(host); return c.length && c; });
+    await until2('the guest did not get past the cast', async () => (await guest.game('state')).tick > cast.tick + 60);
+    const seen = await casts(guest);
+    const thaw = await until2('the guest never thawed', () => guest.eval('window.__thaw.at && performance.now() - window.__thaw.at > 3000 && window.__thaw.gaps'));
+    const sorted = [...thaw].sort((a, b) => a - b);
+    log(`guest frozen for 1 s at the host's cast: shown ${seen.filter((c) => c.tick === cast.tick).length} time(s); its first frames after took ${thaw.slice(0, 4).map(Math.round).join(', ')} ms (usual ${Math.round(sorted[sorted.length >> 1])}, longest ${Math.round(sorted.at(-1))})`);
+    if (seen.filter((c) => c.tick === cast.tick).length !== 1) throw new Error('p2p-e2e: a guest that froze for a second was not shown the cast exactly once');
   }
 
   // ---------------------------------------------------------------------------
@@ -360,6 +392,11 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
     log('both peers previewed and started on '+arena);
   }
   log('match started on both pages');
+  for (const p of [host, guest]) {
+    await matchKeepsRunning({ send, evaluate, sid: p.sid, tick: async () => (await p.game('state')).tick,
+      capture: () => p.shot(`05-p2p-feedback-${p.name}`) });
+  }
+  log('the feedback form says the match keeps running, on the host and the guest');
   // Frame rate per page over the match, to tell CPU starvation from the network path.
   const frames0 = await Promise.all([host, guest].map(async (p) => [(await p.ui('view')).frame, Date.now()]));
 

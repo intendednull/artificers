@@ -22,6 +22,8 @@
 //! - **Hitstop, render side only:** sets [`SimClock::hold`]; the views, cell uploads and juice
 //!   hold still for 25/45 ms while the sim keeps ticking on schedule.
 
+mod hover;
+
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::RenderLayers;
 use bevy::image::ImageSampler;
@@ -56,7 +58,7 @@ const INK: &str = "#090A0F";
 const ASH: &str = "#4A4D5C";
 const CHARCOAL: &str = "#252836";
 const BONE: &str = "#E6DEC8";
-const AMBER: &str = "#F2D086";
+pub(crate) const AMBER: &str = "#F2D086";
 const GOLD_HOT: &str = "#FFE45E";
 const CRIMSON_HOT: &str = "#FF4B3A";
 const MOTE: &str = "#8F95A8";
@@ -767,14 +769,15 @@ impl Plugin for JuicePlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<Callout>()
             .init_resource::<PresentationTimeScale>()
-            .init_resource::<FxLoad>();
+            .init_resource::<FxLoad>()
+            .init_resource::<hover::HoverGauges>();
         let fx = app.world().resource::<Config>().fx;
         if !(fx.juice || fx.shake > 0.0 || fx.hitstop || fx.light) {
             return;
         }
         app.add_systems(Startup, setup).add_systems(
             Update,
-            (events, simulate, aim_arc, shake)
+            (events, hover::track, simulate, aim_arc, shake)
                 .chain()
                 .in_set(GameSet::Sprites),
         );
@@ -1125,7 +1128,7 @@ fn focus_tip(w: &ArtificerView, dir: Vec2) -> Vec2 {
 }
 
 /// Spawns an outlined text: four ink copies offset by `outline` px, then the face.
-fn spawn_text(
+pub(crate) fn spawn_text(
     commands: &mut Commands,
     text: &str,
     font: &Handle<Font>,
@@ -1284,6 +1287,13 @@ fn events(
             ko_victims.push(artificer);
         }
     }
+    // Where an Artificer is drawn. A page that froze may show a knockout after the victim has
+    // dropped back in somewhere else: that belongs to where they fell, not to the new body.
+    let body_at = |id: ArtificerId, at: sim::Px| {
+        wiz(id)
+            .filter(|w| !(w.alive && ko_victims.contains(&id)))
+            .map_or(px(at), |w| px(w.pos))
+    };
     // Tick-0 match start concentric ring pulse on the local artificer (even if opponent moves first).
     if actors.match_generation != j.last_match_gen {
         j.last_match_gen = actors.match_generation;
@@ -1962,7 +1972,7 @@ fn events(
                 }
                 let self_hit = !heat && j.turn.caster == Some(artificer);
                 let is_ko = ko_victims.contains(&artificer);
-                let anchor = wiz(artificer).map_or(px(at), |w| px(w.pos));
+                let anchor = body_at(artificer, at);
                 if !heat && amount >= 20 {
                     let dmg_hs = if amount >= 35 { 48 } else { 34 };
                     hold_ms = hold_ms.max(if fx.reduced_flash {
@@ -2129,7 +2139,7 @@ fn events(
                 }
             }
             SimEvent::Knockout { artificer, at } | SimEvent::RingOut { artificer, at } => {
-                let at = wiz(artificer).map_or(px(at), |w| px(w.pos));
+                let at = body_at(artificer, at);
                 j.turn.kos += 1;
                 if fx.juice {
                     let seat = wiz(artificer)
@@ -3089,6 +3099,7 @@ struct SimFx<'w, 's> {
     batches: ResMut<'w, FxBatches>,
     meshes: ResMut<'w, Assets<Mesh>>,
     load: ResMut<'w, FxLoad>,
+    hover: Res<'w, hover::HoverGauges>,
     ring_px: Local<'s, Vec<(Vec2, Color, f32)>>,
 }
 
@@ -3574,6 +3585,9 @@ fn simulate(
             .unwrap_or(Color::WHITE)
             .with_alpha(alpha);
         let ink_col = color_of(INK).with_alpha(alpha);
+        // The hover gauge takes the arrow's place while it shows, and the name stands on it.
+        let gauge = sim_fx.hover.over_head(w.id);
+        let bounce = bounce * (1.0 - gauge);
         // TeamPip top sits at `w.pos.y - 20.5`; anchor chevron 6 cell-px above pip.
         let anchor_cell = px(w.pos) + Vec2::new(0.0, -26.5 - bounce);
         if let Ok((mut tf, mut vis)) = roots.get_mut(m.root) {
@@ -3586,7 +3600,7 @@ fn simulate(
                 if emphasized {
                     (6.5 * ppc).round()
                 } else {
-                    (1.5 * ppc).round()
+                    ((1.5 + 5.0 * gauge) * ppc).round()
                 },
                 0.0,
             );
@@ -3601,8 +3615,9 @@ fn simulate(
             }
         }
         if let Ok((mut spr, mut ctf, mut cvis)) = sprites.get_mut(m.chevron) {
-            if spr.color != face_col {
-                spr.color = face_col;
+            let arrow = face_col.with_alpha(alpha * (1.0 - gauge));
+            if spr.color != arrow {
+                spr.color = arrow;
             }
             ctf.scale = Vec3::splat(chev_scale);
             *cvis = if emphasized {
@@ -3754,30 +3769,6 @@ fn aim_label_position(actor: Vec2, view: Vec2, ppc: f32) -> Vec2 {
         actor.y + offset
     };
     Vec2::new(actor.x.clamp(-x_max, x_max), y.clamp(-y_max, y_max))
-}
-
-/// Keep one message by the nearest unsafe contact. Leave space for the
-/// charge readout, player tag and upper and lower HUD on a short screen.
-fn warning_position(impact: Vec2, actor: Vec2, view: Vec2, ppc: f32) -> Vec2 {
-    let limit = (view * 0.5 - Vec2::new(62., 66.)).max(Vec2::ZERO);
-    let numbers = aim_label_position(actor, view, ppc.max(1.));
-    let offset = 14. + 6. * ppc;
-    let x = impact.x.clamp(-limit.x, limit.x);
-    let side = if impact.y >= actor.y { 1. } else { -1. };
-    let y = [
-        impact.y + offset * side,
-        impact.y - offset * side,
-        numbers.y + 22.,
-        numbers.y - 22.,
-    ]
-    .into_iter()
-    .find(|y| {
-        y.abs() <= limit.y
-            && (y - numbers.y).abs() >= 19.
-            && ((x - actor.x).abs() > 62. || (y - actor.y).abs() >= offset)
-    })
-    .unwrap_or_else(|| if numbers.y >= 0. { -limit.y } else { limit.y });
-    Vec2::new(x, y)
 }
 
 /// Lights for the post pass: flashes, projectiles, the active spell tip, eyes, a few sparks.
@@ -4038,8 +4029,6 @@ fn aim_marks(preview: &ShotPreview, size: (u16, u16), every: u8, marks: &mut Vec
 /// Render the same launch angles and flight samples as the practice cavern.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn aim_arc(
-    mut commands: Commands,
-    mut warning_label: Local<Option<Entity>>,
     rig: Res<CameraRig>,
     cfg: Res<Config>,
     lab: Option<Res<crate::hub::Lab>>,
@@ -4057,7 +4046,6 @@ fn aim_arc(
 ) {
     let j = &mut *juice;
     let mut dots = Vec::new();
-    let mut warnings = Vec::new();
     let in_match = matches!(&*source, WorldSource::Match(_));
     let deadzone_cancel = pointer.slingshot.is_some_and(|s| s.in_deadzone);
     let in_paint_mode = paint.as_ref().is_some_and(|p| p.paint_mode);
@@ -4083,7 +4071,7 @@ fn aim_arc(
     // Query the mode before borrowing the match for preview below.
     let click_cast = in_match && show_guide && crate::play::live_match_running();
     // `from`: where the player's own Artificer is drawn ahead of the room, if it is.
-    let mut arc = |sim: &sim::Sim, w: &sim::ArtificerView, from: Option<sim::Px>| {
+    let mut arc = |sim: &sim::Sim, w: &sim::ArtificerView, from: Option<sim::Pose>| {
         // Keep the actual landing in sight during retreat. Starting a new
         // aim always gives the next cast priority over a previous Ball.
         if track_ball {
@@ -4098,7 +4086,7 @@ fn aim_arc(
             && !pointer.touch_active()
             && let Some(cursor) = pointer.mouse.pos
         {
-            let from = cell_to_world(px(from.unwrap_or(w.pos)), actors.size);
+            let from = cell_to_world(px(from.map_or(w.pos, |p| p.at)), actors.size);
             crate::input::live_click_power((rig.screen_to_world(cursor) - from).length())
         } else {
             100
@@ -4111,13 +4099,10 @@ fn aim_arc(
             return;
         }
         if in_paint_mode {
-            if let Some(stroke) = stroke {
-                warnings = sim.stroke_warnings_from(w.id, input.wand, stroke, from);
-            }
             return;
         }
         let ticks = (u32::from(j.tune.arc_ms) * 60 / 1000) as u16;
-        if let Ok(risks) = sim.guide_warnings_from(
+        let shown = sim.preview_guide_from(
             w.id,
             input.wand,
             input.aim,
@@ -4125,10 +4110,10 @@ fn aim_arc(
             ticks,
             from,
             &mut j.preview,
-        ) {
-            warnings = risks;
-            // The landing and the warnings are already known and stay true.
-            if let Some(from) = from {
+        );
+        if shown.is_ok() {
+            // The landing is already known and stays true.
+            if let Some(sim::Pose { at: from, .. }) = from {
                 let gap = sim::Px {
                     x: w.pos.x - from.x,
                     y: w.pos.y - from.y,
@@ -4150,7 +4135,7 @@ fn aim_arc(
         match &*source {
             WorldSource::Sim { sim, .. } => arc(sim, w, None),
             WorldSource::Match(_) => {
-                crate::play::with_net(|n| n.sim().map(|sim| arc(sim, w, n.own_pose(w.id))));
+                crate::play::with_net(|n| n.sim().map(|sim| arc(sim, w, n.own_launch(w.id))));
             }
             WorldSource::Synthetic { .. } => {}
         }
@@ -4257,47 +4242,6 @@ fn aim_arc(
             },
         );
     }
-    for &at in &warnings {
-        crate::spell_fx::warning::contact(
-            at,
-            cfg.fx.reduced_flash,
-            &mut |x, y, w, h, [r, g, b, _]| {
-                let size = Vec2::new(w as f32, h as f32);
-                let centre = Vec2::new(x as f32, y as f32) + size * 0.5;
-                arc.push(
-                    cell_to_world(centre, actors.size),
-                    size,
-                    0.,
-                    Color::srgb_u8(r, g, b),
-                );
-            },
-        );
-    }
-    if let Some(w) = actors.active()
-        && let Some(at) = warnings
-            .iter()
-            .min_by_key(|p| (p.x - w.pos.x).pow(2) + (p.y - w.pos.y).pow(2))
-    {
-        let label = warning_label.get_or_insert_with(|| {
-            spawn_text(
-                &mut commands,
-                crate::spell_fx::warning::TEXT,
-                &j.body_font,
-                16.,
-                color_of(AMBER),
-                1.5,
-            )
-            .0
-        });
-        let screen = |p| (cell_to_world(px(p), actors.size) - rig.center) * rig.ppc;
-        let pos = warning_position(screen(*at), screen(w.pos), rig.view, rig.ppc);
-        commands.entity(*label).insert((
-            Transform::from_translation(pos.round().extend(Z_TEXT)),
-            Visibility::Inherited,
-        ));
-    } else if let Some(label) = *warning_label {
-        commands.entity(label).insert(Visibility::Hidden);
-    }
     arc.commit(&mut meshes);
 }
 
@@ -4388,21 +4332,180 @@ mod tests {
         }
     }
 
-    #[test]
-    fn aim_warning_stays_in_view_and_clear_of_power_numbers() {
-        for view in [Vec2::new(640., 320.), Vec2::new(1280., 720.)] {
-            for actor in [Vec2::ZERO, view * 0.48, view * -0.48] {
-                for ppc in [0.8_f32, 2., 4.] {
-                    let numbers = aim_label_position(actor, view, ppc.max(1.));
-                    for offset in [Vec2::ZERO, Vec2::X, Vec2::Y, Vec2::NEG_Y] {
-                        let at = warning_position(actor + offset * (ppc * 18.), actor, view, ppc);
-                        assert!(at.x.abs() <= view.x / 2. - 62.);
-                        assert!(at.y.abs() <= view.y / 2. - 66.);
-                        assert!((at.y - numbers.y).abs() >= 19.);
-                    }
-                }
-            }
+    /// An app with everything the effect systems read, except the world they draw.
+    fn fx_app(data: GameData, cfg: Config, view: Vec2) -> App {
+        let r = &data.present.render;
+        let mut tones = vec![[Color::BLACK; 3]; 256];
+        for m in &data.set.materials {
+            let p = &m.render.palette;
+            let pick = |i: usize| color_of(p.get(i).or(p.last()).map_or("#444444", |s| s.as_str()));
+            tones[usize::from(m.id)] = [pick(0), pick(1), pick(2)];
         }
+        let tune = r.juice.clone().unwrap_or_else(default_juice);
+        let mut ramp = vec![color_of("#FFF9E0")];
+        ramp.extend(tune.ember_ramp.iter().map(|c| color_of(c)));
+        let light_cfg = lighting(r);
+        let blocks = rain_blockers(&data.set);
+        let seat_colors = r.player_colors.iter().map(|c| color_of(c)).collect();
+
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+            bevy::time::TimePlugin,
+        ));
+        app.init_asset::<Mesh>();
+        app.init_asset::<ColorMaterial>();
+        app.init_asset::<Image>();
+        app.init_asset::<Font>();
+        app.add_message::<Callout>();
+        app.insert_resource(cfg);
+        app.insert_resource(data);
+        app.insert_resource(SimClock::default());
+        let mut actors = Actors::default();
+        actors.size = (512, 288);
+        app.insert_resource(actors);
+        app.insert_resource(CameraRig::for_test(Vec2::ZERO, 2.5, view));
+        app.insert_resource(CameraKick::default());
+        app.insert_resource(PresentationTimeScale::default());
+        app.insert_resource(PostImpact::default());
+        app.insert_resource(Lights::default());
+        app.insert_resource(FxLoad::default());
+        app.init_resource::<hover::HoverGauges>();
+        app.insert_resource(LocalInput::default());
+        app.insert_resource(Pointer::default());
+
+        let mut j = Juice {
+            tune,
+            light: light_cfg,
+            rng: 0x9E37_79B9,
+            trauma: 0.0,
+            dir: Vec2::Y,
+            frame: 0,
+            parts: Vec::new(),
+            next: 0,
+            sweeps: Default::default(),
+            rings: Vec::new(),
+            ring_next: 0,
+            core_flashes: Vec::new(),
+            core_next: 0,
+            scorches: Vec::new(),
+            scorch_next: 0,
+            preview: ShotPreview::default(),
+            flashes: Vec::new(),
+            flash_next: 0,
+            impact_flash_rgb: Vec3::ZERO,
+            impact_bloom: 0.0,
+            impact_exposure: 0.0,
+            chain_blasts: 0,
+            chain_timer: 0.0,
+            hitstop_cooldown: 0.0,
+            slomo_cooldown: 0.0,
+            floaters: Vec::new(),
+            turn: TurnStats::default(),
+            spell_of: [0; 64],
+            trail: Vec::new(),
+            last: Vec::new(),
+            floor_watch: Vec::new(),
+            retreat: None,
+            blocks,
+            tones,
+            seat_colors,
+            colorblind_mode: 0,
+            ramp,
+            body_font: Handle::default(),
+            head_font: Handle::default(),
+            hud_callouts: false,
+            font_ppc: 0.0,
+            you_chevron: Handle::default(),
+            you_markers: Vec::new(),
+            last_match_gen: 0,
+            slingshot_ring_img: Handle::default(),
+            slingshot_ring: None,
+            slingshot_cancel: None,
+            aim_readout: None,
+        };
+        j.turn.last_cast_ultimate = true;
+        app.insert_resource(j);
+
+        {
+            let world = app.world_mut();
+            let mut meshes = world.remove_resource::<Assets<Mesh>>().unwrap();
+            let mut mats = world.remove_resource::<Assets<ColorMaterial>>().unwrap();
+            let mut cmds = world.commands();
+            let batches = FxBatches {
+                parts: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_PARTICLE),
+                dye: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_DYE),
+                core: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_CORE_FLASH),
+                scorch: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_SCORCH),
+                arc: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_ARC),
+            };
+            world.insert_resource(meshes);
+            world.insert_resource(mats);
+            world.insert_resource(batches);
+            world.flush();
+        }
+        app
+    }
+
+    /// The operator dropped the "may hit you" warning (2026-12-22): hurting yourself is part of the
+    /// game. A shot that falls back on its caster in a real match still gets its guide, and no
+    /// bracket, exclamation mark or label.
+    #[test]
+    fn a_shot_straight_up_in_a_match_shows_its_guide_and_no_warning() {
+        const UP: u16 = 16384;
+        let mut c = crate::ui_view::core::Core::with_mode(crate::play::Mode::Real);
+        crate::play::tests::quick_duel(&mut c, 0);
+        for _ in 0..600 {
+            let ready = crate::play::with_net(|n| {
+                n.human_turn() && n.sim().is_some_and(|s| s.turn().phase == TurnPhase::Action)
+            });
+            if ready == Some(true) {
+                break;
+            }
+            c.tick(16);
+        }
+        let mut actors = Actors::default();
+        let slot = crate::play::with_net(|n| {
+            assert!(n.human_turn(), "the player's turn");
+            let sim = n.sim().unwrap();
+            actors.size = sim.size();
+            actors.turn = Some(sim.turn());
+            actors.artificers = sim.artificers();
+            actors.active = (actors.artificers.iter())
+                .position(|w| Some(w.id) == actors.turn.unwrap().active_artificer);
+            // A spell that the league's check still says can hurt its caster.
+            let me = actors.active().unwrap().id;
+            (0..sim::SLOTS as u8).find(|&slot| {
+                let mut path = ShotPreview::default();
+                sim.guide_warnings(me, slot, UP, 100, 36, &mut path)
+                    .is_ok_and(|w| !w.is_empty())
+            })
+        })
+        .unwrap()
+        .expect("a spell that falls back on its caster");
+
+        let cfg = Config::defaults();
+        let mut app = fx_app(GameData::load().unwrap(), cfg, Vec2::new(1280., 720.));
+        app.insert_resource(actors);
+        app.insert_resource(WorldSource::Match(Box::default()));
+        let mut input = LocalInput::default();
+        (input.aim, input.wand) = (UP, slot);
+        app.insert_resource(input);
+        let mut draw = Schedule::default();
+        draw.add_systems(aim_arc);
+        draw.run(app.world_mut());
+        let world = app.world_mut();
+        assert!(!world.resource::<Juice>().preview.path.is_empty());
+        let drawn = world.resource::<FxBatches>().arc.colors();
+        assert!(drawn.len() > 6, "the guide's dots: {}", drawn.len());
+        for tint in [[255, 102, 69], [228, 143, 93]] {
+            let [r, g, b] = tint;
+            let tint = Color::srgb_u8(r, g, b).to_linear().to_f32_array();
+            assert!(!drawn.contains(&tint), "a warning mark");
+        }
+        let texts = world.query::<&Text2d>().iter(world).count();
+        assert_eq!(texts, 0, "a warning label");
     }
 
     /// A shot from (100, 100) to the right and a little up, one point per tick.
@@ -4574,6 +4677,123 @@ mod tests {
         assert_eq!(ramp_color(&ramp, 1.0), ramp[2]);
         assert_eq!(ramp_color(&ramp, 7.0), ramp[2]);
         assert_eq!(ramp_color(&[], 0.3), Color::WHITE);
+    }
+
+    /// A page that catches up shows up to 44 ticks of a fight in one frame. The limits every frame
+    /// has must hold for it: particles, rings, full blasts and sounds.
+    #[test]
+    fn a_catch_up_in_a_four_player_fight_stays_within_the_limits_of_one_frame() {
+        use ::audio::{AudioCommand, AudioDirector, DirectorConfig, NullBackend};
+        let (sim, ticks) = crate::play::tests::a_four_player_fight();
+        let weight = |w: &[(sim::TickStats, Vec<SimEvent>)]| w.iter().map(|t| t.1.len()).sum();
+        let busiest: &[_] = ticks
+            .windows(44)
+            .max_by_key(|w| -> usize { weight(w) })
+            .unwrap();
+        let count =
+            |f: fn(&SimEvent) -> bool| (busiest.iter().flat_map(|t| &t.1)).filter(|e| f(e)).count();
+        let blasts = count(|e| matches!(e, SimEvent::Explosion { .. }));
+        let events_in = weight(busiest);
+        assert!(blasts >= 4, "not a busy fight: {blasts} blasts");
+
+        let audio = content::builtin::files().remove("audio.ron").unwrap();
+        let audio = DirectorConfig::from_audio_ron(&audio).unwrap();
+        // Shows the same ticks `per_frame` at a time.
+        let show = |per_frame: usize| {
+            let data = GameData::load().unwrap();
+            let mut director = AudioDirector::new(&audio, &data.tables.sfx_classes).unwrap();
+            director.set_sim_active(true);
+            let mut heard = NullBackend::default();
+            let mut app = fx_app(data, Config::defaults(), Vec2::new(1280., 720.));
+            app.insert_resource(WorldSource::Sim {
+                sim: Box::new(sim.clone()),
+                spawns: vec![],
+                books: vec![],
+            });
+            app.world_mut().resource_mut::<Actors>().artificers = sim.artificers();
+            let mut draw = Schedule::default();
+            draw.add_systems((events, simulate).chain());
+            let (mut parts, mut rings, mut sounds, mut slowest) = (0, 0, 0, 0);
+            for frame in busiest.chunks(per_frame) {
+                {
+                    let mut clock = app.world_mut().resource_mut::<SimClock>();
+                    clock.hold = 0.0;
+                    clock.frame_events = frame.iter().flat_map(|t| t.1.clone()).collect();
+                    clock.frame_ticks = frame.to_vec();
+                    clock.ticks_last_frame = frame.len() as u32;
+                }
+                let t0 = std::time::Instant::now();
+                draw.run(app.world_mut());
+                for (stats, ev) in frame {
+                    director.sim_tick(stats, ev);
+                }
+                slowest = slowest.max(t0.elapsed().as_micros());
+                let before = heard.log.len();
+                director.drain(&mut heard);
+                sounds = sounds.max(
+                    (heard.log[before..].iter())
+                        .filter(|c| matches!(c, AudioCommand::Play { .. }))
+                        .count(),
+                );
+                director.frame(::audio::View::default());
+                let j = app.world().resource::<Juice>();
+                parts = parts.max(j.parts.len());
+                rings = rings.max(j.rings.len());
+                assert!(j.parts.len() <= j.particle_cap() && j.rings.len() <= MAX_RINGS);
+                assert!(j.flashes.len() <= MAX_FLASHES);
+            }
+            println!(
+                "BUSY {per_frame} ticks a frame: {events_in} events, {blasts} blasts; at most {parts} particles, {rings} rings, {sounds} sounds started in a frame, slowest frame {slowest} us"
+            );
+            sounds
+        };
+        let usual = show(1);
+        show(8);
+        let burst = show(44);
+        assert!(
+            usual <= burst && burst <= usize::from(audio.max_voices),
+            "{burst} sounds"
+        );
+    }
+
+    /// A page that froze can show a knockout after the victim has dropped back in elsewhere. The
+    /// effect belongs to where they fell. Without a new life it stays at the drawn body.
+    #[test]
+    fn a_late_knockout_is_drawn_where_the_victim_fell() {
+        for back_in in [true, false] {
+            let mut app = fx_app(
+                GameData::load().unwrap(),
+                Config::defaults(),
+                Vec2::new(1280., 720.),
+            );
+            let (sim, _) = crate::play::tests::a_four_player_fight();
+            let mut views = sim.artificers();
+            let victim = &mut views[0];
+            victim.alive = back_in;
+            victim.pos = sim::Px { x: 100, y: 100 };
+            let id = victim.id;
+            app.insert_resource(WorldSource::Sim {
+                sim: Box::new(sim),
+                spawns: vec![],
+                books: vec![],
+            });
+            app.world_mut().resource_mut::<Actors>().artificers = views;
+            let fell = sim::Px { x: 300, y: 200 };
+            app.world_mut().resource_mut::<SimClock>().frame_events = vec![SimEvent::Knockout {
+                artificer: id,
+                at: fell,
+            }];
+            let mut draw = Schedule::default();
+            draw.add_systems(events);
+            draw.run(app.world_mut());
+            let j = app.world().resource::<Juice>();
+            let at = if back_in {
+                px(fell)
+            } else {
+                px(sim::Px { x: 100, y: 100 })
+            };
+            assert!(!j.rings.is_empty() && j.rings.iter().all(|r| r.cell == at));
+        }
     }
 
     #[test]
@@ -5083,127 +5303,13 @@ mod tests {
             };
             let sim_inst = sim::Sim::new(data.tables.clone(), &init).expect("Sim::new");
 
-            let r = &data.present.render;
-            let mut tones = vec![[Color::BLACK; 3]; 256];
-            for m in &data.set.materials {
-                let p = &m.render.palette;
-                let pick =
-                    |i: usize| color_of(p.get(i).or(p.last()).map_or("#444444", |s| s.as_str()));
-                tones[usize::from(m.id)] = [pick(0), pick(1), pick(2)];
-            }
-            let tune = r.juice.clone().unwrap_or_else(default_juice);
-            let mut ramp = vec![color_of("#FFF9E0")];
-            ramp.extend(tune.ember_ramp.iter().map(|c| color_of(c)));
-            let light_cfg = lighting(r);
-            let blocks = rain_blockers(&data.set);
-            let seat_colors = r.player_colors.iter().map(|c| color_of(c)).collect();
             let default_book = data.tables.default_spellbook.clone();
-
-            let mut app = App::new();
-            app.add_plugins((
-                bevy::app::TaskPoolPlugin::default(),
-                bevy::asset::AssetPlugin::default(),
-                bevy::time::TimePlugin,
-            ));
-            app.init_asset::<Mesh>();
-            app.init_asset::<ColorMaterial>();
-            app.init_asset::<Image>();
-            app.init_asset::<Font>();
-            app.add_message::<Callout>();
-            app.insert_resource(cfg);
-            app.insert_resource(data);
-            app.insert_resource(SimClock::default());
-            let mut actors = Actors::default();
-            actors.size = (512, 288);
-            app.insert_resource(actors);
+            let mut app = fx_app(data, cfg, Vec2::new(1280., 720.));
             app.insert_resource(WorldSource::Sim {
                 sim: Box::new(sim_inst),
                 spawns: vec![(160, 232)],
                 books: vec![default_book],
             });
-            app.insert_resource(CameraRig::for_test(
-                Vec2::ZERO,
-                2.5,
-                Vec2::new(1280.0, 720.0),
-            ));
-            app.insert_resource(CameraKick::default());
-            app.insert_resource(PresentationTimeScale::default());
-            app.insert_resource(PostImpact::default());
-            app.insert_resource(Lights::default());
-            app.insert_resource(FxLoad::default());
-            app.insert_resource(LocalInput::default());
-            app.insert_resource(Pointer::default());
-
-            let mut j = Juice {
-                tune,
-                light: light_cfg,
-                rng: 0x9E37_79B9,
-                trauma: 0.0,
-                dir: Vec2::Y,
-                frame: 0,
-                parts: Vec::new(),
-                next: 0,
-                sweeps: Default::default(),
-                rings: Vec::new(),
-                ring_next: 0,
-                core_flashes: Vec::new(),
-                core_next: 0,
-                scorches: Vec::new(),
-                scorch_next: 0,
-                preview: ShotPreview::default(),
-                flashes: Vec::new(),
-                flash_next: 0,
-                impact_flash_rgb: Vec3::ZERO,
-                impact_bloom: 0.0,
-                impact_exposure: 0.0,
-                chain_blasts: 0,
-                chain_timer: 0.0,
-                hitstop_cooldown: 0.0,
-                slomo_cooldown: 0.0,
-                floaters: Vec::new(),
-                turn: TurnStats::default(),
-                spell_of: [0; 64],
-                trail: Vec::new(),
-                last: Vec::new(),
-                floor_watch: Vec::new(),
-                retreat: None,
-                blocks,
-                tones,
-                seat_colors,
-                colorblind_mode: 0,
-                ramp,
-                body_font: Handle::default(),
-                head_font: Handle::default(),
-                hud_callouts: false,
-                font_ppc: 0.0,
-                you_chevron: Handle::default(),
-                you_markers: Vec::new(),
-                last_match_gen: 0,
-                slingshot_ring_img: Handle::default(),
-                slingshot_ring: None,
-                slingshot_cancel: None,
-                aim_readout: None,
-            };
-            j.turn.last_cast_ultimate = true;
-            app.insert_resource(j);
-
-            {
-                let world = app.world_mut();
-                let mut meshes = world.remove_resource::<Assets<Mesh>>().unwrap();
-                let mut mats = world.remove_resource::<Assets<ColorMaterial>>().unwrap();
-                let mut cmds = world.commands();
-                let batches = FxBatches {
-                    parts: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_PARTICLE),
-                    dye: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_DYE),
-                    core: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_CORE_FLASH),
-                    scorch: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_SCORCH),
-                    arc: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_ARC),
-                };
-                world.insert_resource(meshes);
-                world.insert_resource(mats);
-                world.insert_resource(batches);
-                world.flush();
-            }
 
             let mut ev_sched = Schedule::default();
             ev_sched.add_systems(events);

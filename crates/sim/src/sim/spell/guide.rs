@@ -1,3 +1,5 @@
+//! The aim guide, and the self-hit warnings that only the league's guided scripts use.
+//!
 //! Warnings reuse the very ray the player sees. A guide is deliberately a
 //! frozen-world prediction: new terrain, reactions and future movement are
 //! unknown. Never treat the end of a short flight preview as a collision.
@@ -54,9 +56,23 @@ struct Launch {
 }
 
 impl Sim {
-    /// Contacts of an ordinary cast that could hurt its caster.
+    /// Whether a Volcano may open in a stage after the first: the recipe has one, and a trigger.
+    pub(super) fn later_volcano(&self, book: u8, slot: u8, shots: &[(Node, i32)]) -> bool {
+        let modules = &self.tables.modules;
+        shots.iter().any(|(node, _)| node.trigger.is_some())
+            && self
+                .book(book)
+                .and_then(|b| b.slot(slot))
+                .is_some_and(|(spell, _)| {
+                    (spell.0.iter())
+                        .filter_map(|r| modules.get(usize::from(r.module)))
+                        .any(|m| m.id == "volcano")
+                })
+    }
+
+    /// Contacts of an ordinary cast that could hurt its caster (none unless `WARN`).
     #[allow(clippy::too_many_arguments)] // the opening volley, and the guide's scratch
-    pub(super) fn volley_warnings(
+    pub(super) fn volley_warnings<const WARN: bool>(
         &self,
         w: &Artificer,
         posed: Option<&Artificer>,
@@ -74,7 +90,7 @@ impl Sim {
             dir,
             power,
         };
-        self.follow_launches(
+        self.follow_launches::<WARN>(
             w,
             posed,
             slot,
@@ -90,7 +106,7 @@ impl Sim {
     /// warning about the opening rays. `falls` receives the drop of each
     /// later Volcano, from the end of its ray to the ground.
     #[allow(clippy::too_many_arguments)] // one queue of releases, and the guide's scratch
-    fn follow_launches(
+    fn follow_launches<const WARN: bool>(
         &self,
         w: &Artificer,
         posed: Option<&Artificer>,
@@ -139,6 +155,7 @@ impl Sim {
                     slot,
                     x,
                     y,
+                    motion: (w.vx, w.vy),
                 };
                 let lead = lead_copy(node);
                 let others = (0..node.copies).filter(|&k| k != lead);
@@ -176,10 +193,10 @@ impl Sim {
                         }
                     }
                     steps = steps.saturating_sub(cost.max(1));
-                    let risk = self
-                        .guide_warning(w, node, stage, &o, impact, &path)
-                        .or_else(|| follow.burst.filter(|at| self.effect_reaches(w, node, *at)));
-                    if let Some(at) = risk
+                    if WARN
+                        && let Some(at) = self
+                            .guide_warning(w, node, stage, &o, impact, &path)
+                            .or_else(|| follow.burst.filter(|at| self.effect_reaches(w, node, *at)))
                         && !warnings.contains(&at)
                     {
                         warnings.push(at);
@@ -364,13 +381,13 @@ impl Sim {
         self.stroke_warnings_from(owner, slot, stroke, None)
     }
 
-    /// [`Sim::stroke_warnings`] for a caster standing at `from` (see [`Sim::guide_warnings_from`]).
+    /// [`Sim::stroke_warnings`] for a caster in the pose `from` (see [`Sim::guide_warnings_from`]).
     pub fn stroke_warnings_from(
         &self,
         owner: ArtificerId,
         slot: u8,
         stroke: &Stroke,
-        from: Option<Px>,
+        from: Option<Pose>,
     ) -> Vec<Px> {
         let mut warnings = Vec::new();
         let Some(w) = self
@@ -418,7 +435,7 @@ impl Sim {
             }
         }
         if !releases.is_empty() {
-            self.follow_launches(
+            self.follow_launches::<true>(
                 w,
                 posed,
                 slot,

@@ -259,7 +259,7 @@ flowchart TD
 
 The walkable workshop takes the place of the old home menu. The QA bridge
 keeps the original screen and launch IDs. The player starts beside the
-Simulator. A and D move, W hovers, and E uses a station within 32 cells.
+Simulator. A and D move, W jumps and then hovers while held, and E uses a station within 32 cells.
 A tap or click anywhere on the station also opens it. Hold and release to
 cast into the sand pit. The four physical stations are the only permanent actions on
 the floor. Nothing floats above them. Use `?lab=ui` to exercise the illustrated
@@ -472,11 +472,11 @@ On phones the compact lobby identifies each seat by number. With five or six pla
 | `hud.timer.turn` | Top Center | Countdown seconds (`20 → 0`); pulses vermilion + ticks below `5 s` |
 | `hud.wind.vane` | Top Center-Right | Salvaged-bronze arrow + numeric strength (`-1.0` to `+1.0`) |
 | `hud.round.counter` | Top Center-Left | `Round N` + Sudden Death countdown (`Lava Tide in 3!` → pulsing `LAVA TIDE ACTIVE!`) |
-| `hud.net.transport` | Top Right | `Relay 24ms` (cyan) / `P2P 38ms` (amber) / `Local` (slate) / `Catching up...` |
+| `hud.net.transport` | Top Right; under Feedback and Pause on a phone | `Relay 24ms` (cyan) / `P2P 38ms` (amber) / `Local` (slate) / `Catching up...` |
 | `btn.hud.pause` | Top Right (`Esc`) | Opens `modal.pause` |
 | `hud.dock.spells` | Bottom Center | **7 Spell Cards (`btn.hud.spell.<0..6>`)**: **5 Standard (`0..=4`, keys `1–5`)** + **2 Ultimate (`5..=6`, keys `6/E` & `7/R`, solar-gold / vermilion crown frame)**. Shows item/rune icon, pure Cooldown overlay (`CD: 2`), active border, and chain preview (`hud.selected_spell`). Off-turn dims cleanly. |
 | `btn.hud.utility` | Bottom Left of Dock (`Q`) | **Swift Utility** card showing icon, Cooldown overlay, and `USED` dim state after casting this turn |
-| `hud.bar.hover` | Bottom Dock | Bronze-gold Hover Stamina bar (`0..100`); flashes bright on `RETREAT_PHASE` `+30` burst |
+| `hud.bar.hover` | Over your own Artificer | Hover fuel (`0..100`), drawn in the world by `juice/hover.rs` (#65030dcb). It shows while hover is in use or not full and fades once full: cyan, gold when low, a red outline round an empty bar. It moves under the feet near the top HUD and when you aim steeply up. The node stays in the UI tree with its value, but has no box in the dock |
 | `hud.toast.callout` | Upper Center | Highlight callout (`SELF-OWN!`, `CONDUCTED!`, `FLOOR GONE!`, `TOAD DUNK!`, `ALCHEMICAL MASTERPIECE!`) |
 
 #### B. Phase-Specific, Respawn, Inspect & Simultaneous Controls

@@ -39,6 +39,7 @@ fn pose(w: &ArtificerView) -> PredictedWalk {
         facing: w.facing,
         grounded: w.grounded,
         hovering: w.hovering,
+        jumping: w.jumping,
         hover: w.hover,
     }
 }

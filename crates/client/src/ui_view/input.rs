@@ -1056,6 +1056,9 @@ pub fn pointer_and_keys(
                 let role = pointer.touches.remove(&tid);
                 let tp = touch_presses.remove(&tid);
                 let long_press_consumed = tooltip.take_suppressed_touch(tid);
+                if let Some(role) = &role {
+                    pointer.note_lift(role, pos);
+                }
                 match role {
                     Some(TouchRole::Slingshot { anchor, .. }) => {
                         let st = eval_slingshot(anchor, pos);

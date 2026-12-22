@@ -1,8 +1,8 @@
 //! Use real, paid recipes, the rendered guide's 36-tick horizon, and
 //! ordinary casts to check that warnings are advisory in both modes.
 use sim::{
-    Act, ArtificerId, DamageKind, Level, MatId, MatchInit, MatchMode, PreviewHit, Px, ShotPreview,
-    Sim, SimEvent, Stroke, Tables, TickInput, TurnPhase, WindPreset,
+    Act, ArtificerId, DamageKind, Level, MatId, MatchInit, MatchMode, Pose, PreviewHit, Px,
+    ShotPreview, Sim, SimEvent, Stroke, Tables, TickInput, TurnPhase, WindPreset,
 };
 use std::sync::{Arc, OnceLock};
 
@@ -322,9 +322,48 @@ fn aim_guide_shows_where_a_later_volcano_lands() {
     }
 }
 
+/// Players see the guide without its warnings, and it is the same guide. A full set of warnings
+/// used to cut the list of later Volcanoes short; now up to five of them always show.
+#[test]
+fn the_plain_guide_is_the_warned_guide_without_the_warnings() {
+    for recipe in [
+        "ball",
+        "ball explosive split split",
+        "ball lob on_impact line volcano duration_up",
+        "ball split split split split on_impact ball split split split split on_impact line volcano",
+        "line volcano",
+        "ball airburst gas element:Electricity",
+        "liquid:Lava",
+    ] {
+        let s = world(MatchMode::Live, recipe, 200, 0);
+        for k in 0..24 {
+            let aim = (k * 65536 / 24) as u16;
+            for from in [None, Some(still(Px { x: 80, y: 90 }))] {
+                let (mut plain, mut warned) = (ShotPreview::default(), ShotPreview::default());
+                s.preview_guide_from(ME, 0, aim, 80, 36, from, &mut plain)
+                    .unwrap();
+                s.guide_warnings_from(ME, 0, aim, 80, 36, from, &mut warned)
+                    .unwrap();
+                let falls = plain.extra_paths.split_off(warned.extra_paths.len());
+                assert!(plain == warned, "{recipe} at {aim}");
+                assert!(falls.is_empty() || recipe.starts_with("ball split"));
+            }
+        }
+    }
+}
+
+fn still(at: Px) -> Pose {
+    Pose { at, vx: 0, vy: 0 }
+}
+
 /// Everything a guide shows for one aim: the paths, the warnings, the Warp landing, and for a
 /// Brush its stroke and that stroke's warnings.
-fn shown(s: &Sim, aim: u16, stroke: &Stroke, from: Option<Px>) -> impl PartialEq + std::fmt::Debug {
+fn shown(
+    s: &Sim,
+    aim: u16,
+    stroke: &Stroke,
+    from: Option<Pose>,
+) -> impl PartialEq + std::fmt::Debug {
     let before = s.snapshot();
     let mut p = ShotPreview::default();
     let risk = s.guide_warnings_from(ME, 0, aim, 60, 36, from, &mut p);
@@ -332,7 +371,7 @@ fn shown(s: &Sim, aim: u16, stroke: &Stroke, from: Option<Px>) -> impl PartialEq
         (p.path, p.extra_paths, p.impact, p.instant, risk),
         s.warp_guide_from(ME, 0, aim, 60, None, from),
         s.warp_guide_from(ME, 0, aim, 60, Some(stroke), from),
-        s.plan_stroke_from(ME, 0, stroke, from),
+        s.plan_stroke_from(ME, 0, stroke, from.map(|p| p.at)),
         s.stroke_warnings_from(ME, 0, stroke, from),
     );
     assert_eq!(before, s.snapshot(), "a guide changes nothing");
@@ -372,13 +411,13 @@ fn a_guide_from_a_pose_is_the_guide_of_a_caster_standing_there() {
         for aim in (0..32u16).map(|k| k * 2048) {
             let real = shown(&there, aim, &stroke, None);
             assert_eq!(
-                shown(&here, aim, &stroke, Some(place(73))),
+                shown(&here, aim, &stroke, Some(still(place(73)))),
                 real,
                 "{recipe} at {aim}"
             );
             let old = shown(&here, aim, &stroke, None);
             assert_eq!(
-                shown(&here, aim, &stroke, Some(place(64))),
+                shown(&here, aim, &stroke, Some(still(place(64)))),
                 old,
                 "{recipe} at {aim}"
             );
@@ -392,7 +431,7 @@ fn a_guide_from_a_pose_is_the_guide_of_a_caster_standing_there() {
 /// is no warning. One that comes back down on the predicted body is.
 #[test]
 fn the_self_hit_warning_is_about_the_predicted_body() {
-    let from = Some(Px { x: 73, y: 97 });
+    let from = Some(still(Px { x: 73, y: 97 }));
     let s = world(MatchMode::Live, "ball straight", 0, 0);
     let mut p = ShotPreview::default();
     let left = 32768;

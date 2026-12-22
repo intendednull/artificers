@@ -9,11 +9,47 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**v0.36.1 (SIM 36, protocol 8) is live**, deployed and tagged at `fe0c08d1` on 2026-12-21. It adds Instant Movement: the
+**v0.38.0 (SIM 38, protocol 8)** went to the browser on 2026-12-22.
+
+- **A jump that always works** (#33ef8500). A new press on the ground jumps 35 px without fuel; a press in the air, or a held first press near
+  the top, hovers. Under water each press is a stroke. In Instant Movement the start of a jump is eased over the measured delay, within the
+  same 6 px limit. Hover no longer cuts a fast rise short.
+- **Every landing counts.** 40% of landings went unnoticed, among them one deep fall in five. Damage amounts are unchanged. In four-bot
+  Live Trials falls are 8.5% of damage, up from 7.1%. Only the Tactical Bot brakes.
+- **Balls take on the caster's speed** along each ray, forwards only (#988c09aa), so nobody runs into the back of their own shot.
+
+**v0.37.0 (SIM 37, protocol 8)** was deployed and tagged at `901662a6` on 2026-12-22.
+
+- **Slower lingering damage** (#01dd2369). Per second: Lava 30 to 15, flame cloud 90 to 12, Electricity 60 to 12, steam 30 to 10, brine 26
+  to 8. Only the worst source counts. In turn-based matches lingering damage, with Burning, Corroding and Choking at turn start, stops at 100
+  until your own turn ends. The tide keeps 30, and blasts, direct hits and falls are unchanged. In lava-heavy duels at 3° the loser
+  never cast in 10%, down from 69%; with four players the third and fourth never cast in 5 and 9%, down from 65 and 69%.
+- **A lagging page still shows what happened** (`catch_up.rs`). It used to skip the effects, sound and damage numbers of every tick it
+  replayed: in turns from about 130 ms behind, in Live Trials after a freeze of about 200 ms. Now it shows the last half second in full,
+  and casts, knockouts and one damage total per player from up to 3 seconds back.
+
+**v0.36.3 (SIM 36, protocol 8)** was deployed and tagged at `3c3eccc2` on 2026-12-22. "Not safe there" shows beside a
+refused respawn pick, the phone connection readout is clear of the Live Trial clock, and the "may hit you" warning is gone.
+It includes two changes by CLyonsDev that were already live in the browser: [layered battle music](music-guide.md) (PR #38) and the
+gas shader compiling during the load (PR #39), so the first gas no longer freezes play for 1 to 1.5 seconds.
+The desktop builds are published.
+
+**In the browser since 2026-12-22, on top of v0.36.3**, and in the v0.37.0 desktop builds: a hover gauge above your
+own Artificer (#65030dcb), leaving Practice puts you by the door you came in through (#f3f2ed49), the doorway shows the practice area
+(#ec767e08), and the feedback form says when your match is paused.
+
+**v0.36.2 (SIM 36, protocol 8)** was deployed and tagged at `fbbb4437` on 2026-12-22. The desktop builds are published. Harmful gases stay visible where
+clouds pile up: mixed gases show as drifting patches, each in its own look, and a gas dense enough to hurt keeps a quarter
+of the cloud. At phone size, drawing work rises 1.5% with five overlapping clouds
+(1.4% with lighting off, as on slow devices) and 0.3% with one. A new test compiles every
+shader we ship (`shader_check.rs`).
+
+**v0.36.1 (SIM 36, protocol 8)** was deployed and tagged at `fe0c08d1` on 2026-12-21. It adds Instant Movement: the
 player's own body is drawn at once in a Live Trial, at most 6 px ahead of the room, and the aim guide starts from the
 full prediction. Hits do not change, and replays end on the same hashes as v0.36.0. With bots at a 100 ms round trip, no
 hit of 201 landed more than 8 px clear of the drawn body, against 30 without the limit. With uneven frames it was one of
-146, by 9 px. Tick-stamped inputs (PROTO 9) follow only if the measured corrections call for them.
+146, by 9 px. The operator played it and said on 2026-12-22 that the networking feels a lot better. Tick-stamped inputs
+(PROTO 9) follow only if the measured corrections call for them.
 
 **v0.36.0 (SIM 36, protocol 8)** was deployed and tagged at `0b6dae1c` on 2026-12-21. The desktop
 builds are published.
@@ -29,14 +65,14 @@ builds are published.
 
 **In progress:**
 
-1. **Harmful gases stay visible** ships as v0.36.2 (same SIM and protocol). Where clouds piled up, Oil or Flux could hide a
-   harmful gas. Mixed gases now show as drifting patches, each in its own look, and a gas dense enough to hurt keeps a
-   quarter of the cloud. Phone drawing work rises 1.55% with five overlapping clouds and 0.35% with one. Films show no
-   flicker, and players and shots stay clear in a crowded Live Trial.
-2. **First-turn knockouts** (`proto/first-cast`, an experiment that will not be merged). [League round 2](../playtests/league/README.md)
-   is played: the first to act won 89 of 90 duels and one was a draw, and in 84 the loser never cast. Lava, then
-   Gunpowder, can deal a full 120 health in one cast. Five rules are being measured, with and without aim error. The
-   operator chooses which rule ships, if any.
+1. **Better bots** (`feat/bot-self-care`). In [League round 2](../playtests/league/README.md) the first to act won 89 of 90
+   duels and one was a draw, and in 84 the loser never cast. The operator decided on 2026-12-22 that **the rules stay as they
+   are** and the bots should play better. This covers the league's guided scripts and the built-in bots, with no sim change.
+   Measured on 2026-12-22, as the share of the loser's lost health that came from their own spells: Easy Bot 63% with starter
+   books, Tactical Bot 31 to 36% in Live Trials and about 0 to 3% in duels, the round 2 scripts 6%. In 185 of 270 lava-heavy
+   duels the loser fell before their first turn, which better play can't change.
+   `proto/first-cast` stays an unmerged experiment. League round 3
+   follows with the better scripts.
 
 **After that:** the gas shortcut on its own with full parity checks, and relay metrics after a privacy review.
 
@@ -428,21 +464,27 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
-- **Say why a respawn pick was refused** (lead, 2026-12-21): a spot can turn unsafe while the click is on its way, when an
-  enemy comes near or acid drifts in, and the click then seems lost. Show a short "Not safe there" beside the red ghost
-  when the sim answers a sent pick with `BadRespawn`.
+- **Idea: show when the limit on damage over time is reached** (lead, 2026-12-22). In turn-based matches it stops at 100 until
+  your own turn ends, and nothing on screen says so. Today only the Burning description does, which every Lava tooltip shows.
+- **A match seemed to stall between turns with the feedback form open** (feedback #1538854a, 2026-12-22): answered. The form
+  pauses a match that runs in the player's own tab, and now says so. The layered music was not the cause: frame times at the match
+  start and at turn changes were the same with the old and new music (one run each, software drawing, so only a large hitch would show).
+  A second cause of a real freeze was the first gas of the session, which stopped the game for over a second (fixed by PR #39).
+- **Battle music memory on phones** (review of PR #38, 2026-12-22): measured with `scripts/perf-music.mjs --check memory` on an
+  emulated phone, v0.36.2 against the layered music. Decoded music peaks at 192 MiB while a battle track loads (was 130) and settles
+  at 104 MiB in the battle (was 96). About 34 MiB of the peak is the menu track. Dropping it before the three layers decode did not
+  lower the measured peak: the game had let go of it, but the browser kept it until its next garbage collection, and a forced one
+  freed it. A phone short of memory may collect sooner. So nothing was changed. If real phones ever have trouble, use mono layers
+  or a lower sample rate on touch devices, which would about halve a battle track.
+- **`cast_seq` in the test bridge counts what a page showed** (2026-12-22), not what happened. After a freeze of more than three
+  seconds, or a rejoin, older casts are left out on purpose (`play/catch_up.rs`). To check that pages agree, compare the turn's hash.
+- **The `--live-pick` walk can fail by chance** (2026-12-22): the player's Ultimate may still be recharging, so they don't
+  knock themselves out within 30 s, or no free respawn spot is far enough away. Make its setup deterministic.
+- **No "may hit you" warning** (operator, 2026-12-22): "self damage is a core and funny part of this game". The mark and its
+  label are gone from matches and the practice cavern. `Sim::guide_warnings` stays for the league tools only: guided
+  scripts, `cast_census` and `guide_cost`. Do not add self-hit warnings for players.
 - **Tactical Bot can stop in its own acid:** after an acid throw (seen with Vial's Mole Acid) it may wait where the spill
   flows back over it. Found while tracing `tactical_uses_cleanse_splash_when_corroding` (2026-12-21).
-- **"May hit you" misses most electric clouds** (SIM 36 cast census, 2026-12-21). Standing still in the cloud, Shock
-  Flask knocks out its caster on 50 of 64 sampled casts and Shock Fog on 24 of 64. 72 of those 74 show no warning.
-  `effect_reaches` in `crates/sim/src/sim/spell/guide.rs` does count electric mist, but only within half the plume's
-  width (about 11 px) of the end of the stream. The harm reaches much farther, probably because the cloud spreads and
-  discharges as one body; confirm that first. Nobody who walks away is knocked out on an ordinary aim. Widen the
-  warning in the next batch; the spells stay as they are.
-  - The other 274 harmful casts without a warning are smaller. Fire Drill, Fuse Garden and Burning Veil make up 160 and
-    Acid Trail, Geyser and Acid Drop 94.
-  - All 56 false alarms among the starters come from Eye of the Storm and Windbreak, 28 each.
-  - Measure with `cargo run --release -p harness --example cast_census`. The last field of each line is the warning.
 - **Scatter the last two cloud patterns (next visual batch):** Brimstone's crossed lines and Gunpowder's embers still sit in
   regular rows. Give them the scatter the other marks have: `mark_at` in `gas.wesl` and its twin in `gas_render/flavor.rs`.
 - **A rival whose outline matches the gas around it is untested:** the orange player in fire, or the pink one in Hex Ooze.

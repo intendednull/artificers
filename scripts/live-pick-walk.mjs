@@ -101,11 +101,21 @@ export async function walkLivePick({ui, send, evaluate, runStep, click, tap, tou
   const x0 = Math.min(...keys.map((b) => b.x)), y0 = Math.min(...keys.map((b) => b.y));
   const dockRect = {x: x0, y: y0, w: Math.max(...keys.map((b) => b.x + b.w)) - x0, h: Math.max(...keys.map((b) => b.y + b.h)) - y0};
 
-  // Knock the player out fast: the Ultimate, clicked at its own feet (a headless probe puts it
-  // down in about 5 s), rather than waiting minutes for a bot.
-  await runStep({do: 'click', id: 'btn.hud.spell.6'});
+  // Knock the player out fast, at its own feet: the Ultimate first (a headless probe puts it
+  // down in about 5 s), then the heavy spells in turn. One Ultimate is not lethal on every spawn,
+  // and a spell that is recharging just refuses.
+  const heavy = [6, 5, 4, 2];
   for (let waited = 0; (await banner()) !== 'Knocked out'; waited += 100) {
     assert(waited < 30_000, 'the player knocked itself out within 30 s of game time');
+    // Ten tries of 100 ms with each spell, so a cast has time to leave.
+    if (waited % 1_000 === 0) {
+      const {nodes} = await ui('snapshot');
+      const turn = (waited / 1_000) % heavy.length;
+      const ready = [...heavy.slice(turn), ...heavy.slice(0, turn)].map((s) => `btn.hud.spell.${s}`)
+        .find((id) => nodes[id]?.enabled);
+      // None is ready while the player is being knocked out: the next look sees the banner.
+      if (ready) await runStep({do: 'click', id: ready});
+    }
     const r = (await game()).respawn;
     if (r.alive && r.me && r.view) {
       const pt = cellToScreen(r.view, r.map, [r.me[0], r.me[1] + 6]);
@@ -146,6 +156,22 @@ export async function walkLivePick({ui, send, evaluate, runStep, click, tap, tou
     await ui('cmd', {advance: 50});
   }
   await shot('live-pick-window');
+  // The ground at the bottom edge is no place to stand: the room refuses it, the player reads why
+  // beside the spot, and the prompt stays open for the next pick.
+  const solid = cellToScreen(open.st.respawn.view, [mw, mh], [Math.round(mw * 0.6), mh - 4]);
+  await (mobile ? tap(solid) : click(solid));
+  const no = await until((st) => st.respawn.refused || st.respawn.alive, 'an answer to the pick in the ground', 1_000);
+  assert(no.st.respawn.refused && no.st.respawn.open, `refused with the prompt open: ${JSON.stringify(no.st.respawn)}`);
+  assert.deepEqual(no.st.respawn.refused, no.st.respawn.sent.cell, 'the message is at the refused pick');
+  await synced();
+  // Readable: on screen, and not behind the dock or a player card.
+  const [bx, by, bw, bh] = (await game()).respawn.refused_box ?? [];
+  assert(bx >= 0 && by >= 0 && bx + bw <= W && by + bh <= H, `the message is on screen: ${[bx, by, bw, bh]}`);
+  const over = Object.entries((await ui('snapshot')).nodes).find(([id, {bounds: b}]) => id !== 'canvas.hud.world' &&
+    !id.startsWith('screen.') && b?.w > 0 && b.x < bx + bw - 1 && bx < b.x + b.w - 1 && b.y < by + bh - 1 && by < b.y + b.h - 1);
+  assert(!over, `the message is clear of the HUD: ${JSON.stringify(over)} covers ${[bx, by, bw, bh]}`);
+  await shot('live-pick-refused');
+  log(`a pick in the ground at ${JSON.stringify(no.st.respawn.refused)} was refused, with the prompt still open`);
   if (mobile) {
     // The phone clears the dock while the player is down: its area is open arena now, and a tap
     // there reaches the picker (the sim then takes or refuses the spot on its own merits).
@@ -195,7 +221,9 @@ export async function walkLivePick({ui, send, evaluate, runStep, click, tap, tou
   log(`dropped in at centre ${JSON.stringify(at)} (picked feet ${tx}, ${ty}), banner ${JSON.stringify(placed.b)}`);
   assert(Math.abs(at[0] - tx) <= 16 && Math.abs(at[1] - (ty - 6)) <= 16,
     `placed at the far-side pick: ${JSON.stringify(at)} vs (${tx}, ${ty})`);
-  assert(Math.abs(at[0] - outAt[0]) >= mw / 3, 'the pick is on the far side from the knockout');
+  // The farthest spot on open arena: a knockout near the middle can leave none a third of the map away.
+  const gone = Math.abs(at[0] - outAt[0]);
+  assert(gone >= mw / 4, `the pick is far from the knockout: ${gone} of ${mw} px`);
   assert.equal(placed.b, 'Shielded', 'the selection click cast nothing: the spawn shield is up');
   // The player is Artificer 0; the bots cast as they please.
   checkPassCasts({...beforePick, active_wizard: 0}, await game());

@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cell::{Cell, CellFlags};
 use crate::fixed::FX_ONE;
-use crate::sim::actors::{NO_SEAT, clamp_speed, seat};
+use crate::sim::actors::{Harm, NO_SEAT, clamp_speed, seat};
 use crate::sim::ca::{GAS_BLOCKED, GAS_FLAMMABLE, GAS_HOT, MatInfo, cell_rng, tick_key};
 use crate::sim::{CHUNK, DIRTY_GAS, MAX_SEATS, Sim, status};
 use crate::tables::{FieldReactions, GasSpecies, ReactionVerb, StatusKind, VaporChannel};
@@ -35,6 +35,12 @@ pub(super) const CLOUD_EDGE: u16 = 200;
 const BURN_DENSITY: u16 = 900;
 const SCALD_DENSITY: u16 = 1100;
 const CHOKE_DENSITY: u16 = 900;
+/// Health a second a dense cloud takes: flame, steam and brine. Below Lava's 15 (SIM 37).
+pub const CLOUD_DAMAGE: [(&str, u16, DamageKind); 3] = [
+    ("flame cloud", 12, DamageKind::Burn),
+    ("steam cloud", 10, DamageKind::Burn),
+    ("brine cloud", 8, DamageKind::Choke),
+];
 /// Hard velocity clamp in fixed-point coarse cells/tick (`4.0` cells/tick).
 pub const MAX_VEL: i32 = 4 * FX_ONE;
 /// Hard pressure clamp (prevents runaway on extreme blasts).
@@ -2183,6 +2189,41 @@ impl Sim {
         true
     }
 
+    /// What the clouds around a player do to them, credited to whoever made them. Sampled at the
+    /// head, centre and feet like the statuses in [`Sim::step_gas`].
+    pub(super) fn cloud_harm(&self, a: &super::actors::Artificer) -> [Option<Harm>; 3] {
+        let Some(g) = self.state.gas.as_ref().filter(|_| a.standing()) else {
+            return [None; 3];
+        };
+        let (w, h) = (self.state.w, self.state.h);
+        let c = a.centre();
+        let feet = (a.px().1 + i32::from(ARTIFICER_H) - 1).min(i32::from(h) - 1);
+        let (_, _, _, brine_c, _, steam, flame_c, owner_c) = g.sample_world(c.x, c.y, w, h);
+        let (_, _, _, brine_f, _, _, flame_f, owner_f) = g.sample_world(c.x, feet, w, h);
+        let (_, _, _, _, _, _, flame_h, owner_h) = g.sample_world(c.x, a.px().1, w, h);
+        let by = [owner_c, owner_f, owner_h]
+            .into_iter()
+            .find(|o| *o != NO_SEAT)
+            .and_then(seat);
+        let flame = flame_c.max(flame_f).max(flame_h) >= BURN_DENSITY;
+        let brine = brine_c.max(brine_f) >= CHOKE_DENSITY;
+        let harm = |k: usize, on: bool, stain: StatusKind| {
+            let (_, hps, kind) = CLOUD_DAMAGE[k];
+            on.then_some(Harm {
+                hps,
+                kind,
+                cap: None,
+                cause: DamageCause::Status { stain: stain as u8 },
+                by,
+            })
+        };
+        [
+            harm(0, flame, StatusKind::Burning),
+            harm(1, steam >= SCALD_DENSITY, StatusKind::Burning),
+            harm(2, brine, StatusKind::Choking),
+        ]
+    }
+
     /// Steps the gas field, refreshes its obstacle mask deterministically, applies species forces
     /// & statuses using head/centre/feet sampling, and ignites flammable CA cells (Opus S1, S3, S4, S6).
     pub(super) fn step_gas(&mut self, out: &mut Vec<SimEvent>) {
@@ -2230,7 +2271,6 @@ impl Sim {
 
         // Apply forces, statuses, and periodic hazards to Artificers & projectiles.
         let t = self.tables.clone();
-        let mut dmg_queue: Vec<(usize, u16, DamageKind, DamageCause, Option<SeatId>)> = Vec::new();
         let mut ignite_queue: Vec<usize> = Vec::new();
         let mut brine_stain_queue: Vec<usize> = Vec::new();
         {
@@ -2242,23 +2282,15 @@ impl Sim {
                 let (_px, py) = a.px();
                 let c = a.centre();
                 let feet_y = (py + i32::from(ARTIFICER_H) - 1).min(i32::from(h) - 1);
-                let (vx_c, vy_c, _, brine_c, ether_c, steam_c, flame_c, owner_c) =
+                let (vx_c, vy_c, _, brine_c, ether_c, steam_c, flame_c, _) =
                     g.sample_world(c.x, c.y, w, h);
-                let (_, _, _, brine_f, _, _, flame_f, owner_f) = g.sample_world(c.x, feet_y, w, h);
-                let (_, _, _, _, ether_h, _, flame_h, owner_h) = g.sample_world(c.x, py, w, h);
+                let (_, _, _, brine_f, _, _, flame_f, _) = g.sample_world(c.x, feet_y, w, h);
+                let (_, _, _, _, ether_h, _, flame_h, _) = g.sample_world(c.x, py, w, h);
 
                 let brine = brine_c.max(brine_f);
                 let ether = ether_c.max(ether_h);
                 let steam = steam_c;
                 let flame = flame_c.max(flame_f).max(flame_h);
-                let by = seat(if owner_c != NO_SEAT {
-                    owner_c
-                } else if owner_f != NO_SEAT {
-                    owner_f
-                } else {
-                    owner_h
-                });
-
                 // Ether provides strong anti-gravity upward lift (Rule 12!).
                 if ether >= 700 {
                     let lift = (i32::from(ether) * 145 / i32::from(GAS_DENS_MAX)).max(36);
@@ -2281,38 +2313,11 @@ impl Sim {
                         a.grounded = false;
                     }
                 }
+                // What the clouds do to health is in `cloud_harm`.
                 if flame >= BURN_DENSITY && tick.is_multiple_of(8) {
                     ignite_queue.push(wi);
-                    dmg_queue.push((
-                        wi,
-                        12,
-                        DamageKind::Burn,
-                        DamageCause::Status {
-                            stain: StatusKind::Burning as u8,
-                        },
-                        by,
-                    ));
                 } else if brine >= CHOKE_DENSITY && tick.is_multiple_of(14) {
                     brine_stain_queue.push(wi);
-                    dmg_queue.push((
-                        wi,
-                        6,
-                        DamageKind::Choke,
-                        DamageCause::Status {
-                            stain: StatusKind::Choking as u8,
-                        },
-                        by,
-                    ));
-                } else if steam >= SCALD_DENSITY && tick.is_multiple_of(12) {
-                    dmg_queue.push((
-                        wi,
-                        6,
-                        DamageKind::Burn,
-                        DamageCause::Status {
-                            stain: StatusKind::Burning as u8,
-                        },
-                        by,
-                    ));
                 }
             }
             for b in &mut self.state.bodies {
@@ -2347,17 +2352,6 @@ impl Sim {
         brine_rates[StatusKind::Choking as usize] = 50;
         for wi in brine_stain_queue {
             status::stain(&t, &mut self.state.artificers[wi], &brine_rates, out);
-        }
-        for (wi, amt, kind, cause, by) in dmg_queue {
-            status::hurt(
-                &t,
-                &mut self.state.artificers[wi],
-                amt,
-                kind,
-                cause,
-                by,
-                out,
-            );
         }
 
         if !still_active {
@@ -2676,8 +2670,13 @@ mod tests {
         sim.gas_on_spark(c.x, c.y, 0);
         sim.state.tick = 8;
         sim.step_gas(&mut Vec::new());
+        let harm = sim.cloud_harm(&sim.state.artificers[0])[0].expect("in the flames");
+        assert_eq!((harm.hps, harm.by), (12, Some(SeatId(0))));
         let actor = &sim.state.artificers[0];
-        assert_eq!(actor.hp, hp - 12);
+        assert_eq!(
+            actor.hp, hp,
+            "the flames take health over time, not at once"
+        );
         assert!(actor.stains[StatusKind::Burning as usize] >= 40);
         assert!(!actor.grounded && actor.vy < 0);
     }
@@ -2700,10 +2699,100 @@ mod tests {
         // Sample on the first Brine hazard tick.
         sim.state.tick = 14;
         sim.step_gas(&mut out);
-        assert!(
-            sim.state.artificers[0].hp == hp0 - 6,
-            "grounded actor with Brine at feet must take Choking damage"
+        assert!(sim.state.artificers[0].stains[StatusKind::Choking as usize] > 0);
+        sim.ensure_gas().brine[GasField::idx(gx as usize, gy as usize)] = 2800;
+        for _ in 0..60 {
+            sim.contact_artificers(&mut out);
+        }
+        assert_eq!(
+            sim.state.artificers[0].hp,
+            hp0 - 8,
+            "grounded actor with Brine at feet chokes for 8 a second"
         );
+    }
+
+    /// A new life's shield holds against clouds as it does against cells.
+    #[test]
+    fn a_spawn_shield_covers_clouds() {
+        let lost = |invuln: u16| {
+            let sim = test_sim();
+            let mut init = crate::MatchInit::duel(7, &sim.tables);
+            init.config.mode = crate::MatchMode::Live;
+            let mut sim = Sim::new(sim.tables.clone(), &init).expect("live");
+            let before = sim.state.artificers[0].hp;
+            for _ in 0..60 {
+                sim.state.live.as_mut().expect("live").actors[0].invuln = invuln;
+                let c = sim.state.artificers[0].centre();
+                let (gx, gy) = GasField::world_to_gas(c.x, c.y, sim.state.w, sim.state.h);
+                for (x, y) in (-1..=1).flat_map(|x| (-1..=1).map(move |y| (gx + x, gy + y))) {
+                    if x >= 0 && y >= 0 && x < i32::from(GAS_W) && y < i32::from(GAS_H) {
+                        let i = GasField::idx(x as usize, y as usize);
+                        sim.ensure_gas().brine[i] = GAS_DENS_MAX;
+                    }
+                }
+                sim.tick_multi(&[TickInput::default(); 2], &mut Vec::new());
+            }
+            before - sim.state.artificers[0].hp
+        };
+        assert!(lost(0) >= 6, "{}", lost(0));
+        assert_eq!(lost(60), 0);
+    }
+
+    /// Two bad things at once hurt like the worse one, whichever is a cloud and whichever a
+    /// cell, and whichever the player's statuses make worse.
+    #[test]
+    fn a_cloud_and_a_cell_hurt_like_the_worse_one() {
+        const HOT: MatId = MatId(2);
+        let lost = |hps: u16, clouds: [bool; 3], coat: Option<StatusKind>| {
+            let mut sim = test_sim();
+            let mut t = (*sim.tables).clone();
+            t.materials[usize::from(HOT.0)].contact_damage = Some(crate::tables::ContactDamage {
+                hp_per_second: hps,
+                kind: DamageKind::Shock,
+                turn_cap: None,
+            });
+            t.statuses = [
+                (StatusKind::Oiled, DamageKind::Burn),
+                (StatusKind::Wet, DamageKind::Shock),
+            ]
+            .map(|(kind, dk)| crate::tables::StatusProps {
+                kind,
+                threshold: 30,
+                duration_turns: 2,
+                modifiers: vec![crate::tables::StatusMod::DamageTakenPct { kind: dk, pct: 100 }],
+            })
+            .to_vec();
+            sim.tables = std::sync::Arc::new(t);
+            let c = sim.state.artificers[0].centre();
+            if hps > 0 {
+                let cell = sim.new_cell(HOT, 0);
+                sim.put(c.x as u16, c.y as u16, cell);
+            }
+            let (gx, gy) = GasField::world_to_gas(c.x, c.y, 512, 288);
+            let i = GasField::idx(gx as usize, gy as usize);
+            let g = sim.ensure_gas();
+            for (field, on) in [&mut g.flame, &mut g.steam, &mut g.brine]
+                .into_iter()
+                .zip(clouds)
+            {
+                field[i] = if on { 3000 } else { 0 };
+            }
+            if let Some(k) = coat {
+                sim.state.artificers[0].stains[k as usize] = 100;
+            }
+            let before = sim.state.artificers[0].hp;
+            for _ in 0..120 {
+                sim.contact_artificers(&mut Vec::new());
+            }
+            before - sim.state.artificers[0].hp
+        };
+        let all = [true; 3];
+        assert_eq!(lost(0, all, None), 24, "the flames, not all three");
+        assert_eq!(lost(20, [false; 3], None), 40);
+        assert_eq!(lost(20, all, None), 40, "the cell is worse");
+        assert_eq!(lost(9, all, None), 24, "the flames are worse");
+        assert_eq!(lost(20, all, Some(StatusKind::Oiled)), 48, "Oiled flames");
+        assert_eq!(lost(9, all, Some(StatusKind::Wet)), 36, "a Wet shock");
     }
 
     #[test]
@@ -3030,6 +3119,7 @@ mod tests {
                 slot: 0,
                 x: 182,
                 y: 276,
+                motion: (0, 0),
             },
             0,
             &n,
@@ -3202,6 +3292,7 @@ mod tests {
                 slot: 0,
                 x,
                 y: a.y - 12,
+                motion: (0, 0),
             };
             let mut events = vec![];
             let dir = (0, -crate::trig::Q14);

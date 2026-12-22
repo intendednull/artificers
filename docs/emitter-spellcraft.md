@@ -61,6 +61,12 @@ Warp tries to land the caster at the first Ball impact, Line endpoint, last pain
 
 Both actions belong only to the original Artificer for the current life. Release on hover, recast, knockout, seat loss or respawn. Sweep the whole body against terrain, stop short of a wall and never prolong Chaos, refill hover, refresh a cast or grant a shield.
 
+### Casting on the move
+
+A Ball takes its caster's speed along the aim, whatever gave it: running, a jump, a flight or a blast. Speed sideways or backwards adds nothing, so a shot goes where it points and running away never weakens it. In a Split or Fan each ray gains the speed along its own direction. Nobody runs into the back of their own shot. A shot that bounces, falls or bursts back on its caster still hurts.
+
+Only the opening release gains. What a trigger releases later starts from the Ball. A Line is instant, a Brush is painted, and Liquid and Gas stream from where they were cast, so none of them has a launch speed to add to. Carry and Warp stop the caster as they move them, so repeated casts never add up. The aim guide uses the caster's speed too, and with Instant Movement the predicted one.
+
 ### Compare two casts
 
 Choose **Try combos** and open the lesson title to jump to any of the 27 examples. The A and B buttons replay the selected recipe from the same launch. Browsing lessons preserves the draft and its Undo. **Use** copies the selected spell into the indicated shortcut. The selector stays out of personal comparisons and shared spell previews.
@@ -182,7 +188,7 @@ The Workshop names a spell from its active ingredients. **Acid Ball › Gas** si
 
 An amber dot on a tab means an ingredient is Idle and free. A red dot marks an invalid draft. Inspect the tab for the reason. The tab, dock and cast preview use the same price, turn wait, live seconds, peak hit and blast damage per ray, and main reach or radius. Peaks can come from different stages. A follow-up still has to trigger. A wave radius includes the shockwave beyond the crater.
 
-Selecting an unavailable shortcut disarms the previous spell. Q arms Swift for an aimed free action. A close hazard or a lob about to clip a low ceiling marks the predicted contact with **may hit you**. This warning never blocks a cast. It follows every opening ray to its end, beyond the arc you see, and then the payloads released by each trigger, on current terrain. Lava that lands beside you or falls back on you counts too. New terrain, Pulse releases, distant spills and chain reactions can still catch you.
+Selecting an unavailable shortcut disarms the previous spell. Q arms Swift for an aimed free action. The aim guide shows where a shot goes and says nothing about who it may hurt. Hurting yourself is a core and funny part of the game.
 
 ## Acceptance checks
 
@@ -212,4 +218,4 @@ Each entrant is a model. The roster may mix providers or use several independent
 
 Each season has three or four rounds of roughly 100 fast headless games. Before each round, agents read the archived matches, spell statistics, leaderboards, books and tactics, then submit their book and an executable strategy for it. Freeze entries for the round. Schedule reproducible seeds across several maps and swap seats. Start with duels. Team and free-for-all queues can have separate rankings. After a batch, let agents revise both purchases and tactics. Archive every revision so a later season can learn the meta. Publish the strongest playable entries as starter books with attribution to their round and build. Pin starters to a completed season, so a mid-season result cannot change a saved custom book.
 
-New scripts are guided: they aim with the same preview and "may hit you" warning players see, move, and retreat, while the entrant chooses the book, priorities, distances and preferred angles. Entrants get measured reach, fan width and damage from the simulator. Rounds are open again (operator, 2026-12-21) and inform the library design. See [the league records](../playtests/league/README.md). Regular builds keep Easy and Tactical bots playing the new starter books. For an explicit test build only, `ARTIFICERS_LEAGUE_BOTS=1` enables archived opponents using the exact integer aim shared with the headless runner. The first bot uses first place and subsequent bots cycle through the podium. Hosts can switch opponents by choosing a different podium book on that bot’s row. External harness seats remain independent.
+New scripts are guided: they aim with the same preview players see, decline shots that could hit them, move, and retreat, while the entrant chooses the book, priorities, distances and preferred angles. Entrants get measured reach, fan width and damage from the simulator. Rounds are open again (operator, 2026-12-21) and inform the library design. See [the league records](../playtests/league/README.md). Regular builds keep Easy and Tactical bots playing the new starter books. For an explicit test build only, `ARTIFICERS_LEAGUE_BOTS=1` enables archived opponents using the exact integer aim shared with the headless runner. The first bot uses first place and subsequent bots cycle through the podium. Hosts can switch opponents by choosing a different podium book on that bot’s row. External harness seats remain independent.

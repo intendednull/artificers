@@ -30,6 +30,19 @@ pub(super) const GRAVITY: Fx = 48;
 const HOVER_THRUST: Fx = 88;
 /// Fastest hover climb, Fx/tick.
 const HOVER_MAX_UP: Fx = 2 * 256;
+/// Launch speed of a jump, Fx/tick: 35 px up at 100 % gravity, which clears 96 % of the ledges on
+/// the shipped maps that are too tall to step up.
+pub(super) const JUMP_SPEED: Fx = 960;
+/// Height of a jump at 100 % gravity, in pixels. A fall is measured from this much lower, so
+/// jumping off a safe ledge is safe too.
+const JUMP_RISE_PX: i32 = JUMP_SPEED * (JUMP_SPEED - GRAVITY) / (2 * GRAVITY) / 256;
+/// A held jump turns into hover once it rises no faster than this, Fx/tick. A shorter press
+/// (a quarter of a second) is a plain jump and burns no fuel.
+const JUMP_HOVER_SPEED: Fx = 256;
+/// Ticks after walking off a ledge in which a press still jumps.
+pub(super) const JUMP_GRACE_TICKS: u8 = 6;
+/// Ticks an airborne press with a (nearly) empty tank is remembered, so it jumps on landing.
+pub(super) const JUMP_EARLY_TICKS: u8 = 6;
 /// Full hover gauge in hundredths of a unit (100 units, CD §1.2).
 pub(super) const HOVER_FULL: u16 = 10_000;
 /// Hover drain per tick in hundredths: a full gauge lasts about 2 s of thrust.
@@ -78,6 +91,36 @@ const H: i32 = ARTIFICER_H as i32;
 
 // ------------------------------------------------------------------------ state
 
+/// What the jump remembers between ticks. The sim finds a new press itself, from the buttons.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Jump {
+    /// `HOVER` was down last tick.
+    pub held: bool,
+    /// The press now held made a jump that has not turned into hover yet.
+    pub rising: bool,
+    /// In the air from a jump: the fall is measured from [`JUMP_RISE_PX`] lower.
+    pub airborne: bool,
+    /// Ticks left in which a press off a ledge still jumps.
+    pub grace: u8,
+    /// Ticks left in which a landing plays the remembered press.
+    pub early: u8,
+}
+
+/// Kinds of damage, for one [`Harm`] each.
+const HARM_KINDS: usize = DamageKind::Choke as usize + 1;
+
+/// Something that hurts for as long as a player is in it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Harm {
+    /// Before the player's statuses.
+    pub hps: u16,
+    pub kind: DamageKind,
+    /// Its own limit per turn ([`crate::tables::ContactDamage::turn_cap`]).
+    pub cap: Option<u16>,
+    pub cause: DamageCause,
+    pub by: Option<SeatId>,
+}
+
 /// A artificer (state). `x`, `y` are the top-left of the 8×14 hitbox in Fx.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Artificer {
@@ -108,6 +151,9 @@ pub(super) struct Artificer {
     /// Damage taken this turn from materials with a `ContactDamage::turn_cap` (reset at every
     /// turn start).
     pub capped_contact: u16,
+    /// Damage taken from cells, clouds and turn-start statuses since this seat's last turn ended, up to
+    /// [`crate::LINGER_LIMIT`]. Always 0 outside turn-based matches.
+    pub lingered: u16,
     /// Consecutive ticks spent overlapping terrain (INV-6).
     pub stuck: u8,
     /// Vine Grapple: ticks of reel-in left (0 = not reeling) and the anchor in pixels.
@@ -115,6 +161,7 @@ pub(super) struct Artificer {
     pub reel_x: i16,
     pub reel_y: i16,
     pub travel: super::travel::Journey,
+    pub jump: Jump,
 }
 
 impl Artificer {
@@ -143,12 +190,21 @@ impl Artificer {
             stride: 0,
             contact_acc: 0,
             capped_contact: 0,
+            lingered: 0,
             stuck: 0,
             reel: 0,
             reel_x: 0,
             reel_y: 0,
             travel: Default::default(),
+            jump: Default::default(),
         }
+    }
+
+    /// Counts lingering damage towards [`crate::LINGER_LIMIT`]; returns what is left of it.
+    pub(super) fn linger(&mut self, dmg: u16) -> u16 {
+        let dmg = dmg.min(crate::LINGER_LIMIT.saturating_sub(self.lingered));
+        self.lingered = self.lingered.saturating_add(dmg);
+        dmg
     }
 
     pub(super) fn px(&self) -> (i32, i32) {
@@ -608,6 +664,13 @@ impl Sim {
 
         let grounded = self.support(px, py).is_some();
         let submerged = self.liquid_cells(px, py) * 2 >= W * H;
+        // Ground that formed under a falling body since its last step.
+        if grounded && !w.grounded && w.vy > 0 && w.reel == 0 && !submerged {
+            let speed = u16::try_from(w.vy).unwrap_or(u16::MAX);
+            w.vy = 0;
+            self.land(t, w, (px, py), speed, out);
+            w.fall_top = py;
+        }
         let dir = i32::from(intent & RIGHT != 0) - i32::from(intent & LEFT != 0);
         if dir != 0 {
             w.facing_left = dir < 0;
@@ -657,19 +720,47 @@ impl Sim {
                 gravity = 0;
             }
         }
+        // A new press jumps from the ground, just past a ledge, or as a stroke in liquid.
+        let held = intent & HOVER != 0;
+        let press = held && !w.jump.held;
+        w.jump.held = held;
+        let footing = grounded || submerged || (w.jump.grace > 0 && w.vy >= 0);
+        let jumped = w.reel == 0 && footing && (press || w.jump.early > 0);
+        if jumped {
+            w.vy = w.vy.min(-JUMP_SPEED);
+            w.jump = Jump {
+                held,
+                rising: held,
+                airborne: true,
+                grace: 0,
+                early: 0,
+            };
+            if grounded {
+                out.push(self.footstep(w.id, px, py));
+            }
+        } else if press && w.hover <= HOVER_DRAIN * u16::from(JUMP_EARLY_TICKS) {
+            // Too little fuel to stay up until it is forgotten.
+            w.jump.early = JUMP_EARLY_TICKS;
+        } else {
+            w.jump.early = w.jump.early.saturating_sub(1);
+        }
+        w.jump.rising &= held && w.vy < -JUMP_HOVER_SPEED;
         // Holding HOVER while overlapping a vertical rope/chain/post climbs upward cleanly
         // without spending Hover fuel; walking or falling past without HOVER never snags.
-        let rope_climb =
-            w.reel == 0 && intent & HOVER != 0 && self.overlapping_vertical_rope(px, py);
-        w.hovering = !rope_climb && intent & HOVER != 0 && w.hover > 0;
+        let rope_climb = w.reel == 0 && held && self.overlapping_vertical_rope(px, py);
+        w.hovering = !rope_climb && held && !w.jump.rising && w.hover > 0;
+        // Thrust never slows a rise that is already faster than it can climb.
+        let lift = |vy: Fx| vy.min((vy - HOVER_THRUST).max(-HOVER_MAX_UP));
         let mut thrust = None;
         if rope_climb {
-            w.vy = (w.vy - HOVER_THRUST).max(-HOVER_MAX_UP);
+            w.vy = lift(w.vy);
             w.fall_top = py;
+            w.jump.airborne = false;
         } else if w.hovering {
             w.hover = w.hover.saturating_sub(HOVER_DRAIN);
-            w.vy = (w.vy - HOVER_THRUST).max(-HOVER_MAX_UP);
+            w.vy = lift(w.vy);
             w.fall_top = py;
+            w.jump.airborne = false;
             thrust = Some(w.centre().x);
         }
         if grounded && w.vy >= 0 && w.reel == 0 {
@@ -748,26 +839,17 @@ impl Sim {
         }
         if blocked_y {
             w.reel = 0;
-            let landing = s > 0 && !grounded;
+        }
+        // A fall can also end exactly on the ground, with nothing left to block.
+        let down = s > 0 || w.vy > 0;
+        let touched = down && !grounded && w.reel == 0 && self.support(px, py).is_some();
+        if blocked_y || touched {
+            let landing = down && !grounded;
             let speed = u16::try_from(w.vy.max(0)).unwrap_or(u16::MAX);
             w.vy = 0;
-            w.y = if s > 0 { (py << 8) | 0xFF } else { py << 8 };
+            w.y = if down { (py << 8) | 0xFF } else { py << 8 };
             if landing {
-                let mat = self.support(px, py).unwrap_or(MatId::AIR);
-                out.push(SimEvent::Landed {
-                    artificer: ArtificerId(w.id),
-                    mat,
-                    at: Px {
-                        x: px + W / 2,
-                        y: py + H,
-                    },
-                    speed,
-                });
-                let drop = py - w.fall_top;
-                if drop > FALL_SAFE_PX {
-                    let dmg = impact_damage(drop - FALL_SAFE_PX, 5);
-                    status::hurt(t, w, dmg, DamageKind::Impact, DamageCause::Fall, None, out);
-                }
+                self.land(t, w, (px, py), speed, out);
             }
         } else {
             w.y = ny;
@@ -776,27 +858,66 @@ impl Sim {
         let now_grounded = self.support(px, py).is_some();
         if now_grounded || submerged {
             w.fall_top = py;
+            w.jump.airborne = false;
         } else {
-            w.fall_top = w.fall_top.min(py);
+            let rise = if w.jump.airborne { JUMP_RISE_PX } else { 0 };
+            w.fall_top = w.fall_top.min(py + rise);
         }
         w.grounded = now_grounded;
+        w.jump.grace = if now_grounded && !jumped {
+            JUMP_GRACE_TICKS
+        } else if w.vy < 0 {
+            0
+        } else {
+            w.jump.grace.saturating_sub(1)
+        };
 
         // Footsteps.
         if grounded && now_grounded && dir != 0 && walked > 0 {
             w.stride = w.stride.saturating_add(walked);
             if w.stride >= FOOTSTEP_PX {
                 w.stride %= FOOTSTEP_PX;
-                out.push(SimEvent::Footstep {
-                    artificer: ArtificerId(w.id),
-                    mat: self.support(px, py).unwrap_or(MatId::AIR),
-                    at: Px {
-                        x: px + W / 2,
-                        y: py + H,
-                    },
-                });
+                out.push(self.footstep(w.id, px, py));
             }
         }
         thrust
+    }
+
+    /// A fall ended at `speed` on what supports the hitbox at `(px, py)`.
+    fn land(
+        &self,
+        t: &Tables,
+        w: &mut Artificer,
+        (px, py): (i32, i32),
+        speed: u16,
+        out: &mut Vec<SimEvent>,
+    ) {
+        out.push(SimEvent::Landed {
+            artificer: ArtificerId(w.id),
+            mat: self.support(px, py).unwrap_or(MatId::AIR),
+            at: Px {
+                x: px + W / 2,
+                y: py + H,
+            },
+            speed,
+        });
+        let drop = py - w.fall_top;
+        if drop > FALL_SAFE_PX {
+            let dmg = impact_damage(drop - FALL_SAFE_PX, 5);
+            status::hurt(t, w, dmg, DamageKind::Impact, DamageCause::Fall, None, out);
+        }
+    }
+
+    /// The sound and dust of a foot leaving the ground under the hitbox at `(px, py)`.
+    fn footstep(&self, id: u8, px: i32, py: i32) -> SimEvent {
+        SimEvent::Footstep {
+            artificer: ArtificerId(id),
+            mat: self.support(px, py).unwrap_or(MatId::AIR),
+            at: Px {
+                x: px + W / 2,
+                y: py + H,
+            },
+        }
     }
 
     // -------------------------------------------------------------------- explosions (step 4)
@@ -887,15 +1008,24 @@ impl Sim {
 
     // -------------------------------------------------------------------- contact (step 6)
 
-    /// Stains and contact damage from touching cells; ring-out.
+    /// Stains and lingering damage from touching cells and clouds; ring-out. Of everything that
+    /// hurts at once only the worst counts, after the player's statuses.
     pub(super) fn contact_artificers(&mut self, out: &mut Vec<SimEvent>) {
         let t = self.tables.clone();
         // Cells the Rising Lava Tide has filled: its material, from row `tide_top` down.
-        let tide_mat = match t.calamity(crate::Calamity::LavaTide) {
-            Some(&crate::tables::CalamityProps::LavaTide { mat, .. }) => mat,
-            _ => MatId::AIR,
+        let (tide_mat, tide_hps) = match t.calamity(crate::Calamity::LavaTide) {
+            Some(&crate::tables::CalamityProps::LavaTide {
+                mat, hp_per_second, ..
+            }) => (mat, hp_per_second),
+            _ => (MatId::AIR, 0),
         };
         let tide_top = i32::from(self.state.h) - i32::from(self.state.turn.tide);
+        let in_turns = self.state.turn.phase != TurnPhase::Sandbox;
+        // Solo sandbox has no turns/windows; Live and open Sandbox reset the Fire cap every 120
+        // ticks (`live-and-wego-spec.md` §2.2).
+        let capped = in_turns || self.state.live.is_some();
+        // In a Live Trial or a sandbox you can always walk out.
+        let limited = in_turns && self.state.live.is_none();
         for i in 0..self.state.artificers.len() {
             let mut w = self.state.artificers[i];
             if !w.alive {
@@ -914,19 +1044,23 @@ impl Sim {
                 continue;
             }
             let mut rates = [0u8; STATUS_KINDS];
-            // A capped material whose per-turn cap is spent counts as rate 0, so the best
-            // remaining hazard applies (P3c). Solo sandbox has no turns/windows; Live and open
-            // Sandbox reset the cap every 120 ticks (`live-and-wego-spec.md` §2.2).
-            let capped = self.state.turn.phase != TurnPhase::Sandbox || self.state.live.is_some();
-            let spent = w.capped_contact;
-            let rate = |cd: crate::tables::ContactDamage| match cd.turn_cap {
-                Some(c) if capped && spent >= c => 0,
-                _ => cd.hp_per_second,
+            let mut in_tide = false;
+            let left = if limited {
+                crate::LINGER_LIMIT.saturating_sub(w.lingered)
+            } else {
+                u16::MAX
             };
-            let mut hps = 0u16;
-            let mut kind = DamageKind::Burn;
-            let mut cap = None;
-            let mut cause = DamageCause::Contact { mat: MatId::AIR };
+            // The worst of each kind of damage: statuses scale kinds differently. A spent cap or
+            // limit counts as nothing, so the best remaining hazard applies (P3c).
+            let mut worst = [None::<Harm>; HARM_KINDS];
+            let mut hurts = |h: Harm| {
+                let spent = (h.cause != DamageCause::Tide && left == 0)
+                    || h.cap.is_some_and(|c| capped && w.capped_contact >= c);
+                let slot = &mut worst[h.kind as usize];
+                if !spent && h.hps > slot.map_or(0, |s| s.hps) {
+                    *slot = Some(h);
+                }
+            };
             // The hitbox and the row under the feet.
             for y in py..=py + H {
                 for x in px..px + W {
@@ -935,24 +1069,29 @@ impl Sim {
                     };
                     let c = self.state.cells[self.idx(x as u16, y as u16)];
                     let mut touch = |m: MatId| {
-                        if let Some(p) = t.mat(m) {
-                            if let Some(s) = p.stain {
-                                let k = s.kind as usize;
-                                rates[k] = rates[k].max(s.rate);
-                            }
-                            if let Some(cd) = p.contact_damage
-                                && rate(cd) > hps
-                            {
-                                cause = if m == tide_mat && y >= tide_top {
-                                    DamageCause::Tide
-                                } else {
-                                    DamageCause::Contact { mat: m }
-                                };
-                                hps = rate(cd);
-                                kind = cd.kind;
-                                cap = cd.turn_cap;
-                            }
+                        let Some(p) = t.mat(m) else {
+                            return;
+                        };
+                        if let Some(s) = p.stain {
+                            let k = s.kind as usize;
+                            rates[k] = rates[k].max(s.rate);
                         }
+                        let Some(cd) = p.contact_damage else {
+                            return;
+                        };
+                        let tide = m == tide_mat && y >= tide_top;
+                        in_tide |= tide;
+                        hurts(Harm {
+                            hps: if tide { tide_hps } else { cd.hp_per_second },
+                            kind: cd.kind,
+                            cap: cd.turn_cap,
+                            cause: if tide {
+                                DamageCause::Tide
+                            } else {
+                                DamageCause::Contact { mat: m }
+                            },
+                            by: None,
+                        });
                     };
                     touch(m);
                     if c.flags.contains(crate::CellFlags::BURNING) {
@@ -963,13 +1102,14 @@ impl Sim {
                     }
                 }
             }
+            self.cloud_harm(&w).into_iter().flatten().for_each(hurts);
             // Fire on an Oiled coat: Inferno (CD §2.3).
             if rates[StatusKind::Burning as usize] > 0 {
                 status::ignite(&t, &mut w, out);
             }
             status::stain(&t, &mut w, &rates, out);
             // Sealed in a pocket the tide is flooding: move out of it (P2b F1).
-            if cause == DamageCause::Tide
+            if in_tide
                 && self.state.tick.is_multiple_of(SEALED_CHECK_TICKS)
                 && let Some((nx, ny)) = self.sealed_escape(px, py)
             {
@@ -979,20 +1119,29 @@ impl Sim {
                 w.vy = 0;
                 w.fall_top = ny;
             }
-            if hps > 0 {
-                // Statuses scale the rate, not the per-tick damage (0 or 1 HP at ≤ 60 HP/s,
-                // which a −50% would round to nothing) (P3c).
-                let scaled = status::scaled(&t, &w, hps, kind);
+            // Statuses scale the rate, not the per-tick damage (0 or 1 HP at ≤ 60 HP/s,
+            // which a −50% would round to nothing) (P3c).
+            let mut most = None::<(u16, Harm)>;
+            for h in worst.into_iter().flatten() {
+                let scaled = status::scaled(&t, &w, h.hps, h.kind);
+                if scaled > most.map_or(0, |(s, _)| s) {
+                    most = Some((scaled, h));
+                }
+            }
+            if let Some((scaled, h)) = most {
                 w.contact_acc = w.contact_acc.saturating_add(scaled);
                 let mut dmg = w.contact_acc / 60;
                 w.contact_acc %= 60;
                 // Capped per turn (Fire, Ember); the cap counts damage actually dealt, after
                 // scaling. A sandbox has no turns to reset it, so it is uncapped there.
-                if let Some(cap) = cap.filter(|_| capped) {
+                if let Some(cap) = h.cap.filter(|_| capped) {
                     dmg = dmg.min(cap.saturating_sub(w.capped_contact));
                     w.capped_contact = w.capped_contact.saturating_add(dmg);
                 }
-                status::deal(&mut w, dmg, kind, cause, None, out);
+                if limited && h.cause != DamageCause::Tide {
+                    dmg = w.linger(dmg);
+                }
+                status::deal(&mut w, dmg, h.kind, h.cause, h.by, out);
             } else {
                 w.contact_acc = 0;
             }
@@ -1004,4 +1153,43 @@ impl Sim {
 /// A seat byte as a responsible seat: [`NO_SEAT`] is nobody.
 pub(super) fn seat(s: u8) -> Option<SeatId> {
     (s != NO_SEAT).then_some(SeatId(s))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::{MatchInit, MatchMode, TickInput};
+
+    /// The automaton can put ground right under a falling body after its step. That is a landing
+    /// like any other: one event, and the damage of the whole fall.
+    #[test]
+    fn ground_that_forms_under_a_falling_body_is_a_landing() {
+        let t = Arc::new(Tables::minimal());
+        let mut init = MatchInit::duel(771, &t);
+        init.config.mode = MatchMode::Live;
+        let mut sim = Sim::new(t, &init).unwrap();
+        let mut out = Vec::new();
+        for _ in 0..30 {
+            sim.tick_multi(&[TickInput::default(); 2], &mut out);
+        }
+        if let Some(live) = &mut sim.state.live {
+            live.actors[0].invuln = 0;
+        }
+        let w = &mut sim.state.artificers[0];
+        assert!(w.grounded);
+        let (hp, py) = (w.hp, w.y >> 8);
+        (w.grounded, w.vy, w.fall_top) = (false, 1_500, py - 90);
+        for tick in 0..3 {
+            out.clear();
+            sim.tick_multi(&[TickInput::default(); 2], &mut out);
+            let landed = out
+                .iter()
+                .filter(|e| matches!(e, SimEvent::Landed { speed: 1_500, .. }))
+                .count();
+            assert_eq!(landed, usize::from(tick == 0), "tick {tick}: {out:?}");
+        }
+        assert!(sim.state.artificers[0].hp < hp, "a 90 px fall hurts");
+    }
 }

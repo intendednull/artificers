@@ -295,10 +295,16 @@ impl Sim {
         w.stride = 0;
         w.contact_acc = 0;
         w.capped_contact = 0;
+        w.lingered = 0;
         w.stuck = 0;
         w.reel = 0;
         w.reel_x = 0;
         w.reel_y = 0;
+        // A button held through the knockout is not a new press.
+        w.jump = super::actors::Jump {
+            held: true,
+            ..Default::default()
+        };
         let centre = w.centre();
         if let Some(a) = self
             .state
