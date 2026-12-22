@@ -130,7 +130,56 @@ fn an_empty_gauge_does_not_leave_a_bot_standing_in_lava() {
     let mut me = sim.artificers()[0];
     me.hover = 0;
     let keys = Footwork::default().keys(&sim, &me, Care::default());
-    assert_eq!(keys, sim::buttons::RIGHT, "the near bank is to the right");
+    assert!(
+        keys & sim::buttons::RIGHT != 0,
+        "the near bank is to the right"
+    );
+}
+
+/// A jump costs no fuel: with an empty tank a wall between the lava and dry ground is no wall.
+#[test]
+fn an_empty_gauge_still_jumps_the_wall_out_of_lava() {
+    let t = tables();
+    let (mut sim, _) = floor(&t, &starter(&t, "Ignis"), 5, 240);
+    let at = sim.artificers()[0].pos;
+    let mut ev = vec![];
+    // Burn the whole tank, and come back down.
+    while sim.artificers()[0].hover > 0 || !sim.artificers()[0].grounded {
+        let up = sim.artificers()[0].hover > 0 && sim.tick_count() % 10 < 6;
+        let buttons = if up { sim::buttons::HOVER } else { 0 };
+        sim.tick(
+            TickInput {
+                buttons,
+                ..TickInput::default()
+            },
+            &mut ev,
+        );
+    }
+    for x in at.x - 40..at.x + 36 {
+        for y in 174..200 {
+            let wall = !(at.x - 30..at.x + 26).contains(&x);
+            if wall || y >= 196 {
+                let m = if wall { "Stone" } else { "Lava" };
+                sim.paint_cell(x as u16, y as u16, mat(&t, m));
+            }
+        }
+    }
+    // The retreat puts some fuel back, so this is the action phase, on foot.
+    let (mut feet, mut out) = (Footwork::default(), false);
+    for _ in 0..240 {
+        let buttons = feet.keys(&sim, &sim.artificers()[0], Care::default());
+        sim.tick(
+            TickInput {
+                buttons,
+                ..TickInput::default()
+            },
+            &mut ev,
+        );
+        let me = sim.artificers()[0];
+        // On top of the wall counts.
+        out |= me.grounded && (me.pos.y < at.y - 15 || (me.pos.x - at.x).abs() > 44);
+    }
+    assert!(out, "still at {:?}", sim.artificers()[0].pos);
 }
 
 /// Electric fog hangs around whoever lets it out. With four such spells and three harmless

@@ -15,7 +15,7 @@ use sim::{
 };
 
 use crate::aim::ShotParams;
-use crate::footwork::{Care, Footwork};
+use crate::footwork::{Brake, Care, Footwork, brakes};
 use crate::{BotKind, MatchInfo, world};
 
 /// Shot previews a single decision may run (bounded work per decision).
@@ -53,7 +53,7 @@ pub struct LiveBot {
     next: u32,
     /// Movement held until the next decision.
     held: u8,
-    lift: crate::control::Lift,
+    lift: crate::footwork::Lift,
     /// Decisions in a row that found no shot: the bot is out of position.
     stalled: u16,
     aim: u16,
@@ -148,8 +148,7 @@ impl LiveBot {
 
     /// A tap of hover in a fall that is about to hurt. Easy forgets, as people do.
     fn brake(&self, me: &ArtificerView) -> u8 {
-        let hurts = !me.grounded && me.hover > 0 && me.vy >= BRAKE_SPEED;
-        if hurts && self.kind == BotKind::Tactical {
+        if self.kind == BotKind::Tactical && brakes(me, Brake::Late) {
             buttons::HOVER
         } else {
             0
@@ -311,9 +310,6 @@ impl LiveBot {
         .map(|(_, s, a, p)| (s, a, p))
     }
 }
-
-/// Fall speed, Fx/tick, after about 50 px. A touch of hover from there on lands unhurt.
-const BRAKE_SPEED: i32 = 1_100;
 
 /// Approach to mid range, back off when crowded, hover over walls and away from hot ground.
 /// Out of position (`stalled` decisions without a shot) it closes in, and every few decisions it

@@ -141,5 +141,7 @@ fn run(sim: &Sim, me: &ArtificerView, why: Trouble) -> u8 {
     let key = if x > me.pos.x { RIGHT } else { LEFT };
     let dir = (x - me.pos.x).signum();
     let up = y < me.pos.y - 3 || world::walk_room(sim, me, dir, 8) < 8 || hot_feet;
-    key | if up && me.hover > 0 { HOVER } else { 0 }
+    // On the ground a fresh press jumps, whatever is in the tank.
+    let press = me.hover > 20 || (me.grounded && sim.tick_count().is_multiple_of(2));
+    key | if up && press { HOVER } else { 0 }
 }

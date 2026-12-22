@@ -11,7 +11,7 @@
 
 use sim::buttons::{HOVER, LEFT, RIGHT};
 use sim::tables::MatTags;
-use sim::{ArtificerView, CellFlags, Px, Sim};
+use sim::{ArtificerView, CellFlags, Phase, Px, Sim};
 
 use crate::control::SAFE_DROP;
 use crate::terrain::{GAS_BRINE_CONDUCT, gas_at_artificer};
@@ -35,6 +35,10 @@ const POWDER: i32 = 40;
 /// Gas densities that choke or burn, with room for the cloud to thicken. Charged fog strikes
 /// anyone in it well before it chokes them.
 const GAS_BAD: u16 = GAS_BRINE_CONDUCT;
+/// How far a jump alone carries, and how far up a place can be to get there by one, with room to
+/// spare (a jump rises 35 px).
+const JUMP_REACH: i32 = 28;
+const JUMP_UP: i32 = 30;
 /// A place this much better is worth walking to.
 const WORTH_IT: i32 = 12;
 /// Danger a bot with something else to do still reacts to.
@@ -56,7 +60,10 @@ pub struct Care {
 pub struct Footwork {
     next: u32,
     goal: Option<i32>,
+    /// Off the ground, now.
     hover: bool,
+    /// Walk as far as it goes, then jump and fly the rest.
+    leap: bool,
     /// Danger of the place it stood in when it last looked.
     here: i32,
     /// Danger a stride to the left and to the right of it.
@@ -75,21 +82,24 @@ impl Footwork {
             };
         }
         let Some(x) = self.goal else {
-            return self.lift(me);
+            return self.lift(sim, me);
         };
         let dx = x - me.pos.x;
         if dx.abs() <= 3 {
-            return self.lift(me);
+            return self.lift(sim, me);
         }
         let key = if dx > 0 { RIGHT } else { LEFT };
         let (px, py) = top_left(me);
-        // A step too high to walk up, or fire on the way: go over it.
-        let wall = !free(sim, px + dx.signum(), py) && !free(sim, px + dx.signum(), py - 3);
-        let hop = me.hover > 0 && (self.hover || wall);
-        if !hop && me.grounded && stroll(sim, me, dx.signum(), 6) == 0 {
+        let dir = dx.signum();
+        // A step too high to walk up, a gap, or fire on the way: go over it. A press on the ground
+        // jumps, which costs no fuel, and held on it turns into hover.
+        let wall = !free(sim, px + dir, py) && !free(sim, px + dir, py - 3);
+        let blocked = me.grounded && stroll(sim, me, dir, 6) == 0;
+        let over = self.hover || wall || (self.leap && (blocked || !me.grounded));
+        if blocked && !over {
             return 0;
         }
-        key | if hop { HOVER } else { 0 }
+        key | if over { rise(sim, me) } else { 0 }
     }
 
     /// Something here hurts, or is about to: moving comes before anything else.
@@ -102,9 +112,77 @@ impl Footwork {
         self.beside[usize::from(dir > 0)] >= self.here.max(TROUBLE)
     }
 
-    fn lift(&self, me: &ArtificerView) -> u8 {
-        if self.hover && me.hover > 0 { HOVER } else { 0 }
+    fn lift(&self, sim: &Sim, me: &ArtificerView) -> u8 {
+        if self.hover { rise(sim, me) } else { 0 }
     }
+}
+
+/// Fuel that no longer carries an Artificer over anything: from here on, going up is jumping.
+const LOW_FUEL: u8 = 20;
+
+/// Turns "up" held for many ticks into presses the sim can jump on. A held button only flies, so
+/// on the ground with a low tank it has to be let go for a tick first.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Lift {
+    held: bool,
+}
+
+impl Lift {
+    pub(crate) fn press(&mut self, me: &ArtificerView, buttons: u8) -> u8 {
+        let again = self.held && me.grounded && me.hover <= LOW_FUEL;
+        let buttons = if again { buttons & !HOVER } else { buttons };
+        self.held = buttons & HOVER != 0;
+        buttons
+    }
+}
+
+/// Pressing up takes the Artificer off the ground with any tank, and further up with fuel.
+pub(crate) fn can_rise(me: &ArtificerView) -> bool {
+    me.grounded || me.hover > 0
+}
+
+/// When to touch hover in a fall.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Brake {
+    /// On the way somewhere with fuel to spare: well before the fall could hurt, counted from the
+    /// highest place since the ground.
+    Early { air_top: i32 },
+    /// Only just in time.
+    Late,
+}
+
+/// Fall speed, Fx/tick, after about 50 px. A touch of hover from there on lands unhurt.
+const BRAKE_SPEED: i32 = 1_100;
+
+/// The one place that decides to brake a fall: should this tick touch hover? One tick of it
+/// starts the sim's count of the fall again.
+pub(crate) fn brakes(me: &ArtificerView, when: Brake) -> bool {
+    if me.grounded || me.vy <= 0 {
+        return false;
+    }
+    match when {
+        Brake::Early { air_top } => top_left(me).1 - air_top >= 35 || me.vy >= 448,
+        Brake::Late => me.hover > 0 && me.vy >= BRAKE_SPEED,
+    }
+}
+
+/// The key that goes up: a jump from the ground, hover while there is fuel, and with an empty tank
+/// a stroke whenever the body is deep enough in a liquid. Each stroke is a new press.
+fn rise(sim: &Sim, me: &ArtificerView) -> u8 {
+    let stroke = || sim.tick_count().is_multiple_of(2) && under(sim, me);
+    if can_rise(me) || stroke() { HOVER } else { 0 }
+}
+
+/// At least half in a liquid.
+fn under(sim: &Sim, me: &ArtificerView) -> bool {
+    let (px, py) = top_left(me);
+    let wet = (0..W * H)
+        .filter(|i| {
+            mat_at(sim, px + i % W, py + i / W)
+                .is_some_and(|m| world::phase_of(sim, m) == Phase::Liquid)
+        })
+        .count();
+    wet * 2 >= (W * H) as usize
 }
 
 struct Looks<'a> {
@@ -286,9 +364,9 @@ fn choose(sim: &Sim, me: &ArtificerView, care: Care) -> Footwork {
     let cost = |danger: i32, at: Px, k: i32| danger + k + if exposed(at) { 14 } else { 0 };
     let mut beside = [0; 2];
     // Going anywhere has to be clearly better than staying.
-    let mut best = (cost(here, me.pos, 0) - WORTH_IT, None, false);
+    let mut best = (cost(here, me.pos, 0) - WORTH_IT, None, false, false);
     let (w, _) = sim.size();
-    let reach = i32::from(me.hover);
+    let reach = i32::from(me.hover) + if me.grounded { JUMP_REACH } else { 0 };
     for dir in [-1, 1] {
         let room = stroll(sim, me, dir, SPOTS * STEP);
         let (mut on_the_way, mut hot_way) = (0, false);
@@ -298,11 +376,11 @@ fn choose(sim: &Sim, me: &ArtificerView, care: Care) -> Footwork {
                 break;
             }
             let walk = k * STEP <= room;
-            // Beyond the walk there has to be fuel left to fly it, and footing at the end.
-            if !walk && k * STEP > reach {
+            // Beyond the walk it takes a jump and the fuel left, and footing at the end.
+            if !walk && k * STEP - room > reach {
                 break;
             }
-            let Some(y) = stand_below(sim, x, me.pos.y - 24) else {
+            let Some(y) = stand_below(sim, x, me.pos.y - JUMP_UP) else {
                 continue;
             };
             if y - me.pos.y > SAFE_DROP {
@@ -316,22 +394,23 @@ fn choose(sim: &Sim, me: &ArtificerView, care: Care) -> Footwork {
             // Crossing a hot patch costs a little of what standing in it would.
             let c = cost(danger, at, k) + on_the_way / 8;
             if c < best.0 {
-                best = (c, Some(x), !walk || hot_way);
+                best = (c, Some(x), hot_way, !walk);
             }
             on_the_way = on_the_way.max(danger);
             hot_way |= danger >= TOO_HOT;
         }
     }
     let standing_in_it = here >= TOO_HOT && looks.heat(me.pos.x, me.pos.y + H / 2 + 1) > 0;
-    let (goal, hover) = match best {
-        (_, Some(x), hover) => (Some(x), hover || standing_in_it),
+    let (goal, hover, leap) = match best {
+        (_, Some(x), hover, leap) => (Some(x), hover || standing_in_it, leap),
         // Nowhere better: at least get off the ground.
-        _ => (None, standing_in_it),
+        _ => (None, standing_in_it, false),
     };
     Footwork {
         next: 0,
         goal,
         hover,
+        leap,
         here,
         beside,
     }
