@@ -28,6 +28,11 @@ struct GasParams {
 const F_SHADED: u32 = 1u;
 const F_LIQUID: u32 = 4u;
 
+// Where contact starts to hurt, as in `sim/gas.rs`, of the densest gas.
+const BURNS: f32 = 900.0 / 4096.0;
+const CHOKES: f32 = 900.0 / 4096.0;
+const SCALDS: f32 = 1100.0 / 4096.0;
+
 fn hash2(ix: i32, iy: i32) -> f32 {
     var h = u32(ix) * 747796405u + u32(iy) * 2891336453u + 1442695041u;
     h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
@@ -120,6 +125,16 @@ fn looks_at(uv: vec2<f32>, size: vec2<i32>) -> vec4<u32> {
         select(0u, oil + 4u, oil > 0u),
         (code >> 7u) * 11u,
     );
+}
+
+fn weigh(density: f32) -> f32 {
+    return density * density;
+}
+
+// The share of a cloud kept for a gas dense enough to hurt, whatever else is
+// there. `hurts` is where the simulation starts its damage. Three can hurt.
+fn kept(density: f32, hurts: f32) -> f32 {
+    return 0.25 * smoothstep(hurts * 0.7, hurts, density);
 }
 
 fn stroke(dist: f32, width: f32) -> f32 {
@@ -406,6 +421,18 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let flow = px * 0.040 - drift * 0.32 + warp * 0.50 + vec2(0.15, 0.34) * t;
     let mark_uv = px * 0.040 - drift * 0.18 + warp * 0.24;
 
+    // A gas that can hurt keeps a set share of the cloud, so none hides another.
+    // The rest is shared by the square of the density, so the thickest shows
+    // most. Fire burns over the gases that do no harm, as deep as it covers them.
+    let fire_cover = smoothstep(0.026, 0.22, f) * 0.99 * step(0.015, f);
+    let calm = 1.0 - fire_cover;
+    // Color and weight. The gases that do no harm are one blend.
+    var mild = vec4(0.0);
+    var flame = vec4(0.0);
+    var heavy = vec4(0.0);
+    var steam = vec4(0.0);
+    var cover = 0.0;
+
     var col = vec3(0.0);
     var alpha = 0.0;
 
@@ -432,8 +459,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let pearl = vec3(0.68, 0.73, 0.80);
         let wc = select(mix(pearl, vec3(1.0), light * 2.0 - 1.0), mix(valley, pearl, light * 2.0), light < 0.5);
         let wa = smoothstep(0.018, 0.32, white * shape) * 0.95;
-        col = mix(col, tint_cloud(wc, wa, looks.x, mark_uv, flow, fine, t), wa);
-        alpha = max(alpha, wa);
+        mild += vec4(tint_cloud(wc, wa, looks.x, mark_uv, flow, fine, t), 1.0) * (weigh(white * shape) * calm);
+        cover = max(cover, wa);
     }
 
     // Water casts pale blue-white steam, with firelight along the surface.
@@ -451,8 +478,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         );
         sc = mix(sc, vec3(0.96, 0.46, 0.16), warm * 0.68);
         let sa = smoothstep(0.02, 0.42, s) * 0.88;
-        col = mix(col, tint_cloud(sc, sa, 8u, mark_uv, flow, fine, t), sa);
-        alpha = max(alpha, sa);
+        steam = vec4(tint_cloud(sc, sa, 8u, mark_uv, flow, fine, t), weigh(s));
+        cover = max(cover, sa);
     }
 
     // Acid mist rolls downwards, from bottle green to luminous lime.
@@ -469,8 +496,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         );
         bc = mix(bc, vec3(0.75, 1.0, 0.38), clamp(g * 0.35 + max(speed - 0.9, 0.0) * 0.18, 0.0, 0.38));
         let ba = smoothstep(0.018, 0.34, br) * 0.94;
-        col = mix(col, tint_cloud(bc, ba, looks.y, mark_uv, flow, fine, t), ba);
-        alpha = max(alpha, ba);
+        heavy = vec4(tint_cloud(bc, ba, looks.y, mark_uv, flow, fine, t), weigh(br));
+        cover = max(cover, ba);
     }
 
     // 2c. Buoyant Arcane Flux: violet valleys, cyan body and orchid crests, as in the liquid.
@@ -486,8 +513,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             el < 0.52,
         );
         let ea = smoothstep(0.018, 0.32, et) * 0.92;
-        col = mix(col, tint_cloud(ec, ea, 9u, mark_uv, flow, fine, t), ea);
-        alpha = max(alpha, ea);
+        mild += vec4(tint_cloud(ec, ea, 9u, mark_uv, flow, fine, t), 1.0) * (weigh(et) * calm);
+        cover = max(cover, ea);
     }
 
     // Oil vapor is violet, also where the cell is named for another cloud.
@@ -509,8 +536,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         mc = mix(mc, oil_rim, rim_edge * 0.24 * smoothstep(0.12, 0.55, m));
 
         let ma = smoothstep(0.015, 0.36, m) * 0.95;
-        col = mix(col, tint_cloud(mc, ma, looks.z, mark_uv, flow, fine, t), ma);
-        alpha = max(alpha, ma);
+        mild += vec4(tint_cloud(mc, ma, looks.z, mark_uv, flow, fine, t), 1.0) * (weigh(m) * calm);
+        cover = max(cover, ma);
     }
 
     // Fire shares the gas contours. A bright moving front, hot pockets and
@@ -527,9 +554,27 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         fc = mix(fc, vec3(1.0, 0.98, 0.82), smoothstep(0.73, 0.91, temp));
         let spark = hash2(ipx.x, ipx.y + i32(t * 24.0));
         fc += vec3(1.0, 0.82, 0.36) * smoothstep(0.949, 0.999, spark) * heat;
-        let fa = smoothstep(0.026, 0.22, f) * 0.99;
-        col = mix(col, tint_cloud(fc, fa, looks.w, mark_uv, flow, fine, t), fa);
-        alpha = max(alpha, fa);
+        let fa = fire_cover;
+        flame = vec4(tint_cloud(fc, fa, looks.w, mark_uv, flow, fine, t), weigh(f));
+        cover = max(cover, fa);
+    }
+    let total = mild.w + flame.w + heavy.w + steam.w;
+    if total > 0.0 {
+        let sure = vec3(kept(d_raw.g, BURNS), kept(be_raw.x, CHOKES), kept(d_raw.b, SCALDS));
+        let share = sure + vec3(flame.w, heavy.w, steam.w) * (1.0 - sure.x - sure.y - sure.z) / total;
+        // Fire just hot enough to burn is dark. Among other gases it glows, or it
+        // would only look like a shadow in them.
+        let glowing = mix(flame.rgb, vec3(1.0, 0.205, 0.012), (1.0 - share.x) * 0.7);
+        // Patches that drift with the cloud, each in the color of one gas:
+        // blended, fire and steam would be beige and name neither.
+        let patch_at = 0.06 + 0.88 * smoothstep(0.1, 0.9, value_noise(flow * 1.4 + vec2(5.3)));
+        let below = smoothstep(vec3(patch_at - 0.06), vec3(patch_at + 0.06), vec3(share.x, share.x + share.y, 1.0 - share.z));
+        let cloud = glowing * below.x
+            + heavy.rgb * (below.y - below.x)
+            + mild.rgb / max(mild.w, 1e-6) * (below.z - below.y)
+            + steam.rgb * (1.0 - below.z);
+        col = mix(col, cloud, cover);
+        alpha = max(alpha, cover);
     }
     // Limit bounce light to the outskirts, keeping the soot valleys dark.
     let glow = min(halo_f * 0.82, 0.52) * (1.0 - smoothstep(0.04, 0.25, f));

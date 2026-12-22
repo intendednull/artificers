@@ -1186,6 +1186,22 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
             let m = warped.density(&gas.miasma);
             let flame = warped.density(&gas.flame);
             let light_tap = tap(gx - 0.29, gy - 0.39);
+            // Divide the cloud as `gas.wesl` does: a set part for each gas that can
+            // hurt, and the rest by density.
+            let fire = flame * shape;
+            let fire_cover = if flame > 0.015 {
+                smooth(0.026, 0.22, fire) * 0.99
+            } else {
+                0.0
+            };
+            // Color, weight and kept share of the flame, heavy gas and steam. The
+            // gases that do no harm are one blend.
+            let mut hurting = [([0.0f32; 3], 0.0f32, 0.0f32); 3];
+            let (mut mild, mut mild_weight, mut cover) = ([0.0f32; 3], 0.0f32, 0.0f32);
+            let keep = |raw: f32, hurts: f32| {
+                let hurts = hurts / f32::from(sim::GAS_DENS_MAX);
+                0.25 * smooth(hurts * 0.7, hurts, raw)
+            };
             let shade = |raw: f32, field: &[u16]| raw - light_tap.density(field);
             // sRGB ramps, back to front as in the linear GPU pass.
             for (look, field, raw, ambient, shadow, mid, crest) in [
@@ -1249,12 +1265,24 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
                 };
                 let opacity = smooth(0.018, 0.32, raw * shape) * 0.95;
                 let color = look.shade(color, opacity, pattern, flow, fine, t);
-                col = mix(col, color, opacity);
-                alpha = alpha.max(opacity);
+                cover = cover.max(opacity);
+                // Where contact starts to hurt, as in `sim/gas.rs`.
+                let weight = (raw * shape).powi(2);
+                if std::ptr::eq(field, &gas.brine) {
+                    hurting[1] = (color, weight, keep(raw, 900.0));
+                } else if std::ptr::eq(field, &gas.steam) {
+                    hurting[2] = (color, weight, keep(raw, 1100.0));
+                } else {
+                    let weight = weight * (1.0 - fire_cover);
+                    mild_weight += weight;
+                    for i in 0..3 {
+                        mild[i] += color[i] * weight;
+                    }
+                }
             }
 
             if flame > 0.015 {
-                let f = flame * shape;
+                let f = fire;
                 let heat = smooth(0.04, 0.55, f);
                 let front = (f * m * shape * 8.0).min(1.0);
                 let rim = smooth(0.08, 0.30, shade(flame, &gas.flame).abs());
@@ -1273,10 +1301,34 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
                     [1.0, 0.98, 0.87],
                     smooth(0.73, 0.91, temp).max(smooth(0.95, 0.999, spark) * heat),
                 );
-                let fa = smooth(0.026, 0.22, f) * 0.99;
-                let fc = hot.shade(fc, fa, pattern, flow, fine, t);
-                col = mix(col, fc, fa);
-                alpha = alpha.max(fa);
+                let fc = hot.shade(fc, fire_cover, pattern, flow, fine, t);
+                cover = cover.max(fire_cover);
+                hurting[0] = (fc, f * f, keep(flame, 900.0));
+            }
+            let total = mild_weight + hurting.iter().map(|gas| gas.1).sum::<f32>();
+            if total > 0.0 {
+                let rest = (1.0 - hurting.iter().map(|gas| gas.2).sum::<f32>()) / total;
+                let share = hurting.map(|(_, weight, keep)| keep + weight * rest);
+                // Fire just hot enough to burn is dark. Among other gases it glows,
+                // or it would only look like a shadow in them.
+                hurting[0].0 = mix(hurting[0].0, [1.0, 0.46, 0.04], (1.0 - share[0]) * 0.7);
+                // Patches that drift with the cloud, each in the color of one gas:
+                // blended, fire and steam would be beige and name neither.
+                let at = flow * 1.4 + Vec2::splat(5.3);
+                let patch = 0.06 + 0.88 * smooth(0.1, 0.9, vnoise(at.x, at.y));
+                let below = |edge: f32| smooth(patch - 0.06, patch + 0.06, edge);
+                let flames = below(share[0]);
+                let heavies = below(share[0] + share[1]);
+                let milds = below(1.0 - share[2]);
+                let mild_part = (milds - heavies) / mild_weight.max(f32::MIN_POSITIVE);
+                let shared = std::array::from_fn(|i| {
+                    hurting[0].0[i] * flames
+                        + hurting[1].0[i] * (heavies - flames)
+                        + mild[i] * mild_part
+                        + hurting[2].0[i] * (1.0 - milds)
+                });
+                col = mix(col, shared, cover);
+                alpha = alpha.max(cover);
             }
             if alpha < 0.01 {
                 continue;
@@ -2463,6 +2515,164 @@ mod tests {
             }
         }
         assert!(found.is_empty(), "pixels in the plain color: {found:?}");
+    }
+
+    /// Two still gases that fill the cavern. A density of zero leaves one out.
+    /// Each has the cavern to itself in the outer column on its side, as a real
+    /// cloud has at its edge, so both have a cell that carries their name.
+    fn two_gases(t: &Tables, a: (&str, u16), b: (&str, u16)) -> sim::GasSnapshot {
+        let n = usize::from(sim::GAS_W) * usize::from(sim::GAS_H);
+        let mut gas = sim::GasSnapshot {
+            w: sim::GAS_W,
+            h: sim::GAS_H,
+            tick: 0,
+            vx: vec![0; n],
+            vy: vec![0; n],
+            flavor: vec![0; n],
+            neutral: vec![0; n],
+            miasma: vec![0; n],
+            brine: vec![0; n],
+            ether: vec![0; n],
+            steam: vec![0; n],
+            flame: vec![0; n],
+            gust: vec![0; n],
+        };
+        let w = usize::from(sim::GAS_W);
+        for ((name, amount), alone, empty) in [(a, 0, w - 1), (b, w - 1, 0)] {
+            let field = match name {
+                "Acid" | "Slime" | "Electricity" | "HexOoze" => &mut gas.brine,
+                "Oil" => &mut gas.miasma,
+                "Water" => &mut gas.steam,
+                "ArcaneFlux" => &mut gas.ether,
+                "Fire" => &mut gas.flame,
+                "smoke" => &mut gas.neutral,
+                _ => panic!("{name}"),
+            };
+            let label = mat_id(t, name, MatId::AIR).0;
+            let thicker = amount >= a.1.max(b.1);
+            for (i, d) in field.iter_mut().enumerate() {
+                if i % w != empty || a.0 == b.0 {
+                    *d = amount;
+                }
+                if i % w == alone || (i % w != empty && thicker) {
+                    gas.flavor[i] = label;
+                }
+            }
+        }
+        gas
+    }
+
+    /// The pixels where both gases of `two_gases` are present.
+    fn shared(px: &[u8]) -> impl Iterator<Item = &[u8]> {
+        px.chunks(4)
+            .enumerate()
+            .filter(|(i, _)| (8..usize::from(W) - 8).contains(&(i % usize::from(W))))
+            .map(|(_, p)| p)
+    }
+
+    /// The share of the cloud, in percent, that looks more like the first gas
+    /// alone than like the second alone, among pixels where the two differ.
+    /// `alone` holds how dense each is when it is alone.
+    fn owned(t: &Tables, a: (&str, u16), b: (&str, u16), alone: (u16, u16)) -> u32 {
+        let cells = vec![sim::Cell::default(); usize::from(W) * usize::from(H)];
+        let draw = |a, b| {
+            let mut px = vec![0u8; cells.len() * 4];
+            draw_gas_overlay(&mut px, &cells, t, &two_gases(t, a, b));
+            px
+        };
+        let apart = |a: &[u8], b: &[u8]| -> u32 {
+            let d = |i: usize| u32::from(a[i].abs_diff(b[i]));
+            d(0) + d(1) + d(2)
+        };
+        let own = draw((a.0, alone.0), (a.0, alone.0));
+        let other = draw((b.0, alone.1), (b.0, alone.1));
+        let both = draw(a, b);
+        let (mut near, mut clear) = (0u32, 0u32);
+        for ((o, v), p) in shared(&own).zip(shared(&other)).zip(shared(&both)) {
+            if apart(o, v) > 90 {
+                clear += 1;
+                near += u32::from(apart(o, p) < apart(v, p));
+            }
+        }
+        assert!(clear > 200, "{} and {} look alike: {clear}", a.0, b.0);
+        near * 100 / clear
+    }
+
+    const HARMFUL: [&str; 6] = ["HexOoze", "Acid", "Slime", "Electricity", "Water", "Fire"];
+
+    /// Every harmful gas with every other gas that can share its cell. The four
+    /// heavy gases are one field in the simulation, so two of them never mix.
+    fn harmful_pairs() -> impl Iterator<Item = (&'static str, &'static str)> {
+        let heavy = |n: &str| HARMFUL[..4].contains(&n);
+        HARMFUL.into_iter().flat_map(move |own| {
+            HARMFUL
+                .into_iter()
+                .chain(["Oil", "ArcaneFlux", "smoke"])
+                .filter(move |other| own != *other && !(heavy(own) && heavy(other)))
+                .map(move |other| (own, other))
+        })
+    }
+
+    #[test]
+    fn a_harmful_gas_is_never_hidden_under_a_thinner_one() {
+        let catalog = crate::play::real_catalog();
+        let t = &catalog.tables;
+        let mut hidden = Vec::new();
+        for (own, other) in harmful_pairs() {
+            for (thick, thin) in [(3600, 2600), (1800, 1200), (900, 600)] {
+                let share = owned(t, (own, thick), (other, thin), (thick, thin));
+                if share <= 50 {
+                    hidden.push(format!("{own} {thick} with {other} {thin}: {share}%"));
+                }
+            }
+        }
+        assert!(hidden.is_empty(), "{hidden:#?}");
+    }
+
+    #[test]
+    fn a_gas_that_can_hurt_shows_through_any_other() {
+        let catalog = crate::play::real_catalog();
+        let t = &catalog.tables;
+        let mut lost = Vec::new();
+        for (own, other) in harmful_pairs() {
+            // The simulation says where this gas starts to hurt.
+            let hurts = (1..sim::GAS_DENS_MAX)
+                .find(|&d| two_gases(t, (own, d), (own, d)).cloud_contact(0).1)
+                .unwrap();
+            for thick in [1200, 2400, sim::GAS_DENS_MAX] {
+                // Against full clouds, as a player knows them.
+                let share = owned(t, (own, hurts), (other, thick), (3600, 3600));
+                if share < 18 {
+                    lost.push(format!("{own} {hurts} in {other} {thick}: {share}%"));
+                }
+            }
+        }
+        assert!(lost.is_empty(), "{lost:#?}");
+    }
+
+    #[test]
+    fn a_gas_near_the_density_that_hurts_does_not_blink() {
+        let catalog = crate::play::real_catalog();
+        let t = &catalog.tables;
+        for (own, other, hurts) in [
+            ("HexOoze", "Oil", 900),
+            ("Fire", "Water", 900),
+            ("Water", "Fire", 1100),
+        ] {
+            // Steps of 2% of the limit, from well below it to above it.
+            let shares: Vec<u32> = (30..=55)
+                .map(|k| {
+                    let thick = sim::GAS_DENS_MAX;
+                    owned(t, (own, hurts / 50 * k), (other, thick), (3600, 3600))
+                })
+                .collect();
+            let jump = shares.windows(2).map(|s| s[1].abs_diff(s[0])).max();
+            // Switched on at the limit, it would jump by about 25.
+            assert!(jump <= Some(8), "{own} in {other} jumps: {shares:?}");
+            // Whole at the limit: more gas adds next to nothing.
+            let (limit, above) = (shares[20], shares[25]);
+            assert!(above <= limit + 2, "{own} in {other}: {shares:?}");
+        }
     }
 
     #[test]

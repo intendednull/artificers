@@ -443,6 +443,11 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   - Measure with `cargo run --release -p harness --example cast_census`. The last field of each line is the warning.
 - **Scatter the last two cloud patterns (next visual batch):** Brimstone's crossed lines and Gunpowder's embers still sit in
   regular rows. Give them the scatter the other marks have: `mark_at` in `gas.wesl` and its twin in `gas_render/flavor.rs`.
+- **Known limit of v0.36.0: a harmful gas can be hidden under a thinner one.** Gases are painted in a fixed order, so Oil,
+  Flux or fire can cover a thicker Hex Ooze, Acid, Electricity or steam cloud. Fixed on `fix/spell-looks` for a later release:
+  mixed gases show as drifting patches, each in one gas's own look. A gas dense enough to hurt keeps a quarter of the cloud and
+  the rest is shared by density. Tested by `a_harmful_gas_is_never_hidden_under_a_thinner_one` and
+  `a_gas_that_can_hurt_shows_through_any_other`.
 - **Gas that is never the thickest anywhere keeps its plain channel color** (rare): it has no named cell to take its look from,
   so heavy gas shows Acid green and oily gas shows violet. Counted on `121ec934` in the practice cavern, over 196 pairs of
   clouds for 150 ticks each: 18,198 of 8.6 million visible gas cells (0.2%), on 1.2% of ticks, at most 211 cells at once.
