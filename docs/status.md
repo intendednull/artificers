@@ -36,9 +36,11 @@ builds are published.
 
 **In progress:**
 
-1. **First-turn knockouts** (`proto/first-cast`, an experiment that will not be merged). In [League round 2](../playtests/league/README.md)
-   the first to act won 89 of 90 duels and one was a draw, and in 84 the loser never cast. Eight rules were measured. The
-   choice is with the operator, and nothing is built until they answer.
+1. **Better bots** (`feat/bot-self-care`). In [League round 2](../playtests/league/README.md) the first to act won 89 of 90
+   duels and one was a draw, and in 84 the loser never cast. The operator decided on 2026-12-22 that **the rules stay as they
+   are** and the bots should play better: today they walk into their own spills and don't dodge. This covers the league's
+   guided scripts and the built-in bots, with no sim change. `proto/first-cast` stays an unmerged experiment. League round 3
+   follows with the better scripts.
 2. **Known issues** (`fix/known-issues-0363`): a message when a respawn pick is refused, the phone connection readout over
    the Live Trial clock, and why electric clouds give their caster no warning.
 
