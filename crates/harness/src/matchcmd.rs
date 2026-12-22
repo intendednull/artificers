@@ -2529,7 +2529,16 @@ mod tests {
         let mut meta: Value =
             serde_json::from_str(&std::fs::read_to_string(&meta_path).unwrap()).unwrap();
         meta["rejected"] = serde_json::json!([7, 0]);
+        let was = std::fs::metadata(&meta_path).unwrap().modified().unwrap();
         std::fs::write(&meta_path, serde_json::to_string_pretty(&meta).unwrap()).unwrap();
+        // Some kernels stamp two writes a few milliseconds apart with the same time, and this
+        // one has the same length too. A real edit comes later than that.
+        let file = std::fs::File::options()
+            .write(true)
+            .open(&meta_path)
+            .unwrap();
+        file.set_modified(was + std::time::Duration::from_secs(1))
+            .unwrap();
 
         let (sc, status_out) = cmd_status(&[dir.display().to_string()], Some(&mut state)).unwrap();
         assert_eq!(sc, 0);

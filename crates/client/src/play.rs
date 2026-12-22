@@ -477,6 +477,7 @@ pub fn current_seat_token() -> Option<proto::SeatToken> {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct HumanFrame {
     pub buttons: u8,
+    pub tap: crate::input::HoverTap,
     pub aim: u16,
     /// Enter: end the turn now.
     pub end_turn: bool,
@@ -2511,7 +2512,7 @@ impl Net {
                 *power = p;
             }
             let input = TickInput {
-                buttons: human.buttons,
+                buttons: human.tap.tick(human.buttons),
                 aim: human.aim,
                 act,
             };
@@ -2556,7 +2557,7 @@ impl Net {
                 *power = p;
             }
             return TickInput {
-                buttons: human.buttons,
+                buttons: human.tap.tick(human.buttons),
                 aim: human.aim,
                 act,
             };
@@ -2996,7 +2997,7 @@ impl Net {
             .active_artificer
             .and_then(|id| sim.artificers().into_iter().find(|w| w.id == id))
             .is_some_and(|w| w.alive && w.hp > 0);
-        json!({
+        let mut state = json!({
             "running": true,
             "sandbox": self.sandbox.is_some(),
             "no_cooldowns": self.sandbox.as_ref().map(|s| s.no_cooldowns),
@@ -3043,7 +3044,14 @@ impl Net {
             "lives": sim.artificers().iter().map(|w| sim.live_life(w.id).map_or(0, |l| l.lives)).collect::<Vec<_>>(),
             "respawn": self.bridge_respawn(),
             "predict": self.bridge_predict(),
-        })
+        });
+        // Beside the macro, which is at its size limit.
+        state["map"] = json!([sim.size().0, sim.size().1]);
+        state["view"] = crate::respawn_pick::pick_view().map_or(
+            Value::Null,
+            |(c, ppc, v)| json!({"center": [c.x, c.y], "ppc": ppc, "size": [v.x, v.y]}),
+        );
+        state
     }
 }
 
@@ -4436,6 +4444,7 @@ impl SimService for ClientSim {
                 x.end_turn = h.end_turn;
                 x.power = h.power;
                 x.stroke = h.stroke;
+                x.tap = h.tap;
             });
             let mut out = Vec::new();
             if let Some(f) = n.facts(&h) {
@@ -4570,6 +4579,7 @@ fn forward_input(
     let mut cast = false;
     set_human(|h| {
         h.buttons = input.buttons;
+        h.tap.frame(input.buttons);
         h.aim = input.aim;
         h.charge = charge;
         if let Some(commit) = paint_commit {
@@ -7269,7 +7279,7 @@ pub(crate) mod tests {
                 let (mut other, mut mine) = (HumanFrame::default(), HumanFrame::default());
                 let tick = |net: &Net| net.sim().unwrap().tick_count();
                 let (mut truth, mut shown) = (Vec::new(), Vec::new());
-                let mut owed = 0;
+                let (mut owed, mut grounded) = (0, Vec::new());
                 for f in 0..240u32 {
                     now += 16;
                     room.pump(now);
@@ -7293,6 +7303,11 @@ pub(crate) mod tests {
                     }
                     me.step(owed, &mut mine);
                     owed = 0;
+                    if f == 60 || f == 61 + frozen / 16 {
+                        let all = me.sim().unwrap().artificers();
+                        let seat = me.local_human_seat();
+                        grounded.push(all.iter().any(|w| w.seat == seat && w.grounded));
+                    }
                     if !me.records.is_empty() && f > 61 && f < 120 {
                         let sim = me.sim().unwrap();
                         let id = sim
@@ -7324,6 +7339,11 @@ pub(crate) mod tests {
                         })
                         .count()
                 };
+                assert_eq!(
+                    grounded,
+                    [false, frozen == 400],
+                    "{act:?}: in the air, then landed"
+                );
                 assert_eq!(acted(&truth), 1, "{act:?} reached the room");
                 assert_eq!(
                     shown, truth,
@@ -10503,7 +10523,7 @@ pub(crate) mod tests {
     const VIEWS: [(&str, i32); 5] = [
         ("as built", predict::LEAD_PX),
         ("whole lead", i32::MAX),
-        ("lead up to 4 px", 4),
+        ("6 px, no soft start", predict::LEAD_PX),
         ("off", 0),
         ("whole lead, Balls ahead too", i32::MAX),
     ];
@@ -10758,9 +10778,14 @@ pub(crate) mod tests {
             }
             // What the screen showed of this tick when Balls were drawn there too.
             let then = poses.front().filter(|p| p.0 <= now).map_or(shown, |p| p.1);
+            let on_screen = peers[1].own_walk().map_or(w.pos, |(_, w)| w.pos);
             let views = std::array::from_fn::<_, { VIEWS.len() }, _>(|i| {
                 if i == AHEAD {
                     return then;
+                }
+                // The start of a jump is softer than the limit alone.
+                if i == 0 {
+                    return on_screen;
                 }
                 let most = VIEWS[i].1;
                 sim::Px {
@@ -10768,8 +10793,8 @@ pub(crate) mod tests {
                     y: w.pos.y + off.1.clamp(-most, most),
                 }
             });
-            let on_screen = peers[1].own_walk().map_or(w.pos, |(_, w)| w.pos);
-            assert_eq!(views[0], on_screen, "the first view is the picture");
+            let near = |a: i32, b: i32| (a - b).abs() <= predict::LEAD_PX;
+            assert!(near(on_screen.x, w.pos.x) && near(on_screen.y, w.pos.y));
             for (v, body) in r.views.iter_mut().zip(views) {
                 let shift = |p: sim::Px| sim::Px {
                     x: p.x + body.x - w.pos.x,
@@ -11336,6 +11361,7 @@ pub(crate) mod tests {
                 shots: Vec<sim::BodyId>,
                 landed: Vec<sim::Px>,
                 pose: sim::Px,
+                launch: Option<sim::Pose>,
                 began: Option<sim::Px>,
             }
             let mut flight: Option<Flight> = None;
@@ -11357,17 +11383,26 @@ pub(crate) mod tests {
                     .sim()
                     .and_then(|s| s.artificers().into_iter().find(|w| w.seat == Some(seat)));
                 if let Some(w) = me.filter(|w| w.alive && t > start + 1_000) {
-                    let pose = peers[1].own_pose(w.id).expect("a predicted pose");
+                    let launch = peers[1].own_launch(w.id).expect("a predicted pose");
+                    let pose = launch.at;
+                    let moving = |at| sim::Pose { at, ..launch };
+                    let real = sim::Pose {
+                        at: w.pos,
+                        vx: w.vx,
+                        vy: w.vy,
+                    };
                     let drawn = peers[1].own_body.whole.unwrap();
                     lead.push((pose.x - w.pos.x).unsigned_abs().into());
                     // The first dot keeps the place by the predicted body that it has by the
                     // room's without a pose, unless a wall cuts one of the two first steps short.
-                    let first = |from: Option<sim::Px>, body: sim::Px| {
+                    let first = |from: Option<sim::Pose>, body: sim::Px| {
                         let shot = guide(&peers[1], slot, humans[1].aim, from)?;
                         let dot = shot.path.first().filter(|_| shot.path.len() > 2)?;
                         Some((dot.x - body.x, dot.y - body.y))
                     };
-                    if let (Some(a), Some(b)) = (first(Some(pose), pose), first(None, w.pos)) {
+                    if let (Some(a), Some(b)) =
+                        (first(Some(launch), pose), first(Some(moving(w.pos)), w.pos))
+                    {
                         dots += 1;
                         same += u32::from(a == b);
                         step = step.max(a.0.abs()).max(a.1.abs());
@@ -11379,7 +11414,7 @@ pub(crate) mod tests {
                     let tick = peers[1].sim().unwrap().tick_count();
                     while probes.front().is_some_and(|p| p.tick <= tick) {
                         let p = probes.pop_front().unwrap();
-                        let truth = wall(guide(&peers[1], p.slot, p.aim, Some(w.pos)));
+                        let truth = wall(guide(&peers[1], p.slot, p.aim, Some(real)));
                         if let (Some(at), true) = (truth, p.guided.iter().all(Option::is_some)) {
                             for (all, g) in missed.iter_mut().zip(p.guided.into_iter().flatten()) {
                                 all.push(far(g, at));
@@ -11396,7 +11431,8 @@ pub(crate) mod tests {
                                 x: w.pos.x + (pose.x - w.pos.x).clamp(-most, most),
                                 y: w.pos.y + (pose.y - w.pos.y).clamp(-most, most),
                             };
-                            guide(&peers[1], slot, aim, Some(at)).and_then(|s| Some(s.impact?.at))
+                            guide(&peers[1], slot, aim, Some(moving(at)))
+                                .and_then(|s| Some(s.impact?.at))
                         });
                         // The room moves the body once more before it casts.
                         let tick = tick + peers[1].own_body.tally.ahead + 1;
@@ -11422,9 +11458,10 @@ pub(crate) mod tests {
                             }
                         }
                         flight = Some(Flight {
-                            guided: guide(&peers[1], slot, humans[1].aim, Some(pose))
+                            guided: guide(&peers[1], slot, humans[1].aim, Some(launch))
                                 .and_then(|s| Some(s.impact?.at)),
                             pose,
+                            launch: Some(launch),
                             ..Flight::default()
                         });
                         peers[1].m.as_mut().unwrap().pending = Some(Act::Cast { slot, power: 100 });
@@ -11445,7 +11482,9 @@ pub(crate) mod tests {
                             f.shots.push(body);
                             if f.began.is_none() {
                                 f.began = Some(at);
-                                f.exact = wall(guide(&peers[1], slot, humans[1].aim, Some(at)));
+                                // Walking at a steady speed on the cast's tick.
+                                let from = f.launch.map(|p| sim::Pose { at, ..p });
+                                f.exact = wall(guide(&peers[1], slot, humans[1].aim, from));
                             }
                         }
                         SimEvent::Impact { body, at, .. } if f.shots.contains(&body) => {
@@ -11493,6 +11532,128 @@ pub(crate) mod tests {
             assert!(on.len() > 200, "guides compared: {}", on.len());
             // Many shots meet the same wall either way, so compare means, not medians.
             assert!(2.0 * mean(on) < mean(off), "{} {}", mean(on), mean(off));
+        }
+    }
+
+    /// Six short jumps from rest over an emulated link: what the picture shows in each 17 ms
+    /// frame from the press on, how far the body has risen in it, as (drawn, without the 6 px
+    /// limit, in the room), and how often the room saw the body leave the ground.
+    /// `uneven`: frames of 17 to 100 ms.
+    fn jump_frames(
+        rtt_ms: u64,
+        jitter_ms: u64,
+        loss_ppm: u64,
+        uneven: bool,
+        seed: u64,
+    ) -> (Vec<Vec<[i32; 3]>>, u32) {
+        let NetemRoom {
+            link,
+            mut room,
+            mut peers,
+            base,
+            mut t,
+            ..
+        } = netem_room(
+            2,
+            rtt_ms,
+            loss_ppm,
+            jitter_ms,
+            Recovery::Tcp,
+            None,
+            seed,
+            Some(5_000),
+        );
+        let seat = peers[1].local_human_seat().unwrap();
+        let mut humans = [HumanFrame::default(), HumanFrame::default()];
+        let mut frame_ms = [17, 17, 50, 17, 33, 17, 17, 100, 17, 25].iter().cycle();
+        let (mut last_frame, mut next_frame) = (t, t + 17);
+        let (from, mut jumps, mut left, mut grounded) = (t + 2_000, Vec::new(), 0, true);
+        while t + 1 < from + 6 * 1_500 {
+            t += 1;
+            link.clock.set(t);
+            room.pump(base + t);
+            if t < next_frame {
+                continue;
+            }
+            let dt = (t - last_frame) as u32; // at most 100
+            last_frame = t;
+            next_frame = t + if uneven {
+                *frame_ms.next().unwrap()
+            } else {
+                17
+            };
+            // Pressed for 100 ms, once every 1.5 s.
+            let at = t.checked_sub(from).map(|ms| ms % 1_500);
+            let down = at.is_some_and(|ms| ms < 100);
+            let was = humans[1].buttons != 0;
+            humans[1].buttons = if down { sim::buttons::HOVER } else { 0 };
+            for (peer, human) in peers.iter_mut().zip(&mut humans) {
+                peer.step(dt, human);
+                peer.records.clear();
+            }
+            let me = peers[1].sim().unwrap().artificers();
+            let me = *me.iter().find(|w| w.seat == Some(seat)).unwrap();
+            left += u32::from(grounded && !me.grounded && t > from);
+            grounded = me.grounded;
+            if down && !was {
+                jumps.push((me.pos.y, Vec::new()));
+            }
+            if let Some((y, frames)) = jumps.last_mut() {
+                let drawn = peers[1].own_walk().map_or(me.pos, |(_, w)| w.pos);
+                let whole = peers[1].own_body.whole.unwrap_or(me.pos);
+                frames.push([drawn, whole, me.pos].map(|p| *y - p.y));
+            }
+        }
+        (jumps.into_iter().map(|j| j.1).collect(), left)
+    }
+
+    /// A jump starts in the frame after the press at any round trip, and none is lost or
+    /// played twice.
+    #[test]
+    fn live_trial_a_jump_starts_at_once_and_lands_once() {
+        for (rtt_ms, jitter, loss, uneven) in [
+            (0, 5, 0, false),
+            (40, 5, 0, false),
+            (100, 5, 0, false),
+            (0, 5, 0, true),
+            (40, 5, 0, true),
+            (100, 5, 0, true),
+            (100, 60, 0, false),
+            (100, 5, 20_000, false),
+        ] {
+            let what =
+                format!("{rtt_ms} ms, jitter {jitter}, loss {loss} ppm, uneven frames {uneven}");
+            let (jumps, left) = jump_frames(rtt_ms, jitter, loss, uneven, 5);
+            println!("JUMP {what}");
+            for (name, i) in [("drawn", 0), ("no limit", 1), ("room", 2)] {
+                let rise: Vec<_> = jumps[1].iter().take(26).map(|f| f[i]).collect();
+                println!("JUMP   {name:8} {rise:?}");
+            }
+            assert_eq!((jumps.len(), left), (6, 6), "{what}");
+            let mut hangs = Vec::new();
+            for (n, frames) in jumps.iter().enumerate() {
+                let first = frames.iter().position(|f| f[0] > 0).unwrap();
+                assert!(first <= 1, "{what}, jump {n}: first moved in frame {first}");
+                let top = frames.iter().map(|f| f[0]).max().unwrap();
+                assert!((30..=37).contains(&top), "{what}, jump {n}: rose {top} px");
+                let (mut run, mut most) = (0, 0);
+                let up = frames.iter().take_while(|f| f[0] < 30).map(|f| f[0]);
+                for (a, b) in up.clone().zip(up.skip(1)) {
+                    assert!(b >= a, "{what}, jump {n}: a step back from {a} to {b} px");
+                    run = if a == b { run + 1 } else { 0 };
+                    most = most.max(run);
+                }
+                assert!(
+                    frames
+                        .iter()
+                        .all(|f| (f[0] - f[2]).abs() <= predict::LEAD_PX)
+                );
+                hangs.push(most);
+            }
+            println!("JUMP   frames without a move on the way up, per jump: {hangs:?}");
+            if jitter + loss < 10 && !uneven {
+                assert!(hangs.iter().all(|&n| n <= 3), "{what}: hangs {hangs:?}");
+            }
         }
     }
 

@@ -13,6 +13,7 @@
 //   scripts/ui-walk.mjs --e2e --final-tide             idle desktop & reduced-flash phone, local relay only
 //   scripts/ui-walk.mjs --live-pick [--mobile]          Live Trial: zoom in, get knocked out, drop in on the far side of a Large map;
 //                                                       no rendered frame goes black or shows the old zoom (blank-frames.mjs)
+//   scripts/ui-walk.mjs --jump [--mobile] [--shots DIR] a duel: tap, hold, second press and a jump on an empty tank
 //   scripts/ui-walk.mjs --e2e --own-body [--shots DIR] two pages at a 100 ms round trip: the guest's own body walks, falls,
 //                                                       is thrown, drops in again and is never drawn over 6 px from the room's
 //   scripts/ui-walk.mjs --e2e --own-body --hidden-page [--shots DIR] the guest's page is hidden for 30 s instead
@@ -69,7 +70,7 @@ const files = [];
 for (let i = 0; i < argv.length; i++) {
   if (argv[i].startsWith('--')) {
     const k = argv[i].slice(2);
-    const flag = ['hub', 'welcome', 'shared-lab', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'final-tide', 'own-body', 'hidden-page'].includes(k);
+    const flag = ['hub', 'welcome', 'shared-lab', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'jump', 'final-tide', 'own-body', 'hidden-page'].includes(k);
     const v = !flag && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : '1';
     opt[k] = v;
   } else files.push(argv[i]);
@@ -135,7 +136,7 @@ const testingMaps = !!opt['map-slots'];
 const trialCasts = !!opt['trial-casts'];
 if (trialCasts && mobile) throw Error('--trial-casts uses desktop input');
 const livePick = !!opt['live-pick'];
-const localChecks = [opt['element-map'],opt.arenas, livePick, mobileInput, trialCasts, opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
+const localChecks = [opt['element-map'],opt.arenas, livePick, opt.jump, mobileInput, trialCasts, opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
 const checkWelcome = !!opt.welcome || (!files.length && !relay && !p2p && !localChecks.length && !opt.probe);
 if (testingMaps && mobile) throw Error('Map slots currently require desktop');
 if (localChecks.length) {
@@ -1333,6 +1334,20 @@ if (livePick) {
       await mkdir(shotDir, {recursive: true});
       await writeFile(join(shotDir, 'FAIL-live-pick.png'), Buffer.from(data, 'base64'));
     }
+  }
+  await finishWalk();
+}
+if (opt.jump) {
+  try {
+    const {walkJump} = await import('./jump-walk.mjs');
+    const r = await walkJump({ui, send, evaluate, runStep, touchDispatch, synced, mobile, W, H, shotDir,
+      log: (m) => console.log('  jump: ' + m)});
+    console.log(`pass Jump (${mobile ? 'thumbstick' : 'keyboard'}, px risen: ${JSON.stringify(r)})`);
+    results.push({suite: 'jump', pass: true});
+  } catch (error) {
+    failed++;
+    console.log('FAIL Jump: ' + error.stack);
+    results.push({suite: 'jump', pass: false, failure: error.message});
   }
   await finishWalk();
 }

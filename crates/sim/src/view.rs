@@ -56,6 +56,14 @@ pub struct LineFlash {
     pub pulse: bool,
 }
 
+/// Where a guide takes its caster to be, and how it moves: the hitbox centre and the velocity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pose {
+    pub at: Px,
+    pub vx: Fx,
+    pub vy: Fx,
+}
+
 /// Which way a artificer faces.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Facing {
@@ -87,6 +95,8 @@ pub struct ArtificerView {
     pub grounded: bool,
     /// Hover thrust applied this tick.
     pub hovering: bool,
+    /// In the air from a jump, before any thrust.
+    pub jumping: bool,
     /// False after a knockout or ring-out. A artificer at 0 HP stays `alive` until `TurnResolve`.
     pub alive: bool,
     /// The material under the artificer's feet, when grounded.

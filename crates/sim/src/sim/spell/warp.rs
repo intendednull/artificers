@@ -55,7 +55,7 @@ impl Sim {
         self.warp_guide_from(owner, slot, aim, power, stroke, None)
     }
 
-    /// [`Sim::warp_guide`] for a caster standing at `from` (see [`Sim::guide_warnings_from`]).
+    /// [`Sim::warp_guide`] for a caster in the pose `from` (see [`Sim::guide_warnings_from`]).
     pub fn warp_guide_from(
         &self,
         owner: ArtificerId,
@@ -63,7 +63,7 @@ impl Sim {
         aim: Angle,
         power: u8,
         stroke: Option<&Stroke>,
-        from: Option<Px>,
+        from: Option<Pose>,
     ) -> Option<WarpLanding> {
         let w = &self.posed(self.artificer_index(owner.0)?, from);
         let posed = from.is_some().then_some(w);
@@ -90,6 +90,7 @@ impl Sim {
             slot,
             x: c.x,
             y: c.y,
+            motion: (w.vx, w.vy),
             journey: 0,
         };
         let mut dir = aim_dir(aim);

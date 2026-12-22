@@ -4071,7 +4071,7 @@ fn aim_arc(
     // Query the mode before borrowing the match for preview below.
     let click_cast = in_match && show_guide && crate::play::live_match_running();
     // `from`: where the player's own Artificer is drawn ahead of the room, if it is.
-    let mut arc = |sim: &sim::Sim, w: &sim::ArtificerView, from: Option<sim::Px>| {
+    let mut arc = |sim: &sim::Sim, w: &sim::ArtificerView, from: Option<sim::Pose>| {
         // Keep the actual landing in sight during retreat. Starting a new
         // aim always gives the next cast priority over a previous Ball.
         if track_ball {
@@ -4086,7 +4086,7 @@ fn aim_arc(
             && !pointer.touch_active()
             && let Some(cursor) = pointer.mouse.pos
         {
-            let from = cell_to_world(px(from.unwrap_or(w.pos)), actors.size);
+            let from = cell_to_world(px(from.map_or(w.pos, |p| p.at)), actors.size);
             crate::input::live_click_power((rig.screen_to_world(cursor) - from).length())
         } else {
             100
@@ -4113,7 +4113,7 @@ fn aim_arc(
         );
         if shown.is_ok() {
             // The landing is already known and stays true.
-            if let Some(from) = from {
+            if let Some(sim::Pose { at: from, .. }) = from {
                 let gap = sim::Px {
                     x: w.pos.x - from.x,
                     y: w.pos.y - from.y,
@@ -4135,7 +4135,7 @@ fn aim_arc(
         match &*source {
             WorldSource::Sim { sim, .. } => arc(sim, w, None),
             WorldSource::Match(_) => {
-                crate::play::with_net(|n| n.sim().map(|sim| arc(sim, w, n.own_pose(w.id))));
+                crate::play::with_net(|n| n.sim().map(|sim| arc(sim, w, n.own_launch(w.id))));
             }
             WorldSource::Synthetic { .. } => {}
         }

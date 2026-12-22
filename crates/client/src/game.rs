@@ -742,6 +742,7 @@ pub(crate) fn stand_ins(spawns: &[(u16, u16)]) -> Vec<ArtificerView> {
             stains: [0; sim::view::STATUS_KINDS],
             grounded: true,
             hovering: false,
+            jumping: false,
             alive: true,
             standing_on: None,
             cooldowns: [0; sim::SLOTS],

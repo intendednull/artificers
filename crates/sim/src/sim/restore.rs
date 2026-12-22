@@ -20,7 +20,9 @@ use serde::de::DeserializeSeed;
 
 #[cfg(test)]
 use super::Snapshot;
-use super::actors::{HOVER_FULL, MAX_BODIES, MAX_SPEED, NO_SEAT};
+use super::actors::{
+    HOVER_FULL, JUMP_EARLY_TICKS, JUMP_GRACE_TICKS, MAX_BODIES, MAX_SPEED, NO_SEAT,
+};
 use super::ca::{EFFECT_QUEUE_CAP, Effect, SHATTER_RADIUS_CAP, Span};
 use super::gas::GasField;
 use super::live::{
@@ -432,6 +434,9 @@ fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
             || w.cooldowns.iter().any(|&c| c > MAX_COOLDOWN)
             || w.swift_cd > 10
             || w.stride >= FOOTSTEP_PX
+            || w.jump.grace > JUMP_GRACE_TICKS
+            || w.jump.early > JUMP_EARLY_TICKS
+            || (w.jump.rising && !w.jump.held)
             || w.contact_acc > 10_000
             || w.capped_contact > 1_000
             || w.lingered > crate::LINGER_LIMIT
@@ -1271,7 +1276,7 @@ mod tests {
         );
 
         // 4. Artificer stride/coords/cooldown/hp/id/fall_top bounds.
-        for case in 0..6 {
+        for case in 0..9 {
             assert_eq!(
                 round_trip_mutated(&tables, &duel, |s| {
                     let w: &mut Artificer = &mut s.state.artificers[0];
@@ -1281,6 +1286,9 @@ mod tests {
                         2 => w.cooldowns[0] = crate::MAX_COOLDOWN + 1,
                         3 => w.hp = w.max_hp + 1,
                         4 => w.id = 20,
+                        5 => w.jump.grace = JUMP_GRACE_TICKS + 1,
+                        6 => w.jump.early = JUMP_EARLY_TICKS + 1,
+                        7 => w.jump.rising = true,
                         _ => w.fall_top = i32::MIN,
                     }
                 })
