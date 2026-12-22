@@ -20,7 +20,8 @@ shader we ship (`shader_check.rs`).
 player's own body is drawn at once in a Live Trial, at most 6 px ahead of the room, and the aim guide starts from the
 full prediction. Hits do not change, and replays end on the same hashes as v0.36.0. With bots at a 100 ms round trip, no
 hit of 201 landed more than 8 px clear of the drawn body, against 30 without the limit. With uneven frames it was one of
-146, by 9 px. Tick-stamped inputs (PROTO 9) follow only if the measured corrections call for them.
+146, by 9 px. The operator played it and said on 2026-12-22 that the networking feels a lot better. Tick-stamped inputs
+(PROTO 9) follow only if the measured corrections call for them.
 
 **v0.36.0 (SIM 36, protocol 8)** was deployed and tagged at `0b6dae1c` on 2026-12-21. The desktop
 builds are published.
