@@ -1,10 +1,11 @@
 // Integration test only. No inference or match execution.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {execFile,execFileSync} from 'node:child_process';
 import {mkdtempSync,mkdirSync,readdirSync,readFileSync,writeFileSync,rmSync,existsSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
+import {promisify} from 'node:util';
 
 const invoke=(...args)=>execFileSync(process.execPath,['scripts/league-pilots.mjs',...args],
   {encoding:'utf8',stdio:['ignore','pipe','pipe']});
@@ -187,7 +188,7 @@ test('every brief points to the round packet when the season has one',()=>{
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
-test('a handed out round works from its own folder and never carries organizer notes',()=>{
+test('a handed out round works from its own folder and never carries organizer notes',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'artificers-handout-'));
   const runner=resolve(process.env.LEAGUE_RUNNER || join(process.env.CARGO_TARGET_DIR || 'target','release','examples','league'));
   const handout=(...args)=>execFileSync('scripts/league-handout.sh',args,
@@ -213,6 +214,15 @@ test('a handed out round works from its own folder and never carries organizer n
     writeFileSync(join(home('helium-01'),'submission.json'),JSON.stringify(one));
     const report=JSON.parse(execFileSync(join(home('helium-01'),'check.sh'),{encoding:'utf8'}));
     assert.deepEqual([report[0].name,report[0].points],[one.name,89]);
+    // Several candidates in one run, several runs at once, and nothing left behind.
+    const check=(...files)=>promisify(execFile)(join(home('helium-01'),'check.sh'),files,{encoding:'utf8'});
+    const drafts=[one,two].map((d,i)=>({...d,name:'Draft '+(i+1)}));
+    drafts.forEach((d,i)=>writeFileSync(join(home('helium-01'),'draft-'+(i+1)+'.json'),JSON.stringify(d)));
+    const runs=await Promise.all([check('draft-1.json','draft-2.json'),check('draft-2.json'),check('draft-1.json')]);
+    assert.deepEqual(runs.map(r=>JSON.parse(r.stdout).map(b=>b.name)),[['Draft 1','Draft 2'],['Draft 2'],['Draft 1']]);
+    writeFileSync(join(home('helium-01'),'broken.json'),'{');
+    await assert.rejects(check('draft-1.json','broken.json'),e=>/broken\.json: /.test(e.stderr));
+    assert.deepEqual(readdirSync(home('helium-01')).filter(f=>f.startsWith('.')),[]);
     assert.throws(()=>handout('take',dir,'1'),e=>/No submission from: helium-02/.test(e.stderr));
     writeFileSync(join(home('helium-02'),'submission.json'),JSON.stringify(two));
     handout('take',dir,'1');

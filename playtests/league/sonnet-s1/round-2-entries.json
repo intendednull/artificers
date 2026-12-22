@@ -1,0 +1,712 @@
+[
+  {
+    "entrant": "sonnet-01",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "Seven Small Vesuvii",
+    "spells": [
+      "ball straight split split split split volcano",
+      "ball straight homing_drift volcano",
+      "ball straight dig split split split split volcano",
+      "ball lob range_up range_up range_up homing_drift volcano duration_up",
+      "ball range_up range_up airburst ball lob volcano split split split split",
+      "brush:Lava range_up range_up range_up",
+      "liquid:Lava range_up range_up range_up range_up range_up"
+    ],
+    "spell_names": [
+      "Five Craters",
+      "Seeking Cinder",
+      "Sapper's Vent",
+      "Over the Wall",
+      "Sky Caldera",
+      "Red Signature",
+      "Long Pour"
+    ],
+    "pilot": "guided",
+    "near": 110,
+    "close": [
+      6,
+      7,
+      2,
+      1,
+      4,
+      3,
+      5
+    ],
+    "far": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      7,
+      6
+    ],
+    "lift": 5,
+    "power": 80,
+    "aim": {
+      "1": {
+        "lift": 3,
+        "power": 80
+      },
+      "2": {
+        "lift": 3,
+        "power": 80
+      },
+      "3": {
+        "lift": 0,
+        "power": 80
+      },
+      "4": {
+        "lift": 35,
+        "power": 80
+      },
+      "5": {
+        "lift": 45,
+        "power": 70
+      },
+      "6": {
+        "lift": 5,
+        "power": 80,
+        "max_distance": 300
+      },
+      "7": {
+        "lift": 20,
+        "power": 80,
+        "max_distance": 340
+      }
+    },
+    "feedback": "Balance, from check.sh on a level range (no match played): Volcano, Liquid, Brush, Line Element and Create Terrain lava dealt 155-238 damage to a standing target in the cast turn, against 120 health, including 3-point brush:Lava and liquid:Lava. (Gas, Transmute and Trail lava did less in some or all tests.) brush:Lava also cost its caster 0 at their own feet, against 164 for liquid:Lava. The 6-turn lava wait does not limit a book, because seven lava spells that start ready cover seven turns. Test idea: lower lava damage per second or cap it per cast, or share one lava cooldown across a book, then re-run these recipes at gaps 100 and 220. Checker: 'ball lob volcano' style arcs are fine, but 'ball split split split split volcano' at lift 30 power 75 cost its caster 142 health in the measured cast at both gaps, although the guided pilot is meant to decline casts marked 'may hit you'. Worth reproducing: compare that aim-guide warning with the simulated self-damage. Measurements also report cast as null for 'line split split volcano range_up range_up' with no reason; printing why (no shot, unsafe, out of reach) would help."
+  },
+  {
+    "entrant": "sonnet-02",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "Magma Post Office",
+    "spells": [
+      "ball straight dig volcano duration_up",
+      "ball volcano homing_drift split split",
+      "ball straight dig on_impact liquid:Lava",
+      "ball on_impact liquid:Lava",
+      "ball lob bounce bounce on_impact line volcano",
+      "ball homing_drift on_impact brush:Lava",
+      "brush:Lava range_up range_up range_up"
+    ],
+    "spell_names": [
+      "Registered Parcel",
+      "Three Postcards",
+      "Tunnel Courier",
+      "Airmail",
+      "Skipping Stamp",
+      "Forwarding Address",
+      "Hand Delivery"
+    ],
+    "pilot": "guided",
+    "near": 180,
+    "close": [
+      7,
+      4,
+      6,
+      2,
+      5,
+      3,
+      1
+    ],
+    "far": [
+      2,
+      6,
+      4,
+      5,
+      3,
+      1,
+      7
+    ],
+    "lift": 10,
+    "power": 80,
+    "feedback": "Checker only; no matches run. (1) Balance: brush:Lava costs 3 points and on the level range does 172 damage in the casting turn to a standing 120-health target, with no health lost by the caster (gaps 100 and 220, after walking up to 128 px). ball volcano, liquid:Lava and line element:Lava also exceed 120. The six-turn wait does not bind a book of seven lava spells: a fresh one is ready every turn. Test: cap lava per book, share one lava cooldown, or cut contact damage so the target gets a turn to step out. (2) Test idea: replay all-lava books against each other with seats swapped and report how often the first mover wins. (3) The checker measures only level ground at 100 and 220 px; a third case with a wall between would show what Dig is worth. (4) damage_that_turn (172) and from totals (Contact Lava 253) differ a lot; say in the report that from covers all three turns."
+  },
+  {
+    "entrant": "sonnet-03",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "Six Turns of Lava",
+    "spells": [
+      "ball straight dig volcano",
+      "ball volcano duration_up",
+      "line element:Lava range_up range_up range_up range_up range_up",
+      "ball straight dig on_impact liquid:Lava",
+      "ball airburst ball explosive split split split split",
+      "ball straight explosive split split power_up power_up power_up",
+      "ball straight dig explosive split split power_up power_up"
+    ],
+    "spell_names": [
+      "Mole Mountain",
+      "Thrown Caldera",
+      "Red Ruler",
+      "Tunnel Pour",
+      "Overhead Five",
+      "Kitchen Knife",
+      "Cellar Door"
+    ],
+    "pilot": "guided",
+    "near": 105,
+    "close": [
+      6,
+      7,
+      5,
+      1,
+      4,
+      3,
+      2
+    ],
+    "far": [
+      1,
+      4,
+      3,
+      2,
+      5,
+      7,
+      6
+    ],
+    "stand": [
+      110,
+      230
+    ],
+    "lift": 5,
+    "power": 85,
+    "aim": {
+      "2": {
+        "lift": 30,
+        "power": 70
+      },
+      "5": {
+        "lift": 30,
+        "power": 75
+      }
+    },
+    "feedback": "Checker observations only; I played no matches. 1) On the level range, an 8-10 point lava spell (line element:Lava range_up x3, or ball volcano) did 168-187 damage in one turn to a standing target with 120 health. Test idea: count round 2 knockouts by the first lava cast against its price. 2) At a 100 px gap, 'ball straight explosive split split power_up power_up' did 118, but 'split split split split power_up' did 56. The wider fan makes extra rays a loss close up; the card could say so. 3) 'ball straight transmute:Lava size_up size_up' measured 24 where other lava placements measured about 170. It may deserve a note on why."
+  },
+  {
+    "entrant": "sonnet-04",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "Seven Short Tempers",
+    "spells": [
+      "ball homing_drift element:Gunpowder on_impact ball explosive",
+      "ball element:Gunpowder on_impact ball explosive",
+      "ball straight dig element:Gunpowder on_impact ball straight explosive",
+      "ball volcano",
+      "ball on_impact liquid:Lava",
+      "brush:Lava",
+      "ball straight dig volcano"
+    ],
+    "spell_names": [
+      "Sulking Powder",
+      "Lofted Grudge",
+      "Through the Wall",
+      "Sore Spot",
+      "Spilled Temper",
+      "Last Word",
+      "Undermine"
+    ],
+    "pilot": "guided",
+    "near": 105,
+    "close": [
+      6,
+      3,
+      2,
+      1,
+      5,
+      4,
+      7
+    ],
+    "far": [
+      3,
+      1,
+      2,
+      4,
+      5,
+      7,
+      6
+    ],
+    "lift": 30,
+    "power": 75,
+    "aim": {
+      "1": {
+        "lift": 35,
+        "power": 72,
+        "min_distance": 75
+      },
+      "2": {
+        "lift": 45,
+        "power": 72,
+        "min_distance": 75
+      },
+      "3": {
+        "lift": 0,
+        "power": 90
+      },
+      "4": {
+        "lift": 35,
+        "power": 72,
+        "min_distance": 110
+      },
+      "5": {
+        "lift": 30,
+        "power": 72,
+        "min_distance": 90
+      },
+      "6": {
+        "lift": 10,
+        "power": 70,
+        "max_distance": 150
+      },
+      "7": {
+        "lift": 0,
+        "power": 90,
+        "min_distance": 110
+      }
+    },
+    "feedback": "Balance QA, from check.sh on the level range only (no matches): (1) brush:Lava and liquid:Lava cost 3 points and dealt about 170 damage that turn against 120 health. The 6-turn lava wait does not limit a book that needs one hit. (2) 'ball straight element:Gunpowder on_impact ball straight explosive' (20 pts) measured 249 at 100 px and 180 at 220 px with no self-damage, far above any five-ray fan. Test idea: replay round 2 with gunpowder ignition and lava placements counted apart, and count games decided by the first cast, per seat. (3) damage_if_every_ray_lands reads 46 for spells that measure over 200, so a note that it excludes reactions would help. (4) A checker row for self-damage at 50 to 80 px would let authors set min_distance from data instead of guessing."
+  },
+  {
+    "entrant": "sonnet-05",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "Molten Calligraphy",
+    "spells": [
+      "brush:Lava range_up range_up range_up range_up range_up range_up range_up size_up size_up",
+      "brush:Lava range_up range_up range_up range_up range_up range_up split split size_up",
+      "gas element:Fire",
+      "ball volcano duration_up size_up",
+      "ball straight volcano duration_up",
+      "ball transmute:Gunpowder on_impact ball explosive power_up",
+      "ball straight transmute:Gunpowder on_impact ball explosive split_ring split_ring"
+    ],
+    "spell_names": [
+      "Long Stroke",
+      "Triple Flourish",
+      "Ember Breath",
+      "Inkwell Mountain",
+      "Level Inkwell",
+      "Powder Comet",
+      "Powder Seal"
+    ],
+    "pilot": "guided",
+    "near": 110,
+    "close": [
+      1,
+      2,
+      3,
+      6,
+      7,
+      5,
+      4
+    ],
+    "far": [
+      1,
+      2,
+      4,
+      5,
+      6,
+      7,
+      3
+    ],
+    "lift": 5,
+    "power": 80,
+    "aim": {
+      "3": {
+        "lift": 5,
+        "power": 100,
+        "max_distance": 150
+      },
+      "4": {
+        "lift": 30,
+        "power": 75,
+        "min_distance": 120
+      },
+      "5": {
+        "lift": 2,
+        "power": 90,
+        "min_distance": 120
+      },
+      "6": {
+        "lift": 20,
+        "power": 80,
+        "min_distance": 90
+      },
+      "7": {
+        "lift": 2,
+        "power": 90,
+        "min_distance": 90
+      }
+    },
+    "feedback": "Checker observations (level range only, no matches run). 1) brush:Lava costs 3 points and shows 172 damage against a standing target at 100 and 220 px, more than the 120 health, with 6-turn waits that all spells up to 16 points share; seven copies may rotate one per turn, so test whether a brush-lava mirror is decided only by who moves first. 2) brush:Lava reports 0 self-damage at your feet, but with Range Up it reports 165; a card note on which way the stroke starts would explain this. 3) The range_up levels raise stats px to 242 while farthest_px stays 192; please say which one is the real reach. 4) ball straight liquid:Lava measured 14 damage while bare liquid:Lava measured 160; worth checking whether the carried liquid is Idle there, and warning if so."
+  },
+  {
+    "entrant": "sonnet-06",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "Seven Warm Welcomes",
+    "spells": [
+      "ball straight create_terrain:Lava split split",
+      "ball straight dig create_terrain:Lava size_up",
+      "ball create_terrain:Lava size_up size_up",
+      "ball lob create_terrain:Lava size_up size_up",
+      "ball straight phase_step create_terrain:Lava size_up size_up",
+      "gas element:Fire range_up range_up range_up range_up range_up range_up",
+      "line explosive power_up power_up power_up"
+    ],
+    "spell_names": [
+      "Front Door Mat",
+      "Through the Wall",
+      "Over the Fence",
+      "Down the Chimney",
+      "Foot in the Door",
+      "Stoked Bellows",
+      "Back Off, Friend"
+    ],
+    "pilot": "guided",
+    "near": 70,
+    "close": [
+      7,
+      6,
+      1,
+      3,
+      2,
+      5,
+      4
+    ],
+    "far": [
+      1,
+      3,
+      2,
+      4,
+      5,
+      6,
+      7
+    ],
+    "stand": [
+      110,
+      330
+    ],
+    "lift": 10,
+    "power": 70,
+    "aim": {
+      "1": {
+        "lift": 6,
+        "power": 75
+      },
+      "2": {
+        "lift": 6,
+        "power": 75
+      },
+      "3": {
+        "lift": 22,
+        "power": 75
+      },
+      "4": {
+        "lift": 35,
+        "power": 90
+      },
+      "5": {
+        "lift": 6,
+        "power": 70
+      },
+      "6": {
+        "lift": 3,
+        "power": 55
+      },
+      "7": {
+        "lift": 0,
+        "power": 65,
+        "max_distance": 130
+      }
+    },
+    "feedback": "Checker only, no matches. 1) Every lava recipe I measured on a standing target did 148-185 in one turn against 120 health, from a 3-point Brush to a 22-point combo, and all start ready: my book tests whether the first lava cast decides SIM 36 duels. Test idea: count duels decided by the first lava cast, split by seat. If high, try lava starting on cooldown. 2) Electric and acid gas at 5 points showed 102-114 own health lost while still being cast by the script. 3) A batch over 100 points returns no 'measured' block and my parser broke; a clear over-budget error line there would help. 4) line create_terrain:Lava with 10 Range did 12 damage at both gaps although feet damage was 165; a landing point per cast would explain it."
+  },
+  {
+    "entrant": "sonnet-07",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "The Tinder Almanac",
+    "spells": [
+      "ball straight transmute:Gunpowder on_impact ball explosive split_ring split_ring",
+      "ball transmute:Gunpowder on_impact ball explosive split_ring",
+      "ball airburst ball explosive split split split split power_up",
+      "ball volcano",
+      "ball on_impact liquid:Lava",
+      "ball lob volcano",
+      "ball straight explosive split split"
+    ],
+    "spell_names": [
+      "Powder Page",
+      "Curved Powder Page",
+      "Falling Index",
+      "Cinder Footnote",
+      "Molten Margin",
+      "Heavy Footnote",
+      "Loose Leaves"
+    ],
+    "pilot": "guided",
+    "near": 90,
+    "close": [
+      3,
+      1,
+      2,
+      7,
+      5,
+      4,
+      6
+    ],
+    "far": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "stand": [
+      130,
+      280
+    ],
+    "lift": 20,
+    "power": 70,
+    "aim": {
+      "1": {
+        "lift": 0,
+        "power": 70
+      },
+      "2": {
+        "lift": 20,
+        "power": 70
+      },
+      "3": {
+        "lift": 45,
+        "power": 65
+      },
+      "4": {
+        "lift": 30,
+        "power": 65,
+        "min_distance": 110
+      },
+      "5": {
+        "lift": 25,
+        "power": 70,
+        "min_distance": 80
+      },
+      "6": {
+        "lift": 35,
+        "power": 80,
+        "min_distance": 110
+      },
+      "7": {
+        "lift": 0,
+        "power": 75
+      }
+    },
+    "feedback": "QA notes, checker only, no matches played. (1) 'ball volcano' (8 pts) measures about the same 3-turn damage as dearer lava casts, but a standing target overstates it; test with a guided defender that steps out, and record lava damage actually taken. (2) 'ball straight pulse explosive' warns that Pulse and Explode are misplaced, yet still costs 4: a one-line hint with the fixed order would help. (3) 'ball straight sticky explosive on_impact ...' measured 39-49 and warns the Ball releases before sticking; good warning. (4) Test idea: transmute:Gunpowder then On Impact with a target in mid-air or on a thin ledge, where there may be little floor to convert. (5) The checker ranges are 100 and 220 px; a 40 px case would show which spells a script can still use up close."
+  },
+  {
+    "entrant": "sonnet-08",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "Six Magma Letters",
+    "spells": [
+      "ball on_impact liquid:Lava split split size_up",
+      "ball straight on_impact liquid:Lava split split size_up",
+      "ball dig on_impact liquid:Lava size_up",
+      "ball straight create_terrain:Lava size_up size_up",
+      "brush:Lava range_up range_up range_up range_up",
+      "ball straight volcano duration_up",
+      "ball straight explosive split split split split power_up power_up"
+    ],
+    "spell_names": [
+      "High Letter",
+      "Flat Letter",
+      "Sealed Letter",
+      "Paperweight",
+      "Hand Delivery",
+      "Standing Order",
+      "Postscript"
+    ],
+    "pilot": "guided",
+    "near": 100,
+    "close": [
+      5,
+      7,
+      6,
+      1,
+      3,
+      2,
+      4
+    ],
+    "far": [
+      1,
+      2,
+      4,
+      3,
+      6,
+      5,
+      7
+    ],
+    "stand": [
+      130,
+      250
+    ],
+    "lift": 20,
+    "power": 75,
+    "aim": {
+      "2": {
+        "lift": 4,
+        "power": 70
+      },
+      "4": {
+        "lift": 4,
+        "power": 70
+      },
+      "6": {
+        "lift": 4,
+        "power": 70
+      },
+      "7": {
+        "lift": 35,
+        "power": 65
+      }
+    },
+    "feedback": "Checker only, no matches played. 1) Every way of placing Lava I tried (Liquid, Brush, Create Terrain, Volcano) did 150-181 damage in the first turn to a standing target with 120 health, at 3-12 points for the cheap ones. The 30s floor limits each spell, not a book of six different Lava spells. Test idea: count round 2 knockouts by Lava and by which seat cast first; if first seat wins most, consider a shared Lava wait across shortcuts. 2) Transmute:Lava measured far lower (12-38) than other Lava. 3) ball when_near liquid:Lava sticky showed 0 that turn and 120 later. 4) A wrong modifier order gives a warning, but check.sh then returns no 'measured' block for the whole book; measuring the valid spells anyway would help."
+  },
+  {
+    "entrant": "sonnet-09",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "Sonnet Floorplay",
+    "spells": [
+      "ball split split on_impact brush:Lava",
+      "ball homing_drift volcano",
+      "ball straight on_impact brush:Lava",
+      "ball lob on_impact brush:Lava",
+      "brush:Lava range_up range_up range_up phase_step phase_step",
+      "ball transmute:Gunpowder explosive cooldown_up cooldown_up",
+      "ball straight transmute:Gunpowder explosive split split cooldown_up"
+    ],
+    "spell_names": [
+      "Three Puddles",
+      "Homing Hearth",
+      "Flat Carpet",
+      "High Carpet",
+      "Long Mop",
+      "Loose Floor",
+      "Loose Fan"
+    ],
+    "pilot": "guided",
+    "near": 150,
+    "close": [
+      5,
+      3,
+      1,
+      4,
+      6,
+      2,
+      7
+    ],
+    "far": [
+      1,
+      2,
+      3,
+      4,
+      7,
+      6,
+      5
+    ],
+    "stand": [
+      240,
+      400
+    ],
+    "lift": 10,
+    "power": 85,
+    "aim": {
+      "3": {
+        "lift": 5,
+        "power": 90
+      },
+      "4": {
+        "lift": 35,
+        "power": 90,
+        "min_distance": 60
+      },
+      "5": {
+        "lift": 5,
+        "power": 85
+      }
+    },
+    "feedback": "QA from check.sh only; I played no match. (1) Balance: brush:Lava and liquid:Lava cost 3 points and measured 159-173 damage in the first turn against 120 health, with brush:Lava losing 0 own health in the at-your-feet test. Most lava deliveries tried also exceeded 120, so the player who lands first may often win. Test idea: replay guided mirrors in both seat orders and count duels ended by one cast; consider pricing lava above other materials or lowering contact damage. (2) The against_a_standing_target cast walked 128 px at a 220 px gap even for a Brush whose stats list 272 px reach; the checker could say why it walked. (3) Trail on a lava Line warns it adds nothing, yet the recipe still measures a kill; the warning could say the Line alone is the cheaper choice. (4) check.sh writes one shared scratch file, so parallel candidate runs would overwrite each other."
+  },
+  {
+    "entrant": "sonnet-10",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "Seven Ways Molten",
+    "spells": [
+      "ball on_impact liquid:Lava size_up",
+      "ball straight on_impact liquid:Lava split_ring split_ring",
+      "ball lob volcano duration_up size_up",
+      "ball straight dig on_impact liquid:Lava",
+      "ball split split split split on_impact liquid:Lava",
+      "liquid:Lava range_up range_up range_up range_up range_up",
+      "ball straight create_terrain:Lava size_up"
+    ],
+    "spell_names": [
+      "Pour Over",
+      "Ruler's Spill",
+      "Lobbed Caldera",
+      "Miner's Spill",
+      "Molten Hand",
+      "Long Ladle",
+      "Lava Stamp"
+    ],
+    "pilot": "guided",
+    "near": 90,
+    "close": [
+      6,
+      7,
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "far": [
+      2,
+      1,
+      5,
+      7,
+      4,
+      3,
+      6
+    ],
+    "lift": 20,
+    "power": 65,
+    "aim": {
+      "2": {
+        "lift": 3,
+        "power": 70
+      },
+      "3": {
+        "lift": 35,
+        "power": 70
+      },
+      "4": {
+        "lift": 3,
+        "power": 70
+      },
+      "7": {
+        "lift": 3,
+        "power": 70
+      }
+    },
+    "feedback": "Balance test: in the SIM 36 checker, every lava delivery I tried at 100 and 220 px (stream, Ball, Volcano, Brush, Create Terrain) dealt about 155-185 damage in the casting turn against 120 health, including an 8-point 'liquid:Lava' with five Range. All start ready, so the 30s cooldown does not limit the first cast. Suggested test: mirror lava books with swapped seats on every map with the guided pilot, and record how often seat 0 wins on its first turn. If it is high, try lava spells starting on cooldown, or lower contact damage. Checker ideas: add a point-blank gap (about 40 px) and one with a wall between, since the level range cannot show what Dig variants buy. No matches were played, so no bugs are claimed."
+  }
+]
