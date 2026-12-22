@@ -223,6 +223,9 @@ fn main() {
             jobs.extend((0..each).map(|n| (map, 500 + n, live)));
         }
     }
+    // Three unless `CI_JOBS` says otherwise.
+    let at_once = std::env::var("CI_JOBS").ok();
+    let jobs_at_once = at_once.and_then(|n| n.parse().ok()).unwrap_or(3);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let mut all = [Census::default(), Census::default()];
     std::thread::scope(|s| {
@@ -235,7 +238,7 @@ fn main() {
             }
             mine
         };
-        let threads: Vec<_> = (0..3).map(|_| s.spawn(work)).collect();
+        let threads: Vec<_> = (0..jobs_at_once).map(|_| s.spawn(work)).collect();
         for t in threads {
             for (sum, part) in all.iter_mut().zip(t.join().unwrap()) {
                 sum.add(part);
