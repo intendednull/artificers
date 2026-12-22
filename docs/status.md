@@ -38,9 +38,14 @@ builds are published.
 **In progress:**
 
 0. **Slower lingering damage** (`fix/lingering-damage`, SIM 37), first in line. The operator said on 2026-12-22 that damage
-   over time ticks much too fast (#01dd2369). Per second: Lava 30 to 15, flame cloud 90 to 12, Electricity 60 to 12, steam
-   30 to 10, brine 26 to 8. Only the stronger of two sources counts. In turn-based matches lingering damage stops at about
-   60 until your own turn ends. Blasts and direct hits stay as they are.
+   over time ticks much too fast (#01dd2369). Blasts and direct hits stay as they are.
+   - Per second: Lava 30 to 15, flame cloud 90 to 12, Electricity 60 to 12, steam 30 to 10, brine 26 to 8. The tide keeps 30.
+   - Of everything touching you, only the worst counts.
+   - In turn-based matches all damage over time, with Burning and the like at turn start, stops at 100 until your own turn ends.
+   - In a Live Trial a new life's shield now covers clouds as well.
+   - No wait or price changes: the long lava wait follows a `LongWait` tag, not the damage.
+   - Measured with the round 2 books: the loser never casts in 10% of duels, down from 69%. With four players the third and
+     fourth never cast in 5 and 9% of matches, down from 65 and 69%.
 1. **Better bots** (`feat/bot-self-care`). In [League round 2](../playtests/league/README.md) the first to act won 89 of 90
    duels and one was a draw, and in 84 the loser never cast. The operator decided on 2026-12-22 that **the rules stay as they
    are** and the bots should play better. This covers the league's guided scripts and the built-in bots, with no sim change.
@@ -450,6 +455,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Idea: show when the limit on damage over time is reached** (lead, 2026-12-22). In turn-based matches it stops at 100 until
+  your own turn ends, and nothing on screen says so. Today only the Lava and Burning descriptions do.
 - **A match seemed to stall between turns with the feedback form open** (feedback #1538854a, 2026-12-22). Most likely the match
   was paused on purpose: a match in the player's own tab holds still while the form is open, and the form didn't say so. Other
   candidates: the first gas of the session froze the game for over a second (fixed by PR #39), a busy computer, and the

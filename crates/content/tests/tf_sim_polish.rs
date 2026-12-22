@@ -240,8 +240,8 @@ impl Lab {
 }
 
 #[test]
-fn sim_version_is_36() {
-    assert_eq!(SIM_VERSION, 36);
+fn sim_version_is_37() {
+    assert_eq!(SIM_VERSION, 37);
 }
 
 // ========================================================================= Rank 1: CT-3 Homing
