@@ -239,7 +239,7 @@ If one layer of a track can't load, none of its layers play. Check the file name
 
 ## Tune the fades and muffling
 
-These are constants near the top of `crates/client/src/audio.js`. The layer and muffling settings apply to every layered track. The Practice fades follow a smooth curve; the others are straight lines.
+These are constants near the top of `crates/client/src/audio.js`. The layer and muffling settings apply to every layered track. The Practice crossfade follows a smooth curve that keeps the overall volume steady; the other fades are straight lines.
 
 | Constant | Now | What it does |
 | :--- | :--- | :--- |
@@ -247,8 +247,7 @@ These are constants near the top of `crates/client/src/audio.js`. The layer and 
 | `LAYER_INCREASE_S` | 1.5 | Seconds for a layer to fade in and the muffling to clear |
 | `LAYER_DECREASE_S` | 2.5 | Seconds for a layer to fade out and the muffling to return. In `exclusive` mode, layers fade out over `LAYER_INCREASE_S` instead, so the two mixes swap evenly |
 | `TRACK_CROSSFADE_S` | 1.2 | Seconds to crossfade from one song to another |
-| `PRACTICE_INCREASE_S` | 1.5 | Entering or leaving Practice: seconds for the new song to fade in |
-| `PRACTICE_DECREASE_S` | 4 | Entering or leaving Practice: seconds for the old song to fade out underneath |
+| `PRACTICE_CROSSFADE_S` | 2.5 | Seconds to crossfade when entering or leaving Practice |
 
 The rules for choosing an intensity are in `music_intensity` in `crates/client/src/ui_view/mod.rs`.
 

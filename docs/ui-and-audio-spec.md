@@ -169,9 +169,9 @@ A layer increases in 1.5 s and decreases in 2.5 s. The manifest field `layer_mod
 
 #### Practice crossfade
 
-When the player enters or leaves Practice, the new track increases in 1.5 s. The old track
-decreases in 4 s. The two fades start together and use a smooth curve. All other track changes
-use a linear crossfade of 1.2 s.
+When the player enters or leaves Practice, the two tracks crossfade together in 2.5 s. The
+curve is smooth, and the total power stays constant. All other track changes use a linear
+crossfade of 1.2 s.
 
 #### Soundtrack slots
 

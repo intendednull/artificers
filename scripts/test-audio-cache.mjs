@@ -451,7 +451,7 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
   console.log('pass Practice uses exploration and restores the Lab loop, including after a result');
 }
 
-// The Practice crossfade: the new track increases quickly, and the old track decreases slowly.
+// The Practice crossfade: the two tracks change together, at a constant total power.
 {
   const env = makeFakeAudioEnv({ initialBootPreload: true });
   const mod = await import(`${audioJsUrl}?test=practice-crossfade`);
@@ -467,8 +467,10 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
     const up = level(newSource).curves.at(-1);
     assert.ok(down && up, `${label}: smooth curves`);
     assert.equal(down.t, up.t, `${label}: both fades start together`);
-    assert.equal(up.seconds, 1.5, `${label}: new track`);
-    assert.equal(down.seconds, 4, `${label}: old track`);
+    assert.equal(up.seconds, 2.5, `${label}: new track`);
+    assert.equal(down.seconds, up.seconds, `${label}: both fades end together`);
+    assert.ok(up.values.every((v, i) => Math.abs(v ** 2 + down.values[i] ** 2 - 1) < 1e-6),
+      `${label}: constant power`);
     assert.deepEqual([up.values[0], up.values.at(-1)], [0, 1]);
     assert.deepEqual([down.values[0], down.values.at(-1)], [1, 0]);
     for (const { values } of [down, up]) {
@@ -504,7 +506,7 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
   assert.deepEqual(level(labAgain).ramps.at(-1), { v: 0, t: 1.2 });
   assert.equal(JSON.parse(window.__artificers_audio.snapshot()).errors, 0);
   await cue('Silent');
-  console.log('pass Practice crossfade: fast increase, slow decrease, smooth, both directions');
+  console.log('pass Practice crossfade: same time, constant power, smooth, both directions');
 }
 
 // --- Test 2: LRU cap eviction + natural track completion rotation.

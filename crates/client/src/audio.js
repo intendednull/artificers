@@ -62,10 +62,8 @@ const LAYER_VOLUMES = {
   exclusive: { Calm: [1, 0, 0], Active: [0, 1, 0], Critical: [0, 0, 1] },
 };
 const TRACK_CROSSFADE_S = 1.2;
-// Practice has a longer crossfade: the new track increases quickly, and the old track decreases
-// slowly below it. TUNE(operator).
-const PRACTICE_INCREASE_S = 1.5;
-const PRACTICE_DECREASE_S = 4;
+// A change to or from Practice has a longer, smooth crossfade. TUNE(operator).
+const PRACTICE_CROSSFADE_S = 2.5;
 // A track that a second change interrupts during its fade becomes silent in this time.
 const INTERRUPTED_FADE_S = 0.3;
 const LAYER_INCREASE_S = 1.5;
@@ -898,20 +896,23 @@ function destroyDeck(deck) {
   }
 }
 
-// The two halves of a track change. A change to or from Practice is long and smooth.
 function crossfadeFor(oldSlot, newSlot) {
   if (oldSlot !== newSlot && (oldSlot === 'exploration' || newSlot === 'exploration')) {
-    return { increaseS: PRACTICE_INCREASE_S, decreaseS: PRACTICE_DECREASE_S, smooth: true };
+    return { seconds: PRACTICE_CROSSFADE_S, smooth: true };
   }
-  return { increaseS: TRACK_CROSSFADE_S, decreaseS: TRACK_CROSSFADE_S, smooth: false };
+  return { seconds: TRACK_CROSSFADE_S, smooth: false };
 }
 
 function fadeGain(param, from, to, t, seconds, smooth) {
   param.cancelScheduledValues(t);
   if (smooth) {
-    // Half a cosine period: slow at each end, with no audible corner.
-    const curve = Float32Array.from({ length: 65 }, (_, i) =>
-      from + (to - from) * (1 - Math.cos(Math.PI * i / 64)) / 2);
+    // Slow at each end. The two sides of a crossfade have a constant total power, so the
+    // music does not become quieter in the middle.
+    const curve = Float32Array.from({ length: 65 }, (_, i) => {
+      const angle = Math.PI / 4 * (1 - Math.cos(Math.PI * i / 64));
+      return from * Math.cos(angle) + to * Math.sin(angle);
+    });
+    curve[64] = to;
     param.setValueCurveAtTime(curve, t, seconds);
   } else {
     param.setValueAtTime(from, t);
@@ -1133,7 +1134,7 @@ function startDeck(slot, track, buffers, crossfade) {
   // Clear the match music quickly without fading away the first hit of a stinger.
   const fade = crossfadeFor(activeDeck && activeDeck.slot, slot);
   if (hadActive && oneShot) fadeOutActive(0.08);
-  else if (hadActive) fadeOutActive(crossfade ? fade.decreaseS : 0, crossfade && fade.smooth);
+  else if (hadActive) fadeOutActive(crossfade ? fade.seconds : 0, crossfade && fade.smooth);
 
   const layered = Array.isArray(track.layers);
   const t = ctx.currentTime + (layered ? LAYER_START_DELAY_S : 0);
@@ -1141,7 +1142,7 @@ function startDeck(slot, track, buffers, crossfade) {
   const volume = Number.isFinite(track.volume) ? Math.max(0, Math.min(1, track.volume)) : 1;
   const gain = ctx.createGain();
   if (!oneShot && hadActive && crossfade) {
-    fadeGain(gain.gain, 0, volume, t, fade.increaseS, fade.smooth);
+    fadeGain(gain.gain, 0, volume, t, fade.seconds, fade.smooth);
   } else {
     // Boot, first gesture unlock, or the attack of a one-shot.
     gain.gain.setValueAtTime(volume, t);
