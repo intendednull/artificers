@@ -278,9 +278,37 @@ fn the_rise_of_a_jump_is_not_part_of_the_fall() {
         hp - lab.me().hp
     };
     assert_eq!((hurt(false, 68), hurt(true, 68)), (0, 0));
-    // Several depths: a fall that ends exactly on the ground goes unnoticed.
-    let deep = |jump| (88..94).filter(|&d| hurt(jump, d) > 0).count();
-    assert!(deep(false) >= 4 && deep(true) >= 4);
+    assert!((88..94).all(|d| hurt(false, d) > 0 && hurt(true, d) > 0));
+}
+
+/// A fall whose last tick ended exactly on the ground left the next one to find the Artificer
+/// standing already, so there was no landing and no damage.
+#[test]
+fn a_fall_that_ends_exactly_on_the_ground_is_a_landing_too() {
+    for depth in 20..130 {
+        let mut lab = Lab::duel(|fill| fill(60, FLOOR - depth, 132, FLOOR - 1, "Bedrock"));
+        while lab.me().grounded {
+            lab.step(RIGHT);
+        }
+        lab.ev.clear();
+        while !lab.me().grounded {
+            lab.step(0);
+        }
+        let landed = lab
+            .ev
+            .iter()
+            .filter(|e| matches!(e, SimEvent::Landed { .. }));
+        assert_eq!(landed.count(), 1, "{depth} px");
+        let hurt = lab.ev.iter().any(
+            |e| matches!(e, SimEvent::Damage { cause, .. } if *cause == sim::DamageCause::Fall),
+        );
+        assert_eq!(hurt, depth > 70, "{depth} px");
+        assert_eq!((lab.me().pos.y, lab.me().vy), (FLOOR as i32 - 7, 0));
+        // Standing still afterwards is not a second landing.
+        lab.ev.clear();
+        lab.go(5, 0);
+        assert!(!lab.ev.iter().any(|e| matches!(e, SimEvent::Landed { .. })));
+    }
 }
 
 #[test]

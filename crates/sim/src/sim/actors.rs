@@ -806,10 +806,15 @@ impl Sim {
         }
         if blocked_y {
             w.reel = 0;
-            let landing = s > 0 && !grounded;
+        }
+        // A fall can also end exactly on the ground, with nothing left to block.
+        let down = s > 0 || w.vy > 0;
+        let touched = down && !grounded && w.reel == 0 && self.support(px, py).is_some();
+        if blocked_y || touched {
+            let landing = down && !grounded;
             let speed = u16::try_from(w.vy.max(0)).unwrap_or(u16::MAX);
             w.vy = 0;
-            w.y = if s > 0 { (py << 8) | 0xFF } else { py << 8 };
+            w.y = if down { (py << 8) | 0xFF } else { py << 8 };
             if landing {
                 let mat = self.support(px, py).unwrap_or(MatId::AIR);
                 out.push(SimEvent::Landed {
