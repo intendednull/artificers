@@ -7279,7 +7279,7 @@ pub(crate) mod tests {
                 let (mut other, mut mine) = (HumanFrame::default(), HumanFrame::default());
                 let tick = |net: &Net| net.sim().unwrap().tick_count();
                 let (mut truth, mut shown) = (Vec::new(), Vec::new());
-                let mut owed = 0;
+                let (mut owed, mut grounded) = (0, Vec::new());
                 for f in 0..240u32 {
                     now += 16;
                     room.pump(now);
@@ -7303,6 +7303,11 @@ pub(crate) mod tests {
                     }
                     me.step(owed, &mut mine);
                     owed = 0;
+                    if f == 60 || f == 61 + frozen / 16 {
+                        let all = me.sim().unwrap().artificers();
+                        let seat = me.local_human_seat();
+                        grounded.push(all.iter().any(|w| w.seat == seat && w.grounded));
+                    }
                     if !me.records.is_empty() && f > 61 && f < 120 {
                         let sim = me.sim().unwrap();
                         let id = sim
@@ -7334,6 +7339,11 @@ pub(crate) mod tests {
                         })
                         .count()
                 };
+                assert_eq!(
+                    grounded,
+                    [false, frozen == 400],
+                    "{act:?}: in the air, then landed"
+                );
                 assert_eq!(acted(&truth), 1, "{act:?} reached the room");
                 assert_eq!(
                     shown, truth,
