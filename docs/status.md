@@ -447,12 +447,15 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
-- **A match seemed to stall between turns with the feedback form open** (feedback #1538854a, 2026-12-22). Two candidates: a full
-  test run was loading the same computer, and the build was the first with layered music, which changes its layers on each
-  turn. Compare frame times across turn changes with the old and new music, form open and closed, on a quiet machine.
-- **Battle music memory on phones** (review of PR #38, 2026-12-22): a layered track is 111 to 125 MB decoded, against about 55 to
-  60 MB for a single track, and the old track stays in memory during a crossfade. Measure it on an emulated phone. Mono layers
-  or a lower sample rate on touch devices would halve it.
+- **A match seemed to stall between turns with the feedback form open** (feedback #1538854a, 2026-12-22): answered. The form
+  pauses a match that runs in the player's own tab, and now says so. The layered music was not the cause: frame times at the match
+  start and at turn changes were the same with the old and new music (one run each, software drawing, so only a large hitch would show).
+- **Battle music memory on phones** (review of PR #38, 2026-12-22): measured with `scripts/perf-music.mjs --check memory` on an
+  emulated phone, v0.36.2 against the layered music. Decoded music peaks at 192 MiB while a battle track loads (was 130) and settles
+  at 104 MiB in the battle (was 96). About 34 MiB of the peak is the menu track. Dropping it before the three layers decode did not
+  lower the measured peak: the game had let go of it, but the browser kept it until its next garbage collection, and a forced one
+  freed it. A phone short of memory may collect sooner. So nothing was changed. If real phones ever have trouble, use mono layers
+  or a lower sample rate on touch devices, which would about halve a battle track.
 - **The `--live-pick` walk can fail by chance** (2026-12-22): the player's Ultimate may still be recharging, so they don't
   knock themselves out within 30 s, or no free respawn spot is far enough away. Make its setup deterministic.
 - **No "may hit you" warning** (operator, 2026-12-22): "self damage is a core and funny part of this game". The mark and its
