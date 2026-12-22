@@ -9,8 +9,17 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**v0.36.2 (SIM 36, protocol 8) is live**, deployed and tagged at `fbbb4437` on 2026-12-22, with
-desktop builds published. Harmful gases stay visible where
+**v0.36.3 (SIM 36, protocol 8) is live**, deployed and tagged at `3c3eccc2` on 2026-12-22. "Not safe there" shows beside a
+refused respawn pick, the phone connection readout is clear of the Live Trial clock, and the "may hit you" warning is gone.
+It includes two changes by CLyonsDev that were already live in the browser: [layered battle music](music-guide.md) (PR #38) and the
+gas shader compiling during the load (PR #39), so the first gas no longer freezes play for 1 to 1.5 seconds.
+The desktop builds are published.
+
+**In the browser since 2026-12-22, on top of v0.36.3** (client only, so no tag; the next desktop build has it): a hover gauge above your
+own Artificer (#65030dcb), leaving Practice puts you by the door you came in through (#f3f2ed49), the doorway shows the practice area
+(#ec767e08), and the feedback form says when your match is paused.
+
+**v0.36.2 (SIM 36, protocol 8)** was deployed and tagged at `fbbb4437` on 2026-12-22. The desktop builds are published. Harmful gases stay visible where
 clouds pile up: mixed gases show as drifting patches, each in its own look, and a gas dense enough to hurt keeps a quarter
 of the cloud. At phone size, drawing work rises 1.5% with five overlapping clouds
 (1.4% with lighting off, as on slow devices) and 0.3% with one. A new test compiles every
@@ -20,7 +29,8 @@ shader we ship (`shader_check.rs`).
 player's own body is drawn at once in a Live Trial, at most 6 px ahead of the room, and the aim guide starts from the
 full prediction. Hits do not change, and replays end on the same hashes as v0.36.0. With bots at a 100 ms round trip, no
 hit of 201 landed more than 8 px clear of the drawn body, against 30 without the limit. With uneven frames it was one of
-146, by 9 px. Tick-stamped inputs (PROTO 9) follow only if the measured corrections call for them.
+146, by 9 px. The operator played it and said on 2026-12-22 that the networking feels a lot better. Tick-stamped inputs
+(PROTO 9) follow only if the measured corrections call for them.
 
 **v0.36.0 (SIM 36, protocol 8)** was deployed and tagged at `0b6dae1c` on 2026-12-21. The desktop
 builds are published.
@@ -36,19 +46,26 @@ builds are published.
 
 **In progress:**
 
+0. **Slower lingering damage** (`fix/lingering-damage`, SIM 37), first in line. The operator said on 2026-12-22 that damage
+   over time ticks much too fast (#01dd2369). Blasts and direct hits stay as they are.
+   - Per second: Lava 30 to 15, flame cloud 90 to 12, Electricity 60 to 12, steam 30 to 10, brine 26 to 8. The tide keeps 30.
+   - Of everything touching you, only the worst counts.
+   - In turn-based matches all damage over time, with Burning and the like at turn start, stops at 100 until your own turn ends.
+   - In a Live Trial a new life's shield now covers clouds as well.
+   - No wait or price changes: the long lava wait follows a `LongWait` tag, not the damage.
+   - Measured with the round 2 books: the loser never casts in 10% of duels, down from 69%. With four players the third and
+     fourth never cast in 5 and 9% of matches, down from 65 and 69%.
 1. **Better bots** (`feat/bot-self-care`). In [League round 2](../playtests/league/README.md) the first to act won 89 of 90
    duels and one was a draw, and in 84 the loser never cast. The operator decided on 2026-12-22 that **the rules stay as they
    are** and the bots should play better. This covers the league's guided scripts and the built-in bots, with no sim change.
-   A first 90 lava-heavy duels say the scripts rarely hurt themselves: 3% of the losers' lost health came from their own
-   spells, and 61 of 88 losers fell before their first turn. The built-in bots are still being measured. `proto/first-cast` stays an unmerged experiment. League round 3
+   Measured on 2026-12-22, as the share of the loser's lost health that came from their own spells: Easy Bot 63% with starter
+   books, Tactical Bot 31 to 36% in Live Trials and about 0 to 3% in duels, the round 2 scripts 6%. In 185 of 270 lava-heavy
+   duels the loser fell before their first turn, which better play can't change.
+   `proto/first-cast` stays an unmerged experiment. League round 3
    follows with the better scripts.
-2. **v0.36.3**, in release checks: "Not safe there" beside a refused respawn pick, the phone connection readout moved clear
-   of the Live Trial clock, and no "may hit you" warning (the aim guide stays).
-3. **Lab door and hover gauge** (`fix/lab-door-and-hover-bar`), from feedback: a hover gauge above your own Artificer
-   (#65030dcb), leaving Practice puts you by the door you came in through (#f3f2ed49), and the doorway shows the practice
-   area behind it (#ec767e08).
-4. **A jump that always works** (`feat/jump`), from feedback #33ef8500: a press on the ground jumps without fuel,
-   and a press in the air or a held press hovers. It changes the sim, so it ships as its own release after the bots.
+2. **A jump that always works** (`feat/jump`), from feedback #33ef8500: a press on the ground jumps without fuel,
+   and a press in the air or a held press hovers. It changes the sim, so it ships as its own release (SIM 38).
+   The same release makes a travelling spell gain your forward speed, so you can't outrun your own shot (#988c09aa).
 
 **After that:** the gas shortcut on its own with full parity checks, and relay metrics after a privacy review.
 
@@ -440,6 +457,24 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Timing flake, fixed on `feat/jump`:** `match_serve_invalidates_cache_on_external_disk_change` failed once in two Fly runs
+  (2026-12-22). It edits `meta.json` within the same file-time tick it was written in.
+- **Idea: show when the limit on damage over time is reached** (lead, 2026-12-22). In turn-based matches it stops at 100 until
+  your own turn ends, and nothing on screen says so. Today only the Burning description does, which every Lava tooltip shows.
+- **A match seemed to stall between turns with the feedback form open** (feedback #1538854a, 2026-12-22): answered. The form
+  pauses a match that runs in the player's own tab, and now says so. The layered music was not the cause: frame times at the match
+  start and at turn changes were the same with the old and new music (one run each, software drawing, so only a large hitch would show).
+  A second cause of a real freeze was the first gas of the session, which stopped the game for over a second (fixed by PR #39).
+- **Battle music memory on phones** (review of PR #38, 2026-12-22): measured with `scripts/perf-music.mjs --check memory` on an
+  emulated phone, v0.36.2 against the layered music. Decoded music peaks at 192 MiB while a battle track loads (was 130) and settles
+  at 104 MiB in the battle (was 96). About 34 MiB of the peak is the menu track. Dropping it before the three layers decode did not
+  lower the measured peak: the game had let go of it, but the browser kept it until its next garbage collection, and a forced one
+  freed it. A phone short of memory may collect sooner. So nothing was changed. If real phones ever have trouble, use mono layers
+  or a lower sample rate on touch devices, which would about halve a battle track.
+- **`cast_seq` can miss a cast in a relay match** (2026-12-22): the test bridge's count and `recent_casts` leave out ticks that a page
+  replays to catch up. Seen on v0.36.2 and v0.36.3 with the turn's hash equal on every page. A walk should count casts only on the
+  caster's page and compare the hash for the others, as `--shared-lab` now does. The same skipped ticks also carry no effects or
+  sound, so check whether a player who lags ever misses seeing a cast.
 - **The `--live-pick` walk can fail by chance** (2026-12-22): the player's Ultimate may still be recharging, so they don't
   knock themselves out within 30 s, or no free respawn spot is far enough away. Make its setup deterministic.
 - **No "may hit you" warning** (operator, 2026-12-22): "self damage is a core and funny part of this game". The mark and its

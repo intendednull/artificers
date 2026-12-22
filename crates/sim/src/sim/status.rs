@@ -136,8 +136,9 @@ pub(super) fn ignite(t: &Tables, w: &mut Artificer, out: &mut Vec<SimEvent>) {
 }
 
 /// Start of the artificer's own turn (CD §1.3 `TURN_INTRO`): every active status's
-/// `StartOfTurnDamage`, then each gauge decays by its kind's rate.
-pub(super) fn turn_start(t: &Tables, w: &mut Artificer, out: &mut Vec<SimEvent>) {
+/// `StartOfTurnDamage`, then each gauge decays by its kind's rate. In turn-based matches
+/// (`limited`) that damage is part of [`crate::LINGER_LIMIT`].
+pub(super) fn turn_start(t: &Tables, w: &mut Artificer, limited: bool, out: &mut Vec<SimEvent>) {
     for k in KINDS {
         if !active(t, w, k) {
             continue;
@@ -151,15 +152,12 @@ pub(super) fn turn_start(t: &Tables, w: &mut Artificer, out: &mut Vec<SimEvent>)
                 })
                 .fold(0, u16::saturating_add)
         });
-        hurt(
-            t,
-            w,
-            dmg,
-            dot_kind(k),
-            DamageCause::Status { stain: k as u8 }, // < STATUS_KINDS
-            None,
-            out,
-        );
+        let mut dmg = scaled(t, w, dmg, dot_kind(k));
+        if limited {
+            dmg = w.linger(dmg);
+        }
+        let cause = DamageCause::Status { stain: k as u8 }; // < STATUS_KINDS
+        deal(w, dmg, dot_kind(k), cause, None, out);
     }
     let before = w.stains;
     for k in KINDS {
@@ -299,7 +297,7 @@ mod tests {
         w.stains[StatusKind::Burning as usize] = 100;
         let mut out = Vec::new();
         for _ in 0..3 {
-            turn_start(&t, &mut w, &mut out);
+            turn_start(&t, &mut w, true, &mut out);
         }
         assert_eq!(w.hp, 100, "two ticks of 10, then out");
         assert_eq!(w.stains[StatusKind::Burning as usize], 0);
@@ -312,12 +310,12 @@ mod tests {
         w.stains[StatusKind::Corroding as usize] = 100;
         w.stains[StatusKind::Oiled as usize] = 100;
         let mut out = Vec::new();
-        turn_start(&t, &mut w, &mut out);
+        turn_start(&t, &mut w, true, &mut out);
         assert_eq!(w.hp, 112);
         assert_eq!(w.stains[StatusKind::Corroding as usize], 0);
         assert_eq!(w.stains[StatusKind::Oiled as usize], 66);
-        turn_start(&t, &mut w, &mut out);
-        turn_start(&t, &mut w, &mut out);
+        turn_start(&t, &mut w, true, &mut out);
+        turn_start(&t, &mut w, true, &mut out);
         assert_eq!(w.stains[StatusKind::Oiled as usize], 0);
         assert_eq!(w.hp, 112);
     }

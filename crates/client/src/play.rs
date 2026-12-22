@@ -1280,10 +1280,11 @@ fn league_name(s: &proto::LobbySeat) -> Option<String> {
 }
 
 impl Net {
-    pub(crate) fn biome(&self) -> Option<crate::biome::Biome> {
+    pub(crate) fn arena(&self) -> crate::replay::Arena {
         let record = self.recorded_start.borrow();
-        let start = record.as_ref()?;
-        crate::replay::arena_biome(start.start.level, &start.blobs)
+        record.as_ref().map_or_else(Default::default, |start| {
+            crate::replay::arena(start.start.level, &start.blobs)
+        })
     }
 
     fn new(
@@ -1739,6 +1740,16 @@ impl Net {
     /// on modal open, and uses asynchronous lobby ops.
     pub fn is_remote(&self) -> bool {
         !matches!(self.link, Link::Local { .. } | Link::Sandbox)
+    }
+
+    /// Only this tab runs the match, so it holds still behind a panel or the feedback form.
+    /// Everyone else's match goes on, and so does a Practice room shared with friends.
+    pub(crate) fn pauses_here(&self) -> bool {
+        !self.is_remote()
+            && !self
+                .sandbox
+                .as_ref()
+                .is_some_and(|s| s.shared.world.active())
     }
 
     /// The room runs on the wall clock (the relay, or a P2P host in this tab), so input sent
@@ -2342,7 +2353,7 @@ impl Net {
             return;
         }
         // Only a room in this tab can hold still; a remote match runs on the room's clock.
-        if self.paused && !self.is_remote() {
+        if self.paused && self.pauses_here() {
             self.pump();
             return;
         }
@@ -5219,6 +5230,18 @@ pub(crate) mod tests {
             TransportKind::Relay,
             once_transport(AnyTransport(Box::new(peer_end))),
         )
+    }
+
+    /// The feedback form says a match is paused exactly when this is true, and the same answer
+    /// holds the match still. (The P2P host only exists in the browser build.)
+    #[test]
+    fn only_a_match_in_this_tab_pauses_for_the_feedback_form() {
+        assert!(Net::open("Morgana", MatchMode::Duel).pauses_here());
+        let (end, _far_end) = Loopback::pair();
+        let p2p = Net::connect_p2p_guest("PAWSED", "Hecate", AnyTransport(Box::new(end)));
+        assert!(!p2p.pauses_here());
+        let (_room, host, guest) = live_trial_room("PAWSED");
+        assert!(!host.pauses_here() && !guest.pauses_here());
     }
 
     fn pump_relay(host: &mut RoomHost<Loopback>, peers: &mut [&mut Net], rounds: usize) {

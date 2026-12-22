@@ -390,7 +390,7 @@ impl Net {
             self.live_stepped_at = Some(Instant::now());
         }
         // A room in this tab can hold still: its sequencer reads this clock.
-        if self.paused && !self.is_remote() {
+        if self.paused && self.pauses_here() {
             self.now = self.now.saturating_sub(u64::from(dt_ms));
             self.pump();
             return;

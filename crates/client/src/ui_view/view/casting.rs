@@ -386,18 +386,11 @@ pub(super) fn dock(
 
 /// The two small gauges sit above the sockets. Their fill is bound to the
 /// real aim and hover facts so it also tracks a pull-back gesture.
-fn gauge(
-    row: &mut ChildSpawnerCommands,
-    ctx: &BuildCtx,
-    id: &QaId,
-    value: f32,
-    charge: bool,
-    live: Option<Layer>,
-) {
+fn gauge(row: &mut ChildSpawnerCommands, ctx: &BuildCtx, id: &QaId, value: f32) {
     let compact = ctx.compact();
     let t = ctx.theme;
-    let color = if charge { t.brass_bright } else { t.cyan };
-    let mut shell = row.spawn((
+    let color = t.brass_bright;
+    row.spawn((
         Node {
             width: Val::Px(if compact { 86. } else { 145. }),
             height: Val::Px(if compact { 21. } else { 27. }),
@@ -408,14 +401,10 @@ fn gauge(
             ..default()
         },
         t.metal.plate(Finish::Inset),
-    ));
-    if !charge && let Some(layer) = live {
-        shell.insert((QaTag(id.clone()), layer));
-    }
-    shell.with_children(|g| {
-        let label = if charge { "Power" } else { "Hover" };
+    ))
+    .with_children(|g| {
         g.spawn((
-            Text::new(label),
+            Text::new("Power"),
             TextLayout::no_wrap(),
             t.body_font_px(if compact { 10.5 } else { 13. }),
             TextColor(color),
@@ -441,11 +430,7 @@ fn gauge(
                     BackgroundColor(color),
                     Bind {
                         id: id.clone(),
-                        part: if charge {
-                            Part::ChargeFill
-                        } else {
-                            Part::MeterFill
-                        },
+                        part: Part::ChargeFill,
                     },
                 ))
                 .with_children(|fill| {
@@ -490,26 +475,14 @@ pub(super) fn gauges(
             .find(|(id, n)| id.as_str().starts_with("btn.hud.spell.") && n.selected)
     {
         if snap.nodes.contains_key(&ids::HUD_AIM_POWER.id()) {
-            gauge(
-                parent,
-                ctx,
-                &ids::HUD_AIM_POWER.id(),
-                power(ctx.hud),
-                true,
-                live,
-            );
+            gauge(parent, ctx, &ids::HUD_AIM_POWER.id(), power(ctx.hud));
         }
         spawn_spell_caption(parent, ctx, spell);
     }
     for (_, id, n) in items {
-        if *id == &ids::HUD_BAR_HOVER.id() {
-            let hover = n
-                .value
-                .as_deref()
-                .and_then(meter_fraction)
-                .map_or(0., |v| v.0);
-            gauge(parent, ctx, id, hover, false, live);
-        } else {
+        // The gauge is drawn over the Artificer's head (`juice/hover.rs`). The node keeps its
+        // value for readers of the UI tree.
+        if *id != &ids::HUD_BAR_HOVER.id() {
             widget(parent, ctx, id, n, live);
         }
     }

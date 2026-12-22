@@ -1,12 +1,15 @@
 // Run with scripts/ui-walk.mjs --shared-lab [--long] [--shots DIR].
 // Add --mobile --size 800x360 --safe-area 0,44,16,44 to invite a touch guest.
+// SHARED_LAB_IDLE_MS=90000 leaves the watching friend idle, to see the idle rule end their visit.
 // Three isolated guest profiles and a local relay. The bridges only report
 // state. CDP dispatches the same pointer and keyboard events as a player.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { acceptWelcome, countWelcomeContacts } from './welcome-e2e.mjs';
 import { installAudit, coverCodes } from './party-e2e.mjs';
+import { matchKeepsRunning } from './feedback-e2e.mjs';
 import { assertLabHome } from './hub-e2e.mjs';
+import { describeTrace, installTrace } from './page-trace.mjs';
 
 const HOME = 'screen.title';
 const HUD = 'screen.match_hud';
@@ -18,6 +21,37 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 class WalkFailure extends Error {}
 function requireState(ok, why) {
   if (!ok) throw new WalkFailure(why);
+}
+
+// Records why a page left its party or shared room: which side closed a socket and with what code,
+// a hidden or idle tab, and long freezes. Paths only, never a query, code or message.
+function recordConnections() {
+  const seen = window.__connections = [];
+  const note = (what) => { seen.push([Math.round(performance.now()), what]); if (seen.length > 200) seen.shift(); };
+  window.WebSocket = new Proxy(window.WebSocket, {
+    construct(target, args) {
+      const ws = Reflect.construct(target, args);
+      const kind = new URL(args[0], location.href).pathname.includes('part') ? 'party' : 'room';
+      let last = performance.now(), ours = false;
+      const close = ws.close.bind(ws);
+      ws.close = (...a) => { if (!ours) note(kind + ' socket closed by the page'); ours = true; return close(...a); };
+      ws.addEventListener('open', () => note(kind + ' socket open'));
+      ws.addEventListener('message', () => { last = performance.now(); });
+      ws.addEventListener('close', e => note(`${kind} socket ended, code ${e.code}, ${ours ? 'by the page' : 'by the other side'}, ${Math.round(performance.now() - last)} ms after its last message`));
+      return ws;
+    },
+  });
+  document.addEventListener('visibilitychange', () => note('tab ' + document.visibilityState));
+  let before = '', tick = performance.now();
+  setInterval(() => {
+    const now = performance.now();
+    if (now - tick > 1500) note(`froze for ${Math.round(now - tick)} ms`);
+    tick = now;
+    const p = window.__artificers_party ?? {}, room = window.__artificers_ui?.view()?.hub?.shared;
+    const state = `party ${p.state}, idle ${!!p.afk}, idle disconnects ${p.idle_disconnects ?? 0}, room ${room ? `${room.kind} ${room.status}` : 'none'}`;
+    if (state !== before) note(state);
+    before = state;
+  }, 200);
 }
 
 export async function runSharedLab({
@@ -50,6 +84,9 @@ export async function runSharedLab({
     while (Date.now() < limit) {
       const result = await check();
       if (result) return result;
+      // The game drops a party member after five minutes without input. A friend who only
+      // watches still moves the mouse now and then.
+      for (const p of pages) if (!p.touch && !p.idle && Date.now() - p.lastInput > 45000) await mouse(p, 'mouseMoved', 4, p.height / 2);
       await wait(75);
     }
     throw new WalkFailure('Timed out waiting for ' + why);
@@ -61,6 +98,8 @@ export async function runSharedLab({
     const { active_screen, open_modals } = await page.snap();
     const id = name => /^(?:screen|modal)\.[a-z_]+$/.test(name) ? name : 'unknown';
     const info = { screen: id(active_screen), modals: open_modals.map(id) };
+    const party = await page.eval('window.__artificers_party?.state');
+    if (/^[a-z_]+$/.test(party)) info.party = party;
     if (state) {
       if (['lab', 'practice'].includes(state.kind)) info.kind = state.kind;
       if (['joining', 'seated', 'watching', 'stepped_out', 'failed'].includes(state.status)) {
@@ -93,16 +132,19 @@ export async function runSharedLab({
     }
   }
 
-  async function open(name, invite, { temporary = false, touch = false } = {}) {
+  async function open(name, invite, { temporary = false, touch = false, idleMs = 0 } = {}) {
     const { browserContextId } = await send('Target.createBrowserContext', {}, '');
     contexts.push(browserContextId);
     const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId }, '');
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true }, '');
     const p = {
-      name, touch, nextFinger: 2,
+      name, touch, sid: sessionId, nextFinger: 2, lastInput: Date.now(), idle: idleMs > 0,
       width: mobile && !touch ? 1280 : W,
       height: mobile && !touch ? 720 : H,
-      send: (method, args = {}) => send(method, args, sessionId),
+      send: (method, args = {}) => {
+        if (method.startsWith('Input.')) p.lastInput = Date.now();
+        return send(method, args, sessionId);
+      },
       eval: source => evaluate(source, sessionId),
       snap: () => p.eval('window.__artificers_ui.snapshot()'),
       frame: () => p.eval('window.__artificers_ui.view().frame'),
@@ -120,8 +162,9 @@ export async function runSharedLab({
       await p.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
       await p.send('Emulation.setSafeAreaInsetsOverride', { insets: safeArea });
     }
+    if (idleMs) url.searchParams.set('party_visible_idle_ms', idleMs);
     if (invite) url.hash = 'p=' + invite;
-    await p.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${countWelcomeContacts})()` });
+    await p.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${countWelcomeContacts})();(${recordConnections})();(${installTrace})()` });
     await p.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${installAudit})()` });
     if (temporary) {
       // Trigger the guest profile's Session only badge, while leaving the
@@ -321,7 +364,10 @@ export async function runSharedLab({
   async function openParty(p) {
     await hit(p, 'station.hub.simulator');
     await hit(p, 'btn.party.open');
-    requireState((await p.snap()).open_modals.join() === 'modal.party', 'Party did not replace the Simulator');
+    const tapped = Date.now();
+    await until(p.name + ' Party panel after one press', async () =>
+      (await p.snap()).open_modals.join() === 'modal.party', 5000);
+    log(p.name + ' Party panel open ' + (Date.now() - tapped) + ' ms after the press');
   }
 
   async function enterPractice(p) {
@@ -337,6 +383,38 @@ export async function runSharedLab({
     await hit(p, 'btn.hud.pause');
     await hit(p, 'btn.pause.forfeit');
     await until('return to Lab', async () => (await p.snap()).active_screen === HOME);
+  }
+
+  // Walk out of Practice's left edge (#f3f2ed49). The shared room must seat the player inside
+  // the Lab door, not at the usual start where the friend who stayed is standing.
+  async function walkOutOfPractice(p) {
+    const key = (type, k) => p.send('Input.dispatchKeyEvent', {
+      type, code: 'Key' + k, key: k.toLowerCase(), windowsVirtualKeyCode: k.charCodeAt(0),
+      ...(type === 'keyDown' && { text: k.toLowerCase() }),
+    });
+    const home = async () => (await p.snap()).active_screen === HOME;
+    await key('keyDown', 'A');
+    try {
+      // Hover over the sluice gate and out of the sand basin, landing in between to refill.
+      const limit = Date.now() + 60000;
+      while (!await home()) {
+        requireState(Date.now() < limit, 'Never got out of Practice by its left edge');
+        await key('keyDown', 'W');
+        await wait(1200);
+        await key('keyUp', 'W');
+        await wait(1500);
+      }
+    } finally {
+      await key('keyUp', 'W');
+      await key('keyUp', 'A');
+    }
+    const x = await until('a seat in the shared Lab', () => p.eval(`(() => {
+      const { shared, player_pos } = window.__artificers_ui.view().hub;
+      return shared?.kind === 'lab' && shared.status === 'seated' && player_pos?.[0];
+    })()`));
+    requireState(x > 380 && x < 490, 'The shared Lab placed the player at x ' + x + ', not by the door');
+    log('walked out of Practice to the shared Lab door, x ' + x);
+    await shot(p, 'lab-door');
   }
 
   async function connected(group) {
@@ -426,6 +504,7 @@ export async function runSharedLab({
     requireState(codes[0] && codes.every(c => c === codes[0]), 'Party members split across match lobbies');
     await Promise.all(members.map(p => hit(p, 'btn.lobby.toggle_ready',
       s => s.nodes['btn.lobby.toggle_ready']?.selected)));
+    await Promise.all(members.map(p => p.eval('window.__trace.watch()')));
     await hit(host, 'btn.lobby.start_match');
     const playing = await until('three distinct active match seats', async () => {
       const states = await Promise.all(members.map(p => p.game()));
@@ -437,11 +516,21 @@ export async function runSharedLab({
       const active = states.findIndex(g => g.driver === 'human' && g.phase === 'Action' && g.player_alive);
       return active >= 0 && members[active];
     });
+    // `cast_seq` skips ticks a page replays to catch up, so only the caster's own count is sure.
+    // The turn's hash shows that the cast reached everyone and did the same thing there.
+    const states = () => Promise.all(members.map(p => p.game()));
+    const seat = members.indexOf(turn);
+    const show = all => all.map((g, i) => `${members[i].name} casts ${playing[i].cast_seq}->${g.cast_seq} turn ${g.turn} tick ${g.tick} hashes ${g.hashes}`).join('; ');
     await chargedShot(turn);
-    await until('all three clients observing the match cast', async () => {
-      const states = await Promise.all(members.map(p => p.game()));
-      return states.every((g, i) => g.cast_seq > playing[i].cast_seq);
-    });
+    await until('the cast on the page that made it', async () =>
+      (await turn.game()).cast_seq > playing[seat].cast_seq, 15000).catch(async e => { log(show(await states())); throw e; });
+    const after = await until('all three clients agreeing on the turn with the cast', async () => {
+      const all = await states();
+      return all.every(g => g.hashes > 0 && g.hashes === all[0].hashes) && all;
+    }).catch(async e => { log(show(await states())); throw e; });
+    requireState(after[0].hash && after.every(g => g.hash === after[0].hash), 'The three clients disagree after the match cast');
+    log(show(after));
+    for (const p of members) for (const line of describeTrace(await p.eval('window.__trace'))) log(`  ${p.name} ${line}`);
     log('three-seat match cast confirmed');
     // In a three-way match the first conceding player gets an early result
     // while the other two still play. Keep that page on its result until all finish.
@@ -476,7 +565,7 @@ export async function runSharedLab({
     await hit(host, 'btn.party.close');
 
     phase('join with a temporary profile');
-    const first = await open('first', invite, { temporary: true });
+    const first = await open('first', invite, { temporary: true, idleMs: Number(process.env.SHARED_LAB_IDLE_MS ?? 0) });
     const duo = [host, first];
     const pair = await agree(duo, 'lab');
     requireState((await first.snap()).nodes['badge.title.profile_preview']?.label === 'Session only',
@@ -526,6 +615,11 @@ export async function runSharedLab({
     await labWitness(first, staying);
     if (mobile) await connected(all);
     await shot(second, 'practice');
+    await matchKeepsRunning({
+      send, evaluate: (source) => host.eval(source), sid: host.sid,
+      tick: async () => (await host.shared()).tick, capture: () => shot(host, 'practice-feedback'),
+    }).catch(() => { throw new WalkFailure('The feedback form did not say that shared Practice keeps running'); });
+    log('the feedback form says shared Practice keeps running');
     phase('edit a book while a peer adds a dummy');
     const edited = await editInPractice(host, second, practice);
     if (mobile) {
@@ -537,7 +631,7 @@ export async function runSharedLab({
     }
 
     phase('return from Practice independently');
-    await leavePractice(second);
+    await (second.touch ? leavePractice : walkOutOfPractice)(second);
     const [continuing] = await seated([host], 'practice', edited);
     let waiting = await agree([first, second], 'lab', staying);
     if (mobile) {
@@ -615,6 +709,10 @@ export async function runSharedLab({
     }
     requireState(!consoleErrors.length, 'Browser console errors: ' + consoleErrors.length);
     if (mobile) log(`${layouts} layout checks, no overlaps or UI errors`);
+    for (const page of all) {
+      const froze = (await page.eval('window.__connections')).filter(([, what]) => what.startsWith('froze'));
+      log(`${page.name} freezes over 1.5 s: ` + (froze.map(([ms, what]) => `${what.slice(10)} at ${(ms / 1000).toFixed(0)}s`).join(', ') || 'none'));
+    }
     log('pass');
     return 0;
   } catch (e) {
@@ -622,6 +720,7 @@ export async function runSharedLab({
     for (const p of pages) {
       const info = await diagnostics(p).catch(() => ({ unavailable: true }));
       log(p.name + ' ' + JSON.stringify(info));
+      for (const [ms, what] of (await p.eval('window.__connections').catch(() => [])).slice(-14)) log(`  ${p.name} at ${(ms / 1000).toFixed(1)}s: ${what}`);
       await shot(p, 'failure').catch(() => {});
     }
     return 1;

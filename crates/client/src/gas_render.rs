@@ -28,6 +28,33 @@ use crate::scene::WorldSource;
 /// Renders above world terrain (`z=0`) & scorch (`z=2`), behind Artificer sprites (`z=10`).
 const Z_GAS: f32 = 6.0;
 
+/// The count of frames at the start of the session in which the overlay is drawn
+/// with no gas.
+///
+/// The graphics driver compiles the shader of a material at the first draw of
+/// that material. The overlay shader is large, and the compilation stops the
+/// main thread for approximately one second. The overlay is spawned during the
+/// load, but it stayed hidden until the first gas or steam, thus the
+/// compilation occurred in play and froze the game. These first draws move the
+/// compilation into the load. The shader discards each pixel while
+/// `GasParams::extra.y` is 0.0, thus these draws show nothing.
+const WARMUP_FRAMES: u32 = 30;
+
+/// Gives the visibility of the overlay and the value of `GasParams::extra.y`.
+///
+/// `warmup` is the count of warm-up frames that remain (refer to
+/// [`WARMUP_FRAMES`]).
+fn overlay_state(has_gas: bool, warmup: u32) -> (Visibility, f32) {
+    if has_gas {
+        (Visibility::Inherited, 1.0)
+    } else if warmup > 0 {
+        // Drawn, but each pixel is discarded: this compiles the shader only.
+        (Visibility::Inherited, 0.0)
+    } else {
+        (Visibility::Hidden, 0.0)
+    }
+}
+
 #[derive(ShaderType, Clone, Copy, Debug)]
 pub struct GasParams {
     /// x = time, y = mode (0.0 enhanced, 1.0 raw), z = grid_w, w = grid_h
@@ -87,6 +114,8 @@ pub struct GasFeed {
     pub neutral_bytes: Vec<u8>,
     pub last_uploaded_tick: Option<u32>,
     pub last_logged_tick: u32,
+    /// The count of warm-up frames that remain (refer to [`WARMUP_FRAMES`]).
+    pub warmup: u32,
 }
 
 #[derive(Resource, Default)]
@@ -197,6 +226,7 @@ fn sync_gas_overlay(
         feed.mat_handle = Some(mh.clone());
         feed.mesh_entity = Some(e);
         feed.size = (w, h);
+        feed.warmup = WARMUP_FRAMES;
         mh
     });
 
@@ -256,12 +286,8 @@ fn sync_gas_overlay(
         WorldSource::Synthetic { .. } => None,
     };
 
-    let want_active = if snap.is_some() { 1.0 } else { 0.0 };
-    let want_vis = if snap.is_some() {
-        Visibility::Inherited
-    } else {
-        Visibility::Hidden
-    };
+    let (want_vis, want_active) = overlay_state(snap.is_some(), feed.warmup);
+    feed.warmup = feed.warmup.saturating_sub(1);
     if let Some(e) = feed.mesh_entity
         && let Ok(mut v) = vis_q.get_mut(e)
         && *v != want_vis
@@ -415,6 +441,28 @@ fn write_gas(
 mod tests {
     use super::*;
 
+    /// The overlay must be drawn, and show nothing, for its first frames, and
+    /// must be hidden after them, until gas occurs.
+    #[test]
+    fn the_overlay_draws_nothing_for_its_first_frames_and_is_hidden_after_them() {
+        let mut warmup = WARMUP_FRAMES;
+        for frame in 0..WARMUP_FRAMES {
+            let (vis, active) = overlay_state(false, warmup);
+            assert_eq!(vis, Visibility::Inherited, "frame {frame} must be drawn");
+            assert_eq!(active, 0.0, "frame {frame} must show nothing");
+            warmup = warmup.saturating_sub(1);
+        }
+        // The warm-up is complete.
+        assert_eq!(warmup, 0);
+        assert_eq!(overlay_state(false, warmup), (Visibility::Hidden, 0.0));
+        // Gas shows the overlay, in the warm-up and after it.
+        assert_eq!(overlay_state(true, 0), (Visibility::Inherited, 1.0));
+        assert_eq!(
+            overlay_state(true, WARMUP_FRAMES),
+            (Visibility::Inherited, 1.0)
+        );
+    }
+
     #[test]
     fn quenched_lava_and_water_gas_share_channel_tint_and_scald() {
         use sim::{
@@ -482,7 +530,8 @@ mod tests {
             panic!("no scald on the target (cast={cast})");
         };
         let reaction = sample(false);
-        assert_eq!(reaction.0, 6);
+        // Steam takes 10 a second, one at a time (SIM 37).
+        assert_eq!(reaction.0, 1);
         assert_eq!(reaction, sample(true));
     }
 

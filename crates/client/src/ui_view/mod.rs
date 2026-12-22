@@ -916,13 +916,48 @@ fn screen_music(screen: ui::model::Screen, modals: &[ui::model::Modal]) -> Optio
     }
 }
 
+/// The layers of the battle track for the state of the match. The first rule that matches wins.
+fn music_intensity(
+    facts: &ui::HudFacts,
+    seat: Option<sim::SeatId>,
+    my_turn: bool,
+    max_hp: u16,
+    sudden_death: bool,
+    last: ::audio::MusicIntensity,
+) -> ::audio::MusicIntensity {
+    use ::audio::MusicIntensity::{Active, Calm, Critical};
+
+    if sudden_death {
+        return Critical;
+    }
+    // The facts are old while the client replays the ticks it missed.
+    if facts.catching_up || facts.live.is_some_and(|l| l.syncing) {
+        return last;
+    }
+    // The same limit as the red health bar.
+    let low_health = seat.is_some()
+        && facts
+            .artificers
+            .iter()
+            .any(|a| a.seat == seat && a.hp > 0 && a.hp.saturating_mul(4) <= max_hp);
+    if low_health {
+        Critical
+    } else if facts.live.is_some() || my_turn {
+        Active
+    } else {
+        Calm
+    }
+}
+
 /// UI cues and settings to G2's audio director (`docs/handoff/g2-webaudio.md`).
 fn audio_out(
     mut cues: MessageWriter<crate::audio::AudioCue>,
     mut settings: ResMut<crate::audio::AudioSettings>,
     mut last_music: Local<Option<::audio::Cue>>,
+    mut last_intensity: Local<::audio::MusicIntensity>,
 ) {
     use ::audio::{Cue, Settings};
+    let sudden_death = crate::play::sudden_death_active();
     core::with(|c| {
         for name in c.cues.drain(..) {
             cues.write(crate::audio::AudioCue(Cue::Ui(name.to_owned())));
@@ -933,6 +968,23 @@ fn audio_out(
                 cues.write(crate::audio::AudioCue(cue.clone()));
             }
             *last_music = music;
+        }
+        let model = &c.shell.model;
+        let intensity = match model.screen() {
+            ui::model::Screen::Match { .. } => music_intensity(
+                model.hud_facts(),
+                model.hud_seat(),
+                model.my_turn(),
+                model.room().map_or(120, |r| r.lobby.config.hp).max(1),
+                sudden_death,
+                *last_intensity,
+            ),
+            ui::model::Screen::Replay => ::audio::MusicIntensity::Active,
+            _ => ::audio::MusicIntensity::Calm,
+        };
+        if *last_intensity != intensity {
+            *last_intensity = intensity;
+            cues.write(crate::audio::AudioCue(Cue::MusicIntensity(intensity)));
         }
         let s = c.shell.model.settings();
         let want = Settings {
@@ -1411,6 +1463,70 @@ mod tests {
         );
         assert_eq!(screen_music(Screen::Spellcraft, &[]), Some(Cue::Crafting));
         assert_eq!(screen_music(Screen::Match { sandbox: false }, &[]), None);
+    }
+
+    #[test]
+    fn music_intensity_follows_turn_mode_health_and_sudden_death() {
+        use ::audio::MusicIntensity::{Active, Calm, Critical};
+        let me = Some(sim::SeatId(0));
+        let artificer = |seat: u8, hp: u16| ui::HudArtificer {
+            id: sim::ArtificerId(seat),
+            team: sim::TeamId(seat),
+            hp,
+            hover: 0,
+            stain: None,
+            danger: false,
+            name: String::new(),
+            seat: Some(sim::SeatId(seat)),
+            is_local: seat == 0,
+            is_active: false,
+            lives: None,
+            down: false,
+        };
+        let facts = |mine: &[u16]| ui::HudFacts {
+            artificers: mine
+                .iter()
+                .map(|&hp| artificer(0, hp))
+                .chain([artificer(1, 1)])
+                .collect(),
+            ..Default::default()
+        };
+        let get = |f: &ui::HudFacts, seat, my_turn, sudden| {
+            music_intensity(f, seat, my_turn, 120, sudden, Calm)
+        };
+
+        // Turn-based play. The low health of an opponent has no effect.
+        assert_eq!(get(&facts(&[120]), me, false, false), Calm);
+        assert_eq!(get(&facts(&[120]), me, true, false), Active);
+        // The limit is 25%, on each turn.
+        assert_eq!(get(&facts(&[31]), me, false, false), Calm);
+        assert_eq!(get(&facts(&[30]), me, false, false), Critical);
+        assert_eq!(get(&facts(&[30]), me, true, false), Critical);
+        // Squad: one of two is sufficient. Zero health is not low health.
+        assert_eq!(get(&facts(&[120, 10]), me, false, false), Critical);
+        assert_eq!(get(&facts(&[0]), me, false, false), Calm);
+        // Spectators, and sudden death for everyone.
+        assert_eq!(get(&facts(&[10]), None, false, false), Calm);
+        assert_eq!(get(&facts(&[120]), None, false, true), Critical);
+
+        // Live Trial.
+        let mut live = facts(&[120]);
+        live.live = Some(ui::HudLive::default());
+        assert_eq!(get(&live, me, false, false), Active);
+        assert_eq!(get(&live, None, false, false), Active);
+
+        // A reconnection keeps the last value.
+        let mut late = facts(&[10]);
+        late.catching_up = true;
+        assert_eq!(
+            music_intensity(&late, me, false, 120, false, Active),
+            Active
+        );
+        live.live = Some(ui::HudLive {
+            syncing: true,
+            ..Default::default()
+        });
+        assert_eq!(music_intensity(&live, me, false, 120, false, Calm), Calm);
     }
 
     #[test]

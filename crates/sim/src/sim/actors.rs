@@ -106,6 +106,21 @@ pub(super) struct Jump {
     pub early: u8,
 }
 
+/// Kinds of damage, for one [`Harm`] each.
+const HARM_KINDS: usize = DamageKind::Choke as usize + 1;
+
+/// Something that hurts for as long as a player is in it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Harm {
+    /// Before the player's statuses.
+    pub hps: u16,
+    pub kind: DamageKind,
+    /// Its own limit per turn ([`crate::tables::ContactDamage::turn_cap`]).
+    pub cap: Option<u16>,
+    pub cause: DamageCause,
+    pub by: Option<SeatId>,
+}
+
 /// A artificer (state). `x`, `y` are the top-left of the 8×14 hitbox in Fx.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Artificer {
@@ -136,6 +151,9 @@ pub(super) struct Artificer {
     /// Damage taken this turn from materials with a `ContactDamage::turn_cap` (reset at every
     /// turn start).
     pub capped_contact: u16,
+    /// Damage taken from cells, clouds and turn-start statuses since this seat's last turn ended, up to
+    /// [`crate::LINGER_LIMIT`]. Always 0 outside turn-based matches.
+    pub lingered: u16,
     /// Consecutive ticks spent overlapping terrain (INV-6).
     pub stuck: u8,
     /// Vine Grapple: ticks of reel-in left (0 = not reeling) and the anchor in pixels.
@@ -172,6 +190,7 @@ impl Artificer {
             stride: 0,
             contact_acc: 0,
             capped_contact: 0,
+            lingered: 0,
             stuck: 0,
             reel: 0,
             reel_x: 0,
@@ -179,6 +198,13 @@ impl Artificer {
             travel: Default::default(),
             jump: Default::default(),
         }
+    }
+
+    /// Counts lingering damage towards [`crate::LINGER_LIMIT`]; returns what is left of it.
+    pub(super) fn linger(&mut self, dmg: u16) -> u16 {
+        let dmg = dmg.min(crate::LINGER_LIMIT.saturating_sub(self.lingered));
+        self.lingered = self.lingered.saturating_add(dmg);
+        dmg
     }
 
     pub(super) fn px(&self) -> (i32, i32) {
@@ -982,15 +1008,24 @@ impl Sim {
 
     // -------------------------------------------------------------------- contact (step 6)
 
-    /// Stains and contact damage from touching cells; ring-out.
+    /// Stains and lingering damage from touching cells and clouds; ring-out. Of everything that
+    /// hurts at once only the worst counts, after the player's statuses.
     pub(super) fn contact_artificers(&mut self, out: &mut Vec<SimEvent>) {
         let t = self.tables.clone();
         // Cells the Rising Lava Tide has filled: its material, from row `tide_top` down.
-        let tide_mat = match t.calamity(crate::Calamity::LavaTide) {
-            Some(&crate::tables::CalamityProps::LavaTide { mat, .. }) => mat,
-            _ => MatId::AIR,
+        let (tide_mat, tide_hps) = match t.calamity(crate::Calamity::LavaTide) {
+            Some(&crate::tables::CalamityProps::LavaTide {
+                mat, hp_per_second, ..
+            }) => (mat, hp_per_second),
+            _ => (MatId::AIR, 0),
         };
         let tide_top = i32::from(self.state.h) - i32::from(self.state.turn.tide);
+        let in_turns = self.state.turn.phase != TurnPhase::Sandbox;
+        // Solo sandbox has no turns/windows; Live and open Sandbox reset the Fire cap every 120
+        // ticks (`live-and-wego-spec.md` §2.2).
+        let capped = in_turns || self.state.live.is_some();
+        // In a Live Trial or a sandbox you can always walk out.
+        let limited = in_turns && self.state.live.is_none();
         for i in 0..self.state.artificers.len() {
             let mut w = self.state.artificers[i];
             if !w.alive {
@@ -1009,19 +1044,23 @@ impl Sim {
                 continue;
             }
             let mut rates = [0u8; STATUS_KINDS];
-            // A capped material whose per-turn cap is spent counts as rate 0, so the best
-            // remaining hazard applies (P3c). Solo sandbox has no turns/windows; Live and open
-            // Sandbox reset the cap every 120 ticks (`live-and-wego-spec.md` §2.2).
-            let capped = self.state.turn.phase != TurnPhase::Sandbox || self.state.live.is_some();
-            let spent = w.capped_contact;
-            let rate = |cd: crate::tables::ContactDamage| match cd.turn_cap {
-                Some(c) if capped && spent >= c => 0,
-                _ => cd.hp_per_second,
+            let mut in_tide = false;
+            let left = if limited {
+                crate::LINGER_LIMIT.saturating_sub(w.lingered)
+            } else {
+                u16::MAX
             };
-            let mut hps = 0u16;
-            let mut kind = DamageKind::Burn;
-            let mut cap = None;
-            let mut cause = DamageCause::Contact { mat: MatId::AIR };
+            // The worst of each kind of damage: statuses scale kinds differently. A spent cap or
+            // limit counts as nothing, so the best remaining hazard applies (P3c).
+            let mut worst = [None::<Harm>; HARM_KINDS];
+            let mut hurts = |h: Harm| {
+                let spent = (h.cause != DamageCause::Tide && left == 0)
+                    || h.cap.is_some_and(|c| capped && w.capped_contact >= c);
+                let slot = &mut worst[h.kind as usize];
+                if !spent && h.hps > slot.map_or(0, |s| s.hps) {
+                    *slot = Some(h);
+                }
+            };
             // The hitbox and the row under the feet.
             for y in py..=py + H {
                 for x in px..px + W {
@@ -1030,24 +1069,29 @@ impl Sim {
                     };
                     let c = self.state.cells[self.idx(x as u16, y as u16)];
                     let mut touch = |m: MatId| {
-                        if let Some(p) = t.mat(m) {
-                            if let Some(s) = p.stain {
-                                let k = s.kind as usize;
-                                rates[k] = rates[k].max(s.rate);
-                            }
-                            if let Some(cd) = p.contact_damage
-                                && rate(cd) > hps
-                            {
-                                cause = if m == tide_mat && y >= tide_top {
-                                    DamageCause::Tide
-                                } else {
-                                    DamageCause::Contact { mat: m }
-                                };
-                                hps = rate(cd);
-                                kind = cd.kind;
-                                cap = cd.turn_cap;
-                            }
+                        let Some(p) = t.mat(m) else {
+                            return;
+                        };
+                        if let Some(s) = p.stain {
+                            let k = s.kind as usize;
+                            rates[k] = rates[k].max(s.rate);
                         }
+                        let Some(cd) = p.contact_damage else {
+                            return;
+                        };
+                        let tide = m == tide_mat && y >= tide_top;
+                        in_tide |= tide;
+                        hurts(Harm {
+                            hps: if tide { tide_hps } else { cd.hp_per_second },
+                            kind: cd.kind,
+                            cap: cd.turn_cap,
+                            cause: if tide {
+                                DamageCause::Tide
+                            } else {
+                                DamageCause::Contact { mat: m }
+                            },
+                            by: None,
+                        });
                     };
                     touch(m);
                     if c.flags.contains(crate::CellFlags::BURNING) {
@@ -1058,13 +1102,14 @@ impl Sim {
                     }
                 }
             }
+            self.cloud_harm(&w).into_iter().flatten().for_each(hurts);
             // Fire on an Oiled coat: Inferno (CD §2.3).
             if rates[StatusKind::Burning as usize] > 0 {
                 status::ignite(&t, &mut w, out);
             }
             status::stain(&t, &mut w, &rates, out);
             // Sealed in a pocket the tide is flooding: move out of it (P2b F1).
-            if cause == DamageCause::Tide
+            if in_tide
                 && self.state.tick.is_multiple_of(SEALED_CHECK_TICKS)
                 && let Some((nx, ny)) = self.sealed_escape(px, py)
             {
@@ -1074,20 +1119,29 @@ impl Sim {
                 w.vy = 0;
                 w.fall_top = ny;
             }
-            if hps > 0 {
-                // Statuses scale the rate, not the per-tick damage (0 or 1 HP at ≤ 60 HP/s,
-                // which a −50% would round to nothing) (P3c).
-                let scaled = status::scaled(&t, &w, hps, kind);
+            // Statuses scale the rate, not the per-tick damage (0 or 1 HP at ≤ 60 HP/s,
+            // which a −50% would round to nothing) (P3c).
+            let mut most = None::<(u16, Harm)>;
+            for h in worst.into_iter().flatten() {
+                let scaled = status::scaled(&t, &w, h.hps, h.kind);
+                if scaled > most.map_or(0, |(s, _)| s) {
+                    most = Some((scaled, h));
+                }
+            }
+            if let Some((scaled, h)) = most {
                 w.contact_acc = w.contact_acc.saturating_add(scaled);
                 let mut dmg = w.contact_acc / 60;
                 w.contact_acc %= 60;
                 // Capped per turn (Fire, Ember); the cap counts damage actually dealt, after
                 // scaling. A sandbox has no turns to reset it, so it is uncapped there.
-                if let Some(cap) = cap.filter(|_| capped) {
+                if let Some(cap) = h.cap.filter(|_| capped) {
                     dmg = dmg.min(cap.saturating_sub(w.capped_contact));
                     w.capped_contact = w.capped_contact.saturating_add(dmg);
                 }
-                status::deal(&mut w, dmg, kind, cause, None, out);
+                if limited && h.cause != DamageCause::Tide {
+                    dmg = w.linger(dmg);
+                }
+                status::deal(&mut w, dmg, h.kind, h.cause, h.by, out);
             } else {
                 w.contact_acc = 0;
             }

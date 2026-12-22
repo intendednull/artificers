@@ -490,7 +490,7 @@ fn follow_match(
     cues: &mut MessageWriter<crate::audio::AudioCue>,
 ) -> bool {
     if let Some(records) = crate::replay::with_active_world(
-        |generation, sim, books, records, seeking, first_frame, biome| {
+        |generation, sim, books, records, seeking, first_frame, arena| {
             if seeking {
                 return Vec::new();
             }
@@ -499,13 +499,14 @@ fn follow_match(
                 _ => {
                     let mut view =
                         crate::scene::MatchView::new(generation, sim, books.to_vec(), None);
-                    view.biome = biome;
+                    view.biome = arena.biome;
                     *source = WorldSource::Match(Box::new(view));
                     clock.hold = 0.0;
                     if first_frame {
                         cues.write(crate::audio::AudioCue(audio::Cue::MatchStarted {
                             local_team: None,
                             retreat_ticks: sim::PhaseTicks::default().retreat,
+                            map: arena.map.map(str::to_owned),
                         }));
                     }
                 }
@@ -538,11 +539,13 @@ fn follow_match(
             _ => {
                 let mut view =
                     crate::scene::MatchView::new(generation, n.sim()?, n.books(), local_seat);
-                view.biome = n.biome();
+                let arena = n.arena();
+                view.biome = arena.biome;
                 *source = WorldSource::Match(Box::new(view));
                 cues.write(crate::audio::AudioCue(audio::Cue::MatchStarted {
                     local_team,
                     retreat_ticks: sim::PhaseTicks::default().retreat,
+                    map: arena.map.map(str::to_owned),
                 }));
             }
         }

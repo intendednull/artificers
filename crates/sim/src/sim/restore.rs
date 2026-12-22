@@ -439,6 +439,8 @@ fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
             || (w.jump.rising && !w.jump.held)
             || w.contact_acc > 10_000
             || w.capped_contact > 1_000
+            || w.lingered > crate::LINGER_LIMIT
+            || (w.lingered > 0 && s.live.is_some())
             || w.reel
                 > if w.travel.pull_pct != 0 {
                     super::travel::GRAPPLE_TICKS
@@ -1005,6 +1007,19 @@ mod tests {
         let mut init = MatchInit::duel(7, tables);
         init.config.mode = MatchMode::Live;
         Sim::new(tables.clone(), &init).expect("live")
+    }
+
+    #[test]
+    fn lingering_damage_stays_within_its_limit_and_out_of_live_trials() {
+        let tables = Arc::new(Tables::phase1_stub());
+        let set = |n: u16| move |s: &mut Snapshot| s.state.artificers[0].lingered = n;
+        let sim = base_duel(&tables);
+        let limit = crate::LINGER_LIMIT;
+        assert!(round_trip_mutated(&tables, &sim, set(limit)).is_ok());
+        assert!(round_trip_mutated(&tables, &sim, set(limit + 1)).is_err());
+        let live = base_live(&tables);
+        assert!(round_trip_mutated(&tables, &live, set(0)).is_ok());
+        assert!(round_trip_mutated(&tables, &live, set(1)).is_err());
     }
 
     fn valid_body(sim: &Sim) -> Body {

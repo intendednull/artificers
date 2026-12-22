@@ -24,7 +24,7 @@ pub const GLOSSARY: &[KeywordEntry] = &[
     },
     KeywordEntry {
         key: "Burning",
-        summary: "Deals 10 Burn damage at turn start or every 2s in Live Trial. Ignites fuel.",
+        summary: "Deals 10 Burn damage at turn start or every 2s in Live Trial. Ignites fuel. In turn-based matches, all damage over time takes at most 100 health until your own turn ends.",
     },
     KeywordEntry {
         key: "Frozen",
@@ -187,9 +187,7 @@ pub fn material_summary(name: &str) -> &'static str {
         "Acid" => {
             "Eats through Stone, Dirt, Wood, Ice, and Metal (forming Toxic Gas) while corroding targets."
         }
-        "Lava" => {
-            "Heavy molten rock dealing heavy Burn damage; cools into Stone and Steam in Water."
-        }
+        "Lava" => "The worst thing to stand in; cools into Stone and Steam in Water.",
         "Slime" => {
             "Viscous clinging gel that explodes violently on contact with Arcane Flux or Electricity."
         }
@@ -736,6 +734,14 @@ pub fn stain_summary(stain: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every Lava tooltip expands Burning, so the limit is said there, once.
+    #[test]
+    fn burning_states_the_real_limit_on_damage_over_time() {
+        let limit = format!("at most {} health until", sim::LINGER_LIMIT);
+        assert!(lookup("Burning").unwrap().contains(&limit));
+        assert!(!material_summary("Lava").contains(&limit));
+    }
 
     #[test]
     fn core_keywords_present_and_case_insensitive() {

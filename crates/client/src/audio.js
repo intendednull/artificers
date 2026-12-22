@@ -49,11 +49,80 @@ const SLOT_BY_STATE = {
   Lobby: 'lobby',
   Crafting: 'crafting',
   Match: 'match',
-  SuddenDeath: 'sudden_death',
+  SuddenDeath: 'match', // the same track, with every layer
   Victory: 'victory',
   Defeat: 'defeat',
 };
 const MUSIC_GAIN_LEVEL = 0.50;
+// Layer volumes [calm, active, critical] for each intensity. `additive` layers stack.
+// `exclusive` layers are full mixes, and one sounds at a time.
+const LAYER_ROLES = ['calm', 'active', 'critical'];
+const LAYER_VOLUMES = {
+  additive: { Calm: [1, 0, 0], Active: [1, 1, 0], Critical: [1, 1, 1] },
+  exclusive: { Calm: [1, 0, 0], Active: [0, 1, 0], Critical: [0, 0, 1] },
+};
+const TRACK_CROSSFADE_S = 1.2;
+// A change to or from Practice has a longer, smooth crossfade. TUNE(operator).
+const PRACTICE_CROSSFADE_S = 2.5;
+// A track that a second change interrupts during its fade becomes silent in this time.
+const INTERRUPTED_FADE_S = 0.3;
+const LAYER_INCREASE_S = 1.5;
+const LAYER_DECREASE_S = 2.5;
+// All layers must start in the same render block, so schedule them a little ahead.
+const LAYER_START_DELAY_S = 0.05;
+// While another player acts, a low-pass filter muffles the battle track. It opens on the local
+// turn, at low health and in sudden death. TUNE(operator).
+const CALM_LOWPASS_HZ = 1270;
+const OPEN_LOWPASS_HZ = 20000;
+let musicIntensity = 'Calm';
+
+function lowpassTarget() {
+  const hz = musicIntensity === 'Calm' ? CALM_LOWPASS_HZ : OPEN_LOWPASS_HZ;
+  return Math.min(hz, ctx.sampleRate / 2);
+}
+
+function layerVolume(track, role) {
+  const table = LAYER_VOLUMES[track.layer_mode] || LAYER_VOLUMES.additive;
+  return table[musicIntensity][LAYER_ROLES.indexOf(role)] ?? 0;
+}
+
+// Changes only gains and the filter. The sources continue, so the layers stay synchronized.
+function applyIntensity() {
+  dbg.musicIntensity = musicIntensity;
+  const deck = activeDeck;
+  if (!ctx || !deck || !deck.track.layers) return;
+  const t = ctx.currentTime;
+  for (const layer of deck.layers) {
+    const target = layerVolume(deck.track, layer.role);
+    if (target === layer.target) continue;
+    const decrease = target < layer.target && deck.track.layer_mode !== 'exclusive';
+    const current = layer.gain.gain.value;
+    layer.target = target;
+    layer.gain.gain.cancelScheduledValues(t);
+    layer.gain.gain.setValueAtTime(current, t);
+    layer.gain.gain.linearRampToValueAtTime(
+      target, t + (decrease ? LAYER_DECREASE_S : LAYER_INCREASE_S));
+  }
+  dbg.musicLayers = layerTargets(deck);
+
+  const hz = lowpassTarget();
+  if (hz === deck.lowpassHz) return;
+  const { frequency } = deck.lowpass;
+  const current = frequency.value;
+  const seconds = hz < deck.lowpassHz ? LAYER_DECREASE_S : LAYER_INCREASE_S;
+  deck.lowpassHz = hz;
+  frequency.cancelScheduledValues(t);
+  frequency.setValueAtTime(current, t);
+  // Pitch is logarithmic, so an exponential ramp gives an even change.
+  frequency.exponentialRampToValueAtTime(hz, t + seconds);
+  dbg.musicLowpassHz = hz;
+}
+
+function layerTargets(deck) {
+  if (!deck.track.layers) return null;
+  return Object.fromEntries(deck.layers.map((l) => [l.role, l.target]));
+}
+
 // Decoded music is big: a 2.5 min stereo track is ~55 MiB of float32 PCM (48 kHz). The cache
 // keeps the playing track plus the most recent other slot(s) so Menu <-> Crafting <-> Match hops
 // skip the fetch + decode, but stays small on phones, where a tab is killed long before desktop:
@@ -82,13 +151,37 @@ let streamFallback = false;
 let desiredSlot = null;
 let oneShotFinished = false; // A finished result stays silent through tab resume.
 let sceneSlot = null;
+let currentMap = null; // Id of a built-in map, or null for a player's own map.
 let inPractice = false;
+
+// `match_by_map` in the manifest gives a map its own battle music: one `clip_id`, or a list of
+// them, from any slot. A map without an entry uses the `match` slot. Each map with an entry acts as
+// a slot of its own (`match@<map>`), so a change of map changes the track.
+const MAP_SLOT = 'match@';
+
+function mapTracks(map) {
+  const byMap = manifest && manifest.match_by_map;
+  if (!map || !byMap || !Object.hasOwn(byMap, map)) return [];
+  const all = Object.values(manifest.slots).flat();
+  return [byMap[map]].flat().map((id) => all.find((t) => t.clip_id === id)).filter(Boolean);
+}
+
+function slotTracks(slot) {
+  if (!manifest || !slot) return null;
+  return slot.startsWith(MAP_SLOT) ? mapTracks(slot.slice(MAP_SLOT.length)) : manifest.slots[slot];
+}
+
+function slotName(slot) {
+  return slot && slot.startsWith(MAP_SLOT) ? 'match' : slot;
+}
+
 function selectSlot() {
-  const next = inPractice ? 'exploration' : sceneSlot;
+  let next = inPractice ? 'exploration' : sceneSlot;
+  if (next === 'match' && mapTracks(currentMap).length > 0) next = MAP_SLOT + currentMap;
   if (next === desiredSlot) return false;
   desiredSlot = next;
   oneShotFinished = false;
-  dbg.musicSlot = next;
+  dbg.musicSlot = slotName(next);
   if (manifestState === 'ready' && streamFallback) {
     streamFallback = false;
     dbg.musicFallback = false;
@@ -101,15 +194,16 @@ export function audio_practice(active) {
   inPractice = active;
   if (selectSlot()) syncMusic();
 }
-let activeDeck = null;   // { slot, track, source, gain, advanceTimer, cleanupTimer }
-let outgoingDeck = null; // { source, gain, cleanupTimer } — at most 1 outgoing during fade
-let preloaded = null;    // { slot, track, buffer } — pre-decoded while suspended / before frame 1
+let activeDeck = null;   // { slot, track, layers: [{ role, source, gain, target }], lowpass, lowpassHz, gain, advanceTimer, cleanupTimer }
+let outgoingDeck = null; // { layers, gain, cleanupTimer } — at most 1 outgoing during fade
+let preloaded = null;    // { slot, track, buffers } — pre-decoded while suspended / before frame 1
 let pendingAbort = null;
 let pendingSlot = null;
 let loadSeq = 0;
 let unlockListenersArmed = false;
 const bags = new Map();  // slot -> { queue: Track[], lastClipId: string | null }
-// Bounded LRU cache of decoded AudioBuffers keyed by resolved track URL (QA-Perf-Wasm P1-3).
+// Bounded LRU cache of decoded tracks keyed by `trackKeyFor` (QA-Perf-Wasm P1-3). An entry is
+// one AudioBuffer for each file of the track, so a layer set enters and leaves as a whole.
 // Map iteration order is insertion order: oldest entry first, most-recently-used entry last.
 const decodedCache = new Map();
 
@@ -123,7 +217,11 @@ const dbg = {
   last: [],
   music: 'Silent',
   musicSlot: null,
+  musicMap: null,
   musicTrack: null,
+  musicIntensity: 'Calm',
+  musicLayers: null,
+  musicLowpassHz: null,
   musicManifest: 'loading',
   musicDecoded: 0,
   musicFetches: 0,
@@ -158,7 +256,9 @@ const dbg = {
   snapshot() {
     return JSON.stringify({
       ctx: this.ctx, voices: this.voices(), live: this.live(), music: this.music,
-      musicSlot: this.musicSlot, musicTrack: this.musicTrack,
+      musicSlot: this.musicSlot, musicMap: this.musicMap, musicTrack: this.musicTrack,
+      musicIntensity: this.musicIntensity, musicLayers: this.musicLayers,
+      musicLowpassHz: this.musicLowpassHz,
       musicManifest: this.musicManifest, musicDecoded: this.musicDecoded,
       musicFetches: this.musicFetches,
       musicCacheSize: this.musicCacheSize, musicCacheMax: this.musicCacheMax,
@@ -354,6 +454,15 @@ function apply(c) {
   } else if (c.BusLevel) {
     level[c.BusLevel.bus] = c.BusLevel.level / 1000;
     if (ctx) setBus(c.BusLevel.bus);
+  } else if (c.MusicMap) {
+    currentMap = c.MusicMap.map;
+    dbg.musicMap = currentMap;
+    return selectSlot();
+  } else if (c.MusicIntensity) {
+    if (Object.hasOwn(LAYER_VOLUMES.additive, c.MusicIntensity.intensity)) {
+      musicIntensity = c.MusicIntensity.intensity;
+      applyIntensity();
+    }
   } else if (c.Music) {
     dbg.music = c.Music.state + (c.Music.transpose ? '+' + c.Music.transpose : '');
     sceneSlot = Object.prototype.hasOwnProperty.call(SLOT_BY_STATE, c.Music.state)
@@ -496,9 +605,17 @@ function pickBootMenuTrack(tracks) {
   return pool[0] || null;
 }
 
-function trackUrlFor(track) {
-  if (!track || !track.audio || !manifestUrl) return null;
-  return new URL(track.audio, manifestUrl).href;
+function trackUrls(track) {
+  if (!track || !manifestUrl) return null;
+  const files = Array.isArray(track.layers) ? track.layers.map((l) => l.audio) : [track.audio];
+  if (files.length === 0 || files.some((f) => !f)) return null;
+  return files.map((f) => new URL(f, manifestUrl).href);
+}
+
+// Cache key of a track. For one file it is the address, as the boot preload expects.
+function trackKeyFor(track) {
+  const urls = trackUrls(track);
+  return urls && urls.join(' ');
 }
 
 function cacheGet(url) {
@@ -518,7 +635,7 @@ function pcmBytes(buf) {
 
 function cacheBytes() {
   let n = 0;
-  for (const b of decodedCache.values()) n += pcmBytes(b);
+  for (const buffers of decodedCache.values()) for (const b of buffers) n += pcmBytes(b);
   return n;
 }
 
@@ -540,13 +657,13 @@ function cacheSet(url, buf) {
 }
 
 function findCachedTrackForSlot(slot) {
-  const tracks = manifest && manifest.slots && manifest.slots[slot];
+  const tracks = slotTracks(slot);
   if (!Array.isArray(tracks) || tracks.length === 0) return null;
   const bag = bags.get(slot);
   if (bag && bag.lastClipId) {
     const last = tracks.find((t) => t && t.clip_id === bag.lastClipId);
     if (last) {
-      const url = trackUrlFor(last);
+      const url = trackKeyFor(last);
       if (url && decodedCache.has(url)) return { track: last, url };
     }
   }
@@ -557,7 +674,7 @@ function findCachedTrackForSlot(slot) {
   const rankByUrl = new Map();
   for (const key of decodedCache.keys()) rankByUrl.set(key, rank++);
   for (const t of tracks) {
-    const url = trackUrlFor(t);
+    const url = trackKeyFor(t);
     if (!url) continue;
     const r = rankByUrl.get(url);
     if (r !== undefined && r > bestRank) {
@@ -570,7 +687,7 @@ function findCachedTrackForSlot(slot) {
 
 // Seed a slot's shuffle bag after an early index.html preload already chose `playedClipId`.
 function markTrackPlayed(slot, playedClipId) {
-  const tracks = manifest && manifest.slots && manifest.slots[slot];
+  const tracks = slotTracks(slot);
   if (!Array.isArray(tracks) || tracks.length === 0) return;
   const remaining = tracks.filter((t) => t.clip_id !== playedClipId);
   const keepers = shuffleInPlace(remaining.filter((t) => !!t.saved));
@@ -612,15 +729,15 @@ async function consumeBootMenuPreload(menuTrackPromise) {
       }
       return false;
     }
-    const bootUrl = pre.url || trackUrlFor(pre.track);
+    const bootUrl = pre.url || trackKeyFor(pre.track);
     dbg.musicFetches++;
-    let audioBuffer = cacheGet(bootUrl);
-    if (audioBuffer) {
+    let buffers = cacheGet(bootUrl);
+    if (buffers) {
       dbg.musicCacheHits++;
     } else {
       dbg.musicCacheMisses++;
-      audioBuffer = await decodeSerial(pre.ab);
-      cacheSet(bootUrl, audioBuffer);
+      buffers = [await decodeSerial(pre.ab)];
+      cacheSet(bootUrl, buffers);
       dbg.musicDecoded++;
     }
     writeBootMenuTrackId(pre.track.clip_id);
@@ -633,14 +750,14 @@ async function consumeBootMenuPreload(menuTrackPromise) {
     if (ctx && ctx.state === 'running' && (desiredSlot === 'menu' || desiredSlot === null)) {
       preloaded = null;
       if (desiredSlot === 'menu') {
-        startDeck('menu', pre.track, audioBuffer, 0);
+        startDeck('menu', pre.track, buffers, false);
       } else {
-        preloaded = { slot: 'menu', track: pre.track, buffer: audioBuffer };
+        preloaded = { slot: 'menu', track: pre.track, buffers };
         dbg.preloadedSlot = 'menu';
         dbg.preloadedTrack = pre.track.clip_id;
       }
     } else if ((desiredSlot === null || desiredSlot === 'menu') && !activeDeck) {
-      preloaded = { slot: 'menu', track: pre.track, buffer: audioBuffer };
+      preloaded = { slot: 'menu', track: pre.track, buffers };
       dbg.preloadedSlot = 'menu';
       dbg.preloadedTrack = pre.track.clip_id;
     }
@@ -658,7 +775,7 @@ async function loadManifest() {
   manifestState = 'loading';
   dbg.musicManifest = 'loading';
   try {
-    manifestUrl = new URL('music/manifest.json?score=2', document.baseURI);
+    manifestUrl = new URL('music/manifest.json?score=3', document.baseURI);
     let data = null;
     let bootMenuTrackP = null;
     if (window.__artificers_music_preload) {
@@ -680,6 +797,8 @@ async function loadManifest() {
     dbg.musicManifest = 'ready';
     streamFallback = false;
     dbg.musicFallback = false;
+    // The match can start before the manifest arrives, so look for the music of its map again.
+    selectSlot();
     suppressProceduralBedsAndScore();
     if ((desiredSlot === null || desiredSlot === 'menu') && !activeDeck && !preloaded && bootMenuTrackP) {
       const used = await consumeBootMenuPreload(bootMenuTrackP);
@@ -717,7 +836,7 @@ function shuffleInPlace(arr) {
 // Weighted-keeper shuffle bag: saved: true keepers first in random order, then the rest,
 // avoiding an immediate repeat across a reshuffle boundary.
 function nextTrack(slot) {
-  const tracks = manifest && manifest.slots && manifest.slots[slot];
+  const tracks = slotTracks(slot);
   if (!Array.isArray(tracks) || tracks.length === 0) return null;
   let bag = bags.get(slot);
   if (!bag) {
@@ -747,12 +866,6 @@ function nextTrack(slot) {
   return track;
 }
 
-function crossfadeFor(slot, isAdvance) {
-  if (isAdvance) return 1.2;
-  if (slot === 'sudden_death') return 0.8;
-  return 1.2;
-}
-
 function destroyDeck(deck) {
   if (!deck) return;
   if (deck.advanceTimer != null) {
@@ -763,12 +876,19 @@ function destroyDeck(deck) {
     clearTimeout(deck.cleanupTimer);
     deck.cleanupTimer = null;
   }
-  if (deck.source) {
-    deck.source.onended = null;
-    try { deck.source.stop(); } catch (_) {}
-    try { deck.source.disconnect(); } catch (_) {}
-    try { deck.source.buffer = null; } catch (_) {}
-    deck.source = null;
+  for (const { source, gain } of deck.layers) {
+    source.onended = null;
+    try { source.stop(); } catch (_) {}
+    try { source.disconnect(); } catch (_) {}
+    try { source.buffer = null; } catch (_) {}
+    if (gain) {
+      try { gain.disconnect(); } catch (_) {}
+    }
+  }
+  deck.layers = [];
+  if (deck.lowpass) {
+    try { deck.lowpass.disconnect(); } catch (_) {}
+    deck.lowpass = null;
   }
   if (deck.gain) {
     try { deck.gain.disconnect(); } catch (_) {}
@@ -776,15 +896,50 @@ function destroyDeck(deck) {
   }
 }
 
-function fadeOutActive(fadeSecs) {
-  if (!activeDeck) return;
-  // Guarantee at most 1 outgoing buffer during a fade.
-  if (outgoingDeck) {
-    destroyDeck(outgoingDeck);
-    outgoingDeck = null;
+function crossfadeFor(oldSlot, newSlot) {
+  if (oldSlot !== newSlot && (oldSlot === 'exploration' || newSlot === 'exploration')) {
+    return { seconds: PRACTICE_CROSSFADE_S, smooth: true };
   }
+  return { seconds: TRACK_CROSSFADE_S, smooth: false };
+}
+
+function fadeGain(param, from, to, t, seconds, smooth) {
+  param.cancelScheduledValues(t);
+  if (smooth) {
+    // Slow at each end. The two sides of a crossfade have a constant total power, so the
+    // music does not become quieter in the middle.
+    const curve = Float32Array.from({ length: 65 }, (_, i) => {
+      const angle = Math.PI / 4 * (1 - Math.cos(Math.PI * i / 64));
+      return from * Math.cos(angle) + to * Math.sin(angle);
+    });
+    curve[64] = to;
+    param.setValueCurveAtTime(curve, t, seconds);
+  } else {
+    param.setValueAtTime(from, t);
+    param.linearRampToValueAtTime(to, t + seconds);
+  }
+}
+
+// Fades a deck to silence, then releases it.
+function retireDeck(deck, seconds, smooth) {
+  if (deck.cleanupTimer != null) clearTimeout(deck.cleanupTimer);
+  const t = ctx.currentTime;
+  if (deck.gain) fadeGain(deck.gain.gain, deck.gain.gain.value, 0, t, seconds, smooth);
+  for (const { source } of deck.layers) {
+    try { source.stop(t + seconds + 0.05); } catch (_) {}
+  }
+  deck.cleanupTimer = setTimeout(() => {
+    if (outgoingDeck === deck) outgoingDeck = null;
+    destroyDeck(deck);
+  }, Math.ceil((seconds + 0.12) * 1000));
+}
+
+function fadeOutActive(fadeSecs, smooth = false) {
+  if (!activeDeck) return;
   const out = activeDeck;
   activeDeck = null;
+  dbg.musicLayers = null;
+  dbg.musicLowpassHz = null;
   if (out.advanceTimer != null) {
     clearTimeout(out.advanceTimer);
     out.advanceTimer = null;
@@ -793,21 +948,10 @@ function fadeOutActive(fadeSecs) {
     destroyDeck(out);
     return;
   }
+  // Only one track has a long fade. An older one that is still audible ends quickly, not with a cut.
+  if (outgoingDeck) retireDeck(outgoingDeck, Math.min(INTERRUPTED_FADE_S, fadeSecs), false);
   outgoingDeck = out;
-  const t = ctx.currentTime;
-  const cur = out.gain ? out.gain.gain.value : 0;
-  if (out.gain) {
-    out.gain.gain.cancelScheduledValues(t);
-    out.gain.gain.setValueAtTime(cur, t);
-    out.gain.gain.linearRampToValueAtTime(0, t + fadeSecs);
-  }
-  if (out.source) {
-    try { out.source.stop(t + fadeSecs + 0.05); } catch (_) {}
-  }
-  out.cleanupTimer = setTimeout(() => {
-    if (outgoingDeck === out) outgoingDeck = null;
-    destroyDeck(out);
-  }, Math.ceil((fadeSecs + 0.12) * 1000));
+  retireDeck(out, fadeSecs, smooth);
 }
 
 function cancelPendingFetch() {
@@ -849,7 +993,7 @@ function syncMusic() {
     const ready = preloaded;
     preloaded = null;
     cancelPendingFetch();
-    startDeck(ready.slot, ready.track, ready.buffer, 0);
+    startDeck(ready.slot, ready.track, ready.buffers, false);
     return;
   }
   if (pendingAbort && pendingSlot === desiredSlot) {
@@ -858,16 +1002,16 @@ function syncMusic() {
   playSlot(desiredSlot, { isAdvance: false, preloadOnly: false });
 }
 
-function activateDecodedTrack(slot, track, audioBuffer, { isAdvance, preloadOnly }) {
+function activateDecodedTrack(slot, track, buffers, { isAdvance, preloadOnly }) {
   if (ctx && ctx.state === 'running' && desiredSlot === slot) {
     preloaded = null;
-    startDeck(slot, track, audioBuffer, crossfadeFor(slot, isAdvance));
+    startDeck(slot, track, buffers, true);
   } else if (
     (preloadOnly || !ctx || ctx.state !== 'running') &&
     (desiredSlot === null || desiredSlot === slot) &&
     !activeDeck
   ) {
-    preloaded = { slot, track, buffer: audioBuffer };
+    preloaded = { slot, track, buffers };
     dbg.preloadedSlot = slot;
     dbg.preloadedTrack = track.clip_id;
   }
@@ -878,17 +1022,20 @@ async function playSlot(slot, { isAdvance = false, preloadOnly = false } = {}) {
 
   // On slot transitions (Menu <-> Crafting <-> Match), reuse a cached AudioBuffer for this slot
   // with 0 network fetches and 0 decodeAudioData() calls (QA-Perf-Wasm P1-3). Natural track
-  // completions (`isAdvance: true`) still rotate through the slot's shuffle bag.
-  if (!isAdvance) {
+  // completions (`isAdvance: true`) still rotate through the slot's shuffle bag. So does each new
+  // match when there is a choice: battle loops never complete, and would repeat forever.
+  const choice = slotTracks(slot);
+  const newBattle = slotName(slot) === 'match' && Array.isArray(choice) && choice.length > 1;
+  if (!isAdvance && !newBattle) {
     const cached = findCachedTrackForSlot(slot);
     if (cached) {
-      const audioBuffer = cacheGet(cached.url);
-      if (audioBuffer) {
+      const buffers = cacheGet(cached.url);
+      if (buffers) {
         dbg.musicCacheHits++;
         if (!bags.has(slot)) markTrackPlayed(slot, cached.track.clip_id);
         else bags.get(slot).lastClipId = cached.track.clip_id;
         ensureContext();
-        activateDecodedTrack(slot, cached.track, audioBuffer, { isAdvance: false, preloadOnly });
+        activateDecodedTrack(slot, cached.track, buffers, { isAdvance: false, preloadOnly });
         return;
       }
     }
@@ -909,12 +1056,17 @@ async function playSlot(slot, { isAdvance = false, preloadOnly = false } = {}) {
     return;
   }
 
-  const url = trackUrlFor(track);
-  const cachedBuf = cacheGet(url);
-  if (cachedBuf) {
+  const urls = trackUrls(track);
+  if (!urls) {
+    triggerStreamFallback(slot);
+    return;
+  }
+  const key = trackKeyFor(track);
+  const cachedBuffers = cacheGet(key);
+  if (cachedBuffers) {
     dbg.musicCacheHits++;
     ensureContext();
-    activateDecodedTrack(slot, track, cachedBuf, { isAdvance, preloadOnly });
+    activateDecodedTrack(slot, track, cachedBuffers, { isAdvance, preloadOnly });
     return;
   }
 
@@ -923,11 +1075,14 @@ async function playSlot(slot, { isAdvance = false, preloadOnly = false } = {}) {
   pendingSlot = slot;
   const mySeq = loadSeq;
   dbg.musicCacheMisses++;
-  dbg.musicFetches++;
   try {
-    const res = await fetch(url, { signal: ac.signal });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    const ab = await res.arrayBuffer();
+    // Every layer or none: one failed file fails the track.
+    const files = await Promise.all(urls.map(async (url) => {
+      dbg.musicFetches++;
+      const res = await fetch(url, { signal: ac.signal });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.arrayBuffer();
+    }));
     if (ac.signal.aborted || mySeq !== loadSeq) return;
     ensureContext();
     if (!ctx) {
@@ -938,15 +1093,19 @@ async function playSlot(slot, { isAdvance = false, preloadOnly = false } = {}) {
       return;
     }
     // decodeAudioData works while AudioContext is 'suspended', letting us pre-decode on boot!
-    const audioBuffer = await decodeSerial(ab);
-    cacheSet(url, audioBuffer);
-    dbg.musicDecoded++;
-    if (ac.signal.aborted || mySeq !== loadSeq) return;
+    const buffers = [];
+    for (const file of files) {
+      buffers.push(await decodeSerial(file));
+      dbg.musicDecoded++;
+      // A complete track is worth caching, but do not decode more layers for a superseded load.
+      if (buffers.length === files.length) cacheSet(key, buffers);
+      if (ac.signal.aborted || mySeq !== loadSeq) return;
+    }
     if (pendingAbort === ac) {
       pendingAbort = null;
       pendingSlot = null;
     }
-    activateDecodedTrack(slot, track, audioBuffer, { isAdvance, preloadOnly });
+    activateDecodedTrack(slot, track, buffers, { isAdvance, preloadOnly });
   } catch (err) {
     if (ac.signal.aborted || mySeq !== loadSeq || (err && err.name === 'AbortError')) {
       return;
@@ -969,47 +1128,77 @@ function triggerStreamFallback(slot) {
   restoreProceduralBedsAndScore();
 }
 
-function startDeck(slot, track, audioBuffer, fadeSecs) {
+function startDeck(slot, track, buffers, crossfade) {
   const oneShot = track.one_shot === true;
   const hadActive = !!activeDeck;
   // Clear the match music quickly without fading away the first hit of a stinger.
-  if (hadActive) fadeOutActive(oneShot ? 0.08 : fadeSecs);
+  const fade = crossfadeFor(activeDeck && activeDeck.slot, slot);
+  if (hadActive && oneShot) fadeOutActive(0.08);
+  else if (hadActive) fadeOutActive(crossfade ? fade.seconds : 0, crossfade && fade.smooth);
 
-  const t = ctx.currentTime;
-  const source = ctx.createBufferSource();
-  source.buffer = audioBuffer;
-  // Authored loops repeat on the audio clock, not the playlist's early crossfade timer.
-  source.loop = !oneShot && track.loop === true;
-  if (source.loop && track.duration_s > 0) {
-    source.loopEnd = Math.min(track.duration_s, audioBuffer.duration);
-  }
+  const layered = Array.isArray(track.layers);
+  const t = ctx.currentTime + (layered ? LAYER_START_DELAY_S : 0);
   // Optional linear track trim, independent of the player's Music and Master sliders.
   const volume = Number.isFinite(track.volume) ? Math.max(0, Math.min(1, track.volume)) : 1;
   const gain = ctx.createGain();
-  if (!oneShot && hadActive && fadeSecs > 0) {
-    gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(volume, t + fadeSecs);
+  if (!oneShot && hadActive && crossfade) {
+    fadeGain(gain.gain, 0, volume, t, fade.seconds, fade.smooth);
   } else {
     // Boot, first gesture unlock, or the attack of a one-shot.
     gain.gain.setValueAtTime(volume, t);
     dbg.immediateStarts++;
   }
-  source.connect(gain);
+  // Layers -> low-pass -> deck gain. The Q of -3 dB gives no resonant peak.
+  let lowpass = null;
+  if (layered) {
+    lowpass = ctx.createBiquadFilter();
+    lowpass.type = 'lowpass';
+    lowpass.Q.value = -3;
+    lowpass.frequency.value = lowpassTarget();
+    lowpass.connect(gain);
+  }
+  const layers = buffers.map((buffer, i) => {
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    // Authored loops repeat on the audio clock, not the playlist's early crossfade timer.
+    source.loop = !oneShot && track.loop === true;
+    if (source.loop && track.duration_s > 0) {
+      source.loopEnd = Math.min(track.duration_s, buffer.duration);
+    }
+    if (!layered) {
+      source.connect(gain);
+      return { role: null, source, gain: null, target: 1 };
+    }
+    const { role } = track.layers[i];
+    const target = layerVolume(track, role);
+    const layerGain = ctx.createGain();
+    layerGain.gain.value = target;
+    source.connect(layerGain);
+    layerGain.connect(lowpass);
+    return { role, source, gain: layerGain, target };
+  });
   gain.connect(musicGain);
-  source.start(t);
+  for (const layer of layers) layer.source.start(t);
 
   const deck = {
     slot,
     track,
-    source,
+    layers,
+    lowpass,
+    lowpassHz: layered ? lowpassTarget() : null,
     gain,
     advanceTimer: null,
     cleanupTimer: null,
   };
   activeDeck = deck;
-  dbg.musicSlot = slot;
+  dbg.musicSlot = slotName(slot);
   dbg.musicTrack = track.clip_id;
+  dbg.musicLayers = layerTargets(deck);
+  dbg.musicLowpassHz = deck.lowpassHz;
 
+  // Layers have equal lengths, so the first one stands for the deck.
+  const { source } = layers[0];
+  const { duration } = buffers[0];
   // Slot changes still stop this source via fadeOutActive.
   if (source.loop) return;
   if (oneShot) {
@@ -1024,10 +1213,9 @@ function startDeck(slot, track, audioBuffer, fadeSecs) {
   }
 
   const endS = track.trim_end_s != null
-    ? Math.min(track.trim_end_s, audioBuffer.duration)
-    : audioBuffer.duration;
-  const advanceFade = crossfadeFor(slot, true);
-  const advanceAfterS = Math.max(0.2, endS - advanceFade);
+    ? Math.min(track.trim_end_s, duration)
+    : duration;
+  const advanceAfterS = Math.max(0.2, endS - TRACK_CROSSFADE_S);
   deck.advanceTimer = setTimeout(() => {
     if (activeDeck !== deck || desiredSlot !== slot) return;
     playSlot(slot, { isAdvance: true });
