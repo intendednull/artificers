@@ -22,6 +22,10 @@ const level = { Master: 1, Music: 1, Ambience: 1, Sfx: 1, Ui: 1 };
 const voices = new Map(); // director voice id -> { patch, looping, gain, pan, bus, variant, node }
 let noise = null;
 let clicks = null;
+// The clips of the composed element sounds: name -> { buffer, loopStart, loopEnd }.
+const clips = new Map();
+let clipNames = [];
+let clipsRequested = false;
 
 // Streamed soundtrack state (Music-1 / Audio-Polish).
 // Both synthesized ambience beds and procedural score patches are suppressed whenever real
@@ -237,6 +241,9 @@ const dbg = {
   preloadedTrack: null,
   immediateStarts: 0,
   suppressedStarted: 0,
+  clipsLoaded: 0,
+  clipsFailed: 0,
+  clipsPlayed: {},
   // Per-frame cost: the Rust director system (incl. this backend) and this backend alone, in µs,
   // as an exponential moving average and a running max.
   cost: { rust_us: 0, rust_max: 0, js_us: 0, js_max: 0 },
@@ -272,6 +279,8 @@ const dbg = {
       immediateStarts: this.immediateStarts,
       suppressedActive: this.suppressedActive(),
       suppressedStarted: this.suppressedStarted,
+      clipsLoaded: this.clipsLoaded, clipsFailed: this.clipsFailed,
+      clipsReady: audio_clips_ready(), clipsPlayed: this.clipsPlayed,
       started: this.started, stopped: this.stopped, errors: this.errors, counts: this.counts,
       buses: level, cost: {
         rust_us: Math.round(this.cost.rust_us), rust_max: this.cost.rust_max,
@@ -280,6 +289,11 @@ const dbg = {
     });
   },
 };
+
+// True when each clip in `content/element-sounds.ron` has a decoded buffer.
+export function audio_clips_ready() {
+  return clipNames.length > 0 && clipNames.every((n) => clips.has(n));
+}
 
 export function audio_streamed_active() {
   return isProceduralSuppressed();
@@ -339,9 +353,10 @@ function onFirstGesture() {
   } catch (_) {}
 }
 
-export function audio_init(patchesJson, tonesJson) {
+export function audio_init(patchesJson, tonesJson, clipNamesJson) {
   for (const p of JSON.parse(patchesJson)) patches[p.name] = p;
   tones = JSON.parse(tonesJson);
+  clipNames = JSON.parse(clipNamesJson || '[]');
   window.__artificers_audio = dbg;
   // Create AudioContext immediately at boot to attempt autoplay resume() and allow
   // decodeAudioData() of the first menu track before any user gesture.
@@ -430,16 +445,24 @@ function apply(c) {
     const suppressed = SUPPRESSED_WITH_MUSIC_PATCHES.has(p.patch) && isProceduralSuppressed();
     if (ctx && ctx.state === 'running' && !suppressed) start(p.voice, v);
     else if (!p.looping) voices.delete(p.voice);
+  } else if (c.PlayClips) {
+    const p = c.PlayClips;
+    dbg.started++;
+    const v = { patch: 'clips', looping: p.looping, gain: p.gain / 1000, pan: p.pan / 1000, bus: p.bus, clips: p.clips, node: null };
+    voices.set(p.voice, v);
+    if (ctx && ctx.state === 'running') start(p.voice, v);
+    else if (!p.looping) voices.delete(p.voice);
+  } else if (c.AddClips) {
+    const p = c.AddClips;
+    const v = voices.get(p.voice);
+    // A voice retires after its last clip. More clips start it again.
+    if (!v || !v.node || v.node.dead) return apply({ PlayClips: { ...p, looping: false } });
+    setGainAndPan(v, p);
+    addClips(v.node, p.clips, ctx.currentTime + 0.005, false);
   } else if (c.Param) {
     const v = voices.get(c.Param.voice);
     if (!v) return false;
-    v.gain = c.Param.gain / 1000;
-    v.pan = c.Param.pan / 1000;
-    if (v.node) {
-      const t = ctx.currentTime;
-      v.node.out.gain.setTargetAtTime(v.gain, t, 0.03);
-      v.node.pan.pan.setTargetAtTime(v.pan, t, 0.03);
-    }
+    setGainAndPan(v, c.Param);
   } else if (c.Stop) {
     const v = voices.get(c.Stop.voice);
     voices.delete(c.Stop.voice);
@@ -545,7 +568,112 @@ let decodeTail = Promise.resolve();
 function decodeSerial(ab) {
   const run = decodeTail.then(() => ctx.decodeAudioData(ab));
   decodeTail = run.then(() => undefined, () => undefined);
+  // The clips load after the first music track.
+  decodeTail.then(loadClips);
   return run;
+}
+
+// -------------------------------------------------------------------- composed element sounds
+
+// Loads `sfx/manifest.json` and its clips one time. If a clip does not load, the synthesized
+// patches continue to play.
+async function loadClips() {
+  if (clipsRequested || !clipNames.length || !ctx) return;
+  clipsRequested = true;
+  try {
+    const url = new URL('sfx/manifest.json', document.baseURI);
+    const res = await fetch(url.href);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const list = (await res.json()).clips || {};
+    if (!clipNames.every((n) => list[n])) return; // This build has no complete set of clips.
+    await Promise.all(clipNames.map(async (name) => {
+      const c = list[name];
+      try {
+        const r = await fetch(new URL(c.file, url).href);
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const buffer = await decodeSerial(await r.arrayBuffer());
+        clips.set(name, { buffer, loopStart: c.loop_start_s || 0, loopEnd: c.loop_end_s || 0 });
+        dbg.clipsLoaded++;
+      } catch (e) {
+        dbg.clipsFailed++;
+        console.warn('audio: clip ' + name + ': ' + e);
+      }
+    }));
+  } catch (e) {
+    dbg.clipsFailed++;
+    console.warn('audio: element sounds: ' + e);
+  }
+}
+
+function setGainAndPan(v, p) {
+  v.gain = p.gain / 1000;
+  v.pan = p.pan / 1000;
+  if (!v.node) return;
+  const t = ctx.currentTime;
+  v.node.out.gain.setTargetAtTime(v.gain, t, 0.03);
+  v.node.pan.pan.setTargetAtTime(v.pan, t, 0.03);
+}
+
+// Adds clip sources to the output of a voice. Times are relative to `t`.
+function addClips(node, list, t, looping) {
+  for (const c of list) {
+    const clip = clips.get(c.clip);
+    if (!clip) {
+      dbg.errors++;
+      continue;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = clip.buffer;
+    src.playbackRate.value = c.rate / 1000;
+    const g = ctx.createGain();
+    const level = c.gain / 1000;
+    const t0 = t + c.delay_ms / 1000;
+    g.gain.setValueAtTime(level, t0);
+    src.connect(g).connect(node.out);
+    let end = t0 + clip.buffer.duration / (c.rate / 1000);
+    if (looping) {
+      src.loop = true;
+      src.loopStart = clip.loopStart;
+      if (clip.loopEnd > 0) src.loopEnd = clip.loopEnd;
+    }
+    src.start(t0);
+    if (c.length_ms != null && !looping) {
+      end = Math.min(end, t0 + c.length_ms / 1000);
+      g.gain.setValueAtTime(level, Math.max(t0, end - c.fade_out_ms / 1000));
+      g.gain.linearRampToValueAtTime(0, end);
+      src.stop(end + 0.02);
+    }
+    node.srcs.push(src);
+    // A long reaction adds many clips. Remove each clip when it ends.
+    src.onended = () => {
+      g.disconnect();
+      const i = node.srcs.indexOf(src);
+      if (i >= 0) node.srcs.splice(i, 1);
+    };
+    node.end = Math.max(node.end, end);
+    dbg.clipsPlayed[c.clip] = (dbg.clipsPlayed[c.clip] || 0) + 1;
+  }
+}
+
+function startClips(id, v) {
+  const t = ctx.currentTime + 0.005;
+  v.node = { ...voiceOutput(v, 0), srcs: [], envs: [], end: t };
+  addClips(v.node, v.clips, t, v.looping);
+  if (!v.looping) retireAtEnd(id, v);
+}
+
+// Removes a clip voice after its last clip. `AddClips` can move the end.
+function retireAtEnd(id, v) {
+  const wait = Math.max(0, v.node.end - ctx.currentTime) + 0.05;
+  setTimeout(() => {
+    if (v.node.dead) return;
+    if (ctx.currentTime < v.node.end) {
+      retireAtEnd(id, v);
+      return;
+    }
+    teardown(v.node);
+    if (voices.get(id) === v) voices.delete(id);
+  }, wait * 1000);
 }
 
 // ------------------------------------------------------------------------- streamed soundtrack
@@ -1342,8 +1470,8 @@ function buildShaperCurve(bits, drive) {
 }
 
 // Builds a patch into a voice node: layers -> out gain -> pan -> bus (+ reverb send).
-function build(p, v, t) {
-  const mul = Math.pow(2, (v.semitones || 0) / 12);
+// The gain, the pan and the bus of a voice, with an optional reverb send.
+function voiceOutput(v, reverbPct) {
   const out = ctx.createGain();
   out.gain.value = v.gain;
   const pan = ctx.createStereoPanner();
@@ -1352,13 +1480,19 @@ function build(p, v, t) {
   const b = bus[v.bus] || bus.Sfx;
   pan.connect(b.gain);
   const sends = [];
-  if (p.reverb_pct && b.rev) {
+  if (reverbPct && b.rev) {
     const send = ctx.createGain();
-    send.gain.value = p.reverb_pct / 100;
+    send.gain.value = reverbPct / 100;
     pan.connect(send);
     send.connect(b.rev);
     sends.push(send);
   }
+  return { out, pan, sends };
+}
+
+function build(p, v, t) {
+  const mul = Math.pow(2, (v.semitones || 0) / 12);
+  const { out, pan, sends } = voiceOutput(v, p.reverb_pct);
   const tone = v.variant != null ? tones[v.variant] : null;
   const srcs = [];
   const envs = [];
@@ -1470,6 +1604,10 @@ function envelope(g, e, t, peak, looping) {
 }
 
 function start(id, v) {
+  if (v.clips) {
+    startClips(id, v);
+    return;
+  }
   if (SUPPRESSED_WITH_MUSIC_PATCHES.has(v.patch) && isProceduralSuppressed()) {
     return;
   }

@@ -18,6 +18,12 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
   Live Trials falls are 8.5% of damage, up from 7.1%. Only the Tactical Bot brakes.
 - **Balls take on the caster's speed** along each ray, forwards only (#988c09aa), so nobody runs into the back of their own shot.
 
+**In the browser since 2026-12-22, on top of v0.38.0** (same `sim_id`, so no tag; the next desktop build has it):
+
+- [Recorded element sounds](superpowers/specs/2026-12-22-element-sound-composition-design.md) by CLyonsDev (PR #40). Each tick reports
+  which materials touched and which liquids fell or landed (`TickStats::contacts`, `TickStats::liquids`; not part of the state hash).
+- A loading screen with a download bar and a ring that keeps turning, on top until the game's picture is finished (#7d93de4b).
+
 **v0.37.0 (SIM 37, protocol 8)** was deployed and tagged at `901662a6` on 2026-12-22. The desktop builds are published.
 
 - **Slower lingering damage** (#01dd2369). Per second: Lava 30 to 15, flame cloud 90 to 12, Electricity 60 to 12, steam 30 to 10, brine 26
@@ -76,9 +82,8 @@ builds are published.
 2. **Bots that think without freezing the page** (`feat/bot-thinks-in-slices`). The whole turn is planned inside one tick: for the
    Tactical Bot a median of 0.38 s and up to 3.8 s in the browser, right at the start of its turn. It fits feedback #1538854a. The search
    becomes resumable and runs a few milliseconds per frame. Ships with the better bots.
-3. **A loading screen that shows progress, and easier long spells** (`feat/loading-and-long-spells`), from feedback. Something moves and a bar
-   fills while the game loads (#7d93de4b). In Spellcraft the rail scrolls while you drag, shows more of a long spell, and a rune can be
-   stepped along without dragging (#5fc21df6).
+3. **Easier long spells** (`feat/long-spells`), from feedback #5fc21df6: the rail scrolls while you drag, shows more of a long spell, and a
+   rune can be stepped along without dragging.
 
 **After that:** the gas shortcut on its own with full parity checks, and relay metrics after a privacy review.
 
@@ -484,6 +489,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   or a lower sample rate on touch devices, which would about halve a battle track.
 - **`cast_seq` in the test bridge counts what a page showed** (2026-12-22), not what happened. After a freeze of more than three
   seconds, or a rejoin, older casts are left out on purpose (`play/catch_up.rs`). To check that pages agree, compare the turn's hash.
+- **Burning oil on water can burn without end** (found in PR #40): the water moves the cell before its burn timer advances. A fix changes
+  `SIM_VERSION`, so take it with the next sim release, and measure what it does to fires on water first.
 - **The `--live-pick` walk can fail by chance** (2026-12-22): the player's Ultimate may still be recharging, so they don't
   knock themselves out within 30 s, or no free respawn spot is far enough away. Make its setup deterministic.
 - **No "may hit you" warning** (operator, 2026-12-22): "self damage is a core and funny part of this game". The mark and its

@@ -421,7 +421,7 @@ if (p2p) {
 // Wait for the bridge and the first laid-out frame.
 {
   const t0 = Date.now();
-  while (!(await evaluate('!!window.__artificers_ui').catch(() => false))) {
+  while (!(await evaluate('!!window.__artificers_ui && !document.getElementById("artificers-loading")').catch(() => false))) {
     if (Date.now() - t0 > 180_000) throw new Error('bridge never appeared');
     await sleep(250);
   }

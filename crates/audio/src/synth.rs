@@ -8,7 +8,8 @@
 //!   a stereo feedback-delay cellar reverb (~0.45 s dark tail), and a soft-knee master limiter,
 //! - lock-free, allocation-free, panic-free [`Synth::render`] and [`Synth::apply`],
 //! - bounded lock-free SPSC [`command_queue`] with patch-name resolution on the main thread
-//!   ([`PatchTable`]).
+//!   ([`PatchTable`]),
+//! - clip voices ([`crate::clip_player`]) for the element sounds.
 
 use std::f32::consts::FRAC_PI_2;
 use std::f64::consts::TAU;
@@ -17,7 +18,8 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use content::present::{AudioPatches, Env, FilterKind, NoiseColor, Source, Sweep, Wave};
 
-use crate::{AudioCommand, Bus, VoiceId};
+use crate::clip_player::{ClipEntry, ClipId, ClipPlayer, ClipStore};
+use crate::{AudioCommand, Bus, ClipStart, VoiceId};
 
 /// Maximum concurrent voices in the synth pool (director budget is 24 one-shots + ~10 loops +
 /// releasing voices).
@@ -64,6 +66,20 @@ pub enum SynthCommand {
         bus: Bus,
         level: u16,
     },
+    /// Starts a clip voice. If `restart` is false and the voice plays, the command only sets the
+    /// gain and the pan. [`SynthCommand::AddClip`] adds the clips.
+    StartClips {
+        voice: VoiceId,
+        bus: Bus,
+        gain: u16,
+        pan: i16,
+        looping: bool,
+        restart: bool,
+    },
+    AddClip {
+        voice: VoiceId,
+        entry: ClipEntry,
+    },
 }
 
 impl SynthCommand {
@@ -101,6 +117,33 @@ impl SynthCommand {
             SynthCommand::BusLevel { bus, level } => {
                 let w0: u64 = 3 | ((bus_to_u64(bus) & 0b111) << 3);
                 let w1: u64 = u64::from(level) << 16;
+                (w0, w1)
+            }
+            SynthCommand::StartClips {
+                voice,
+                bus,
+                gain,
+                pan,
+                looping,
+                restart,
+            } => {
+                let w0 = 4
+                    | ((bus_to_u64(bus) & 0b111) << 3)
+                    | (u64::from(looping) << 6)
+                    | (u64::from(restart) << 7)
+                    | (u64::from(voice.0) << 32);
+                let w1 = (u64::from(gain) << 16) | (u64::from(pan as u16) << 32);
+                (w0, w1)
+            }
+            SynthCommand::AddClip { voice, entry } => {
+                let w0 = 5
+                    | (u64::from(entry.clip.0) << 8)
+                    | (u64::from(entry.delay_ms) << 16)
+                    | (u64::from(voice.0) << 32);
+                let w1 = u64::from(entry.rate)
+                    | (u64::from(entry.gain) << 16)
+                    | (u64::from(entry.length_ms) << 32)
+                    | (u64::from(entry.fade_out_ms) << 48);
                 (w0, w1)
             }
         }
@@ -141,6 +184,25 @@ impl SynthCommand {
                 let level = ((w1 >> 16) & 0xFFFF) as u16;
                 Some(SynthCommand::BusLevel { bus, level })
             }
+            4 => Some(SynthCommand::StartClips {
+                voice,
+                bus: u64_to_bus((w0 >> 3) & 0b111),
+                gain: (w1 >> 16) as u16,
+                pan: (w1 >> 32) as u16 as i16,
+                looping: ((w0 >> 6) & 1) != 0,
+                restart: ((w0 >> 7) & 1) != 0,
+            }),
+            5 => Some(SynthCommand::AddClip {
+                voice,
+                entry: ClipEntry {
+                    clip: ClipId((w0 >> 8) as u8),
+                    delay_ms: (w0 >> 16) as u16,
+                    rate: w1 as u16,
+                    gain: (w1 >> 16) as u16,
+                    length_ms: (w1 >> 32) as u16,
+                    fade_out_ms: (w1 >> 48) as u16,
+                },
+            }),
             _ => None,
         }
     }
@@ -171,6 +233,7 @@ fn u64_to_bus(v: u64) -> Bus {
 #[derive(Clone, Debug, Default)]
 pub struct PatchTable {
     names: Vec<String>,
+    clips: Vec<String>,
 }
 
 impl PatchTable {
@@ -182,7 +245,15 @@ impl PatchTable {
                 .take(usize::from(u16::MAX))
                 .map(|p| p.name.clone())
                 .collect(),
+            clips: Vec::new(),
         }
+    }
+
+    /// Sets the clip names. The index of a name is the index of the clip in the
+    /// [`crate::clip_player::ClipBank`]. The table uses the first 256 names.
+    pub fn with_clips(mut self, names: &[&str]) -> Self {
+        self.clips = names.iter().take(256).map(|n| (*n).into()).collect();
+        self
     }
 
     pub fn len(&self) -> usize {
@@ -200,8 +271,54 @@ impl PatchTable {
             .map(|i| PatchId(i as u16))
     }
 
+    /// Gives each [`SynthCommand`] of an [`AudioCommand`] to `emit`. A clip command becomes one
+    /// command for the voice and one command for each known clip.
+    pub fn translate_each(&self, cmd: &AudioCommand, mut emit: impl FnMut(SynthCommand)) {
+        let (voice, bus, gain, pan, looping, restart, clips) = match cmd {
+            AudioCommand::PlayClips {
+                voice,
+                bus,
+                gain,
+                pan,
+                looping,
+                clips,
+            } => (*voice, *bus, *gain, *pan, *looping, true, clips),
+            AudioCommand::AddClips {
+                voice,
+                bus,
+                gain,
+                pan,
+                clips,
+            } => (*voice, *bus, *gain, *pan, false, false, clips),
+            _ => return self.translate(cmd).into_iter().for_each(emit),
+        };
+        emit(SynthCommand::StartClips {
+            voice,
+            bus,
+            gain,
+            pan,
+            looping,
+            restart,
+        });
+        for entry in clips.iter().filter_map(|c| self.clip_entry(c)) {
+            emit(SynthCommand::AddClip { voice, entry });
+        }
+    }
+
+    fn clip_entry(&self, c: &ClipStart) -> Option<ClipEntry> {
+        let index = self.clips.iter().position(|n| *n == c.clip)?;
+        Some(ClipEntry {
+            clip: ClipId(index as u8),
+            delay_ms: c.delay_ms,
+            rate: c.rate,
+            gain: c.gain,
+            length_ms: c.length_ms.map_or(0, |ms| ms.max(1)),
+            fade_out_ms: c.fade_out_ms,
+        })
+    }
+
     /// Converts an [`AudioCommand`] into a [`SynthCommand`]. Returns `None` for
-    /// the music commands ([`AudioCommand::Music`], [`AudioCommand::MusicMap`],
+    /// the clip commands (use [`PatchTable::translate_each`]), the music commands ([`AudioCommand::Music`], [`AudioCommand::MusicMap`],
     /// [`AudioCommand::MusicIntensity`]) or unknown patch names.
     pub fn translate(&self, cmd: &AudioCommand) -> Option<SynthCommand> {
         match cmd {
@@ -234,6 +351,7 @@ impl PatchTable {
                 bus: *bus,
                 level: *level,
             }),
+            AudioCommand::PlayClips { .. } | AudioCommand::AddClips { .. } => None,
             AudioCommand::Music { .. }
             | AudioCommand::MusicMap { .. }
             | AudioCommand::MusicIntensity { .. } => None,
@@ -904,6 +1022,7 @@ pub struct Synth {
     reverb: CellarReverb,
     sfx_limiter: BusLimiter,
     limiter: BusLimiter,
+    clips: ClipPlayer,
 }
 
 impl Synth {
@@ -1023,6 +1142,7 @@ impl Synth {
         }
 
         let sr_f = sr as f32;
+        let param_smooth = 1.0 - (-1.0 / (0.03 * sr_f)).exp();
         Synth {
             sample_rate: sr,
             inv_sr: 1.0 / sr_f,
@@ -1039,10 +1159,11 @@ impl Synth {
             bus_level: [1.0; 5],
             bus_target: [1.0; 5],
             bus_smooth: 1.0 - (-1.0 / (0.02 * sr_f)).exp(),
-            param_smooth: 1.0 - (-1.0 / (0.03 * sr_f)).exp(),
+            param_smooth,
             reverb: CellarReverb::new(sr),
             sfx_limiter: BusLimiter::sfx(sr),
             limiter: BusLimiter::master(sr),
+            clips: ClipPlayer::new(sr, param_smooth),
         }
     }
 
@@ -1052,7 +1173,12 @@ impl Synth {
 
     /// Number of currently active (including releasing) voice slots.
     pub fn active_voices(&self) -> usize {
-        self.voices.iter().filter(|v| v.active).count()
+        self.voices.iter().filter(|v| v.active).count() + self.clips.active_voices()
+    }
+
+    /// The store for the decoded clips. Clip commands have no effect before a thread sets it.
+    pub fn clip_store(&self) -> ClipStore {
+        self.clips.store()
     }
 
     /// Applies one resolved command. Never allocates, locks, or panics.
@@ -1140,7 +1266,17 @@ impl Synth {
                     layers: layer_states,
                 };
             }
+            SynthCommand::StartClips {
+                voice,
+                bus,
+                gain,
+                pan,
+                looping,
+                restart,
+            } => self.clips.start(voice, bus, gain, pan, looping, restart),
+            SynthCommand::AddClip { voice, entry } => self.clips.add(voice, entry),
             SynthCommand::Param { voice, gain, pan } => {
+                self.clips.set(voice, gain, pan);
                 for v in self.voices.iter_mut() {
                     if v.active && !v.releasing && v.id == voice {
                         v.target_gain = f32::from(gain) * 0.001;
@@ -1150,6 +1286,7 @@ impl Synth {
                 }
             }
             SynthCommand::Stop { voice } => {
+                self.clips.stop(voice);
                 for v in self.voices.iter_mut() {
                     if v.active && !v.releasing && v.id == voice {
                         let release_s = if v.looping {
@@ -1378,6 +1515,19 @@ impl Synth {
                 }
             }
 
+            let mut clip_mix = [[0.0f32; 2]; 5];
+            self.clips.mix_frame(&mut clip_mix);
+            master_dry_l += clip_mix[0][0];
+            master_dry_r += clip_mix[0][1];
+            music_l += clip_mix[1][0];
+            music_r += clip_mix[1][1];
+            amb_l += clip_mix[2][0];
+            amb_r += clip_mix[2][1];
+            sfx_l += clip_mix[3][0];
+            sfx_r += clip_mix[3][1];
+            ui_l += clip_mix[4][0];
+            ui_r += clip_mix[4][1];
+
             let bus_master = self.bus_level[0];
             let bus_music = self.bus_level[1];
             let bus_amb = self.bus_level[2];
@@ -1423,7 +1573,7 @@ impl Synth {
 }
 
 #[inline]
-fn bus_index(bus: Bus) -> usize {
+pub(crate) fn bus_index(bus: Bus) -> usize {
     match bus {
         Bus::Master => 0,
         Bus::Music => 1,

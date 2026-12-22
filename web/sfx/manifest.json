@@ -1,0 +1,118 @@
+{
+  "clips": {
+    "fire_loop": {
+      "file": "fire_loop-f3014e337e.opus",
+      "duration_s": 9.0,
+      "loop_start_s": 0,
+      "loop_end_s": 9.0
+    },
+    "fire_burst_1": {
+      "file": "fire_burst_1-2438d810e6.opus",
+      "duration_s": 1.65
+    },
+    "fire_burst_2": {
+      "file": "fire_burst_2-5f289d7558.opus",
+      "duration_s": 2.1
+    },
+    "splash_1": {
+      "file": "splash_1-3a225dbaad.opus",
+      "duration_s": 2.65
+    },
+    "splash_2": {
+      "file": "splash_2-9e21dafd9c.opus",
+      "duration_s": 3.35
+    },
+    "wave_crash_1": {
+      "file": "wave_crash_1-c9121fffd2.opus",
+      "duration_s": 3.32
+    },
+    "wave_crash_2": {
+      "file": "wave_crash_2-7dd8fefc47.opus",
+      "duration_s": 3.91
+    },
+    "water_flow": {
+      "file": "water_flow-ec9ca22b84.opus",
+      "duration_s": 7.5,
+      "loop_start_s": 0,
+      "loop_end_s": 7.5
+    },
+    "water_rush": {
+      "file": "water_rush-7f38ba8b25.opus",
+      "duration_s": 8.0,
+      "loop_start_s": 0,
+      "loop_end_s": 8.0
+    },
+    "water_drop_1": {
+      "file": "water_drop_1-fa5e1fe33a.opus",
+      "duration_s": 0.71
+    },
+    "water_drop_2": {
+      "file": "water_drop_2-6972fce787.opus",
+      "duration_s": 0.83
+    },
+    "oil_splash_1": {
+      "file": "oil_splash_1-751b3e6a7b.opus",
+      "duration_s": 1.46
+    },
+    "oil_splash_2": {
+      "file": "oil_splash_2-053f9b6ed5.opus",
+      "duration_s": 1.86
+    },
+    "oil_flow": {
+      "file": "oil_flow-334beffe99.opus",
+      "duration_s": 7.75,
+      "loop_start_s": 0,
+      "loop_end_s": 7.75
+    },
+    "thick_splash_1": {
+      "file": "thick_splash_1-362b6a9348.opus",
+      "duration_s": 1.35
+    },
+    "thick_splash_2": {
+      "file": "thick_splash_2-7fbd931697.opus",
+      "duration_s": 1.79
+    },
+    "thick_flow": {
+      "file": "thick_flow-49b02a1c84.opus",
+      "duration_s": 8.0,
+      "loop_start_s": 0,
+      "loop_end_s": 8.0
+    },
+    "ice_crackle_1": {
+      "file": "ice_crackle_1-c9e5f42e30.opus",
+      "duration_s": 1.05
+    },
+    "ice_crackle_2": {
+      "file": "ice_crackle_2-b088dc595f.opus",
+      "duration_s": 1.05
+    },
+    "lava_loop": {
+      "file": "lava_loop-0500e47285.opus",
+      "duration_s": 12.0,
+      "loop_start_s": 0,
+      "loop_end_s": 12.0
+    },
+    "steam_loop": {
+      "file": "steam_loop-f006cc4dce.opus",
+      "duration_s": 8.0,
+      "loop_start_s": 0,
+      "loop_end_s": 8.0
+    },
+    "steam_quench_1": {
+      "file": "steam_quench_1-5d747de672.opus",
+      "duration_s": 2.25
+    },
+    "steam_quench_2": {
+      "file": "steam_quench_2-8b034a482a.opus",
+      "duration_s": 2.85
+    },
+    "steam_quench_3": {
+      "file": "steam_quench_3-4715cbf392.opus",
+      "duration_s": 1.78
+    },
+    "impact_1": {
+      "file": "impact_1-1eef2469b7.opus",
+      "duration_s": 2.55
+    }
+  }
+}

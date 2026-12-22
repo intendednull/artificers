@@ -159,7 +159,7 @@ async function open(dist) {
   const on = id => until(async () => (await ui('snapshot')).active_screen === id, `never reached ${id}`);
   const key = async code => { for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, code, key: code, windowsVirtualKeyCode: code === 'Escape' ? 27 : 119 }); };
 
-  await until(() => evaluate('!!window.__artificers_ui').catch(() => false), 'the game never started', 180000);
+  await until(() => evaluate('!!window.__artificers_ui && !document.getElementById("artificers-loading")').catch(() => false), 'the game never started', 180000);
   await acceptWelcome({ send, evaluate, mobile: phone });
   await until(async () => (await audio()).ctx === 'running' && (await audio()).musicTrack, 'the menu music never started');
   const close = async () => { ws.close(); cleanup(); await sleep(300); await rm(profile, { recursive: true, force: true }).catch(() => {}); };

@@ -138,7 +138,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
         },
       };
       const w0 = Date.now();
-      while (!(await p.eval('!!window.__artificers_ui && !!window.__artificers_game').catch(() => false))) {
+      while (!(await p.eval('!!window.__artificers_ui && !document.getElementById("artificers-loading") && !!window.__artificers_game').catch(() => false))) {
         checkDeadline(`loading ${name}`);
         if (Date.now() - w0 > 180_000) throw new Error(`${name}: bridges never appeared`);
         await sleep(250);
@@ -549,7 +549,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
           // Wait for the reloaded document's bridges to appear (do NOT call cmd({reset})).
           while (
             !(await guest
-              .eval('window.__before_reload !== true && !!window.__artificers_ui && !!window.__artificers_game')
+              .eval('window.__before_reload !== true && !!window.__artificers_ui && !document.getElementById("artificers-loading") && !!window.__artificers_game')
               .catch(() => false))
           ) {
             checkDeadline('reloading guest after context loss');

@@ -9,7 +9,7 @@ macro_rules! embed {
     };
 }
 
-const FILES: [(&str, &str); 18] = embed![
+const FILES: [(&str, &str); 19] = embed![
     "flags.ron",
     "materials.ron",
     "element-families.ron",
@@ -23,6 +23,7 @@ const FILES: [(&str, &str); 18] = embed![
     "render.ron",
     "theme.ron",
     "audio.ron",
+    "element-sounds.ron",
     "spellbooks/geoclast.ron",
     "spellbooks/ignis.ron",
     "spellbooks/vial.ron",

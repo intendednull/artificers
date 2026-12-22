@@ -76,6 +76,7 @@ the project license (`MIT OR Apache-2.0`):
 - `web/favicon.svg`, `web/favicon.ico` — first-party favicon (rune glyph in the Runic Artifice palette), hand-written SVG by Gemini 4 Neon; the ICO is rasterized from it.
 - Procedural pixel bitmaps (UI glyphs, icons, artificer/wizard sprites) generated at runtime in `crates/client`.
 - Procedural audio synthesis patches (`content/audio.ron`, `crates/audio`, `crates/client/src/audio.js`).
+- Element sound clips (`web/sfx/*.opus`, `crates/client/assets/sfx/*.ogg`) — original procedural sounds that OpenAI ChatGPT made for Artificers, without samples or recordings. See [`web/sfx/CREDITS.md`](web/sfx/CREDITS.md).
 - Shaders (`crates/client/src/{blur,light,post,world}.wesl`).
 
 No third-party images, icons, or sound-effect sample packs are bundled.

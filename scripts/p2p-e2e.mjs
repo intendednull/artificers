@@ -150,7 +150,7 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
       },
     };
     const w0 = Date.now();
-    while (!(await p.eval('!!window.__artificers_ui && !!window.__artificers_game').catch(() => false))) {
+    while (!(await p.eval('!!window.__artificers_ui && !document.getElementById("artificers-loading") && !!window.__artificers_game').catch(() => false))) {
       checkDeadline(`loading ${name}`);
       if (Date.now() - w0 > 180_000) throw new Error(`${name}: bridges never appeared`);
       await sleep(250);
