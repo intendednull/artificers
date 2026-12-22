@@ -102,7 +102,7 @@
     <!-- wasm-opt runs in release builds only. Rust's wasm32 target emits these features by
          default; binaryen must be told, or it rejects the module. -->
     <link data-trunk rel="rust" href="../crates/client/Cargo.toml" data-bin="client"
-          data-initializer="loading.mjs"
+          data-initializer="loading.js"
           data-wasm-opt="z"
           data-wasm-opt-params="--converge --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-reference-types --enable-multivalue --enable-mutable-globals" />
     <link data-trunk rel="copy-dir" href="assets" />
@@ -445,7 +445,7 @@
     <canvas id="artificers" aria-label="Artificers"></canvas>
     <script>
       // The loading screen: a bar for the download, then "Starting up" until the game's own
-      // picture is finished. `loading.mjs` reports the download. Failures are caught here, because the scripts
+      // picture is finished. `loading.js` reports the download. Failures are caught here, because the scripts
       // that would report them may be what failed.
       (function () {
         var el = document.getElementById('artificers-loading');
