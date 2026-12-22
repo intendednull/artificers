@@ -8633,6 +8633,18 @@ mod tests {
         let mut peers = Vec::new();
         let mut pipes = Vec::new();
         let mut dials = Vec::new();
+        let base = wall_ms();
+        let mut t = 0u64;
+        let settle = |room: &mut RoomHost<NetemEnd>, peers: &mut Vec<Net>, ms: u64, t: &mut u64| {
+            for _ in 0..ms {
+                *t += 1;
+                clock.set(*t);
+                room.pump(base + *t);
+                for p in peers.iter_mut() {
+                    p.pump();
+                }
+            }
+        };
         for i in 0..seats {
             let (client, server, pipe) = NetemEnd::pair(Rc::clone(&link), seed + i as u64);
             assert!(room.accept(server).is_some());
@@ -8655,19 +8667,9 @@ mod tests {
                 }),
             ));
             pipes.push(pipe);
+            // One at a time, or jitter decides who joins first and runs the lobby.
+            settle(&mut room, &mut peers, 2 * rtt_ms + 50, &mut t);
         }
-        let base = wall_ms();
-        let mut t = 0u64;
-        let settle = |room: &mut RoomHost<NetemEnd>, peers: &mut Vec<Net>, ms: u64, t: &mut u64| {
-            for _ in 0..ms {
-                *t += 1;
-                clock.set(*t);
-                room.pump(base + *t);
-                for p in peers.iter_mut() {
-                    p.pump();
-                }
-            }
-        };
         settle(&mut room, &mut peers, 1_000, &mut t);
         // Crystal Conduit seats six (the headless 6-seat Live Trials ran there).
         let index = content::builtin::levels()
@@ -9387,17 +9389,15 @@ mod tests {
         }
     }
 
-    /// Every tick of `seat`'s logged controls that `net` still holds.
-    fn logged_inputs(net: &Net, seat: SeatId) -> Vec<(u32, TickInput)> {
-        let log = net.session.lockstep().unwrap().log();
-        log.iter()
-            .filter_map(|e| match e {
-                proto::LogEntry::Bundle {
-                    first_tick, inputs, ..
-                } => Some((*first_tick, inputs.get(usize::from(seat.0))?)),
-                _ => None,
-            })
-            .flat_map(|(first, frames)| (first..).zip(frames.decode().collect::<Vec<_>>()))
+    /// Every tick of `seat`'s controls that the room has logged, from the match's first bundle,
+    /// as sent on `pipe`. (A client's own log keeps only the newest part.)
+    fn logged_inputs(pipe: &Rc<RefCell<NetemPipe>>, seat: SeatId) -> Vec<(u32, TickInput)> {
+        let pipe = pipe.borrow();
+        pipe.bundles_sent
+            .iter()
+            .flat_map(|(_, inputs)| inputs[usize::from(seat.0)].decode().collect::<Vec<_>>())
+            .zip(0..)
+            .map(|(input, tick)| (tick, input))
             .collect()
     }
 
@@ -9495,7 +9495,7 @@ mod tests {
         assert!(c.lost >= 1, "the change in flight died with the connection");
         assert_eq!(c.sent, c.landed + c.lost);
         assert!(pressed.len() > 10);
-        let logged = button_changes(&logged_inputs(&peers[0], seat));
+        let logged = button_changes(&logged_inputs(&pipes[0], seat));
         assert!(
             logged.ends_with(&pressed),
             "every change after the reconnect, once and in order: {logged:?} vs {pressed:?}"
@@ -9513,6 +9513,7 @@ mod tests {
             link,
             mut room,
             mut peers,
+            pipes,
             base,
             mut t,
             ..
@@ -9569,7 +9570,8 @@ mod tests {
                 if knocked.is_none() {
                     let c = peers[1].own_input.counts;
                     knocked = Some((tick, c.sent - c.landed - c.lost));
-                    end = t + 6_000;
+                    // The knockout beat and the whole pick window take ten seconds.
+                    end = t + 12_000;
                 }
             } else if knocked.is_some() && risen.is_none() {
                 risen = Some(tick);
@@ -9582,7 +9584,7 @@ mod tests {
         assert!(own.settled(), "{own:?}");
         assert_eq!(own.counts.lost, 0);
         assert_eq!(own.counts.sent, own.counts.landed);
-        let logged = logged_inputs(&peers[0], seat);
+        let logged = logged_inputs(&pipes[0], seat);
         assert_eq!(button_changes(&logged), pressed);
         let while_down: Vec<_> = logged
             .iter()

@@ -229,7 +229,11 @@ impl OwnInput {
         }
         // Negative only before the match began; the cast saturates.
         let expected = |at: u64| (at as f64 * TICKS_PER_MS + clock).round() as u32;
-        let end = (expected(now).saturating_add(1)).clamp(self.logged_end, sim_tick + MAX_AHEAD);
+        // Room for every waiting change, however far behind the clock is: a press always shows.
+        let waiting = self.logged_end + self.pending.len() as u32; // a second of changes at most
+        let end = (expected(now).saturating_add(1))
+            .max(waiting)
+            .clamp(self.logged_end, sim_tick + MAX_AHEAD);
 
         let mut ahead = Vec::with_capacity((end - self.logged_end) as usize);
         let mut buttons = self.held;
@@ -486,6 +490,17 @@ mod tests {
                 lost: 0
             }
         );
+    }
+
+    #[test]
+    fn a_press_shows_at_once_even_while_the_clock_is_far_behind() {
+        let (mut own, log) = idle();
+        own.clock = own.clock.map(|c| c - 10.0);
+        assert_eq!(own.plan(360, 18).unwrap().end(), log.ticks());
+        own.sent(360, &held(RIGHT));
+        assert_eq!(own.plan(360, 18).unwrap().buttons.last(), Some(&RIGHT));
+        own.sent(377, &held(LEFT));
+        assert_eq!(own.plan(377, 18).unwrap().buttons.last(), Some(&LEFT));
     }
 
     #[test]
