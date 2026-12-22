@@ -22,6 +22,8 @@
 //! - **Hitstop, render side only:** sets [`SimClock::hold`]; the views, cell uploads and juice
 //!   hold still for 25/45 ms while the sim keeps ticking on schedule.
 
+mod hover;
+
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::RenderLayers;
 use bevy::image::ImageSampler;
@@ -767,14 +769,15 @@ impl Plugin for JuicePlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<Callout>()
             .init_resource::<PresentationTimeScale>()
-            .init_resource::<FxLoad>();
+            .init_resource::<FxLoad>()
+            .init_resource::<hover::HoverGauges>();
         let fx = app.world().resource::<Config>().fx;
         if !(fx.juice || fx.shake > 0.0 || fx.hitstop || fx.light) {
             return;
         }
         app.add_systems(Startup, setup).add_systems(
             Update,
-            (events, simulate, aim_arc, shake)
+            (events, hover::track, simulate, aim_arc, shake)
                 .chain()
                 .in_set(GameSet::Sprites),
         );
@@ -3089,6 +3092,7 @@ struct SimFx<'w, 's> {
     batches: ResMut<'w, FxBatches>,
     meshes: ResMut<'w, Assets<Mesh>>,
     load: ResMut<'w, FxLoad>,
+    hover: Res<'w, hover::HoverGauges>,
     ring_px: Local<'s, Vec<(Vec2, Color, f32)>>,
 }
 
@@ -3574,6 +3578,9 @@ fn simulate(
             .unwrap_or(Color::WHITE)
             .with_alpha(alpha);
         let ink_col = color_of(INK).with_alpha(alpha);
+        // The hover gauge takes the arrow's place while it shows, and the name stands on it.
+        let gauge = sim_fx.hover.over_head(w.id);
+        let bounce = bounce * (1.0 - gauge);
         // TeamPip top sits at `w.pos.y - 20.5`; anchor chevron 6 cell-px above pip.
         let anchor_cell = px(w.pos) + Vec2::new(0.0, -26.5 - bounce);
         if let Ok((mut tf, mut vis)) = roots.get_mut(m.root) {
@@ -3586,7 +3593,7 @@ fn simulate(
                 if emphasized {
                     (6.5 * ppc).round()
                 } else {
-                    (1.5 * ppc).round()
+                    ((1.5 + 5.0 * gauge) * ppc).round()
                 },
                 0.0,
             );
@@ -3601,8 +3608,9 @@ fn simulate(
             }
         }
         if let Ok((mut spr, mut ctf, mut cvis)) = sprites.get_mut(m.chevron) {
-            if spr.color != face_col {
-                spr.color = face_col;
+            let arrow = face_col.with_alpha(alpha * (1.0 - gauge));
+            if spr.color != arrow {
+                spr.color = arrow;
             }
             ctf.scale = Vec3::splat(chev_scale);
             *cvis = if emphasized {

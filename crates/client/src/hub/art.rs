@@ -162,8 +162,21 @@ mod tests {
     #[test]
     fn practice_target_tracks_the_centre_and_lab_door_opens_over_the_sill() {
         let wall = architecture();
-        // The open doorway has a glimpse of sky where the target once stood.
-        assert_eq!(&wall[(211 * W + 468) * 4..][..3], &[0xe2, 0x97, 0x80]);
+        // The doorway is a hole in the wall, so Practice shows through it. The arch round it
+        // is solid, so nothing of that view leaks into the window above.
+        let alpha = |x: usize, y: usize| wall[(y * W + x) * 4 + 3];
+        for (x, y) in [(479, 180), (468, 211), (490, 211), (479, 228)] {
+            assert_eq!(alpha(x, y), 0, "doorway is walled up at {x},{y}");
+        }
+        let [left, right, top, bottom] = super::super::sluice::DOORWAY;
+        for y in top..bottom {
+            for x in [left, right - 1] {
+                assert_eq!(alpha(x, y), 255, "view leaks out at {x},{y}");
+            }
+        }
+        for x in left..right {
+            assert_eq!(alpha(x, top), 255, "view leaks out at {x},{top}");
+        }
         for f in 0..8 {
             let (w, h, art) = station("dummy", f);
             assert_eq!((w, h), (28, 28));

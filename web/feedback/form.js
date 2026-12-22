@@ -158,7 +158,7 @@ if (embedded) {
     if(event.origin !== location.origin || event.source !== window.parent) return;
     if(event.data === 'feedback-cancel') {close();return;}
     if(context || event.data?.type !== 'feedback-game') return;
-    const {area, layout, build} = event.data;
+    const {area, layout, build, paused} = event.data;
     if (!areas.has(area) || !['touch','desktop'].includes(layout)) return;
     context = {area,layout};
     const parts=[areas.get(area),layout==='touch'?'Touch':'Desktop'];
@@ -168,6 +168,8 @@ if (embedded) {
     }
     $('info').textContent = parts.join(' · ');
     $('include').hidden = false;
+    // Shown to the player only. It never joins the details they can send.
+    if(paused === true) $('timer').textContent = 'Your match is paused while you write.';
     $('timer').hidden = !['match','practice'].includes(area);
     if(layout==='desktop') message.focus();
   });

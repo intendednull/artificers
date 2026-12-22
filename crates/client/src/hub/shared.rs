@@ -103,6 +103,7 @@ impl Lab {
 
                 self.visible = true;
                 self.shared = true;
+                self.through_door = false;
                 self.state.active = on_floor;
                 self.state.lab_loaded = true;
                 self.frozen = !movement;

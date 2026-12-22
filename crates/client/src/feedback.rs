@@ -1,12 +1,12 @@
-//! The web form owns the draft. This module passes only a fixed location
-//! and layout, and observes whether the form still has the input focus.
+//! The web form owns the draft. This module passes only a fixed location,
+//! the layout and whether the match is paused meanwhile, and observes whether the form still has the input focus.
 use ui::model::{Modal, Screen};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(module = "/src/feedback.js")]
 extern "C" {
     #[wasm_bindgen(js_name = openFeedback)]
-    fn open_feedback(area: &str, touch: bool) -> bool;
+    fn open_feedback(area: &str, touch: bool, paused: bool) -> bool;
     #[wasm_bindgen(js_name = feedbackActive)]
     pub fn active() -> bool;
 }
@@ -24,5 +24,7 @@ pub fn show(model: &mut ui::UiModel) {
         Screen::Match { sandbox: false } => "match",
     };
     let touch = model.layout() == ui::LayoutMode::CompactTouch;
-    model.set_feedback_active(open_feedback(area, touch));
+    let paused = matches!(area, "match" | "practice")
+        && crate::play::with_net(|n| n.pauses_here()).unwrap_or(false);
+    model.set_feedback_active(open_feedback(area, touch, paused));
 }

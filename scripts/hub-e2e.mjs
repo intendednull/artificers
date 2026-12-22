@@ -176,16 +176,18 @@ export async function runHubWalk({
   }
   async function drag(from, to, during) {
     const id = nextFinger();
+    let result;
     await touchDispatch('touchStart', [{ id, ...from }]);
     try {
       await synced();
       await touchDispatch('touchMove', [{ id, ...to }]);
       await synced();
-      if (during) await during();
+      if (during) result = await during();
     } finally {
       await touchDispatch('touchEnd', [{ id, ...to }]);
     }
     await synced();
+    return result;
   }
 
   // A click within a single render frame can miss a charge being dropped
@@ -338,7 +340,7 @@ export async function runHubWalk({
     }
     const key = dir > 0 ? 'KeyD' : 'KeyA';
     await keyEvent('keyDown', key);
-    try { await reached(); } finally { await keyEvent('keyUp', key); }
+    try { return await reached(); } finally { await keyEvent('keyUp', key); }
   };
   await across(1, () => until(game, g => g?.running && g.sandbox && g.player_alive, 'walk east to the Sluice', 30000));
   await until(view, v => v.hub.sluice_drawn && !v.hub.active, 'dry artwork with live materials');
@@ -346,7 +348,12 @@ export async function runHubWalk({
   const water = await game();
   assert.equal(water.cast_seq, 0, 'entering Practice caused a cast');
   assert(water.sluice_water > 2000 && water.sluice_sand > 1600, 'Expected real cells in both basins');
-  await across(-1, () => until(view, ready, 'walk west to the Lab', 20000));
+  // Back out of the left edge: inside the door you left by (#f3f2ed49), not at the usual start.
+  const back = await across(-1, () => until(view, v => ready(v) && v.hub.player_pos, 'walk west to the Lab', 20000));
+  const [landedX, landedY] = back.hub.player_pos;
+  assert(landedX > 400 && landedX < 490, 'Came out of Practice at x ' + landedX + ', not by the Lab door');
+  assert(landedY >= 230, 'Came out of Practice in the air');
+  await synced(20);
   await home();
   console.log('hub: east and west crossings, real water and sand, no cast leakage');
 
