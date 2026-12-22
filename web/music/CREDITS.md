@@ -2,7 +2,7 @@
 
 ## Original Artificers score
 
-An Artificers co-developer composed the six original tracks below and authorized their use in the game and distribution with Artificers, including its public source repository. The ACE Music terms below apply only to the remaining `.m4a` tracks.
+An Artificers co-developer composed the seven original tracks below and authorized their use in the game and distribution with Artificers, including its public source repository. The ACE Music terms below apply only to the remaining `.m4a` tracks.
 
 ### Moonlit Tower — Artificer Lab
 
@@ -35,6 +35,12 @@ An Artificers co-developer composed the six original tracks below and authorized
 - **Sources:** `BAT_01_Whispering_Lake_Canopy_L1_Mellow.wav`, `BAT_01_Whispering_Lake_Canopy_L2_Active_Add.wav` and `BAT_01_Whispering_Lake_Canopy_L3_Desperate_Add.wav` (24-bit stereo). Encoded with libopus and +1.1 dB static gain on each layer, no time edits.
 - **Playback:** The three layers play together and loop at 4,937,143 stereo frames (102.857146 s). The first two layers together are -18 LUFS.
 
+### Crucible of the Ancients — Battle on Volcanic Forge
+
+- **Files:** `BAT_02_Crucible_of_the_Ancients_L1_Mellow-709e3a15be.opus`, `BAT_02_Crucible_of_the_Ancients_L2_Active_Add-bb4fee0c16.opus` and `BAT_02_Crucible_of_the_Ancients_L3_Desperate_Add-a2b0d747cc.opus` (Ogg Opus, 48 kHz stereo, 144 kb/s VBR).
+- **Sources:** `BAT_02_Crucible_of_the_Ancients_L1_Mellow.wav`, `BAT_02_Crucible_of_the_Ancients_L2_Active_Add.wav` and `BAT_02_Crucible_of_the_Ancients_L3_Desperate_Add.wav` (24-bit stereo). Encoded with libopus and +1.1 dB static gain on each layer, no time edits.
+- **Playback:** The three layers play together and loop at 5,216,604 stereo frames (108.67925 s). The first two layers together are -19 LUFS. The gain is the same as for Whispering Lake Canopy, which keeps the balance that the composer set between the two tracks.
+
 ## ACE soundtrack
 
 The `.m4a` tracks in `web/music/` were generated locally using **[ACE-Music-V1-Flash](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash)** (`ace_music_v1_flash`, Q8_0 GGUF) by [ACE Music](https://acemusic.ai) (TimeDomain, Inc.) and mastered to AAC-LC (`.m4a`, ~-18 LUFS).
@@ -52,7 +58,7 @@ The `.m4a` tracks in `web/music/` were generated locally using **[ACE-Music-V1-F
 
 ## Track Provenance
 
-The game does not play the tracks in a reserve slot. They stay in the repository for later use.
+The game plays a track in a reserve slot only if `match_by_map` in the manifest names it. The other reserve tracks stay in the repository for later use.
 
 | Slot | `clip_id` | Duration (s) | LUFS | Seed | Saved | Notes |
 | :--- | :--- | ---: | ---: | ---: | :---: | :--- |

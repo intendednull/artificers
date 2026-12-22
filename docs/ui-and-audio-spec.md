@@ -144,7 +144,7 @@ All rendering runs on WebGL2 / WebGPU in Bevy WASM and Vulkan/Metal/DX12 on Desk
 
 A co-developer composed the Lab, editor, lobby, battle, victory and defeat pieces.
 The two exploration tracks use ACE Music V1 Flash. Five more ACE tracks stay in the reserve
-slots `match_reserve` and `sudden_death_reserve`. The game does not play them.
+slots `match_reserve` and `sudden_death_reserve`. No map uses them now.
 The browser loads Ogg Opus for the original pieces and M4A for the remaining tracks.
 The target loudness is −18 LUFS. The lobby uses a 0.6 gain trim. The prompts,
 source files and distribution terms are in `web/music/CREDITS.md`.
@@ -154,7 +154,7 @@ and runic arpeggios. Procedural effects and ambient sounds remain separate.
 #### Battle music layers
 
 Whispering Lake Canopy is the default on all maps. The manifest object `match_by_map` gives a map its
-own track. See the [music guide](music-guide.md). Whispering Lake Canopy has three layers that loop in synchronization. The state
+own track. Crucible of the Ancients plays on Volcanic Forge. See the [music guide](music-guide.md). Whispering Lake Canopy has three layers that loop in synchronization. The state
 of the match selects the layers:
 
 | Intensity | When | Layers |
@@ -177,7 +177,7 @@ Result stingers play once, then stay silent until the player leaves the results 
 | :-: | :--- | :---: | :--- | :--- |
 | 1 | **`menu`** | Loop (~101 s) | Artificer Lab | Moonlit Tower |
 | 2 | **`match`** | Layered loop (~103 s) | Active PvP & Bot Matches, including Sudden Death | Whispering Lake Canopy |
-| 3 | **`match_reserve`**, **`sudden_death_reserve`** | Loops (~120–150 s) | Not played | ACE combat and sudden death tracks for later use |
+| 3 | **`match_reserve`**, **`sudden_death_reserve`** | Loops (~109–150 s) | Only on maps that `match_by_map` names | Crucible of the Ancients, and ACE combat and sudden death tracks for later use |
 | 4 | **`victory`** | One-shot (20 s) | Post-match victory | Ancient Ruin Triumph |
 | 5 | **`defeat`** | One-shot (20 s) | Post-match defeat or draw | Hollow Brass Dusk |
 | 6 | **`crafting`** | Seamless loop (~60 s) | Spellcraft, Item Anvil, World Canvas & Wardrobe | Focused, warm, playful-mysterious workshop tinkering groove |

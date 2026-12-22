@@ -9,7 +9,7 @@
 // Zero npm dependencies; runs directly under Node >= 20 (`node scripts/test-audio-cache.mjs`).
 
 import assert from 'node:assert/strict';
-import { access, readFile } from 'node:fs/promises';
+import { access, readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import vm from 'node:vm';
@@ -548,13 +548,17 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
 {
   const [track] = manifestData.slots.match;
   assert.deepEqual(track.layers.map((l) => l.role), ['calm', 'active', 'critical']);
-  // Ogg: last granule position minus the pre-skip is the frame count.
-  for (const { audio } of track.layers) {
-    const ogg = await readFile(join(repo, 'web/music', audio));
-    const head = ogg.indexOf('OpusHead');
-    const last = ogg.lastIndexOf('OggS');
-    const frames = Number(ogg.readBigUInt64LE(last + 6)) - ogg.readUInt16LE(head + 10);
-    assert.equal(frames, 4937143, `${audio} frame count`);
+  // Every shipped layer set: three roles, and files that all last exactly `duration_s`.
+  for (const { clip_id: id, duration_s: seconds, layers } of allTracks.filter((t) => t.layers)) {
+    assert.deepEqual(layers.map((l) => l.role), ['calm', 'active', 'critical'], id);
+    for (const { audio } of layers) {
+      // Ogg: last granule position minus the pre-skip is the frame count.
+      const ogg = await readFile(join(repo, 'web/music', audio));
+      const head = ogg.indexOf('OpusHead');
+      const last = ogg.lastIndexOf('OggS');
+      const frames = Number(ogg.readBigUInt64LE(last + 6)) - ogg.readUInt16LE(head + 10);
+      assert.equal(frames, Math.round(seconds * 48000), `${audio} frame count`);
+    }
   }
 
   const env = makeFakeAudioEnv();
@@ -630,9 +634,29 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
     }
   }
 
+  // The shipped map music, on all built-in maps.
+  {
+    makeFakeAudioEnv();
+    const mod = await import(`${audioJsUrl}?test=shipped-maps`);
+    mod.audio_init('[]', '[]');
+    const heard = {};
+    for (const file of await readdir(join(repo, 'content/levels'))) {
+      const map = file.replace(/\.png$/, '');
+      mod.audio_apply(JSON.stringify([{ MusicMap: { map } }, { Music: { state: 'Match', transpose: 0 } }]));
+      await flush();
+      const snap = JSON.parse(window.__artificers_audio.snapshot());
+      assert.equal(snap.errors, 0);
+      assert.deepEqual(snap.musicLayers, { calm: 1, active: 0, critical: 0 });
+      (heard[snap.musicTrack] ??= []).push(map);
+    }
+    assert.deepEqual(heard.BAT_02_Crucible_of_the_Ancients, ['volcanic_forge']);
+    assert.equal(heard.BAT_01_Whispering_Lake_Canopy.length, 14);
+    mod.audio_apply(JSON.stringify([{ Music: { state: 'Silent', transpose: 0 } }]));
+  }
+
   const shipped = manifestData.match_by_map;
   const [canopy] = manifestData.slots.match;
-  const reserve = manifestData.slots.match_reserve.map((t) => t.clip_id);
+  const reserve = manifestData.slots.match_reserve.filter((t) => t.audio).map((t) => t.clip_id);
   manifestData.match_by_map = {
     cinder_rail: reserve[0],
     powder_mill: reserve.slice(1),
