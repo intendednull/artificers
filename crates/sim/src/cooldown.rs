@@ -19,6 +19,9 @@
 //! Each Cooldown level removes 300 ticks (5 s, exactly one turn), never below the floor. The
 //! level that brings the wait down to the floor is useful. Every later level is Idle and costs
 //! nothing ([`useful_cooldown_levels`]).
+//!
+//! A spell that places lava has a higher floor, [`LAVA_FLOOR_TICKS`]. A lava pool burns a
+//! 120-health player from full to nothing, whatever the spell that poured it cost.
 
 use crate::ModuleRef;
 use crate::spellbook::cooldown_inputs;
@@ -26,6 +29,11 @@ use crate::tables::Tables;
 
 /// The shortest wait any spell has (1.2 s).
 pub const COOLDOWN_FLOOR_TICKS: u16 = 72;
+/// The shortest wait of a spell that places lava (30 s, six turns). Points
+/// stay as they are, so no saved book or link can go over budget. Other
+/// spells that deal as much in one turn (160 to 180) cost 18 to 22 points
+/// and wait six or seven turns.
+pub const LAVA_FLOOR_TICKS: u16 = 1_800;
 /// The longest wait any spell has (60 s).
 pub const COOLDOWN_CAP_TICKS: u16 = 3_600;
 /// What one Cooldown level removes (5 s).
@@ -55,10 +63,15 @@ const fn base_ticks(price: u16) -> u32 {
 /// The wait after casting a spell priced `price` without its Cooldown levels, with `levels`
 /// active Cooldown levels, in ticks.
 pub const fn cooldown_ticks_for(price: u16, levels: u8) -> u16 {
+    ticks_above(price, levels, COOLDOWN_FLOOR_TICKS)
+}
+
+/// The same curve for a spell whose wait never drops below `floor`.
+pub(crate) const fn ticks_above(price: u16, levels: u8, floor: u16) -> u16 {
     let cut = COOLDOWN_LEVEL_TICKS as u32 * levels as u32;
     let left = base_ticks(price).saturating_sub(cut);
-    if left < COOLDOWN_FLOOR_TICKS as u32 {
-        COOLDOWN_FLOOR_TICKS
+    if left < floor as u32 {
+        floor
     } else {
         left as u16 // ≤ COOLDOWN_CAP_TICKS
     }
@@ -67,7 +80,13 @@ pub const fn cooldown_ticks_for(price: u16, levels: u8) -> u16 {
 /// How many Cooldown levels still shorten the wait of a spell priced `price` without them: the
 /// level that reaches the floor counts, and every later one is Idle and costs nothing.
 pub const fn useful_cooldown_levels(price: u16) -> u8 {
-    let above = base_ticks(price) - COOLDOWN_FLOOR_TICKS as u32;
+    useful_above(price, COOLDOWN_FLOOR_TICKS)
+}
+
+/// [`useful_cooldown_levels`] with a higher floor. It is never more than
+/// without one, so a floor can only refund points.
+pub(crate) const fn useful_above(price: u16, floor: u16) -> u8 {
+    let above = base_ticks(price).saturating_sub(floor as u32);
     above.div_ceil(COOLDOWN_LEVEL_TICKS as u32) as u8 // ≤ 12
 }
 
@@ -84,8 +103,14 @@ pub const fn cooldown_turns(ticks: u16) -> u8 {
 /// The wait of a compiled spell, in ticks: its full active price without Cooldown levels, and
 /// its active Cooldown levels. A blank shortcut prices at zero and waits the floor.
 pub fn spell_cooldown_ticks(t: &Tables, rail: &[ModuleRef]) -> u16 {
-    let (price, levels) = cooldown_inputs(t, rail);
-    cooldown_ticks_for(price, levels)
+    let (price, levels, floor) = cooldown_inputs(t, rail);
+    ticks_above(price, levels, floor)
+}
+
+/// The wait the same spell would have without its Cooldown levels.
+pub fn spell_base_cooldown_ticks(t: &Tables, rail: &[ModuleRef]) -> u16 {
+    let (price, _, floor) = cooldown_inputs(t, rail);
+    ticks_above(price, 0, floor)
 }
 
 #[cfg(test)]

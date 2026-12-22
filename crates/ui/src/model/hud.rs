@@ -323,8 +323,7 @@ impl UiModel {
         if let Some(clock) = live {
             if reduced {
                 let delay = live_seconds(numbers.ticks);
-                let price = sim::spell_weight(tables, &spell.0);
-                let before = live_seconds(sim::cooldown_ticks_for(price, 0));
+                let before = live_seconds(sim::spell_base_cooldown_ticks(tables, &spell.0));
                 summary.push_str(&format!(" · Cooldown {before} to {delay}"));
             }
             chips.push(if cd > 0 {

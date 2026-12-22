@@ -641,6 +641,7 @@ impl RoomSim {
             turn_seat: world.turn().active_seat.map(|s| usize::from(s.0)),
             turn_cast: false,
             artificer_hp: hp,
+            live: live::is_live_trial(&world),
             full_tide: world.full_lava_tide(),
             tide_fatal: 0,
         };
@@ -948,6 +949,9 @@ struct Scorecard {
     /// Last known HP per `ArtificerId` (used to attribute remaining HP on `RingOut`).
     artificer_hp: Vec<u16>,
     full_tide: bool,
+    /// A Live Trial has no turns, so damage without an owner in the
+    /// simulation belongs to the arena and not to its victim.
+    live: bool,
     // One bit per Artificer. In a turn match the KO can arrive many
     // ticks after the lethal pulse, in a different call to record_tick.
     tide_fatal: u16,
@@ -1043,6 +1047,11 @@ fn apply_match_events(
                     }
                     continue;
                 }
+                if m.live && cause == sim::DamageCause::Tide && by.is_none() {
+                    // The rising lava reaches everyone. An earlier hit or a
+                    // cast on the same tick does not make it that player's.
+                    continue;
+                }
                 let victim = seat_of(artificer);
                 let explicit_by = by.map(|s| usize::from(s.0)).filter(|&b| b < m.stats.len());
                 let active = m
@@ -1092,7 +1101,9 @@ fn apply_match_events(
                         if let Some(v) = victim {
                             m.stats[v].last_by = Some(b);
                         }
-                    } else if let Some(v) = victim {
+                    } else if let Some(v) = victim
+                        && !m.live
+                    {
                         m.stats[v].self_dmg += dmg;
                     }
                 }
@@ -7285,6 +7296,7 @@ mod tests {
             turn_seat: Some(0),
             turn_cast: false,
             artificer_hp: vec![hp; names.len()],
+            live: false,
             full_tide: false,
             tide_fatal: 0,
         }
@@ -7343,6 +7355,59 @@ mod tests {
         assert_eq!(score.stats[1].last_by, None);
         assert_eq!(score.stats[1].self_dmg, 0);
         assert_eq!(score.stats[0], RowStats::default());
+    }
+
+    /// A Live Trial where nobody cast used to end with 360 "self-damage" and
+    /// "Own Worst Enemy", because the lava rises before the full tide.
+    #[test]
+    fn rising_lava_in_a_live_trial_is_nobodys_damage() {
+        let owners = [Some(0), Some(1)];
+        let at = sim::Px { x: 100, y: 100 };
+        let burn = |cause, by| SimEvent::Damage {
+            artificer: ArtificerId(1),
+            amount: 40,
+            kind: sim::DamageKind::Burn,
+            at,
+            cause,
+            by,
+        };
+        let arena = [
+            burn(sim::DamageCause::Tide, None),
+            burn(
+                sim::DamageCause::Contact {
+                    mat: sim::MatId(18),
+                },
+                None,
+            ),
+            burn(sim::DamageCause::Status { stain: 2 }, None),
+        ];
+        let mut m = test_match(&["Player", "Easy Bot"], 120);
+        m.live = true;
+        m.turn_seat = None;
+        apply_match_events(&mut m, &arena, &owners, None, 100);
+        assert_eq!(m.artificer_hp, [120, 0]);
+        assert_eq!(m.stats, [RowStats::default(); 2]);
+        assert!(highlight(&rows_of(&m, 200), &[]).starts_with("Cold Feet"));
+
+        // The tide stays unowned after a hit. Damage the simulation does
+        // give an owner still counts, including your own.
+        let mut m = test_match(&["Player", "Easy Bot"], 120);
+        m.live = true;
+        m.turn_seat = None;
+        let owned = [
+            burn(sim::DamageCause::Hit, Some(SeatId(0))),
+            burn(sim::DamageCause::Tide, None),
+            burn(sim::DamageCause::Blast, Some(SeatId(1))),
+        ];
+        apply_match_events(&mut m, &owned, &owners, None, 100);
+        assert_eq!((m.stats[0].dealt, m.stats[0].env), (40, 0));
+        assert_eq!(m.stats[1].self_dmg, 40);
+
+        // In a duel, walking into lava on your own turn is still your doing.
+        let mut m = test_match(&["Player", "Easy Bot"], 120);
+        m.turn_seat = Some(1);
+        apply_match_events(&mut m, &arena[1..2], &owners, Some(1), 100);
+        assert_eq!(m.stats[1].self_dmg, 40);
     }
 
     #[test]

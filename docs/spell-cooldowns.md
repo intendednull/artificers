@@ -24,6 +24,8 @@ In SIM 31, the spell price you see in [Spellcraft](emitter-spellcraft.md) sets t
 
 **A small reduction can still matter in Live Trial.** At 19 points before Cooldown, six levels leave 1.5 seconds. A seventh level cuts that to 1.2 seconds. Both results round to zero turns. The eighth level is free and idle.
 
+**Lava waits longer.** Since SIM 36 any spell that places lava waits at least 30 seconds or six turns. This covers Liquid, Brush, Element, Transmute and Create Terrain set to Lava, and Volcano. Lava burns 30 health a second for as long as you stand in it, so a three-point jet can hit as hard as a 20-point spell, and now it waits like one. Small lava spells are no exception. With the best aim at 100 px, every way of placing it deals 120 to 182 damage to a standing player within five seconds, and Ball with Element (Lava), at 4 points, deals 163. `cargo run --release -p harness --example lava_damage` repeats the measurement. Points do not change. Cooldown levels cannot go below 30 seconds here, so the ones that no longer help are Idle and free. A saved book or shared link can therefore only get cheaper. Lava spells still start the match ready, and spells that already waited longer, such as Caldera, are unchanged.
+
 The game still recovers briefly after a primary cast in Live Trial. Swift has its own timer. Turn-Based keeps its safeguard when all seven shortcuts are cooling down at the end of a turn, making the one with the shortest wait available. These rules do not change the price or damage of the spell.
 
 ## Starter spellbooks
@@ -52,7 +54,7 @@ These are the current results for [the five starter books](../content/workshop.j
 | Vial | Solvent | 7 | 7 | 0 | 7.5s | 2 |
 | Vial | Geyser | 12 | 12 | 0 | 20s | 4 |
 | Vial | Cavern Mist | 17 | 17 | 0 | 30.5s | 6 |
-| Vial | Fuse Garden | 18 | 18 | 0 | 31s | 6 |
+| Vial | Fuse Garden | 20 | 20 | 0 | 32s | 6 |
 | Geoclast | Stone Brush | 3 | 3 | 0 | 1.2s | 0 |
 | Geoclast | Ice Rampart | 9 | 9 | 0 | 12.5s | 3 |
 | Geoclast | Drill Bit | 5 | 5 | 0 | 2.5s | 1 |

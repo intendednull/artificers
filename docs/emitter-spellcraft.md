@@ -75,7 +75,7 @@ A link carries a recipe without an aim. If it matches a lesson, the preview star
 
 * **Fault Seeds** uses Line → Pulse → Ball → When Near → Line + Shatter. A line of planted traps turns the floor into rubble when someone approaches.
 * **Thunderhead** uses a Weightless Ball → Pulse → Lobbed Ball + Electricity. The rising carrier releases arcing projectiles below it.
-* **Fuse Garden** uses Line + Transmute (Gunpowder) → Fuse (Short) → Gas + Element (Fire). Aim through rock to lay a powder fuse and ignite it. Open air provides no material to convert.
+* **Fuse Garden** uses Line + Transmute (Gunpowder) + Trail → Fuse (Short) → Gas + Element (Fire). Aim through rock to lay a powder fuse. Trail lights it, and a burst of flame follows at the far end. Open air provides no material to convert.
 
 ### Choosing the release
 
@@ -85,6 +85,9 @@ A trigger joins two emissions. An incompatible trigger and its whole downstream 
 * **Fuse** counts simulation seconds from launch in both modes. For 10.5 seconds, attach two Duration levels to the carrier before choosing Short. Ten levels give 50.5 seconds with Short or 51.5 seconds with Long. The countdown stays visible across turns. Waiting charges consume body capacity and allow Chaos to finish.
 * **When Near** starts at 22 px. Range increases the radius by 20% of its base per level. A resting Ball arms on the next turn or after one second in real time. A charge on a player ignores that host. Other sensors give their owner one second of grace. Each sensor launches just once. A tripwire follows the entire stroke, and a pool follows the liquid that was actually poured. Both last two turns by default and gain one per Duration level.
 * **On Expire** follows the cloud while it drifts or the field until its scheduled end. Evicting a field or removing its owner cancels the pending release. The game tracks at most 16 pending footprint triggers and 4,096 moving liquid pixels, sampling each spill under pressure.
+* **On Impact** carries on along the Ball’s path when it hits a player, so the next emission goes into them. On terrain it still leaves the surface. On Bounce does the same if the Ball reaches a player before its first rebound.
+* **Volcano** always stands on ground. Released in the air, its cone drops to the first ground straight below, and the guide draws the fall, also when a later stage releases it. Its lava reaches about 100 px along level ground, so the guide warns within that distance. If that column is open all the way out of the arena, it erupts where it was released. A Gravity Well on the same emission moves with it.
+* **At Peak** waits at least 0.13 seconds (8 ticks) after launch. An almost level throw peaks at once, so this keeps it clear of the caster. Steeper throws still open at the top of the arc. A level or falling throw opens after 1.2 seconds or on contact.
 * **Split** uses the same plus and minus controls as the enhancements. A Fan widens in front of the caster. A Ring starts along the aim and distributes its rays evenly around a circle. The first four levels on an emission count. The last paid shape sets the pattern. A Split after a terminal On Bounce spends rebounds independently of a Split at launch. For a trail of extra projectiles use Pulse followed by Ball.
 
 ## Same modifier, different delivery
@@ -179,7 +182,7 @@ The Workshop names a spell from its active ingredients. **Acid Ball › Gas** si
 
 An amber dot on a tab means an ingredient is Idle and free. A red dot marks an invalid draft. Inspect the tab for the reason. The tab, dock and cast preview use the same price, turn wait, live seconds, peak hit and blast damage per ray, and main reach or radius. Peaks can come from different stages. A follow-up still has to trigger. A wave radius includes the shockwave beyond the crater.
 
-Selecting an unavailable shortcut disarms the previous spell. Q arms Swift for an aimed free action. A close hazard or a lob about to clip a low ceiling marks the predicted contact with **may hit you**. This warning never blocks a cast. It uses the opening rays and current terrain. Later releases, spills and chain reactions can still catch you.
+Selecting an unavailable shortcut disarms the previous spell. Q arms Swift for an aimed free action. A close hazard or a lob about to clip a low ceiling marks the predicted contact with **may hit you**. This warning never blocks a cast. It follows every opening ray to its end, beyond the arc you see, and then the payloads released by each trigger, on current terrain. Lava that lands beside you or falls back on you counts too. New terrain, Pulse releases, distant spills and chain reactions can still catch you.
 
 ## Acceptance checks
 

@@ -472,12 +472,29 @@ fn tactical_uses_cleanse_splash_when_corroding() {
         matches!(plan.steps.first(), Some(Step::Swift { .. })),
         "Vial Tactical should trigger cleanse_splash first when Corroding: {plan:?}"
     );
-    execute_plan(&mut sim, &info, SeatId(0), &plan);
-    let end_me = sim.artificers()[0];
-    assert!(
-        end_me.stains[sim::tables::StatusKind::Corroding as usize] < 25,
-        "cleanse_splash should clear Corroding stain: {:?}",
-        end_me.stains
+    let events = execute_plan(&mut sim, &info, SeatId(0), &plan);
+    // Judge the wash up to the bot's next spell: acid it spills later can flow back over it.
+    let corroding: Vec<u8> = events
+        .iter()
+        .skip_while(|e| !matches!(e, SimEvent::SwiftCast { .. }))
+        .take_while(|e| !matches!(e, SimEvent::Cast { .. }))
+        .filter_map(|e| match e {
+            SimEvent::StainChanged {
+                artificer,
+                stain,
+                gauge,
+            } if *artificer == me.id
+                && *stain as usize == sim::tables::StatusKind::Corroding as usize =>
+            {
+                Some(*gauge)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        corroding,
+        [0],
+        "cleanse_splash should clear Corroding at once and keep it off until the next spell"
     );
 }
 

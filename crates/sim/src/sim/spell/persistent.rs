@@ -468,13 +468,13 @@ impl Sim {
         if !n.has_field() || !self.on_grid(x, y) {
             return;
         }
-        self.anchor_phenomenon(n, x, y, by);
+        let at = self.anchor_phenomenon(n, x, y, by);
         if n.awaits_footprint() {
             // A Line's ephemeral body has no reserved ID. Allocate one for
             // the field itself, distinct from the visual flash and its carrier.
             let id = self.flash_id();
             self.ensure_gas().attach_field(id);
-            self.arm_watch(b, id, Px { x, y }, Footprint::Field);
+            self.arm_watch(b, id, at, Footprint::Field);
         }
     }
 

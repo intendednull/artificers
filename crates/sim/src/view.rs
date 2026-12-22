@@ -260,7 +260,8 @@ pub struct ShotPreview {
     pub impact: Option<PreviewImpact>,
     /// Other deliveries and the companion ray of even-copy fans with preview_shot,
     /// or all remaining rays of the opening volley with preview_volley.
-    /// Triggered groups depend on future impacts and do not appear here.
+    /// Triggered groups depend on future impacts and do not appear here,
+    /// except that the guide adds the fall of each Volcano to the ground.
     #[serde(default)]
     pub extra_paths: Vec<Vec<Px>>,
 }

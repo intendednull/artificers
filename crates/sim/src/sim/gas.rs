@@ -3135,6 +3135,36 @@ mod tests {
     }
 
     #[test]
+    fn a_vent_drops_to_the_first_ground_and_stays_put_over_a_bottomless_gap() {
+        let mut sim = test_sim();
+        let mut n = plume_node(&sim);
+        n.volcano = true;
+        n.duration = 200;
+        let floor = (100..288).find(|&y| sim.blocks(330, y)).unwrap();
+        assert_eq!(
+            sim.anchor_phenomenon(&n, 330, 100, 0),
+            crate::Px {
+                x: 330,
+                y: floor - 1
+            }
+        );
+        // Open the column all the way out of the arena.
+        for y in 0..288 {
+            sim.state.cells[y * 512 + 400] = Cell::default();
+        }
+        let gap = crate::Px { x: 400, y: 100 };
+        assert_eq!(sim.anchor_phenomenon(&n, gap.x, gap.y, 0), gap);
+        // A field without a vent never moves.
+        n.volcano = false;
+        n.vortex_radius = 40;
+        assert_eq!(
+            sim.anchor_phenomenon(&n, 330, 100, 0),
+            crate::Px { x: 330, y: 100 }
+        );
+        assert_eq!(sim.active_phenomena().count(), 3);
+    }
+
+    #[test]
     fn sparks_cannot_ignite_a_neutral_pool_or_end_its_paid_duration() {
         let mut s = test_sim();
         let mut n = plume_node(&s);

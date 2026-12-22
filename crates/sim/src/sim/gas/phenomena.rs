@@ -328,13 +328,27 @@ impl Sim {
         }
     }
 
-    pub(in crate::sim) fn anchor_phenomenon(&mut self, n: &Node, x: i32, y: i32, by: u8) {
+    /// Where a Volcano released at `at` stands: on the first ground below.
+    /// With none before the arena's open floor it stays where it was
+    /// released. The scan covers one column of the grid at most.
+    pub(in crate::sim) fn vent_floor(&self, at: Px) -> Px {
+        (at.y..i32::from(self.state.h) - 1)
+            .find(|&y| self.blocks(at.x, y + 1))
+            .map_or(at, |y| Px { x: at.x, y })
+    }
+
+    /// Returns where the field settled.
+    pub(in crate::sim) fn anchor_phenomenon(&mut self, n: &Node, x: i32, y: i32, by: u8) -> Px {
+        let mut at = Px { x, y };
         if (!n.volcano && n.vortex_radius == 0) || self.cell_mat(x, y).is_none() {
-            return;
+            return at;
+        }
+        if n.volcano {
+            at = self.vent_floor(at);
         }
         let total = self.field_duration(n.duration);
         let anchor = Anchor {
-            at: Px { x, y },
+            at,
             watch: None,
             radius: n.vortex_radius,
             strength: n.vortex_strength,
@@ -353,8 +367,9 @@ impl Sim {
             self.cancel_watch(id);
         }
         if n.volcano {
-            self.raise_cone(x, y);
+            self.raise_cone(at.x, at.y);
         }
+        at
     }
 
     /// Remaining sustain time at the longest-lived cloud source. Like field
