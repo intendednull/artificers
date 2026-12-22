@@ -36,7 +36,9 @@ export const recorderSource = `(() => {
       if (!want) return;
       const at = f.drawn ?? f.room;
       const score = want === 'gap' ? (f.launch ? Math.abs(f.launch[1] - at[1]) : 0) : 1;
-      if (score > (own.best?.score ?? 0)) {
+      // The refresh's last callback wins a tie: before the game has drawn, the canvas is empty.
+      const best = own.best;
+      if (score > (best?.score ?? 0) || (best?.frame.raf === t && score === best.score)) {
         const c = own.best?.c ?? document.createElement('canvas');
         c.width = src.width; c.height = src.height;
         c.getContext('2d').drawImage(src, 0, 0);
@@ -101,8 +103,13 @@ async function steps({host, guest, send, shotDir, consoleErrors, checkDeadline, 
   const now = () => p.eval('performance.now()');
   const picture = async (name) => {
     const got = await p.eval(`(() => { const b = window.__own.best; window.__own.want = window.__own.best = null;
-      return b && {score: b.score, frame: b.frame, url: b.c.toDataURL('image/png')}; })()`);
+      if (!b) return null;
+      const d = b.c.getContext('2d').getImageData(0, 0, b.c.width, b.c.height).data;
+      let seen = 0;
+      for (let i = 3; i < d.length; i += 4) if (d[i]) seen++;
+      return {score: b.score, frame: b.frame, seen: seen / (d.length / 4), url: b.c.toDataURL('image/png')}; })()`);
     assert(got, `no picture for ${name}`);
+    assert(got.seen > 0.5, `the ${name} picture is empty`);
     if (shotDir) {
       await mkdir(shotDir, {recursive: true});
       await writeFile(join(shotDir, `own-body-${name}.png`), Buffer.from(got.url.split(',')[1], 'base64'));
