@@ -87,6 +87,8 @@ pub struct ArtificerView {
     pub grounded: bool,
     /// Hover thrust applied this tick.
     pub hovering: bool,
+    /// In the air from a jump, before any thrust.
+    pub jumping: bool,
     /// False after a knockout or ring-out. A artificer at 0 HP stays `alive` until `TurnResolve`.
     pub alive: bool,
     /// The material under the artificer's feet, when grounded.

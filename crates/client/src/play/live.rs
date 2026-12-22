@@ -474,6 +474,7 @@ impl Net {
             w.facing = walk.facing;
             w.grounded = walk.grounded;
             w.hovering = walk.hovering;
+            w.jumping = walk.jumping;
             w.hover = walk.hover;
         }
     }

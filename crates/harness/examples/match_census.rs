@@ -22,6 +22,11 @@ struct Census {
     deep: u32,
     deep_unnoticed: u32,
     fall_damage: u32,
+    /// All damage and what falls did of it; knockouts whose last damage was a fall; ring-outs.
+    damage: u32,
+    fell_for: u32,
+    fall_knockouts: u32,
+    ring_outs: u32,
     casts: u32,
     knockouts: u32,
     /// Knockouts whose last damage was one's own, and all damage to oneself.
@@ -39,6 +44,7 @@ struct Body {
     top: i32,
     from: i32,
     last_by: Option<SeatId>,
+    last_fell: bool,
 }
 
 impl Census {
@@ -57,7 +63,11 @@ impl Census {
                         .get(&artificer.0)
                         .and_then(|b| b.was)
                         .and_then(|w| w.seat);
-                    self.fall_damage += u32::from(cause == DamageCause::Fall);
+                    let fell = cause == DamageCause::Fall;
+                    self.fall_damage += u32::from(fell);
+                    self.damage += u32::from(amount);
+                    self.fell_for += u32::from(amount) * u32::from(fell);
+                    bodies.entry(artificer.0).or_default().last_fell = fell;
                     if own.is_some() && by == own {
                         self.self_damage += u32::from(amount);
                         self.self_hits += u32::from(cause == DamageCause::Hit);
@@ -71,8 +81,10 @@ impl Census {
                     let b = bodies.entry(artificer.0).or_default();
                     let own = b.was.and_then(|w| w.seat);
                     self.self_knockouts += u32::from(own.is_some() && b.last_by == own);
+                    self.fall_knockouts += u32::from(b.last_fell);
                     *b = Body::default();
                 }
+                SimEvent::RingOut { .. } => self.ring_outs += 1,
                 _ => {}
             }
         }
@@ -116,6 +128,10 @@ impl Census {
         self.deep += o.deep;
         self.deep_unnoticed += o.deep_unnoticed;
         self.fall_damage += o.fall_damage;
+        self.damage += o.damage;
+        self.fell_for += o.fell_for;
+        self.fall_knockouts += o.fall_knockouts;
+        self.ring_outs += o.ring_outs;
         self.casts += o.casts;
         self.knockouts += o.knockouts;
         self.self_knockouts += o.self_knockouts;
@@ -129,7 +145,7 @@ impl Census {
         let n = self.rises.len();
         let pct = |p: usize| self.rises.get(n * p / 100).or(self.rises.last());
         println!(
-            "{name}: {} matches, {:.0} min, {} casts\n  landings {} (unnoticed {}), over 70 px {} (unnoticed {}), hurt by {} falls\n  knockouts {} (by oneself {}), damage to oneself {}, own direct hits {}\n  rises without thrust: {n}, p50 {:?}, p99 {:?}, highest {:?}",
+            "{name}: {} matches, {:.0} min, {} casts\n  landings {} (unnoticed {}), over 70 px {} (unnoticed {}), hurt by {} falls\n  knockouts {} (by oneself {}), damage to oneself {}, own direct hits {}\n  damage {}, by falls {} ({:.1} %); knockouts by falls {} ({:.1} %), ring-outs {}\n  rises without thrust: {n}, p50 {:?}, p99 {:?}, highest {:?}",
             self.matches,
             self.minutes,
             self.casts,
@@ -142,6 +158,12 @@ impl Census {
             self.self_knockouts,
             self.self_damage,
             self.self_hits,
+            self.damage,
+            self.fell_for,
+            f64::from(self.fell_for) * 100. / f64::from(self.damage.max(1)),
+            self.fall_knockouts,
+            f64::from(self.fall_knockouts) * 100. / f64::from(self.knockouts.max(1)),
+            self.ring_outs,
             pct(50),
             pct(99),
             self.rises.last(),
@@ -150,15 +172,21 @@ impl Census {
 }
 
 fn play(map: &str, seed: u64, live: bool) -> Census {
-    const BOOKS: [&str; 4] = ["Ignis", "Volta", "Vial", "Geoclast"];
-    let bot = |i: usize| SeatKind::Bot(if i % 2 == 0 { Tactical } else { Easy });
+    let bot = |i: usize| SeatKind::Bot(if i.is_multiple_of(2) { Tactical } else { Easy });
     let mut spec = MatchSpec::duel(map, seed, bot(0), bot(1));
     if live {
         spec.seats = (0..4).map(bot).collect();
         spec.max_ticks = 90 * 60;
     }
+    // The books of the workshop, which is what matches are played with.
+    let (tables, books) = harness::play::content().unwrap();
+    let books: Vec<_> = (books.iter())
+        .filter(|b| sim::workshop_book(&tables, b))
+        .map(|b| b.name.clone())
+        .collect();
+    assert!(books.len() > 1, "workshop books");
     spec.books = (0..spec.seats.len())
-        .map(|i| Some(BOOKS[(i + seed as usize) % 4].into()))
+        .map(|i| Some(books[(i + seed as usize) % books.len()].clone()))
         .collect();
     let mut census = Census {
         matches: 1,

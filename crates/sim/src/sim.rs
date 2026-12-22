@@ -871,6 +871,7 @@ impl Sim {
                     stains: w.stains,
                     grounded: w.grounded,
                     hovering: w.hovering,
+                    jumping: w.jump.airborne,
                     alive: w.alive,
                     standing_on: if w.grounded {
                         self.support_mat(px, py)

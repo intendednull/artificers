@@ -30,8 +30,8 @@ fn around(sim: &Sim, at: sim::Px) -> Vec<u8> {
     mats
 }
 
-/// The pose `w` really has, to compare with a prediction. Nobody else sees whether it jumped.
-fn pose(w: &ArtificerView, jumping: bool) -> PredictedWalk {
+/// The pose `w` really has, to compare with a prediction.
+fn pose(w: &ArtificerView) -> PredictedWalk {
     PredictedWalk {
         pos: w.pos,
         vx: w.vx,
@@ -39,7 +39,7 @@ fn pose(w: &ArtificerView, jumping: bool) -> PredictedWalk {
         facing: w.facing,
         grounded: w.grounded,
         hovering: w.hovering,
-        jumping,
+        jumping: w.jumping,
         hover: w.hover,
     }
 }
@@ -103,11 +103,7 @@ fn it_lands_where_the_real_tick_lands_on_every_built_in_map() {
                 } else if let Some(next) = next {
                     // The real step reads the cells this prediction read, so one tick ahead is
                     // exact whatever the terrain does next. This covers the skipped windows too.
-                    assert_eq!(
-                        next,
-                        pose(&now, next.jumping),
-                        "{map}, one tick from {was:?}"
-                    );
+                    assert_eq!(next, pose(&now), "{map}, one tick from {was:?}");
                     single_ticks += 1;
                 }
                 if around(&sim, from.pos) != ground {
@@ -118,15 +114,11 @@ fn it_lands_where_the_real_tick_lands_on_every_built_in_map() {
             if let Some(why) = skip {
                 let count = skipped.entry((map, why)).or_insert((0u32, 0u32));
                 count.0 += 1;
-                count.1 += u32::from(predicted.is_some_and(|p| p == pose(&now, p.jumping)));
+                count.1 += u32::from(predicted.is_some_and(|p| p == pose(&now)));
                 continue;
             }
             let p = predicted.expect("not skipped");
-            assert_eq!(
-                p,
-                pose(&now, p.jumping),
-                "{map}, window {window}, from {from:?}"
-            );
+            assert_eq!(p, pose(&now), "{map}, window {window}, from {from:?}");
             seen += 1;
             all.hovering += u32::from(hovered);
             all.landings += u32::from(!from.grounded && now.grounded);
