@@ -205,6 +205,8 @@ fn the_guide_is_the_real_flight_while_moving() {
         "ball lob",
         "ball split split",
         "ball bounce",
+        // Wide: its edge touches the ground well before its centre would.
+        "ball lob explosive size_up size_up",
     ] {
         for (warm, buttons) in [(0, 0), (20, RIGHT), (12, RIGHT | HOVER), (50, LEFT | HOVER)] {
             for aim in [EAST, 5_000, UP, 28_000, WEST, 60_000] {
@@ -213,14 +215,23 @@ fn the_guide_is_the_real_flight_while_moving() {
                     step(&mut s, buttons, aim, None);
                 }
                 let mut shot = ShotPreview::default();
-                s.preview_guide(ME, 0, aim, 70, 30, &mut shot).unwrap();
+                s.preview_guide(ME, 0, aim, 70, 600, &mut shot).unwrap();
                 let before = s.bodies();
                 step(&mut s, buttons, aim, Some(70));
                 let near = |a: Px, b: Px| (a.x - b.x).abs() <= 1 && (a.y - b.y).abs() <= 1;
                 let mut balls: Vec<_> = s.bodies();
                 balls.retain(|b| before.iter().all(|a| a.id != b.id));
                 assert!(!balls.is_empty(), "{recipe} at {aim}");
-                for tick in 0..12 {
+                // The guide freezes the world: a Ball coming back down on the caster ends there,
+                // though they have really walked on by then.
+                let until = match shot.impact {
+                    Some(i) if matches!(i.hit, sim::PreviewHit::Artificer(_)) => i.tick - 1,
+                    _ => 300,
+                };
+                for tick in 0..until {
+                    if s.bodies().is_empty() {
+                        break;
+                    }
                     for b in s.bodies() {
                         let on = std::iter::once(&shot.path)
                             .chain(&shot.extra_paths)

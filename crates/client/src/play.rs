@@ -10917,7 +10917,9 @@ pub(crate) mod tests {
                         let dot = shot.path.first().filter(|_| shot.path.len() > 2)?;
                         Some((dot.x - body.x, dot.y - body.y))
                     };
-                    if let (Some(a), Some(b)) = (first(Some(launch), pose), first(None, w.pos)) {
+                    if let (Some(a), Some(b)) =
+                        (first(Some(launch), pose), first(Some(moving(w.pos)), w.pos))
+                    {
                         dots += 1;
                         same += u32::from(a == b);
                         step = step.max(a.0.abs()).max(a.1.abs());
