@@ -56,7 +56,7 @@ const INK: &str = "#090A0F";
 const ASH: &str = "#4A4D5C";
 const CHARCOAL: &str = "#252836";
 const BONE: &str = "#E6DEC8";
-const AMBER: &str = "#F2D086";
+pub(crate) const AMBER: &str = "#F2D086";
 const GOLD_HOT: &str = "#FFE45E";
 const CRIMSON_HOT: &str = "#FF4B3A";
 const MOTE: &str = "#8F95A8";
@@ -1125,7 +1125,7 @@ fn focus_tip(w: &ArtificerView, dir: Vec2) -> Vec2 {
 }
 
 /// Spawns an outlined text: four ink copies offset by `outline` px, then the face.
-fn spawn_text(
+pub(crate) fn spawn_text(
     commands: &mut Commands,
     text: &str,
     font: &Handle<Font>,

@@ -49,12 +49,57 @@ pub struct RespawnPickPlugin;
 
 impl Plugin for RespawnPickPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, pick.after(GameSet::Input).before(GameSet::Tick));
+        app.add_systems(
+            Update,
+            (
+                pick.after(GameSet::Input).before(GameSet::Tick),
+                say_refused.after(GameSet::Tick),
+            ),
+        );
     }
 }
 
 #[derive(Component)]
 struct Ghost;
+
+/// Shown where the player clicked when the room refuses the spot. The prompt stays open.
+const REFUSED: &str = "Not safe there";
+
+/// Screen position (centred, y up) of the message for a pick at `cell`: over the ghost's head,
+/// and inside the view clear of the HUD's top row.
+fn refused_at(cell: (u16, u16), size: (u16, u16), rig: &CameraRig) -> Vec2 {
+    let at = (cell_to_world(ghost_centre(cell), size) - rig.center) * rig.ppc;
+    let limit = (rig.view * 0.5 - Vec2::new(70., 66.)).max(Vec2::ZERO);
+    let over = f32::from(sim::ARTIFICER_H) / 2. * rig.ppc + 14.;
+    (at + Vec2::Y * over).clamp(-limit, limit).round()
+}
+
+fn say_refused(
+    mut commands: Commands,
+    mut label: Local<Option<Entity>>,
+    rig: Res<CameraRig>,
+    actors: Res<Actors>,
+    fonts: Res<crate::fonts::Fonts>,
+    // Reads `crate::play`'s thread-local match.
+    _main: bevy::ecs::system::NonSendMarker,
+) {
+    let refused = crate::play::with_net(|n| n.refused_pick()).flatten();
+    let Some(cell) = refused else {
+        if let Some(label) = *label {
+            commands.entity(label).insert(Visibility::Hidden);
+        }
+        return;
+    };
+    let label = *label.get_or_insert_with(|| {
+        let amber = Color::Srgba(Srgba::hex(crate::juice::AMBER).unwrap_or(Srgba::WHITE));
+        crate::juice::spawn_text(&mut commands, REFUSED, &fonts.body, 16., amber, 1.5).0
+    });
+    let at = refused_at(cell, actors.size, &rig);
+    commands.entity(label).insert((
+        Transform::from_translation(at.extend(Z_GHOST + 1.)),
+        Visibility::Inherited,
+    ));
+}
 
 /// The ghost's centre for feet at `(x, y)`, in cell coordinates (the hitbox is placed with its
 /// bottom row on the feet, as `place_live_respawn` does).
@@ -156,5 +201,46 @@ mod tests {
         let top = 200.0 - (f32::from(sim::ARTIFICER_H) - 1.0);
         assert_eq!(c.x, 100.0);
         assert!((c.y - (top + 200.0) / 2.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn a_refused_pick_is_explained_beside_it_until_it_is_answered() {
+        let mut core = crate::ui_view::core::Core::with_mode(crate::play::Mode::Real);
+        crate::play::tests::quick_duel(&mut core, 0);
+        for view in [Vec2::new(800., 360.), Vec2::new(1280., 720.)] {
+            let mut app = App::new();
+            app.init_resource::<Assets<Font>>();
+            let fonts =
+                crate::fonts::Fonts::add(&mut app.world_mut().resource_mut::<Assets<Font>>());
+            let mut actors = Actors::default();
+            actors.size = (512, 288);
+            app.insert_resource(fonts)
+                .insert_resource(actors)
+                .insert_resource(CameraRig::for_test(Vec2::ZERO, 1.25, view))
+                .add_systems(Update, say_refused);
+            let said = |app: &mut App| {
+                app.update();
+                let world = app.world_mut();
+                let mut texts = world.query::<(&Text2d, &ChildOf)>();
+                let root = texts
+                    .iter(world)
+                    .find(|(text, _)| text.0 == "Not safe there")
+                    .map(|(_, parent)| parent.parent())?;
+                let shown = *world.get::<Visibility>(root)? != Visibility::Hidden;
+                shown.then(|| world.get::<Transform>(root).unwrap().translation.truncate())
+            };
+            assert_eq!(said(&mut app), None);
+            for cell in [(256, 144), (2, 2), (510, 286)] {
+                crate::play::with_net(|n| n.refuse_pick_at(cell));
+                let at = said(&mut app).expect("the message");
+                assert!(at.x.abs() <= view.x / 2. - 60. && at.y.abs() <= view.y / 2. - 60.);
+            }
+            // Over the head of the ghost at the middle of the map.
+            crate::play::with_net(|n| n.refuse_pick_at((256, 144)));
+            let at = said(&mut app).unwrap();
+            assert!(at.x.abs() < 4. && (10. ..60.).contains(&at.y), "{at}");
+            crate::play::with_net(|n| n.forget_pick_answers());
+            assert_eq!(said(&mut app), None);
+        }
     }
 }

@@ -877,6 +877,8 @@ pub struct Net {
     live_sync: live::LiveSync,
     /// Live Trial: the local player's action echo delay (`live.rs`).
     input_echo: live::InputEcho,
+    /// What the room said to the local player's respawn picks.
+    pick_answers: live::PickAnswers,
     /// Live Trial: the local player's controls the log has not shown yet (`predict.rs`).
     own_input: predict::OwnInput,
     /// Live Trial: where the local player's Artificer is drawn (`predict.rs`).
@@ -1333,6 +1335,7 @@ impl Net {
             live_stepped_at: None,
             live_sync: live::LiveSync::default(),
             input_echo: live::InputEcho::default(),
+            pick_answers: Default::default(),
             own_input: predict::OwnInput::default(),
             own_body: predict::OwnBody::default(),
             init,
@@ -1787,6 +1790,8 @@ impl Net {
                 SessionEvent::Reconnected => {
                     self.reconnects += 1;
                     self.own_input.restart();
+                    // A pick may have been lost with the connection: no answer will come.
+                    self.pick_answers = live::PickAnswers::default();
                     if let Some(m) = self.m.as_mut() {
                         m.live_controls.fill(live::SentControls::default());
                     }
@@ -2574,6 +2579,7 @@ impl Net {
     }
 
     fn record(&mut self, turn_before: u32, ev: Vec<SimEvent>, catching_up: bool) {
+        self.read_pick_answer(&ev);
         let Some(ls) = self.session.lockstep() else {
             return;
         };
@@ -9744,6 +9750,104 @@ pub(crate) mod tests {
             assert_eq!(picks, 1, "{case}: one click, one logged pick");
             return tick.saturating_sub(from);
         }
+    }
+
+    /// A pick refused while the player can still choose says so where they clicked, and the next
+    /// pick lands. A pick that comes after the drop, or too late, gets no message.
+    #[test]
+    fn live_trial_only_a_refused_pick_with_time_left_says_not_safe() {
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Case {
+            Unsafe,
+            Twice,
+            Late,
+        }
+        let mut seen = Vec::new();
+        for case in [Case::Unsafe, Case::Twice, Case::Late] {
+            let NetemRoom {
+                link,
+                mut room,
+                mut peers,
+                base,
+                mut t,
+                ..
+            } = netem_room(2, 100, 0, 5, Recovery::Tcp, None, 23, Some(1));
+            let seat = peers[1].local_human_seat().unwrap();
+            let all = peers[1].sim().unwrap().artificers();
+            let me = all.iter().find(|w| w.seat == Some(seat)).unwrap().id;
+            let rival = all.iter().find(|w| w.id != me).unwrap().pos;
+            let unsafe_cell = (rival.x as u16, rival.y as u16);
+            let mut humans = [HumanFrame::default(), HumanFrame::default()];
+            humans[1].aim = 49_152;
+            let (mut next_frame, mut frame, end) = (t + 1, 0u32, t + 30_000);
+            let (mut picks, mut refusals, mut shown, mut placed) = (0, 0, 0u32, None);
+            // Knock the player out, pick by case, and watch for two seconds after the drop.
+            while t < end && placed.is_none_or(|at| t < at + 2_000) {
+                t += 1;
+                link.clock.set(t);
+                room.pump(base + t);
+                if t < next_frame {
+                    continue;
+                }
+                next_frame = t + 17;
+                frame += 1;
+                let life = peers[1].sim().unwrap().live_life(me).unwrap();
+                if picks == 0 && life.down == 0 && frame.is_multiple_of(6) {
+                    let cast = Act::Cast { slot: 6, power: 20 };
+                    peers[1].m.as_mut().unwrap().pending = Some(cast);
+                }
+                if let Some(id) = peers[1].local_pick() {
+                    let sim = peers[1].sim().unwrap();
+                    let mut spots = Vec::new();
+                    sim.respawn_spots(id, &mut spots);
+                    let safe = (spots[0].x, spots[0].y);
+                    let next = match (case, picks) {
+                        (Case::Unsafe, 0) => {
+                            assert_eq!(sim.respawn_snap(id, unsafe_cell.0, unsafe_cell.1), None);
+                            Some(unsafe_cell)
+                        }
+                        // The message is up and the prompt still open: pick again.
+                        (Case::Unsafe, 1) if shown == 20 => Some(safe),
+                        (Case::Twice, 0 | 1) => Some(safe),
+                        // The room has placed them before this arrives.
+                        (Case::Late, 0) if life.down <= 3 => Some(safe),
+                        _ => None,
+                    };
+                    if let Some((x, y)) = next {
+                        peers[1].queue_respawn(x, y);
+                        picks += 1;
+                    }
+                }
+                for (peer, human) in peers.iter_mut().zip(&mut humans) {
+                    peer.step(17, human);
+                }
+                let refused = |e: &SimEvent| {
+                    matches!(e, SimEvent::InputRejected { seat: s, reason: sim::RejectReason::BadRespawn }
+                        if *s == seat)
+                };
+                let events = peers[1].records.iter().flat_map(|(_, ev)| ev);
+                refusals += events.filter(|e| refused(e)).count();
+                peers.iter_mut().for_each(|p| p.records.clear());
+                if let Some(at) = peers[1].refused_pick() {
+                    assert_eq!(at, unsafe_cell, "{case:?}: where they clicked");
+                    assert!(peers[1].local_pick().is_some(), "{case:?}: still open");
+                    shown += 1;
+                }
+                let life = peers[1].sim().unwrap().live_life(me).unwrap();
+                if picks > 0 && life.down == 0 && placed.is_none() {
+                    placed = Some(t);
+                }
+            }
+            assert!(placed.is_some(), "{case:?}: the player stands again");
+            assert_eq!(refusals, 1, "{case:?}: the sim refused one pick");
+            seen.push((case, picks, shown > 0));
+        }
+        let expect = [
+            (Case::Unsafe, 2, true),
+            (Case::Twice, 2, false),
+            (Case::Late, 1, false),
+        ];
+        assert_eq!(seen, expect);
     }
 
     /// The first respawn pick after a rejoin is never lost, however soon it leaves.
