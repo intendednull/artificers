@@ -39,8 +39,10 @@ builds are published.
 1. **Better bots** (`feat/bot-self-care`). In [League round 2](../playtests/league/README.md) the first to act won 89 of 90
    duels and one was a draw, and in 84 the loser never cast. The operator decided on 2026-12-22 that **the rules stay as they
    are** and the bots should play better. This covers the league's guided scripts and the built-in bots, with no sim change.
-   A first 90 lava-heavy duels say the scripts rarely hurt themselves: 3% of the losers' lost health came from their own
-   spells, and 61 of 88 losers fell before their first turn. The built-in bots are still being measured. `proto/first-cast` stays an unmerged experiment. League round 3
+   Measured on 2026-12-22, as the share of the loser's lost health that came from their own spells: Easy Bot 63% with starter
+   books, Tactical Bot 31 to 36% in Live Trials and about 0 to 3% in duels, the round 2 scripts 6%. In 185 of 270 lava-heavy
+   duels the loser fell before their first turn, which better play can't change.
+   `proto/first-cast` stays an unmerged experiment. League round 3
    follows with the better scripts.
 2. **v0.36.3**, in release checks: "Not safe there" beside a refused respawn pick, the phone connection readout moved clear
    of the Live Trial clock, and no "may hit you" warning (the aim guide stays).
