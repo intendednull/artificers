@@ -221,7 +221,7 @@ EOF
 
 ### 2.2 Streamed Soundtrack (\`web/music/\`)
 
-- **Original Artificers score:** An Artificers co-developer composed the five Ogg Opus tracks listed below and authorized their use in the game and distribution with Artificers, including its public source repository.
+- **Original Artificers score:** An Artificers co-developer composed the original Ogg Opus tracks listed below and authorized their use in the game and distribution with Artificers, including its public source repository.
 - **Source model for the remaining tracks:** **${music_model}** (\`ace_music_v1_flash\`, Q8_0 GGUF) by [ACE Music](https://acemusic.ai) (TimeDomain, Inc.); curated ${music_decided} (${music_count} tracks mastered to AAC-LC \`.m4a\`, ~-18 LUFS).
 - **Model license:** **ACE Music v1 Flash Community License Agreement**, Copyright © 2026 TimeDomain, Inc. All Rights Reserved (\`https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE\`).
 - **ACE distribution scope:** Only pre-rendered audio \`Outputs\` (no model weights / \`Licensed Works\`).
@@ -243,7 +243,7 @@ EOF
     | sort_by(.key)
     | .[]
     | .key as $slot
-    | (.value | sort_by(.audio) | .[])
+    | (.value | map(. as $t | ($t.layers // [{audio: $t.audio}])[] | $t + {audio: .audio}) | sort_by(.audio) | .[])
     | "| `\($slot)` | `web/music/\(.audio)` | \(.duration_s) | \(.seed // "-") | \(.source // $model) |"
   ' web/music/manifest.json
 
@@ -368,7 +368,7 @@ check_assets() {
   else
     local tracked_audio manifest_audio
     tracked_audio=$(git ls-files 'web/music/*.m4a' 'web/music/*.opus' 'web/music/*.ogg' 'web/music/*.mp3' 'web/music/*.wav' | sed 's|^web/music/||' | sort)
-    manifest_audio=$(jq -r '.slots[][] | .audio' web/music/manifest.json | sort)
+    manifest_audio=$(jq -r '.slots[][] | (.layers // [.])[] | .audio' web/music/manifest.json | sort)
 
     if ! diff -u <(printf '%s\n' "$tracked_audio") <(printf '%s\n' "$manifest_audio") >/dev/null; then
       echo "license-audit: FAIL: web/music audio files drift from web/music/manifest.json:" >&2

@@ -118,7 +118,7 @@
       // (Audio-Polish).
       (function () {
         try {
-          var manifestUrl = new URL('music/manifest.json?score=2', document.baseURI);
+          var manifestUrl = new URL('music/manifest.json?score=3', document.baseURI);
           var manifestP = fetch(manifestUrl.href)
             .then(function (r) { return r.ok ? r.json() : null; })
             .catch(function () { return null; });
