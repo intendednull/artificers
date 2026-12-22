@@ -183,8 +183,25 @@ struct Controls {
     dummy_pending: Option<Spot>,
 }
 
+/// Cells between two bodies in the Lab for the room to accept an arrival: `sim::respawn` asks
+/// for 40, and a friend may take a step while the request is on its way.
+const ELBOW_ROOM: i32 = 44;
+
+/// Nearest x to `x` with elbow room from all of `others`, still inside the Lab's doors.
+fn nearest_clear(x: i32, others: &[i32]) -> Option<u16> {
+    (0..512)
+        .flat_map(|d| [x - d, x + d])
+        .find(|&x| {
+            (14..crate::hub::DOOR).contains(&x)
+                && others.iter().all(|o| (x - o).abs() >= ELBOW_ROOM)
+        })
+        .and_then(|x| u16::try_from(x).ok())
+}
+
 pub struct HubSession {
     session: LiveSession,
+    /// The Lab's room, not Practice's.
+    lab_walk: bool,
     local: Option<LocalHost>,
     tables: Arc<Tables>,
     room: RoomCode,
@@ -305,6 +322,7 @@ impl HubSession {
         };
         Ok(Self {
             session: Session::new(cfg, connect, factory),
+            lab_walk,
             local,
             tables,
             room,
@@ -451,6 +469,22 @@ impl HubSession {
         if !self.is_ready() && !self.crafting && self.pending.is_none() {
             self.spawn_at = at;
         }
+    }
+
+    /// The room keeps an arrival [`ELBOW_ROOM`] from everyone else. It only nudges a spot
+    /// that is too close, and otherwise drops the player as far away as it can, at the other end
+    /// of the Lab. So on the Lab's level floor, ask for the nearest spot it will accept.
+    fn clear_of_others(&self, at: Spot, me: Option<SeatId>) -> Spot {
+        let Some(sim) = self.sim().filter(|_| self.lab_walk) else {
+            return at;
+        };
+        let others: Vec<i32> = sim
+            .artificers()
+            .iter()
+            .filter(|a| a.alive && (a.seat.is_none() || a.seat != me))
+            .map(|a| a.pos.x)
+            .collect();
+        nearest_clear(i32::from(at.0), &others).map_or(at, |x| (x, at.1))
     }
 
     pub fn crafting_spot(&self) -> Option<Spot> {
@@ -941,6 +975,7 @@ impl HubSession {
             return;
         }
         let at = self.spawn_at.or_else(|| self.local_artificer_feet());
+        let at = at.map(|at| self.clear_of_others(at, owned));
         // A replacement is always sequenced through LeaveSeat + EnterSeat. Both
         // messages go out together, but the relay can acknowledge them separately.
         if let Some(seat) = owned
@@ -1363,6 +1398,46 @@ mod tests {
         for peer in &room.peers {
             assert_eq!(peer.observed_casts(), 1);
         }
+    }
+
+    #[test]
+    fn a_crowded_door_moves_the_arrival_no_further_than_it_must() {
+        assert_eq!(nearest_clear(474, &[]), Some(474));
+        assert_eq!(nearest_clear(474, &[300]), Some(474));
+        assert_eq!(nearest_clear(474, &[474]), Some(430));
+        assert_eq!(nearest_clear(474, &[474, 430]), Some(386));
+        assert_eq!(
+            nearest_clear(474, &[440]),
+            Some(484),
+            "still inside the doorway"
+        );
+        // Six bodies spread out so that no gap is left: the room decides.
+        let full: Vec<i32> = (0..12).map(|i| i * 44).collect();
+        assert_eq!(nearest_clear(474, &full), None);
+    }
+
+    /// A shared room puts a player who walks out of Practice by the door, or next to the friends
+    /// already standing there. The relay is only told the spot in the usual seat request.
+    #[test]
+    fn a_shared_lab_places_arrivals_by_its_door() {
+        let data = crate::scene::GameData::load().unwrap();
+        let blob = crate::hub::map(&data).to_blob().unwrap();
+        let lab = |spawn_at| HubConfig {
+            lab_walk: true,
+            level_blob: blob.clone(),
+            dummy_at: None,
+            spawn_at,
+            ..config()
+        };
+        let mut room = Room::new();
+        for _ in 0..3 {
+            room.add(60, lab(Some(crate::hub::INSIDE_DOOR)));
+            room.run(180);
+        }
+        let at: Vec<_> = (room.peers.iter())
+            .map(|p| p.local_artificer_feet().unwrap())
+            .collect();
+        assert_eq!(at, [crate::hub::INSIDE_DOOR, (430, 235), (386, 235)]);
     }
 
     #[test]

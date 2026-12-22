@@ -50,12 +50,14 @@ Players can send a bug, an idea or a general note from **Lab options**,
 report the current screen. A standalone version lives at
 [/feedback/index.html](https://artificers.fly.dev/feedback/index.html).
 The walkable Lab has no extra button. In a browser the game stays on the
-current screen. Online timers continue to run.
+current screen. A match that runs in the player's own tab pauses while the
+form is open, and the form says so. An online or shared one keeps running.
 
 ## What the player shares
 
-The browser keeps each draft in a separate document. The game knows whether
-the form is open. It never receives the draft as a game action, clipboard
+The browser keeps each draft in a separate document. The game tells the form
+whether the match is paused, for the line on screen. That is never part of
+a note. The game knows whether the form is open. It never receives the draft as a game action, clipboard
 operation, saved preference, screenshot, invite or QA snapshot. Closing the
 form clears the draft. If the player chooses Copy text after an error, the
 browser writes their message to the clipboard.

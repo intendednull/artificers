@@ -27,7 +27,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use sim::tables::StatusKind;
 use sim::view::Facing;
-use sim::{ArtificerId, BodyId, SimEvent};
+use sim::{ArtificerId, ArtificerView, BodyId, SimEvent};
 
 use crate::elements::{ElementColors, ProjectileShape};
 use crate::game::{Actors, GameSet, SimClock, cell_to_world};
@@ -67,6 +67,9 @@ const WALK_VX_THRESHOLD: i32 = 24;
 const KNOCKBACK_TUMBLE_SPEED: i32 = 460;
 /// Lower airborne speed threshold when also taking damage (`hurt_t > 0`).
 const KNOCKBACK_HURT_TUMBLE_SPEED: i32 = 300;
+/// A longer fall hurts (`FALL_SAFE_PX` in the sim), and how high a jump rises.
+const HURTFUL_FALL_PX: i32 = 70;
+const JUMP_RISE_PX: i32 = 35;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Archetype {
@@ -289,21 +292,37 @@ struct TumbleState {
     active: bool,
     angle: f32,
     dir: f32,
+    /// Vertical speed last frame, whether that was in a jump, and the row a fall is measured from.
+    vy: i32,
+    jumping: bool,
+    top: Option<i32>,
 }
 
 impl TumbleState {
-    /// Pure client-only knockback tumble stepper (zero sim hitbox effect).
-    /// Launches into a mid-air cartwheel spin when blasted at high speed; lands cleanly upright.
-    fn step(&mut self, grounded: bool, hovering: bool, vx: i32, vy: i32, hurt: bool, dt: f32) {
-        if grounded || hovering {
-            self.active = false;
-            self.angle = 0.0;
+    /// Pure client-only tumble stepper (zero sim hitbox effect). Something that throws the body
+    /// sends it into a cartwheel, and so does a fall that is already deep enough to hurt. A jump
+    /// or a harmless drop stays upright, as every landing does.
+    fn step(&mut self, w: &ArtificerView, hurt: bool, dt: f32) {
+        let (vx, vy) = (w.vx, w.vy);
+        let kick = self.vy - vy;
+        let leaps = w.jumping && !self.jumping;
+        (self.vy, self.jumping) = (vy, w.jumping);
+        if w.grounded || w.hovering {
+            *self = TumbleState::default();
             return;
         }
+        // The rise of a jump does not count towards its fall.
+        let row = w.pos.y + if w.jumping { JUMP_RISE_PX } else { 0 };
+        let top = self.top.unwrap_or(row).min(row);
+        self.top = Some(top);
         let speed = vx.abs().saturating_add(vy.abs());
-        if !self.active
-            && (speed >= KNOCKBACK_TUMBLE_SPEED || (hurt && speed >= KNOCKBACK_HURT_TUMBLE_SPEED))
-        {
+        let (fast, sudden) = if hurt {
+            (KNOCKBACK_HURT_TUMBLE_SPEED, KNOCKBACK_HURT_TUMBLE_SPEED)
+        } else {
+            (KNOCKBACK_TUMBLE_SPEED, 600)
+        };
+        let thrown = speed >= fast && (vx.abs() >= 400 || (kick >= sudden && !leaps));
+        if !self.active && (thrown || w.pos.y - top > HURTFUL_FALL_PX) {
             self.active = true;
             self.dir = if vx < 0 { 1.0 } else { -1.0 };
         }
@@ -1544,8 +1563,7 @@ fn sync_artificers(
             anim.hurt_t = HURT_TOTAL_S;
         }
         let hurt = anim.hurt_t > 0.0;
-        anim.tumble
-            .step(w.grounded, w.hovering, w.vx, w.vy, hurt, dt);
+        anim.tumble.step(w, hurt, dt);
 
         // The Sluice's practice dial is the actual seatless actor. Put the
         // bullseye on its centre, even after a blast moves it off the sand.
@@ -2239,38 +2257,60 @@ mod tests {
     }
 
     #[test]
-    fn knockback_tumble_spins_in_air_and_lands_upright() {
+    fn a_throw_or_a_hurtful_fall_tumbles_and_a_jump_stays_upright() {
+        let base = crate::game::stand_ins(&[(100, 80)])[0];
+        let at = |vx, vy, y| ArtificerView {
+            vx,
+            vy,
+            pos: sim::Px { x: 100, y },
+            grounded: false,
+            ..base
+        };
+        // A whole jump, and then on down past its start.
         let mut tumble = TumbleState::default();
+        tumble.step(&base, false, 0.05);
+        let (mut y, mut vy, mut upright) = (80 * 256, -960, true);
+        while y < 230 * 256 {
+            vy += 48;
+            y += vy;
+            let w = ArtificerView {
+                jumping: true,
+                ..at(256, vy, y / 256)
+            };
+            tumble.step(&w, false, 0.016);
+            let fell = y / 256 - 80;
+            assert_eq!(tumble.active, fell > 71, "{fell} px below the start");
+            upright &= !tumble.active || fell > 71;
+        }
+        assert!(upright && tumble.active);
+        tumble.step(&base, false, 0.05);
+        assert!(!tumble.active && tumble.angle == 0.0, "landed");
 
-        // Normal walking / small hop stays upright.
-        tumble.step(false, false, 180, -200, false, 0.05);
-        assert!(!tumble.active);
-        assert_eq!(tumble.angle, 0.0);
-
-        // High-speed blast knockback to the right triggers clockwise tumble.
-        tumble.step(false, false, 700, -500, true, 0.05);
+        // A blast in the middle of a jump throws it, to the right and to the left.
+        for vx in [700, -700] {
+            let mut tumble = TumbleState::default();
+            let jump = ArtificerView {
+                jumping: true,
+                ..at(0, -400, 60)
+            };
+            tumble.step(&jump, false, 0.016);
+            assert!(!tumble.active);
+            tumble.step(&ArtificerView { vx, ..jump }, true, 0.016);
+            assert!(tumble.active);
+            assert_eq!(tumble.dir, if vx < 0 { 1.0 } else { -1.0 });
+            // Hover steadies it.
+            let hover = ArtificerView {
+                hovering: true,
+                ..jump
+            };
+            tumble.step(&hover, false, 0.016);
+            assert!(!tumble.active);
+        }
+        // Straight up from standing, without a jump.
+        let mut tumble = TumbleState::default();
+        tumble.step(&base, false, 0.016);
+        tumble.step(&at(0, -900, 70), true, 0.016);
         assert!(tumble.active);
-        assert_eq!(tumble.dir, -1.0);
-        assert!(
-            tumble.angle > 0.0,
-            "expected non-zero wrapped rotation angle"
-        );
-        let a1 = tumble.angle;
-        tumble.step(false, false, 600, -100, false, 0.05);
-        assert_ne!(tumble.angle, a1);
-
-        // Grounding restores upright orientation cleanly.
-        tumble.step(true, false, 0, 0, false, 0.05);
-        assert!(!tumble.active);
-        assert_eq!(tumble.angle, 0.0);
-
-        // Hovering also stabilizes upright.
-        tumble.step(false, false, -800, -400, false, 0.05);
-        assert!(tumble.active);
-        assert_eq!(tumble.dir, 1.0);
-        tumble.step(false, true, -200, -100, false, 0.05);
-        assert!(!tumble.active);
-        assert_eq!(tumble.angle, 0.0);
     }
 
     #[test]

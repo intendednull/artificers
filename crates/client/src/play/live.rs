@@ -390,7 +390,7 @@ impl Net {
             self.live_stepped_at = Some(Instant::now());
         }
         // A room in this tab can hold still: its sequencer reads this clock.
-        if self.paused && !self.is_remote() {
+        if self.paused && self.pauses_here() {
             self.now = self.now.saturating_sub(u64::from(dt_ms));
             self.pump();
             return;
@@ -461,6 +461,17 @@ impl Net {
         (own == id && self.is_live_match()).then_some(at)
     }
 
+    /// [`Net::own_pose`] and the predicted speed: a Ball takes the caster's speed with it.
+    pub(crate) fn own_launch(&self, id: sim::ArtificerId) -> Option<sim::Pose> {
+        let at = self.own_pose(id)?;
+        let (_, walk) = self.own_body.drawn?;
+        Some(sim::Pose {
+            at,
+            vx: walk.vx,
+            vy: walk.vy,
+        })
+    }
+
     /// Moves the local player's Artificer in `artificers`, the views about to be drawn, to
     /// where its own controls have already taken it.
     pub(crate) fn draw_own(&self, artificers: &mut [sim::ArtificerView]) {
@@ -474,6 +485,7 @@ impl Net {
             w.facing = walk.facing;
             w.grounded = walk.grounded;
             w.hovering = walk.hovering;
+            w.jumping = walk.jumping;
             w.hover = walk.hover;
         }
     }
@@ -597,7 +609,7 @@ impl Net {
             }
             self.max_tick_ns = self.max_tick_ns.max(tick_t0.elapsed().as_nanos() as u64);
             ran += 1;
-            // Present only the freshest ticks of a backlog; never burst-play it all.
+            // The ticks before the freshest are held and shown with them (`catch_up.rs`).
             let behind = catchup && budget - ran >= 8;
             self.record(turn_before, ev, behind);
             if catchup

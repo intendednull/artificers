@@ -133,6 +133,30 @@ struct RetreatRun {
     feet: crate::footwork::Footwork,
 }
 
+/// Fuel that no longer carries an Artificer over anything: from here on, going up is jumping.
+const LOW_FUEL: u8 = 20;
+
+/// Turns "up" held for many ticks into presses the sim can jump on. A held button only flies, so
+/// on the ground with a low tank it has to be let go for a tick first.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Lift {
+    held: bool,
+}
+
+impl Lift {
+    pub(crate) fn press(&mut self, me: &ArtificerView, buttons: u8) -> u8 {
+        let again = self.held && me.grounded && me.hover <= LOW_FUEL;
+        let buttons = if again { buttons & !HOVER } else { buttons };
+        self.held = buttons & HOVER != 0;
+        buttons
+    }
+}
+
+/// Pressing up takes the Artificer off the ground with any tank, and further up with fuel.
+fn can_rise(me: &ArtificerView) -> bool {
+    me.grounded || me.hover > 0
+}
+
 /// Runs one seat's plan.
 #[derive(Clone, Debug)]
 pub struct Controller {
@@ -164,6 +188,7 @@ pub struct Controller {
     settling: bool,
     /// Active artificer driven on the last `input()` tick (for fall-damage observation).
     active_artificer: Option<ArtificerId>,
+    lift: Lift,
 }
 
 impl Controller {
@@ -186,6 +211,7 @@ impl Controller {
             settle: 0,
             settling: false,
             active_artificer: None,
+            lift: Lift::default(),
         }
     }
 
@@ -351,7 +377,7 @@ impl Controller {
             aim: angle_from_decideg(self.aim),
             ..TickInput::default()
         };
-        match t.phase {
+        let mut input = match t.phase {
             TurnPhase::Action => self.action_input(sim, info, &me, t.ticks_left),
             TurnPhase::Retreat => match self.retreat {
                 Some(mut r) => {
@@ -362,7 +388,9 @@ impl Controller {
                 None => idle,
             },
             _ => idle,
-        }
+        };
+        input.buttons = self.lift.press(&me, input.buttons);
+        input
     }
 
     fn action_input(
@@ -826,7 +854,7 @@ impl Controller {
                             }
                         )),
                     ))
-                } else if me.hover == 0 {
+                } else if me.hover == 0 && (*done > 0 || !me.grounded) {
                     Err((
                         false,
                         Some(format!(
@@ -1125,7 +1153,7 @@ fn seek(
         || (!me.grounded && dir != 0 && dy < 0)
         || (dir != 0 && stall >= 3)
         || needs_fall_brake(me, air_top);
-    let hover = want_up && me.hover > 0;
+    let hover = want_up && can_rise(me);
     let lift = if hover { HOVER } else { 0 };
     if dir == 0 {
         return Seek::Go(coast(sim, me) | lift);
@@ -1135,13 +1163,15 @@ fn seek(
     if near_edge(sim, px, dir) {
         return Seek::Unsafe("the map edge is ahead".into());
     }
-    if me.grounded && !hover && !safe_ahead(sim, px, py, dir, SAFE_DROP) {
+    if !hover && !safe_ahead(sim, px, py, dir, SAFE_DROP) {
         let reach = (i32::from(me.hover) * CROSS_REACH_NUM / CROSS_REACH_DEN).min(dx.abs() + 8);
         return match landing_ahead(sim, px, py, dir, reach) {
             Some(_) if me.hover >= 20 => {
                 *crossing = true;
                 Seek::Go(HOVER | dir_button(dir))
             }
+            // A jump can end up over a drop it cannot cross. Steer back.
+            _ if !me.grounded => Seek::Go(guarded(sim, me, dir)),
             _ => Seek::Unsafe(format!(
                 "a drop of more than {SAFE_DROP} px, the abyss or a hazard is ahead, and no \
                  footing across it within hover reach ({reach} px with {} fuel), so it did not \
@@ -1208,7 +1238,7 @@ fn retreat_buttons(sim: &Sim, me: &ArtificerView, r: &mut RetreatRun) -> u8 {
             return h;
         }
         // Blocked by a wall: hop over it with a short hover burst.
-        if r.stall >= 3 && me.hover > 0 && r.hover_ticks < RETREAT_HOVER_TICKS && low {
+        if r.stall >= 3 && can_rise(me) && r.hover_ticks < RETREAT_HOVER_TICKS && low {
             r.hover_ticks += 1;
             return h | HOVER;
         }
@@ -1226,7 +1256,7 @@ fn retreat_buttons(sim: &Sim, me: &ArtificerView, r: &mut RetreatRun) -> u8 {
             };
             if spent(dir) {
                 halt(dir)
-            } else if me.hover > 0 && r.hover_ticks < RETREAT_HOVER_TICKS && low {
+            } else if can_rise(me) && r.hover_ticks < RETREAT_HOVER_TICKS && low {
                 r.hover_ticks += 1;
                 guarded(sim, me, dir) | HOVER
             } else {

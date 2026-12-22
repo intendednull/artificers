@@ -9,8 +9,36 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**v0.36.2 (SIM 36, protocol 8) is live**, deployed and tagged at `fbbb4437` on 2026-12-22, with
-desktop builds published. Harmful gases stay visible where
+**v0.38.0 (SIM 38, protocol 8)** went to the browser on 2026-12-22.
+
+- **A jump that always works** (#33ef8500). A new press on the ground jumps 35 px without fuel; a press in the air, or a held first press near
+  the top, hovers. Under water each press is a stroke. In Instant Movement the start of a jump is eased over the measured delay, within the
+  same 6 px limit. Hover no longer cuts a fast rise short.
+- **Every landing counts.** 40% of landings went unnoticed, among them one deep fall in five. Damage amounts are unchanged. In four-bot
+  Live Trials falls are 8.5% of damage, up from 7.1%. Only the Tactical Bot brakes.
+- **Balls take on the caster's speed** along each ray, forwards only (#988c09aa), so nobody runs into the back of their own shot.
+
+**v0.37.0 (SIM 37, protocol 8)** was deployed and tagged at `901662a6` on 2026-12-22.
+
+- **Slower lingering damage** (#01dd2369). Per second: Lava 30 to 15, flame cloud 90 to 12, Electricity 60 to 12, steam 30 to 10, brine 26
+  to 8. Only the worst source counts. In turn-based matches lingering damage, with Burning, Corroding and Choking at turn start, stops at 100
+  until your own turn ends. The tide keeps 30, and blasts, direct hits and falls are unchanged. In lava-heavy duels at 3° the loser
+  never cast in 10%, down from 69%; with four players the third and fourth never cast in 5 and 9%, down from 65 and 69%.
+- **A lagging page still shows what happened** (`catch_up.rs`). It used to skip the effects, sound and damage numbers of every tick it
+  replayed: in turns from about 130 ms behind, in Live Trials after a freeze of about 200 ms. Now it shows the last half second in full,
+  and casts, knockouts and one damage total per player from up to 3 seconds back.
+
+**v0.36.3 (SIM 36, protocol 8)** was deployed and tagged at `3c3eccc2` on 2026-12-22. "Not safe there" shows beside a
+refused respawn pick, the phone connection readout is clear of the Live Trial clock, and the "may hit you" warning is gone.
+It includes two changes by CLyonsDev that were already live in the browser: [layered battle music](music-guide.md) (PR #38) and the
+gas shader compiling during the load (PR #39), so the first gas no longer freezes play for 1 to 1.5 seconds.
+The desktop builds are published.
+
+**In the browser since 2026-12-22, on top of v0.36.3**, and in the v0.37.0 desktop builds: a hover gauge above your
+own Artificer (#65030dcb), leaving Practice puts you by the door you came in through (#f3f2ed49), the doorway shows the practice area
+(#ec767e08), and the feedback form says when your match is paused.
+
+**v0.36.2 (SIM 36, protocol 8)** was deployed and tagged at `fbbb4437` on 2026-12-22. The desktop builds are published. Harmful gases stay visible where
 clouds pile up: mixed gases show as drifting patches, each in its own look, and a gas dense enough to hurt keeps a quarter
 of the cloud. At phone size, drawing work rises 1.5% with five overlapping clouds
 (1.4% with lighting off, as on slow devices) and 0.3% with one. A new test compiles every
@@ -37,15 +65,6 @@ builds are published.
 
 **In progress:**
 
-0. **Slower lingering damage** (`fix/lingering-damage`, SIM 37), first in line. The operator said on 2026-12-22 that damage
-   over time ticks much too fast (#01dd2369). Blasts and direct hits stay as they are.
-   - Per second: Lava 30 to 15, flame cloud 90 to 12, Electricity 60 to 12, steam 30 to 10, brine 26 to 8. The tide keeps 30.
-   - Of everything touching you, only the worst counts.
-   - In turn-based matches all damage over time, with Burning and the like at turn start, stops at 100 until your own turn ends.
-   - In a Live Trial a new life's shield now covers clouds as well.
-   - No wait or price changes: the long lava wait follows a `LongWait` tag, not the damage.
-   - Measured with the round 2 books: the loser never casts in 10% of duels, down from 69%. With four players the third and
-     fourth never cast in 5 and 9% of matches, down from 65 and 69%.
 1. **Better bots** (`feat/bot-self-care`). In [League round 2](../playtests/league/README.md) the first to act won 89 of 90
    duels and one was a draw, and in 84 the loser never cast. The operator decided on 2026-12-22 that **the rules stay as they
    are** and the bots should play better. This covers the league's guided scripts and the built-in bots, with no sim change.
@@ -54,16 +73,6 @@ builds are published.
    duels the loser fell before their first turn, which better play can't change.
    `proto/first-cast` stays an unmerged experiment. League round 3
    follows with the better scripts.
-2. **v0.36.3**, in release checks: "Not safe there" beside a refused respawn pick, the phone connection readout moved clear
-   of the Live Trial clock, and no "may hit you" warning (the aim guide stays). It also contains the
-   [layered battle music](music-guide.md) by CLyonsDev (PR #38), which has been live in the browser since 02:53 on 2026-12-22. And it contains PR #39 by
-   CLyonsDev: the gas shader compiles during the load, so the first gas or steam no longer freezes play for 1 to 1.5 seconds.
-3. **Lab door and hover gauge** (`fix/lab-door-and-hover-bar`), from feedback: a hover gauge above your own Artificer
-   (#65030dcb), leaving Practice puts you by the door you came in through (#f3f2ed49), and the doorway shows the practice
-   area behind it (#ec767e08).
-4. **A jump that always works** (`feat/jump`), from feedback #33ef8500: a press on the ground jumps without fuel,
-   and a press in the air or a held press hovers. It changes the sim, so it ships as its own release (SIM 38).
-   The same release makes a travelling spell gain your forward speed, so you can't outrun your own shot (#988c09aa).
 
 **After that:** the gas shortcut on its own with full parity checks, and relay metrics after a privacy review.
 
@@ -456,14 +465,19 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 ## Backlog
 
 - **Idea: show when the limit on damage over time is reached** (lead, 2026-12-22). In turn-based matches it stops at 100 until
-  your own turn ends, and nothing on screen says so. Today only the Lava and Burning descriptions do.
-- **A match seemed to stall between turns with the feedback form open** (feedback #1538854a, 2026-12-22). Most likely the match
-  was paused on purpose: a match in the player's own tab holds still while the form is open, and the form didn't say so. Other
-  candidates: the first gas of the session froze the game for over a second (fixed by PR #39), a busy computer, and the
-  layered music, which changes on each turn. Compare frame times across turn changes with the old and new music, form open and closed, on a quiet machine.
-- **Battle music memory on phones** (review of PR #38, 2026-12-22): a layered track is 111 to 125 MB decoded, against about 55 to
-  60 MB for a single track, and the old track stays in memory during a crossfade. Measure it on an emulated phone. Mono layers
-  or a lower sample rate on touch devices would halve it.
+  your own turn ends, and nothing on screen says so. Today only the Burning description does, which every Lava tooltip shows.
+- **A match seemed to stall between turns with the feedback form open** (feedback #1538854a, 2026-12-22): answered. The form
+  pauses a match that runs in the player's own tab, and now says so. The layered music was not the cause: frame times at the match
+  start and at turn changes were the same with the old and new music (one run each, software drawing, so only a large hitch would show).
+  A second cause of a real freeze was the first gas of the session, which stopped the game for over a second (fixed by PR #39).
+- **Battle music memory on phones** (review of PR #38, 2026-12-22): measured with `scripts/perf-music.mjs --check memory` on an
+  emulated phone, v0.36.2 against the layered music. Decoded music peaks at 192 MiB while a battle track loads (was 130) and settles
+  at 104 MiB in the battle (was 96). About 34 MiB of the peak is the menu track. Dropping it before the three layers decode did not
+  lower the measured peak: the game had let go of it, but the browser kept it until its next garbage collection, and a forced one
+  freed it. A phone short of memory may collect sooner. So nothing was changed. If real phones ever have trouble, use mono layers
+  or a lower sample rate on touch devices, which would about halve a battle track.
+- **`cast_seq` in the test bridge counts what a page showed** (2026-12-22), not what happened. After a freeze of more than three
+  seconds, or a rejoin, older casts are left out on purpose (`play/catch_up.rs`). To check that pages agree, compare the turn's hash.
 - **The `--live-pick` walk can fail by chance** (2026-12-22): the player's Ultimate may still be recharging, so they don't
   knock themselves out within 30 s, or no free respawn spot is far enough away. Make its setup deterministic.
 - **No "may hit you" warning** (operator, 2026-12-22): "self damage is a core and funny part of this game". The mark and its

@@ -53,6 +53,7 @@ pub struct LiveBot {
     next: u32,
     /// Movement held until the next decision.
     held: u8,
+    lift: crate::control::Lift,
     /// Decisions in a row that found no shot: the bot is out of position.
     stalled: u16,
     aim: u16,
@@ -67,6 +68,7 @@ impl LiveBot {
             kind,
             next: 0,
             held: 0,
+            lift: Default::default(),
             stalled: 0,
             aim: 0,
             preview: ShotPreview::default(),
@@ -103,7 +105,7 @@ impl LiveBot {
         };
         if tick < self.next {
             return TickInput {
-                buttons: self.held,
+                buttons: self.lift.press(me, self.held | self.brake(me)),
                 aim: self.aim,
                 act: None,
             };
@@ -138,9 +140,19 @@ impl LiveBot {
             }
         };
         TickInput {
-            buttons: self.held,
+            buttons: self.lift.press(me, self.held | self.brake(me)),
             aim: self.aim,
             act: cast.map(|(slot, _, power)| Act::Cast { slot, power }),
+        }
+    }
+
+    /// A tap of hover in a fall that is about to hurt. Easy forgets, as people do.
+    fn brake(&self, me: &ArtificerView) -> u8 {
+        let hurts = !me.grounded && me.hover > 0 && me.vy >= BRAKE_SPEED;
+        if hurts && self.kind == BotKind::Tactical {
+            buttons::HOVER
+        } else {
+            0
         }
     }
 
@@ -300,6 +312,9 @@ impl LiveBot {
     }
 }
 
+/// Fall speed, Fx/tick, after about 50 px. A touch of hover from there on lands unhurt.
+const BRAKE_SPEED: i32 = 1_100;
+
 /// Approach to mid range, back off when crowded, hover over walls and away from hot ground.
 /// Out of position (`stalled` decisions without a shot) it closes in, and every few decisions it
 /// tries the other way to climb out of a pocket.
@@ -341,9 +356,9 @@ fn movement(sim: &Sim, me: &ArtificerView, foe: Option<&ArtificerView>, stalled:
     } else {
         buttons::LEFT
     };
-    // A wall or a gap ahead: hover across it while hover lasts.
+    // A wall or a gap ahead: hover across it while hover lasts. A wall can be jumped without.
     let room = world::walk_room(sim, me, dir, 12);
-    if room < 12 && me.hover > 20 {
+    if room < 12 && (me.hover > 20 || (me.grounded && world::low_wall(sim, me, dir))) {
         walk | buttons::HOVER
     } else if room == 0 && stalled < 2 {
         0

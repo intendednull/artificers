@@ -125,7 +125,9 @@ state machine and its protocol do not change (§4.4).
   elsewhere are drawn as holograms at the Simulator portal from party presence (client only).
 - **Workshop input (15 December 2026).** Only movement and station actions operate in
   the Lab. Suppress casts and Swift before sending local or shared input. A player
-  walking right through the east arch enters Practice. Reset Lab restores the workshop.
+  walking right through the east arch enters Practice. Walking out of Practice's left edge puts you
+  back inside that arch, or at the nearest free spot in a crowded shared Lab; other ways back use the
+  usual start. The arch shows Practice's waterwheel. Reset Lab restores the workshop.
 
 ## 4. The party layer (`Party-1`, `Party-2`)
 

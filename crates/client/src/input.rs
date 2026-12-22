@@ -261,9 +261,41 @@ pub(crate) fn frame_casts_live_click() -> bool {
     !crate::early_input::took_click()
 }
 
+/// Keeps a hover press until a tick has seen it: a frame can be shorter than a tick, and a tap
+/// that falls between two ticks would otherwise never jump.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HoverTap {
+    down: bool,
+    /// Frames the press may still wait. A press nobody can use is soon forgotten.
+    waits: u8,
+}
+
+impl HoverTap {
+    /// Once a frame, with that frame's buttons.
+    pub fn frame(&mut self, held: u8) {
+        let down = held & buttons::HOVER != 0;
+        self.waits = if down && !self.down {
+            8
+        } else {
+            self.waits.saturating_sub(1)
+        };
+        self.down = down;
+    }
+
+    /// The buttons for one tick: `held`, and a press no tick has had yet.
+    pub fn tick(&mut self, held: u8) -> u8 {
+        if std::mem::take(&mut self.waits) > 0 {
+            held | buttons::HOVER
+        } else {
+            held
+        }
+    }
+}
+
 #[derive(Resource, Debug)]
 pub struct LocalInput {
     pub buttons: u8,
+    tap: HoverTap,
     /// Binary angle (0 right, 16 384 up).
     pub aim: u16,
     /// Unit aim vector in world space (y up), for the camera look-ahead and the staff sprite.
@@ -287,6 +319,7 @@ impl Default for LocalInput {
     fn default() -> Self {
         LocalInput {
             buttons: 0,
+            tap: HoverTap::default(),
             aim: 0,
             aim_dir: Vec2::X,
             wand: 0,
@@ -358,7 +391,7 @@ impl LocalInput {
     /// The input for one interactive tick; the pending act goes to exactly one tick.
     pub fn take_tick_input(&mut self) -> TickInput {
         TickInput {
-            buttons: self.buttons,
+            buttons: self.tap.tick(self.buttons),
             aim: self.aim,
             act: self.pending.take(),
         }
@@ -511,7 +544,10 @@ pub(crate) fn read_input(
             if action_pressed(binds, KeyAction::MoveRight, &keys, &mouse) {
                 b |= buttons::RIGHT;
             }
-            if action_pressed(binds, KeyAction::Hover, &keys, &mouse) {
+            // Pressed and let go within one frame is still a jump.
+            if action_pressed(binds, KeyAction::Hover, &keys, &mouse)
+                || action_just_pressed(binds, KeyAction::Hover, &keys, &mouse)
+            {
                 b |= buttons::HOVER;
             }
             if action_pressed(binds, KeyAction::Down, &keys, &mouse) {
@@ -534,7 +570,8 @@ pub(crate) fn read_input(
         0
     };
     input.touch_bits = model_held | pointer.joystick_buttons();
-    b = combine_held_buttons(b, input.touch_bits);
+    b = combine_held_buttons(b, input.touch_bits) | pointer.hover_tap;
+    input.tap.frame(b);
 
     if in_lab {
         // The workshop accepts movement only. Consume any charge or release
@@ -962,5 +999,47 @@ mod tests {
         assert_eq!(input_code_to_mouse("mouse:0"), Some(MouseButton::Left));
         assert_eq!(input_code_to_keycode("key:Tab"), Some(KeyCode::Tab));
         assert_eq!(input_code_to_keycode("mouse:0"), None);
+    }
+
+    #[test]
+    fn a_hover_tap_shorter_than_a_tick_or_a_frame_still_reaches_one_tick() {
+        let mut tap = HoverTap::default();
+        // Down for one frame, no tick in it.
+        tap.frame(buttons::HOVER);
+        tap.frame(0);
+        assert_eq!(tap.tick(0), buttons::HOVER);
+        assert_eq!(tap.tick(0), 0, "once");
+        // A hold is only what is held.
+        tap.frame(buttons::HOVER);
+        assert_eq!(tap.tick(buttons::HOVER), buttons::HOVER);
+        tap.frame(0);
+        assert_eq!(tap.tick(0), 0);
+        // A press nobody could use does not go off much later.
+        tap.frame(buttons::HOVER);
+        for _ in 0..8 {
+            tap.frame(0);
+        }
+        assert_eq!(tap.tick(0), 0);
+
+        // A finger that came and went within one frame.
+        let anchor = Vec2::new(100., 300.);
+        let mut pointer = Pointer::default();
+        let stick = crate::pointer::TouchRole::Joystick {
+            anchor,
+            current: anchor,
+        };
+        pointer.note_lift(&stick, anchor);
+        assert_eq!(pointer.hover_tap, 0);
+        pointer.note_lift(&stick, anchor - Vec2::Y * 40.);
+        assert_eq!(pointer.hover_tap, buttons::HOVER);
+        pointer.begin_frame();
+        assert_eq!(pointer.hover_tap, 0);
+        pointer.note_lift(
+            &crate::pointer::TouchRole::HoldPad {
+                active: vec![ui::ids::HOLD_HUD_TOUCH_HOVER.id()],
+            },
+            anchor,
+        );
+        assert_eq!(pointer.hover_tap, buttons::HOVER);
     }
 }

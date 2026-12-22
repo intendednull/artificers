@@ -61,6 +61,12 @@ Warp tries to land the caster at the first Ball impact, Line endpoint, last pain
 
 Both actions belong only to the original Artificer for the current life. Release on hover, recast, knockout, seat loss or respawn. Sweep the whole body against terrain, stop short of a wall and never prolong Chaos, refill hover, refresh a cast or grant a shield.
 
+### Casting on the move
+
+A Ball takes its caster's speed along the aim, whatever gave it: running, a jump, a flight or a blast. Speed sideways or backwards adds nothing, so a shot goes where it points and running away never weakens it. In a Split or Fan each ray gains the speed along its own direction. Nobody runs into the back of their own shot. A shot that bounces, falls or bursts back on its caster still hurts.
+
+Only the opening release gains. What a trigger releases later starts from the Ball. A Line is instant, a Brush is painted, and Liquid and Gas stream from where they were cast, so none of them has a launch speed to add to. Carry and Warp stop the caster as they move them, so repeated casts never add up. The aim guide uses the caster's speed too, and with Instant Movement the predicted one.
+
 ### Compare two casts
 
 Choose **Try combos** and open the lesson title to jump to any of the 27 examples. The A and B buttons replay the selected recipe from the same launch. Browsing lessons preserves the draft and its Undo. **Use** copies the selected spell into the indicated shortcut. The selector stays out of personal comparisons and shared spell previews.

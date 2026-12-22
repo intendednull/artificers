@@ -213,7 +213,7 @@ Works for **100% of combat spells** (including `material_brush` directional stre
 
 ### 3.5 Bottom-Center 4-Wand Tap Strip & Hover Bar
 - Centered horizontally between the left pad (`~124 px`) and right cluster (`~124 px`) — leaves `~552–596 CSS px` on `800–844 px` screens (`~470+ px` even with 44 px notch insets).
-- **Hover micro-bar (`hud.bar.hover`):** `120×5 px` amber-brass bar centered `4 px` above the wand dock (hidden when full & idle, visible during `Action`/`Retreat` or when `< 100%`).
+- **Hover gauge (`hud.bar.hover`):** over your own Artificer, at least `30×6 px`, not in the dock (`ui-and-audio-spec.md`).
 - **Wand pills (`btn.hud.wand.0..3`):** 4 equal-width buttons (`height: 46 CSS px`, `min_width: 72 CSS px`, `4 px` gap):
   - `3 px` left V1 element colour stripe (`#FF8C24`, `#A66BFF`, `#F0A53A`, `#80FF33`, `#7DF2FF`, `#8CC2DC`).
   - Short wand name without desktop `[1]`–`[4]` key prefixes (e.g. `Ember Dart`, `Oil Pitcher`, `Brimstone`, `Napalm`).

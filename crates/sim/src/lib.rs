@@ -79,8 +79,8 @@ pub use spellbook::{
 pub use start::{BlobHash, MatchStart, SeatStart, first_seat};
 pub use tables::{Burn, FlagRules, GasSpecies, Tables};
 pub use view::{
-    ARTIFICER_H, ARTIFICER_W, ArtificerView, BodyKind, BodyView, Facing, PreviewHit, PreviewImpact,
-    STATUS_KINDS, ShotPreview, TurnView,
+    ARTIFICER_H, ARTIFICER_W, ArtificerView, BodyKind, BodyView, Facing, Pose, PreviewHit,
+    PreviewImpact, STATUS_KINDS, ShotPreview, TurnView,
 };
 
 use serde::{Deserialize, Serialize};
@@ -88,7 +88,7 @@ use serde::{Deserialize, Serialize};
 /// Bumped on **any** change to simulation behaviour (tech §2.2 rule 9).
 ///
 /// Peers and replays with a different `sim_id` cannot play together.
-pub const SIM_VERSION: u32 = 37;
+pub const SIM_VERSION: u32 = 38;
 
 /// Most damage over time a player takes until their own turn ends: everything they stand in, cells
 /// and clouds together, and statuses such as Burning at turn start. Turn-based matches only: in a

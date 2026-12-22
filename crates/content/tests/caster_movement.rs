@@ -589,7 +589,8 @@ fn a_tether_does_not_buy_extra_turn_time_or_hover() {
         let mut s = Sim::new(tables(), &a).unwrap();
         idle(&mut s, 1);
         assert_eq!(s.turn().phase, TurnPhase::Action);
-        for _ in 0..50 {
+        // Past the jump, which burns nothing.
+        for _ in 0..65 {
             step(
                 &mut s,
                 TickInput {
@@ -598,7 +599,7 @@ fn a_tether_does_not_buy_extra_turn_time_or_hover() {
                 },
             );
         }
-        idle(&mut s, 100);
+        idle(&mut s, 120);
         let mut plain = s.clone();
         cast(
             &mut plain,

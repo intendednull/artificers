@@ -24,6 +24,7 @@
 //! The stub services are still selectable (`Mode::Stub`): the browser walker resets to them for
 //! the scripted suites A–F, and to `Mode::Real` for the real-match suite.
 
+mod catch_up;
 pub(crate) mod live;
 pub(crate) mod practice;
 mod predict;
@@ -476,6 +477,7 @@ pub fn current_seat_token() -> Option<proto::SeatToken> {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct HumanFrame {
     pub buttons: u8,
+    pub tap: crate::input::HoverTap,
     pub aim: u16,
     /// Enter: end the turn now.
     pub end_turn: bool,
@@ -892,6 +894,8 @@ pub struct Net {
     pub m: Option<Match>,
     /// Live real-time Trial Lab sandbox runtime (when `link == Link::Sandbox`).
     sandbox: Option<SandboxRuntime>,
+    /// Ticks a turn-based match hurried through and has yet to show.
+    held: catch_up::Held,
     /// Recent cast & swift events (for browser CI / game bridge inspection).
     recent_casts: VecDeque<CastRecord>,
     /// Monotonic count of recorded cast & swift events (never saturates at `MAX_RECENT_CASTS`).
@@ -1346,6 +1350,7 @@ impl Net {
             sub_ms: 0,
             m: None,
             sandbox: None,
+            held: Default::default(),
             recent_casts: VecDeque::new(),
             cast_seq: 0,
             records: Vec::new(),
@@ -1739,6 +1744,16 @@ impl Net {
     /// on modal open, and uses asynchronous lobby ops.
     pub fn is_remote(&self) -> bool {
         !matches!(self.link, Link::Local { .. } | Link::Sandbox)
+    }
+
+    /// Only this tab runs the match, so it holds still behind a panel or the feedback form.
+    /// Everyone else's match goes on, and so does a Practice room shared with friends.
+    pub(crate) fn pauses_here(&self) -> bool {
+        !self.is_remote()
+            && !self
+                .sandbox
+                .as_ref()
+                .is_some_and(|s| s.shared.world.active())
     }
 
     /// The room runs on the wall clock (the relay, or a P2P host in this tab), so input sent
@@ -2162,6 +2177,7 @@ impl Net {
             live_controls: Default::default(),
         });
         self.records.clear();
+        self.held = Default::default();
         self.recent_casts.clear();
         self.cast_seq = 0;
         self.generation = next_generation();
@@ -2342,7 +2358,7 @@ impl Net {
             return;
         }
         // Only a room in this tab can hold still; a remote match runs on the room's clock.
-        if self.paused && !self.is_remote() {
+        if self.paused && self.pauses_here() {
             self.pump();
             return;
         }
@@ -2496,7 +2512,7 @@ impl Net {
                 *power = p;
             }
             let input = TickInput {
-                buttons: human.buttons,
+                buttons: human.tap.tick(human.buttons),
                 aim: human.aim,
                 act,
             };
@@ -2541,7 +2557,7 @@ impl Net {
                 *power = p;
             }
             return TickInput {
-                buttons: human.buttons,
+                buttons: human.tap.tick(human.buttons),
                 aim: human.aim,
                 act,
             };
@@ -2598,18 +2614,42 @@ impl Net {
                 }
             }
         }
-        if !catching_up {
-            let tick_num = sim.tick_count();
-            let stats = *sim.stats();
-            self.record_casts(tick_num, &ev);
-            if self.records.len() < MAX_RECORDS {
-                self.records.push((stats, ev));
-            }
-        }
+        let (tick, stats) = (sim.tick_count(), *sim.stats());
         let calamity = self.m.as_ref().and_then(|m| m.calamity);
         let mine = flags.turn_began.is_some_and(|s| self.human_seat(s));
-        if let Some((text, ms)) = tick_callout(&flags, catching_up, calamity, mine) {
+        let now = tick_callout(&flags, catching_up, calamity, mine);
+        if let Some((text, ms)) = now {
             self.show_callout(text, ms);
+        }
+        if !catching_up {
+            for tick in self.held.release() {
+                self.show_tick(tick);
+            }
+            self.show_tick(catch_up::Shown {
+                tick,
+                stats,
+                events: ev,
+                callout: None,
+            });
+        } else {
+            let later = tick_callout(&flags, false, calamity, mine).filter(|_| now.is_none());
+            self.held.push(catch_up::Shown {
+                tick,
+                stats,
+                events: ev,
+                callout: later,
+            });
+        }
+    }
+
+    /// Hands one tick to the renderer, the sound and the callouts.
+    fn show_tick(&mut self, tick: catch_up::Shown) {
+        if let Some((text, ms)) = tick.callout {
+            self.show_callout(text, ms);
+        }
+        self.record_casts(tick.tick, &tick.events);
+        if self.records.len() < MAX_RECORDS {
+            self.records.push((tick.stats, tick.events));
         }
     }
 
@@ -2957,7 +2997,7 @@ impl Net {
             .active_artificer
             .and_then(|id| sim.artificers().into_iter().find(|w| w.id == id))
             .is_some_and(|w| w.alive && w.hp > 0);
-        json!({
+        let mut state = json!({
             "running": true,
             "sandbox": self.sandbox.is_some(),
             "no_cooldowns": self.sandbox.as_ref().map(|s| s.no_cooldowns),
@@ -3004,7 +3044,14 @@ impl Net {
             "lives": sim.artificers().iter().map(|w| sim.live_life(w.id).map_or(0, |l| l.lives)).collect::<Vec<_>>(),
             "respawn": self.bridge_respawn(),
             "predict": self.bridge_predict(),
-        })
+        });
+        // Beside the macro, which is at its size limit.
+        state["map"] = json!([sim.size().0, sim.size().1]);
+        state["view"] = crate::respawn_pick::pick_view().map_or(
+            Value::Null,
+            |(c, ppc, v)| json!({"center": [c.x, c.y], "ppc": ppc, "size": [v.x, v.y]}),
+        );
+        state
     }
 }
 
@@ -4397,6 +4444,7 @@ impl SimService for ClientSim {
                 x.end_turn = h.end_turn;
                 x.power = h.power;
                 x.stroke = h.stroke;
+                x.tap = h.tap;
             });
             let mut out = Vec::new();
             if let Some(f) = n.facts(&h) {
@@ -4531,6 +4579,7 @@ fn forward_input(
     let mut cast = false;
     set_human(|h| {
         h.buttons = input.buttons;
+        h.tap.frame(input.buttons);
         h.aim = input.aim;
         h.charge = charge;
         if let Some(commit) = paint_commit {
@@ -5210,6 +5259,18 @@ pub(crate) mod tests {
             TransportKind::Relay,
             once_transport(AnyTransport(Box::new(peer_end))),
         )
+    }
+
+    /// The feedback form says a match is paused exactly when this is true, and the same answer
+    /// holds the match still. (The P2P host only exists in the browser build.)
+    #[test]
+    fn only_a_match_in_this_tab_pauses_for_the_feedback_form() {
+        assert!(Net::open("Morgana", MatchMode::Duel).pauses_here());
+        let (end, _far_end) = Loopback::pair();
+        let p2p = Net::connect_p2p_guest("PAWSED", "Hecate", AnyTransport(Box::new(end)));
+        assert!(!p2p.pauses_here());
+        let (_room, host, guest) = live_trial_room("PAWSED");
+        assert!(!host.pauses_here() && !guest.pauses_here());
     }
 
     fn pump_relay(host: &mut RoomHost<Loopback>, peers: &mut [&mut Net], rounds: usize) {
@@ -7031,6 +7092,437 @@ pub(crate) mod tests {
         click(&mut c, "btn.forfeit.confirm");
         c.tick(32);
         assert!(!match_running());
+    }
+
+    /// Casts, damage, knockouts and all other events, as one page's effects and sounds get them.
+    /// Damage counts points, because older hits are added up into one number.
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    struct Show {
+        casts: u32,
+        damage: u32,
+        kos: u32,
+        other: u32,
+        /// The most ticks handed over in one frame.
+        burst: usize,
+    }
+
+    impl Show {
+        fn add(&mut self, e: &SimEvent) {
+            match *e {
+                SimEvent::Cast { .. } => self.casts += 1,
+                SimEvent::Damage { amount, .. } => self.damage += u32::from(amount),
+                SimEvent::Knockout { .. } | SimEvent::RingOut { .. } => self.kos += 1,
+                _ => self.other += 1,
+            }
+        }
+    }
+
+    /// A connection as the watching page sees it.
+    #[derive(Clone, Copy, Debug)]
+    struct Lag {
+        live: bool,
+        /// The page stops for this long, starting before the cast.
+        frozen: u32,
+        frame_ms: u32,
+        /// The room's messages arrive this far apart.
+        deliver: u32,
+    }
+
+    /// One player casts at their own feet while another watches. Returns what happened and what
+    /// the watcher was shown, up to the tick the watcher has reached. `run` of 8 moves the cast
+    /// through the freeze. `None` if the caster was knocked out first, as can happen in a Live Trial.
+    fn watch_a_cast(lag: Lag, run: u32) -> Option<(Show, Show)> {
+        let (mut room, a, b) = if lag.live {
+            live_trial_room("LAGCAST")
+        } else {
+            duel_room("LAGCAST")
+        };
+        let (mut caster, mut watcher) = (a, b);
+        let mut now = wall_ms();
+        let mut down = HumanFrame {
+            aim: 16_384,
+            ..Default::default()
+        };
+        let mut idle = HumanFrame::default();
+        let mut happened: Vec<(u32, SimEvent)> = Vec::new();
+        let mut seen = Show::default();
+        let tick = |net: &Net| net.sim().unwrap().tick_count();
+        let mut counted_from = 0;
+        let (mut frozen_at, mut cast, mut owed, mut since) = (None, false, 0, 0);
+        for f in 0..420u32 {
+            now += 16;
+            since += 16;
+            if since >= lag.deliver {
+                room.pump(now);
+                since = 0;
+            }
+            if f == 4 && !lag.live && !caster.human_turn() {
+                // The other player goes first. Count from here, or the first ticks count twice.
+                std::mem::swap(&mut caster, &mut watcher);
+                happened.clear();
+                seen = Show::default();
+                counted_from = tick(&watcher);
+            }
+            let ready = lag.live
+                || caster.human_turn() && caster.sim().unwrap().turn().phase == TurnPhase::Action;
+            if frozen_at.is_none() && f >= 60 + run && ready {
+                frozen_at = Some(f);
+            }
+            let since_freeze = frozen_at.map(|at| f - at);
+            if !cast && ready && since_freeze.is_some_and(|n| n >= lag.frozen / 16 * run / 8) {
+                caster.m.as_mut().unwrap().pending = Some(Act::Cast { slot: 5, power: 30 });
+                cast = true;
+            }
+            caster.step(16, &mut down);
+            // The caster's own page never lags, so its records are its latest ticks.
+            let first = tick(&caster) + 1 - caster.records.len() as u32;
+            for (at, (_, ev)) in (first..).zip(caster.records.drain(..)) {
+                happened.extend(ev.into_iter().map(|e| (at, e)));
+            }
+            owed += 16;
+            let settling = f >= 380; // both pages smooth at the end, so that nothing is in flight
+            if since_freeze.is_none_or(|n| n * 16 >= lag.frozen)
+                && (owed >= lag.frame_ms || settling)
+            {
+                watcher.step(owed.min(1_000), &mut idle);
+                seen.burst = seen.burst.max(watcher.records.len());
+                for (_, ev) in watcher.records.drain(..) {
+                    ev.iter().for_each(|e| seen.add(e));
+                }
+                owed = 0;
+            }
+        }
+        assert!(
+            !watcher.catching_up() || watcher.held.is_empty(),
+            "still holding ticks"
+        );
+        let mut truth = Show::default();
+        for (_, e) in happened
+            .iter()
+            .filter(|(at, _)| (counted_from + 1..=tick(&watcher)).contains(at))
+        {
+            truth.add(e);
+        }
+        (truth.casts >= 1 && truth.damage >= 1).then_some((truth, seen))
+    }
+
+    /// Two relay players in a started turn-based duel.
+    fn duel_room(code: &str) -> (RoomHost<Loopback>, Net, Net) {
+        let mut room = RoomHost::new(
+            RoomConfig::new(RoomCode(code.into()), RoomKind::Relay),
+            entropy(),
+        );
+        let mut host = connect_relay_peer(&mut room, code, "Morgana");
+        let mut guest = connect_relay_peer(&mut room, code, "Hecate");
+        pump_relay(&mut room, &mut [&mut host, &mut guest], 8);
+        let (_, blob) = level_table().first().expect("starter level").clone();
+        host.session.set_level(blob).unwrap();
+        pump_relay(&mut room, &mut [&mut host, &mut guest], 8);
+        host.fill_spellbooks();
+        guest.fill_spellbooks();
+        pump_relay(&mut room, &mut [&mut host, &mut guest], 8);
+        host.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        guest.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        pump_relay(&mut room, &mut [&mut host, &mut guest], 8);
+        host.session.lobby_op(LobbyOp::Start).unwrap();
+        pump_relay(&mut room, &mut [&mut host, &mut guest], 8);
+        host.begin_match();
+        guest.begin_match();
+        (room, host, guest)
+    }
+
+    /// Someone who watches another player's turn on a slow page, over a bursty connection or
+    /// through a freeze still sees the cast, all of its damage and the knockouts, each once.
+    #[test]
+    fn a_lagging_watcher_still_sees_what_was_cast_and_what_it_did() {
+        a_lagging_watcher(false);
+    }
+
+    #[test]
+    fn a_lagging_watcher_of_a_live_trial_still_sees_what_was_cast_and_what_it_did() {
+        a_lagging_watcher(true);
+    }
+
+    fn a_lagging_watcher(live: bool) {
+        let smooth = Lag {
+            live,
+            frozen: 0,
+            frame_ms: 16,
+            deliver: 16,
+        };
+        let mut cases = vec![smooth];
+        cases.extend([256, 512, 1024, 2048].map(|frozen| Lag { frozen, ..smooth }));
+        cases.extend([96, 256].map(|frame_ms| Lag { frame_ms, ..smooth }));
+        cases.extend([96, 256].map(|deliver| Lag { deliver, ..smooth }));
+        for lag in cases {
+            for run in [0, 2, 5, 7] {
+                let (truth, seen) = watch_a_cast(lag, run).expect("a cast that hits");
+                let main = |s: Show| (s.casts, s.damage, s.kos);
+                assert_eq!(main(seen), main(truth), "{lag:?}, run {run}");
+                // Never more than half a second in one go: then nothing at all is left out.
+                if seen.burst <= 30 {
+                    assert_eq!(seen.other, truth.other, "{lag:?}, run {run}");
+                }
+                assert!(seen.other <= truth.other && seen.burst <= 60, "{seen:?}");
+            }
+        }
+    }
+
+    /// A Live Trial player's own page freezes as their cast, throw and landing are on the way to
+    /// the room. Each is still shown, once, and the page goes on drawing their body.
+    #[test]
+    fn live_trial_a_frozen_players_own_cast_is_shown_once() {
+        for frozen in [0, 200, 400] {
+            for act in [Act::Cast { slot: 5, power: 30 }, Act::Swift { power: 60 }] {
+                let (mut room, mut host, mut me) = live_trial_room("OWNCAST");
+                let mut now = wall_ms();
+                let (mut other, mut mine) = (HumanFrame::default(), HumanFrame::default());
+                let tick = |net: &Net| net.sim().unwrap().tick_count();
+                let (mut truth, mut shown) = (Vec::new(), Vec::new());
+                let (mut owed, mut grounded) = (0, Vec::new());
+                for f in 0..240u32 {
+                    now += 16;
+                    room.pump(now);
+                    host.step(16, &mut other);
+                    let first = tick(&host) + 1 - host.records.len() as u32;
+                    for (at, (_, ev)) in (first..).zip(host.records.drain(..)) {
+                        truth.extend(ev.into_iter().map(|e| (at, e)));
+                    }
+                    // Jump, act in the air, then freeze until after the landing.
+                    mine.buttons = if (50..70).contains(&f) {
+                        sim::buttons::HOVER
+                    } else {
+                        0
+                    };
+                    if f == 60 {
+                        me.m.as_mut().unwrap().pending = Some(act);
+                    }
+                    owed += 16;
+                    if (61..61 + frozen / 16).contains(&f) {
+                        continue;
+                    }
+                    me.step(owed, &mut mine);
+                    owed = 0;
+                    if f == 60 || f == 61 + frozen / 16 {
+                        let all = me.sim().unwrap().artificers();
+                        let seat = me.local_human_seat();
+                        grounded.push(all.iter().any(|w| w.seat == seat && w.grounded));
+                    }
+                    if !me.records.is_empty() && f > 61 && f < 120 {
+                        let sim = me.sim().unwrap();
+                        let id = sim
+                            .artificers()
+                            .iter()
+                            .find(|w| w.seat == me.local_human_seat() && w.alive)
+                            .map(|w| w.id);
+                        // Cast effects start at the body in this list, so it has to be drawn.
+                        let mut views = sim.artificers();
+                        me.draw_own(&mut views);
+                        assert!(id.is_none_or(|id| views.iter().any(|w| w.id == id && w.alive)));
+                    }
+                    shown.extend(me.records.drain(..).flat_map(|(_, ev)| ev));
+                }
+                let end = tick(&me);
+                let truth: Vec<_> = (truth.into_iter())
+                    .filter(|(at, _)| *at <= end)
+                    .map(|(_, e)| e)
+                    .collect();
+                let seat = me.local_human_seat();
+                let id = (me.sim().unwrap().artificers().iter())
+                    .find(|w| w.seat == seat)
+                    .map(|w| w.id)
+                    .unwrap();
+                let acted = |list: &[SimEvent]| {
+                    list.iter()
+                        .filter(|e| {
+                            matches!(e, SimEvent::Cast { artificer, .. } | SimEvent::SwiftCast { artificer, .. } if *artificer == id)
+                        })
+                        .count()
+                };
+                assert_eq!(
+                    grounded,
+                    [false, frozen == 400],
+                    "{act:?}: in the air, then landed"
+                );
+                assert_eq!(acted(&truth), 1, "{act:?} reached the room");
+                assert_eq!(
+                    shown, truth,
+                    "{act:?}, frozen {frozen} ms: the same, in order, once"
+                );
+            }
+        }
+    }
+
+    /// A page frozen across its player's own knockout, or across their drop-in, comes back to the
+    /// state the room is in: the pick prompt, the body and "Not safe there" all follow the sim.
+    #[test]
+    fn live_trial_a_freeze_across_a_knockout_or_a_drop_in_leaves_the_pick_right() {
+        for (at_knockout, at_pick) in [(0, 0), (500, 0), (1500, 0), (2500, 0), (0, 500), (0, 1500)]
+        {
+            let (mut room, mut host, mut me) = live_trial_room_with_hp("LAGKO", Some(5));
+            let mut now = wall_ms();
+            let mut other = HumanFrame::default();
+            let mut mine = HumanFrame {
+                aim: 16_384,
+                ..Default::default()
+            };
+            let seat = me.local_human_seat();
+            let life = |net: &Net| {
+                let sim = net.sim().unwrap();
+                let w = (sim.artificers().into_iter())
+                    .find(|w| w.seat == seat)
+                    .unwrap();
+                (w.alive, sim.live_life(w.id).unwrap().down)
+            };
+            let tick = |net: &Net| net.sim().unwrap().tick_count();
+            let case = format!("frozen {at_knockout} ms at the knockout, {at_pick} ms at the pick");
+            let mut rooms_view = std::collections::BTreeMap::new();
+            let (mut frozen_until, mut cast, mut picked, mut kos, mut owed) =
+                (0, false, None, 0, 0);
+            let mut back = false;
+            for f in 0..900u32 {
+                now += 16;
+                room.pump(now);
+                host.step(16, &mut other);
+                host.records.clear();
+                rooms_view.insert(tick(&host), life(&host));
+                if host.finished() {
+                    break;
+                }
+                owed += 16;
+                if f < frozen_until {
+                    continue;
+                }
+                if f >= 60 && !cast {
+                    me.m.as_mut().unwrap().pending = Some(Act::Cast { slot: 5, power: 30 });
+                    cast = true;
+                    frozen_until = f + 1 + at_knockout / 16;
+                }
+                if let (Some(id), None) = (me.local_pick(), picked) {
+                    let mut spots = Vec::new();
+                    me.sim().unwrap().respawn_spots(id, &mut spots);
+                    me.queue_respawn(spots[0].x, spots[0].y);
+                    picked = Some(f);
+                    frozen_until = f + 1 + at_pick / 16;
+                }
+                me.step(owed.min(1_000), &mut mine);
+                owed = 0;
+                let (alive, down) = life(&me);
+                if let Some(room) = rooms_view.get(&tick(&me)) {
+                    assert_eq!((alive, down), *room, "{case}, frame {f}");
+                }
+                let open = (1..=sim::RESPAWN_PICK_TICKS).contains(&down);
+                assert_eq!(
+                    me.local_pick().is_some(),
+                    open,
+                    "{case}, frame {f}: the prompt"
+                );
+                assert_eq!(
+                    me.refused_pick(),
+                    None,
+                    "{case}, frame {f}: nothing was refused"
+                );
+                let id = (me.sim().unwrap().artificers().iter())
+                    .find(|w| w.seat == seat)
+                    .map(|w| w.id)
+                    .unwrap();
+                kos += (me.records.drain(..).flat_map(|(_, ev)| ev))
+                    .filter(|e| {
+                        matches!(e, SimEvent::Knockout { artificer, .. } | SimEvent::RingOut { artificer, .. } if *artificer == id)
+                    })
+                    .count();
+                if alive && picked.is_some() {
+                    back = true;
+                    break;
+                }
+            }
+            assert!(cast && back, "{case}: knocked out and back in");
+            assert_eq!(kos, 1, "{case}: the knockout is shown once");
+        }
+    }
+
+    /// Twenty seconds of a Live Trial between two players and two bots, who all cast: each tick's
+    /// stats and events, and the sim at the end.
+    pub(crate) fn a_four_player_fight() -> (Sim, Vec<(sim::TickStats, Vec<SimEvent>)>) {
+        let (mut room, mut a, mut b) = live_trial_room("BUSYFOUR");
+        let mut now = wall_ms();
+        let mut humans = [HumanFrame::default(), HumanFrame::default()];
+        let mut ticks = Vec::new();
+        for f in 0..1_200u32 {
+            now += 16;
+            room.pump(now);
+            for (i, (net, human)) in [&mut a, &mut b].into_iter().zip(&mut humans).enumerate() {
+                human.aim = if i == 0 { 60_000 } else { 38_000 };
+                if f % 15 == 0 {
+                    let slot = [5, 6, 0, 2, 3][(f / 15) as usize % 5];
+                    net.m.as_mut().unwrap().pending = Some(Act::Cast { slot, power: 70 });
+                }
+                net.step(16, human);
+            }
+            ticks.append(&mut a.records);
+            b.records.clear();
+        }
+        (a.sim().unwrap().clone(), ticks)
+    }
+
+    #[test]
+    #[ignore = "prints how much of a cast a lagging watcher is shown in turns"]
+    fn measure_what_a_lagging_watcher_is_shown_in_turns() {
+        measure_lag(false);
+    }
+
+    #[test]
+    #[ignore = "prints how much of a cast a lagging watcher is shown in a Live Trial"]
+    fn measure_what_a_lagging_watcher_is_shown_in_a_live_trial() {
+        measure_lag(true);
+    }
+
+    fn measure_lag(live: bool) {
+        {
+            let smooth = Lag {
+                live,
+                frozen: 0,
+                frame_ms: 16,
+                deliver: 16,
+            };
+            let mut cases = vec![smooth];
+            cases.extend(
+                [128, 192, 256, 512, 1024, 1600, 2500].map(|frozen| Lag { frozen, ..smooth }),
+            );
+            cases.extend([48, 96, 128, 192, 256].map(|frame_ms| Lag { frame_ms, ..smooth }));
+            cases.extend([96, 128, 192, 256, 400].map(|deliver| Lag { deliver, ..smooth }));
+            for lag in cases {
+                #[rustfmt::skip]
+                let (mut runs, mut cast, mut hurt, mut lost, mut all, mut other, mut others, mut burst) =
+                    (0, 0, 0, 0, 0, 0, 0, 0);
+                for run in 0..8 {
+                    let Some((truth, seen)) = watch_a_cast(lag, run) else {
+                        continue;
+                    };
+                    runs += 1;
+                    cast += u32::from(seen.casts < truth.casts);
+                    hurt += u32::from(seen.damage < truth.damage);
+                    lost += truth.damage.saturating_sub(seen.damage);
+                    all += truth.damage;
+                    other += truth.other.saturating_sub(seen.other);
+                    others += truth.other;
+                    burst = burst.max(seen.burst);
+                    assert!(
+                        seen.casts <= truth.casts && seen.damage <= truth.damage,
+                        "shown twice"
+                    );
+                }
+                println!(
+                    "LAG {} frozen {:4} frame {:3} delivery {:3}: a cast missed {cast}/{runs}, damage missed {hurt}/{runs} ({}% of it), other events {}%, most ticks in a frame {burst}",
+                    if live { "live " } else { "turns" },
+                    lag.frozen,
+                    lag.frame_ms,
+                    lag.deliver,
+                    lost * 100 / all.max(1),
+                    other * 100 / others.max(1),
+                );
+            }
+        }
     }
 
     #[test]
@@ -10031,7 +10523,7 @@ pub(crate) mod tests {
     const VIEWS: [(&str, i32); 5] = [
         ("as built", predict::LEAD_PX),
         ("whole lead", i32::MAX),
-        ("lead up to 4 px", 4),
+        ("6 px, no soft start", predict::LEAD_PX),
         ("off", 0),
         ("whole lead, Balls ahead too", i32::MAX),
     ];
@@ -10286,9 +10778,14 @@ pub(crate) mod tests {
             }
             // What the screen showed of this tick when Balls were drawn there too.
             let then = poses.front().filter(|p| p.0 <= now).map_or(shown, |p| p.1);
+            let on_screen = peers[1].own_walk().map_or(w.pos, |(_, w)| w.pos);
             let views = std::array::from_fn::<_, { VIEWS.len() }, _>(|i| {
                 if i == AHEAD {
                     return then;
+                }
+                // The start of a jump is softer than the limit alone.
+                if i == 0 {
+                    return on_screen;
                 }
                 let most = VIEWS[i].1;
                 sim::Px {
@@ -10296,8 +10793,8 @@ pub(crate) mod tests {
                     y: w.pos.y + off.1.clamp(-most, most),
                 }
             });
-            let on_screen = peers[1].own_walk().map_or(w.pos, |(_, w)| w.pos);
-            assert_eq!(views[0], on_screen, "the first view is the picture");
+            let near = |a: i32, b: i32| (a - b).abs() <= predict::LEAD_PX;
+            assert!(near(on_screen.x, w.pos.x) && near(on_screen.y, w.pos.y));
             for (v, body) in r.views.iter_mut().zip(views) {
                 let shift = |p: sim::Px| sim::Px {
                     x: p.x + body.x - w.pos.x,
@@ -10864,6 +11361,7 @@ pub(crate) mod tests {
                 shots: Vec<sim::BodyId>,
                 landed: Vec<sim::Px>,
                 pose: sim::Px,
+                launch: Option<sim::Pose>,
                 began: Option<sim::Px>,
             }
             let mut flight: Option<Flight> = None;
@@ -10885,17 +11383,26 @@ pub(crate) mod tests {
                     .sim()
                     .and_then(|s| s.artificers().into_iter().find(|w| w.seat == Some(seat)));
                 if let Some(w) = me.filter(|w| w.alive && t > start + 1_000) {
-                    let pose = peers[1].own_pose(w.id).expect("a predicted pose");
+                    let launch = peers[1].own_launch(w.id).expect("a predicted pose");
+                    let pose = launch.at;
+                    let moving = |at| sim::Pose { at, ..launch };
+                    let real = sim::Pose {
+                        at: w.pos,
+                        vx: w.vx,
+                        vy: w.vy,
+                    };
                     let drawn = peers[1].own_body.whole.unwrap();
                     lead.push((pose.x - w.pos.x).unsigned_abs().into());
                     // The first dot keeps the place by the predicted body that it has by the
                     // room's without a pose, unless a wall cuts one of the two first steps short.
-                    let first = |from: Option<sim::Px>, body: sim::Px| {
+                    let first = |from: Option<sim::Pose>, body: sim::Px| {
                         let shot = guide(&peers[1], slot, humans[1].aim, from)?;
                         let dot = shot.path.first().filter(|_| shot.path.len() > 2)?;
                         Some((dot.x - body.x, dot.y - body.y))
                     };
-                    if let (Some(a), Some(b)) = (first(Some(pose), pose), first(None, w.pos)) {
+                    if let (Some(a), Some(b)) =
+                        (first(Some(launch), pose), first(Some(moving(w.pos)), w.pos))
+                    {
                         dots += 1;
                         same += u32::from(a == b);
                         step = step.max(a.0.abs()).max(a.1.abs());
@@ -10907,7 +11414,7 @@ pub(crate) mod tests {
                     let tick = peers[1].sim().unwrap().tick_count();
                     while probes.front().is_some_and(|p| p.tick <= tick) {
                         let p = probes.pop_front().unwrap();
-                        let truth = wall(guide(&peers[1], p.slot, p.aim, Some(w.pos)));
+                        let truth = wall(guide(&peers[1], p.slot, p.aim, Some(real)));
                         if let (Some(at), true) = (truth, p.guided.iter().all(Option::is_some)) {
                             for (all, g) in missed.iter_mut().zip(p.guided.into_iter().flatten()) {
                                 all.push(far(g, at));
@@ -10924,7 +11431,8 @@ pub(crate) mod tests {
                                 x: w.pos.x + (pose.x - w.pos.x).clamp(-most, most),
                                 y: w.pos.y + (pose.y - w.pos.y).clamp(-most, most),
                             };
-                            guide(&peers[1], slot, aim, Some(at)).and_then(|s| Some(s.impact?.at))
+                            guide(&peers[1], slot, aim, Some(moving(at)))
+                                .and_then(|s| Some(s.impact?.at))
                         });
                         // The room moves the body once more before it casts.
                         let tick = tick + peers[1].own_body.tally.ahead + 1;
@@ -10950,9 +11458,10 @@ pub(crate) mod tests {
                             }
                         }
                         flight = Some(Flight {
-                            guided: guide(&peers[1], slot, humans[1].aim, Some(pose))
+                            guided: guide(&peers[1], slot, humans[1].aim, Some(launch))
                                 .and_then(|s| Some(s.impact?.at)),
                             pose,
+                            launch: Some(launch),
                             ..Flight::default()
                         });
                         peers[1].m.as_mut().unwrap().pending = Some(Act::Cast { slot, power: 100 });
@@ -10973,7 +11482,9 @@ pub(crate) mod tests {
                             f.shots.push(body);
                             if f.began.is_none() {
                                 f.began = Some(at);
-                                f.exact = wall(guide(&peers[1], slot, humans[1].aim, Some(at)));
+                                // Walking at a steady speed on the cast's tick.
+                                let from = f.launch.map(|p| sim::Pose { at, ..p });
+                                f.exact = wall(guide(&peers[1], slot, humans[1].aim, from));
                             }
                         }
                         SimEvent::Impact { body, at, .. } if f.shots.contains(&body) => {
@@ -11021,6 +11532,128 @@ pub(crate) mod tests {
             assert!(on.len() > 200, "guides compared: {}", on.len());
             // Many shots meet the same wall either way, so compare means, not medians.
             assert!(2.0 * mean(on) < mean(off), "{} {}", mean(on), mean(off));
+        }
+    }
+
+    /// Six short jumps from rest over an emulated link: what the picture shows in each 17 ms
+    /// frame from the press on, how far the body has risen in it, as (drawn, without the 6 px
+    /// limit, in the room), and how often the room saw the body leave the ground.
+    /// `uneven`: frames of 17 to 100 ms.
+    fn jump_frames(
+        rtt_ms: u64,
+        jitter_ms: u64,
+        loss_ppm: u64,
+        uneven: bool,
+        seed: u64,
+    ) -> (Vec<Vec<[i32; 3]>>, u32) {
+        let NetemRoom {
+            link,
+            mut room,
+            mut peers,
+            base,
+            mut t,
+            ..
+        } = netem_room(
+            2,
+            rtt_ms,
+            loss_ppm,
+            jitter_ms,
+            Recovery::Tcp,
+            None,
+            seed,
+            Some(5_000),
+        );
+        let seat = peers[1].local_human_seat().unwrap();
+        let mut humans = [HumanFrame::default(), HumanFrame::default()];
+        let mut frame_ms = [17, 17, 50, 17, 33, 17, 17, 100, 17, 25].iter().cycle();
+        let (mut last_frame, mut next_frame) = (t, t + 17);
+        let (from, mut jumps, mut left, mut grounded) = (t + 2_000, Vec::new(), 0, true);
+        while t + 1 < from + 6 * 1_500 {
+            t += 1;
+            link.clock.set(t);
+            room.pump(base + t);
+            if t < next_frame {
+                continue;
+            }
+            let dt = (t - last_frame) as u32; // at most 100
+            last_frame = t;
+            next_frame = t + if uneven {
+                *frame_ms.next().unwrap()
+            } else {
+                17
+            };
+            // Pressed for 100 ms, once every 1.5 s.
+            let at = t.checked_sub(from).map(|ms| ms % 1_500);
+            let down = at.is_some_and(|ms| ms < 100);
+            let was = humans[1].buttons != 0;
+            humans[1].buttons = if down { sim::buttons::HOVER } else { 0 };
+            for (peer, human) in peers.iter_mut().zip(&mut humans) {
+                peer.step(dt, human);
+                peer.records.clear();
+            }
+            let me = peers[1].sim().unwrap().artificers();
+            let me = *me.iter().find(|w| w.seat == Some(seat)).unwrap();
+            left += u32::from(grounded && !me.grounded && t > from);
+            grounded = me.grounded;
+            if down && !was {
+                jumps.push((me.pos.y, Vec::new()));
+            }
+            if let Some((y, frames)) = jumps.last_mut() {
+                let drawn = peers[1].own_walk().map_or(me.pos, |(_, w)| w.pos);
+                let whole = peers[1].own_body.whole.unwrap_or(me.pos);
+                frames.push([drawn, whole, me.pos].map(|p| *y - p.y));
+            }
+        }
+        (jumps.into_iter().map(|j| j.1).collect(), left)
+    }
+
+    /// A jump starts in the frame after the press at any round trip, and none is lost or
+    /// played twice.
+    #[test]
+    fn live_trial_a_jump_starts_at_once_and_lands_once() {
+        for (rtt_ms, jitter, loss, uneven) in [
+            (0, 5, 0, false),
+            (40, 5, 0, false),
+            (100, 5, 0, false),
+            (0, 5, 0, true),
+            (40, 5, 0, true),
+            (100, 5, 0, true),
+            (100, 60, 0, false),
+            (100, 5, 20_000, false),
+        ] {
+            let what =
+                format!("{rtt_ms} ms, jitter {jitter}, loss {loss} ppm, uneven frames {uneven}");
+            let (jumps, left) = jump_frames(rtt_ms, jitter, loss, uneven, 5);
+            println!("JUMP {what}");
+            for (name, i) in [("drawn", 0), ("no limit", 1), ("room", 2)] {
+                let rise: Vec<_> = jumps[1].iter().take(26).map(|f| f[i]).collect();
+                println!("JUMP   {name:8} {rise:?}");
+            }
+            assert_eq!((jumps.len(), left), (6, 6), "{what}");
+            let mut hangs = Vec::new();
+            for (n, frames) in jumps.iter().enumerate() {
+                let first = frames.iter().position(|f| f[0] > 0).unwrap();
+                assert!(first <= 1, "{what}, jump {n}: first moved in frame {first}");
+                let top = frames.iter().map(|f| f[0]).max().unwrap();
+                assert!((30..=37).contains(&top), "{what}, jump {n}: rose {top} px");
+                let (mut run, mut most) = (0, 0);
+                let up = frames.iter().take_while(|f| f[0] < 30).map(|f| f[0]);
+                for (a, b) in up.clone().zip(up.skip(1)) {
+                    assert!(b >= a, "{what}, jump {n}: a step back from {a} to {b} px");
+                    run = if a == b { run + 1 } else { 0 };
+                    most = most.max(run);
+                }
+                assert!(
+                    frames
+                        .iter()
+                        .all(|f| (f[0] - f[2]).abs() <= predict::LEAD_PX)
+                );
+                hangs.push(most);
+            }
+            println!("JUMP   frames without a move on the way up, per jump: {hangs:?}");
+            if jitter + loss < 10 && !uneven {
+                assert!(hangs.iter().all(|&n| n <= 3), "{what}: hangs {hangs:?}");
+            }
         }
     }
 

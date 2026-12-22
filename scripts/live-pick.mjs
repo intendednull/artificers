@@ -113,6 +113,9 @@ export function livePicker(log, send) {
         const {start, end, sent} = pend.window;
         const event = r?.placement;
         if ((!event || event.tick <= start) && st.tick < end) {
+          // A page that just rejoined plays behind the room, so the answer to a click is further
+          // off by as many ticks: count only from when it has caught up.
+          if (r?.syncing) pend.tick = Math.max(pend.tick, st.tick);
           if (!ready || st.tick < pend.tick + RETRY_TICKS) return;
           // The camera can still be moving to the overview when the first click
           // lands, and the sim refuses a pick with no safe spot within 16 cells.
