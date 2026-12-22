@@ -1335,15 +1335,15 @@ impl UiModel {
                     let help = if self.layout == crate::LayoutMode::CompactTouch {
                         match self.touch_controls {
                             crate::TouchControlMode::Joystick => {
-                                "Left thumbstick move & hover · Drag right arena to aim · Release to cast · Pinch to zoom".to_owned()
+                                "Left thumbstick move, up to jump, hold to hover · Drag right arena to aim · Release to cast · Pinch to zoom".to_owned()
                             }
                             crate::TouchControlMode::Buttons => {
-                                "Left pad move & hover · Drag arena to aim · Release to cast · Pinch to zoom".to_owned()
+                                "Left pad move, up to jump, hold to hover · Drag arena to aim · Release to cast · Pinch to zoom".to_owned()
                             }
                         }
                     } else {
                         format!(
-                            "{}/{} walk · {} hover · {}-{} spells · {} & {} shortcuts · {} swift · {} center · Esc pause",
+                            "{}/{} walk · {} jump, hold to hover · {}-{} spells · {} & {} shortcuts · {} swift · {} center · Esc pause",
                             self.keybinds.hint(KeyAction::MoveLeft),
                             self.keybinds.hint(KeyAction::MoveRight),
                             self.keybinds.hint(KeyAction::Hover),

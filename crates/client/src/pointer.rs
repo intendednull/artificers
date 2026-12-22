@@ -337,6 +337,9 @@ pub struct Pointer {
     /// One-frame still tap on the open arena by a finger that was not a slingshot, in logical
     /// CSS px (Live Trial respawn pick, `respawn_pick.rs`).
     pub arena_tap: Option<Vec2>,
+    /// `buttons::HOVER` for the frame in which a finger on the hover pad or the joystick lifted,
+    /// so one that came and went within a frame still jumps.
+    pub hover_tap: u8,
 }
 
 impl Pointer {
@@ -356,6 +359,7 @@ impl Pointer {
         self.had_touch_this_frame = false;
         self.slingshot_release = None;
         self.arena_tap = None;
+        self.hover_tap = 0;
         self.pinch = PinchDelta::default();
         self.touch_mouse_guard = self.touch_mouse_guard.saturating_sub(1);
     }
@@ -415,6 +419,23 @@ impl Pointer {
     /// Digital `sim::buttons` bitmask (`LEFT`, `RIGHT`, `HOVER`) from the active floating joystick.
     pub fn joystick_buttons(&self) -> u8 {
         self.joystick.map_or(0, |j| j.buttons)
+    }
+
+    /// A finger that had `role` lifted at `pos`.
+    pub fn note_lift(&mut self, role: &TouchRole, pos: Vec2) {
+        let bits = match role {
+            TouchRole::HoldPad { active } => {
+                let hover = ui::ids::HOLD_HUD_TOUCH_HOVER.id();
+                if active.contains(&hover) {
+                    sim::buttons::HOVER
+                } else {
+                    0
+                }
+            }
+            TouchRole::Joystick { anchor, .. } => eval_joystick(*anchor, pos).buttons,
+            _ => 0,
+        };
+        self.hover_tap |= bits & sim::buttons::HOVER;
     }
 
     /// Recomputes [`Pointer::joystick`] from the active `TouchRole::Joystick` finger (if any).

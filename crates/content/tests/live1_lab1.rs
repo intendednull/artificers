@@ -649,8 +649,8 @@ fn live1_hover_recharge_grounded_and_airborne() {
         buttons: buttons::HOVER,
         ..TickInput::default()
     };
-    // Drain hover completely (125 ticks).
-    for _ in 0..125 {
+    // Drain hover completely (15 ticks of jump, then 120).
+    for _ in 0..140 {
         sim.tick_multi(&[hover, TickInput::default()], &mut ev);
     }
     assert_eq!(sim.artificers()[0].hover, 0);

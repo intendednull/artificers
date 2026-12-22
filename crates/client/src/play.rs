@@ -476,6 +476,7 @@ pub fn current_seat_token() -> Option<proto::SeatToken> {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct HumanFrame {
     pub buttons: u8,
+    pub tap: crate::input::HoverTap,
     pub aim: u16,
     /// Enter: end the turn now.
     pub end_turn: bool,
@@ -2495,7 +2496,7 @@ impl Net {
                 *power = p;
             }
             let input = TickInput {
-                buttons: human.buttons,
+                buttons: human.tap.tick(human.buttons),
                 aim: human.aim,
                 act,
             };
@@ -2540,7 +2541,7 @@ impl Net {
                 *power = p;
             }
             return TickInput {
-                buttons: human.buttons,
+                buttons: human.tap.tick(human.buttons),
                 aim: human.aim,
                 act,
             };
@@ -4396,6 +4397,7 @@ impl SimService for ClientSim {
                 x.end_turn = h.end_turn;
                 x.power = h.power;
                 x.stroke = h.stroke;
+                x.tap = h.tap;
             });
             let mut out = Vec::new();
             if let Some(f) = n.facts(&h) {
@@ -4530,6 +4532,7 @@ fn forward_input(
     let mut cast = false;
     set_human(|h| {
         h.buttons = input.buttons;
+        h.tap.frame(input.buttons);
         h.aim = input.aim;
         h.charge = charge;
         if let Some(commit) = paint_commit {
@@ -11020,6 +11023,88 @@ pub(crate) mod tests {
             assert!(on.len() > 200, "guides compared: {}", on.len());
             // Many shots meet the same wall either way, so compare means, not medians.
             assert!(2.0 * mean(on) < mean(off), "{} {}", mean(on), mean(off));
+        }
+    }
+
+    /// Six short jumps from rest over an emulated link: what the picture shows in each 17 ms
+    /// frame from the press on, how far the body has risen in it, as (drawn, without the 6 px
+    /// limit, in the room), and how often the room saw the body leave the ground.
+    fn jump_frames(rtt_ms: u64, loss_ppm: u64, seed: u64) -> (Vec<Vec<[i32; 3]>>, u32) {
+        let NetemRoom {
+            link,
+            mut room,
+            mut peers,
+            base,
+            mut t,
+            ..
+        } = netem_room(
+            2,
+            rtt_ms,
+            loss_ppm,
+            5,
+            Recovery::Tcp,
+            None,
+            seed,
+            Some(5_000),
+        );
+        let seat = peers[1].local_human_seat().unwrap();
+        let mut humans = [HumanFrame::default(), HumanFrame::default()];
+        let (from, mut jumps, mut left, mut grounded) = (t + 2_000, Vec::new(), 0, true);
+        while t + 1 < from + 6 * 1_500 {
+            t += 1;
+            link.clock.set(t);
+            room.pump(base + t);
+            if !t.is_multiple_of(17) {
+                continue;
+            }
+            // Pressed for 100 ms, once every 1.5 s.
+            let at = t.checked_sub(from).map(|ms| ms % 1_500);
+            let down = at.is_some_and(|ms| ms < 100);
+            let was = humans[1].buttons != 0;
+            humans[1].buttons = if down { sim::buttons::HOVER } else { 0 };
+            for (peer, human) in peers.iter_mut().zip(&mut humans) {
+                peer.step(17, human);
+                peer.records.clear();
+            }
+            let me = peers[1].sim().unwrap().artificers();
+            let me = *me.iter().find(|w| w.seat == Some(seat)).unwrap();
+            left += u32::from(grounded && !me.grounded && t > from);
+            grounded = me.grounded;
+            if down && !was {
+                jumps.push((me.pos.y, Vec::new()));
+            }
+            if let Some((y, frames)) = jumps.last_mut() {
+                let drawn = peers[1].own_walk().map_or(me.pos, |(_, w)| w.pos);
+                let whole = peers[1].own_body.whole.unwrap_or(me.pos);
+                frames.push([drawn, whole, me.pos].map(|p| *y - p.y));
+            }
+        }
+        (jumps.into_iter().map(|j| j.1).collect(), left)
+    }
+
+    /// A jump starts in the frame after the press at any round trip, and none is lost or
+    /// played twice.
+    #[test]
+    fn live_trial_a_jump_starts_at_once_and_lands_once() {
+        for (rtt_ms, loss) in [(0, 0), (40, 0), (100, 0), (100, 20_000)] {
+            let (jumps, left) = jump_frames(rtt_ms, loss, 5);
+            for (name, i) in [("drawn", 0), ("no limit", 1), ("room", 2)] {
+                let rise: Vec<_> = jumps[1].iter().take(32).map(|f| f[i]).collect();
+                println!("JUMP {rtt_ms} ms, loss {loss}: {name:8} {rise:?}");
+            }
+            assert_eq!((jumps.len(), left), (6, 6), "{rtt_ms} ms, loss {loss}");
+            for (n, frames) in jumps.iter().enumerate() {
+                let first = frames.iter().position(|f| f[0] > 0).unwrap();
+                assert!(
+                    first <= 2,
+                    "{rtt_ms} ms, jump {n}: first moved in frame {first}"
+                );
+                let top = frames.iter().map(|f| f[0]).max().unwrap();
+                assert!(
+                    (33..=37).contains(&top),
+                    "{rtt_ms} ms, jump {n}: rose {top} px"
+                );
+            }
         }
     }
 

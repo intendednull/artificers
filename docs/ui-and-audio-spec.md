@@ -236,7 +236,7 @@ flowchart TD
 
 The walkable workshop takes the place of the old home menu. The QA bridge
 keeps the original screen and launch IDs. The player starts beside the
-Simulator. A and D move, W hovers, and E uses a station within 32 cells.
+Simulator. A and D move, W jumps and then hovers while held, and E uses a station within 32 cells.
 A tap or click anywhere on the station also opens it. Hold and release to
 cast into the sand pit. The four physical stations are the only permanent actions on
 the floor. Nothing floats above them. Use `?lab=ui` to exercise the illustrated
