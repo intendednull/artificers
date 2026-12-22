@@ -423,7 +423,7 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   - P2P host input delay (spec §2.1): the host's own inputs reach its sequencer with no delay. Measure
     the guests' median round trip and hold the host's samples by that much.
   - Own-movement prediction draws the player's body ahead of the room, but two things beside it still use the
-    confirmed body and trail it by a few pixels while walking: the Carry line from a spell to its caster
+    confirmed body and trail it by up to 6 px: the Carry line from a spell to its caster
     (`BodyAdornments::carry_from`, `spell_fx.rs`) and sticky spells attached to the player. Shift both in the client only.
   - A lobby Lives control (`select.lobby.lives`). Lives are fixed at 4 in Live Trial.
   - The Live Trial builder owns scripted Android Chrome and network conditions. The client lead

@@ -443,8 +443,16 @@ impl Net {
         let t = self.own_body.tally;
         let c = self.own_input.counts;
         let corrections = |c: super::predict::Corrections| serde_json::json!({"count": c.count, "over_4px": c.over_4px, "max_px": c.max_px});
+        let xy = |p: sim::Px| [p.x, p.y];
+        let room = self.local_human_seat().and_then(|seat| {
+            let all = self.session.lockstep()?.sim().world.artificers();
+            Some(xy(all.iter().find(|w| w.seat == Some(seat))?.pos))
+        });
         serde_json::json!({
-            "drawn": self.own_body.drawn.map(|(_, w)| [w.pos.x, w.pos.y]),
+            "drawn": self.own_body.drawn.map(|(_, w)| xy(w.pos)),
+            // The room's body, and where the player's own shots and the aim guide start.
+            "room": room,
+            "launch": self.own_body.predicted().map(|(_, at)| xy(at)),
             "ahead": t.ahead,
             "corrections": {"own_timing": corrections(t.own_timing), "outside": corrections(t.outside)},
             "changes": {"sent": c.sent, "landed": c.landed, "lost": c.lost},
