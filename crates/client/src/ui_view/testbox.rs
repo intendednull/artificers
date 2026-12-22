@@ -1023,6 +1023,23 @@ impl GasTap {
     fn density(&self, field: &[u16]) -> f32 {
         self.sample(field) / f32::from(sim::GAS_DENS_MAX)
     }
+
+    /// The look at this point, read up to half a cell away along `shift`. Past
+    /// the edge of a cloud there is no label, so the point keeps its own.
+    fn label(
+        &self,
+        flavors: &[crate::gas_render::flavor::Flavor],
+        shift: Vec2,
+    ) -> crate::gas_render::flavor::Flavor {
+        let at = |x: f32, y: f32| {
+            let corner = usize::from(self.fx + x >= 0.5) + 2 * usize::from(self.fy + y >= 0.5);
+            flavors[self.indices[corner]]
+        };
+        match at(shift.x, shift.y) {
+            crate::gas_render::flavor::Flavor::Plain => at(0.0, 0.0),
+            named => named,
+        }
+    }
 }
 
 fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &sim::GasSnapshot) {
@@ -1264,9 +1281,7 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
             }
             // The wavy seam of `gas.wesl`.
             let seam = |v: f32| ((v - 0.5) * 2.).clamp(-0.5, 0.5);
-            let sample = usize::from(warped.fx + seam(fine) >= 0.5)
-                + 2 * usize::from(warped.fy + seam(height) >= 0.5);
-            let flavor = flavors[warped.indices[sample]];
+            let flavor = warped.label(&flavors, Vec2::new(seam(fine), seam(height)));
             let pattern = pos * 0.084 - drift * 0.18 + warp * 0.24;
             let flow = pos * 0.084 - drift * 0.32 + warp * 0.50 + Vec2::new(0.15, 0.34) * t;
             if flame <= 0.015 || flavor == crate::gas_render::flavor::Flavor::Lava {
@@ -2363,6 +2378,116 @@ mod tests {
                     book.name
                 );
             }
+        }
+    }
+
+    /// Clouds one cell wide, two of them leaning so their corners show.
+    fn thin_clouds(t: &Tables, name: &str, tick: u32) -> sim::GasSnapshot {
+        let (w, h) = (usize::from(sim::GAS_W), usize::from(sim::GAS_H));
+        let empty = || vec![0u16; w * h];
+        let mut gas = sim::GasSnapshot {
+            w: w as u16,
+            h: h as u16,
+            tick,
+            vx: vec![0; w * h],
+            vy: vec![0; w * h],
+            flavor: vec![0; w * h],
+            neutral: empty(),
+            miasma: empty(),
+            brine: empty(),
+            ether: empty(),
+            steam: empty(),
+            flame: empty(),
+            gust: empty(),
+        };
+        let label = mat_id(t, name, MatId::AIR);
+        assert_ne!(label, MatId::AIR, "{name}");
+        let field = match name {
+            "Slime" | "HexOoze" | "Electricity" => &mut gas.brine,
+            "Gunpowder" | "Brimstone" => &mut gas.miasma,
+            "Snow" | "Ice" => &mut gas.neutral,
+            _ => panic!("{name}"),
+        };
+        for y in 2..h - 2 {
+            for x in [6 + y / 4, 24, 50 - y / 3] {
+                field[y * w + x] = 3500;
+                gas.flavor[y * w + x] = label.0;
+            }
+        }
+        gas
+    }
+
+    #[test]
+    fn the_edge_of_a_cloud_keeps_its_element_at_every_shift() {
+        use crate::gas_render::flavor::Flavor;
+        let catalog = crate::play::real_catalog();
+        let t = &catalog.tables;
+        // Every Element that looks unlike the default of its channel.
+        for name in [
+            "Slime",
+            "HexOoze",
+            "Electricity",
+            "Gunpowder",
+            "Brimstone",
+            "Snow",
+            "Ice",
+        ] {
+            let gas = thin_clouds(t, name, 0);
+            let own = Flavor::named(name);
+            let flavors = Flavor::field(t, &gas);
+            let (w, h) = (usize::from(gas.w), usize::from(gas.h));
+            let field = [&gas.brine, &gas.miasma, &gas.neutral]
+                .into_iter()
+                .find(|f| f.iter().any(|&d| d > 0))
+                .unwrap();
+            let mut edge = 0;
+            for y in 0..h - 1 {
+                for x in 0..w - 1 {
+                    let i = y * w + x;
+                    for step in 0..64 {
+                        let tap = GasTap {
+                            indices: [i, i + 1, i + w, i + w + 1],
+                            fx: (step % 8) as f32 / 8.0,
+                            fy: (step / 8) as f32 / 8.0,
+                        };
+                        // The renderer skips thinner gas than this.
+                        if tap.density(field) < 0.018 {
+                            continue;
+                        }
+                        for sy in [-0.5, 0.0, 0.5] {
+                            for sx in [-0.5, 0.0, 0.5] {
+                                let shift = Vec2::new(sx, sy);
+                                let seen = tap.label(&flavors, shift);
+                                assert!(
+                                    seen == own,
+                                    "{name} loses its look at cell {x},{y} step {step} shift {shift}"
+                                );
+                                edge += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            assert!(edge > 10_000, "{name}: {edge}");
+        }
+    }
+
+    #[test]
+    fn a_thin_cloud_shows_no_color_from_its_channel() {
+        let catalog = crate::play::real_catalog();
+        let t = &catalog.tables;
+        let cells = vec![sim::Cell::default(); usize::from(W) * usize::from(H)];
+        // Electricity shares a channel with Acid, which would show as green.
+        for tick in (0..240).step_by(20) {
+            let mut px = vec![0u8; cells.len() * 4];
+            draw_gas_overlay(&mut px, &cells, t, &thin_clouds(t, "Electricity", tick));
+            let drawn = px.chunks(4).filter(|p| p[2] > 40).count();
+            assert!(drawn > 300, "the clouds are drawn: {drawn}");
+            let green = px
+                .chunks(4)
+                .filter(|p| p[1] > p[2].saturating_add(12))
+                .count();
+            assert_eq!(green, 0, "Acid green at tick {tick}");
         }
     }
 
