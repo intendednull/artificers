@@ -45,8 +45,8 @@ Not in scope: a sound for lava that has no contact, changes to spell cast sounds
 The cell automaton (`sim/ca.rs`) records the sound class of each reaction in one function. That function
 knows the rule, the two materials and the position.
 
-- Add a bounded list of contacts to `TickStats`. One entry has the verbs, the two materials, the
-  contact count, the sum of `x` and the sum of `y`.
+- Add a bounded list of contacts to `TickStats`. One entry has the sound class, the verbs, the two
+  materials, the contact count, the sum of `x` and the sum of `y`. A reaction with no sound class adds no entry.
 - Use the stand-in material. Thus a burning wood cell that water douses reports `Fire`.
 - The list has a maximum of 24 entries for each tick. If the list is full, count the contact in
   `contacts_dropped` and do not add an entry.
@@ -102,7 +102,8 @@ If a contact has more than one verb, the first match in this list selects the ge
 ### 5.1 Start values
 
 These values come from the version that the operator preferred. The rate 1.0 is the original speed.
-The operator adjusts them by ear with the final clips.
+The operator adjusts them by ear with the final clips. The listening test did not include `Melt` and `Ignite` at
+three sizes. Their first values are in `content/element-sounds.ron`.
 
 | Gesture | Anchor | Splash: rate, gain | Steam: rate, gain, delay | Impact: rate, gain | Target loop level |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -136,8 +137,8 @@ integer state and ordered containers, and it has no clock and no random source.
 2. The composer plays the gesture at the measured size.
 3. During the next 45 frames, the size can increase. For each increase of 250, the composer adds one
    heavier Steam clip and one Impact clip. The maximum is two increases.
-4. After that, the rules for sustained reactions apply, as they do today. Use the Steam clip in the
-   sustained patch.
+4. After that, the rules for sustained reactions apply, as they do today. The
+   sustained patch stays synthesized until the listening test shows that it needs the Steam clip.
 5. The episode ends after 20 frames without a contact.
 
 Step 3 is the largest risk of this design, because the listening test did not include it. Do this step
@@ -147,7 +148,7 @@ first in the implementation, and let the operator listen to it in the game.
 
 - One episode uses one voice of the global limit of 12, and one start of the limit of 16 for each second.
 - A maximum of 3 episodes can play at the same time. The largest sizes have priority.
-- One voice has a maximum of 6 clips.
+- One voice has a maximum of 7 clips: 3 at the start of a small reaction, and 2 for each of the two increases.
 - The crowd attenuation, the distance attenuation, the offscreen limit and the loudness ceiling apply to
   the complete voice.
 - The position is the average of `x` and `y`. Two reactions of the same pair at different positions
@@ -155,7 +156,9 @@ first in the implementation, and let the operator listen to it in the game.
 
 ### 6.4 Loops
 
-- The `fire` loop exists today. During an episode, the gesture multiplies its level by the curve of the anchor.
+- The `fire` loop exists today. After 30 ticks of fire, the `sustained_fire` bed replaces it. During an episode, the
+  gesture multiplies the level of the two by the curve of the anchor. When the clips are ready, the two play the Fire
+  loop clip.
 - Lava has no loop today. The Lava loop starts with an episode in 100 ms, and stops 1 s after its end.
 
 ### 6.5 Variation
@@ -173,7 +176,7 @@ a voice that plays. Each list entry has the clip, the delay, the rate, the gain 
   `AudioBufferSourceNode`.
 - **Native** (`crates/audio/src/synth.rs`): the client decodes the files and gives the samples to `Synth`. The
   `audio` crate gets no new dependency. The render function must not allocate memory or lock.
-- **Fallback:** until all the clips of a gesture are ready, the director plays the existing synthesized patch. The
+- **Fallback:** until all the clips in `element-sounds.ron` are ready, the director plays the existing synthesized patches. The
   same rule applies if a file does not load.
 - **Existing patches:** when a composed sound plays, the director does not play the burst of the same sound class.
 
@@ -182,7 +185,8 @@ a voice that plays. Each list entry has the clip, the delay, the rate, the gain 
 - Keep one lossless master outside the repository. Make an Ogg Opus file for the browser and an Ogg Vorbis file for
   native builds from that master. The native builds can decode Ogg Vorbis today.
 - Use 48 kHz. Use mono for one-shots and stereo for loops. Put a content hash in each file name.
-- `manifest.json` gives the role, the length, the loop points and the gain of each clip.
+- `manifest.json` gives the file, the length and the loop points of each clip. `element-sounds.ron` gives the role and
+  the gain.
 - `CREDITS.md` gives the title, the author, the source page, the license and the SHA-256 value of each source.
 - Only CC0 and CC BY sounds are permitted. NonCommercial, NoDerivatives, ShareAlike and royalty-free pack licenses are
   not permitted, because the repository is public.
