@@ -514,14 +514,20 @@ export async function runSharedLab({
       const active = states.findIndex(g => g.driver === 'human' && g.phase === 'Action' && g.player_alive);
       return active >= 0 && members[active];
     });
-    const casts = async () => (await Promise.all(members.map(p => p.game()))).map((g, i) =>
-      `${members[i].name} casts ${playing[i].cast_seq}->${g.cast_seq} turn ${g.turn} ${g.phase} tick ${g.tick}`).join('; ');
-    log(turn.name + ' casts first: ' + await casts());
+    // `cast_seq` skips ticks a page replays to catch up, so only the caster's own count is sure.
+    // The turn's hash shows that the cast reached everyone and did the same thing there.
+    const states = () => Promise.all(members.map(p => p.game()));
+    const seat = members.indexOf(turn);
+    const show = all => all.map((g, i) => `${members[i].name} casts ${playing[i].cast_seq}->${g.cast_seq} turn ${g.turn} tick ${g.tick} hashes ${g.hashes}`).join('; ');
     await chargedShot(turn);
-    await until('all three clients observing the match cast', async () => {
-      const states = await Promise.all(members.map(p => p.game()));
-      return states.every((g, i) => g.cast_seq > playing[i].cast_seq);
-    }, 15000).catch(async e => { log('no common cast: ' + await casts()); throw e; });
+    await until('the cast on the page that made it', async () =>
+      (await turn.game()).cast_seq > playing[seat].cast_seq, 15000).catch(async e => { log(show(await states())); throw e; });
+    const after = await until('all three clients agreeing on the turn with the cast', async () => {
+      const all = await states();
+      return all.every(g => g.hashes > 0 && g.hashes === all[0].hashes) && all;
+    }).catch(async e => { log(show(await states())); throw e; });
+    requireState(after[0].hash && after.every(g => g.hash === after[0].hash), 'The three clients disagree after the match cast');
+    log(show(after));
     log('three-seat match cast confirmed');
     // In a three-way match the first conceding player gets an early result
     // while the other two still play. Keep that page on its result until all finish.
@@ -700,6 +706,10 @@ export async function runSharedLab({
     }
     requireState(!consoleErrors.length, 'Browser console errors: ' + consoleErrors.length);
     if (mobile) log(`${layouts} layout checks, no overlaps or UI errors`);
+    for (const page of all) {
+      const froze = (await page.eval('window.__connections')).filter(([, what]) => what.startsWith('froze'));
+      log(`${page.name} freezes over 1.5 s: ` + (froze.map(([ms, what]) => `${what.slice(10)} at ${(ms / 1000).toFixed(0)}s`).join(', ') || 'none'));
+    }
     log('pass');
     return 0;
   } catch (e) {
