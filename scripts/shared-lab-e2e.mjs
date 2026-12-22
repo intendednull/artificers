@@ -514,11 +514,14 @@ export async function runSharedLab({
       const active = states.findIndex(g => g.driver === 'human' && g.phase === 'Action' && g.player_alive);
       return active >= 0 && members[active];
     });
+    const casts = async () => (await Promise.all(members.map(p => p.game()))).map((g, i) =>
+      `${members[i].name} casts ${playing[i].cast_seq}->${g.cast_seq} turn ${g.turn} ${g.phase} tick ${g.tick}`).join('; ');
+    log(turn.name + ' casts first: ' + await casts());
     await chargedShot(turn);
     await until('all three clients observing the match cast', async () => {
       const states = await Promise.all(members.map(p => p.game()));
       return states.every((g, i) => g.cast_seq > playing[i].cast_seq);
-    });
+    }, 15000).catch(async e => { log('no common cast: ' + await casts()); throw e; });
     log('three-seat match cast confirmed');
     // In a three-way match the first conceding player gets an early result
     // while the other two still play. Keep that page on its result until all finish.
