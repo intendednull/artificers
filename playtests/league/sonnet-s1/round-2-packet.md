@@ -5,13 +5,14 @@ results describe older rules. Where this page and the checker disagree, trust th
 
 ## What you hand in
 
-1. **Your submission**, one JSON object as your brief describes. Change as much or as little of your round 1 book as you like.
+1. **Your submission**, one JSON object as your brief describes. Save it as `submission.json` in your folder and run
+   `./check.sh` to price and measure it. Change as much or as little of your round 1 book as you like.
 2. **It must contain `"pilot": "guided"`.** Nobody had it in round 1. Every script fired blind.
 3. **A book name nobody else has used**, 1 to 20 characters. You may keep your own round 1 name. The others are taken:
    Hailstorm Ledger (01), Bellfall Volley (02), Fivefold Ruin (03), Five-Finger Ruin (04), Gravedigger Hail (05),
    Shardstorm Sexton (06), Brass Hound Barrage (07), Splinterstorm Eight (08), Powderwright (09), Fivefold Broadside (10).
    If two entrants send the same name, both are asked for another.
-4. **Library notes**, up to a page: what looked like the obvious pick, what looked pointless, what you wanted to make and
+4. **Library notes**, up to a page, as `library-notes.md`: what looked like the obvious pick, what looked pointless, what you wanted to make and
    couldn't, what confused you, and what you most want to see happen. Say what the checker showed and what you guessed.
 
 ## What round 1 showed

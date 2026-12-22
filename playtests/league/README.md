@@ -30,15 +30,20 @@ low ones explode in the ground beside the caster. The other 17% had no warning o
 
 The guided scripts were developed against the round 1 schedule. Schedules 2 and 3 are maps and seeds they were not tuned
 on. The replay's records are in [`guided-replay.jsonl`](sonnet-s1/guided-replay.jsonl). They are not a scored round: the
-entrants chose these books without the facts below. A 33-point probe book of lava spells, added by the organizer and
-played the same way, won 16 of its 20 duels against them, so expect lava to lead the next round.
+entrants chose these books without the facts below.
+
+Organizer notes are published after each round.
 
 ```sh
 league=target/release/examples/league
 $league playtests/league/sonnet-s1/round-1-entries.json 1 1 --explain > blind.jsonl
 $league playtests/league/sonnet-s1/round-1-entries.json 1 1 --guided --explain > guided.jsonl
-node scripts/league-causes.mjs blind.jsonl guided.jsonl
+node scripts/league-causes.mjs --blind-vs-guided blind.jsonl guided.jsonl
 ```
+
+**Guided and blind results never go in one table.** The runner prints how many scripts of each kind it is about to play,
+and records `pilots` in the log's header and in every duel. `league-causes.mjs` refuses logs that differ, or that are too
+old to say, unless you pass `--blind-vs-guided` to measure the difference itself. `spell-league.mjs` refuses a mixed round.
 
 What round 1 does show is what looked worth buying before play. All ten books put Split together with Explode in at
 least five of seven spells, and 18 of 41 choices, Gas and Brush included, appear in no book. The entrants' own reasons are in
@@ -123,8 +128,32 @@ node scripts/league-pilots.mjs collect tests/out/season 1
 node --test scripts/test-league-pilots.mjs
 ```
 
-Collection checks every book with the active workshop compiler, reports idle choices, and freezes valid submissions as `build-1/entries.json`. It refuses a changed content hash or a duplicate freeze. The integration test uses temporary data and no gameplay.
+Collection checks every book with the active workshop compiler, reports idle choices, and freezes valid submissions as `build-1/entries.json`. It refuses a changed content hash or a duplicate freeze. From round 2 on it also refuses a submission without `"pilot": "guided"` and names the entrants to ask. The integration test uses temporary data and no gameplay.
 
 ### Running a round
+
+Build the runner from a checkout whose game files match the release. The three `git diff` paths are the ones that decide a duel,
+so the command prints nothing but `same game` when it does.
+
+```sh
+git diff --quiet v0.36.0 HEAD -- crates/sim crates/content content && echo same game
+nix develop .#headless
+cargo build --release -p harness --example league
+export LEAGUE_RUNNER=$PWD/target/release/examples/league
+S=/tmp/league-s36/sonnet-s1    # outside the repository, and named like the records
+mkdir -p "$S" && cp playtests/league/sonnet-s1/round-* "$S"/
+node scripts/league-pilots.mjs prepare "$S" 2 playtests/league/sonnet-s1/round-1-entries.json
+scripts/league-handout.sh give "$S" 2
+```
+
+`give` makes one folder per entrant under `$S/pilots/`, with the brief, the packet, the data and a `check.sh` that needs
+nothing from the repository. It compiles a sample book through each one before it reports success. Start each entrant in
+its own folder. When they are done, freeze the entries and play:
+
+```sh
+scripts/league-handout.sh take "$S" 2    # submissions in, names anyone who is missing one
+node scripts/league-pilots.mjs collect "$S" 2
+node scripts/spell-league.mjs "$S" "$S/build-2/entries.json" 2 1
+```
 
 Use `scripts/spell-league.mjs` for a scored run. Pass the season directory, frozen entries file, round number and paired repeats. Five entrants with five paired repeats yield 100 games. Ten entrants with one repeat yield 90. Each pairing uses both seat orders on the same map and seed. Each fall records `caused_by`, and the runner prints how many duels each cause decided. The serverless runner reports outcomes, errors, change in solid terrain, casts, attributed damage and a podium. Review the no-cast, input rejection and terrain-loss flags. A huge knockout on its own is allowed. Feed each later build the preceding round and its feedback. Review three or four rounds before considering a new set of starter books. The runner never publishes or deploys a winner automatically.

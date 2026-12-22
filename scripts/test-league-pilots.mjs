@@ -2,8 +2,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdtempSync,readFileSync,writeFileSync,rmSync,existsSync} from 'node:fs';
-import {join} from 'node:path';
+import {mkdtempSync,mkdirSync,readdirSync,readFileSync,writeFileSync,rmSync,existsSync} from 'node:fs';
+import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 
 const invoke=(...args)=>execFileSync(process.execPath,['scripts/league-pilots.mjs',...args],
@@ -38,6 +38,7 @@ test('Helium authors use the current catalog and the actual book compiler',()=>{
     const history=read(join(build,'history.json'));
     assert.equal(history.length,3);
     for(const [i,round] of history.entries()){
+      assert.equal(round.pilots,'blind');
       assert.equal(round.round,i+1);
       assert.equal(round.games,100);
       assert.equal(Object.values(round.maps).reduce((a,b)=>a+b),round.games);
@@ -70,7 +71,8 @@ test('Helium authors use the current catalog and the actual book compiler',()=>{
       writeFileSync(file,JSON.stringify({...row,model:'cannot replace assigned identity'}));
     }
     const checked=JSON.parse(invoke('collect',dir,'1'));
-    assert.deepEqual(checked.map(b=>b.points),[89,92,97]);
+    // The second book's Cooldown level on a Volcano is Idle and free since SIM 36, so it costs 4 less.
+    assert.deepEqual(checked.map(b=>b.points),[89,88,97]);
     assert.match(checked[1].warnings.join(' '),/Needs a Ball/);
     assert.ok(checked.every(b=>b.choices[0].slots.length>=1));
     assert.ok(checked.every(b=>b.titles.length===7 && b.stats.length===7));
@@ -182,6 +184,64 @@ test('every brief points to the round packet when the season has one',()=>{
     const build=join(dir,'build-1');
     assert.equal(readFileSync(join(build,'packet.md'),'utf8'),text);
     for(const id of ['helium-01','helium-02']) assert.match(readFileSync(join(build,id+'.txt'),'utf8'),/Read packet\.md first/);
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('a handed out round works from its own folder and never carries organizer notes',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'artificers-handout-'));
+  const runner=resolve(process.env.LEAGUE_RUNNER || join(process.env.CARGO_TARGET_DIR || 'target','release','examples','league'));
+  const handout=(...args)=>execFileSync('scripts/league-handout.sh',args,
+    {encoding:'utf8',stdio:['ignore','pipe','pipe'],env:{...process.env,LEAGUE_RUNNER:runner}});
+  try{
+    // Notes under names an organizer might pick, beside and inside the season's records.
+    const secret='Organizer notes, not for entrants';
+    const notes='# '+secret+'\n';
+    mkdirSync(join(dir,'organizer'));
+    for(const name of ['organizer/notes.md','notes.md','round-1-organizer.md','round-1-lessons.json']) writeFileSync(join(dir,name),notes);
+    writeFileSync(join(dir,'round-1-packet.md'),'# Packet\n');
+    invoke('prepare',dir,'1','2');
+    handout('give',dir,'1');
+    const home=id=>join(dir,'pilots',id,'round-1');
+    for(const root of [join(dir,'build-1'),join(dir,'pilots'),join(dir,'tools-1')])
+      for(const entry of readdirSync(root,{recursive:true,withFileTypes:true})) if(entry.isFile())
+        assert.ok(!readFileSync(join(entry.parentPath,entry.name)).includes(secret),entry.name);
+    assert.deepEqual(readdirSync(home('helium-01')).sort(),
+      ['brief.txt','catalog.json','check.sh','history.json','matches','packet.md','reactions.json']);
+    assert.ok(!readFileSync(join(home('helium-01'),'check.sh'),'utf8').includes(process.cwd()));
+    assert.throws(()=>handout('give',dir,'1'),e=>/already handed out/.test(e.stderr));
+    const [one,two]=read(sample);
+    writeFileSync(join(home('helium-01'),'submission.json'),JSON.stringify(one));
+    const report=JSON.parse(execFileSync(join(home('helium-01'),'check.sh'),{encoding:'utf8'}));
+    assert.deepEqual([report[0].name,report[0].points],[one.name,89]);
+    assert.throws(()=>handout('take',dir,'1'),e=>/No submission from: helium-02/.test(e.stderr));
+    writeFileSync(join(home('helium-02'),'submission.json'),JSON.stringify(two));
+    handout('take',dir,'1');
+    assert.equal(JSON.parse(invoke('collect',dir,'1')).length,2);
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('from round 2 on, collection names every script that would fire blind',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'artificers-blind-'));
+  try{
+    const drafts=read(sample).slice(0,2);
+    const first=join(dir,'round-1-entries.json');
+    writeFileSync(first,JSON.stringify(drafts));
+    invoke('prepare',dir,'2',first);
+    const build=join(dir,'build-2');
+    const submit=pilots=>drafts.forEach((d,i)=>
+      writeFileSync(join(build,'submissions',d.entrant+'.json'),JSON.stringify({...d,pilot:pilots[i]})));
+    const refused=(pilots,names)=>{
+      submit(pilots);
+      assert.throws(()=>invoke('collect',dir,'2'),e=>
+        e.stderr.includes('blind: '+names.join(', ')+'. Add "pilot":"guided"'));
+      assert.ok(!existsSync(join(build,'entries.json')));
+    };
+    const [a,b]=drafts.map(d=>d.entrant);
+    refused([undefined,undefined],[a,b]);
+    refused(['guided',undefined],[b]);
+    submit(['guided','guided']);
+    invoke('collect',dir,'2');
+    assert.ok(read(join(build,'entries.json')).every(e=>e.pilot==='guided'));
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
