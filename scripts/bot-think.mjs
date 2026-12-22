@@ -29,7 +29,7 @@ export async function walkBotThink({turns, slow, ui, send, evaluate, runStep, sh
     {wait: {settled: true}},
   ]) await runStep(step);
   // The button adds a player, an Easy Bot and a Tactical Bot in turn.
-  const tactical = async () => JSON.stringify(await ui('state')).includes('Tactical Bot');
+  const tactical = async () => (await ui('snapshot')).nodes['btn.lobby.team.1']?.label.includes('Tactical Bot');
   for (let n = 0; !(await tactical()); n++) {
     assert(n < 4, 'the lobby offers a Tactical Bot');
     await runStep({do: 'click', id: 'btn.lobby.kick.1'});
@@ -64,12 +64,15 @@ export async function walkBotThink({turns, slow, ui, send, evaluate, runStep, sh
     // The world runs by itself from the end of the turn before.
     const settling = seen.findLastIndex((s) => s[0] < first[0] && ['Action', 'Retreat'].includes(s[3]));
     const from = settling < 0 ? seen[0][0] : seen[settling][0];
-    // Acts: the first step it reports, a cast, or the end of its Action phase.
+    // Acts: the first step it reports, a cast, or the end of its Action phase. A frozen page
+    // shows nothing in between, so its wait counts from the last look before the turn.
     const act = mine.find((s) => s[6] > first[6] || s[7] > 0) ?? after;
+    const before = seen.findLast((s) => s[0] < first[0]) ?? first;
+    const clock = mine.findLast((s) => s[0] <= act[0])[5];
     const gaps = [];
     for (let i = 1; i < frames.length; i++) if (frames[i] > from && frames[i - 1] < after[0]) gaps.push(frames[i] - frames[i - 1]);
     rows.push({turn, longest: Math.round(Math.max(...gaps)), median: +pct(gaps, 0.5).toFixed(1), p95: +pct(gaps, 0.95).toFixed(1),
-      acts_after_ms: Math.round(act[0] - first[0]), phase_ms: Math.round(after[0] - first[0]), ticks_left: act[5]});
+      acts_after_ms: Math.round(act[0] - before[0]), clock_left: clock === null ? null : +(clock / 60).toFixed(1)});
   }
   assert(rows.length, 'the bot had a turn');
   if (shotDir) {

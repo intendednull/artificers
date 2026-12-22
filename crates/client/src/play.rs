@@ -917,11 +917,15 @@ pub struct Net {
     think_pieces: u32,
 }
 
-/// How long the bots may think in a frame that took `dt_ms`. A page that already misses its frames
-/// has less to spare.
-#[cfg_attr(test, allow(dead_code))]
+/// How long the bots may think in a frame that took `dt_ms`. A page that keeps up has 4 ms to
+/// spare. One that misses its frames gives a tenth of them, thus it loses at most a tenth of its
+/// frame rate to a bot.
 fn think_slice(dt_ms: u32) -> std::time::Duration {
-    std::time::Duration::from_millis(if dt_ms <= 20 { 4 } else { 2 })
+    std::time::Duration::from_micros(if dt_ms <= 20 {
+        4_000
+    } else {
+        u64::from(dt_ms.min(80)) * 100
+    })
 }
 
 /// Replaces a mind whose turn has passed or changed hands.
