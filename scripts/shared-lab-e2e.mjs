@@ -62,6 +62,8 @@ export async function runSharedLab({
     const { active_screen, open_modals } = await page.snap();
     const id = name => /^(?:screen|modal)\.[a-z_]+$/.test(name) ? name : 'unknown';
     const info = { screen: id(active_screen), modals: open_modals.map(id) };
+    const party = await page.eval('window.__artificers_party?.state');
+    if (/^[a-z_]+$/.test(party)) info.party = party;
     if (state) {
       if (['lab', 'practice'].includes(state.kind)) info.kind = state.kind;
       if (['joining', 'seated', 'watching', 'stepped_out', 'failed'].includes(state.status)) {
