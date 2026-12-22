@@ -24,7 +24,7 @@ pub const GLOSSARY: &[KeywordEntry] = &[
     },
     KeywordEntry {
         key: "Burning",
-        summary: "Deals 10 Burn damage at turn start or every 2s in Live Trial. Ignites fuel.",
+        summary: "Deals 10 Burn damage at turn start or every 2s in Live Trial. Ignites fuel. In turn-based matches, what you stand in takes at most 100 health until your own turn ends.",
     },
     KeywordEntry {
         key: "Frozen",
@@ -188,7 +188,7 @@ pub fn material_summary(name: &str) -> &'static str {
             "Eats through Stone, Dirt, Wood, Ice, and Metal (forming Toxic Gas) while corroding targets."
         }
         "Lava" => {
-            "Heavy molten rock dealing heavy Burn damage; cools into Stone and Steam in Water."
+            "The worst thing to stand in; cools into Stone and Steam in Water. In turn-based matches, what you stand in takes at most 100 health until your own turn ends."
         }
         "Slime" => {
             "Viscous clinging gel that explodes violently on contact with Arcane Flux or Electricity."

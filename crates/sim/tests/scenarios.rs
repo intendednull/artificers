@@ -1143,6 +1143,92 @@ fn capped_contact_damage_stops_at_the_cap_each_turn() {
     assert_eq!(wiz(&sim, 0).hp, 80, "20 more in seat 1's turn");
 }
 
+/// SIM 37: everything a player stands in takes at most `LINGER_LIMIT` from them until their own
+/// turn has ended, however many rivals play first, and a save partway remembers what it took.
+/// In a Live Trial there is no such limit.
+#[test]
+fn lingering_damage_is_limited_until_your_own_turn_ends() {
+    const HOT: MatId = MatId(2); // Stone, burning at 60 a second
+    let mut t = (*tables()).clone();
+    t.materials[usize::from(HOT.0)].contact_damage = Some(sim::tables::ContactDamage {
+        hp_per_second: 60,
+        kind: DamageKind::Burn,
+        turn_cap: None,
+    });
+    let t = Arc::new(t);
+    let mut lv = level(vec![(60, 286), (180, 286), (300, 286), (440, 286)]);
+    set(&mut lv, 420, 287, 460, 287, HOT);
+    let init = |mode| MatchInit {
+        seed: SEED,
+        config: MatchConfig {
+            mode,
+            ..config(500, 300)
+        },
+        level: lv.clone(),
+        seats: (0..4)
+            .map(|team| SeatInit {
+                team: TeamId(team),
+                artificers: 1,
+                spellbook: book(),
+                tombstone: TombstoneMask::SOLID,
+            })
+            .collect(),
+    };
+    let limit = sim::LINGER_LIMIT;
+    let mut sim = Sim::new(t.clone(), &init(sim::MatchMode::FreeForAll)).expect("valid init");
+    let lost = |s: &Sim| 500 - wiz(s, 3).hp;
+    let pass = |_: &Sim| TickInput::default();
+    // Partway through the first rival's turn, save and carry on from the copy.
+    run(&mut sim, 60, pass, |_, _| false);
+    assert!((30..limit).contains(&lost(&sim)), "{}", lost(&sim));
+    let mut saved = Sim::restore(t.clone(), &sim.snapshot()).expect("a good save");
+    // Three rivals' turns and the player's own: one limit for all of it.
+    for s in [&mut sim, &mut saved] {
+        run(s, 9000, pass, |s, _| {
+            s.turn().active_seat == Some(SeatId(3))
+        });
+        assert_eq!(lost(s), limit, "after three rivals");
+        run(s, 9000, pass, |s, _| {
+            s.turn().active_seat != Some(SeatId(3))
+        });
+        assert_eq!(lost(s), limit, "through their own turn");
+        // Then it starts again.
+        run(s, 90, pass, |_, _| false);
+        assert!(lost(s) > limit);
+        run(s, 9000, pass, |s, _| {
+            s.turn().active_seat == Some(SeatId(3))
+        });
+        assert_eq!(lost(s), 2 * limit);
+    }
+    assert_eq!(sim.state_hash(), saved.state_hash());
+
+    // Live: no limit, before a fall or after the new life starts in the same place.
+    let mut live = Sim::new(t, &init(sim::MatchMode::Live)).expect("valid init");
+    let mut taken = 0;
+    let mut lives = vec![];
+    let mut events = vec![];
+    for _ in 0..3_000 {
+        events.clear();
+        live.tick_multi(&[TickInput::default(); 4], &mut events);
+        for e in &events {
+            match e {
+                SimEvent::Damage {
+                    artificer: ArtificerId(3),
+                    amount,
+                    ..
+                } => taken += amount,
+                SimEvent::Respawned {
+                    artificer: ArtificerId(3),
+                    ..
+                } => lives.push(std::mem::take(&mut taken)),
+                _ => {}
+            }
+        }
+    }
+    assert!(lives.iter().any(|n| *n > limit), "{lives:?}");
+    Sim::restore(live.tables().clone(), &live.snapshot()).expect("a good save");
+}
+
 /// P3c (Fable's review of `contact_artificers`): a capped hazard whose per-turn cap is spent no
 /// longer hides an uncapped one touched at the same time. Artificer 0 stands across a capped
 /// 6 HP/s plate (Ember-like) and an uncapped 4 HP/s one (Acid-like): after 20 from the capped
@@ -1214,12 +1300,12 @@ fn a_spent_contact_cap_does_not_hide_an_uncapped_hazard() {
 
 /// P3c (Fable's review): contact damage is scaled by statuses per second, not per tick. Each
 /// tick deals 0 or 1 HP, so scaling that integer made a Wet artificer (−50% Burn) immune to every
-/// Burn contact. A Wet artificer in a 30 HP/s Burn pool loses about 15 HP/s; an Oiled one (+100%)
-/// about 60 HP/s.
+/// Burn contact. A Wet artificer in a 15 HP/s Burn pool loses about 7 HP/s; an Oiled one (+100%)
+/// about 30 HP/s.
 #[test]
 fn wet_halves_and_oiled_doubles_contact_burn() {
-    const WET_LAVA: MatId = MatId(2); // Stone: 30 HP/s Burn that also keeps a Wet coat on
-    const OILY_LAVA: MatId = MatId(3); // Dirt: 30 HP/s Burn that keeps an Oiled coat on
+    const WET_LAVA: MatId = MatId(2); // Stone: 15 HP/s Burn that also keeps a Wet coat on
+    const OILY_LAVA: MatId = MatId(3); // Dirt: 15 HP/s Burn that keeps an Oiled coat on
     let mut t = (*tables()).clone();
     let pct = |kind, pct| sim::tables::StatusMod::DamageTakenPct { kind, pct };
     t.statuses = vec![
@@ -1237,7 +1323,7 @@ fn wet_halves_and_oiled_doubles_contact_burn() {
         },
     ];
     let lava = Some(sim::tables::ContactDamage {
-        hp_per_second: 30,
+        hp_per_second: 15,
         kind: DamageKind::Burn,
         turn_cap: None,
     });
@@ -1280,10 +1366,10 @@ fn wet_halves_and_oiled_doubles_contact_burn() {
     );
     let wet = 200 - wiz(&sim, 0).hp;
     let oiled = 200 - wiz(&sim, 1).hp;
-    assert!((26..=34).contains(&wet), "Wet: ~15 HP/s, lost {wet} in 2 s");
+    assert!((13..=17).contains(&wet), "Wet: ~7 HP/s, lost {wet} in 2 s");
     assert!(
-        (112..=122).contains(&oiled),
-        "Oiled: ~60 HP/s, lost {oiled} in 2 s"
+        (56..=61).contains(&oiled),
+        "Oiled: ~30 HP/s, lost {oiled} in 2 s"
     );
 }
 

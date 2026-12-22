@@ -218,6 +218,9 @@ bitflags::bitflags! {
         const ANCHOR      = 1 << 10;
         /// Solid that projectiles with the `Dig` behaviour pass through.
         const SOFT        = 1 << 11;
+        /// Spells that place it wait at least [`crate::LAVA_FLOOR_TICKS`], whatever it does to
+        /// whoever stands in it.
+        const LONG_WAIT   = 1 << 12;
     }
 }
 
@@ -326,7 +329,7 @@ pub struct ContactDamage {
     /// Per-turn cap (P3b, Neon's F6/N4 ruling): `Some(n)` limits the damage a artificer takes
     /// from touching *capped* materials to `n` HP per turn (after status scaling). All capped
     /// materials share one per-artificer counter that resets at every turn start; each caps it at
-    /// its own `n`. `None`: uncapped (Lava, Acid, Electricity).
+    /// its own `n`. `None`: only [`crate::LINGER_LIMIT`] applies (Lava, Acid, Electricity).
     #[serde(default)]
     pub turn_cap: Option<u16>,
 }
@@ -525,6 +528,9 @@ pub enum CalamityProps {
         mat: MatId,
         /// Rounds of warning (rumble) before the first rise.
         warning_rounds: u8,
+        /// Burn damage a second from touching the risen tide. Not the material's own rate, and
+        /// outside [`crate::LINGER_LIMIT`].
+        hp_per_second: u16,
     },
 }
 
