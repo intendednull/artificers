@@ -10,9 +10,12 @@
 //! way on every run of the same match.
 
 use sim::tables::DeliveryKind;
-use sim::{Act, ArtificerView, PreviewHit, SLOTS, SeatId, ShotPreview, Sim, TickInput, buttons};
+use sim::{
+    Act, ArtificerView, CastExtent, PreviewHit, SLOTS, SeatId, ShotPreview, Sim, TickInput, buttons,
+};
 
 use crate::aim::ShotParams;
+use crate::footwork::{Care, Footwork};
 use crate::{BotKind, MatchInfo, world};
 
 /// Shot previews a single decision may run (bounded work per decision).
@@ -21,6 +24,8 @@ pub const MAX_PREVIEWS: usize = 48;
 const PREVIEW_TICKS: u16 = 240;
 /// Never accept a shot that lands this close to the caster.
 const SELF_SAFE_PX: i32 = 36;
+/// Nor, for Tactical, inside its own blast or cloud, up to this far.
+const SELF_SAFE_MAX_PX: i32 = 80;
 
 /// Elevation offsets in tenths of a degree, tried in order from the direct bearing.
 const LIFTS: [i32; 6] = [0, 100, 200, 320, 450, 600];
@@ -29,6 +34,12 @@ const POWERS: [u8; 4] = [100, 80, 60, 45];
 /// A near miss within this many times the tolerance is still worth throwing: the party game
 /// rewards pressure, and blasts reshape the ground either way.
 const NEAR_MISS: i32 = 3;
+
+/// Tactical looks around on every decision.
+const CARE: Care = Care {
+    delay: 1,
+    cover: false,
+};
 
 /// Tactical drops in about this far from the nearest enemy, in pixels.
 const RESPAWN_RANGE_PX: i32 = 160;
@@ -46,6 +57,7 @@ pub struct LiveBot {
     stalled: u16,
     aim: u16,
     preview: ShotPreview,
+    feet: Footwork,
 }
 
 impl LiveBot {
@@ -58,6 +70,7 @@ impl LiveBot {
             stalled: 0,
             aim: 0,
             preview: ShotPreview::default(),
+            feet: Footwork::default(),
         }
     }
 
@@ -108,7 +121,22 @@ impl LiveBot {
             }
             None => self.stalled = self.stalled.saturating_add(1),
         }
-        self.held = movement(sim, me, foe, self.stalled);
+        self.held = match self.kind {
+            BotKind::Easy => movement(sim, me, foe, self.stalled),
+            BotKind::Tactical => {
+                let keys = self.feet.keys(sim, me, CARE);
+                let walk = movement(sim, me, foe, self.stalled);
+                let dir =
+                    i32::from(walk & buttons::RIGHT != 0) - i32::from(walk & buttons::LEFT != 0);
+                if self.feet.in_trouble() {
+                    keys
+                } else if dir != 0 && self.feet.trouble_ahead(dir) {
+                    0
+                } else {
+                    walk
+                }
+            }
+        };
         TickInput {
             buttons: self.held,
             aim: self.aim,
@@ -147,6 +175,18 @@ impl LiveBot {
             x: spot.x,
             y: spot.y,
         })
+    }
+
+    /// How close to itself Tactical lets a spell land: outside its blast or cloud.
+    fn reach(&self, sim: &Sim, info: &MatchInfo, slot: u8) -> i32 {
+        let area = info
+            .book(self.seat)
+            .and_then(|book| sim::cast_stats(sim.tables(), &book.slot(slot)?.0.0))
+            .map_or(0, |stats| match stats.extent {
+                CastExtent::Blast(n) | CastExtent::Field(n) | CastExtent::Sensor(n) => i32::from(n),
+                _ => 0,
+            });
+        SELF_SAFE_PX.max((area + 12).min(SELF_SAFE_MAX_PX))
     }
 
     /// The best ready spell and aim against `foe`, within [`MAX_PREVIEWS`] previews.
@@ -190,6 +230,10 @@ impl LiveBot {
         let mut near: Option<(i32, u8, u16, u8)> = None;
         for (_, slot, params) in &ready {
             let tol = tolerance(params);
+            let clear = match self.kind {
+                BotKind::Easy => SELF_SAFE_PX,
+                BotKind::Tactical => self.reach(sim, info, *slot),
+            };
             for lift in LIFTS {
                 for power in POWERS {
                     if budget == 0 {
@@ -223,7 +267,7 @@ impl LiveBot {
                         PreviewHit::OutOfBounds if !instant => continue,
                         _ => world::dist(at.x - foe.pos.x, at.y - foe.pos.y),
                     };
-                    let safe = world::dist(at.x - me.pos.x, at.y - me.pos.y) >= SELF_SAFE_PX;
+                    let safe = world::dist(at.x - me.pos.x, at.y - me.pos.y) >= clear;
                     if !safe {
                         if instant {
                             break;

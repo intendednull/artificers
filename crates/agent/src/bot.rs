@@ -5,7 +5,8 @@
 //!
 //! - **Easy:** a random ready spell across all seven slots, the angle/power whose previewed impact
 //!   (`Sim::preview_shot`) lands closest to the nearest enemy but not within 40 px of itself, then
-//!   ±6° and ±12 % of noise. Flees after casting.
+//!   an error that mostly throws long. On most turns it first plays the shot forward and swaps a
+//!   spell that would hurt it, then keeps moving out of harm (`footwork`).
 //! - **Tactical (`Bot-Terrain-1`):** terrain-first, chain-reaction-aware planner:
 //!   - Precomputes battlefield terrain & elemental intel once per position: enemy bridge/ledge
 //!     undercut vulnerability (abyss, lava, acid, oil, water, deep drops), nearby reactive clusters
@@ -46,14 +47,23 @@ const HORIZON: u16 = 300;
 /// Easy rejects shots landing closer than this to itself.
 const SELF_CLEARANCE: i32 = 40;
 /// Turns in a hundred on which Easy does not mind its own blast, or its feet.
-const EASY_CARELESS_PCT: u32 = 15;
-const EASY_CLUMSY_PCT: u32 = 20;
+const EASY_CARELESS_PCT: u32 = 12;
+const EASY_CLUMSY_PCT: u32 = 15;
 /// Spells Easy thinks through before it settles for the least painful, one turn replay each.
 const EASY_SECOND_THOUGHTS: usize = 3;
-/// Health it will lose, beyond what it takes from others, without a second thought.
-const EASY_SHRUG: i32 = 6;
+/// Health it will lose to its own spell without a second thought.
+const EASY_SHRUG: i32 = 4;
 /// Room it leaves beside a blast it does mind: its aim is off by up to 6 degrees.
 const EASY_MARGIN: i32 = 24;
+/// Turns in a hundred on which Easy overcooks its throw, and by how many pixels.
+const EASY_WILD_PCT: u32 = 40;
+const EASY_WILD_PX: (i32, i32) = (35, 80);
+/// Easy's error, in tenths of a degree and points of power. It mostly throws long, so a miss
+/// flies past the rival instead of landing at its own feet, and now and then it is dead on.
+const EASY_AIM_LONG: u32 = 100;
+const EASY_AIM_SHORT: u32 = 40;
+const EASY_POWER_LONG: u32 = 20;
+const EASY_POWER_SHORT: u32 = 6;
 /// Ticks between Easy's looks around after a cast: a third of a second.
 const EASY_REACTION: u8 = 20;
 /// Ticks a verification replay may run before giving up (a turn is ~1 700 at most).
@@ -754,8 +764,9 @@ fn easy(sim: &Sim, info: &MatchInfo, me: &ArtificerView, cands: &[Candidate]) ->
     }
     let pick = (rand(info, sim, me, 1) as usize) % slots.len();
     let first = cands.iter().find(|c| c.slot == slots[pick])?;
-    // Most turns it thinks the shot through, and takes another spell if this one would hurt it
-    // more than anyone else. Its aim still wobbles afterwards, so it is never quite safe.
+    // Most turns it thinks the shot through, and takes another spell if this one would hurt it.
+    // It does not look at what the shot does to anyone else: that would make it pick its best
+    // attack. Its aim still wobbles afterwards, so it is never quite safe.
     let best = if easy_careless(sim, info, me) {
         first
     } else {
@@ -771,7 +782,7 @@ fn easy(sim: &Sim, info: &MatchInfo, me: &ArtificerView, cands: &[Candidate]) ->
             };
             let seat = me.seat.unwrap_or(SeatId(0));
             let out = verify_plan(sim, info, seat, &roles, &[step], None);
-            out.self_hurt - out.dealt
+            out.self_hurt
         };
         let mut calm: Option<(i32, &Candidate)> = None;
         for k in 0..slots.len().min(EASY_SECOND_THOUGHTS) {
@@ -789,13 +800,36 @@ fn easy(sim: &Sim, info: &MatchInfo, me: &ArtificerView, cands: &[Candidate]) ->
         }
         calm.map_or(first, |(_, c)| c)
     };
-    let n_aim = (rand(info, sim, me, 2) % 121) as i32 - 60; // ±6.0°
-    let n_pow = (rand(info, sim, me, 3) % 25) as i32 - 12; // ±12 %
+    // Some turns it overcooks the throw: a scary near miss that sails past.
+    let best = if rand(info, sim, me, 6) % 100 < EASY_WILD_PCT {
+        let wide: Vec<_> = cands
+            .iter()
+            .filter(|c| c.slot == best.slot && c.power >= best.power)
+            .filter(|c| (-EASY_WILD_PX.1..=-EASY_WILD_PX.0).contains(&c.score))
+            .collect();
+        let n = rand(info, sim, me, 7) as usize % wide.len().max(1);
+        wide.get(n).copied().unwrap_or(best)
+    } else {
+        best
+    };
+    let n_aim = (rand(info, sim, me, 2) % (EASY_AIM_LONG + EASY_AIM_SHORT + 1)) as i32
+        - EASY_AIM_SHORT as i32;
+    let n_pow = (rand(info, sim, me, 3) % (EASY_POWER_LONG + EASY_POWER_SHORT + 1)) as i32
+        - EASY_POWER_SHORT as i32;
     Some(Candidate {
-        aim: best.aim + n_aim,
+        aim: best.aim + n_aim * longer(best.aim),
         power: (i32::from(best.power) + n_pow).clamp(20, 100) as u8, // clamped
         ..*best
     })
+}
+
+/// Which way to turn an aim (tenths of a degree) so that a throw carries further: up below 45
+/// degrees, down above.
+fn longer(aim: i32) -> i32 {
+    match aim.rem_euclid(3600) {
+        450..=900 | 1350..=2700 => -1,
+        _ => 1,
+    }
 }
 
 /// Chooses a smart retreat policy for a cast: climbs/hovers away from rising Lava Tide or hot

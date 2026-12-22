@@ -37,6 +37,8 @@ const POWDER: i32 = 40;
 const GAS_BAD: u16 = GAS_BRINE_CONDUCT;
 /// A place this much better is worth walking to.
 const WORTH_IT: i32 = 12;
+/// Danger a bot with something else to do still reacts to.
+const TROUBLE: i32 = 40;
 /// Danger at which standing on the ground is worse than burning hover.
 const TOO_HOT: i32 = 120;
 
@@ -55,6 +57,10 @@ pub struct Footwork {
     next: u32,
     goal: Option<i32>,
     hover: bool,
+    /// Danger of the place it stood in when it last looked.
+    here: i32,
+    /// Danger a stride to the left and to the right of it.
+    beside: [i32; 2],
 }
 
 impl Footwork {
@@ -63,7 +69,10 @@ impl Footwork {
         let now = sim.tick_count();
         if now >= self.next {
             self.next = now + u32::from(care.delay.max(1));
-            (self.goal, self.hover) = choose(sim, me, care);
+            *self = Footwork {
+                next: self.next,
+                ..choose(sim, me, care)
+            };
         }
         let Some(x) = self.goal else {
             return self.lift(me);
@@ -77,7 +86,20 @@ impl Footwork {
         // A step too high to walk up, or fire on the way: go over it.
         let wall = !free(sim, px + dx.signum(), py) && !free(sim, px + dx.signum(), py - 3);
         let hop = me.hover > 0 && (self.hover || wall);
+        if !hop && me.grounded && stroll(sim, me, dx.signum(), 6) == 0 {
+            return 0;
+        }
         key | if hop { HOVER } else { 0 }
+    }
+
+    /// Something here hurts, or is about to: moving comes before anything else.
+    pub fn in_trouble(&self) -> bool {
+        self.here >= TROUBLE && (self.goal.is_some() || self.hover)
+    }
+
+    /// A stride in `dir` would walk into something worse than here.
+    pub fn trouble_ahead(&self, dir: i32) -> bool {
+        self.beside[usize::from(dir > 0)] >= self.here.max(TROUBLE)
     }
 
     fn lift(&self, me: &ArtificerView) -> u8 {
@@ -208,6 +230,29 @@ impl<'a> Looks<'a> {
     }
 }
 
+/// Pixels a player could walk in `dir`, through anything that hurts: only a wall too high to
+/// step up or a drop with no ground within [`SAFE_DROP`] stops them. [`world::walk_room`] also
+/// stops at the first hot cell, which leaves a bot already standing in lava with nowhere to go.
+fn stroll(sim: &Sim, me: &ArtificerView, dir: i32, limit: i32) -> i32 {
+    let (mut px, mut py) = top_left(me);
+    for n in 0..limit {
+        if world::near_edge(sim, px, dir) {
+            return n;
+        }
+        px += dir;
+        let Some(up) = (0..=3).find(|k| free(sim, px, py - k)) else {
+            return n;
+        };
+        py -= up;
+        let ground = (py..=py + SAFE_DROP).find(|y| world::support(sim, px, *y).is_some());
+        let Some(ground) = ground else {
+            return n;
+        };
+        py = ground;
+    }
+    limit
+}
+
 /// Where a shot in the air ends, as far as an eye can tell.
 fn comes_down(sim: &Sim, from: Px, vx: i32, vy: i32) -> Px {
     let (mut x, mut y, mut vy) = (from.x * 256, from.y * 256, vy);
@@ -229,7 +274,7 @@ fn comes_down(sim: &Sim, from: Px, vx: i32, vy: i32) -> Px {
 }
 
 /// The place to go (`None`: stay) and whether to leave the ground for it.
-fn choose(sim: &Sim, me: &ArtificerView, care: Care) -> (Option<i32>, bool) {
+fn choose(sim: &Sim, me: &ArtificerView, care: Care) -> Footwork {
     let looks = Looks::new(sim, me);
     let here = looks.danger(me, me.pos);
     let exposed = |at: Px| {
@@ -239,11 +284,13 @@ fn choose(sim: &Sim, me: &ArtificerView, care: Care) -> (Option<i32>, bool) {
                 .is_some_and(|f| world::line_of_sight(sim, at, f).is_none())
     };
     let cost = |danger: i32, at: Px, k: i32| danger + k + if exposed(at) { 14 } else { 0 };
-    let mut best = (cost(here, me.pos, 0), None, false);
+    let mut beside = [0; 2];
+    // Going anywhere has to be clearly better than staying.
+    let mut best = (cost(here, me.pos, 0) - WORTH_IT, None, false);
     let (w, _) = sim.size();
     let reach = i32::from(me.hover);
     for dir in [-1, 1] {
-        let room = world::walk_room(sim, me, dir, SPOTS * STEP);
+        let room = stroll(sim, me, dir, SPOTS * STEP);
         let (mut on_the_way, mut hot_way) = (0, false);
         for k in 1..=SPOTS {
             let x = me.pos.x + dir * k * STEP;
@@ -263,9 +310,12 @@ fn choose(sim: &Sim, me: &ArtificerView, care: Care) -> (Option<i32>, bool) {
             }
             let at = Px { x, y };
             let danger = looks.danger(me, at);
+            if k == 1 {
+                beside[usize::from(dir > 0)] = danger;
+            }
             // Crossing a hot patch costs a little of what standing in it would.
             let c = cost(danger, at, k) + on_the_way / 8;
-            if c + WORTH_IT < best.0 {
+            if c < best.0 {
                 best = (c, Some(x), !walk || hot_way);
             }
             on_the_way = on_the_way.max(danger);
@@ -273,9 +323,16 @@ fn choose(sim: &Sim, me: &ArtificerView, care: Care) -> (Option<i32>, bool) {
         }
     }
     let standing_in_it = here >= TOO_HOT && looks.heat(me.pos.x, me.pos.y + H / 2 + 1) > 0;
-    match best {
+    let (goal, hover) = match best {
         (_, Some(x), hover) => (Some(x), hover || standing_in_it),
         // Nowhere better: at least get off the ground.
         _ => (None, standing_in_it),
+    };
+    Footwork {
+        next: 0,
+        goal,
+        hover,
+        here,
+        beside,
     }
 }

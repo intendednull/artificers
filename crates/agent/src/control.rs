@@ -1239,16 +1239,8 @@ fn retreat_buttons(sim: &Sim, me: &ArtificerView, r: &mut RetreatRun) -> u8 {
             }
             walk(r.dir, r)
         }
-        Retreat::Dodge(care) => {
-            let keys = r.feet.keys(sim, me, care);
-            // Walking still never goes over a long drop. In the air, `rescue` above looks after it.
-            match (keys & LEFT != 0, keys & RIGHT != 0) {
-                _ if keys & HOVER != 0 => keys,
-                (true, _) => guarded(sim, me, -1),
-                (_, true) => guarded(sim, me, 1),
-                _ => coast(sim, me),
-            }
-        }
+        // It minds walls and drops itself. In the air, `rescue` above looks after it.
+        Retreat::Dodge(care) => r.feet.keys(sim, me, care),
         Retreat::To([x, y]) => {
             match seek(sim, me, x, y, r.stall, r.air_top, &mut r.crossing, false) {
                 Seek::Go(b) => b,
