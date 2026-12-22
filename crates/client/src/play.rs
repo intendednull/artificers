@@ -641,6 +641,7 @@ impl RoomSim {
             turn_seat: world.turn().active_seat.map(|s| usize::from(s.0)),
             turn_cast: false,
             artificer_hp: hp,
+            live: live::is_live_trial(&world),
             full_tide: world.full_lava_tide(),
             tide_fatal: 0,
         };
@@ -948,6 +949,9 @@ struct Scorecard {
     /// Last known HP per `ArtificerId` (used to attribute remaining HP on `RingOut`).
     artificer_hp: Vec<u16>,
     full_tide: bool,
+    /// A Live Trial has no turns, so damage without an owner in the
+    /// simulation belongs to the arena and not to its victim.
+    live: bool,
     // One bit per Artificer. In a turn match the KO can arrive many
     // ticks after the lethal pulse, in a different call to record_tick.
     tide_fatal: u16,
@@ -1043,6 +1047,11 @@ fn apply_match_events(
                     }
                     continue;
                 }
+                if m.live && cause == sim::DamageCause::Tide && by.is_none() {
+                    // The rising lava reaches everyone. An earlier hit or a
+                    // cast on the same tick does not make it that player's.
+                    continue;
+                }
                 let victim = seat_of(artificer);
                 let explicit_by = by.map(|s| usize::from(s.0)).filter(|&b| b < m.stats.len());
                 let active = m
@@ -1092,7 +1101,9 @@ fn apply_match_events(
                         if let Some(v) = victim {
                             m.stats[v].last_by = Some(b);
                         }
-                    } else if let Some(v) = victim {
+                    } else if let Some(v) = victim
+                        && !m.live
+                    {
                         m.stats[v].self_dmg += dmg;
                     }
                 }
@@ -7296,6 +7307,7 @@ mod tests {
             turn_seat: Some(0),
             turn_cast: false,
             artificer_hp: vec![hp; names.len()],
+            live: false,
             full_tide: false,
             tide_fatal: 0,
         }
@@ -7354,6 +7366,59 @@ mod tests {
         assert_eq!(score.stats[1].last_by, None);
         assert_eq!(score.stats[1].self_dmg, 0);
         assert_eq!(score.stats[0], RowStats::default());
+    }
+
+    /// A Live Trial where nobody cast used to end with 360 "self-damage" and
+    /// "Own Worst Enemy", because the lava rises before the full tide.
+    #[test]
+    fn rising_lava_in_a_live_trial_is_nobodys_damage() {
+        let owners = [Some(0), Some(1)];
+        let at = sim::Px { x: 100, y: 100 };
+        let burn = |cause, by| SimEvent::Damage {
+            artificer: ArtificerId(1),
+            amount: 40,
+            kind: sim::DamageKind::Burn,
+            at,
+            cause,
+            by,
+        };
+        let arena = [
+            burn(sim::DamageCause::Tide, None),
+            burn(
+                sim::DamageCause::Contact {
+                    mat: sim::MatId(18),
+                },
+                None,
+            ),
+            burn(sim::DamageCause::Status { stain: 2 }, None),
+        ];
+        let mut m = test_match(&["Player", "Easy Bot"], 120);
+        m.live = true;
+        m.turn_seat = None;
+        apply_match_events(&mut m, &arena, &owners, None, 100);
+        assert_eq!(m.artificer_hp, [120, 0]);
+        assert_eq!(m.stats, [RowStats::default(); 2]);
+        assert!(highlight(&rows_of(&m, 200), &[]).starts_with("Cold Feet"));
+
+        // The tide stays unowned after a hit. Damage the simulation does
+        // give an owner still counts, including your own.
+        let mut m = test_match(&["Player", "Easy Bot"], 120);
+        m.live = true;
+        m.turn_seat = None;
+        let owned = [
+            burn(sim::DamageCause::Hit, Some(SeatId(0))),
+            burn(sim::DamageCause::Tide, None),
+            burn(sim::DamageCause::Blast, Some(SeatId(1))),
+        ];
+        apply_match_events(&mut m, &owned, &owners, None, 100);
+        assert_eq!((m.stats[0].dealt, m.stats[0].env), (40, 0));
+        assert_eq!(m.stats[1].self_dmg, 40);
+
+        // In a duel, walking into lava on your own turn is still your doing.
+        let mut m = test_match(&["Player", "Easy Bot"], 120);
+        m.turn_seat = Some(1);
+        apply_match_events(&mut m, &arena[1..2], &owners, Some(1), 100);
+        assert_eq!(m.stats[1].self_dmg, 40);
     }
 
     #[test]
@@ -9812,7 +9877,7 @@ mod tests {
                         (t, Some(at.x), Some(w.pos.x))
                     });
                 presses += u32::from(press.is_some());
-                predicted = peers[1].own_body.predicted().map(|p| p.x);
+                predicted = peers[1].own_body.predicted().map(|(_, p)| p.x);
                 still = None;
                 next_change = t + 350 + (rng >> 32) % 600;
             }
@@ -9968,7 +10033,7 @@ mod tests {
                     *d = None;
                 }
                 if d.is_some() && still.is_none() {
-                    let now = peers[1].own_body.predicted().map(|p| p.x);
+                    let now = peers[1].own_body.predicted().map(|(_, p)| p.x);
                     still = Some(if now.is_none() {
                         "no prediction"
                     } else if peers[1].own_input.planned() != Some(humans[1].buttons) {
@@ -10257,6 +10322,152 @@ mod tests {
         for ((bots, rtt, loss), r) in rows.into_inner().unwrap() {
             let label = format!("{bots} bots, RTT {rtt} ms, loss {:.1}%", loss as f64 / 1e4);
             own_report(&label, &r);
+        }
+    }
+
+    /// While the player walks and hovers, the aim guide starts inside the body on screen, and a
+    /// level Ball lands where the guide showed it.
+    #[test]
+    fn live_trial_aim_guide_starts_at_the_predicted_body() {
+        use sim::buttons::{HOVER, LEFT, RIGHT};
+        for rtt_ms in [40, 100] {
+            let NetemRoom {
+                link,
+                mut room,
+                mut peers,
+                base,
+                mut t,
+                ..
+            } = netem_room(2, rtt_ms, 0, 5, Recovery::Tcp, None, 7, Some(5_000));
+            let seat = peers[1].local_human_seat().unwrap();
+            let mut humans = [HumanFrame::default(), HumanFrame::default()];
+            let guide = |p: &Net, slot, aim, from| {
+                let (sim, mut shot) = (p.sim()?, sim::ShotPreview::default());
+                let me = sim
+                    .artificers()
+                    .into_iter()
+                    .find(|w| w.seat == Some(seat))?;
+                sim.guide_warnings_from(me.id, slot, aim, 100, 600, from, &mut shot)
+                    .ok()?;
+                Some(shot)
+            };
+            // Every spell in the book that flies to its landing.
+            let slots: Vec<u8> = (0..sim::SLOTS as u8)
+                .filter(|&slot| {
+                    guide(&peers[1], slot, 0, None)
+                        .is_some_and(|s| !s.instant && s.impact.is_some())
+                })
+                .collect();
+            assert!(!slots.is_empty(), "a Ball in the starter book");
+            let (mut slot, mut tries) = (slots[0], 0);
+            let (start, mut next_frame) = (t, t);
+            let (mut lead, mut slid, mut dots) = (Vec::new(), Vec::new(), 0u32);
+            let (mut same, mut step, mut old_step) = (0u32, 0, 0);
+            // The guide's landing with and without the pose, waiting for the real one.
+            let mut waiting: Option<(Option<sim::Px>, Option<sim::Px>, Option<sim::BodyId>)> = None;
+            let (mut on, mut off) = (Vec::new(), Vec::new());
+            for frame in 0u32..7_200 {
+                while t < next_frame {
+                    t += 1;
+                    link.clock.set(t);
+                    room.pump(base + t);
+                }
+                next_frame = t + 17;
+                // Two seconds each way, hovering for part of it.
+                let way = if frame % 240 < 120 { RIGHT } else { LEFT };
+                let hover =
+                    (60..90).contains(&(frame % 240)) || (150..165).contains(&(frame % 240));
+                humans[1].buttons = way | if hover { HOVER } else { 0 };
+                humans[1].aim = if way == RIGHT { 0 } else { 32_768 };
+                let me = peers[1]
+                    .sim()
+                    .and_then(|s| s.artificers().into_iter().find(|w| w.seat == Some(seat)));
+                if let Some(w) = me.filter(|w| w.alive && t > start + 1_000) {
+                    let pose = peers[1].own_pose(w.id).expect("a predicted pose");
+                    let (_, drawn) = peers[1].own_walk().unwrap();
+                    lead.push((pose.x - w.pos.x).unsigned_abs().into());
+                    // The first dot keeps the place by the predicted body that it has by the
+                    // room's without a pose, unless a wall cuts one of the two first steps short.
+                    let first = |from: Option<sim::Px>, body: sim::Px| {
+                        let shot = guide(&peers[1], slot, humans[1].aim, from)?;
+                        let dot = shot.path.first().filter(|_| shot.path.len() > 2)?;
+                        Some((dot.x - body.x, dot.y - body.y))
+                    };
+                    if let (Some(a), Some(b)) = (first(Some(pose), pose), first(None, w.pos)) {
+                        dots += 1;
+                        same += u32::from(a == b);
+                        step = step.max(a.0.abs()).max(a.1.abs());
+                        let old = (w.pos.x + b.0 - pose.x).abs();
+                        old_step = old_step.max(old);
+                    }
+                    // The slide may still be hiding a correction.
+                    slid.push(body_gap(drawn.pos, pose, pose));
+                    if frame % 240 == 45 || frame % 240 == 200 {
+                        slot = slots[tries % slots.len()];
+                        tries += 1;
+                        let land = |from| {
+                            let shot = guide(&peers[1], slot, humans[1].aim, from)?;
+                            Some(shot.impact?.at)
+                        };
+                        waiting = Some((land(Some(pose)), land(None), None));
+                        peers[1].m.as_mut().unwrap().pending = Some(Act::Cast { slot, power: 100 });
+                    }
+                }
+                for (peer, human) in peers.iter_mut().zip(&mut humans) {
+                    peer.step(17, human);
+                }
+                peers[0].records.clear();
+                let records = std::mem::take(&mut peers[1].records);
+                for e in records.iter().flat_map(|(_, events)| events) {
+                    let Some((with, without, body)) = waiting.as_mut() else {
+                        break;
+                    };
+                    match *e {
+                        SimEvent::BodySpawned { body: b, .. } if body.is_none() => *body = Some(b),
+                        SimEvent::Impact { body: b, at, .. } if *body == Some(b) => {
+                            if let (Some(a), Some(b)) = (*with, *without) {
+                                let far = |p: sim::Px| {
+                                    (p.x - at.x).unsigned_abs().max((p.y - at.y).unsigned_abs())
+                                };
+                                on.push(far(a).into());
+                                off.push(far(b).into());
+                            }
+                            waiting = None;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            eprintln!(
+                "GUIDE RTT {rtt_ms} ms, slots {slots:?}: body ahead p50 {} p95 {} px; {} casts, guide's \
+                 landing off by p50 {} p95 {} px with prediction, p50 {} p95 {} px without",
+                pct(&lead, 0.5),
+                pct(&lead, 0.95),
+                on.len(),
+                pct(&on, 0.5),
+                pct(&on, 0.95),
+                pct(&off, 0.5),
+                pct(&off, 0.95),
+            );
+            eprintln!(
+                "  first dot at most {step} px from the predicted body, {old_step} px without the \
+                 pose; the same offset as today's in {same} of {dots} frames"
+            );
+            assert!(dots > 1_000, "first dots compared: {dots}");
+            assert!(same * 100 >= dots * 90, "{same} of {dots}");
+            assert!(step <= 10 && old_step > step, "{step} {old_step}");
+            // A knockback slides the body for a moment; the guide does not wait for it.
+            assert_eq!(pct(&slid, 0.95), 0, "the pose is inside the body on screen");
+            assert!(on.len() >= 8, "casts that landed: {}", on.len());
+            assert!(pct(&on, 0.5) <= 2, "{on:?}");
+            // Half the shots meet the same wall either way, so compare means, not medians.
+            let mean = |v: &[u64]| v.iter().sum::<u64>() as f64 / v.len() as f64;
+            eprintln!(
+                "  landing off by {:.1} px on average with prediction, {:.1} px without",
+                mean(&on),
+                mean(&off)
+            );
+            assert!(2.0 * mean(&on) < mean(&off), "{on:?} {off:?}");
         }
     }
 

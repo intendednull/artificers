@@ -18,8 +18,11 @@ every rendered frame.
 
 **In progress, for the next release:**
 
-1. SIM 36: the five bugs from the spell library QA, a 30 s wait for lava spells, a longer-sighted "may hit you" warning
-   and fair labels for arena damage (`feat/sim-36`).
+1. SIM 36 (`feat/sim-36`): the five bugs from the [spell library QA pass](playtest/spell-library-qa.md), a 30 second
+   minimum wait on lava spells, a "may hit you" warning that follows payloads, and a Live Trial summary that no longer
+   calls the rising lava self-damage. It also settles three questions from the rendered QA: On Impact carries on into
+   the player the Ball hit, a Volcano released in the air drops to the ground, and a nearly level At Peak throw no
+   longer opens on its caster.
 2. The rendered half of the spell library QA (`qa/spell-library`).
 
 **After that:** league round 2 with the same ten entrants, now on guided scripts ([records](../playtests/league/README.md)).

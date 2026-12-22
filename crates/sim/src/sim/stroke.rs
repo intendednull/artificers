@@ -248,6 +248,17 @@ impl Sim {
         slot: u8,
         stroke: &Stroke,
     ) -> Result<PlannedStroke, RejectReason> {
+        self.plan_stroke_from(artificer, slot, stroke, None)
+    }
+
+    /// [`Sim::plan_stroke`] for a caster standing at `from` (see [`Sim::guide_warnings_from`]).
+    pub fn plan_stroke_from(
+        &self,
+        artificer: ArtificerId,
+        slot: u8,
+        stroke: &Stroke,
+        from: Option<Px>,
+    ) -> Result<PlannedStroke, RejectReason> {
         let wi = self
             .artificer_index(artificer.0)
             .ok_or(RejectReason::BadTarget)?;
@@ -257,7 +268,7 @@ impl Sim {
         if stroke.n == 0 || usize::from(stroke.n) > STROKE_MAX_PTS {
             return Err(RejectReason::BadTarget);
         }
-        let w = self.state.artificers[wi];
+        let w = self.posed(wi, from);
         let group = self.root_group(&w, slot).ok_or(RejectReason::BadSpell)?;
         let (node, offset) = group.first().ok_or(RejectReason::BadSpell)?;
         if node.kind != DeliveryKind::Paint {

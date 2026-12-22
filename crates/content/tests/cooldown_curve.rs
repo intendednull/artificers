@@ -177,7 +177,7 @@ fn a_second_emitter_pays_its_surcharge_in_waiting_time() {
 #[test]
 fn cooldown_levels_cut_five_seconds_each_down_to_the_floor() {
     let t = tables();
-    let heavy = rail(&t, "ball lob on_impact line volcano duration_up");
+    let heavy = rail(&t, "ball lob on_impact line black_hole duration_up");
     let price = spell_points(&t, &heavy);
     let useful = useful_cooldown_levels(price);
     assert!(
@@ -325,4 +325,129 @@ fn a_cast_and_a_brush_use_the_same_rounded_wait_as_the_preview_after_restore() {
         assert_eq!(restored.artificers()[at].cooldowns[0], expected);
         restored.check_actors().unwrap();
     }
+}
+
+/// Lava burns 30 health a second for as long as you touch it, so one cast is
+/// worth a 20-point spell. It waits like one, however it is poured.
+#[test]
+fn every_way_of_placing_lava_waits_at_least_thirty_seconds() {
+    let t = tables();
+    for (spell, price, turns) in [
+        ("liquid:Lava", 3, 6),
+        ("brush:Lava", 3, 6),
+        ("ball element:Lava", 4, 6),
+        ("line element:Lava", 5, 6),
+        ("ball transmute:Lava", 6, 6),
+        ("ball create_terrain:Lava", 0, 6),
+        ("ball straight volcano", 10, 6),
+        ("ball split split split split transmute:Lava", 10, 6),
+        ("ball straight on_impact liquid:Lava", 14, 6),
+        // Already slower than the floor, so nothing changes.
+        ("ball lob on_impact line volcano duration_up", 21, 7),
+    ] {
+        let r = rail(&t, spell);
+        if price > 0 {
+            assert_eq!(
+                spell_points(&t, &r),
+                price,
+                "{spell}: points stay as they were"
+            );
+        }
+        assert_eq!(sim::spell_cooldown_turns(&t, &r), turns, "{spell}");
+        assert_eq!(
+            spell_cooldown_ticks(&t, &r),
+            cooldown_ticks_for(spell_points(&t, &r), 0).max(sim::LAVA_FLOOR_TICKS),
+            "{spell}"
+        );
+    }
+    // An Idle lava rune, a slow acid and a capped flame keep the usual wait.
+    for spell in [
+        "ball element:Lava element:Water",
+        "liquid:Acid",
+        "ball element:Fire",
+    ] {
+        let r = rail(&t, spell);
+        assert_eq!(
+            spell_cooldown_ticks(&t, &r),
+            cooldown_ticks_for(spell_points(&t, &r), 0),
+            "{spell}"
+        );
+    }
+}
+
+/// Raising a wait could wake Idle Cooldown levels and charge for them, which
+/// would push a saved book or a shared link over 100 points.
+#[test]
+fn the_lava_wait_never_makes_a_spell_cost_more() {
+    let t = tables();
+    for base in [
+        "liquid:Lava",
+        "ball straight volcano",
+        "ball split split split split transmute:Lava size_up size_up",
+        "ball lob on_impact line volcano duration_up",
+        "ball split split split split explosive homing_drift on_impact liquid:Lava",
+    ] {
+        let r = rail(&t, base);
+        let price = spell_points(&t, &r);
+        let before = usize::from(useful_cooldown_levels(price));
+        for n in 0..=before + 2 {
+            let with = with_levels(&t, &r, n);
+            let old = price + 4 * n.min(before) as u16;
+            assert!(spell_points(&t, &with) <= old, "{base} x{n}");
+            assert!(spell_cooldown_ticks(&t, &with) >= sim::LAVA_FLOOR_TICKS);
+        }
+    }
+}
+
+/// A full 100-point lava book from before the change still loads, still
+/// shares and still enters a match as itself.
+#[test]
+fn an_old_hundred_point_lava_book_survives() {
+    let t = tables();
+    let mut book = t.default_spellbook.clone();
+    let filler = "ball explosive power_up power_up power_up power_up power_up power_up power_up";
+    let spells = [
+        "liquid:Lava cooldown_up cooldown_up",
+        "ball straight volcano cooldown_up cooldown_up cooldown_up",
+        "ball split split split split transmute:Lava cooldown_up cooldown_up cooldown_up",
+        filler,
+        filler,
+        "ball explosive",
+        "ball",
+    ];
+    for (slot, text) in book
+        .spells
+        .iter_mut()
+        .chain(&mut book.ultimates)
+        .zip(spells)
+    {
+        slot.0 = rail(&t, text);
+    }
+    assert!(sim::validate_spellbook(&t, &book).is_ok());
+    // Under the old wait those Cooldown levels cost points.
+    let old: u16 = book
+        .spells
+        .iter()
+        .chain(&book.ultimates)
+        .map(|s| {
+            let runes = &s.0;
+            let plain: Vec<_> = runes
+                .iter()
+                .copied()
+                .filter(|r| t.modules[usize::from(r.module)].id != "cooldown_up")
+                .collect();
+            let levels = runes.len() - plain.len();
+            let price = spell_points(&t, &plain);
+            price + 4 * levels.min(usize::from(useful_cooldown_levels(price))) as u16
+        })
+        .sum();
+    assert!(
+        (90..=100).contains(&old),
+        "a book that was legal before: {old}"
+    );
+    assert!(sim::book_points(&t, &book) <= old);
+    assert_eq!(sim::match_book(&t, &book), &book);
+    let code = content::share::spellbook_code(&book);
+    let shared = content::share::decode_spellbook_code(&code, &t).unwrap();
+    assert_eq!(shared.spells, book.spells);
 }
