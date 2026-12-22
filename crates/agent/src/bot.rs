@@ -188,11 +188,11 @@ impl Bot {
         };
         match self.kind {
             BotKind::Easy => {
-                if let Some(steps) = easy_idle(sim, info, &me, max_slots) {
+                if let Some(steps) = easy_idle(sim, info, &me, max_slots).await {
                     return TurnPlan { steps };
                 }
                 let cands = candidates(sim, info, &me, BotKind::Easy, max_slots).await;
-                match easy(sim, info, &me, &cands) {
+                match easy(sim, info, &me, &cands).await {
                     Some(c) => TurnPlan {
                         steps: vec![Step::Cast {
                             slot: c.slot,
@@ -802,7 +802,7 @@ fn easy_retreat(sim: &Sim, info: &MatchInfo, me: &ArtificerView) -> Retreat {
 
 /// Health `step` would cost Easy in the first [`EASY_FORESIGHT`] ticks after now, or as far as its
 /// `patience` lasts. It stops looking once that is more than `enough`.
-fn easy_harm(
+async fn easy_harm(
     sim: &Sim,
     info: &MatchInfo,
     me: &ArtificerView,
@@ -812,6 +812,7 @@ fn easy_harm(
 ) -> i32 {
     let seat = me.seat.unwrap_or(SeatId(0));
     let mut s = sim.clone();
+    breathe().await;
     let mut ctl = Controller::new(seat);
     ctl.set_plan(&s, &TurnPlan { steps: vec![step] });
     let (turn, mut lost, mut ev) = (s.turn().turn, 0, Vec::new());
@@ -823,6 +824,7 @@ fn easy_harm(
             _ => TickInput::default(),
         };
         s.tick(input, &mut ev);
+        breathe().await;
         ctl.observe(&ev);
         for e in ev.drain(..) {
             if let sim::SimEvent::Damage {
@@ -842,7 +844,12 @@ fn easy_harm(
 
 /// Now and then Easy wastes its turn, and it shows: it lobs a spell away from everyone, or
 /// strolls off, hops and strolls some more. Never while something here burns it.
-fn easy_idle(sim: &Sim, info: &MatchInfo, me: &ArtificerView, max_slots: u8) -> Option<Vec<Step>> {
+async fn easy_idle(
+    sim: &Sim,
+    info: &MatchInfo,
+    me: &ArtificerView,
+    max_slots: u8,
+) -> Option<Vec<Step>> {
     let hot = matches!(world::danger(sim, me), Some(Danger::Hot { .. }));
     if hot || rand(info, sim, me, 8) % 100 >= EASY_IDLE_PCT {
         return None;
@@ -868,7 +875,7 @@ fn easy_idle(sim: &Sim, info: &MatchInfo, me: &ArtificerView, max_slots: u8) -> 
             allow_self_blast: true,
         };
         // A wasted turn, not a painful one.
-        if easy_harm(sim, info, me, step, EASY_SHRUG, &mut { EASY_FORESIGHT }) <= EASY_SHRUG {
+        if easy_harm(sim, info, me, step, EASY_SHRUG, &mut { EASY_FORESIGHT }).await <= EASY_SHRUG {
             return Some(vec![step]);
         }
     }
@@ -898,7 +905,12 @@ fn easy_idle(sim: &Sim, info: &MatchInfo, me: &ArtificerView, max_slots: u8) -> 
     ])
 }
 
-fn easy(sim: &Sim, info: &MatchInfo, me: &ArtificerView, cands: &[Candidate]) -> Option<Candidate> {
+async fn easy(
+    sim: &Sim,
+    info: &MatchInfo,
+    me: &ArtificerView,
+    cands: &[Candidate],
+) -> Option<Candidate> {
     let mut slots: Vec<u8> = cands
         .iter()
         .filter(|c| c.score > i32::MIN / 4)
@@ -918,7 +930,7 @@ fn easy(sim: &Sim, info: &MatchInfo, me: &ArtificerView, cands: &[Candidate]) ->
         first
     } else {
         let mut patience = EASY_PATIENCE;
-        let mut harm = |c: &Candidate, enough: i32| {
+        let mut harm = async |c: &Candidate, enough: i32| {
             let step = Step::Cast {
                 slot: c.slot,
                 aim: c.aim,
@@ -927,7 +939,7 @@ fn easy(sim: &Sim, info: &MatchInfo, me: &ArtificerView, cands: &[Candidate]) ->
                 only_if_arrived: false,
                 allow_self_blast: true,
             };
-            easy_harm(sim, info, me, step, enough, &mut patience)
+            easy_harm(sim, info, me, step, enough, &mut patience).await
         };
         let mut calm: Option<(i32, &Candidate)> = None;
         for k in 0..slots.len().min(EASY_SECOND_THOUGHTS) {
@@ -935,7 +947,7 @@ fn easy(sim: &Sim, info: &MatchInfo, me: &ArtificerView, cands: &[Candidate]) ->
             let Some(c) = cands.iter().find(|c| c.slot == slot) else {
                 continue;
             };
-            let h = harm(c, calm.map_or(i32::MAX, |(least, _)| least));
+            let h = harm(c, calm.map_or(i32::MAX, |(least, _)| least)).await;
             if calm.is_none_or(|(least, _)| h < least) {
                 calm = Some((h, c));
             }

@@ -1,0 +1,83 @@
+// Does a thinking bot hold the page up? (`ui-walk.mjs --bot-think TURNS [--mobile] [--slow N]
+// [--query seed=N] [--shots DIR]`). A duel against the Tactical Bot in real time, in which the
+// player passes. For every turn of the bot: the longest frame from the end of the player's turn
+// until the bot acts, how long after the start of its turn that was, and what was left on the
+// clock. --slow N runs the page's processor N times slower. bot-think.json has every frame.
+import assert from 'node:assert/strict';
+import {mkdir, writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Runs in the page: every frame, and ten times a second where the match is.
+function watch() {
+  const B = window.__bot = {frames: [], seen: []};
+  const frame = (t) => { B.frames.push(performance.now()); requestAnimationFrame(frame); };
+  requestAnimationFrame(frame);
+  setInterval(() => {
+    const g = window.__artificers_game.state();
+    if (g.running) B.seen.push([performance.now(), g.tick, g.turn, g.phase, g.driver, g.ticks_left, g.cast_seq, g.reports.length]);
+  }, 100);
+}
+
+const pct = (list, p) => [...list].sort((a, b) => a - b)[Math.min(list.length - 1, Math.floor(list.length * p))];
+
+export async function walkBotThink({turns, slow, ui, send, evaluate, runStep, shotDir, log}) {
+  for (const step of [
+    {do: 'click', id: 'station.hub.simulator'},
+    {do: 'click', id: 'btn.title.quick_duel'},
+    {wait: {settled: true}},
+  ]) await runStep(step);
+  // The button adds a player, an Easy Bot and a Tactical Bot in turn.
+  const tactical = async () => JSON.stringify(await ui('state')).includes('Tactical Bot');
+  for (let n = 0; !(await tactical()); n++) {
+    assert(n < 4, 'the lobby offers a Tactical Bot');
+    await runStep({do: 'click', id: 'btn.lobby.kick.1'});
+    await runStep({wait: {settled: true}});
+    await runStep({do: 'click', id: 'btn.lobby.add_bot'});
+    await runStep({wait: {settled: true}});
+  }
+  for (const step of [
+    {do: 'click', id: 'btn.lobby.toggle_ready'},
+    {do: 'click', id: 'btn.lobby.start_match'},
+    {wait: {settled: true}},
+    {expect: {screen: 'screen.match_hud', modals: []}},
+  ]) await runStep(step);
+  if (slow > 1) await send('Emulation.setCPUThrottlingRate', {rate: slow});
+  await evaluate(`(${watch})()`);
+  await ui('cmd', {manual_clock: false});
+  const began = Date.now();
+  const played = async () => evaluate(`new Set(window.__bot.seen.filter((s) => s[3] === 'Retreat' && s[4] === 'bot').map((s) => s[2])).size`);
+  for (; ;) {
+    const st = await evaluate('(({phase, driver, outcome}) => ({phase, driver, outcome}))(window.__artificers_game.state())');
+    if (st.outcome || await played() >= turns) break;
+    assert(Date.now() - began < 240_000, `${turns} turns within four minutes`);
+    if (st.phase === 'Action' && st.driver === 'human') await evaluate(`window.__artificers_game.act({steps: ['end_turn']})`);
+    await sleep(150);
+  }
+  const {frames, seen} = await evaluate('window.__bot');
+  const rows = [];
+  for (const turn of new Set(seen.filter((s) => s[4] === 'bot' && s[3] === 'Action').map((s) => s[2]))) {
+    const mine = seen.filter((s) => s[2] === turn && s[4] === 'bot' && s[3] === 'Action');
+    const first = mine[0], after = seen.find((s) => s[0] > first[0] && (s[2] !== turn || s[3] !== 'Action'));
+    if (!after) continue;
+    // The world runs by itself from the end of the turn before.
+    const settling = seen.findLastIndex((s) => s[0] < first[0] && ['Action', 'Retreat'].includes(s[3]));
+    const from = settling < 0 ? seen[0][0] : seen[settling][0];
+    // Acts: the first step it reports, a cast, or the end of its Action phase.
+    const act = mine.find((s) => s[6] > first[6] || s[7] > 0) ?? after;
+    const gaps = [];
+    for (let i = 1; i < frames.length; i++) if (frames[i] > from && frames[i - 1] < after[0]) gaps.push(frames[i] - frames[i - 1]);
+    rows.push({turn, longest: Math.round(Math.max(...gaps)), median: +pct(gaps, 0.5).toFixed(1), p95: +pct(gaps, 0.95).toFixed(1),
+      acts_after_ms: Math.round(act[0] - first[0]), phase_ms: Math.round(after[0] - first[0]), ticks_left: act[5]});
+  }
+  assert(rows.length, 'the bot had a turn');
+  if (shotDir) {
+    await mkdir(shotDir, {recursive: true});
+    await writeFile(join(shotDir, 'bot-think.json'), JSON.stringify({slow, rows, frames, seen}));
+  }
+  for (const r of rows) log(JSON.stringify(r));
+  const longest = rows.map((r) => r.longest);
+  log(`${rows.length} turns: longest frame median ${pct(longest, 0.5)} ms, worst ${Math.max(...longest)} ms; acts after median ${pct(rows.map((r) => r.acts_after_ms), 0.5)} ms, worst ${Math.max(...rows.map((r) => r.acts_after_ms))} ms`);
+  return rows;
+}

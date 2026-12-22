@@ -14,6 +14,7 @@
 //   scripts/ui-walk.mjs --live-pick [--mobile]          Live Trial: zoom in, get knocked out, drop in on the far side of a Large map;
 //                                                       no rendered frame goes black or shows the old zoom (blank-frames.mjs)
 //   scripts/ui-walk.mjs --bot-strip TURNS --query seed=N --shots DIR   film the Easy Bot's turns in a duel
+//   scripts/ui-walk.mjs --bot-think TURNS [--mobile] [--slow N] [--shots DIR]   longest frame while the Tactical Bot thinks
 //   scripts/ui-walk.mjs --jump [--mobile] [--shots DIR] a duel: tap, hold, second press and a jump on an empty tank
 //   scripts/ui-walk.mjs --e2e --own-body [--shots DIR] two pages at a 100 ms round trip: the guest's own body walks, falls,
 //                                                       is thrown, drops in again and is never drawn over 6 px from the room's
@@ -137,7 +138,7 @@ const testingMaps = !!opt['map-slots'];
 const trialCasts = !!opt['trial-casts'];
 if (trialCasts && mobile) throw Error('--trial-casts uses desktop input');
 const livePick = !!opt['live-pick'];
-const localChecks = [opt['element-map'],opt.arenas, livePick, opt.jump, opt['bot-strip'], mobileInput, trialCasts, opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
+const localChecks = [opt['element-map'],opt.arenas, livePick, opt.jump, opt['bot-strip'], opt['bot-think'], mobileInput, trialCasts, opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
 const checkWelcome = !!opt.welcome || (!files.length && !relay && !p2p && !localChecks.length && !opt.probe);
 if (testingMaps && mobile) throw Error('Map slots currently require desktop');
 if (localChecks.length) {
@@ -1350,6 +1351,20 @@ if (opt['bot-strip']) {
     failed++;
     console.log('FAIL Bot strips: ' + error.stack);
     results.push({suite: 'bot-strip', pass: false, failure: error.message});
+  }
+  await finishWalk();
+}
+if (opt['bot-think']) {
+  try {
+    const {walkBotThink} = await import('./bot-think.mjs');
+    const rows = await walkBotThink({turns: Number(opt['bot-think']), slow: Number(opt.slow ?? 1), ui, send, evaluate, runStep, shotDir,
+      log: (m) => console.log('  bot: ' + m)});
+    console.log(`pass Bot thinking (${rows.length} turns)`);
+    results.push({suite: 'bot-think', pass: true});
+  } catch (error) {
+    failed++;
+    console.log('FAIL Bot thinking: ' + error.stack);
+    results.push({suite: 'bot-think', pass: false, failure: error.message});
   }
   await finishWalk();
 }
