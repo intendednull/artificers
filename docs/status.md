@@ -48,7 +48,8 @@ builds are published.
    `proto/first-cast` stays an unmerged experiment. League round 3
    follows with the better scripts.
 2. **v0.36.3**, in release checks: "Not safe there" beside a refused respawn pick, the phone connection readout moved clear
-   of the Live Trial clock, and no "may hit you" warning (the aim guide stays).
+   of the Live Trial clock, and no "may hit you" warning (the aim guide stays). It also contains the
+   [layered battle music](music-guide.md) by CLyonsDev (PR #38), which has been live in the browser since 02:53 on 2026-12-22.
 3. **Lab door and hover gauge** (`fix/lab-door-and-hover-bar`), from feedback: a hover gauge above your own Artificer
    (#65030dcb), leaving Practice puts you by the door you came in through (#f3f2ed49), and the doorway shows the practice
    area behind it (#ec767e08).
@@ -446,9 +447,12 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
-- **A match seemed to stall with the feedback form open** (feedback #1538854a, 2026-12-22). A full test run and builds were
-  loading the same computer at that time, so that is the likely cause. Compare frame times with the form open and closed
-  in a bot duel on a quiet machine, across a turn change, before closing it.
+- **A match seemed to stall between turns with the feedback form open** (feedback #1538854a, 2026-12-22). Two candidates: a full
+  test run was loading the same computer, and the build was the first with layered music, which changes its layers on each
+  turn. Compare frame times across turn changes with the old and new music, form open and closed, on a quiet machine.
+- **Battle music memory on phones** (review of PR #38, 2026-12-22): a layered track is 111 to 125 MB decoded, against about 55 to
+  60 MB for a single track, and the old track stays in memory during a crossfade. Measure it on an emulated phone. Mono layers
+  or a lower sample rate on touch devices would halve it.
 - **The `--live-pick` walk can fail by chance** (2026-12-22): the player's Ultimate may still be recharging, so they don't
   knock themselves out within 30 s, or no free respawn spot is far enough away. Make its setup deterministic.
 - **No "may hit you" warning** (operator, 2026-12-22): "self damage is a core and funny part of this game". The mark and its
