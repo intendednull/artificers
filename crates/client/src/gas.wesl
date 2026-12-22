@@ -516,7 +516,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Labels are whole coarse cells. Shift the lookup by up to half a cell along
     // the folds, so two clouds meet in a wavy seam and not a flight of steps.
     let seam = clamp((vec2(fine, puff.x) - vec2(0.5)) * 2.0, vec2(-0.5), vec2(0.5));
-    let id = flavor_at(uv_warped + seam * inv_gs, gs);
+    var id = flavor_at(uv_warped + seam * inv_gs, gs);
+    // Past the edge there is no label. Keep the cloud's own, or its border falls
+    // back to the color of the channel.
+    if id == 0u { id = flavor_at(uv_warped, gs); }
     if alpha > 0.01 && (f <= 0.015 || id == 11u) {
         // Marks ride the same flow offset as the swirl.
         let flow = px * 0.040 - drift * 0.32 + warp * 0.50 + vec2(0.15, 0.34) * t;
