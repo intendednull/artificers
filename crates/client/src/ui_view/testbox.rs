@@ -1213,9 +1213,9 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
                     &gas.miasma,
                     m,
                     0.35,
-                    [0.42, 0.21, 0.03],
-                    [0.95, 0.58, 0.08],
-                    [1.0, 0.89, 0.35],
+                    [0.25, 0.14, 0.42],
+                    [0.58, 0.36, 0.95],
+                    [0.80, 0.67, 1.0],
                 ),
             ] {
                 if raw < 0.018 {
@@ -1262,7 +1262,10 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
             if alpha < 0.01 {
                 continue;
             }
-            let sample = usize::from(warped.fx >= 0.5) + 2 * usize::from(warped.fy >= 0.5);
+            // The wavy seam of `gas.wesl`.
+            let seam = |v: f32| ((v - 0.5) * 2.).clamp(-0.5, 0.5);
+            let sample = usize::from(warped.fx + seam(fine) >= 0.5)
+                + 2 * usize::from(warped.fy + seam(height) >= 0.5);
             let flavor = flavors[warped.indices[sample]];
             let pattern = pos * 0.084 - drift * 0.18 + warp * 0.24;
             let flow = pos * 0.084 - drift * 0.32 + warp * 0.50 + Vec2::new(0.15, 0.34) * t;

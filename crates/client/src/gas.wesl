@@ -189,6 +189,7 @@ fn rim_light(id: u32, channel: vec3<f32>) -> vec3<f32> {
         case 3u: { return vec3(1.0, 0.07, 0.45); }
         case 4u: { return vec3(0.10, 0.45, 1.0); }
         case 5u: { return vec3(0.33, 0.14, 0.85); }
+        case 6u: { return vec3(1.0, 0.46, 0.03); }
         case 7u: { return vec3(1.0, 0.79, 0.08); }
         default: { return channel; }
     }
@@ -250,7 +251,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         let id = flavor_at(in.uv, gs);
         let rim_col = vec3(1.0, 0.44, 0.08) * glow_f
-            + rim_light(id, vec3(1.0, 0.46, 0.03)) * glow_m
+            + rim_light(id, vec3(0.33, 0.14, 0.85)) * glow_m
             + rim_light(id, vec3(0.16, 0.91, 0.04)) * glow_b
             + vec3(0.24, 0.85, 0.84) * glow_e;
         return vec4(rim_col, rim_a);
@@ -296,7 +297,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         if m > 0.025 {
             let ma = clamp(m * 0.86, 0.0, 0.86);
-            col = mix(col, vec3(1.0, 0.42, 0.02), select(ma, 1.0, a < 0.05));
+            col = mix(col, vec3(0.33, 0.12, 1.0), select(ma, 1.0, a < 0.05));
             a = max(a, ma);
         }
         if f > 0.025 {
@@ -471,23 +472,23 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         alpha = max(alpha, ea);
     }
 
-    // Flammable gas stays amber until a red-orange flame front crosses it.
+    // Oil vapor is violet, also where the cell is named for another cloud.
     if m > 0.02 {
         let macro_shade = clamp((d_raw.r - d_lit.r) * 3.2, -0.50, 0.55);
         let ml = clamp(0.33 + (lobe - 0.50) * 0.60 + puff_lit * 0.78 + macro_shade * 0.60, 0.0, 1.3);
         let rim_edge = clamp(abs(d_raw.r - d_lit.r) * 4.2 + max(puff_lit, 0.0) * 0.45, 0.0, 1.0);
 
-        let deep_amber = vec3(0.15, 0.037, 0.002);
-        let amber_mid = vec3(0.89, 0.29, 0.007);
-        let gold_crest = vec3(1.0, 0.76, 0.10);
-        let rim_gold = vec3(1.0, 0.91, 0.41);
+        let oil_shadow = vec3(0.049, 0.018, 0.15);
+        let oil_mid = vec3(0.29, 0.105, 0.89);
+        let oil_crest = vec3(0.60, 0.40, 1.0);
+        let oil_rim = vec3(0.70, 0.62, 1.0);
 
         var mc = select(
-            mix(amber_mid, gold_crest, clamp((ml - 0.50) / 0.50, 0.0, 1.0)),
-            mix(deep_amber, amber_mid, ml / 0.50),
+            mix(oil_mid, oil_crest, clamp((ml - 0.50) / 0.50, 0.0, 1.0)),
+            mix(oil_shadow, oil_mid, ml / 0.50),
             ml < 0.50,
         );
-        mc = mix(mc, rim_gold, rim_edge * 0.24 * smoothstep(0.12, 0.55, m));
+        mc = mix(mc, oil_rim, rim_edge * 0.24 * smoothstep(0.12, 0.55, m));
 
         let ma = smoothstep(0.015, 0.36, m) * 0.95;
         col = mix(col, mc, ma);
@@ -512,7 +513,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         col = mix(col, fc, fa);
         alpha = max(alpha, fa);
     }
-    let id = flavor_at(uv_warped, gs);
+    // Labels are whole coarse cells. Shift the lookup by up to half a cell along
+    // the folds, so two clouds meet in a wavy seam and not a flight of steps.
+    let seam = clamp((vec2(fine, puff.x) - vec2(0.5)) * 2.0, vec2(-0.5), vec2(0.5));
+    let id = flavor_at(uv_warped + seam * inv_gs, gs);
     if alpha > 0.01 && (f <= 0.015 || id == 11u) {
         // Marks ride the same flow offset as the swirl.
         let flow = px * 0.040 - drift * 0.32 + warp * 0.50 + vec2(0.15, 0.34) * t;
