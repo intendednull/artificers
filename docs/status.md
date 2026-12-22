@@ -38,8 +38,9 @@ builds are published.
 **In progress:**
 
 0. **Slower lingering damage** (`fix/lingering-damage`, SIM 37), first in line. The operator said on 2026-12-22 that damage
-   over time ticks much too fast (#01dd2369). Standing in Lava takes all 120 health in 4 seconds, Electricity in 2. Slower rates and a
-   shared limit are being measured. Blasts and direct hits stay as they are.
+   over time ticks much too fast (#01dd2369). Per second: Lava 30 to 15, flame cloud 90 to 12, Electricity 60 to 12, steam
+   30 to 10, brine 26 to 8. Only the stronger of two sources counts. In turn-based matches lingering damage stops at about
+   60 until your own turn ends. Blasts and direct hits stay as they are.
 1. **Better bots** (`feat/bot-self-care`). In [League round 2](../playtests/league/README.md) the first to act won 89 of 90
    duels and one was a draw, and in 84 the loser never cast. The operator decided on 2026-12-22 that **the rules stay as they
    are** and the bots should play better. This covers the league's guided scripts and the built-in bots, with no sim change.
@@ -50,7 +51,8 @@ builds are published.
    follows with the better scripts.
 2. **v0.36.3**, in release checks: "Not safe there" beside a refused respawn pick, the phone connection readout moved clear
    of the Live Trial clock, and no "may hit you" warning (the aim guide stays). It also contains the
-   [layered battle music](music-guide.md) by CLyonsDev (PR #38), which has been live in the browser since 02:53 on 2026-12-22.
+   [layered battle music](music-guide.md) by CLyonsDev (PR #38), which has been live in the browser since 02:53 on 2026-12-22. And it contains PR #39 by
+   CLyonsDev: the gas shader compiles during the load, so the first gas or steam no longer freezes play for 1 to 1.5 seconds.
 3. **Lab door and hover gauge** (`fix/lab-door-and-hover-bar`), from feedback: a hover gauge above your own Artificer
    (#65030dcb), leaving Practice puts you by the door you came in through (#f3f2ed49), and the doorway shows the practice
    area behind it (#ec767e08).
@@ -448,9 +450,10 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
-- **A match seemed to stall between turns with the feedback form open** (feedback #1538854a, 2026-12-22). Two candidates: a full
-  test run was loading the same computer, and the build was the first with layered music, which changes its layers on each
-  turn. Compare frame times across turn changes with the old and new music, form open and closed, on a quiet machine.
+- **A match seemed to stall between turns with the feedback form open** (feedback #1538854a, 2026-12-22). Most likely the match
+  was paused on purpose: a match in the player's own tab holds still while the form is open, and the form didn't say so. Other
+  candidates: the first gas of the session froze the game for over a second (fixed by PR #39), a busy computer, and the
+  layered music, which changes on each turn. Compare frame times across turn changes with the old and new music, form open and closed, on a quiet machine.
 - **Battle music memory on phones** (review of PR #38, 2026-12-22): a layered track is 111 to 125 MB decoded, against about 55 to
   60 MB for a single track, and the old track stays in memory during a crossfade. Measure it on an emulated phone. Mono layers
   or a lower sample rate on touch devices would halve it.
