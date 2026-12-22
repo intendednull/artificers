@@ -124,6 +124,8 @@ pub enum Tag {
     Bouncy,
     Anchor,
     Soft,
+    /// Spells that place this material wait at least [`sim::LAVA_FLOOR_TICKS`].
+    LongWait,
 }
 
 /// `aux` role: `None | Lifetime(min, max, on_expire) | Decay(p, on_expire) | Budget(n)`
@@ -206,7 +208,7 @@ pub struct ContactDamage {
     /// Per-turn cap (P3b, Neon's F6/N4 ruling): `Some(n)` limits the damage a artificer takes
     /// from touching *capped* materials to `n` HP per turn (after status scaling). All capped
     /// materials share one per-artificer counter that resets at every turn start; each caps it at
-    /// its own `n`. `None`: uncapped (Lava, Acid, Electricity).
+    /// its own `n`. `None`: only `sim::LINGER_LIMIT` applies (Lava, Acid, Electricity).
     #[serde(default)]
     pub turn_cap: Option<u16>,
 }
@@ -479,11 +481,12 @@ pub struct Utility {
 /// `sim::tables::CalamityProps`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CalamityDef {
-    /// `LavaTide(rise_px: 14, mat: Lava, warning_rounds: 1)`.
+    /// `LavaTide(rise_px: 14, mat: Lava, warning_rounds: 1, hp_per_second: 30)`.
     LavaTide {
         rise_px: u16,
         mat: Name,
         warning_rounds: u8,
+        hp_per_second: u16,
     },
 }
 

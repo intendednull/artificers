@@ -62,7 +62,7 @@ use crate::{
 };
 
 use gas::GasField;
-pub use gas::{GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot};
+pub use gas::{CLOUD_DAMAGE, GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot};
 pub use live::{LIVE_CELL_BUDGET, live_spell_cd_ticks, live_swift_cd as live_swift_cd_ticks};
 pub use lives::{
     DOWN_TICKS, DOWN_TOTAL_TICKS, LIVE_TRIAL_LIVES, LiveLife, RESPAWN_PICK_TICKS,

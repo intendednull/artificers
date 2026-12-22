@@ -530,7 +530,8 @@ mod tests {
             panic!("no scald on the target (cast={cast})");
         };
         let reaction = sample(false);
-        assert_eq!(reaction.0, 6);
+        // Steam takes 10 a second, one at a time (SIM 37).
+        assert_eq!(reaction.0, 1);
         assert_eq!(reaction, sample(true));
     }
 
