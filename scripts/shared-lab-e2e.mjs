@@ -322,7 +322,10 @@ export async function runSharedLab({
   async function openParty(p) {
     await hit(p, 'station.hub.simulator');
     await hit(p, 'btn.party.open');
-    requireState((await p.snap()).open_modals.join() === 'modal.party', 'Party did not replace the Simulator');
+    const tapped = Date.now();
+    await until(p.name + ' Party panel after one press', async () =>
+      (await p.snap()).open_modals.join() === 'modal.party', 5000);
+    log(p.name + ' Party panel open ' + (Date.now() - tapped) + ' ms after the press');
   }
 
   async function enterPractice(p) {
@@ -343,14 +346,25 @@ export async function runSharedLab({
   // Walk out of Practice's left edge (#f3f2ed49). The shared room must seat the player inside
   // the Lab door, not at the usual start where the friend who stayed is standing.
   async function walkOutOfPractice(p) {
-    const key = type => p.send('Input.dispatchKeyEvent', {
-      type, code: 'KeyA', key: 'a', windowsVirtualKeyCode: 65, ...(type === 'keyDown' && { text: 'a' }),
+    const key = (type, k) => p.send('Input.dispatchKeyEvent', {
+      type, code: 'Key' + k, key: k.toLowerCase(), windowsVirtualKeyCode: k.charCodeAt(0),
+      ...(type === 'keyDown' && { text: k.toLowerCase() }),
     });
-    await key('keyDown');
+    const home = async () => (await p.snap()).active_screen === HOME;
+    await key('keyDown', 'A');
     try {
-      await until('walking out of Practice', async () => (await p.snap()).active_screen === HOME, 30000);
+      // Hover over the sluice gate and out of the sand basin, landing in between to refill.
+      const limit = Date.now() + 60000;
+      while (!await home()) {
+        requireState(Date.now() < limit, 'Never got out of Practice by its left edge');
+        await key('keyDown', 'W');
+        await wait(1200);
+        await key('keyUp', 'W');
+        await wait(1500);
+      }
     } finally {
-      await key('keyUp');
+      await key('keyUp', 'W');
+      await key('keyUp', 'A');
     }
     const x = await until('a seat in the shared Lab', () => p.eval(`(() => {
       const { shared, player_pos } = window.__artificers_ui.view().hub;
