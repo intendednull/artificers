@@ -109,6 +109,8 @@ you: outcome first, then evidence (commits, commands and their output), then dec
     not a bug to nerf, as long as matches stay fun and readable. Apply this to spell, cooldown and damage
     tuning and to QA/playtest and soak rubrics: judge crashes, softlocks, readability and fun, not burst KOs or
     seat skew as competitive-balance bugs (operator guideline, 2026-12-12).
+    **Self-damage is a core and funny part of the game** (operator, 2026-12-22). Don't warn players that a cast may hit
+    them, and don't treat hurting or knocking yourself out as a bug to design away.
 13. **QA and playtest coverage is a standing track, not one-off rounds.** Widen it every cycle: automated suites
     and live agent exploration, rendered browser visual playtests, more seeds, maps and map sizes, 5+2
     spellbooks, player counts, relay and P2P, desktop and mobile-landscape viewports, and real-device mobile
