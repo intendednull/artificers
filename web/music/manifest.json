@@ -4,7 +4,8 @@
   "model": "ACE-Music-V1-Flash",
   "match_by_map": {
     "sunken_orchard": "BAT_01_Whispering_Lake_Canopy",
-    "volcanic_forge": "BAT_02_Crucible_of_the_Ancients"
+    "volcanic_forge": "BAT_02_Crucible_of_the_Ancients",
+    "belltower_foundry": "BAT_03_Bell_Tower_Foundry"
   },
   "slots": {
     "menu": [
@@ -63,6 +64,21 @@
           { "role": "calm", "audio": "BAT_02_Crucible_of_the_Ancients_L1_Mellow-aabd153f9f.opus" },
           { "role": "active", "audio": "BAT_02_Crucible_of_the_Ancients_L2_Active_Add-7cbd21ad4a.opus" },
           { "role": "critical", "audio": "BAT_02_Crucible_of_the_Ancients_L3_Desperate_Add-338db2eb18.opus" }
+        ]
+      },
+      {
+        "clip_id": "BAT_03_Bell_Tower_Foundry",
+        "label": "Bell Tower Foundry",
+        "source": "Original Artificers score",
+        "duration_s": 96,
+        "lufs": -17.40,
+        "saved": true,
+        "loop": true,
+        "layer_mode": "additive",
+        "layers": [
+          { "role": "calm", "audio": "BAT_03_Bell_Tower_Foundry_L1_Mellow-fcb419a3c7.opus" },
+          { "role": "active", "audio": "BAT_03_Bell_Tower_Foundry_L2_Active_Add-704b6e14f5.opus" },
+          { "role": "critical", "audio": "BAT_03_Bell_Tower_Foundry_L3_Desperate_Add-6e8743eb67.opus" }
         ]
       },
       {

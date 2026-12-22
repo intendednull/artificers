@@ -41,6 +41,12 @@ An Artificers co-developer composed the seven original tracks below and authoriz
 - **Sources:** `BAT_02b_Crucible_of_the_Ancients_v7_L1_Mellow.wav`, `BAT_02b_Crucible_of_the_Ancients_v7_L2_Active_Add.wav` and `BAT_02b_Crucible_of_the_Ancients_v7_L3_Desperate_Add.wav` (24-bit stereo). Encoded with libopus and +1.1 dB static gain on each layer, no time edits.
 - **Playback:** The three layers play together and loop at 5,216,604 stereo frames (108.67925 s). The first two layers together are -18.8 LUFS. The gain is the same as for Whispering Lake Canopy, which keeps the balance that the composer set between the two tracks.
 
+### Bell Tower Foundry — Battle on The Belltower Foundry
+
+- **Files:** `BAT_03_Bell_Tower_Foundry_L1_Mellow-fcb419a3c7.opus`, `BAT_03_Bell_Tower_Foundry_L2_Active_Add-704b6e14f5.opus` and `BAT_03_Bell_Tower_Foundry_L3_Desperate_Add-6e8743eb67.opus` (Ogg Opus, 48 kHz stereo, 144 kb/s VBR).
+- **Sources:** `BAT_03_Bell_Tower_Foundry_L1_Mellow.wav`, `BAT_03_Bell_Tower_Foundry_L2_Active_Add.wav` and `BAT_03_Bell_Tower_Foundry_L3_Desperate_Add.wav` (24-bit stereo). Encoded with libopus and +1.1 dB static gain on each layer, no time edits.
+- **Playback:** The three layers play together and loop at 4,608,000 stereo frames (96 s). The first two layers together are -17.4 LUFS. The gain is the same as for the other battle tracks, which keeps the balance that the composer set between them.
+
 ## ACE soundtrack
 
 The `.m4a` tracks in `web/music/` were generated locally using **[ACE-Music-V1-Flash](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash)** (`ace_music_v1_flash`, Q8_0 GGUF) by [ACE Music](https://acemusic.ai) (TimeDomain, Inc.) and mastered to AAC-LC (`.m4a`, ~-18 LUFS).

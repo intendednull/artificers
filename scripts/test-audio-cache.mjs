@@ -650,7 +650,8 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
       (heard[snap.musicTrack] ??= []).push(map);
     }
     assert.deepEqual(heard.BAT_02_Crucible_of_the_Ancients, ['volcanic_forge']);
-    assert.equal(heard.BAT_01_Whispering_Lake_Canopy.length, 14);
+    assert.deepEqual(heard.BAT_03_Bell_Tower_Foundry, ['belltower_foundry']);
+    assert.equal(heard.BAT_01_Whispering_Lake_Canopy.length, 13);
     mod.audio_apply(JSON.stringify([{ Music: { state: 'Silent', transpose: 0 } }]));
   }
 

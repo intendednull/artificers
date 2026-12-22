@@ -54,6 +54,9 @@ not the project code license above.
 | `match_reserve` | `web/music/BAT_02_Crucible_of_the_Ancients_L1_Mellow-aabd153f9f.opus` | 108.67925 | - | Original Artificers score |
 | `match_reserve` | `web/music/BAT_02_Crucible_of_the_Ancients_L2_Active_Add-7cbd21ad4a.opus` | 108.67925 | - | Original Artificers score |
 | `match_reserve` | `web/music/BAT_02_Crucible_of_the_Ancients_L3_Desperate_Add-338db2eb18.opus` | 108.67925 | - | Original Artificers score |
+| `match_reserve` | `web/music/BAT_03_Bell_Tower_Foundry_L1_Mellow-fcb419a3c7.opus` | 96 | - | Original Artificers score |
+| `match_reserve` | `web/music/BAT_03_Bell_Tower_Foundry_L2_Active_Add-704b6e14f5.opus` | 96 | - | Original Artificers score |
+| `match_reserve` | `web/music/BAT_03_Bell_Tower_Foundry_L3_Desperate_Add-6e8743eb67.opus` | 96 | - | Original Artificers score |
 | `match_reserve` | `web/music/b04__02_moss_circuitry_duel_2m_s322.m4a` | 119.12 | 322 | ACE-Music-V1-Flash |
 | `match_reserve` | `web/music/b09__03_runeforge_crossfire_combat_2m_s903.m4a` | 124.96 | 903 | ACE-Music-V1-Flash |
 | `match_reserve` | `web/music/b12__04_clockwork_ravine_combat_150s_s1204.m4a` | 149.92 | 1204 | ACE-Music-V1-Flash |

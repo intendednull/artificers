@@ -103,10 +103,11 @@ and [native release guide](docs/handoff/native-spec.md).
   The source modules record the authors and the dual license.
 - The dry Sleeping Sluice backdrop was created with OpenAI Image Generation using the
   original Lab as reference. The game draws the moving actors, water and sand.
-- A co-developer composed seven original pieces for Artificers. The Lab plays
+- A co-developer composed eight original pieces for Artificers. The Lab plays
   *Moonlit Tower*, the editors play *Spellcraft Workshop*, and rooms play
   *Match Lobby Tension*. Battles play *Whispering Lake Canopy*, which changes with your turn and health.
-  *Crucible of the Ancients* does the same on Volcanic Forge.
+  *Crucible of the Ancients* does the same on Volcanic Forge, and *Bell Tower Foundry* on
+  The Belltower Foundry.
   *Ancient Ruin Triumph* plays once on victory,
   and *Hollow Brass Dusk* plays once on a loss or draw.
 - Other web tracks use [ACE Music](https://acemusic.ai) (`ACE-Music-V1-Flash`).
