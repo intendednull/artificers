@@ -42,6 +42,7 @@ pub struct LiveBot {
     next: u32,
     /// Movement held until the next decision.
     held: u8,
+    lift: crate::control::Lift,
     /// Decisions in a row that found no shot: the bot is out of position.
     stalled: u16,
     aim: u16,
@@ -55,6 +56,7 @@ impl LiveBot {
             kind,
             next: 0,
             held: 0,
+            lift: Default::default(),
             stalled: 0,
             aim: 0,
             preview: ShotPreview::default(),
@@ -90,7 +92,7 @@ impl LiveBot {
         };
         if tick < self.next {
             return TickInput {
-                buttons: self.held,
+                buttons: self.lift.press(me, self.held),
                 aim: self.aim,
                 act: None,
             };
@@ -110,7 +112,7 @@ impl LiveBot {
         }
         self.held = movement(sim, me, foe, self.stalled);
         TickInput {
-            buttons: self.held,
+            buttons: self.lift.press(me, self.held),
             aim: self.aim,
             act: cast.map(|(slot, _, power)| Act::Cast { slot, power }),
         }
@@ -297,9 +299,9 @@ fn movement(sim: &Sim, me: &ArtificerView, foe: Option<&ArtificerView>, stalled:
     } else {
         buttons::LEFT
     };
-    // A wall or a gap ahead: hover across it while hover lasts.
+    // A wall or a gap ahead: hover across it while hover lasts. A wall can be jumped without.
     let room = world::walk_room(sim, me, dir, 12);
-    if room < 12 && me.hover > 20 {
+    if room < 12 && (me.hover > 20 || (me.grounded && world::low_wall(sim, me, dir))) {
         walk | buttons::HOVER
     } else if room == 0 && stalled < 2 {
         0

@@ -200,6 +200,14 @@ pub fn walk_room(sim: &Sim, w: &ArtificerView, dir: i32, limit: i32) -> i32 {
     n
 }
 
+/// A wall within 12 px in `dir` that is too tall to step up and low enough to jump, 4 to 34 px.
+pub fn low_wall(sim: &Sim, w: &ArtificerView, dir: i32) -> bool {
+    let (px, py) = top_left(w);
+    (1..=12)
+        .find(|n| (0..=3).all(|k| !free(sim, px + dir * n, py - k)))
+        .is_some_and(|n| (4..=34).any(|k| free(sim, px + dir * n, py - k)))
+}
+
 /// Integer distance.
 pub fn dist(dx: i32, dy: i32) -> i32 {
     let d2 = i64::from(dx) * i64::from(dx) + i64::from(dy) * i64::from(dy);
