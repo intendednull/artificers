@@ -93,7 +93,7 @@ If a contact has more than one verb, the first match in this list selects the ge
 9. `Chill`
 
 - **`Douse` and `Exchange`:** the target is the `Hot` profile.
-- **`Melt`:** the target is the `Cold` profile. The gesture plays only the Steam clip at a small size. Sand that
+- **`Melt`:** the target is the `Cold` profile. The gesture plays the Steam clip, and Ice also cracks. Sand that
   becomes Crystal has no profile in stage 1, thus it stays silent, as it is today.
 - **`Ignite`:** the gesture plays the Fire burst, and the existing `fire` loop then continues. The fuel does not need a
   profile. In stage 1, this gesture applies only to contacts of the sound class `fire`. Contacts of the class
@@ -135,20 +135,29 @@ integer state and ordered containers, and it has no clock and no random source.
 
 1. The first contact starts an episode. The composer measures for 4 frames (67 ms).
 2. The composer plays the gesture at the measured size.
-3. During the next 45 frames, the size can increase. For each increase of 250, the composer adds one
-   heavier Steam clip and one Impact clip. The maximum is two increases.
-4. After that, the rules for sustained reactions apply, as they do today. The
-   sustained patch stays synthesized until the listening test shows that it needs the Steam clip.
-5. The episode ends after 20 frames without a contact.
+3. While the reaction continues, the composer measures its activity in the last 8 frames. A surge is an increase
+   to 2.8 times the recent activity or more. Each surge plays an accent in the same voice.
+4. A constant reaction plays an accent every 70 to 110 frames. `Ignite` has no such accents, because the `fire` loop
+   continues.
+5. The Steam loop plays during all the reactions that make steam. Its level follows the activity.
+6. The episode ends after 20 frames without a contact.
 
-Step 3 is the largest risk of this design, because the listening test did not include it. Do this step
-first in the implementation, and let the operator listen to it in the game.
+An accent is the first 900 ms of the first clip of each role. If the size increases by 250 or more above the largest
+size of the episode, the accent adds an Impact clip.
+
+The first version added a maximum of two groups of clips, and then only the synthesized sizzle continued. In the
+listening test on 2026-12-22, the operator moved fire through a block of ice, and the sounds stopped. A test now
+repeats this case with the simulation.
 
 ### 6.3 Limits
 
 - One episode uses one voice of the global limit of 12, and one start of the limit of 16 for each second.
 - A maximum of 3 episodes can play at the same time. The largest sizes have priority.
-- One voice has a maximum of 7 clips: 3 at the start of a small reaction, and 2 for each of the two increases.
+- One voice has a maximum of 4 clips in its first gesture and 8 accent clips at the same time. The minimum time
+  between two accents is 8 frames.
+- **Repetition:** each sound of an episode type makes its next sound 3 dB quieter, to a maximum of 9 dB. The
+  attenuation decreases by 3 dB in each second. A reaction that becomes larger keeps its full level.
+- If a voice ended or a larger reaction took its place, the next accent starts a new voice.
 - The crowd attenuation, the distance attenuation, the offscreen limit and the loudness ceiling apply to
   the complete voice.
 - The position is the average of `x` and `y`. Two reactions of the same pair at different positions
@@ -159,6 +168,8 @@ first in the implementation, and let the operator listen to it in the game.
 - The `fire` loop exists today. After 30 ticks of fire, the `sustained_fire` bed replaces it. During an episode, the
   gesture multiplies the level of the two by the curve of the anchor. When the clips are ready, the two play the Fire
   loop clip.
+- The gesture has less effect on the target loop when the reaction becomes weaker. Thus a small quantity of water
+  does not keep a large fire silent.
 - Lava has no loop today. The Lava loop starts with an episode in 100 ms, and stops 1 s after its end.
 
 ### 6.5 Variation
@@ -170,7 +181,7 @@ input gives equal output.
 ## 7. Playback
 
 The director sends two new commands. `PlayClips` starts a voice with a list of clips. `AddClips` adds clips to
-a voice that plays. Each list entry has the clip, the delay, the rate, the gain and the fade times.
+a voice, and starts the voice again if its clips ended. Each list entry has the clip, the delay, the rate, the gain and the fade times.
 
 - **Browser** (`crates/client/src/audio.js`): decode each file once and keep the buffer. Play each clip with an
   `AudioBufferSourceNode`.

@@ -15,6 +15,7 @@ pub struct ElementSounds {
     pub ignition_class: String,
     pub size: SizeRange,
     pub voice: ComposedVoice,
+    /// The gain of the Impact clip in an accent, relative to the largest gesture.
     pub growth_impact_db: f32,
     pub profiles: Vec<Profile>,
     pub gestures: Vec<GestureRule>,
@@ -89,9 +90,6 @@ pub enum Gesture {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GestureRule {
     pub gesture: Gesture,
-    /// A reaction that increases adds clips.
-    #[serde(default)]
-    pub grows: bool,
     pub drip: Anchor,
     pub splash: Anchor,
     pub flood: Anchor,
@@ -130,6 +128,9 @@ const SILENT_CDB: i32 = -4000;
 /// The length that stands for "the complete clip" during interpolation.
 const COMPLETE_MS: u16 = 3000;
 
+/// The length of an accent clip.
+pub(crate) const ACCENT_MS: u16 = 900;
+
 pub(crate) type ProfileIx = u8;
 
 /// The integer form of [`ElementSounds`].
@@ -159,7 +160,6 @@ pub(crate) struct CProfile {
 #[derive(Clone, Debug)]
 struct CGesture {
     gesture: Gesture,
-    grows: bool,
     anchors: [CAnchor; 3],
 }
 
@@ -320,7 +320,6 @@ impl ElementSounds {
             }
             gestures.push(CGesture {
                 gesture: g.gesture,
-                grows: g.grows,
                 anchors: anchors.map(CAnchor::from),
             });
         }
@@ -404,10 +403,9 @@ impl CSounds {
         };
         if class == self.ignition_class {
             // All fuels and all sources are one episode with the Fire burst.
-            let burst = self
-                .profiles
-                .iter()
-                .position(|p| p.clips.iter().any(|c| c.1 == ClipRole::Burst))?;
+            let burst = self.profiles.iter().position(|p| {
+                p.temperature == Temperature::Hot && p.clips.iter().any(|c| c.1 == ClipRole::Burst)
+            })?;
             return verbs.contains(ReactionVerb::Ignite).then_some(Selection {
                 gesture: Gesture::Ignite,
                 target: Some(burst as ProfileIx),
@@ -455,13 +453,27 @@ impl CSounds {
 
     /// The size of a reaction, `0..=1000`, from its contacts in the window.
     pub fn size_of(&self, count: u32) -> u16 {
+        self.size_of_activity(log2_milli(count))
+    }
+
+    /// The activity of a reaction from its contacts in 8 frames: `1000 * log2` of the equivalent
+    /// count in 30 frames. One contact and two contacts have the same activity.
+    pub fn activity(&self, contacts: u32) -> u32 {
+        log2_milli(contacts.max(2).saturating_mul(15) / 4)
+    }
+
+    /// The size, `0..=1000`, that agrees with an activity.
+    pub fn size_of_activity(&self, activity: u32) -> u16 {
         let (lo, hi) = (log2_milli(self.size.first), log2_milli(self.size.full));
-        let n = log2_milli(count).clamp(lo, hi) - lo;
+        let n = activity.clamp(lo, hi) - lo;
         (n * 1000 / (hi - lo)) as u16
     }
 
-    pub fn grows(&self, g: Gesture) -> bool {
-        self.gesture(g).is_some_and(|g| g.grows)
+    /// True for the profile of a reaction product, for example Steam. Its loop follows the
+    /// activity of the reactions.
+    pub fn is_product(&self, p: ProfileIx) -> bool {
+        let clips = &self.profiles[usize::from(p)].clips;
+        clips.iter().any(|c| c.1 == ClipRole::Quench)
     }
 
     fn gesture(&self, g: Gesture) -> Option<&CGesture> {
@@ -500,26 +512,27 @@ impl CSounds {
         out
     }
 
-    /// The clips that a reaction adds when its size increases to `size`: one heavier Quench clip
-    /// and one Impact clip.
-    pub fn growth_clips(&self, g: Gesture, size: u16) -> Vec<ClipSetting> {
-        let quench = self
-            .clips_at(g, size)
-            .into_iter()
-            .find(|c| c.role == ClipRole::Quench);
+    /// The clips of an accent: the first part of the first clip of each role. An accent that makes
+    /// the reaction `larger` adds an Impact clip.
+    pub fn accent_clips(&self, g: Gesture, size: u16, larger: bool) -> Vec<ClipSetting> {
+        let mut out: Vec<ClipSetting> = Vec::new();
+        for c in self.clips_at(g, size) {
+            if c.role != ClipRole::Impact && out.iter().all(|o| o.role != c.role) {
+                out.push(ClipSetting {
+                    length_ms: c.length_ms.min(ACCENT_MS),
+                    ..c
+                });
+            }
+        }
         let impact = self
             .clips_at(g, 1000)
             .into_iter()
-            .find(|c| c.role == ClipRole::Impact)
-            .map(|c| ClipSetting {
-                gain_cdb: c.gain_cdb + self.growth_impact_cdb,
-                ..c
-            });
-        quench
-            .into_iter()
-            .chain(impact)
-            .map(|c| ClipSetting { delay_ms: 0, ..c })
-            .collect()
+            .find(|c| larger && c.role == ClipRole::Impact);
+        out.extend(impact.map(|c| ClipSetting {
+            gain_cdb: c.gain_cdb + self.growth_impact_cdb,
+            ..c
+        }));
+        out
     }
 
     /// The level curve of the target loop at `size`.
@@ -623,7 +636,8 @@ mod tests {
             for size in [0, 500, 1000] {
                 let clips = s.clips_at(sel.gesture, size);
                 assert!(!clips.is_empty(), "{pair:?} is silent at size {size}");
-                for c in clips {
+                // Snow has no Burst clip. All other roles must have a clip.
+                for c in clips.iter().filter(|c| c.role != ClipRole::Burst) {
                     assert!(
                         s.clip(sel, c.role, 0).is_some(),
                         "{pair:?}: no {:?} clip",

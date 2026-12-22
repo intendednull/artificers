@@ -46,7 +46,7 @@ use std::collections::{BTreeMap, VecDeque};
 use serde::{Deserialize, Serialize};
 use sim::{Outcome, SimEvent, TeamId, TickStats, TurnPhase};
 
-use composer::{Action, Composer};
+use composer::Composer;
 pub use config::{
     Ambience, ClassPlay, ClassRule, ConfigError, DirectorConfig, Duck, EventKey, EventRule, Music,
     Patch, Retreat, Space, SustainedRule, Swell, db_to_milli,
@@ -139,9 +139,13 @@ pub enum AudioCommand {
         looping: bool,
         clips: Vec<ClipStart>,
     },
-    /// Adds clips to a voice of [`AudioCommand::PlayClips`].
+    /// Adds clips to a voice of [`AudioCommand::PlayClips`], and sets its gain and its pan. If the
+    /// clips of the voice ended, the backend starts the voice again.
     AddClips {
         voice: VoiceId,
+        bus: Bus,
+        gain: u16,
+        pan: i16,
         clips: Vec<ClipStart>,
     },
     /// Change a playing loop.
@@ -1486,39 +1490,32 @@ impl AudioDirector {
         }
     }
 
-    /// Starts, increases and ends the composed sounds of this frame.
+    /// Starts and continues the composed sounds of this frame.
     fn update_composition(&mut self) {
         let now = self.now;
         let Some(c) = &mut self.composition else {
             return;
         };
         let patch = c.patch;
-        let class = c.composer.sounds.reaction_class();
-        for action in c.composer.step(now) {
-            match action {
-                Action::Start {
-                    number,
-                    size,
-                    position,
-                    clips,
-                } => self.start_composed(patch, number, size, position, clips),
-                Action::Add { voice, clips } => {
-                    let len = u64::from(self.cfg.patches[usize::from(patch)].len);
-                    if let Some(v) = self.voices.get_mut(&voice) {
-                        v.end = now + len;
-                        self.out.push(AudioCommand::AddClips { voice, clips });
-                    }
-                }
-                Action::Sustain { contacts, x } => {
-                    if let Some(CClass::Burst { patch, .. }) = self.cfg.classes[class]
-                        && !self.settings.muted
-                        && self
-                            .spatial_and_cull(patch, Some((x, self.view.y)))
-                            .is_some()
-                    {
-                        self.record_sustained_patch(patch, contacts.min(64), Some(x));
-                    }
-                }
+        for a in c.composer.step(now) {
+            // A voice that ended or lost its place starts again.
+            let live = a.voice.filter(|v| self.voices.contains_key(v));
+            let spatial = self.spatial_and_cull(patch, Some(a.position));
+            let (Some(voice), Some(_)) = (live, spatial) else {
+                self.start_composed(patch, a.number, a.size, a.position, a.clips);
+                continue;
+            };
+            let len = u64::from(self.cfg.patches[usize::from(patch)].len);
+            let pan = self.pan(Some(a.position.0));
+            if let Some(v) = self.voices.get_mut(&voice) {
+                v.end = now + len;
+                self.out.push(AudioCommand::AddClips {
+                    voice,
+                    bus: Bus::Sfx,
+                    gain: v.gain,
+                    pan,
+                    clips: a.clips,
+                });
             }
         }
         self.update_composed_loops();

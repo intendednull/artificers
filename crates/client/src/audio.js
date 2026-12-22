@@ -353,20 +353,16 @@ function apply(c) {
     if (ctx && ctx.state === 'running') start(p.voice, v);
     else if (!p.looping) voices.delete(p.voice);
   } else if (c.AddClips) {
-    const v = voices.get(c.AddClips.voice);
-    if (v && v.node && !v.node.dead) {
-      addClips(v.node, c.AddClips.clips, ctx.currentTime + 0.005, false);
-    }
+    const p = c.AddClips;
+    const v = voices.get(p.voice);
+    // A voice retires after its last clip. More clips start it again.
+    if (!v || !v.node || v.node.dead) return apply({ PlayClips: { ...p, looping: false } });
+    setGainAndPan(v, p);
+    addClips(v.node, p.clips, ctx.currentTime + 0.005, false);
   } else if (c.Param) {
     const v = voices.get(c.Param.voice);
     if (!v) return false;
-    v.gain = c.Param.gain / 1000;
-    v.pan = c.Param.pan / 1000;
-    if (v.node) {
-      const t = ctx.currentTime;
-      v.node.out.gain.setTargetAtTime(v.gain, t, 0.03);
-      v.node.pan.pan.setTargetAtTime(v.pan, t, 0.03);
-    }
+    setGainAndPan(v, c.Param);
   } else if (c.Stop) {
     const v = voices.get(c.Stop.voice);
     voices.delete(c.Stop.voice);
@@ -500,6 +496,15 @@ async function loadClips() {
   }
 }
 
+function setGainAndPan(v, p) {
+  v.gain = p.gain / 1000;
+  v.pan = p.pan / 1000;
+  if (!v.node) return;
+  const t = ctx.currentTime;
+  v.node.out.gain.setTargetAtTime(v.gain, t, 0.03);
+  v.node.pan.pan.setTargetAtTime(v.pan, t, 0.03);
+}
+
 // Adds clip sources to the output of a voice. Times are relative to `t`.
 function addClips(node, list, t, looping) {
   for (const c of list) {
@@ -530,6 +535,12 @@ function addClips(node, list, t, looping) {
       src.stop(end + 0.02);
     }
     node.srcs.push(src);
+    // A long reaction adds many clips. Remove each clip when it ends.
+    src.onended = () => {
+      g.disconnect();
+      const i = node.srcs.indexOf(src);
+      if (i >= 0) node.srcs.splice(i, 1);
+    };
     node.end = Math.max(node.end, end);
     dbg.clipsPlayed[c.clip] = (dbg.clipsPlayed[c.clip] || 0) + 1;
   }

@@ -120,13 +120,13 @@ console.warn = () => {}; // The missing clip test causes a warning.
   assert.equal(late.end, undefined, 'a complete clip ends by itself');
   const out = cut.to.to;
   assert.equal(out.gain.value, 0.5);
-  send({ AddClips: { voice: 7, clips: [clip('splash_1')] } });
+  send({ AddClips: { voice: 7, bus: 'Sfx', gain: 400, pan: 100, clips: [clip('splash_1')] } });
   assert.equal(env.sources.at(-1).to.to, out, 'the new clip uses the same voice');
+  assert.equal(out.gain.value, 0.4);
   send({ Param: { voice: 7, gain: 250, pan: 0 } });
   assert.equal(out.gain.value, 0.25);
   assert.equal(snap().voices, 1);
-  send({ Stop: { voice: 7 } }, { AddClips: { voice: 7, clips: [clip('splash_1')] } });
-  assert.equal(env.sources.length, first + 3, 'a stopped voice accepts no clips');
+  send({ Stop: { voice: 7 } });
   assert.equal(snap().voices, 0);
   assert.equal(snap().errors, 0);
   console.log('pass: PlayClips, AddClips, Param and Stop');
@@ -149,6 +149,9 @@ console.warn = () => {}; // The missing clip test causes a warning.
   env.context().currentTime = 1;
   await new Promise((r) => setTimeout(r, 150));
   assert.equal(snap().voices, 0, 'the voice retires after its last clip');
+  send({ AddClips: { voice: 3, bus: 'Sfx', gain: 700, pan: 0, clips: [clip('splash_1')] } });
+  assert.equal(snap().voices, 1, 'more clips start a retired voice again');
+  assert.equal(env.sources.at(-1).to.to.gain.value, 0.7);
   console.log('pass: a finished voice releases its nodes');
 }
 process.exit(0);
