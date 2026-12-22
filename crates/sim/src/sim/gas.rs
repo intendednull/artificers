@@ -2711,6 +2711,33 @@ mod tests {
         );
     }
 
+    /// A new life's shield holds against clouds as it does against cells.
+    #[test]
+    fn a_spawn_shield_covers_clouds() {
+        let lost = |invuln: u16| {
+            let sim = test_sim();
+            let mut init = crate::MatchInit::duel(7, &sim.tables);
+            init.config.mode = crate::MatchMode::Live;
+            let mut sim = Sim::new(sim.tables.clone(), &init).expect("live");
+            let before = sim.state.artificers[0].hp;
+            for _ in 0..60 {
+                sim.state.live.as_mut().expect("live").actors[0].invuln = invuln;
+                let c = sim.state.artificers[0].centre();
+                let (gx, gy) = GasField::world_to_gas(c.x, c.y, sim.state.w, sim.state.h);
+                for (x, y) in (-1..=1).flat_map(|x| (-1..=1).map(move |y| (gx + x, gy + y))) {
+                    if x >= 0 && y >= 0 && x < i32::from(GAS_W) && y < i32::from(GAS_H) {
+                        let i = GasField::idx(x as usize, y as usize);
+                        sim.ensure_gas().brine[i] = GAS_DENS_MAX;
+                    }
+                }
+                sim.tick_multi(&[TickInput::default(); 2], &mut Vec::new());
+            }
+            before - sim.state.artificers[0].hp
+        };
+        assert!(lost(0) >= 6, "{}", lost(0));
+        assert_eq!(lost(60), 0);
+    }
+
     /// Two bad things at once hurt like the worse one, whichever is a cloud and whichever a
     /// cell, and whichever the player's statuses make worse.
     #[test]
