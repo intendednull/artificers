@@ -9,6 +9,7 @@ import { acceptWelcome, countWelcomeContacts } from './welcome-e2e.mjs';
 import { installAudit, coverCodes } from './party-e2e.mjs';
 import { matchKeepsRunning } from './feedback-e2e.mjs';
 import { assertLabHome } from './hub-e2e.mjs';
+import { describeTrace, installTrace } from './page-trace.mjs';
 
 const HOME = 'screen.title';
 const HUD = 'screen.match_hud';
@@ -163,7 +164,7 @@ export async function runSharedLab({
     }
     if (idleMs) url.searchParams.set('party_visible_idle_ms', idleMs);
     if (invite) url.hash = 'p=' + invite;
-    await p.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${countWelcomeContacts})();(${recordConnections})()` });
+    await p.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${countWelcomeContacts})();(${recordConnections})();(${installTrace})()` });
     await p.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${installAudit})()` });
     if (temporary) {
       // Trigger the guest profile's Session only badge, while leaving the
@@ -503,6 +504,7 @@ export async function runSharedLab({
     requireState(codes[0] && codes.every(c => c === codes[0]), 'Party members split across match lobbies');
     await Promise.all(members.map(p => hit(p, 'btn.lobby.toggle_ready',
       s => s.nodes['btn.lobby.toggle_ready']?.selected)));
+    await Promise.all(members.map(p => p.eval('window.__trace.watch()')));
     await hit(host, 'btn.lobby.start_match');
     const playing = await until('three distinct active match seats', async () => {
       const states = await Promise.all(members.map(p => p.game()));
@@ -528,6 +530,7 @@ export async function runSharedLab({
     }).catch(async e => { log(show(await states())); throw e; });
     requireState(after[0].hash && after.every(g => g.hash === after[0].hash), 'The three clients disagree after the match cast');
     log(show(after));
+    for (const p of members) for (const line of describeTrace(await p.eval('window.__trace'))) log(`  ${p.name} ${line}`);
     log('three-seat match cast confirmed');
     // In a three-way match the first conceding player gets an early result
     // while the other two still play. Keep that page on its result until all finish.
