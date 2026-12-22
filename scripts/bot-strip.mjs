@@ -1,4 +1,5 @@
-// The Easy Bot on film (`ui-walk.mjs --bot-strip TURNS --query seed=3 --shots DIR`): a real duel in
+// The Easy Bot on film: `ui-walk.mjs --bot-strip TURNS --query seed=3 --shots DIR`, with
+// `--bot-book Ignis --bot-map 'Helix Laboratory'` to choose its book and the map. A real duel in
 // which the player passes. Every turn of the bot is saved as pictures cut round the place it
 // started from, with what happened in strips.json, to see what its footwork and its wasted turns
 // look like.
@@ -9,7 +10,7 @@ import {cellToScreen} from './live-pick.mjs';
 
 const TICKS = 12; // between pictures
 
-export async function filmBot({turns, ui, send, evaluate, runStep, synced, W, H, shotDir, log}) {
+export async function filmBot({turns, book, arena, ui, send, evaluate, runStep, synced, W, H, shotDir, log}) {
   const game = () => evaluate('window.__artificers_game.state()');
   // The bot, on its own turn: what the game observes is told from the side of whoever is playing.
   const rival = async () => {
@@ -21,6 +22,8 @@ export async function filmBot({turns, ui, send, evaluate, runStep, synced, W, H,
     {do: 'click', id: 'station.hub.simulator'},
     {do: 'click', id: 'btn.title.quick_duel'},
     {wait: {settled: true}},
+    ...(arena ? [{do: 'select', id: 'select.lobby.map', option: arena}] : []),
+    ...(book ? [{do: 'select', id: 'select.lobby.spellbook.1', option: `Preset: ${book}`}] : []),
     {do: 'click', id: 'btn.lobby.toggle_ready'},
     {do: 'click', id: 'btn.lobby.start_match'},
     {wait: {settled: true}},
