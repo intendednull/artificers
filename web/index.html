@@ -182,8 +182,8 @@
         -webkit-touch-callout: none;
       }
 
-      /* The first opaque game frame covers this while the canvas keeps focus. Only transform and
-         opacity move: the browser goes on drawing those while the game blocks this page's script. */
+      /* Above the game until its picture is finished, so nothing unseen can be clicked. Only transform
+         and opacity move: the browser goes on drawing those while the game blocks this page's script. */
       #artificers-loading {
         position: fixed;
         inset: 0;
@@ -195,8 +195,15 @@
         font: 700 clamp(24px, 5vw, 42px) system-ui, sans-serif;
         letter-spacing: 0.05em;
         text-align: center;
-        pointer-events: none;
+        z-index: 8000;
+        background: #121114;
+        /* A hair short of opaque: the browser does not pace a canvas it knows to be covered, and then
+           the graphics side falls behind, the ring stops and the end of the start-up comes late. */
+        opacity: 0.996;
+        transition: opacity 0.15s linear;
       }
+
+      #artificers-loading[data-stage="done"] { opacity: 0; pointer-events: none; }
 
       #artificers-loading svg {
         grid-area: 1 / 1;
@@ -241,10 +248,9 @@
       /* A cached game is here before this shows, so the bar never flashes. */
       #artificers-loading .track, #artificers-loading .line { opacity: 0; }
       #artificers-loading[data-bar] .track, #artificers-loading[data-bar] .line,
-      #artificers-loading[data-stage="start"] .line, #artificers-loading[data-stage="failed"] .line { opacity: 1; }
+      #artificers-loading[data-stage="start"] .line, #artificers-loading[data-stage="done"] .line, #artificers-loading[data-stage="failed"] .line { opacity: 1; }
 
       #artificers-loading button { display: none; }
-      #artificers-loading[data-stage="failed"] { z-index: 8000; background: #121114; pointer-events: auto; }
       #artificers-loading[data-stage="failed"] .ring { animation: none; }
       #artificers-loading[data-stage="failed"] .track { display: none; }
       #artificers-loading[data-stage="failed"] button {
@@ -262,7 +268,7 @@
       @media (max-height: 420px) { #artificers-loading { gap: 7px; } }
       @media (prefers-reduced-motion: reduce) {
         #artificers-loading .ring { animation: artificers-pulse 2.4s ease-in-out infinite; }
-        #artificers-loading .fill { transition: none; }
+        #artificers-loading, #artificers-loading .fill { transition: none; }
       }
 
       canvas#artificers {
@@ -436,9 +442,10 @@
       <div class="line" role="status"></div>
       <button type="button">Reload</button>
     </div>
+    <canvas id="artificers" aria-label="Artificers"></canvas>
     <script>
-      // The loading screen: a bar for the download, then "Starting up" until the game's own picture
-      // covers it. `loading.mjs` reports the download. Failures are caught here, because the scripts
+      // The loading screen: a bar for the download, then "Starting up" until the game's own
+      // picture is finished. `loading.mjs` reports the download. Failures are caught here, because the scripts
       // that would report them may be what failed.
       (function () {
         var el = document.getElementById('artificers-loading');
@@ -449,7 +456,7 @@
           if ((stage === 'failed' && !stalled) || stage === 'done') return;
           stalled = false;
           stage = el.dataset.stage = next;
-          line.textContent = text || words[next];
+          if (next !== 'done') line.textContent = text || words[next];
         }
         function showBarIn(ms) {
           clearTimeout(bar);
@@ -476,23 +483,46 @@
           else if (stage === 'start' && e.error instanceof WebAssembly.RuntimeError) set('failed', "The game couldn't start.");
         }, true);
         window.addEventListener('unhandledrejection', function () { if (stage === 'download') failed(); });
-        // Once the game has drawn for a second it covers all of this: stop drawing underneath it.
-        var frames = 0;
-        function covered() {
-          if (window.__artificers_ui && ++frames > 60) { set('done'); el.remove(); }
-          else if (stage !== 'failed') requestAnimationFrame(covered);
+        // The game's first pictures lack their artwork and then stand still while its shaders compile,
+        // so this stays on top until three frames in a row were finished at a normal pace, or until
+        // three seconds after the first one. A fence tells when the graphics side has finished a
+        // frame: the page itself may be a second ahead of it.
+        var canvas = document.getElementById('artificers'), gl = null, fence = null;
+        var first = 0, last = 0, sent = 0, good = 0;
+        function drawn(now) {
+          if (stage !== 'start') return;
+          if (window.__artificers_ui) { // The game has made its own context by now.
+            if (!first) { first = now; gl = canvas.getContext('webgl2'); }
+            if (now - last > 400) good = 0;
+            if (!fence || gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.SIGNALED) {
+              if (fence) gl.deleteSync(fence);
+              good = now - sent < 400 ? good + 1 : 0;
+              sent = now;
+              fence = gl && gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+              if (gl) gl.flush();
+            }
+          }
+          last = now;
+          if (!first || (good < 3 && now - first < 3000)) return requestAnimationFrame(drawn);
+          if (fence) gl.deleteSync(fence);
+          set('done');
+          if (document.activeElement === document.body) canvas.focus();
+          setTimeout(function () { el.remove(); }, 200);
         }
+        // Keys go to the game from the start: a click on this screen must not take them away.
+        el.addEventListener('mousedown', function (e) {
+          if (stage !== 'failed') { e.preventDefault(); canvas.focus(); }
+        });
         set('download');
         showBarIn(1500);
         expectBytes();
         window.__artificers_loading = {
           progress: progress,
-          downloaded: function () { progress(1); clearTimeout(watch); set('start'); requestAnimationFrame(covered); },
+          downloaded: function () { progress(1); clearTimeout(watch); set('start'); requestAnimationFrame(drawn); },
           failed: failed,
         };
       })();
     </script>
-    <canvas id="artificers" aria-label="Artificers"></canvas>
 
     <div id="artificers-kb-bar" role="region" aria-label="Text input">
       <span id="artificers-kb-label"></span>

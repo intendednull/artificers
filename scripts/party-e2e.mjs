@@ -157,7 +157,7 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
       },
     };
     const w0 = Date.now();
-    while (!(await p.eval('!!window.__artificers_ui').catch(() => false))) {
+    while (!(await p.eval('!!window.__artificers_ui && !document.getElementById("artificers-loading")').catch(() => false))) {
       checkDeadline(`loading ${name}`);
       if (Date.now() - w0 > 120_000) throw new Error(`${name}: bridge never appeared`);
       await sleep(200);

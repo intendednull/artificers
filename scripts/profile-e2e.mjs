@@ -47,7 +47,7 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
   };
   const ready = async (temporary = false) => {
     const start = Date.now();
-    while (!await evaluate('!!window.__artificers_ui && !window.__previousProfilePage').catch(() => false)) {
+    while (!await evaluate('!!window.__artificers_ui && !document.getElementById("artificers-loading") && !window.__previousProfilePage').catch(() => false)) {
       if (Date.now()-start > 60000) throw Error('Could not load another document');
       await sleep(100);
     }

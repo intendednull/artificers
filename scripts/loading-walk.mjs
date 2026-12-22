@@ -98,11 +98,12 @@ await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
       done: +(el.querySelector('.track').getAttribute('aria-valuenow') ?? 0), line: el.querySelector('.line').textContent });
     note();
     new MutationObserver(note).observe(el, { attributes: true, subtree: true });
+    new MutationObserver(() => { if (!el.isConnected) w.gone ??= performance.now(); }).observe(el.parentNode, { childList: true });
   });
 })()` });
 
 /** Loads the page and films it until `until` is true in the page. */
-async function load(name, { size = [1280, 720], kbps = 0, still = false, until = '!!window.__walk?.stages.length && !document.getElementById("artificers-loading")', secs = 45 } = {}) {
+async function load(name, { size = [1280, 720], kbps = 0, still = false, hash = '', meanwhile, until = '!!window.__walk?.stages.length && !document.getElementById("artificers-loading")', secs = 45 } = {}) {
   await send('Page.navigate', { url: 'about:blank' });
   await send('Emulation.setDeviceMetricsOverride', { width: size[0], height: size[1], deviceScaleFactor: 1, mobile: size[1] < 500 });
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: still ? 'reduce' : 'no-preference' }] });
@@ -110,8 +111,11 @@ async function load(name, { size = [1280, 720], kbps = 0, still = false, until =
   if (kbps || fault) await send('Network.clearBrowserCache');
   frames = [];
   await send('Page.startScreencast', { format: 'png', everyNthFrame: 1 });
-  await send('Page.navigate', { url });
+  await send('Page.navigate', { url: url + hash });
+  const beside = meanwhile?.();
   for (const end = Date.now() + secs * 1000; !(await evaluate(until)); await sleep(100)) assert(Date.now() < end, `${name}: timed out: ${JSON.stringify(await evaluate('window.__walk'))}`);
+  await beside;
+  if (until.includes("!document")) await sleep(1_800);
   await send('Page.stopScreencast');
   const got = await evaluate('window.__walk');
   const film = frames.map((f) => ({ ...f, at: f.at - got.origin }));
@@ -124,7 +128,7 @@ async function load(name, { size = [1280, 720], kbps = 0, still = false, until =
     for (const [what, at] of [['download', started ? started.at * 0.6 : 1e9], ['start', started ? started.at + 700 : 1e9]])
       await writeFile(join(SHOTS, `${name}-${what}.png`), Buffer.from(pick(at).png, 'base64'));
   }
-  return { ...got, film, started, name };
+  return { ...got, film, started, name, size };
 }
 
 /** How many pixels in a part of the page differ between the first frame and each other one. */
@@ -143,6 +147,21 @@ const changes = (pngs, [x, y, w, h]) => evaluate(`(async () => {
   }
   return out;
 })()`);
+
+/** Nothing of the game shows before it is finished, and the first picture after this screen is whole. */
+async function handsOver(run) {
+  const done = run.stages.find((s) => s.stage === 'done').at;
+  const [w, h] = run.size, corner = [8, h - 48, 160, 40], all = [0, 0, w, h];
+  const under = run.film.filter((f) => f.at > run.started.at && f.at < done - 20).map((f) => f.png);
+  const step = Math.ceil(under.length / 12);
+  const seen = await changes(under.filter((_, i) => i % step === 0), corner);
+  assert(seen.every((n) => n === 0), `${run.name}: the game showed through: ${seen}`);
+  const after = run.film.filter((f) => f.at > run.gone + 300).map((f) => f.png);
+  if (SHOTS) for (const [i, png] of [after[0], after.at(-1)].entries()) await writeFile(join(SHOTS, `${run.name}-game-${i + 1}.png`), Buffer.from(png, 'base64'));
+  const [late] = await changes([after[0], after.at(-1)], all);
+  console.log(`  up for ${Math.round(done - run.started.at)} ms of start-up; ${(late * 100 / (w * h)).toFixed(1)}% of the game's first picture changed after that`);
+  assert(late < w * h * 0.1, `${run.name}: the game's first picture was not finished`);
+}
 
 /** While the game blocked the page's script, the browser showed "Starting up" and moved the ring. */
 async function moves(run) {
@@ -173,11 +192,37 @@ if (opt('only') !== 'failures') {
   assert(slow.stages.every((s) => s.done < 100 || s.stage !== 'download' || s.at > slow.started.at - 50), 'a full bar says "Starting up"');
   await moves(slow);
 
-  const warm = await load('cached');
+  await handsOver(slow);
+
+  // Someone who starts at once: clicks where the game's buttons will be, and types a name.
+  const early = async () => {
+    for (const end = Date.now() + 30_000; !(await evaluate('!!window.__artificers_ui && !!document.getElementById("artificers-loading")').catch(() => false)); await sleep(20))
+      assert(Date.now() < end, 'the loading screen left before the game was there');
+    for (const [x, y] of [[495, 565], [700, 565], [640, 360]])
+      for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+    for (const text of 'Zed') await send('Input.dispatchKeyEvent', { type: 'keyDown', text, key: text, code: `Key${text.toUpperCase()}` });
+  };
+  const warm = await load('cached', { meanwhile: early });
   assert(warm.stages.every((s) => !s.bar), 'a cached game shows no bar');
-  const phone = await load('phone', { size: [800, 360], kbps: 40_000 });
+  await handsOver(warm);
+  const { name, focus, screen } = await evaluate(`(() => { const s = window.__artificers_ui.snapshot();
+    return { name: s.nodes['input.welcome.name']?.value, focus: document.activeElement?.id, screen: s.open_modals.join() }; })()`);
+  assert.deepEqual({ name, focus }, { name: 'Zed', focus: 'artificers' }, `typed early, on ${screen}`);
+  console.log(`  a name typed early arrived (${name}), the clicks did nothing (${screen}) and the game has the keys`);
+
+  // Pictures of the page itself: the browser's frames hold the whole window, not a phone's.
+  const page = async () => {
+    const at = (what) => evaluate(what).catch(() => false);
+    for (const end = Date.now() + 20_000; Date.now() < end && !(await at('+document.querySelector("#artificers-loading .track").getAttribute("aria-valuenow") > 40')); await sleep(20));
+    if (SHOTS) await writeFile(join(SHOTS, 'phone-page.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  };
+  const phone = await load('phone', { size: [800, 360], kbps: 16_000, meanwhile: page });
   await moves(phone);
-  await moves(await load('reduced-motion', { still: true }));
+  await handsOver(phone);
+  await handsOver(await load('invite', { hash: '#p=ABCDEFGHJKMNP' }));
+  const still = await load('reduced-motion', { still: true });
+  await moves(still);
+  await handsOver(still);
 }
 if (opt('only') !== 'films') {
   const failed = 'document.getElementById("artificers-loading")?.dataset.stage === "failed"';
