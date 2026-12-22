@@ -1,8 +1,8 @@
 // Does a thinking bot hold the page up? (`ui-walk.mjs --bot-think TURNS [--mobile] [--slow N]
 // [--query seed=N] [--shots DIR]`). A duel against the Tactical Bot in real time, in which the
 // player passes. For every turn of the bot: the longest frame from the end of the player's turn
-// until the bot acts, how long after the start of its turn that was, and what was left on the
-// clock. --slow N runs the page's processor N times slower. bot-think.json has every frame.
+// until the bot acts, how long after the start of its turn that was, and how much of its clock it
+// used. --slow N runs the page's processor N times slower. bot-think.json has every frame.
 import assert from 'node:assert/strict';
 import {mkdir, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -69,10 +69,12 @@ export async function walkBotThink({turns, slow, ui, send, evaluate, runStep, sh
     const act = mine.find((s) => s[6] > first[6] || s[7] > 0) ?? after;
     const before = seen.findLast((s) => s[0] < first[0]) ?? first;
     const clock = mine.findLast((s) => s[0] <= act[0])[5];
+    // Ticks of the turn before the first look at it: a turn has 1200.
+    const startUp = 1200 - first[5];
     const gaps = [];
     for (let i = 1; i < frames.length; i++) if (frames[i] > from && frames[i - 1] < after[0]) gaps.push(frames[i] - frames[i - 1]);
     rows.push({turn, longest: Math.round(Math.max(...gaps)), median: +pct(gaps, 0.5).toFixed(1), p95: +pct(gaps, 0.95).toFixed(1),
-      acts_after_ms: Math.round(act[0] - before[0]), clock_left: clock === null ? null : +(clock / 60).toFixed(1)});
+      acts_after_ms: Math.round(act[0] - before[0]), clock_used: +((first[5] + startUp - clock) / 60).toFixed(1)});
   }
   assert(rows.length, 'the bot had a turn');
   if (shotDir) {
@@ -81,6 +83,8 @@ export async function walkBotThink({turns, slow, ui, send, evaluate, runStep, sh
   }
   for (const r of rows) log(JSON.stringify(r));
   const longest = rows.map((r) => r.longest);
-  log(`${rows.length} turns: longest frame median ${pct(longest, 0.5)} ms, worst ${Math.max(...longest)} ms; acts after median ${pct(rows.map((r) => r.acts_after_ms), 0.5)} ms, worst ${Math.max(...rows.map((r) => r.acts_after_ms))} ms`);
+  // It stops thinking 5 s into its turn, then checks its plan for a third of a second.
+  const capped = rows.filter((r) => r.clock_used >= 5).length;
+  log(`${rows.length} turns: longest frame median ${pct(longest, 0.5)} ms, worst ${Math.max(...longest)} ms; acts after median ${pct(rows.map((r) => r.acts_after_ms), 0.5)} ms, worst ${Math.max(...rows.map((r) => r.acts_after_ms))} ms; ${capped} thought for 5 s`);
   return rows;
 }
