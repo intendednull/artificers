@@ -30,7 +30,7 @@ not the project code license above.
 
 ### 2.2 Streamed Soundtrack (`web/music/`)
 
-- **Original Artificers score:** An Artificers co-developer composed the five Ogg Opus tracks listed below and authorized their use in the game and distribution with Artificers, including its public source repository.
+- **Original Artificers score:** An Artificers co-developer composed the original Ogg Opus tracks listed below and authorized their use in the game and distribution with Artificers, including its public source repository.
 - **Source model for the remaining tracks:** **ACE-Music-V1-Flash** (`ace_music_v1_flash`, Q8_0 GGUF) by [ACE Music](https://acemusic.ai) (TimeDomain, Inc.); curated 2026-12-12 (7 tracks mastered to AAC-LC `.m4a`, ~-18 LUFS).
 - **Model license:** **ACE Music v1 Flash Community License Agreement**, Copyright © 2026 TimeDomain, Inc. All Rights Reserved (`https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE`).
 - **ACE distribution scope:** Only pre-rendered audio `Outputs` (no model weights / `Licensed Works`).
@@ -45,15 +45,25 @@ not the project code license above.
 | :--- | :--- | ---: | ---: | :--- |
 | `crafting` | `web/music/MUS_02_Spellcraft_Workshop_Loop.opus` | 55.384625 | - | Original Artificers score |
 | `defeat` | `web/music/STG_05_Defeat_Hollow_Brass_Dusk-acb89752d0.opus` | 20 | - | Original Artificers score |
-| `exploration` | `web/music/b07__01_forgotten_aqueducts_exp_s701.m4a` | 124.2 | 701 | ACE-Music-V1-Flash |
-| `exploration` | `web/music/b09__01_mist_aqueducts_exp_2m_s901.m4a` | 124.96 | 901 | ACE-Music-V1-Flash |
+| `exploration` | `web/music/MUS_04_Sandbox_Practice_Zone_Loop-82927bef58.opus` | 166.956521 | - | Original Artificers score |
+| `exploration_reserve` | `web/music/b07__01_forgotten_aqueducts_exp_s701.m4a` | 124.2 | 701 | ACE-Music-V1-Flash |
+| `exploration_reserve` | `web/music/b09__01_mist_aqueducts_exp_2m_s901.m4a` | 124.96 | 901 | ACE-Music-V1-Flash |
 | `lobby` | `web/music/MUS_03_Match_Lobby_Tension_Loop-dc68b3922f.opus` | 160 | - | Original Artificers score |
-| `match` | `web/music/b04__02_moss_circuitry_duel_2m_s322.m4a` | 119.12 | 322 | ACE-Music-V1-Flash |
-| `match` | `web/music/b09__03_runeforge_crossfire_combat_2m_s903.m4a` | 124.96 | 903 | ACE-Music-V1-Flash |
-| `match` | `web/music/b12__04_clockwork_ravine_combat_150s_s1204.m4a` | 149.92 | 1204 | ACE-Music-V1-Flash |
+| `match` | `web/music/BAT_01_Whispering_Lake_Canopy_L1_Mellow-630dd2071d.opus` | 102.857146 | - | Original Artificers score |
+| `match` | `web/music/BAT_01_Whispering_Lake_Canopy_L2_Active_Add-4468f491b6.opus` | 102.857146 | - | Original Artificers score |
+| `match` | `web/music/BAT_01_Whispering_Lake_Canopy_L3_Desperate_Add-3ccc710a6c.opus` | 102.857146 | - | Original Artificers score |
+| `match_reserve` | `web/music/BAT_02_Crucible_of_the_Ancients_L1_Mellow-aabd153f9f.opus` | 108.67925 | - | Original Artificers score |
+| `match_reserve` | `web/music/BAT_02_Crucible_of_the_Ancients_L2_Active_Add-7cbd21ad4a.opus` | 108.67925 | - | Original Artificers score |
+| `match_reserve` | `web/music/BAT_02_Crucible_of_the_Ancients_L3_Desperate_Add-338db2eb18.opus` | 108.67925 | - | Original Artificers score |
+| `match_reserve` | `web/music/BAT_03_Bell_Tower_Foundry_L1_Mellow-fcb419a3c7.opus` | 96 | - | Original Artificers score |
+| `match_reserve` | `web/music/BAT_03_Bell_Tower_Foundry_L2_Active_Add-704b6e14f5.opus` | 96 | - | Original Artificers score |
+| `match_reserve` | `web/music/BAT_03_Bell_Tower_Foundry_L3_Desperate_Add-6e8743eb67.opus` | 96 | - | Original Artificers score |
+| `match_reserve` | `web/music/b04__02_moss_circuitry_duel_2m_s322.m4a` | 119.12 | 322 | ACE-Music-V1-Flash |
+| `match_reserve` | `web/music/b09__03_runeforge_crossfire_combat_2m_s903.m4a` | 124.96 | 903 | ACE-Music-V1-Flash |
+| `match_reserve` | `web/music/b12__04_clockwork_ravine_combat_150s_s1204.m4a` | 149.92 | 1204 | ACE-Music-V1-Flash |
 | `menu` | `web/music/MUS_01_Main_Menu_Moonlit_Tower_Loop.opus` | 101.052625 | - | Original Artificers score |
-| `sudden_death` | `web/music/b05__03_magma_conduit_overload_2m_s503.m4a` | 119.64 | 503 | ACE-Music-V1-Flash |
-| `sudden_death` | `web/music/b08__04_shattered_leyline_sd_2m_s804.m4a` | 124.36 | 804 | ACE-Music-V1-Flash |
+| `sudden_death_reserve` | `web/music/b05__03_magma_conduit_overload_2m_s503.m4a` | 119.64 | 503 | ACE-Music-V1-Flash |
+| `sudden_death_reserve` | `web/music/b08__04_shattered_leyline_sd_2m_s804.m4a` | 124.36 | 804 | ACE-Music-V1-Flash |
 | `victory` | `web/music/STG_04_Victory_Ancient_Ruin_Triumph-7c5553ea93.opus` | 20 | - | Original Artificers score |
 
 ### 2.3 First-Party Assets (Project License: `MIT OR Apache-2.0`)

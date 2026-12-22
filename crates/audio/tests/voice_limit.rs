@@ -56,6 +56,7 @@ fn chain_739_explosion_storm_stays_under_voice_caps() {
     d.cue(&Cue::MatchStarted {
         local_team: Some(TeamId(0)),
         retreat_ticks: 180,
+        map: None,
     });
     d.frame(VIEW);
     d.drain(&mut b);
@@ -219,6 +220,7 @@ fn long_burn_and_sizzle_crossfade_to_sustained_bed_and_fade_out() {
     d.cue(&Cue::MatchStarted {
         local_team: Some(TeamId(0)),
         retreat_ticks: 180,
+        map: None,
     });
     d.frame(VIEW);
     d.drain(&mut b);
@@ -366,6 +368,7 @@ fn match_end_and_screen_change_silence_all_sfx_within_one_second() {
         d.cue(&Cue::MatchStarted {
             local_team: Some(TeamId(0)),
             retreat_ticks: 180,
+            map: None,
         });
         d.sim_tick(
             &TickStats::default(),
