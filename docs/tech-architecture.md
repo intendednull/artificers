@@ -530,6 +530,7 @@ The contract is `docs/handoff/hub-spec.md` §4; this is the architectural summar
 ### 5.1 Principles
 
 - An LLM seat is a normal seat. Its decisions compile to the same `TickInput` stream a human produces, through **controllers** in `agent` (pure functions of sim state and the current macro action, evaluated every tick). There is one input path, one replay format and no bot-only rules.
+- **Built-in bots think in pieces in the client** (`agent::think`). The planners are `async` only to be able to pause, after every previewed shot and rehearsed tick. `Bot::plan` runs one to the end; the client polls it for 8 ms a frame, or two fifths of a frame on a page that is already slow. A `Mind` starts as soon as the sim needs no input: it runs a copy ahead to the bot's first half second, plans for that tick and confirms the world by its state hash. A late plan is replayed once before use, and 5 s into the turn the best plan so far has to do. A plan can therefore depend on the computer, so only the seat's owner makes it and everyone else receives its inputs.
 - Thinking is free in headless play: the runner does not tick while an agent decides. Online, the think allowance of §4.3 applies.
 - Everything an agent is told is derived from the same tables the sim runs on, including the rules primer (`artificers-cli rules --for-llm`), so prompts cannot drift from behaviour.
 

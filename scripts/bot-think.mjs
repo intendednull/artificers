@@ -22,6 +22,30 @@ function watch() {
 
 const pct = (list, p) => [...list].sort((a, b) => a - b)[Math.min(list.length - 1, Math.floor(list.length * p))];
 
+/** One row per finished turn of the bot, from what `watch` recorded. */
+export function botTurns(frames, seen) {
+  const rows = [];
+  for (const turn of new Set(seen.filter((s) => s[4] === 'bot').map((s) => s[2]))) {
+    // A bot that casts on the first tick of its turn leaves no look at its Action phase, thus
+    // everything counts from the last look before it.
+    const start = seen.findLastIndex((s) => s[2] < turn || (s[2] === turn && s[3] === 'TurnIntro'));
+    const after = seen.find((s, i) => i > start && (s[2] > turn || !['TurnIntro', 'Action'].includes(s[3])));
+    if (start < 0 || !after) continue;
+    const before = seen[start], mine = seen.filter((s, i) => i > start && s[2] === turn && s[3] === 'Action');
+    // Acts: the first step it reports, a cast, or the end of its Action phase.
+    const act = mine.find((s) => s[6] > before[6] || s[7] > 0) ?? after;
+    const clock = mine.findLast((s) => s[0] <= act[0])?.[5] ?? 1200;
+    // The world runs by itself from the end of the turn before.
+    const settling = seen.findLastIndex((s) => s[2] < turn && ['Action', 'Retreat'].includes(s[3]));
+    const from = seen[Math.max(0, settling)][0];
+    const gaps = [];
+    for (let i = 1; i < frames.length; i++) if (frames[i] > from && frames[i - 1] < after[0]) gaps.push(frames[i] - frames[i - 1]);
+    rows.push({turn, longest: Math.round(Math.max(...gaps)), median: +pct(gaps, 0.5).toFixed(1), p95: +pct(gaps, 0.95).toFixed(1),
+      acts_after_ms: Math.round(act[0] - before[0]), clock_used: +((1200 - clock) / 60).toFixed(1)});
+  }
+  return rows;
+}
+
 export async function walkBotThink({turns, slow, ui, send, evaluate, runStep, shotDir, log}) {
   for (const step of [
     {do: 'click', id: 'station.hub.simulator'},
@@ -56,26 +80,7 @@ export async function walkBotThink({turns, slow, ui, send, evaluate, runStep, sh
     await sleep(150);
   }
   const {frames, seen} = await evaluate('window.__bot');
-  const rows = [];
-  for (const turn of new Set(seen.filter((s) => s[4] === 'bot' && s[3] === 'Action').map((s) => s[2]))) {
-    const mine = seen.filter((s) => s[2] === turn && s[4] === 'bot' && s[3] === 'Action');
-    const first = mine[0], after = seen.find((s) => s[0] > first[0] && (s[2] !== turn || s[3] !== 'Action'));
-    if (!after) continue;
-    // The world runs by itself from the end of the turn before.
-    const settling = seen.findLastIndex((s) => s[0] < first[0] && ['Action', 'Retreat'].includes(s[3]));
-    const from = settling < 0 ? seen[0][0] : seen[settling][0];
-    // Acts: the first step it reports, a cast, or the end of its Action phase. A frozen page
-    // shows nothing in between, so its wait counts from the last look before the turn.
-    const act = mine.find((s) => s[6] > first[6] || s[7] > 0) ?? after;
-    const before = seen.findLast((s) => s[0] < first[0]) ?? first;
-    const clock = mine.findLast((s) => s[0] <= act[0])[5];
-    // Ticks of the turn before the first look at it: a turn has 1200.
-    const startUp = 1200 - first[5];
-    const gaps = [];
-    for (let i = 1; i < frames.length; i++) if (frames[i] > from && frames[i - 1] < after[0]) gaps.push(frames[i] - frames[i - 1]);
-    rows.push({turn, longest: Math.round(Math.max(...gaps)), median: +pct(gaps, 0.5).toFixed(1), p95: +pct(gaps, 0.95).toFixed(1),
-      acts_after_ms: Math.round(act[0] - before[0]), clock_used: +((first[5] + startUp - clock) / 60).toFixed(1)});
-  }
+  const rows = botTurns(frames, seen);
   assert(rows.length, 'the bot had a turn');
   if (shotDir) {
     await mkdir(shotDir, {recursive: true});

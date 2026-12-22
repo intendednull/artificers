@@ -9,7 +9,8 @@
 //!
 //! Everything that feeds the sim (controllers, bots, the aim preview) is integer-only and a pure
 //! function of the sim state, the match info, the plan and the seed, so two peers running the same
-//! bot produce the same input stream. Floats appear only at the JSON boundary (degrees and power
+//! bot produce the same input stream. The exception is a [`think::Mind`], which runs out of
+//! patience sooner on a slow computer: only the owner of a bot's seat may use one. Floats appear only at the JSON boundary (degrees and power
 //! fractions in, wind and gravity out); they are quantised to integers on entry (0.1°, 1 %).
 //!
 //! # Map

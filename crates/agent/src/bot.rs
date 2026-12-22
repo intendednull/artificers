@@ -191,7 +191,7 @@ impl Bot {
                 if let Some(steps) = easy_idle(sim, info, &me, max_slots).await {
                     return TurnPlan { steps };
                 }
-                let cands = candidates(sim, info, &me, BotKind::Easy, max_slots).await;
+                let cands = candidates(sim, info, &me, BotKind::Easy, max_slots, notes).await;
                 match easy(sim, info, &me, &cands).await {
                     Some(c) => TurnPlan {
                         steps: vec![Step::Cast {
@@ -264,7 +264,7 @@ impl Bot {
 
         // 3. Evaluate all non-Paint shots AND freehand offensive/reactive Paint strokes (`CastStroke`)
         //    from the current position on the same verified end-of-turn score scale.
-        let cands = candidates(&cur_sim, info, &cur_me, BotKind::Tactical, max_slots).await;
+        let cands = candidates(&cur_sim, info, &cur_me, BotKind::Tactical, max_slots, notes).await;
         let (best_cast, baseline) = if cands.first().is_some_and(|c| c.score > 0) {
             tactical(&cur_sim, info, self.seat, &roles, &cur_me, &cands, notes).await
         } else {
@@ -382,21 +382,6 @@ impl Bot {
         // 7. Emit the best verified shot or stroke, or pass if passing scores better.
         if let Some((step, _)) = best_step_and_out {
             return with_prefix(vec![step]);
-        }
-        if !cands.is_empty()
-            && let Some((c, retreat, _)) =
-                tactical(&cur_sim, info, self.seat, &roles, &cur_me, &cands, notes)
-                    .await
-                    .0
-        {
-            return with_prefix(vec![Step::Cast {
-                slot: c.slot,
-                aim: c.aim,
-                power: c.power,
-                retreat,
-                only_if_arrived: false,
-                allow_self_blast: true,
-            }]);
         }
         with_prefix(vec![Step::EndTurn])
     }
@@ -537,6 +522,7 @@ async fn candidates(
     me: &ArtificerView,
     kind: BotKind,
     max_slots: u8,
+    notes: &Notes,
 ) -> Vec<Candidate> {
     let foes = enemies(sim, me);
     let Some(target) = foes
@@ -686,6 +672,7 @@ async fn candidates(
                 .map(|p| usize::from(p.shot.copies.max(1)) + usize::from(p.shot.has_trigger))
                 .sum();
             let base_grid = tactical_angles(work);
+            let mut lead: Option<Candidate> = None;
             for prof in ready_tactical {
                 let Some(preview) = sim.lead_previewer(me.id, prof.slot, HORIZON) else {
                     continue;
@@ -757,14 +744,19 @@ async fn candidates(
                         } else {
                             i32::MIN / 2
                         };
-                        out.push(Candidate {
+                        let c = Candidate {
                             slot: prof.slot,
                             aim,
                             power,
                             score,
-                        });
+                        };
+                        if c.score > lead.map_or(0, |l| l.score) {
+                            lead = Some(c);
+                        }
+                        out.push(c);
                     }
                 }
+                notes.guess(lead.map(|c| cast_step(sim, info, &intel.roles, me, &c).1));
             }
         }
     }
@@ -2247,7 +2239,15 @@ async fn escape_danger(
         }
 
         // We found a genuinely safe spot! Try to cast from here.
-        let cands = candidates(&r.sim, info, &there, BotKind::Tactical, max_slots).await;
+        let cands = candidates(
+            &r.sim,
+            info,
+            &there,
+            BotKind::Tactical,
+            max_slots,
+            &Notes::default(),
+        )
+        .await;
         if cands.first().is_some_and(|c| c.score > 0) {
             let (best, _) =
                 tactical(&r.sim, info, seat, roles, &there, &cands, &Notes::default()).await;
@@ -2351,7 +2351,15 @@ async fn reposition(
         if dist(there.pos.x - me.pos.x, there.pos.y - me.pos.y) < 8 {
             continue;
         }
-        let cands = candidates(&r.sim, info, &there, BotKind::Tactical, max_slots).await;
+        let cands = candidates(
+            &r.sim,
+            info,
+            &there,
+            BotKind::Tactical,
+            max_slots,
+            &Notes::default(),
+        )
+        .await;
         let d = dist(foe.pos.x - there.pos.x, foe.pos.y - there.pos.y);
         let Some(top) = cands.first().filter(|c| c.score > 0) else {
             if d + 12 < gap && nearer.as_ref().is_none_or(|n| d < n.0) {
@@ -2453,6 +2461,26 @@ fn shortlist_candidates(cands: &[Candidate], earned: impl Fn(u8) -> bool) -> Vec
     shortlist
 }
 
+/// `c` as a step, with the way to get clear afterwards.
+fn cast_step(
+    sim: &Sim,
+    info: &MatchInfo,
+    roles: &MaterialRoles,
+    me: &ArtificerView,
+    c: &Candidate,
+) -> (Retreat, Step) {
+    let retreat = choose_retreat(sim, info, roles, me, c.aim, c.power);
+    let step = Step::Cast {
+        slot: c.slot,
+        aim: c.aim,
+        power: c.power,
+        retreat,
+        only_if_arrived: false,
+        allow_self_blast: true,
+    };
+    (retreat, step)
+}
+
 /// The best shortlisted shot by its real outcome (plus the pass baseline); `None` when every
 /// shortlisted shot leaves the caster worse off than passing.
 async fn tactical(
@@ -2466,25 +2494,15 @@ async fn tactical(
 ) -> (Option<(Candidate, Retreat, VerifyOutcome)>, VerifyOutcome) {
     let book = info.book(seat).unwrap_or(&sim.tables().default_spellbook);
     let shortlist = shortlist_candidates(cands, |slot| is_ultimate(sim.tables(), book, slot));
-    let cast = |c: &Candidate| {
-        let retreat = choose_retreat(sim, info, roles, me, c.aim, c.power);
-        let step = Step::Cast {
-            slot: c.slot,
-            aim: c.aim,
-            power: c.power,
-            retreat,
-            only_if_arrived: false,
-            allow_self_blast: true,
-        };
-        (retreat, step)
-    };
+    let cast = |c: &Candidate| cast_step(sim, info, roles, me, c);
     notes.guess(shortlist.first().map(|c| cast(c).1));
     let baseline = verify_plan(sim, info, seat, roles, &[Step::EndTurn], None).await;
     let mut best: Option<(Candidate, Retreat, VerifyOutcome)> = None;
-    for c in shortlist {
+    for (n, c) in shortlist.iter().enumerate() {
+        let c = *c;
         let (retreat, step) = cast(&c);
         let out = verify_plan(sim, info, seat, roles, &[step], Some(c.slot)).await;
-        notes.guess(None);
+        notes.guess(shortlist.get(n + 1).map(|c| cast(c).1));
         if !out.clean {
             continue;
         }
@@ -2725,7 +2743,14 @@ mod tests {
                     let (mut c4, mut c7) = (Vec::new(), Vec::new());
                     for _ in 0..5 {
                         let tc4 = Instant::now();
-                        c4 = finish(candidates(&sim, &info, &me_view, BotKind::Tactical, 4));
+                        c4 = finish(candidates(
+                            &sim,
+                            &info,
+                            &me_view,
+                            BotKind::Tactical,
+                            4,
+                            &Notes::default(),
+                        ));
                         best4 = best4.min(tc4.elapsed().as_micros());
                         let tc7 = Instant::now();
                         c7 = finish(candidates(
@@ -2734,6 +2759,7 @@ mod tests {
                             &me_view,
                             BotKind::Tactical,
                             sim::SLOTS as u8,
+                            &Notes::default(),
                         ));
                         best7 = best7.min(tc7.elapsed().as_micros());
                     }
