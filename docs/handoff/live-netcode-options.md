@@ -635,6 +635,24 @@ sample → echo of an id-tagged probe action in the seat's own log.
 | 1 % | 68 / 117–122 / 128–146 | 2.7–3.5 |
 | 2.5 % | 91–94 / 137–141 / 183–190 | 5.7–7.6 |
 
+The same rig again later that day, at both round trips, with the probe sending as the client now does (changes and
+actions at once, held controls every 50 ms; 21 messages a second per seat). **The sender changed, so do not compare
+the two tables like for like:** the probe behind the rows above sent every tick. One run of 60 s per row, 2 seats,
+about 350 probes per row, 1-minute load at most 8.6:
+
+| RTT | loss | echo p50 / p95 / p99 (ms) | gaps > 100 ms per 10 s per seat |
+| :--- | :--- | :--- | :--- |
+| 40 ms | 0 | 57 / 72 / 73 | 0 |
+| 40 ms | 1 % | 58 / 77 / 124 | 3.4 |
+| 40 ms | 2.5 % | 60 / 122 / 170 | 6.5 |
+| 100 ms | 0 | 117 / 133 / 134 | 0 |
+| 100 ms | 1 % | 119 / 194 / 260 | 2.7 |
+| 100 ms | 2.5 % | 124 / 260 / 301 | 7.2 |
+
+The p95s on the rows with loss are rough. A run just before it, discarded because the load reached 9.3, agreed on
+every median to 1 ms, but its lossy p95s differed by up to 20 ms (97 against 77 at 40 ms and 1 %). These rows cover
+the network and the relay, not own-movement prediction. Command: `scripts/netem-live.sh --matrix --secs 60`.
+
 The relay deployed as v0.32.0 measured worse on the same rig: no `TCP_NODELAY`, so its 33 ms bundles arrived every
 51 ms and the echo p50 was 91 ms at 0 % loss (57 ms after); with loss its input queue ratcheted (p99 352 ms at
 0.75 %, 410–444 ms at 2.5 %). The fixes: the sequencer drains a standing backlog and cuts a post-stall burst back
@@ -649,7 +667,7 @@ least 40 qualifying seat-matches (one seat in one match, at least 60 s of window
 - *Uplink stall event:* an arrival gap over 100 ms followed, within 50 ms, by messages carrying at least 80 % of
   the ticks the gap should have produced. A gap without that backlog burst is a `client_hitch`, counted apart.
 - *Stall rate:* events per 10 s of window; implied loss ≈ stall rate / 600 (an upper bound). *RTT:* median ping.
-- *T1:* at least 25 % of seat-matches stall 3 or more times per 10 s (the threshold follows the table above).
+- *T1:* at least 25 % of seat-matches stall 3 or more times per 10 s (the threshold follows the first table above).
   *T2:* at least 25 % of seat-matches have median RTT ≥ 100 ms (report their Fly edge region).
 - Build relay UDP if T1 or T2 holds; otherwise defer and re-evaluate after the next 20 matches. Always report the
   seat-match p50 / p75 / p90 of stall rate, RTT and hitch rate. Context fields: edge region and seat count only.
