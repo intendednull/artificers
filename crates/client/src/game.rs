@@ -713,7 +713,7 @@ fn refresh_actors(
 }
 
 /// Client-only artificers standing on the spawn pedestals (see the module docs).
-fn stand_ins(spawns: &[(u16, u16)]) -> Vec<ArtificerView> {
+pub(crate) fn stand_ins(spawns: &[(u16, u16)]) -> Vec<ArtificerView> {
     spawns
         .iter()
         .enumerate()
