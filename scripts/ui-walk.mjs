@@ -1040,6 +1040,8 @@ const musicObs = {
   lobby: null,
   crafting: null,
   match: null,
+  matchLayers: null,
+  intensities: new Set(),
   postMatch: null,
   titleTrack: null,
   lobbyTrack: null,
@@ -1176,6 +1178,8 @@ async function sampleAudio(snap, isReal) {
     musicObs.postMatch = a.musicSlot;
   } else if (isReal && snap.active_screen === 'screen.match_hud' && snap.open_modals.length === 0) {
     musicObs.match = a.musicSlot;
+    if (a.musicLayers) musicObs.matchLayers = a.musicLayers;
+    if (a.musicIntensity) musicObs.intensities.add(a.musicIntensity);
   }
 }
 // Wait briefly after the first gesture for immediate menu playback when running desktop walk.
@@ -1346,6 +1350,10 @@ if (checkAudioPolish) {
       errs.push(`crafting slot=${musicObs.crafting} (want crafting)`);
     }
     if (musicObs.match !== 'match') errs.push(`match slot=${musicObs.match} (want match)`);
+    if (!musicObs.matchLayers) errs.push('match track has no layers (want calm, active and critical)');
+    if (!musicObs.intensities.has('Active')) {
+      errs.push(`match intensities=${[...musicObs.intensities].join(',') || 'none'} (want Active on the local turn)`);
+    }
     if (musicObs.postMatch !== 'victory' && musicObs.postMatch !== 'defeat') {
       errs.push(`post_match slot=${musicObs.postMatch} (want victory or defeat)`);
     }
@@ -1383,7 +1391,7 @@ if (checkAudioPolish) {
     suite: 'music_soundtrack',
     pass: errs.length === 0,
     failure: errs.length ? errs.join('; ') : null,
-    musicObs: { ...musicObs, suppressedViolations: [...musicObs.suppressedViolations] },
+    musicObs: { ...musicObs, suppressedViolations: [...musicObs.suppressedViolations], intensities: [...musicObs.intensities] },
   });
 }
 if (!mobile && files.some((f) => basename(f) === 'suite_a_title_settings.json') && files.some((f) => basename(f) === 'suite_f_real_match.json')) {

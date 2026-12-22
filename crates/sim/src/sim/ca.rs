@@ -1299,7 +1299,7 @@ impl Sim {
     /// the bottom to the top, thus the surface is the last cell of a run.
     #[inline(always)]
     fn record_fall(&mut self, m: &[MatInfo; 256], x: u16, y: u16) {
-        if x % LANDING_COLUMNS != 0 {
+        if !x.is_multiple_of(LANDING_COLUMNS) {
             return;
         }
         let tick = u64::from(self.state.tick) << 32;

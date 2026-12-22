@@ -111,6 +111,20 @@ pub struct ClipStart {
     pub fade_out_ms: u16,
 }
 
+/// Which layers of a layered battle track sound.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+pub enum MusicIntensity {
+    /// Another player's turn, or a spectator in turn-based play.
+    #[default]
+    Calm,
+    /// The local player's turn, or a Live Trial.
+    Active,
+    /// Low health or sudden death.
+    Critical,
+}
+
 /// What the backend must do. Gains and levels are linear per mille; pan is per mille,
 /// `-850..=850` (UA §2.1).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,6 +181,15 @@ pub enum AudioCommand {
     Music {
         state: MusicState,
         transpose: u8,
+    },
+    /// The map of the match that starts, sent before its [`AudioCommand::Music`]. A backend with
+    /// recorded tracks selects the battle music from it.
+    MusicMap {
+        map: Option<String>,
+    },
+    /// The layers of the battle track to play. Only a backend with layered tracks uses it.
+    MusicIntensity {
+        intensity: MusicIntensity,
     },
 }
 
@@ -301,11 +324,15 @@ pub enum Cue {
     Lobby,
     /// On an editor screen (spellcraft, world canvas, pixel wardrobe).
     Crafting,
+    /// The state of the match changed the wanted battle music layers.
+    MusicIntensity(MusicIntensity),
     /// A match began. `local_team` picks victory or defeat music (`None`: hot-seat or
-    /// spectator, any win is a victory); `retreat_ticks` is `MatchConfig::retreat`.
+    /// spectator, any win is a victory); `retreat_ticks` is `MatchConfig::retreat`; `map` is the
+    /// id of a built-in map, which can have its own battle music (`None`: a player's own map).
     MatchStarted {
         local_team: Option<TeamId>,
         retreat_ticks: u32,
+        map: Option<String>,
     },
 }
 
@@ -482,6 +509,11 @@ pub struct AudioDirector {
     /// Started bed voices and their current gain.
     beds: Vec<(VoiceId, u16)>,
     music: (MusicState, u8),
+    /// The intensity the client asked for, and the last one sent.
+    intensity: MusicIntensity,
+    sent_intensity: Option<MusicIntensity>,
+    /// The last map sent.
+    map: Option<String>,
     local_team: Option<TeamId>,
     retreat_ticks: u32,
     retreat: Option<RetreatClock>,
@@ -528,6 +560,9 @@ impl AudioDirector {
             duck: None,
             beds: Vec::new(),
             music: (MusicState::Silent, 0),
+            intensity: MusicIntensity::Calm,
+            sent_intensity: None,
+            map: None,
             local_team: None,
             retreat_ticks: 180,
             retreat: None,
@@ -907,10 +942,19 @@ impl AudioDirector {
                 self.sudden_death_round = None;
                 self.set_music(MusicState::Crafting, 0);
             }
+            Cue::MusicIntensity(intensity) => {
+                self.intensity = *intensity;
+                self.sync_intensity();
+            }
             Cue::MatchStarted {
                 local_team,
                 retreat_ticks,
+                map,
             } => {
+                if self.map != *map {
+                    self.map.clone_from(map);
+                    self.out.push(AudioCommand::MusicMap { map: map.clone() });
+                }
                 self.stop_all_sfx();
                 self.match_ended = false;
                 self.local_team = *local_team;
@@ -1122,10 +1166,24 @@ impl AudioDirector {
         let entering = self.music.0 != state;
         self.music = (state, transpose);
         self.out.push(AudioCommand::Music { state, transpose });
+        self.sync_intensity();
         if self.streamed_music {
             return;
         }
         self.sync_procedural_music(state, transpose, entering);
+    }
+
+    /// Sends the effective intensity when it changes. Sudden death always gets every layer.
+    fn sync_intensity(&mut self) {
+        let intensity = if self.music.0 == MusicState::SuddenDeath {
+            MusicIntensity::Critical
+        } else {
+            self.intensity
+        };
+        if self.sent_intensity != Some(intensity) {
+            self.sent_intensity = Some(intensity);
+            self.out.push(AudioCommand::MusicIntensity { intensity });
+        }
     }
 
     fn sync_procedural_music(&mut self, state: MusicState, transpose: u8, entering: bool) {

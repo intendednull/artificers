@@ -200,8 +200,9 @@ impl PatchTable {
             .map(|i| PatchId(i as u16))
     }
 
-    /// Converts an [`AudioCommand`] into a [`SynthCommand`]. Returns `None` for telemetry-only
-    /// [`AudioCommand::Music`] or unknown patch names.
+    /// Converts an [`AudioCommand`] into a [`SynthCommand`]. Returns `None` for
+    /// the music commands ([`AudioCommand::Music`], [`AudioCommand::MusicMap`],
+    /// [`AudioCommand::MusicIntensity`]) or unknown patch names.
     pub fn translate(&self, cmd: &AudioCommand) -> Option<SynthCommand> {
         match cmd {
             AudioCommand::Play {
@@ -236,7 +237,9 @@ impl PatchTable {
             // The native synthesizer has no clips. The director does not send these commands
             // until `set_clips_ready(true)`.
             AudioCommand::PlayClips { .. } | AudioCommand::AddClips { .. } => None,
-            AudioCommand::Music { .. } => None,
+            AudioCommand::Music { .. }
+            | AudioCommand::MusicMap { .. }
+            | AudioCommand::MusicIntensity { .. } => None,
         }
     }
 }

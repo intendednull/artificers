@@ -142,13 +142,36 @@ All rendering runs on WebGL2 / WebGPU in Bevy WASM and Vulkan/Metal/DX12 on Desk
 
 ### 2.4 Soundtrack
 
-A co-developer composed the Lab, editor, lobby, victory and defeat pieces.
-The seven combat, sudden death and exploration tracks use ACE Music V1 Flash.
+A co-developer composed the Lab, editor, lobby, Practice, battle, victory and defeat pieces.
+Seven ACE Music V1 Flash tracks stay in the reserve slots `match_reserve`,
+`sudden_death_reserve` and `exploration_reserve`. The game does not play them now.
 The browser loads Ogg Opus for the original pieces and M4A for the remaining tracks.
 The target loudness is −18 LUFS. The lobby uses a 0.6 gain trim. The prompts,
 source files and distribution terms are in `web/music/CREDITS.md`.
 The direction is warm and playful, with acoustic percussion, analog synth pads
 and runic arpeggios. Procedural effects and ambient sounds remain separate.
+
+#### Battle music layers
+
+Whispering Lake Canopy is the default on all maps. The manifest object `match_by_map` gives a map its
+own track. Crucible of the Ancients plays on Volcanic Forge. Bell Tower Foundry plays on The Belltower Foundry. See the [music guide](music-guide.md). Whispering Lake Canopy has three layers that loop in synchronization. The state
+of the match selects the layers:
+
+| Intensity | When | Layers |
+| :--- | :--- | :--- |
+| `Calm` | Turn-based play, when it is not the turn of the local player | calm, muffled by a low-pass filter |
+| `Active` | The turn of the local player, or a Live Trial | calm + active |
+| `Critical` | The local player has 25% health or less, or sudden death started | calm + active + critical |
+
+A layer increases in 1.5 s and decreases in 2.5 s. The manifest field `layer_mode` selects
+`additive` layers or `exclusive` full mixes. The native build does not play recorded music. The design is in
+`docs/superpowers/specs/2026-12-21-layered-battle-music-design.md`.
+
+#### Practice crossfade
+
+When the player enters or leaves Practice, the two tracks crossfade together in 2.5 s. The
+curve is smooth, and the total power stays constant. All other track changes use a linear
+crossfade of 1.2 s.
 
 #### Soundtrack slots
 
@@ -159,12 +182,12 @@ Result stingers play once, then stay silent until the player leaves the results 
 | # | Slot ID | Form | Where It Plays | Musical Vibe |
 | :-: | :--- | :---: | :--- | :--- |
 | 1 | **`menu`** | Loop (~101 s) | Artificer Lab | Moonlit Tower |
-| 2 | **`match`** | Seamless loop (~75 s) | Active PvP & Bot Matches | Playful, mischievous, energetic & kinetic runic experimentation |
-| 3 | **`sudden_death`** | Seamless loop (~45 s) | Sudden Death Climax | Urgent, exhilarating runaway Simulator overload as Lava Tide rises |
+| 2 | **`match`** | Layered loop (~103 s) | Active PvP & Bot Matches, including Sudden Death | Whispering Lake Canopy |
+| 3 | **`match_reserve`**, **`sudden_death_reserve`** | Loops (~96–150 s) | Only on maps that `match_by_map` names | Crucible of the Ancients, Bell Tower Foundry, and ACE combat and sudden death tracks for later use |
 | 4 | **`victory`** | One-shot (20 s) | Post-match victory | Ancient Ruin Triumph |
 | 5 | **`defeat`** | One-shot (20 s) | Post-match defeat or draw | Hollow Brass Dusk |
 | 6 | **`crafting`** | Seamless loop (~60 s) | Spellcraft, Item Anvil, World Canvas & Wardrobe | Focused, warm, playful-mysterious workshop tinkering groove |
-| 7 | **`exploration`** | Seamless loop (~60 s) | Trial Lab (Sandbox), Replay Viewer & Community Gallery | Expansive, wistful, atmospheric post-civilization ruins curiosity |
+| 7 | **`exploration`** | Loop (~167 s) | Practice (Sandbox) | Sandbox Practice Zone |
 | 8 | **`lobby`** | Loop (160 s) | Quick Duel, Create/Join Room, P2P setup and waiting rooms | Match Lobby Tension |
 
 ---
