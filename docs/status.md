@@ -9,7 +9,7 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**v0.38.0 (SIM 38, protocol 8) is live**, deployed and tagged at `26ed5e98` on 2026-12-22.
+**v0.38.0 (SIM 38, protocol 8) is live**, deployed and tagged at `26ed5e98` on 2026-12-22. The desktop builds are published.
 
 - **A jump that always works** (#33ef8500). A new press on the ground jumps 35 px without fuel; a press in the air, or a held first press near
   the top, hovers. Under water each press is a stroke. In Instant Movement the start of a jump is eased over the measured delay, within the
