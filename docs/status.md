@@ -9,7 +9,12 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**v0.36.1 (SIM 36, protocol 8) is live**, deployed and tagged at `fe0c08d1` on 2026-12-21. It adds Instant Movement: the
+**v0.36.2 (SIM 36, protocol 8) is live**, deployed and tagged at `fbbb4437` on 2026-12-22. Harmful gases stay visible where
+clouds pile up: mixed gases show as drifting patches, each in its own look, and a gas dense enough to hurt keeps a quarter
+of the cloud. Phone drawing work rises 1.55% with five overlapping clouds and 0.35% with one. A new test compiles every
+shader we ship (`shader_check.rs`).
+
+**v0.36.1 (SIM 36, protocol 8)** was deployed and tagged at `fe0c08d1` on 2026-12-21. It adds Instant Movement: the
 player's own body is drawn at once in a Live Trial, at most 6 px ahead of the room, and the aim guide starts from the
 full prediction. Hits do not change, and replays end on the same hashes as v0.36.0. With bots at a 100 ms round trip, no
 hit of 201 landed more than 8 px clear of the drawn body, against 30 without the limit. With uneven frames it was one of
@@ -29,11 +34,7 @@ builds are published.
 
 **In progress:**
 
-1. **Harmful gases stay visible** ships as v0.36.2 (same SIM and protocol). Where clouds piled up, Oil or Flux could hide a
-   harmful gas. Mixed gases now show as drifting patches, each in its own look, and a gas dense enough to hurt keeps a
-   quarter of the cloud. Phone drawing work rises 1.55% with five overlapping clouds and 0.35% with one. Films show no
-   flicker, and players and shots stay clear in a crowded Live Trial.
-2. **First-turn knockouts** (`proto/first-cast`, an experiment that will not be merged). [League round 2](../playtests/league/README.md)
+1. **First-turn knockouts** (`proto/first-cast`, an experiment that will not be merged). [League round 2](../playtests/league/README.md)
    is played: the first to act won 89 of 90 duels and one was a draw, and in 84 the loser never cast. Lava, then
    Gunpowder, can deal a full 120 health in one cast. Five rules are being measured, with and without aim error. The
    operator chooses which rule ships, if any.
