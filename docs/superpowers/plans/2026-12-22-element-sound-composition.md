@@ -25,7 +25,7 @@ Without a complete set of clips, the game sounds as it does today. The committed
 ## Rules for all tasks
 
 - Work in the worktree of the branch `element-sound-composition`. Do not change the main checkout.
-- Do not commit, push or publish the purchased sounds. They are only for the private listening test in Task 6.
+- Do not commit, push or publish the purchased sounds. They were only for the first private listening test.
 - Do not add an attribution trailer to a commit message.
 - `cargo nextest` is not on all computers. The commands use `cargo test`, which runs the same tests.
 - Set `CARGO_BUILD_JOBS=5`. Set `ARTIFICERS_NO_AUDIO=1` for all test runs.
@@ -47,6 +47,10 @@ The code in Tasks 1 to 5 comes from a trial in a temporary clone at `5a1f6324`. 
 | Mean tick time of 600 ticks, best of 3 runs | `react` +0.7%, `fire` +0.4%, `alchemy` -4.6%, `churn` -3.2% |
 
 Nobody heard the result in the game. That is Task 6. The trial did not run the full `scripts/ci.sh`, the client tests, or the comparison with `wasm32-wasip1`.
+
+## Changes after this plan
+
+Tasks 1 to 5 show the code of the trial. The suite of the operator has 10 clips for stage 1, not 8. A commit after Task 5 adds `fire_burst_2` and `steam_quench_3`, sets the gain of each clip, and adds the options `seamless` and `channels` to the clip table.
 
 ## Files
 
@@ -3234,7 +3238,7 @@ git commit -m "Add the preparation of the element sound clips"
 
 ### Task 6: Listening test in the game
 
-This task uses the purchased sounds that the operator selected. Keep them out of the repository. The trial clone has no remote, thus a push from it is not possible.
+This task uses the sound suite that the operator supplied on 2026-12-22 (`element-foley`, license MIT OR Apache-2.0). Keep the clips out of the branch until the operator accepts them. The trial clone has no remote, thus a push from it is not possible.
 
 - [ ] **Step 1: Make the trial clone**
 
@@ -3248,25 +3252,55 @@ git -C "$trial" remote remove origin
 
 - [ ] **Step 2: Write the clip table**
 
-File `tests/out/element-sound/trial-table.json`. Git ignores this folder. Splash 2 and Steam 2 use the same source as clip 1, because the operator selected one source for each.
+File `tests/out/element-sound/suite-table.json`. Git ignores this folder. The two loops repeat without a click, thus they have `"seamless": true` and `"channels": 1`. The gains are in `content/element-sounds.ron`.
 
 ```json
-{"clips": {
-  "fire_loop": {"source": "picks/F7.mp3", "start_s": 0.3, "length_s": 6, "loop": true, "gain_db": -3},
-  "fire_burst_1": {"source": "picks/H3.wav", "start_s": 0.38},
-  "splash_1": {"source": "picks/W12.wav", "gain_db": -1.5},
-  "splash_2": {"source": "picks/W12.wav", "gain_db": -1.5},
-  "lava_loop": {"source": "picks/L3.wav", "start_s": 0.3, "length_s": 8.2, "loop": true, "gain_db": -3},
-  "steam_quench_1": {"source": "picks/S9.wav"},
-  "steam_quench_2": {"source": "picks/S9.wav"},
-  "impact_1": {"source": "picks/I2.wav", "start_s": 0.5, "gain_db": -3}
-}}
+{
+ "clips": {
+  "fire_loop": {
+   "source": "clip-inbox/element-foley/01-core/fire/fire_loop.wav",
+   "loop": true,
+   "seamless": true,
+   "channels": 1
+  },
+  "lava_loop": {
+   "source": "clip-inbox/element-foley/01-core/lava/lava_loop.wav",
+   "loop": true,
+   "seamless": true,
+   "channels": 1
+  },
+  "impact_1": {
+   "source": "clip-inbox/element-foley/01-core/stone/heavy_impact.wav"
+  },
+  "fire_burst_1": {
+   "source": "clip-inbox/element-foley/01-core/fire/fire_burst_01.wav"
+  },
+  "splash_1": {
+   "source": "clip-inbox/element-foley/01-core/water/water_splash_01.wav"
+  },
+  "fire_burst_2": {
+   "source": "clip-inbox/element-foley/01-core/fire/fire_burst_02.wav"
+  },
+  "splash_2": {
+   "source": "clip-inbox/element-foley/01-core/water/water_splash_02.wav"
+  },
+  "steam_quench_1": {
+   "source": "clip-inbox/element-foley/01-core/steam/steam_quench_01.wav"
+  },
+  "steam_quench_2": {
+   "source": "clip-inbox/element-foley/01-core/steam/steam_quench_02.wav"
+  },
+  "steam_quench_3": {
+   "source": "clip-inbox/element-foley/01-core/steam/steam_quench_03.wav"
+  }
+ }
+}
 ```
 
 - [ ] **Step 3: Prepare the clips in the trial clone**
 
-Run: `python scripts/prepare_element_clips.py tests/out/element-sound/trial-table.json "$trial/web/sfx"`
-Expected: 8 lines, then `total 286 KB, decoded 8.6 MB`. The size can change by some KB with a different ffmpeg version.
+Run: `python scripts/prepare_element_clips.py tests/out/element-sound/suite-table.json "$trial/web/sfx"`
+Expected: 10 lines, then `total 417 KB, decoded 7.4 MB`. The size can change by some KB with a different ffmpeg version.
 
 - [ ] **Step 4: Start the trial build on port 8081**
 

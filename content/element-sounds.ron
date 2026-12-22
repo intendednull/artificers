@@ -13,24 +13,27 @@ ElementSounds(
   profiles: [
     (name: "Fire", materials: ["Fire", "Ember"], temperature: Hot,
      loop_patches: ["fire", "sustained_fire"], clips: [
-      (name: "fire_loop", role: Loop, gain_db: 0.0),
-      (name: "fire_burst_1", role: Burst, gain_db: 0.0),
+      (name: "fire_loop", role: Loop, gain_db: -8.0),
+      (name: "fire_burst_1", role: Burst, gain_db: -4.0),
+      (name: "fire_burst_2", role: Burst, gain_db: -4.0),
     ]),
     (name: "Water", materials: ["Water", "Ice", "Snow"], temperature: Cold, clips: [
-      (name: "splash_1", role: Splash, gain_db: 0.0),
-      (name: "splash_2", role: Splash, gain_db: 0.0),
+      (name: "splash_1", role: Splash, gain_db: -3.5),
+      (name: "splash_2", role: Splash, gain_db: -5.0),
     ]),
     (name: "Lava", materials: ["Lava"], temperature: Hot, clips: [
-      (name: "lava_loop", role: Loop, gain_db: 0.0),
+      (name: "lava_loop", role: Loop, gain_db: 1.0),
     ]),
     (name: "Steam", clips: [
-      (name: "steam_quench_1", role: Quench, gain_db: 0.0),
-      (name: "steam_quench_2", role: Quench, gain_db: 0.0),
+      (name: "steam_quench_1", role: Quench, gain_db: -8.0),
+      (name: "steam_quench_2", role: Quench, gain_db: -8.5),
+      (name: "steam_quench_3", role: Quench, gain_db: -6.5),
     ]),
     (name: "Weight", clips: [
-      (name: "impact_1", role: Impact, gain_db: 0.0),
+      (name: "impact_1", role: Impact, gain_db: 2.0),
     ]),
   ],
+  // The gain of each clip matches its level to the clips of the listening test on 2026-12-22.
   // `target_loop`: two points of (time in ms, level in percent). The curve starts at 100 percent.
   gestures: [
     (gesture: Douse, grows: true,

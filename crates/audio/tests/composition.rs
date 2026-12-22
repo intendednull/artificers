@@ -236,7 +236,7 @@ fn ignition_plays_one_burst_and_keeps_the_fire_loop() {
     let log = r.run(("Fire", "Oil"), 30, 120);
     let s = starts(&log, false);
     assert_eq!(s.len(), 1);
-    assert_eq!(names(&s[0].2), ["fire_burst_1"]);
+    assert!(names(&s[0].2)[0].starts_with("fire_burst_"));
     assert!(
         starts(&log, true)
             .iter()
@@ -273,7 +273,7 @@ fn the_largest_reactions_keep_the_three_voices() {
     for s in starts(&log, false) {
         let clips = names(&s.2);
         assert!(
-            clips.contains(&"impact_1") || clips == ["fire_burst_1"],
+            clips.contains(&"impact_1") || clips[0].starts_with("fire_burst_"),
             "{clips:?}"
         );
     }
