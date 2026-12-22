@@ -130,6 +130,8 @@ pub struct BuildCtx<'a> {
     pub rune_menu: Option<ui::RuneMenu>,
     pub(super) opening: Option<LobbyGuide>,
     pub layout: LayoutMode,
+    /// A long spell: more and narrower cards on the rail.
+    pub small_rail: bool,
     pub focus: Option<&'a QaId>,
     pub open_select: Option<&'a QaId>,
     pub(super) arena_grid: Option<arena_picker::Grid>,
@@ -2339,7 +2341,11 @@ fn spawn_forge_left_compact(
         .filter(|(_, id, _)| {
             matches!(
                 id.as_str(),
-                "btn.craft.tune_down" | "btn.craft.tune_up" | "btn.craft.shape"
+                "btn.craft.move_left"
+                    | "btn.craft.move_right"
+                    | "btn.craft.tune_down"
+                    | "btn.craft.tune_up"
+                    | "btn.craft.shape"
             )
         })
         .collect::<Vec<_>>();
@@ -2843,6 +2849,20 @@ fn spawn_forge_compact_slot(
     } else {
         compact_rune_name(&n.label, 10)
     };
+    let value = n.value.as_deref().filter(|v| !v.is_empty());
+    let short = |mat: &str| match mat {
+        "BouncyShroom" => "Shroom".to_owned(),
+        "Gunpowder" => "Powder".to_owned(),
+        "Brimstone" => "Brim".to_owned(),
+        "ArcaneFlux" => "Flux".to_owned(),
+        value if n.label == "Split" && value.ends_with(" rays") => {
+            value.trim_end_matches(" rays").replace(" · ", "×")
+        }
+        other => truncate_chars(other, 7),
+    };
+    let value_hue = |mat: &str| if mat == "Idle" { t.amber } else { t.cyan };
+    // No room for both: the icon says which rune it is, so the line below names its material.
+    let below = value.filter(|_| ctx.small_rail);
     let mut e = row.spawn((
         Node {
             flex_grow: 1.0,
@@ -2884,29 +2904,22 @@ fn spawn_forge_compact_slot(
             })
             .with_children(|line| {
                 rune_icon(line, t, n, 16.0);
-                if let Some(mat) = n.value.as_deref().filter(|v| !v.is_empty()) {
+                if let Some(mat) = value.filter(|_| !ctx.small_rail) {
                     line.spawn((
-                        Text::new(match mat {
-                            "BouncyShroom" => "Shroom".to_owned(),
-                            "Gunpowder" => "Powder".to_owned(),
-                            "Brimstone" => "Brim".to_owned(),
-                            "ArcaneFlux" => "Flux".to_owned(),
-                            value if n.label == "Split" && value.ends_with(" rays") => {
-                                value.trim_end_matches(" rays").replace(" · ", "×")
-                            }
-                            other => truncate_chars(other, 7),
-                        }),
+                        Text::new(short(mat)),
                         t.body_font_px(10.0),
-                        TextColor(if mat == "Idle" { t.amber } else { t.cyan }),
+                        TextColor(value_hue(mat)),
                     ));
                 }
             });
         }
         b.spawn((
-            Text::new(display),
+            Text::new(below.map_or(display, short)),
             TextLayout::justify(Justify::Center),
             t.body_font_px(10.0),
-            TextColor(if empty {
+            TextColor(if let Some(v) = below {
+                value_hue(v)
+            } else if empty {
                 t.ash.with_alpha(0.55)
             } else if n.selected {
                 t.brass_bright
@@ -4345,6 +4358,7 @@ fn spawn_forge_rail_desktop(
                     craft::bridge(
                         row,
                         t,
+                        ctx.small_rail,
                         craft::stage_color(t, n).unwrap_or(circuit),
                         prev_occ && cur_occ,
                     );

@@ -794,6 +794,8 @@ impl UiModel {
             match s {
                 "btn.craft.rail_prev" => self.shift_window(false),
                 "btn.craft.rail_next" => self.shift_window(true),
+                "btn.craft.move_left" => self.step_rune(false),
+                "btn.craft.move_right" => self.step_rune(true),
                 "btn.craft.tune_up" => self.tune(true),
                 "btn.craft.tune_down" => self.tune(false),
                 "btn.craft.shape" => self.open_stamp(),
@@ -896,20 +898,8 @@ impl UiModel {
             .as_str()
             .strip_prefix("slot.craft.rune.")
             .and_then(|i| i.parse::<usize>().ok())
-            && let Some(span) = groups.get(src)
-            && src != dst
         {
-            let w = self.forge.spell;
-            let to = if src < dst {
-                groups.get(dst).map_or(end, |g| g.end) - span.len()
-            } else {
-                groups[dst].start
-            };
-            if let Some((spell, _)) = self.edit_book().slot_mut(w) {
-                let runes: Vec<_> = spell.0.drain(span.clone()).collect();
-                spell.0.splice(to..to, runes);
-                self.focus_rune(to);
-            }
+            self.move_group(src, dst);
         }
         Vec::new()
     }
@@ -1297,7 +1287,7 @@ impl UiModel {
         let opening = rail::launch_readout(t, rail, &targets);
         let modern = t.modules.iter().any(|m| m.id == "ball");
         let len = rail::window_len(t, &slots);
-        let visible = rail::visible_len(len);
+        let visible = rail::visible_len(self.layout, len);
         let start = f.start.min(len - visible);
         if len > visible {
             v.put(
@@ -1312,6 +1302,29 @@ impl UiModel {
                     .on(start + visible < len)
                     .tip("Show next runes"),
             );
+        }
+        if f.slot.is_some() && slots.len() > 1 {
+            for (id, label, right, tip) in [
+                (
+                    ids::BTN_CRAFT_MOVE_LEFT,
+                    "< Move",
+                    false,
+                    "Move this rune one place left. Key: Left arrow.",
+                ),
+                (
+                    ids::BTN_CRAFT_MOVE_RIGHT,
+                    "Move >",
+                    true,
+                    "Move this rune one place right. Key: Right arrow.",
+                ),
+            ] {
+                v.put(
+                    id,
+                    UiNode::new(Role::Button, label)
+                        .on(self.step_target(right).is_some())
+                        .tip(tip),
+                );
+            }
         }
         // One open end shows where to append. The number of visible
         // cards is independent from the maximum transport length.
@@ -1917,30 +1930,138 @@ mod tests {
     }
 
     #[test]
-    fn five_runes_fit_beside_the_append_target_before_and_after_paging() {
-        let mut m = workshop();
-        let slot = |i| ids::SLOT_CRAFT_RUNE.at(i).unwrap();
-        let add = |m: &mut UiModel, name| {
-            m.update(UiAction::Click(ids::CARD_CRAFT_RUNE.named(name).unwrap()));
-        };
-        let check = |m: &UiModel| {
-            let view = m.view();
-            assert_eq!(view.nodes[&slot(0)].label, "Ball");
-            assert_eq!(view.nodes[&slot(4)].label, "Carry · Lift");
-            assert_eq!(view.nodes[&slot(5)].label, "(empty)");
-            assert!(!view.nodes.contains_key(&ids::BTN_CRAFT_RAIL_NEXT.id()));
-            assert!(!view.nodes.contains_key(&ids::BTN_CRAFT_RAIL_PREV.id()));
-        };
-        for id in ["ball", "warp", "on_impact", "gas", "carry"] {
-            add(&mut m, id);
+    fn a_long_spell_shows_more_groups_and_pages_only_when_they_do_not_fit() {
+        for (layout, most) in [
+            (crate::LayoutMode::Desktop, 8),
+            (crate::LayoutMode::CompactTouch, 6),
+        ] {
+            let mut m = workshop();
+            m.set_layout(layout);
+            let shown = |m: &UiModel| {
+                let v = m.view();
+                let slots =
+                    (0..32).filter(|&i| v.nodes.contains_key(&ids::SLOT_CRAFT_RUNE.at(i).unwrap()));
+                let first = slots.clone().next().unwrap();
+                (
+                    first,
+                    slots.count(),
+                    v.nodes.contains_key(&ids::BTN_CRAFT_RAIL_NEXT.id()),
+                )
+            };
+            // Without arrows one more fits: every rune and the open end.
+            for n in 1..=most {
+                add_runes(&mut m, &LONG[n - 1..n]);
+                assert_eq!(shown(&m), (0, n + 1, false), "{layout:?}");
+            }
+            add_runes(&mut m, &LONG[most..most + 1]);
+            // The last page: the rune just added and the open end.
+            assert_eq!(shown(&m), (2, most, true), "{layout:?}");
         }
-        check(&m);
-        add(&mut m, "force_up");
-        let view = m.view();
-        assert!(view.nodes[&ids::BTN_CRAFT_RAIL_PREV.id()].enabled);
-        assert_eq!(view.nodes[&slot(6)].label, "(empty)");
-        m.update(UiAction::Click(ids::BTN_CRAFT_TUNE_DOWN.id()));
-        check(&m);
+    }
+
+    /// Fifteen groups, no two alike next to each other.
+    const LONG: [&str; 15] = [
+        "ball",
+        "bounce",
+        "size_up",
+        "on_bounce",
+        "gas",
+        "carry",
+        "range_up",
+        "on_impact",
+        "line",
+        "dig",
+        "force_up",
+        "on_expire",
+        "ball",
+        "homing_drift",
+        "power_up",
+    ];
+
+    fn add_runes(m: &mut UiModel, names: &[&str]) {
+        for name in names {
+            m.update(UiAction::Click(ids::CARD_CRAFT_RUNE.named(name).unwrap()));
+        }
+    }
+
+    fn rail_names(m: &UiModel) -> Vec<String> {
+        let (spell, _) = m.forge_preview().0.slot(m.forge.spell).unwrap();
+        (spell
+            .0
+            .iter()
+            .map(|r| super::rail::id(&m.cat.tables, r).to_owned()))
+        .collect()
+    }
+
+    #[test]
+    fn a_selected_rune_steps_along_a_long_spell_and_stays_in_view() {
+        for layout in [crate::LayoutMode::Desktop, crate::LayoutMode::CompactTouch] {
+            let mut m = workshop();
+            m.set_layout(layout);
+            add_runes(&mut m, &LONG);
+            let before = rail_names(&m);
+            assert_eq!(before.len(), 15);
+            let (left, right) = (
+                ids::BTN_CRAFT_MOVE_LEFT.id(),
+                ids::BTN_CRAFT_MOVE_RIGHT.id(),
+            );
+            for _ in 0..5 {
+                m.update(UiAction::Click(ids::BTN_CRAFT_RAIL_PREV.id()));
+            }
+            assert!(!m.view().nodes.contains_key(&left), "nothing is selected");
+            m.update(UiAction::Click(ids::SLOT_CRAFT_RUNE.at(0).unwrap()));
+            assert!(
+                !m.view().nodes[&left].enabled,
+                "the first rune cannot go left"
+            );
+            // To the end with the key, and back with the button.
+            for at in 1..15 {
+                m.update(UiAction::Key("ArrowRight".into()));
+                let slot = &m.view().nodes[&ids::SLOT_CRAFT_RUNE.at(at).unwrap()];
+                assert!(slot.selected && slot.label == "Ball", "{layout:?} at {at}");
+            }
+            assert!(
+                !m.view().nodes[&right].enabled,
+                "the last rune cannot go right"
+            );
+            m.update(UiAction::Key("ArrowRight".into()));
+            let mut moved = before.clone();
+            moved.rotate_left(1);
+            assert_eq!(rail_names(&m), moved);
+            for _ in 0..14 {
+                m.update(UiAction::Click(left.clone()));
+            }
+            assert_eq!(rail_names(&m), before);
+        }
+    }
+
+    #[test]
+    fn the_rail_scrolls_under_a_dragged_rune_and_takes_it_at_the_far_end() {
+        let mut m = workshop();
+        add_runes(&mut m, &LONG);
+        let before = rail_names(&m);
+        let slot = |i| ids::SLOT_CRAFT_RUNE.at(i).unwrap();
+        m.scroll_rail(-100);
+        m.update(UiAction::Click(slot(0)));
+        m.scroll_rail(3);
+        let v = m.view();
+        assert!(!v.nodes.contains_key(&slot(2)) && v.nodes.contains_key(&slot(3)));
+        m.scroll_rail(100);
+        assert_eq!(m.view().nodes[&slot(15)].label, "(empty)");
+        // The rune came from a slot that is no longer shown.
+        m.update(UiAction::Drag {
+            from: slot(0),
+            to: slot(15),
+        });
+        let mut moved = before.clone();
+        moved.rotate_left(1);
+        assert_eq!(rail_names(&m), moved);
+        m.scroll_rail(-100);
+        m.update(UiAction::Drag {
+            from: slot(14),
+            to: slot(0),
+        });
+        assert_eq!(rail_names(&m), before);
     }
 
     #[test]

@@ -127,6 +127,8 @@ pub const INPUT_CRAFT_SPELL_NAME: FixedId = FixedId("input.craft.spell_name");
 pub const TAB_CRAFT_UTILITY: FixedId = FixedId("tab.craft.utility");
 pub const BTN_CRAFT_RAIL_PREV: FixedId = FixedId("btn.craft.rail_prev");
 pub const BTN_CRAFT_RAIL_NEXT: FixedId = FixedId("btn.craft.rail_next");
+pub const BTN_CRAFT_MOVE_LEFT: FixedId = FixedId("btn.craft.move_left");
+pub const BTN_CRAFT_MOVE_RIGHT: FixedId = FixedId("btn.craft.move_right");
 pub const BTN_CRAFT_TUNE_DOWN: FixedId = FixedId("btn.craft.tune_down");
 pub const BTN_CRAFT_TUNE_UP: FixedId = FixedId("btn.craft.tune_up");
 pub const BTN_CRAFT_SHAPE: FixedId = FixedId("btn.craft.shape");
@@ -770,6 +772,8 @@ pub const FIXED: &[FixedId] = &[
     TAB_CRAFT_UTILITY,
     BTN_CRAFT_RAIL_PREV,
     BTN_CRAFT_RAIL_NEXT,
+    BTN_CRAFT_MOVE_LEFT,
+    BTN_CRAFT_MOVE_RIGHT,
     BTN_CRAFT_TUNE_DOWN,
     BTN_CRAFT_TUNE_UP,
     BTN_CRAFT_SHAPE,

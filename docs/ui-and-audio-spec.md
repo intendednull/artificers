@@ -358,7 +358,8 @@ The [seven-spell workshop](rune-redesign.md) puts starter and custom books on th
 | `btn.craft.paint_item` | Button | — | Opens the selected spell’s 16×16 icon in the Anvil | A book has seven custom inks. Saving remaps an ink if another icon needs its original colour. |
 | `tab.anvil.palette`, `tab.anvil.inks`, `tab.anvil.shapes` | Tabs | Touch | Colours, Custom and Shapes in the landscape Anvil | The 16×16 grid, previews and tool controls stay visible. |
 | `btn.anvil.export` | Button | — | Copies one icon through the share panel | Its `ari1.` code includes only the custom colours used on this icon. Export remains available if all seven book inks are taken. |
-| `slot.craft.rune.<0..4>` | Drag/Click Slot | — | Click to select, click again to remove, drag to reorder. Shows the rune glyph and name with any bound material | Unpaired runes show **Idle** and add zero weight |
+| `slot.craft.rune.<n>` | Drag/Click Slot | — | Click to select, click again to remove, drag to reorder. A long spell shows eight groups at once on desktop and six on a phone, and scrolls while a dragged rune is held near an end. Shows the rune glyph and name with any bound material | Unpaired runes show **Idle** and add zero weight |
+| `btn.craft.move_left`, `btn.craft.move_right` | Buttons | `Left` / `Right` arrow | **< Move** and **Move >** step the selected rune, with its whole stack, one place along the rail | Shown while a rune is selected. Disabled at the ends |
 | `filter.craft.category.<cat>` | Filter Tabs | — | `all` / `delivery` / `modifier` / `fork` / `trigger` / `ultimate` | Fork groups every fan. Apex includes high-energy runes of every role. |
 | `btn.share.spell` | Button | — | Link spell N | Copies only the selected recipe. A link opens practice. The local player chooses a destination, then Use, then Save. |
 | `btn.craft.combos` | Button | — | Try combos | Opens a practice page without editing a book |

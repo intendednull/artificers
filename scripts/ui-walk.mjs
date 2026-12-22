@@ -553,6 +553,36 @@ async function path(points) {
   await mouse('mouseReleased', points.at(-1));
   await synced();
 }
+/** Holds what it picked up at `a` over `via` until `to` comes into view, and drops it there. */
+async function dragVia(a, via, to) {
+  const id = nextTouchId++;
+  const put = (kind, p) => mobile
+    ? touchDispatch({ down: 'touchStart', move: 'touchMove', up: 'touchEnd' }[kind], [{ id, x: p.x, y: p.y }])
+    : kind === 'move'
+      ? send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y, button: 'left', buttons: 1 })
+      : mouse(kind === 'down' ? 'mousePressed' : 'mouseReleased', p);
+  const at = async (key) => center((await node(key, { enabled: false })).bounds);
+  if (!mobile) await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: a.x, y: a.y });
+  await put('down', a);
+  await synced();
+  const hold = await at(via);
+  for (const i of [1, 2, 3, 4]) {
+    await put('move', { x: a.x + ((hold.x - a.x) * i) / 4, y: a.y + ((hold.y - a.y) * i) / 4 });
+    await synced();
+  }
+  for (const t0 = Date.now(); !(await ui('snapshot')).nodes[to]?.bounds; await synced())
+    if (Date.now() - t0 > STEP_TIMEOUT) throw new Error(`holding over ${via} never showed ${to}`);
+  const end = await at(to);
+  await put('move', end);
+  await synced();
+  if (shotDir) { // the marker, before the drop
+    const { data } = await send('Page.captureScreenshot', { format: 'png' });
+    await mkdir(shotDir, { recursive: true });
+    await writeFile(join(shotDir, `drag-to-${to}-${W}x${H}.png`), Buffer.from(data, 'base64'));
+  }
+  await put('up', end);
+  await synced();
+}
 const KEYS = {
   Escape: ['Escape', 27], Enter: ['Enter', 13], Space: [' ', 32], Comma: [',', 188], Period: ['.', 190],
   BracketLeft: ['[', 219], BracketRight: [']', 221], Backspace: ['Backspace', 8], Delete: ['Delete', 46],
@@ -786,6 +816,7 @@ async function runStep(step) {
     }
     case 'drag': {
       const a = center((await node(step.from)).bounds);
+      if (step.via) return dragVia(a, step.via, step.to);
       const b = center((await node(step.to, { enabled: false })).bounds);
       const pts = [a, ...[1, 2, 3, 4].map((i) => ({ x: a.x + ((b.x - a.x) * i) / 4, y: a.y + ((b.y - a.y) * i) / 4 }))];
       return path(pts);
