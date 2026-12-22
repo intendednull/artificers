@@ -51,8 +51,6 @@ const EASY_CARELESS_PCT: u32 = 12;
 const EASY_CLUMSY_PCT: u32 = 15;
 /// Spells Easy thinks through before it settles for the least painful, one turn replay each.
 const EASY_SECOND_THOUGHTS: usize = 3;
-/// How many of its best aims with a spell it picks from.
-const EASY_AIMS: usize = 6;
 /// How far ahead it thinks about one spell, and about all of them together, in ticks. A cloud
 /// takes about three seconds to do its worst. The bot plans within one frame of the browser, so the
 /// second figure is also what a plan may cost.
@@ -875,17 +873,7 @@ fn easy(sim: &Sim, info: &MatchInfo, me: &ArtificerView, cands: &[Candidate]) ->
         return None;
     }
     let pick = (rand(info, sim, me, 1) as usize) % slots.len();
-    // Any of its few best aims with a spell will do.
-    let fancy = |slot: u8| {
-        let good: Vec<_> = cands
-            .iter()
-            .filter(|c| c.slot == slot && c.score > i32::MIN / 4)
-            .take(EASY_AIMS)
-            .collect();
-        let n = rand(info, sim, me, 10) as usize % good.len().max(1);
-        good.get(n).copied()
-    };
-    let first = fancy(slots[pick])?;
+    let first = cands.iter().find(|c| c.slot == slots[pick])?;
     // Most turns it thinks the shot through, and takes another spell if this one would hurt it.
     // It does not look at what the shot does to anyone else: that would make it pick its best
     // attack. Its aim still wobbles afterwards, so it is never quite safe.
@@ -907,7 +895,7 @@ fn easy(sim: &Sim, info: &MatchInfo, me: &ArtificerView, cands: &[Candidate]) ->
         let mut calm: Option<(i32, &Candidate)> = None;
         for k in 0..slots.len().min(EASY_SECOND_THOUGHTS) {
             let slot = slots[(pick + k) % slots.len()];
-            let Some(c) = fancy(slot) else {
+            let Some(c) = cands.iter().find(|c| c.slot == slot) else {
                 continue;
             };
             let h = harm(c, calm.map_or(i32::MAX, |(least, _)| least));
