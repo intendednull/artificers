@@ -46,7 +46,9 @@ Two optional fields work on any track: `"volume": 0.6` turns it down, and `"one_
 When a slot or a map's list has several tracks, the game shuffles them, with `"saved": true` tracks first. It doesn't follow the order you wrote them in.
 
 - **Tracks that don't loop** take turns: when one ends, the next one starts.
-- **Tracks with `"loop": true`** never end, so there's no next one. The game picks one, and usually plays that same one again in later matches, because it reuses a track it still has in memory. For now, giving maps their own tracks is the reliable way to get variety from looping music.
+- **Tracks with `"loop": true`** never end, so one plays until the player leaves that part of the game.
+- **Battle music changes with every match**, looping or not. Each match gets the next track in the shuffle, so every track is heard before any repeats, and never twice in a row. A looping track stays for the whole match, sudden death included.
+- **Other slots** may reuse the track they played last, if it's still in memory.
 
 ## How battle music reacts
 
@@ -115,7 +117,7 @@ done
 
 Choose a slot:
 
-- **`match`** makes it one of the possible picks for the default battle music. See [more than one track](#more-than-one-track) first.
+- **`match`** makes it one of the default battle tracks. With several, the game [changes track every match](#more-than-one-track).
 - **`match_reserve`** is for a track that is only for certain maps. The slot never plays by itself, so also [point a map to the track](#give-a-map-its-own-battle-music).
 
 Then add an entry like this to that slot, using the file names from step 2:

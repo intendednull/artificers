@@ -101,6 +101,9 @@ value is one `clip_id` or a list, from any slot. All other maps use the `match` 
 entry for its intended map, `sunken_orchard`. `Cue::MatchStarted` contains the map id, and the director
 sends `AudioCommand::MusicMap` before the music command. `docs/music-guide.md` tells how to add music.
 
+If a map has more than one battle track, each new match gets the next track of the shuffled list. The
+track does not change during the match if it loops.
+
 ### 5.3 Intensity selection (`crates/client/src/ui_view/mod.rs`)
 
 A pure function calculates the intensity from the HUD facts. It is adjacent to `screen_music`.

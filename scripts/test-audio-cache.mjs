@@ -668,6 +668,45 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
   console.log('pass Maps: own track, list, default, unknown track, start before the manifest');
 }
 
+// --- Several looping battle tracks: each match gets the next one, and it stays for the match.
+{
+  const shipped = { match: manifestData.slots.match, byMap: manifestData.match_by_map };
+  const loops = ['a', 'b', 'c'].map((id) => ({
+    ...manifestData.slots.lobby[0], clip_id: `loop_${id}`, audio: `loop_${id}.opus`,
+  }));
+  manifestData.slots.match = loops;
+  manifestData.match_by_map = { cinder_rail: ['loop_a', 'loop_b'] };
+  const env = makeFakeAudioEnv();
+  const mod = await import(`${audioJsUrl}?test=rotation`);
+  mod.audio_init('[]', '[]');
+  const snap = () => JSON.parse(window.__artificers_audio.snapshot());
+  const cue = async (state, map = null) => {
+    mod.audio_apply(JSON.stringify([{ MusicMap: { map } }, { Music: { state, transpose: 0 } }]));
+    await flush();
+    return snap().musicTrack;
+  };
+  for (const [map, count] of [[null, 3], ['cinder_rail', 2]]) {
+    const heard = [];
+    for (let i = 0; i < count * 3; i++) {
+      const track = await cue('Match', map);
+      const starts = env.createdSources.length;
+      assert.equal(await cue('SuddenDeath', map), track, 'one track for the whole match');
+      assert.equal(env.createdSources.length, starts);
+      assert.notEqual(track, heard.at(-1), 'the next match gets a different track');
+      heard.push(track);
+      await cue('Victory', map);
+    }
+    for (let i = 0; i < heard.length; i += count) {
+      assert.equal(new Set(heard.slice(i, i + count)).size, count, 'each track plays once per round');
+    }
+  }
+  assert.equal(snap().errors, 0);
+  await cue('Silent');
+  manifestData.slots.match = shipped.match;
+  manifestData.match_by_map = shipped.byMap;
+  console.log('pass Rotation: a new battle track for each match, none skipped or repeated');
+}
+
 // --- Test 3: web/index.html boot preload picks deterministic / cached-first menu track on warm reload.
 {
   const scriptMatches = [...indexHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)];

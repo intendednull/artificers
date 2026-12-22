@@ -996,8 +996,11 @@ async function playSlot(slot, { isAdvance = false, preloadOnly = false } = {}) {
 
   // On slot transitions (Menu <-> Crafting <-> Match), reuse a cached AudioBuffer for this slot
   // with 0 network fetches and 0 decodeAudioData() calls (QA-Perf-Wasm P1-3). Natural track
-  // completions (`isAdvance: true`) still rotate through the slot's shuffle bag.
-  if (!isAdvance) {
+  // completions (`isAdvance: true`) still rotate through the slot's shuffle bag. So does each new
+  // match when there is a choice: battle loops never complete, and would repeat forever.
+  const choice = slotTracks(slot);
+  const newBattle = slotName(slot) === 'match' && Array.isArray(choice) && choice.length > 1;
+  if (!isAdvance && !newBattle) {
     const cached = findCachedTrackForSlot(slot);
     if (cached) {
       const buffers = cacheGet(cached.url);
