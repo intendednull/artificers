@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use sim::{MatchInit, Needs, Outcome, Sim, Spellbook, Tables, TickInput};
 use std::sync::Arc;
 
+mod beginner;
 mod blame;
 mod escape;
 mod explain;
@@ -38,10 +39,14 @@ struct Options {
 enum Pilot {
     Script(agent::LeaguePilot),
     Bot(agent::Bot, agent::Controller),
+    Beginner(beginner::Beginner),
 }
 
 impl Pilot {
     fn new(entry: &Entry, seat: sim::SeatId) -> Pilot {
+        if entry.pilot == "beginner" {
+            return Pilot::Beginner(beginner::Beginner::default());
+        }
         match agent::BotKind::parse(entry.pilot) {
             Some(kind) => Pilot::Bot(agent::Bot::new(kind, seat), agent::Controller::new(seat)),
             None => Pilot::Script(agent::LeaguePilot::new(seat)),
@@ -51,6 +56,13 @@ impl Pilot {
     fn input(&mut self, sim: &Sim, info: &agent::MatchInfo, entry: &Entry) -> TickInput {
         match self {
             Pilot::Script(p) => p.input(sim, info, &entry.script),
+            Pilot::Beginner(b) => {
+                let seat = sim.turn().active_seat;
+                let book = seat.and_then(|s| info.book(s));
+                let cast =
+                    book.map_or_else(TickInput::default, |book| entry.script.input(sim, book));
+                b.input(sim, cast)
+            }
             Pilot::Bot(bot, walker) => {
                 if walker.wants_plan(sim) {
                     walker.set_plan(sim, &bot.plan(sim, info));
@@ -277,7 +289,9 @@ fn seat_input(
     let i = usize::from(seat.0);
     let input = scripts[i].input(sim, info, players[i]);
     match scripts[i] {
-        Pilot::Script(_) => shake.apply(info.seed, sim.turn().turn.into(), input),
+        Pilot::Script(_) | Pilot::Beginner(_) => {
+            shake.apply(info.seed, sim.turn().turn.into(), input)
+        }
         // The bots bring their own error.
         Pilot::Bot(..) => input,
     }
@@ -469,7 +483,7 @@ fn main() -> Result<(), String> {
     let (t, _) = harness::play::content()?;
     let input = args
         .get(1)
-        .ok_or("use --catalog, --check FILE or FILE|--starters ROUND REPEATS [--guided] [--explain] [--blame] [--aim-error=DEGREES,POWER] [--bot=easy|tactical] [--live=PLAYERS] [--versus]")?;
+        .ok_or("use --catalog, --check FILE or FILE|--starters ROUND REPEATS [--guided] [--explain] [--blame] [--aim-error=DEGREES,POWER] [--bot=easy|tactical] [--live=PLAYERS] [--versus] [--beginner]")?;
     if input == "--catalog" {
         let levels = content::builtin::levels().map_err(|e| format!("{e:?}"))?;
         println!("{}", dictionary(&t, &levels));
@@ -482,7 +496,7 @@ fn main() -> Result<(), String> {
         input
     };
     let mut options = Options::default();
-    let (mut guided, mut bot) = (false, None);
+    let (mut guided, mut bot, mut beginner) = (false, None, false);
     for o in args.get(4..).unwrap_or_default() {
         let bad = || format!("unknown option {o}");
         match o.split_once('=') {
@@ -490,6 +504,7 @@ fn main() -> Result<(), String> {
             None if o == "--guided" => guided = true,
             None if o == "--blame" => options.blame = true,
             None if o == "--versus" => options.versus = true,
+            None if o == "--beginner" => beginner = true,
             Some(("--aim-error", v)) => {
                 options.shake = shake::Shake::parse(v).ok_or_else(bad)?;
             }
@@ -534,6 +549,9 @@ fn main() -> Result<(), String> {
                 pilot: "guided",
             });
         }
+    }
+    if beginner {
+        entries.iter_mut().for_each(|e| e.pilot = "beginner");
     }
     let scripts = entries.clone();
     if let Some(kind) = bot {

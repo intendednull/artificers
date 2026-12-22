@@ -56,8 +56,8 @@ const EASY_SHRUG: i32 = 4;
 /// Room it leaves beside a blast it does mind: its aim is off by up to 6 degrees.
 const EASY_MARGIN: i32 = 24;
 /// Turns in a hundred on which Easy overcooks its throw, and by how many pixels.
-const EASY_WILD_PCT: u32 = 40;
-const EASY_WILD_PX: (i32, i32) = (35, 80);
+const EASY_WILD_PCT: u32 = 70;
+const EASY_WILD_PX: (i32, i32) = (45, 110);
 /// Easy's error, in tenths of a degree and points of power. It mostly throws long, so a miss
 /// flies past the rival instead of landing at its own feet, and now and then it is dead on.
 const EASY_AIM_LONG: u32 = 100;
@@ -802,11 +802,18 @@ fn easy(sim: &Sim, info: &MatchInfo, me: &ArtificerView, cands: &[Candidate]) ->
     };
     // Some turns it overcooks the throw: a scary near miss that sails past.
     let best = if rand(info, sim, me, 6) % 100 < EASY_WILD_PCT {
-        let wide: Vec<_> = cands
+        let in_band = |c: &&Candidate| {
+            c.slot == best.slot && (-EASY_WILD_PX.1..=-EASY_WILD_PX.0).contains(&c.score)
+        };
+        // Long if it can be. A spell already at full power, or a straight Line, goes wide.
+        let mut wide: Vec<_> = cands
             .iter()
-            .filter(|c| c.slot == best.slot && c.power >= best.power)
-            .filter(|c| (-EASY_WILD_PX.1..=-EASY_WILD_PX.0).contains(&c.score))
+            .filter(in_band)
+            .filter(|c| c.power > best.power)
             .collect();
+        if wide.is_empty() {
+            wide = cands.iter().filter(in_band).collect();
+        }
         let n = rand(info, sim, me, 7) as usize % wide.len().max(1);
         wide.get(n).copied().unwrap_or(best)
     } else {
