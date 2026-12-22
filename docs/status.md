@@ -9,8 +9,12 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**v0.36.2 (SIM 36, protocol 8) is live**, deployed and tagged at `fbbb4437` on 2026-12-22, with
-desktop builds published. Harmful gases stay visible where
+**v0.36.3 (SIM 36, protocol 8) is live**, deployed and tagged at `3c3eccc2` on 2026-12-22. "Not safe there" shows beside a
+refused respawn pick, the phone connection readout is clear of the Live Trial clock, and the "may hit you" warning is gone.
+It includes two changes by CLyonsDev that were already live in the browser: [layered battle music](music-guide.md) (PR #38) and the
+gas shader compiling during the load (PR #39), so the first gas no longer freezes play for 1 to 1.5 seconds.
+
+**v0.36.2 (SIM 36, protocol 8)** was deployed and tagged at `fbbb4437` on 2026-12-22. The desktop builds are published. Harmful gases stay visible where
 clouds pile up: mixed gases show as drifting patches, each in its own look, and a gas dense enough to hurt keeps a quarter
 of the cloud. At phone size, drawing work rises 1.5% with five overlapping clouds
 (1.4% with lighting off, as on slow devices) and 0.3% with one. A new test compiles every
@@ -20,7 +24,8 @@ shader we ship (`shader_check.rs`).
 player's own body is drawn at once in a Live Trial, at most 6 px ahead of the room, and the aim guide starts from the
 full prediction. Hits do not change, and replays end on the same hashes as v0.36.0. With bots at a 100 ms round trip, no
 hit of 201 landed more than 8 px clear of the drawn body, against 30 without the limit. With uneven frames it was one of
-146, by 9 px. Tick-stamped inputs (PROTO 9) follow only if the measured corrections call for them.
+146, by 9 px. The operator played it and said on 2026-12-22 that the networking feels a lot better. Tick-stamped inputs
+(PROTO 9) follow only if the measured corrections call for them.
 
 **v0.36.0 (SIM 36, protocol 8)** was deployed and tagged at `0b6dae1c` on 2026-12-21. The desktop
 builds are published.
@@ -37,8 +42,9 @@ builds are published.
 **In progress:**
 
 0. **Slower lingering damage** (`fix/lingering-damage`, SIM 37), first in line. The operator said on 2026-12-22 that damage
-   over time ticks much too fast (#01dd2369). Standing in Lava takes all 120 health in 4 seconds, Electricity in 2. Slower rates and a
-   shared limit are being measured. Blasts and direct hits stay as they are.
+   over time ticks much too fast (#01dd2369). Per second: Lava 30 to 15, flame cloud 90 to 12, Electricity 60 to 12, steam
+   30 to 10, brine 26 to 8. Only the stronger of two sources counts. In turn-based matches lingering damage stops at about
+   60 until your own turn ends. Blasts and direct hits stay as they are.
 1. **Better bots** (`feat/bot-self-care`). In [League round 2](../playtests/league/README.md) the first to act won 89 of 90
    duels and one was a draw, and in 84 the loser never cast. The operator decided on 2026-12-22 that **the rules stay as they
    are** and the bots should play better. This covers the league's guided scripts and the built-in bots, with no sim change.
@@ -47,13 +53,10 @@ builds are published.
    duels the loser fell before their first turn, which better play can't change.
    `proto/first-cast` stays an unmerged experiment. League round 3
    follows with the better scripts.
-2. **v0.36.3**, in release checks: "Not safe there" beside a refused respawn pick, the phone connection readout moved clear
-   of the Live Trial clock, and no "may hit you" warning (the aim guide stays). It also contains the
-   [layered battle music](music-guide.md) by CLyonsDev (PR #38), which has been live in the browser since 02:53 on 2026-12-22.
-3. **Lab door and hover gauge** (`fix/lab-door-and-hover-bar`), from feedback: a hover gauge above your own Artificer
+2. **Lab door and hover gauge** (`fix/lab-door-and-hover-bar`), from feedback: a hover gauge above your own Artificer
    (#65030dcb), leaving Practice puts you by the door you came in through (#f3f2ed49), and the doorway shows the practice
    area behind it (#ec767e08).
-4. **A jump that always works** (`feat/jump`), from feedback #33ef8500: a press on the ground jumps without fuel,
+3. **A jump that always works** (`feat/jump`), from feedback #33ef8500: a press on the ground jumps without fuel,
    and a press in the air or a held press hovers. It changes the sim, so it ships as its own release (SIM 38).
    The same release makes a travelling spell gain your forward speed, so you can't outrun your own shot (#988c09aa).
 
@@ -450,6 +453,7 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 - **A match seemed to stall between turns with the feedback form open** (feedback #1538854a, 2026-12-22): answered. The form
   pauses a match that runs in the player's own tab, and now says so. The layered music was not the cause: frame times at the match
   start and at turn changes were the same with the old and new music (one run each, software drawing, so only a large hitch would show).
+  A second cause of a real freeze was the first gas of the session, which stopped the game for over a second (fixed by PR #39).
 - **Battle music memory on phones** (review of PR #38, 2026-12-22): measured with `scripts/perf-music.mjs --check memory` on an
   emulated phone, v0.36.2 against the layered music. Decoded music peaks at 192 MiB while a battle track loads (was 130) and settles
   at 104 MiB in the battle (was 96). About 34 MiB of the peak is the menu track. Dropping it before the three layers decode did not

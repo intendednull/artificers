@@ -632,11 +632,18 @@ fn oversized_donor_snapshot_header_rejected_at_relay_and_fails_over() {
 
     // Seat 3 joins -> relay sends SnapshotWanted to EvilAdmin!
     let j3 = t.join(relay.addr, &code, "Joiner3");
-    let mut saw_too_large = false;
+    // The relay answers TooLarge and hangs up at once. A Ping sent to a closed socket can discard
+    // the answer before it is read, so the hang-up alone also counts as the refusal here. The
+    // exact answer is checked without sockets in `proto/tests/live2_lab2.rs`.
+    let mut sent_oversized = false;
+    let mut refusal = None;
     let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline {
         // Keep EvilAdmin alive and answer SnapshotWanted with a 2 MiB oversized SnapshotBegin!
         while let Some(ev) = mal.poll() {
+            if sent_oversized && matches!(ev, TransportEvent::Closed(_)) {
+                refusal.get_or_insert("closed");
+            }
             if let TransportEvent::Message(b) = ev {
                 match decode_server(&b) {
                     Ok(ServerMsg::SnapshotWanted { transfer_id, tick }) => {
@@ -646,11 +653,12 @@ fn oversized_donor_snapshot_header_rejected_at_relay_and_fails_over() {
                             total_len: 2 * 1024 * 1024, // > 1 MiB cap!
                             hash: BlobHash(0xBAD),
                         }));
+                        sent_oversized = true;
                     }
                     Ok(ServerMsg::Error {
                         code: proto::ErrorCode::TooLarge,
                     }) => {
-                        saw_too_large = true;
+                        refusal = Some("TooLarge");
                     }
                     _ => {}
                 }
@@ -658,7 +666,7 @@ fn oversized_donor_snapshot_header_rejected_at_relay_and_fails_over() {
         }
         let _ = mal.send(&encode(&ClientMsg::Ping));
         t.step();
-        if saw_too_large
+        if refusal.is_some()
             && t.clients[j3]
                 .events
                 .iter()
@@ -668,9 +676,10 @@ fn oversized_donor_snapshot_header_rejected_at_relay_and_fails_over() {
         }
     }
     assert!(
-        saw_too_large,
-        "relay must reject >1 MiB SnapshotBegin with TooLarge"
+        refusal.is_some(),
+        "relay must refuse a >1 MiB SnapshotBegin (sent: {sent_oversized})"
     );
+    println!("refusal seen as {refusal:?}");
     assert!(
         t.clients[j3]
             .events
