@@ -1,7 +1,7 @@
 //! Landings, launches and self-harm in ordinary bot matches.
 //!
 //! ```sh
-//! cargo run --release -p harness --example match_census [matches per map]
+//! cargo run --release -p harness --example match_census [matches per map] [live]
 //! ```
 //! Every shipped map gets as many turn-based duels and four-player Live Trials (90 s). Run it
 //! before and after a movement or launch change and compare. Same seeds, same matches.
@@ -21,6 +21,8 @@ struct Census {
     /// The same, for falls of more than 70 px.
     deep: u32,
     deep_unnoticed: u32,
+    /// Those falls by what came before: thrown, a jump, or neither (walked off, out of fuel).
+    deep_after: [u32; 3],
     fall_damage: u32,
     /// All damage and what falls did of it; knockouts whose last damage was a fall; ring-outs.
     damage: u32,
@@ -45,6 +47,9 @@ struct Body {
     from: i32,
     last_by: Option<SeatId>,
     last_fell: bool,
+    /// Since the last support or thrust.
+    thrown: bool,
+    jumped: bool,
 }
 
 impl Census {
@@ -98,6 +103,10 @@ impl Census {
                 (b.top, b.from) = (w.pos.y, w.pos.y);
                 continue;
             };
+            // A kick upwards that is no jump, or more speed sideways than legs give.
+            let leaps = w.jumping && !was.jumping;
+            b.thrown |= w.vx.abs() >= 400 || (was.vy - w.vy >= 300 && !leaps);
+            b.jumped |= w.jumping;
             // Fast enough to be a fall, not a step down.
             if w.grounded && !was.grounded && was.vy >= 256 {
                 let seen = events
@@ -108,6 +117,14 @@ impl Census {
                 self.unnoticed += u32::from(!seen);
                 self.deep += u32::from(deep);
                 self.deep_unnoticed += u32::from(deep && !seen);
+                let cause = if b.thrown {
+                    0
+                } else if b.jumped {
+                    1
+                } else {
+                    2
+                };
+                self.deep_after[cause] += u32::from(deep);
             }
             let blinked = (w.pos.y - was.pos.y).abs() > 14 || (w.pos.x - was.pos.x).abs() > 14;
             if w.grounded || w.hovering || blinked {
@@ -115,6 +132,7 @@ impl Census {
                     self.rises.push(b.from - b.top);
                 }
                 (b.top, b.from) = (w.pos.y, w.pos.y);
+                (b.thrown, b.jumped) = (false, false);
             }
             b.top = b.top.min(w.pos.y);
         }
@@ -127,6 +145,9 @@ impl Census {
         self.unnoticed += o.unnoticed;
         self.deep += o.deep;
         self.deep_unnoticed += o.deep_unnoticed;
+        for (sum, n) in self.deep_after.iter_mut().zip(o.deep_after) {
+            *sum += n;
+        }
         self.fall_damage += o.fall_damage;
         self.damage += o.damage;
         self.fell_for += o.fell_for;
@@ -145,7 +166,7 @@ impl Census {
         let n = self.rises.len();
         let pct = |p: usize| self.rises.get(n * p / 100).or(self.rises.last());
         println!(
-            "{name}: {} matches, {:.0} min, {} casts\n  landings {} (unnoticed {}), over 70 px {} (unnoticed {}), hurt by {} falls\n  knockouts {} (by oneself {}), damage to oneself {}, own direct hits {}\n  damage {}, by falls {} ({:.1} %); knockouts by falls {} ({:.1} %), ring-outs {}\n  rises without thrust: {n}, p50 {:?}, p99 {:?}, highest {:?}",
+            "{name}: {} matches, {:.0} min, {} casts\n  landings {} (unnoticed {}), over 70 px {} (unnoticed {}; after a throw, a jump, neither: {:?}), hurt by {} falls\n  knockouts {} (by oneself {}), damage to oneself {}, own direct hits {}\n  damage {}, by falls {} ({:.1} %); knockouts by falls {} ({:.1} %), ring-outs {}\n  rises without thrust: {n}, p50 {:?}, p99 {:?}, highest {:?}",
             self.matches,
             self.minutes,
             self.casts,
@@ -153,6 +174,7 @@ impl Census {
             self.unnoticed,
             self.deep,
             self.deep_unnoticed,
+            self.deep_after,
             self.fall_damage,
             self.knockouts,
             self.self_knockouts,
@@ -217,9 +239,13 @@ fn main() {
     let each: u64 = std::env::args()
         .nth(1)
         .map_or(4, |n| n.parse().expect("a number"));
+    let live_only = std::env::args().nth(2).is_some_and(|a| a == "live");
     let mut jobs = Vec::new();
     for (map, _) in content::builtin::levels().unwrap() {
         for live in [false, true] {
+            if !live && live_only {
+                continue;
+            }
             jobs.extend((0..each).map(|n| (map, 500 + n, live)));
         }
     }
