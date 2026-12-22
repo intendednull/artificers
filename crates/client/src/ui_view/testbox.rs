@@ -1186,6 +1186,22 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
             let m = warped.density(&gas.miasma);
             let flame = warped.density(&gas.flame);
             let light_tap = tap(gx - 0.29, gy - 0.39);
+            // Weigh every gas as `gas.wesl` does, so the thickest shows most.
+            let fire = flame * shape;
+            let fire_cover = if flame > 0.015 {
+                smooth(0.026, 0.22, fire) * 0.99
+            } else {
+                0.0
+            };
+            let mut mixed = [0.0f32; 3];
+            let (mut total, mut cover) = (0.0f32, 0.0f32);
+            let mut pour = |color: [f32; 3], weight: f32, opacity: f32| {
+                for (sum, c) in mixed.iter_mut().zip(color) {
+                    *sum += c * weight;
+                }
+                total += weight;
+                cover = cover.max(opacity);
+            };
             let shade = |raw: f32, field: &[u16]| raw - light_tap.density(field);
             // sRGB ramps, back to front as in the linear GPU pass.
             for (look, field, raw, ambient, shadow, mid, crest) in [
@@ -1249,12 +1265,13 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
                 };
                 let opacity = smooth(0.018, 0.32, raw * shape) * 0.95;
                 let color = look.shade(color, opacity, pattern, flow, fine, t);
-                col = mix(col, color, opacity);
-                alpha = alpha.max(opacity);
+                let harms = std::ptr::eq(field, &gas.steam) || std::ptr::eq(field, &gas.brine);
+                let calm = if harms { 1.0 } else { 1.0 - fire_cover };
+                pour(color, (raw * shape).powi(3) * calm, opacity);
             }
 
             if flame > 0.015 {
-                let f = flame * shape;
+                let f = fire;
                 let heat = smooth(0.04, 0.55, f);
                 let front = (f * m * shape * 8.0).min(1.0);
                 let rim = smooth(0.08, 0.30, shade(flame, &gas.flame).abs());
@@ -1273,10 +1290,12 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
                     [1.0, 0.98, 0.87],
                     smooth(0.73, 0.91, temp).max(smooth(0.95, 0.999, spark) * heat),
                 );
-                let fa = smooth(0.026, 0.22, f) * 0.99;
-                let fc = hot.shade(fc, fa, pattern, flow, fine, t);
-                col = mix(col, fc, fa);
-                alpha = alpha.max(fa);
+                let fc = hot.shade(fc, fire_cover, pattern, flow, fine, t);
+                pour(fc, f.powi(3), fire_cover);
+            }
+            if total > 0.0 {
+                col = mix(col, mixed.map(|c| c / total), cover);
+                alpha = alpha.max(cover);
             }
             if alpha < 0.01 {
                 continue;
@@ -2463,6 +2482,96 @@ mod tests {
             }
         }
         assert!(found.is_empty(), "pixels in the plain color: {found:?}");
+    }
+
+    /// Two still gases that fill the cavern. A density of zero leaves one out.
+    fn two_gases(t: &Tables, a: (&str, u16), b: (&str, u16)) -> sim::GasSnapshot {
+        let n = usize::from(sim::GAS_W) * usize::from(sim::GAS_H);
+        let mut gas = sim::GasSnapshot {
+            w: sim::GAS_W,
+            h: sim::GAS_H,
+            tick: 0,
+            vx: vec![0; n],
+            vy: vec![0; n],
+            flavor: vec![0; n],
+            neutral: vec![0; n],
+            miasma: vec![0; n],
+            brine: vec![0; n],
+            ether: vec![0; n],
+            steam: vec![0; n],
+            flame: vec![0; n],
+            gust: vec![0; n],
+        };
+        for (name, amount) in [a, b] {
+            match name {
+                "Acid" | "Electricity" | "HexOoze" => gas.brine.fill(amount),
+                "Oil" => gas.miasma.fill(amount),
+                "Water" => gas.steam.fill(amount),
+                "ArcaneFlux" => gas.ether.fill(amount),
+                "Fire" => gas.flame.fill(amount),
+                "smoke" => gas.neutral.fill(amount),
+                _ => panic!("{name}"),
+            }
+        }
+        // The thicker gas names the cell. Steam, Flux and fire need no name.
+        gas.flavor.fill(mat_id(t, a.0, MatId::AIR).0);
+        gas
+    }
+
+    #[test]
+    fn a_harmful_gas_is_never_hidden_under_a_thinner_one() {
+        let catalog = crate::play::real_catalog();
+        let t = &catalog.tables;
+        let cells = vec![sim::Cell::default(); usize::from(W) * usize::from(H)];
+        let draw = |a, b| {
+            let mut px = vec![0u8; cells.len() * 4];
+            draw_gas_overlay(&mut px, &cells, t, &two_gases(t, a, b));
+            px
+        };
+        let apart = |a: &[u8], b: &[u8]| -> u32 {
+            let d = |i: usize| u32::from(a[i].abs_diff(b[i]));
+            d(0) + d(1) + d(2)
+        };
+        let all = [
+            "HexOoze",
+            "Acid",
+            "Electricity",
+            "Water",
+            "Fire",
+            "Oil",
+            "ArcaneFlux",
+            "smoke",
+        ];
+        let mut hidden = Vec::new();
+        // Heavy gas, steam and flame harm on contact.
+        for harmful in &all[..5] {
+            for other in all {
+                let heavy = |n: &str| ["HexOoze", "Acid", "Electricity"].contains(&n);
+                if *harmful == other || (heavy(harmful) && heavy(other)) {
+                    continue;
+                }
+                for (thick, thin) in [(3600, 2600), (1800, 1200), (900, 600)] {
+                    let own = draw((harmful, thick), (other, 0));
+                    let over = draw((other, thin), (harmful, 0));
+                    let both = draw((harmful, thick), (other, thin));
+                    let (mut near, mut clear) = (0u32, 0u32);
+                    for ((o, v), b) in own.chunks(4).zip(over.chunks(4)).zip(both.chunks(4)) {
+                        // Where the two look alike there is nothing to hide.
+                        if apart(o, v) > 90 {
+                            clear += 1;
+                            near += u32::from(apart(o, b) < apart(v, b));
+                        }
+                    }
+                    assert!(clear > 200, "{harmful} and {other} look alike: {clear}");
+                    if near * 100 < clear * 95 {
+                        hidden.push(format!(
+                            "{harmful} {thick} under {other} {thin}: {near}/{clear}"
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(hidden.is_empty(), "{hidden:#?}");
     }
 
     #[test]
