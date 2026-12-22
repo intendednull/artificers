@@ -1,12 +1,13 @@
 //! A stand-in for somebody's first evening with the game (`--beginner`), to judge the Easy Bot by.
 //!
-//! It casts whatever its script says, badly (`--aim-error`). When something burns or chokes it, it
+//! It casts any spell that is ready, no favourites and no thought for its own skin, drags the aim
+//! line roughly onto its rival and lets go badly (`--aim-error`). When something burns or chokes it, it
 //! notices after [`SLOW`] ticks and heads for the nearest place that looks fine, and it climbs
 //! when the tide comes near. Otherwise it stands about. It shares no code with the bots' own
 //! footwork, so changing them does not change it.
 use agent::world::{self, Danger};
 use sim::{
-    Act, ArtificerView, Sim, TickInput, TurnPhase,
+    Act, ArtificerView, PreviewHit, ShotPreview, Sim, TickInput, TurnPhase,
     buttons::{HOVER, LEFT, RIGHT},
 };
 
@@ -17,6 +18,8 @@ const LOOK: u32 = 45;
 const RUN: u32 = 300;
 /// It starts to climb when the tide is this close below its feet.
 const TIDE_PX: i32 = 56;
+/// How far ahead the aim line shows a shot, in ticks.
+const SEEN: u16 = 240;
 /// A cloud this dense hurts.
 const DENSE: u16 = 900;
 
@@ -34,8 +37,7 @@ enum Trouble {
 }
 
 impl Beginner {
-    /// `cast` is what the script would do right now.
-    pub fn input(&mut self, sim: &Sim, cast: TickInput) -> TickInput {
+    pub fn input(&mut self, sim: &Sim) -> TickInput {
         let (now, turn) = (sim.tick_count(), sim.turn());
         if self.turn != Some(turn.turn) {
             self.turn = Some(turn.turn);
@@ -46,7 +48,7 @@ impl Beginner {
             .into_iter()
             .find(|a| Some(a.id) == turn.active_artificer && a.alive);
         let Some(me) = me else {
-            return cast;
+            return TickInput::default();
         };
         let trouble = trouble(sim, &me);
         self.trouble_since = trouble.and(self.trouble_since.or(Some(now)));
@@ -58,18 +60,71 @@ impl Beginner {
                 ..TickInput::default()
             },
             // Let go of the keys and come to rest before casting.
-            TurnPhase::Action if now - self.began >= LOOK && (me.vx == 0 || !me.grounded) => cast,
-            TurnPhase::Action if now - self.began >= RUN + 60 => TickInput {
-                act: cast.act.or(Some(Act::EndTurn)),
-                ..cast
-            },
+            TurnPhase::Action
+                if now - self.began >= RUN + 60
+                    || (now - self.began >= LOOK && (me.vx == 0 || !me.grounded)) =>
+            {
+                cast(sim, &me)
+            }
             TurnPhase::Retreat => TickInput {
                 buttons: run.unwrap_or(0),
-                aim: cast.aim,
-                act: None,
+                ..TickInput::default()
             },
             _ => TickInput::default(),
         }
+    }
+}
+
+/// Any ready spell, with the aim line dragged about until it ends near the rival.
+fn cast(sim: &Sim, me: &ArtificerView) -> TickInput {
+    let pass = TickInput {
+        act: Some(Act::EndTurn),
+        ..TickInput::default()
+    };
+    let foe = sim
+        .artificers()
+        .into_iter()
+        .filter(|a| a.team != me.team && a.alive)
+        .min_by_key(|a| world::dist(a.pos.x - me.pos.x, a.pos.y - me.pos.y));
+    let ready: Vec<u8> = (0..7u8)
+        .filter(|s| {
+            me.cooldowns.get(usize::from(*s)) == Some(&0)
+                && sim.lead_previewer(me.id, *s, SEEN).is_some()
+        })
+        .collect();
+    let (Some(foe), false) = (foe, ready.is_empty()) else {
+        return pass;
+    };
+    let dice = (u64::from(sim.tick_count()) << 16 ^ me.pos.x as u64)
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        >> 40;
+    let slot = ready[dice as usize % ready.len()];
+    let Some(look) = sim.lead_previewer(me.id, slot, SEEN) else {
+        return pass;
+    };
+    let mut line = ShotPreview::default();
+    let mut best = (i32::MAX, 0, 0);
+    for up in (-40..=80).step_by(10) {
+        for power in [50, 75, 100] {
+            let side = if foe.pos.x >= me.pos.x { up } else { 180 - up };
+            let aim = agent::angle_from_decideg(side * 10);
+            look(aim, power, &mut line);
+            let end = line.impact.map(|i| (i.at, i.hit));
+            let Some(at) = end.map(|e| e.0).or(line.path.last().copied()) else {
+                continue;
+            };
+            let hit = matches!(end, Some((_, PreviewHit::Artificer(id))) if id == foe.id);
+            let off = world::dist(at.x - foe.pos.x, at.y - foe.pos.y);
+            best = best.min((if hit { 0 } else { off }, aim, power));
+        }
+    }
+    TickInput {
+        aim: best.1,
+        act: Some(Act::Cast {
+            slot,
+            power: best.2,
+        }),
+        ..TickInput::default()
     }
 }
 

@@ -56,13 +56,7 @@ impl Pilot {
     fn input(&mut self, sim: &Sim, info: &agent::MatchInfo, entry: &Entry) -> TickInput {
         match self {
             Pilot::Script(p) => p.input(sim, info, &entry.script),
-            Pilot::Beginner(b) => {
-                let seat = sim.turn().active_seat;
-                let book = seat.and_then(|s| info.book(s));
-                let cast =
-                    book.map_or_else(TickInput::default, |book| entry.script.input(sim, book));
-                b.input(sim, cast)
-            }
+            Pilot::Beginner(b) => b.input(sim),
             Pilot::Bot(bot, walker) => {
                 if walker.wants_plan(sim) {
                     walker.set_plan(sim, &bot.plan(sim, info));
