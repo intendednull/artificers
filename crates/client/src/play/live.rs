@@ -389,12 +389,14 @@ impl Net {
             && !self.catching_up()
             && !self.finished();
         let seat = self.local_human_seat();
+        // The room's clock. The frames' own (`self.now`) loses whatever a frame takes over 100 ms.
+        let now = self.clock();
         let Some(ls) = self.session.lockstep() else {
             return;
         };
         let sim = &ls.sim().world;
         // Kept up to date with the setting off too, so that turning it on works at once.
-        let plan = self.own_input.plan(self.now, sim.tick_count());
+        let plan = self.own_input.plan(now, sim.tick_count());
         let me = sim.artificers().into_iter().find(|w| {
             w.seat.is_some()
                 && w.seat == seat
@@ -484,7 +486,7 @@ impl Net {
         }
         ls.flush_live_inputs();
         self.m.as_mut()?.live_controls[usize::from(seat.0)].update(self.now, &input, false);
-        self.own_input.sent(self.now, &input);
+        self.own_input.sent(self.clock(), &input);
         self.input_echo.sent(self.now);
         self.session.flush();
         Some(seat)
@@ -503,6 +505,7 @@ impl Net {
     /// Reads new log entries for the local input echo delay and own-movement prediction.
     fn read_log(&mut self) {
         let (seat, now, rtt) = (self.local_human_seat(), self.now, self.session.rtt());
+        let room_now = self.clock();
         let (Some(ls), Some(seat)) = (self.session.lockstep(), seat) else {
             return;
         };
@@ -511,7 +514,7 @@ impl Net {
             .next_seq()
             .saturating_sub(u32::try_from(log.len()).unwrap_or(0));
         self.input_echo.scan(log, base, seat, now);
-        self.own_input.read(log, base, seat, now, rtt);
+        self.own_input.read(log, base, seat, room_now, rtt);
     }
 
     /// Runs logged bundles: at least the ticks this frame's time produced while the buffer
@@ -602,10 +605,11 @@ impl Net {
             if !previous.update(self.now, &input, bot) {
                 continue;
             }
+            let room_now = self.clock();
             if let Some(ls) = self.session.lockstep_mut() {
                 let sent = ls.push_live_input(seat, input);
                 if sent && !bot {
-                    self.own_input.sent(self.now, &input);
+                    self.own_input.sent(room_now, &input);
                     if input.act.is_some() {
                         self.input_echo.sent(self.now);
                     }
@@ -670,7 +674,7 @@ impl Net {
             return false;
         }
         ls.flush_live_inputs();
-        self.own_input.sent(now, &tick);
+        self.own_input.sent(self.clock(), &tick);
         if act.is_some() {
             self.input_echo.sent(now);
         }

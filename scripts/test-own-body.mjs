@@ -21,6 +21,13 @@ test('an answer is a move the pressed way, for each body', () => {
   assert.deepEqual(answers(frames, 60, 1), {drawn: null, room: null});
 });
 
+test('an answer in the first frame after the press counts, at six frames a second', () => {
+  // The first recorded browser press: the frame before it was 181 ms earlier.
+  const frames = [frame(-181, 386, 386), frame(27, 386, 387), frame(214, 386, 387), frame(350, 392, 392)];
+  assert.deepEqual(answers(frames, 0, 1), {drawn: 27, room: 350});
+  assert.equal(answers(frames.slice(1), 0, 1).drawn, 350, 'without the frame before, the answer is missed');
+});
+
 test('the first frame of a new life is found, however long the page slept', () => {
   const frames = [frame(0, 10, 12), frame(17, 200, 203, {placed: 900}), frame(34, 201, 204, {placed: 900})];
   assert.deepEqual(newLives(frames), [{tick: 17, off: 3}]);

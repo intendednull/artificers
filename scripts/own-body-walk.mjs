@@ -126,7 +126,8 @@ export async function walkOwnBody({host, guest, send, shotDir, consoleErrors, ch
     await sleep(held);
     const [k] = await p.eval(`window.__own.keys.filter((k) => k.down && k.t >= ${at})`);
     assert(k, 'the page saw the key');
-    return {...answers(await frames(k.t - 100), k.t, way), way: name};
+    // Far enough back for the frame before the press, however slow the frames are.
+    return {...answers(await frames(k.t - 1_000), k.t, way), way: name};
   };
   const pressed = [];
   await want('walk');
@@ -139,13 +140,21 @@ export async function walkOwnBody({host, guest, send, shotDir, consoleErrors, ch
     await sleep(500);
   }
   await picture('walk');
+  // The frames behind the numbers, for when a check fails.
+  const walked = await frames();
+  if (shotDir) await writeFile(join(shotDir, 'own-body-walk.json'),
+    JSON.stringify({frames: walked, keys: await p.eval('window.__own.keys'), predict: (await state()).predict}));
+  const gaps = walked.slice(1).map((f, i) => Math.round(f.t - walked[i].t)).sort((x, y) => x - y);
+  const gap = gaps[gaps.length >> 1];
+  log(`own-body: ${gaps.length} frames, ms apart: median ${gap}, most ${gaps.at(-1)}`);
   log(`own-body: presses, ms until the drawn and the room's body moved: ${JSON.stringify(pressed)}`);
   const good = pressed.filter((x) => x.drawn !== null && x.room !== null);
   assert(good.length >= 4, 'too few presses moved the body: a wall on both sides?');
   const mid = (v) => v.sort((a, b) => a - b)[v.length >> 1];
   const [drawnMs, roomMs] = [mid(good.map((x) => x.drawn)), mid(good.map((x) => x.room))];
   assert(roomMs >= 100, `the delay is not there: the room's body moved after ${roomMs} ms`);
-  assert(drawnMs <= 50 && good.every((x) => x.drawn < x.room), `drawn after ${drawnMs} ms`);
+  // Three frames at 60 a second, or the next frame on a slow software renderer.
+  assert(drawnMs <= Math.max(50, gap * 1.25) && good.every((x) => x.drawn < x.room), `drawn after ${drawnMs} ms`);
 
   // 2. Hover up, let go and aim to the side while falling: the widest gap is the picture.
   const fallFrom = await now();

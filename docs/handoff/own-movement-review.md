@@ -92,15 +92,21 @@ from the old one's place, by at most 6 px for about 100 ms. The lives left now t
 `a_blink_a_blast_or_a_new_life_inside_one_frames_ticks_leaves_the_body_in_place` runs a blink, a blast and a knockout
 inside batches of 13, 30, 60 and 128 ticks. It failed before the fix, on the new life at 128.
 
+**Long frames set the prediction back.** Found by the first rendered walk. The page hands the match at most 100 ms a
+frame, and the prediction's clock counted those steps while the room runs in real time. After one 400 ms frame the body
+was predicted 0 to 3 ticks ahead instead of 8 for more than two seconds, until enough new presses had landed. A page
+that always takes over 100 ms a frame never recovered. The clock is now the session's own, real time for online rooms.
+`live_trial_long_frames_do_not_set_prediction_back` caps its frames as the page does and failed before the fix.
+
 ## Checks
 
 | Check | Result |
 | :--- | :--- |
-| Client tests, clippy on sim, content and client | 405 passed, 9 skipped (measurements run by hand); clean |
+| Client tests, clippy on sim, content and client | 417 passed, 10 skipped (run by hand), with the long frame fix; clean |
 | `predict_walk`: lands where the real tick lands | All windows on 14 of 15 maps; 88 of 90 on `alchemists_cistern`, where the other two contain a knockout |
 | Goldens and native against WASI | Pass, 7 of 7 the same, on `24d143df`. No sim, content or harness library code changed since |
 | Cost of a frame of prediction, 12 ticks on the large flood map | Median 0.017 ms native, 0.032 ms wasm; worst 0.085 ms; the target was under 0.1 ms |
-| Full CI | Not run: waits for v0.36.0 |
+| Full CI | Pass on `368cbb6d`, this branch with v0.36.0 merged. `sim_id` is unchanged. The long frame fix, two client tests, the walk and docs came after |
 | Rendered walk | Not run: waits for v0.36.0, plan below |
 
 ## Known limits

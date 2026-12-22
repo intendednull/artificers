@@ -9650,6 +9650,112 @@ mod tests {
         same_live_hashes(&peers, 3);
     }
 
+    /// Knocks the guest out, drops its connection while it is down and rejoins, then sends one
+    /// respawn pick `delay_ms` after the first frame that is back with its window open.
+    /// `cut_open` drops the connection once the window is open instead of at the knockout.
+    /// Returns the ticks from the pick to its placement on the host's sim.
+    fn pick_after_rejoin(rtt_ms: u64, cut_open: bool, delay_ms: u64, seed: u64) -> u32 {
+        let case = format!("rtt {rtt_ms}, cut in the window {cut_open}, {delay_ms} ms");
+        // One HP: the guest's own cast at its feet knocks it out. No bots: nobody else moves.
+        let NetemRoom {
+            link,
+            mut room,
+            mut peers,
+            pipes,
+            dials,
+            base,
+            mut t,
+        } = netem_room(2, rtt_ms, 0, 5, Recovery::Tcp, None, seed, Some(1));
+        let seat = peers[1].local_human_seat().unwrap();
+        let me = {
+            let all = peers[1].sim().unwrap().artificers();
+            all.iter().find(|w| w.seat == Some(seat)).unwrap().id
+        };
+        let down = |n: &Net| n.sim().unwrap().live_life(me).unwrap().down;
+        let mut humans = [HumanFrame::default(), HumanFrame::default()];
+        humans[1].aim = 49_152;
+        let (mut next_frame, mut frame, end) = (t + 1, 0u32, t + 40_000);
+        let (mut cut, mut send_at) = (false, None);
+        // The host's tick when the pick left, and the picked feet.
+        let mut picked: Option<(u32, (u16, u16))> = None;
+        loop {
+            assert!(t < end, "{case}: no placement, picked {picked:?}");
+            t += 1;
+            link.clock.set(t);
+            room.pump(base + t);
+            if t < next_frame {
+                continue;
+            }
+            next_frame = t + 17;
+            frame += 1;
+            if down(&peers[1]) == 0 && !cut && frame.is_multiple_of(6) {
+                peers[1].m.as_mut().unwrap().pending = Some(Act::Cast { slot: 6, power: 20 });
+            }
+            for (peer, human) in peers.iter_mut().zip(&mut humans) {
+                peer.step(17, human);
+                peer.records.clear();
+            }
+            if !cut && down(&peers[1]) > 0 && (!cut_open || peers[1].local_pick().is_some()) {
+                cut = true;
+                pipes[1].borrow_mut().cut = Some([false; 2]);
+                let (client, server, _) = NetemEnd::pair(Rc::clone(&link), seed + 99);
+                assert!(room.accept(server).is_some());
+                dials[1]
+                    .borrow_mut()
+                    .push_back(AnyTransport(Box::new(client)));
+            }
+            if send_at.is_none() && peers[1].reconnects == 1 && peers[1].local_pick().is_some() {
+                send_at = Some(t + delay_ms);
+            }
+            if picked.is_none() && send_at.is_some_and(|at| t >= at) {
+                let mut spots = Vec::new();
+                let sim = peers[1].sim().unwrap();
+                sim.respawn_spots(me, &mut spots);
+                let fallback = sim.respawn_fallback(me);
+                // The farthest from the enemy that the fallback would not also choose.
+                let spot = spots.iter().find(|s| (s.x, s.y) != fallback).unwrap();
+                let feet = (spot.x, spot.y);
+                peers[1].queue_respawn(feet.0, feet.1);
+                picked = Some((peers[0].sim().unwrap().tick_count(), feet));
+            }
+            let Some((from, feet)) = picked else {
+                continue;
+            };
+            let sim = peers[0].sim().unwrap();
+            if down(&peers[0]) > 0 {
+                assert_eq!(
+                    sim.respawn_snap(me, feet.0, feet.1),
+                    Some(feet),
+                    "{case}: the spot stays safe"
+                );
+                continue;
+            }
+            let placed = &peers[0].session.lockstep().unwrap().sim().last_placement;
+            let (tick, fallback) = placed[usize::from(me.0)].unwrap();
+            assert!(!fallback, "{case}: the first pick was lost");
+            let picks = logged_inputs(&pipes[0], seat)
+                .iter()
+                .filter(|(_, i)| matches!(i.act, Some(Act::Respawn { .. })))
+                .count();
+            assert_eq!(picks, 1, "{case}: one click, one logged pick");
+            return tick.saturating_sub(from);
+        }
+    }
+
+    /// The first respawn pick after a rejoin is never lost, however soon it leaves.
+    #[test]
+    fn live_trial_first_pick_after_a_rejoin_is_placed() {
+        for rtt_ms in [40, 190] {
+            for cut_open in [false, true] {
+                let took = [0, 17, 50, 100, 200, 400, 800, 1_600]
+                    .map(|delay_ms| pick_after_rejoin(rtt_ms, cut_open, delay_ms, 41 + delay_ms));
+                println!("rtt {rtt_ms} ms, cut in the window {cut_open}: ticks {took:?}");
+                // A round trip, the room's bundle and the jitter buffer.
+                assert!(took.iter().all(|&n| n < 45), "placed late: {took:?}");
+            }
+        }
+    }
+
     /// Changes sent just before a knockout and while down still reach the log, once and in
     /// order, and are neither dropped nor drawn while the Artificer is down.
     #[test]
@@ -10831,5 +10937,65 @@ mod tests {
             runs.map(|r| r.join().unwrap()).into_iter().sum()
         });
         assert!(compared >= 5, "hits to compare: {compared}");
+    }
+
+    /// The page hands the match at most 100 ms a frame (`ui_view::clock`), while the room runs in
+    /// real time. Neither one long frame nor a slow renderer may set the prediction back.
+    #[test]
+    fn live_trial_long_frames_do_not_set_prediction_back() {
+        use sim::buttons::{LEFT, RIGHT};
+        for (frame_ms, hitch_ms) in [(17, 400), (164, 0)] {
+            let NetemRoom {
+                link,
+                mut room,
+                mut peers,
+                base,
+                mut t,
+                ..
+            } = netem_room(2, 100, 0, 5, Recovery::Tcp, None, 7, Some(5_000));
+            let mut humans = [HumanFrame::default(), HumanFrame::default()];
+            let from = t;
+            let (mut last, mut next_frame, mut next_change) = (t, t + 1, t + 1_000);
+            let mut hitch_at = from + 4_000;
+            // Ticks drawn ahead of the sim, on each frame once a few changes have landed.
+            let mut ahead = Vec::new();
+            while t < from + 8_000 {
+                t += 1;
+                link.clock.set(t);
+                room.pump(base + t);
+                if t >= next_change {
+                    humans[1].buttons = if humans[1].buttons == RIGHT {
+                        LEFT
+                    } else {
+                        RIGHT
+                    };
+                    next_change = t + 610;
+                }
+                if t < next_frame {
+                    continue;
+                }
+                let gap = t - last;
+                last = t;
+                for (peer, human) in peers.iter_mut().zip(&mut humans) {
+                    peer.step(gap.min(100) as u32, human);
+                    peer.records.clear();
+                }
+                next_frame = t + frame_ms;
+                if hitch_ms > 0 && t >= hitch_at {
+                    next_frame = t + hitch_ms;
+                    hitch_at = u64::MAX;
+                }
+                // The frame after the hitch still has a backlog to play.
+                if t > from + 3_500 && gap <= frame_ms {
+                    ahead.push(peers[1].own_body.tally.ahead);
+                }
+            }
+            let least = ahead.iter().min().unwrap();
+            // A 100 ms round trip is six ticks.
+            assert!(
+                *least >= 5,
+                "{frame_ms} ms frames, one of {hitch_ms} ms: {ahead:?}"
+            );
+        }
     }
 }
