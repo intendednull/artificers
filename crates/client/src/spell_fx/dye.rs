@@ -11,6 +11,10 @@ use sim::{
 const LIFE: u32 = 150;
 const FADE: u32 = 60;
 const MAX_CELLS: usize = 3000;
+/// Cells one frame may look at while drops search for their water. Past it, a
+/// drop that lost its cell gives up its color. Only a large pour that drains
+/// or gets buried all at once comes near.
+const MAX_LOOKS: usize = 100_000;
 
 #[derive(Clone, Copy)]
 struct Drop {
@@ -60,13 +64,15 @@ impl Dye {
             // Lowest first: the front of a falling stream makes room for the rest.
             self.drops.sort_unstable_by_key(|d| std::cmp::Reverse(d.at));
             let wet = &mut self.wet;
+            let near = near(ticks);
+            let mut looks = MAX_LOOKS;
             self.drops.retain_mut(|d| {
                 wet[d.at] = false;
                 d.age += ticks;
                 if d.age >= LIFE {
                     return false;
                 }
-                let Some(at) = flow(d.at, width, cells.len(), ticks, |i| {
+                let Some(at) = flow(d.at, width, cells.len(), &near, &mut looks, |i| {
                     liquid(i, d.element).then(|| wet[i])
                 }) else {
                     return false;
@@ -150,6 +156,17 @@ impl Dye {
     }
 }
 
+/// The cells a drop can reach in `ticks`, nearest first. Down costs less than
+/// sideways.
+fn near(ticks: u32) -> Vec<(i32, i32)> {
+    let reach = ticks.saturating_mul(2).saturating_add(2).min(12) as i32;
+    let mut near: Vec<_> = (-1..=reach)
+        .flat_map(|dy| (-reach..=reach).map(move |dx| (dx, dy)))
+        .collect();
+    near.sort_by_key(|(dx, dy)| dx.abs() * 2 + dy.abs());
+    near
+}
+
 /// Where a drop at `from` went: itself while still liquid, otherwise the
 /// nearest free liquid cell below or beside it. Then run to the open front, so
 /// the color reaches the foot of a stream whose upper cells keep refilling.
@@ -157,32 +174,26 @@ fn flow(
     from: usize,
     width: usize,
     len: usize,
-    ticks: u32,
+    near: &[(i32, i32)],
+    looks: &mut usize,
     state: impl Fn(usize) -> Option<bool>,
 ) -> Option<usize> {
     if state(from) == Some(false) {
         return Some(from);
     }
     let (x, y) = ((from % width) as i32, (from / width) as i32);
-    let reach = (ticks as i32 * 2 + 2).min(12);
-    let mut best = None;
-    for dy in -1..=reach {
-        for dx in -reach..=reach {
-            let (nx, ny) = (x + dx, y + dy);
-            if nx < 0 || ny < 0 || nx >= width as i32 {
-                continue;
-            }
-            let at = ny as usize * width + nx as usize;
-            if at >= len || state(at) != Some(false) {
-                continue;
-            }
-            let far = dx.abs() * 2 + dy.abs();
-            if best.is_none_or(|(d, _)| far < d) {
-                best = Some((far, at));
-            }
+    for &(dx, dy) in near {
+        *looks = looks.checked_sub(1)?;
+        let (nx, ny) = (x + dx, y + dy);
+        if nx < 0 || ny < 0 || nx >= width as i32 {
+            continue;
+        }
+        let at = ny as usize * width + nx as usize;
+        if at < len && state(at) == Some(false) {
+            return Some(at);
         }
     }
-    best.map(|(_, at)| at)
+    None
 }
 
 /// Color and a texture that reads without it: facets, flakes, bolts, flames
@@ -297,6 +308,30 @@ mod tests {
         // An untouched lake elsewhere, and a dried-up stream, stay plain.
         dye.step(&world(&row(20)), (W, H), &t, 1, [jet("Ice")].into_iter());
         assert!(paint(&dye, &t).is_empty());
+    }
+
+    #[test]
+    fn a_large_pour_that_vanishes_at_once_searches_a_bounded_number_of_cells() {
+        let mut looks = MAX_LOOKS;
+        let near = near(4);
+        let mut asked = 0;
+        for _ in 0..MAX_CELLS {
+            let count = std::cell::Cell::new(0);
+            let at = flow(600, usize::from(W), 1200, &near, &mut looks, |_| {
+                count.set(count.get() + 1);
+                None
+            });
+            assert_eq!(at, None);
+            asked += count.get();
+        }
+        assert!(asked <= MAX_LOOKS + MAX_CELLS);
+        // Nearest first, and straight down before sideways.
+        let mut looks = MAX_LOOKS;
+        let wet = [701, 661, 659];
+        let at = flow(620, usize::from(W), 1200, &near, &mut looks, |i| {
+            wet.contains(&i).then_some(false)
+        });
+        assert_eq!(at, Some(659));
     }
 
     #[test]

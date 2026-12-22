@@ -188,7 +188,8 @@ pub(crate) fn cloud(gas: &sim::GasSnapshot, size: (u16, u16), quiet: bool, mark:
     let y = |gy: usize| (gy * hh).div_ceil(h) as i32;
     let outside = (false, false);
     // Vapor thinner than this is detectable but too faint to see. Outlining it
-    // left a dotted shape hanging in clear air. Damage starts far above it.
+    // left a dotted shape hanging in clear air. A cell that harms on contact is
+    // always outlined.
     let contact = |k: usize| {
         let (visible, harmful) = gas.cloud_contact(k);
         let seen = [
@@ -201,7 +202,7 @@ pub(crate) fn cloud(gas: &sim::GasSnapshot, size: (u16, u16), quiet: bool, mark:
         ]
         .into_iter()
         .any(|d| d[k] >= sim::GAS_DENS_MAX / 10);
-        (visible && seen, harmful)
+        (harmful || (visible && seen), harmful)
     };
     let hot = if quiet {
         [201, 151, 100]

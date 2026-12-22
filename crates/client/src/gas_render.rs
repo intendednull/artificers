@@ -609,10 +609,48 @@ mod tests {
     }
 
     #[test]
+    fn a_cell_that_harms_on_contact_is_visible_and_outlined() {
+        type Field = fn(&mut sim::GasSnapshot) -> &mut Vec<u16>;
+        let channels: [(&str, Field); 6] = [
+            ("flame", |g| &mut g.flame),
+            ("steam", |g| &mut g.steam),
+            ("brine", |g| &mut g.brine),
+            ("ether", |g| &mut g.ether),
+            ("neutral", |g| &mut g.neutral),
+            ("miasma", |g| &mut g.miasma),
+        ];
+        let mut harmful = 0;
+        for (name, field) in channels {
+            let mut gas = empty_gas();
+            let Some(least) = (1..=GAS_DENS_MAX).find(|&density| {
+                field(&mut gas)[1] = density;
+                gas.cloud_contact(1).1
+            }) else {
+                continue;
+            };
+            harmful += 1;
+            // Below this the cloud is too faint to see, outline or not.
+            assert!(least >= GAS_DENS_MAX / 10, "{name} harms at {least}");
+            let mut marks = 0;
+            crate::phenomena::boundary::cloud(&gas, (513, 289), false, &mut |_, _, _, _, _| {
+                marks += 1;
+            });
+            assert!(marks > 0, "{name} harms at {least} with no outline");
+        }
+        assert_eq!(harmful, 3);
+    }
+
+    #[test]
     fn cloud_marks_are_scattered_and_go_when_the_cloud_goes() {
         use flavor::Flavor;
         let base = [0.4; 3];
-        for tone in [Flavor::Slime, Flavor::Hex, Flavor::Ice, Flavor::Snow, Flavor::Flux] {
+        for tone in [
+            Flavor::Slime,
+            Flavor::Hex,
+            Flavor::Ice,
+            Flavor::Snow,
+            Flavor::Flux,
+        ] {
             let marked = |alpha: f32, x: f32, y: f32| {
                 let at = |a| tone.shade(base, a, Vec2::ZERO, Vec2::new(x, y), 0., 0.);
                 at(alpha) != at(0.)

@@ -308,11 +308,7 @@ impl Flavor {
                     rim(wave, 0.20) * rim(v.y, 0.44) * 0.80,
                 )
             }
-            Self::Flux => (
-                base,
-                [0.98, 0.78, 1.],
-                Self::star(flow),
-            ),
+            Self::Flux => (base, [0.98, 0.78, 1.], Self::star(flow)),
             Self::Fire => return base,
             Self::Lava => (
                 [base[0] * 0.95, base[1] * 0.36, base[2] * 0.48],
@@ -324,11 +320,7 @@ impl Flavor {
                 [0.90, 1., 1.],
                 Self::bubble(flow, |p| p.x + p.y) * 0.89,
             ),
-            Self::Snow => (
-                tone([0.78, 0.76, 1.]),
-                [1., 1., 1.],
-                Self::star(flow),
-            ),
+            Self::Snow => (tone([0.78, 0.76, 1.]), [1., 1., 1.], Self::star(flow)),
         };
         std::array::from_fn(|i| color[i] + (mark[i] - color[i]) * amount * fade)
     }
