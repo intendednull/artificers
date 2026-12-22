@@ -108,7 +108,14 @@ export async function walkLivePick({ui, send, evaluate, runStep, click, tap, tou
   for (let waited = 0; (await banner()) !== 'Knocked out'; waited += 100) {
     assert(waited < 30_000, 'the player knocked itself out within 30 s of game time');
     // Ten tries of 100 ms with each spell, so a cast has time to leave.
-    if (waited % 1_000 === 0) await runStep({do: 'click', id: `btn.hud.spell.${heavy[(waited / 1_000) % heavy.length]}`});
+    if (waited % 1_000 === 0) {
+      const {nodes} = await ui('snapshot');
+      const turn = (waited / 1_000) % heavy.length;
+      const ready = [...heavy.slice(turn), ...heavy.slice(0, turn)].map((s) => `btn.hud.spell.${s}`)
+        .find((id) => nodes[id]?.enabled);
+      // None is ready while the player is being knocked out: the next look sees the banner.
+      if (ready) await runStep({do: 'click', id: ready});
+    }
     const r = (await game()).respawn;
     if (r.alive && r.me && r.view) {
       const pt = cellToScreen(r.view, r.map, [r.me[0], r.me[1] + 6]);
