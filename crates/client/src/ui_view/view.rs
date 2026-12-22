@@ -7444,6 +7444,25 @@ fn readout<'a>(
         });
         return e;
     }
+    if s == "readout.settings.instant_movement" {
+        let mut e = p.spawn(Node {
+            width: Val::Percent(100.0),
+            flex_shrink: 0.0,
+            ..default()
+        });
+        e.with_children(|c| {
+            c.spawn((
+                Text::new(n.label.clone()),
+                t.body_font_px(if ctx.compact() { 11.5 } else { 14.0 }),
+                TextColor(t.ash),
+                Bind {
+                    id: id.clone(),
+                    part: Part::Label,
+                },
+            ));
+        });
+        return e;
+    }
     let banner = s == "hud.banner.turn";
     let callout = s == "hud.toast.callout";
     let actionable = ui::walk::is_actionable(id, n.role);

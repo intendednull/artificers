@@ -52,7 +52,21 @@ impl Sim {
         power: u8,
         stroke: Option<&Stroke>,
     ) -> Option<WarpLanding> {
-        let w = self.state.artificers.get(self.artificer_index(owner.0)?)?;
+        self.warp_guide_from(owner, slot, aim, power, stroke, None)
+    }
+
+    /// [`Sim::warp_guide`] for a caster standing at `from` (see [`Sim::guide_warnings_from`]).
+    pub fn warp_guide_from(
+        &self,
+        owner: ArtificerId,
+        slot: u8,
+        aim: Angle,
+        power: u8,
+        stroke: Option<&Stroke>,
+        from: Option<Px>,
+    ) -> Option<WarpLanding> {
+        let w = &self.posed(self.artificer_index(owner.0)?, from);
+        let posed = from.is_some().then_some(w);
         let rail = &self.book(w.seat)?.slot(slot)?.0.0;
         if !w.standing()
             || !rail.iter().any(|r| {
@@ -97,7 +111,7 @@ impl Sim {
             let first = copy_dir(base, &node, 0);
             let hit = if node.ball {
                 let body = self.new_body(&o, stage, &node, first, power);
-                self.guide_ball(body, &mut budget)?
+                self.guide_ball(body, &mut budget, posed)?
             } else if node.kind == DeliveryKind::Paint {
                 // launch_stroke_group only gives the gesture to the lead Brush.
                 let hand = stroke.filter(|_| stage == 0 && lane == 0);
@@ -139,7 +153,7 @@ impl Sim {
             b.node.ball && b.node.warp && b.mode == Mode::Fly && self.journey_owner(b) == Some(wi)
         })?;
         let mut budget = BODY_LIFETIME;
-        let hit = self.guide_ball(*b, &mut budget)?;
+        let hit = self.guide_ball(*b, &mut budget, None)?;
         self.preview_landing(
             owner,
             Px {
@@ -150,8 +164,13 @@ impl Sim {
         )
     }
 
-    fn guide_ball(&self, mut b: Body, budget: &mut u16) -> Option<Arrival> {
-        let mut writes = Writes::default();
+    fn guide_ball(
+        &self,
+        mut b: Body,
+        budget: &mut u16,
+        posed: Option<&Artificer>,
+    ) -> Option<Arrival> {
+        let mut writes = Writes::guide(posed);
         let mut bore = Vec::new();
         let mut rested: Option<Body> = None;
         let mut pulse = FirstPulse::default();
@@ -297,7 +316,7 @@ impl Sim {
     fn guide_stream(&self, o: &Origin, stage: u8, n: &Node, dir: Pair) -> Arrival {
         let origin = (o.x, o.y);
         let mut path = Vec::new();
-        let (_, contact) = self.trace_preview_copy(o, n, dir, 100, 0, &mut path, None);
+        let (_, contact) = self.trace_preview_copy(o, n, dir, 100, 0, &mut path, None, None);
         let at = |d: usize| {
             path.get(d.saturating_sub(1))
                 .filter(|_| d > 0)

@@ -368,6 +368,8 @@ impl Net {
             units / 1000
         };
         self.pump();
+        // Before the sim runs: it may drop the bundles it has played from the log at once.
+        self.read_log();
         let picked = self.send_waiting_pick(human);
         self.advance_live(elapsed, dt_ms);
         if elapsed > 0 && !self.catching_up() {
@@ -378,6 +380,85 @@ impl Net {
         }
         self.pump();
         self.watch_live(dt_ms);
+        self.place_own(dt_ms, !human.own_confirmed);
+    }
+
+    /// Decides where the local player's Artificer is drawn this frame (`predict.rs`).
+    fn place_own(&mut self, dt_ms: u32, ahead: bool) {
+        let playing = *self.session.state() == net::SessionState::Playing
+            && !self.catching_up()
+            && !self.finished();
+        let seat = self.local_human_seat();
+        // The room's clock. The frames' own (`self.now`) loses whatever a frame takes over 100 ms.
+        let now = self.clock();
+        let Some(ls) = self.session.lockstep() else {
+            return;
+        };
+        let sim = &ls.sim().world;
+        // Kept up to date with the setting off too, so that turning it on works at once.
+        let plan = self.own_input.plan(now, sim.tick_count());
+        let me = sim.artificers().into_iter().find(|w| {
+            w.seat.is_some()
+                && w.seat == seat
+                && w.alive
+                && sim.live_life(w.id).is_none_or(|l| l.down == 0)
+        });
+        self.own_body.frame(
+            sim,
+            me.map(|w| (w.id, w.pos)),
+            plan.filter(|_| ahead && playing),
+            dt_ms,
+        );
+    }
+
+    /// The pose to draw the local player's Artificer in, when it is not the sim's.
+    pub(crate) fn own_walk(&self) -> Option<(sim::ArtificerId, sim::PredictedWalk)> {
+        self.own_body.drawn.filter(|_| self.is_live_match())
+    }
+
+    /// Where `id`'s own controls have taken it, when it is drawn ahead of the room: the aim
+    /// guide starts here. Without the slide and the limit, which only change the picture.
+    pub(crate) fn own_pose(&self, id: sim::ArtificerId) -> Option<sim::Px> {
+        let (own, at) = self.own_body.predicted()?;
+        (own == id && self.is_live_match()).then_some(at)
+    }
+
+    /// Moves the local player's Artificer in `artificers`, the views about to be drawn, to
+    /// where its own controls have already taken it.
+    pub(crate) fn draw_own(&self, artificers: &mut [sim::ArtificerView]) {
+        let Some((id, walk)) = self.own_walk() else {
+            return;
+        };
+        if let Some(w) = artificers.iter_mut().find(|w| w.id == id) {
+            w.pos = walk.pos;
+            w.vx = walk.vx;
+            w.vy = walk.vy;
+            w.facing = walk.facing;
+            w.grounded = walk.grounded;
+            w.hovering = walk.hovering;
+            w.hover = walk.hover;
+        }
+    }
+
+    /// The game bridge's view of own-movement prediction (walk checks and measurements).
+    pub(super) fn bridge_predict(&self) -> serde_json::Value {
+        let t = self.own_body.tally;
+        let c = self.own_input.counts;
+        let corrections = |c: super::predict::Corrections| serde_json::json!({"count": c.count, "over_4px": c.over_4px, "max_px": c.max_px});
+        let xy = |p: sim::Px| [p.x, p.y];
+        let room = self.local_human_seat().and_then(|seat| {
+            let all = self.session.lockstep()?.sim().world.artificers();
+            Some(xy(all.iter().find(|w| w.seat == Some(seat))?.pos))
+        });
+        serde_json::json!({
+            "drawn": self.own_body.drawn.map(|(_, w)| xy(w.pos)),
+            // The room's body, and where the player's own shots and the aim guide start.
+            "room": room,
+            "launch": self.own_body.predicted().map(|(_, at)| xy(at)),
+            "ahead": t.ahead,
+            "corrections": {"own_timing": corrections(t.own_timing), "outside": corrections(t.outside)},
+            "changes": {"sent": c.sent, "landed": c.landed, "lost": c.lost},
+        })
     }
 
     /// The room's pick deadline keeps running while this tab processes a backlog.
@@ -405,28 +486,35 @@ impl Net {
         }
         ls.flush_live_inputs();
         self.m.as_mut()?.live_controls[usize::from(seat.0)].update(self.now, &input, false);
+        self.own_input.sent(self.clock(), &input);
         self.input_echo.sent(self.now);
         self.session.flush();
         Some(seat)
     }
 
-    /// Updates the reconnect "Syncing…" state and the local input echo delay.
+    /// Updates the reconnect "Syncing…" state and reads what has arrived.
     fn watch_live(&mut self, dt_ms: u32) {
-        let seat = self.local_human_seat();
-        let reconnects = self.reconnects;
-        let now = self.now;
         let Some(ls) = self.session.lockstep() else {
             return;
         };
-        let buffered = ls.live_buffered_ticks();
+        self.live_sync
+            .frame(self.reconnects, ls.live_buffered_ticks(), dt_ms);
+        self.read_log();
+    }
+
+    /// Reads new log entries for the local input echo delay and own-movement prediction.
+    fn read_log(&mut self) {
+        let (seat, now, rtt) = (self.local_human_seat(), self.now, self.session.rtt());
+        let room_now = self.clock();
+        let (Some(ls), Some(seat)) = (self.session.lockstep(), seat) else {
+            return;
+        };
+        let log = ls.log();
         let base = ls
             .next_seq()
-            .saturating_sub(u32::try_from(ls.log().len()).unwrap_or(0));
-        self.live_sync.frame(reconnects, buffered, dt_ms);
-        if let Some(seat) = seat {
-            let log = ls.log();
-            self.input_echo.scan(log, base, seat, now);
-        }
+            .saturating_sub(u32::try_from(log.len()).unwrap_or(0));
+        self.input_echo.scan(log, base, seat, now);
+        self.own_input.read(log, base, seat, room_now, rtt);
     }
 
     /// Runs logged bundles: at least the ticks this frame's time produced while the buffer
@@ -471,7 +559,10 @@ impl Net {
             // Present only the freshest ticks of a backlog; never burst-play it all.
             let behind = catchup && budget - ran >= 8;
             self.record(turn_before, ev, behind);
-            if catchup && start.elapsed().as_millis() >= u128::from(catchup_slice_ms(dt_ms)) {
+            if catchup
+                && !super::emulated_clock()
+                && start.elapsed().as_millis() >= u128::from(catchup_slice_ms(dt_ms))
+            {
                 break;
             }
         }
@@ -514,10 +605,14 @@ impl Net {
             if !previous.update(self.now, &input, bot) {
                 continue;
             }
+            let room_now = self.clock();
             if let Some(ls) = self.session.lockstep_mut() {
                 let sent = ls.push_live_input(seat, input);
-                if sent && !bot && input.act.is_some() {
-                    self.input_echo.sent(self.now);
+                if sent && !bot {
+                    self.own_input.sent(room_now, &input);
+                    if input.act.is_some() {
+                        self.input_echo.sent(self.now);
+                    }
                 }
             }
         }
@@ -579,6 +674,7 @@ impl Net {
             return false;
         }
         ls.flush_live_inputs();
+        self.own_input.sent(self.clock(), &tick);
         if act.is_some() {
             self.input_echo.sent(now);
         }

@@ -9,29 +9,36 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**v0.35.0 (SIM 35, protocol 8) is live**, deployed and tagged at `943e7f62` on 2026-12-21. The last tide of a Live
-Trial stays lethal over the whole arena, so an idle room always ends. Each relay seat has its own allowance of input messages.
+**v0.36.1 (SIM 36, protocol 8) is live**, deployed and tagged at `fe0c08d1` on 2026-12-21. It adds Instant Movement: the
+player's own body is drawn at once in a Live Trial, at most 6 px ahead of the room, and the aim guide starts from the
+full prediction. Hits do not change, and replays end on the same hashes as v0.36.0. With bots at a 100 ms round trip, no
+hit of 201 landed more than 8 px clear of the drawn body, against 30 without the limit. With uneven frames it was one of
+146, by 9 px. Tick-stamped inputs (PROTO 9) follow only if the measured corrections call for them.
 
-**Client update after v0.35.0 (same SIM and protocol).** The player's held controls refresh every 50 ms, so one lost
-message no longer stops a walk. The arena no longer goes black for a frame when the zoom changes. `--live-pick` checks
-every rendered frame. A two-browser Live Trial on the live site passed at `7cb66cae`: a dropped connection, a rejoin, six
-respawn picks, the same outcome and final state hash on both pages, and no console errors.
+**v0.36.0 (SIM 36, protocol 8)** was deployed and tagged at `0b6dae1c` on 2026-12-21. The desktop
+builds are published.
 
-**In progress, for the next release:**
+- **Spells:** the five bugs from the [spell library QA pass](playtest/spell-library-qa.md), a 30 s minimum wait on lava,
+  a "may hit you" warning that follows payloads, On Impact payloads that carry into the player hit, Volcanoes that drop
+  to the ground, At Peak throws that open clear of the caster, and a new recipe for Caldera.
+- **Looks:** each Element reads as itself on every emitter. Each gas in a shared cell keeps its own look, so Slime,
+  Hex Ooze and Electricity no longer turn Acid green in smoke or steam.
+- **Final tide alert:** a page 12 or more ticks behind skipped it. It is now never skipped (`tick_callout`). The rendered
+  final tide walk found this.
+- **Walks:** the respawn walk clicks again after a refused pick, as a player would, and fails if a safe pick is ignored.
 
-1. SIM 36, merged for release: the five bugs from the [spell library QA pass](playtest/spell-library-qa.md), a 30 s
-   minimum wait on lava spells, a "may hit you" warning that follows payloads, and a Live Trial summary that no longer
-   calls the rising lava self-damage. An On Impact payload carries on into the player its Ball hit, a Volcano released
-   in the air drops to the ground below, and a nearly level At Peak throw waits 8 ticks so it opens clear of its caster.
-   Caldera has a new recipe, and `starter_self_harm.rs` checks that no starter spell knocks out a caster who walks away.
-2. The looks fixes from the rendered spell library QA, merged for release: each Element reads as itself on every
-   emitter, and marks in a cloud are scattered and fade with it.
-3. Your own Artificer moves at once in live play: the client predicts its walk between confirmed ticks
-   (`feat/tick-stamped-inputs`). The lead approved this order on 2026-12-21. Tick-stamped inputs (PROTO 9) follow only
-   if the measured corrections call for them.
+**In progress:**
 
-**After that:** league round 2 with the same ten entrants, now on guided scripts ([records](../playtests/league/README.md)).
-Then the gas shortcut on its own with full parity checks, and relay metrics after a privacy review.
+1. **Harmful gases stay visible** ships as v0.36.2 (same SIM and protocol). Where clouds piled up, Oil or Flux could hide a
+   harmful gas. Mixed gases now show as drifting patches, each in its own look, and a gas dense enough to hurt keeps a
+   quarter of the cloud. Phone drawing work rises 1.55% with five overlapping clouds and 0.35% with one. Films show no
+   flicker, and players and shots stay clear in a crowded Live Trial.
+2. **First-turn knockouts** (`proto/first-cast`, an experiment that will not be merged). [League round 2](../playtests/league/README.md)
+   is played: the first to act won 89 of 90 duels and one was a draw, and in 84 the loser never cast. Lava, then
+   Gunpowder, can deal a full 120 health in one cast. Five rules are being measured, with and without aim error. The
+   operator chooses which rule ships, if any.
+
+**After that:** the gas shortcut on its own with full parity checks, and relay metrics after a privacy review.
 
 **With the operator:** three Workshop design studies. The lead recommends the third, `design/workshop-look`.
 
@@ -421,6 +428,9 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Say why a respawn pick was refused** (lead, 2026-12-21): a spot can turn unsafe while the click is on its way, when an
+  enemy comes near or acid drifts in, and the click then seems lost. Show a short "Not safe there" beside the red ghost
+  when the sim answers a sent pick with `BadRespawn`.
 - **Tactical Bot can stop in its own acid:** after an acid throw (seen with Vial's Mole Acid) it may wait where the spill
   flows back over it. Found while tracing `tactical_uses_cleanse_splash_when_corroding` (2026-12-21).
 - **"May hit you" misses most electric clouds** (SIM 36 cast census, 2026-12-21). Standing still in the cloud, Shock
@@ -435,6 +445,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   - Measure with `cargo run --release -p harness --example cast_census`. The last field of each line is the warning.
 - **Scatter the last two cloud patterns (next visual batch):** Brimstone's crossed lines and Gunpowder's embers still sit in
   regular rows. Give them the scatter the other marks have: `mark_at` in `gas.wesl` and its twin in `gas_render/flavor.rs`.
+- **A rival whose outline matches the gas around it is untested:** the orange player in fire, or the pink one in Hex Ooze.
+  Players are always drawn over gas, but the contrast has not been filmed. Not new with the gas patches.
 - **Gas that is never the thickest anywhere keeps its plain channel color** (rare): it has no named cell to take its look from,
   so heavy gas shows Acid green and oily gas shows violet. Counted on `121ec934` in the practice cavern, over 196 pairs of
   clouds for 150 ticks each: 18,198 of 8.6 million visible gas cells (0.2%), on 1.2% of ticks, at most 211 cells at once.
@@ -445,6 +457,9 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   - PROTO 9 is reserved for tick-stamped inputs if that work goes ahead. Additional relay counters still need a privacy review.
   - P2P host input delay (spec §2.1): the host's own inputs reach its sequencer with no delay. Measure
     the guests' median round trip and hold the host's samples by that much.
+  - Own-movement prediction draws the player's body ahead of the room, but two things beside it still use the
+    confirmed body and trail it by up to 6 px: the Carry line from a spell to its caster
+    (`BodyAdornments::carry_from`, `spell_fx.rs`) and sticky spells attached to the player. Shift both in the client only.
   - A lobby Lives control (`select.lobby.lives`). Lives are fixed at 4 in Live Trial.
   - The Live Trial builder owns scripted Android Chrome and network conditions. The client lead
     owns hardware timing, file pickers, GPU captures and iOS Safari. Track reproductions and

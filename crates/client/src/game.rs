@@ -88,6 +88,9 @@ pub struct Actors {
     pub stand_in: bool,
     /// Index into `artificers` of the active one.
     pub active: Option<usize>,
+    /// Where the local player's own shots leave from, when that is ahead of the room's body and
+    /// maybe of the drawn one: aiming starts here ([`Actors::launch`]).
+    pub own_pose: Option<(ArtificerId, Px)>,
     /// Stand-in turn order cursor (Tab).
     stand_in_active: usize,
     /// Last cast spell per artificer id (`id.0 % 64`).
@@ -112,6 +115,7 @@ impl Default for Actors {
             match_generation: 0,
             stand_in: false,
             active: None,
+            own_pose: None,
             stand_in_active: 0,
             cast_spell: [0; 64],
             tick_seq: 0,
@@ -124,6 +128,14 @@ impl Default for Actors {
 impl Actors {
     pub fn active(&self) -> Option<&ArtificerView> {
         self.active.and_then(|i| self.artificers.get(i))
+    }
+
+    /// Where `w` casts from: its place on screen, or for the local player drawn ahead of the
+    /// room, its predicted place, so that a shot passes through the cursor.
+    pub fn launch(&self, w: &ArtificerView) -> Px {
+        self.own_pose
+            .filter(|(id, _)| *id == w.id)
+            .map_or(w.pos, |(_, at)| at)
     }
 
     pub fn book_for<'a>(&'a self, w: &ArtificerView, default: &'a Spellbook) -> &'a Spellbook {
@@ -605,6 +617,17 @@ fn refresh_actors(
     }
     actors.size = source.size();
     actors.artificers = source.artificers();
+    // Only the running match has a player to draw ahead of the room; a replay has its own ids.
+    if matches!(*source, WorldSource::Match(_)) && !crate::replay::is_active() {
+        actors.own_pose = crate::play::with_net(|n| {
+            n.draw_own(&mut actors.artificers);
+            let (id, _) = n.own_walk()?;
+            Some((id, n.own_pose(id)?))
+        })
+        .flatten();
+    } else {
+        actors.own_pose = None;
+    }
     actors.bodies = source.bodies();
     actors.turn = source.turn();
     // Most frames have identical equipment. Avoid reallocating up to
@@ -730,6 +753,20 @@ fn stand_ins(spawns: &[(u16, u16)]) -> Vec<ArtificerView> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_player_drawn_ahead_casts_from_its_predicted_place() {
+        let artificers = stand_ins(&[(100, 80), (300, 80)]);
+        let at = Px { x: 109, y: 134 };
+        let mut actors = Actors {
+            own_pose: Some((artificers[0].id, at)),
+            ..Actors::default()
+        };
+        assert_eq!(actors.launch(&artificers[0]), at);
+        assert_eq!(actors.launch(&artificers[1]), artificers[1].pos);
+        actors.own_pose = None;
+        assert_eq!(actors.launch(&artificers[0]), artificers[0].pos);
+    }
 
     #[test]
     fn map_resize_rebinds_board_and_discards_held_uploads() {

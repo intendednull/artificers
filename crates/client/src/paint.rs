@@ -248,6 +248,7 @@ impl PaintState {
         spec: PaintSlotSpec,
         sim: Option<&sim::Sim>,
         artificer: Option<sim::ArtificerId>,
+        from: Option<sim::Px>,
     ) {
         if self.raw_pts.is_empty() {
             self.stroke = None;
@@ -262,7 +263,7 @@ impl PaintState {
         };
         let planned = sim
             .zip(artificer)
-            .and_then(|(s, id)| s.plan_stroke(id, self.slot, &stroke).ok())
+            .and_then(|(s, id)| s.plan_stroke_from(id, self.slot, &stroke, from).ok())
             .unwrap_or_else(|| {
                 sim::plan_stroke(
                     self.map_size.0,
@@ -460,15 +461,16 @@ fn recompute_for_source(
 ) {
     match source {
         WorldSource::Sim { sim, .. } => {
-            paint.recompute_plan(spec, Some(sim), Some(artificer_id));
+            paint.recompute_plan(spec, Some(sim), Some(artificer_id), None);
         }
         WorldSource::Match(_) => {
             crate::play::with_net(|n| {
-                paint.recompute_plan(spec, n.sim(), Some(artificer_id));
+                let from = n.own_pose(artificer_id);
+                paint.recompute_plan(spec, n.sim(), Some(artificer_id), from);
             });
         }
         WorldSource::Synthetic { .. } => {
-            paint.recompute_plan(spec, None, None);
+            paint.recompute_plan(spec, None, None, None);
         }
     }
 }
@@ -553,7 +555,7 @@ fn paint_input(
     paint.paint_mode = true;
     paint.spec = Some(spec);
     paint.slot = slot;
-    paint.origin = w.pos;
+    paint.origin = actors.launch(w);
     paint.map_size = actors.size;
     let artificer_id = w.id;
 

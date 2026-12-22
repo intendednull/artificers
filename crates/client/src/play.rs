@@ -26,6 +26,7 @@
 
 pub(crate) mod live;
 pub(crate) mod practice;
+mod predict;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -484,6 +485,8 @@ pub struct HumanFrame {
     pub charge: Option<u8>,
     /// Freehand painted stroke ready to submit as `Act::CastStroke` (TF-2-ui).
     pub stroke: Option<(u8, sim::Stroke)>,
+    /// Instant Movement is off: draw the player's own Artificer only where the room put it.
+    pub own_confirmed: bool,
 }
 
 pub fn set_human(f: impl FnOnce(&mut HumanFrame)) {
@@ -874,6 +877,10 @@ pub struct Net {
     live_sync: live::LiveSync,
     /// Live Trial: the local player's action echo delay (`live.rs`).
     input_echo: live::InputEcho,
+    /// Live Trial: the local player's controls the log has not shown yet (`predict.rs`).
+    own_input: predict::OwnInput,
+    /// Live Trial: where the local player's Artificer is drawn (`predict.rs`).
+    own_body: predict::OwnBody,
     init: Rc<RefCell<Option<MatchInit>>>,
     recorded_start: Rc<RefCell<Option<crate::replay::RecordedStart>>>,
     tables: Arc<Tables>,
@@ -1220,9 +1227,29 @@ fn splitmix(x: u64) -> u64 {
     z ^ (z >> 31)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The emulated network's clock and what it started at: pings and timeouts run on it too.
+    static EMULATED_CLOCK: RefCell<Option<(u64, Rc<std::cell::Cell<u64>>)>> =
+        const { RefCell::new(None) };
+}
+
+/// Whether an emulated network drives the clock: no time passes on it within a frame, so that a
+/// busy machine cannot change a measurement.
+fn emulated_clock() -> bool {
+    #[cfg(test)]
+    return EMULATED_CLOCK.with_borrow(Option::is_some);
+    #[cfg(not(test))]
+    false
+}
+
 /// Milliseconds on the wall clock (remote sessions: pings, liveness and reconnect backoff run
 /// in real time even when a walker drives the UI clock by hand).
 pub(crate) fn wall_ms() -> u64 {
+    #[cfg(test)]
+    if let Some(ms) = EMULATED_CLOCK.with_borrow(|c| c.as_ref().map(|(base, t)| base + t.get())) {
+        return ms;
+    }
     static START: OnceLock<Instant> = OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
@@ -1307,6 +1334,8 @@ impl Net {
             live_stepped_at: None,
             live_sync: live::LiveSync::default(),
             input_echo: live::InputEcho::default(),
+            own_input: predict::OwnInput::default(),
+            own_body: predict::OwnBody::default(),
             init,
             recorded_start,
             tables,
@@ -1758,6 +1787,7 @@ impl Net {
                 SessionEvent::Failed(f) => bevy::log::warn!("session failed: {f:?}"),
                 SessionEvent::Reconnected => {
                     self.reconnects += 1;
+                    self.own_input.restart();
                     if let Some(m) = self.m.as_mut() {
                         m.live_controls.fill(live::SentControls::default());
                     }
@@ -1799,6 +1829,7 @@ impl Net {
         if m.local != local {
             m.live_controls.fill(live::SentControls::default());
             m.local = local;
+            self.own_input.restart();
         }
         for (i, slot) in m.bots.iter_mut().enumerate() {
             let seat = SeatId(i as u8); // ≤ MAX_SEATS
@@ -2075,6 +2106,8 @@ impl Net {
             return;
         };
         let local = self.session.owned_seats();
+        self.own_input = predict::OwnInput::default();
+        self.own_body = predict::OwnBody::default();
         self.skins = l
             .seats
             .iter()
@@ -2622,7 +2655,10 @@ impl Net {
                     id: w.id,
                     team: w.team,
                     hp: if w.alive { w.hp } else { 0 },
-                    hover: w.hover,
+                    hover: self
+                        .own_walk()
+                        .filter(|(id, _)| *id == w.id)
+                        .map_or(w.hover, |(_, walk)| walk.hover),
                     stain: top_stain(&w.stains),
                     danger: !catching_up && agent::world::danger(sim, w).is_some(),
                     name: w
@@ -2961,6 +2997,7 @@ impl Net {
             "full_tide": sim.full_lava_tide(),
             "lives": sim.artificers().iter().map(|w| sim.live_life(w.id).map_or(0, |l| l.lives)).collect::<Vec<_>>(),
             "respawn": self.bridge_respawn(),
+            "predict": self.bridge_predict(),
         })
     }
 }
@@ -8350,6 +8387,8 @@ mod tests {
         bundles_sent: Vec<(u64, Vec<proto::Frames>)>,
         /// `LiveInput` messages the client sent on this link.
         inputs_sent: u64,
+        /// The connection is gone, and whether each end has heard.
+        cut: Option<[bool; 2]>,
     }
 
     /// One message in flight on a [`Recovery::Tcp`] link.
@@ -8451,6 +8490,8 @@ mod tests {
         recovery: Recovery,
         /// Gilbert-Elliott bursts: mean burst length in frames (`None`: independent losses).
         burst: Option<u32>,
+        /// Nothing arrives at either end before this time.
+        stalled_until: std::cell::Cell<u64>,
     }
 
     struct NetemEnd {
@@ -8490,6 +8531,9 @@ mod tests {
             let l = &self.link;
             let now = l.clock.get();
             let mut p = self.pipe.borrow_mut();
+            if p.cut.is_some() {
+                return Err(net::SendError);
+            }
             let dir = self.end; // client end sends on 0, room end on 1
             // Redundancy only covers the input stream (up) and logged bundles (down).
             let carried = if dir == 0 {
@@ -8590,7 +8634,14 @@ mod tests {
 
         fn poll(&mut self) -> Option<net::TransportEvent> {
             let now = self.link.clock.get();
+            if now < self.link.stalled_until.get() {
+                return None;
+            }
             let mut p = self.pipe.borrow_mut();
+            if let Some(heard) = p.cut.as_mut() {
+                let first = !std::mem::replace(&mut heard[self.end], true);
+                return first.then_some(net::TransportEvent::Closed(net::CloseReason::Remote));
+            }
             let dir = 1 - self.end;
             if self.link.recovery == Recovery::Tcp {
                 p.tcp_recover(&self.link);
@@ -8620,7 +8671,11 @@ mod tests {
             None
         }
 
-        fn close(&mut self) {}
+        fn close(&mut self) {
+            // The other end hears of it, as of a closed socket.
+            let mut p = self.pipe.borrow_mut();
+            p.cut.get_or_insert([false; 2])[self.end] = true;
+        }
     }
 
     /// Per-peer results of one session.
@@ -8664,6 +8719,8 @@ mod tests {
         room: RoomHost<NetemEnd>,
         peers: Vec<Net>,
         pipes: Vec<Rc<RefCell<NetemPipe>>>,
+        /// Per peer: the connections it gets when it next dials.
+        dials: Vec<Rc<RefCell<VecDeque<AnyTransport>>>>,
         /// Wall clock at `t == 0`, ms.
         base: u64,
         /// The virtual clock, ms.
@@ -8673,6 +8730,24 @@ mod tests {
     #[allow(clippy::too_many_arguments)]
     fn netem_room(
         seats: usize,
+        rtt_ms: u64,
+        loss_ppm: u64,
+        jitter_ms: u64,
+        recovery: Recovery,
+        burst: Option<u32>,
+        seed: u64,
+        hp: Option<u16>,
+    ) -> NetemRoom {
+        netem_room_with_bots(
+            seats, 0, rtt_ms, loss_ppm, jitter_ms, recovery, burst, seed, hp,
+        )
+    }
+
+    /// [`netem_room`] with `bots` Tactical bots, driven by the first peer.
+    #[allow(clippy::too_many_arguments)]
+    fn netem_room_with_bots(
+        seats: usize,
+        bots: usize,
         rtt_ms: u64,
         loss_ppm: u64,
         jitter_ms: u64,
@@ -8691,26 +8766,26 @@ mod tests {
             rtt_ms,
             recovery,
             burst,
+            stalled_until: std::cell::Cell::new(0),
+        });
+        let base = 1_000_000;
+        EMULATED_CLOCK.set(Some((base, Rc::clone(&clock))));
+        // The same seed plays the same match.
+        let mut drawn = seed;
+        let entropy = Box::new(move || {
+            drawn += 1;
+            let mut out = [0; 16];
+            out[..8].copy_from_slice(&splitmix(drawn).to_le_bytes());
+            out[8..].copy_from_slice(&splitmix(!drawn).to_le_bytes());
+            out
         });
         let mut room: RoomHost<NetemEnd> = RoomHost::new(
             RoomConfig::new(RoomCode("NETEM1".into()), RoomKind::Relay),
-            entropy(),
+            entropy,
         );
         let mut peers = Vec::new();
         let mut pipes = Vec::new();
-        for i in 0..seats {
-            let (client, server, pipe) = NetemEnd::pair(Rc::clone(&link), seed + i as u64);
-            assert!(room.accept(server).is_some());
-            peers.push(Net::new(
-                Link::Remote,
-                "NETEM1",
-                &format!("P{i}"),
-                TransportKind::Relay,
-                once_transport(AnyTransport(Box::new(client))),
-            ));
-            pipes.push(pipe);
-        }
-        let base = wall_ms();
+        let mut dials = Vec::new();
         let mut t = 0u64;
         let settle = |room: &mut RoomHost<NetemEnd>, peers: &mut Vec<Net>, ms: u64, t: &mut u64| {
             for _ in 0..ms {
@@ -8722,6 +8797,31 @@ mod tests {
                 }
             }
         };
+        for i in 0..seats {
+            let (client, server, pipe) = NetemEnd::pair(Rc::clone(&link), seed + i as u64);
+            assert!(room.accept(server).is_some());
+            let dial = Rc::new(RefCell::new(VecDeque::from([AnyTransport(Box::new(
+                client,
+            ))])));
+            dials.push(Rc::clone(&dial));
+            peers.push(Net::new(
+                Link::Remote,
+                "NETEM1",
+                &format!("P{i}"),
+                TransportKind::Relay,
+                Box::new(move || {
+                    let next = dial.borrow_mut().pop_front();
+                    next.unwrap_or_else(|| {
+                        let (mut refused, _) = Loopback::pair();
+                        net::Transport::close(&mut refused);
+                        AnyTransport(Box::new(refused))
+                    })
+                }),
+            ));
+            pipes.push(pipe);
+            // One at a time, or jitter decides who joins first and runs the lobby.
+            settle(&mut room, &mut peers, 2 * rtt_ms + 50, &mut t);
+        }
         settle(&mut room, &mut peers, 1_000, &mut t);
         // Crystal Conduit seats six (the headless 6-seat Live Trials ran there).
         let index = content::builtin::levels()
@@ -8737,13 +8837,19 @@ mod tests {
             cfg.hp = hp;
         }
         peers[0].session.lobby_op(LobbyOp::SetConfig(cfg)).unwrap();
+        for _ in 0..bots {
+            peers[0]
+                .session
+                .lobby_op(LobbyOp::AddBot(BotKind::Tactical))
+                .unwrap();
+        }
         settle(&mut room, &mut peers, 1_000, &mut t);
         for p in peers.iter_mut() {
             p.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
         }
         settle(&mut room, &mut peers, 2_000, &mut t);
         let seated = peers[0].session.lobby().map_or(0, |l| l.seats.len());
-        assert_eq!(seated, seats, "every peer has a seat");
+        assert_eq!(seated, seats + bots, "every peer and bot has a seat");
         peers[0].session.lobby_op(LobbyOp::Start).unwrap();
         settle(&mut room, &mut peers, 2_000, &mut t);
         for (i, p) in peers.iter_mut().enumerate() {
@@ -8759,6 +8865,7 @@ mod tests {
             room,
             peers,
             pipes,
+            dials,
             base,
             t,
         }
@@ -8780,6 +8887,7 @@ mod tests {
             pipes,
             base,
             mut t,
+            ..
         } = netem_room(
             seats,
             rtt_ms,
@@ -8993,6 +9101,7 @@ mod tests {
             pipes,
             base,
             mut t,
+            ..
         } = netem_room(
             2,
             c.rtt_ms,
@@ -9253,6 +9362,7 @@ mod tests {
                 rtt_ms: rtt,
                 recovery: Recovery::Tcp,
                 burst: None,
+                stalled_until: std::cell::Cell::new(0),
             });
             let (mut up, mut down, pipe) = NetemEnd::pair(Rc::clone(&link), 1);
             let input = proto::encode(&proto::ClientMsg::LiveInput {
@@ -9310,5 +9420,1721 @@ mod tests {
                 "RTT {rtt_ms} ms, {frame_ms} ms frames: a lost release ran on {worst} ms"
             );
         }
+    }
+    /// Every button change and action the client sends shows up in its own log once and in
+    /// order, and `OwnInput` sees it land, on the whole client: through jitter, lost messages
+    /// and a 300 ms stall that outlasts the room's hold.
+    #[test]
+    fn live_trial_own_changes_all_land_in_order() {
+        use sim::buttons::{HOVER, LEFT, RIGHT};
+        for (rtt_ms, stall) in [(40, false), (100, false), (100, true)] {
+            let NetemRoom {
+                link,
+                mut room,
+                mut peers,
+                pipes,
+                base,
+                mut t,
+                ..
+            } = netem_room(2, rtt_ms, 0, 10, Recovery::Tcp, None, 11, Some(5_000));
+            let seat = usize::from(peers[1].local_human_seat().unwrap().0);
+            pipes[1].borrow_mut().bundles_sent.clear();
+            let mut humans = [HumanFrame::default(), HumanFrame::default()];
+            // One peer predicts and the other does not.
+            humans[0].own_confirmed = true;
+            let mut pressed = vec![0u8];
+            let mut casts = Vec::new();
+            let mut rng = 0x2545_F491_4F6C_DD1Du64;
+            let mut ahead = 0u32;
+            let (from, play) = (t, 10_000);
+            let (mut next_change, mut next_frame) = (t + 200, t + 1);
+            // The last second sends no changes, so that everything can land.
+            while t < from + play + 1_000 {
+                t += 1;
+                link.clock.set(t);
+                room.pump(base + t);
+                if stall && (t - from).is_multiple_of(3_000) {
+                    link.stalled_until.set(t + 300);
+                }
+                if t >= next_change && t < from + play {
+                    rng ^= rng << 13;
+                    rng ^= rng >> 7;
+                    rng ^= rng << 17;
+                    let was = humans[1].buttons;
+                    let choices = [0, LEFT, RIGHT, LEFT | HOVER, RIGHT | HOVER];
+                    let i = (rng >> 8) as usize % choices.len();
+                    let to = if choices[i] == was {
+                        choices[(i + 1) % choices.len()]
+                    } else {
+                        choices[i]
+                    };
+                    humans[1].buttons = to;
+                    pressed.push(to);
+                    if pressed.len().is_multiple_of(5) {
+                        // Slot 99 is refused by the sim but logged by the room.
+                        let power = casts.len() as u8 + 1; // well under 100 in ten seconds
+                        casts.push(power);
+                        peers[1].m.as_mut().unwrap().pending = Some(Act::Cast { slot: 99, power });
+                    }
+                    if pressed.len().is_multiple_of(7) {
+                        pipes[1].borrow_mut().drop_next_input = true;
+                    }
+                    next_change = t + 60 + (rng >> 32) % 300;
+                }
+                if t >= next_frame {
+                    for (peer, human) in peers.iter_mut().zip(&mut humans) {
+                        peer.step(17, human);
+                        peer.records.clear();
+                    }
+                    next_frame = t + 17;
+                    let sims = peers[0].sim().unwrap().artificers();
+                    let mut views = sims.clone();
+                    peers[0].draw_own(&mut views);
+                    assert_eq!(views, sims, "with the setting off, nothing moves");
+                    let sims = peers[1].sim().unwrap().artificers();
+                    let mut views = sims.clone();
+                    peers[1].draw_own(&mut views);
+                    ahead += u32::from(views != sims);
+                    for (view, sim) in views.iter().zip(&sims) {
+                        assert!(view == sim || usize::from(sim.seat.unwrap().0) == seat);
+                    }
+                }
+            }
+            assert!(ahead > 100, "the body is drawn ahead of the sim: {ahead}");
+            let trails: Vec<_> = peers
+                .iter()
+                .map(|p| p.session.lockstep().unwrap().live_hash_trail().to_vec())
+                .collect();
+            let both = trails[0].len().min(trails[1].len());
+            assert!(both >= 4, "live hashes: {both}");
+            assert_eq!(
+                trails[0][..both],
+                trails[1][..both],
+                "drawing ahead never changes the state"
+            );
+            let pipe = pipes[1].borrow();
+            let logged: Vec<TickInput> = pipe
+                .bundles_sent
+                .iter()
+                .flat_map(|(_, inputs)| inputs[seat].decode().collect::<Vec<_>>())
+                .collect();
+            let acts: Vec<u8> = logged
+                .iter()
+                .filter_map(|x| match x.act {
+                    Some(Act::Cast { slot: 99, power }) => Some(power),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(acts, casts, "RTT {rtt_ms} ms, stall {stall}");
+            let own = &peers[1].own_input;
+            assert!(own.settled(), "RTT {rtt_ms} ms, stall {stall}: {own:?}");
+            assert_eq!(own.counts.lost, 0, "RTT {rtt_ms} ms, stall {stall}");
+            assert_eq!(own.counts.sent, own.counts.landed);
+            assert!(own.counts.sent as usize >= pressed.len() - 1);
+            if !stall {
+                // Without a lapsed hold the log is exactly what was pressed.
+                let mut changes = vec![0u8];
+                changes.extend(logged.iter().map(|x| x.buttons));
+                changes.dedup();
+                assert_eq!(changes, pressed, "RTT {rtt_ms} ms");
+            }
+        }
+    }
+
+    /// Every tick of `seat`'s controls that the room has logged, from the match's first bundle,
+    /// as sent on `pipe`. (A client's own log keeps only the newest part.)
+    fn logged_inputs(pipe: &Rc<RefCell<NetemPipe>>, seat: SeatId) -> Vec<(u32, TickInput)> {
+        let pipe = pipe.borrow();
+        pipe.bundles_sent
+            .iter()
+            .flat_map(|(_, inputs)| inputs[usize::from(seat.0)].decode().collect::<Vec<_>>())
+            .zip(0..)
+            .map(|(input, tick)| (tick, input))
+            .collect()
+    }
+
+    /// The button changes in `inputs`, in order, after neutral.
+    fn button_changes(inputs: &[(u32, TickInput)]) -> Vec<u8> {
+        let mut changes = vec![0u8];
+        changes.extend(inputs.iter().map(|(_, x)| x.buttons));
+        changes.dedup();
+        changes
+    }
+
+    fn same_live_hashes(peers: &[Net], at_least: usize) {
+        let [a, b] = [0, 1].map(|i| peers[i].session.lockstep().unwrap().live_hash_trail());
+        let both = a.len().min(b.len());
+        assert!(both >= at_least, "live hashes: {both}");
+        assert_eq!(a[..both], b[..both], "peers agree on every live hash");
+    }
+
+    /// The connection drops with a change on its way and the client dials again: prediction
+    /// stops, starts afresh from the log, and every later change lands once and in order.
+    #[test]
+    fn live_trial_own_changes_land_again_after_a_reconnect() {
+        use sim::buttons::{LEFT, RIGHT};
+        let NetemRoom {
+            link,
+            mut room,
+            mut peers,
+            pipes,
+            dials,
+            base,
+            mut t,
+        } = netem_room(2, 100, 0, 5, Recovery::Tcp, None, 23, Some(5_000));
+        let seat = peers[1].local_human_seat().unwrap();
+        let mut humans = [HumanFrame::default(), HumanFrame::default()];
+        let from = t;
+        let (mut next_change, mut next_frame) = (t + 200, t + 1);
+        let mut cut_at = None;
+        // Changes made once the client is back, and frames drawn ahead before and after.
+        let mut pressed = Vec::new();
+        let mut ahead = [0u32; 2];
+        let mut away = 0u32;
+        while t < from + 9_000 {
+            t += 1;
+            link.clock.set(t);
+            room.pump(base + t);
+            let back = peers[1].reconnects > 0;
+            if t >= next_change && t < from + 8_000 {
+                humans[1].buttons = match humans[1].buttons {
+                    0 => RIGHT,
+                    RIGHT => LEFT,
+                    _ => 0,
+                };
+                if back {
+                    pressed.push(humans[1].buttons);
+                }
+                next_change = t + 130;
+            }
+            if t < next_frame {
+                continue;
+            }
+            for (peer, human) in peers.iter_mut().zip(&mut humans) {
+                peer.step(17, human);
+                peer.records.clear();
+            }
+            next_frame = t + 17;
+            let playing = *peers[1].session.state() == net::SessionState::Playing;
+            if playing {
+                ahead[usize::from(back)] += u32::from(peers[1].own_body.tally.ahead > 0);
+            } else {
+                away += 1;
+                assert_eq!(
+                    peers[1].own_body.tally.ahead, 0,
+                    "nothing predicted offline"
+                );
+            }
+            let c = peers[1].own_input.counts;
+            if cut_at.is_none() && t > from + 3_000 && c.sent > c.landed + c.lost {
+                // With a change in flight. The next connection is ready when the client dials.
+                cut_at = Some(t);
+                pipes[1].borrow_mut().cut = Some([false; 2]);
+                let (client, server, _) = NetemEnd::pair(Rc::clone(&link), 99);
+                assert!(room.accept(server).is_some());
+                dials[1]
+                    .borrow_mut()
+                    .push_back(AnyTransport(Box::new(client)));
+            }
+        }
+        assert!(cut_at.is_some(), "a change was in flight");
+        assert_eq!(peers[1].reconnects, 1);
+        assert!(away > 0, "the client noticed");
+        assert!(ahead[0] > 60 && ahead[1] > 60, "drawn ahead: {ahead:?}");
+        let own = &peers[1].own_input;
+        assert!(own.settled(), "{own:?}");
+        let c = own.counts;
+        assert!(c.lost >= 1, "the change in flight died with the connection");
+        assert_eq!(c.sent, c.landed + c.lost);
+        assert!(pressed.len() > 10);
+        let logged = button_changes(&logged_inputs(&pipes[0], seat));
+        assert!(
+            logged.ends_with(&pressed),
+            "every change after the reconnect, once and in order: {logged:?} vs {pressed:?}"
+        );
+        same_live_hashes(&peers, 3);
+    }
+
+    /// Knocks the guest out, drops its connection while it is down and rejoins, then sends one
+    /// respawn pick `delay_ms` after the first frame that is back with its window open.
+    /// `cut_open` drops the connection once the window is open instead of at the knockout.
+    /// Returns the ticks from the pick to its placement on the host's sim.
+    fn pick_after_rejoin(rtt_ms: u64, cut_open: bool, delay_ms: u64, seed: u64) -> u32 {
+        let case = format!("rtt {rtt_ms}, cut in the window {cut_open}, {delay_ms} ms");
+        // One HP: the guest's own cast at its feet knocks it out. No bots: nobody else moves.
+        let NetemRoom {
+            link,
+            mut room,
+            mut peers,
+            pipes,
+            dials,
+            base,
+            mut t,
+        } = netem_room(2, rtt_ms, 0, 5, Recovery::Tcp, None, seed, Some(1));
+        let seat = peers[1].local_human_seat().unwrap();
+        let me = {
+            let all = peers[1].sim().unwrap().artificers();
+            all.iter().find(|w| w.seat == Some(seat)).unwrap().id
+        };
+        let down = |n: &Net| n.sim().unwrap().live_life(me).unwrap().down;
+        let mut humans = [HumanFrame::default(), HumanFrame::default()];
+        humans[1].aim = 49_152;
+        let (mut next_frame, mut frame, end) = (t + 1, 0u32, t + 40_000);
+        let (mut cut, mut send_at) = (false, None);
+        // The host's tick when the pick left, and the picked feet.
+        let mut picked: Option<(u32, (u16, u16))> = None;
+        loop {
+            assert!(t < end, "{case}: no placement, picked {picked:?}");
+            t += 1;
+            link.clock.set(t);
+            room.pump(base + t);
+            if t < next_frame {
+                continue;
+            }
+            next_frame = t + 17;
+            frame += 1;
+            if down(&peers[1]) == 0 && !cut && frame.is_multiple_of(6) {
+                peers[1].m.as_mut().unwrap().pending = Some(Act::Cast { slot: 6, power: 20 });
+            }
+            for (peer, human) in peers.iter_mut().zip(&mut humans) {
+                peer.step(17, human);
+                peer.records.clear();
+            }
+            if !cut && down(&peers[1]) > 0 && (!cut_open || peers[1].local_pick().is_some()) {
+                cut = true;
+                pipes[1].borrow_mut().cut = Some([false; 2]);
+                let (client, server, _) = NetemEnd::pair(Rc::clone(&link), seed + 99);
+                assert!(room.accept(server).is_some());
+                dials[1]
+                    .borrow_mut()
+                    .push_back(AnyTransport(Box::new(client)));
+            }
+            if send_at.is_none() && peers[1].reconnects == 1 && peers[1].local_pick().is_some() {
+                send_at = Some(t + delay_ms);
+            }
+            if picked.is_none() && send_at.is_some_and(|at| t >= at) {
+                let mut spots = Vec::new();
+                let sim = peers[1].sim().unwrap();
+                sim.respawn_spots(me, &mut spots);
+                let fallback = sim.respawn_fallback(me);
+                // The farthest from the enemy that the fallback would not also choose.
+                let spot = spots.iter().find(|s| (s.x, s.y) != fallback).unwrap();
+                let feet = (spot.x, spot.y);
+                peers[1].queue_respawn(feet.0, feet.1);
+                picked = Some((peers[0].sim().unwrap().tick_count(), feet));
+            }
+            let Some((from, feet)) = picked else {
+                continue;
+            };
+            let sim = peers[0].sim().unwrap();
+            if down(&peers[0]) > 0 {
+                assert_eq!(
+                    sim.respawn_snap(me, feet.0, feet.1),
+                    Some(feet),
+                    "{case}: the spot stays safe"
+                );
+                continue;
+            }
+            let placed = &peers[0].session.lockstep().unwrap().sim().last_placement;
+            let (tick, fallback) = placed[usize::from(me.0)].unwrap();
+            assert!(!fallback, "{case}: the first pick was lost");
+            let picks = logged_inputs(&pipes[0], seat)
+                .iter()
+                .filter(|(_, i)| matches!(i.act, Some(Act::Respawn { .. })))
+                .count();
+            assert_eq!(picks, 1, "{case}: one click, one logged pick");
+            return tick.saturating_sub(from);
+        }
+    }
+
+    /// The first respawn pick after a rejoin is never lost, however soon it leaves.
+    #[test]
+    fn live_trial_first_pick_after_a_rejoin_is_placed() {
+        for rtt_ms in [40, 190] {
+            for cut_open in [false, true] {
+                let took = [0, 17, 50, 100, 200, 400, 800, 1_600]
+                    .map(|delay_ms| pick_after_rejoin(rtt_ms, cut_open, delay_ms, 41 + delay_ms));
+                println!("rtt {rtt_ms} ms, cut in the window {cut_open}: ticks {took:?}");
+                // A round trip, the room's bundle and the jitter buffer.
+                assert!(took.iter().all(|&n| n < 45), "placed late: {took:?}");
+            }
+        }
+    }
+
+    /// Changes sent just before a knockout and while down still reach the log, once and in
+    /// order, and are neither dropped nor drawn while the Artificer is down.
+    #[test]
+    fn live_trial_own_changes_land_through_a_knockout() {
+        use sim::buttons::{LEFT, RIGHT};
+        // One HP: the player's own cast at its feet knocks it out.
+        let NetemRoom {
+            link,
+            mut room,
+            mut peers,
+            pipes,
+            base,
+            mut t,
+            ..
+        } = netem_room(2, 100, 0, 5, Recovery::Tcp, None, 31, Some(1));
+        let seat = peers[1].local_human_seat().unwrap();
+        let mut humans = [HumanFrame::default(), HumanFrame::default()];
+        humans[1].aim = 49_152;
+        let mut pressed = vec![0u8];
+        let (mut next_change, mut next_frame, mut frame) = (t + 100, t + 1, 0u32);
+        // (first tick seen down, changes then in flight), and the first tick seen standing again.
+        let mut knocked: Option<(u32, u32)> = None;
+        let mut risen = None;
+        let mut end = t + 60_000;
+        while t < end {
+            t += 1;
+            link.clock.set(t);
+            room.pump(base + t);
+            if t >= next_change && end - t > 1_000 {
+                humans[1].buttons = match humans[1].buttons {
+                    0 => RIGHT,
+                    RIGHT => LEFT,
+                    _ => 0,
+                };
+                pressed.push(humans[1].buttons);
+                next_change = t + 70;
+            }
+            if t < next_frame {
+                continue;
+            }
+            frame += 1;
+            if knocked.is_none() && frame.is_multiple_of(6) {
+                peers[1].m.as_mut().unwrap().pending = Some(Act::Cast { slot: 6, power: 20 });
+            }
+            for (peer, human) in peers.iter_mut().zip(&mut humans) {
+                peer.step(17, human);
+                peer.records.clear();
+            }
+            next_frame = t + 17;
+            assert!(!peers[1].finished(), "the match goes on");
+            let sim = peers[1].sim().unwrap();
+            let me = sim
+                .artificers()
+                .into_iter()
+                .find(|w| w.seat == Some(seat))
+                .unwrap();
+            let down = !me.alive || sim.live_life(me.id).is_some_and(|l| l.down > 0);
+            let tick = sim.tick_count();
+            if down {
+                assert_eq!(
+                    peers[1].own_walk(),
+                    None,
+                    "a body that is down is the sim's"
+                );
+                if knocked.is_none() {
+                    let c = peers[1].own_input.counts;
+                    knocked = Some((tick, c.sent - c.landed - c.lost));
+                    // The knockout beat and the whole pick window take ten seconds.
+                    end = t + 12_000;
+                }
+            } else {
+                if knocked.is_some() && risen.is_none() {
+                    risen = Some(tick);
+                }
+                let at = peers[1].own_walk().map_or(me.pos, |(_, w)| w.pos);
+                let off = (at.x - me.pos.x).abs().max((at.y - me.pos.y).abs());
+                assert!(
+                    off <= predict::LEAD_PX,
+                    "{off} px from the room's at tick {tick}"
+                );
+            }
+        }
+        let (fell, in_flight) = knocked.expect("the player's own cast knocked it out");
+        let rose = risen.expect("it stood up again");
+        assert!(in_flight >= 1, "a change was on its way at the knockout");
+        let own = &peers[1].own_input;
+        assert!(own.settled(), "{own:?}");
+        assert_eq!(own.counts.lost, 0);
+        assert_eq!(own.counts.sent, own.counts.landed);
+        let logged = logged_inputs(&pipes[0], seat);
+        assert_eq!(button_changes(&logged), pressed);
+        let while_down: Vec<_> = logged
+            .iter()
+            .filter(|(tick, _)| (fell..rose).contains(tick))
+            .copied()
+            .collect();
+        assert!(
+            button_changes(&while_down).len() > in_flight as usize + 2,
+            "changes sent before and during the knockout landed during it"
+        );
+        same_live_hashes(&peers, 3);
+    }
+
+    /// What prediction does for, and to, one player who keeps changing direction among three
+    /// Tactical bots.
+    #[derive(Default)]
+    struct OwnResult {
+        /// Press after standing still → the drawn body moves, and the sim's body moves, ms.
+        drawn_ms: Vec<u64>,
+        sim_ms: Vec<u64>,
+        /// The same press → the drawn body moves, in rendered frames (not saved).
+        drawn_frames: Vec<u64>,
+        tally: predict::Tally,
+        /// Hits by another seat whose shot could be measured, and those of a Ball that had been
+        /// in the air at least as long as the drawn body was ahead.
+        hits: u32,
+        flown: u32,
+        /// Hits without a path to measure.
+        unmeasured: u32,
+        /// Every hit on the local player: (tick, amount, seat). The same with prediction off.
+        damage: Vec<(u32, u16, Option<u8>)>,
+        /// Pixels from the sim's body to the drawn one, on frames where the sim's walks.
+        lead: Vec<u64>,
+        /// Frames after the first second that drew the sim's body for want of a prediction.
+        unpredicted: u32,
+        /// Frames after the first second with a prediction no ticks ahead of the sim.
+        empty: u32,
+        /// When those frames were: ms into the match, and whether the prediction was lost.
+        gaps: Vec<(u64, bool)>,
+        views: [OwnView; VIEWS.len()],
+        /// Presses the drawn body answered after its first frame, by cause: (all, among the
+        /// first three of a match).
+        slow: std::collections::BTreeMap<String, (u32, u32)>,
+        secs: u64,
+    }
+
+    /// What one way of drawing the match shows.
+    #[derive(Clone, Default)]
+    struct OwnView {
+        /// Pixels by which the drawn body was clear of a shot that hit, for the hits where it was.
+        clear: Vec<u64>,
+        /// Random straight shots, one per frame: (shots, those over 2 px clear) through the sim's
+        /// body and measured to the drawn one, over every frame and where the sim's body walks.
+        missed: [(u32, u32); 2],
+        /// The reverse: through the drawn body and measured to the sim's.
+        ghosts: [(u32, u32); 2],
+        /// Rival Balls that crossed the drawn body in flight, and those that then did no harm.
+        crossed: (u32, u32),
+        /// Press after standing still → the drawn body moves, ms.
+        moved: Vec<u64>,
+        /// The longest it then stood still while the sim's body caught up, ms.
+        pause: Vec<u64>,
+        /// Release while walking → the drawn body stands still, ms, and how far it went, px.
+        stopped: Vec<u64>,
+        glide: Vec<u64>,
+        /// Press the other way while walking → the drawn body moves that way, ms.
+        turned: Vec<u64>,
+    }
+
+    /// Ways of drawing the local player. The first is the one the game draws; the others are
+    /// worked out in the same match, with the lead on each axis limited to so many pixels (0 is
+    /// prediction off). The last is the whole lead with Balls drawn as far ahead as the body. It
+    /// takes their flight as known exactly, and random shots as in the air for at least the lead.
+    const VIEWS: [(&str, i32); 5] = [
+        ("as built", predict::LEAD_PX),
+        ("whole lead", i32::MAX),
+        ("lead up to 4 px", 4),
+        ("off", 0),
+        ("whole lead, Balls ahead too", i32::MAX),
+    ];
+    const AHEAD: usize = VIEWS.len() - 1;
+
+    /// Pixels between the 8 × 14 body centred on `c` and the nearest point of `from`..`to`.
+    fn body_gap(c: sim::Px, from: sim::Px, to: sim::Px) -> u64 {
+        let n = (to.x - from.x).abs().max((to.y - from.y).abs()).max(1);
+        (0..=n)
+            .map(|i| {
+                let x = from.x + (to.x - from.x) * i / n;
+                let y = from.y + (to.y - from.y) * i / n;
+                let dx = (c.x - 4 - x).max(x - (c.x + 3)).max(0);
+                let dy = (c.y - 7 - y).max(y - (c.y + 6)).max(0);
+                dx.max(dy) as u64
+            })
+            .min()
+            .unwrap_or(0)
+    }
+
+    fn own_run(
+        rtt_ms: u64,
+        loss_ppm: u64,
+        secs: u64,
+        seed: u64,
+        bots: usize,
+        predict: bool,
+        uneven: bool,
+    ) -> OwnResult {
+        use sim::buttons::{HOVER, LEFT, RIGHT};
+        let NetemRoom {
+            link,
+            mut room,
+            mut peers,
+            base,
+            mut t,
+            ..
+        } = netem_room_with_bots(
+            2,
+            bots,
+            rtt_ms,
+            loss_ppm,
+            5,
+            Recovery::Tcp,
+            None,
+            seed,
+            Some(5_000),
+        );
+        let seat = peers[1].local_human_seat().unwrap();
+        let mut humans = [HumanFrame::default(), HumanFrame::default()];
+        humans[1].own_confirmed = !predict;
+        let mut r = OwnResult {
+            secs,
+            ..OwnResult::default()
+        };
+        // Where the body was drawn, by the tick it was drawn for.
+        let mut poses: VecDeque<(u32, sim::Px)> = VecDeque::new();
+        // Balls in the air: id → (seat, first tick seen, position, velocity).
+        let mut flying = std::collections::BTreeMap::new();
+        // Balls that crossed the drawn body: (view, id) → (seat, tick).
+        let mut crossed = std::collections::BTreeMap::new();
+        // Since the last press from rest or release: (at, pressed, sim moved at, and for each
+        // view its x, first and last move and longest pause, and its x then).
+        type Moves = [(i32, Option<u64>, u64, u64, i32); VIEWS.len()];
+        let mut moves: Option<(u64, bool, Option<u64>, Moves)> = None;
+        // Since the last turn: (at, 1 or -1, each view's x until it has moved that way).
+        type Turn = (u64, i32, [Option<i32>; VIEWS.len()]);
+        let mut turning: Option<Turn> = None;
+        let mut rng = seed.wrapping_mul(0x2545_F491_4F6C_DD1D) | 1;
+        let end = t + secs * 1_000;
+        let (mut next_change, mut last_frame) = (t + 500, t);
+        // `uneven`: a 150 ms frame every second, and every tenth of them 400 ms.
+        let (mut frame_ms, mut next_long, mut longs) = (17, t + 1_000, 0u32);
+        let mut press_frames = 0u32; // since the last press
+        // (pressed at, drawn x, sim x) until each has moved.
+        let mut press: Option<(u64, Option<i32>, Option<i32>)> = None;
+        // Casts of the last two seconds: (tick, caster, from, aim).
+        let mut casts = VecDeque::new();
+        // Presses so far, where the prediction was before the last one, and why the body stood
+        // still on its first frame.
+        let (mut presses, mut predicted, mut still) = (0u32, None, None::<&str>);
+        while t < end {
+            t += 1;
+            link.clock.set(t);
+            room.pump(base + t);
+            let me = |p: &Net| {
+                p.sim()?
+                    .artificers()
+                    .into_iter()
+                    .find(|w| w.seat == Some(seat) && w.alive && w.hp > 0)
+            };
+            // Where it would be without the limit: each view limits it for itself.
+            let whole = |p: &Net| p.own_body.whole.filter(|_| p.own_walk().is_some());
+            if t >= next_change {
+                rng ^= rng << 13;
+                rng ^= rng >> 7;
+                rng ^= rng << 17;
+                let resting = humans[1].buttons == 0;
+                humans[1].buttons = if resting {
+                    let way = if (rng >> 20) & 1 == 0 { LEFT } else { RIGHT };
+                    way | if (rng >> 21) & 3 == 0 { HOVER } else { 0 }
+                } else if (rng >> 22) & 1 == 0 {
+                    0
+                } else {
+                    (humans[1].buttons & !HOVER) ^ (LEFT | RIGHT)
+                };
+                if let Some((at, pressed, sim_moved, views)) = moves.take()
+                    && let Some(sim_moved) = sim_moved
+                {
+                    for (v, (x, first, last, pause, x0)) in r.views.iter_mut().zip(views) {
+                        match first {
+                            Some(first) if pressed => {
+                                v.moved.push(first - at);
+                                v.pause.push(pause);
+                            }
+                            // Never moved again: it stood still at once.
+                            _ if !pressed && sim_moved < t => {
+                                v.stopped.push(last - at);
+                                v.glide.push((x - x0).unsigned_abs().into());
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                let hover = humans[1].buttons & HOVER != 0;
+                moves = me(&peers[1])
+                    .filter(|w| {
+                        let from_rest = resting && w.vx == 0;
+                        let release = !resting && humans[1].buttons == 0 && w.vx != 0;
+                        w.grounded && !hover && (from_rest || release)
+                    })
+                    .map(|w| {
+                        let at = whole(&peers[1]).unwrap_or(w.pos);
+                        let views = VIEWS.map(|(_, most)| {
+                            let x = w.pos.x + (at.x - w.pos.x).clamp(-most, most);
+                            (x, None, t, 0, x)
+                        });
+                        (t, resting, None, views)
+                    });
+                turning = me(&peers[1])
+                    .filter(|w| !resting && humans[1].buttons != 0 && w.grounded && w.vx != 0)
+                    .map(|w| {
+                        let at = whole(&peers[1]).unwrap_or(w.pos);
+                        let way = if humans[1].buttons & RIGHT != 0 {
+                            1
+                        } else {
+                            -1
+                        };
+                        let views = VIEWS
+                            .map(|(_, most)| Some(w.pos.x + (at.x - w.pos.x).clamp(-most, most)));
+                        (t, way, views)
+                    });
+                press = me(&peers[1])
+                    .filter(|w| resting && w.grounded && w.vx == 0)
+                    .map(|w| {
+                        let at = whole(&peers[1]).unwrap_or(w.pos);
+                        (t, Some(at.x), Some(w.pos.x))
+                    });
+                presses += u32::from(press.is_some());
+                press_frames = 0;
+                predicted = peers[1].own_body.predicted().map(|(_, p)| p.x);
+                still = None;
+                next_change = t + 350 + (rng >> 32) % 600;
+            }
+            if t < last_frame + frame_ms {
+                continue;
+            }
+            // The page hands over at most 100 ms a frame.
+            let dt = (t - last_frame).min(100) as u32;
+            frame_ms = 17;
+            if uneven && t >= next_long {
+                longs += 1;
+                frame_ms = if longs % 10 == 0 { 400 } else { 150 };
+                next_long = t + 1_000;
+            }
+            last_frame = t;
+            press_frames += 1;
+            let tick_before = peers[1].sim().map_or(0, Sim::tick_count);
+            for (peer, human) in peers.iter_mut().zip(&mut humans) {
+                peer.step(dt, human);
+            }
+            peers[0].records.clear();
+            let records = std::mem::take(&mut peers[1].records);
+            let mine = peers[1].sim().and_then(|s| {
+                let all = s.artificers();
+                Some((
+                    all.iter().find(|w| w.seat == Some(seat))?.id,
+                    s.tick_count(),
+                ))
+            });
+            for (n, (_, events)) in records.iter().rev().enumerate() {
+                for e in events {
+                    if let (
+                        Some((id, tick)),
+                        &SimEvent::Damage {
+                            artificer,
+                            amount,
+                            by,
+                            ..
+                        },
+                    ) = (mine, e)
+                        && artificer == id
+                    {
+                        r.damage.push((tick - n as u32, amount, by.map(|s| s.0)));
+                    }
+                }
+            }
+            let Some(w) = me(&peers[1]) else {
+                press = None;
+                continue;
+            };
+            let shown = whole(&peers[1]).unwrap_or(w.pos);
+            // A shot that would hit now: through a random point of the sim's body, at a random
+            // angle. Does it touch the body on screen?
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            let turn = (rng >> 40) as f64 / f64::from(1u32 << 24) * std::f64::consts::TAU;
+            let (dx, dy) = ((turn.cos() * 80.0) as i32, (turn.sin() * 80.0) as i32);
+            let (x, y) = (
+                w.pos.x - 4 + (rng & 7) as i32,
+                w.pos.y - 7 + ((rng >> 8) % 14) as i32,
+            );
+            let (from, to) = (
+                sim::Px {
+                    x: x - dx,
+                    y: y - dy,
+                },
+                sim::Px {
+                    x: x + dx,
+                    y: y + dy,
+                },
+            );
+            if peers[1].own_body.tally.ahead == 0 && predict {
+                // An empty plan still predicts: the clock thinks the sim is already up to date.
+                let lost = peers[1].own_body.predicted().is_none();
+                r.unpredicted += u32::from(lost);
+                r.empty += u32::from(!lost);
+                r.gaps.push((t + secs * 1_000 - end, lost));
+            }
+            let walking = w.vx != 0;
+            let off = (shown.x - w.pos.x, shown.y - w.pos.y);
+            if walking {
+                r.lead.push(off.0.abs().max(off.1.abs()) as u64);
+            }
+            let sim = peers[1].sim().unwrap();
+            let (now, ran) = (sim.tick_count(), sim.tick_count() - tick_before);
+            let ahead = peers[1].own_body.tally.ahead;
+            poses.push_back((now + ahead, shown));
+            while poses.len() > 1 && poses[1].0 <= now {
+                poses.pop_front();
+            }
+            // What the screen showed of this tick when Balls were drawn there too.
+            let then = poses.front().filter(|p| p.0 <= now).map_or(shown, |p| p.1);
+            let views = std::array::from_fn::<_, { VIEWS.len() }, _>(|i| {
+                if i == AHEAD {
+                    return then;
+                }
+                let most = VIEWS[i].1;
+                sim::Px {
+                    x: w.pos.x + off.0.clamp(-most, most),
+                    y: w.pos.y + off.1.clamp(-most, most),
+                }
+            });
+            let on_screen = peers[1].own_walk().map_or(w.pos, |(_, w)| w.pos);
+            assert_eq!(views[0], on_screen, "the first view is the picture");
+            for (v, body) in r.views.iter_mut().zip(views) {
+                let shift = |p: sim::Px| sim::Px {
+                    x: p.x + body.x - w.pos.x,
+                    y: p.y + body.y - w.pos.y,
+                };
+                let missed = body_gap(body, from, to) > 2;
+                let ghost = body_gap(w.pos, shift(from), shift(to)) > 2;
+                for (count, i) in [(true, 0), (walking, 1)] {
+                    v.missed[i].0 += u32::from(count);
+                    v.missed[i].1 += u32::from(count && missed);
+                    v.ghosts[i].0 += u32::from(count);
+                    v.ghosts[i].1 += u32::from(count && ghost);
+                }
+            }
+            if let Some((at, way, all)) = turning.as_mut() {
+                for (i, was) in all.iter_mut().enumerate() {
+                    let x = if i == AHEAD { shown.x } else { views[i].x };
+                    if let Some(from) = *was {
+                        if (x - from) * *way > 0 {
+                            r.views[i].turned.push(t - *at);
+                            *was = None;
+                        } else {
+                            *was = Some(x);
+                        }
+                    }
+                }
+            }
+            if let Some((_, pressed, sim_moved, all)) = moves.as_mut() {
+                if sim_moved.is_none() && if *pressed { w.vx != 0 } else { w.vx == 0 } {
+                    *sim_moved = Some(t);
+                }
+                for (i, m) in all.iter_mut().enumerate() {
+                    // Drawn now, not `then`: the last view draws the body as the first does.
+                    let x = if i == AHEAD { shown.x } else { views[i].x };
+                    // Once the sim's body walks too, nothing holds the drawn one back.
+                    let holding = sim_moved.is_none_or(|at| t <= at + 100);
+                    if x != m.0 {
+                        if m.1.is_some() && holding {
+                            m.3 = m.3.max(t - m.2);
+                        }
+                        m.0 = x;
+                        m.1 = m.1.or(Some(t));
+                        m.2 = t;
+                    }
+                }
+            }
+            let owners = sim.artificers();
+            let bodies = sim.bodies();
+            for b in &bodies {
+                let seat_of = owners.iter().find(|a| a.id == b.owner).and_then(|a| a.seat);
+                let (_, _, was, _) =
+                    *flying
+                        .entry(b.id)
+                        .or_insert((seat_of, now, b.pos, (b.vx, b.vy)));
+                if was != b.pos && seat_of.is_some_and(|s| s != seat) {
+                    for (i, body) in views.into_iter().enumerate() {
+                        if body_gap(body, was, b.pos) == 0 {
+                            crossed.entry((i, b.id)).or_insert((seat_of, now));
+                        }
+                    }
+                }
+            }
+            if let Some((at, d, s)) = press.as_mut() {
+                if d.is_some_and(|x| x != shown.x) {
+                    r.drawn_ms.push(t - *at);
+                    r.drawn_frames.push(u64::from(press_frames));
+                    if let Some(why) = still {
+                        let slow = r.slow.entry(why.to_owned()).or_default();
+                        slow.0 += 1;
+                        slow.1 += u32::from(presses <= 3);
+                    }
+                    *d = None;
+                }
+                if d.is_some() && still.is_none() {
+                    let now = peers[1].own_body.predicted().map(|(_, p)| p.x);
+                    still = Some(if now.is_none() {
+                        "no prediction"
+                    } else if peers[1].own_input.planned() != Some(humans[1].buttons) {
+                        "press not in the plan"
+                    } else if now == predicted && humans[1].buttons & HOVER != 0 {
+                        "planned with a hover, but the predicted body did not move yet"
+                    } else if now == predicted {
+                        "planned, but the predicted body did not move"
+                    } else {
+                        "moved, but a slide hid it"
+                    });
+                }
+                if s.is_some_and(|x| x != w.pos.x) {
+                    r.sim_ms.push(t - *at);
+                    *s = None;
+                }
+            }
+            for (_, events) in &records {
+                for e in events {
+                    if let SimEvent::Cast { artificer, aim, .. } = *e
+                        && let Some(from) = sim.artificers().iter().find(|a| a.id == artificer)
+                    {
+                        casts.push_back((now, artificer, from.pos, aim));
+                    }
+                }
+            }
+            casts.retain(|c| c.0 + 120 >= now);
+            for (_, events) in &records {
+                for e in events {
+                    let SimEvent::Damage {
+                        artificer,
+                        at,
+                        cause,
+                        by: Some(by),
+                        ..
+                    } = *e
+                    else {
+                        continue;
+                    };
+                    if artificer != w.id || by == seat {
+                        continue;
+                    }
+                    // A Ball seen in the air: where its last step passed the body, and its age.
+                    let ball = flying
+                        .values()
+                        .filter(|b| b.0 == Some(by) && cause == sim::DamageCause::Hit)
+                        .map(|&(_, first, from, (vx, vy))| {
+                            let ran = ran as i32; // a frame's ticks
+                            let to = sim::Px {
+                                x: from.x + vx * ran / sim::FX_ONE,
+                                y: from.y + vy * ran / sim::FX_ONE,
+                            };
+                            (body_gap(at, from, to), from, to, now - first)
+                        })
+                        .min_by_key(|b| b.0)
+                        .filter(|b| b.0 <= 6);
+                    let flown = ball.is_some_and(|b| b.3 >= ahead);
+                    // The shot's nearest path this frame and how far it reaches from it.
+                    let shot = match cause {
+                        sim::DamageCause::Hit if ball.is_some() => ball.map(|b| (b.0, b.1, b.2)),
+                        sim::DamageCause::Hit => sim
+                            .recent_ball_traces()
+                            .filter(|s| u32::from(s.age) < ran)
+                            .map(|s| (body_gap(at, s.from, s.to), s.from, s.to))
+                            .min_by_key(|s| s.0)
+                            .filter(|s| s.0 <= 12)
+                            // A Line, stream or Brush leaves no trace: its path is the straight
+                            // line of the newest cast by that player that passes the body.
+                            .or_else(|| {
+                                casts.iter().rev().find_map(|&(_, id, from, aim)| {
+                                    let owner = owners.iter().find(|a| a.id == id)?;
+                                    let turn = f64::from(aim) / 65_536.0 * std::f64::consts::TAU;
+                                    let to = sim::Px {
+                                        x: from.x + (turn.cos() * 400.0) as i32,
+                                        y: from.y - (turn.sin() * 400.0) as i32,
+                                    };
+                                    let gap = body_gap(at, from, to);
+                                    (owner.seat == Some(by) && gap <= 6).then_some((gap, from, to))
+                                })
+                            }),
+                        sim::DamageCause::Blast => events
+                            .iter()
+                            .filter_map(|e| match *e {
+                                SimEvent::Explosion { at: c, radius } => {
+                                    let gap = body_gap(at, c, c);
+                                    Some((gap.max(u64::from(radius)), c, c))
+                                }
+                                _ => None,
+                            })
+                            .filter(|s| body_gap(at, s.1, s.1) <= s.0)
+                            .min_by_key(|s| body_gap(at, s.1, s.1)),
+                        _ => continue,
+                    };
+                    let Some((reach, from, to)) = shot else {
+                        r.unmeasured += 1;
+                        continue;
+                    };
+                    r.hits += 1;
+                    r.flown += u32::from(flown);
+                    for (i, v) in r.views.iter_mut().enumerate() {
+                        // A shot younger than the lead first shows where it already is.
+                        let body = if i == AHEAD && !flown {
+                            shown
+                        } else {
+                            views[i]
+                        };
+                        let gap = body_gap(body, from, to);
+                        if gap > reach {
+                            v.clear.push(gap - reach);
+                        }
+                    }
+                }
+            }
+            flying.retain(|id, _| bodies.iter().any(|b| b.id == *id));
+            for b in &bodies {
+                if let Some(f) = flying.get_mut(&b.id) {
+                    (f.2, f.3) = (b.pos, (b.vx, b.vy));
+                }
+            }
+        }
+        for ((i, _), (by, tick)) in crossed {
+            // Harm by its caster within half a second counts as the Ball's.
+            let harm = r.damage.iter().any(|&(at, _, from)| {
+                from == by.map(|s| s.0) && (tick.saturating_sub(4)..=tick + 30).contains(&at)
+            });
+            let c = &mut r.views[i].crossed;
+            c.0 += 1;
+            c.1 += u32::from(!harm);
+        }
+        r.tally = peers[1].own_body.tally;
+        r
+    }
+
+    impl OwnResult {
+        fn save(&self) -> serde_json::Value {
+            let t = |c: predict::Corrections| [c.count, c.over_4px, c.max_px];
+            let views: Vec<_> = self
+                .views
+                .iter()
+                .map(|v| {
+                    serde_json::json!([
+                        v.clear, v.missed, v.ghosts, v.crossed, v.moved, v.pause, v.stopped,
+                        v.glide, v.turned
+                    ])
+                })
+                .collect();
+            serde_json::json!([
+                self.drawn_ms,
+                self.sim_ms,
+                [self.hits, self.flown, self.unmeasured],
+                self.damage,
+                self.lead,
+                [self.unpredicted, self.empty],
+                self.gaps,
+                views,
+                self.slow,
+                self.secs,
+                [t(self.tally.own_timing), t(self.tally.outside)]
+            ])
+        }
+
+        fn load(v: serde_json::Value) -> Option<Self> {
+            use serde_json::from_value as get;
+            let mut v = get::<Vec<serde_json::Value>>(v).ok()?.into_iter();
+            let mut next = || v.next();
+            let (drawn_ms, sim_ms) = (get(next()?).ok()?, get(next()?).ok()?);
+            let [hits, flown, unmeasured] = get(next()?).ok()?;
+            let (damage, lead) = (get(next()?).ok()?, get(next()?).ok()?);
+            let [unpredicted, empty] = get(next()?).ok()?;
+            let gaps = get(next()?).ok()?;
+            let views = get::<Vec<_>>(next()?)
+                .ok()?
+                .into_iter()
+                .map(|v| {
+                    let (clear, missed, ghosts, crossed, moved, pause, stopped, glide, turned) =
+                        get(v).ok()?;
+                    Some(OwnView {
+                        clear,
+                        missed,
+                        ghosts,
+                        crossed,
+                        moved,
+                        pause,
+                        stopped,
+                        glide,
+                        turned,
+                    })
+                })
+                .collect::<Option<Vec<_>>>()?
+                .try_into()
+                .ok()?;
+            let (slow, secs) = (get(next()?).ok()?, get(next()?).ok()?);
+            let [own_timing, outside] =
+                get::<[[u32; 3]; 2]>(next()?)
+                    .ok()?
+                    .map(|[count, over_4px, max_px]| predict::Corrections {
+                        count,
+                        over_4px,
+                        max_px,
+                    });
+            let tally = predict::Tally {
+                ahead: 0,
+                own_timing,
+                outside,
+            };
+            Some(Self {
+                drawn_frames: Vec::new(),
+                drawn_ms,
+                sim_ms,
+                hits,
+                flown,
+                unmeasured,
+                damage,
+                lead,
+                unpredicted,
+                empty,
+                gaps,
+                views,
+                slow,
+                secs,
+                tally,
+            })
+        }
+    }
+
+    fn own_report(label: &str, r: &OwnResult) {
+        let per_10s = |n: u32| f64::from(n) * 10.0 / r.secs as f64;
+        let (own, out) = (r.tally.own_timing, r.tally.outside);
+        eprintln!(
+            "OWN {label}: press → drawn p50 {} p95 {} ms, → sim p50 {} p95 {} ms ({} presses); \
+             corrections per 10 s: own timing {:.2} ({:.2} over 4 px, max {}), outside {:.2} \
+             ({:.2} over 4 px, max {}); hits {} ({} by a Ball in the air for the whole lead, \
+             +{} without a path); all damage {}",
+            pct(&r.drawn_ms, 0.5),
+            pct(&r.drawn_ms, 0.95),
+            pct(&r.sim_ms, 0.5),
+            pct(&r.sim_ms, 0.95),
+            r.drawn_ms.len(),
+            per_10s(own.count),
+            per_10s(own.over_4px),
+            own.max_px,
+            per_10s(out.count),
+            per_10s(out.over_4px),
+            out.max_px,
+            r.hits,
+            r.flown,
+            r.unmeasured,
+            r.damage.len(),
+        );
+        eprintln!(
+            "  frames without a prediction {}, no ticks ahead {}; walking, drawn body ahead of the sim's by p50 {} p95 {} px",
+            r.unpredicted,
+            r.empty,
+            pct(&r.lead, 0.5),
+            pct(&r.lead, 0.95),
+        );
+        for ((name, _), v) in VIEWS.iter().zip(&r.views) {
+            let share = |(shots, n): (u32, u32)| {
+                format!("{:.1}%", f64::from(n) * 100.0 / f64::from(shots.max(1)))
+            };
+            eprintln!(
+                "  {name}: hit but over 2 px clear: random {} (walking {}), real {} of {}, any gap \
+                 {}; crossed it but missed: random {} (walking {}), Balls {} of {}; press → moves \
+                 p50 {} p95 {}, then pauses p50 {} p95 {}, release → stands p50 {} p95 {} ms after \
+                 {:.1} px, turn → moves back p50 {} p95 {} ms ({}, {}, {})",
+                share(v.missed[0]),
+                share(v.missed[1]),
+                v.clear.iter().filter(|&&px| px > 2).count(),
+                r.hits,
+                v.clear.len(),
+                share(v.ghosts[0]),
+                share(v.ghosts[1]),
+                v.crossed.1,
+                v.crossed.0,
+                pct(&v.moved, 0.5),
+                pct(&v.moved, 0.95),
+                pct(&v.pause, 0.5),
+                pct(&v.pause, 0.95),
+                pct(&v.stopped, 0.5),
+                pct(&v.stopped, 0.95),
+                v.glide.iter().sum::<u64>() as f64 / v.glide.len().max(1) as f64,
+                pct(&v.turned, 0.5),
+                pct(&v.turned, 0.95),
+                v.moved.len(),
+                v.stopped.len(),
+                v.turned.len(),
+            );
+        }
+        for (why, (all, early)) in &r.slow {
+            eprintln!(
+                "  answered after the first frame: {all} ({early} in the first three): {why}"
+            );
+        }
+    }
+
+    /// Felt delay, corrections and near misses that hit, against RTT and loss, with three
+    /// Tactical bots shooting: `OWN_SEEDS` (default 4) runs of `OWN_SECS` (default 60) a row.
+    /// The sim's own body is what the player sees with prediction off, so each hit is judged
+    /// both ways in the same run.
+    ///
+    /// The clock is emulated, so a busy machine only makes this slower. That is checked: the
+    /// first run of every row is made twice, and the limit is no difference in any number. With `OWN_OUT`, a directory, every
+    /// finished run is kept there and not made again. `OWN_UNEVEN=1` adds the long frames of
+    /// `live_trial_own_body_holds_through_uneven_frames` (use another `OWN_OUT`).
+    #[test]
+    #[ignore = "measurement: run by hand with --run-ignored only --no-capture"]
+    fn netem_own_matrix() {
+        let env = |k: &str, d: u64| {
+            std::env::var(k)
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(d)
+        };
+        let (secs, seeds, jobs) = (
+            env("OWN_SECS", 60),
+            env("OWN_SEEDS", 4),
+            env("NETEM_JOBS", 3),
+        );
+        let uneven = env("OWN_UNEVEN", 0) != 0;
+        let mut runs = Vec::new();
+        for bots in [0, 3] {
+            for rtt_ms in [40, 100] {
+                for loss_ppm in [0, 10_000, 25_000] {
+                    // Few hits in a match: twice the matches with bots.
+                    let seeds = if bots > 0 { 2 * seeds } else { seeds };
+                    runs.extend((0..seeds).map(|k| (bots, rtt_ms, loss_ppm, 7 + 1_000 * k)));
+                }
+            }
+        }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let rows = std::sync::Mutex::new(std::collections::BTreeMap::new());
+        let dir = std::env::var_os("OWN_OUT").map(std::path::PathBuf::from);
+        let kept_or_made = |(bots, rtt, loss, seed)| {
+            let name = format!("{bots}-{rtt}-{loss}-{seed}-{secs}.json");
+            let file = dir.as_ref().map(|d| d.join(name));
+            let kept = file.as_ref().and_then(|f| std::fs::read(f).ok());
+            if let Some(r) = kept
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .and_then(OwnResult::load)
+            {
+                return r;
+            }
+            let began = Instant::now();
+            let r = own_run(rtt, loss, secs, seed, bots, true, uneven);
+            if bots > 0 {
+                let off = own_run(rtt, loss, secs, seed, bots, false, uneven);
+                assert_eq!(r.damage, off.damage, "the same hits either way");
+            }
+            if seed == 7 {
+                let again = own_run(rtt, loss, secs, seed, bots, true, uneven);
+                assert!(r.save() == again.save(), "{bots} {rtt} {loss}: not steady");
+            }
+            if let Some(f) = file {
+                // Whole or not at all: an interrupted write must not count as a run.
+                let part = f.with_extension("part");
+                std::fs::write(&part, r.save().to_string()).unwrap();
+                std::fs::rename(part, f).unwrap();
+            }
+            eprintln!(
+                "{bots} bots {rtt} ms {loss} ppm seed {seed}: {:?}",
+                began.elapsed()
+            );
+            r
+        };
+        std::thread::scope(|s| {
+            for _ in 0..jobs {
+                s.spawn(|| {
+                    loop {
+                        let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(&run) = runs.get(n) else {
+                            break;
+                        };
+                        let (bots, rtt, loss, _) = run;
+                        let r = kept_or_made(run);
+                        let mut rows = rows.lock().unwrap();
+                        let row: &mut OwnResult = rows.entry((bots, rtt, loss)).or_default();
+                        row.drawn_ms.extend(r.drawn_ms);
+                        row.sim_ms.extend(r.sim_ms);
+                        row.hits += r.hits;
+                        row.flown += r.flown;
+                        row.damage.extend(r.damage);
+                        row.unmeasured += r.unmeasured;
+                        row.secs += r.secs;
+                        row.unpredicted += r.unpredicted;
+                        row.empty += r.empty;
+                        row.lead.extend(r.lead);
+                        for (all, one) in row.views.iter_mut().zip(r.views) {
+                            all.clear.extend(one.clear);
+                            all.moved.extend(one.moved);
+                            all.pause.extend(one.pause);
+                            all.stopped.extend(one.stopped);
+                            all.glide.extend(one.glide);
+                            all.turned.extend(one.turned);
+                            let counts = all.missed.iter_mut().chain(&mut all.ghosts);
+                            for (a, b) in counts.chain([&mut all.crossed]).zip(
+                                one.missed
+                                    .into_iter()
+                                    .chain(one.ghosts)
+                                    .chain([one.crossed]),
+                            ) {
+                                *a = (a.0 + b.0, a.1 + b.1);
+                            }
+                        }
+                        for (why, (all, early)) in r.slow {
+                            let slow = row.slow.entry(why).or_default();
+                            slow.0 += all;
+                            slow.1 += early;
+                        }
+                        for (all, one) in [
+                            (&mut row.tally.own_timing, r.tally.own_timing),
+                            (&mut row.tally.outside, r.tally.outside),
+                        ] {
+                            all.count += one.count;
+                            all.over_4px += one.over_4px;
+                            all.max_px = all.max_px.max(one.max_px);
+                        }
+                    }
+                });
+            }
+        });
+        for ((bots, rtt, loss), r) in rows.into_inner().unwrap() {
+            let label = format!("{bots} bots, RTT {rtt} ms, loss {:.1}%", loss as f64 / 1e4);
+            own_report(&label, &r);
+        }
+    }
+
+    /// While the player walks and hovers, the aim guide starts inside the body on screen, and a
+    /// level Ball lands where the guide showed it.
+    #[test]
+    fn live_trial_aim_guide_starts_at_the_predicted_body() {
+        use sim::buttons::{HOVER, LEFT, RIGHT};
+        for rtt_ms in [40, 100] {
+            let NetemRoom {
+                link,
+                mut room,
+                mut peers,
+                base,
+                mut t,
+                ..
+            } = netem_room(2, rtt_ms, 0, 5, Recovery::Tcp, None, 7, Some(5_000));
+            let seat = peers[1].local_human_seat().unwrap();
+            let mut humans = [HumanFrame::default(), HumanFrame::default()];
+            let guide = |p: &Net, slot, aim, from| {
+                let (sim, mut shot) = (p.sim()?, sim::ShotPreview::default());
+                let me = sim
+                    .artificers()
+                    .into_iter()
+                    .find(|w| w.seat == Some(seat))?;
+                sim.guide_warnings_from(me.id, slot, aim, 100, 600, from, &mut shot)
+                    .ok()?;
+                Some(shot)
+            };
+            // Every spell in the book that flies to its landing.
+            let slots: Vec<u8> = (0..sim::SLOTS as u8)
+                .filter(|&slot| {
+                    guide(&peers[1], slot, 0, None)
+                        .is_some_and(|s| !s.instant && s.impact.is_some())
+                })
+                .collect();
+            assert!(!slots.is_empty(), "a Ball in the starter book");
+            let (mut slot, mut tries) = (slots[0], 0);
+            let (start, mut next_frame) = (t, t);
+            let (mut lead, mut slid, mut dots) = (Vec::new(), Vec::new(), 0u32);
+            let (mut same, mut step, mut old_step) = (0u32, 0, 0);
+            // Guides from the pose, from one at most 6 and 4 px from the room's body and from that
+            // body (0). The truth is the guide from where the room has the body on the tick the
+            // cast starts: real casts land where that one says.
+            const LEADS: [i32; 4] = [i32::MAX, 6, 4, 0];
+            struct Probe {
+                tick: u32,
+                slot: u8,
+                aim: u16,
+                guided: [Option<sim::Px>; LEADS.len()],
+            }
+            let mut probes: std::collections::VecDeque<Probe> = Default::default();
+            let mut missed: [Vec<u64>; LEADS.len()] = Default::default();
+            let far = |a: sim::Px, b: sim::Px| (a.x - b.x).abs().max((a.y - b.y).abs()) as u64;
+            // A shot that comes back at its walking caster lands wherever they are by then, which
+            // no guide knows.
+            let wall = |shot: Option<sim::ShotPreview>| {
+                let i = shot?.impact?;
+                matches!(i.hit, sim::PreviewHit::Terrain(_)).then_some(i.at)
+            };
+            #[derive(Default)]
+            struct Flight {
+                guided: Option<sim::Px>,
+                /// The guide from where the shot really started, on the frame it did.
+                exact: Option<sim::Px>,
+                shots: Vec<sim::BodyId>,
+                landed: Vec<sim::Px>,
+                pose: sim::Px,
+                began: Option<sim::Px>,
+            }
+            let mut flight: Option<Flight> = None;
+            let (mut casts, mut started): (Vec<u64>, Vec<u64>) = Default::default();
+            for frame in 0u32..7_200 {
+                while t < next_frame {
+                    t += 1;
+                    link.clock.set(t);
+                    room.pump(base + t);
+                }
+                next_frame = t + 17;
+                // Two seconds each way, hovering for part of it.
+                let way = if frame % 240 < 120 { RIGHT } else { LEFT };
+                let hover =
+                    (60..90).contains(&(frame % 240)) || (150..165).contains(&(frame % 240));
+                humans[1].buttons = way | if hover { HOVER } else { 0 };
+                humans[1].aim = if way == RIGHT { 0 } else { 32_768 };
+                let me = peers[1]
+                    .sim()
+                    .and_then(|s| s.artificers().into_iter().find(|w| w.seat == Some(seat)));
+                if let Some(w) = me.filter(|w| w.alive && t > start + 1_000) {
+                    let pose = peers[1].own_pose(w.id).expect("a predicted pose");
+                    let drawn = peers[1].own_body.whole.unwrap();
+                    lead.push((pose.x - w.pos.x).unsigned_abs().into());
+                    // The first dot keeps the place by the predicted body that it has by the
+                    // room's without a pose, unless a wall cuts one of the two first steps short.
+                    let first = |from: Option<sim::Px>, body: sim::Px| {
+                        let shot = guide(&peers[1], slot, humans[1].aim, from)?;
+                        let dot = shot.path.first().filter(|_| shot.path.len() > 2)?;
+                        Some((dot.x - body.x, dot.y - body.y))
+                    };
+                    if let (Some(a), Some(b)) = (first(Some(pose), pose), first(None, w.pos)) {
+                        dots += 1;
+                        same += u32::from(a == b);
+                        step = step.max(a.0.abs()).max(a.1.abs());
+                        let old = (w.pos.x + b.0 - pose.x).abs();
+                        old_step = old_step.max(old);
+                    }
+                    // The slide may still be hiding a correction.
+                    slid.push(body_gap(drawn, pose, pose));
+                    let tick = peers[1].sim().unwrap().tick_count();
+                    while probes.front().is_some_and(|p| p.tick <= tick) {
+                        let p = probes.pop_front().unwrap();
+                        let truth = wall(guide(&peers[1], p.slot, p.aim, Some(w.pos)));
+                        if let (Some(at), true) = (truth, p.guided.iter().all(Option::is_some)) {
+                            for (all, g) in missed.iter_mut().zip(p.guided.into_iter().flatten()) {
+                                all.push(far(g, at));
+                            }
+                        }
+                    }
+                    if frame % 6 == 0 {
+                        // Every spell in turn, all the way round.
+                        let n = frame / 6;
+                        let slot = slots[n as usize % slots.len()];
+                        let aim = (n * 2_521 % 65_536) as u16;
+                        let guided = LEADS.map(|most| {
+                            let at = sim::Px {
+                                x: w.pos.x + (pose.x - w.pos.x).clamp(-most, most),
+                                y: w.pos.y + (pose.y - w.pos.y).clamp(-most, most),
+                            };
+                            guide(&peers[1], slot, aim, Some(at)).and_then(|s| Some(s.impact?.at))
+                        });
+                        // The room moves the body once more before it casts.
+                        let tick = tick + peers[1].own_body.tally.ahead + 1;
+                        probes.push_back(Probe {
+                            tick,
+                            slot,
+                            aim,
+                            guided,
+                        });
+                    }
+                    if frame % 240 == 45 || frame % 240 == 200 {
+                        slot = slots[tries % slots.len()];
+                        tries += 1;
+                        // The last one has landed: a spell that splits as it bounces lands more
+                        // than once, and the guide draws one of its branches.
+                        if let Some(f) = flight.take()
+                            && let (Some(exact), Some(began)) = (f.exact, f.began)
+                        {
+                            let at = f.landed.into_iter().min_by_key(|&at| far(at, exact));
+                            if let (Some(at), Some(guided)) = (at, f.guided) {
+                                started.push(far(f.pose, began));
+                                casts.push(far(guided, at));
+                            }
+                        }
+                        flight = Some(Flight {
+                            guided: guide(&peers[1], slot, humans[1].aim, Some(pose))
+                                .and_then(|s| Some(s.impact?.at)),
+                            pose,
+                            ..Flight::default()
+                        });
+                        peers[1].m.as_mut().unwrap().pending = Some(Act::Cast { slot, power: 100 });
+                    }
+                }
+                for (peer, human) in peers.iter_mut().zip(&mut humans) {
+                    peer.step(17, human);
+                }
+                peers[0].records.clear();
+                let records = std::mem::take(&mut peers[1].records);
+                // Nobody else casts in this match.
+                for e in records.iter().flat_map(|(_, events)| events) {
+                    let Some(f) = flight.as_mut() else {
+                        break;
+                    };
+                    match *e {
+                        SimEvent::BodySpawned { body, at } => {
+                            f.shots.push(body);
+                            if f.began.is_none() {
+                                f.began = Some(at);
+                                f.exact = wall(guide(&peers[1], slot, humans[1].aim, Some(at)));
+                            }
+                        }
+                        SimEvent::Impact { body, at, .. } if f.shots.contains(&body) => {
+                            f.landed.push(at);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let mean = |v: &[u64]| v.iter().sum::<u64>() as f64 / v.len() as f64;
+            eprintln!(
+                "GUIDE RTT {rtt_ms} ms, slots {slots:?}: body ahead p50 {} p95 {} px; {} casts",
+                pct(&lead, 0.5),
+                pct(&lead, 0.95),
+                casts.len(),
+            );
+            eprintln!(
+                "  casts started p50 {} p95 {} px from the pose; each guide's miss {casts:?}",
+                pct(&started, 0.5),
+                pct(&started, 0.95),
+            );
+            for (most, off) in LEADS.iter().zip(&missed) {
+                eprintln!(
+                    "  lead up to {most} px: {} guides off by {:.1} px on average, {:.0} % by over 8, \
+                     p50 {} p95 {}",
+                    off.len(),
+                    mean(off),
+                    100.0 * off.iter().filter(|&&d| d > 8).count() as f64 / off.len() as f64,
+                    pct(off, 0.5),
+                    pct(off, 0.95)
+                );
+            }
+            eprintln!(
+                "  first dot at most {step} px from the predicted body, {old_step} px without the \
+                 pose; the same offset as today's in {same} of {dots} frames"
+            );
+            assert!(dots > 1_000, "first dots compared: {dots}");
+            assert!(same * 100 >= dots * 90, "{same} of {dots}");
+            assert!(step <= 10 && old_step > step, "{step} {old_step}");
+            // A knockback slides the body for a moment; the guide does not wait for it.
+            assert_eq!(pct(&slid, 0.95), 0, "the pose is inside the body on screen");
+            let [on, .., off] = &missed;
+            assert!(casts.len() >= 8, "casts that landed: {}", casts.len());
+            assert!(pct(&casts, 0.5) <= 1, "{casts:?}");
+            assert!(on.len() > 200, "guides compared: {}", on.len());
+            // Many shots meet the same wall either way, so compare means, not medians.
+            assert!(2.0 * mean(on) < mean(off), "{} {}", mean(on), mean(off));
+        }
+    }
+
+    /// The local player's body answers a press in the next frame at any round trip, and one's
+    /// own timing rarely moves it.
+    #[test]
+    fn live_trial_own_body_answers_in_one_frame() {
+        for rtt_ms in [40, 100] {
+            let r = own_run(rtt_ms, 0, 30, 7, 0, true, false);
+            own_report(&format!("RTT {rtt_ms} ms"), &r);
+            assert!(r.drawn_ms.len() >= 10, "presses: {}", r.drawn_ms.len());
+            // One 17 ms frame to sample the press and draw it, one more to cross a pixel.
+            let worst = pct(&r.drawn_ms, 0.95);
+            assert!(worst <= 34, "RTT {rtt_ms} ms: moved after {worst} ms");
+            // The client drops played bundles from its log every 256: read before that.
+            assert_eq!(r.unpredicted, 0, "frames without a prediction");
+            assert!(
+                pct(&r.sim_ms, 0.5) >= rtt_ms,
+                "the sim still waits for the room"
+            );
+            eprintln!("  frames without a tick predicted (ms, lost): {:?}", r.gaps);
+            assert!(
+                r.tally.own_timing.over_4px <= 3,
+                "RTT {rtt_ms} ms, 30 s: {:?}",
+                r.tally
+            );
+        }
+    }
+
+    /// Prediction changes only the picture: with the same controls, the same hits land on the
+    /// same ticks for the same damage.
+    #[test]
+    fn live_trial_drawing_ahead_changes_no_hit() {
+        let compared: usize = std::thread::scope(|s| {
+            let runs = [7, 1_007].map(|seed| {
+                s.spawn(move || {
+                    let hits =
+                        [true, false].map(|on| own_run(100, 0, 40, seed, 3, on, false).damage);
+                    assert_eq!(hits[0], hits[1], "seed {seed}");
+                    hits[0].len()
+                })
+            });
+            runs.map(|r| r.join().unwrap()).into_iter().sum()
+        });
+        assert!(compared >= 5, "hits to compare: {compared}");
+    }
+
+    /// The page hands the match at most 100 ms a frame (`ui_view::clock`), while the room runs in
+    /// real time. Neither one long frame nor a slow renderer may set the prediction back.
+    #[test]
+    fn live_trial_long_frames_do_not_set_prediction_back() {
+        use sim::buttons::{LEFT, RIGHT};
+        for (frame_ms, hitch_ms) in [(17, 400), (164, 0)] {
+            let NetemRoom {
+                link,
+                mut room,
+                mut peers,
+                base,
+                mut t,
+                ..
+            } = netem_room(2, 100, 0, 5, Recovery::Tcp, None, 7, Some(5_000));
+            let mut humans = [HumanFrame::default(), HumanFrame::default()];
+            let from = t;
+            let (mut last, mut next_frame, mut next_change) = (t, t + 1, t + 1_000);
+            let mut hitch_at = from + 4_000;
+            // Ticks drawn ahead of the sim, on each frame once a few changes have landed.
+            let mut ahead = Vec::new();
+            while t < from + 8_000 {
+                t += 1;
+                link.clock.set(t);
+                room.pump(base + t);
+                if t >= next_change {
+                    humans[1].buttons = if humans[1].buttons == RIGHT {
+                        LEFT
+                    } else {
+                        RIGHT
+                    };
+                    next_change = t + 610;
+                }
+                if t < next_frame {
+                    continue;
+                }
+                let gap = t - last;
+                last = t;
+                for (peer, human) in peers.iter_mut().zip(&mut humans) {
+                    peer.step(gap.min(100) as u32, human);
+                    peer.records.clear();
+                }
+                next_frame = t + frame_ms;
+                if hitch_ms > 0 && t >= hitch_at {
+                    next_frame = t + hitch_ms;
+                    hitch_at = u64::MAX;
+                }
+                // The frame after the hitch still has a backlog to play.
+                if t > from + 3_500 && gap <= frame_ms {
+                    ahead.push(peers[1].own_body.tally.ahead);
+                }
+            }
+            let least = ahead.iter().min().unwrap();
+            // A 100 ms round trip is six ticks.
+            assert!(
+                *least >= 5,
+                "{frame_ms} ms frames, one of {hitch_ms} ms: {ahead:?}"
+            );
+        }
+    }
+
+    /// A 150 ms frame every second and a 400 ms one every ten: a press still shows within a
+    /// frame or two, the body stays within the limit, and the same hits land.
+    #[test]
+    fn live_trial_own_body_holds_through_uneven_frames() {
+        std::thread::scope(|s| {
+            for rtt_ms in [40, 100] {
+                s.spawn(move || {
+                    let r = own_run(rtt_ms, 0, 40, 7, 0, true, true);
+                    own_report(&format!("uneven, RTT {rtt_ms} ms"), &r);
+                    assert!(r.drawn_frames.len() >= 10, "{:?}", r.drawn_frames);
+                    let worst = pct(&r.drawn_frames, 0.95);
+                    assert!(worst <= 2, "RTT {rtt_ms} ms: {:?}", r.drawn_frames);
+                    assert!(pct(&r.sim_ms, 0.5) >= rtt_ms);
+                });
+            }
+            s.spawn(|| {
+                let hits = [true, false].map(|on| own_run(100, 0, 40, 7, 3, on, true).damage);
+                assert_eq!(hits[0], hits[1], "the same hits either way");
+            });
+        });
+    }
+
+    /// The page is hidden for 30 s: no frames at all, while the room plays on, and drops the
+    /// silent page after ten seconds. Back in view it reconnects. The backlog plays off quickly, and then the body is predicted as before.
+    #[test]
+    fn live_trial_a_hidden_tab_comes_back_predicted() {
+        use sim::buttons::{LEFT, RIGHT};
+        let NetemRoom {
+            link,
+            mut room,
+            mut peers,
+            dials,
+            base,
+            mut t,
+            ..
+        } = netem_room(2, 100, 0, 5, Recovery::Tcp, None, 7, Some(5_000));
+        let mut humans = [HumanFrame::default(), HumanFrame::default()];
+        let from = t;
+        let back = from + 34_000;
+        let (mut last, mut next) = ([t; 2], [t + 1; 2]);
+        let mut next_change = t + 1_000;
+        // On the hidden page after it is back: (ms since, ticks behind the other page, ticks
+        // predicted, px from the room's body, corrections so far).
+        let mut seen = Vec::new();
+        while t < back + 6_000 {
+            t += 1;
+            link.clock.set(t);
+            room.pump(base + t);
+            let hidden = t >= back - 30_000 && t < back;
+            if t == back {
+                // The room dropped the silent page after ten seconds: it dials again.
+                let (client, server, _) = NetemEnd::pair(Rc::clone(&link), 99);
+                assert!(room.accept(server).is_some());
+                dials[1]
+                    .borrow_mut()
+                    .push_back(AnyTransport(Box::new(client)));
+            }
+            if t >= next_change && !hidden {
+                humans[1].buttons = if humans[1].buttons == RIGHT {
+                    LEFT
+                } else {
+                    RIGHT
+                };
+                next_change = t + 610;
+            }
+            for i in 0..2 {
+                if t < next[i] || (i == 1 && hidden) {
+                    continue;
+                }
+                peers[i].step((t - last[i]).min(100) as u32, &mut humans[i]);
+                peers[i].records.clear();
+                last[i] = t;
+                next[i] = t + 17;
+                if i == 1 && t >= back {
+                    let tick = |p: &Net| p.sim().unwrap().tick_count();
+                    let seat = peers[1].local_human_seat();
+                    let all = peers[1].sim().unwrap().artificers();
+                    let at = all.iter().find(|w| w.seat == seat).unwrap().pos;
+                    let drawn = peers[1].own_walk().map_or(at, |(_, w)| w.pos);
+                    let body = &peers[1].own_body.tally;
+                    seen.push((
+                        t - back,
+                        tick(&peers[0]).saturating_sub(tick(&peers[1])),
+                        body.ahead,
+                        (drawn.x - at.x).abs().max((drawn.y - at.y).abs()),
+                        body.own_timing.over_4px + body.outside.over_4px,
+                    ));
+                }
+            }
+        }
+        let caught = seen.iter().position(|s| s.1 <= 12).expect("caught up");
+        let steady = seen.iter().rposition(|s| s.2 < 5).map_or(0, |i| i + 1);
+        eprintln!(
+            "hidden 30 s: reconnects {}, first frames {:?}, caught up after {} ms, predicted \
+             from {} ms on",
+            peers[1].reconnects,
+            &seen[..20],
+            seen[caught].0,
+            seen[steady].0
+        );
+        assert!(seen.iter().all(|s| s.3 <= 6), "the limit holds: {seen:?}");
+        assert!(
+            seen[caught].0 <= 1_000,
+            "caught up after {} ms",
+            seen[caught].0
+        );
+        assert!(
+            seen[steady].0 <= 600,
+            "predicted after {} ms",
+            seen[steady].0
+        );
+        same_live_hashes(&peers, 3);
     }
 }

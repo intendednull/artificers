@@ -9,6 +9,16 @@ mod measure;
 struct Entry {
     book: Spellbook,
     script: agent::LeagueStrategy,
+    /// How the script plays: "guided" or "blind". Every log says so, because the two never compare.
+    pilot: &'static str,
+}
+
+/// "guided", "blind" or "mixed" for everyone in a log.
+fn pilots(entries: &[Entry]) -> &'static str {
+    match entries.first() {
+        Some(first) if entries.iter().all(|e| e.pilot == first.pilot) => first.pilot,
+        _ => "mixed",
+    }
 }
 
 fn dictionary(t: &Arc<Tables>, levels: &[(&str, content::LevelData)]) -> Value {
@@ -95,6 +105,11 @@ fn parse(t: &Tables, v: &Value) -> Result<Entry, String> {
         book,
         script: agent::LeagueStrategy::from_json(v)
             .ok_or("invalid priorities, power or aim overrides")?,
+        pilot: if v["pilot"] == "guided" {
+            "guided"
+        } else {
+            "blind"
+        },
     })
 }
 
@@ -330,7 +345,7 @@ fn duel(
             }
         }
     };
-    let mut row = json!({"map":map,"gravity_pct":level.meta.gravity_pct,"wind":level.meta.wind_profile,"seed":seed,"seats":players.map(|p|&p.book.name),"winner":winner,"turns":sim.turn().turn+1,
+    let mut row = json!({"map":map,"gravity_pct":level.meta.gravity_pct,"wind":level.meta.wind_profile,"seed":seed,"seats":players.map(|p|&p.book.name),"pilots":players.map(|p|p.pilot),"winner":winner,"turns":sim.turn().turn+1,
         "ticks":sim.tick_count(),"hash":format!("{:016x}",sim.state_hash()),"casts":casts,"damage":damage,"denied":denied,
         "self_damage":self_damage,"uncredited_damage":uncredited,"falls":falls,
         "solid_loss_pct":100*before.saturating_sub(terrain(&sim))/before.max(1)});
@@ -401,9 +416,16 @@ fn main() -> Result<(), String> {
             }
         }
     }
+    for (book, e) in books.iter_mut().zip(&entries) {
+        book["pilot"] = json!(e.pilot);
+    }
+    if !check {
+        let guided = entries.iter().filter(|e| e.pilot == "guided").count();
+        eprintln!("Scripts: {guided} guided, {} blind", entries.len() - guided);
+    }
     println!(
         "{}",
-        json!({"sim":sim::SIM_VERSION,"content":format!("{:016x}",t.content_hash),
+        json!({"sim":sim::SIM_VERSION,"pilots":pilots(&entries),"content":format!("{:016x}",t.content_hash),
         "round":round,"books":books})
     );
     if check {
@@ -505,6 +527,27 @@ mod tests {
             copy["spell_names"][0] = json!(bad);
             assert!(parse(&t, &copy).is_err());
         }
+    }
+
+    #[test]
+    fn a_log_says_whether_its_scripts_were_guided_or_blind() {
+        let (t, _) = harness::play::content().unwrap();
+        let entry = |pilot: Option<&str>| {
+            let mut v = json!({
+                "name": "Plain", "spells": ["ball","ball","ball","ball","ball","ball","ball"],
+                "near": 80, "close": [1,2,3,4,5,6,7], "far": [1,2,3,4,5,6,7], "lift": 0, "power": 90
+            });
+            if let Some(p) = pilot {
+                v["pilot"] = json!(p);
+            }
+            parse(&t, &v).unwrap()
+        };
+        assert_eq!(pilots(&[entry(None), entry(None)]), "blind");
+        assert_eq!(
+            pilots(&[entry(Some("guided")), entry(Some("guided"))]),
+            "guided"
+        );
+        assert_eq!(pilots(&[entry(Some("guided")), entry(None)]), "mixed");
     }
 
     #[test]

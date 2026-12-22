@@ -12,23 +12,46 @@ use std::time::{Duration, Instant};
 
 use net::{Session, SessionConfig, SessionState, TransportKind, WsNative};
 use proto::{LobbyOp, LogEntry, MatchMode, Role, RoomCode, SeatId};
-use sim::{Act, TickInput};
+use sim::{Act, TickInput, buttons};
 
 use crate::join::{Factory, create_room, ws_url};
 
 pub const USAGE: &str = "\
-artificers-cli live-probe URL [--seats N] [--secs S] [--map M]
+artificers-cli live-probe URL [--seats N] [--secs S] [--map M] [--sender client|dense]
       start a Live Trial room of N (2..=6, default 2) probe seats on the relay at URL (http://host:port),
-      play S seconds (default 30) and print one NETEM-style summary line plus per-seat lines.";
+      play S seconds (default 30) and print one NETEM-style summary line plus per-seat lines.
+      --sender client (default) sends as the game does: changes and actions at once, held
+      controls every 50 ms. dense sends every tick, as the game did before SIM 34.";
 
 /// A probe every 20 frames (333 ms).
 const PROBE_FRAMES: u64 = 20;
+/// The game's refresh of a player's held controls (`PLAYER_REFRESH_MS` in the client's live driver).
+const REFRESH_MS: u64 = 50;
+/// A seat presses or releases a button every 37 frames (617 ms), out of step with its probes.
+/// `DOWN` moves nobody, so the probes stay where they spawned.
+const EDGE_FRAMES: u64 = 37;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sender {
+    Client,
+    Dense,
+}
+
+/// When the game's sender lets a sample go: an action, a changed button or a due refresh.
+fn leaves(last: Option<(u64, u8)>, now: u64, input: &TickInput) -> bool {
+    last.is_none_or(|(at, buttons)| {
+        input.act.is_some() || buttons != input.buttons || now.saturating_sub(at) >= REFRESH_MS
+    })
+}
 
 struct Seat {
     session: Session<WsNative, sim::Sim, Factory>,
     seat: Option<SeatId>,
     probes: BTreeMap<u8, u64>,
     probe_no: u32,
+    /// When the last controls left, and their buttons.
+    sent: Option<(u64, u8)>,
+    messages: u64,
     scanned: u32,
     echo_ms: Vec<u64>,
     arrivals: Vec<u64>,
@@ -58,6 +81,7 @@ fn run(args: &[String]) -> Result<(), String> {
     let mut seats_n = 2usize;
     let mut secs = 30u64;
     let mut map = "crystal_conduit".to_string();
+    let mut sender = Sender::Client;
     let mut it = args[1..].iter();
     while let Some(k) = it.next() {
         let v = it.next().ok_or(format!("{k} needs a value"))?;
@@ -65,6 +89,13 @@ fn run(args: &[String]) -> Result<(), String> {
             "--seats" => seats_n = v.parse().map_err(|_| "bad --seats")?,
             "--secs" => secs = v.parse().map_err(|_| "bad --secs")?,
             "--map" => map = v.clone(),
+            "--sender" => {
+                sender = match v.as_str() {
+                    "client" => Sender::Client,
+                    "dense" => Sender::Dense,
+                    _ => return Err("--sender must be client or dense".into()),
+                }
+            }
             _ => return Err(format!("unknown flag {k}")),
         }
     }
@@ -101,6 +132,8 @@ fn run(args: &[String]) -> Result<(), String> {
                 seat: None,
                 probes: BTreeMap::new(),
                 probe_no: 0,
+                sent: None,
+                messages: 0,
                 scanned: 0,
                 echo_ms: Vec::new(),
                 arrivals: Vec::new(),
@@ -208,14 +241,18 @@ fn run(args: &[String]) -> Result<(), String> {
                     }
                 });
                 if let Some(ls) = p.session.lockstep_mut() {
-                    ls.push_live_input(
-                        seat,
-                        TickInput {
-                            act,
-                            ..TickInput::default()
-                        },
-                    );
-                    ls.flush_live_inputs();
+                    let pressed = (frame + i as u64 * 11) / EDGE_FRAMES % 2 == 1;
+                    let input = TickInput {
+                        buttons: if pressed { buttons::DOWN } else { 0 },
+                        act,
+                        ..TickInput::default()
+                    };
+                    if sender == Sender::Dense || leaves(p.sent, t, &input) {
+                        p.sent = Some((t, input.buttons));
+                        p.messages += 1;
+                        ls.push_live_input(seat, input);
+                        ls.flush_live_inputs();
+                    }
                     let budget = ls.live_buffered_ticks().min(8);
                     let mut ev = Vec::new();
                     let _ = ls.advance(budget, &mut ev);
@@ -261,7 +298,13 @@ fn run(args: &[String]) -> Result<(), String> {
     };
     let (long, stall) = (per10(67), per10(100));
     println!(
-        "NETEM live-probe seats {seats_n} map {map}: echo p50 {} p95 {} p99 {} ms, bundle gaps p50 {} p95 {} p99 {} ms, gaps>67ms per 10 s per seat {long:.1}, gaps>100ms {stall:.1}, probes {}",
+        "NETEM live-probe seats {seats_n} map {map} sender {} ({:.0}/s): echo p50 {} p95 {} p99 {} ms, bundle gaps p50 {} p95 {} p99 {} ms, gaps>67ms per 10 s per seat {long:.1}, gaps>100ms {stall:.1}, probes {}",
+        if sender == Sender::Client {
+            "client"
+        } else {
+            "dense"
+        },
+        seats.iter().map(|s| s.messages).sum::<u64>() as f64 / (secs * seats_n as u64) as f64,
         pct(&echo, 0.5),
         pct(&echo, 0.95),
         pct(&echo, 0.99),
@@ -282,4 +325,27 @@ fn run(args: &[String]) -> Result<(), String> {
         p.session.leave();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_client_sender_sends_changes_at_once_and_holds_every_50_ms() {
+        let held = TickInput {
+            buttons: buttons::DOWN,
+            ..TickInput::default()
+        };
+        assert!(leaves(None, 0, &held));
+        let last = Some((100, buttons::DOWN));
+        assert!(!leaves(last, 149, &held));
+        assert!(leaves(last, 150, &held));
+        assert!(leaves(last, 101, &TickInput::default()), "a release");
+        let cast = TickInput {
+            act: Some(Act::Cast { slot: 99, power: 1 }),
+            ..held
+        };
+        assert!(leaves(last, 101, &cast), "an action");
+    }
 }

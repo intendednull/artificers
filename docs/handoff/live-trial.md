@@ -375,6 +375,11 @@ Two repeatable measurements, both headless:
   modelled segment by segment (`Recovery::Tcp`, for sparse input), or an unreliable channel with redundancy, optionally in Gilbert-Elliott bursts. Every seat sends an id-tagged probe
   action every 333 ms and times its echo in its own log (the confirmed input delay); it also reports bundle
   inter-arrival gaps and the client buffer depth.
+- **Own-movement prediction, same rig.** `netem_own_matrix` (`OWN_SECS`, `OWN_SEEDS`, `NETEM_JOBS`): press → first
+  frame whose drawn body moves, corrections by cause, and hits where the drawn body was clear of the shot, at 40 and
+  100 ms RTT and 0, 1 and 2.5 % loss, alone and among three Tactical bots. The sim's body is what a player sees with
+  Instant Movement off, so one run judges each hit both ways. No result depends on the machine's speed: the first run of
+  every row is repeated and must be equal in every number. `OWN_OUT=<dir>` keeps finished runs. `ca_bench --predict` times 12 predicted ticks.
 - **Real kernel TCP.** `scripts/netem-live.sh --rtt 40 --loss 0.75 --seats 2 --secs 100` runs one relay and
   `artificers-cli live-probe` (N probe seats over native WebSockets) inside an unprivileged user and network
   namespace whose loopback has `tc netem` delay and loss, so Linux's own TCP recovery is exercised. It needs

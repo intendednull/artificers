@@ -114,6 +114,7 @@ pub struct RuntimeVisuals {
     pub colorblind: u8,
     pub outline_width: u8,
     pub reduced_flash: bool,
+    pub instant_movement: bool,
 }
 
 impl Default for RuntimeVisuals {
@@ -127,6 +128,7 @@ impl Default for RuntimeVisuals {
             colorblind: 0,
             outline_width: 1,
             reduced_flash: false,
+            instant_movement: true,
         }
     }
 }
@@ -861,6 +863,7 @@ impl Core {
                 "colorblind": self.runtime_visuals.colorblind,
                 "outline_width": self.runtime_visuals.outline_width,
                 "reduced_flash": self.runtime_visuals.reduced_flash,
+                "instant_movement": self.runtime_visuals.instant_movement,
             },
         })
     }

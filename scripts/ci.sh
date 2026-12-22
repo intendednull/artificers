@@ -13,7 +13,7 @@
 # client, plus optional harness/net features; net on wasm32), nextest + doctests on the headless
 # crates, nextest on the native client (full mode), wasm client build (trunk), the P2P two-tab
 # browser proof (full mode), INV-2 cross-target determinism (native vs wasm32-wasip1 under
-# wasmtime).
+# wasmtime), the league scripts.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -59,6 +59,7 @@ else
   node scripts/test-shell-kb.mjs
   node scripts/test-lifecycle.mjs
   node --test scripts/test-walk-input.mjs
+  node --test scripts/test-own-body.mjs
   node scripts/test-audio-cache.mjs
 
   step "clippy -D warnings (workspace, native client included)"
@@ -126,6 +127,11 @@ for f in tests/replays/*.json; do
   fi
   echo "$f: $(wc -l <<<"$native") samples identical, final $(tail -1 <<<"$native")"
 done
+
+step "league scripts: briefs, checker, handout and result labels"
+# Only links the example: the step above has already built its crates.
+cargo build -q -p harness --example league
+LEAGUE_RUNNER=$(realpath "$tgt/debug/examples/league") node --test scripts/test-league-pilots.mjs scripts/test-league-logs.mjs
 
 step "Live Trial: a draining map ends with no inputs on native and WASI"
 # Let all four seats rely on fallback placement. On this map lava can
