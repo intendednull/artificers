@@ -1,9 +1,10 @@
 //! Device-free tests for `audio::synth` (native-spec §3.2).
 
+use audio::clip_player::ClipBank;
 use audio::synth::{
     DEFAULT_QUEUE_CAPACITY, PatchId, PatchTable, Synth, SynthCommand, command_queue,
 };
-use audio::{AudioCommand, Bus, VoiceId};
+use audio::{AudioCommand, Bus, ClipStart, VoiceId};
 use content::present::AudioPatches;
 use sim::Phase;
 
@@ -522,4 +523,200 @@ fn odd_and_empty_buffers_and_unknown_patch_never_panic() {
     let mut odd = [1.0f32; 5];
     synth.render(&mut odd);
     assert_eq!(odd[4], 0.0);
+}
+
+fn no_patches() -> AudioPatches {
+    AudioPatches {
+        patches: Vec::new(),
+    }
+}
+
+/// Clip 0 is a constant level of 0.5 for 0.1 s. Clip 1 is a slope from 0 to 1 for 0.1 s.
+fn clip_synth() -> (Synth, PatchTable) {
+    let synth = Synth::new(&no_patches(), &[], SAMPLE_RATE);
+    let slope = (0..4800).map(|i| i as f32 / 4800.0).collect();
+    let bank = ClipBank::new(SAMPLE_RATE, vec![vec![0.5; 4800], slope]);
+    assert!(synth.clip_store().set(bank).is_ok());
+    let table = PatchTable::default().with_clips(&["level", "slope"]);
+    (synth, table)
+}
+
+fn clip(name: &str, delay_ms: u16, length_ms: Option<u16>) -> ClipStart {
+    ClipStart {
+        clip: name.into(),
+        delay_ms,
+        rate: 1000,
+        gain: 400,
+        length_ms,
+        fade_out_ms: 10,
+    }
+}
+
+fn play_clips(looping: bool, clips: Vec<ClipStart>) -> AudioCommand {
+    AudioCommand::PlayClips {
+        voice: VoiceId(7),
+        bus: Bus::Ui,
+        gain: 1000,
+        pan: 0,
+        looping,
+        clips,
+    }
+}
+
+/// Sends the command through the queue, as the client does.
+fn send(synth: &mut Synth, table: &PatchTable, cmd: &AudioCommand) {
+    let (mut tx, mut rx) = command_queue(16);
+    table.translate_each(cmd, |c| assert!(tx.push(c)));
+    while let Some(c) = rx.pop() {
+        synth.apply(&c);
+    }
+}
+
+/// Renders `ms` and returns the peak of each 10 ms.
+fn peaks(synth: &mut Synth, ms: usize) -> Vec<f32> {
+    let mut buf = vec![0.0; ms * 96];
+    synth.render(&mut buf);
+    assert!(buf.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+    buf.chunks(960).map(peak).collect()
+}
+
+#[test]
+fn clip_commands_keep_their_values_in_the_queue() {
+    let (_, table) = clip_synth();
+    let cmd = AudioCommand::AddClips {
+        voice: VoiceId(u32::MAX),
+        bus: Bus::Ambience,
+        gain: 65_535,
+        pan: -850,
+        clips: vec![
+            ClipStart {
+                clip: "slope".into(),
+                delay_ms: 65_535,
+                rate: 1040,
+                gain: 65_534,
+                length_ms: Some(65_533),
+                fade_out_ms: 65_532,
+            },
+            clip("not_a_clip", 0, None),
+        ],
+    };
+    let (mut tx, mut rx) = command_queue(16);
+    let mut sent = Vec::new();
+    table.translate_each(&cmd, |c| {
+        sent.push(c);
+        tx.push(c);
+    });
+    assert_eq!(sent.len(), 2, "an unknown clip gives no command");
+    let received: Vec<_> = std::iter::from_fn(|| rx.pop()).collect();
+    assert_eq!(sent, received);
+}
+
+#[test]
+fn clips_play_with_delay_length_and_fade_then_retire() {
+    let (mut synth, table) = clip_synth();
+    let clips = vec![clip("level", 50, Some(40))];
+    send(&mut synth, &table, &play_clips(false, clips));
+    let p = peaks(&mut synth, 200);
+    assert!(
+        p[..5].iter().all(|&v| v == 0.0),
+        "silent in the delay: {p:?}"
+    );
+    let level = 0.5 * 0.4 * std::f32::consts::FRAC_1_SQRT_2;
+    assert!((p[6] - level).abs() < 0.01, "{p:?}");
+    assert!(p[9..].iter().all(|&v| v == 0.0), "silent at the end: {p:?}");
+    assert_eq!(synth.active_voices(), 0, "the voice retires");
+}
+
+#[test]
+fn a_clip_loop_continues_and_stops_with_a_fade() {
+    let (mut synth, table) = clip_synth();
+    send(
+        &mut synth,
+        &table,
+        &play_clips(true, vec![clip("level", 0, None)]),
+    );
+    let p = peaks(&mut synth, 1000);
+    assert!(p.iter().all(|&v| v > 0.13), "the loop has a gap: {p:?}");
+
+    synth.apply(&SynthCommand::Param {
+        voice: VoiceId(7),
+        gain: 500,
+        pan: 0,
+    });
+    let p = peaks(&mut synth, 400);
+    assert!((p[39] / p[0] - 0.5).abs() < 0.05, "{p:?}");
+
+    synth.apply(&SynthCommand::Stop { voice: VoiceId(7) });
+    let p = peaks(&mut synth, 200);
+    assert!(p[2] > p[6] && p[6] > 0.0, "a fade, not a cut: {p:?}");
+    assert!(p[11..].iter().all(|&v| v == 0.0), "{p:?}");
+    assert_eq!(synth.active_voices(), 0);
+}
+
+#[test]
+fn added_clips_join_a_voice_or_start_it_again() {
+    let (mut synth, table) = clip_synth();
+    let add = AudioCommand::AddClips {
+        voice: VoiceId(7),
+        bus: Bus::Ui,
+        gain: 1000,
+        pan: 0,
+        clips: vec![clip("level", 0, None)],
+    };
+    send(
+        &mut synth,
+        &table,
+        &play_clips(false, vec![clip("level", 0, None)]),
+    );
+    let one = peaks(&mut synth, 20)[1];
+    send(&mut synth, &table, &add);
+    let two = peaks(&mut synth, 20)[1];
+    assert_eq!(synth.active_voices(), 1);
+    assert!((two / one - 2.0).abs() < 0.05, "{one} {two}");
+
+    peaks(&mut synth, 300);
+    assert_eq!(synth.active_voices(), 0);
+    send(&mut synth, &table, &add);
+    assert!(peaks(&mut synth, 20)[1] > 0.1, "the voice starts again");
+}
+
+#[test]
+fn clip_overload_and_missing_clips_are_safe() {
+    let (mut synth, table) = clip_synth();
+    for round in 0..40u32 {
+        for voice in 0..50 {
+            for entry in 0..14u16 {
+                let mut c = clip(["level", "slope"][usize::from(entry % 2)], entry, None);
+                (c.gain, c.rate) = (4000, [0, 1000, 65_535][usize::from(entry % 3)]);
+                let looping = voice % 2 == 0;
+                table.translate_each(
+                    &AudioCommand::PlayClips {
+                        voice: VoiceId(voice),
+                        bus: [Bus::Sfx, Bus::Ambience, Bus::Music][voice as usize % 3],
+                        gain: 4000,
+                        pan: 2000,
+                        looping,
+                        clips: vec![c; 14],
+                    },
+                    |c| synth.apply(&c),
+                );
+            }
+            if (voice + round) % 3 == 0 {
+                synth.apply(&SynthCommand::Stop {
+                    voice: VoiceId(voice),
+                });
+            }
+        }
+        peaks(&mut synth, 10);
+    }
+
+    // Clips have no effect before the store is set.
+    let mut empty = Synth::new(&no_patches(), &[], SAMPLE_RATE);
+    send(
+        &mut empty,
+        &table,
+        &play_clips(true, vec![clip("level", 0, None)]),
+    );
+    assert!(peaks(&mut empty, 50).iter().all(|&v| v == 0.0));
+    assert_eq!(empty.active_voices(), 0);
 }

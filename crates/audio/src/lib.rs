@@ -36,7 +36,10 @@
 //! pairs. `min_gap` drops re-triggers of a patch within that many frames. Loops (continuous
 //! classes, the retreat pulse, the ambient bed) are held outside the one-shot budget.
 
+pub mod clip_player;
+mod composer;
 mod config;
+mod element_sounds;
 pub mod synth;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -44,11 +47,17 @@ use std::collections::{BTreeMap, VecDeque};
 use serde::{Deserialize, Serialize};
 use sim::{Outcome, SimEvent, TeamId, TickStats, TurnPhase};
 
+use composer::Composer;
 pub use config::{
     Ambience, ClassPlay, ClassRule, ConfigError, DirectorConfig, Duck, EventKey, EventRule, Music,
     Patch, Retreat, Space, SustainedRule, Swell, db_to_milli,
 };
-use config::{CClass, Compiled, PatchIx, SLOTS};
+use config::{CClass, CPatch, Compiled, PatchIx, SLOTS};
+use element_sounds::{ClipRole, ProfileIx, Selection};
+pub use element_sounds::{ElementSounds, Gesture};
+
+/// The name of a composed voice in [`AudioDirector::voices_of`].
+pub const COMPOSED_PATCH: &str = "composed_reaction";
 
 /// Five independent mix buses (UA §2.1 + P0A bus split). `Master` scales the other four.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -86,6 +95,23 @@ pub enum MusicState {
     Lobby,
 }
 
+/// One clip in a composed voice.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClipStart {
+    /// The clip name in `element-sounds.ron` and in `web/sfx/manifest.json`.
+    pub clip: String,
+    /// Time after the command.
+    pub delay_ms: u16,
+    /// Playback rate in per mille. 1000 is the original speed.
+    pub rate: u16,
+    /// Linear gain in per mille, before the gain of the voice.
+    pub gain: u16,
+    /// Play only the first part of the clip. `None`: the complete clip.
+    pub length_ms: Option<u16>,
+    /// The fade at the end of `length_ms`.
+    pub fade_out_ms: u16,
+}
+
 /// Which layers of a layered battle track sound.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
@@ -117,6 +143,25 @@ pub enum AudioCommand {
         variant: Option<u8>,
         /// Transposition in semitones (the sudden-death ostinato's climb).
         semitones: u8,
+    },
+    /// Starts a voice that plays clips. `Param` and `Stop` apply to it.
+    PlayClips {
+        voice: VoiceId,
+        bus: Bus,
+        gain: u16,
+        pan: i16,
+        /// Held until [`AudioCommand::Stop`].
+        looping: bool,
+        clips: Vec<ClipStart>,
+    },
+    /// Adds clips to a voice of [`AudioCommand::PlayClips`], and sets its gain and its pan. If the
+    /// clips of the voice ended, the backend starts the voice again.
+    AddClips {
+        voice: VoiceId,
+        bus: Bus,
+        gain: u16,
+        pan: i16,
+        clips: Vec<ClipStart>,
     },
     /// Change a playing loop.
     Param {
@@ -387,6 +432,33 @@ impl SustainedState {
     }
 }
 
+/// A loop that the composer owns, for example the Lava loop.
+#[derive(Clone, Copy, Debug)]
+struct ComposedLoop {
+    voice: LoopVoice,
+    /// The gain and the frame when the last episode ended.
+    ended: Option<(u16, u64)>,
+}
+
+/// The element sounds: absent until [`AudioDirector::set_element_sounds`].
+#[derive(Clone, Debug)]
+struct Composition {
+    composer: Composer,
+    /// `true` when the backend can play all the clips.
+    ready: bool,
+    /// The director patch that gives a composed voice its limits.
+    patch: PatchIx,
+    /// Patches that play the loop of a profile.
+    loop_patches: Vec<(PatchIx, ProfileIx)>,
+    loops: BTreeMap<(ProfileIx, ClipRole), ComposedLoop>,
+}
+
+/// Maximum number of composed voices at the same time.
+const MAX_COMPOSED: u8 = 4;
+/// Frames in which a composed loop fades in, and in which it stops after its last episode.
+const COMPOSED_LOOP_ATTACK: u16 = 6;
+const COMPOSED_LOOP_TAIL: u64 = 60;
+
 /// Loop param updates smaller than these are not sent (rate limit), unless the target is reached.
 const PARAM_GAIN_STEP: u16 = 10;
 const PARAM_PAN_STEP: i16 = 20;
@@ -457,6 +529,7 @@ pub struct AudioDirector {
     /// still emits `AudioCommand::Music` and combat/UI SFX, while suppressing synthesized
     /// ambience beds (`rain`, `cellar_wind`) and procedural score loops/swells/stings.
     streamed_music: bool,
+    composition: Option<Composition>,
 }
 
 impl AudioDirector {
@@ -500,7 +573,63 @@ impl AudioDirector {
             swell_at: None,
             swell_seq: 0,
             streamed_music: false,
+            composition: None,
         })
+    }
+
+    /// Adds the element sounds. `material_names[i]` names `MatId(i)`. Call this function one time,
+    /// after [`AudioDirector::new`]. The synthesized patches play until
+    /// [`AudioDirector::set_clips_ready`].
+    pub fn set_element_sounds<S: AsRef<str>, M: AsRef<str>>(
+        &mut self,
+        sounds: &ElementSounds,
+        class_names: &[S],
+        material_names: &[M],
+    ) -> Result<(), ConfigError> {
+        let sounds = sounds.compile(class_names, material_names)?;
+        let mut loop_patches = Vec::new();
+        for (i, p) in sounds.profiles.iter().enumerate() {
+            for name in &p.loop_patches {
+                let ix = self
+                    .cfg
+                    .patch(name)
+                    .ok_or_else(|| ConfigError::UnknownPatch {
+                        patch: name.clone(),
+                        used_by: "element-sounds.ron loop_patches".into(),
+                    })?;
+                loop_patches.push((ix, i as ProfileIx));
+            }
+        }
+        if self.cfg.patches.len() >= usize::from(u16::MAX) {
+            return Err(ConfigError::TooManyPatches);
+        }
+        let patch = self.cfg.patches.len() as PatchIx;
+        self.cfg.patches.push(CPatch {
+            name: COMPOSED_PATCH.into(),
+            bus: Bus::Sfx,
+            max_voices: MAX_COMPOSED,
+            priority: sounds.voice.priority,
+            gain: 1000,
+            len: sounds.voice.length_frames,
+            min_gap: 0,
+            duck: None,
+            micro: true,
+        });
+        self.composition = Some(Composition {
+            composer: Composer::new(sounds),
+            ready: false,
+            patch,
+            loop_patches,
+            loops: BTreeMap::new(),
+        });
+        Ok(())
+    }
+
+    /// Tells the director that the backend can play all the clips of the element sounds.
+    pub fn set_clips_ready(&mut self, ready: bool) {
+        if let Some(c) = &mut self.composition {
+            c.ready = ready;
+        }
     }
 
     /// Frames elapsed since construction.
@@ -531,7 +660,7 @@ impl AudioDirector {
         let class_loops = self.loops.iter().filter(|l| l.is_some()).count();
         let sustained_loops = self.sustained.iter().filter(|s| s.voice.is_some()).count();
         let retreat_loop = usize::from(self.retreat.and_then(|r| r.pulse).is_some());
-        class_loops + sustained_loops + retreat_loop
+        class_loops + sustained_loops + retreat_loop + self.composed_loops().count()
     }
 
     /// Total live simulation/reaction voices (`Bus::Sfx` one-shots + class loops + sustained beds).
@@ -543,7 +672,11 @@ impl AudioDirector {
             .count();
         let class_loops = self.loops.iter().filter(|l| l.is_some()).count();
         let sustained_loops = self.sustained.iter().filter(|s| s.voice.is_some()).count();
-        one_shots + class_loops + sustained_loops
+        one_shots + class_loops + sustained_loops + self.composed_loops().count()
+    }
+
+    fn composed_loops(&self) -> impl Iterator<Item = &ComposedLoop> {
+        self.composition.iter().flat_map(|c| c.loops.values())
     }
 
     /// Patch names of currently active sustained reaction beds.
@@ -587,6 +720,9 @@ impl AudioDirector {
             {
                 sum = sum.saturating_add(u32::from(lv.gain));
             }
+        }
+        for l in self.composed_loops() {
+            sum = sum.saturating_add(u32::from(l.voice.gain));
         }
         sum
     }
@@ -651,6 +787,14 @@ impl AudioDirector {
                 self.out.push(AudioCommand::Stop { voice: lv.voice });
             }
             st.reset();
+        }
+        if let Some(c) = &mut self.composition {
+            c.composer.reset();
+            for l in core::mem::take(&mut c.loops).into_values() {
+                self.out.push(AudioCommand::Stop {
+                    voice: l.voice.voice,
+                });
+            }
         }
         self.sfx_start_times.clear();
         self.duck = None;
@@ -746,8 +890,16 @@ impl AudioDirector {
         for e in events {
             self.event(e);
         }
+        let mut composed_class = None;
+        if let Some(c) = self.composition.as_mut().filter(|c| c.ready) {
+            c.composer.record(stats);
+            composed_class = Some(c.composer.sounds.reaction_class());
+        }
         let slots = stats.classes.iter().chain(core::iter::once(&stats.hover));
         for (i, s) in slots.enumerate() {
+            if composed_class == Some(i) {
+                continue; // The composer plays this class.
+            }
             match self.cfg.classes[i] {
                 Some(CClass::Loop { .. }) => {
                     let a = &mut self.acc[i];
@@ -819,6 +971,7 @@ impl AudioDirector {
     /// what arrived since the last frame, then advances the clock and frees finished one-shots.
     pub fn frame(&mut self, view: View) {
         self.view = view;
+        self.update_composition();
         self.update_loops();
         self.update_sustained();
         self.update_bed();
@@ -1207,6 +1360,17 @@ impl AudioDirector {
     fn start_loop_at(&mut self, patch: PatchIx, gain: u16, pan: i16, semitones: u8) -> VoiceId {
         let voice = self.alloc_voice();
         let p = &self.cfg.patches[usize::from(patch)];
+        if let Some(clip) = self.loop_clip_of_patch(patch) {
+            self.out.push(AudioCommand::PlayClips {
+                voice,
+                bus: p.bus,
+                gain,
+                pan,
+                looping: true,
+                clips: vec![clip],
+            });
+            return voice;
+        }
         self.out.push(AudioCommand::Play {
             voice,
             patch: p.name.clone(),
@@ -1243,7 +1407,6 @@ impl AudioDirector {
         variant: Option<u8>,
         weight: u32,
     ) {
-        let now = self.now;
         if self.settings.muted {
             self.stats.dropped_muted += 1;
             return;
@@ -1268,13 +1431,34 @@ impl AudioDirector {
             self.stats.suppressed_sustained += 1;
             return;
         }
+        let Some((voice, gain)) = self.admit(patch, spatial) else {
+            return;
+        };
+        let p = &self.cfg.patches[usize::from(patch)];
+        self.out.push(AudioCommand::Play {
+            voice,
+            patch: p.name.clone(),
+            bus: p.bus,
+            gain,
+            pan: self.pan(x),
+            looping: false,
+            variant,
+            semitones: 0,
+        });
+        self.duck_after_start(patch);
+    }
+
+    /// Applies the gap, the start rate, the voice limits and the crowd attenuation to a new
+    /// one-shot. Returns its voice and its gain, or `None` if the director drops it.
+    fn admit(&mut self, patch: PatchIx, spatial: u16) -> Option<(VoiceId, u16)> {
+        let now = self.now;
         let p = &self.cfg.patches[usize::from(patch)];
         let (bus, cap, priority, min_gap) = (p.bus, p.max_voices, p.priority, p.min_gap);
         if let Some(&last) = self.last_start.get(&patch)
             && now < last + u64::from(min_gap)
         {
             self.stats.dropped_gap += 1;
-            return;
+            return None;
         }
         // Global per-second SFX rate limit (UI, retreat tick, KO bell, stings bypass).
         let rate_limited = bus == Bus::Sfx && priority < HIGH_PRIORITY;
@@ -1282,7 +1466,7 @@ impl AudioDirector {
             self.prune_sfx_starts(now);
             if self.sfx_start_times.len() >= usize::from(self.cfg.max_starts_per_sec) {
                 self.stats.dropped_rate += 1;
-                return;
+                return None;
             }
         }
         // Per-patch cap: steal this patch's oldest voice not started this frame.
@@ -1298,7 +1482,7 @@ impl AudioDirector {
                 Some(id) => self.steal(id),
                 None => {
                     self.stats.dropped_cap += 1;
-                    return;
+                    return None;
                 }
             }
         }
@@ -1317,7 +1501,7 @@ impl AudioDirector {
                 Some(id) => self.steal(id),
                 None => {
                     self.stats.dropped_cap += 1;
-                    return;
+                    return None;
                 }
             }
         }
@@ -1341,33 +1525,223 @@ impl AudioDirector {
                 gain,
             },
         );
-        let cmd = AudioCommand::Play {
-            voice,
-            patch: p.name.clone(),
-            bus: p.bus,
-            gain,
-            pan: self.pan(x),
-            looping: false,
-            variant,
-            semitones: 0,
-        };
-        let duck = p.duck;
-        self.out.push(cmd);
         self.last_start.insert(patch, now);
         if rate_limited && self.cfg.max_starts_per_sec > 0 {
             self.sfx_start_times.push_back(now);
         }
         self.stats.played += 1;
-        if let Some((level, frames)) = duck {
+        Some((voice, gain))
+    }
+
+    /// Applies the ambience duck of `patch` and the loudness ceiling after a start.
+    fn duck_after_start(&mut self, patch: PatchIx) {
+        let now = self.now;
+        let p = &self.cfg.patches[usize::from(patch)];
+        if let Some((level, frames)) = p.duck {
             let until = now + u64::from(frames);
             self.duck = Some(match self.duck {
                 Some((l, u)) => (l.min(level), u.max(until)),
                 None => (level, until),
             });
             self.push_buses();
-        } else if self.cfg.sfx_gain_ceiling > 0 && bus == Bus::Sfx {
+        } else if self.cfg.sfx_gain_ceiling > 0 && p.bus == Bus::Sfx {
             self.push_buses();
         }
+    }
+
+    /// Starts and continues the composed sounds of this frame.
+    fn update_composition(&mut self) {
+        let now = self.now;
+        let Some(c) = &mut self.composition else {
+            return;
+        };
+        let patch = c.patch;
+        for a in c.composer.step(now) {
+            // A voice that ended or lost its place starts again.
+            let live = a.voice.filter(|v| self.voices.contains_key(v));
+            let spatial = self.spatial_and_cull(patch, Some(a.position));
+            let (Some(voice), Some(_)) = (live, spatial) else {
+                self.start_composed(patch, a.number, a.rank, a.position, a.clips);
+                continue;
+            };
+            let len = u64::from(self.cfg.patches[usize::from(patch)].len);
+            let pan = self.pan(Some(a.position.0));
+            if let Some(v) = self.voices.get_mut(&voice) {
+                v.end = now + len;
+                self.out.push(AudioCommand::AddClips {
+                    voice,
+                    bus: Bus::Sfx,
+                    gain: v.gain,
+                    pan,
+                    clips: a.clips,
+                });
+            }
+        }
+        self.update_composed_loops();
+    }
+
+    fn start_composed(
+        &mut self,
+        patch: PatchIx,
+        number: u32,
+        rank: u16,
+        position: (i32, i32),
+        clips: Vec<ClipStart>,
+    ) {
+        if clips.is_empty() {
+            return;
+        }
+        if self.settings.muted {
+            self.stats.dropped_muted += 1;
+            return;
+        }
+        let Some(spatial) = self.spatial_and_cull(patch, Some(position)) else {
+            self.stats.dropped_culled += 1;
+            return;
+        };
+        // The most important episodes keep their voices.
+        let mine = self.voices.iter().filter(|(_, v)| v.patch == patch);
+        if mine.clone().count() >= usize::from(MAX_COMPOSED)
+            && let Some(c) = &self.composition
+        {
+            let smallest = mine
+                .map(|(id, _)| (c.composer.rank_of_voice(*id), *id))
+                .min();
+            match smallest {
+                Some((r, id)) if r < rank => self.steal(id),
+                _ => {
+                    self.stats.dropped_cap += 1;
+                    return;
+                }
+            }
+        }
+        let Some((voice, gain)) = self.admit(patch, spatial) else {
+            return;
+        };
+        self.out.push(AudioCommand::PlayClips {
+            voice,
+            bus: Bus::Sfx,
+            gain,
+            pan: self.pan(Some(position.0)),
+            looping: false,
+            clips,
+        });
+        self.duck_after_start(patch);
+        let now = self.now;
+        if let Some(c) = &mut self.composition {
+            c.composer.started(number, voice, now);
+        }
+    }
+
+    /// The loops that no director patch plays: they start with an episode and stop after it.
+    fn update_composed_loops(&mut self) {
+        let now = self.now;
+        let Some(c) = &self.composition else { return };
+        let patch = c.patch;
+        let count = c.composer.sounds.profiles.len() as ProfileIx;
+        let keys = (0..count)
+            .flat_map(|p| [ClipRole::Loop, ClipRole::Flow, ClipRole::Rush].map(|role| (p, role)));
+        for (profile, role) in keys {
+            let Some(c) = &self.composition else { return };
+            if role == ClipRole::Loop && c.loop_patches.iter().any(|&(_, p)| p == profile) {
+                continue;
+            }
+            let Some(clip) = loop_clip(&c.composer, profile, role) else {
+                continue;
+            };
+            let level = c.composer.loop_level(profile, role, now);
+            let current = c.loops.get(&(profile, role)).copied();
+            let next = match (level, current) {
+                (None, None) => continue,
+                (Some((level, position)), current) => {
+                    let spatial = self.spatial_and_cull(patch, Some(position)).unwrap_or(0);
+                    let target = (u32::from(level) * u32::from(spatial) / 1000) as u16;
+                    let pan = self.pan(Some(position.0));
+                    let step = 1000 / COMPOSED_LOOP_ATTACK;
+                    match current {
+                        None => {
+                            let voice = self.alloc_voice();
+                            let gain = target.min(step);
+                            self.out.push(AudioCommand::PlayClips {
+                                voice,
+                                bus: Bus::Sfx,
+                                gain,
+                                pan,
+                                looping: true,
+                                clips: vec![clip],
+                            });
+                            LoopVoice {
+                                voice,
+                                gain,
+                                pan,
+                                x: position.0,
+                            }
+                        }
+                        Some(l) => LoopVoice {
+                            gain: target.clamp(
+                                l.voice.gain.saturating_sub(step),
+                                l.voice.gain.saturating_add(step),
+                            ),
+                            pan,
+                            x: position.0,
+                            ..l.voice
+                        },
+                    }
+                }
+                (None, Some(l)) => {
+                    let (gain, frame) = l.ended.unwrap_or((l.voice.gain, now));
+                    let left = COMPOSED_LOOP_TAIL.saturating_sub(now - frame);
+                    if left == 0 {
+                        self.out.push(AudioCommand::Stop {
+                            voice: l.voice.voice,
+                        });
+                        if let Some(c) = &mut self.composition {
+                            c.loops.remove(&(profile, role));
+                        }
+                        continue;
+                    }
+                    LoopVoice {
+                        gain: (u64::from(gain) * left / COMPOSED_LOOP_TAIL) as u16,
+                        ..l.voice
+                    }
+                }
+            };
+            let ended = match (level, current) {
+                (None, Some(l)) => l.ended.or(Some((l.voice.gain, now))),
+                _ => None,
+            };
+            if let Some(l) = current
+                && (l.voice.gain != next.gain || (next.pan - l.voice.pan).abs() >= PARAM_PAN_STEP)
+            {
+                self.out.push(AudioCommand::Param {
+                    voice: next.voice,
+                    gain: next.gain,
+                    pan: next.pan,
+                });
+            }
+            if let Some(c) = &mut self.composition {
+                let next = ComposedLoop { voice: next, ended };
+                c.loops.insert((profile, role), next);
+            }
+        }
+    }
+
+    /// The level of a loop patch during an episode that changes it, in per mille.
+    fn target_loop_level(&self, patch: PatchIx) -> u16 {
+        self.composition
+            .as_ref()
+            .and_then(|c| {
+                let &(_, profile) = c.loop_patches.iter().find(|&&(p, _)| p == patch)?;
+                c.composer.loop_level(profile, ClipRole::Loop, self.now)
+            })
+            .map_or(1000, |(level, _)| level)
+    }
+
+    /// The clip that replaces the synthesized loop `patch`.
+    fn loop_clip_of_patch(&self, patch: PatchIx) -> Option<ClipStart> {
+        let c = self.composition.as_ref().filter(|c| c.ready)?;
+        let &(_, profile) = c.loop_patches.iter().find(|&&(p, _)| p == patch)?;
+        loop_clip(&c.composer, profile, ClipRole::Loop)
     }
 
     /// Records a discrete trigger for any sustained rule that lists `patch` in `sources`.
@@ -1533,9 +1907,12 @@ impl AudioDirector {
             let spatial = self
                 .spatial_and_cull(patch, at.map(|cx| (cx, self.view.y)))
                 .unwrap_or(0);
+            let reaction = self.target_loop_level(patch);
             let target = (level * u64::from(self.patch_gain(patch)) / 1000 * u64::from(spatial)
+                / 1000
+                * u64::from(reaction)
                 / 1000) as u16;
-            let eff_release = if suppressed {
+            let eff_release = if suppressed || reaction < 1000 {
                 release.max(SUSTAINED_CROSSFADE_RELEASE)
             } else {
                 release
@@ -1639,6 +2016,12 @@ impl AudioDirector {
             };
 
             let at = x.or(prev_voice.map(|l| l.x));
+            let reaction = self.target_loop_level(patch);
+            let release = if reaction < 1000 {
+                release.max(SUSTAINED_CROSSFADE_RELEASE)
+            } else {
+                release
+            };
             let target = if engaged && recent_active && !self.settings.muted && self.sim_active {
                 let level =
                     (u64::from(activity).saturating_mul(1000) / u64::from(full)).clamp(250, 1000);
@@ -1647,6 +2030,8 @@ impl AudioDirector {
                     .unwrap_or(0);
                 (level * u64::from(max_gain) / 1000 * u64::from(self.patch_gain(patch)) / 1000
                     * u64::from(spatial)
+                    / 1000
+                    * u64::from(reaction)
                     / 1000) as u16
             } else {
                 0
@@ -1778,6 +2163,23 @@ impl AudioDirector {
             }
         }
     }
+}
+
+fn loop_clip(composer: &Composer, profile: ProfileIx, role: ClipRole) -> Option<ClipStart> {
+    let of_target = Selection {
+        gesture: Gesture::Douse,
+        target: Some(profile),
+        agent: None,
+    };
+    let (clip, cdb) = composer.sounds.clip(of_target, role, 0)?;
+    Some(ClipStart {
+        clip: clip.to_owned(),
+        delay_ms: 0,
+        rate: 1000,
+        gain: composer.sounds.gain(cdb),
+        length_ms: None,
+        fade_out_ms: 0,
+    })
 }
 
 fn centroid(count: u64, x_sum: u64) -> Option<i32> {

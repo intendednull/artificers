@@ -84,6 +84,7 @@ mod tests {
             render_dirty,
             cur,
             scan,
+            liquid_falls,
             flood,
             stats,
             line_flashes,
@@ -110,6 +111,7 @@ mod tests {
         assert_eq!(*render_dirty, after.render_dirty);
         assert_eq!(*emissions_left, after.emissions_left);
         assert_eq!(*flood, after.flood);
+        assert_eq!(*liquid_falls, after.liquid_falls);
         assert_eq!(
             format!("{cur:?}{scan:?}{stats:?}{line_flashes:?}{ball_traces:?}{warps:?}"),
             format!(
