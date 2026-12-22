@@ -9930,6 +9930,124 @@ mod tests {
         }
     }
 
+    /// While the player walks and hovers, the aim guide starts inside the body on screen, and a
+    /// level Ball lands where the guide showed it.
+    #[test]
+    fn live_trial_aim_guide_starts_at_the_predicted_body() {
+        use sim::buttons::{HOVER, LEFT, RIGHT};
+        for rtt_ms in [40, 100] {
+            let NetemRoom {
+                link,
+                mut room,
+                mut peers,
+                base,
+                mut t,
+                ..
+            } = netem_room(2, rtt_ms, 0, 5, Recovery::Tcp, None, 7, Some(5_000));
+            let seat = peers[1].local_human_seat().unwrap();
+            let mut humans = [HumanFrame::default(), HumanFrame::default()];
+            let guide = |p: &Net, slot, aim, from| {
+                let (sim, mut shot) = (p.sim()?, sim::ShotPreview::default());
+                let me = sim
+                    .artificers()
+                    .into_iter()
+                    .find(|w| w.seat == Some(seat))?;
+                sim.guide_warnings_from(me.id, slot, aim, 100, 600, from, &mut shot)
+                    .ok()?;
+                Some(shot)
+            };
+            let slot = (0..sim::SLOTS as u8)
+                .find(|&slot| {
+                    guide(&peers[1], slot, 0, None)
+                        .is_some_and(|s| !s.instant && s.impact.is_some())
+                })
+                .expect("a Ball in the starter book");
+            let (start, mut next_frame) = (t, t);
+            let mut lead = Vec::new();
+            // The guide's landing with and without the pose, waiting for the real one.
+            let mut waiting: Option<(Option<sim::Px>, Option<sim::Px>, Option<sim::BodyId>)> = None;
+            let (mut on, mut off) = (Vec::new(), Vec::new());
+            for frame in 0u32..3_600 {
+                while t < next_frame {
+                    t += 1;
+                    link.clock.set(t);
+                    room.pump(base + t);
+                }
+                next_frame = t + 17;
+                // Two seconds each way, hovering for part of it.
+                let way = if frame % 240 < 120 { RIGHT } else { LEFT };
+                let hover =
+                    (60..90).contains(&(frame % 240)) || (150..165).contains(&(frame % 240));
+                humans[1].buttons = way | if hover { HOVER } else { 0 };
+                humans[1].aim = if way == RIGHT { 0 } else { 32_768 };
+                let me = peers[1]
+                    .sim()
+                    .and_then(|s| s.artificers().into_iter().find(|w| w.seat == Some(seat)));
+                if let Some(w) = me.filter(|w| w.alive && t > start + 1_000) {
+                    let pose = peers[1].own_pose(w.id).expect("a predicted pose");
+                    let (_, drawn) = peers[1].own_walk().unwrap();
+                    lead.push((pose.x - w.pos.x).unsigned_abs().into());
+                    let first = guide(&peers[1], slot, humans[1].aim, Some(pose))
+                        .and_then(|s| s.path.first().copied());
+                    if let Some(first) = first {
+                        assert_eq!(body_gap(pose, first, first), 0, "{pose:?} {first:?}");
+                        // The slide may still be hiding a correction.
+                        assert!(
+                            body_gap(drawn.pos, first, first) <= 8,
+                            "{drawn:?} {first:?}"
+                        );
+                    }
+                    if frame % 240 == 45 || frame % 240 == 200 {
+                        let land = |from| {
+                            let shot = guide(&peers[1], slot, humans[1].aim, from)?;
+                            Some(shot.impact?.at)
+                        };
+                        waiting = Some((land(Some(pose)), land(None), None));
+                        peers[1].m.as_mut().unwrap().pending = Some(Act::Cast { slot, power: 100 });
+                    }
+                }
+                for (peer, human) in peers.iter_mut().zip(&mut humans) {
+                    peer.step(17, human);
+                }
+                peers[0].records.clear();
+                let records = std::mem::take(&mut peers[1].records);
+                for e in records.iter().flat_map(|(_, events)| events) {
+                    let Some((with, without, body)) = waiting.as_mut() else {
+                        break;
+                    };
+                    match *e {
+                        SimEvent::BodySpawned { body: b, .. } if body.is_none() => *body = Some(b),
+                        SimEvent::Impact { body: b, at, .. } if *body == Some(b) => {
+                            if let (Some(a), Some(b)) = (*with, *without) {
+                                let far = |p: sim::Px| {
+                                    (p.x - at.x).unsigned_abs().max((p.y - at.y).unsigned_abs())
+                                };
+                                on.push(far(a).into());
+                                off.push(far(b).into());
+                            }
+                            waiting = None;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            eprintln!(
+                "GUIDE RTT {rtt_ms} ms, slot {slot}: body ahead p50 {} p95 {} px; {} casts, guide's \
+                 landing off by p50 {} p95 {} px with prediction, p50 {} p95 {} px without",
+                pct(&lead, 0.5),
+                pct(&lead, 0.95),
+                on.len(),
+                pct(&on, 0.5),
+                pct(&on, 0.95),
+                pct(&off, 0.5),
+                pct(&off, 0.95),
+            );
+            assert!(on.len() >= 8, "casts that landed: {}", on.len());
+            assert!(pct(&on, 0.5) <= 2, "{on:?}");
+            assert!(pct(&on, 0.5) < pct(&off, 0.5), "{on:?} {off:?}");
+        }
+    }
+
     /// The local player's body answers a press in the next frame at any round trip, and one's
     /// own timing rarely moves it.
     #[test]

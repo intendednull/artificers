@@ -41,6 +41,10 @@ away and rebuilt each time, never hashed and never sent.
   If the room's 15-tick hold runs out, the log shows neutral and prediction follows it.
 - **Corrections.** The drawn position keeps the difference as an offset that fades over about 100 ms. Differences over
   64 px, respawns and teleports jump at once. The camera and the aim line follow the drawn position.
+- **The aim guide starts from the prediction**, without the slide: its dots, "may hit you" warnings, Warp landing and
+  Brush plan, and the caster's own body in its hit tests. `Sim::guide_warnings_from`, `warp_guide_from`,
+  `stroke_warnings_from` and `plan_stroke_from` take that starting pose, read-only; without one they are the old guide.
+  A stroke past the reach is clipped by the room, never refused.
 - **Never predicted:** damage, knockback, knockouts, respawns, statuses, Swift moves, spells and other players.
 
 **Known cost: your body is drawn ahead of the shots coming at you**, by about 60 ms of movement at 40 ms RTT and

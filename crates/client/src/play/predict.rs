@@ -400,6 +400,12 @@ impl OwnBody {
         };
     }
 
+    /// Where the prediction itself is, without the slide.
+    pub(super) fn predicted(&self) -> Option<(ArtificerId, Px)> {
+        let ((id, _), (_, at)) = self.drawn.zip(self.last)?;
+        Some((id, at))
+    }
+
     fn count(&mut self, off: (i32, i32), own_timing: bool) {
         let px = off.0.abs().max(off.1.abs()).unsigned_abs();
         let c = if own_timing {

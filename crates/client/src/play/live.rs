@@ -412,6 +412,13 @@ impl Net {
         self.own_body.drawn.filter(|_| self.is_live_match())
     }
 
+    /// Where `id`'s own controls have taken it, when it is drawn ahead of the room: the aim
+    /// guide starts here. Without the slide, which only softens the picture.
+    pub(crate) fn own_pose(&self, id: sim::ArtificerId) -> Option<sim::Px> {
+        let (own, at) = self.own_body.predicted()?;
+        (own == id && self.is_live_match()).then_some(at)
+    }
+
     /// Moves the local player's Artificer in `artificers`, the views about to be drawn, to
     /// where its own controls have already taken it.
     pub(crate) fn draw_own(&self, artificers: &mut [sim::ArtificerView]) {

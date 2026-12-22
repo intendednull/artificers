@@ -55,9 +55,11 @@ struct Launch {
 
 impl Sim {
     /// Contacts of an ordinary cast that could hurt its caster.
+    #[allow(clippy::too_many_arguments)] // the opening volley, and the guide's scratch
     pub(super) fn volley_warnings(
         &self,
         w: &Artificer,
+        posed: Option<&Artificer>,
         slot: u8,
         shots: &[(Node, i32)],
         dir: (i32, i32),
@@ -72,16 +74,26 @@ impl Sim {
             dir,
             power,
         };
-        self.follow_launches(w, slot, Some(shots), vec![first], &mut warnings, falls);
+        self.follow_launches(
+            w,
+            posed,
+            slot,
+            Some(shots),
+            vec![first],
+            &mut warnings,
+            falls,
+        );
         warnings
     }
 
     /// Breadth first, so a budget spent on deep chains never hides a
     /// warning about the opening rays. `falls` receives the drop of each
     /// later Volcano, from the end of its ray to the ground.
+    #[allow(clippy::too_many_arguments)] // one queue of releases, and the guide's scratch
     fn follow_launches(
         &self,
         w: &Artificer,
+        posed: Option<&Artificer>,
         slot: u8,
         opening: Option<&[(Node, i32)]>,
         mut queue: Vec<Launch>,
@@ -148,6 +160,7 @@ impl Sim {
                         ticks,
                         &mut path,
                         Some(&mut follow),
+                        posed,
                     );
                     let mut cost = if instant { path.len() / 8 } else { path.len() };
                     follow.settle(instant, impact, &path);
@@ -348,15 +361,27 @@ impl Sim {
     /// A hand-painted Brush uses the actual freehand stroke, including
     /// clipped ink and the rotated copies from Split.
     pub fn stroke_warnings(&self, owner: ArtificerId, slot: u8, stroke: &Stroke) -> Vec<Px> {
+        self.stroke_warnings_from(owner, slot, stroke, None)
+    }
+
+    /// [`Sim::stroke_warnings`] for a caster standing at `from` (see [`Sim::guide_warnings_from`]).
+    pub fn stroke_warnings_from(
+        &self,
+        owner: ArtificerId,
+        slot: u8,
+        stroke: &Stroke,
+        from: Option<Px>,
+    ) -> Vec<Px> {
         let mut warnings = Vec::new();
         let Some(w) = self
-            .state
-            .artificers
-            .iter()
-            .find(|a| a.id == owner.0 && a.standing())
+            .artificer_index(owner.0)
+            .map(|wi| self.posed(wi, from))
+            .filter(Artificer::standing)
         else {
             return warnings;
         };
+        let w = &w;
+        let posed = from.is_some().then_some(w);
         let Some((n, offset)) = self
             .root_group(w, slot)
             .and_then(|shots| shots.first().copied())
@@ -393,7 +418,15 @@ impl Sim {
             }
         }
         if !releases.is_empty() {
-            self.follow_launches(w, slot, None, releases, &mut warnings, &mut Vec::new());
+            self.follow_launches(
+                w,
+                posed,
+                slot,
+                None,
+                releases,
+                &mut warnings,
+                &mut Vec::new(),
+            );
         }
         warnings
     }

@@ -14,6 +14,10 @@ fn world(mode: MatchMode, recipe: &str, wall: usize, roof: usize) -> Sim {
 }
 
 fn world_with(mode: MatchMode, recipe: &str, wall: usize, roof: usize, rival: u16) -> Sim {
+    world_at(64, mode, recipe, wall, roof, rival)
+}
+
+fn world_at(x: u16, mode: MatchMode, recipe: &str, wall: usize, roof: usize, rival: u16) -> Sim {
     static DATA: OnceLock<Arc<Tables>> = OnceLock::new();
     let t = DATA.get_or_init(|| {
         Arc::new(content::compile(&content::load(&content::builtin::files()).unwrap()).unwrap())
@@ -22,7 +26,7 @@ fn world_with(mode: MatchMode, recipe: &str, wall: usize, roof: usize, rival: u1
     init.config.mode = mode;
     init.config.wind = WindPreset::Calm;
     init.level = Level::flat(256, 128);
-    init.level.spawns = vec![(64, 103), (rival, 103)];
+    init.level.spawns = vec![(x, 103), (rival, 103)];
     let stone = MatId(t.materials.iter().position(|m| m.name == "Stone").unwrap() as u8);
     for (y, row) in init.level.cells.chunks_mut(256).enumerate() {
         if y >= 104 || y == roof {
@@ -40,7 +44,7 @@ fn world_with(mode: MatchMode, recipe: &str, wall: usize, roof: usize, rival: u1
     while sim.turn().phase == TurnPhase::TurnIntro {
         sim.tick(TickInput::default(), &mut Vec::new());
     }
-    assert_eq!(sim.artificers()[0].pos, Px { x: 64, y: 97 });
+    assert_eq!(sim.artificers()[0].pos, Px { x: x.into(), y: 97 });
     sim
 }
 
@@ -316,4 +320,143 @@ fn aim_guide_shows_where_a_later_volcano_lands() {
             assert_eq!(hurts_me(&mut s, deg(degrees), power), expected, "{degrees}");
         }
     }
+}
+
+/// Everything a guide shows for one aim: the paths, the warnings, the Warp landing, and for a
+/// Brush its stroke and that stroke's warnings.
+fn shown(s: &Sim, aim: u16, stroke: &Stroke, from: Option<Px>) -> impl PartialEq + std::fmt::Debug {
+    let before = s.snapshot();
+    let mut p = ShotPreview::default();
+    let risk = s.guide_warnings_from(ME, 0, aim, 60, 36, from, &mut p);
+    let all = (
+        (p.path, p.extra_paths, p.impact, p.instant, risk),
+        s.warp_guide_from(ME, 0, aim, 60, None, from),
+        s.warp_guide_from(ME, 0, aim, 60, Some(stroke), from),
+        s.plan_stroke_from(ME, 0, stroke, from),
+        s.stroke_warnings_from(ME, 0, stroke, from),
+    );
+    assert_eq!(before, s.snapshot(), "a guide changes nothing");
+    all
+}
+
+const POSED: &[&str] = &[
+    "ball explosive",
+    "ball straight explosive",
+    "ball bounce bounce explosive",
+    "ball on_impact ball explosive",
+    "ball straight airburst line volcano",
+    "ball lob on_impact line volcano",
+    "gas volcano",
+    "line explosive",
+    "liquid:Lava",
+    "ball warp",
+    "line warp",
+    "gas on_impact line warp",
+    "brush:Stone explosive",
+    "brush:Water warp",
+    "brush:Stone on_impact ball explosive",
+];
+
+/// A guide from a starting pose is the guide of a caster who really stands there: every dot,
+/// later stage, warning, landing and stroke. From no pose, or from the caster's own place, it is
+/// the guide there has always been.
+#[test]
+fn a_guide_from_a_pose_is_the_guide_of_a_caster_standing_there() {
+    let stroke = Stroke::from_slice(&[(110, 80), (90, 60), (78, 92)]).unwrap();
+    let place = |x| Px { x, y: 97 };
+    let mut moved = 0;
+    for recipe in POSED {
+        let mode = MatchMode::Live;
+        let here = world_at(64, mode, recipe, 140, 30, 224);
+        let there = world_at(73, mode, recipe, 140, 30, 224);
+        for aim in (0..32u16).map(|k| k * 2048) {
+            let real = shown(&there, aim, &stroke, None);
+            assert_eq!(
+                shown(&here, aim, &stroke, Some(place(73))),
+                real,
+                "{recipe} at {aim}"
+            );
+            let old = shown(&here, aim, &stroke, None);
+            assert_eq!(
+                shown(&here, aim, &stroke, Some(place(64))),
+                old,
+                "{recipe} at {aim}"
+            );
+            moved += usize::from(old != real);
+        }
+    }
+    assert!(moved > 200, "the pose changes the guide: {moved}");
+}
+
+/// Walking right and aiming back left, the shot passes where the room still has the caster. That
+/// is no warning. One that comes back down on the predicted body is.
+#[test]
+fn the_self_hit_warning_is_about_the_predicted_body() {
+    let from = Some(Px { x: 73, y: 97 });
+    let s = world(MatchMode::Live, "ball straight", 0, 0);
+    let mut p = ShotPreview::default();
+    let left = 32768;
+    let risk = s.guide_warnings_from(ME, 0, left, 100, 36, from, &mut p);
+    assert_eq!(risk, Ok(vec![]), "the old place is empty");
+    assert!(p.path.last().unwrap().x < 50, "it flew on: {:?}", p.path);
+    assert_ne!(p.impact.map(|i| i.hit), Some(PreviewHit::Artificer(ME)));
+
+    let s = world(MatchMode::Live, "ball", 0, 0);
+    let risk = s.guide_warnings_from(ME, 0, UP, 45, 600, from, &mut p);
+    let hit = p.impact.unwrap();
+    assert_eq!(
+        hit.hit,
+        PreviewHit::Artificer(ME),
+        "back down on the caster"
+    );
+    assert_eq!(risk, Ok(vec![hit.at]));
+    assert!(
+        (69..=77).contains(&hit.at.x),
+        "on the predicted body: {hit:?}"
+    );
+}
+
+/// A stroke drawn from the predicted body and cast from the real one, up to a dozen pixels
+/// either way: the room clips it to its reach and never refuses it.
+#[test]
+fn a_stroke_at_the_edge_of_reach_is_clipped_and_never_refused() {
+    let mut furthest = 0;
+    for ahead in -12..=12 {
+        for end in [(255, 97), (0, 97), (64, 0), (200, 10), (5, 20), (255, 127)] {
+            let mut s = world(MatchMode::Live, "brush:Water", 0, 0);
+            let from = Px {
+                x: 64 + ahead,
+                y: 97,
+            };
+            let far = Stroke::from_slice(&[(from.x as u16, 90), end]).unwrap();
+            let drawn = s.plan_stroke_from(ME, 0, &far, Some(from)).unwrap();
+            // What the client commits: points already clamped to the reach it showed.
+            let stroke = Stroke::from_slice(&drawn.waypoints).unwrap();
+            let cast = s.plan_stroke(ME, 0, &stroke).unwrap();
+            let (a, b) = (*drawn.pixels.last().unwrap(), *cast.pixels.last().unwrap());
+            let off = |a: u16, b: u16| (i32::from(a) - i32::from(b)).abs();
+            furthest = furthest.max(off(a.0, b.0).max(off(a.1, b.1)));
+
+            let mut events = vec![];
+            let input = TickInput {
+                act: Some(Act::CastStroke { slot: 0, stroke }),
+                ..Default::default()
+            };
+            s.tick_multi(&[input, TickInput::default()], &mut events);
+            let has = |f: fn(&SimEvent) -> bool| events.iter().any(f);
+            assert!(
+                has(|e| matches!(e, SimEvent::Cast { artificer: ME, .. })),
+                "{ahead} {end:?}"
+            );
+            assert!(
+                !has(|e| matches!(e, SimEvent::InputRejected { .. })),
+                "{ahead} {end:?}: {events:?}"
+            );
+        }
+    }
+    eprintln!("a stroke's end moves by up to {furthest} px for a body up to 12 px out");
+    assert!(
+        furthest <= 13,
+        "clipped by no more than the body was out: {furthest}"
+    );
 }

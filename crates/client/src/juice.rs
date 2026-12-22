@@ -3994,7 +3994,8 @@ fn aim_arc(
     let mut landing = None;
     // Query the mode before borrowing the match for preview below.
     let click_cast = in_match && show_guide && crate::play::live_match_running();
-    let mut arc = |sim: &sim::Sim, w: &sim::ArtificerView| {
+    // `from`: where the player's own Artificer is drawn ahead of the room, if it is.
+    let mut arc = |sim: &sim::Sim, w: &sim::ArtificerView, from: Option<sim::Px>| {
         // Keep the actual landing in sight during retreat. Starting a new
         // aim always gives the next cast priority over a previous Ball.
         if track_ball {
@@ -4016,21 +4017,27 @@ fn aim_arc(
         };
         let stroke = paint.as_ref().and_then(|p| p.stroke.as_ref());
         if landing.is_none() && (!in_paint_mode || stroke.is_some()) {
-            landing = sim.warp_guide(w.id, input.wand, input.aim, power, stroke);
+            landing = sim.warp_guide_from(w.id, input.wand, input.aim, power, stroke, from);
         }
         if !cfg.fx.juice {
             return;
         }
         if in_paint_mode {
             if let Some(stroke) = stroke {
-                warnings = sim.stroke_warnings(w.id, input.wand, stroke);
+                warnings = sim.stroke_warnings_from(w.id, input.wand, stroke, from);
             }
             return;
         }
         let ticks = (u32::from(j.tune.arc_ms) * 60 / 1000) as u16;
-        if let Ok(risks) =
-            sim.guide_warnings(w.id, input.wand, input.aim, power, ticks, &mut j.preview)
-        {
+        if let Ok(risks) = sim.guide_warnings_from(
+            w.id,
+            input.wand,
+            input.aim,
+            power,
+            ticks,
+            from,
+            &mut j.preview,
+        ) {
             warnings = risks;
             aim_marks(&j.preview, actors.size, j.tune.arc_every, &mut dots);
         }
@@ -4039,9 +4046,9 @@ fn aim_arc(
         && let Some(w) = actors.active()
     {
         match &*source {
-            WorldSource::Sim { sim, .. } => arc(sim, w),
+            WorldSource::Sim { sim, .. } => arc(sim, w, None),
             WorldSource::Match(_) => {
-                crate::play::with_net(|n| n.sim().map(|sim| arc(sim, w)));
+                crate::play::with_net(|n| n.sim().map(|sim| arc(sim, w, n.own_pose(w.id))));
             }
             WorldSource::Synthetic { .. } => {}
         }
