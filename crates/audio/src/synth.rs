@@ -233,6 +233,9 @@ impl PatchTable {
                 bus: *bus,
                 level: *level,
             }),
+            // The native synthesizer has no clips. The director does not send these commands
+            // until `set_clips_ready(true)`.
+            AudioCommand::PlayClips { .. } | AudioCommand::AddClips { .. } => None,
             AudioCommand::Music { .. } => None,
         }
     }
