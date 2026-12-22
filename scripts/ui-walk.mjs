@@ -914,6 +914,13 @@ function checkLiveHud(snap) {
       timer.y >= lives.y + lives.h || timer.y + timer.h <= lives.y) {
     throw Error('Live Trial clock missing or clipped ' + JSON.stringify({banner, timer, lives}));
   }
+  // Long numbers once pushed the network readout over the clock on a phone.
+  const net = snap.nodes['hud.net.transport']?.bounds;
+  for (const box of [banner, timer, lives]) {
+    if (net && net.x < box.x + box.w - 1 && box.x < net.x + net.w - 1 &&
+        net.y < box.y + box.h - 1 && box.y < net.y + net.h - 1)
+      throw Error('The network readout covers the top banner ' + JSON.stringify({net, box}));
+  }
   if (snap.layout === 'compact_touch' &&
       /^(Knocked out|Choose respawn)/.test(snap.nodes['hud.banner.turn']?.value ?? '') &&
       !snap.nodes['hud.dock.spells']) return; // Taps go to the arena during a pick.

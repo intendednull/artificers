@@ -52,7 +52,6 @@ with a shared spell or book. Clear the name to let it follow the recipe again.
 Your custom icons appear on the casting bar, which shows remaining turns or live seconds.
 Hover over a spell there to compare damage, reach and both wait times.
 Press **Q** to aim Swift, then cast it without spending your action.
-A “may hit you” warning lets you decide whether to take the risk.
 
 Guest saves belong to this site on this device. Use **Lab options → Profile** to download a backup.
 A fresh browser starts with the built-in books and maps. Party members can share a Lab or enter

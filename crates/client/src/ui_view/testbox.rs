@@ -132,7 +132,6 @@ pub struct LiveTestbox {
     events: Vec<SimEvent>,
     /// Reusable shot preview buffer.
     preview: ShotPreview,
-    warnings: Vec<Px>,
     /// True when the pixel buffer needs uploading to `self.image`.
     dirty_image: bool,
     /// Player-facing compact status text rendered under `canvas.craft.testbox`.
@@ -261,7 +260,6 @@ impl LiveTestbox {
         self.ticks_since_fire = SETTLE_TICKS;
         self.settle_until = SETTLE_TICKS;
         self.preview = ShotPreview::default();
-        self.warnings.clear();
         self.element_rgb = crate::elements::spell_element(tables, book, slot).tip;
         self.dirty_image = true;
 
@@ -527,22 +525,20 @@ impl LiveTestbox {
         } else {
             self.preview.path.clear();
             self.preview.extra_paths.clear();
-            self.warnings.clear();
         }
     }
 
     fn refresh_guide(&mut self) {
         if let Some(sim) = &self.sim {
-            self.warnings = sim
-                .guide_warnings(
-                    ArtificerId(0),
-                    self.active_slot,
-                    self.last_aim,
-                    self.last_power,
-                    36,
-                    &mut self.preview,
-                )
-                .unwrap_or_default();
+            // A refused preview leaves an empty path.
+            let _ = sim.preview_guide(
+                ArtificerId(0),
+                self.active_slot,
+                self.last_aim,
+                self.last_power,
+                36,
+                &mut self.preview,
+            );
         }
     }
 
@@ -906,13 +902,6 @@ impl LiveTestbox {
             labels.draw(at, left, total, (W, H), |x, y, w, h, [r, g, b]| {
                 fill_rect(&mut px, x, y, w, h, [r, g, b, 255]);
             });
-        }
-        if !self.warnings.is_empty() {
-            let mut rect = |x, y, w, h, color| fill_rect(&mut px, x, y, w, h, color);
-            for &at in &self.warnings {
-                crate::spell_fx::warning::contact(at, self.reduced_flash, &mut rect);
-            }
-            crate::spell_fx::warning::cavern_label(&mut rect);
         }
         px
     }
@@ -1404,46 +1393,45 @@ fn draw_ring(px: &mut [u8], cx: i32, cy: i32, r: i32, c: [u8; 4]) {
 mod tests {
     use super::*;
 
+    /// Hurting yourself is part of the game, so the cavern shows the path of a shot that falls
+    /// back on its caster and says nothing about it.
     #[test]
-    fn aim_warning_marks_the_actual_impact_and_clears_with_aim() {
+    fn a_shot_straight_up_shows_its_guide_and_no_warning() {
         let cat = crate::play::real_catalog();
         let mut fonts = Assets::<Font>::default();
         let mut images = Assets::<Image>::default();
         let theme = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
         let mut book = cat.tables.default_spellbook.clone();
-        book.spells[0] =
-            content::starter::recipe(&cat.tables, 0, "ball straight explosive").unwrap();
+        book.spells[0] = content::starter::recipe(&cat.tables, 0, "ball explosive").unwrap();
         let mut tb = LiveTestbox::default();
         tb.reset(&cat.tables, &book, 0);
-        tb.last_aim = 49152;
+        tb.last_aim = 16384;
+        tb.last_power = 40;
         tb.refresh_guide();
-        let at = tb.preview.impact.unwrap().at;
-        assert_eq!(tb.warnings, vec![at]);
-        for (reduced, tint) in [(false, [255, 102, 69, 255]), (true, [228, 143, 93, 255])] {
+        // The league's check still says this shot can hurt its caster.
+        let sim = tb.sim.as_ref().unwrap();
+        let mut path = ShotPreview::default();
+        let risks = sim.guide_warnings(ArtificerId(0), 0, 16384, 40, 36, &mut path);
+        assert!(!risks.unwrap().is_empty());
+        assert!(!tb.preview.path.is_empty());
+        for reduced in [false, true] {
             tb.reduced_flash = reduced;
-            let frame = tb.render_rgba(&theme);
-            let offset = ((at.y * i32::from(W) + at.x) * 4) as usize;
-            assert_eq!(frame[offset..offset + 4], tint);
-            // The tiny label remains visible even when the compact
-            // layout has no separate text readout under the cavern.
-            let label = &frame[..usize::from(W) * 13 * 4];
+            let guided = tb.render_rgba(&theme);
+            let preview = std::mem::take(&mut tb.preview);
+            let bare = tb.render_rgba(&theme);
+            tb.preview = preview;
+            let has = |frame: &[u8], ink: [u8; 4]| frame.chunks_exact(4).any(|p| p == ink);
+            assert!(guided != bare, "the guide is drawn");
+            for ink in [[255, 102, 69, 255], [228, 143, 93, 255]] {
+                assert!(!has(&guided, ink), "a warning mark");
+            }
+            // The label sat along the top edge.
+            let top = usize::from(W) * 13 * 4;
             assert!(
-                label
-                    .chunks_exact(4)
-                    .filter(|p| *p == [255, 249, 210, 255])
-                    .count()
-                    > 60
+                !has(&guided[..top], [255, 249, 210, 255]),
+                "a warning label"
             );
         }
-        tb.last_aim = 0;
-        tb.refresh_guide();
-        assert!(tb.warnings.is_empty());
-        let frame = tb.render_rgba(&theme);
-        assert!(
-            !frame[..usize::from(W) * 13 * 4]
-                .chunks_exact(4)
-                .any(|p| p == [255, 249, 210, 255])
-        );
     }
 
     #[test]

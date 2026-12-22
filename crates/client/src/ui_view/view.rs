@@ -4098,19 +4098,31 @@ fn spawn_hud_pause(
             if n.value.as_deref() == Some("Local") {
                 continue;
             }
-            let mut e = rg.spawn((
-                Node {
-                    padding: UiRect::axes(Val::Px(6.0), Val::Px(3.0)),
-                    ..default()
-                },
-                BackgroundColor(t.slate_bg.with_alpha(0.72)),
-            ));
+            // A phone's top row has no room for it beside the clock, lives and wind, so it hangs
+            // below the buttons and wraps. Practice has its tools there, and no clock.
+            let below = ctx.compact()
+                && !snap
+                    .nodes
+                    .contains_key(&ui::ids::BTN_PRACTICE_RETURN_LAB.id());
+            let mut node = Node {
+                padding: UiRect::axes(Val::Px(6.0), Val::Px(3.0)),
+                ..default()
+            };
+            if below {
+                node.position_type = PositionType::Absolute;
+                node.top = Val::Percent(100.0);
+                node.right = Val::Px(0.0);
+                node.margin.top = Val::Px(4.0);
+                node.max_width = Val::Px(150.0);
+            }
+            let mut e = rg.spawn((node, BackgroundColor(t.slate_bg.with_alpha(0.72))));
             if let Some(layer) = live {
                 e.insert((QaTag((*id).clone()), layer));
             }
             e.with_children(|c| {
                 c.spawn((
                     Text::new(value_text(id, n)),
+                    TextLayout::justify(if below { Justify::Right } else { Justify::Left }),
                     t.body_font_px(10.0),
                     TextColor(t.ash),
                     Bind {
