@@ -58,6 +58,8 @@ const EASY_MARGIN: i32 = 24;
 /// Turns in a hundred on which Easy overcooks its throw, and by how many pixels.
 const EASY_WILD_PCT: u32 = 50;
 const EASY_WILD_PX: (i32, i32) = (45, 110);
+/// Its usual error is this many times smaller on those.
+const EASY_WILD_STEADY: i32 = 5;
 /// Turns in a hundred that Easy wastes, by wandering off or lobbing something at nobody.
 const EASY_IDLE_PCT: u32 = 12;
 /// Easy's error, in tenths of a degree and points of power. It mostly throws long, so a miss
@@ -866,6 +868,7 @@ fn easy(sim: &Sim, info: &MatchInfo, me: &ArtificerView, cands: &[Candidate]) ->
         calm.map_or(first, |(_, c)| c)
     };
     // Some turns it overcooks the throw: a scary near miss that sails past.
+    let mut wobble = 1;
     let best = if rand(info, sim, me, 6) % 100 < EASY_WILD_PCT {
         let in_band = |c: &&Candidate| {
             c.slot == best.slot && (-EASY_WILD_PX.1..=-EASY_WILD_PX.0).contains(&c.score)
@@ -880,7 +883,11 @@ fn easy(sim: &Sim, info: &MatchInfo, me: &ArtificerView, cands: &[Candidate]) ->
             wide = cands.iter().filter(in_band).collect();
         }
         let n = rand(info, sim, me, 7) as usize % wide.len().max(1);
-        wide.get(n).copied().unwrap_or(best)
+        // That is the miss. Much more wobble and it would only look aimless.
+        wide.get(n).copied().map_or(best, |c| {
+            wobble = EASY_WILD_STEADY;
+            c
+        })
     } else {
         best
     };
@@ -889,8 +896,8 @@ fn easy(sim: &Sim, info: &MatchInfo, me: &ArtificerView, cands: &[Candidate]) ->
     let n_pow = (rand(info, sim, me, 3) % (EASY_POWER_LONG + EASY_POWER_SHORT + 1)) as i32
         - EASY_POWER_SHORT as i32;
     Some(Candidate {
-        aim: best.aim + n_aim * longer(best.aim),
-        power: (i32::from(best.power) + n_pow).clamp(20, 100) as u8, // clamped
+        aim: best.aim + n_aim * longer(best.aim) / wobble,
+        power: (i32::from(best.power) + n_pow / wobble).clamp(20, 100) as u8, // clamped
         ..*best
     })
 }
