@@ -278,7 +278,7 @@ impl Sim {
             if let Some(i) = self.active_index() {
                 let w = &mut self.state.artificers[i];
                 w.hover = HOVER_FULL;
-                status::turn_start(&tables, w, out);
+                status::turn_start(&tables, w, true, out);
                 if !w.standing() {
                     self.resolve_deaths(out);
                     continue;
@@ -420,6 +420,11 @@ impl Sim {
         // just cast (so a 1-turn cooldown skips exactly one turn).
         let (cast, cast_spell) = (self.state.turn.cast, self.state.turn.cast_spell);
         let swift_used = self.state.turn.swift_used;
+        // The seat has had its chance to walk out of whatever hurts.
+        let seat = self.state.turn.active_seat;
+        for w in self.state.artificers.iter_mut().filter(|w| w.seat == seat) {
+            w.lingered = 0;
+        }
         if let Some(i) = self.active_index() {
             let w = &mut self.state.artificers[i];
             for (k, cd) in w.cooldowns.iter_mut().enumerate() {
@@ -563,6 +568,7 @@ impl Sim {
             rise_px,
             mat,
             warning_rounds,
+            ..
         }) = self.tables.calamity(Calamity::LavaTide)
         else {
             return;

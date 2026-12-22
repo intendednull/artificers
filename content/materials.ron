@@ -173,9 +173,9 @@
   Material(
     id: 18, name: "Lava", glyph: "L",
     phase: Liquid, density: 200, flow: 1,             // "viscous, slow-flowing"; flow TUNE(neon)
-    tags: [Igniter, Hazard],
+    tags: [Igniter, Hazard, LongWait],                // spells that place it wait at least 30 s
     stain: Some((kind: Burning, rate: 40)),           // TUNE(neon)
-    contact_damage: Some((hp_per_second: 30, kind: Burn)), // TUNE(neon) "heavy burn damage"
+    contact_damage: Some((hp_per_second: 15, kind: Burn)), // SIM 37: 30 → 15; still the worst to stand in
     render: (palette: ["#A31B0B", "#E84C14", "#FFBF36"], glow: "#FF5514", emissive: 100, anim: Crust, pattern: Clumps),
     obs: (priority: 10, hazard: Burn),
   ),
@@ -248,7 +248,7 @@
     phase: Energy,
     tags: [Hazard],
     aux: Lifetime(4, 8, Air),                         // TUNE(neon) "transient pulse"
-    contact_damage: Some((hp_per_second: 60, kind: Shock)), // TUNE(neon)
+    contact_damage: Some((hp_per_second: 12, kind: Shock)), // SIM 37: 60 → 12
     render: (palette: ["#2EA8FF", "#99F0FF", "#FFFFFF"], glow: "#7DF2FF", emissive: 100, anim: Arc),
     obs: (priority: 10, hazard: Shock),
   ),
