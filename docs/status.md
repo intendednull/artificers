@@ -436,7 +436,7 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 - **Scatter the last two cloud patterns (next visual batch):** Brimstone's crossed lines and Gunpowder's embers still sit in
   regular rows. Give them the scatter the other marks have: `mark_at` in `gas.wesl` and its twin in `gas_render/flavor.rs`.
 - **Known limit of v0.36.0: a harmful gas can be hidden under a thinner one.** Gases are painted in a fixed order, so Oil,
-  Flux or fire can cover a thicker Hex Ooze, Acid, Electricity or steam cloud. Fixed on `fix/spell-looks` for a later release:
+  Flux or fire can cover a thicker Hex Ooze, Acid, Electricity or steam cloud. Fixed for v0.36.2:
   mixed gases show as drifting patches, each in one gas's own look. A gas dense enough to hurt keeps a quarter of the cloud and
   the rest is shared by density. Tested by `a_harmful_gas_is_never_hidden_under_a_thinner_one` and
   `a_gas_that_can_hurt_shows_through_any_other`.

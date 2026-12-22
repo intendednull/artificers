@@ -332,7 +332,8 @@ A `sheet.txt` line is `name|recipe|degrees|power|full or reduced|ticks`. Unless 
 
 ### Findings, worst first
 
-**Status on `fix/spell-looks`.** Seen in the practice cavern, before and after. Match, phone and shader cost are still to be checked.
+**Status in v0.36.2.** Seen in the practice cavern and in a match, on desktop and at phone size. Gases that mix show as patches in each gas's own look.
+Against v0.36.0, the patches cost 1.55% more drawing instructions per frame with five clouds at phone size and 0.35% with one.
 
 | Finding | Status |
 | --- | --- |
