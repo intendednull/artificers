@@ -3,14 +3,58 @@ use serde_json::{Value, json};
 use sim::{MatchInit, Needs, Outcome, Sim, Spellbook, Tables, TickInput};
 use std::sync::Arc;
 
+mod blame;
+mod escape;
 mod explain;
+mod live;
 mod measure;
+mod shake;
 
 struct Entry {
     book: Spellbook,
     script: agent::LeagueStrategy,
     /// How the script plays: "guided" or "blind". Every log says so, because the two never compare.
+    /// "easy" and "tactical" are the built-in bots with the entrant's book.
     pilot: &'static str,
+}
+
+/// Measurement switches. With none set, a log is what it always was.
+#[derive(Clone, Copy, Debug, Default)]
+struct Options {
+    explain: bool,
+    /// Record who made what hurt each player.
+    blame: bool,
+    shake: shake::Shake,
+    /// Players in a Live Trial. 0 plays duels.
+    live: usize,
+}
+
+/// Whoever plays one seat.
+#[derive(Clone)]
+enum Pilot {
+    Script(agent::LeaguePilot),
+    Bot(agent::Bot, agent::Controller),
+}
+
+impl Pilot {
+    fn new(entry: &Entry, seat: sim::SeatId) -> Pilot {
+        match agent::BotKind::parse(entry.pilot) {
+            Some(kind) => Pilot::Bot(agent::Bot::new(kind, seat), agent::Controller::new(seat)),
+            None => Pilot::Script(agent::LeaguePilot::new(seat)),
+        }
+    }
+
+    fn input(&mut self, sim: &Sim, info: &agent::MatchInfo, entry: &Entry) -> TickInput {
+        match self {
+            Pilot::Script(p) => p.input(sim, info, &entry.script),
+            Pilot::Bot(bot, walker) => {
+                if walker.wants_plan(sim) {
+                    walker.set_plan(sim, &bot.plan(sim, info));
+                }
+                walker.input(sim, info)
+            }
+        }
+    }
 }
 
 /// "guided", "blind" or "mixed" for everyone in a log.
@@ -218,15 +262,17 @@ fn cause_name(t: &Tables, cause: &sim::DamageCause) -> String {
 /// The active seat's script input.
 fn seat_input(
     sim: &Sim,
-    scripts: &mut [agent::LeaguePilot; 2],
+    scripts: &mut [Pilot; 2],
     players: [&Entry; 2],
     info: &agent::MatchInfo,
+    shake: shake::Shake,
 ) -> TickInput {
     let Needs::Input(seat) = sim.needs() else {
         return TickInput::default();
     };
     let i = usize::from(seat.0);
-    scripts[i].input(sim, info, &players[i].script)
+    let input = scripts[i].input(sim, info, players[i]);
+    shake.apply(info.seed, sim.turn().turn.into(), input)
 }
 
 fn duel(
@@ -235,7 +281,7 @@ fn duel(
     level: &content::LevelData,
     seed: u64,
     players: [&Entry; 2],
-    explain: bool,
+    options: Options,
 ) -> Value {
     let mut init = opening(t, level, seed);
     for (seat, entry) in init.seats.iter_mut().zip(players) {
@@ -243,7 +289,14 @@ fn duel(
     }
     let mut sim = Sim::new(t.clone(), &init).expect("valid duel");
     let info = agent::MatchInfo::from_init(&init);
-    let mut scripts = [0, 1].map(|i| agent::LeaguePilot::new(sim::SeatId(i)));
+    let mut scripts = [0, 1].map(|i| Pilot::new(players[usize::from(i)], sim::SeatId(i)));
+    let mut ledger = options.blame.then(|| blame::Ledger::new(&sim));
+    // [turn, victim, when, "maker:cause", health], when each seat was first asked, every cast.
+    let mut hurt: Vec<Value> = Vec::new();
+    let mut first_asked = [None; 2];
+    let mut cast_log: Vec<[u32; 3]> = Vec::new();
+    // What was wrong with the last turn each seat got: could it have lived?
+    let mut this_turn: Option<(Sim, Option<escape::Cast>)> = None;
     let mut history: Vec<explain::Before> = Vec::new();
     let terrain = |s: &Sim| {
         s.cells()
@@ -269,10 +322,12 @@ fn duel(
         let input = match sim.needs() {
             Needs::Input(seat) => {
                 if asked != Some(sim.turn().turn) {
+                    first_asked[usize::from(seat.0)].get_or_insert(sim.turn().turn + 1);
+                    this_turn = options.blame.then(|| (sim.clone(), None));
                     asked = Some(sim.turn().turn);
                     history.push(explain::Before::new(&sim, &scripts, seat));
                 }
-                seat_input(&sim, &mut scripts, players, &info)
+                seat_input(&sim, &mut scripts, players, &info, options.shake)
             }
             Needs::Nothing => TickInput::default(),
             Needs::Finished(Outcome::Win(team)) => break Some(team.0),
@@ -283,8 +338,34 @@ fn duel(
         // Read before the tick: a fall can end the turn it happened in.
         let acting = sim.turn().active_artificer.map(|a| usize::from(a.0));
         let turn = sim.turn().turn;
-        let at = (explain && matches!(input.act, Some(sim::Act::Cast { .. }))).then(|| sim.clone());
+        let casting = matches!(
+            input.act,
+            Some(sim::Act::Cast { .. } | sim::Act::CastStroke { .. })
+        );
+        let at = (options.explain && casting).then(|| sim.clone());
+        if casting && let Some((_, cast)) = &mut this_turn {
+            *cast = Some(escape::Cast {
+                at: sim.clone(),
+                input,
+            });
+        }
         sim.tick(input, &mut events);
+        if let Some(book) = &mut ledger {
+            let cast = cast_log.last().is_some_and(|c| c[0] == turn + 1);
+            for (v, what, amount) in book.saw(&sim, &events) {
+                let when = match acting {
+                    Some(a) if a == v && cast => "after_cast",
+                    Some(a) if a == v => "before_cast",
+                    _ => "rival_turn",
+                };
+                match hurt.last_mut() {
+                    Some(h) if h[0] == turn + 1 && h[1] == v && h[2] == when && h[3] == what => {
+                        h[4] = json!(h[4].as_u64().unwrap_or(0) + u64::from(amount));
+                    }
+                    _ => hurt.push(json!([turn + 1, v, when, what, amount])),
+                }
+            }
+        }
         if let Some(now) = history.last_mut() {
             now.saw(at, input, &events);
         }
@@ -296,6 +377,7 @@ fn duel(
                     let i = usize::from(artificer.0);
                     casts[i][usize::from(slot)] += 1;
                     last[i] = Some(usize::from(slot));
+                    cast_log.push([turn + 1, i as u32, u32::from(slot) + 1]);
                 }
                 sim::SimEvent::Damage {
                     artificer,
@@ -336,9 +418,18 @@ fn duel(
                         "knockout"
                     };
                     let (by, cause) = last_hit[v].clone().unwrap_or(("none", String::new()));
-                    falls.push(json!({"seat":v,"how":how,"last_hit_by":by,"last_cause":cause,
-                        "caused_by":explain::cause(&history, v, turn, players, &info),
-                        "turn":sim.turn().turn+1,"on_own_turn":acting==Some(v),"last_slot":last[v].map(|j| j + 1)}));
+                    let mut fall = json!({"seat":v,"how":how,"last_hit_by":by,"last_cause":cause,
+                        "caused_by":explain::cause(&history, v, turn, players, &info, options.shake),
+                        "turn":sim.turn().turn+1,"on_own_turn":acting==Some(v),"last_slot":last[v].map(|j| j + 1)});
+                    if let Some(book) = &ledger {
+                        fall["lost_to"] = json!(book.lost[v]);
+                        if acting == Some(v)
+                            && let Some((start, cast)) = &this_turn
+                        {
+                            fall["escapes"] = escape::ways_out(start, cast.as_ref(), v, &info);
+                        }
+                    }
+                    falls.push(fall);
                 }
                 sim::SimEvent::InputRejected { .. } => denied += 1,
                 _ => {}
@@ -349,7 +440,12 @@ fn duel(
         "ticks":sim.tick_count(),"hash":format!("{:016x}",sim.state_hash()),"casts":casts,"damage":damage,"denied":denied,
         "self_damage":self_damage,"uncredited_damage":uncredited,"falls":falls,
         "solid_loss_pct":100*before.saturating_sub(terrain(&sim))/before.max(1)});
-    if explain {
+    if options.blame {
+        row["hurt"] = json!(hurt);
+        row["first_asked"] = json!(first_asked);
+        row["cast_log"] = json!(cast_log);
+    }
+    if options.explain {
         let ends = history.iter().skip(1).map(|h| &h.sim).chain([&sim]);
         row["trace"] = history
             .iter()
@@ -365,7 +461,7 @@ fn main() -> Result<(), String> {
     let (t, _) = harness::play::content()?;
     let input = args
         .get(1)
-        .ok_or("use --catalog, --check FILE or FILE ROUND REPEATS [--guided] [--explain]")?;
+        .ok_or("use --catalog, --check FILE or FILE|--starters ROUND REPEATS [--guided] [--explain] [--blame] [--aim-error=DEGREES,POWER] [--bot=easy|tactical] [--live=PLAYERS]")?;
     if input == "--catalog" {
         let levels = content::builtin::levels().map_err(|e| format!("{e:?}"))?;
         println!("{}", dictionary(&t, &levels));
@@ -377,28 +473,62 @@ fn main() -> Result<(), String> {
     } else {
         input
     };
-    let options = args.get(4..).unwrap_or_default();
-    if let Some(other) = options
-        .iter()
-        .find(|o| !["--explain", "--guided"].contains(&o.as_str()))
-    {
-        return Err(format!("unknown option {other}"));
+    let mut options = Options::default();
+    let (mut guided, mut bot) = (false, None);
+    for o in args.get(4..).unwrap_or_default() {
+        let bad = || format!("unknown option {o}");
+        match o.split_once('=') {
+            None if o == "--explain" => options.explain = true,
+            None if o == "--guided" => guided = true,
+            None if o == "--blame" => options.blame = true,
+            Some(("--aim-error", v)) => {
+                options.shake = shake::Shake::parse(v).ok_or_else(bad)?;
+            }
+            Some(("--live", v)) => {
+                options.live = v
+                    .parse()
+                    .ok()
+                    .filter(|n| (2..=6).contains(n))
+                    .ok_or_else(bad)?;
+            }
+            Some(("--bot", "easy")) => bot = Some("easy"),
+            Some(("--bot", "tactical")) => bot = Some("tactical"),
+            _ => return Err(bad()),
+        }
     }
-    let explain = options.iter().any(|o| o == "--explain");
-    let mut entrants: Vec<Value> =
+    let mut entrants: Vec<Value> = if input == "--starters" {
+        vec![]
+    } else {
         serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
-    if options.iter().any(|o| o == "--guided") {
+            .map_err(|e| e.to_string())?
+    };
+    if guided {
         // Compare frozen blind books with the same ones aimed by the guide.
         for entry in &mut entrants {
             entry["pilot"] = json!("guided");
         }
     }
-    let entries = entrants
+    let mut entries = entrants
         .iter()
         .enumerate()
         .map(|(i, v)| parse(&t, v).map_err(|e| format!("entry {}: {e}", i + 1)))
         .collect::<Result<Vec<_>, _>>()?;
+    if input == "--starters" {
+        // The books every new player gets, for the built-in bots.
+        for (book, _) in content::starter::books(&t)? {
+            let script =
+                agent::LeagueStrategy::from_json(&json!({"near": 0, "lift": 0, "power": 80,
+                "close": [1,2,3,4,5,6,7], "far": [1,2,3,4,5,6,7], "pilot": "guided"}));
+            entries.push(Entry {
+                book,
+                script: script.ok_or("starter script")?,
+                pilot: "guided",
+            });
+        }
+    }
+    if let Some(kind) = bot {
+        entries.iter_mut().for_each(|e| e.pilot = kind);
+    }
     let round = if check {
         0
     } else {
@@ -447,7 +577,19 @@ fn main() -> Result<(), String> {
                     let (name, level) = &levels[map];
                     let players = pair.map(|i| &entries[i]);
                     let t = &t;
-                    scope.spawn(move || duel(t, name, level, seed, players, explain))
+                    let entries = &entries;
+                    scope.spawn(move || {
+                        if options.live == 0 {
+                            return duel(t, name, level, seed, players, options);
+                        }
+                        // The pair, then whoever follows them in the roster.
+                        let first = pair[0].max(pair[1]) + 1;
+                        let more = (0..entries.len()).map(|k| (first + k) % entries.len());
+                        let more = more.filter(|k| !pair.contains(k)).take(options.live - 2);
+                        let seats: Vec<_> =
+                            pair.into_iter().chain(more).map(|k| &entries[k]).collect();
+                        live::trial(t, name, level, seed, &seats, options)
+                    })
                 })
                 .collect();
             for job in results {

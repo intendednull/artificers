@@ -3,7 +3,8 @@
 //! `SimEvent::Damage::by` names nobody for embers, lava, falls and slams, so it cannot say whose
 //! spell a knockout came from. The sim is deterministic, so this asks it directly: take the state
 //! before a cast, pass instead, let both scripts carry on, and see whether the loser still falls.
-use super::{Entry, seat_input};
+use super::shake::Shake;
+use super::{Entry, Pilot, seat_input};
 use agent::{Controller, MatchInfo, Retreat, Step, TurnPlan};
 use std::collections::BTreeMap;
 
@@ -21,7 +22,7 @@ const FLIGHT: u16 = 600;
 /// The duel as it stood when a seat was first asked to act.
 pub struct Before {
     pub sim: Sim,
-    scripts: [agent::LeaguePilot; 2],
+    scripts: [Pilot; 2],
     seat: usize,
     turn: u32,
     cast: Option<Cast>,
@@ -30,7 +31,7 @@ pub struct Before {
 }
 
 impl Before {
-    pub fn new(sim: &Sim, scripts: &[agent::LeaguePilot; 2], seat: SeatId) -> Self {
+    pub fn new(sim: &Sim, scripts: &[Pilot; 2], seat: SeatId) -> Self {
         Before {
             sim: sim.clone(),
             scripts: scripts.clone(),
@@ -90,7 +91,7 @@ struct Cast {
 }
 
 /// Run until the next seat may act or the duel ends.
-fn play(mut sim: Sim, mut input: impl FnMut(&Sim) -> TickInput) -> Sim {
+pub fn play(mut sim: Sim, mut input: impl FnMut(&Sim) -> TickInput) -> Sim {
     let turn = sim.turn().turn;
     let mut events = Vec::new();
     for _ in 0..TURN_TICKS {
@@ -106,14 +107,14 @@ fn play(mut sim: Sim, mut input: impl FnMut(&Sim) -> TickInput) -> Sim {
     sim
 }
 
-fn pass(sim: &Sim) -> TickInput {
+pub fn pass(sim: &Sim) -> TickInput {
     TickInput {
         act: (sim.turn().phase == TurnPhase::Action).then_some(Act::EndTurn),
         ..TickInput::default()
     }
 }
 
-fn health(sim: &Sim, seat: usize) -> i32 {
+pub fn health(sim: &Sim, seat: usize) -> i32 {
     sim.artificers()
         .iter()
         .find(|a| usize::from(a.id.0) == seat && a.alive)
@@ -127,12 +128,13 @@ fn survives_without(
     turn: u32,
     players: [&Entry; 2],
     info: &MatchInfo,
+    shake: Shake,
 ) -> bool {
     let mut scripts = from.scripts.clone();
     let mut sim = play(from.sim.clone(), pass);
     while sim.turn().turn <= turn && !matches!(sim.needs(), Needs::Finished(_)) {
         let start = sim.turn().turn;
-        sim = play(sim, |s| seat_input(s, &mut scripts, players, info));
+        sim = play(sim, |s| seat_input(s, &mut scripts, players, info, shake));
         if sim.turn().turn == start {
             break;
         }
@@ -147,10 +149,11 @@ pub fn cause(
     turn: u32,
     players: [&Entry; 2],
     info: &MatchInfo,
+    shake: Shake,
 ) -> &'static str {
     let casts = history.iter().rev().filter(|b| b.turn <= turn);
     for from in casts.take(LOOK_BACK) {
-        if survives_without(from, victim, turn, players, info) {
+        if survives_without(from, victim, turn, players, info, shake) {
             return if from.seat == victim {
                 "own_spell"
             } else {
