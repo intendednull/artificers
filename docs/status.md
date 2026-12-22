@@ -36,6 +36,9 @@ builds are published.
 
 **In progress:**
 
+0. **Slower lingering damage** (`fix/lingering-damage`, SIM 37), first in line. The operator said on 2026-12-22 that damage
+   over time ticks much too fast (#01dd2369). Standing in Lava takes all 120 health in 4 seconds, Electricity in 2. Slower rates and a
+   shared limit are being measured. Blasts and direct hits stay as they are.
 1. **Better bots** (`feat/bot-self-care`). In [League round 2](../playtests/league/README.md) the first to act won 89 of 90
    duels and one was a draw, and in 84 the loser never cast. The operator decided on 2026-12-22 that **the rules stay as they
    are** and the bots should play better. This covers the league's guided scripts and the built-in bots, with no sim change.
@@ -50,7 +53,7 @@ builds are published.
    (#65030dcb), leaving Practice puts you by the door you came in through (#f3f2ed49), and the doorway shows the practice
    area behind it (#ec767e08).
 4. **A jump that always works** (`feat/jump`), from feedback #33ef8500: a press on the ground jumps without fuel,
-   and a press in the air or a held press hovers. It changes the sim, so it ships as its own release after the bots.
+   and a press in the air or a held press hovers. It changes the sim, so it ships as its own release (SIM 38).
    The same release makes a travelling spell gain your forward speed, so you can't outrun your own shot (#988c09aa).
 
 **After that:** the gas shortcut on its own with full parity checks, and relay metrics after a privacy review.
@@ -443,8 +446,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
-- **A limit on lingering damage** per turn, or per second in Live Trials (feedback #01dd2369, 2026-12-22): being measured only.
-  It needs the operator's decision, because they turned down first-turn protection the same day.
 - **A match seemed to stall with the feedback form open** (feedback #1538854a, 2026-12-22). A full test run and builds were
   loading the same computer at that time, so that is the likely cause. Compare frame times with the form open and closed
   in a bot duel on a quiet machine, across a turn change, before closing it.
