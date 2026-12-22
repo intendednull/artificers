@@ -449,7 +449,7 @@ On phones the compact lobby identifies each seat by number. With five or six pla
 | `hud.timer.turn` | Top Center | Countdown seconds (`20 → 0`); pulses vermilion + ticks below `5 s` |
 | `hud.wind.vane` | Top Center-Right | Salvaged-bronze arrow + numeric strength (`-1.0` to `+1.0`) |
 | `hud.round.counter` | Top Center-Left | `Round N` + Sudden Death countdown (`Lava Tide in 3!` → pulsing `LAVA TIDE ACTIVE!`) |
-| `hud.net.transport` | Top Right | `Relay 24ms` (cyan) / `P2P 38ms` (amber) / `Local` (slate) / `Catching up...` |
+| `hud.net.transport` | Top Right; under Feedback and Pause on a phone | `Relay 24ms` (cyan) / `P2P 38ms` (amber) / `Local` (slate) / `Catching up...` |
 | `btn.hud.pause` | Top Right (`Esc`) | Opens `modal.pause` |
 | `hud.dock.spells` | Bottom Center | **7 Spell Cards (`btn.hud.spell.<0..6>`)**: **5 Standard (`0..=4`, keys `1–5`)** + **2 Ultimate (`5..=6`, keys `6/E` & `7/R`, solar-gold / vermilion crown frame)**. Shows item/rune icon, pure Cooldown overlay (`CD: 2`), active border, and chain preview (`hud.selected_spell`). Off-turn dims cleanly. |
 | `btn.hud.utility` | Bottom Left of Dock (`Q`) | **Swift Utility** card showing icon, Cooldown overlay, and `USED` dim state after casting this turn |

@@ -50,6 +50,7 @@ the owning track rather than requiring a player to reproduce it.
 - **Small map cards.** Subsampling the larger image could drop one-cell cover and narrow streams from a card. Cards now sample the original document at the displayed resolution. Compare the platform edges and spawn diamonds on the card and the selected arena. Copy Helix Laboratory and check the blue backdrop in the new slot.
 - **Arena selection.** The old menu showed names only. Browse from the first page into saved maps and cancel. The room must keep its previous level and Ready state. On a phone, swipe across the pictures without picking one. Switch from Mossfall Vale to Helix Laboratory at the same resolution, then Cinder Rail, Sunken Orchard and the Lab. Check the scenery and the spawn marks in each preview.
 - **New map stability.** Early Helix flasks corroded their caps and an open drain emptied the Orchard pool without a player touching it. The shipped layouts must remain still for 600 ticks. Recheck the contents after deliberate damage.
+- **Phone network readout.** The long "Relay … stutters" line lay over the Live Trial clock, lives and wind at 800 × 360 and 844 × 390. It now hangs below Feedback and Pause. `a_phones_network_readout_never_covers_the_rest_of_a_live_trial_hud` lays the real HUD out for nine readouts, three trial states, both sizes and a cutout. The Live Trial walks compare the rendered boxes.
 - **Live Trial clock.** The model counted down while the renderer hid the timer in the shared continuous phase. Look between Live Trial and the lives count on desktop and phone. Expect a countdown, then `SD`, or `∞` when Sudden Death is off. Ordinary Practice stays untimed. The browser now checks the actual bounds. The phone also leaves the space above Swift free for aiming during Live Trial. Pass remains available in turn-based play.
 - **Live Trial cooldown labels.** A player could see a cooldown in seconds on the dock but in turns on the same spell’s inspect card. Check Ember Dart before firing, while it recharges and after recovery. Its Live Trial caption should show the reduction from 5s to 1.2s under SIM 31. The turn-based version keeps the unit in turns.
 - **Feedback over editor buttons.** On a phone, tapping Test Physics could open Feedback. The floating button also overlapped Reset, Eraser, Party, Resize and the party follow action. Check each with 44 px side insets. In Wardrobe, World Canvas and Maps, open and cancel Feedback, then check that the same tool or dialog is still active.
@@ -162,8 +163,6 @@ the owning track rather than requiring a player to reproduce it.
 
 ## §2 Known open
 
-- **Phone network readout.** At 800 × 360 the "Relay … stutters" line sits over the Live Trial clock in the top banner
-  (`--e2e --final-tide`, phone shots, 2026-12-21). Move or shorten it on phones and measure the two boxes in the walk.
 - **Arena damage in the match summary.** A Live Trial where nobody casts lists the tide's lava as self-damage and can
   award "Own Worst Enemy" (same walk). Planned for the SIM 36 batch.
 - **`intscale` in the address is ignored** unless `fx` is also given, because the saved setting overwrites it.
