@@ -61,6 +61,7 @@ async function watch(page, {checkDeadline,send,shotDir,log}) {
   assert.equal(v.layout,layout);
   assert.equal(v.visuals.reduced_flash,phone);
   let before,after,started=false,banner=false,label=false,burn=false,previous;
+  const seen=[]; // what each sample around the start of the full tide showed
   while (true) {
     checkDeadline('final tide');
     const [s,st]=await page.eval('[window.__artificers_ui.snapshot(),window.__artificers_game.state()]');
@@ -76,7 +77,7 @@ async function watch(page, {checkDeadline,send,shotDir,log}) {
       const alive=st.lives.filter(n=>n>0).length;
       assert.equal(alive,st.outcome==='draw'?0:1,'a player still has a spare life');
       assert(started && banner && label && burn,
-        JSON.stringify({layout,started,banner,label,burn,before,after}));
+        JSON.stringify({layout,started,banner,label,burn,before,after,seen}));
       assert(after>before+8,layout+' insufficient heat contrast: '+before+' → '+after);
       await page.shot('tide-'+page.name+'-result');
       log('final tide '+layout+' finished at '+t+', '+st.live_hashes+' hashes, heat '+before+'% → '+after+'%, HP loss confirmed');
@@ -89,6 +90,7 @@ async function watch(page, {checkDeadline,send,shotDir,log}) {
       log('final tide '+layout+' baseline '+before+'%');
     }
     if (t>=5402 && t<FULL-30) assert.equal(timer?.value,'SD');
+    if (t>FULL-120 && t<FULL+240) seen.push([Date.now()%1e6,t,st.catching_up?'behind':'live',nodes['hud.toast.callout']?.label ?? '-'].join(' '));
     if (st.full_tide) {
       const [w,h]=st.respawn.view.size;
       const safe={left:phone?44:0,right:w-(phone?44:0),bottom:h-(phone?16:0)};
