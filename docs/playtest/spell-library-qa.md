@@ -1,10 +1,9 @@
 # Spell library QA, December 2026
 
-**Status:** Part 1 (simulator, compiler and Workshop text) is complete. Part 2 (rendered frames)
-has not started, so nothing here judges how an effect *looks*. "Visible" below means that cells,
-vapor, bodies or players changed.
+**Status:** Both parts are complete. Part 1 covers the simulator, compiler and Workshop text. Part 2 covers how
+effects look, judged on the live v0.35.0 build. In Part 1, "visible" means that cells, vapor, bodies or players changed.
 
-**Build:** SIM 35 candidate at `1452ee3b`, rustc 1.97.1 (8bab26f4f 2026-07-14), release profile.
+**Build (Part 1):** SIM 35 candidate at `1452ee3b`, rustc 1.97.1 (8bab26f4f 2026-07-14), release profile.
 Judged as a player would, under rule 12: wildly strong is fine, confusing or invisible is not.
 No behaviour was changed.
 
@@ -188,7 +187,7 @@ and bounces. Blink always mentions Brush. Element hints say "Select Element" on 
 | Gravity Well | Pull drags the caster 101 px and the dummy 15. "Draw players in" reads as a self-pull. | Aim farther from the caster. |
 | Rocket jump | Both versions move the caster 129 px, probably stopped by the ceiling. | Lower the blast or raise the ceiling. |
 | Pick a flight | Paths differ, but neither shot touches anything. | Aim so one hits and one clears. |
-| Chase the spark | Version B left no fire cells within the capture. | Recheck in Part 2. |
+| Chase the spark | Version B left no fire cells within the capture. | See Part 2: no visible payoff in either version. |
 | Fault Seeds | Works in the open. Behind the slab it only hits the caster. | None needed. |
 
 ### Design questions
@@ -290,6 +289,167 @@ All 35 starters and 27 lesson pairs cast without rejection. Fuse Garden is broke
 Thunderhead (W1) and Ember Dart (W3) are weak. Flood and High Tide fail beside cover (B1). Windbreak and
 Drill Bit need a target or wall to show their purpose. The other 26 did something matching their description in at least one stage.
 
+## Part 2: how the spells look
+
+### Short version
+
+Line is the clearest emitter. Gas is the most dramatic, but its colours mislead. Liquid is the hardest to read.
+
+1. **Clouds change into another Element's colour.** Slime, Hex and Electricity turn acid green in places.
+2. **On Liquid, Ice, Snow, Electricity, Fire and Gunpowder look like plain Water.**
+3. **The same Element has different colours on different emitters.** Steam is sandy brown, and Oil is purple as a liquid but orange as a cloud.
+4. **Gunpowder and Oil are very hard to see** on the dark maps.
+5. **Fire and Lava Balls are the same Ball** until they land.
+6. **Volcano can hang in mid-air** as a floating cone.
+
+None of these are fixed by the SIM 36 batch. That batch does change the Fuse Garden starter (B3) and payloads
+released inside new terrain (B2), so those two should be looked at again after it.
+
+### How it was checked
+
+I looked at every frame counted here.
+
+| View | What was filmed | Casts |
+| --- | --- | ---: |
+| Practice cavern | Every emitter with every modifier and Element, 150 chains and the 35 starters, 6 moments each | 368 |
+| Practice cavern, reduced flash | Every emitter with every Element, one moment each beside full flash | 65 |
+| Practice cavern | Two elements meeting (below) | 16 |
+| Practice cavern | Both versions of the 27 lessons, 6 moments each | 54 |
+| Match renderer, desktop 1280 × 720 | Every emitter plain and with every Element, 4 moments each | 70 |
+| Match renderer, desktop 1280 × 720 | 21 modifiers and chains, 4 or 5 moments each | 21 |
+| Match renderer, phone 800 × 360, touch | Seven casts that showed problems on desktop | 7 |
+
+The cavern and the match draw spells with separate code, so findings name where they were seen. Match frames come from
+the deployed v0.35.0 web build in the practice arena, stepped to exact ticks. No console errors appeared.
+
+```sh
+SPELL_SHEET=$PWD/sheet.txt SPELL_SHEET_FRAMES=$PWD/frames cargo test -p client -- --ignored --exact \
+  ui_view::testbox::tests::spell_sheet_films_a_recipe_list_in_the_cavern
+target/release/examples/spell_qa book < seven-recipes.txt   # import code for the browser
+```
+
+A `sheet.txt` line is `name|recipe|degrees|power|full or reduced|ticks`. Unless noted, cavern aim is 0° at power 92.
+
+### Findings, worst first
+
+**Status on `fix/spell-looks`.** Seen in the practice cavern, before and after. Match, phone and shader cost are still to be checked.
+
+| Finding | Status |
+| --- | --- |
+| V1 | Fixed. A cloud keeps its Element's look to the edge, in the air and in the light it throws on stone. |
+| V2 | Fixed. The stream is dyed with the added Element, each with its own pattern. |
+| V3 | Fixed. Steam is pale blue-white, Flux cyan and violet, Oil violet, Slime green and Electricity blue with white bolts. |
+| V4 | Fixed on terrain. Brush contrast went from 11 to 29 for Gunpowder and from 18 to 41 for Oil. |
+| V5 | Fixed. Each Ball has its own outline as well as its own colour. |
+| V6, V7, V9 | Behaviour, being changed in SIM 36. |
+| V8 | Partly fixed. At Peak and On Bounce have different marks. The matching timing on Gas and Liquid is behaviour. |
+| V10 | Open. Needs new mechanics or card wording. |
+| V11 | Partly fixed. The outline goes when the cloud can no longer be seen. The splash shape is simulated cells. Gravity Well stacking and the Line cues are open. |
+
+**V1. Clouds change into another Element's colour (clear bug, cavern, match and phone).**
+- Recipes: `gas element:Slime`, `HexOoze` or `Electricity` turn acid green at the edges and around the caster.
+  `gas element:Ice` or `Snow` get a white cap. `gas element:Gunpowder` or `Brimstone` get an orange, oil-like cap.
+  In a match the change is a hard straight edge. Visible from about tick 20.
+- Cause: `Flavor::field` in `gas_render/flavor.rs` carries the Element's look only one cell past its label, and does not
+  carry Ice or Snow at all. Farther out the cloud uses its channel's default: Acid, Oil or plain white.
+- Fix: spread the nearest Element's look through all connected vapor of the same family, including Ice and Snow.
+
+**V2. Liquid hides its Element (visual polish, cavern and match).**
+- Recipes: `liquid:Water element:Ice` and `element:Snow` give the same picture as each other, and both look like plain Water apart from a small
+  crystal at the end of the stream. `element:Electricity`, `element:Fire` and `element:Gunpowder` are also a blue stream in a match, with a brief
+  spark, puff or flecks. `liquid:Lava`, `Acid`, `Slime`, `HexOoze` and `ArcaneFlux` read well.
+- Fix: tint the stream and its glow with the added Element, and give Ice and Snow different results.
+
+**V3. Colours do not carry over between emitters (visual polish, cavern and match).**
+
+| Element | As a Ball, Line, Liquid or Brush | As a cloud | Reads as |
+| --- | --- | --- | --- |
+| Water | Blue | Sandy brown | Dust. Arcane Flux takes the blue |
+| Arcane Flux | Cyan with violet | Plain blue | Water |
+| Oil | Dark purple | Orange | Fire or Brimstone |
+| Slime | Green with violet | Teal | A new Element |
+| Electricity | Bright cyan | Indigo with yellow | A new Element |
+
+- Fix: make steam pale blue-white and Flux cyan-violet, give Oil one colour everywhere, then pull Slime and Electricity closer to their other forms.
+  The colours are in `content/vapor-forms.json` and the cloud shaders.
+
+**V4. Gunpowder and Oil are nearly invisible (visual polish, cavern, match and phone).**
+- Recipes: `brush:Gunpowder`, `line element:Gunpowder`, `ball element:Gunpowder`, and the same with Oil. On Brush in the cavern, the median
+  colour difference from the backdrop is 11 for Gunpowder and 18 for Oil. Water is 36 and the other lasting Elements are 67 to 108.
+- Gunpowder matters most, because a player needs to see the powder to light it. Fuse Garden depends on it.
+- Fix: lift both palettes in `content/materials.ron`, or add a warm speck to Gunpowder and a bright sheen to Oil.
+
+**V5. Several Balls look alike in flight (visual polish, cavern, match and phone).**
+- `ball element:Fire` and `ball element:Lava` are identical until they land. Gunpowder is close to the plain gold Ball.
+  Water, Ice and Snow are three pale blues, and the spikes on Ice are lost in a match.
+- Fix: give each Element a small shape as well as a colour, such as a flame tail for Fire, drips for Lava and black specks for Gunpowder.
+
+**V6. Volcano can float (clear bug or design choice, cavern, match and phone).**
+- Recipe: `gas volcano` aimed level builds a cone in mid-air, with lava falling from underneath. The Caldera starter
+  (`ball lob on_impact line volcano duration_up`) does the same high above its target. `ball volcano` landing on the ground looks right.
+- Fix: drop the cone to the first ground below, or draw a floating rock under it so it looks intended.
+
+**V7. On Impact fires away from the player it hit (design question, cavern).**
+- Recipes: `ball on_impact line element:Electricity`, `on_impact gas element:Fire`, `on_impact liquid:Water` and `on_impact brush:Ice`. The Ball hits the
+  dummy, then the payload shoots straight up. The Line and the fire miss the target they just touched.
+- Question: when the hit is a player, should the payload continue along the Ball's path?
+
+**V8. Some triggers cannot be told apart (wording and design, cavern).** On Impact, At Peak and On Bounce gave the same frames on Gas and on Liquid.
+On Impact and On Bounce matched on Ball without Bounce, and on Line and Brush. Only the tiny marker differs. This is the visual side of T6.
+
+**V9. At Peak goes off in your face on a level throw (design question, match).** `ball airburst liquid:Water` aimed almost level burst beside the caster
+within 10 ticks, because the Ball peaks at once. Fix: wait a minimum time, or say "aim up" on the card.
+
+**V10. Paid cards with no visible effect.** `gas trail` and `gas transmute:Ice` look like plain Gas in open air, and `liquid:Water shatter` looks like plain Water unless it meets a wall.
+Ball + Electricity shows nothing when it lands. These are W1, W2 and W5 as a player sees them.
+
+**V11. Smaller polish.**
+- A Ball's splash is a hard plus sign. With Ice it can stay frozen in mid-air as a cross.
+- The dotted outline around a cloud stays after the cloud can no longer be seen, from about tick 120. If it still marks danger, the cloud should stay visible too.
+- Gravity Well's core, countdown and the players it pulls in are drawn on top of each other.
+- Range and Size on a Line give no visible cue when a wall stops it.
+
+### Lessons on screen
+
+| Lesson | What the pictures show |
+| --- | --- |
+| Chase the spark | Neither version shows a payoff: a short fire trail and one small ring. |
+| Pick a flight | Neither shot appears to touch the dummy. |
+| Rocket jump | A and B look the same. |
+| Sticky charge | The blasts look the same. Only the later white cloud differs. |
+| Hold the vortex | Clear once filmed for longer: one well has ended by tick 360 while the other shows 10 seconds left. |
+
+The other lessons show a visible difference.
+
+### Two elements meeting
+
+- **Read clearly:** Fire on Gunpowder, Brimstone or Oil, Electricity on Water, Snow cloud on Lava, Fire cloud on Acid cloud, and Acid eating stone.
+- **Hard to notice:** Water on Lava and Lava on Water make a few dark cells and a puff. Fire under Ice melts only the bottom edge.
+- **No visible change:** Fire on Slime or Hex Ooze goes out. Arcane Flux on Fire disappears into the flames.
+
+### What looks good
+
+Line with every Element except Gunpowder and Oil. Fire, Lava and Acid clouds. Explode, Dig, Pulse, Fuse with its countdown, When Near with its ring,
+and all Ball flight cards. Brush with bright Elements. Reduced flash keeps the same colours and shapes, and removes the bright pulses without hiding anything.
+
+### Look by emitter and Element
+
+| Element | Ball | Line | Gas | Liquid | Brush |
+| --- | --- | --- | --- | --- | --- |
+| Fire | Same as Lava V5 | Good | Good | Like Water V2 | Good |
+| Lava | Same as Fire V5 | Good | Good | Good | Good |
+| Water | Like Snow V5 | Good | Brown V3 | Good | Good |
+| Ice | Like Snow V5 | Good | White cap V1 | Like Water V2 | Good |
+| Snow | Like Ice V5 | Good | White cap V1 | Like Water V2 | Good |
+| Electricity | No landing V10 | Good, brief | Green patches V1 | Like Water V2 | Good, brief |
+| Acid | Good | Good | Good | Good | Good |
+| Oil | Faint puddle V4 | Faint V4 | Orange V3 | Faint V4 | Faint V4 |
+| Slime | Good | Good | Green patches V1 | Good | Good |
+| Hex Ooze | Good | Good | Green patches V1 | Good | Good |
+| Arcane Flux | Good | Good | Like Water V3 | Good | Good |
+| Gunpowder | Like plain Ball V5, V4 | Faint V4 | Orange cap V1 | Like Water V2 | Faint V4 |
+| Brimstone | Good | Good | Orange cap V1 | Weak yellow | Good |
+
 ## What the unused cards deliver
 
 League pilots chose Split with Explode and skipped Gas, Volcano and Gravity Well. These casts used a flat
@@ -330,9 +490,50 @@ walks away takes little. Their real value is denying ground. Line, Brush and Liq
 - **Gravity Well, Pull** adds no damage and moved this target about 14 px. **Push** threw it 148 to 180 px.
 - **Boomerang** misses from 200 px. Weightless loses reach past 120 px. Sticky and Bounce ×2 match plain Explode.
 
+## Evidence from the league scripts
+
+Reported by the league scripting work, not re-measured here except where noted. **Range** is one cast on level stone
+with no wind at an opponent who only passes. Players have 120 health. **Duel** is the average extra health a cast cost
+the opponent over 90 replayed duels against scripts that aim and move. Samples are small.
+Reproduce with the harness example `league`, `league --check BOOK.json`, on branch `playtest/sonnet-season` (`8ac59504`).
+These are inputs for round 2. No tuning is planned before then.
+
+| Spell | Cost | Range | Duel |
+| --- | ---: | --- | --- |
+| `liquid:Lava` | 3 | 161 in one turn at 100 px, reach about 110 px | Never cast |
+| `ball straight volcano` | 10 | 179 at 100 px, 171 at 220 px | 40 with one Duration (n=8) |
+| `ball split*4 transmute:Lava` | 10 | 188 and 161 with Size ×2 (14p) | 49, caster lost 11 (n=8) |
+| `ball homing_drift airburst split*4 ball explosive power_up` | | | 112 (n=5) |
+| `ball straight transmute:Gunpowder on_impact ball explosive split_ring*2` | 22 | 166 | 81 (n=15) |
+| `ball homing_drift on_impact ball explosive split_ring*4` | | | 75 (n=11) |
+| Most plain five-ray explosive Fans | | | 10 to 30 |
+
+- **Lava and Volcano do matter against moving players.** The volcano and lava fan carried a 33-point book to 16 wins in 20 duels against
+  the ten 100-point Sonnet books. This tempers the "walks away" caveat above. Rule 12 allows the damage. The
+  problem is that the stats line does not show it (T3).
+- **Fans hurt their caster.** Five rays open 80°. Fired level, the low rays explode beside the caster:
+  `ball straight explosive split*4 power_up` at your own feet costs 83. No safe aim put its centre ray on the target. Tilting it about 40° lands
+  56 of a possible 185. `ball straight explosive split_ring*4` had no safe aim. This supports T4 and the Ring result above.
+- **Warning gap (T9, wording).** "May hit you" covers only the opening volley. Payloads from On Impact, At Peak and similar
+  are not checked, and the HUD looks 36 ticks ahead.
+- **Plain Gas** dealt 0 damage at both distances, even after three turns. That matches its neutral description. **Pull** moved the target 10 px, against 14 px here.
+
+Two oddities were checked here with `batch`:
+
+- **Gunpowder with one exploding follow-up** (`ball straight transmute:Gunpowder on_impact ball explosive`, 20p) does light the powder,
+  but about a second late. The follow-up leaves the impact and comes back down, so blasts start at tick 63 to 74. With
+  `split_ring*2` they start at tick 4 to 13. Damage then depends on where the target is: 14 to 200 in the six of nine
+  casts that touched it. A player would read the delay as a miss. Design question: should a payload released on impact also set off the material there?
+- **Line + Electricity throws its target** (267 px on the league range). The arc has strong built-in knockback that also lifts
+  the target off the ground, and plain Line has none: 93 px against 0 at 60 px here, where the cavern wall stops it. It is intended in
+  code, but the card mentions only a shock. Suggested text: "shocks and throws the target".
+
 ## Not checked
 
-- Nothing was rendered: readability, colour, cause and effect, reduced flash and phone layout wait for Part 2.
+- Plain Line's beam in a match. It lasts a quarter of a second of real time, and stepped captures missed it. In the cavern it is thin.
+- Only 21 modifiers and chains in the match renderer. The other modifiers, chains, starters and element contacts were seen only in the cavern.
+- One dark practice arena in rain. Brighter maps and calamities may change contrast. Reduced flash was not filmed in the match renderer.
+- Phone captures cover seven casts at one size in an emulated browser, not a real phone.
+- Ice Rampart and Bastion were filmed without their custom masks. Motion was judged from stills, not video.
 - Moving targets, wind, uneven terrain, Turn-Based field lifetimes and more than two players.
 - Three or more modifiers together, apart from starters, lessons and the value recipes.
-- "Hold the vortex": both versions matched for 8 s, too short to see the Duration difference.

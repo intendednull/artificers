@@ -1,5 +1,6 @@
 //! Pixel layers shared by the live world and the practice cavern. All positions
 //! are in cells, with positive y down. The match batches these into one mesh.
+mod dye;
 mod marks;
 pub(crate) mod tracer;
 pub(crate) mod travel;
@@ -99,7 +100,10 @@ pub fn draw_tip(
     let tint = if let Some(color) = gas_color.filter(|_| b.emitter == EmitterHead::Gas) {
         color
     } else if let Some(m) = pigment {
-        let [red, green, blue] = crate::elements::material_colors(&m.name).tip;
+        let c = crate::elements::material_colors(&m.name);
+        // A powder Ball is a grey shell. Its brass is in the fuse and grains.
+        let powder = b.emitter == EmitterHead::Ball && m.name == "Gunpowder";
+        let [red, green, blue] = if powder { c.ring } else { c.tip };
         [red, green, blue, 255]
     } else if let Some(color) = gas_color {
         color
@@ -238,6 +242,9 @@ pub fn draw_tip(
                 if radius >= 5 { 2 } else { 1 },
                 shine,
             );
+            if let Some(m) = pigment {
+                marks::ball(&m.name, b, centre, dir, radius, reduced, rect);
+            }
         }
         EmitterHead::Gas => {
             marks::gas(b, centre, reduced, rect);
@@ -441,6 +448,9 @@ pub fn draw_tip(
             let d = 2. * f32::from(k) - f32::from(arms - 1);
             dot(rect, anchor - dir * 2. + side * d, 1, colour);
         }
+        if let Some(kind) = b.trigger {
+            marks::trigger(kind, anchor, rect);
+        }
     }
 }
 
@@ -452,6 +462,7 @@ pub struct Sweeps {
     beams: Vec<Beam>,
     recovery: Vec<(Vec2, u8, f32)>,
     sparks: Vec<(Vec2, Vec<Rgba>, f32)>,
+    pub dye: dye::Dye,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -514,6 +525,7 @@ impl Sweeps {
         self.beams.clear();
         self.recovery.clear();
         self.sparks.clear();
+        self.dye.clear();
     }
 
     /// Instantaneous beams have no BodyView. Match spawn and impact by ID

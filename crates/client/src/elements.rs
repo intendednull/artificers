@@ -66,10 +66,21 @@ fn c_oil() -> ElementColors {
     ElementColors::from_hex("#A66BFF", "#7B3FE4", "#E3C2FF")
 }
 fn c_water() -> ElementColors {
-    ElementColors::from_hex("#5BA4CF", "#285D8A", "#CFEFFA")
+    ElementColors::from_hex("#3F93E0", "#285D8A", "#CFEFFA")
 }
 fn c_ice() -> ElementColors {
-    ElementColors::from_hex("#8CC2DC", "#6ED4F5", "#F2F7FC")
+    ElementColors::from_hex("#6EDCFA", "#6ED4F5", "#F2F7FC")
+}
+fn c_lava() -> ElementColors {
+    ElementColors::from_hex("#FF4D23", "#B01D04", "#FFCE4A")
+}
+fn c_snow() -> ElementColors {
+    ElementColors::from_hex("#E4E8FF", "#B4BCE0", "#FFFFFF")
+}
+/// Loose powder: brass light, so a beam or muzzle ring shows on dark stone, over
+/// a grey body. The hotter [`c_gunpowder`] belongs to lit shells and bombs.
+fn c_powder() -> ElementColors {
+    ElementColors::from_hex("#D9A25A", "#8E8482", "#FFD08A")
 }
 fn c_brimstone() -> ElementColors {
     ElementColors::from_hex("#F5DF4D", "#E8D438", "#FFFAD1")
@@ -114,10 +125,10 @@ pub fn gas_colors(species: Option<sim::GasSpecies>, burning: bool) -> ElementCol
     }
     match species {
         None => ElementColors::from_hex("#F3F6FF", "#CBDBEE", "#FFFFFF"),
-        Some(Miasma) => ElementColors::from_hex("#FFB02A", "#F58012", "#FFF397"),
+        Some(Miasma) => c_oil(),
         Some(Brine) => ElementColors::from_hex("#89FF30", "#52CD1B", "#DBFF9C"),
-        Some(Ether) => ElementColors::from_hex("#55DBFF", "#21A3F6", "#DBFAFF"),
-        Some(Steam) => ElementColors::from_hex("#FFD2AA", "#CB9588", "#FFF4E1"),
+        Some(Ether) => c_arcane(),
+        Some(Steam) => ElementColors::from_hex("#CFE6F5", "#7FA9C7", "#FFFFFF"),
     }
 }
 
@@ -139,14 +150,15 @@ fn gas_element(name: &str) -> ElementColors {
     use sim::GasSpecies::{Brine, Ether, Miasma, Steam};
     let species = match name {
         "Acid" => Some(Brine),
-        "Slime" => return ElementColors::from_hex("#41F7B8", "#149576", "#BCFFE4"),
+        // Deeper and bluer than the slime itself, so its fog is never taken for Acid.
+        "Slime" => return ElementColors::from_hex("#2FB874", "#1E7A50", "#D49BFF"),
         "HexOoze" => return c_hexooze(),
         "Electricity" => return c_electric(),
         "Ice" => return c_ice(),
         "Snow" => return ElementColors::from_hex("#D5CBFF", "#9E96D3", "#FFFFFF"),
         "Gunpowder" => return ElementColors::from_hex("#CA8B73", "#925245", "#FFDA84"),
         "Brimstone" => return c_brimstone(),
-        "Lava" => return ElementColors::from_hex("#FF4D23", "#B01D04", "#FFCE4A"),
+        "Lava" => return c_lava(),
         "Water" => Some(Steam),
         "ArcaneFlux" => Some(Ether),
         "Oil" => Some(Miasma),
@@ -158,14 +170,16 @@ fn gas_element(name: &str) -> ElementColors {
 /// Element colours for a material by name (Neon V1 palette).
 pub fn material_colors(name: &str) -> ElementColors {
     match name {
-        "Fire" | "Ember" | "Lava" => c_fire(),
+        "Fire" | "Ember" => c_fire(),
+        "Lava" => c_lava(),
         "Electricity" => c_electric(),
         "Acid" => c_acid(),
         "Oil" | "OilVapor" => c_oil(),
         "Water" | "Steam" => c_water(),
-        "Ice" | "Snow" => c_ice(),
+        "Ice" => c_ice(),
+        "Snow" => c_snow(),
         "Brimstone" => c_brimstone(),
-        "Gunpowder" => c_gunpowder(),
+        "Gunpowder" => c_powder(),
         "Slime" => c_slime(),
         "ArcaneFlux" => c_arcane(),
         "HexOoze" => c_hexooze(),
@@ -501,11 +515,7 @@ mod tests {
             c_gunpowder()
         );
         assert_eq!(body_element(&t, ignis, 4, mod_id(&t, "flask"), 0), c_oil());
-        assert_eq!(
-            spell_element(&t, ignis, 6),
-            c_gunpowder(),
-            "Volcanic Monolith"
-        );
+        assert_eq!(spell_element(&t, ignis, 6), c_powder(), "Volcanic Monolith");
 
         // Vial (TF-Sim-Polish Terrain-Churn 5+2 starter book)
         let vial = by_name("Vial");

@@ -24,8 +24,8 @@ respawn picks, the same outcome and final state hash on both pages, and no conso
    calls the rising lava self-damage. An On Impact payload carries on into the player its Ball hit, a Volcano released
    in the air drops to the ground below, and a nearly level At Peak throw waits 8 ticks so it opens clear of its caster.
    Caldera has a new recipe, and `starter_self_harm.rs` checks that no starter spell knocks out a caster who walks away.
-2. The looks fixes from the rendered spell library QA, so each Element reads as itself on every emitter
-   (`fix/spell-looks`).
+2. The looks fixes from the rendered spell library QA, merged for release: each Element reads as itself on every
+   emitter, and marks in a cloud are scattered and fade with it.
 3. Your own Artificer moves at once in live play: the client predicts its walk between confirmed ticks
    (`feat/tick-stamped-inputs`). The lead approved this order on 2026-12-21. Tick-stamped inputs (PROTO 9) follow only
    if the measured corrections call for them.
@@ -433,6 +433,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
     Acid Trail, Geyser and Acid Drop 94.
   - All 56 false alarms among the starters come from Eye of the Storm and Windbreak, 28 each.
   - Measure with `cargo run --release -p harness --example cast_census`. The last field of each line is the warning.
+- **Scatter the last two cloud patterns (next visual batch):** Brimstone's crossed lines and Gunpowder's embers still sit in
+  regular rows. Give them the scatter the other marks have: `mark_at` in `gas.wesl` and its twin in `gas_render/flavor.rs`.
 - **Live Trial follow-ups** (Live Trial builder, 2026-12-20; see [live-trial.md](handoff/live-trial.md)):
   - Done: pick-anywhere respawn (SIM 32, v0.32.0) and the shared cooldown curve (SIM 31).
   - **PROTO 8.** Clients send the spawn count from a validated level. The room, lobby and match builder check `MatchMode::fits_map`. When any client reports too few spawns, the room refuses Start. Changing maps clears acknowledgements.

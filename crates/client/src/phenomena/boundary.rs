@@ -187,6 +187,23 @@ pub(crate) fn cloud(gas: &sim::GasSnapshot, size: (u16, u16), quiet: bool, mark:
     let x = |gx: usize| (gx * ww).div_ceil(w) as i32;
     let y = |gy: usize| (gy * hh).div_ceil(h) as i32;
     let outside = (false, false);
+    // Vapor thinner than this is detectable but too faint to see. Outlining it
+    // left a dotted shape hanging in clear air. A cell that harms on contact is
+    // always outlined.
+    let contact = |k: usize| {
+        let (visible, harmful) = gas.cloud_contact(k);
+        let seen = [
+            &gas.flame,
+            &gas.steam,
+            &gas.brine,
+            &gas.ether,
+            &gas.neutral,
+            &gas.miasma,
+        ]
+        .into_iter()
+        .any(|d| d[k] >= sim::GAS_DENS_MAX / 10);
+        (harmful || (visible && seen), harmful)
+    };
     let hot = if quiet {
         [201, 151, 100]
     } else {
@@ -200,52 +217,24 @@ pub(crate) fn cloud(gas: &sim::GasSnapshot, size: (u16, u16), quiet: bool, mark:
     for j in 0..h {
         for i in 0..w {
             let k = j * w + i;
-            let here = gas.cloud_contact(k);
+            let here = contact(k);
             if !here.0 {
                 continue;
             }
             let (l, r, t, b) = (x(i), x(i + 1) - 1, y(j), y(j + 1) - 1);
             let (cx, cy) = ((l + r) / 2, (t + b) / 2);
             for (other, px, py, dx, dy) in [
+                (if i > 0 { contact(k - 1) } else { outside }, l, cy, 1, 0),
                 (
-                    if i > 0 {
-                        gas.cloud_contact(k - 1)
-                    } else {
-                        outside
-                    },
-                    l,
-                    cy,
-                    1,
-                    0,
-                ),
-                (
-                    if i + 1 < w {
-                        gas.cloud_contact(k + 1)
-                    } else {
-                        outside
-                    },
+                    if i + 1 < w { contact(k + 1) } else { outside },
                     r,
                     cy,
                     -1,
                     0,
                 ),
+                (if j > 0 { contact(k - w) } else { outside }, cx, t, 0, 1),
                 (
-                    if j > 0 {
-                        gas.cloud_contact(k - w)
-                    } else {
-                        outside
-                    },
-                    cx,
-                    t,
-                    0,
-                    1,
-                ),
-                (
-                    if j + 1 < h {
-                        gas.cloud_contact(k + w)
-                    } else {
-                        outside
-                    },
+                    if j + 1 < h { contact(k + w) } else { outside },
                     cx,
                     b,
                     0,

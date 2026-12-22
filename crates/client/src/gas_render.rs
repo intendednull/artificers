@@ -477,7 +477,7 @@ mod tests {
                 let tone = flavor::Flavor::field(t, &gas)[i];
                 assert_eq!(tone, flavor::Flavor::Water);
                 assert_eq!(feed.neutral_bytes[2 * i + 1], tone as u8);
-                let color = tone.shade([0.77, 0.64, 0.56], Vec2::ZERO, 0.68, 0.);
+                let color = tone.shade([0.77, 0.64, 0.56], 1., Vec2::ZERO, Vec2::ZERO, 0.68, 0.);
                 return (amount, color);
             }
             panic!("no scald on the target (cast={cast})");
@@ -571,8 +571,16 @@ mod tests {
             let tone = flavor::Flavor::field(tables, &gas)[i];
             assert_eq!(tone, flavor::Flavor::named(name));
             assert_eq!(feed.neutral_bytes[2 * i + 1], tone as u8);
-            let marks = [0.15, 0.45, 0.5, 0.68, 0.78]
-                .map(|u| tone.shade([0.6, 0.5, 0.3], Vec2::new(u, 0.5), u, 0.));
+            let marks = [0.15, 0.45, 0.5, 0.68, 0.78].map(|u| {
+                tone.shade(
+                    [0.6, 0.5, 0.3],
+                    1.,
+                    Vec2::new(u, 0.5),
+                    Vec2::new(u, 0.5),
+                    u,
+                    0.,
+                )
+            });
             let mut restored = Sim::restore(tables.clone(), &sim.snapshot()).unwrap();
             assert_eq!(gas.flavor, restored.gas_snapshot().unwrap().flavor);
             for _ in 0..5 {
@@ -599,6 +607,75 @@ mod tests {
             }
         }
         assert_eq!(seen.len(), 14);
+    }
+
+    #[test]
+    fn a_cell_that_harms_on_contact_is_visible_and_outlined() {
+        type Field = fn(&mut sim::GasSnapshot) -> &mut Vec<u16>;
+        let channels: [(&str, Field); 6] = [
+            ("flame", |g| &mut g.flame),
+            ("steam", |g| &mut g.steam),
+            ("brine", |g| &mut g.brine),
+            ("ether", |g| &mut g.ether),
+            ("neutral", |g| &mut g.neutral),
+            ("miasma", |g| &mut g.miasma),
+        ];
+        let mut harmful = 0;
+        for (name, field) in channels {
+            let mut gas = empty_gas();
+            let Some(least) = (1..=GAS_DENS_MAX).find(|&density| {
+                field(&mut gas)[1] = density;
+                gas.cloud_contact(1).1
+            }) else {
+                continue;
+            };
+            harmful += 1;
+            // Below this the cloud is too faint to see, outline or not.
+            assert!(least >= GAS_DENS_MAX / 10, "{name} harms at {least}");
+            let mut marks = 0;
+            crate::phenomena::boundary::cloud(&gas, (513, 289), false, &mut |_, _, _, _, _| {
+                marks += 1;
+            });
+            assert!(marks > 0, "{name} harms at {least} with no outline");
+        }
+        assert_eq!(harmful, 3);
+    }
+
+    #[test]
+    fn cloud_marks_are_scattered_and_go_when_the_cloud_goes() {
+        use flavor::Flavor;
+        let base = [0.4; 3];
+        for tone in [
+            Flavor::Slime,
+            Flavor::Hex,
+            Flavor::Ice,
+            Flavor::Snow,
+            Flavor::Flux,
+        ] {
+            let marked = |alpha: f32, x: f32, y: f32| {
+                let at = |a| tone.shade(base, a, Vec2::ZERO, Vec2::new(x, y), 0., 0.);
+                at(alpha) != at(0.)
+            };
+            // Each place holds one mark or none, and no two rows line up.
+            let (mut empty, mut rows) = (0, std::collections::BTreeSet::new());
+            for row in 0..20 {
+                let mut spans = Vec::new();
+                for place in 0..20 {
+                    let hits: Vec<_> = (0..400)
+                        .filter(|k| {
+                            let (u, v) = ((k % 20) as f32, (k / 20) as f32);
+                            let x = place as f32 + (u + 0.5) / 20. - row as f32 * 0.38;
+                            marked(1., x, row as f32 + (v + 0.5) / 20.)
+                        })
+                        .collect();
+                    empty += usize::from(hits.is_empty());
+                    spans.push(hits.first().copied());
+                }
+                assert!(rows.insert(spans));
+            }
+            assert!((90..180).contains(&empty), "{empty} of 400 places empty");
+            assert!((0..400).all(|k| !marked(0.15, k as f32 * 0.13, k as f32 * 0.31)));
+        }
     }
 
     fn empty_gas() -> sim::GasSnapshot {
@@ -631,6 +708,10 @@ mod tests {
             pixels
         };
         gas.steam[1] = 199;
+        assert!(draw(&gas).is_empty());
+        // Detectable, yet too thin to see: no outline around clear air.
+        gas.steam[1] = 380;
+        assert!(gas.cloud_contact(1).0);
         assert!(draw(&gas).is_empty());
         gas.steam[1] = 1099;
         let faint = draw(&gas);
@@ -669,6 +750,52 @@ mod tests {
                 Flavor::Brimstone,
                 Flavor::Fire
             ]
+        );
+    }
+
+    #[test]
+    fn a_drifting_cloud_keeps_its_own_look_to_the_edge() {
+        use flavor::Flavor;
+        let data = crate::scene::GameData::load().unwrap();
+        let w = usize::from(GAS_W);
+        let row = 10 * w;
+        for (name, look) in [
+            ("Slime", Flavor::Slime),
+            ("HexOoze", Flavor::Hex),
+            ("Electricity", Flavor::Electricity),
+            ("Gunpowder", Flavor::Powder),
+            ("Brimstone", Flavor::Brimstone),
+            ("Ice", Flavor::Ice),
+            ("Snow", Flavor::Snow),
+            ("Lava", Flavor::Lava),
+        ] {
+            let mut gas = empty_gas();
+            let field = match name {
+                "Slime" | "HexOoze" | "Electricity" => &mut gas.brine,
+                "Ice" | "Snow" => &mut gas.neutral,
+                "Lava" => &mut gas.flame,
+                _ => &mut gas.miasma,
+            };
+            // One labelled cell, a plume that ran on ahead, then a gap.
+            field[row + 2..row + 12].fill(900);
+            field[row + 20] = 900;
+            gas.flavor[row + 2] = data.mat(name).0;
+            let tones = Flavor::field(&data.tables, &gas);
+            assert!(
+                tones[row + 1..=row + 12].iter().all(|t| *t == look),
+                "{name}"
+            );
+            assert!(tones[row + 5 - w] == look && tones[row + 5 + w] == look);
+            assert_ne!(tones[row + 20], look, "{name} crossed clear air");
+        }
+        // A plain cast stays white where it merely touches a frost cloud.
+        let mut gas = empty_gas();
+        gas.neutral[row..row + 40].fill(900);
+        gas.flavor[row] = data.mat("Ice").0;
+        let tones = Flavor::field(&data.tables, &gas);
+        assert_eq!(
+            (tones[row + 12], tones[row + 13]),
+            (Flavor::Ice, Flavor::Plain)
         );
     }
 
