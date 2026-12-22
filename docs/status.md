@@ -43,6 +43,11 @@ builds are published.
    follows with the better scripts.
 2. **Known issues** (`fix/known-issues-0363`): a message when a respawn pick is refused, the phone connection readout over
    the Live Trial clock, and why electric clouds give their caster no warning.
+3. **Lab door and hover gauge** (`fix/lab-door-and-hover-bar`), from feedback: a hover gauge above your own Artificer
+   (#65030dcb), leaving Practice puts you by the door you came in through (#f3f2ed49), and the doorway shows the practice
+   area behind it (#ec767e08).
+4. **A jump that always works** (`feat/jump`, planning), from feedback #33ef8500: a press on the ground jumps without fuel,
+   and a press in the air hovers. It changes the sim, so it ships as its own release after the bots.
 
 **After that:** the gas shortcut on its own with full parity checks, and relay metrics after a privacy review.
 
