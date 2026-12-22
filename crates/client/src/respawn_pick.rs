@@ -30,6 +30,16 @@ thread_local! {
         const { std::cell::Cell::new((0, None, None)) };
 }
 
+thread_local! {
+    /// The window rectangle of the message on a refused pick, for the game bridge.
+    static REFUSED_AT: std::cell::Cell<Option<Rect>> = const { std::cell::Cell::new(None) };
+}
+
+/// Where the message on a refused pick is drawn (see [`REFUSED_AT`]).
+pub(crate) fn refused_box() -> Option<Rect> {
+    REFUSED_AT.with(std::cell::Cell::get)
+}
+
 /// Picks this tab has sent (see [`PICKS_SENT`]).
 pub(crate) fn picks_sent() -> PicksSent {
     PICKS_SENT.with(std::cell::Cell::get)
@@ -65,13 +75,62 @@ struct Ghost;
 /// Shown where the player clicked when the room refuses the spot. The prompt stays open.
 const REFUSED: &str = "Not safe there";
 
+/// Half the message's size with a little air, in screen pixels.
+const REFUSED_HALF: Vec2 = Vec2::new(66., 14.);
+
 /// Screen position (centred, y up) of the message for a pick at `cell`: over the ghost's head,
-/// and inside the view clear of the HUD's top row.
-fn refused_at(cell: (u16, u16), size: (u16, u16), rig: &CameraRig) -> Vec2 {
+/// or the nearest place straight up, down or across from there that no HUD panel covers. On
+/// desktop the bottom of the map lies behind the spell dock.
+fn refused_at(cell: (u16, u16), size: (u16, u16), rig: &CameraRig, hud: &[Rect]) -> Vec2 {
     let at = (cell_to_world(ghost_centre(cell), size) - rig.center) * rig.ppc;
-    let limit = (rig.view * 0.5 - Vec2::new(70., 66.)).max(Vec2::ZERO);
+    let half = rig.view * 0.5;
+    let limit = (half - REFUSED_HALF - 4.).max(Vec2::ZERO);
     let over = f32::from(sim::ARTIFICER_H) / 2. * rig.ppc + 14.;
-    (at + Vec2::Y * over).clamp(-limit, limit).round()
+    let at = (at + Vec2::Y * over).clamp(-limit, limit);
+    // The panels' edges are where a covered message can first be read.
+    let panels: Vec<Rect> = hud
+        .iter()
+        .map(|r| Rect {
+            min: Vec2::new(r.min.x - half.x, half.y - r.max.y) - REFUSED_HALF,
+            max: Vec2::new(r.max.x - half.x, half.y - r.min.y) + REFUSED_HALF,
+        })
+        .collect();
+    let covered = |p: Vec2| {
+        panels
+            .iter()
+            .any(|r| p.x > r.min.x && p.x < r.max.x && p.y > r.min.y && p.y < r.max.y)
+    };
+    let beside = panels.iter().flat_map(|r| {
+        [
+            Vec2::new(at.x, r.min.y),
+            Vec2::new(at.x, r.max.y),
+            Vec2::new(r.min.x, at.y),
+            Vec2::new(r.max.x, at.y),
+        ]
+    });
+    core::iter::once(at)
+        .chain(beside.filter(|p| p.abs().cmple(limit).all()))
+        .filter(|&p| !covered(p))
+        .min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)))
+        .unwrap_or(at)
+        .round()
+}
+
+/// Every HUD node on screen but the arena itself, in window pixels.
+fn hud_panels() -> Vec<Rect> {
+    crate::ui_view::core::with(|c| {
+        c.bounds
+            .iter()
+            .filter(|(id, _)| {
+                **id != ui::ids::CANVAS_HUD_WORLD.id() && !id.as_str().starts_with("screen.")
+            })
+            .map(|(_, r)| Rect {
+                min: Vec2::new(r.x as f32, r.y as f32),
+                max: Vec2::new((r.x + r.w) as f32, (r.y + r.h) as f32),
+            })
+            .filter(|r| r.width() > 0. && r.height() > 0.)
+            .collect()
+    })
 }
 
 fn say_refused(
@@ -85,6 +144,7 @@ fn say_refused(
 ) {
     let refused = crate::play::with_net(|n| n.refused_pick()).flatten();
     let Some(cell) = refused else {
+        REFUSED_AT.with(|r| r.set(None));
         if let Some(label) = *label {
             commands.entity(label).insert(Visibility::Hidden);
         }
@@ -94,7 +154,9 @@ fn say_refused(
         let amber = Color::Srgba(Srgba::hex(crate::juice::AMBER).unwrap_or(Srgba::WHITE));
         crate::juice::spawn_text(&mut commands, REFUSED, &fonts.body, 16., amber, 1.5).0
     });
-    let at = refused_at(cell, actors.size, &rig);
+    let at = refused_at(cell, actors.size, &rig, &hud_panels());
+    let middle = Vec2::new(rig.view.x / 2. + at.x, rig.view.y / 2. - at.y);
+    REFUSED_AT.with(|r| r.set(Some(Rect::from_center_half_size(middle, REFUSED_HALF))));
     commands.entity(label).insert((
         Transform::from_translation(at.extend(Z_GHOST + 1.)),
         Visibility::Inherited,
@@ -233,7 +295,7 @@ mod tests {
             for cell in [(256, 144), (2, 2), (510, 286)] {
                 crate::play::with_net(|n| n.refuse_pick_at(cell));
                 let at = said(&mut app).expect("the message");
-                assert!(at.x.abs() <= view.x / 2. - 60. && at.y.abs() <= view.y / 2. - 60.);
+                assert!(at.x.abs() <= view.x / 2. - 60. && at.y.abs() <= view.y / 2. - 14.);
             }
             // Over the head of the ghost at the middle of the map.
             crate::play::with_net(|n| n.refuse_pick_at((256, 144)));
@@ -242,5 +304,51 @@ mod tests {
             crate::play::with_net(|n| n.forget_pick_answers());
             assert_eq!(said(&mut app), None);
         }
+    }
+
+    #[test]
+    fn a_refused_pick_behind_the_hud_is_explained_beside_the_panel() {
+        let view = Vec2::new(1280., 720.);
+        let rig = CameraRig::for_test(Vec2::ZERO, 1.25, view);
+        // The spell dock, a player card and the clock, as laid out at 1280 x 720.
+        let hud = [
+            Rect::new(45., 640., 1235., 708.),
+            Rect::new(14., 14., 266., 298.),
+            Rect::new(440., 8., 840., 46.),
+        ];
+        let at = |cell| {
+            let p = refused_at(cell, (1024, 576), &rig, &hud);
+            Rect::from_center_half_size(
+                Vec2::new(view.x / 2. + p.x, view.y / 2. - p.y),
+                REFUSED_HALF,
+            )
+        };
+        for cell in [
+            (614, 572),
+            (60, 60),
+            (512, 6),
+            (2, 2),
+            (1020, 574),
+            (512, 288),
+        ] {
+            let said = at(cell);
+            assert!(
+                Rect::from_corners(Vec2::ZERO, view).contains(said.min),
+                "{cell:?} {said:?}"
+            );
+            assert!(
+                Rect::from_corners(Vec2::ZERO, view).contains(said.max),
+                "{cell:?} {said:?}"
+            );
+            for panel in hud {
+                let both = panel.intersect(said);
+                assert!(
+                    both.width() <= 1. || both.height() <= 1.,
+                    "{cell:?} {said:?} {panel:?}"
+                );
+            }
+        }
+        // A spot behind the dock is explained just above it.
+        assert!((600. ..=641.).contains(&at((614, 572)).max.y));
     }
 }

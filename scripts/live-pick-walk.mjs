@@ -154,6 +154,12 @@ export async function walkLivePick({ui, send, evaluate, runStep, click, tap, tou
   assert(no.st.respawn.refused && no.st.respawn.open, `refused with the prompt open: ${JSON.stringify(no.st.respawn)}`);
   assert.deepEqual(no.st.respawn.refused, no.st.respawn.sent.cell, 'the message is at the refused pick');
   await synced();
+  // Readable: on screen, and not behind the dock or a player card.
+  const [bx, by, bw, bh] = (await game()).respawn.refused_box ?? [];
+  assert(bx >= 0 && by >= 0 && bx + bw <= W && by + bh <= H, `the message is on screen: ${[bx, by, bw, bh]}`);
+  const over = Object.entries((await ui('snapshot')).nodes).find(([id, {bounds: b}]) => id !== 'canvas.hud.world' &&
+    !id.startsWith('screen.') && b?.w > 0 && b.x < bx + bw - 1 && bx < b.x + b.w - 1 && b.y < by + bh - 1 && by < b.y + b.h - 1);
+  assert(!over, `the message is clear of the HUD: ${JSON.stringify(over)} covers ${[bx, by, bw, bh]}`);
   await shot('live-pick-refused');
   log(`a pick in the ground at ${JSON.stringify(no.st.respawn.refused)} was refused, with the prompt still open`);
   if (mobile) {

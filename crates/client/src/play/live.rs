@@ -814,6 +814,8 @@ impl Net {
             "spots": spots.iter().map(|s| [s.x, s.y]).collect::<Vec<_>>(),
             "sent": {"count": sent, "screen": sent_at.map(|p| [p.x, p.y]), "cell": sent_cell.map(|c| [c.0, c.1])},
             "refused": self.refused_pick().map(|c| [c.0, c.1]),
+            "refused_box": crate::respawn_pick::refused_box()
+                .map(|r| [r.min.x, r.min.y, r.width(), r.height()]),
             "syncing": self.live_sync.syncing(),
             "input_delay_ms": self.input_echo.delay_ms(),
             "stutters_10s": self.input_echo.stutters_10s(),
