@@ -1084,7 +1084,7 @@ impl Sim {
                 let mut w = self.state.artificers[i];
                 w.capped_contact = 0;
                 if w.standing() {
-                    status::turn_start(&tables, &mut w, out);
+                    status::turn_start(&tables, &mut w, false, out);
                 }
                 self.state.artificers[i] = w;
             }

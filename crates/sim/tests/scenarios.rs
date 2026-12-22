@@ -1143,8 +1143,8 @@ fn capped_contact_damage_stops_at_the_cap_each_turn() {
     assert_eq!(wiz(&sim, 0).hp, 80, "20 more in seat 1's turn");
 }
 
-/// SIM 37: everything a player stands in takes at most `LINGER_LIMIT` from them until their own
-/// turn has ended, however many rivals play first, and a save partway remembers what it took.
+/// SIM 37: everything a player stands in, and Burning as their turn begins, takes at most
+/// `LINGER_LIMIT` from them until their own turn has ended, however many rivals play first, and a save partway remembers what it took.
 /// In a Live Trial there is no such limit.
 #[test]
 fn lingering_damage_is_limited_until_your_own_turn_ends() {
@@ -1155,6 +1155,17 @@ fn lingering_damage_is_limited_until_your_own_turn_ends() {
         kind: DamageKind::Burn,
         turn_cap: None,
     });
+    // It also sets them Burning, which hurts again as their own turn begins.
+    t.materials[usize::from(HOT.0)].stain = Some(StainProps {
+        kind: StatusKind::Burning,
+        rate: 25,
+    });
+    t.statuses = vec![sim::tables::StatusProps {
+        kind: StatusKind::Burning,
+        threshold: 40,
+        duration_turns: 2,
+        modifiers: vec![sim::tables::StatusMod::StartOfTurnDamage(10)],
+    }];
     let t = Arc::new(t);
     let mut lv = level(vec![(60, 286), (180, 286), (300, 286), (440, 286)]);
     set(&mut lv, 420, 287, 460, 287, HOT);

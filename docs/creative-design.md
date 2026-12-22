@@ -224,8 +224,8 @@ Artificers physically absorb stains (`0–100%` gauge) from touching liquids, ga
 | `Ember` | 3 |
 
 - Of everything touching you, cells and clouds alike, only the worst counts, after Wet and Oiled.
-- In turn-based matches all of it together takes at most `100 HP` until your own turn ends. In a Live Trial you can always walk out, so there is no limit.
-- Statuses at turn start, blasts, direct hits, falls and the Lava Tide are separate. The tide burns at its own `30 HP/sec`, because it has to end the match.
+- In turn-based matches all of it together, with Burning, Corroding and Choking at turn start, takes at most `100 HP` until your own turn ends. In a Live Trial you can always walk out, so there is no limit.
+- Blasts, direct hits, falls, the `+12` Inferno burst and the Lava Tide are separate. The tide burns at its own `30 HP/sec`, because it has to end the match.
 
 ---
 

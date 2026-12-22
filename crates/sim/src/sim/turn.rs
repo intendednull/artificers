@@ -278,7 +278,7 @@ impl Sim {
             if let Some(i) = self.active_index() {
                 let w = &mut self.state.artificers[i];
                 w.hover = HOVER_FULL;
-                status::turn_start(&tables, w, out);
+                status::turn_start(&tables, w, true, out);
                 if !w.standing() {
                     self.resolve_deaths(out);
                     continue;

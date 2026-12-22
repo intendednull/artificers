@@ -90,9 +90,10 @@ use serde::{Deserialize, Serialize};
 /// Peers and replays with a different `sim_id` cannot play together.
 pub const SIM_VERSION: u32 = 37;
 
-/// Most damage a player takes from everything they stand in, cells and clouds together, until
-/// their own turn ends. Turn-based matches only: in a Live Trial you can always walk out. Blasts,
-/// hits, falls, statuses at turn start and the tide are not part of it.
+/// Most damage over time a player takes until their own turn ends: everything they stand in, cells
+/// and clouds together, and statuses such as Burning at turn start. Turn-based matches only: in a
+/// Live Trial you can always walk out. Blasts, hits, falls, an Oiled coat catching fire and the
+/// tide are not part of it.
 pub const LINGER_LIMIT: u16 = 100;
 
 /// Pixels a grounded artificer walks per [`SimEvent::Footstep`].

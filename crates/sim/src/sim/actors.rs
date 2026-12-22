@@ -123,7 +123,7 @@ pub(super) struct Artificer {
     /// Damage taken this turn from materials with a `ContactDamage::turn_cap` (reset at every
     /// turn start).
     pub capped_contact: u16,
-    /// Damage taken from cells and clouds since this seat's last turn ended, up to
+    /// Damage taken from cells, clouds and turn-start statuses since this seat's last turn ended, up to
     /// [`crate::LINGER_LIMIT`]. Always 0 outside turn-based matches.
     pub lingered: u16,
     /// Consecutive ticks spent overlapping terrain (INV-6).
@@ -168,6 +168,13 @@ impl Artificer {
             reel_y: 0,
             travel: Default::default(),
         }
+    }
+
+    /// Counts lingering damage towards [`crate::LINGER_LIMIT`]; returns what is left of it.
+    pub(super) fn linger(&mut self, dmg: u16) -> u16 {
+        let dmg = dmg.min(crate::LINGER_LIMIT.saturating_sub(self.lingered));
+        self.lingered = self.lingered.saturating_add(dmg);
+        dmg
     }
 
     pub(super) fn px(&self) -> (i32, i32) {
@@ -1037,8 +1044,7 @@ impl Sim {
                     w.capped_contact = w.capped_contact.saturating_add(dmg);
                 }
                 if limited && h.cause != DamageCause::Tide {
-                    dmg = dmg.min(left);
-                    w.lingered = w.lingered.saturating_add(dmg);
+                    dmg = w.linger(dmg);
                 }
                 status::deal(&mut w, dmg, h.kind, h.cause, h.by, out);
             } else {
