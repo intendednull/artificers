@@ -101,11 +101,14 @@ export async function walkLivePick({ui, send, evaluate, runStep, click, tap, tou
   const x0 = Math.min(...keys.map((b) => b.x)), y0 = Math.min(...keys.map((b) => b.y));
   const dockRect = {x: x0, y: y0, w: Math.max(...keys.map((b) => b.x + b.w)) - x0, h: Math.max(...keys.map((b) => b.y + b.h)) - y0};
 
-  // Knock the player out fast: the Ultimate, clicked at its own feet (a headless probe puts it
-  // down in about 5 s), rather than waiting minutes for a bot.
-  await runStep({do: 'click', id: 'btn.hud.spell.6'});
+  // Knock the player out fast, at its own feet: the Ultimate first (a headless probe puts it
+  // down in about 5 s), then the heavy spells in turn. One Ultimate is not lethal on every spawn,
+  // and a spell that is recharging just refuses.
+  const heavy = [6, 5, 4, 2];
   for (let waited = 0; (await banner()) !== 'Knocked out'; waited += 100) {
     assert(waited < 30_000, 'the player knocked itself out within 30 s of game time');
+    // Ten tries of 100 ms with each spell, so a cast has time to leave.
+    if (waited % 1_000 === 0) await runStep({do: 'click', id: `btn.hud.spell.${heavy[(waited / 1_000) % heavy.length]}`});
     const r = (await game()).respawn;
     if (r.alive && r.me && r.view) {
       const pt = cellToScreen(r.view, r.map, [r.me[0], r.me[1] + 6]);
