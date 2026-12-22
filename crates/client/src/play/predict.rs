@@ -274,6 +274,12 @@ impl OwnInput {
         Some(&self.last_plan)
     }
 
+    /// The buttons on the last tick of the last plan.
+    #[cfg(test)]
+    pub(super) fn planned(&self) -> Option<u8> {
+        self.last_plan.buttons.last().copied()
+    }
+
     /// Nothing sent is still on its way.
     #[cfg(test)]
     pub(super) fn settled(&self) -> bool {
@@ -398,6 +404,12 @@ impl OwnBody {
                 .map(|w| (id, PredictedWalk { pos, ..w })),
             None => None,
         };
+    }
+
+    /// Where the prediction itself is, without the slide.
+    #[cfg(test)]
+    pub(super) fn predicted(&self) -> Option<Px> {
+        self.last.map(|(_, at)| at)
     }
 
     fn count(&mut self, off: (i32, i32), own_timing: bool) {

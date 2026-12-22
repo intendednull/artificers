@@ -368,6 +368,8 @@ impl Net {
             units / 1000
         };
         self.pump();
+        // Before the sim runs: it may drop the bundles it has played from the log at once.
+        self.read_log();
         let picked = self.send_waiting_pick(human);
         self.advance_live(elapsed, dt_ms);
         if elapsed > 0 && !self.catching_up() {
@@ -473,25 +475,28 @@ impl Net {
         Some(seat)
     }
 
-    /// Updates the reconnect "Syncing…" state and the local input echo delay.
+    /// Updates the reconnect "Syncing…" state and reads what has arrived.
     fn watch_live(&mut self, dt_ms: u32) {
-        let seat = self.local_human_seat();
-        let reconnects = self.reconnects;
-        let now = self.now;
-        let rtt = self.session.rtt();
         let Some(ls) = self.session.lockstep() else {
             return;
         };
-        let buffered = ls.live_buffered_ticks();
+        self.live_sync
+            .frame(self.reconnects, ls.live_buffered_ticks(), dt_ms);
+        self.read_log();
+    }
+
+    /// Reads new log entries for the local input echo delay and own-movement prediction.
+    fn read_log(&mut self) {
+        let (seat, now, rtt) = (self.local_human_seat(), self.now, self.session.rtt());
+        let (Some(ls), Some(seat)) = (self.session.lockstep(), seat) else {
+            return;
+        };
+        let log = ls.log();
         let base = ls
             .next_seq()
-            .saturating_sub(u32::try_from(ls.log().len()).unwrap_or(0));
-        self.live_sync.frame(reconnects, buffered, dt_ms);
-        if let Some(seat) = seat {
-            let log = ls.log();
-            self.input_echo.scan(log, base, seat, now);
-            self.own_input.read(log, base, seat, now, rtt);
-        }
+            .saturating_sub(u32::try_from(log.len()).unwrap_or(0));
+        self.input_echo.scan(log, base, seat, now);
+        self.own_input.read(log, base, seat, now, rtt);
     }
 
     /// Runs logged bundles: at least the ticks this frame's time produced while the buffer

@@ -72,6 +72,7 @@ fn it_lands_where_the_real_tick_lands_on_every_built_in_map() {
     for (map, _) in content::builtin::levels().expect("levels") {
         let mut spec = MatchSpec::duel(map, 7, SeatKind::Pass, SeatKind::Pass);
         spec.config.mode = MatchMode::Live;
+        spec.config.hp = 5_000; // hazards on two maps knock a 120 HP walker out halfway
         let (tables, _, mut sim) = start(&spec).expect("match starts");
         let mut seen = 0;
         let mut out = Vec::new();
