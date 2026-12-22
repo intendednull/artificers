@@ -240,7 +240,8 @@ fn aim_guide_shows_where_a_volcano_lands() {
     for (recipe, aim, expected) in [
         ("gas volcano", UP, true),
         ("ball straight airburst line volcano", UP, true),
-        ("gas volcano", UP / 4, false),
+        // The cone lands more than 100 px away.
+        ("gas volcano", 0, false),
     ] {
         let mut s = world(MatchMode::Live, recipe, 0, 0);
         let (path, risk) = guide(&s, aim, 60);
@@ -275,5 +276,44 @@ fn aim_guide_ends_where_an_airburst_opens() {
         let arc = guide(&s, aim, 60).0.path;
         let top = arc.iter().map(|p| p.y).min().unwrap();
         assert!(arc.len() > 8 && arc.last().unwrap().y == top);
+    }
+}
+
+/// Caldera's vent opens in a later stage, often past the end of the drawn
+/// arc. The guide still marks the exact spot, and warns within lava's reach.
+#[test]
+fn aim_guide_shows_where_a_later_volcano_lands() {
+    let recipe = "ball lob on_impact line volcano duration_up";
+    let deg = |d: i32| (d * 65536 / 360) as u16;
+    for (degrees, power, expected) in [
+        (0, 60, true),
+        (4, 100, true),
+        (10, 60, true),
+        (15, 100, false),
+        (60, 60, true),
+    ] {
+        // The rival stands behind the caster, clear of the shot.
+        let mut s = world_with(MatchMode::Live, recipe, 0, 0, 20);
+        let (path, risk) = guide(&s, deg(degrees), power);
+        assert_eq!(!risk.is_empty(), expected, "{degrees} at {power}: warning");
+        let fall = path.extra_paths.last().expect("the vent's fall");
+        let mut probe = s.clone();
+        let mut events = vec![];
+        for i in 0..240 {
+            let input = TickInput {
+                aim: deg(degrees),
+                act: (i == 0).then_some(Act::Cast { slot: 0, power }),
+                ..Default::default()
+            };
+            probe.tick_multi(&[input, TickInput::default()], &mut events);
+            if probe.active_phenomena().next().is_some() {
+                break;
+            }
+        }
+        let vent = probe.active_phenomena().next().expect("a vent opens").at;
+        assert_eq!(fall.last(), Some(&vent), "{degrees} at {power}: landing");
+        if degrees < 15 {
+            assert_eq!(hurts_me(&mut s, deg(degrees), power), expected, "{degrees}");
+        }
     }
 }

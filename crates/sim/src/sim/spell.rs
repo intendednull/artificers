@@ -5087,7 +5087,8 @@ impl Sim {
         paths.truncate(used);
         out.extra_paths = paths;
         Ok(if GUIDE {
-            self.volley_warnings(&w, slot, &shots, aim_dir(aim), power)
+            let falls = &mut out.extra_paths;
+            self.volley_warnings(&w, slot, &shots, aim_dir(aim), power, falls)
         } else {
             Vec::new()
         })

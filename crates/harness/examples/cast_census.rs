@@ -5,11 +5,13 @@
 //! ```
 //! Run it on both builds and diff the lines. Covers every starter spell and
 //! every spell in the given entry files, against a rival at 90 and 200 px on
-//! level ground. Each line ends with the state hash and the damage to the
-//! rival and to the caster within eight seconds.
+//! level ground. Each line ends with the state hash, the damage to the rival
+//! and to the caster within eight seconds, the damage to a caster who walks
+//! away from the aim from half a second on, and whether "may hit you" showed.
+//! Both have 1,000 health, so damage counts past an ordinary knockout at 120.
 use sim::{
-    Act, ArtificerId, Level, MatId, MatchInit, MatchMode, Sim, SimEvent, Tables, TickInput,
-    WindPreset,
+    Act, ArtificerId, Level, MatId, MatchInit, MatchMode, ShotPreview, Sim, SimEvent, Tables,
+    TickInput, WindPreset, buttons,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -17,7 +19,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const DEGREES: [i32; 16] = [-20, -8, 0, 2, 4, 7, 10, 15, 20, 30, 40, 50, 60, 75, 90, 120];
 const POWERS: [u8; 2] = [60, 100];
 
-fn cast(t: &Arc<Tables>, recipe: &str, gap: u16, degrees: i32, power: u8) -> String {
+/// When a walking caster sets off, in ticks after the cast.
+const WALK_FROM: u32 = 30;
+
+fn world(t: &Arc<Tables>, recipe: &str, gap: u16) -> Sim {
     let mut init = MatchInit::duel(11, t);
     init.config.mode = MatchMode::Live;
     init.config.wind = WindPreset::Calm;
@@ -33,16 +38,25 @@ fn cast(t: &Arc<Tables>, recipe: &str, gap: u16, degrees: i32, power: u8) -> Str
         s.0.clear();
     }
     book.spells[0] = content::starter::recipe(t, 0, recipe).unwrap();
-    let mut sim = Sim::new(t.clone(), &init).unwrap();
-    let aim = (degrees.rem_euclid(360) * 65536 / 360) as u16;
+    Sim::new(t.clone(), &init).unwrap()
+}
+
+/// The finished world with the damage to the caster and to the rival.
+fn play(base: &Sim, degrees: i32, power: u8, walk: bool) -> (Sim, [u32; 2]) {
+    let mut sim = base.clone();
+    let away = if degrees > 90 {
+        buttons::RIGHT
+    } else {
+        buttons::LEFT
+    };
     let mut dealt = [0u32; 2];
     let mut events = vec![];
     for tick in 0..480 {
         events.clear();
         let input = TickInput {
-            aim,
+            aim: angle(degrees),
+            buttons: if walk && tick >= WALK_FROM { away } else { 0 },
             act: (tick == 0).then_some(Act::Cast { slot: 0, power }),
-            ..Default::default()
         };
         sim.tick_multi(&[input, TickInput::default()], &mut events);
         for e in &events {
@@ -56,8 +70,20 @@ fn cast(t: &Arc<Tables>, recipe: &str, gap: u16, degrees: i32, power: u8) -> Str
             }
         }
     }
-    let [me, rival] = dealt;
-    format!("{:?}|{rival}|{me}", sim.state_hash())
+    (sim, dealt)
+}
+
+fn angle(degrees: i32) -> u16 {
+    (degrees.rem_euclid(360) * 65536 / 360) as u16
+}
+
+fn cast(base: &Sim, degrees: i32, power: u8) -> String {
+    let mut path = ShotPreview::default();
+    let risks = base.guide_warnings(ArtificerId(0), 0, angle(degrees), power, 36, &mut path);
+    let warned = !risks.unwrap().is_empty();
+    let (mut sim, [me, rival]) = play(base, degrees, power, false);
+    let (_, [walked, _]) = play(base, degrees, power, true);
+    format!("{:?}|{rival}|{me}|{walked}|{warned}", sim.state_hash())
 }
 
 fn main() {
@@ -92,9 +118,10 @@ fn main() {
                 while let Some((name, recipe)) = spells.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let mut lines = String::new();
                     for gap in [90, 200] {
+                        let base = world(&t, recipe, gap);
                         for degrees in DEGREES {
                             for power in POWERS {
-                                let did = cast(&t, recipe, gap, degrees, power);
+                                let did = cast(&base, degrees, power);
                                 lines +=
                                     &format!("{name}|{recipe}|{gap}|{degrees}|{power}|{did}\n");
                             }
