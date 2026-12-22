@@ -166,6 +166,11 @@ the owning track rather than requiring a player to reproduce it.
   (`--e2e --final-tide`, phone shots, 2026-12-21). Move or shorten it on phones and measure the two boxes in the walk.
 - **Arena damage in the match summary.** A Live Trial where nobody casts lists the tide's lava as self-damage and can
   award "Own Worst Enemy" (same walk). Planned for the SIM 36 batch.
+- **`intscale` in the address is ignored** unless `fx` is also given, because the saved setting overwrites it.
+- **Desktop held controls at a low frame rate.** The native client sends at most once per frame, so a slow frame rate
+  stretches the 50 ms refresh. The browser client has a timer between frames.
+- **New run-time textures.** Any new `Material2d` that reads a texture made while the game runs needs
+  `render_order::after_images`, or the one-frame black arena can return. `--live-pick` checks for it.
 - **Live Trial gaps (2026-12-20, [live-trial.md](../handoff/live-trial.md))**:
   - P2P host input delay is not built.
   - The Live Trial builder owns Android emulation with LTE/3G. The client lead owns automated device tick and frame measurements.

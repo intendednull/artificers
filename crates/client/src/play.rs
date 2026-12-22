@@ -967,6 +967,29 @@ struct RecordedTickFlags {
 
 pub(crate) const FINAL_TIDE_ALERT: &str = "Final tide — everyone burns!";
 
+/// The callout one tick raises, and how long it shows in milliseconds. A frame that runs a
+/// backlog skips the callouts of its older ticks, which are stale by the time it is drawn. The
+/// full tide begins on a single tick and then lasts, so its alert is never skipped.
+fn tick_callout(
+    flags: &RecordedTickFlags,
+    skipped: bool,
+    calamity: Option<sim::Calamity>,
+    your_turn: bool,
+) -> Option<(&'static str, u32)> {
+    if flags.full_tide_began {
+        Some((FINAL_TIDE_ALERT, 2_000))
+    } else if skipped {
+        None
+    } else if flags.sudden_death_began {
+        Some(match calamity {
+            Some(sim::Calamity::LavaTide) => ("SUDDEN DEATH — LAVA TIDE RISING!", 3_000),
+            _ => ("SUDDEN DEATH!", 3_000),
+        })
+    } else {
+        your_turn.then_some(("Your Turn!", 900))
+    }
+}
+
 /// Whether `by` may be credited with a KO of `victim`: never the victim, and in team
 /// modes never a teammate.
 fn credited_opponent(teams: &[sim::TeamId], by: usize, victim: usize) -> bool {
@@ -2575,17 +2598,11 @@ impl Net {
             if self.records.len() < MAX_RECORDS {
                 self.records.push((stats, ev));
             }
-            if flags.full_tide_began {
-                self.show_callout(FINAL_TIDE_ALERT, 2_000);
-            } else if flags.sudden_death_began {
-                let banner = match self.m.as_ref().and_then(|m| m.calamity) {
-                    Some(sim::Calamity::LavaTide) => "SUDDEN DEATH — LAVA TIDE RISING!",
-                    _ => "SUDDEN DEATH!",
-                };
-                self.show_callout(banner, 3_000);
-            } else if flags.turn_began.is_some_and(|s| self.human_seat(s)) {
-                self.show_callout("Your Turn!", 900);
-            }
+        }
+        let calamity = self.m.as_ref().and_then(|m| m.calamity);
+        let mine = flags.turn_began.is_some_and(|s| self.human_seat(s));
+        if let Some((text, ms)) = tick_callout(&flags, catching_up, calamity, mine) {
+            self.show_callout(text, ms);
         }
     }
 
@@ -7824,6 +7841,41 @@ mod tests {
         assert_eq!(m.stats[0].env, 120);
         assert_eq!(m.stats[0].kos, 1);
         assert_eq!(m.stats[1].out_at, Some(600));
+    }
+
+    #[test]
+    fn a_slow_page_still_gets_the_final_tide_alert() {
+        // A phone a few frames behind ran the tick that began the full tide in the middle of a
+        // 13 tick batch, and kept showing the older Sudden Death banner.
+        let tide = Some(sim::Calamity::LavaTide);
+        let began = RecordedTickFlags {
+            full_tide_began: true,
+            ..Default::default()
+        };
+        let rising = RecordedTickFlags {
+            sudden_death_began: true,
+            ..Default::default()
+        };
+        for skipped in [false, true] {
+            let (text, ms) = tick_callout(&began, skipped, tide, false).unwrap();
+            assert_eq!((text, ms), (FINAL_TIDE_ALERT, 2_000));
+        }
+        // Everything else goes stale, so a backlog never bursts old banners.
+        assert!(tick_callout(&rising, false, tide, true).is_some());
+        assert!(tick_callout(&rising, true, tide, true).is_none());
+        let quiet = RecordedTickFlags::default();
+        assert!(tick_callout(&quiet, false, tide, true).is_some());
+        assert!(tick_callout(&quiet, true, tide, true).is_none());
+        // It also replaces the Sudden Death banner that is still showing.
+        let mut c = Core::with_mode(Mode::Real);
+        quick_duel(&mut c, 0);
+        c.tick(100);
+        let shown = with_net(|n| {
+            n.show_callout("SUDDEN DEATH — LAVA TIDE RISING!", 3_000);
+            n.show_callout(FINAL_TIDE_ALERT, 2_000);
+            n.callout.clone()
+        });
+        assert_eq!(shown.flatten().as_deref(), Some(FINAL_TIDE_ALERT));
     }
 
     #[test]

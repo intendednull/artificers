@@ -74,6 +74,9 @@ export function openPickSpot(snapshot, r) {
   return null;
 }
 
+// One second: several round trips, and far inside the eight second pick window.
+const RETRY_TICKS = 60;
+
 export function livePicker(log, send) {
   const pending = new Map(); // page name -> pick window and attempted click
   const picks = [];
@@ -87,9 +90,9 @@ export function livePicker(log, send) {
       const open = banner.startsWith('Choose respawn');
       const pend = pending.get(p.name);
       const r = st.respawn;
-      if (open && !pend && r?.open && r.view && r.spots?.length) {
+      const click = async () => {
         const candidate = openPickSpot(s, r);
-        if (!candidate) return;
+        if (!candidate) return null;
         const {spot, pt} = candidate;
         // The three commands travel on the same ordered connection. Waiting for a
         // rendered frame after each one can consume the last second of a real pick.
@@ -98,12 +101,34 @@ export function livePicker(log, send) {
           send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', buttons: 1, clickCount: 1 }, p.sid),
           send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', buttons: 0, clickCount: 1 }, p.sid),
         ]);
-        pending.set(p.name, { window: clickWindow(st), label });
+        return spot;
+      };
+      const ready = open && r?.open && r.view && r.spots?.length;
+      if (!pend && ready) {
+        const spot = await click();
+        if (!spot) return;
+        pending.set(p.name, { window: clickWindow(st), label, spot, tick: st.tick });
         log(`${p.name}: clicked spot ${JSON.stringify(spot)} to drop in at tick ${st.tick} (${banner})${label ? ' ' + label : ''}`);
       } else if (pend && !st.catching_up) {
         const {start, end, sent} = pend.window;
         const event = r?.placement;
-        if ((!event || event.tick <= start) && st.tick < end) return;
+        if ((!event || event.tick <= start) && st.tick < end) {
+          if (!ready || st.tick < pend.tick + RETRY_TICKS) return;
+          // The camera can still be moving to the overview when the first click
+          // lands, and the sim refuses a pick with no safe spot within 16 cells.
+          // A player sees the red ghost and clicks again. But a pick that went out
+          // for a spot that is still safe must never be ignored.
+          const cell = r.sent.count > sent ? r.sent.cell : null;
+          const near = ([x, y]) => cell && Math.abs(x - cell[0]) <= 1 && Math.abs(y - cell[1]) <= 1;
+          if (near(pend.spot) && r.spots.some(near)) {
+            throw Error(`${p.name}: the safe pick at ${JSON.stringify(cell)} was ignored for ${st.tick - pend.tick} ticks`);
+          }
+          const spot = await click();
+          if (!spot) return;
+          log(`${p.name}: the click for ${JSON.stringify(pend.spot)} went out as ${JSON.stringify(cell)} and was not placed; clicked ${JSON.stringify(spot)} at tick ${st.tick}`);
+          Object.assign(pend, {spot, tick: st.tick});
+          return;
+        }
         pending.delete(p.name);
         const after = (event?.tick ?? st.tick) - start;
         const pick = {page:p.name, at:start, after, banner, label:pend.label};

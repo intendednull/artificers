@@ -173,6 +173,18 @@ test('a maximum distance closes a key just past its range',()=>{
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
+test('every brief points to the round packet when the season has one',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'artificers-packet-'));
+  try{
+    const text='# Round 1 packet\n';
+    writeFileSync(join(dir,'round-1-packet.md'),text);
+    invoke('prepare',dir,'1','2');
+    const build=join(dir,'build-1');
+    assert.equal(readFileSync(join(build,'packet.md'),'utf8'),text);
+    for(const id of ['helium-01','helium-02']) assert.match(readFileSync(join(build,id+'.txt'),'utf8'),/Read packet\.md first/);
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
 test('the packet and checker give entrants measured facts and prices over budget',()=>{
   const dir=mkdtempSync(join(tmpdir(),'artificers-facts-'));
   try{

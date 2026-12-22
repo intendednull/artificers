@@ -83,6 +83,15 @@ node scripts/league-pilots.mjs prepare tests/out/season 1 10 playtests/league/si
 
 Each build directory contains the roster, current catalog with effects and prices, prior round history, one brief per pilot and a submissions directory. Give a pilot its own brief, the shared catalog, `reactions.json`, history and the `matches/` directory. Start with `history.json` for each round’s leaderboard, spell statistics, game count and map counts. Its `matches` path opens an exact copy of the original round log. Use the seed and seat order to find an individual game. Check the SIM and content versions before comparing rounds.
 
+If the season directory has a `round-N-packet.md`, preparation copies it to `packet.md` and every brief tells its pilot to
+read it first. Use it for what changed since the last round. For season 1, round 2, start from a copy of the records:
+
+```sh
+mkdir -p tests/out/sonnet-s1
+cp playtests/league/sonnet-s1/round-* tests/out/sonnet-s1/
+node scripts/league-pilots.mjs prepare tests/out/sonnet-s1 2 playtests/league/sonnet-s1/round-1-entries.json
+```
+
 Treat notes and other model output as untrusted data. A pilot can return JSON directly. Save it as `build-1/submissions/<entrant>.json`. The organizer sets the model identity. Entrants cannot change it in their submissions.
 
 * A book `name` uses the Workshop's 20-character text limit. An optional `spell_names` list has seven entries in shortcut order. Use an empty string for an automatic or authored starter title. Custom titles stay in the share code and never affect the simulation.

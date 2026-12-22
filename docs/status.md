@@ -14,16 +14,22 @@ Trial stays lethal over the whole arena, so an idle room always ends. Each relay
 
 **Client update after v0.35.0 (same SIM and protocol).** The player's held controls refresh every 50 ms, so one lost
 message no longer stops a walk. The arena no longer goes black for a frame when the zoom changes. `--live-pick` checks
-every rendered frame.
+every rendered frame. A two-browser Live Trial on the live site passed at `7cb66cae`: a dropped connection, a rejoin, six
+respawn picks, the same outcome and final state hash on both pages, and no console errors.
 
 **In progress, for the next release:**
 
-1. SIM 36 (`feat/sim-36`): the five bugs from the [spell library QA pass](playtest/spell-library-qa.md), a 30 second
+1. SIM 36, merged for release: the five bugs from the [spell library QA pass](playtest/spell-library-qa.md), a 30 s
    minimum wait on lava spells, a "may hit you" warning that follows payloads, and a Live Trial summary that no longer
-   calls the rising lava self-damage. It also settles three questions from the rendered QA: On Impact carries on into
-   the player the Ball hit, a Volcano released in the air drops to the ground, and a nearly level At Peak throw no
-   longer opens on its caster.
-2. The rendered half of the spell library QA (`qa/spell-library`).
+   calls the rising lava self-damage. An On Impact payload carries on into the player its Ball hit, a Volcano released
+   in the air drops to the ground below, and a nearly level At Peak throw waits 8 ticks so it opens clear of its caster.
+   Caldera has a new recipe, and `starter_self_harm.rs` checks that no starter spell knocks out a caster who walks away.
+2. The looks fixes from the rendered spell library QA, merged for release: each Element reads as itself on every
+   emitter, and marks in a cloud are scattered and fade with it.
+3. Your own Artificer moves at once in live play: the client predicts its walk between confirmed ticks
+   (`feat/tick-stamped-inputs`). It is built, with the drawn body at most 6 px from the room's, and waits for
+   full CI and its rendered walk. The lead approved this order on 2026-12-21. Tick-stamped inputs (PROTO 9) follow only
+   if the measured corrections call for them.
 
 **After that:** league round 2 with the same ten entrants, now on guided scripts ([records](../playtests/league/README.md)).
 Then the gas shortcut on its own with full parity checks, and relay metrics after a privacy review.
@@ -416,6 +422,24 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Tactical Bot can stop in its own acid:** after an acid throw (seen with Vial's Mole Acid) it may wait where the spill
+  flows back over it. Found while tracing `tactical_uses_cleanse_splash_when_corroding` (2026-12-21).
+- **"May hit you" misses most electric clouds** (SIM 36 cast census, 2026-12-21). Standing still in the cloud, Shock
+  Flask knocks out its caster on 50 of 64 sampled casts and Shock Fog on 24 of 64. 72 of those 74 show no warning.
+  `effect_reaches` in `crates/sim/src/sim/spell/guide.rs` does count electric mist, but only within half the plume's
+  width (about 11 px) of the end of the stream. The harm reaches much farther, probably because the cloud spreads and
+  discharges as one body; confirm that first. Nobody who walks away is knocked out on an ordinary aim. Widen the
+  warning in the next batch; the spells stay as they are.
+  - The other 274 harmful casts without a warning are smaller. Fire Drill, Fuse Garden and Burning Veil make up 160 and
+    Acid Trail, Geyser and Acid Drop 94.
+  - All 56 false alarms among the starters come from Eye of the Storm and Windbreak, 28 each.
+  - Measure with `cargo run --release -p harness --example cast_census`. The last field of each line is the warning.
+- **Scatter the last two cloud patterns (next visual batch):** Brimstone's crossed lines and Gunpowder's embers still sit in
+  regular rows. Give them the scatter the other marks have: `mark_at` in `gas.wesl` and its twin in `gas_render/flavor.rs`.
+- **Gas that is never the thickest anywhere keeps its plain channel color** (rare): it has no named cell to take its look from,
+  so heavy gas shows Acid green and oily gas shows violet. Counted on `121ec934` in the practice cavern, over 196 pairs of
+  clouds for 150 ticks each: 18,198 of 8.6 million visible gas cells (0.2%), on 1.2% of ticks, at most 211 cells at once.
+  Mostly near Fire, Lava and Electricity. A fix is a label per gas in the sim, or remembering the last look in the client.
 - **Live Trial follow-ups** (Live Trial builder, 2026-12-20; see [live-trial.md](handoff/live-trial.md)):
   - Done: pick-anywhere respawn (SIM 32, v0.32.0) and the shared cooldown curve (SIM 31).
   - **PROTO 8.** Clients send the spawn count from a validated level. The room, lobby and match builder check `MatchMode::fits_map`. When any client reports too few spawns, the room refuses Start. Changing maps clears acknowledgements.

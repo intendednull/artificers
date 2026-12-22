@@ -106,7 +106,7 @@
     id: 10, name: "Gunpowder", glyph: "g",
     phase: Powder, density: 150, hardness: 5,         // TUNE(neon)
     tags: [Explosive],
-    render: (palette: ["#1C1B21", "#2A2830", "#45404E"], edge: Soft, anim: Glint),
+    render: (palette: ["#383338", "#564F50", "#7D7470", "#A8773F"], edge: Soft, anim: Glint),
     obs: (priority: 9, hazard: Blast),
   ),
   Material(
@@ -157,7 +157,7 @@
     // TUNE(neon): CD says burning oil vents OilVapor; venting it next to its own flames would
     // flash-chain every oil fire, so the smoke here is Smoke until that is designed.
     burn: Some((ticks: (60, 120), becomes: Air, flame: 0.15, smoke: (Smoke, 0.05), dousable: false)), // burns to the waterline (CD "Napalm Pond")
-    render: (palette: ["#161021", "#2A1F3D", "#583E7A"], anim: Sheen, pattern: Ripple), // Neon: lifted so the slick reads over Water
+    render: (palette: ["#2D2148", "#533C86", "#9A6FD6"], anim: Sheen, pattern: Ripple), // Neon: lifted so the slick reads over Water
     obs: (priority: 7, hazard: Burn),
   ),
   Material(

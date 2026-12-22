@@ -55,6 +55,27 @@ test('the picker distinguishes a last-tick click from a fallback even with the s
   }
 });
 
+test('the picker clicks again after a refused pick, and fails if a safe pick is ignored', async () => {
+  const hud = {nodes:{'hud.banner.turn':{value:'Choose respawn · 7s'}}};
+  const state = (tick, sent) => ({tick, respawn:{open:true, alive:false, down:400-tick, sent, map:[100,60],
+    spots:[[50,30]], view:{center:[0,0],ppc:1,size:[100,60]}}});
+  const run = async cell => {
+    let presses = 0;
+    const driver = livePicker(() => {}, async (_, e) => { presses += e.type === 'mousePressed'; });
+    const guest = {name:'guest'};
+    await driver.step(guest, hud, state(100,{count:0}));
+    await driver.step(guest, hud, state(130,{count:1,cell}));
+    assert.equal(presses, 1, 'the pick is still on its way');
+    await driver.step(guest, hud, state(165,{count:1,cell}));
+    assert.equal(presses, 2);
+    await driver.step(guest, hud, {tick:190, respawn:{open:false, alive:true, down:0, sent:{count:2,cell:[50,30]},
+      placement:{tick:185,fallback:false}}});
+    assert.deepEqual([driver.picks.length, driver.failures.length], [1, 0]);
+  };
+  await run([13,8]); // the camera moved under the first click
+  await assert.rejects(run([50,30]), /was ignored/);
+});
+
 test('a respawn click delivers release in order even with a slow browser acknowledgement', async () => {
   const events = [];
   let done;

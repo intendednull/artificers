@@ -411,6 +411,9 @@ impl LiveTestbox {
                     .map(|(_, spell)| spell)
             },
         );
+        self.sweeps
+            .dye
+            .step(sim.cells(), (W, H), sim.tables(), 1, sim.body_adornments());
         for ev in &self.events {
             match *ev {
                 SimEvent::Stamp {
@@ -649,6 +652,7 @@ impl LiveTestbox {
         let stone = mat_id(tables, "Stone", MatId::AIR);
         let crystal = mat_id(tables, "Crystal", MatId::AIR);
         let wood = mat_id(tables, "Wood", MatId::AIR);
+        let powder = mat_id(tables, "Gunpowder", MatId::AIR);
         let liquid_time = if self.reduced_flash {
             0.
         } else {
@@ -669,6 +673,9 @@ impl LiveTestbox {
             col[2] = (i32::from(col[2]) + delta).clamp(0, 255) as u8;
             if let Some(Some(ramp)) = theme.liquids.get(usize::from(cell.mat.0)) {
                 col = ramp.shade(sim.cells(), i, liquid_time);
+            } else if cell.mat == powder && cell.shade % 8 == 3 {
+                // The brass specks of the match's four-tone powder.
+                col = [168, 119, 63, 255];
             } else if cell.mat == stone || cell.mat == crystal || cell.mat == wood {
                 let above = i < w || sim.cells()[i - w].mat == MatId::AIR;
                 col = if cell.mat == wood {
@@ -685,6 +692,12 @@ impl LiveTestbox {
             let o = i * 4;
             px[o..o + 4].copy_from_slice(&col);
         }
+
+        self.sweeps
+            .dye
+            .draw(W, tables, self.reduced_flash, &mut |x, y, w, h, color| {
+                fill_rect(&mut px, x, y, w, h, color);
+            });
 
         // 2b. Reactive gas/fluid overlay clipped against solid CA cells (mirrors `gas.wesl`).
         if let Some(gas) = sim.gas_snapshot() {
@@ -1010,6 +1023,12 @@ impl GasTap {
     fn density(&self, field: &[u16]) -> f32 {
         self.sample(field) / f32::from(sim::GAS_DENS_MAX)
     }
+
+    /// The cell that names this point, read up to half a cell away along `shift`.
+    fn cell(&self, shift: Vec2) -> usize {
+        self.indices
+            [usize::from(self.fx + shift.x >= 0.5) + 2 * usize::from(self.fy + shift.y >= 0.5)]
+    }
 }
 
 fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &sim::GasSnapshot) {
@@ -1041,15 +1060,7 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
             a[2] + (b[2] - a[2]) * t,
         ]
     };
-    let hash2 = |ix: i32, iy: i32| -> f32 {
-        let mut h = (ix as u32)
-            .wrapping_mul(747_796_405)
-            .wrapping_add((iy as u32).wrapping_mul(2_891_336_453))
-            .wrapping_add(1_442_695_041);
-        h = ((h >> ((h >> 28) + 4)) ^ h).wrapping_mul(277_803_737);
-        h ^= h >> 22;
-        (h & 0xffff) as f32 / 65536.0
-    };
+    use crate::gas_render::flavor::hash2;
     let vnoise = |px_: f32, py_: f32| -> f32 {
         let ix = px_.floor() as i32;
         let iy = py_.floor() as i32;
@@ -1092,7 +1103,8 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
         )
     };
     let t = gas.tick as f32 / 60.0;
-    let flavors = crate::gas_render::flavor::Flavor::field(tables, gas);
+    use crate::gas_render::flavor::Flavor;
+    let looks = Flavor::layers(tables, gas);
 
     for y in 0..h {
         let gy_base = (y as f32 + 0.5) * (gh as f32 / h as f32) - 0.5;
@@ -1166,13 +1178,19 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
             let lobe = height * 0.54 + (fold - 0.2) * 0.46;
             let lit = slope * 0.72 + (fine - 0.5) * 0.52;
             let shape = 0.69 + lobe * 0.64;
+            // The wavy seam of `gas.wesl`.
+            let seam = |v: f32| ((v - 0.5) * 2.).clamp(-0.5, 0.5);
+            let [white, heavy, oil, hot] = looks[warped.cell(Vec2::new(seam(fine), seam(height)))];
+            let pattern = pos * 0.084 - drift * 0.18 + warp * 0.24;
+            let flow = pos * 0.084 - drift * 0.32 + warp * 0.50 + Vec2::new(0.15, 0.34) * t;
             let m = warped.density(&gas.miasma);
             let flame = warped.density(&gas.flame);
             let light_tap = tap(gx - 0.29, gy - 0.39);
             let shade = |raw: f32, field: &[u16]| raw - light_tap.density(field);
             // sRGB ramps, back to front as in the linear GPU pass.
-            for (field, raw, ambient, shadow, mid, crest) in [
+            for (look, field, raw, ambient, shadow, mid, crest) in [
                 (
+                    white,
                     &gas.neutral,
                     warped.density(&gas.neutral),
                     0.48,
@@ -1181,14 +1199,16 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
                     [1.0, 1.0, 1.0],
                 ),
                 (
+                    Flavor::Water,
                     &gas.steam,
                     warped.density(&gas.steam),
                     0.42,
-                    [0.26, 0.20, 0.24],
-                    [0.77, 0.64, 0.56],
-                    [1.0, 0.95, 0.84],
+                    [0.24, 0.32, 0.41],
+                    [0.67, 0.78, 0.87],
+                    [0.95, 0.99, 1.0],
                 ),
                 (
+                    heavy,
                     &gas.brine,
                     warped.density(&gas.brine),
                     0.35,
@@ -1197,20 +1217,22 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
                     [0.80, 1.0, 0.51],
                 ),
                 (
+                    Flavor::Flux,
                     &gas.ether,
                     warped.density(&gas.ether),
                     0.35,
-                    [0.04, 0.12, 0.32],
-                    [0.19, 0.62, 0.94],
-                    [0.82, 0.98, 1.0],
+                    [0.29, 0.11, 0.45],
+                    [0.21, 0.78, 0.79],
+                    [0.89, 0.76, 1.0],
                 ),
                 (
+                    oil,
                     &gas.miasma,
                     m,
                     0.35,
-                    [0.42, 0.21, 0.03],
-                    [0.95, 0.58, 0.08],
-                    [1.0, 0.89, 0.35],
+                    [0.25, 0.14, 0.42],
+                    [0.58, 0.36, 0.95],
+                    [0.80, 0.67, 1.0],
                 ),
             ] {
                 if raw < 0.018 {
@@ -1226,6 +1248,7 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
                     mix(mid, crest, (light * 2.0 - 1.0).min(1.0))
                 };
                 let opacity = smooth(0.018, 0.32, raw * shape) * 0.95;
+                let color = look.shade(color, opacity, pattern, flow, fine, t);
                 col = mix(col, color, opacity);
                 alpha = alpha.max(opacity);
             }
@@ -1251,17 +1274,12 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
                     smooth(0.73, 0.91, temp).max(smooth(0.95, 0.999, spark) * heat),
                 );
                 let fa = smooth(0.026, 0.22, f) * 0.99;
+                let fc = hot.shade(fc, fa, pattern, flow, fine, t);
                 col = mix(col, fc, fa);
                 alpha = alpha.max(fa);
             }
             if alpha < 0.01 {
                 continue;
-            }
-            let sample = usize::from(warped.fx >= 0.5) + 2 * usize::from(warped.fy >= 0.5);
-            let flavor = flavors[warped.indices[sample]];
-            let pattern = pos * 0.084 - drift * 0.18 + warp * 0.24;
-            if flame <= 0.015 || flavor == crate::gas_render::flavor::Flavor::Lava {
-                col = flavor.shade(col, pattern, fine, t);
             }
             let o = idx * 4;
             let inv = 1.0 - alpha;
@@ -1522,15 +1540,15 @@ mod tests {
                             "frost" => g > r + 55 && b > g + 12,
                             "acid-mist" => g > r + 45 && g > b + 65,
                             "shock" => b > g + 50 && b > r + 50,
-                            "slime" => b > r + 48 && g > b + 12,
+                            "slime" => g > r + 40 && b > r + 12,
                             "hex" => r > b + 20 && b > g + 35,
                             "powder" => r > b + 16 && g < 115,
                             "sulfur" => g > b + 80 && r > g,
                             "snow" => b > r + 18 && r > 90,
                             "lava" => r > 130 && g < r / 2,
-                            "fuel" => r > g + 30 && g > b + 45,
-                            "steam" => r > 130 && r > b + 22 && b > 75,
-                            "aether" => b > r + 75 && g > r + 45,
+                            "fuel" => b > r + 30 && r > g + 18,
+                            "steam" => r > 110 && b > g + 6 && g > r + 6,
+                            "aether" => g > r + 60 && b > r + 60,
                             "flame" => r > 120 && r > g + 70,
                             _ => false,
                         }
@@ -2279,6 +2297,66 @@ mod tests {
         assert_eq!(shell.model.forge_preview().0, &original);
     }
 
+    /// Films any list of spells in the practice cavern for a visual review.
+    /// Each `SPELL_SHEET` line is `name|recipe|degrees|power|flash|ticks`, where
+    /// `-` keeps the default aim, `flash` is `full` or `reduced` and ticks are
+    /// comma separated. `SPELL_SHEET_FRAMES` must be an existing directory. Each
+    /// cast writes its 160 x 120 RGBA frames in order to `name.rgba`.
+    #[test]
+    #[ignore = "needs SPELL_SHEET and SPELL_SHEET_FRAMES"]
+    fn spell_sheet_films_a_recipe_list_in_the_cavern() {
+        let list = std::fs::read_to_string(std::env::var_os("SPELL_SHEET").unwrap()).unwrap();
+        let dir = std::path::PathBuf::from(std::env::var_os("SPELL_SHEET_FRAMES").unwrap());
+        let cat = crate::play::real_catalog();
+        let mut fonts = Assets::<Font>::default();
+        let mut images = Assets::<Image>::default();
+        let theme = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
+        for line in list.lines().filter(|l| !l.trim().is_empty()) {
+            let part: Vec<_> = line.split('|').map(str::trim).collect();
+            let [name, recipe, degrees, power, flash, ticks] = part[..] else {
+                panic!("expected six fields: {line}");
+            };
+            let mut book = cat.tables.default_spellbook.clone();
+            book.spells[0].0 = recipe
+                .split_whitespace()
+                .map(|item| {
+                    let (id, material) = item
+                        .split_once(':')
+                        .map_or((item, None), |(id, m)| (id, Some(cat.mat(m).unwrap())));
+                    ModuleRef {
+                        module: cat.module(id).unwrap(),
+                        material,
+                    }
+                })
+                .collect();
+            let mut tb = LiveTestbox {
+                caster: Some(stage::Caster::new(&ui::docs::SkinDoc::preset(0))),
+                reduced_flash: flash == "reduced",
+                ..Default::default()
+            };
+            tb.reset(&cat.tables, &book, 0);
+            assert!(tb.spell_valid, "{recipe}");
+            if degrees != "-" {
+                let degrees: i32 = degrees.parse().unwrap();
+                tb.last_aim = (degrees.rem_euclid(360) * 65536 / 360) as u16;
+            }
+            if power != "-" {
+                tb.last_power = power.parse().unwrap();
+            }
+            tb.cast_now(tb.last_aim, tb.last_power);
+            let mut now = 1;
+            let mut frames = Vec::new();
+            for tick in ticks.split(',').map(|t| t.trim().parse::<u32>().unwrap()) {
+                while now < tick {
+                    tb.step_one_tick();
+                    now += 1;
+                }
+                frames.extend(tb.render_rgba(&theme));
+            }
+            std::fs::write(dir.join(format!("{name}.rgba")), frames).unwrap();
+        }
+    }
+
     #[test]
     fn testbox_all_starter_slots_fire_in_isolation() {
         let cat = crate::play::real_catalog();
@@ -2295,6 +2373,96 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Leaning clouds of one Element, each with a second gas along one side. The
+    /// Element has drifted two cells into the other gas, which is the thicker.
+    fn mixed_clouds(t: &Tables, name: &str, other: &str, tick: u32) -> sim::GasSnapshot {
+        let (w, h) = (usize::from(sim::GAS_W), usize::from(sim::GAS_H));
+        let empty = || vec![0u16; w * h];
+        let mut gas = sim::GasSnapshot {
+            w: w as u16,
+            h: h as u16,
+            tick,
+            vx: vec![0; w * h],
+            vy: vec![0; w * h],
+            flavor: vec![0; w * h],
+            neutral: empty(),
+            miasma: empty(),
+            brine: empty(),
+            ether: empty(),
+            steam: empty(),
+            flame: empty(),
+            gust: empty(),
+        };
+        for y in 2..h - 2 {
+            for x in [6 + y / 4, 26, 52 - y / 3] {
+                for step in 0..7 {
+                    let i = y * w + x + step;
+                    let mut pour = |name: &str, amount: u16| {
+                        match name {
+                            "Slime" | "HexOoze" | "Electricity" => gas.brine[i] = amount,
+                            "Gunpowder" | "Brimstone" => gas.miasma[i] = amount,
+                            "Water" => gas.steam[i] = amount,
+                            "ArcaneFlux" => gas.ether[i] = amount,
+                            "Fire" => gas.flame[i] = amount,
+                            _ => gas.neutral[i] = amount,
+                        }
+                        mat_id(t, name, MatId::AIR).0
+                    };
+                    let own = pour(name, [3500, 3500, 3500, 1200, 600, 0, 0][step]);
+                    // Plain smoke has no material, so its cells have no label.
+                    gas.flavor[i] = if step < 3 { own } else { pour(other, 2500) };
+                }
+            }
+        }
+        gas
+    }
+
+    #[test]
+    fn a_cloud_keeps_its_own_look_where_it_mixes_with_another() {
+        let catalog = crate::play::real_catalog();
+        let t = &catalog.tables;
+        let cells = vec![sim::Cell::default(); usize::from(W) * usize::from(H)];
+        // The plain color of each channel: Acid green, or Oil violet.
+        type Stray = fn(&[u8]) -> bool;
+        let green: Stray = |p| p[1] > p[0].max(p[2]).saturating_add(12);
+        let lime: Stray = |p| p[1] > p[0] && p[0] > p[2].saturating_add(12);
+        let violet: Stray = |p| p[2] > p[0].saturating_add(30);
+        let mut found = Vec::new();
+        for (name, stray, others) in [
+            (
+                "Electricity",
+                green,
+                &["smoke", "Gunpowder", "Water", "ArcaneFlux", "Fire"][..],
+            ),
+            (
+                "HexOoze",
+                green,
+                &["smoke", "Gunpowder", "Water", "ArcaneFlux", "Fire"],
+            ),
+            ("Slime", lime, &["smoke", "Water", "ArcaneFlux"]),
+            ("Gunpowder", violet, &["smoke", "Fire"]),
+            ("Brimstone", violet, &["smoke", "Fire"]),
+        ] {
+            for other in others {
+                let mut pixels = 0;
+                for tick in (0..240).step_by(20) {
+                    let mut px = vec![0u8; cells.len() * 4];
+                    draw_gas_overlay(&mut px, &cells, t, &mixed_clouds(t, name, other, tick));
+                    let drawn = px
+                        .chunks(4)
+                        .filter(|p| p[..3].iter().any(|&c| c > 40))
+                        .count();
+                    assert!(drawn > 1000, "{name} is drawn: {drawn}");
+                    pixels += px.chunks(4).filter(|p| stray(p)).count();
+                }
+                if pixels > 0 {
+                    found.push(format!("{name} in {other}: {pixels}"));
+                }
+            }
+        }
+        assert!(found.is_empty(), "pixels in the plain color: {found:?}");
     }
 
     #[test]
