@@ -221,6 +221,25 @@ export async function walk({ui,send,evaluate,mobile,sleep,click,press,center,syn
     await hit('btn.feedback.open');
     await ready();
     assert(await form('$("info").textContent.startsWith('+JSON.stringify(stage)+')'),'Wrong report area');
+    if (modal==='modal.pause') {
+      // This duel runs in the tab, so it holds still. An online one would not.
+      assert(await form('!$("timer").hidden && $("timer").textContent==="Your match is paused while you write."'),'Local duel not shown as paused');
+      await capture('paused');
+      for (const [paused,line] of [[true,'Your match is paused while you write.'],[false,'Online matches keep running while you write.'],['yes','Online matches keep running while you write.']]) {
+        const shown = await evaluate(`new Promise((done,fail)=>{
+          const f=document.createElement('iframe');
+          const get=e=>{
+            if(e.source!==f.contentWindow||e.data!=='feedback-ready')return;
+            removeEventListener('message',get);
+            f.contentWindow.postMessage({type:'feedback-game',area:'match',layout:'touch',build:null,paused:${JSON.stringify(paused)}},location.origin);
+            setTimeout(()=>{const d=f.contentDocument,t=d.getElementById('timer');done([t.hidden,t.textContent,d.getElementById('info').textContent]);f.remove();},200);
+          };
+          addEventListener('message',get);setTimeout(()=>fail(Error('form never loaded')),8000);
+          f.src='/feedback/index.html';document.querySelector('dialog').append(f);
+        })`);
+        assert.deepEqual(shown,[false,line,'Match · Touch'],'Wrong line for paused='+paused);
+      }
+    } else assert(await form('$("timer").hidden'),'Results still talk about a running match');
     await tap('#cancel');
     await closed();
     assert.equal((await lab()).open_modals.at(-1),modal);
