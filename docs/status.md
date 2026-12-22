@@ -461,10 +461,9 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   lower the measured peak: the game had let go of it, but the browser kept it until its next garbage collection, and a forced one
   freed it. A phone short of memory may collect sooner. So nothing was changed. If real phones ever have trouble, use mono layers
   or a lower sample rate on touch devices, which would about halve a battle track.
-- **`cast_seq` can miss a cast in a relay match** (2026-12-22): the test bridge's count and `recent_casts` leave out ticks that a page
-  replays to catch up. Seen on v0.36.2 and v0.36.3 with the turn's hash equal on every page. A walk should count casts only on the
-  caster's page and compare the hash for the others, as `--shared-lab` now does. The same skipped ticks also carry no effects or
-  sound, so check whether a player who lags ever misses seeing a cast.
+- **A lagging Live Trial player can miss a cast** (2026-12-22): a freeze of 192 ms hid it 3 times in 8, one of half a second 7 in 8
+  (`measure_what_a_lagging_watcher_is_shown_in_a_live_trial`). A backlog above 12 ticks shows only about its last 8. Turn-based
+  matches had the same fault and now hold those ticks and show them (`play/catch_up.rs`). A proposal for Live Trials is with the lead.
 - **The `--live-pick` walk can fail by chance** (2026-12-22): the player's Ultimate may still be recharging, so they don't
   knock themselves out within 30 s, or no free respawn spot is far enough away. Make its setup deterministic.
 - **No "may hit you" warning** (operator, 2026-12-22): "self damage is a core and funny part of this game". The mark and its

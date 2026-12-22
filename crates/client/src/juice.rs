@@ -4364,6 +4364,7 @@ mod tests {
         app.insert_resource(PostImpact::default());
         app.insert_resource(Lights::default());
         app.insert_resource(FxLoad::default());
+        app.init_resource::<hover::HoverGauges>();
         app.insert_resource(LocalInput::default());
         app.insert_resource(Pointer::default());
 
@@ -4669,6 +4670,121 @@ mod tests {
         assert_eq!(ramp_color(&ramp, 1.0), ramp[2]);
         assert_eq!(ramp_color(&ramp, 7.0), ramp[2]);
         assert_eq!(ramp_color(&[], 0.3), Color::WHITE);
+    }
+
+    /// A page that catches up shows half a second of a fight in one frame. The limits every
+    /// frame has must hold for it: particles, rings, full blasts and sounds.
+    #[test]
+    fn half_a_second_of_a_busy_fight_in_one_frame_stays_within_the_limits() {
+        use ::audio::{AudioCommand, AudioDirector, DirectorConfig, NullBackend};
+        let data = GameData::load().unwrap();
+        let mut sim = sim::Sim::new(
+            data.tables.clone(),
+            &sim::MatchInit {
+                seed: 1,
+                level: sim::Level::flat(512, 288),
+                seats: vec![sim::SeatInit {
+                    team: sim::TeamId(0),
+                    artificers: 1,
+                    spellbook: data.tables.default_spellbook.clone(),
+                    tombstone: sim::TombstoneMask::SOLID,
+                }],
+                config: sim::MatchConfig {
+                    mode: sim::MatchMode::Sandbox,
+                    ..sim::MatchConfig::duel()
+                },
+            },
+        )
+        .unwrap();
+        // The heaviest spells of the starter book, one after another, at close range.
+        let mut ticks = Vec::new();
+        for t in 0..300u32 {
+            let act = match t {
+                0 => Some(sim::Act::Sandbox(sim::SandboxOp::NoCooldowns(true))),
+                _ if t % 8 == 0 => Some(sim::Act::Cast {
+                    slot: [5, 6, 2][(t / 8 % 3) as usize],
+                    power: 30,
+                }),
+                _ => None,
+            };
+            let mut ev = Vec::new();
+            let input = sim::TickInput {
+                aim: 8_192,
+                act,
+                ..Default::default()
+            };
+            sim.tick(input, &mut ev);
+            ticks.push((*sim.stats(), ev));
+        }
+        let weight = |w: &[(sim::TickStats, Vec<SimEvent>)]| w.iter().map(|t| t.1.len()).sum();
+        let busiest: &[_] = ticks
+            .windows(31)
+            .max_by_key(|w| -> usize { weight(w) })
+            .unwrap();
+        let count =
+            |f: fn(&SimEvent) -> bool| (busiest.iter().flat_map(|t| &t.1)).filter(|e| f(e)).count();
+        let blasts = count(|e| matches!(e, SimEvent::Explosion { .. }));
+        let events_in = weight(busiest);
+        assert!(blasts >= 4, "not a busy fight: {blasts} blasts");
+
+        let audio = content::builtin::files().remove("audio.ron").unwrap();
+        let audio = DirectorConfig::from_audio_ron(&audio).unwrap();
+        // Shows the same ticks `per_frame` at a time.
+        let mut show = |per_frame: usize| {
+            let data = GameData::load().unwrap();
+            let mut director = AudioDirector::new(&audio, &data.tables.sfx_classes).unwrap();
+            director.set_sim_active(true);
+            let mut heard = NullBackend::default();
+            let mut app = fx_app(data, Config::defaults(), Vec2::new(1280., 720.));
+            app.insert_resource(WorldSource::Sim {
+                sim: Box::new(sim.clone()),
+                spawns: vec![],
+                books: vec![],
+            });
+            app.world_mut().resource_mut::<Actors>().artificers = sim.artificers();
+            let mut draw = Schedule::default();
+            draw.add_systems((events, simulate).chain());
+            let (mut parts, mut rings, mut sounds, mut slowest) = (0, 0, 0, 0);
+            for frame in busiest.chunks(per_frame) {
+                {
+                    let mut clock = app.world_mut().resource_mut::<SimClock>();
+                    clock.hold = 0.0;
+                    clock.frame_events = frame.iter().flat_map(|t| t.1.clone()).collect();
+                    clock.frame_ticks = frame.to_vec();
+                    clock.ticks_last_frame = frame.len() as u32;
+                }
+                let t0 = std::time::Instant::now();
+                draw.run(app.world_mut());
+                for (stats, ev) in frame {
+                    director.sim_tick(stats, ev);
+                }
+                slowest = slowest.max(t0.elapsed().as_micros());
+                let before = heard.log.len();
+                director.drain(&mut heard);
+                sounds = sounds.max(
+                    (heard.log[before..].iter())
+                        .filter(|c| matches!(c, AudioCommand::Play { .. }))
+                        .count(),
+                );
+                director.frame(::audio::View::default());
+                let j = app.world().resource::<Juice>();
+                parts = parts.max(j.parts.len());
+                rings = rings.max(j.rings.len());
+                assert!(j.parts.len() <= j.particle_cap() && j.rings.len() <= MAX_RINGS);
+                assert!(j.flashes.len() <= MAX_FLASHES);
+            }
+            println!(
+                "BUSY {per_frame} ticks a frame: {events_in} events, {blasts} blasts; at most {parts} particles, {rings} rings, {sounds} sounds started in a frame, slowest frame {slowest} us"
+            );
+            sounds
+        };
+        let usual = show(1);
+        show(8);
+        let burst = show(31);
+        assert!(
+            usual <= burst && burst <= usize::from(audio.max_voices),
+            "{burst} sounds"
+        );
     }
 
     #[test]

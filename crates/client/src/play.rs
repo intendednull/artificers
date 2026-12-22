@@ -24,6 +24,7 @@
 //! The stub services are still selectable (`Mode::Stub`): the browser walker resets to them for
 //! the scripted suites A–F, and to `Mode::Real` for the real-match suite.
 
+mod catch_up;
 pub(crate) mod live;
 pub(crate) mod practice;
 mod predict;
@@ -892,6 +893,8 @@ pub struct Net {
     pub m: Option<Match>,
     /// Live real-time Trial Lab sandbox runtime (when `link == Link::Sandbox`).
     sandbox: Option<SandboxRuntime>,
+    /// Ticks a turn-based match hurried through and has yet to show.
+    held: catch_up::Held,
     /// Recent cast & swift events (for browser CI / game bridge inspection).
     recent_casts: VecDeque<CastRecord>,
     /// Monotonic count of recorded cast & swift events (never saturates at `MAX_RECENT_CASTS`).
@@ -1346,6 +1349,7 @@ impl Net {
             sub_ms: 0,
             m: None,
             sandbox: None,
+            held: Default::default(),
             recent_casts: VecDeque::new(),
             cast_seq: 0,
             records: Vec::new(),
@@ -2172,6 +2176,7 @@ impl Net {
             live_controls: Default::default(),
         });
         self.records.clear();
+        self.held = Default::default();
         self.recent_casts.clear();
         self.cast_seq = 0;
         self.generation = next_generation();
@@ -2608,18 +2613,43 @@ impl Net {
                 }
             }
         }
-        if !catching_up {
-            let tick_num = sim.tick_count();
-            let stats = *sim.stats();
-            self.record_casts(tick_num, &ev);
-            if self.records.len() < MAX_RECORDS {
-                self.records.push((stats, ev));
-            }
-        }
+        let (tick, stats) = (sim.tick_count(), *sim.stats());
         let calamity = self.m.as_ref().and_then(|m| m.calamity);
         let mine = flags.turn_began.is_some_and(|s| self.human_seat(s));
-        if let Some((text, ms)) = tick_callout(&flags, catching_up, calamity, mine) {
+        let now = tick_callout(&flags, catching_up, calamity, mine);
+        if let Some((text, ms)) = now {
             self.show_callout(text, ms);
+        }
+        if !catching_up {
+            for tick in self.held.release() {
+                self.show_tick(tick);
+            }
+            self.show_tick(catch_up::Shown {
+                tick,
+                stats,
+                events: ev,
+                callout: None,
+            });
+        } else if !self.is_live_match() {
+            // A Live Trial has its own rule for what to show of a backlog (`live.rs`).
+            let later = tick_callout(&flags, false, calamity, mine).filter(|_| now.is_none());
+            self.held.push(catch_up::Shown {
+                tick,
+                stats,
+                events: ev,
+                callout: later,
+            });
+        }
+    }
+
+    /// Hands one tick to the renderer, the sound and the callouts.
+    fn show_tick(&mut self, tick: catch_up::Shown) {
+        if let Some((text, ms)) = tick.callout {
+            self.show_callout(text, ms);
+        }
+        self.record_casts(tick.tick, &tick.events);
+        if self.records.len() < MAX_RECORDS {
+            self.records.push((tick.stats, tick.events));
         }
     }
 
@@ -7053,6 +7083,230 @@ pub(crate) mod tests {
         click(&mut c, "btn.forfeit.confirm");
         c.tick(32);
         assert!(!match_running());
+    }
+
+    /// Casts, damage, knockouts and all other events, as one page's effects and sounds get them.
+    /// Damage counts points, because older hits are added up into one number.
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    struct Show {
+        casts: u32,
+        damage: u32,
+        kos: u32,
+        other: u32,
+        /// The most ticks handed over in one frame.
+        burst: usize,
+    }
+
+    impl Show {
+        fn add(&mut self, e: &SimEvent) {
+            match *e {
+                SimEvent::Cast { .. } => self.casts += 1,
+                SimEvent::Damage { amount, .. } => self.damage += u32::from(amount),
+                SimEvent::Knockout { .. } | SimEvent::RingOut { .. } => self.kos += 1,
+                _ => self.other += 1,
+            }
+        }
+    }
+
+    /// A connection as the watching page sees it.
+    #[derive(Clone, Copy, Debug)]
+    struct Lag {
+        live: bool,
+        /// The page stops for this long, starting before the cast.
+        frozen: u32,
+        frame_ms: u32,
+        /// The room's messages arrive this far apart.
+        deliver: u32,
+    }
+
+    /// One player casts at their own feet while another watches. Returns what happened and what
+    /// the watcher was shown, up to the tick the watcher has reached. `run` of 8 moves the cast
+    /// through the freeze. `None` if the caster was knocked out first, as can happen in a Live Trial.
+    fn watch_a_cast(lag: Lag, run: u32) -> Option<(Show, Show)> {
+        let (mut room, a, b) = if lag.live {
+            live_trial_room("LAGCAST")
+        } else {
+            duel_room("LAGCAST")
+        };
+        let (mut caster, mut watcher) = (a, b);
+        let mut now = wall_ms();
+        let mut down = HumanFrame {
+            aim: 16_384,
+            ..Default::default()
+        };
+        let mut idle = HumanFrame::default();
+        let mut happened: Vec<(u32, SimEvent)> = Vec::new();
+        let mut seen = Show::default();
+        let tick = |net: &Net| net.sim().unwrap().tick_count();
+        let mut counted_from = 0;
+        let (mut frozen_at, mut cast, mut owed, mut since) = (None, false, 0, 0);
+        for f in 0..420u32 {
+            now += 16;
+            since += 16;
+            if since >= lag.deliver {
+                room.pump(now);
+                since = 0;
+            }
+            if f == 4 && !lag.live && !caster.human_turn() {
+                // The other player goes first. Count from here, or the first ticks count twice.
+                std::mem::swap(&mut caster, &mut watcher);
+                happened.clear();
+                seen = Show::default();
+                counted_from = tick(&watcher);
+            }
+            let ready = lag.live
+                || caster.human_turn() && caster.sim().unwrap().turn().phase == TurnPhase::Action;
+            if frozen_at.is_none() && f >= 60 + run && ready {
+                frozen_at = Some(f);
+            }
+            let since_freeze = frozen_at.map(|at| f - at);
+            if !cast && ready && since_freeze.is_some_and(|n| n >= lag.frozen / 16 * run / 8) {
+                caster.m.as_mut().unwrap().pending = Some(Act::Cast { slot: 5, power: 30 });
+                cast = true;
+            }
+            caster.step(16, &mut down);
+            // The caster's own page never lags, so its records are its latest ticks.
+            let first = tick(&caster) + 1 - caster.records.len() as u32;
+            for (at, (_, ev)) in (first..).zip(caster.records.drain(..)) {
+                happened.extend(ev.into_iter().map(|e| (at, e)));
+            }
+            owed += 16;
+            let settling = f >= 380; // both pages smooth at the end, so that nothing is in flight
+            if since_freeze.is_none_or(|n| n * 16 >= lag.frozen)
+                && (owed >= lag.frame_ms || settling)
+            {
+                watcher.step(owed.min(1_000), &mut idle);
+                seen.burst = seen.burst.max(watcher.records.len());
+                for (_, ev) in watcher.records.drain(..) {
+                    ev.iter().for_each(|e| seen.add(e));
+                }
+                owed = 0;
+            }
+        }
+        assert!(
+            !watcher.catching_up() || watcher.held.is_empty(),
+            "still holding ticks"
+        );
+        let mut truth = Show::default();
+        for (_, e) in happened
+            .iter()
+            .filter(|(at, _)| (counted_from + 1..=tick(&watcher)).contains(at))
+        {
+            truth.add(e);
+        }
+        (truth.casts >= 1 && truth.damage >= 1).then_some((truth, seen))
+    }
+
+    /// Two relay players in a started turn-based duel.
+    fn duel_room(code: &str) -> (RoomHost<Loopback>, Net, Net) {
+        let mut room = RoomHost::new(
+            RoomConfig::new(RoomCode(code.into()), RoomKind::Relay),
+            entropy(),
+        );
+        let mut host = connect_relay_peer(&mut room, code, "Morgana");
+        let mut guest = connect_relay_peer(&mut room, code, "Hecate");
+        pump_relay(&mut room, &mut [&mut host, &mut guest], 8);
+        let (_, blob) = level_table().first().expect("starter level").clone();
+        host.session.set_level(blob).unwrap();
+        pump_relay(&mut room, &mut [&mut host, &mut guest], 8);
+        host.fill_spellbooks();
+        guest.fill_spellbooks();
+        pump_relay(&mut room, &mut [&mut host, &mut guest], 8);
+        host.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        guest.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        pump_relay(&mut room, &mut [&mut host, &mut guest], 8);
+        host.session.lobby_op(LobbyOp::Start).unwrap();
+        pump_relay(&mut room, &mut [&mut host, &mut guest], 8);
+        host.begin_match();
+        guest.begin_match();
+        (room, host, guest)
+    }
+
+    /// Someone who watches another player's turn on a slow page, over a bursty connection or
+    /// through a freeze still sees the cast, all of its damage and the knockouts, each once.
+    #[test]
+    fn a_lagging_watcher_still_sees_what_was_cast_and_what_it_did() {
+        let smooth = Lag {
+            live: false,
+            frozen: 0,
+            frame_ms: 16,
+            deliver: 16,
+        };
+        let mut cases = vec![smooth];
+        cases.extend([256, 512, 1024, 2048].map(|frozen| Lag { frozen, ..smooth }));
+        cases.extend([48, 96, 192].map(|frame_ms| Lag { frame_ms, ..smooth }));
+        cases.extend([96, 192].map(|deliver| Lag { deliver, ..smooth }));
+        for lag in cases {
+            for run in [0, 2, 5, 7] {
+                let (truth, seen) = watch_a_cast(lag, run).expect("a cast that hits");
+                let main = |s: Show| (s.casts, s.damage, s.kos);
+                assert_eq!(main(seen), main(truth), "{lag:?}, run {run}");
+                if lag.frozen <= 256 {
+                    assert_eq!(seen.other, truth.other, "{lag:?}, run {run}");
+                }
+                assert!(seen.other <= truth.other && seen.burst <= 60, "{seen:?}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "prints how much of a cast a lagging watcher is shown in turns"]
+    fn measure_what_a_lagging_watcher_is_shown_in_turns() {
+        measure_lag(false);
+    }
+
+    #[test]
+    #[ignore = "prints how much of a cast a lagging watcher is shown in a Live Trial"]
+    fn measure_what_a_lagging_watcher_is_shown_in_a_live_trial() {
+        measure_lag(true);
+    }
+
+    fn measure_lag(live: bool) {
+        {
+            let smooth = Lag {
+                live,
+                frozen: 0,
+                frame_ms: 16,
+                deliver: 16,
+            };
+            let mut cases = vec![smooth];
+            cases.extend(
+                [128, 192, 256, 512, 1024, 1600, 2500].map(|frozen| Lag { frozen, ..smooth }),
+            );
+            cases.extend([48, 96, 128, 192, 256].map(|frame_ms| Lag { frame_ms, ..smooth }));
+            cases.extend([96, 128, 192, 256, 400].map(|deliver| Lag { deliver, ..smooth }));
+            for lag in cases {
+                #[rustfmt::skip]
+                let (mut runs, mut cast, mut hurt, mut lost, mut all, mut other, mut others, mut burst) =
+                    (0, 0, 0, 0, 0, 0, 0, 0);
+                for run in 0..8 {
+                    let Some((truth, seen)) = watch_a_cast(lag, run) else {
+                        continue;
+                    };
+                    runs += 1;
+                    cast += u32::from(seen.casts < truth.casts);
+                    hurt += u32::from(seen.damage < truth.damage);
+                    lost += truth.damage.saturating_sub(seen.damage);
+                    all += truth.damage;
+                    other += truth.other.saturating_sub(seen.other);
+                    others += truth.other;
+                    burst = burst.max(seen.burst);
+                    assert!(
+                        seen.casts <= truth.casts && seen.damage <= truth.damage,
+                        "shown twice"
+                    );
+                }
+                println!(
+                    "LAG {} frozen {:4} frame {:3} delivery {:3}: a cast missed {cast}/{runs}, damage missed {hurt}/{runs} ({}% of it), other events {}%, most ticks in a frame {burst}",
+                    if live { "live " } else { "turns" },
+                    lag.frozen,
+                    lag.frame_ms,
+                    lag.deliver,
+                    lost * 100 / all.max(1),
+                    other * 100 / others.max(1),
+                );
+            }
+        }
     }
 
     #[test]
