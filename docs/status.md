@@ -9,8 +9,12 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**v0.36.2 (SIM 36, protocol 8) is live**, deployed and tagged at `fbbb4437` on 2026-12-22, with
-desktop builds published. Harmful gases stay visible where
+**v0.36.3 (SIM 36, protocol 8) is live**, deployed and tagged at `3c3eccc2` on 2026-12-22. "Not safe there" shows beside a
+refused respawn pick, the phone connection readout is clear of the Live Trial clock, and the "may hit you" warning is gone.
+It includes two changes by CLyonsDev that were already live in the browser: [layered battle music](music-guide.md) (PR #38) and the
+gas shader compiling during the load (PR #39), so the first gas no longer freezes play for 1 to 1.5 seconds.
+
+**v0.36.2 (SIM 36, protocol 8)** was deployed and tagged at `fbbb4437` on 2026-12-22. The desktop builds are published. Harmful gases stay visible where
 clouds pile up: mixed gases show as drifting patches, each in its own look, and a gas dense enough to hurt keeps a quarter
 of the cloud. At phone size, drawing work rises 1.5% with five overlapping clouds
 (1.4% with lighting off, as on slow devices) and 0.3% with one. A new test compiles every
@@ -54,14 +58,10 @@ builds are published.
    duels the loser fell before their first turn, which better play can't change.
    `proto/first-cast` stays an unmerged experiment. League round 3
    follows with the better scripts.
-2. **v0.36.3**, in release checks: "Not safe there" beside a refused respawn pick, the phone connection readout moved clear
-   of the Live Trial clock, and no "may hit you" warning (the aim guide stays). It also contains the
-   [layered battle music](music-guide.md) by CLyonsDev (PR #38), which has been live in the browser since 02:53 on 2026-12-22. And it contains PR #39 by
-   CLyonsDev: the gas shader compiles during the load, so the first gas or steam no longer freezes play for 1 to 1.5 seconds.
-3. **Lab door and hover gauge** (`fix/lab-door-and-hover-bar`), from feedback: a hover gauge above your own Artificer
+2. **Lab door and hover gauge** (`fix/lab-door-and-hover-bar`), from feedback: a hover gauge above your own Artificer
    (#65030dcb), leaving Practice puts you by the door you came in through (#f3f2ed49), and the doorway shows the practice
    area behind it (#ec767e08).
-4. **A jump that always works** (`feat/jump`), from feedback #33ef8500: a press on the ground jumps without fuel,
+3. **A jump that always works** (`feat/jump`), from feedback #33ef8500: a press on the ground jumps without fuel,
    and a press in the air or a held press hovers. It changes the sim, so it ships as its own release (SIM 38).
    The same release makes a travelling spell gain your forward speed, so you can't outrun your own shot (#988c09aa).
 
