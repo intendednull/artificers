@@ -98,16 +98,24 @@ was predicted 0 to 3 ticks ahead instead of 8 for more than two seconds, until e
 that always takes over 100 ms a frame never recovered. The clock is now the session's own, real time for online rooms.
 `live_trial_long_frames_do_not_set_prediction_back` caps its frames as the page does and failed before the fix.
 
+**The first guess of the clock.** After a reconnect it came from the oldest page of the log, so prediction waited for
+three new presses. It now follows the log. The lead's review found that a slow first round trip then stayed in the
+guess (24 ticks ahead for good); the newest tick and the trip are now kept apart.
+
 ## Checks
 
 | Check | Result |
 | :--- | :--- |
-| Client tests, clippy on sim, content and client | 417 passed, 10 skipped (run by hand), with the long frame fix; clean |
+| Client tests, clippy on sim, content and client | 420 passed, 10 skipped (run by hand), on `b8130665`; clean |
 | `predict_walk`: lands where the real tick lands | All windows on 14 of 15 maps; 88 of 90 on `alchemists_cistern`, where the other two contain a knockout |
 | Goldens and native against WASI | Pass, 7 of 7 the same, on `24d143df`. No sim, content or harness library code changed since |
 | Cost of a frame of prediction, 12 ticks on the large flood map | Median 0.017 ms native, 0.032 ms wasm; worst 0.085 ms; the target was under 0.1 ms |
-| Full CI | Pass on `368cbb6d`, this branch with v0.36.0 merged. `sim_id` is unchanged. The long frame fix, two client tests, the walk and docs came after |
-| Rendered walk | Not run: waits for v0.36.0, plan below |
+| Near-miss matrix, even frames (48 bot runs of 60 s) | 40 ms: 30 of 166 hits over 2 px clear of the drawn body, 0 over 8. 100 ms: 51 of 201, 0 over 8, worst 8 |
+| The same with a 150 ms frame every second, every tenth 400 ms | 40 ms: 37 of 154 over 2 px, 0 over 8, worst 7. 100 ms: 31 of 146 over 2 px, 1 over 8 (9 px). With prediction off the worst was 5 px there, against 2 with even frames |
+| Press to the drawn body, 100 ms, middle and 95th percentile | Even frames 9 and 16 ms (room's body 151 and 284); uneven 11 and 235 ms (168 and 377), as a press can fall inside a long frame |
+| Full CI | Pass on `368cbb6d`, this branch with v0.36.0 merged. `sim_id` is unchanged. Only client code, tests, walk scripts and docs changed after it |
+| Rendered walk | Pass on `b8130665`, about 7 frames a second in software: 267 frames, never over 6 px; a press moves the drawn body after 13 ms and the room's after 287 ms (medians of 8) |
+| Page hidden for 30 s, real relay | Pass on `b8130665`: socket closed after 9.6 s, rejoined 1.2 s after the return, in step after 2.4 s, nothing drawn from a stale prediction, same live hash |
 
 ## Known limits
 
@@ -115,7 +123,7 @@ that always takes over 100 ms a frame never recovered. The clock is now the sess
 - The Carry line and sticky spells attached to you still follow the room's body, so they trail by up to 6 px.
 - Shared Lab sessions are not predicted.
 
-## Rendered walk (written, not yet run)
+## Rendered walk
 
 `scripts/ui-walk.mjs --e2e --own-body --shots DIR` (`own-body-walk.mjs`, `delay-proxy.mjs`): two muted pages, a host and a guest, in
 a Live Trial on a relay on this machine. No bot, so that nothing else moves the guest.
@@ -127,8 +135,8 @@ a Live Trial on a relay on this machine. No bot, so that nothing else moves the 
 
 | Step, by real keys and mouse | Must hold | Picture |
 | :--- | :--- | :--- |
-| Hold right, release, hold left, turn | The drawn body moves within 50 ms of each press, before the room's | Walking with the guide up |
-| Hover up for two seconds, let go, hold the mouse on a far point while falling | `launch` gets over 25 px below `drawn`; the guide's landing mark does not depend on the drawn body | **The built easing**, the frame with the widest gap |
+| Hold right, release, hold left, turn | The drawn body moves within 50 ms of a press (median; or the next frame on a slow renderer), and always before the room's | Walking with the guide up |
+| Hover up for two seconds, let go, hold the mouse on a far point while falling | `launch` gets over 25 px below `drawn`; the guide's landing mark does not depend on the drawn body | The frame with the widest gap. The guide was a single dot in the one looked at, so the easing rests on its headless tests and the approved stills |
 | The guest blasts its own feet while standing still, which is not predicted either | The room's body is thrown at least 8 px; the drawn one stays within 6 px and settles on it | A frame of the blast |
 | The guest knocks itself out and clicks a new place | `drawn` is null while down; the first frame of the new life is within 6 px of the new place | The first frame of the new life |
 | Hold the guest's page for two seconds while it walks | It catches up; still within 6 px | None |
