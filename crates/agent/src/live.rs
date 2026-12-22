@@ -16,6 +16,7 @@ use sim::{
 
 use crate::aim::ShotParams;
 use crate::footwork::{Brake, Care, Footwork, brakes};
+use crate::terrain::{GAS_BRINE_CONDUCT, MaterialRoles, SpellProfile, gas_at_artificer};
 use crate::{BotKind, MatchInfo, world};
 
 /// Shot previews a single decision may run (bounded work per decision).
@@ -34,6 +35,10 @@ const POWERS: [u8; 4] = [100, 80, 60, 45];
 /// A near miss within this many times the tolerance is still worth throwing: the party game
 /// rewards pressure, and blasts reshape the ground either way.
 const NEAR_MISS: i32 = 3;
+
+/// Ticks Tactical gets clear for after it lets out a cloud that turns on whoever stands in it. An
+/// electric one strikes 41 ticks after the cast.
+const CLEAR_TICKS: u32 = 48;
 
 /// Tactical looks around on every decision.
 const CARE: Care = Care {
@@ -59,6 +64,8 @@ pub struct LiveBot {
     aim: u16,
     preview: ShotPreview,
     feet: Footwork,
+    /// Getting out of its own cloud: until this tick, and which way.
+    clear: (u32, i32),
 }
 
 impl LiveBot {
@@ -73,6 +80,7 @@ impl LiveBot {
             aim: 0,
             preview: ShotPreview::default(),
             feet: Footwork::default(),
+            clear: (0, 0),
         }
     }
 
@@ -123,6 +131,13 @@ impl LiveBot {
             }
             None => self.stalled = self.stalled.saturating_add(1),
         }
+        if self.kind == BotKind::Tactical
+            && let Some((slot, aim, _)) = cast
+            && self.cloud(sim, info, slot).is_some()
+        {
+            let left = (900..2700).contains(&crate::decideg_from_angle(aim));
+            self.clear = (tick + CLEAR_TICKS, if left { 1 } else { -1 });
+        }
         self.held = match self.kind {
             BotKind::Easy => movement(sim, me, foe, self.stalled),
             BotKind::Tactical => {
@@ -130,7 +145,9 @@ impl LiveBot {
                 let walk = movement(sim, me, foe, self.stalled);
                 let dir =
                     i32::from(walk & buttons::RIGHT != 0) - i32::from(walk & buttons::LEFT != 0);
-                if self.feet.in_trouble() {
+                if tick < self.clear.0 {
+                    self.step_clear(sim, me)
+                } else if self.feet.in_trouble() {
                     keys
                 } else if dir != 0 && self.feet.trouble_ahead(dir) {
                     0
@@ -188,6 +205,29 @@ impl LiveBot {
         })
     }
 
+    /// Up and back from where the cloud went, or straight up with no room behind.
+    fn step_clear(&self, sim: &Sim, me: &ArtificerView) -> u8 {
+        let dir = self.clear.1;
+        let back = if self.feet.trouble_ahead(dir) || world::walk_room(sim, me, dir, 12) < 12 {
+            0
+        } else if dir > 0 {
+            buttons::RIGHT
+        } else {
+            buttons::LEFT
+        };
+        buttons::HOVER | back
+    }
+
+    /// Whether the spell in `slot` lets out a cloud that hurts whoever is in it, and whether that
+    /// is an electric one.
+    fn cloud(&self, sim: &Sim, info: &MatchInfo, slot: u8) -> Option<bool> {
+        let roles = MaterialRoles::from_tables(sim.tables());
+        let (spell, _) = info.book(self.seat)?.slot(slot)?;
+        let p = SpellProfile::of_spell(sim.tables(), &roles, slot, &spell.0)?;
+        (p.places_gas && (p.electric || p.fire_igniter || p.places_oil || p.corrosive))
+            .then_some(p.electric)
+    }
+
     /// How close to itself Tactical lets a spell land: outside its blast or cloud.
     fn reach(&self, sim: &Sim, info: &MatchInfo, slot: u8) -> i32 {
         let area = info
@@ -226,6 +266,14 @@ impl LiveBot {
             })
             .collect();
         ready.sort_by_key(|&(w, s, _)| (core::cmp::Reverse(w), s));
+        // In an electric cloud, letting out another one strikes the whole of it.
+        if self.kind == BotKind::Tactical
+            && sim
+                .gas_snapshot()
+                .is_some_and(|g| gas_at_artificer(&g, sim.size(), me).brine >= GAS_BRINE_CONDUCT)
+        {
+            ready.retain(|&(_, s, _)| self.cloud(sim, info, s) != Some(true));
+        }
         let dx = foe.pos.x - me.pos.x;
         let up = me.pos.y - foe.pos.y;
         let base = crate::decideg_from_angle(crate::obs::bearing(dx, up));

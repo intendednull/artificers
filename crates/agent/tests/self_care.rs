@@ -6,7 +6,8 @@
 use agent::action::Dir;
 use agent::footwork::{Care, Footwork};
 use agent::{
-    Bot, BotKind, Controller, LeaguePilot, LeagueStrategy, MatchInfo, Retreat, Step, TurnPlan,
+    Bot, BotKind, Controller, LeaguePilot, LeagueStrategy, LiveBot, MatchInfo, Retreat, Step,
+    TurnPlan,
 };
 use sim::{
     DamageCause, Level, MatId, MatchInit, Needs, SeatId, Sim, SimEvent, Spellbook, Tables,
@@ -358,4 +359,64 @@ fn easy_stays_beatable_and_still_blunders() {
     // with a steady hand, no wasted turns and no careless ones, 40 and 241.
     assert!((60..=135).contains(&own), "{own} to itself");
     assert!((40..=150).contains(&dealt), "{dealt} to its rival");
+}
+
+/// An electric cloud strikes whoever still stands in it two thirds of a second later, its caster
+/// too. Tactical steps back and up in a Live Trial.
+#[test]
+fn tactical_gets_clear_of_its_own_electric_cloud_in_a_live_trial() {
+    let t = tables();
+    let (mut casts, mut own, mut dealt) = (0, 0, 0);
+    for (seed, gap) in [(1, 70u16), (2, 80), (3, 90), (4, 100)] {
+        let mut init = MatchInit::duel(seed, &t);
+        init.config.mode = sim::MatchMode::Live;
+        init.config.wind = WindPreset::Calm;
+        init.level = Level::flat(512, 288);
+        init.level.spawns = vec![(240, 199), (240 + gap, 199)];
+        for (y, row) in init.level.cells.chunks_mut(512).enumerate() {
+            row.fill(if y >= 200 {
+                mat(&t, "Stone")
+            } else {
+                MatId::AIR
+            });
+        }
+        // Electric fog and nothing else that reaches.
+        for s in &mut init.seats {
+            for i in 0..7 {
+                let recipe = if i == 0 {
+                    "gas element:Electricity"
+                } else {
+                    "brush:Stone"
+                };
+                *s.spellbook.slot_mut(i).unwrap().0 =
+                    content::starter::recipe(&t, usize::from(i), recipe).unwrap();
+            }
+        }
+        let info = MatchInfo::from_init(&init);
+        let mut sim = Sim::new(t.clone(), &init).unwrap();
+        let mut bot = LiveBot::new(BotKind::Tactical, SeatId(0));
+        let mut ev = vec![];
+        for _ in 0..600 {
+            let input = bot.input(&sim, &info);
+            sim.tick_multi(&[input, TickInput::default()], &mut ev);
+            for e in ev.drain(..) {
+                match e {
+                    SimEvent::Cast { slot: 0, .. } => casts += 1,
+                    SimEvent::Damage {
+                        artificer,
+                        amount,
+                        cause: DamageCause::Arc,
+                        ..
+                    } if artificer.0 == 0 => own += amount,
+                    SimEvent::Damage {
+                        artificer, amount, ..
+                    } if artificer.0 == 1 => dealt += amount,
+                    _ => {}
+                }
+            }
+        }
+    }
+    // Without stepping clear it takes 104 and deals the same 198.
+    assert!(casts >= 4 && dealt >= 100, "{casts} casts dealt {dealt}");
+    assert!(own <= 26, "struck itself for {own}");
 }
