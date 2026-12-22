@@ -55,7 +55,8 @@
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { readFile, mkdtemp, writeFile, readdir, mkdir } from 'node:fs/promises';
-import { join, extname, dirname, basename } from 'node:path';
+import { join, extname, dirname, basename, resolve } from 'node:path';
+import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { checkPassCasts, readyAndStart, tapTouch } from './walk-input.mjs';
@@ -154,7 +155,9 @@ if (localChecks.length) {
 }
 
 // --- Static server for dist/.
-const root = join(repo, opt['element-map'] ? 'docs' : opt.dist ?? 'dist');
+const root = resolve(repo, opt['element-map'] ? 'docs' : opt.dist ?? 'dist');
+if (!opt['element-map'] && !process.env.RELAY_ORIGIN && !existsSync(join(root, 'index.html')))
+  throw Error(`no web build in ${root}: run trunk build, or pass --dist`);
 const mime = {
   '.html': 'text/html',
   '.js': 'text/javascript',
