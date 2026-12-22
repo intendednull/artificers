@@ -187,9 +187,7 @@ pub fn material_summary(name: &str) -> &'static str {
         "Acid" => {
             "Eats through Stone, Dirt, Wood, Ice, and Metal (forming Toxic Gas) while corroding targets."
         }
-        "Lava" => {
-            "The worst thing to stand in; cools into Stone and Steam in Water. In turn-based matches, all damage over time takes at most 100 health until your own turn ends."
-        }
+        "Lava" => "The worst thing to stand in; cools into Stone and Steam in Water.",
         "Slime" => {
             "Viscous clinging gel that explodes violently on contact with Arcane Flux or Electricity."
         }
@@ -737,12 +735,12 @@ pub fn stain_summary(stain: &str) -> &'static str {
 mod tests {
     use super::*;
 
-    /// Players read the limit on damage over time where they read about Lava and Burning.
+    /// Every Lava tooltip expands Burning, so the limit is said there, once.
     #[test]
-    fn lava_and_burning_state_the_real_limit() {
+    fn burning_states_the_real_limit_on_damage_over_time() {
         let limit = format!("at most {} health until", sim::LINGER_LIMIT);
-        assert!(material_summary("Lava").contains(&limit));
         assert!(lookup("Burning").unwrap().contains(&limit));
+        assert!(!material_summary("Lava").contains(&limit));
     }
 
     #[test]
