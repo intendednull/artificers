@@ -55,6 +55,9 @@ fn main() {
         Arc::new(content::compile(&content::load(&content::builtin::files()).unwrap()).unwrap());
     let books: Vec<_> = content::starter::books(&t).unwrap();
     let levels = content::builtin::levels().unwrap();
+    // `bot_cost 6 easy`: only that bot.
+    let only = std::env::args().nth(2);
+    let wanted = |name: &str| only.as_deref().is_none_or(|o| o == name);
     let mut states = 0u64;
     for mode in [MatchMode::Duel, MatchMode::Live] {
         let mut us = [vec![], vec![]];
@@ -78,7 +81,7 @@ fn main() {
             let (mut luck, mut ev, mut seen) = (seed, vec![], None);
             let mut bots = KINDS.map(|(_, k)| LiveBot::new(k, SeatId(0)));
             let puppet = |luck: &mut u64| TickInput {
-                buttons: [buttons::LEFT, buttons::RIGHT, 0][dice(luck) as usize % 3],
+                buttons: [buttons::LEFT, buttons::RIGHT, 0][(dice(luck) % 3) as usize],
                 aim: agent::angle_from_decideg((dice(luck) % 1800) as i32),
                 act: Some(Act::Cast {
                     slot: (dice(luck) % 7) as u8,
@@ -90,7 +93,10 @@ fn main() {
                     if sim.tick_count() >= turns * 200 {
                         break;
                     }
-                    for (bot, us) in bots.iter_mut().zip(&mut us) {
+                    for ((bot, us), (name, _)) in bots.iter_mut().zip(&mut us).zip(KINDS) {
+                        if !wanted(name) {
+                            continue;
+                        }
                         let before = bot.clone();
                         us.push(time(|| {
                             *bot = before.clone();
@@ -113,7 +119,10 @@ fn main() {
                         }
                         if seen != Some(turn.turn) {
                             seen = Some(turn.turn);
-                            for ((_, kind), us) in KINDS.iter().zip(&mut us) {
+                            for ((name, kind), us) in KINDS.iter().zip(&mut us) {
+                                if !wanted(name) {
+                                    continue;
+                                }
                                 let bot = Bot::new(*kind, seat);
                                 us.push(time(|| {
                                     std::hint::black_box(bot.plan(&sim, &info));
@@ -130,6 +139,9 @@ fn main() {
             states = states.rotate_left(7) ^ sim.state_hash();
         }
         for ((name, _), us) in KINDS.iter().zip(us) {
+            if us.is_empty() {
+                continue;
+            }
             let what = if mode == MatchMode::Live {
                 "live tick"
             } else {
