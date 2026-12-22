@@ -19,10 +19,11 @@ respawn picks, the same outcome and final state hash on both pages, and no conso
 
 **In progress, for the next release:**
 
-1. SIM 36: the five bugs from the spell library QA, a 30 s wait for lava spells, a longer-sighted "may hit you" warning
-   and fair labels for arena damage (`feat/sim-36`). Three spell changes join it: an On Impact payload carries on
-   into the player its Ball hit, a Volcano released in the air drops to the ground below, and a nearly level At Peak
-   throw waits 8 ticks so it opens clear of its caster.
+1. SIM 36, merged for release: the five bugs from the [spell library QA pass](playtest/spell-library-qa.md), a 30 s
+   minimum wait on lava spells, a "may hit you" warning that follows payloads, and a Live Trial summary that no longer
+   calls the rising lava self-damage. An On Impact payload carries on into the player its Ball hit, a Volcano released
+   in the air drops to the ground below, and a nearly level At Peak throw waits 8 ticks so it opens clear of its caster.
+   Caldera has a new recipe, and `starter_self_harm.rs` checks that no starter spell knocks out a caster who walks away.
 2. The looks fixes from the rendered spell library QA, so each Element reads as itself on every emitter
    (`fix/spell-looks`).
 3. Your own Artificer moves at once in live play: the client predicts its walk between confirmed ticks

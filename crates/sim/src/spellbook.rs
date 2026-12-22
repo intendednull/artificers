@@ -94,6 +94,35 @@ struct Price {
     subtotal: u16,
     total: u16,
     levels: u8,
+    /// The shortest wait Cooldown levels can buy, in ticks.
+    floor: u16,
+}
+
+/// A liquid that burns hard for as long as you touch it. Today that is only
+/// Lava, at 30 health a second. Acid takes 4.
+fn scorching(t: &Tables, m: crate::MatId) -> bool {
+    t.mat(m).is_some_and(|m| {
+        m.phase == crate::Phase::Liquid && m.contact_damage.is_some_and(|d| d.hp_per_second >= 20)
+    })
+}
+
+/// Whether this rune places lava while it is active. It asks about the
+/// material, so every way of placing it follows one rule.
+pub fn places_lava(t: &Tables, r: ModuleRef) -> bool {
+    r.material.is_some_and(|m| scorching(t, m)) || id(t, r) == "volcano"
+}
+
+fn lava_floor(t: &Tables, rail: &[ModuleRef], active: &[bool]) -> u16 {
+    let lava = uses_emitters(t, rail)
+        && rail
+            .iter()
+            .zip(active)
+            .any(|(r, on)| *on && places_lava(t, *r));
+    if lava {
+        crate::LAVA_FLOOR_TICKS
+    } else {
+        crate::COOLDOWN_FLOOR_TICKS
+    }
 }
 
 fn price(t: &Tables, rail: &[ModuleRef]) -> Price {
@@ -164,8 +193,9 @@ fn price_purchases(
         subtotal: cost,
         total: cost,
         levels: 0,
+        floor: lava_floor(t, rail, active),
     };
-    let useful = crate::useful_cooldown_levels(cost);
+    let useful = crate::cooldown::useful_above(cost, price.floor);
     for (r, on) in rail.iter().zip(active) {
         if *on
             && let Some(m) = t.modules.get(usize::from(r.module))
@@ -193,9 +223,9 @@ pub fn spell_points_and_cooldown_fee(t: &Tables, rail: &[ModuleRef]) -> (u16, u1
     (p.total, p.total.saturating_sub(p.subtotal))
 }
 
-pub(crate) fn cooldown_inputs(t: &Tables, rail: &[ModuleRef]) -> (u16, u8) {
+pub(crate) fn cooldown_inputs(t: &Tables, rail: &[ModuleRef]) -> (u16, u8, u16) {
     let price = price(t, rail);
-    (price.subtotal, price.levels)
+    (price.subtotal, price.levels, price.floor)
 }
 
 /// Use this for a built spell. Rounding happens after the reduction in seconds.

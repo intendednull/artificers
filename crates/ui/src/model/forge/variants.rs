@@ -591,6 +591,7 @@ mod tests {
             &["line", "element", "trail"][..],
             &["ball", "duration_up"],
             &["gas", "force_up"],
+            &["liquid", "force_up"],
             &["brush", "power_up"],
             &["gas", "straight"],
             &["brush", "on_bounce", "ball"],
@@ -602,6 +603,9 @@ mod tests {
             &["line", "pulse", "ball"][..],
             &["ball", "black_hole", "duration_up", "force_up"],
             &["gas", "explosive", "power_up"],
+            &["liquid", "carry", "force_up"],
+            &["liquid", "explosive", "force_up"],
+            &["liquid", "black_hole", "force_up"],
             &["brush", "trail", "element"],
             &["ball", "split", "bounce", "on_bounce", "split"],
         ] {
