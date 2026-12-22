@@ -75,7 +75,18 @@ export function newLives(frames) {
     ? [{tick: f.tick, off: far(shown(f), f.room)}] : []);
 }
 
-export async function walkOwnBody({host, guest, send, shotDir, consoleErrors, checkDeadline, log}) {
+export async function walkOwnBody(o) {
+  try {
+    return await steps(o);
+  } catch (e) {
+    // Every frame, to see why.
+    const all = await o.guest.eval('({frames: window.__own.frames, keys: window.__own.keys, error: window.__own.error})').catch(() => null);
+    if (o.shotDir && all) await writeFile(join(o.shotDir, 'own-body-failed.json'), JSON.stringify(all));
+    throw e;
+  }
+}
+
+async function steps({host, guest, send, shotDir, consoleErrors, checkDeadline, log}) {
   const p = guest;
   const keys = {right: ['KeyD', 'd', 68], left: ['KeyA', 'a', 65], hover: ['Space', ' ', 32]};
   const key = (name, down) => {
@@ -185,11 +196,15 @@ export async function walkOwnBody({host, guest, send, shotDir, consoleErrors, ch
     const moved = Math.max(...got.map((f) => far(f.room, got[0].room)));
     if (got.some((f) => f.down)) break;
     if (moved < 8) continue;
-    const settled = await now();
-    await sleep(700);
-    const after = (await frames(settled)).slice(-5);
     thrown = {slot, moved};
-    assert(after.every((f) => far(shown(f), f.room) <= 1), 'the drawn body did not settle on the room\'s');
+    // Once the room's body has stood still for five frames, the drawn one stands there too.
+    let rest = [];
+    for (const end = Date.now() + 10_000; ; await sleep(100)) {
+      rest = (await frames(from)).slice(-5);
+      if (rest.length === 5 && rest.every((f) => far(f.room, rest[0].room) === 0)) break;
+      assert(Date.now() < end, 'the room\'s body never came to rest');
+    }
+    assert(rest.slice(-2).every((f) => far(shown(f), f.room) <= 1), 'the drawn body did not settle on the room\'s');
     await picture('blast');
     break;
   }
@@ -231,8 +246,10 @@ export async function walkOwnBody({host, guest, send, shotDir, consoleErrors, ch
   const over = overLimit(all);
   assert.equal(over.length, 0, `over ${LEAD} px: ${JSON.stringify(over.slice(0, 5))}`);
   assert(all.filter((f) => f.down).every((f) => f.drawn === null), 'a body that is down is the room\'s');
-  const ahead = all.filter((f) => !f.down && f.drawn && far(f.drawn, f.room) > 0).length;
-  assert(ahead > 100, `the body was hardly ever ahead: ${ahead} frames`);
+  const moving = all.filter((f, i) => i > 0 && !f.down && !all[i - 1].down && f.drawn && far(f.room, all[i - 1].room) > 0);
+  const ahead = moving.filter((f) => far(f.drawn, f.room) > 0).length;
+  log(`own-body: ahead of the room in ${ahead} of the ${moving.length} frames where it moved`);
+  assert(moving.length >= 30 && ahead * 2 > moving.length, 'the body was hardly ever ahead');
 
   // 6. The setting off: the room's body, exactly.
   for (const id of ['btn.hud.pause', 'btn.pause.settings', 'tab.settings.video', 'toggle.settings.instant_movement']) {

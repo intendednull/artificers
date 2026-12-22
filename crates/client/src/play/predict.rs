@@ -71,6 +71,8 @@ pub(super) struct OwnInput {
     clock_at: u64,
     /// The shortest round trip seen while the clock is still a guess.
     trip: Option<u64>,
+    /// While it is a guess: the furthest the log has been ahead of `now * TICKS_PER_MS`.
+    newest: Option<f64>,
     landings: VecDeque<f64>,
     last_plan: Plan,
     /// Changes and actions sent, seen in the log, and given up on.
@@ -157,12 +159,14 @@ impl OwnInput {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
             };
-            let trip = self.trip.unwrap_or(0) as f64 * TICKS_PER_MS;
-            let guess = f64::from(self.logged_end) - 1.0 + trip - now as f64 * TICKS_PER_MS;
+            // Kept apart from the trip, so that a shorter one still brings the clock back.
+            let newest = f64::from(self.logged_end) - 1.0 - now as f64 * TICKS_PER_MS;
+            let newest = self.newest.map_or(newest, |n| n.max(newest));
+            self.newest = Some(newest);
             if self.clock.is_none() {
                 self.clock_at = now;
             }
-            self.clock = Some(self.clock.map_or(guess, |c| c.max(guess)));
+            self.clock = Some(newest + self.trip.unwrap_or(0) as f64 * TICKS_PER_MS);
         }
     }
 
@@ -543,6 +547,29 @@ mod tests {
                 lost: 0
             }
         );
+    }
+
+    /// A busy page measures its first round trip after a reconnect far too long. Shots start from
+    /// the whole prediction, so the next normal one must bring the guess back down.
+    #[test]
+    fn a_slow_first_round_trip_does_not_stay_in_the_guess() {
+        let mut own = OwnInput::default();
+        let mut entries = Vec::new();
+        // The end of the plan past the log, with a bundle every 33 ms.
+        let mut ends = Vec::new();
+        for (i, rtt) in [400, 400, 100, 130, 100].into_iter().enumerate() {
+            let first_tick = 2 * i as u32;
+            entries.push(LogEntry::Bundle {
+                first_tick,
+                ctl: Vec::new(),
+                inputs: vec![Frames::encode(&[held(0); 2])],
+            });
+            let now = 50 + i as u64 * 1000 / 30;
+            own.read(&entries, 0, ME, now, Some(rtt));
+            ends.push(own.plan(now, first_tick + 2).unwrap().end() - (first_tick + 2));
+        }
+        assert!(ends[0] >= 24, "all it can know at first: {ends:?}");
+        assert!(ends[2..].iter().all(|n| (5..=8).contains(n)), "{ends:?}");
     }
 
     #[test]

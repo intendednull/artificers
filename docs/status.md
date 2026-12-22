@@ -422,6 +422,9 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Say why a respawn pick was refused** (lead, 2026-12-21): a spot can turn unsafe while the click is on its way, when an
+  enemy comes near or acid drifts in, and the click then seems lost. Show a short "Not safe there" beside the red ghost
+  when the sim answers a sent pick with `BadRespawn`.
 - **Tactical Bot can stop in its own acid:** after an acid throw (seen with Vial's Mole Acid) it may wait where the spill
   flows back over it. Found while tracing `tactical_uses_cleanse_splash_when_corroding` (2026-12-21).
 - **"May hit you" misses most electric clouds** (SIM 36 cast census, 2026-12-21). Standing still in the cloud, Shock

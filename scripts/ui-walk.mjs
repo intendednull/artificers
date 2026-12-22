@@ -15,6 +15,7 @@
 //                                                       no rendered frame goes black or shows the old zoom (blank-frames.mjs)
 //   scripts/ui-walk.mjs --e2e --own-body [--shots DIR] two pages at a 100 ms round trip: the guest's own body walks, falls,
 //                                                       is thrown, drops in again and is never drawn over 6 px from the room's
+//   scripts/ui-walk.mjs --e2e --own-body --hidden-page [--shots DIR] the guest's page is hidden for 30 s instead
 //   ... --query 'blit=sprite&fx=0'                      extra page options (crates/client/src/config.rs)
 //   scripts/ui-walk.mjs --welcome [--mobile]            first visit, saved name, invitation and temporary guest
 //   scripts/ui-walk.mjs --profile [--mobile]               local save, multi-tab merge, real backup and denied storage
@@ -67,7 +68,7 @@ const files = [];
 for (let i = 0; i < argv.length; i++) {
   if (argv[i].startsWith('--')) {
     const k = argv[i].slice(2);
-    const flag = ['hub', 'welcome', 'shared-lab', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'final-tide', 'own-body'].includes(k);
+    const flag = ['hub', 'welcome', 'shared-lab', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'final-tide', 'own-body', 'hidden-page'].includes(k);
     const v = !flag && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : '1';
     opt[k] = v;
   } else files.push(argv[i]);
@@ -116,6 +117,7 @@ if (finalTide) {
     throw Error('--final-tide uses --e2e, one local relay, Gallows Bridges and two fixed layouts');
 }
 const ownBody = !!opt['own-body'];
+if (opt['hidden-page'] && !ownBody) throw Error('--hidden-page goes with --own-body');
 if (ownBody && (!e2e || finalTide || opt.live || mobile || files.length || new URL(RELAY).hostname !== '127.0.0.1'))
   throw Error('--own-body uses --e2e, the local relay and the desktop layout');
 if (sharedLab) {
@@ -337,7 +339,7 @@ if (e2e) {
   let code = 1;
   try {
     code = await runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H,
-      live: !!opt.live || finalTide || ownBody, arena: finalTide ? 'Gallows Bridges' : opt.arena, finalTide, ownBody });
+      live: !!opt.live || finalTide || ownBody, arena: finalTide ? 'Gallows Bridges' : opt.arena, finalTide, ownBody, hiddenPage: !!opt['hidden-page'] });
   } finally {
     ws.close();
     proc.kill();

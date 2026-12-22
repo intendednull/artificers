@@ -73,7 +73,7 @@ function diag(s) {
   return parts.join(' ');
 }
 
-export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live = false, arena, finalTide = false, ownBody = false }) {
+export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live = false, arena, finalTide = false, ownBody = false, hiddenPage = false }) {
   // Live Trial (--live): no turns, a host-owned bot, one mid-match socket drop, natural end.
   const full = live || process.argv.includes('--full');
   const overallSecs = Number(process.env.E2E_TIMEOUT_S ?? (full ? 600 : 240));
@@ -300,6 +300,10 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
       return watchFinalTide({host, guest, checkDeadline, consoleErrors, send, shotDir, log});
     }
     if (ownBody) {
+      if (hiddenPage) {
+        const { walkHiddenPage } = await import('./hidden-page-walk.mjs');
+        return walkHiddenPage({ host, guest, send, shotDir, consoleErrors, checkDeadline, log });
+      }
       const { walkOwnBody } = await import('./own-body-walk.mjs');
       return walkOwnBody({ host, guest, send, shotDir, consoleErrors, checkDeadline, log });
     }
