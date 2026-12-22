@@ -26,7 +26,13 @@ export async function filmBot({turns, arena, ui, send, evaluate, runStep, synced
     {do: 'click', id: 'btn.lobby.start_match'},
     {wait: {settled: true}},
     {expect: {screen: 'screen.match_hud', modals: []}},
-  ]) await runStep(step);
+  ]) {
+    if (step.id === 'btn.lobby.toggle_ready') {
+      const book = (await ui('snapshot')).nodes['select.lobby.spellbook.1'];
+      log(`the bot brings ${book?.value}`);
+    }
+    await runStep(step);
+  }
   await mkdir(shotDir, {recursive: true});
   const strips = [];
   for (let n = 0; strips.length < turns && n < 4000; n++) {
