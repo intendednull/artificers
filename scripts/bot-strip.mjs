@@ -29,7 +29,7 @@ export async function filmBot({turns, ui, send, evaluate, runStep, synced, W, H,
   const strips = [];
   for (let n = 0; strips.length < turns && n < 4000; n++) {
     const st = await game();
-    if (st.outcome || (await ui('state'))?.active_screen !== 'screen.match_hud') break;
+    if (st.outcome || !st.running) break;
     if (st.phase === 'Action' && st.driver === 'human') {
       await evaluate(`window.__artificers_game.act({steps: ['end_turn']})`);
       await advance(6);
