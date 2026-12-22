@@ -73,6 +73,9 @@ builds are published.
    duels the loser fell before their first turn, which better play can't change.
    `proto/first-cast` stays an unmerged experiment. League round 3
    follows with the better scripts.
+2. **Bots that think without freezing the page** (`feat/bot-thinks-in-slices`). The whole turn is planned inside one tick: for the
+   Tactical Bot a median of 0.38 s and up to 3.8 s in the browser, right at the start of its turn. It fits feedback #1538854a. The search
+   becomes resumable and runs a few milliseconds per frame. Ships with the better bots.
 
 **After that:** the gas shortcut on its own with full parity checks, and relay metrics after a privacy review.
 
