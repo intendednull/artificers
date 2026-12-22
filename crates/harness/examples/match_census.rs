@@ -105,7 +105,9 @@ impl Census {
             };
             // A kick upwards that is no jump, or more speed sideways than legs give.
             let leaps = w.jumping && !was.jumping;
-            b.thrown |= w.vx.abs() >= 400 || (was.vy - w.vy >= 300 && !leaps);
+            // Not on the landing tick: the stop is a change of speed too.
+            let kick = was.vy - w.vy >= 300 && !leaps;
+            b.thrown |= !w.grounded && (w.vx.abs() >= 400 || kick);
             b.jumped |= w.jumping;
             // Fast enough to be a fall, not a step down.
             if w.grounded && !was.grounded && was.vy >= 256 {
