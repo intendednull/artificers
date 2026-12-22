@@ -45,7 +45,7 @@ function tab({ send, evaluate, sid, mobile = false, timeoutMs = 60000 }) {
     throw Error('Timed out waiting for ' + why);
   }
   async function ready() {
-    await wait(() => read('!!window.__artificers_ui && !window.__welcomeOldDocument').catch(() => false),
+    await wait(() => read('!!window.__artificers_ui && !document.getElementById("artificers-loading") && !window.__welcomeOldDocument').catch(() => false),
       Boolean, 'a new game document', 180000);
     return synced();
   }
