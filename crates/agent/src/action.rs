@@ -56,6 +56,9 @@ pub enum Retreat {
     Stay,
     /// Greedy walk-and-hover towards a point.
     To([i32; 2]),
+    /// Keep looking for somewhere safer ([`crate::footwork`]). The bots' own; the action text
+    /// for agents does not offer it.
+    Dodge(crate::footwork::Care),
 }
 
 /// One validated, quantised step.

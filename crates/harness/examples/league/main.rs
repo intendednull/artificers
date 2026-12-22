@@ -10,6 +10,7 @@ mod live;
 mod measure;
 mod shake;
 
+#[derive(Clone)]
 struct Entry {
     book: Spellbook,
     script: agent::LeagueStrategy,
@@ -27,6 +28,9 @@ struct Options {
     shake: shake::Shake,
     /// Players in a Live Trial. 0 plays duels.
     live: usize,
+    /// In each pair, the later entry keeps its own script and the earlier one is played by the
+    /// built-in bot: how hard the bot is for a fixed opponent.
+    versus: bool,
 }
 
 /// Whoever plays one seat.
@@ -272,7 +276,11 @@ fn seat_input(
     };
     let i = usize::from(seat.0);
     let input = scripts[i].input(sim, info, players[i]);
-    shake.apply(info.seed, sim.turn().turn.into(), input)
+    match scripts[i] {
+        Pilot::Script(_) => shake.apply(info.seed, sim.turn().turn.into(), input),
+        // The bots bring their own error.
+        Pilot::Bot(..) => input,
+    }
 }
 
 fn duel(
@@ -461,7 +469,7 @@ fn main() -> Result<(), String> {
     let (t, _) = harness::play::content()?;
     let input = args
         .get(1)
-        .ok_or("use --catalog, --check FILE or FILE|--starters ROUND REPEATS [--guided] [--explain] [--blame] [--aim-error=DEGREES,POWER] [--bot=easy|tactical] [--live=PLAYERS]")?;
+        .ok_or("use --catalog, --check FILE or FILE|--starters ROUND REPEATS [--guided] [--explain] [--blame] [--aim-error=DEGREES,POWER] [--bot=easy|tactical] [--live=PLAYERS] [--versus]")?;
     if input == "--catalog" {
         let levels = content::builtin::levels().map_err(|e| format!("{e:?}"))?;
         println!("{}", dictionary(&t, &levels));
@@ -481,6 +489,7 @@ fn main() -> Result<(), String> {
             None if o == "--explain" => options.explain = true,
             None if o == "--guided" => guided = true,
             None if o == "--blame" => options.blame = true,
+            None if o == "--versus" => options.versus = true,
             Some(("--aim-error", v)) => {
                 options.shake = shake::Shake::parse(v).ok_or_else(bad)?;
             }
@@ -526,6 +535,7 @@ fn main() -> Result<(), String> {
             });
         }
     }
+    let scripts = entries.clone();
     if let Some(kind) = bot {
         entries.iter_mut().for_each(|e| e.pilot = kind);
     }
@@ -575,7 +585,14 @@ fn main() -> Result<(), String> {
                 .iter()
                 .map(|&(map, seed, pair)| {
                     let (name, level) = &levels[map];
-                    let players = pair.map(|i| &entries[i]);
+                    let own = pair[0].max(pair[1]);
+                    let players = pair.map(|i| {
+                        if options.versus && i == own {
+                            &scripts[i]
+                        } else {
+                            &entries[i]
+                        }
+                    });
                     let t = &t;
                     let entries = &entries;
                     scope.spawn(move || {

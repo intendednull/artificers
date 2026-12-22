@@ -26,6 +26,7 @@ pub mod aim;
 pub mod bot;
 pub mod control;
 pub mod events;
+pub mod footwork;
 mod league;
 pub mod live;
 pub mod obs;
