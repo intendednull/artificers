@@ -9,7 +9,16 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**v0.37.0 (SIM 37, protocol 8) is live**, deployed and tagged at `901662a6` on 2026-12-22.
+**v0.38.0 (SIM 38, protocol 8)** went to the browser on 2026-12-22.
+
+- **A jump that always works** (#33ef8500). A new press on the ground jumps 35 px without fuel; a press in the air, or a held first press near
+  the top, hovers. Under water each press is a stroke. In Instant Movement the start of a jump is eased over the measured delay, within the
+  same 6 px limit. Hover no longer cuts a fast rise short.
+- **Every landing counts.** 40% of landings went unnoticed, among them one deep fall in five. Damage amounts are unchanged. In four-bot
+  Live Trials falls are 8.5% of damage, up from 7.1%. Only the Tactical Bot brakes.
+- **Balls take on the caster's speed** along each ray, forwards only (#988c09aa), so nobody runs into the back of their own shot.
+
+**v0.37.0 (SIM 37, protocol 8)** was deployed and tagged at `901662a6` on 2026-12-22.
 
 - **Slower lingering damage** (#01dd2369). Per second: Lava 30 to 15, flame cloud 90 to 12, Electricity 60 to 12, steam 30 to 10, brine 26
   to 8. Only the worst source counts. In turn-based matches lingering damage, with Burning, Corroding and Choking at turn start, stops at 100
@@ -64,9 +73,6 @@ builds are published.
    duels the loser fell before their first turn, which better play can't change.
    `proto/first-cast` stays an unmerged experiment. League round 3
    follows with the better scripts.
-2. **A jump that always works** (`feat/jump`), from feedback #33ef8500: a press on the ground jumps without fuel,
-   and a press in the air or a held press hovers. It changes the sim, so it ships as its own release (SIM 38).
-   The same release makes a travelling spell gain your forward speed, so you can't outrun your own shot (#988c09aa).
 
 **After that:** the gas shortcut on its own with full parity checks, and relay metrics after a privacy review.
 
