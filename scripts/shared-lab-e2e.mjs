@@ -339,6 +339,27 @@ export async function runSharedLab({
     await until('return to Lab', async () => (await p.snap()).active_screen === HOME);
   }
 
+  // Walk out of Practice's left edge (#f3f2ed49). The shared room must seat the player inside
+  // the Lab door, not at the usual start where the friend who stayed is standing.
+  async function walkOutOfPractice(p) {
+    const key = type => p.send('Input.dispatchKeyEvent', {
+      type, code: 'KeyA', key: 'a', windowsVirtualKeyCode: 65, ...(type === 'keyDown' && { text: 'a' }),
+    });
+    await key('keyDown');
+    try {
+      await until('walking out of Practice', async () => (await p.snap()).active_screen === HOME, 30000);
+    } finally {
+      await key('keyUp');
+    }
+    const x = await until('a seat in the shared Lab', () => p.eval(`(() => {
+      const { shared, player_pos } = window.__artificers_ui.view().hub;
+      return shared?.kind === 'lab' && shared.status === 'seated' && player_pos?.[0];
+    })()`));
+    requireState(x > 380 && x < 490, 'The shared Lab placed the player at x ' + x + ', not by the door');
+    log('walked out of Practice to the shared Lab door, x ' + x);
+    await shot(p, 'lab-door');
+  }
+
   async function connected(group) {
     await until('party membership on all pages', async () => {
       const online = await Promise.all(group.map(p => p.eval(`(() => {
@@ -537,7 +558,7 @@ export async function runSharedLab({
     }
 
     phase('return from Practice independently');
-    await leavePractice(second);
+    await (second.touch ? leavePractice : walkOutOfPractice)(second);
     const [continuing] = await seated([host], 'practice', edited);
     let waiting = await agree([first, second], 'lab', staying);
     if (mobile) {
