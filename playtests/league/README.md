@@ -55,7 +55,7 @@ The same ten entrants with the round 1 records and the [round 2 packet](sonnet-s
 guided. 90 duels on all 15 maps, in [`sonnet-s1/`](sonnet-s1/) as `round-2*`.
 
 **Don't read this table as spell strength either.** The side that acted first won 89 of the 90 duels. 84 ended on turn 1,
-and in 85 the loser never cast a spell. Every pairing plays both seat orders, so nearly every book finished level.
+and in 84 the loser never cast a spell. Every pairing plays both seat orders, so nearly every book finished level.
 
 | Book | Entrant | Points | Won | Lost | Drawn |
 | :--- | :--- | ---: | ---: | ---: | ---: |
