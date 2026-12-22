@@ -421,6 +421,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Tactical Bot can stop in its own acid:** after an acid throw (seen with Vial's Mole Acid) it may wait where the spill
+  flows back over it. Found while tracing `tactical_uses_cleanse_splash_when_corroding` (2026-12-21).
 - **"May hit you" misses most electric clouds** (SIM 36 cast census, 2026-12-21). Standing still in the cloud, Shock
   Flask knocks out its caster on 50 of 64 sampled casts and Shock Fog on 24 of 64. 72 of those 74 show no warning.
   `effect_reaches` in `crates/sim/src/sim/spell/guide.rs` does count electric mist, but only within half the plume's
