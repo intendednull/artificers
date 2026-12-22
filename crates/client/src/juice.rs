@@ -1287,6 +1287,13 @@ fn events(
             ko_victims.push(artificer);
         }
     }
+    // Where an Artificer is drawn. A page that froze may show a knockout after the victim has
+    // dropped back in somewhere else: that belongs to where they fell, not to the new body.
+    let body_at = |id: ArtificerId, at: sim::Px| {
+        wiz(id)
+            .filter(|w| !(w.alive && ko_victims.contains(&id)))
+            .map_or(px(at), |w| px(w.pos))
+    };
     // Tick-0 match start concentric ring pulse on the local artificer (even if opponent moves first).
     if actors.match_generation != j.last_match_gen {
         j.last_match_gen = actors.match_generation;
@@ -1965,7 +1972,7 @@ fn events(
                 }
                 let self_hit = !heat && j.turn.caster == Some(artificer);
                 let is_ko = ko_victims.contains(&artificer);
-                let anchor = wiz(artificer).map_or(px(at), |w| px(w.pos));
+                let anchor = body_at(artificer, at);
                 if !heat && amount >= 20 {
                     let dmg_hs = if amount >= 35 { 48 } else { 34 };
                     hold_ms = hold_ms.max(if fx.reduced_flash {
@@ -2132,7 +2139,7 @@ fn events(
                 }
             }
             SimEvent::Knockout { artificer, at } | SimEvent::RingOut { artificer, at } => {
-                let at = wiz(artificer).map_or(px(at), |w| px(w.pos));
+                let at = body_at(artificer, at);
                 j.turn.kos += 1;
                 if fx.juice {
                     let seat = wiz(artificer)
@@ -4672,53 +4679,15 @@ mod tests {
         assert_eq!(ramp_color(&[], 0.3), Color::WHITE);
     }
 
-    /// A page that catches up shows half a second of a fight in one frame. The limits every
-    /// frame has must hold for it: particles, rings, full blasts and sounds.
+    /// A page that catches up shows up to 44 ticks of a fight in one frame. The limits every frame
+    /// has must hold for it: particles, rings, full blasts and sounds.
     #[test]
-    fn half_a_second_of_a_busy_fight_in_one_frame_stays_within_the_limits() {
+    fn a_catch_up_in_a_four_player_fight_stays_within_the_limits_of_one_frame() {
         use ::audio::{AudioCommand, AudioDirector, DirectorConfig, NullBackend};
-        let data = GameData::load().unwrap();
-        let mut sim = sim::Sim::new(
-            data.tables.clone(),
-            &sim::MatchInit {
-                seed: 1,
-                level: sim::Level::flat(512, 288),
-                seats: vec![sim::SeatInit {
-                    team: sim::TeamId(0),
-                    artificers: 1,
-                    spellbook: data.tables.default_spellbook.clone(),
-                    tombstone: sim::TombstoneMask::SOLID,
-                }],
-                config: sim::MatchConfig {
-                    mode: sim::MatchMode::Sandbox,
-                    ..sim::MatchConfig::duel()
-                },
-            },
-        )
-        .unwrap();
-        // The heaviest spells of the starter book, one after another, at close range.
-        let mut ticks = Vec::new();
-        for t in 0..300u32 {
-            let act = match t {
-                0 => Some(sim::Act::Sandbox(sim::SandboxOp::NoCooldowns(true))),
-                _ if t % 8 == 0 => Some(sim::Act::Cast {
-                    slot: [5, 6, 2][(t / 8 % 3) as usize],
-                    power: 30,
-                }),
-                _ => None,
-            };
-            let mut ev = Vec::new();
-            let input = sim::TickInput {
-                aim: 8_192,
-                act,
-                ..Default::default()
-            };
-            sim.tick(input, &mut ev);
-            ticks.push((*sim.stats(), ev));
-        }
+        let (sim, ticks) = crate::play::tests::a_four_player_fight();
         let weight = |w: &[(sim::TickStats, Vec<SimEvent>)]| w.iter().map(|t| t.1.len()).sum();
         let busiest: &[_] = ticks
-            .windows(31)
+            .windows(44)
             .max_by_key(|w| -> usize { weight(w) })
             .unwrap();
         let count =
@@ -4730,7 +4699,7 @@ mod tests {
         let audio = content::builtin::files().remove("audio.ron").unwrap();
         let audio = DirectorConfig::from_audio_ron(&audio).unwrap();
         // Shows the same ticks `per_frame` at a time.
-        let mut show = |per_frame: usize| {
+        let show = |per_frame: usize| {
             let data = GameData::load().unwrap();
             let mut director = AudioDirector::new(&audio, &data.tables.sfx_classes).unwrap();
             director.set_sim_active(true);
@@ -4780,11 +4749,51 @@ mod tests {
         };
         let usual = show(1);
         show(8);
-        let burst = show(31);
+        let burst = show(44);
         assert!(
             usual <= burst && burst <= usize::from(audio.max_voices),
             "{burst} sounds"
         );
+    }
+
+    /// A page that froze can show a knockout after the victim has dropped back in elsewhere. The
+    /// effect belongs to where they fell. Without a new life it stays at the drawn body.
+    #[test]
+    fn a_late_knockout_is_drawn_where_the_victim_fell() {
+        for back_in in [true, false] {
+            let mut app = fx_app(
+                GameData::load().unwrap(),
+                Config::defaults(),
+                Vec2::new(1280., 720.),
+            );
+            let (sim, _) = crate::play::tests::a_four_player_fight();
+            let mut views = sim.artificers();
+            let victim = &mut views[0];
+            victim.alive = back_in;
+            victim.pos = sim::Px { x: 100, y: 100 };
+            let id = victim.id;
+            app.insert_resource(WorldSource::Sim {
+                sim: Box::new(sim),
+                spawns: vec![],
+                books: vec![],
+            });
+            app.world_mut().resource_mut::<Actors>().artificers = views;
+            let fell = sim::Px { x: 300, y: 200 };
+            app.world_mut().resource_mut::<SimClock>().frame_events = vec![SimEvent::Knockout {
+                artificer: id,
+                at: fell,
+            }];
+            let mut draw = Schedule::default();
+            draw.add_systems(events);
+            draw.run(app.world_mut());
+            let j = app.world().resource::<Juice>();
+            let at = if back_in {
+                px(fell)
+            } else {
+                px(sim::Px { x: 100, y: 100 })
+            };
+            assert!(!j.rings.is_empty() && j.rings.iter().all(|r| r.cell == at));
+        }
     }
 
     #[test]

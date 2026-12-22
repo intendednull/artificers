@@ -1,6 +1,6 @@
-//! What a page that fell behind in a turn-based match still shows of the ticks it hurried
-//! through. A watching page plays everything that waited in one go. Its effects, damage numbers
-//! and sounds used to be dropped, so a short freeze hid the spell that hit you.
+//! What a page that fell behind still shows of the ticks it hurried through. A page that is
+//! behind plays everything that waited in one go. Its effects, damage numbers and sounds used to
+//! be dropped, so a short freeze hid the spell that hit you.
 //!
 //! The ticks are held until the page is level again and then shown together, once:
 //! the last [`RECENT_TICKS`] in full, and from up to [`FREEZE_TICKS`] back only the casts, the
