@@ -37,6 +37,7 @@
 //! classes, the retreat pulse, the ambient bed) are held outside the one-shot budget.
 
 mod config;
+mod element_sounds;
 pub mod synth;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -49,6 +50,7 @@ pub use config::{
     Patch, Retreat, Space, SustainedRule, Swell, db_to_milli,
 };
 use config::{CClass, Compiled, PatchIx, SLOTS};
+pub use element_sounds::{ElementSounds, Gesture};
 
 /// Five independent mix buses (UA §2.1 + P0A bus split). `Master` scales the other four.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

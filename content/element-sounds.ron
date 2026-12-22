@@ -1,0 +1,81 @@
+// The element sounds: which clips play for a reaction, and how they change with its size.
+// Presentation data. It is not part of `content_hash`.
+// Design: docs/superpowers/specs/2026-12-22-element-sound-composition-design.md
+ElementSounds(
+  // Contacts of this class use a gesture. Its synthesized burst plays only without clips.
+  reaction_class: "quench",
+  // Contacts of this class with the verb `Ignite` use the `Ignite` gesture.
+  ignition_class: "fire",
+  // The contact count in 30 frames that gives size 0, and the count that gives size 1000.
+  size: (first: 2, full: 600),                                     // TUNE(operator)
+  voice: (priority: 45, length_frames: 210),
+  growth_impact_db: -6.0,                                          // TUNE(operator)
+  profiles: [
+    (name: "Fire", materials: ["Fire", "Ember"], temperature: Hot,
+     loop_patches: ["fire", "sustained_fire"], clips: [
+      (name: "fire_loop", role: Loop, gain_db: 0.0),
+      (name: "fire_burst_1", role: Burst, gain_db: 0.0),
+    ]),
+    (name: "Water", materials: ["Water", "Ice", "Snow"], temperature: Cold, clips: [
+      (name: "splash_1", role: Splash, gain_db: 0.0),
+      (name: "splash_2", role: Splash, gain_db: 0.0),
+    ]),
+    (name: "Lava", materials: ["Lava"], temperature: Hot, clips: [
+      (name: "lava_loop", role: Loop, gain_db: 0.0),
+    ]),
+    (name: "Steam", clips: [
+      (name: "steam_quench_1", role: Quench, gain_db: 0.0),
+      (name: "steam_quench_2", role: Quench, gain_db: 0.0),
+    ]),
+    (name: "Weight", clips: [
+      (name: "impact_1", role: Impact, gain_db: 0.0),
+    ]),
+  ],
+  // `target_loop`: two points of (time in ms, level in percent). The curve starts at 100 percent.
+  gestures: [
+    (gesture: Douse, grows: true,
+     drip: (clips: [
+       (role: Splash, rate: 1.6, gain_db: -10.0, length_ms: 140),
+       (role: Quench, rate: 1.3, gain_db: 2.0, delay_ms: 15),
+     ], target_loop: ((50, 40), (700, 80))),
+     splash: (clips: [
+       (role: Splash, rate: 1.0, gain_db: 0.0),
+       (role: Quench, rate: 0.9, gain_db: 5.0, delay_ms: 40),
+     ], target_loop: ((160, 10), (500, 0))),
+     flood: (clips: [
+       (role: Splash, rate: 0.75, gain_db: 2.0),
+       (role: Quench, rate: 0.65, gain_db: 5.0, delay_ms: 70),
+       (role: Quench, rate: 0.5, gain_db: 3.0, delay_ms: 450),
+       (role: Impact, rate: 1.0, gain_db: -11.0),
+     ], target_loop: ((300, 15), (900, 0)))),
+    (gesture: Exchange, grows: true,
+     drip: (clips: [
+       (role: Splash, rate: 1.3, gain_db: -10.0, length_ms: 140),
+       (role: Quench, rate: 0.95, gain_db: 3.0, delay_ms: 15),
+     ], target_loop: ((50, 75), (600, 100))),
+     splash: (clips: [
+       (role: Splash, rate: 0.95, gain_db: 0.0),
+       (role: Quench, rate: 0.7, gain_db: 6.0, delay_ms: 40),
+       (role: Impact, rate: 1.0, gain_db: -12.0),
+     ], target_loop: ((120, 50), (1800, 90))),
+     flood: (clips: [
+       (role: Splash, rate: 0.7, gain_db: 2.0),
+       (role: Quench, rate: 0.52, gain_db: 6.0, delay_ms: 70),
+       (role: Quench, rate: 0.42, gain_db: 4.0, delay_ms: 500),
+       (role: Impact, rate: 0.8, gain_db: -6.0),
+     ], target_loop: ((250, 35), (3000, 75)))),
+    // Ice or snow that melts: only a small hiss.
+    (gesture: Melt,
+     drip: (clips: [(role: Quench, rate: 1.4, gain_db: -10.0)]),
+     splash: (clips: [(role: Quench, rate: 1.25, gain_db: -7.0)]),
+     flood: (clips: [(role: Quench, rate: 1.1, gain_db: -4.0)])),
+    (gesture: Ignite,
+     drip: (clips: [(role: Burst, rate: 1.3, gain_db: -14.0)]),
+     splash: (clips: [(role: Burst, rate: 1.0, gain_db: -5.0)]),
+     flood: (clips: [(role: Burst, rate: 0.8, gain_db: 0.0)])),
+  ],
+  overrides: [
+    // A signature reaction with no hot or cold target.
+    (a: "Brimstone", b: "Water", gesture: Douse),
+  ],
+)
