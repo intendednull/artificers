@@ -122,7 +122,7 @@ Then run a fresh round, because frozen books can't show what people would pick i
 | Measure | Now | Suggested goal |
 | :--- | ---: | ---: |
 | Won by whoever acted first (round 2 books) | 97% | under 65% |
-| Loser never cast (scored round) | 85 of 90 | under 10 of 90 |
+| Loser never cast (scored round) | 84 of 90 | under 10 of 90 |
 | Median turns (round 2 books) | 1 | 4 or more |
 | Lava casts that knock out on the same turn | 89% | under 30% |
 | Gunpowder casts that knock out on the same turn | 85% | under 30% |
