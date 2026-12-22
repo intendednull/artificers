@@ -44,10 +44,14 @@ pub enum Temperature {
     Neutral,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ClipRole {
     /// The continuous sound of the target.
     Loop,
+    /// The continuous sound of a liquid that moves.
+    Flow,
+    /// One drop of a liquid.
+    Drop,
     /// The start of a fire. From the target.
     Burst,
     /// The impact of the agent.
@@ -69,6 +73,9 @@ pub struct Profile {
     /// composer starts the loop.
     #[serde(default)]
     pub loop_patches: Vec<String>,
+    /// The profile that supplies the `Pour` sounds of this liquid. The default is this profile.
+    #[serde(default)]
+    pub pours_as: Option<String>,
     pub clips: Vec<ProfileClip>,
 }
 
@@ -85,11 +92,16 @@ pub enum Gesture {
     Douse,
     Exchange,
     Melt,
+    /// A liquid lands. The count is the number of cells that landed.
+    Pour,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GestureRule {
     pub gesture: Gesture,
+    /// The size range of this gesture. The default is [`ElementSounds::size`].
+    #[serde(default)]
+    pub size: Option<SizeRange>,
     pub drip: Anchor,
     pub splash: Anchor,
     pub flood: Anchor,
@@ -153,6 +165,8 @@ pub(crate) struct CSounds {
 #[derive(Clone, Debug)]
 pub(crate) struct CProfile {
     temperature: Temperature,
+    /// The profile of the `Pour` sounds, or `None` if it has none.
+    pour: Option<ProfileIx>,
     pub loop_patches: Vec<String>,
     clips: Vec<(String, ClipRole, i32)>,
 }
@@ -160,6 +174,7 @@ pub(crate) struct CProfile {
 #[derive(Clone, Debug)]
 struct CGesture {
     gesture: Gesture,
+    size: SizeRange,
     anchors: [CAnchor; 3],
 }
 
@@ -267,7 +282,11 @@ impl ElementSounds {
                 .position(|n| n.as_ref() == name)
                 .ok_or_else(|| invalid(format!("unknown material `{name}`")))
         };
-        if self.size.first == 0 || self.size.full <= self.size.first {
+        let sizes = self.gestures.iter().filter_map(|g| g.size);
+        if sizes
+            .chain([self.size])
+            .any(|s| s.first == 0 || s.full <= s.first)
+        {
             return Err(invalid("size: 0 < first < full is necessary".into()));
         }
         if self.voice.length_frames == 0 {
@@ -289,8 +308,19 @@ impl ElementSounds {
                 }
                 names.push(&c.name);
             }
+            let source = match &p.pours_as {
+                None => i,
+                Some(name) => self
+                    .profiles
+                    .iter()
+                    .position(|q| &q.name == name)
+                    .ok_or_else(|| invalid(format!("unknown profile `{name}`")))?,
+            };
+            let flows = |c: &ProfileClip| c.role == ClipRole::Flow;
+            let has_flow = self.profiles[source].clips.iter().any(flows);
             profiles.push(CProfile {
                 temperature: p.temperature,
+                pour: has_flow.then_some(source as ProfileIx),
                 loop_patches: p.loop_patches.clone(),
                 clips: p
                     .clips
@@ -320,6 +350,7 @@ impl ElementSounds {
             }
             gestures.push(CGesture {
                 gesture: g.gesture,
+                size: g.size.unwrap_or(self.size),
                 anchors: anchors.map(CAnchor::from),
             });
         }
@@ -384,6 +415,17 @@ impl CSounds {
     /// The gesture and the profiles of a contact, or `None` for a contact with no composed sound.
     pub fn select(&self, c: &ContactStat) -> Option<Selection> {
         self.select_pair(c.class, c.verbs, c.a, c.b)
+    }
+
+    /// The `Pour` gesture of a liquid that lands, or `None` for a liquid with no such sounds.
+    pub fn select_landing(&self, mat: MatId) -> Option<Selection> {
+        let profile = (*self.by_material.get(usize::from(mat.0))?)?;
+        let pour = self.profiles[usize::from(profile)].pour?;
+        Some(Selection {
+            gesture: Gesture::Pour,
+            target: Some(pour),
+            agent: Some(pour),
+        })
     }
 
     fn select_pair(
@@ -452,8 +494,8 @@ impl CSounds {
     }
 
     /// The size of a reaction, `0..=1000`, from its contacts in the window.
-    pub fn size_of(&self, count: u32) -> u16 {
-        self.size_of_activity(log2_milli(count))
+    pub fn size_of(&self, g: Gesture, count: u32) -> u16 {
+        self.size_of_activity(g, log2_milli(count))
     }
 
     /// The activity of a reaction from its contacts in 8 frames: `1000 * log2` of the equivalent
@@ -463,8 +505,9 @@ impl CSounds {
     }
 
     /// The size, `0..=1000`, that agrees with an activity.
-    pub fn size_of_activity(&self, activity: u32) -> u16 {
-        let (lo, hi) = (log2_milli(self.size.first), log2_milli(self.size.full));
+    pub fn size_of_activity(&self, g: Gesture, activity: u32) -> u16 {
+        let size = self.gesture(g).map_or(self.size, |g| g.size);
+        let (lo, hi) = (log2_milli(size.first), log2_milli(size.full));
         let n = activity.clamp(lo, hi) - lo;
         (n * 1000 / (hi - lo)) as u16
     }
@@ -518,18 +561,29 @@ impl CSounds {
         let mut out: Vec<ClipSetting> = Vec::new();
         for c in self.clips_at(g, size) {
             if c.role != ClipRole::Impact && out.iter().all(|o| o.role != c.role) {
+                // A large wave keeps the complete tail of its splash.
+                let complete = larger && g == Gesture::Pour;
                 out.push(ClipSetting {
-                    length_ms: c.length_ms.min(ACCENT_MS),
+                    length_ms: if complete {
+                        c.length_ms
+                    } else {
+                        c.length_ms.min(ACCENT_MS)
+                    },
                     ..c
                 });
             }
         }
+        // Only a large wave has an Impact clip. A reaction has one each time that it grows.
+        let (at, change) = match g {
+            Gesture::Pour => (size, 0),
+            _ => (1000, self.growth_impact_cdb),
+        };
         let impact = self
-            .clips_at(g, 1000)
+            .clips_at(g, at)
             .into_iter()
             .find(|c| larger && c.role == ClipRole::Impact);
         out.extend(impact.map(|c| ClipSetting {
-            gain_cdb: c.gain_cdb + self.growth_impact_cdb,
+            gain_cdb: c.gain_cdb + change,
             ..c
         }));
         out
@@ -553,8 +607,8 @@ impl CSounds {
     /// A clip for `role`. `turn` selects one of several clips.
     pub fn clip(&self, s: Selection, role: ClipRole, turn: u32) -> Option<(&str, i32)> {
         let owner = match role {
-            ClipRole::Loop | ClipRole::Burst => Some(s.target?),
-            ClipRole::Splash => Some(s.agent?),
+            ClipRole::Loop | ClipRole::Flow | ClipRole::Burst => Some(s.target?),
+            ClipRole::Splash | ClipRole::Drop => Some(s.agent?),
             ClipRole::Quench | ClipRole::Impact => None,
         };
         let clips: Vec<_> = match owner {
@@ -653,11 +707,24 @@ mod tests {
     #[test]
     fn size_increases_with_the_count() {
         let (s, _) = shipped();
-        assert_eq!((s.size_of(0), s.size_of(2)), (0, 0));
-        assert_eq!((s.size_of(600), s.size_of(1_000_000)), (1000, 1000));
-        let sizes: Vec<_> = (2..=600).map(|n| s.size_of(n)).collect();
+        assert_eq!(
+            (s.size_of(Gesture::Douse, 0), s.size_of(Gesture::Douse, 2)),
+            (0, 0)
+        );
+        assert_eq!(
+            (
+                s.size_of(Gesture::Douse, 600),
+                s.size_of(Gesture::Douse, 1_000_000)
+            ),
+            (1000, 1000)
+        );
+        let sizes: Vec<_> = (2..=600).map(|n| s.size_of(Gesture::Douse, n)).collect();
         assert!(sizes.windows(2).all(|w| w[0] <= w[1]));
-        assert!((400..600).contains(&s.size_of(35)), "{}", s.size_of(35));
+        assert!(
+            (400..600).contains(&s.size_of(Gesture::Douse, 35)),
+            "{}",
+            s.size_of(Gesture::Douse, 35)
+        );
     }
 
     #[test]

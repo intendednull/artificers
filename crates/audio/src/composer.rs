@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, VecDeque};
 use sim::TickStats;
 
 use crate::element_sounds::{
-    ACCENT_MS, CSounds, ClipSetting, Curve, Gesture, ProfileIx, Selection,
+    ACCENT_MS, CSounds, ClipRole, ClipSetting, Curve, Gesture, ProfileIx, Selection,
 };
 use crate::{ClipStart, VoiceId};
 
@@ -29,6 +29,8 @@ const ACCENT_GAP: u64 = 8;
 const GROWTH_STEP: u16 = 250;
 /// Frames between the accents of a constant reaction: a minimum, and a variation.
 const REPEAT_FRAMES: (u64, u32) = (70, 40);
+/// The same for a liquid that continues to land. Its splashes overlap.
+const POUR_REPEAT_FRAMES: (u64, u32) = (22, 18);
 /// The repetition limiter, in hundredths of a decibel: each sound of a selection makes the next
 /// sound quieter, to a maximum. The attenuation decreases in each frame.
 const REPEAT_ATTENUATION: i32 = 300;
@@ -39,6 +41,19 @@ const MAX_CLIPS: usize = 4;
 const MAX_ACCENT_CLIPS: usize = 8;
 /// The level of a product loop at size 0, in hundredths of a decibel. It is 0 dB at size 1000.
 const QUIET_LOOP_CDB: i32 = -2400;
+/// A constant reaction with fewer contacts than this in [`WINDOW_FRAMES`] is a trickle. It repeats
+/// no accents, and it has no product loop.
+const MIN_CONTACTS: u32 = 20;
+/// A liquid that lands fewer cells than this in [`PULSE_FRAMES`] starts no sound. The last small
+/// movements of a liquid are below this limit.
+const MIN_LANDINGS: u32 = 16;
+/// A liquid at this size or less has no `Flow` loop, and it does not repeat its accents.
+const SETTLED_SIZE: u16 = 100;
+const REPEAT_SIZE: u16 = 250;
+/// The attenuation of a splash while its liquid also reacts, in hundredths of a decibel.
+const REACTING_ATTENUATION: i32 = 600;
+/// All reactions are more important than all liquids that only move.
+const REACTION_RANK: u16 = 1000;
 /// The variation of the playback rate, per mille, and of the gain, hundredths of a decibel.
 const RATE_VARIATION: u32 = 40;
 const GAIN_VARIATION: u32 = 100;
@@ -81,7 +96,8 @@ struct Episode {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Action {
     pub number: u32,
-    pub size: u16,
+    /// The importance of the episode: its size, with the reactions before the liquids that move.
+    pub rank: u16,
     pub position: (i32, i32),
     pub voice: Option<VoiceId>,
     pub clips: Vec<ClipStart>,
@@ -124,6 +140,14 @@ impl Composer {
                 f.y_sum = f.y_sum.saturating_add(c.y_sum);
             }
         }
+        for l in stats.landings() {
+            if let Some(selection) = self.sounds.select_landing(l.mat) {
+                let f = self.frame.entry(selection).or_default();
+                f.count = f.count.saturating_add(l.count);
+                f.x_sum = f.x_sum.saturating_add(l.x_sum);
+                f.y_sum = f.y_sum.saturating_add(l.y_sum);
+            }
+        }
     }
 
     /// Applies the contacts of the frame. The largest reactions are first in the result.
@@ -157,20 +181,34 @@ impl Composer {
             e.position = position;
             e.window.push_back((now, c.count));
         }
+        // The liquids that react now.
+        let reacting: Vec<ProfileIx> = self
+            .episodes
+            .iter()
+            .filter(|e| e.selection.gesture != Gesture::Pour && e.played.is_some())
+            .filter_map(|e| e.selection.agent)
+            .collect();
         let mut actions = Vec::new();
         for e in &mut self.episodes {
             while e.window.front().is_some_and(|w| now >= w.0 + WINDOW_FRAMES) {
                 e.window.pop_front();
             }
-            let clips = match e.played {
+            let mut clips = match e.played {
                 None if now < e.first + MEASURE_FRAMES => continue,
                 None => gesture(&self.sounds, e, &mut self.attenuation, now),
                 Some(last) => accent(&self.sounds, e, &mut self.attenuation, last, now),
             };
             if !clips.is_empty() {
+                let pours = e.selection.gesture == Gesture::Pour;
+                if pours && e.selection.agent.is_some_and(|a| reacting.contains(&a)) {
+                    let scale = u32::from(self.sounds.gain(-REACTING_ATTENUATION));
+                    for c in &mut clips {
+                        c.gain = (u32::from(c.gain) * scale / 1000) as u16;
+                    }
+                }
                 actions.push(Action {
                     number: e.number,
-                    size: e.size,
+                    rank: rank(e),
                     position: e.position,
                     voice: e.voice,
                     clips,
@@ -180,7 +218,7 @@ impl Composer {
         self.episodes.retain(|e| now < e.last + END_FRAMES);
         self.attenuation
             .retain(|_, &mut (cdb, frame)| recovered(cdb, now - frame) > 0);
-        actions.sort_by_key(|a| (core::cmp::Reverse(a.size), a.number));
+        actions.sort_by_key(|a| (core::cmp::Reverse(a.rank), a.number));
         actions
     }
 
@@ -195,24 +233,44 @@ impl Composer {
         }
     }
 
-    /// The size of the episode that uses `voice`. An episode that ended has size 0.
-    pub fn size_of_voice(&self, voice: VoiceId) -> u16 {
+    /// The rank of the episode that uses `voice`. An episode that ended has rank 0.
+    pub fn rank_of_voice(&self, voice: VoiceId) -> u16 {
         self.episodes
             .iter()
             .find(|e| e.voice == Some(voice))
-            .map_or(0, |e| e.size)
+            .map_or(0, rank)
     }
 
-    /// The level of the loop of `profile` in per mille, and the position of the largest reaction,
-    /// or `None` if no episode changes that loop.
-    pub fn loop_level(&self, profile: ProfileIx, now: u64) -> Option<(u16, (i32, i32))> {
+    /// The level of a loop of `profile` in per mille, and the position of the largest reaction,
+    /// or `None` if no episode changes that loop. `role` is `Loop` or `Flow`.
+    pub fn loop_level(
+        &self,
+        profile: ProfileIx,
+        role: ClipRole,
+        now: u64,
+    ) -> Option<(u16, (i32, i32))> {
         let product = self.sounds.is_product(profile);
         let level = |e: &Episode| {
-            let activity = self.sounds.size_of_activity(e.reference);
-            if product {
-                e.played?;
+            let gesture = e.selection.gesture;
+            let activity = self.sounds.size_of_activity(gesture, e.reference);
+            let follow = || {
                 let cdb = QUIET_LOOP_CDB - QUIET_LOOP_CDB * i32::from(activity) / 1000;
-                return (e.selection.gesture != Gesture::Ignite).then(|| self.sounds.gain(cdb));
+                self.sounds.gain(cdb)
+            };
+            if role == ClipRole::Flow {
+                e.played?;
+                let flows = gesture == Gesture::Pour && e.selection.target == Some(profile);
+                return (flows && activity > SETTLED_SIZE).then(follow);
+            }
+            if gesture == Gesture::Pour {
+                return None;
+            }
+            if product {
+                let last = e.played?;
+                // The first gesture always has its product, thus the loop starts with it.
+                let trickle = now >= last + WINDOW_FRAMES
+                    && contacts_in(e, now, WINDOW_FRAMES) < MIN_CONTACTS;
+                return (gesture != Gesture::Ignite && !trickle).then(follow);
             }
             let (start, curve) = e.curve.filter(|_| e.selection.target == Some(profile))?;
             let ms = now.saturating_sub(start).saturating_mul(1000) / 60;
@@ -229,6 +287,13 @@ impl Composer {
     }
 }
 
+fn rank(e: &Episode) -> u16 {
+    match e.selection.gesture {
+        Gesture::Pour => e.size,
+        _ => e.size + REACTION_RANK,
+    }
+}
+
 /// The contacts of the last `frames` frames.
 fn contacts_in(e: &Episode, now: u64, frames: u64) -> u32 {
     let recent = e.window.iter().filter(|w| now < w.0 + frames);
@@ -242,7 +307,12 @@ fn gesture(
     attenuation: &mut BTreeMap<Selection, (i32, u64)>,
     now: u64,
 ) -> Vec<ClipStart> {
-    e.size = sounds.size_of(contacts_in(e, now, WINDOW_FRAMES));
+    let contacts = contacts_in(e, now, WINDOW_FRAMES);
+    let landed = contacts_in(e, now, PULSE_FRAMES);
+    if e.selection.gesture == Gesture::Pour && landed < MIN_LANDINGS {
+        return Vec::new();
+    }
+    e.size = sounds.size_of(e.selection.gesture, contacts);
     e.largest = e.size;
     e.reference = sounds.activity(contacts_in(e, now, PULSE_FRAMES));
     let mut settings = sounds.clips_at(e.selection.gesture, e.size);
@@ -262,10 +332,20 @@ fn accent(
     let contacts = contacts_in(e, now, PULSE_FRAMES);
     let activity = sounds.activity(contacts);
     e.accent_ends.retain(|&end| end > now);
-    let wait = REPEAT_FRAMES.0 + u64::from(scatter(e.number ^ e.accents) % REPEAT_FRAMES.1);
-    let repeat = contacts > 0 && now >= last + wait && e.selection.gesture != Gesture::Ignite;
-    if activity >= e.reference + SURGE || repeat {
-        let size = sounds.size_of_activity(activity);
+    let (least, variation) = match e.selection.gesture {
+        Gesture::Pour => POUR_REPEAT_FRAMES,
+        _ => REPEAT_FRAMES,
+    };
+    let wait = least + u64::from(scatter(e.number ^ e.accents) % variation);
+    let size = sounds.size_of_activity(e.selection.gesture, activity);
+    let repeats = match e.selection.gesture {
+        Gesture::Ignite => false,
+        Gesture::Pour => size >= REPEAT_SIZE,
+        _ => contacts > 0 && contacts_in(e, now, WINDOW_FRAMES) >= MIN_CONTACTS,
+    };
+    let settled = e.selection.gesture == Gesture::Pour && contacts < MIN_LANDINGS;
+    let surge = activity >= e.reference + SURGE && !settled;
+    if surge || (repeats && now >= last + wait) {
         let larger = size >= e.largest.saturating_add(GROWTH_STEP);
         let settings = sounds.accent_clips(e.selection.gesture, size, larger);
         let free = MAX_ACCENT_CLIPS.saturating_sub(e.accent_ends.len());

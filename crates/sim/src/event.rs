@@ -259,6 +259,20 @@ pub struct TickStats {
     contact_len: u8,
     /// Contacts that had no free entry in this tick.
     pub contacts_dropped: u32,
+    /// Liquid cells that landed, by material, in the order of their first landing.
+    /// Only the first `landing_len` entries are valid. See [`TickStats::landings`].
+    landings: [LandingStat; TickStats::LANDINGS],
+    landing_len: u8,
+}
+
+/// The cells of one liquid that fell and landed in one tick. `mat` is the liquid at the surface.
+/// A surface that only sinks does not land.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LandingStat {
+    pub mat: MatId,
+    pub count: u32,
+    pub x_sum: u64,
+    pub y_sum: u64,
 }
 
 impl TickStats {
@@ -266,6 +280,31 @@ impl TickStats {
     pub const CLASSES: usize = 16;
     /// Maximum number of contact entries in one tick.
     pub const CONTACTS: usize = 24;
+    /// Maximum number of liquids with landings in one tick.
+    pub const LANDINGS: usize = 8;
+
+    /// The landings of this tick, in the order of the first landing of each liquid.
+    pub fn landings(&self) -> &[LandingStat] {
+        &self.landings[..usize::from(self.landing_len).min(TickStats::LANDINGS)]
+    }
+
+    /// Records `count` cells of a column whose surface, of the liquid `mat`, landed at `(x, y)`.
+    /// If the list is full, ignores the landing.
+    pub fn record_landing(&mut self, mat: MatId, count: u32, (x, y): (u16, u16)) {
+        let len = usize::from(self.landing_len).min(TickStats::LANDINGS);
+        let found = self.landings[..len].iter().position(|l| l.mat == mat);
+        let i = found.unwrap_or(len);
+        let Some(l) = self.landings.get_mut(i) else {
+            return;
+        };
+        if found.is_none() {
+            l.mat = mat;
+            self.landing_len += 1;
+        }
+        l.count = l.count.saturating_add(count);
+        l.x_sum = l.x_sum.saturating_add(u64::from(x) * u64::from(count));
+        l.y_sum = l.y_sum.saturating_add(u64::from(y) * u64::from(count));
+    }
 
     /// The contact entries of this tick, in the order of their first contact.
     pub fn contacts(&self) -> &[ContactStat] {

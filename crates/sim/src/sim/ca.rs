@@ -156,6 +156,27 @@ impl Span {
     }
 }
 
+/// The liquid of a column that moved down in the last scan. This is for the landing report only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct LiquidFall {
+    /// The cells that moved in one tick without a gap: the tick (32 bits), the new row of the top
+    /// cell (16 bits) and the new row of the bottom cell (16 bits). One value keeps the scan fast.
+    run: u64,
+    /// The ticks when the surface started to fall, and when it fell last.
+    start: u32,
+    surface: u32,
+}
+
+/// Ticks without a movement that end the fall of a surface. A cell that moves can rest for a tick.
+const FALL_PAUSE: u32 = 2;
+/// A surface that falls for less than this number of ticks does not land. It only sinks, for
+/// example because acid removes the floor and the air rises through the liquid.
+const MIN_FALL: u32 = 3;
+
+/// The landing report uses one of this number of columns, and multiplies the count. This keeps the
+/// scan fast.
+const LANDING_COLUMNS: u16 = 2;
+
 /// Where the scan is: the cell being updated and the row direction.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ScanPos {
@@ -967,6 +988,9 @@ impl Sim {
                     && self.displaces_at(m, info.density, i + usize::from(self.state.w))
                 {
                     self.swap_down(i, ci, x, y);
+                    if info.phase == Phase::Liquid {
+                        self.record_fall(m, x, y + 1);
+                    }
                     true
                 } else {
                     self.fall(m, info, i, ci, x, y, r, info.phase == Phase::Liquid)
@@ -1176,11 +1200,15 @@ impl Sim {
         }
         if let Some(class) = rule.sfx {
             self.stats.record(class, x);
-            // The stand-in material: a burning wood cell reports `Fire`.
-            let ma = av.map_or(a.mat, |(m, _)| m);
-            let mb = bv.map_or(b.mat, |(m, _)| m);
-            self.stats
-                .record_contact(class, rule.verbs, (ma, mb), (x, y));
+            // Water does not douse burning oil: a rule that changes no cell is not a contact.
+            let becomes = rule.a_becomes.is_some() || rule.b_becomes.is_some();
+            if !becomes || na != a || nb != b {
+                // The stand-in material: a burning wood cell reports `Fire`.
+                let ma = av.map_or(a.mat, |(m, _)| m);
+                let mb = bv.map_or(b.mat, |(m, _)| m);
+                self.stats
+                    .record_contact(class, rule.verbs, (ma, mb), (x, y));
+            }
         }
         if na.mat != a.mat {
             2
@@ -1267,6 +1295,51 @@ impl Sim {
         m[usize::from(self.state.cells[i].mat.0)].disp <= u16::from(mover_density)
     }
 
+    /// Adds the liquid cell that moved down to `(x, y)` to the run of its column. The scan goes from
+    /// the bottom to the top, thus the surface is the last cell of a run.
+    #[inline(always)]
+    fn record_fall(&mut self, m: &[MatInfo; 256], x: u16, y: u16) {
+        if x % LANDING_COLUMNS != 0 {
+            return;
+        }
+        let tick = u64::from(self.state.tick) << 32;
+        let fall = &mut self.liquid_falls[usize::from(x)];
+        let continues = fall.run >> 16 == (tick >> 16) + u64::from(y) + 1;
+        let bottom = if continues {
+            fall.run & 0xFFFF
+        } else {
+            u64::from(y)
+        };
+        fall.run = tick | u64::from(y) << 16 | bottom;
+        let above = self.idx(x, y).wrapping_sub(2 * usize::from(self.state.w));
+        let above = self.state.cells.get(above);
+        if !above.is_some_and(|c| m[usize::from(c.mat.0)].phase == Phase::Liquid) {
+            self.record_landing(m, x, y, bottom as u16);
+        }
+    }
+
+    /// The surface of a column moved down to `(x, y)`. Records the run from there to `bottom` if
+    /// the run cannot continue to fall.
+    #[inline(never)]
+    fn record_landing(&mut self, m: &[MatInfo; 256], x: u16, y: u16, bottom: u16) {
+        let tick = self.state.tick;
+        let fall = &mut self.liquid_falls[usize::from(x)];
+        if tick.wrapping_sub(fall.surface) > FALL_PAUSE {
+            fall.start = tick;
+        }
+        fall.surface = tick;
+        if tick.wrapping_sub(fall.start) < MIN_FALL || bottom + 1 >= self.state.h {
+            return;
+        }
+        let i = self.idx(x, bottom);
+        let density = m[usize::from(self.state.cells[i].mat.0)].density;
+        if !self.displaces_at(m, density, i + usize::from(self.state.w)) {
+            let mat = self.state.cells[self.idx(x, y)].mat;
+            let count = (u32::from(bottom - y) + 1) * u32::from(LANDING_COLUMNS);
+            self.stats.record_landing(mat, count, (x, y));
+        }
+    }
+
     fn delete(&mut self, x: u16, y: u16, r: u64) {
         let air = self.new_cell(MatId::AIR, r);
         self.put(x, y, air);
@@ -1310,6 +1383,9 @@ impl Sim {
             let si = (i as isize + s as isize) as usize;
             if self.displaces_at(m, density, di) && self.displaces_at(m, density, si) {
                 self.swap_diag_down(i, ci, x, y, nx);
+                if liquid {
+                    self.record_fall(m, nx, y + 1);
+                }
                 return true;
             }
         }

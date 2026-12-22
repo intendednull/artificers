@@ -26,8 +26,8 @@ RATE = 48_000
 CROSSFADE_S = 0.25
 EDGE_FADE_S = 0.002
 END_FADE_S = 0.05
-MAX_DOWNLOAD_BYTES = 600 * 1024
-MAX_DECODED_BYTES = 12 * 1024 * 1024
+MAX_DOWNLOAD_BYTES = 900 * 1024
+MAX_DECODED_BYTES = 16 * 1024 * 1024
 SOUNDS = Path(__file__).resolve().parent.parent / "content" / "element-sounds.ron"
 
 

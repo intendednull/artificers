@@ -129,3 +129,86 @@ fn a_full_list_counts_the_dropped_contacts() {
     assert_eq!((first.count, first.x_sum, first.y_sum), (2, 40, 60));
     assert_eq!(s.contacts_dropped, 6);
 }
+
+/// A pool between two walls. Each entry has the rows and the material.
+fn pool(t: &Arc<Tables>, floor: &str, rows: &[(std::ops::Range<u16>, &str)]) -> Sim {
+    let mut init = MatchInit::duel(51, t);
+    init.config.mode = MatchMode::Sandbox;
+    init.config.wind = WindPreset::Calm;
+    init.seats.truncate(1);
+    let mut level = Level::flat(WIDTH, 144);
+    level.spawns = vec![(24, FLOOR - 1)];
+    level.cells[usize::from(FLOOR * WIDTH)..].fill(material(t, floor));
+    for y in 40..FLOOR {
+        let start = usize::from(y * WIDTH + LEFT);
+        level.cells[start - 2..start + usize::from(SPAN) + 2].fill(material(t, "Bedrock"));
+        let row = rows.iter().find(|r| r.0.contains(&y));
+        let fill = material(t, row.map_or("Air", |r| r.1));
+        level.cells[start..start + usize::from(SPAN)].fill(fill);
+    }
+    init.level = level;
+    Sim::new(t.clone(), &init).unwrap()
+}
+
+#[test]
+fn water_does_not_douse_burning_oil_and_reports_no_contact() {
+    let t = tables();
+    let mut sim = pool(&t, "Bedrock", &[(110..FLOOR, "Water"), (108..110, "Oil")]);
+    let [oil, fire, ember, water] = ["Oil", "Fire", "Ember", "Water"].map(|n| material(&t, n));
+    let flames = |sim: &Sim| {
+        let mut cells = sim.cells().iter();
+        cells.any(|c| c.mat == fire || c.mat == ember)
+    };
+    let mut checked = 0;
+    for n in 0..900 {
+        let paint = sim::SandboxOp::Paint {
+            x: LEFT + 30,
+            y: 107,
+            mat: ember,
+            radius: 2,
+        };
+        let input = TickInput {
+            act: (n == 0).then_some(sim::Act::Sandbox(paint)),
+            ..Default::default()
+        };
+        let before = flames(&sim);
+        sim.tick(input, &mut Vec::new());
+        let burns = |c: &sim::Cell| c.mat == oil && c.flags.contains(sim::CellFlags::BURNING);
+        if n > 0 && !before && !flames(&sim) && sim.cells().iter().any(burns) {
+            checked += 1;
+            let contacts = sim.stats().contacts();
+            assert!(!contacts.iter().any(|c| c.a == water || c.b == water));
+        }
+    }
+    assert!(checked > 0, "no tick with burning oil and without flames");
+}
+
+/// The cells that land in `ticks` ticks.
+fn landed(sim: &mut Sim, ticks: u32) -> u32 {
+    let mut n = 0;
+    for _ in 0..ticks {
+        sim.tick(TickInput::default(), &mut Vec::new());
+        n += sim.stats().landings().iter().map(|l| l.count).sum::<u32>();
+    }
+    n
+}
+
+#[test]
+fn a_liquid_lands_after_its_fall_and_not_during_it() {
+    let t = tables();
+    let mut sim = pool(&t, "Bedrock", &[(50..60, "Water")]);
+    assert_eq!(landed(&mut sim, 50), 0);
+    let cells = u32::from(SPAN) * 10;
+    assert!(landed(&mut sim, 120) >= cells / 2);
+    assert_eq!(landed(&mut sim, 60), 0);
+}
+
+#[test]
+fn a_surface_that_sinks_has_few_landings() {
+    let t = tables();
+    // Acid removes the floor. All the liquid above it moves down one cell at a time.
+    let mut sim = pool(&t, "Stone", &[(106..FLOOR, "Acid"), (96..106, "Water")]);
+    let n = landed(&mut sim, 240);
+    let cells = u32::from(SPAN) * 20;
+    assert!(n < 2 * cells, "{n} landings for {cells} cells");
+}

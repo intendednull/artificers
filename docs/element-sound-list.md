@@ -4,7 +4,7 @@ Every sound sample we need for the element reactions, what it should sound like,
 
 We don't need a sound for every pair of elements. The game builds each reaction out of these pieces and changes their timing, pitch and volume depending on what's reacting and how much of it there is. That's why a lot of these get used in several places.
 
-**The total is 42 to 44 clips.** Only the first 8 to 10 are needed to get started. There are also 6 optional ones at the end.
+**The total is 52 to 54 clips.** Only the first 8 to 10 are needed to get started, and the 10 for moving liquids come next. There are also 6 optional ones at the end.
 
 ## What makes a good clip
 
@@ -57,6 +57,39 @@ Get these first. Everything else builds on them.
 - [ ] **Heavy impact** (1 clip, 1 to 4 seconds)
   - **Sounds like:** a big boulder landing. Low, weighty and felt in the chest.
   - **For:** adding weight when a reaction gets large, such as a flood of water hitting lava.
+
+---
+
+## Moving liquids
+
+These play when a liquid lands, flows and sloshes around, even if it isn't reacting with anything. The game picks the volume and pitch from how much liquid is moving, so one good clip covers everything from a cupful to a wave.
+
+### Water
+
+- [ ] **Water flow loop** (2 clips, 6 to 8 seconds)
+  - **Sounds like:** one small and one big. The small one is a light trickle, like a stream over stones. The big one is a heavy, churning rush, like a flooded river. Both steady, with no single splash that stands out.
+  - **For:** water running and sloshing. We blend from the small one to the big one as more water moves.
+- [ ] **Big wave crash** (2 clips, 2 to 4 seconds)
+  - **Sounds like:** a whole pool's worth of water landing at once. A deep, heavy *whoomph* of water, then wash and spray.
+  - **For:** dumping a lot of water. The ordinary splash covers smaller amounts.
+
+### Oil
+
+- [ ] **Oil splash** (2 clips, 1 to 2 seconds)
+  - **Sounds like:** a slick, heavy glug. Darker and rounder than water, with hardly any spray.
+  - **For:** oil landing.
+- [ ] **Oil flow loop** (1 clip, 6 to 8 seconds)
+  - **Sounds like:** thick oil pouring from a drum. Low, smooth and glugging.
+  - **For:** oil running and sloshing.
+
+### Thick liquids
+
+- [ ] **Thick plop** (2 clips, 1 to 2 seconds)
+  - **Sounds like:** a bucket of mud or custard hitting the floor. A fat, wet *splat* with a sticky end.
+  - **For:** slime, hex ooze and lava landing.
+- [ ] **Thick flow loop** (1 clip, 6 to 8 seconds)
+  - **Sounds like:** something gooey slowly oozing and folding over itself. Low squelches, steady, no big pops.
+  - **For:** slime, hex ooze and lava oozing along.
 
 ---
 
@@ -186,6 +219,7 @@ This is here to check that nothing is missing. Every reaction in the game fits o
 
 | When this happens | You hear |
 | :--- | :--- |
+| A liquid lands, flows or sloshes | Its splash or plop and its flow loop, plus the big wave crash for a lot of water |
 | Water hits fire or embers | Splash, steam quench, and the fire loop choking |
 | Water hits lava | Splash, steam quench, stone crust crack, lava loop, heavy impact if it's big |
 | Fire touches snow | A small steam quench and ice crackle |
@@ -213,4 +247,4 @@ This is here to check that nothing is missing. Every reaction in the game fits o
 
 Bedrock, ash and smoke don't react with anything, so they don't need sounds.
 
-This list only covers element reactions. Footsteps, spell casts, menus and music keep the sounds they have now.
+This list only covers element reactions and moving liquids. Footsteps, spell casts, menus and music keep the sounds they have now.

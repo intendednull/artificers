@@ -20,12 +20,26 @@ ElementSounds(
     (name: "Water", materials: ["Water", "Snow"], temperature: Cold, clips: [
       (name: "splash_1", role: Splash, gain_db: -3.5),
       (name: "splash_2", role: Splash, gain_db: -5.0),
+      (name: "water_flow", role: Flow, gain_db: -8.0),                // TUNE(operator)
+      (name: "water_drop_1", role: Drop, gain_db: -8.0),
+      (name: "water_drop_2", role: Drop, gain_db: -8.0),
     ]),
+    // `pours_as` uses the Flow, Splash and Drop clips of a different profile.
+    (name: "Oil", materials: ["Oil"], clips: [
+      (name: "oil_splash_1", role: Splash, gain_db: -4.0),
+      (name: "oil_flow", role: Flow, gain_db: -7.0),                  // TUNE(operator)
+    ]),
+    (name: "Slime", materials: ["Slime", "HexOoze"], clips: [
+      (name: "thick_splash_1", role: Splash, gain_db: -7.0),
+      (name: "thick_splash_2", role: Splash, gain_db: -7.0),
+      (name: "thick_flow", role: Flow, gain_db: -9.0),                // TUNE(operator)
+    ]),
+    (name: "ThinLiquid", materials: ["Acid", "ArcaneFlux"], pours_as: "Water", clips: []),
     (name: "Ice", materials: ["Ice"], temperature: Cold, clips: [
       (name: "ice_crackle_1", role: Burst, gain_db: -5.0),
       (name: "ice_crackle_2", role: Burst, gain_db: -5.0),
     ]),
-    (name: "Lava", materials: ["Lava"], temperature: Hot, clips: [
+    (name: "Lava", materials: ["Lava"], temperature: Hot, pours_as: "Slime", clips: [
       (name: "lava_loop", role: Loop, gain_db: 1.0),
     ]),
     // The loop of a product follows the activity of the reactions.
@@ -86,6 +100,17 @@ ElementSounds(
      flood: (clips: [
        (role: Burst, rate: 0.8, gain_db: 0.0),
        (role: Quench, rate: 1.1, gain_db: -2.0),
+     ])),
+    // A liquid lands. The size is the number of cells that land in 30 frames.
+    (gesture: Pour, size: (first: 40, full: 20000),                    // TUNE(operator)
+     drip: (clips: [
+       (role: Drop, rate: 1.1, gain_db: -11.0),
+       (role: Splash, rate: 1.6, gain_db: -20.0, length_ms: 140),
+     ]),
+     splash: (clips: [(role: Splash, rate: 1.1, gain_db: -5.0)]),
+     flood: (clips: [
+       (role: Splash, rate: 0.6, gain_db: 3.0),
+       (role: Impact, rate: 0.8, gain_db: -5.0),
      ])),
     (gesture: Ignite,
      drip: (clips: [(role: Burst, rate: 1.3, gain_db: -14.0)]),

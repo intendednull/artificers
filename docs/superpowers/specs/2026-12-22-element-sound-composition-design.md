@@ -52,6 +52,15 @@ knows the rule, the two materials and the position.
   `contacts_dropped` and do not add an entry.
 - Use only integers. Keep the entries in the order of their first contact.
 - Do not change the existing `classes` counters.
+- If a rule must change a cell but changes none, add no entry. For example, water does not douse burning oil.
+
+A second list, `landings`, reports the liquids that fall and land. It has a maximum of 8 liquids for each tick.
+One entry has the liquid at the surface, the cell count, the sum of `x` and the sum of `y`.
+
+- A liquid in free fall adds no entry. The entry comes when the cells below it stop.
+- The surface must fall for 3 ticks or more. Thus a pool that sinks because acid removes its floor adds only a
+  small count.
+- The report uses every second column and multiplies the count by 2. This decreases the time of the scan.
 
 `TickStats` is not part of `state_hash`, and no content table changes. Thus `SIM_VERSION` and
 `content_hash` stay the same. The golden replays must confirm this.
@@ -69,8 +78,11 @@ The file is presentation data. It is not part of `content_hash`.
 | Profile | Materials | Clips |
 | :--- | :--- | :--- |
 | Fire | Fire, Ember | loop, burst |
-| Water | Water, Ice, Snow | splash |
-| Lava | Lava | loop |
+| Water | Water, Ice, Snow | splash, drop, flow |
+| Oil | Oil | splash, flow |
+| Slime | Slime, Hex Ooze | splash, flow |
+| ThinLiquid | Acid, Arcane Flux | none (pours as Water) |
+| Lava | Lava | loop (pours as Slime) |
 | Steam | none (product) | quench |
 | Weight | none (shared) | impact |
 
@@ -98,6 +110,9 @@ If a contact has more than one verb, the first match in this list selects the ge
 - **`Ignite`:** the gesture plays the Fire burst, and the existing `fire` loop then continues. The fuel does not need a
   profile. In stage 1, this gesture applies only to contacts of the sound class `fire`. Contacts of the class
   `gas_flash` keep their patch until stage 2.
+
+- **`Pour`:** a liquid lands. Only the `landings` report selects this gesture. It has its own size range: 40 cells is
+  size 0, and 20,000 cells is size 1000.
 
 ### 5.1 Start values
 
@@ -140,10 +155,18 @@ integer state and ordered containers, and it has no clock and no random source.
 4. A constant reaction plays an accent every 70 to 110 frames. `Ignite` has no such accents, because the `fire` loop
    continues.
 5. The Steam loop plays during all the reactions that make steam. Its level follows the activity.
+   A reaction with fewer than 20 contacts in 30 frames is a trickle. It repeats no accents, and the Steam loop stops.
 6. The episode ends after 20 frames without a contact.
 
 An accent is the first 900 ms of the first clip of each role. If the size increases by 250 or more above the largest
 size of the episode, the accent adds an Impact clip.
+
+A `Pour` episode follows the same steps, with these differences:
+
+- Fewer than 16 cells in 8 frames start no sound.
+- The splashes repeat every 22 to 40 frames while the size is 250 or more.
+- The `flow` loop of the liquid plays while the size is more than 100. Its level follows the activity.
+- The splashes are 6 dB quieter while the same liquid also reacts.
 
 The first version added a maximum of two groups of clips, and then only the synthesized sizzle continued. In the
 listening test on 2026-12-22, the operator moved fire through a block of ice, and the sounds stopped. A test now
@@ -152,7 +175,8 @@ repeats this case with the simulation.
 ### 6.3 Limits
 
 - One episode uses one voice of the global limit of 12, and one start of the limit of 16 for each second.
-- A maximum of 3 episodes can play at the same time. The largest sizes have priority.
+- A maximum of 4 episodes can play at the same time. The largest sizes have priority. All reactions have priority
+  over all `Pour` episodes.
 - One voice has a maximum of 4 clips in its first gesture and 8 accent clips at the same time. The minimum time
   between two accents is 8 frames.
 - **Repetition:** each sound of an episode type makes its next sound 3 dB quieter, to a maximum of 9 dB. The
@@ -201,8 +225,8 @@ a voice, and starts the voice again if its clips ended. Each list entry has the 
 - `CREDITS.md` gives the title, the author, the source page, the license and the SHA-256 value of each source.
 - Only CC0 and CC BY sounds are permitted. NonCommercial, NoDerivatives, ShareAlike and royalty-free pack licenses are
   not permitted, because the repository is public.
-- Stage 1 must add a maximum of 600 KB to the download and 12 MB of decoded audio. The clips load after the
-  first menu music track.
+- Stage 1 must add a maximum of 900 KB to the download and 16 MB of decoded audio. The clips load after the
+  first menu music track. The first limits were 600 KB and 12 MB. The liquid sounds need the larger limits.
 
 ### 8.1 Clips for stage 1
 

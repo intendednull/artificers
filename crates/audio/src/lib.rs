@@ -422,11 +422,11 @@ struct Composition {
     patch: PatchIx,
     /// Patches that play the loop of a profile.
     loop_patches: Vec<(PatchIx, ProfileIx)>,
-    loops: BTreeMap<ProfileIx, ComposedLoop>,
+    loops: BTreeMap<(ProfileIx, ClipRole), ComposedLoop>,
 }
 
 /// Maximum number of composed voices at the same time.
-const MAX_COMPOSED: u8 = 3;
+const MAX_COMPOSED: u8 = 4;
 /// Frames in which a composed loop fades in, and in which it stops after its last episode.
 const COMPOSED_LOOP_ATTACK: u16 = 6;
 const COMPOSED_LOOP_TAIL: u64 = 60;
@@ -1502,7 +1502,7 @@ impl AudioDirector {
             let live = a.voice.filter(|v| self.voices.contains_key(v));
             let spatial = self.spatial_and_cull(patch, Some(a.position));
             let (Some(voice), Some(_)) = (live, spatial) else {
-                self.start_composed(patch, a.number, a.size, a.position, a.clips);
+                self.start_composed(patch, a.number, a.rank, a.position, a.clips);
                 continue;
             };
             let len = u64::from(self.cfg.patches[usize::from(patch)].len);
@@ -1525,7 +1525,7 @@ impl AudioDirector {
         &mut self,
         patch: PatchIx,
         number: u32,
-        size: u16,
+        rank: u16,
         position: (i32, i32),
         clips: Vec<ClipStart>,
     ) {
@@ -1540,16 +1540,16 @@ impl AudioDirector {
             self.stats.dropped_culled += 1;
             return;
         };
-        // The largest reactions keep their voices.
+        // The most important episodes keep their voices.
         let mine = self.voices.iter().filter(|(_, v)| v.patch == patch);
         if mine.clone().count() >= usize::from(MAX_COMPOSED)
             && let Some(c) = &self.composition
         {
             let smallest = mine
-                .map(|(id, _)| (c.composer.size_of_voice(*id), *id))
+                .map(|(id, _)| (c.composer.rank_of_voice(*id), *id))
                 .min();
             match smallest {
-                Some((s, id)) if s < size => self.steal(id),
+                Some((r, id)) if r < rank => self.steal(id),
                 _ => {
                     self.stats.dropped_cap += 1;
                     return;
@@ -1580,16 +1580,17 @@ impl AudioDirector {
         let Some(c) = &self.composition else { return };
         let patch = c.patch;
         let count = c.composer.sounds.profiles.len() as ProfileIx;
-        for profile in 0..count {
+        let keys = (0..count).flat_map(|p| [(p, ClipRole::Loop), (p, ClipRole::Flow)]);
+        for (profile, role) in keys {
             let Some(c) = &self.composition else { return };
-            if c.loop_patches.iter().any(|&(_, p)| p == profile) {
+            if role == ClipRole::Loop && c.loop_patches.iter().any(|&(_, p)| p == profile) {
                 continue;
             }
-            let Some(clip) = loop_clip(&c.composer, profile) else {
+            let Some(clip) = loop_clip(&c.composer, profile, role) else {
                 continue;
             };
-            let level = c.composer.loop_level(profile, now);
-            let current = c.loops.get(&profile).copied();
+            let level = c.composer.loop_level(profile, role, now);
+            let current = c.loops.get(&(profile, role)).copied();
             let next = match (level, current) {
                 (None, None) => continue,
                 (Some((level, position)), current) => {
@@ -1635,7 +1636,7 @@ impl AudioDirector {
                             voice: l.voice.voice,
                         });
                         if let Some(c) = &mut self.composition {
-                            c.loops.remove(&profile);
+                            c.loops.remove(&(profile, role));
                         }
                         continue;
                     }
@@ -1659,7 +1660,8 @@ impl AudioDirector {
                 });
             }
             if let Some(c) = &mut self.composition {
-                c.loops.insert(profile, ComposedLoop { voice: next, ended });
+                let next = ComposedLoop { voice: next, ended };
+                c.loops.insert((profile, role), next);
             }
         }
     }
@@ -1670,7 +1672,7 @@ impl AudioDirector {
             .as_ref()
             .and_then(|c| {
                 let &(_, profile) = c.loop_patches.iter().find(|&&(p, _)| p == patch)?;
-                c.composer.loop_level(profile, self.now)
+                c.composer.loop_level(profile, ClipRole::Loop, self.now)
             })
             .map_or(1000, |(level, _)| level)
     }
@@ -1679,7 +1681,7 @@ impl AudioDirector {
     fn loop_clip_of_patch(&self, patch: PatchIx) -> Option<ClipStart> {
         let c = self.composition.as_ref().filter(|c| c.ready)?;
         let &(_, profile) = c.loop_patches.iter().find(|&&(p, _)| p == patch)?;
-        loop_clip(&c.composer, profile)
+        loop_clip(&c.composer, profile, ClipRole::Loop)
     }
 
     /// Records a discrete trigger for any sustained rule that lists `patch` in `sources`.
@@ -2103,13 +2105,13 @@ impl AudioDirector {
     }
 }
 
-fn loop_clip(composer: &Composer, profile: ProfileIx) -> Option<ClipStart> {
+fn loop_clip(composer: &Composer, profile: ProfileIx, role: ClipRole) -> Option<ClipStart> {
     let of_target = Selection {
         gesture: Gesture::Douse,
         target: Some(profile),
         agent: None,
     };
-    let (clip, cdb) = composer.sounds.clip(of_target, ClipRole::Loop, 0)?;
+    let (clip, cdb) = composer.sounds.clip(of_target, role, 0)?;
     Some(ClipStart {
         clip: clip.to_owned(),
         delay_ms: 0,

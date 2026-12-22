@@ -239,15 +239,20 @@ fn repeated_sounds_become_quieter_and_then_recover() {
 fn a_reaction_that_lost_its_voice_gets_a_new_voice() {
     let mut r = Rig::new(true);
     let mut s = TickStats::default();
-    for pair in [("Water", "Fire"), ("Water", "Lava"), ("Fire", "Oil")] {
+    for pair in [
+        ("Water", "Fire"),
+        ("Water", "Lava"),
+        ("Fire", "Oil"),
+        ("Brimstone", "Water"),
+    ] {
         r.contacts(&mut s, pair, 60, (256, 144));
     }
-    let mut four = s;
-    r.contacts(&mut four, ("Ice", "Lava"), 4, (256, 144));
+    let mut five = s;
+    r.contacts(&mut five, ("Ice", "Lava"), 4, (256, 144));
     for _ in 0..20 {
-        r.frame(&four);
+        r.frame(&five);
     }
-    // The three large reactions end. The small reaction continues.
+    // The four large reactions end. The small reaction continues.
     let log = r.run(("Ice", "Lava"), 4, 150);
     let s = starts(&log, false);
     assert!(
@@ -322,7 +327,7 @@ fn brimstone_in_water_uses_the_override() {
 }
 
 #[test]
-fn the_largest_reactions_keep_the_three_voices() {
+fn the_largest_reactions_keep_their_voices() {
     let mut r = Rig::new(true);
     let pairs = [
         (("Brimstone", "Water"), 1),
@@ -336,16 +341,15 @@ fn the_largest_reactions_keep_the_three_voices() {
         r.contacts(&mut s, pair, n, (256, 144));
     }
     let log: Vec<_> = (0..8).flat_map(|_| r.frame(&s)).collect();
-    assert_eq!(starts(&log, false).len(), 3);
-    assert_eq!(r.d.voices_of(COMPOSED_PATCH), 3);
-    // The small reactions have no Impact clip and no Burst clip.
-    for s in starts(&log, false) {
-        let clips = names(&s.2);
-        assert!(
-            clips.contains(&"impact_1") || clips[0].starts_with("fire_burst_"),
-            "{clips:?}"
-        );
-    }
+    let played = starts(&log, false);
+    assert_eq!(played.len(), 4);
+    assert_eq!(r.d.voices_of(COMPOSED_PATCH), 4);
+    // The small reactions have no Impact clip and no Burst clip. They can use only one voice.
+    let large = played
+        .iter()
+        .map(|s| names(&s.2))
+        .filter(|clips| clips.contains(&"impact_1") || clips[0].starts_with("fire_burst_"));
+    assert_eq!(large.count(), 3);
 }
 
 #[test]
@@ -505,4 +509,229 @@ fn simulated_water_on_lava_plays_splash_steam_and_the_lava_loop() {
             .iter()
             .any(|s| s.2[0].clip == "lava_loop")
     );
+}
+
+/// A liquid that falls on a floor between two walls.
+struct Pour {
+    /// The commands and the number of cells that landed, for each frame.
+    frames: Vec<(Vec<AudioCommand>, u32)>,
+}
+
+impl Pour {
+    /// Drops `stamps` discs of `liquid` with `radius` from 90 cells above the floor.
+    fn new(liquid: &str, stamps: u16, radius: u8, frames: u16) -> Pour {
+        let mut r = Rig::new(true);
+        let mut sim = block_of(&r, "Air");
+        let mut out = Vec::new();
+        for n in 0..frames {
+            let paint = sim::SandboxOp::Paint {
+                x: 200 + (n % 16) * 8,
+                y: FLOOR - 90 + (n / 16) * 12,
+                mat: r.mat(liquid),
+                radius,
+            };
+            let input = sim::TickInput {
+                act: (n < stamps).then_some(sim::Act::Sandbox(paint)),
+                ..Default::default()
+            };
+            sim.tick(input, &mut Vec::new());
+            let stats = *sim.stats();
+            let landed = stats.landings().iter().map(|l| l.count).sum();
+            out.push((r.frame(&stats), landed));
+        }
+        Pour { frames: out }
+    }
+
+    fn log(&self) -> Vec<AudioCommand> {
+        self.frames.iter().flat_map(|f| f.0.clone()).collect()
+    }
+
+    /// The clips of all the gestures and accents.
+    fn clips(&self) -> Vec<ClipStart> {
+        let log = self.log();
+        let first = starts(&log, false).into_iter().flat_map(|s| s.2);
+        first.chain(additions(&log).into_iter().flatten()).collect()
+    }
+
+    /// The highest level of the loop `name`.
+    fn loop_peak(&self, name: &str) -> u16 {
+        let log = self.log();
+        let loops = starts(&log, true);
+        let voices: Vec<_> = loops.iter().filter(|s| s.2[0].clip == name).collect();
+        let level = |c: &AudioCommand| match c {
+            AudioCommand::Param { voice, gain, .. } if voices.iter().any(|v| v.0 == *voice) => {
+                Some(*gain)
+            }
+            _ => None,
+        };
+        log.iter().filter_map(level).max().unwrap_or(0)
+    }
+}
+
+#[test]
+fn a_liquid_is_silent_until_it_lands() {
+    for liquid in [
+        "Water",
+        "Oil",
+        "Acid",
+        "Lava",
+        "Slime",
+        "ArcaneFlux",
+        "HexOoze",
+    ] {
+        let p = Pour::new(liquid, 16, 4, 240);
+        let landing = p.frames.iter().position(|f| f.1 >= 16).unwrap();
+        let sound = p
+            .frames
+            .iter()
+            .position(|f| !starts(&f.0, false).is_empty());
+        let sound = sound.unwrap_or_else(|| panic!("{liquid} is silent"));
+        assert!(landing > 60, "{liquid} fell for {landing} frames");
+        assert!(
+            (landing..landing + 10).contains(&sound),
+            "{liquid}: {landing} {sound}"
+        );
+    }
+}
+
+#[test]
+fn a_larger_pour_is_louder_and_deeper() {
+    let pours = [(1, 2), (4, 4), (64, 8)].map(|(n, radius)| Pour::new("Water", n, radius, 300));
+    let loudest = |p: &Pour| p.clips().iter().map(|c| c.gain).max().unwrap();
+    let deepest = |p: &Pour| {
+        let clips = p.clips();
+        let splashes = clips.iter().filter(|c| c.clip.starts_with("splash_"));
+        splashes.map(|c| c.rate).min().unwrap()
+    };
+    let gains = pours.each_ref().map(loudest);
+    let rates = pours.each_ref().map(deepest);
+    let flows = pours.each_ref().map(|p| p.loop_peak("water_flow"));
+    assert!(gains[0] < gains[1] && gains[1] < gains[2], "{gains:?}");
+    assert!(rates[0] > rates[1] && rates[1] > rates[2], "{rates:?}");
+    assert!(flows[0] < flows[1] && flows[1] < flows[2], "{flows:?}");
+    let heavy = |p: &Pour| {
+        p.clips()
+            .iter()
+            .any(|c| c.clip == "impact_1" && c.gain > 100)
+    };
+    assert!(!heavy(&pours[0]) && !heavy(&pours[1]) && heavy(&pours[2]));
+    let hits = pours.each_ref().map(|p| additions(&p.log()).len());
+    assert!(
+        hits[0] == 0 && hits[2] >= 2,
+        "a large wave has several splashes: {hits:?}"
+    );
+}
+
+#[test]
+fn each_liquid_has_its_own_character() {
+    for (liquid, splash, flow) in [
+        ("Oil", "oil_splash_", "oil_flow"),
+        ("Acid", "splash_", "water_flow"),
+        ("Lava", "thick_splash_", "thick_flow"),
+        ("Slime", "thick_splash_", "thick_flow"),
+    ] {
+        let p = Pour::new(liquid, 16, 4, 200);
+        assert!(
+            p.clips().iter().any(|c| c.clip.starts_with(splash)),
+            "{liquid}"
+        );
+        assert!(p.loop_peak(flow) > 0, "{liquid} has no {flow}");
+    }
+}
+
+#[test]
+fn a_liquid_that_settled_is_silent() {
+    for liquid in ["Water", "Oil", "Lava", "Slime"] {
+        let p = Pour::new(liquid, 16, 4, 1200);
+        let last = p.frames.iter().rposition(|f| {
+            !starts(&f.0, false).is_empty()
+                || !starts(&f.0, true).is_empty()
+                || !additions(&f.0).is_empty()
+        });
+        assert!(last.unwrap() < 700, "{liquid}: {last:?}");
+        let log = p.log();
+        let stopped = |v: VoiceId| log.contains(&AudioCommand::Stop { voice: v });
+        assert!(starts(&log, true).iter().all(|s| stopped(s.0)), "{liquid}");
+    }
+}
+
+#[test]
+fn a_pour_never_takes_the_voice_of_a_reaction() {
+    let mut r = Rig::new(true);
+    let mut s = TickStats::default();
+    for pair in [
+        ("Water", "Fire"),
+        ("Water", "Lava"),
+        ("Fire", "Oil"),
+        ("Ice", "Lava"),
+    ] {
+        r.contacts(&mut s, pair, 2, (256, 144));
+    }
+    for _ in 0..30 {
+        r.frame(&s);
+    }
+    let water = r.mat("Water");
+    s.record_landing(water, 500, (256, 144));
+    let log: Vec<_> = (0..30).flat_map(|_| r.frame(&s)).collect();
+    assert!(starts(&log, false).is_empty());
+    assert!(!log.iter().any(|c| matches!(c, AudioCommand::Stop { .. })));
+}
+
+/// Oil on water on acid burns. The last oil cells stay on the water and continue to burn.
+#[test]
+fn a_fire_on_oil_and_water_is_silent_after_it_ends() {
+    let mut r = Rig::new(true);
+    let t = std::sync::Arc::new(r.t.clone());
+    let mut init = sim::MatchInit::duel(51, &t);
+    init.config.mode = sim::MatchMode::Sandbox;
+    init.config.wind = sim::WindPreset::Calm;
+    init.seats.truncate(1);
+    let mut level = sim::Level::flat(WIDTH, 288);
+    level.spawns = vec![(24, FLOOR - 1)];
+    let row = usize::from(WIDTH);
+    level.cells[usize::from(FLOOR) * row..].fill(r.mat("Bedrock"));
+    for (rows, name) in [(174..180, "Oil"), (180..190, "Water"), (190..200, "Acid")] {
+        for y in rows {
+            level.cells[y * row + 100..y * row + 302].fill(r.mat("Bedrock"));
+            level.cells[y * row + 102..y * row + 300].fill(r.mat(name));
+        }
+    }
+    init.level = level;
+    let mut sim = sim::Sim::new(t, &init).unwrap();
+    let mut log = Vec::new();
+    for n in 0..1800u16 {
+        let paint = sim::SandboxOp::Paint {
+            x: 150 + (n % 6) * 20,
+            y: 176,
+            mat: r.mat("Ember"),
+            radius: 3,
+        };
+        let input = sim::TickInput {
+            act: (n < 6).then_some(sim::Act::Sandbox(paint)),
+            ..Default::default()
+        };
+        sim.tick(input, &mut Vec::new());
+        let stats = *sim.stats();
+        log.push(r.frame(&stats));
+    }
+    assert!(!starts(&log[..600].concat(), false).is_empty());
+    let late = log[900..].concat();
+    assert!(late.is_empty(), "{late:?}");
+}
+
+#[test]
+fn a_trickle_plays_one_gesture_and_its_steam_loop_stops() {
+    let mut r = Rig::new(true);
+    let mut log = Vec::new();
+    for _ in 0..60 {
+        log.extend(r.run(("Water", "Fire"), 1, 1));
+        log.extend(r.idle(3));
+    }
+    assert_eq!(starts(&log, false).len(), 1);
+    assert!(additions(&log).is_empty());
+    for (voice, _, clips) in starts(&log, true) {
+        if clips[0].clip == "steam_loop" {
+            assert!(log.contains(&AudioCommand::Stop { voice }));
+        }
+    }
 }
