@@ -2,7 +2,7 @@
 
 ## Original Artificers score
 
-An Artificers co-developer composed the five original tracks below and authorized their use in the game and distribution with Artificers, including its public source repository. The ACE Music terms below apply only to the remaining `.m4a` tracks.
+An Artificers co-developer composed the six original tracks below and authorized their use in the game and distribution with Artificers, including its public source repository. The ACE Music terms below apply only to the remaining `.m4a` tracks.
 
 ### Moonlit Tower — Artificer Lab
 
@@ -29,6 +29,12 @@ An Artificers co-developer composed the five original tracks below and authorize
 - **File:** `STG_05_Defeat_Hollow_Brass_Dusk-acb89752d0.opus` (Ogg Opus, 48 kHz stereo, 144 kb/s VBR).
 - **Source:** `STG_05_Defeat_Hollow_Brass_Dusk.wav` (24-bit stereo). Encoded with libopus 1.5.2 and +2.752 dB static gain. One-shot: 960,000 stereo frames (20 s, -18 LUFS).
 
+### Whispering Lake Canopy — Battle
+
+- **Files:** `BAT_01_Whispering_Lake_Canopy_L1_Mellow-630dd2071d.opus`, `BAT_01_Whispering_Lake_Canopy_L2_Active_Add-4468f491b6.opus` and `BAT_01_Whispering_Lake_Canopy_L3_Desperate_Add-3ccc710a6c.opus` (Ogg Opus, 48 kHz stereo, 144 kb/s VBR).
+- **Sources:** `BAT_01_Whispering_Lake_Canopy_L1_Mellow.wav`, `BAT_01_Whispering_Lake_Canopy_L2_Active_Add.wav` and `BAT_01_Whispering_Lake_Canopy_L3_Desperate_Add.wav` (24-bit stereo). Encoded with libopus and +1.1 dB static gain on each layer, no time edits.
+- **Playback:** The three layers play together and loop at 4,937,143 stereo frames (102.857146 s). The first two layers together are -18 LUFS.
+
 ## ACE soundtrack
 
 The `.m4a` tracks in `web/music/` were generated locally using **[ACE-Music-V1-Flash](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash)** (`ace_music_v1_flash`, Q8_0 GGUF) by [ACE Music](https://acemusic.ai) (TimeDomain, Inc.) and mastered to AAC-LC (`.m4a`, ~-18 LUFS).
@@ -46,43 +52,45 @@ The `.m4a` tracks in `web/music/` were generated locally using **[ACE-Music-V1-F
 
 ## Track Provenance
 
+The game does not play the tracks in a reserve slot. They stay in the repository for later use.
+
 | Slot | `clip_id` | Duration (s) | LUFS | Seed | Saved | Notes |
 | :--- | :--- | ---: | ---: | ---: | :---: | :--- |
-| `match` | `b04__02_moss_circuitry_duel_2m_s322` | 119.12 | -18.03 | 322 | `false` |  |
-| `match` | `b09__03_runeforge_crossfire_combat_2m_s903` | 124.96 | -18.04 | 903 | `false` |  |
-| `match` | `b12__04_clockwork_ravine_combat_150s_s1204` | 149.92 | -18.02 | 1204 | `false` |  |
-| `sudden_death` | `b05__03_magma_conduit_overload_2m_s503` | 119.64 | -18.02 | 503 | `true` |  |
-| `sudden_death` | `b08__04_shattered_leyline_sd_2m_s804` | 124.36 | -18.03 | 804 | `true` |  |
+| `match_reserve` | `b04__02_moss_circuitry_duel_2m_s322` | 119.12 | -18.03 | 322 | `false` |  |
+| `match_reserve` | `b09__03_runeforge_crossfire_combat_2m_s903` | 124.96 | -18.04 | 903 | `false` |  |
+| `match_reserve` | `b12__04_clockwork_ravine_combat_150s_s1204` | 149.92 | -18.02 | 1204 | `false` |  |
+| `sudden_death_reserve` | `b05__03_magma_conduit_overload_2m_s503` | 119.64 | -18.02 | 503 | `true` |  |
+| `sudden_death_reserve` | `b08__04_shattered_leyline_sd_2m_s804` | 124.36 | -18.03 | 804 | `true` |  |
 | `exploration` | `b09__01_mist_aqueducts_exp_2m_s901` | 124.96 | -18.02 | 901 | `true` |  |
 | `exploration` | `b07__01_forgotten_aqueducts_exp_s701` | 124.20 | -18.02 | 701 | `false` |  |
 
 ## Prompts
 
-### `b04__02_moss_circuitry_duel_2m_s322` (`match`)
+### `b04__02_moss_circuitry_duel_2m_s322` (`match_reserve`)
 
 - **File:** `b04__02_moss_circuitry_duel_2m_s322.m4a`
 - **Duration:** 119.12 s · **Loudness:** -18.03 LUFS · **Seed:** 322 · **Saved:** `false`
 - **Prompt:** Playful competitive mysterious instrumental organic techno video game soundtrack in E minor: rival artificers dueling in overgrown ancient ruins. Crisp glassy FM synth plucks and sparkling marimba motifs, steady hypnotic 114 BPM mid-tempo techno kick with crisp wooden percussion and shaker clicks, agile bouncy synth bass, mysterious arcane bell arpeggios and airy bioluminescent synth pads, clean crisp timbre, cool mischievous edge, not cheerful, no vocals
 
-### `b09__03_runeforge_crossfire_combat_2m_s903` (`match`)
+### `b09__03_runeforge_crossfire_combat_2m_s903` (`match_reserve`)
 
 - **File:** `b09__03_runeforge_crossfire_combat_2m_s903.m4a`
 - **Duration:** 124.96 s · **Loudness:** -18.04 LUFS · **Seed:** 903 · **Saved:** `false`
 - **Prompt:** Playful competitive, sleek mysterious instrumental organic-techno video game combat music in C minor: agile rival artificers dueling inside an ancient overgrown simulator. Crisp rhythmic spiccato cello and sharp pizzicato strings, taut pulsing analog synth bass, driving 116 BPM modern organic break-techno drums with dry wood-rim percussion, mysterious low clarinet accents and sparkling crystalline harp plucks, modern tactile production without retro arcade synths or cheerfulness, wide SFX headroom, complete track with a clean natural resolving outro, no vocals
 
-### `b12__04_clockwork_ravine_combat_150s_s1204` (`match`)
+### `b12__04_clockwork_ravine_combat_150s_s1204` (`match_reserve`)
 
 - **File:** `b12__04_clockwork_ravine_combat_150s_s1204.m4a`
 - **Duration:** 149.92 s · **Loudness:** -18.02 LUFS · **Seed:** 1204 · **Saved:** `false`
 - **Prompt:** Playful competitive, agile mysterious instrumental organic-techno video game combat soundtrack in D minor: rival artificers racing across an ancient overgrown ravine. Percussive rhythmic acoustic guitar and crisp hammered dulcimer riffs, sharp staccato cello and viola ostinatos, taut elastic analog synth bass, driving 120 BPM modern organic-techno kick and intricate wood-rim percussion, clever modal harmonic twists, crisp modern production without retro chiptune or heavy metal, wide SFX headroom, complete piece with a clean natural resolving outro, no vocals
 
-### `b05__03_magma_conduit_overload_2m_s503` (`sudden_death`)
+### `b05__03_magma_conduit_overload_2m_s503` (`sudden_death_reserve`)
 
 - **File:** `b05__03_magma_conduit_overload_2m_s503.m4a`
 - **Duration:** 119.64 s · **Loudness:** -18.02 LUFS · **Seed:** 503 · **Saved:** `true`
 - **Prompt:** Urgent, playful competitive, mysterious instrumental nature-techno video game climax music in G minor: an ancient runic simulator overloading as rising lava floods the ruins. Rapid sparkling marimba and crisp glassy FM synth arpeggios, driving 128 BPM organic techno kick and tight frantic woodblock and metallic rim percussion, surging bouncy analog synth bass, exhilarating arcane chaos and dramatic tension, crisp bright timbre without heavy metal guitars, no vocals
 
-### `b08__04_shattered_leyline_sd_2m_s804` (`sudden_death`)
+### `b08__04_shattered_leyline_sd_2m_s804` (`sudden_death_reserve`)
 
 - **File:** `b08__04_shattered_leyline_sd_2m_s804.m4a`
 - **Duration:** 124.36 s · **Loudness:** -18.03 LUFS · **Seed:** 804 · **Saved:** `true`

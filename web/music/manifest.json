@@ -2,6 +2,9 @@
   "version": 1,
   "decided": "2026-12-12",
   "model": "ACE-Music-V1-Flash",
+  "match_by_map": {
+    "sunken_orchard": "BAT_01_Whispering_Lake_Canopy"
+  },
   "slots": {
     "menu": [
       {
@@ -30,6 +33,23 @@
     ],
     "match": [
       {
+        "clip_id": "BAT_01_Whispering_Lake_Canopy",
+        "label": "Whispering Lake Canopy",
+        "source": "Original Artificers score",
+        "duration_s": 102.857146,
+        "lufs": -18.00,
+        "saved": true,
+        "loop": true,
+        "layer_mode": "additive",
+        "layers": [
+          { "role": "calm", "audio": "BAT_01_Whispering_Lake_Canopy_L1_Mellow-630dd2071d.opus" },
+          { "role": "active", "audio": "BAT_01_Whispering_Lake_Canopy_L2_Active_Add-4468f491b6.opus" },
+          { "role": "critical", "audio": "BAT_01_Whispering_Lake_Canopy_L3_Desperate_Add-3ccc710a6c.opus" }
+        ]
+      }
+    ],
+    "match_reserve": [
+      {
         "clip_id": "b04__02_moss_circuitry_duel_2m_s322",
         "label": "B04-2 · Moss & Circuitry Duel — 2 min (Combat, E Minor 114 BPM)",
         "audio": "b04__02_moss_circuitry_duel_2m_s322.m4a",
@@ -57,7 +77,7 @@
         "saved": false
       }
     ],
-    "sudden_death": [
+    "sudden_death_reserve": [
       {
         "clip_id": "b05__03_magma_conduit_overload_2m_s503",
         "label": "B05-3 · Magma Conduit Overload — 2 min (Sudden Death, G Minor 128 BPM)",

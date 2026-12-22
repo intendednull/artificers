@@ -9,7 +9,7 @@
 // Zero npm dependencies; runs directly under Node >= 20 (`node scripts/test-audio-cache.mjs`).
 
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import vm from 'node:vm';
@@ -22,6 +22,12 @@ const audioJsUrl = pathToFileURL(join(repo, 'crates/client/src/audio.js')).href;
 const manifestData = JSON.parse(await readFile(manifestPath, 'utf8'));
 const indexHtml = await readFile(indexHtmlPath, 'utf8');
 const isMusicUrl = (url) => /\.(m4a|opus)$/.test(url);
+const trackFiles = (t) => (t.layers ? t.layers.map((l) => l.audio) : [t.audio]);
+const allTracks = Object.values(manifestData.slots).flat();
+function durationOf(ab) {
+  const href = new TextDecoder().decode(ab);
+  return allTracks.find((t) => trackFiles(t).some((f) => href.endsWith(`/${f}`)))?.duration_s ?? 165;
+}
 
 function makeStorage() {
   const map = new Map();
@@ -33,7 +39,7 @@ function makeStorage() {
   };
 }
 
-function makeFakeAudioEnv({ initialBootPreload = false, sessionStorage = makeStorage(), localStorage = makeStorage() } = {}) {
+function makeFakeAudioEnv({ initialBootPreload = false, sessionStorage = makeStorage(), localStorage = makeStorage(), failUrl = null } = {}) {
   const fetchLog = [];
   let decodeCount = 0;
   const createdSources = [];
@@ -41,16 +47,16 @@ function makeFakeAudioEnv({ initialBootPreload = false, sessionStorage = makeSto
   let context;
 
   class FakeAudioParam {
-    constructor(v = 1) { this.value = v; }
+    constructor(v = 1) { this.value = v; this.ramps = []; }
     setValueAtTime(v) { this.value = v; }
     setTargetAtTime(v) { this.value = v; }
-    linearRampToValueAtTime(v) { this.value = v; }
-    exponentialRampToValueAtTime(v) { this.value = v; }
+    linearRampToValueAtTime(v, t) { this.value = v; this.ramps.push({ v, t }); }
+    exponentialRampToValueAtTime(v, t) { this.value = v; this.ramps.push({ v, t }); }
     cancelScheduledValues() {}
   }
 
   class FakeNode {
-    connect(dst) { return dst; }
+    connect(dst) { this.output = dst; return dst; }
     disconnect() {}
   }
 
@@ -68,8 +74,7 @@ function makeFakeAudioEnv({ initialBootPreload = false, sessionStorage = makeSto
       this.started = false;
       this.stopped = false;
     }
-    connect(dst) { this.output = dst; return dst; }
-    start() { this.started = true; createdSources.push(this); }
+    start(when) { this.started = true; this.startTime = when; createdSources.push(this); }
     stop() { this.stopped = true; }
   }
 
@@ -96,6 +101,12 @@ function makeFakeAudioEnv({ initialBootPreload = false, sessionStorage = makeSto
       return n;
     }
     createGain() { return new FakeGainNode(); }
+    createBiquadFilter() {
+      const n = new FakeNode();
+      n.frequency = new FakeAudioParam(350);
+      n.Q = new FakeAudioParam(1);
+      return n;
+    }
     createConvolver() { const n = new FakeNode(); n.buffer = null; return n; }
     createStereoPanner() { const n = new FakeNode(); n.pan = new FakeAudioParam(0); return n; }
     createBuffer(channels, length, sampleRate) {
@@ -114,7 +125,7 @@ function makeFakeAudioEnv({ initialBootPreload = false, sessionStorage = makeSto
       return {
         id: decodeCount,
         byteLength: ab.byteLength,
-        duration: 165,
+        duration: durationOf(ab),
         numberOfChannels: 2,
         sampleRate: 48000,
       };
@@ -124,9 +135,10 @@ function makeFakeAudioEnv({ initialBootPreload = false, sessionStorage = makeSto
   const fakeFetch = async (url) => {
     const href = String(url);
     fetchLog.push(href);
-    if (href.endsWith('/music/manifest.json?score=2')) {
+    if (href.endsWith('/music/manifest.json?score=3')) {
       return { ok: true, status: 200, json: async () => manifestData };
     }
+    if (failUrl && href.includes(failUrl)) return { ok: false, status: 404 };
     if (isMusicUrl(href)) {
       const bytes = new TextEncoder().encode(href).buffer;
       return { ok: true, status: 200, arrayBuffer: async () => bytes };
@@ -148,7 +160,7 @@ function makeFakeAudioEnv({ initialBootPreload = false, sessionStorage = makeSto
   };
 
   if (initialBootPreload) {
-    const manifestUrl = new URL('music/manifest.json?score=2', 'https://artificers.example/');
+    const manifestUrl = new URL('music/manifest.json?score=3', 'https://artificers.example/');
     const firstKeeper = manifestData.slots.menu.find((t) => t.saved) ?? manifestData.slots.menu[0];
     const audioUrl = new URL(firstKeeper.audio, manifestUrl).href;
     fetchLog.push(manifestUrl.href, audioUrl);
@@ -207,7 +219,8 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
   snap = JSON.parse(globalThis.window.__artificers_audio.snapshot());
   const cap = snap.musicCacheMax;
   // 4 distinct tracks; with a cap under 4 the return to Menu re-decodes its evicted track.
-  const firstLap = cap >= 4 ? 4 : 5;
+  // The layered match track has three files.
+  const firstLap = (cap >= 4 ? 4 : 5) + 2;
   assert.equal(snap.musicDecoded, firstLap, `expected ${firstLap} decodes across Menu/Crafting/Match/Victory/Menu`);
   assert.equal(env.getDecodeCount(), firstLap);
   assert.equal(env.audioFetchCount(), firstLap);
@@ -339,7 +352,7 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
   cue('Match');
   await flush();
   assert.equal(waiting.stopped, true);
-  assert.equal(env.createdSources.at(-1).output.gain.value, 1, 'match music keeps its own volume');
+  assert.equal(env.createdSources.at(-1).output.output.output.gain.value, 1, 'match music keeps its own volume');
   assert.equal(snapshot().musicSlot, 'match');
   assert.ok(manifestData.slots.match.some((track) => track.clip_id === snapshot().musicTrack));
   assert.equal(snapshot().errors, 0);
@@ -458,22 +471,26 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
   assert.equal(env.createdSources.at(-1), menu, 'repeated menu cues must not restart the loop');
   assert.equal(snap.musicDecoded, 1);
 
-  mod.audio_apply(JSON.stringify([{ Music: { state: 'Match', transpose: 0 } }]));
+  // Practice has the only playlist with more than one track.
+  mod.audio_practice(true);
   await flush();
   assert.equal(menu.stopped, true, 'slot change must schedule a stop for the loop');
-  const seenMatchTracks = new Set([JSON.parse(window.__artificers_audio.snapshot()).musicTrack]);
-  const matchCount = manifestData.slots.match.length;
-  for (let i = 1; i < matchCount; i++) {
+  const seenTracks = new Set([JSON.parse(window.__artificers_audio.snapshot()).musicTrack]);
+  const trackCount = manifestData.slots.exploration.length;
+  assert.ok(trackCount > 1);
+  for (let i = 1; i < trackCount; i++) {
     const activeSrc = env.createdSources.at(-1);
     assert.equal(activeSrc.loop, false);
     assert.ok(activeSrc && typeof activeSrc.onended === 'function', 'active music source should expose onended');
     activeSrc.onended();
     await flush();
     snap = JSON.parse(globalThis.window.__artificers_audio.snapshot());
-    seenMatchTracks.add(snap.musicTrack);
+    seenTracks.add(snap.musicTrack);
     assert.ok(snap.musicCacheSize <= snap.musicCacheMax, `cacheSize exceeded cap ${snap.musicCacheMax}: ${snap.musicCacheSize}`);
   }
-  assert.equal(seenMatchTracks.size, matchCount, 'natural advance should rotate through the match playlist');
+  assert.equal(seenTracks.size, trackCount, 'natural advance should rotate through the playlist');
+  mod.audio_practice(false);
+  await flush();
 
   const otherStates = ['Crafting', 'SuddenDeath', 'Victory', 'Defeat'];
   for (const state of otherStates) {
@@ -485,8 +502,8 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
 
   snap = JSON.parse(globalThis.window.__artificers_audio.snapshot());
   assert.equal(snap.musicCacheSize, snap.musicCacheMax, 'cache should fill to exactly its cap');
-  const total = 1 + matchCount + otherStates.length;
-  assert.equal(snap.musicDecoded, total);
+  const total = 1 + trackCount + otherStates.length;
+  assert.equal(snap.musicDecoded, total + 2, 'the layered match track has three files');
   assert.equal(snap.musicCacheEvictions, total - snap.musicCacheMax);
   assert.equal(snap.errors, 0);
 
@@ -502,7 +519,7 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
 
   mod.audio_apply(JSON.stringify([{ Music: { state: 'Silent', transpose: 0 } }]));
   console.log(
-    `pass Test 2: menu loop & LRU — matchRotated=${seenMatchTracks.size}/${matchCount}, decoded=${snap.musicDecoded}, ` +
+    `pass Test 2: menu loop & LRU — rotated=${seenTracks.size}/${trackCount}, decoded=${snap.musicDecoded}, ` +
     `cacheSize=${snap.musicCacheSize}/${snap.musicCacheMax}, evictions=${snap.musicCacheEvictions}, errors=${snap.errors}`,
   );
 }
@@ -527,6 +544,130 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
   console.log('pass Test 2b: touch devices cap decoded music at 2 tracks');
 }
 
+// --- Layered battle track: one clock, gains only.
+{
+  const [track] = manifestData.slots.match;
+  assert.deepEqual(track.layers.map((l) => l.role), ['calm', 'active', 'critical']);
+  // Ogg: last granule position minus the pre-skip is the frame count.
+  for (const { audio } of track.layers) {
+    const ogg = await readFile(join(repo, 'web/music', audio));
+    const head = ogg.indexOf('OpusHead');
+    const last = ogg.lastIndexOf('OggS');
+    const frames = Number(ogg.readBigUInt64LE(last + 6)) - ogg.readUInt16LE(head + 10);
+    assert.equal(frames, 4937143, `${audio} frame count`);
+  }
+
+  const env = makeFakeAudioEnv();
+  const mod = await import(`${audioJsUrl}?test=layers`);
+  mod.audio_init('[]', '[]');
+  const send = async (...cmds) => { mod.audio_apply(JSON.stringify(cmds)); await flush(); };
+  const music = (state) => ({ Music: { state, transpose: 0 } });
+  const level = (intensity) => ({ MusicIntensity: { intensity } });
+  const snap = () => JSON.parse(window.__artificers_audio.snapshot());
+
+  await send(level('Calm'), music('Match'));
+  const layers = env.createdSources.slice(-3);
+  const gains = () => layers.map((s) => s.output.gain.value);
+  assert.equal(new Set(layers.map((s) => s.startTime)).size, 1, 'one start time');
+  assert.equal(new Set(layers.map((s) => s.loopEnd)).size, 1, 'one loop end');
+  assert.ok(layers.every((s) => s.loop));
+  assert.equal(new Set(layers.map((s) => s.output.output)).size, 1, 'one filter for all layers');
+  const lowpass = layers[0].output.output;
+  assert.equal(lowpass.type, 'lowpass');
+  assert.deepEqual(gains(), [1, 0, 0]);
+  const muffled = lowpass.frequency.value;
+  assert.ok(muffled < 5000, 'the track is muffled on the turn of another player');
+
+  const starts = env.createdSources.length;
+  await send(level('Active'));
+  assert.deepEqual(gains(), [1, 1, 0]);
+  assert.equal(layers[1].output.gain.ramps.at(-1).t, 1.5, 'increase in 1.5 s');
+  assert.deepEqual(lowpass.frequency.ramps.at(-1), { v: 20000, t: 1.5 }, 'the filter opens');
+  await send(level('Critical'));
+  assert.deepEqual(gains(), [1, 1, 1]);
+  assert.equal(lowpass.frequency.ramps.length, 1, 'low health keeps the filter open');
+  await send(music('SuddenDeath'));
+  await send(level('Calm'));
+  assert.deepEqual(gains(), [1, 0, 0]);
+  assert.equal(layers[2].output.gain.ramps.at(-1).t, 2.5, 'decrease in 2.5 s');
+  assert.deepEqual(lowpass.frequency.ramps.at(-1), { v: muffled, t: 2.5 }, 'the filter closes');
+  assert.equal(env.createdSources.length, starts, 'no restart, also not at sudden death');
+  assert.equal(snap().musicIntensity, 'Calm');
+  assert.deepEqual(snap().musicLayers, { calm: 1, active: 0, critical: 0 });
+  assert.equal(snap().errors, 0);
+  await send(music('Silent'));
+  assert.ok(layers.every((s) => s.stopped));
+
+  // Full mixes: one layer at a time, with equal fade times.
+  track.layer_mode = 'exclusive';
+  await send(level('Active'), music('Match'));
+  const mixes = env.createdSources.slice(-3);
+  assert.deepEqual(mixes.map((s) => s.output.gain.value), [0, 1, 0], 'starts at the intensity');
+  await send(level('Critical'));
+  assert.deepEqual(mixes.map((s) => s.output.gain.value), [0, 0, 1]);
+  assert.equal(mixes[1].output.gain.ramps.at(-1).t, 1.5);
+  await send(music('Silent'));
+  track.layer_mode = 'additive';
+
+  // One missing layer: the procedural score, never a partial set.
+  const broken = makeFakeAudioEnv({ failUrl: track.layers[2].audio });
+  const failed = await import(`${audioJsUrl}?test=layers-failed`);
+  failed.audio_init('[]', '[]');
+  failed.audio_apply(JSON.stringify([music('Match')]));
+  await flush();
+  assert.equal(broken.createdSources.length, 0);
+  assert.equal(snap().musicFallback, true);
+  console.log('pass Layers: one clock, additive and exclusive gains, sudden death, failed layer');
+}
+
+// --- Battle music per map.
+{
+  // Shipped entries: each key is a built-in map, and each value is a track in the manifest.
+  for (const [map, ids] of Object.entries(manifestData.match_by_map)) {
+    await access(join(repo, 'content/levels', `${map}.png`));
+    for (const id of [ids].flat()) {
+      assert.ok(allTracks.some((t) => t.clip_id === id), `${map}: no track ${id} in the manifest`);
+    }
+  }
+
+  const shipped = manifestData.match_by_map;
+  const [canopy] = manifestData.slots.match;
+  const reserve = manifestData.slots.match_reserve.map((t) => t.clip_id);
+  manifestData.match_by_map = {
+    cinder_rail: reserve[0],
+    powder_mill: reserve.slice(1),
+    helix_laboratory: 'no_such_track',
+  };
+  const env = makeFakeAudioEnv();
+  const mod = await import(`${audioJsUrl}?test=maps`);
+  mod.audio_init('[]', '[]');
+  const snap = () => JSON.parse(window.__artificers_audio.snapshot());
+  const start = async (map, state = 'Match') => {
+    mod.audio_apply(JSON.stringify([{ MusicMap: { map } }, { Music: { state, transpose: 0 } }]));
+    await flush();
+    return snap().musicTrack;
+  };
+  // The first match starts before the manifest arrives.
+  assert.equal(await start('cinder_rail'), reserve[0]);
+  assert.equal(snap().musicSlot, 'match');
+  assert.equal(snap().musicLayers, null, 'a track with one file has no layers');
+  const playing = env.createdSources.at(-1);
+  await start('cinder_rail', 'SuddenDeath');
+  assert.equal(env.createdSources.at(-1), playing, 'sudden death keeps the track of the map');
+
+  // From one match directly to the next, with a list, then with the default.
+  assert.ok(reserve.slice(1).includes(await start('powder_mill')));
+  assert.equal(playing.stopped, true);
+  for (const map of ['mossfall_vale', null, 'helix_laboratory', 'constructor']) {
+    assert.equal(await start(map), canopy.clip_id, `default music for ${map}`);
+  }
+  assert.equal(snap().errors, 0);
+  assert.equal(snap().musicFallback, false);
+  await start(null, 'Silent');
+  manifestData.match_by_map = shipped;
+  console.log('pass Maps: own track, list, default, unknown track, start before the manifest');
+}
+
 // --- Test 3: web/index.html boot preload picks deterministic / cached-first menu track on warm reload.
 {
   const scriptMatches = [...indexHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)];
@@ -546,7 +687,7 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
       fetch: async (url) => {
         const href = String(url);
         fetched.push(href);
-        if (href.endsWith('/music/manifest.json?score=2')) {
+        if (href.endsWith('/music/manifest.json?score=3')) {
           return { ok: true, json: async () => manifestData };
         }
         return { ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer };

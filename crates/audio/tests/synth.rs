@@ -494,6 +494,13 @@ fn patch_table_resolves_names_and_ignores_music_telemetry() {
             })
             .is_none()
     );
+    assert!(
+        table
+            .translate(&AudioCommand::MusicIntensity {
+                intensity: audio::MusicIntensity::Critical,
+            })
+            .is_none()
+    );
 }
 
 #[test]

@@ -103,12 +103,14 @@ and [native release guide](docs/handoff/native-spec.md).
   The source modules record the authors and the dual license.
 - The dry Sleeping Sluice backdrop was created with OpenAI Image Generation using the
   original Lab as reference. The game draws the moving actors, water and sand.
-- A co-developer composed five original pieces for Artificers. The Lab plays
+- A co-developer composed six original pieces for Artificers. The Lab plays
   *Moonlit Tower*, the editors play *Spellcraft Workshop*, and rooms play
-  *Match Lobby Tension*. *Ancient Ruin Triumph* plays once on victory,
+  *Match Lobby Tension*. Battles play *Whispering Lake Canopy*, which changes with your turn and health.
+  *Ancient Ruin Triumph* plays once on victory,
   and *Hollow Brass Dusk* plays once on a loss or draw.
 - Other web tracks use [ACE Music](https://acemusic.ai) (`ACE-Music-V1-Flash`).
-  See the [soundtrack credits](web/music/CREDITS.md) for track origins and terms.
+  See the [soundtrack credits](web/music/CREDITS.md) for track origins and terms, and the
+  [music guide](docs/music-guide.md) to add music or give a map its own.
 - **Sound effects:** Combat, alchemy, and UI sound effects (as well as offline fallback audio) are
   synthesised procedurally at runtime via WebAudio.
 
@@ -129,7 +131,7 @@ additional terms or conditions.
 
 - [Jacquard 12 and Pixelify Sans](content/fonts/README.md) and the embedded Fira Mono
   subset use the SIL Open Font License 1.1.
-- The co-developer who composed the five Ogg Opus tracks authorized their use in
+- The co-developer who composed the original Ogg Opus tracks authorized their use in
   Artificers and distribution with the game and its public repository.
 - The remaining `.m4a` tracks were generated with **[ACE Music](https://acemusic.ai)**
   (`ACE-Music-V1-Flash`). These bundled audio tracks are subject to the ACE Music v1 Flash

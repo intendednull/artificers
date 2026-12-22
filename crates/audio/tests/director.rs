@@ -1,8 +1,8 @@
 //! Scripted event sequences through the director into the null backend (G1).
 
 use audio::{
-    AudioCommand, AudioDirector, Bus, ConfigError, Cue, DirectorConfig, MusicState, NullBackend,
-    Settings, View,
+    AudioCommand, AudioDirector, Bus, ConfigError, Cue, DirectorConfig, MusicIntensity, MusicState,
+    NullBackend, Settings, View,
 };
 use sim::{
     ArtificerId, BodyId, DamageCause, DamageKind, Outcome, Px, SeatId, SimEvent, TeamId, TickStats,
@@ -105,6 +105,7 @@ fn gunpowder_chain_reaction_stays_within_voice_caps() {
     r.cue(Cue::MatchStarted {
         local_team: Some(TeamId(0)),
         retreat_ticks: 180,
+        map: None,
     });
     let mut max_boom = 0;
     let mut max_all = 0;
@@ -260,6 +261,7 @@ fn retreat_watch_ticks_start_and_stop_with_the_phase() {
     r.cue(Cue::MatchStarted {
         local_team: None,
         retreat_ticks: 180,
+        map: None,
     });
     r.idle();
     let mut tick_at = Vec::new();
@@ -290,6 +292,7 @@ fn retreat_cut_short_by_match_end_stops_the_watch() {
     r.cue(Cue::MatchStarted {
         local_team: Some(TeamId(1)),
         retreat_ticks: 180,
+        map: None,
     });
     r.tick(&TickStats::default(), &[phase(TurnPhase::Retreat, 1)]);
     r.idle();
@@ -347,6 +350,68 @@ fn mute_and_settings_silence_everything() {
     );
 }
 
+fn intensities(cmds: &[AudioCommand]) -> Vec<MusicIntensity> {
+    cmds.iter()
+        .filter_map(|c| match c {
+            AudioCommand::MusicIntensity { intensity } => Some(*intensity),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn match_start_sends_a_changed_map_before_the_music() {
+    let start = |map: Option<&str>| Cue::MatchStarted {
+        local_team: None,
+        retreat_ticks: 180,
+        map: map.map(str::to_owned),
+    };
+    let order = |cmds: &[AudioCommand]| -> Vec<String> {
+        cmds.iter()
+            .filter_map(|c| match c {
+                AudioCommand::MusicMap { map } => Some(format!("map {map:?}")),
+                AudioCommand::Music { state, .. } => Some(format!("{state:?}")),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut r = Rig::new();
+    let first = r.cue(start(Some("sunken_orchard")));
+    assert_eq!(order(&first), ["map Some(\"sunken_orchard\")", "Match"]);
+    r.cue(Cue::Menu);
+    let same = r.cue(start(Some("sunken_orchard")));
+    assert_eq!(order(&same), ["Match"]);
+    // A player's own map has no id, so the default battle music returns.
+    let own = r.cue(start(None));
+    assert_eq!(order(&own), ["map None"]);
+}
+
+#[test]
+fn music_intensity_is_sent_once_and_sudden_death_overrides_it() {
+    let start = || Cue::MatchStarted {
+        local_team: Some(TeamId(0)),
+        retreat_ticks: 180,
+        map: None,
+    };
+    let mut r = Rig::new();
+    r.cue(start());
+    let active = r.cue(Cue::MusicIntensity(MusicIntensity::Active));
+    assert_eq!(intensities(&active), [MusicIntensity::Active]);
+    let repeated = r.cue(Cue::MusicIntensity(MusicIntensity::Active));
+    assert!(intensities(&repeated).is_empty());
+
+    let sd = r.tick(&TickStats::default(), &[SimEvent::SuddenDeath { round: 8 }]);
+    assert_eq!(intensities(&sd), [MusicIntensity::Critical]);
+    let hidden = r.cue(Cue::MusicIntensity(MusicIntensity::Calm));
+    assert!(
+        intensities(&hidden).is_empty(),
+        "sudden death keeps Critical"
+    );
+
+    let next = r.cue(start());
+    assert_eq!(intensities(&next), [MusicIntensity::Calm]);
+}
+
 #[test]
 fn music_follows_match_phases() {
     let mut r = Rig::new();
@@ -368,6 +433,7 @@ fn music_follows_match_phases() {
     r.cue(Cue::MatchStarted {
         local_team: Some(TeamId(0)),
         retreat_ticks: 180,
+        map: None,
     });
     assert_eq!(r.b.music(), Some((MusicState::Match, 0)));
     let intro = r.tick(&TickStats::default(), &[phase(TurnPhase::TurnIntro, 1)]);
@@ -412,6 +478,7 @@ fn music_follows_match_phases() {
         r.cue(Cue::MatchStarted {
             local_team: local,
             retreat_ticks: 180,
+            map: None,
         });
         r.tick(&TickStats::default(), &[SimEvent::MatchEnded { outcome }]);
         assert_eq!(r.b.music(), Some((want, 0)), "{local:?} {outcome:?}");
@@ -626,6 +693,7 @@ fn deterministic_command_log() {
         r.cue(Cue::MatchStarted {
             local_team: Some(TeamId(0)),
             retreat_ticks: 120,
+            map: None,
         });
         let mut seed: u32 = 0x1234_5678;
         let mut next = move || {
@@ -966,6 +1034,7 @@ fn music_states_play_their_loops_and_stings() {
     r.cue(Cue::MatchStarted {
         local_team: Some(TeamId(0)),
         retreat_ticks: 180,
+        map: None,
     });
     assert_eq!(r.b.live_loops(), vec!["rain", "match_pulse"]);
     for _ in 0..800 {
@@ -1037,6 +1106,7 @@ fn streamed_music_suppresses_ambience_beds_and_procedural_score() {
     r.cue(Cue::MatchStarted {
         local_team: Some(TeamId(0)),
         retreat_ticks: 180,
+        map: None,
     });
     assert_eq!(r.b.music(), Some((MusicState::Match, 0)));
     r.tick(
@@ -1066,6 +1136,7 @@ fn streamed_music_suppresses_ambience_beds_and_procedural_score() {
     r.cue(Cue::MatchStarted {
         local_team: Some(TeamId(0)),
         retreat_ticks: 180,
+        map: None,
     });
     r.tick(
         &TickStats::default(),
