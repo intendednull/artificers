@@ -328,6 +328,8 @@ impl Lab {
 #[derive(Component)]
 enum Part {
     Sluice,
+    /// Practice, seen through the Lab's east doorway. The offset is in pixels of its picture.
+    Beyond(Vec2),
     Sky,
     Frame,
     Station(Vec<Handle<Image>>),
@@ -355,10 +357,10 @@ impl Plugin for LabPlugin {
             last_request: 0,
             practice: false,
             arrived: false,
-            frozen: false,
-            visible: false,
             through_door: false,
             door: Door::default(),
+            frozen: false,
+            visible: false,
             ui_only: cfg.lab_ui_only,
         })
         .add_systems(Startup, (decorate, presence::spawn))
@@ -397,7 +399,20 @@ fn decorate(
     mut images: ResMut<Assets<Image>>,
     mut lab: ResMut<Lab>,
 ) {
-    let mut scenery = Sprite::from_image(sluice::plate(&assets, &mut images));
+    let plate = sluice::plate(&assets, &mut images);
+    let (mid, size) = sluice::doorway();
+    for (i, (offset, alpha)) in sluice::BLEND.into_iter().enumerate() {
+        let mut view = Sprite::from_image(plate.clone());
+        view.custom_size = Some(size);
+        view.color = Color::WHITE.with_alpha(alpha);
+        commands.spawn((
+            view,
+            Transform::from_translation(mid.extend(-4.5 + i as f32 * 0.01)),
+            Visibility::Hidden,
+            Part::Beyond(offset),
+        ));
+    }
+    let mut scenery = Sprite::from_image(plate);
     scenery.custom_size = Some(Vec2::new(WIDTH, HEIGHT));
     commands.spawn((
         scenery,
@@ -484,10 +499,11 @@ fn present(
         }
     }
     for (part, mut visibility, mut sprite, mut tf) in &mut parts {
-        let show = if matches!(part, Part::Sluice) {
-            drawn
-        } else {
-            on
+        let show = match part {
+            Part::Sluice => drawn,
+            // Until the picture has loaded, the doorway shows the sky.
+            Part::Beyond(_) => on && images.contains(&sprite.image),
+            _ => on,
         };
         if !show {
             if *visibility != Visibility::Hidden {
@@ -525,8 +541,23 @@ fn present(
                         .round()
                         .clamp(-5., 5.)
                 });
-                if tf.translation.x != offset {
-                    tf.translation.x = offset;
+                // Clip what slides out past the walls. A phone has empty screen beside the Lab.
+                let left = (-offset).max(0.);
+                let rect = Rect::new(left, 0., left + WIDTH - offset.abs(), HEIGHT);
+                if sprite.rect != Some(rect) {
+                    sprite.rect = Some(rect);
+                    tf.translation.x = offset * 0.5;
+                }
+            }
+            Part::Beyond(offset) => {
+                let Some(image) = images.get(&sprite.image) else {
+                    continue;
+                };
+                let mut rect = sluice::beyond(lab.state.feet.map(|(x, _)| x), image.size_f32());
+                rect.min += *offset;
+                rect.max += *offset;
+                if sprite.rect != Some(rect) {
+                    sprite.rect = Some(rect);
                 }
             }
             Part::Frame | Part::Sluice => {}
@@ -584,6 +615,12 @@ fn present(
             _ => return,
         };
         lab.arrived = true;
+        if left {
+            // A shared room is asked for this spot too (`spawn_at`).
+            lab.state.feet = Some((INSIDE_DOOR.0.into(), INSIDE_DOOR.1.into()));
+            lab.through_door = true;
+            lab.door.shut();
+        }
         c.act(action);
     });
 }
@@ -614,12 +651,6 @@ mod tests {
                 let x = usize::from(x);
                 row[x - 16..=x + 16].fill(sim::MatId::AIR);
             }
-        }
-        if left {
-            // A shared room is asked for this spot too (`spawn_at`).
-            lab.state.feet = Some((INSIDE_DOOR.0.into(), INSIDE_DOOR.1.into()));
-            lab.through_door = true;
-            lab.door.shut();
         }
         let WorldSource::Sim { mut sim, .. } =
             sandbox(&data, &room, data.tables.default_spellbook.clone()).unwrap()
@@ -681,28 +712,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn floor_and_six_spawns_are_valid_in_a_shared_epoch() {
-        let data = GameData::load().unwrap();
-        let room = map(&data);
-        assert_eq!(room.meta.spawns.len(), 6);
-        assert!(room.validate(&data.tables).ok());
-        assert!(room.fits_open_session());
-        assert_eq!(
-            content::LevelData::from_blob(&room.to_blob().unwrap()).unwrap(),
-            room
-        );
-        for x in 0..art::W {
-            assert_eq!(room.cells[236 * art::W + x], data.mat("Bedrock"));
-        }
-        let source = sandbox(&data, &room, data.tables.default_spellbook.clone()).unwrap();
-        let actors = source.artificers();
-        assert!(!actors.iter().any(|w| w.seat.is_none()));
-        let me = actors.iter().find(|w| w.seat == Some(SeatId(0))).unwrap();
-        assert_eq!(nearest(me.pos.x, me.pos.y).unwrap().id, "simulator");
-        assert!(nearest(232, 160).is_none());
-    }
-}
     /// Out of Practice you stand inside the door you went in by, with room to walk off. A held
     /// Right only takes you back in after you let go of it.
     #[test]
@@ -753,3 +762,25 @@ mod tests {
         assert!(!Door::default().passes(None, true));
     }
 
+    #[test]
+    fn floor_and_six_spawns_are_valid_in_a_shared_epoch() {
+        let data = GameData::load().unwrap();
+        let room = map(&data);
+        assert_eq!(room.meta.spawns.len(), 6);
+        assert!(room.validate(&data.tables).ok());
+        assert!(room.fits_open_session());
+        assert_eq!(
+            content::LevelData::from_blob(&room.to_blob().unwrap()).unwrap(),
+            room
+        );
+        for x in 0..art::W {
+            assert_eq!(room.cells[236 * art::W + x], data.mat("Bedrock"));
+        }
+        let source = sandbox(&data, &room, data.tables.default_spellbook.clone()).unwrap();
+        let actors = source.artificers();
+        assert!(!actors.iter().any(|w| w.seat.is_none()));
+        let me = actors.iter().find(|w| w.seat == Some(SeatId(0))).unwrap();
+        assert_eq!(nearest(me.pos.x, me.pos.y).unwrap().id, "simulator");
+        assert!(nearest(232, 160).is_none());
+    }
+}
