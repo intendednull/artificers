@@ -38,16 +38,17 @@ builds are published.
 
 1. **Better bots** (`feat/bot-self-care`). In [League round 2](../playtests/league/README.md) the first to act won 89 of 90
    duels and one was a draw, and in 84 the loser never cast. The operator decided on 2026-12-22 that **the rules stay as they
-   are** and the bots should play better: today they walk into their own spills and don't dodge. This covers the league's
-   guided scripts and the built-in bots, with no sim change. `proto/first-cast` stays an unmerged experiment. League round 3
+   are** and the bots should play better. This covers the league's guided scripts and the built-in bots, with no sim change.
+   A first 90 lava-heavy duels say the scripts rarely hurt themselves: 3% of the losers' lost health came from their own
+   spells, and 61 of 88 losers fell before their first turn. The built-in bots are still being measured. `proto/first-cast` stays an unmerged experiment. League round 3
    follows with the better scripts.
-2. **Known issues** (`fix/known-issues-0363`): a message when a respawn pick is refused, the phone connection readout over
-   the Live Trial clock, and why electric clouds give their caster no warning.
+2. **v0.36.3**, in release checks: "Not safe there" beside a refused respawn pick, the phone connection readout moved clear
+   of the Live Trial clock, and no "may hit you" warning (the aim guide stays).
 3. **Lab door and hover gauge** (`fix/lab-door-and-hover-bar`), from feedback: a hover gauge above your own Artificer
    (#65030dcb), leaving Practice puts you by the door you came in through (#f3f2ed49), and the doorway shows the practice
    area behind it (#ec767e08).
-4. **A jump that always works** (`feat/jump`, planning), from feedback #33ef8500: a press on the ground jumps without fuel,
-   and a press in the air hovers. It changes the sim, so it ships as its own release after the bots.
+4. **A jump that always works** (`feat/jump`), from feedback #33ef8500: a press on the ground jumps without fuel,
+   and a press in the air or a held press hovers. It changes the sim, so it ships as its own release after the bots.
 
 **After that:** the gas shortcut on its own with full parity checks, and relay metrics after a privacy review.
 
@@ -439,6 +440,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **The `--live-pick` walk can fail by chance** (2026-12-22): the player's Ultimate may still be recharging, so they don't
+  knock themselves out within 30 s, or no free respawn spot is far enough away. Make its setup deterministic.
 - **No "may hit you" warning** (operator, 2026-12-22): "self damage is a core and funny part of this game". The mark and its
   label are gone from matches and the practice cavern. `Sim::guide_warnings` stays for the league tools only: guided
   scripts, `cast_census` and `guide_cost`. Do not add self-hit warnings for players.
