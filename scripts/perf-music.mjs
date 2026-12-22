@@ -183,8 +183,12 @@ async function start(p) {
 }
 
 async function leaveMatch(p) {
-  await p.hit('btn.hud.pause');
-  await p.hit('btn.pause.forfeit');
+  // The bot may have won already, and the results have no Pause.
+  const over = async () => (await p.ui('snapshot')).open_modals.includes('modal.post_match');
+  if (!await over()) try {
+    await p.hit('btn.hud.pause');
+    await p.hit('btn.pause.forfeit');
+  } catch (e) { if (!await over()) throw e; }
   await p.until(async () => {
     const s = await p.ui('snapshot');
     for (const id of ['btn.forfeit.confirm', 'btn.post.main_menu']) if (s.nodes[id]?.enabled && s.nodes[id].bounds) await p.hit(id);
@@ -286,10 +290,11 @@ async function memory(p) {
     await act(); await sleep(secs * 1000);
     watching = false; await watch;
     await p.send('HeapProfiler.collectGarbage'); await sleep(1000);
+    if (name === 'battle') seen.over = (await p.ui('snapshot')).open_modals.includes('modal.post_match');
     seen.settledPage = pageMemory(p.group); seen.settledMusic = await p.evaluate('__music.alive()');
     for (const k of ['page', 'music', 'cache', 'settledPage', 'settledMusic']) seen[k] = round(seen[k] / MIB);
     stages.push(seen);
-    console.log(`    ${name.padEnd(9)} page peak ${seen.page} MiB, settled ${seen.settledPage}; music peak ${seen.music}, settled ${seen.settledMusic}; ${seen.track}`);
+    console.log(`    ${name.padEnd(9)} page peak ${seen.page} MiB, settled ${seen.settledPage}; music peak ${seen.music}, settled ${seen.settledMusic}; ${seen.track}${seen.over ? ' (the bot won early)' : ''}`);
   };
   await stage('Lab', async () => {}, 8);
   await stage('lobby', () => lobby(p), 15);
