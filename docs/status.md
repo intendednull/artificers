@@ -9,29 +9,27 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**v0.35.0 (SIM 35, protocol 8) is live**, deployed and tagged at `943e7f62` on 2026-12-21. The last tide of a Live
-Trial stays lethal over the whole arena, so an idle room always ends. Each relay seat has its own allowance of input messages.
+**v0.36.0 (SIM 36, protocol 8) is live**, deployed and tagged at `0b6dae1c` on 2026-12-21.
 
-**Client update after v0.35.0 (same SIM and protocol).** The player's held controls refresh every 50 ms, so one lost
-message no longer stops a walk. The arena no longer goes black for a frame when the zoom changes. `--live-pick` checks
-every rendered frame. A two-browser Live Trial on the live site passed at `7cb66cae`: a dropped connection, a rejoin, six
-respawn picks, the same outcome and final state hash on both pages, and no console errors.
+- **Spells:** the five bugs from the [spell library QA pass](playtest/spell-library-qa.md), a 30 s minimum wait on lava,
+  a "may hit you" warning that follows payloads, On Impact payloads that carry into the player hit, Volcanoes that drop
+  to the ground, At Peak throws that open clear of the caster, and a new recipe for Caldera.
+- **Looks:** each Element reads as itself on every emitter. Each gas in a shared cell keeps its own look, so Slime,
+  Hex Ooze and Electricity no longer turn Acid green in smoke or steam.
+- **Final tide alert:** a page 12 or more ticks behind skipped it. It is now never skipped (`tick_callout`). The rendered
+  final tide walk found this.
+- **Walks:** the respawn walk clicks again after a refused pick, as a player would, and fails if a safe pick is ignored.
 
-**In progress, for the next release:**
+**In progress:**
 
-1. SIM 36, merged for release: the five bugs from the [spell library QA pass](playtest/spell-library-qa.md), a 30 s
-   minimum wait on lava spells, a "may hit you" warning that follows payloads, and a Live Trial summary that no longer
-   calls the rising lava self-damage. An On Impact payload carries on into the player its Ball hit, a Volcano released
-   in the air drops to the ground below, and a nearly level At Peak throw waits 8 ticks so it opens clear of its caster.
-   Caldera has a new recipe, and `starter_self_harm.rs` checks that no starter spell knocks out a caster who walks away.
-2. The looks fixes from the rendered spell library QA, merged for release: each Element reads as itself on every
-   emitter, and marks in a cloud are scattered and fade with it.
-3. Your own Artificer moves at once in live play: the client predicts its walk between confirmed ticks
-   (`feat/tick-stamped-inputs`). The lead approved this order on 2026-12-21. Tick-stamped inputs (PROTO 9) follow only
-   if the measured corrections call for them.
+1. **Instant Movement** (`feat/tick-stamped-inputs`), the next release. The player's own body is drawn at once, at most
+   6 px ahead of the room, and the aim guide starts from the full prediction. Hits do not change. In matches with bots at
+   a 100 ms round trip, no hit landed more than 8 px clear of the drawn body, against 30 of 201 without the limit.
+   Built and reviewed; full CI and the rendered walk remain.
+2. **Thickest gas shows strongest** (`fix/spell-looks`): where clouds pile up, Oil or Flux can hide a harmful gas.
+3. **League round 2** with the same ten entrants, now on guided scripts ([records](../playtests/league/README.md)).
 
-**After that:** league round 2 with the same ten entrants, now on guided scripts ([records](../playtests/league/README.md)).
-Then the gas shortcut on its own with full parity checks, and relay metrics after a privacy review.
+**After that:** the gas shortcut on its own with full parity checks, and relay metrics after a privacy review.
 
 **With the operator:** three Workshop design studies. The lead recommends the third, `design/workshop-look`.
 
