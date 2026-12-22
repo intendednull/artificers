@@ -45,8 +45,9 @@ not the project code license above.
 | :--- | :--- | ---: | ---: | :--- |
 | `crafting` | `web/music/MUS_02_Spellcraft_Workshop_Loop.opus` | 55.384625 | - | Original Artificers score |
 | `defeat` | `web/music/STG_05_Defeat_Hollow_Brass_Dusk-acb89752d0.opus` | 20 | - | Original Artificers score |
-| `exploration` | `web/music/b07__01_forgotten_aqueducts_exp_s701.m4a` | 124.2 | 701 | ACE-Music-V1-Flash |
-| `exploration` | `web/music/b09__01_mist_aqueducts_exp_2m_s901.m4a` | 124.96 | 901 | ACE-Music-V1-Flash |
+| `exploration` | `web/music/MUS_04_Sandbox_Practice_Zone_Loop-82927bef58.opus` | 166.956521 | - | Original Artificers score |
+| `exploration_reserve` | `web/music/b07__01_forgotten_aqueducts_exp_s701.m4a` | 124.2 | 701 | ACE-Music-V1-Flash |
+| `exploration_reserve` | `web/music/b09__01_mist_aqueducts_exp_2m_s901.m4a` | 124.96 | 901 | ACE-Music-V1-Flash |
 | `lobby` | `web/music/MUS_03_Match_Lobby_Tension_Loop-dc68b3922f.opus` | 160 | - | Original Artificers score |
 | `match` | `web/music/BAT_01_Whispering_Lake_Canopy_L1_Mellow-630dd2071d.opus` | 102.857146 | - | Original Artificers score |
 | `match` | `web/music/BAT_01_Whispering_Lake_Canopy_L2_Active_Add-4468f491b6.opus` | 102.857146 | - | Original Artificers score |

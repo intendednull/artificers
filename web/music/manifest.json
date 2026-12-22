@@ -167,6 +167,18 @@
     ],
     "exploration": [
       {
+        "clip_id": "MUS_04_Sandbox_Practice_Zone_Loop",
+        "label": "Sandbox Practice Zone",
+        "audio": "MUS_04_Sandbox_Practice_Zone_Loop-82927bef58.opus",
+        "source": "Original Artificers score",
+        "duration_s": 166.956521,
+        "lufs": -18.00,
+        "saved": true,
+        "loop": true
+      }
+    ],
+    "exploration_reserve": [
+      {
         "clip_id": "b09__01_mist_aqueducts_exp_2m_s901",
         "label": "B09-1 · Mist Over the Aqueducts — Exploration/Crafting (E Minor, 96 BPM)",
         "audio": "b09__01_mist_aqueducts_exp_2m_s901.m4a",

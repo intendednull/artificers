@@ -37,7 +37,7 @@ Most changes touch only two files, and you don't need to write code to add a son
 | `match` | In battle, on maps without their own music |
 | `exploration` | In Practice (Practice doesn't use battle music) |
 | `victory`, `defeat` | Once, on the results screen |
-| `match_reserve`, `sudden_death_reserve` | Never by themselves. Storage for tracks you want to keep or use on specific maps |
+| `match_reserve`, `sudden_death_reserve`, `exploration_reserve` | Never by themselves. Storage for tracks you want to keep or use on specific maps |
 
 Two optional fields work on any track: `"volume": 0.6` turns it down, and `"one_shot": true` plays it once.
 
@@ -239,7 +239,7 @@ If one layer of a track can't load, none of its layers play. Check the file name
 
 ## Tune the fades and muffling
 
-These are constants near the top of `crates/client/src/audio.js`. The layer and muffling settings apply to every layered track.
+These are constants near the top of `crates/client/src/audio.js`. The layer and muffling settings apply to every layered track. The Practice fades follow a smooth curve; the others are straight lines.
 
 | Constant | Now | What it does |
 | :--- | :--- | :--- |
@@ -247,6 +247,8 @@ These are constants near the top of `crates/client/src/audio.js`. The layer and 
 | `LAYER_INCREASE_S` | 1.5 | Seconds for a layer to fade in and the muffling to clear |
 | `LAYER_DECREASE_S` | 2.5 | Seconds for a layer to fade out and the muffling to return. In `exclusive` mode, layers fade out over `LAYER_INCREASE_S` instead, so the two mixes swap evenly |
 | `TRACK_CROSSFADE_S` | 1.2 | Seconds to crossfade from one song to another |
+| `PRACTICE_INCREASE_S` | 1.5 | Entering or leaving Practice: seconds for the new song to fade in |
+| `PRACTICE_DECREASE_S` | 4 | Entering or leaving Practice: seconds for the old song to fade out underneath |
 
 The rules for choosing an intensity are in `music_intensity` in `crates/client/src/ui_view/mod.rs`.
 

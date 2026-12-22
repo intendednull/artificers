@@ -2,7 +2,7 @@
 
 ## Original Artificers score
 
-An Artificers co-developer composed the seven original tracks below and authorized their use in the game and distribution with Artificers, including its public source repository. The ACE Music terms below apply only to the remaining `.m4a` tracks.
+An Artificers co-developer composed the original tracks below and authorized their use in the game and distribution with Artificers, including its public source repository. The ACE Music terms below apply only to the remaining `.m4a` tracks.
 
 ### Moonlit Tower — Artificer Lab
 
@@ -18,6 +18,11 @@ An Artificers co-developer composed the seven original tracks below and authoriz
 
 - **File:** `MUS_03_Match_Lobby_Tension_Loop-dc68b3922f.opus` (Ogg Opus, 48 kHz stereo, 144 kb/s VBR).
 - **Source:** `MUS_03_Match_Lobby_Tension_Loop.wav` (24-bit stereo). Encoded with libopus 1.5.2 and +3.263 dB static gain. Full loop: 7,680,000 stereo frames (160 s, -18 LUFS).
+
+### Sandbox Practice Zone — Practice
+
+- **File:** `MUS_04_Sandbox_Practice_Zone_Loop-82927bef58.opus` (Ogg Opus, 48 kHz stereo, 144 kb/s VBR).
+- **Source:** `MUS_04_Sandbox_Practice_Zone_Loop.wav` (24-bit stereo). Encoded with libopus and +3.8 dB static gain, no time edits. Full loop: 8,013,913 stereo frames (166.956521 s, -18 LUFS).
 
 ### Ancient Ruin Triumph — Victory
 
@@ -73,8 +78,8 @@ The game plays a track in a reserve slot only if `match_by_map` in the manifest 
 | `match_reserve` | `b12__04_clockwork_ravine_combat_150s_s1204` | 149.92 | -18.02 | 1204 | `false` |  |
 | `sudden_death_reserve` | `b05__03_magma_conduit_overload_2m_s503` | 119.64 | -18.02 | 503 | `true` |  |
 | `sudden_death_reserve` | `b08__04_shattered_leyline_sd_2m_s804` | 124.36 | -18.03 | 804 | `true` |  |
-| `exploration` | `b09__01_mist_aqueducts_exp_2m_s901` | 124.96 | -18.02 | 901 | `true` |  |
-| `exploration` | `b07__01_forgotten_aqueducts_exp_s701` | 124.20 | -18.02 | 701 | `false` |  |
+| `exploration_reserve` | `b09__01_mist_aqueducts_exp_2m_s901` | 124.96 | -18.02 | 901 | `true` |  |
+| `exploration_reserve` | `b07__01_forgotten_aqueducts_exp_s701` | 124.20 | -18.02 | 701 | `false` |  |
 
 ## Prompts
 
@@ -108,13 +113,13 @@ The game plays a track in a reserve slot only if `match_by_map` in the manifest 
 - **Duration:** 124.36 s · **Loudness:** -18.03 LUFS · **Seed:** 804 · **Saved:** `true`
 - **Prompt:** Urgent, sleek, playful competitive mysterious instrumental organic-techno video game sudden death music in F minor: ancient runic arena overloading at 128 BPM. Tight rhythmic staccato cello and agile pizzicato violin ostinatos interlocked with crisp glassy analog synth arpeggios, punchy modern 128 BPM electronic techno kick and intricate wood-rim and metallic percussion, surging deep analog bassline, exhilarating mysterious arcane tension without heavy metal guitars, complete song arc with a clean natural resolving outro, no vocals
 
-### `b09__01_mist_aqueducts_exp_2m_s901` (`exploration`)
+### `b09__01_mist_aqueducts_exp_2m_s901` (`exploration_reserve`)
 
 - **File:** `b09__01_mist_aqueducts_exp_2m_s901.m4a`
 - **Duration:** 124.96 s · **Loudness:** -18.02 LUFS · **Seed:** 901 · **Saved:** `true`
 - **Prompt:** Mysterious, atmospheric, subtly playful instrumental video game exploration and crafting music in E minor: twilight mist drifting over overgrown ancient stone aqueducts on a post-civilization planet. Intimate fingerpicked nylon acoustic guitar, breathy mysterious alto flute phrases, shimmering bowed vibraphone, warm upright bass, understated hypnotic 96 BPM organic electronic pulse with soft brushed percussion, cool enchanting minor-key intrigue, not cheerful or bright pop, complete song arc with a clean natural resolving outro, no vocals
 
-### `b07__01_forgotten_aqueducts_exp_s701` (`exploration`)
+### `b07__01_forgotten_aqueducts_exp_s701` (`exploration_reserve`)
 
 - **File:** `b07__01_forgotten_aqueducts_exp_s701.m4a`
 - **Duration:** 124.20 s · **Loudness:** -18.02 LUFS · **Seed:** 701 · **Saved:** `false`

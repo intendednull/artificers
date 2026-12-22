@@ -62,6 +62,12 @@ const LAYER_VOLUMES = {
   exclusive: { Calm: [1, 0, 0], Active: [0, 1, 0], Critical: [0, 0, 1] },
 };
 const TRACK_CROSSFADE_S = 1.2;
+// Practice has a longer crossfade: the new track increases quickly, and the old track decreases
+// slowly below it. TUNE(operator).
+const PRACTICE_INCREASE_S = 1.5;
+const PRACTICE_DECREASE_S = 4;
+// A track that a second change interrupts during its fade becomes silent in this time.
+const INTERRUPTED_FADE_S = 0.3;
 const LAYER_INCREASE_S = 1.5;
 const LAYER_DECREASE_S = 2.5;
 // All layers must start in the same render block, so schedule them a little ahead.
@@ -746,7 +752,7 @@ async function consumeBootMenuPreload(menuTrackPromise) {
     if (ctx && ctx.state === 'running' && (desiredSlot === 'menu' || desiredSlot === null)) {
       preloaded = null;
       if (desiredSlot === 'menu') {
-        startDeck('menu', pre.track, buffers, 0);
+        startDeck('menu', pre.track, buffers, false);
       } else {
         preloaded = { slot: 'menu', track: pre.track, buffers };
         dbg.preloadedSlot = 'menu';
@@ -892,13 +898,43 @@ function destroyDeck(deck) {
   }
 }
 
-function fadeOutActive(fadeSecs) {
-  if (!activeDeck) return;
-  // Guarantee at most 1 outgoing buffer during a fade.
-  if (outgoingDeck) {
-    destroyDeck(outgoingDeck);
-    outgoingDeck = null;
+// The two halves of a track change. A change to or from Practice is long and smooth.
+function crossfadeFor(oldSlot, newSlot) {
+  if (oldSlot !== newSlot && (oldSlot === 'exploration' || newSlot === 'exploration')) {
+    return { increaseS: PRACTICE_INCREASE_S, decreaseS: PRACTICE_DECREASE_S, smooth: true };
   }
+  return { increaseS: TRACK_CROSSFADE_S, decreaseS: TRACK_CROSSFADE_S, smooth: false };
+}
+
+function fadeGain(param, from, to, t, seconds, smooth) {
+  param.cancelScheduledValues(t);
+  if (smooth) {
+    // Half a cosine period: slow at each end, with no audible corner.
+    const curve = Float32Array.from({ length: 65 }, (_, i) =>
+      from + (to - from) * (1 - Math.cos(Math.PI * i / 64)) / 2);
+    param.setValueCurveAtTime(curve, t, seconds);
+  } else {
+    param.setValueAtTime(from, t);
+    param.linearRampToValueAtTime(to, t + seconds);
+  }
+}
+
+// Fades a deck to silence, then releases it.
+function retireDeck(deck, seconds, smooth) {
+  if (deck.cleanupTimer != null) clearTimeout(deck.cleanupTimer);
+  const t = ctx.currentTime;
+  if (deck.gain) fadeGain(deck.gain.gain, deck.gain.gain.value, 0, t, seconds, smooth);
+  for (const { source } of deck.layers) {
+    try { source.stop(t + seconds + 0.05); } catch (_) {}
+  }
+  deck.cleanupTimer = setTimeout(() => {
+    if (outgoingDeck === deck) outgoingDeck = null;
+    destroyDeck(deck);
+  }, Math.ceil((seconds + 0.12) * 1000));
+}
+
+function fadeOutActive(fadeSecs, smooth = false) {
+  if (!activeDeck) return;
   const out = activeDeck;
   activeDeck = null;
   dbg.musicLayers = null;
@@ -911,21 +947,10 @@ function fadeOutActive(fadeSecs) {
     destroyDeck(out);
     return;
   }
+  // Only one track has a long fade. An older one that is still audible ends quickly, not with a cut.
+  if (outgoingDeck) retireDeck(outgoingDeck, Math.min(INTERRUPTED_FADE_S, fadeSecs), false);
   outgoingDeck = out;
-  const t = ctx.currentTime;
-  const cur = out.gain ? out.gain.gain.value : 0;
-  if (out.gain) {
-    out.gain.gain.cancelScheduledValues(t);
-    out.gain.gain.setValueAtTime(cur, t);
-    out.gain.gain.linearRampToValueAtTime(0, t + fadeSecs);
-  }
-  for (const { source } of out.layers) {
-    try { source.stop(t + fadeSecs + 0.05); } catch (_) {}
-  }
-  out.cleanupTimer = setTimeout(() => {
-    if (outgoingDeck === out) outgoingDeck = null;
-    destroyDeck(out);
-  }, Math.ceil((fadeSecs + 0.12) * 1000));
+  retireDeck(out, fadeSecs, smooth);
 }
 
 function cancelPendingFetch() {
@@ -967,7 +992,7 @@ function syncMusic() {
     const ready = preloaded;
     preloaded = null;
     cancelPendingFetch();
-    startDeck(ready.slot, ready.track, ready.buffers, 0);
+    startDeck(ready.slot, ready.track, ready.buffers, false);
     return;
   }
   if (pendingAbort && pendingSlot === desiredSlot) {
@@ -979,7 +1004,7 @@ function syncMusic() {
 function activateDecodedTrack(slot, track, buffers, { isAdvance, preloadOnly }) {
   if (ctx && ctx.state === 'running' && desiredSlot === slot) {
     preloaded = null;
-    startDeck(slot, track, buffers, TRACK_CROSSFADE_S);
+    startDeck(slot, track, buffers, true);
   } else if (
     (preloadOnly || !ctx || ctx.state !== 'running') &&
     (desiredSlot === null || desiredSlot === slot) &&
@@ -1102,20 +1127,21 @@ function triggerStreamFallback(slot) {
   restoreProceduralBedsAndScore();
 }
 
-function startDeck(slot, track, buffers, fadeSecs) {
+function startDeck(slot, track, buffers, crossfade) {
   const oneShot = track.one_shot === true;
   const hadActive = !!activeDeck;
   // Clear the match music quickly without fading away the first hit of a stinger.
-  if (hadActive) fadeOutActive(oneShot ? 0.08 : fadeSecs);
+  const fade = crossfadeFor(activeDeck && activeDeck.slot, slot);
+  if (hadActive && oneShot) fadeOutActive(0.08);
+  else if (hadActive) fadeOutActive(crossfade ? fade.decreaseS : 0, crossfade && fade.smooth);
 
   const layered = Array.isArray(track.layers);
   const t = ctx.currentTime + (layered ? LAYER_START_DELAY_S : 0);
   // Optional linear track trim, independent of the player's Music and Master sliders.
   const volume = Number.isFinite(track.volume) ? Math.max(0, Math.min(1, track.volume)) : 1;
   const gain = ctx.createGain();
-  if (!oneShot && hadActive && fadeSecs > 0) {
-    gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(volume, t + fadeSecs);
+  if (!oneShot && hadActive && crossfade) {
+    fadeGain(gain.gain, 0, volume, t, fade.increaseS, fade.smooth);
   } else {
     // Boot, first gesture unlock, or the attack of a one-shot.
     gain.gain.setValueAtTime(volume, t);

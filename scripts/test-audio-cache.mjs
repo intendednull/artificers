@@ -47,11 +47,15 @@ function makeFakeAudioEnv({ initialBootPreload = false, sessionStorage = makeSto
   let context;
 
   class FakeAudioParam {
-    constructor(v = 1) { this.value = v; this.ramps = []; }
+    constructor(v = 1) { this.value = v; this.ramps = []; this.curves = []; }
     setValueAtTime(v) { this.value = v; }
     setTargetAtTime(v) { this.value = v; }
     linearRampToValueAtTime(v, t) { this.value = v; this.ramps.push({ v, t }); }
     exponentialRampToValueAtTime(v, t) { this.value = v; this.ramps.push({ v, t }); }
+    setValueCurveAtTime(values, t, seconds) {
+      this.value = values.at(-1);
+      this.curves.push({ values: [...values], t, seconds });
+    }
     cancelScheduledValues() {}
   }
 
@@ -447,6 +451,62 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
   console.log('pass Practice uses exploration and restores the Lab loop, including after a result');
 }
 
+// The Practice crossfade: the new track increases quickly, and the old track decreases slowly.
+{
+  const env = makeFakeAudioEnv({ initialBootPreload: true });
+  const mod = await import(`${audioJsUrl}?test=practice-crossfade`);
+  mod.audio_init('[]', '[]');
+  const cue = async (state) => {
+    mod.audio_apply(JSON.stringify([{ Music: { state, transpose: 0 } }]));
+    await flush();
+  };
+  const practice = async (active) => { mod.audio_practice(active); await flush(); };
+  const level = (source) => source.output.gain;
+  const checkCrossfade = (oldSource, newSource, label) => {
+    const down = level(oldSource).curves.at(-1);
+    const up = level(newSource).curves.at(-1);
+    assert.ok(down && up, `${label}: smooth curves`);
+    assert.equal(down.t, up.t, `${label}: both fades start together`);
+    assert.equal(up.seconds, 1.5, `${label}: new track`);
+    assert.equal(down.seconds, 4, `${label}: old track`);
+    assert.deepEqual([up.values[0], up.values.at(-1)], [0, 1]);
+    assert.deepEqual([down.values[0], down.values.at(-1)], [1, 0]);
+    for (const { values } of [down, up]) {
+      const steps = values.slice(1).map((v, i) => Math.abs(v - values[i]));
+      const middle = steps[Math.floor(steps.length / 2)];
+      assert.ok(steps[0] < middle / 4 && steps.at(-1) < middle / 4, `${label}: smooth at each end`);
+      const rising = values.at(-1) > values[0];
+      assert.ok(values.every((v, i) => i === 0 || (rising ? v >= values[i - 1] : v <= values[i - 1])));
+    }
+  };
+  await cue('Menu');
+  const lab = env.createdSources.at(-1);
+  await practice(true);
+  const zone = env.createdSources.at(-1);
+  assert.equal(JSON.parse(window.__artificers_audio.snapshot()).musicTrack, 'MUS_04_Sandbox_Practice_Zone_Loop');
+  assert.equal(zone.loop, true);
+  assert.equal(Math.round(zone.loopEnd * 48000), 8013913, 'loop at the full bounce length');
+  checkCrossfade(lab, zone, 'Lab to Practice');
+
+  // A quick exit must not cut a track that is still audible.
+  lab.stopped = false;
+  await practice(false);
+  const labAgain = env.createdSources.at(-1);
+  checkCrossfade(zone, labAgain, 'Practice to Lab');
+  assert.equal(level(lab).ramps.at(-1).v, 0, 'the first track fades out');
+  assert.ok(level(lab).ramps.at(-1).t > 0);
+
+  // Other changes keep the standard crossfade.
+  await cue('Crafting');
+  const workshop = env.createdSources.at(-1);
+  assert.equal(level(workshop).curves.length, 0);
+  assert.deepEqual(level(workshop).ramps, [{ v: 1, t: 1.2 }]);
+  assert.deepEqual(level(labAgain).ramps.at(-1), { v: 0, t: 1.2 });
+  assert.equal(JSON.parse(window.__artificers_audio.snapshot()).errors, 0);
+  await cue('Silent');
+  console.log('pass Practice crossfade: fast increase, slow decrease, smooth, both directions');
+}
+
 // --- Test 2: LRU cap eviction + natural track completion rotation.
 {
   const env = makeFakeAudioEnv({ initialBootPreload: false });
@@ -471,7 +531,9 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
   assert.equal(env.createdSources.at(-1), menu, 'repeated menu cues must not restart the loop');
   assert.equal(snap.musicDecoded, 1);
 
-  // Practice has the only playlist with more than one track.
+  // Use the reserve tracks as a playlist, because each shipped slot has one track.
+  const shippedExploration = manifestData.slots.exploration;
+  manifestData.slots.exploration = manifestData.slots.exploration_reserve;
   mod.audio_practice(true);
   await flush();
   assert.equal(menu.stopped, true, 'slot change must schedule a stop for the loop');
@@ -489,6 +551,7 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
     assert.ok(snap.musicCacheSize <= snap.musicCacheMax, `cacheSize exceeded cap ${snap.musicCacheMax}: ${snap.musicCacheSize}`);
   }
   assert.equal(seenTracks.size, trackCount, 'natural advance should rotate through the playlist');
+  manifestData.slots.exploration = shippedExploration;
   mod.audio_practice(false);
   await flush();
 
