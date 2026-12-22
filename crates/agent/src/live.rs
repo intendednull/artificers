@@ -92,7 +92,7 @@ impl LiveBot {
         };
         if tick < self.next {
             return TickInput {
-                buttons: self.lift.press(me, self.held),
+                buttons: self.lift.press(me, self.held | brake(me)),
                 aim: self.aim,
                 act: None,
             };
@@ -112,7 +112,7 @@ impl LiveBot {
         }
         self.held = movement(sim, me, foe, self.stalled);
         TickInput {
-            buttons: self.lift.press(me, self.held),
+            buttons: self.lift.press(me, self.held | brake(me)),
             aim: self.aim,
             act: cast.map(|(slot, _, power)| Act::Cast { slot, power }),
         }
@@ -255,6 +255,18 @@ impl LiveBot {
             BotKind::Tactical => best.or(near),
         }
         .map(|(_, s, a, p)| (s, a, p))
+    }
+}
+
+/// Fall speed, Fx/tick, after about 50 px. A touch of hover from there on lands unhurt.
+const BRAKE_SPEED: i32 = 1_100;
+
+/// A tap of hover in a fall that is about to hurt, as a player would give it.
+fn brake(me: &ArtificerView) -> u8 {
+    if !me.grounded && me.hover > 0 && me.vy >= BRAKE_SPEED {
+        buttons::HOVER
+    } else {
+        0
     }
 }
 
