@@ -10033,7 +10033,7 @@ pub(crate) mod tests {
     const VIEWS: [(&str, i32); 5] = [
         ("as built", predict::LEAD_PX),
         ("whole lead", i32::MAX),
-        ("lead up to 4 px", 4),
+        ("6 px, no soft start", predict::LEAD_PX),
         ("off", 0),
         ("whole lead, Balls ahead too", i32::MAX),
     ];
@@ -10288,9 +10288,14 @@ pub(crate) mod tests {
             }
             // What the screen showed of this tick when Balls were drawn there too.
             let then = poses.front().filter(|p| p.0 <= now).map_or(shown, |p| p.1);
+            let on_screen = peers[1].own_walk().map_or(w.pos, |(_, w)| w.pos);
             let views = std::array::from_fn::<_, { VIEWS.len() }, _>(|i| {
                 if i == AHEAD {
                     return then;
+                }
+                // The start of a jump is softer than the limit alone.
+                if i == 0 {
+                    return on_screen;
                 }
                 let most = VIEWS[i].1;
                 sim::Px {
@@ -10298,8 +10303,8 @@ pub(crate) mod tests {
                     y: w.pos.y + off.1.clamp(-most, most),
                 }
             });
-            let on_screen = peers[1].own_walk().map_or(w.pos, |(_, w)| w.pos);
-            assert_eq!(views[0], on_screen, "the first view is the picture");
+            let near = |a: i32, b: i32| (a - b).abs() <= predict::LEAD_PX;
+            assert!(near(on_screen.x, w.pos.x) && near(on_screen.y, w.pos.y));
             for (v, body) in r.views.iter_mut().zip(views) {
                 let shift = |p: sim::Px| sim::Px {
                     x: p.x + body.x - w.pos.x,
@@ -11029,7 +11034,14 @@ pub(crate) mod tests {
     /// Six short jumps from rest over an emulated link: what the picture shows in each 17 ms
     /// frame from the press on, how far the body has risen in it, as (drawn, without the 6 px
     /// limit, in the room), and how often the room saw the body leave the ground.
-    fn jump_frames(rtt_ms: u64, loss_ppm: u64, seed: u64) -> (Vec<Vec<[i32; 3]>>, u32) {
+    /// `uneven`: frames of 17 to 100 ms.
+    fn jump_frames(
+        rtt_ms: u64,
+        jitter_ms: u64,
+        loss_ppm: u64,
+        uneven: bool,
+        seed: u64,
+    ) -> (Vec<Vec<[i32; 3]>>, u32) {
         let NetemRoom {
             link,
             mut room,
@@ -11041,7 +11053,7 @@ pub(crate) mod tests {
             2,
             rtt_ms,
             loss_ppm,
-            5,
+            jitter_ms,
             Recovery::Tcp,
             None,
             seed,
@@ -11049,21 +11061,30 @@ pub(crate) mod tests {
         );
         let seat = peers[1].local_human_seat().unwrap();
         let mut humans = [HumanFrame::default(), HumanFrame::default()];
+        let mut frame_ms = [17, 17, 50, 17, 33, 17, 17, 100, 17, 25].iter().cycle();
+        let (mut last_frame, mut next_frame) = (t, t + 17);
         let (from, mut jumps, mut left, mut grounded) = (t + 2_000, Vec::new(), 0, true);
         while t + 1 < from + 6 * 1_500 {
             t += 1;
             link.clock.set(t);
             room.pump(base + t);
-            if !t.is_multiple_of(17) {
+            if t < next_frame {
                 continue;
             }
+            let dt = (t - last_frame) as u32; // at most 100
+            last_frame = t;
+            next_frame = t + if uneven {
+                *frame_ms.next().unwrap()
+            } else {
+                17
+            };
             // Pressed for 100 ms, once every 1.5 s.
             let at = t.checked_sub(from).map(|ms| ms % 1_500);
             let down = at.is_some_and(|ms| ms < 100);
             let was = humans[1].buttons != 0;
             humans[1].buttons = if down { sim::buttons::HOVER } else { 0 };
             for (peer, human) in peers.iter_mut().zip(&mut humans) {
-                peer.step(17, human);
+                peer.step(dt, human);
                 peer.records.clear();
             }
             let me = peers[1].sim().unwrap().artificers();
@@ -11086,24 +11107,48 @@ pub(crate) mod tests {
     /// played twice.
     #[test]
     fn live_trial_a_jump_starts_at_once_and_lands_once() {
-        for (rtt_ms, loss) in [(0, 0), (40, 0), (100, 0), (100, 20_000)] {
-            let (jumps, left) = jump_frames(rtt_ms, loss, 5);
+        for (rtt_ms, jitter, loss, uneven) in [
+            (0, 5, 0, false),
+            (40, 5, 0, false),
+            (100, 5, 0, false),
+            (0, 5, 0, true),
+            (40, 5, 0, true),
+            (100, 5, 0, true),
+            (100, 60, 0, false),
+            (100, 5, 20_000, false),
+        ] {
+            let what =
+                format!("{rtt_ms} ms, jitter {jitter}, loss {loss} ppm, uneven frames {uneven}");
+            let (jumps, left) = jump_frames(rtt_ms, jitter, loss, uneven, 5);
+            println!("JUMP {what}");
             for (name, i) in [("drawn", 0), ("no limit", 1), ("room", 2)] {
-                let rise: Vec<_> = jumps[1].iter().take(32).map(|f| f[i]).collect();
-                println!("JUMP {rtt_ms} ms, loss {loss}: {name:8} {rise:?}");
+                let rise: Vec<_> = jumps[1].iter().take(26).map(|f| f[i]).collect();
+                println!("JUMP   {name:8} {rise:?}");
             }
-            assert_eq!((jumps.len(), left), (6, 6), "{rtt_ms} ms, loss {loss}");
+            assert_eq!((jumps.len(), left), (6, 6), "{what}");
+            let mut hangs = Vec::new();
             for (n, frames) in jumps.iter().enumerate() {
                 let first = frames.iter().position(|f| f[0] > 0).unwrap();
-                assert!(
-                    first <= 2,
-                    "{rtt_ms} ms, jump {n}: first moved in frame {first}"
-                );
+                assert!(first <= 1, "{what}, jump {n}: first moved in frame {first}");
                 let top = frames.iter().map(|f| f[0]).max().unwrap();
+                assert!((30..=37).contains(&top), "{what}, jump {n}: rose {top} px");
+                let (mut run, mut most) = (0, 0);
+                let up = frames.iter().take_while(|f| f[0] < 30).map(|f| f[0]);
+                for (a, b) in up.clone().zip(up.skip(1)) {
+                    assert!(b >= a, "{what}, jump {n}: a step back from {a} to {b} px");
+                    run = if a == b { run + 1 } else { 0 };
+                    most = most.max(run);
+                }
                 assert!(
-                    (33..=37).contains(&top),
-                    "{rtt_ms} ms, jump {n}: rose {top} px"
+                    frames
+                        .iter()
+                        .all(|f| (f[0] - f[2]).abs() <= predict::LEAD_PX)
                 );
+                hangs.push(most);
+            }
+            println!("JUMP   frames without a move on the way up, per jump: {hangs:?}");
+            if jitter + loss < 10 && !uneven {
+                assert!(hangs.iter().all(|&n| n <= 3), "{what}: hangs {hangs:?}");
             }
         }
     }

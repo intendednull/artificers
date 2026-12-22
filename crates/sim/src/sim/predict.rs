@@ -19,6 +19,8 @@ pub struct PredictedWalk {
     pub facing: Facing,
     pub grounded: bool,
     pub hovering: bool,
+    /// In the air from a jump, before any thrust.
+    pub jumping: bool,
     /// Hover gauge, `0..=100`.
     pub hover: u8,
 }
@@ -53,6 +55,7 @@ impl Sim {
             },
             grounded: w.grounded,
             hovering: w.hovering,
+            jumping: w.jump.airborne,
             hover: u8::try_from(w.hover / 100).unwrap_or(100),
         })
     }

@@ -325,6 +325,22 @@ const JUMP_PX: f32 = 64.0;
 /// (`docs/handoff/tick-stamped-inputs.md` §2).
 pub(super) const LEAD_PX: i32 = 6;
 
+/// A jump whose room is further behind than this many ticks starts softly. Nearer than that the
+/// body only waits a frame or two at the limit.
+const CRISP_TICKS: u32 = 5;
+
+/// A jump on screen that the room has not played yet. At its own speed the drawn body would use
+/// up the whole lead in two frames and then hang until the room's body followed: about 100 ms at
+/// a 100 ms round trip. Its lead grows over the wait instead, still within [`LEAD_PX`].
+#[derive(Clone, Copy, Debug)]
+struct Rising {
+    /// The tick the jump was planned for.
+    from: u32,
+    /// The lead so far. It never shrinks, so a wrong guess of the wait is a short hang and never
+    /// a step back.
+    lead: i32,
+}
+
 /// Where the local player's Artificer is drawn: the predicted walk, with every correction
 /// spread over about 100 ms. The sim never sees it.
 #[derive(Clone, Debug, Default)]
@@ -337,6 +353,7 @@ pub(super) struct OwnBody {
     shown: Option<Px>,
     /// Still to slide, pixels: the drawn position minus the true one, before the limit.
     slide: (f32, f32),
+    rising: Option<Rising>,
     /// Lives left when it was last drawn: another number is another life.
     lives: Option<u8>,
     /// Where the body would be drawn without the limit, for the near-miss matrix.
@@ -432,9 +449,10 @@ impl OwnBody {
         {
             self.whole = Some(pos);
         }
+        let up = self.jump_lead(sim, id, walked);
         let pos = Px {
             x: real.x + (pos.x - real.x).clamp(-LEAD_PX, LEAD_PX),
-            y: real.y + (pos.y - real.y).clamp(-LEAD_PX, LEAD_PX),
+            y: real.y + (pos.y - real.y).clamp(-up, LEAD_PX),
         };
         self.last = walked.map(|(plan, w)| (plan.end(), w.pos));
         self.shown = Some(pos);
@@ -449,6 +467,39 @@ impl OwnBody {
                 .map(|w| (id, PredictedWalk { pos, ..w })),
             None => None,
         };
+    }
+
+    /// How far above the room's body this frame may draw it: [`LEAD_PX`], or less at the start of
+    /// a jump the room is some way from playing.
+    fn jump_lead(
+        &mut self,
+        sim: &Sim,
+        id: ArtificerId,
+        walked: Option<(&Plan, PredictedWalk)>,
+    ) -> i32 {
+        let jump = walked.filter(|(_, w)| w.jumping).filter(|_| {
+            // The room's own body is not in that jump yet.
+            sim.predict_walk(id, &[]).is_some_and(|w| !w.jumping)
+        });
+        let Some((plan, _)) = jump else {
+            self.rising = None;
+            return LEAD_PX;
+        };
+        let end = plan.end();
+        let was = self.rising.unwrap_or(Rising {
+            from: end.saturating_sub(1),
+            lead: 0,
+        });
+        let wait = (end - plan.start).max(1);
+        let flown = end.saturating_sub(was.from).clamp(1, wait);
+        let lead = if wait <= CRISP_TICKS {
+            LEAD_PX
+        } else {
+            (LEAD_PX as u32 * flown).div_ceil(wait) as i32 // at most LEAD_PX
+        };
+        let lead = lead.max(was.lead);
+        self.rising = Some(Rising { lead, ..was });
+        lead
     }
 
     /// Where the prediction itself is, without the slide or the limit.
