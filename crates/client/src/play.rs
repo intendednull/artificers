@@ -10363,9 +10363,37 @@ mod tests {
             let (start, mut next_frame) = (t, t);
             let (mut lead, mut slid, mut dots) = (Vec::new(), Vec::new(), 0u32);
             let (mut same, mut step, mut old_step) = (0u32, 0, 0);
-            // The guide's landing with and without the pose, waiting for the real one.
-            let mut waiting: Option<(Option<sim::Px>, Option<sim::Px>, Option<sim::BodyId>)> = None;
-            let (mut on, mut off) = (Vec::new(), Vec::new());
+            // Guides from the pose, from one at most 6 and 4 px from the room's body and from that
+            // body (0). The truth is the guide from where the room has the body on the tick the
+            // cast starts: real casts land where that one says.
+            const LEADS: [i32; 4] = [i32::MAX, 6, 4, 0];
+            struct Probe {
+                tick: u32,
+                slot: u8,
+                aim: u16,
+                guided: [Option<sim::Px>; LEADS.len()],
+            }
+            let mut probes: std::collections::VecDeque<Probe> = Default::default();
+            let mut missed: [Vec<u64>; LEADS.len()] = Default::default();
+            let far = |a: sim::Px, b: sim::Px| (a.x - b.x).abs().max((a.y - b.y).abs()) as u64;
+            // A shot that comes back at its walking caster lands wherever they are by then, which
+            // no guide knows.
+            let wall = |shot: Option<sim::ShotPreview>| {
+                let i = shot?.impact?;
+                matches!(i.hit, sim::PreviewHit::Terrain(_)).then_some(i.at)
+            };
+            #[derive(Default)]
+            struct Flight {
+                guided: Option<sim::Px>,
+                /// The guide from where the shot really started, on the frame it did.
+                exact: Option<sim::Px>,
+                shots: Vec<sim::BodyId>,
+                landed: Vec<sim::Px>,
+                pose: sim::Px,
+                began: Option<sim::Px>,
+            }
+            let mut flight: Option<Flight> = None;
+            let (mut casts, mut started): (Vec<u64>, Vec<u64>) = Default::default();
             for frame in 0u32..7_200 {
                 while t < next_frame {
                     t += 1;
@@ -10402,14 +10430,57 @@ mod tests {
                     }
                     // The slide may still be hiding a correction.
                     slid.push(body_gap(drawn.pos, pose, pose));
+                    let tick = peers[1].sim().unwrap().tick_count();
+                    while probes.front().is_some_and(|p| p.tick <= tick) {
+                        let p = probes.pop_front().unwrap();
+                        let truth = wall(guide(&peers[1], p.slot, p.aim, Some(w.pos)));
+                        if let (Some(at), true) = (truth, p.guided.iter().all(Option::is_some)) {
+                            for (all, g) in missed.iter_mut().zip(p.guided.into_iter().flatten()) {
+                                all.push(far(g, at));
+                            }
+                        }
+                    }
+                    if frame % 6 == 0 {
+                        // Every spell in turn, all the way round.
+                        let n = frame / 6;
+                        let slot = slots[n as usize % slots.len()];
+                        let aim = (n * 2_521 % 65_536) as u16;
+                        let guided = LEADS.map(|most| {
+                            let at = sim::Px {
+                                x: w.pos.x + (pose.x - w.pos.x).clamp(-most, most),
+                                y: w.pos.y + (pose.y - w.pos.y).clamp(-most, most),
+                            };
+                            guide(&peers[1], slot, aim, Some(at)).and_then(|s| Some(s.impact?.at))
+                        });
+                        // The room moves the body once more before it casts.
+                        let tick = tick + peers[1].own_body.tally.ahead + 1;
+                        probes.push_back(Probe {
+                            tick,
+                            slot,
+                            aim,
+                            guided,
+                        });
+                    }
                     if frame % 240 == 45 || frame % 240 == 200 {
                         slot = slots[tries % slots.len()];
                         tries += 1;
-                        let land = |from| {
-                            let shot = guide(&peers[1], slot, humans[1].aim, from)?;
-                            Some(shot.impact?.at)
-                        };
-                        waiting = Some((land(Some(pose)), land(None), None));
+                        // The last one has landed: a spell that splits as it bounces lands more
+                        // than once, and the guide draws one of its branches.
+                        if let Some(f) = flight.take()
+                            && let (Some(exact), Some(began)) = (f.exact, f.began)
+                        {
+                            let at = f.landed.into_iter().min_by_key(|&at| far(at, exact));
+                            if let (Some(at), Some(guided)) = (at, f.guided) {
+                                started.push(far(f.pose, began));
+                                casts.push(far(guided, at));
+                            }
+                        }
+                        flight = Some(Flight {
+                            guided: guide(&peers[1], slot, humans[1].aim, Some(pose))
+                                .and_then(|s| Some(s.impact?.at)),
+                            pose,
+                            ..Flight::default()
+                        });
                         peers[1].m.as_mut().unwrap().pending = Some(Act::Cast { slot, power: 100 });
                     }
                 }
@@ -10418,37 +10489,49 @@ mod tests {
                 }
                 peers[0].records.clear();
                 let records = std::mem::take(&mut peers[1].records);
+                // Nobody else casts in this match.
                 for e in records.iter().flat_map(|(_, events)| events) {
-                    let Some((with, without, body)) = waiting.as_mut() else {
+                    let Some(f) = flight.as_mut() else {
                         break;
                     };
                     match *e {
-                        SimEvent::BodySpawned { body: b, .. } if body.is_none() => *body = Some(b),
-                        SimEvent::Impact { body: b, at, .. } if *body == Some(b) => {
-                            if let (Some(a), Some(b)) = (*with, *without) {
-                                let far = |p: sim::Px| {
-                                    (p.x - at.x).unsigned_abs().max((p.y - at.y).unsigned_abs())
-                                };
-                                on.push(far(a).into());
-                                off.push(far(b).into());
+                        SimEvent::BodySpawned { body, at } => {
+                            f.shots.push(body);
+                            if f.began.is_none() {
+                                f.began = Some(at);
+                                f.exact = wall(guide(&peers[1], slot, humans[1].aim, Some(at)));
                             }
-                            waiting = None;
+                        }
+                        SimEvent::Impact { body, at, .. } if f.shots.contains(&body) => {
+                            f.landed.push(at);
                         }
                         _ => {}
                     }
                 }
             }
+            let mean = |v: &[u64]| v.iter().sum::<u64>() as f64 / v.len() as f64;
             eprintln!(
-                "GUIDE RTT {rtt_ms} ms, slots {slots:?}: body ahead p50 {} p95 {} px; {} casts, guide's \
-                 landing off by p50 {} p95 {} px with prediction, p50 {} p95 {} px without",
+                "GUIDE RTT {rtt_ms} ms, slots {slots:?}: body ahead p50 {} p95 {} px; {} casts",
                 pct(&lead, 0.5),
                 pct(&lead, 0.95),
-                on.len(),
-                pct(&on, 0.5),
-                pct(&on, 0.95),
-                pct(&off, 0.5),
-                pct(&off, 0.95),
+                casts.len(),
             );
+            eprintln!(
+                "  casts started p50 {} p95 {} px from the pose; each guide's miss {casts:?}",
+                pct(&started, 0.5),
+                pct(&started, 0.95),
+            );
+            for (most, off) in LEADS.iter().zip(&missed) {
+                eprintln!(
+                    "  lead up to {most} px: {} guides off by {:.1} px on average, {:.0} % by over 8, \
+                     p50 {} p95 {}",
+                    off.len(),
+                    mean(off),
+                    100.0 * off.iter().filter(|&&d| d > 8).count() as f64 / off.len() as f64,
+                    pct(off, 0.5),
+                    pct(off, 0.95)
+                );
+            }
             eprintln!(
                 "  first dot at most {step} px from the predicted body, {old_step} px without the \
                  pose; the same offset as today's in {same} of {dots} frames"
@@ -10458,16 +10541,12 @@ mod tests {
             assert!(step <= 10 && old_step > step, "{step} {old_step}");
             // A knockback slides the body for a moment; the guide does not wait for it.
             assert_eq!(pct(&slid, 0.95), 0, "the pose is inside the body on screen");
-            assert!(on.len() >= 8, "casts that landed: {}", on.len());
-            assert!(pct(&on, 0.5) <= 2, "{on:?}");
-            // Half the shots meet the same wall either way, so compare means, not medians.
-            let mean = |v: &[u64]| v.iter().sum::<u64>() as f64 / v.len() as f64;
-            eprintln!(
-                "  landing off by {:.1} px on average with prediction, {:.1} px without",
-                mean(&on),
-                mean(&off)
-            );
-            assert!(2.0 * mean(&on) < mean(&off), "{on:?} {off:?}");
+            let [on, .., off] = &missed;
+            assert!(casts.len() >= 8, "casts that landed: {}", casts.len());
+            assert!(pct(&casts, 0.5) <= 1, "{casts:?}");
+            assert!(on.len() > 200, "guides compared: {}", on.len());
+            // Many shots meet the same wall either way, so compare means, not medians.
+            assert!(2.0 * mean(on) < mean(off), "{} {}", mean(on), mean(off));
         }
     }
 
