@@ -83,7 +83,7 @@ async function serve(dist) {
   await new Promise(done => server.listen(0, '127.0.0.1', done));
   cleanups.push(() => server.close());
   // Lighting is fixed: the game turns it off by itself on slow loads.
-  return `http://127.0.0.1:${server.address().port}/index.html?light=1${phone ? '&layout=compact_touch' : ''}`;
+  return `http://127.0.0.1:${server.address().port}/index.html?bot_books=fixed&light=1${phone ? '&layout=compact_touch' : ''}`;
 }
 
 async function display() {

@@ -215,7 +215,8 @@ process.on('exit', stopRelay);
 const delay = ownBody
   ? await (await import('./delay-proxy.mjs')).startDelayProxy({port: Number(new URL(RELAY).port || 80), ms: 50}) : null;
 const baseUrl = relay ? `${delay ? `http://127.0.0.1:${delay.port}` : RELAY}/index.html` : `http://127.0.0.1:${port}/index.html`;
-const query = [mobile && 'layout=compact_touch', opt.query].filter(Boolean).join('&');
+// Bots bring a random starter book to a match; a walk meets the same rival every time.
+const query = [mobile && 'layout=compact_touch', !opt.query?.includes('bot_books=') && 'bot_books=fixed', opt.query].filter(Boolean).join('&');
 const pageUrl = query ? `${baseUrl}?${query}` : baseUrl;
 const hub = opt.hub ? await import('./hub-e2e.mjs') : null;
 const hubNetwork = hub?.monitorHubNetwork(pageUrl);
