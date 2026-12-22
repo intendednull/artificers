@@ -1,5 +1,6 @@
 // Run with scripts/ui-walk.mjs --shared-lab [--long] [--shots DIR].
 // Add --mobile --size 800x360 --safe-area 0,44,16,44 to invite a touch guest.
+// SHARED_LAB_IDLE_MS=90000 leaves the watching friend idle, to see the idle rule end their visit.
 // Three isolated guest profiles and a local relay. The bridges only report
 // state. CDP dispatches the same pointer and keyboard events as a player.
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -19,6 +20,37 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 class WalkFailure extends Error {}
 function requireState(ok, why) {
   if (!ok) throw new WalkFailure(why);
+}
+
+// Records why a page left its party or shared room: which side closed a socket and with what code,
+// a hidden or idle tab, and long freezes. Paths only, never a query, code or message.
+function recordConnections() {
+  const seen = window.__connections = [];
+  const note = (what) => { seen.push([Math.round(performance.now()), what]); if (seen.length > 200) seen.shift(); };
+  window.WebSocket = new Proxy(window.WebSocket, {
+    construct(target, args) {
+      const ws = Reflect.construct(target, args);
+      const kind = new URL(args[0], location.href).pathname.includes('part') ? 'party' : 'room';
+      let last = performance.now(), ours = false;
+      const close = ws.close.bind(ws);
+      ws.close = (...a) => { if (!ours) note(kind + ' socket closed by the page'); ours = true; return close(...a); };
+      ws.addEventListener('open', () => note(kind + ' socket open'));
+      ws.addEventListener('message', () => { last = performance.now(); });
+      ws.addEventListener('close', e => note(`${kind} socket ended, code ${e.code}, ${ours ? 'by the page' : 'by the other side'}, ${Math.round(performance.now() - last)} ms after its last message`));
+      return ws;
+    },
+  });
+  document.addEventListener('visibilitychange', () => note('tab ' + document.visibilityState));
+  let before = '', tick = performance.now();
+  setInterval(() => {
+    const now = performance.now();
+    if (now - tick > 1500) note(`froze for ${Math.round(now - tick)} ms`);
+    tick = now;
+    const p = window.__artificers_party ?? {}, room = window.__artificers_ui?.view()?.hub?.shared;
+    const state = `party ${p.state}, idle ${!!p.afk}, idle disconnects ${p.idle_disconnects ?? 0}, room ${room ? `${room.kind} ${room.status}` : 'none'}`;
+    if (state !== before) note(state);
+    before = state;
+  }, 200);
 }
 
 export async function runSharedLab({
@@ -51,6 +83,9 @@ export async function runSharedLab({
     while (Date.now() < limit) {
       const result = await check();
       if (result) return result;
+      // The game drops a party member after five minutes without input. A friend who only
+      // watches still moves the mouse now and then.
+      for (const p of pages) if (!p.touch && !p.idle && Date.now() - p.lastInput > 45000) await mouse(p, 'mouseMoved', 4, p.height / 2);
       await wait(75);
     }
     throw new WalkFailure('Timed out waiting for ' + why);
@@ -96,16 +131,19 @@ export async function runSharedLab({
     }
   }
 
-  async function open(name, invite, { temporary = false, touch = false } = {}) {
+  async function open(name, invite, { temporary = false, touch = false, idleMs = 0 } = {}) {
     const { browserContextId } = await send('Target.createBrowserContext', {}, '');
     contexts.push(browserContextId);
     const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId }, '');
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true }, '');
     const p = {
-      name, touch, sid: sessionId, nextFinger: 2,
+      name, touch, sid: sessionId, nextFinger: 2, lastInput: Date.now(), idle: idleMs > 0,
       width: mobile && !touch ? 1280 : W,
       height: mobile && !touch ? 720 : H,
-      send: (method, args = {}) => send(method, args, sessionId),
+      send: (method, args = {}) => {
+        if (method.startsWith('Input.')) p.lastInput = Date.now();
+        return send(method, args, sessionId);
+      },
       eval: source => evaluate(source, sessionId),
       snap: () => p.eval('window.__artificers_ui.snapshot()'),
       frame: () => p.eval('window.__artificers_ui.view().frame'),
@@ -123,8 +161,9 @@ export async function runSharedLab({
       await p.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
       await p.send('Emulation.setSafeAreaInsetsOverride', { insets: safeArea });
     }
+    if (idleMs) url.searchParams.set('party_visible_idle_ms', idleMs);
     if (invite) url.hash = 'p=' + invite;
-    await p.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${countWelcomeContacts})()` });
+    await p.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${countWelcomeContacts})();(${recordConnections})()` });
     await p.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${installAudit})()` });
     if (temporary) {
       // Trigger the guest profile's Session only badge, while leaving the
@@ -514,7 +553,7 @@ export async function runSharedLab({
     await hit(host, 'btn.party.close');
 
     phase('join with a temporary profile');
-    const first = await open('first', invite, { temporary: true });
+    const first = await open('first', invite, { temporary: true, idleMs: Number(process.env.SHARED_LAB_IDLE_MS ?? 0) });
     const duo = [host, first];
     const pair = await agree(duo, 'lab');
     requireState((await first.snap()).nodes['badge.title.profile_preview']?.label === 'Session only',
@@ -665,6 +704,7 @@ export async function runSharedLab({
     for (const p of pages) {
       const info = await diagnostics(p).catch(() => ({ unavailable: true }));
       log(p.name + ' ' + JSON.stringify(info));
+      for (const [ms, what] of (await p.eval('window.__connections').catch(() => [])).slice(-14)) log(`  ${p.name} at ${(ms / 1000).toFixed(1)}s: ${what}`);
       await shot(p, 'failure').catch(() => {});
     }
     return 1;
