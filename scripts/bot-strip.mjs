@@ -11,9 +11,10 @@ const TICKS = 12; // between pictures
 
 export async function filmBot({turns, ui, send, evaluate, runStep, synced, W, H, shotDir, log}) {
   const game = () => evaluate('window.__artificers_game.state()');
+  // The bot, on its own turn: what the game observes is told from the side of whoever is playing.
   const rival = async () => {
     const o = await evaluate(`window.__artificers_game.observe('standard')`);
-    return (o?.artificers ?? o?.wizards)?.find((w) => !w.you);
+    return (o?.artificers ?? o?.wizards)?.find((w) => w.you);
   };
   const advance = async (ticks) => { await ui('cmd', {advance: Math.round(ticks * 1000 / 60)}); };
   for (const step of [
