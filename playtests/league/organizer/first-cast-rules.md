@@ -114,6 +114,11 @@ about 3.5°, the Tactical bot has none, and we don't know which is closest to re
   rise here under either rule.
 - Scripts don't dodge, and aim error is simulated.
 
-## Still running
+## Later checks
 
-The rest of the 8° duels, books of plain spells, and perfect aim. They'll be added here in one line each unless they change something.
+None of these changes the recommendation. Figures run today / A2 / E.
+
+- **8° aim, all 20 books, 1,140 duels:** the loser never cast in 265 / 29 / 5 duels, and first acts wins 55 / 51 / 52%. The round 1 books play almost the same under all three, with a median of 8 turns.
+- **Plain spells, 90 duels for each of six books:** neither rule changes the median length by more than one turn. Under every rule, all 90 duels with plain Ball and all 90 with plain Line last until the tide.
+- **Perfect aim, round 2 books, 270 duels:** the loser never cast in 249 / 48 / 3 duels, and first acts wins 97 / 76 / 60%. A2 still helps a lot, but it is weaker against perfect aim than at 3°, and E is stronger there.
+- **200 health in Live Trials, compared with today's 120:** knockouts are slower. The median four-player match takes 57 s instead of 46 s, and 73 of 270 reach the tide instead of 51.
