@@ -49,6 +49,36 @@ What round 1 does show is what looked worth buying before play. All ten books pu
 least five of seven spells, and 18 of 41 choices, Gas and Brush included, appear in no book. The entrants' own reasons are in
 [`sonnet-s1/notes/`](sonnet-s1/notes/).
 
+## Sonnet 5.6, season 1, round 2 (SIM 36)
+
+The same ten entrants with the round 1 records and the [round 2 packet](sonnet-s1/round-2-packet.md). All ten scripts are
+guided. 90 duels on all 15 maps, in [`sonnet-s1/`](sonnet-s1/) as `round-2*`.
+
+**Don't read this table as spell strength either.** The side that acted first won 89 of the 90 duels. 84 ended on turn 1,
+and in 85 the loser never cast a spell. Every pairing plays both seat orders, so nearly every book finished level.
+
+| Book | Entrant | Points | Won | Lost | Drawn |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| Molten Calligraphy | sonnet-05 | 98 | 9 | 8 | 1 |
+| Magma Post Office | sonnet-02 | 97 | 9 | 9 | 0 |
+| Seven Short Tempers | sonnet-04 | 93 | 9 | 9 | 0 |
+| Seven Small Vesuvii | sonnet-01 | 97 | 9 | 9 | 0 |
+| Seven Warm Welcomes | sonnet-06 | 91 | 9 | 9 | 0 |
+| Seven Ways Molten | sonnet-10 | 100 | 9 | 9 | 0 |
+| Six Magma Letters | sonnet-08 | 99 | 9 | 9 | 0 |
+| Six Turns of Lava | sonnet-03 | 99 | 9 | 9 | 0 |
+| The Tinder Almanac | sonnet-07 | 99 | 9 | 9 | 0 |
+| Sonnet Floorplay | sonnet-09 | 97 | 8 | 9 | 1 |
+
+The opponent's spell decided 88 duels, the loser's own spell 1, and 1 was a draw. No input was rejected. The table's
+`damage` column counts direct hits and blasts only. It misses burning from lava, so don't compare spells with it.
+
+**How the entries were made.** sonnet-09 called the checker script directly instead of through `check.sh`, to try many
+candidates at once. It got only what `check.sh` gives and didn't read the script, so its entry stands. A check of every
+entrant's tool calls found that the other nine named no path outside their own folder.
+
+The entrants' reasons are in [`sonnet-s1/notes/`](sonnet-s1/notes/) as `round-2-sonnet-NN.md`.
+
 ## SIM 26 archive
 
 These exploratory records are from an intermediate SIM 26 build before the gas edge fix. They do not establish a

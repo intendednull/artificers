@@ -1,0 +1,542 @@
+[
+  {
+    "name": "Molten Calligraphy",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-05",
+    "points": 98,
+    "wins": 9,
+    "losses": 8,
+    "draws": 1,
+    "spells": [
+      {
+        "recipe": "brush:Lava range_up range_up range_up range_up range_up range_up range_up size_up size_up",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "brush:Lava range_up range_up range_up range_up range_up range_up split split size_up",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "gas element:Fire",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball volcano duration_up size_up",
+        "casts": 9,
+        "damage": 126,
+        "winningCasts": 9
+      },
+      {
+        "recipe": "ball straight volcano duration_up",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball transmute:Gunpowder on_impact ball explosive power_up",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball straight transmute:Gunpowder on_impact ball explosive split_ring split_ring",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      }
+    ]
+  },
+  {
+    "name": "Magma Post Office",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-02",
+    "points": 97,
+    "wins": 9,
+    "losses": 9,
+    "draws": 0,
+    "spells": [
+      {
+        "recipe": "ball straight dig volcano duration_up",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball volcano homing_drift split split",
+        "casts": 8,
+        "damage": 126,
+        "winningCasts": 8
+      },
+      {
+        "recipe": "ball straight dig on_impact liquid:Lava",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball on_impact liquid:Lava",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball lob bounce bounce on_impact line volcano",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball homing_drift on_impact brush:Lava",
+        "casts": 1,
+        "damage": 14,
+        "winningCasts": 1
+      },
+      {
+        "recipe": "brush:Lava range_up range_up range_up",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      }
+    ]
+  },
+  {
+    "name": "Seven Short Tempers",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-04",
+    "points": 93,
+    "wins": 9,
+    "losses": 9,
+    "draws": 0,
+    "spells": [
+      {
+        "recipe": "ball homing_drift element:Gunpowder on_impact ball explosive",
+        "casts": 4,
+        "damage": 495,
+        "winningCasts": 3
+      },
+      {
+        "recipe": "ball element:Gunpowder on_impact ball explosive",
+        "casts": 1,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball straight dig element:Gunpowder on_impact ball straight explosive",
+        "casts": 6,
+        "damage": 959,
+        "winningCasts": 6
+      },
+      {
+        "recipe": "ball volcano",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball on_impact liquid:Lava",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "brush:Lava",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball straight dig volcano",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      }
+    ]
+  },
+  {
+    "name": "Seven Small Vesuvii",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-01",
+    "points": 97,
+    "wins": 9,
+    "losses": 9,
+    "draws": 0,
+    "spells": [
+      {
+        "recipe": "ball straight split split split split volcano",
+        "casts": 1,
+        "damage": 20,
+        "winningCasts": 1
+      },
+      {
+        "recipe": "ball straight homing_drift volcano",
+        "casts": 4,
+        "damage": 56,
+        "winningCasts": 4
+      },
+      {
+        "recipe": "ball straight dig split split split split volcano",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball lob range_up range_up range_up homing_drift volcano duration_up",
+        "casts": 4,
+        "damage": 56,
+        "winningCasts": 4
+      },
+      {
+        "recipe": "ball range_up range_up airburst ball lob volcano split split split split",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "brush:Lava range_up range_up range_up",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "liquid:Lava range_up range_up range_up range_up range_up",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      }
+    ]
+  },
+  {
+    "name": "Seven Warm Welcomes",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-06",
+    "points": 91,
+    "wins": 9,
+    "losses": 9,
+    "draws": 0,
+    "spells": [
+      {
+        "recipe": "ball straight create_terrain:Lava split split",
+        "casts": 8,
+        "damage": 112,
+        "winningCasts": 7
+      },
+      {
+        "recipe": "ball straight dig create_terrain:Lava size_up",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball create_terrain:Lava size_up size_up",
+        "casts": 2,
+        "damage": 28,
+        "winningCasts": 2
+      },
+      {
+        "recipe": "ball lob create_terrain:Lava size_up size_up",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball straight phase_step create_terrain:Lava size_up size_up",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "gas element:Fire range_up range_up range_up range_up range_up range_up",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "line explosive power_up power_up power_up",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      }
+    ]
+  },
+  {
+    "name": "Seven Ways Molten",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-10",
+    "points": 100,
+    "wins": 9,
+    "losses": 9,
+    "draws": 0,
+    "spells": [
+      {
+        "recipe": "ball on_impact liquid:Lava size_up",
+        "casts": 3,
+        "damage": 52,
+        "winningCasts": 3
+      },
+      {
+        "recipe": "ball straight on_impact liquid:Lava split_ring split_ring",
+        "casts": 6,
+        "damage": 99,
+        "winningCasts": 6
+      },
+      {
+        "recipe": "ball lob volcano duration_up size_up",
+        "casts": 1,
+        "damage": 14,
+        "winningCasts": 1
+      },
+      {
+        "recipe": "ball straight dig on_impact liquid:Lava",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball split split split split on_impact liquid:Lava",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "liquid:Lava range_up range_up range_up range_up range_up",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball straight create_terrain:Lava size_up",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      }
+    ]
+  },
+  {
+    "name": "Six Magma Letters",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-08",
+    "points": 99,
+    "wins": 9,
+    "losses": 9,
+    "draws": 0,
+    "spells": [
+      {
+        "recipe": "ball on_impact liquid:Lava split split size_up",
+        "casts": 10,
+        "damage": 205,
+        "winningCasts": 9
+      },
+      {
+        "recipe": "ball straight on_impact liquid:Lava split split size_up",
+        "casts": 1,
+        "damage": 0,
+        "winningCasts": 1
+      },
+      {
+        "recipe": "ball dig on_impact liquid:Lava size_up",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball straight create_terrain:Lava size_up size_up",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "brush:Lava range_up range_up range_up range_up",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball straight volcano duration_up",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball straight explosive split split split split power_up power_up",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      }
+    ]
+  },
+  {
+    "name": "Six Turns of Lava",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-03",
+    "points": 99,
+    "wins": 9,
+    "losses": 9,
+    "draws": 0,
+    "spells": [
+      {
+        "recipe": "ball straight dig volcano",
+        "casts": 7,
+        "damage": 98,
+        "winningCasts": 7
+      },
+      {
+        "recipe": "ball volcano duration_up",
+        "casts": 1,
+        "damage": 14,
+        "winningCasts": 1
+      },
+      {
+        "recipe": "line element:Lava range_up range_up range_up range_up range_up",
+        "casts": 1,
+        "damage": 0,
+        "winningCasts": 1
+      },
+      {
+        "recipe": "ball straight dig on_impact liquid:Lava",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball airburst ball explosive split split split split",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball straight explosive split split power_up power_up power_up",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball straight dig explosive split split power_up power_up",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      }
+    ]
+  },
+  {
+    "name": "The Tinder Almanac",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-07",
+    "points": 99,
+    "wins": 9,
+    "losses": 9,
+    "draws": 0,
+    "spells": [
+      {
+        "recipe": "ball straight transmute:Gunpowder on_impact ball explosive split_ring split_ring",
+        "casts": 8,
+        "damage": 893,
+        "winningCasts": 8
+      },
+      {
+        "recipe": "ball transmute:Gunpowder on_impact ball explosive split_ring",
+        "casts": 2,
+        "damage": 96,
+        "winningCasts": 2
+      },
+      {
+        "recipe": "ball airburst ball explosive split split split split power_up",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball volcano",
+        "casts": 1,
+        "damage": 14,
+        "winningCasts": 1
+      },
+      {
+        "recipe": "ball on_impact liquid:Lava",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball lob volcano",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball straight explosive split split",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      }
+    ]
+  },
+  {
+    "name": "Sonnet Floorplay",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-09",
+    "points": 97,
+    "wins": 8,
+    "losses": 9,
+    "draws": 1,
+    "spells": [
+      {
+        "recipe": "ball split split on_impact brush:Lava",
+        "casts": 10,
+        "damage": 126,
+        "winningCasts": 8
+      },
+      {
+        "recipe": "ball homing_drift volcano",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball straight on_impact brush:Lava",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball lob on_impact brush:Lava",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "brush:Lava range_up range_up range_up phase_step phase_step",
+        "casts": 1,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball transmute:Gunpowder explosive cooldown_up cooldown_up",
+        "casts": 1,
+        "damage": 166,
+        "winningCasts": 1
+      },
+      {
+        "recipe": "ball straight transmute:Gunpowder explosive split split cooldown_up",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      }
+    ]
+  }
+]
