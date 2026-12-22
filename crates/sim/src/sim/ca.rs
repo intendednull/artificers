@@ -1176,6 +1176,11 @@ impl Sim {
         }
         if let Some(class) = rule.sfx {
             self.stats.record(class, x);
+            // The stand-in material: a burning wood cell reports `Fire`.
+            let ma = av.map_or(a.mat, |(m, _)| m);
+            let mb = bv.map_or(b.mat, |(m, _)| m);
+            self.stats
+                .record_contact(class, rule.verbs, (ma, mb), (x, y));
         }
         if na.mat != a.mat {
             2

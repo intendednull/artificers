@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::tables::ReactionVerbs;
 use crate::{Angle, ArtificerId, BodyId, MatId, Px, SeatId, TeamId};
 
 /// What the sim needs before the next [`crate::Sim::tick`] (tech §2.3, §4.2).
@@ -229,6 +230,21 @@ pub struct SfxStat {
     pub x_sum: u64,
 }
 
+/// The contacts of one ordered pair of materials in one tick (`TickStats::contacts`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContactStat {
+    /// The audio class of the reaction rule.
+    pub class: SfxClass,
+    pub verbs: ReactionVerbs,
+    /// The material that the rule matched. A burning or charged cell reports its stand-in.
+    pub a: MatId,
+    pub b: MatId,
+    /// Contacts in this tick. `x_sum / count` and `y_sum / count` give the mean position.
+    pub count: u32,
+    pub x_sum: u64,
+    pub y_sum: u64,
+}
+
 /// Per-tick counters by audio class (tech §2.6). Reset at the start of every tick.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TickStats {
@@ -237,11 +253,61 @@ pub struct TickStats {
     pub awake_chunks: u16,
     /// Artificers applying hover thrust this tick (`count`) and their x sum (hover hiss).
     pub hover: SfxStat,
+    /// Contacts by pair of materials, in the order of their first contact.
+    /// Only the first `contact_len` entries are valid. See [`TickStats::contacts`].
+    contacts: [ContactStat; TickStats::CONTACTS],
+    contact_len: u8,
+    /// Contacts that had no free entry in this tick.
+    pub contacts_dropped: u32,
 }
 
 impl TickStats {
     /// Maximum number of audio classes.
     pub const CLASSES: usize = 16;
+    /// Maximum number of contact entries in one tick.
+    pub const CONTACTS: usize = 24;
+
+    /// The contact entries of this tick, in the order of their first contact.
+    pub fn contacts(&self) -> &[ContactStat] {
+        &self.contacts[..usize::from(self.contact_len).min(TickStats::CONTACTS)]
+    }
+
+    /// Records one contact of `a` with `b` at `(x, y)`. If the list is full, counts the contact
+    /// in `contacts_dropped`.
+    pub fn record_contact(
+        &mut self,
+        class: SfxClass,
+        verbs: ReactionVerbs,
+        (a, b): (MatId, MatId),
+        (x, y): (u16, u16),
+    ) {
+        let len = usize::from(self.contact_len).min(TickStats::CONTACTS);
+        let found = self.contacts[..len]
+            .iter()
+            .position(|c| c.a == a && c.b == b && c.class == class && c.verbs == verbs);
+        let i = match found {
+            Some(i) => i,
+            None if len < TickStats::CONTACTS => {
+                self.contacts[len] = ContactStat {
+                    class,
+                    verbs,
+                    a,
+                    b,
+                    ..ContactStat::default()
+                };
+                self.contact_len += 1;
+                len
+            }
+            None => {
+                self.contacts_dropped = self.contacts_dropped.saturating_add(1);
+                return;
+            }
+        };
+        let c = &mut self.contacts[i];
+        c.count = c.count.saturating_add(1);
+        c.x_sum = c.x_sum.saturating_add(u64::from(x));
+        c.y_sum = c.y_sum.saturating_add(u64::from(y));
+    }
 
     /// Records one unit of activity of `class` at column `x`. Out-of-range classes are ignored.
     pub fn record(&mut self, class: SfxClass, x: u16) {
