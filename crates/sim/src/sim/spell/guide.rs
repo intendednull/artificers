@@ -12,6 +12,15 @@ use super::*;
 const GUIDE_STEPS: usize = 2_400;
 /// More markers than this only clutter the caster.
 const GUIDE_MARKS: usize = 12;
+/// Vents of later stages whose fall is drawn.
+const GUIDE_FALLS: usize = MAX_COPIES as usize;
+/// How far a Volcano's lava runs over level ground within eight seconds, and
+/// how far its droplets reach somebody standing above the vent. Measured with
+/// the `cast_census` example.
+const VENT_FLOW: i32 = 100;
+const VENT_SPLASH: i32 = 27;
+/// Height of the highest droplets over the vent.
+const VENT_PLUME: i32 = 47;
 
 /// What a traced copy tells the guide besides its path.
 #[derive(Default)]
@@ -21,6 +30,19 @@ pub(super) struct Follow {
     pub releases: Vec<((i32, i32), (i32, i32))>,
     /// Where a flight ended by itself, at its peak or on its fuse.
     pub burst: Option<Px>,
+    /// Where the ray ended for any reason inside the arena. Empty while a
+    /// short preview leaves the shot in flight.
+    pub end: Option<Px>,
+}
+
+impl Follow {
+    pub(super) fn settle(&mut self, instant: bool, impact: Option<PreviewImpact>, path: &[Px]) {
+        self.end = match impact {
+            Some(hit) => (hit.hit != PreviewHit::OutOfBounds).then_some(hit.at),
+            None if instant => path.last().copied(),
+            None => self.burst,
+        };
+    }
 }
 
 /// One release still to follow.
@@ -40,6 +62,7 @@ impl Sim {
         shots: &[(Node, i32)],
         dir: (i32, i32),
         power: u8,
+        falls: &mut Vec<Vec<Px>>,
     ) -> Vec<Px> {
         let c = w.centre();
         let mut warnings = Vec::new();
@@ -49,12 +72,13 @@ impl Sim {
             dir,
             power,
         };
-        self.follow_launches(w, slot, Some(shots), vec![first], &mut warnings);
+        self.follow_launches(w, slot, Some(shots), vec![first], &mut warnings, falls);
         warnings
     }
 
     /// Breadth first, so a budget spent on deep chains never hides a
-    /// warning about the opening rays.
+    /// warning about the opening rays. `falls` receives the drop of each
+    /// later Volcano, from the end of its ray to the ground.
     fn follow_launches(
         &self,
         w: &Artificer,
@@ -62,7 +86,9 @@ impl Sim {
         opening: Option<&[(Node, i32)]>,
         mut queue: Vec<Launch>,
         warnings: &mut Vec<Px>,
+        falls: &mut Vec<Vec<Px>>,
     ) {
+        let mut drawn = 0;
         let mut steps = GUIDE_STEPS;
         let mut path = Vec::new();
         let mut compiled: Option<(u8, Vec<(Node, i32)>)> = None;
@@ -123,7 +149,19 @@ impl Sim {
                         &mut path,
                         Some(&mut follow),
                     );
-                    let cost = if instant { path.len() / 8 } else { path.len() };
+                    let mut cost = if instant { path.len() / 8 } else { path.len() };
+                    follow.settle(instant, impact, &path);
+                    if node.volcano
+                        && let Some(end) = follow.end
+                        && let floor = self.vent_floor(end).y
+                        && floor > end.y
+                    {
+                        cost += (floor - end.y) as usize / 8;
+                        if stage > 0 && drawn < GUIDE_FALLS {
+                            drawn += 1;
+                            falls.push((end.y..=floor).map(|y| Px { x: end.x, y }).collect());
+                        }
+                    }
                     steps = steps.saturating_sub(cost.max(1));
                     let risk = self
                         .guide_warning(w, node, stage, &o, impact, &path)
@@ -262,8 +300,20 @@ impl Sim {
         let dy = at.y - at.y.clamp(y, y + i32::from(ARTIFICER_H) - 1);
         let touches = |r: u16| dx * dx + dy * dy <= i32::from(r).pow(2);
         let hot = |m| self.hot(m);
-        if n.volcano && dx.abs() <= 2 && (0..=17).contains(&dy) {
-            return true;
+        if n.volcano {
+            // The cone stands on the ground below. Its lava runs along level
+            // ground and downhill, but only droplets climb to a ledge.
+            let vent = self.vent_floor(at);
+            let feet = y + i32::from(ARTIFICER_H) - 1;
+            let reach = if feet + 2 < vent.y {
+                VENT_SPLASH
+            } else {
+                VENT_FLOW
+            };
+            if (vent.x - c.x).abs() < reach && (y - VENT_FLOW..=feet + VENT_PLUME).contains(&vent.y)
+            {
+                return true;
+            }
         }
         if n.ball && hot(n.element) {
             // Splash grows in rings, then spills into adjacent open cells.
@@ -343,7 +393,7 @@ impl Sim {
             }
         }
         if !releases.is_empty() {
-            self.follow_launches(w, slot, None, releases, &mut warnings);
+            self.follow_launches(w, slot, None, releases, &mut warnings, &mut Vec::new());
         }
         warnings
     }

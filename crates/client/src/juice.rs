@@ -3899,8 +3899,8 @@ enum AimMark {
 }
 
 /// Plot the opening volley in cell coordinates. The larger lead dots remain
-/// legible even in a five-way scatter. No markers are placed for a trigger's
-/// later payload or on a normal end of the short prediction window.
+/// legible even in a five-way scatter. A trigger's later payload is not drawn,
+/// except the fall of a Volcano. The short prediction window ends unmarked.
 fn aim_marks(preview: &ShotPreview, size: (u16, u16), every: u8, marks: &mut Vec<(Vec2, AimMark)>) {
     let every = usize::from(every.max(1));
     let mut path = |points: &[Px], mark: AimMark, stride: usize, limit: usize| {

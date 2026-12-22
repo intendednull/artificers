@@ -27,6 +27,8 @@ const RECIPES: &[&str] = &[
     "ball bounce bounce on_bounce ball explosive",
     "line short_fuse ball explosive",
     "gas on_impact ball explosive",
+    "ball lob on_impact line volcano duration_up",
+    "ball split split split split on_impact ball split split split split on_impact line volcano",
     "ball split split split split on_impact ball split split split split on_impact ball explosive",
 ];
 

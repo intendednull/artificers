@@ -394,3 +394,94 @@ fn a_line_with_only_trail_lays_fire() {
     assert_eq!(trail, cast(&row, "line element:Fire"));
     assert_ne!(trail, cast(&row, "line"));
 }
+
+/// Health the target lost.
+fn hurt(w: &World) -> u16 {
+    200 - w.actors[1].2
+}
+
+/// The payload used to leave straight up and miss whoever the Ball had hit.
+#[test]
+fn a_payload_released_on_a_player_carries_on_into_them() {
+    // A flat throw that meets the target at 68.
+    let row = open(4, 100, 68);
+    let bare = hurt(&cast(&row, "ball"));
+    assert!(bare > 0, "the Ball itself must hit");
+    for recipe in [
+        "ball on_impact line element:Electricity",
+        "ball on_impact line",
+        "ball on_impact gas element:Fire",
+        "ball on_impact liquid:Lava",
+        "ball on_impact ball",
+    ] {
+        let dealt = hurt(&cast(&row, recipe));
+        assert!(dealt > bare, "{recipe}: {dealt}, Ball alone {bare}");
+    }
+    // The ink lands beyond the target instead of in a column above it.
+    let w = cast(&row, "ball on_impact line create_terrain:Ice");
+    assert!(w.within("Ice", 72..W) > 0, "beyond the target");
+    assert_eq!(w.within("Ice", 0..72), 0, "above or before the target");
+}
+
+/// Terrain hits still release away from the surface.
+#[test]
+fn a_payload_released_on_terrain_still_leaves_the_surface() {
+    let w = cast(
+        &wall(20, 100, 150),
+        "ball on_impact line create_terrain:Ice",
+    );
+    let ahead = w.within("Ice", 44..W);
+    let back = w.within("Ice", 0..44);
+    assert!(
+        back > 0 && ahead == 0,
+        "{back} before the slab, {ahead} beyond"
+    );
+}
+
+/// Columns of new Stone and the lowest gap under them.
+fn cone(row: &Row, recipe: &str) -> (usize, usize) {
+    let (w, idle) = (cast(row, recipe), idle(row));
+    let stone = mat("Stone");
+    let new = |x: usize, y: usize| w.cells[y * W + x] == stone && idle.cells[y * W + x] != stone;
+    let mut hanging = 0;
+    let mut columns = 0;
+    for x in 3..W - 3 {
+        if let Some(low) = (3..H - 3).rev().find(|&y| new(x, y)) {
+            columns += 1;
+            let below = w.cells[(low + 1) * W + x];
+            hanging += usize::from(below == MatId::AIR || below == mat("Lava"));
+        }
+    }
+    (columns, hanging)
+}
+
+/// A vent opened in the air used to hang there and drip lava.
+#[test]
+fn a_volcano_stands_on_the_ground_below_it() {
+    for recipe in [
+        "gas volcano",
+        "ball airburst line volcano",
+        "ball lob on_impact line volcano duration_up",
+        "ball straight short_fuse gas volcano",
+    ] {
+        for degrees in [0, 25] {
+            let (columns, hanging) = cone(&open(degrees, 80, 150), recipe);
+            assert!(columns >= 20, "{recipe} at {degrees}: {columns} columns");
+            assert_eq!(hanging, 0, "{recipe} at {degrees}: floating stone");
+        }
+    }
+}
+
+/// A slightly raised throw peaks at once. It used to open on the caster.
+#[test]
+fn an_almost_level_airburst_opens_clear_of_the_caster() {
+    for degrees in [2, 5, 8] {
+        let w = cast(&open(degrees, 92, 150), "ball airburst brush:Ice");
+        assert!(w.within("Ice", 70..W) > 40, "{degrees}: too little laid");
+        assert_eq!(w.within("Ice", 0..70), 0, "{degrees}: beside the caster");
+        for power in [55, 100] {
+            let w = cast(&open(degrees, power, 150), "ball airburst ball explosive");
+            assert_eq!((w.blasts, w.actors[0].2), (1, 200), "{degrees} at {power}");
+        }
+    }
+}
