@@ -60,6 +60,8 @@ continue to fall, the sum of `x` and the sum of `y`.
 
 - A cell in free fall is in the second count for each tick. It is in the first count one time, when the cells below
   it stop.
+- If a column drains into a pool, only its lowest cell lands in each tick. The other cells continue to fall. Thus each
+  cell lands approximately one time.
 - The surface must fall for 3 ticks or more. Thus a pool that sinks because acid removes its floor adds only a
   small count.
 - The report uses every second column and multiplies the count by 2. This decreases the time of the scan.
@@ -113,8 +115,8 @@ If a contact has more than one verb, the first match in this list selects the ge
   profile. In stage 1, this gesture applies only to contacts of the sound class `fire`. Contacts of the class
   `gas_flash` keep their patch until stage 2.
 
-- **`Pour`:** a liquid lands. Only the cells that landed select this gesture. It has its own size range: 40 cells is
-  size 0, and 20,000 cells is size 1000.
+- **`Pour`:** a liquid lands. Only the cells that landed select this gesture. It has its own size range: 20 cells is
+  size 0, and 6,500 cells is size 1000. The liquid that falls has a different range, `falling`.
 
 ### 5.1 Start values
 

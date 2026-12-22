@@ -165,6 +165,8 @@ pub(super) struct LiquidFall {
     /// The ticks when the surface started to fall, and when it fell last.
     start: u32,
     surface: u32,
+    /// The tick when the last run landed.
+    landed: u32,
 }
 
 /// Ticks without a movement that end the fall of a surface. A cell that moves can rest for a tick.
@@ -1322,21 +1324,40 @@ impl Sim {
     /// run landed if it cannot continue to fall.
     #[inline(never)]
     fn record_surface(&mut self, m: &[MatInfo; 256], x: u16, y: u16, bottom: u16) {
-        let tick = self.state.tick;
-        let fall = &mut self.liquid_falls[usize::from(x)];
-        if tick.wrapping_sub(fall.surface) > FALL_PAUSE {
-            fall.start = tick;
-        }
-        fall.surface = tick;
-        if tick.wrapping_sub(fall.start) < MIN_FALL || bottom + 1 >= self.state.h {
+        if bottom + 1 >= self.state.h {
             return;
         }
         let i = self.idx(x, bottom);
         let density = m[usize::from(self.state.cells[i].mat.0)].density;
         let landed = !self.displaces_at(m, density, i + usize::from(self.state.w));
         let mat = self.state.cells[self.idx(x, y)].mat;
-        let count = (u32::from(bottom - y) + 1) * u32::from(LANDING_COLUMNS);
-        self.stats.record_liquid(mat, landed, count, (x, y));
+        let tick = self.state.tick;
+        let fall = &mut self.liquid_falls[usize::from(x)];
+        if tick.wrapping_sub(fall.surface) > FALL_PAUSE {
+            fall.start = tick;
+        }
+        fall.surface = tick;
+        // A column that drains into a pool lands again in each tick, but only its lowest cell is
+        // new. The other cells continue to fall.
+        let drains = landed && tick.wrapping_sub(fall.landed) <= FALL_PAUSE;
+        if landed {
+            fall.landed = tick;
+        }
+        if tick.wrapping_sub(fall.start) < MIN_FALL {
+            return;
+        }
+        let count = u32::from(bottom - y) + 1;
+        let new = match (landed, drains) {
+            (false, _) => 0,
+            (true, true) => 1,
+            (true, false) => count,
+        };
+        for (landed, n) in [(true, new), (false, count - new)] {
+            if n > 0 {
+                let n = n * u32::from(LANDING_COLUMNS);
+                self.stats.record_liquid(mat, landed, n, (x, y));
+            }
+        }
     }
 
     fn delete(&mut self, x: u16, y: u16, r: u64) {

@@ -359,7 +359,7 @@ impl Composer {
             .map(|e| (size(e.reference), e.position))
             .filter(|l| l.0 > SETTLED_SIZE);
         let falls = self.falls.get(&profile);
-        let falls = falls.map(|f| (size(f.activity), f.position));
+        let falls = falls.map(|f| (self.sounds.size_of_falling(f.activity), f.position));
         let (size, position) = lands.chain(falls).max_by_key(|l| l.0)?;
         let part = if self.sounds.has_rush(profile) {
             let (low, high) = (u32::from(RUSH_SIZES.0), u32::from(RUSH_SIZES.1));

@@ -14,6 +14,8 @@ pub struct ElementSounds {
     pub reaction_class: String,
     pub ignition_class: String,
     pub size: SizeRange,
+    /// The same for the liquid cells that fall at the same time.
+    pub falling: SizeRange,
     pub voice: ComposedVoice,
     /// The gain of the Impact clip in an accent, relative to the largest gesture.
     pub growth_impact_db: f32,
@@ -155,6 +157,7 @@ pub(crate) struct CSounds {
     reaction_class: SfxClass,
     ignition_class: SfxClass,
     size: SizeRange,
+    falling: SizeRange,
     pub voice: ComposedVoice,
     growth_impact_cdb: i32,
     pub profiles: Vec<CProfile>,
@@ -288,7 +291,7 @@ impl ElementSounds {
         };
         let sizes = self.gestures.iter().filter_map(|g| g.size);
         if sizes
-            .chain([self.size])
+            .chain([self.size, self.falling])
             .any(|s| s.first == 0 || s.full <= s.first)
         {
             return Err(invalid("size: 0 < first < full is necessary".into()));
@@ -367,6 +370,7 @@ impl ElementSounds {
             reaction_class: class(&self.reaction_class)?,
             ignition_class: class(&self.ignition_class)?,
             size: self.size,
+            falling: self.falling,
             voice: self.voice,
             growth_impact_cdb: centibels(self.growth_impact_db),
             profiles,
@@ -510,10 +514,12 @@ impl CSounds {
 
     /// The size, `0..=1000`, that agrees with an activity.
     pub fn size_of_activity(&self, g: Gesture, activity: u32) -> u16 {
-        let size = self.gesture(g).map_or(self.size, |g| g.size);
-        let (lo, hi) = (log2_milli(size.first), log2_milli(size.full));
-        let n = activity.clamp(lo, hi) - lo;
-        (n * 1000 / (hi - lo)) as u16
+        size_in(self.gesture(g).map_or(self.size, |g| g.size), activity)
+    }
+
+    /// The size, `0..=1000`, of a liquid that falls.
+    pub fn size_of_falling(&self, activity: u32) -> u16 {
+        size_in(self.falling, activity)
     }
 
     /// True for the profile of a reaction product, for example Steam. Its loop follows the
@@ -634,6 +640,12 @@ impl CSounds {
         let c = of_role.get(turn as usize % of_role.len().max(1))?;
         Some((&c.0, c.2))
     }
+}
+
+fn size_in(range: SizeRange, activity: u32) -> u16 {
+    let (lo, hi) = (log2_milli(range.first), log2_milli(range.full));
+    let n = activity.clamp(lo, hi) - lo;
+    (n * 1000 / (hi - lo)) as u16
 }
 
 /// The two anchors around `size` and the distance from the first, `0..=500`.

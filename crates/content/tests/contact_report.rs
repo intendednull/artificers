@@ -206,6 +206,38 @@ fn a_liquid_lands_after_its_fall_and_not_during_it() {
 }
 
 #[test]
+fn a_column_that_drains_into_a_pool_lands_one_time() {
+    let t = tables();
+    // The start of Practice: a thin column of water stands on a pool.
+    let mut init = MatchInit::duel(51, &t);
+    init.config.mode = MatchMode::Sandbox;
+    init.config.wind = WindPreset::Calm;
+    init.seats.truncate(1);
+    let mut level = Level::flat(WIDTH, 144);
+    level.spawns = vec![(24, FLOOR - 1)];
+    level.cells[usize::from(FLOOR * WIDTH)..].fill(material(&t, "Bedrock"));
+    for y in 20..FLOOR {
+        let start = usize::from(y * WIDTH + LEFT);
+        level.cells[start - 2..start + usize::from(SPAN) + 2].fill(material(&t, "Bedrock"));
+        let row = &mut level.cells[start..start + usize::from(SPAN)];
+        if y < 100 {
+            row.fill(material(&t, "Air"));
+            row[30..35].fill(material(&t, "Water"));
+        } else {
+            row.fill(material(&t, "Water"));
+        }
+    }
+    init.level = level;
+    let mut sim = Sim::new(t, &init).unwrap();
+    let n = landed(&mut sim, 240);
+    let cells = 5 * 80;
+    assert!(
+        (cells / 2..cells * 2).contains(&n),
+        "{n} landings for {cells} cells"
+    );
+}
+
+#[test]
 fn a_surface_that_sinks_has_few_landings() {
     let t = tables();
     // Acid removes the floor. All the liquid above it moves down one cell at a time.

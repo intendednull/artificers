@@ -8,6 +8,8 @@ ElementSounds(
   ignition_class: "fire",
   // The contact count in 30 frames that gives size 0, and the count that gives size 1000.
   size: (first: 2, full: 600),                                     // TUNE(operator)
+  // The same for liquid cells that fall. A cell that falls counts 3.75 times.
+  falling: (first: 40, full: 20000),                               // TUNE(operator)
   voice: (priority: 45, length_frames: 210),
   growth_impact_db: -6.0,                                          // TUNE(operator)
   profiles: [
@@ -106,7 +108,7 @@ ElementSounds(
        (role: Quench, rate: 1.1, gain_db: -2.0),
      ])),
     // A liquid lands. The size is the number of cells that land in 30 frames.
-    (gesture: Pour, size: (first: 40, full: 20000),                    // TUNE(operator)
+    (gesture: Pour, size: (first: 20, full: 6500),                     // TUNE(operator)
      drip: (clips: [
        (role: Drop, rate: 1.1, gain_db: -11.0),
        (role: Splash, rate: 1.6, gain_db: -20.0, length_ms: 140),
