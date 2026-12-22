@@ -46,7 +46,7 @@ pub use cooldown::{
     spell_cooldown_ticks, useful_cooldown_levels,
 };
 pub use event::{
-    ContactStat, DamageCause, DamageKind, InitError, LandingStat, Needs, Outcome, RejectReason,
+    ContactStat, DamageCause, DamageKind, InitError, LiquidStat, Needs, Outcome, RejectReason,
     RestoreError, SfxClass, SfxStat, SimEvent, StampKind, TickStats, TurnPhase,
 };
 pub use fixed::{Angle, FX_ONE, Fx, Px};

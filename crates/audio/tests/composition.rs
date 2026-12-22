@@ -536,7 +536,7 @@ impl Pour {
             };
             sim.tick(input, &mut Vec::new());
             let stats = *sim.stats();
-            let landed = stats.landings().iter().map(|l| l.count).sum();
+            let landed = stats.liquids().iter().map(|l| l.landed).sum();
             out.push((r.frame(&stats), landed));
         }
         Pour { frames: out }
@@ -564,12 +564,13 @@ impl Pour {
             }
             _ => None,
         };
-        log.iter().filter_map(level).max().unwrap_or(0)
+        let first = voices.iter().map(|v| v.1);
+        log.iter().filter_map(level).chain(first).max().unwrap_or(0)
     }
 }
 
 #[test]
-fn a_liquid_is_silent_until_it_lands() {
+fn a_liquid_flows_while_it_falls_and_splashes_when_it_lands() {
     for liquid in [
         "Water",
         "Oil",
@@ -587,11 +588,25 @@ fn a_liquid_is_silent_until_it_lands() {
             .position(|f| !starts(&f.0, false).is_empty());
         let sound = sound.unwrap_or_else(|| panic!("{liquid} is silent"));
         assert!(landing > 60, "{liquid} fell for {landing} frames");
+        let flow = p.frames.iter().position(|f| !starts(&f.0, true).is_empty());
+        assert!(flow.is_some_and(|f| f < 15), "{liquid} falls: {flow:?}");
         assert!(
             (landing..landing + 10).contains(&sound),
             "{liquid}: {landing} {sound}"
         );
     }
+}
+
+#[test]
+fn a_larger_quantity_that_falls_is_louder() {
+    // The liquid does not land in the first 60 frames.
+    let peaks = [(1, 2), (4, 4), (60, 8)].map(|(n, radius)| {
+        let p = Pour::new("Water", n, radius, 60);
+        assert!(p.clips().is_empty(), "no splash during the fall");
+        p.loop_peak("water_flow")
+    });
+    assert!(peaks[0] > 0, "{peaks:?}");
+    assert!(peaks[0] < peaks[1] && peaks[1] < peaks[2], "{peaks:?}");
 }
 
 #[test]
@@ -671,7 +686,7 @@ fn a_pour_never_takes_the_voice_of_a_reaction() {
         r.frame(&s);
     }
     let water = r.mat("Water");
-    s.record_landing(water, 500, (256, 144));
+    s.record_liquid(water, true, 500, (256, 144));
     let log: Vec<_> = (0..30).flat_map(|_| r.frame(&s)).collect();
     assert!(starts(&log, false).is_empty());
     assert!(!log.iter().any(|c| matches!(c, AudioCommand::Stop { .. })));

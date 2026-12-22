@@ -54,10 +54,12 @@ knows the rule, the two materials and the position.
 - Do not change the existing `classes` counters.
 - If a rule must change a cell but changes none, add no entry. For example, water does not douse burning oil.
 
-A second list, `landings`, reports the liquids that fall and land. It has a maximum of 8 liquids for each tick.
-One entry has the liquid at the surface, the cell count, the sum of `x` and the sum of `y`.
+A second list, `liquids`, reports the liquids that fall and land. It has a maximum of 8 liquids for each tick.
+One entry has the liquid at the surface, the count of the cells that landed, the count of the cells that
+continue to fall, the sum of `x` and the sum of `y`.
 
-- A liquid in free fall adds no entry. The entry comes when the cells below it stop.
+- A cell in free fall is in the second count for each tick. It is in the first count one time, when the cells below
+  it stop.
 - The surface must fall for 3 ticks or more. Thus a pool that sinks because acid removes its floor adds only a
   small count.
 - The report uses every second column and multiplies the count by 2. This decreases the time of the scan.
@@ -111,7 +113,7 @@ If a contact has more than one verb, the first match in this list selects the ge
   profile. In stage 1, this gesture applies only to contacts of the sound class `fire`. Contacts of the class
   `gas_flash` keep their patch until stage 2.
 
-- **`Pour`:** a liquid lands. Only the `landings` report selects this gesture. It has its own size range: 40 cells is
+- **`Pour`:** a liquid lands. Only the cells that landed select this gesture. It has its own size range: 40 cells is
   size 0, and 20,000 cells is size 1000.
 
 ### 5.1 Start values
@@ -166,6 +168,8 @@ A `Pour` episode follows the same steps, with these differences:
 - Fewer than 16 cells in 8 frames start no sound.
 - The splashes repeat every 22 to 40 frames while the size is 250 or more.
 - The `flow` loop of the liquid plays while the size is more than 100. Its level follows the activity.
+- The `flow` loop also plays while 8 cells or more fall through the air, before the first splash. Its level follows the
+  number of cells that fall. The louder of the two levels applies.
 - The splashes are 6 dB quieter while the same liquid also reacts.
 
 The first version added a maximum of two groups of clips, and then only the synthesized sizzle continued. In the
@@ -242,7 +246,8 @@ a voice, and starts the voice again if its clips ended. Each list entry has the 
 The operator supplies the sources and selects the final clips by ear.
 
 The complete list for all stages, with a description of each sound, is in
-[`docs/element-sound-list.md`](../../element-sound-list.md).
+[`docs/element-sound-list.md`](../../element-sound-list.md). The sounds for liquids that move are in
+[`docs/liquid-sound-list.md`](../../liquid-sound-list.md).
 
 ## 9. Tests
 

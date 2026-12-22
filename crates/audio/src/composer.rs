@@ -50,6 +50,8 @@ const MIN_LANDINGS: u32 = 16;
 /// A liquid at this size or less has no `Flow` loop, and it does not repeat its accents.
 const SETTLED_SIZE: u16 = 100;
 const REPEAT_SIZE: u16 = 250;
+/// Fewer cells than this that fall at the same time start no `Flow` loop.
+const MIN_FALLING: u32 = 8;
 /// The attenuation of a splash while its liquid also reacts, in hundredths of a decibel.
 const REACTING_ATTENUATION: i32 = 600;
 /// All reactions are more important than all liquids that only move.
@@ -66,6 +68,13 @@ struct Contacts {
     count: u32,
     x_sum: u64,
     y_sum: u64,
+}
+
+impl Contacts {
+    fn position(&self) -> (i32, i32) {
+        let mean = |sum: u64| (sum / u64::from(self.count.max(1))) as i32;
+        (mean(self.x_sum), mean(self.y_sum))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -92,6 +101,14 @@ struct Episode {
     curve: Option<(u64, Curve)>,
 }
 
+/// A liquid that falls through the air. Its `Flow` loop plays before the liquid lands.
+#[derive(Clone, Copy, Debug)]
+struct Fall {
+    /// Decreases by [`REFERENCE_DECAY`] in each frame when fewer cells fall.
+    activity: u32,
+    position: (i32, i32),
+}
+
 /// Clips that the director must play. If `voice` does not play, the director starts a new voice.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Action {
@@ -107,6 +124,9 @@ pub(crate) struct Action {
 pub(crate) struct Composer {
     pub sounds: CSounds,
     frame: BTreeMap<Selection, Contacts>,
+    /// The cells that fall, by the profile of the liquid: this frame, and the last frames.
+    frame_falls: BTreeMap<ProfileIx, Contacts>,
+    falls: BTreeMap<ProfileIx, Fall>,
     episodes: Vec<Episode>,
     next_number: u32,
     /// The attenuation of each selection after its last sound, and the frame of that sound.
@@ -118,6 +138,8 @@ impl Composer {
         Composer {
             sounds,
             frame: BTreeMap::new(),
+            frame_falls: BTreeMap::new(),
+            falls: BTreeMap::new(),
             episodes: Vec::new(),
             next_number: 0,
             attenuation: BTreeMap::new(),
@@ -126,6 +148,8 @@ impl Composer {
 
     pub fn reset(&mut self) {
         self.frame.clear();
+        self.frame_falls.clear();
+        self.falls.clear();
         self.episodes.clear();
         self.attenuation.clear();
     }
@@ -140,21 +164,31 @@ impl Composer {
                 f.y_sum = f.y_sum.saturating_add(c.y_sum);
             }
         }
-        for l in stats.landings() {
-            if let Some(selection) = self.sounds.select_landing(l.mat) {
-                let f = self.frame.entry(selection).or_default();
-                f.count = f.count.saturating_add(l.count);
-                f.x_sum = f.x_sum.saturating_add(l.x_sum);
-                f.y_sum = f.y_sum.saturating_add(l.y_sum);
+        for l in stats.liquids() {
+            let Some(selection) = self.sounds.select_landing(l.mat) else {
+                continue;
+            };
+            let cells = u64::from(l.landed) + u64::from(l.falling);
+            let add = |f: &mut Contacts, count: u32| {
+                f.count = f.count.saturating_add(count);
+                let part = |sum: u64| sum / cells.max(1) * u64::from(count);
+                f.x_sum = f.x_sum.saturating_add(part(l.x_sum));
+                f.y_sum = f.y_sum.saturating_add(part(l.y_sum));
+            };
+            if l.landed > 0 {
+                add(self.frame.entry(selection).or_default(), l.landed);
+            }
+            if let Some(profile) = selection.target.filter(|_| l.falling > 0) {
+                add(self.frame_falls.entry(profile).or_default(), l.falling);
             }
         }
     }
 
     /// Applies the contacts of the frame. The largest reactions are first in the result.
     pub fn step(&mut self, now: u64) -> Vec<Action> {
+        self.step_falls();
         for (selection, c) in core::mem::take(&mut self.frame) {
-            let mean = |sum: u64| (sum / u64::from(c.count.max(1))) as i32;
-            let position = (mean(c.x_sum), mean(c.y_sum));
+            let position = c.position();
             let i = self.episodes.iter().position(|e| e.selection == selection);
             let i = i.unwrap_or_else(|| {
                 self.episodes.push(Episode {
@@ -222,6 +256,27 @@ impl Composer {
         actions
     }
 
+    fn step_falls(&mut self) {
+        let least = self.sounds.activity(MIN_FALLING);
+        self.falls.retain(|_, f| {
+            f.activity = f.activity.saturating_sub(REFERENCE_DECAY);
+            f.activity >= least
+        });
+        for (profile, c) in core::mem::take(&mut self.frame_falls) {
+            if c.count < MIN_FALLING {
+                continue;
+            }
+            // A cell falls for many frames, but it lands one time. Thus one frame of a fall is
+            // equal to all the landings of the same cells.
+            let activity = self.sounds.activity(c.count);
+            let position = c.position();
+            let fall = Fall { activity, position };
+            let f = self.falls.entry(profile).or_insert(fall);
+            f.activity = f.activity.max(activity);
+            f.position = position;
+        }
+    }
+
     /// The director started the voice of an episode. The target loop follows its curve from now.
     pub fn started(&mut self, number: u32, voice: VoiceId, now: u64) {
         if let Some(e) = self.episodes.iter_mut().find(|e| e.number == number) {
@@ -241,6 +296,12 @@ impl Composer {
             .map_or(0, rank)
     }
 
+    /// The level of a loop that follows the activity of `size`.
+    fn following(&self, size: u16) -> u16 {
+        let cdb = QUIET_LOOP_CDB - QUIET_LOOP_CDB * i32::from(size) / 1000;
+        self.sounds.gain(cdb)
+    }
+
     /// The level of a loop of `profile` in per mille, and the position of the largest reaction,
     /// or `None` if no episode changes that loop. `role` is `Loop` or `Flow`.
     pub fn loop_level(
@@ -253,10 +314,7 @@ impl Composer {
         let level = |e: &Episode| {
             let gesture = e.selection.gesture;
             let activity = self.sounds.size_of_activity(gesture, e.reference);
-            let follow = || {
-                let cdb = QUIET_LOOP_CDB - QUIET_LOOP_CDB * i32::from(activity) / 1000;
-                self.sounds.gain(cdb)
-            };
+            let follow = || self.following(activity);
             if role == ClipRole::Flow {
                 e.played?;
                 let flows = gesture == Gesture::Pour && e.selection.target == Some(profile);
@@ -279,11 +337,18 @@ impl Composer {
             let strength = u32::from(activity.min(e.largest));
             Some((1000 - change * strength / u32::from(e.largest.max(1))) as u16)
         };
-        self.episodes
+        let loudest = self
+            .episodes
             .iter()
             .filter_map(|e| Some((e.size, level(e)?, e.position)))
             .max_by_key(|&(size, _, _)| size)
-            .map(|(_, level, position)| (level, position))
+            .map(|(_, level, position)| (level, position));
+        let fall = self.falls.get(&profile).filter(|_| role == ClipRole::Flow);
+        let fall = fall.map(|f| {
+            let size = self.sounds.size_of_activity(Gesture::Pour, f.activity);
+            (self.following(size), f.position)
+        });
+        loudest.into_iter().chain(fall).max_by_key(|l| l.0)
     }
 }
 

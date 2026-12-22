@@ -188,7 +188,7 @@ fn landed(sim: &mut Sim, ticks: u32) -> u32 {
     let mut n = 0;
     for _ in 0..ticks {
         sim.tick(TickInput::default(), &mut Vec::new());
-        n += sim.stats().landings().iter().map(|l| l.count).sum::<u32>();
+        n += sim.stats().liquids().iter().map(|l| l.landed).sum::<u32>();
     }
     n
 }
@@ -198,6 +198,8 @@ fn a_liquid_lands_after_its_fall_and_not_during_it() {
     let t = tables();
     let mut sim = pool(&t, "Bedrock", &[(50..60, "Water")]);
     assert_eq!(landed(&mut sim, 50), 0);
+    let falling: u32 = sim.stats().liquids().iter().map(|l| l.falling).sum();
+    assert!(falling >= u32::from(SPAN) * 5, "{falling} cells fall");
     let cells = u32::from(SPAN) * 10;
     assert!(landed(&mut sim, 120) >= cells / 2);
     assert_eq!(landed(&mut sim, 60), 0);

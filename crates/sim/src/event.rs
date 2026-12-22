@@ -260,17 +260,21 @@ pub struct TickStats {
     /// Contacts that had no free entry in this tick.
     pub contacts_dropped: u32,
     /// Liquid cells that landed, by material, in the order of their first landing.
-    /// Only the first `landing_len` entries are valid. See [`TickStats::landings`].
-    landings: [LandingStat; TickStats::LANDINGS],
-    landing_len: u8,
+    /// Only the first `liquid_len` entries are valid. See [`TickStats::liquids`].
+    liquids: [LiquidStat; TickStats::LIQUIDS],
+    liquid_len: u8,
 }
 
-/// The cells of one liquid that fell and landed in one tick. `mat` is the liquid at the surface.
-/// A surface that only sinks does not land.
+/// The cells of one liquid that fell in one tick. `mat` is the liquid at the surface. A surface that
+/// only sinks adds no cells.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LandingStat {
+pub struct LiquidStat {
     pub mat: MatId,
-    pub count: u32,
+    /// The cells that landed in this tick.
+    pub landed: u32,
+    /// The cells that continue to fall.
+    pub falling: u32,
+    /// The sums for all the cells of the entry.
     pub x_sum: u64,
     pub y_sum: u64,
 }
@@ -281,27 +285,32 @@ impl TickStats {
     /// Maximum number of contact entries in one tick.
     pub const CONTACTS: usize = 24;
     /// Maximum number of liquids with landings in one tick.
-    pub const LANDINGS: usize = 8;
+    pub const LIQUIDS: usize = 8;
 
     /// The landings of this tick, in the order of the first landing of each liquid.
-    pub fn landings(&self) -> &[LandingStat] {
-        &self.landings[..usize::from(self.landing_len).min(TickStats::LANDINGS)]
+    pub fn liquids(&self) -> &[LiquidStat] {
+        &self.liquids[..usize::from(self.liquid_len).min(TickStats::LIQUIDS)]
     }
 
-    /// Records `count` cells of a column whose surface, of the liquid `mat`, landed at `(x, y)`.
-    /// If the list is full, ignores the landing.
-    pub fn record_landing(&mut self, mat: MatId, count: u32, (x, y): (u16, u16)) {
-        let len = usize::from(self.landing_len).min(TickStats::LANDINGS);
-        let found = self.landings[..len].iter().position(|l| l.mat == mat);
+    /// Records `count` cells of a column whose surface, of the liquid `mat`, fell to `(x, y)`.
+    /// `landed`: the cells below it stopped. If the list is full, ignores the cells.
+    pub fn record_liquid(&mut self, mat: MatId, landed: bool, count: u32, (x, y): (u16, u16)) {
+        let len = usize::from(self.liquid_len).min(TickStats::LIQUIDS);
+        let found = self.liquids[..len].iter().position(|l| l.mat == mat);
         let i = found.unwrap_or(len);
-        let Some(l) = self.landings.get_mut(i) else {
+        let Some(l) = self.liquids.get_mut(i) else {
             return;
         };
         if found.is_none() {
             l.mat = mat;
-            self.landing_len += 1;
+            self.liquid_len += 1;
         }
-        l.count = l.count.saturating_add(count);
+        let cells = if landed {
+            &mut l.landed
+        } else {
+            &mut l.falling
+        };
+        *cells = cells.saturating_add(count);
         l.x_sum = l.x_sum.saturating_add(u64::from(x) * u64::from(count));
         l.y_sum = l.y_sum.saturating_add(u64::from(y) * u64::from(count));
     }

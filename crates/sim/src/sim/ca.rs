@@ -1314,14 +1314,14 @@ impl Sim {
         let above = self.idx(x, y).wrapping_sub(2 * usize::from(self.state.w));
         let above = self.state.cells.get(above);
         if !above.is_some_and(|c| m[usize::from(c.mat.0)].phase == Phase::Liquid) {
-            self.record_landing(m, x, y, bottom as u16);
+            self.record_surface(m, x, y, bottom as u16);
         }
     }
 
-    /// The surface of a column moved down to `(x, y)`. Records the run from there to `bottom` if
-    /// the run cannot continue to fall.
+    /// The surface of a column moved down to `(x, y)`. Records the run from there to `bottom`. The
+    /// run landed if it cannot continue to fall.
     #[inline(never)]
-    fn record_landing(&mut self, m: &[MatInfo; 256], x: u16, y: u16, bottom: u16) {
+    fn record_surface(&mut self, m: &[MatInfo; 256], x: u16, y: u16, bottom: u16) {
         let tick = self.state.tick;
         let fall = &mut self.liquid_falls[usize::from(x)];
         if tick.wrapping_sub(fall.surface) > FALL_PAUSE {
@@ -1333,11 +1333,10 @@ impl Sim {
         }
         let i = self.idx(x, bottom);
         let density = m[usize::from(self.state.cells[i].mat.0)].density;
-        if !self.displaces_at(m, density, i + usize::from(self.state.w)) {
-            let mat = self.state.cells[self.idx(x, y)].mat;
-            let count = (u32::from(bottom - y) + 1) * u32::from(LANDING_COLUMNS);
-            self.stats.record_landing(mat, count, (x, y));
-        }
+        let landed = !self.displaces_at(m, density, i + usize::from(self.state.w));
+        let mat = self.state.cells[self.idx(x, y)].mat;
+        let count = (u32::from(bottom - y) + 1) * u32::from(LANDING_COLUMNS);
+        self.stats.record_liquid(mat, landed, count, (x, y));
     }
 
     fn delete(&mut self, x: u16, y: u16, r: u64) {
