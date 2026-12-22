@@ -9,13 +9,23 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**v0.36.3 (SIM 36, protocol 8) is live**, deployed and tagged at `3c3eccc2` on 2026-12-22. "Not safe there" shows beside a
+**v0.37.0 (SIM 37, protocol 8) is live**, deployed and tagged at `901662a6` on 2026-12-22.
+
+- **Slower lingering damage** (#01dd2369). Per second: Lava 30 to 15, flame cloud 90 to 12, Electricity 60 to 12, steam 30 to 10, brine 26
+  to 8. Only the worst source counts. In turn-based matches lingering damage, with Burning, Corroding and Choking at turn start, stops at 100
+  until your own turn ends. The tide keeps 30, and blasts, direct hits and falls are unchanged. In lava-heavy duels at 3° the loser
+  never cast in 10%, down from 69%; with four players the third and fourth never cast in 5 and 9%, down from 65 and 69%.
+- **A lagging page still shows what happened** (`catch_up.rs`). It used to skip the effects, sound and damage numbers of every tick it
+  replayed: in turns from about 130 ms behind, in Live Trials after a freeze of about 200 ms. Now it shows the last half second in full,
+  and casts, knockouts and one damage total per player from up to 3 seconds back.
+
+**v0.36.3 (SIM 36, protocol 8)** was deployed and tagged at `3c3eccc2` on 2026-12-22. "Not safe there" shows beside a
 refused respawn pick, the phone connection readout is clear of the Live Trial clock, and the "may hit you" warning is gone.
 It includes two changes by CLyonsDev that were already live in the browser: [layered battle music](music-guide.md) (PR #38) and the
 gas shader compiling during the load (PR #39), so the first gas no longer freezes play for 1 to 1.5 seconds.
 The desktop builds are published.
 
-**In the browser since 2026-12-22, on top of v0.36.3** (client only, so no tag; the next desktop build has it): a hover gauge above your
+**In the browser since 2026-12-22, on top of v0.36.3**, and in the v0.37.0 desktop builds: a hover gauge above your
 own Artificer (#65030dcb), leaving Practice puts you by the door you came in through (#f3f2ed49), the doorway shows the practice area
 (#ec767e08), and the feedback form says when your match is paused.
 
@@ -46,15 +56,6 @@ builds are published.
 
 **In progress:**
 
-0. **Slower lingering damage** (`fix/lingering-damage`, SIM 37), first in line. The operator said on 2026-12-22 that damage
-   over time ticks much too fast (#01dd2369). Blasts and direct hits stay as they are.
-   - Per second: Lava 30 to 15, flame cloud 90 to 12, Electricity 60 to 12, steam 30 to 10, brine 26 to 8. The tide keeps 30.
-   - Of everything touching you, only the worst counts.
-   - In turn-based matches all damage over time, with Burning and the like at turn start, stops at 100 until your own turn ends.
-   - In a Live Trial a new life's shield now covers clouds as well.
-   - No wait or price changes: the long lava wait follows a `LongWait` tag, not the damage.
-   - Measured with the round 2 books: the loser never casts in 10% of duels, down from 69%. With four players the third and
-     fourth never cast in 5 and 9% of matches, down from 65 and 69%.
 1. **Better bots** (`feat/bot-self-care`). In [League round 2](../playtests/league/README.md) the first to act won 89 of 90
    duels and one was a draw, and in 84 the loser never cast. The operator decided on 2026-12-22 that **the rules stay as they
    are** and the bots should play better. This covers the league's guided scripts and the built-in bots, with no sim change.
