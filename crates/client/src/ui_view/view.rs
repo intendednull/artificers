@@ -6071,6 +6071,11 @@ fn widget_styled(
             readout(p, ctx, id, n)
         }
     };
+    // At the right end of the filter row: the row above has no room beside a rune's own controls.
+    if !ctx.compact() && id.as_str() == "btn.craft.move_left" {
+        e.entry::<Node>()
+            .and_modify(|mut node| node.margin.left = Val::Auto);
+    }
     // Canvases tag their own image entity (so `bounds` is the pixel area).
     if let Some(layer) = live
         && n.role != Role::Canvas
