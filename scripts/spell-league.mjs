@@ -2,6 +2,7 @@
 import {readFileSync, writeFileSync, mkdirSync, existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
+import {pilots} from './league-logs.mjs';
 
 const [, , directory, file, number, repeats = '5'] = process.argv;
 if (!directory || !file || !/^[1-9]\d?$/.test(repeats) || !/^[1-9]\d?$/.test(number))
@@ -19,6 +20,9 @@ for (const e of entries) {
   if(!Number.isInteger(e.near)||e.near<0||e.near>2048||!Number.isInteger(e.lift)||Math.abs(e.lift)>180||
     !Number.isInteger(e.power)||e.power<1||e.power>100) throw Error('Invalid script for '+e.name);
 }
+const played=pilots(entries);
+if(played==='mixed') throw Error('One table cannot mix guided and blind scripts. Blind: '+
+  entries.filter(e=>e.pilot!=='guided').map(e=>e.name).join(', ')+'. Add "pilot":"guided" to those entries.');
 const identities = list=>list.map(e=>JSON.stringify([e.provider,e.model,e.entrant])).sort();
 if(new Set(identities(entries)).size!==entries.length) throw Error('Each entrant needs a unique identity');
 if(round>1 && JSON.stringify(identities(entries))!==JSON.stringify(identities(read(join(directory,'round-'+(round-1)+'-entries.json')))))
@@ -29,6 +33,7 @@ const runner=process.env.LEAGUE_RUNNER || join(process.env.CARGO_TARGET_DIR || '
 const log=execFileSync(runner,[file,String(round),repeats],{encoding:'utf8',maxBuffer:64<<20});
 const [header,...games]=log.trim().split('\n').map(line=>JSON.parse(line));
 if (games.length!==entries.length*(entries.length-1)*Number(repeats)) throw Error('Incomplete round');
+if (header.pilots!==played) throw Error('The runner did not record '+played+' scripts. Rebuild it from this checkout.');
 const table=entries.map(({name,provider,model,entrant,spells},i)=>({name,provider,model,entrant,points:header.books[i].points,wins:0,losses:0,draws:0,
   spells:spells.map(recipe=>({recipe,casts:0,damage:0,winningCasts:0}))}));
 const feedback=entries.filter(e=>e.feedback).map(({name,model,provider,entrant,feedback})=>({name,model,provider,entrant,feedback}));
@@ -59,4 +64,4 @@ save(prefix+'-podium.json',table.slice(0,3).map(({name})=>{
 const decided={rival_spell:0,own_spell:0,arena:0,draw:0};
 for(const {winner,falls} of games) decided[winner===null?'draw':falls.findLast(f=>f.seat!==winner)?.caused_by??'arena']++;
 console.log('Decided by',JSON.stringify(decided));
-console.log('Round',round,games.length,'duels',table.map(e=>e.name+' '+[e.wins,e.losses,e.draws].join('/')).join(', '));
+console.log('Round',round,games.length,played,'duels',table.map(e=>e.name+' '+[e.wins,e.losses,e.draws].join('/')).join(', '));
