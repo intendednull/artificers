@@ -491,6 +491,13 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 - **About seven in ten of the Easy Bot's shots cannot reach its rival at any aim** (2026-12-22): terrain is in the way, and it
   casts from where it stands. The same before and after its new habits. Walking to a better spot first would make it stronger,
   so it needs weakening elsewhere. Measured with the league runner's `--blame` log (`landed`).
+- **Tactical in Live Trials: position before casting electric fog, and mind being Wet** (2026-12-22). An electric cloud strikes
+  everyone still in it 41 ticks after the cast, its caster too, for 26 HP, or 52 HP at a time in most of the strikes traced
+  (probably because a Wet body takes double). The bot now steps back and up. That is enough on open ground (104 HP of
+  self-harm to 0 in the test), but on the real maps Zephyr with four players still loses about 40 HP a life to its own arcs.
+  In a trace of 120 trials, 123 of 314 fogs struck their caster, which had moved a median 7 px, and 60% of those were
+  cast on a quarter of the fuel or less. Tried and dropped: no fog while Wet (26 HP a life, but half as many fogs), and no fog
+  with a wall behind and little fuel (no gain). What is left is choosing a place with a way out before casting.
 - **Scatter the last two cloud patterns (next visual batch):** Brimstone's crossed lines and Gunpowder's embers still sit in
   regular rows. Give them the scatter the other marks have: `mark_at` in `gas.wesl` and its twin in `gas_render/flavor.rs`.
 - **A rival whose outline matches the gas around it is untested:** the orange player in fire, or the pink one in Hex Ooze.
