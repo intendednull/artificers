@@ -609,7 +609,7 @@ impl Net {
             }
             self.max_tick_ns = self.max_tick_ns.max(tick_t0.elapsed().as_nanos() as u64);
             ran += 1;
-            // Present only the freshest ticks of a backlog; never burst-play it all.
+            // The ticks before the freshest are held and shown with them (`catch_up.rs`).
             let behind = catchup && budget - ran >= 8;
             self.record(turn_before, ev, behind);
             if catchup
