@@ -3002,6 +3002,10 @@ impl Net {
             "live_hashes": self.session.lockstep().map_or(0, |l| l.live_hash_trail().len()),
             "full_tide": sim.full_lava_tide(),
             "lives": sim.artificers().iter().map(|w| sim.live_life(w.id).map_or(0, |l| l.lives)).collect::<Vec<_>>(),
+            "map": [sim.size().0, sim.size().1],
+            "view": crate::respawn_pick::pick_view().map(|(c, ppc, v)| json!({
+                "center": [c.x, c.y], "ppc": ppc, "size": [v.x, v.y],
+            })),
             "respawn": self.bridge_respawn(),
             "predict": self.bridge_predict(),
         })

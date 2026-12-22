@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import {mkdir, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
+import {cellToScreen} from './live-pick.mjs';
 
 const TICKS = 4; // between pictures
 
@@ -61,9 +62,13 @@ export async function walkJump({ui, send, evaluate, runStep, touchDispatch, sync
   // `plan`: [tick, down?] in order. Returns the rise and the fuel at every picture.
   const take = async (name, plan, ticks) => {
     const start = await me();
-    // The camera keeps the player in the middle.
-    const w = Math.min(280, W), h = Math.min(320, H - 60);
-    const clip = {x: (W - w) / 2, y: Math.max(0, (H - h) / 2), width: w, height: h, scale: 1};
+    // Cut round the starting place, with room above for the jump.
+    const where = async (pos) => { const {view, map} = await game(); return cellToScreen(view, map, pos); };
+    const {ppc} = (await game()).view;
+    const w = Math.min(60 * ppc, W), h = Math.min(100 * ppc, H);
+    const at = await where(start.pos);
+    const clip = {x: Math.max(0, Math.min(W - w, at.x - w / 2)), y: Math.max(0, Math.min(H - h, at.y - h * 0.82)),
+      width: w, height: h, scale: Math.min(1, 240 / w)};
     const seen = [];
     for (let t = 0; t <= ticks; t += TICKS) {
       for (const [, down] of plan.filter(([on]) => on >= t && on < t + TICKS)) await press(down);
@@ -71,6 +76,8 @@ export async function walkJump({ui, send, evaluate, runStep, touchDispatch, sync
       seen.push({tick: t, rise: start.pos[1] - now.pos[1], hover: now.hover ?? 0});
       if (shotDir) {
         await synced();
+        const p = await where(now.pos);
+        assert(p.x > clip.x && p.x < clip.x + w && p.y > clip.y - 8 && p.y < clip.y + h, `${name}: in the picture at tick ${t}`);
         const {data} = await send('Page.captureScreenshot', {format: 'png', clip});
         await mkdir(shotDir, {recursive: true});
         await writeFile(join(shotDir, `jump-${name}-${String(t).padStart(3, '0')}.png`), Buffer.from(data, 'base64'));

@@ -638,6 +638,13 @@ impl Sim {
 
         let grounded = self.support(px, py).is_some();
         let submerged = self.liquid_cells(px, py) * 2 >= W * H;
+        // Ground that formed under a falling body since its last step.
+        if grounded && !w.grounded && w.vy > 0 && w.reel == 0 && !submerged {
+            let speed = u16::try_from(w.vy).unwrap_or(u16::MAX);
+            w.vy = 0;
+            self.land(t, w, (px, py), speed, out);
+            w.fall_top = py;
+        }
         let dir = i32::from(intent & RIGHT != 0) - i32::from(intent & LEFT != 0);
         if dir != 0 {
             w.facing_left = dir < 0;
@@ -816,21 +823,7 @@ impl Sim {
             w.vy = 0;
             w.y = if down { (py << 8) | 0xFF } else { py << 8 };
             if landing {
-                let mat = self.support(px, py).unwrap_or(MatId::AIR);
-                out.push(SimEvent::Landed {
-                    artificer: ArtificerId(w.id),
-                    mat,
-                    at: Px {
-                        x: px + W / 2,
-                        y: py + H,
-                    },
-                    speed,
-                });
-                let drop = py - w.fall_top;
-                if drop > FALL_SAFE_PX {
-                    let dmg = impact_damage(drop - FALL_SAFE_PX, 5);
-                    status::hurt(t, w, dmg, DamageKind::Impact, DamageCause::Fall, None, out);
-                }
+                self.land(t, w, (px, py), speed, out);
             }
         } else {
             w.y = ny;
@@ -862,6 +855,31 @@ impl Sim {
             }
         }
         thrust
+    }
+
+    /// A fall ended at `speed` on what supports the hitbox at `(px, py)`.
+    fn land(
+        &self,
+        t: &Tables,
+        w: &mut Artificer,
+        (px, py): (i32, i32),
+        speed: u16,
+        out: &mut Vec<SimEvent>,
+    ) {
+        out.push(SimEvent::Landed {
+            artificer: ArtificerId(w.id),
+            mat: self.support(px, py).unwrap_or(MatId::AIR),
+            at: Px {
+                x: px + W / 2,
+                y: py + H,
+            },
+            speed,
+        });
+        let drop = py - w.fall_top;
+        if drop > FALL_SAFE_PX {
+            let dmg = impact_damage(drop - FALL_SAFE_PX, 5);
+            status::hurt(t, w, dmg, DamageKind::Impact, DamageCause::Fall, None, out);
+        }
     }
 
     /// The sound and dust of a foot leaving the ground under the hitbox at `(px, py)`.
@@ -1081,4 +1099,43 @@ impl Sim {
 /// A seat byte as a responsible seat: [`NO_SEAT`] is nobody.
 pub(super) fn seat(s: u8) -> Option<SeatId> {
     (s != NO_SEAT).then_some(SeatId(s))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::{MatchInit, MatchMode, TickInput};
+
+    /// The automaton can put ground right under a falling body after its step. That is a landing
+    /// like any other: one event, and the damage of the whole fall.
+    #[test]
+    fn ground_that_forms_under_a_falling_body_is_a_landing() {
+        let t = Arc::new(Tables::minimal());
+        let mut init = MatchInit::duel(771, &t);
+        init.config.mode = MatchMode::Live;
+        let mut sim = Sim::new(t, &init).unwrap();
+        let mut out = Vec::new();
+        for _ in 0..30 {
+            sim.tick_multi(&[TickInput::default(); 2], &mut out);
+        }
+        if let Some(live) = &mut sim.state.live {
+            live.actors[0].invuln = 0;
+        }
+        let w = &mut sim.state.artificers[0];
+        assert!(w.grounded);
+        let (hp, py) = (w.hp, w.y >> 8);
+        (w.grounded, w.vy, w.fall_top) = (false, 1_500, py - 90);
+        for tick in 0..3 {
+            out.clear();
+            sim.tick_multi(&[TickInput::default(); 2], &mut out);
+            let landed = out
+                .iter()
+                .filter(|e| matches!(e, SimEvent::Landed { speed: 1_500, .. }))
+                .count();
+            assert_eq!(landed, usize::from(tick == 0), "tick {tick}: {out:?}");
+        }
+        assert!(sim.state.artificers[0].hp < hp, "a 90 px fall hurts");
+    }
 }
