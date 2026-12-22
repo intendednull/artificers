@@ -1335,6 +1335,16 @@ pub struct Rehearsal {
 /// the seat's controller would in its `Action` phase. For previews from where a plan's movement
 /// really ends, and for bots weighing a move. `None` when it is not `seat`'s `Action` phase.
 pub fn rehearse(sim: &Sim, info: &MatchInfo, seat: SeatId, steps: &[Step]) -> Option<Rehearsal> {
+    crate::think::finish(rehearse_slowly(sim, info, seat, steps))
+}
+
+/// [`rehearse`] in pieces of one tick.
+pub(crate) async fn rehearse_slowly(
+    sim: &Sim,
+    info: &MatchInfo,
+    seat: SeatId,
+    steps: &[Step],
+) -> Option<Rehearsal> {
     let t = sim.turn();
     if t.phase != TurnPhase::Action || t.active_seat != Some(seat) {
         return None;
@@ -1360,6 +1370,7 @@ pub fn rehearse(sim: &Sim, info: &MatchInfo, seat: SeatId, steps: &[Step]) -> Op
         }
         ev.clear();
         s.tick(input, &mut ev);
+        crate::think::breathe().await;
         ctl.observe(&ev);
     }
     Some(Rehearsal {

@@ -18,7 +18,7 @@
 //! - [`action`]: the turn plan schema (`steps`) and its validation.
 //! - [`control`]: the [`Controller`] that runs a plan tick by tick, including the retreat policy.
 //! - [`aim`]: the projectile preview (the HUD's 0.6 s arc) and the shot parameters of a spell.
-//! - [`bot`]: the Easy and Tactical heuristic bots.
+//! - [`bot`]: the Easy and Tactical heuristic bots; [`think`] runs their planning in pieces.
 //! - [`world`]: grid queries shared by all of the above.
 
 pub mod action;
@@ -31,6 +31,7 @@ mod league;
 pub mod live;
 pub mod obs;
 pub(crate) mod terrain;
+pub mod think;
 pub mod world;
 
 pub use action::{ActionError, Retreat, Step, TurnPlan};
@@ -41,6 +42,7 @@ pub use events::EventLog;
 pub use league::{LeaguePilot, LeagueStrategy, league_entries};
 pub use live::LiveBot;
 pub use obs::{Detail, Observation};
+pub use think::Mind;
 
 use sim::{Angle, MatchConfig, MatchInit, SeatId, Spellbook, TeamId};
 
