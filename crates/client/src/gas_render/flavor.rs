@@ -139,6 +139,69 @@ impl Flavor {
         out
     }
 
+    /// The look of each gas in each cell on its own: neutral, brine, miasma and
+    /// flame. Several gases can share a cell that is named for the thickest, and
+    /// the others must not fall back to the color of their channel. Each takes
+    /// the look of the nearest cloud it is connected to.
+    pub(crate) fn layers(tables: &sim::Tables, gas: &sim::GasSnapshot) -> Vec<[Self; 4]> {
+        let looks = Self::field(tables, gas);
+        let mut out = vec![[Self::Plain; 4]; looks.len()];
+        let layers = [
+            (NEUTRAL, &gas.neutral),
+            (BRINE, &gas.brine),
+            (MIASMA, &gas.miasma),
+            (FLAME, &gas.flame),
+        ];
+        let mut queue = Vec::new();
+        for (layer, (channel, amount)) in layers.into_iter().enumerate() {
+            queue.clear();
+            for (i, look) in looks.iter().enumerate() {
+                if look.channel() == Some(channel) {
+                    out[i][layer] = *look;
+                    if amount[i] > 0 {
+                        queue.push(i);
+                    }
+                }
+            }
+            let mut next = 0;
+            while next < queue.len() {
+                let i = queue[next];
+                next += 1;
+                let look = out[i][layer];
+                around(i, usize::from(gas.w), looks.len(), |j| {
+                    // Smoke with no look of its own stays white beside frost.
+                    let smoke = channel == NEUTRAL && looks[j] == Self::Plain;
+                    if out[j][layer] != Self::Plain || smoke {
+                        return;
+                    }
+                    // The renderer blends density into the next cell as well.
+                    out[j][layer] = look;
+                    if amount[j] > 0 {
+                        queue.push(j);
+                    }
+                });
+            }
+        }
+        out
+    }
+
+    /// This look in the byte that `gas.wesl` reads. Each layer has its own bits.
+    pub(crate) fn bits(self) -> u8 {
+        match self {
+            Self::Plain | Self::Water | Self::Flux | Self::Fire => 0,
+            Self::Acid => 1,
+            Self::Slime => 2,
+            Self::Hex => 3,
+            Self::Electricity => 4,
+            Self::Oil => 1 << 3,
+            Self::Powder => 2 << 3,
+            Self::Brimstone => 3 << 3,
+            Self::Ice => 1 << 5,
+            Self::Snow => 2 << 5,
+            Self::Lava => 1 << 7,
+        }
+    }
+
     /// The channel whose density draws this look.
     fn channel(self) -> Option<usize> {
         Some(match self {

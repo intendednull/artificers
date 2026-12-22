@@ -1024,21 +1024,10 @@ impl GasTap {
         self.sample(field) / f32::from(sim::GAS_DENS_MAX)
     }
 
-    /// The look at this point, read up to half a cell away along `shift`. Past
-    /// the edge of a cloud there is no label, so the point keeps its own.
-    fn label(
-        &self,
-        flavors: &[crate::gas_render::flavor::Flavor],
-        shift: Vec2,
-    ) -> crate::gas_render::flavor::Flavor {
-        let at = |x: f32, y: f32| {
-            let corner = usize::from(self.fx + x >= 0.5) + 2 * usize::from(self.fy + y >= 0.5);
-            flavors[self.indices[corner]]
-        };
-        match at(shift.x, shift.y) {
-            crate::gas_render::flavor::Flavor::Plain => at(0.0, 0.0),
-            named => named,
-        }
+    /// The cell that names this point, read up to half a cell away along `shift`.
+    fn cell(&self, shift: Vec2) -> usize {
+        self.indices
+            [usize::from(self.fx + shift.x >= 0.5) + 2 * usize::from(self.fy + shift.y >= 0.5)]
     }
 }
 
@@ -1114,7 +1103,8 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
         )
     };
     let t = gas.tick as f32 / 60.0;
-    let flavors = crate::gas_render::flavor::Flavor::field(tables, gas);
+    use crate::gas_render::flavor::Flavor;
+    let looks = Flavor::layers(tables, gas);
 
     for y in 0..h {
         let gy_base = (y as f32 + 0.5) * (gh as f32 / h as f32) - 0.5;
@@ -1188,13 +1178,19 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
             let lobe = height * 0.54 + (fold - 0.2) * 0.46;
             let lit = slope * 0.72 + (fine - 0.5) * 0.52;
             let shape = 0.69 + lobe * 0.64;
+            // The wavy seam of `gas.wesl`.
+            let seam = |v: f32| ((v - 0.5) * 2.).clamp(-0.5, 0.5);
+            let [white, heavy, oil, hot] = looks[warped.cell(Vec2::new(seam(fine), seam(height)))];
+            let pattern = pos * 0.084 - drift * 0.18 + warp * 0.24;
+            let flow = pos * 0.084 - drift * 0.32 + warp * 0.50 + Vec2::new(0.15, 0.34) * t;
             let m = warped.density(&gas.miasma);
             let flame = warped.density(&gas.flame);
             let light_tap = tap(gx - 0.29, gy - 0.39);
             let shade = |raw: f32, field: &[u16]| raw - light_tap.density(field);
             // sRGB ramps, back to front as in the linear GPU pass.
-            for (field, raw, ambient, shadow, mid, crest) in [
+            for (look, field, raw, ambient, shadow, mid, crest) in [
                 (
+                    white,
                     &gas.neutral,
                     warped.density(&gas.neutral),
                     0.48,
@@ -1203,6 +1199,7 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
                     [1.0, 1.0, 1.0],
                 ),
                 (
+                    Flavor::Water,
                     &gas.steam,
                     warped.density(&gas.steam),
                     0.42,
@@ -1211,6 +1208,7 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
                     [0.95, 0.99, 1.0],
                 ),
                 (
+                    heavy,
                     &gas.brine,
                     warped.density(&gas.brine),
                     0.35,
@@ -1219,6 +1217,7 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
                     [0.80, 1.0, 0.51],
                 ),
                 (
+                    Flavor::Flux,
                     &gas.ether,
                     warped.density(&gas.ether),
                     0.35,
@@ -1227,6 +1226,7 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
                     [0.89, 0.76, 1.0],
                 ),
                 (
+                    oil,
                     &gas.miasma,
                     m,
                     0.35,
@@ -1248,6 +1248,7 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
                     mix(mid, crest, (light * 2.0 - 1.0).min(1.0))
                 };
                 let opacity = smooth(0.018, 0.32, raw * shape) * 0.95;
+                let color = look.shade(color, opacity, pattern, flow, fine, t);
                 col = mix(col, color, opacity);
                 alpha = alpha.max(opacity);
             }
@@ -1273,19 +1274,12 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
                     smooth(0.73, 0.91, temp).max(smooth(0.95, 0.999, spark) * heat),
                 );
                 let fa = smooth(0.026, 0.22, f) * 0.99;
+                let fc = hot.shade(fc, fa, pattern, flow, fine, t);
                 col = mix(col, fc, fa);
                 alpha = alpha.max(fa);
             }
             if alpha < 0.01 {
                 continue;
-            }
-            // The wavy seam of `gas.wesl`.
-            let seam = |v: f32| ((v - 0.5) * 2.).clamp(-0.5, 0.5);
-            let flavor = warped.label(&flavors, Vec2::new(seam(fine), seam(height)));
-            let pattern = pos * 0.084 - drift * 0.18 + warp * 0.24;
-            let flow = pos * 0.084 - drift * 0.32 + warp * 0.50 + Vec2::new(0.15, 0.34) * t;
-            if flame <= 0.015 || flavor == crate::gas_render::flavor::Flavor::Lava {
-                col = flavor.shade(col, alpha, pattern, flow, fine, t);
             }
             let o = idx * 4;
             let inv = 1.0 - alpha;
@@ -2381,8 +2375,9 @@ mod tests {
         }
     }
 
-    /// Clouds one cell wide, two of them leaning so their corners show.
-    fn thin_clouds(t: &Tables, name: &str, tick: u32) -> sim::GasSnapshot {
+    /// Leaning clouds of one Element, each with a second gas along one side. The
+    /// Element has drifted two cells into the other gas, which is the thicker.
+    fn mixed_clouds(t: &Tables, name: &str, other: &str, tick: u32) -> sim::GasSnapshot {
         let (w, h) = (usize::from(sim::GAS_W), usize::from(sim::GAS_H));
         let empty = || vec![0u16; w * h];
         let mut gas = sim::GasSnapshot {
@@ -2400,95 +2395,74 @@ mod tests {
             flame: empty(),
             gust: empty(),
         };
-        let label = mat_id(t, name, MatId::AIR);
-        assert_ne!(label, MatId::AIR, "{name}");
-        let field = match name {
-            "Slime" | "HexOoze" | "Electricity" => &mut gas.brine,
-            "Gunpowder" | "Brimstone" => &mut gas.miasma,
-            "Snow" | "Ice" => &mut gas.neutral,
-            _ => panic!("{name}"),
-        };
         for y in 2..h - 2 {
-            for x in [6 + y / 4, 24, 50 - y / 3] {
-                field[y * w + x] = 3500;
-                gas.flavor[y * w + x] = label.0;
+            for x in [6 + y / 4, 26, 52 - y / 3] {
+                for step in 0..7 {
+                    let i = y * w + x + step;
+                    let mut pour = |name: &str, amount: u16| {
+                        match name {
+                            "Slime" | "HexOoze" | "Electricity" => gas.brine[i] = amount,
+                            "Gunpowder" | "Brimstone" => gas.miasma[i] = amount,
+                            "Water" => gas.steam[i] = amount,
+                            "ArcaneFlux" => gas.ether[i] = amount,
+                            "Fire" => gas.flame[i] = amount,
+                            _ => gas.neutral[i] = amount,
+                        }
+                        mat_id(t, name, MatId::AIR).0
+                    };
+                    let own = pour(name, [3500, 3500, 3500, 1200, 600, 0, 0][step]);
+                    // Plain smoke has no material, so its cells have no label.
+                    gas.flavor[i] = if step < 3 { own } else { pour(other, 2500) };
+                }
             }
         }
         gas
     }
 
     #[test]
-    fn the_edge_of_a_cloud_keeps_its_element_at_every_shift() {
-        use crate::gas_render::flavor::Flavor;
-        let catalog = crate::play::real_catalog();
-        let t = &catalog.tables;
-        // Every Element that looks unlike the default of its channel.
-        for name in [
-            "Slime",
-            "HexOoze",
-            "Electricity",
-            "Gunpowder",
-            "Brimstone",
-            "Snow",
-            "Ice",
-        ] {
-            let gas = thin_clouds(t, name, 0);
-            let own = Flavor::named(name);
-            let flavors = Flavor::field(t, &gas);
-            let (w, h) = (usize::from(gas.w), usize::from(gas.h));
-            let field = [&gas.brine, &gas.miasma, &gas.neutral]
-                .into_iter()
-                .find(|f| f.iter().any(|&d| d > 0))
-                .unwrap();
-            let mut edge = 0;
-            for y in 0..h - 1 {
-                for x in 0..w - 1 {
-                    let i = y * w + x;
-                    for step in 0..64 {
-                        let tap = GasTap {
-                            indices: [i, i + 1, i + w, i + w + 1],
-                            fx: (step % 8) as f32 / 8.0,
-                            fy: (step / 8) as f32 / 8.0,
-                        };
-                        // The renderer skips thinner gas than this.
-                        if tap.density(field) < 0.018 {
-                            continue;
-                        }
-                        for sy in [-0.5, 0.0, 0.5] {
-                            for sx in [-0.5, 0.0, 0.5] {
-                                let shift = Vec2::new(sx, sy);
-                                let seen = tap.label(&flavors, shift);
-                                assert!(
-                                    seen == own,
-                                    "{name} loses its look at cell {x},{y} step {step} shift {shift}"
-                                );
-                                edge += 1;
-                            }
-                        }
-                    }
-                }
-            }
-            assert!(edge > 10_000, "{name}: {edge}");
-        }
-    }
-
-    #[test]
-    fn a_thin_cloud_shows_no_color_from_its_channel() {
+    fn a_cloud_keeps_its_own_look_where_it_mixes_with_another() {
         let catalog = crate::play::real_catalog();
         let t = &catalog.tables;
         let cells = vec![sim::Cell::default(); usize::from(W) * usize::from(H)];
-        // Electricity shares a channel with Acid, which would show as green.
-        for tick in (0..240).step_by(20) {
-            let mut px = vec![0u8; cells.len() * 4];
-            draw_gas_overlay(&mut px, &cells, t, &thin_clouds(t, "Electricity", tick));
-            let drawn = px.chunks(4).filter(|p| p[2] > 40).count();
-            assert!(drawn > 300, "the clouds are drawn: {drawn}");
-            let green = px
-                .chunks(4)
-                .filter(|p| p[1] > p[2].saturating_add(12))
-                .count();
-            assert_eq!(green, 0, "Acid green at tick {tick}");
+        // The plain color of each channel: Acid green, or Oil violet.
+        type Stray = fn(&[u8]) -> bool;
+        let green: Stray = |p| p[1] > p[0].max(p[2]).saturating_add(12);
+        let lime: Stray = |p| p[1] > p[0] && p[0] > p[2].saturating_add(12);
+        let violet: Stray = |p| p[2] > p[0].saturating_add(30);
+        let mut found = Vec::new();
+        for (name, stray, others) in [
+            (
+                "Electricity",
+                green,
+                &["smoke", "Gunpowder", "Water", "ArcaneFlux", "Fire"][..],
+            ),
+            (
+                "HexOoze",
+                green,
+                &["smoke", "Gunpowder", "Water", "ArcaneFlux", "Fire"],
+            ),
+            ("Slime", lime, &["smoke", "Water", "ArcaneFlux"]),
+            ("Gunpowder", violet, &["smoke", "Fire"]),
+            ("Brimstone", violet, &["smoke", "Fire"]),
+        ] {
+            for other in others {
+                let mut pixels = 0;
+                for tick in (0..240).step_by(20) {
+                    let mut px = vec![0u8; cells.len() * 4];
+                    draw_gas_overlay(&mut px, &cells, t, &mixed_clouds(t, name, other, tick));
+                    let drawn = px
+                        .chunks(4)
+                        .filter(|p| p[..3].iter().any(|&c| c > 40))
+                        .count();
+                    assert!(drawn > 1000, "{name} is drawn: {drawn}");
+                    pixels += px.chunks(4).filter(|p| stray(p)).count();
+                }
+                if pixels > 0 {
+                    found.push(format!("{name} in {other}: {pixels}"));
+                }
+            }
         }
+        assert!(found.is_empty(), "pixels in the plain color: {found:?}");
     }
 
     #[test]
