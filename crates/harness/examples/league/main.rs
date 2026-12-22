@@ -291,23 +291,32 @@ fn seat_input(
     }
 }
 
-/// Pixels between the rival and the end of the aim line of the cast in `input`; for a ray, its
-/// nearest point.
-fn lands_off(sim: &Sim, input: TickInput) -> Option<i32> {
+/// Pixels between the rival and the end of the aim line of the cast in `input` (for a ray, its
+/// nearest point), and the same for the best aim that spell had from there.
+fn lands_off(sim: &Sim, input: TickInput) -> Option<[i32; 2]> {
     let Some(sim::Act::Cast { slot, power }) = input.act else {
         return None;
     };
     let id = sim.turn().active_artificer?;
     let all = sim.artificers();
     let foe = all.iter().find(|a| a.id != id && a.alive)?;
-    let mut line = sim::ShotPreview::default();
-    sim.lead_previewer(id, slot, 300)?(input.aim, power, &mut line);
+    let look = sim.lead_previewer(id, slot, 300)?;
     let off = |p: sim::Px| agent::world::dist(p.x - foe.pos.x, p.y - foe.pos.y);
-    match line.impact {
-        Some(i) if !line.instant => Some(off(i.at)),
-        _ if line.instant => line.path.iter().map(|p| off(*p)).min(),
-        _ => line.path.last().map(|p| off(*p)),
-    }
+    let mut line = sim::ShotPreview::default();
+    let mut ends = |aim, power| {
+        look(aim, power, &mut line);
+        match line.impact {
+            Some(i) if !line.instant => Some(off(i.at)),
+            _ if line.instant => line.path.iter().map(|p| off(*p)).min(),
+            _ => line.path.last().map(|p| off(*p)),
+        }
+    };
+    let this = ends(input.aim, power)?;
+    let best = (0..72)
+        .flat_map(|a| [45, 60, 75, 90, 100].map(|p| (agent::angle_from_decideg(a * 50), p)))
+        .filter_map(|(aim, power)| ends(aim, power))
+        .min();
+    Some([this, best.unwrap_or(this).min(this)])
 }
 
 fn duel(
@@ -330,8 +339,9 @@ fn duel(
     let mut hurt: Vec<Value> = Vec::new();
     let mut first_asked = [None; 2];
     let mut cast_log: Vec<[u32; 3]> = Vec::new();
-    // With `--blame`: [turn, seat, pixels between the rival and where the aim line ends].
-    let mut landed: Vec<[i64; 3]> = Vec::new();
+    // With `--blame`: [turn, seat, pixels between the rival and where the aim line ends, the same for the
+    // best aim that spell had].
+    let mut landed: Vec<[i64; 4]> = Vec::new();
     // What was wrong with the last turn each seat got: could it have lived?
     let mut this_turn: Option<(Sim, Option<escape::Cast>)> = None;
     let mut history: Vec<explain::Before> = Vec::new();
@@ -381,9 +391,14 @@ fn duel(
         );
         let at = (options.explain && casting).then(|| sim.clone());
         if options.blame
-            && let (Some(i), Some(off)) = (acting, lands_off(&sim, input))
+            && let (Some(i), Some([off, best])) = (acting, lands_off(&sim, input))
         {
-            landed.push([i64::from(turn) + 1, i as i64, i64::from(off)]);
+            landed.push([
+                i64::from(turn) + 1,
+                i as i64,
+                i64::from(off),
+                i64::from(best),
+            ]);
         }
         if casting && let Some((_, cast)) = &mut this_turn {
             *cast = Some(escape::Cast {
