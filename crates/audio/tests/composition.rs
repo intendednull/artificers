@@ -333,3 +333,41 @@ fn equal_input_gives_equal_commands_and_episodes_differ() {
     );
     assert_ne!(s[0].2[1].rate, s[1].2[1].rate);
 }
+
+/// The complete path: water falls on lava in the simulation, and the director composes the sound.
+#[test]
+fn simulated_water_on_lava_plays_splash_steam_and_the_lava_loop() {
+    const WIDTH: u16 = 512;
+    const FLOOR: u16 = 200;
+    let mut r = Rig::new(true);
+    let t = std::sync::Arc::new(r.t.clone());
+    let mut init = sim::MatchInit::duel(51, &t);
+    init.config.mode = sim::MatchMode::Sandbox;
+    init.config.wind = sim::WindPreset::Calm;
+    init.seats.truncate(1);
+    let mut level = sim::Level::flat(WIDTH, 288);
+    level.spawns = vec![(24, FLOOR - 1)];
+    level.cells[usize::from(FLOOR) * usize::from(WIDTH)..].fill(r.mat("Bedrock"));
+    let mut fill = |rows: std::ops::Range<u16>, name| {
+        for y in rows {
+            let start = usize::from(y) * usize::from(WIDTH) + 236;
+            level.cells[start..start + 40].fill(r.mat(name));
+        }
+    };
+    fill(FLOOR - 30..FLOOR - 20, "Water");
+    fill(FLOOR - 6..FLOOR, "Lava");
+    init.level = level;
+    let mut sim = sim::Sim::new(t, &init).unwrap();
+    let mut log = Vec::new();
+    for _ in 0..180 {
+        sim.tick(sim::TickInput::default(), &mut Vec::new());
+        let stats = *sim.stats();
+        log.extend(r.frame(&stats));
+    }
+    let played: Vec<_> = starts(&log, false);
+    let first = names(&played[0].2);
+    assert!(first[0].starts_with("splash_") && first[1].starts_with("steam_quench_"));
+    let loops = starts(&log, true);
+    assert_eq!(names(&loops[0].2), ["lava_loop"]);
+    assert_eq!(r.b.count("quench"), 0);
+}
