@@ -1342,7 +1342,7 @@ if (opt['bot-strip']) {
   try {
     if (!shotDir) throw Error('--bot-strip needs --shots DIR');
     const {filmBot} = await import('./bot-strip.mjs');
-    const n = await filmBot({turns: Number(opt['bot-strip']), book: opt['bot-book'], arena: opt['bot-map'], ui, send, evaluate, runStep, synced, W, H, shotDir,
+    const n = await filmBot({turns: Number(opt['bot-strip']), arena: opt['bot-map'], ui, send, evaluate, runStep, synced, W, H, shotDir,
       log: (m) => console.log('  bot: ' + m)});
     console.log(`pass Bot strips (${n} turns)`);
     results.push({suite: 'bot-strip', pass: true});
