@@ -3,6 +3,7 @@
 //! The limits below were measured with each behaviour switched on and off; every test says what
 //! it reads without the change.
 
+use agent::action::Dir;
 use agent::footwork::{Care, Footwork};
 use agent::{
     Bot, BotKind, Controller, LeaguePilot, LeagueStrategy, MatchInfo, Retreat, Step, TurnPlan,
@@ -182,9 +183,8 @@ fn an_empty_gauge_still_jumps_the_wall_out_of_lava() {
     assert!(out, "still at {:?}", sim.artificers()[0].pos);
 }
 
-/// Electric fog hangs around whoever lets it out. With four such spells and three harmless
-/// ones, Easy would pick fog more than half the time; thinking the shot through, it mostly
-/// takes something else, and on its careless turns it still doesn't.
+/// Electric fog hangs around whoever lets it out. Thinking the shot through, Easy takes something
+/// else when it could not get out in time, and on its careless turns it still doesn't.
 #[test]
 fn easy_thinks_twice_before_a_spell_that_mostly_hurts_itself() {
     let t = tables();
@@ -205,15 +205,18 @@ fn easy_thinks_twice_before_a_spell_that_mostly_hurts_itself() {
     for seed in 0..60 {
         let (sim, info) = floor(&t, &book, seed, 64);
         let plan = Bot::new(BotKind::Easy, SeatId(0)).plan(&sim, &info);
-        let Some(Step::Cast { slot, .. }) = plan.steps.last() else {
+        // The rival is to the right: a shot to the left is a wasted turn.
+        let Some(Step::Cast { slot, aim, .. }) = plan.steps.last() else {
             continue;
         };
+        if (900..2700).contains(aim) {
+            continue;
+        }
         fog += i32::from(*slot < 4);
         own += play(&sim, &info, &plan)[0];
     }
-    // Without the second thought: fog 31 times, 758 health.
-    assert!(fog <= 20, "fog {fog} of 60");
-    assert!(own <= 540, "lost {own} health to itself");
+    // Without the second thought: 244. It walks out of most fog, so it still casts it often.
+    assert!(own <= 200, "lost {own} health to itself");
     // Its careless turns are part of the fun.
     assert!(
         fog >= 3 && own >= 60,
@@ -240,6 +243,47 @@ fn easy_minds_its_feet_on_most_turns_but_not_all() {
         })
         .count();
     assert!((65..=95).contains(&careful), "{careful} of 100");
+}
+
+/// About one turn in eight Easy does something pointless, and it looks like something: it strolls
+/// about, or lobs a spell away from its rival. Not while it stands in lava.
+#[test]
+fn easy_wastes_a_turn_now_and_then_but_not_in_lava() {
+    let t = tables();
+    let book = starter(&t, "Ignis");
+    let count = |lava: bool| {
+        let (mut left, mut right, mut lobs) = (0, 0, 0);
+        for seed in 0..240 {
+            let (mut sim, info) = floor(&t, &book, seed, 160);
+            let at = sim.artificers()[0].pos;
+            if lava {
+                for x in at.x - 30..at.x + 30 {
+                    sim.paint_cell(x as u16, 199, mat(&t, "Lava"));
+                }
+            }
+            let plan = Bot::new(BotKind::Easy, SeatId(0)).plan(&sim, &info);
+            match plan.steps[..] {
+                [Step::Walk { dir, px }, .., Step::EndTurn] => {
+                    assert!(px >= 40, "seen to move");
+                    if dir == Dir::Left {
+                        left += 1
+                    } else {
+                        right += 1
+                    }
+                }
+                // The rival is to the right.
+                [Step::Cast { aim, .. }] if (900..2700).contains(&aim) => lobs += 1,
+                [Step::EndTurn] => panic!("stood there"),
+                _ => {}
+            }
+        }
+        (left, right, lobs)
+    };
+    let (left, right, lobs) = count(false);
+    let all = left + right + lobs;
+    assert!((12..=60).contains(&all), "{all} of 240");
+    assert!(left > 0 && right > 0 && lobs > 0, "{left} {right} {lobs}");
+    assert_eq!(count(true), (0, 0, 0), "it has better things to do");
 }
 
 /// Easy with the starter books against one fixed, badly aiming script. Beginners meet this bot:

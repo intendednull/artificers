@@ -790,11 +790,11 @@ fn easy_idle(sim: &Sim, info: &MatchInfo, me: &ArtificerView, max_slots: u8) -> 
             return Some(vec![step]);
         }
     }
-    let room = |right: bool| walk_room(sim, me, if right { 1 } else { -1 }, 90);
-    let right = if dice.is_multiple_of(4) {
-        room(true) >= room(false)
+    let (left, right) = (walk_room(sim, me, -1, 90), walk_room(sim, me, 1, 90));
+    let right = if left.min(right) > 30 {
+        dice & 2 != 0
     } else {
-        room(true) > 30
+        right > left
     };
     let (there, back) = if right {
         (Dir::Right, Dir::Left)
