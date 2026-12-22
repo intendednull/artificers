@@ -718,6 +718,7 @@ impl Sim {
             slot,
             x: c.x,
             y: c.y,
+            motion: (w.vx, w.vy),
         };
         let dir = (crate::trig::cos(aim), -crate::trig::sin(aim));
         self.launch_group(origin, 0, &shots, dir, power, out);
@@ -794,6 +795,7 @@ impl Sim {
             slot,
             x: c.x,
             y: c.y,
+            motion: (w.vx, w.vy),
         };
         self.launch_stroke_group(origin, &shots, &stroke, aim, out);
         Ok(())

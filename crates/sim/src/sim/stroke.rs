@@ -268,7 +268,8 @@ impl Sim {
         if stroke.n == 0 || usize::from(stroke.n) > STROKE_MAX_PTS {
             return Err(RejectReason::BadTarget);
         }
-        let w = self.posed(wi, from);
+        // A stroke is painted, so the caster's speed changes nothing.
+        let w = self.posed(wi, from.map(|at| crate::Pose { at, vx: 0, vy: 0 }));
         let group = self.root_group(&w, slot).ok_or(RejectReason::BadSpell)?;
         let (node, offset) = group.first().ok_or(RejectReason::BadSpell)?;
         if node.kind != DeliveryKind::Paint {

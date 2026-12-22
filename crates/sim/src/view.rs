@@ -56,6 +56,14 @@ pub struct LineFlash {
     pub pulse: bool,
 }
 
+/// Where a guide takes its caster to be, and how it moves: the hitbox centre and the velocity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pose {
+    pub at: Px,
+    pub vx: Fx,
+    pub vy: Fx,
+}
+
 /// Which way a artificer faces.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Facing {

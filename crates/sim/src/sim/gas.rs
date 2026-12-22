@@ -3030,6 +3030,7 @@ mod tests {
                 slot: 0,
                 x: 182,
                 y: 276,
+                motion: (0, 0),
             },
             0,
             &n,
@@ -3202,6 +3203,7 @@ mod tests {
                 slot: 0,
                 x,
                 y: a.y - 12,
+                motion: (0, 0),
             };
             let mut events = vec![];
             let dir = (0, -crate::trig::Q14);

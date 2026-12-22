@@ -79,8 +79,8 @@ pub use spellbook::{
 pub use start::{BlobHash, MatchStart, SeatStart, first_seat};
 pub use tables::{Burn, FlagRules, GasSpecies, Tables};
 pub use view::{
-    ARTIFICER_H, ARTIFICER_W, ArtificerView, BodyKind, BodyView, Facing, PreviewHit, PreviewImpact,
-    STATUS_KINDS, ShotPreview, TurnView,
+    ARTIFICER_H, ARTIFICER_W, ArtificerView, BodyKind, BodyView, Facing, Pose, PreviewHit,
+    PreviewImpact, STATUS_KINDS, ShotPreview, TurnView,
 };
 
 use serde::{Deserialize, Serialize};

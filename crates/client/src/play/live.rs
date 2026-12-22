@@ -461,6 +461,17 @@ impl Net {
         (own == id && self.is_live_match()).then_some(at)
     }
 
+    /// [`Net::own_pose`] and the predicted speed: a Ball takes the caster's speed with it.
+    pub(crate) fn own_launch(&self, id: sim::ArtificerId) -> Option<sim::Pose> {
+        let at = self.own_pose(id)?;
+        let (_, walk) = self.own_body.drawn?;
+        Some(sim::Pose {
+            at,
+            vx: walk.vx,
+            vy: walk.vy,
+        })
+    }
+
     /// Moves the local player's Artificer in `artificers`, the views about to be drawn, to
     /// where its own controls have already taken it.
     pub(crate) fn draw_own(&self, artificers: &mut [sim::ArtificerView]) {

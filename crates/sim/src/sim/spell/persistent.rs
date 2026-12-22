@@ -594,6 +594,7 @@ impl Sim {
                         journey: watch.journey,
                         x: at.x,
                         y: at.y,
+                        motion: (0, 0),
                     };
                     let dir = if dir == (0, 0) {
                         (i32::from(watch.dir.0), i32::from(watch.dir.1))

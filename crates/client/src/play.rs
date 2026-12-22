@@ -10878,6 +10878,7 @@ pub(crate) mod tests {
                 shots: Vec<sim::BodyId>,
                 landed: Vec<sim::Px>,
                 pose: sim::Px,
+                launch: Option<sim::Pose>,
                 began: Option<sim::Px>,
             }
             let mut flight: Option<Flight> = None;
@@ -10899,17 +10900,24 @@ pub(crate) mod tests {
                     .sim()
                     .and_then(|s| s.artificers().into_iter().find(|w| w.seat == Some(seat)));
                 if let Some(w) = me.filter(|w| w.alive && t > start + 1_000) {
-                    let pose = peers[1].own_pose(w.id).expect("a predicted pose");
+                    let launch = peers[1].own_launch(w.id).expect("a predicted pose");
+                    let pose = launch.at;
+                    let moving = |at| sim::Pose { at, ..launch };
+                    let real = sim::Pose {
+                        at: w.pos,
+                        vx: w.vx,
+                        vy: w.vy,
+                    };
                     let drawn = peers[1].own_body.whole.unwrap();
                     lead.push((pose.x - w.pos.x).unsigned_abs().into());
                     // The first dot keeps the place by the predicted body that it has by the
                     // room's without a pose, unless a wall cuts one of the two first steps short.
-                    let first = |from: Option<sim::Px>, body: sim::Px| {
+                    let first = |from: Option<sim::Pose>, body: sim::Px| {
                         let shot = guide(&peers[1], slot, humans[1].aim, from)?;
                         let dot = shot.path.first().filter(|_| shot.path.len() > 2)?;
                         Some((dot.x - body.x, dot.y - body.y))
                     };
-                    if let (Some(a), Some(b)) = (first(Some(pose), pose), first(None, w.pos)) {
+                    if let (Some(a), Some(b)) = (first(Some(launch), pose), first(None, w.pos)) {
                         dots += 1;
                         same += u32::from(a == b);
                         step = step.max(a.0.abs()).max(a.1.abs());
@@ -10921,7 +10929,7 @@ pub(crate) mod tests {
                     let tick = peers[1].sim().unwrap().tick_count();
                     while probes.front().is_some_and(|p| p.tick <= tick) {
                         let p = probes.pop_front().unwrap();
-                        let truth = wall(guide(&peers[1], p.slot, p.aim, Some(w.pos)));
+                        let truth = wall(guide(&peers[1], p.slot, p.aim, Some(real)));
                         if let (Some(at), true) = (truth, p.guided.iter().all(Option::is_some)) {
                             for (all, g) in missed.iter_mut().zip(p.guided.into_iter().flatten()) {
                                 all.push(far(g, at));
@@ -10938,7 +10946,8 @@ pub(crate) mod tests {
                                 x: w.pos.x + (pose.x - w.pos.x).clamp(-most, most),
                                 y: w.pos.y + (pose.y - w.pos.y).clamp(-most, most),
                             };
-                            guide(&peers[1], slot, aim, Some(at)).and_then(|s| Some(s.impact?.at))
+                            guide(&peers[1], slot, aim, Some(moving(at)))
+                                .and_then(|s| Some(s.impact?.at))
                         });
                         // The room moves the body once more before it casts.
                         let tick = tick + peers[1].own_body.tally.ahead + 1;
@@ -10964,9 +10973,10 @@ pub(crate) mod tests {
                             }
                         }
                         flight = Some(Flight {
-                            guided: guide(&peers[1], slot, humans[1].aim, Some(pose))
+                            guided: guide(&peers[1], slot, humans[1].aim, Some(launch))
                                 .and_then(|s| Some(s.impact?.at)),
                             pose,
+                            launch: Some(launch),
                             ..Flight::default()
                         });
                         peers[1].m.as_mut().unwrap().pending = Some(Act::Cast { slot, power: 100 });
@@ -10987,7 +10997,9 @@ pub(crate) mod tests {
                             f.shots.push(body);
                             if f.began.is_none() {
                                 f.began = Some(at);
-                                f.exact = wall(guide(&peers[1], slot, humans[1].aim, Some(at)));
+                                // Walking at a steady speed on the cast's tick.
+                                let from = f.launch.map(|p| sim::Pose { at, ..p });
+                                f.exact = wall(guide(&peers[1], slot, humans[1].aim, from));
                             }
                         }
                         SimEvent::Impact { body, at, .. } if f.shots.contains(&body) => {

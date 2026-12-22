@@ -155,6 +155,7 @@ impl Sim {
                     slot,
                     x,
                     y,
+                    motion: (w.vx, w.vy),
                 };
                 let lead = lead_copy(node);
                 let others = (0..node.copies).filter(|&k| k != lead);
@@ -380,13 +381,13 @@ impl Sim {
         self.stroke_warnings_from(owner, slot, stroke, None)
     }
 
-    /// [`Sim::stroke_warnings`] for a caster standing at `from` (see [`Sim::guide_warnings_from`]).
+    /// [`Sim::stroke_warnings`] for a caster in the pose `from` (see [`Sim::guide_warnings_from`]).
     pub fn stroke_warnings_from(
         &self,
         owner: ArtificerId,
         slot: u8,
         stroke: &Stroke,
-        from: Option<Px>,
+        from: Option<Pose>,
     ) -> Vec<Px> {
         let mut warnings = Vec::new();
         let Some(w) = self

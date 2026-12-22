@@ -1001,7 +1001,7 @@ impl Sim {
         self.preview_guide_from(artificer, slot, aim, power, max_ticks, None, out)
     }
 
-    /// [`Sim::preview_guide`] for a caster whose hitbox is centred on `from`: the shot starts
+    /// [`Sim::preview_guide`] for a caster in the pose `from`: the shot starts
     /// there. `None` uses the caster as the sim has it.
     #[allow(clippy::too_many_arguments)] // one aim, a starting pose and the path to fill
     pub fn preview_guide_from(
@@ -1011,7 +1011,7 @@ impl Sim {
         aim: crate::Angle,
         power: u8,
         max_ticks: u16,
-        from: Option<crate::Px>,
+        from: Option<crate::Pose>,
         out: &mut crate::ShotPreview,
     ) -> Result<(), crate::RejectReason> {
         self.preview::<true, true, false>(artificer, slot, aim, power, max_ticks, from, out)
@@ -1034,7 +1034,7 @@ impl Sim {
         self.guide_warnings_from(artificer, slot, aim, power, max_ticks, None, out)
     }
 
-    /// [`Sim::guide_warnings`] for a caster whose hitbox is centred on `from`: the shot starts
+    /// [`Sim::guide_warnings`] for a caster in the pose `from`: the shot starts
     /// there, and that is the body it could hurt. `None` uses the caster as the sim has it.
     #[allow(clippy::too_many_arguments)] // one aim, a starting pose and the path to fill
     pub fn guide_warnings_from(
@@ -1044,7 +1044,7 @@ impl Sim {
         aim: crate::Angle,
         power: u8,
         max_ticks: u16,
-        from: Option<crate::Px>,
+        from: Option<crate::Pose>,
         out: &mut crate::ShotPreview,
     ) -> Result<Vec<crate::Px>, crate::RejectReason> {
         self.preview::<true, true, true>(artificer, slot, aim, power, max_ticks, from, out)
