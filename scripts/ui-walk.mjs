@@ -279,10 +279,44 @@ ws.addEventListener('message', (ev) => {
     }
   }
 });
+/** After a timeout: does each page still answer, and is its main thread busy or waiting? */
+async function whyStuck(method, params, sid) {
+  const ask = (m, p, s, ms) => new Promise((resolve) => {
+    const id = nextId++;
+    const t = setTimeout(() => { pending.delete(id); resolve(null); }, ms);
+    pending.set(id, (msg) => { clearTimeout(t); resolve(msg.result ?? {error: msg.error?.message}); });
+    ws.send(JSON.stringify({id, method: m, params: p, sessionId: s}));
+  });
+  // The browser answers this one even while a script runs.
+  const busy = async (s) => Object.fromEntries(((await ask('Performance.getMetrics', {}, s, 3000))?.metrics ?? [])
+    .filter((m) => ['Timestamp', 'TaskDuration', 'ScriptDuration', 'JSHeapUsedSize'].includes(m.name)).map((m) => [m.name, m.value]));
+  console.log(`stuck: ${method} on ${sid?.slice(0, 6)}: ${JSON.stringify(params).slice(0, 400)}`);
+  console.log(`stuck: page errors ${JSON.stringify(consoleErrors.slice(-6))}`);
+  const {targetInfos = []} = await ask('Target.getTargets', {}, undefined, 3000) ?? {};
+  console.log(`stuck: targets ${JSON.stringify(targetInfos.filter((t) => t.type === 'page').map((t) => [t.url.slice(0, 60), t.attached]))}`);
+  if (!targetInfos.length) { console.log('stuck: the browser itself is gone. Did its display close?'); return; }
+  await Promise.all([...sessions].map(async (s) => {
+    const a = await busy(s);
+    const answers = await ask('Runtime.evaluate', {expression: '[document.visibilityState, Math.round(performance.now())].join()'}, s, 3000);
+    const frame = await ask('Runtime.evaluate', {expression: 'new Promise((r) => requestAnimationFrame(() => r("frame")))', awaitPromise: true}, s, 3000);
+    const b = await busy(s);
+    console.log(`stuck: page ${s.slice(0, 6)}: script ${answers?.result?.value ?? 'NO ANSWER'}, ${frame?.result?.value ?? 'NO FRAME'}, `
+      + `busy ${(b.TaskDuration - a.TaskDuration).toFixed(2)} s of ${(b.Timestamp - a.Timestamp).toFixed(2)} s, heap ${Math.round(b.JSHeapUsedSize / 1e6)} MB`);
+  }));
+}
+let explained = false;
+const sessions = new Set();
 const send = (method, params = {}, sid = session) =>
   new Promise((resolve, reject) => {
     const id = nextId++;
-    const t = setTimeout(() => reject(new Error(`CDP ${method} timed out`)), STEP_TIMEOUT);
+    if (sid && !sessions.has(sid) && method === 'Runtime.evaluate') {
+      sessions.add(sid);
+      ws.send(JSON.stringify({id: nextId++, method: 'Performance.enable', params: {}, sessionId: sid}));
+    }
+    const t = setTimeout(async () => {
+      if (!explained) { explained = true; await whyStuck(method, params, sid).catch((e) => console.log(`stuck: ${e}`)); }
+      reject(new Error(`CDP ${method} timed out`));
+    }, STEP_TIMEOUT);
     pending.set(id, (m) => {
       clearTimeout(t);
       m.error ? reject(new Error(`${method}: ${m.error.message}`)) : resolve(m.result);
