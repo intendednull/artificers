@@ -102,6 +102,7 @@
     <!-- wasm-opt runs in release builds only. Rust's wasm32 target emits these features by
          default; binaryen must be told, or it rejects the module. -->
     <link data-trunk rel="rust" href="../crates/client/Cargo.toml" data-bin="client"
+          data-initializer="loading.mjs"
           data-wasm-opt="z"
           data-wasm-opt-params="--converge --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-reference-types --enable-multivalue --enable-mutable-globals" />
     <link data-trunk rel="copy-dir" href="assets" />
@@ -181,18 +182,87 @@
         -webkit-touch-callout: none;
       }
 
-      /* The first opaque game frame covers this while the canvas keeps focus. */
-      .artificers-loading {
+      /* The first opaque game frame covers this while the canvas keeps focus. Only transform and
+         opacity move: the browser goes on drawing those while the game blocks this page's script. */
+      #artificers-loading {
         position: fixed;
         inset: 0;
         display: grid;
         place-content: center;
         justify-items: center;
-        gap: 14px;
-        color: #f2d086;
+        gap: 12px;
+        color: #F2D086;
         font: 700 clamp(24px, 5vw, 42px) system-ui, sans-serif;
         letter-spacing: 0.05em;
+        text-align: center;
         pointer-events: none;
+      }
+
+      #artificers-loading svg {
+        grid-area: 1 / 1;
+        display: block;
+        width: clamp(72px, 20vh, 112px);
+        height: clamp(72px, 20vh, 112px);
+      }
+
+      #artificers-loading .ring {
+        animation: artificers-turn 4s linear infinite;
+        will-change: transform, opacity;
+      }
+
+      @keyframes artificers-turn { to { transform: rotate(360deg); } }
+      @keyframes artificers-pulse { 50% { opacity: 0.35; } }
+
+      #artificers-loading .track {
+        width: min(260px, 60vw);
+        height: 8px;
+        overflow: hidden;
+        box-sizing: border-box;
+        background: #1C232C;
+        border: 1px solid #C49A54;
+      }
+
+      #artificers-loading .fill {
+        height: 100%;
+        background: #3EEAD8;
+        transform: scaleX(0);
+        transform-origin: 0 50%;
+        transition: transform 0.2s linear;
+      }
+
+      #artificers-loading .line {
+        min-height: 1.4em;
+        font-size: 15px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        color: #EDE5D2;
+      }
+
+      /* A cached game is here before this shows, so the bar never flashes. */
+      #artificers-loading .track, #artificers-loading .line { opacity: 0; }
+      #artificers-loading[data-bar] .track, #artificers-loading[data-bar] .line,
+      #artificers-loading[data-stage="start"] .line, #artificers-loading[data-stage="failed"] .line { opacity: 1; }
+
+      #artificers-loading button { display: none; }
+      #artificers-loading[data-stage="failed"] { z-index: 8000; background: #121114; pointer-events: auto; }
+      #artificers-loading[data-stage="failed"] .ring { animation: none; }
+      #artificers-loading[data-stage="failed"] .track { display: none; }
+      #artificers-loading[data-stage="failed"] button {
+        display: block;
+        min-width: 120px;
+        min-height: 44px;
+        font: 600 16px system-ui, sans-serif;
+        color: #EAE3D2;
+        background: #261F15;
+        border: 2px solid #C89B54;
+        cursor: pointer;
+        touch-action: manipulation;
+      }
+
+      @media (max-height: 420px) { #artificers-loading { gap: 7px; } }
+      @media (prefers-reduced-motion: reduce) {
+        #artificers-loading .ring { animation: artificers-pulse 2.4s ease-in-out infinite; }
+        #artificers-loading .fill { transition: none; }
       }
 
       canvas#artificers {
@@ -349,10 +419,79 @@
     </style>
   </head>
   <body>
-    <div class="artificers-loading" aria-hidden="true">
-      <img src="favicon.ico" width="32" height="32" alt="" />
+    <div id="artificers-loading">
+      <div style="display: grid" aria-hidden="true">
+        <svg class="ring" viewBox="0 0 100 100" fill="none" stroke="#C49A54" stroke-width="3">
+          <circle cx="50" cy="50" r="46"/><circle cx="50" cy="50" r="36" stroke="#303C47"/>
+          <g stroke="#F2D086"><path d="M50 9v8" transform="rotate(0 50 50)"/><path d="M50 9v5" transform="rotate(30 50 50)"/><path d="M50 9v5" transform="rotate(60 50 50)"/><path d="M50 9v8" transform="rotate(90 50 50)"/><path d="M50 9v5" transform="rotate(120 50 50)"/><path d="M50 9v5" transform="rotate(150 50 50)"/><path d="M50 9v8" transform="rotate(180 50 50)"/><path d="M50 9v5" transform="rotate(210 50 50)"/><path d="M50 9v5" transform="rotate(240 50 50)"/><path d="M50 9v8" transform="rotate(270 50 50)"/><path d="M50 9v5" transform="rotate(300 50 50)"/><path d="M50 9v5" transform="rotate(330 50 50)"/></g>
+          <path d="M50 14A36 36 0 0 1 81 32" stroke="#3EEAD8" stroke-width="5"/>
+        </svg>
+        <svg viewBox="-21 -20 74 74" fill="none" stroke="#3EEAD8" stroke-width="2">
+          <path d="M16 6L24 14L19 19L23 25L16 22L9 25L13 19L8 14ZM16 7V25"/>
+          <path d="M16 12L19 15L16 18L13 15Z" fill="#F2D086" stroke="none"/>
+        </svg>
+      </div>
       Artificers
+      <div class="track" role="progressbar" aria-label="Download"><div class="fill"></div></div>
+      <div class="line" role="status"></div>
+      <button type="button">Reload</button>
     </div>
+    <script>
+      // The loading screen: a bar for the download, then "Starting up" until the game's own picture
+      // covers it. `loading.mjs` reports the download. Failures are caught here, because the scripts
+      // that would report them may be what failed.
+      (function () {
+        var el = document.getElementById('artificers-loading');
+        var fill = el.querySelector('.fill'), track = el.querySelector('.track'), line = el.querySelector('.line');
+        var started = false, stalled = false, watch = 0, bar = 0;
+        var stage = '', words = { download: 'Downloading', start: 'Starting up' };
+        function set(next, text) {
+          if ((stage === 'failed' && !stalled) || stage === 'done') return;
+          stalled = false;
+          stage = el.dataset.stage = next;
+          line.textContent = text || words[next];
+        }
+        function showBarIn(ms) {
+          clearTimeout(bar);
+          bar = setTimeout(function () { if (stage === 'download') el.dataset.bar = ''; }, ms);
+        }
+        // Chrome reports nothing when a compressed download is cut off: the bytes just stop.
+        function expectBytes() {
+          clearTimeout(watch);
+          watch = setTimeout(function () { failed(); stalled = true; }, 15000);
+        }
+        function progress(part) {
+          // The bar waits for the first bytes, because a slow device can take a while to ask for them.
+          if (!started) { started = true; showBarIn(300); }
+          expectBytes();
+          if (stalled) set('download');
+          fill.style.transform = 'scaleX(' + part + ')';
+          track.setAttribute('aria-valuenow', Math.round(part * 100));
+        }
+        function failed() { set('failed', "The game didn't download. Check your connection and try again."); }
+        el.querySelector('button').onclick = function () { window.location.reload(); };
+        // A script that did not arrive, a connection lost halfway, and a game that stopped at once.
+        window.addEventListener('error', function (e) {
+          if (e.target && e.target.tagName === 'SCRIPT') failed();
+          else if (stage === 'start' && e.error instanceof WebAssembly.RuntimeError) set('failed', "The game couldn't start.");
+        }, true);
+        window.addEventListener('unhandledrejection', function () { if (stage === 'download') failed(); });
+        // Once the game has drawn for a second it covers all of this: stop drawing underneath it.
+        var frames = 0;
+        function covered() {
+          if (window.__artificers_ui && ++frames > 60) { set('done'); el.remove(); }
+          else if (stage !== 'failed') requestAnimationFrame(covered);
+        }
+        set('download');
+        showBarIn(1500);
+        expectBytes();
+        window.__artificers_loading = {
+          progress: progress,
+          downloaded: function () { progress(1); clearTimeout(watch); set('start'); requestAnimationFrame(covered); },
+          failed: failed,
+        };
+      })();
+    </script>
     <canvas id="artificers" aria-label="Artificers"></canvas>
 
     <div id="artificers-kb-bar" role="region" aria-label="Text input">
