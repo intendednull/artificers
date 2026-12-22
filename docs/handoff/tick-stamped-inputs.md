@@ -40,17 +40,47 @@ away and rebuilt each time, never hashed and never sent.
   reconnect and seat change, and an entry expires after one second. A knockout keeps it, because the log keeps going.
   If the room's 15-tick hold runs out, the log shows neutral and prediction follows it.
 - **Corrections.** The drawn position keeps the difference as an offset that fades over about 100 ms. Differences over
-  64 px, respawns and teleports jump at once. The camera and the aim line follow the drawn position.
-- **The aim guide starts from the prediction**, without the slide: its dots, "may hit you" warnings, Warp landing and
+  64 px, respawns and teleports jump at once. The camera follows the drawn position.
+- **Limit.** The body is drawn at most 6 px from the room's on each axis (`predict::LEAD_PX`), whatever its speed.
+- **Aiming starts from the prediction** without that limit: a cast leaves from there, so the aim angle, the click's
+  power and the Brush reach are measured from it and the shot passes through the cursor.
+- **The aim guide starts from the prediction**, without the slide or the limit: its dots, "may hit you" warnings, Warp landing and
   Brush plan, and the caster's own body in its hit tests. `Sim::guide_warnings_from`, `warp_guide_from`,
   `stroke_warnings_from` and `plan_stroke_from` take that starting pose, read-only; without one they are the old guide.
   A stroke past the reach is clipped by the room, never refused.
+- **The first dots of the guide are not exact.** In a long fall at 100 ms the shot starts up to 60 px below the drawn
+  body. When the two are more than 6 px apart, the dots leave the body and ease onto the true path within its first
+  quarter or six dots, whichever is shorter. The rest of the path, the landing mark and the warnings are true. The
+  whole path is true if it bounces in that part, or if a wall lies between an eased point and its true one
+  (`juice.rs` `ease_from_body`).
 - **Never predicted:** damage, knockback, knockouts, respawns, statuses, Swift moves, spells and other players.
 
 **Known cost: your body is drawn ahead of the shots coming at you**, by about 60 ms of movement at 40 ms RTT and
 120 ms at 100 ms, plus the play-out buffer. At walking speed that is 4–10 px on an 8 px wide body, so a shot that
-looks like a near miss can hit. Your own shot also leaves from slightly behind the drawn body. The release needs a
-number for this (§6) and a setting to turn prediction off.
+looks like a near miss can hit. A fast fall was 30 to 60 px ahead. The 6 px limit is the answer to that, and Instant
+Movement off removes it. `netem_own_matrix` on the built version, rustc 1.97.1, three Tactical bots, eight 60 s matches at
+each of 0, 1 and 2.5 % loss, all rows judged in the same matches:
+
+| | Built (6 px) | No limit | 4 px | Off | No limit, Balls ahead too |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| 100 ms: hits over 2 px clear of the drawn body | 51 of 201 | 67 | 43 | 0 | 43 |
+| 100 ms: hits over 8 px clear, and the worst | 0, 8 px | 30, 32 px | 0, 6 px | 0, 2 px | 18, 32 px |
+| 100 ms: random shots over 2 px clear | 6.5 % | 16.6 % | 2.3 % | 0 % | 2.7 % |
+| 40 ms: hits over 2 px clear | 30 of 166 | 37 | 27 | 0 | 15 |
+| 40 ms: hits over 8 px clear, and the worst | 0, 8 px | 12, 16 px | 0, 6 px | 0, 2 px | 5, 16 px |
+| 40 ms: random shots over 2 px clear | 3.9 % | 7.2 % | 1.9 % | 0 % | 0.6 % |
+| 100 ms, no loss, alone: pause after the first movement, p50 / p95 | 51 / 68 ms | 17 / 34 | 85 / 102 | 17 / 34 | 17 / 34 |
+| Same: release → stands, p50 | 67 ms | 47 | 100 | 173 | 47 |
+| Same: turn → moves back, p50 | 28 ms | 9 | 44 | 146 | 9 |
+
+- **Counted:** direct hits and blasts by rivals. **Left out:** gas, liquid contact, lightning, and 8 hits with no path
+  found. The hits themselves are the same with prediction on and off, checked in every run.
+- **The limit costs** a pause of about three frames after each start at 100 ms. At 40 ms it adds none.
+- **A soft limit was tried and dropped.** Three curves that ease towards 6 px also kept every hit within 8 px. The best
+  (3 px, then half) paused 34 ms instead of 51 at 100 ms, but 34 instead of 17 at 40 ms, and at 100 ms it took 100 ms to
+  stand still instead of 67 and 43 ms to turn instead of 28.
+- **The guide keeps the full prediction** because a guide from the limited body would be wrong more often: over 8 px off
+  in 32 % of about 715 sampled guides at 100 ms, against 17 % from the full prediction and 59 % from the room's body.
 
 ## 3. Release 2: tick-stamped inputs
 

@@ -9668,8 +9668,16 @@ mod tests {
                     // The knockout beat and the whole pick window take ten seconds.
                     end = t + 12_000;
                 }
-            } else if knocked.is_some() && risen.is_none() {
-                risen = Some(tick);
+            } else {
+                if knocked.is_some() && risen.is_none() {
+                    risen = Some(tick);
+                }
+                let at = peers[1].own_walk().map_or(me.pos, |(_, w)| w.pos);
+                let off = (at.x - me.pos.x).abs().max((at.y - me.pos.y).abs());
+                assert!(
+                    off <= predict::LEAD_PX,
+                    "{off} px from the room's at tick {tick}"
+                );
             }
         }
         let (fell, in_flight) = knocked.expect("the player's own cast knocked it out");
@@ -9740,16 +9748,20 @@ mod tests {
         moved: Vec<u64>,
         /// The longest it then stood still while the sim's body caught up, ms.
         pause: Vec<u64>,
-        /// Release while walking → the drawn body stands still, ms.
+        /// Release while walking → the drawn body stands still, ms, and how far it went, px.
         stopped: Vec<u64>,
+        glide: Vec<u64>,
+        /// Press the other way while walking → the drawn body moves that way, ms.
+        turned: Vec<u64>,
     }
 
-    /// Ways of drawing the local player: with the lead limited to so many pixels (0 is prediction
-    /// off), and last, the whole lead with Balls drawn as far ahead as the body. That one takes
-    /// their flight as known exactly, and random shots as in the air for at least the lead.
+    /// Ways of drawing the local player. The first is the one the game draws; the others are
+    /// worked out in the same match, with the lead on each axis limited to so many pixels (0 is
+    /// prediction off). The last is the whole lead with Balls drawn as far ahead as the body. It
+    /// takes their flight as known exactly, and random shots as in the air for at least the lead.
     const VIEWS: [(&str, i32); 5] = [
+        ("as built", predict::LEAD_PX),
         ("whole lead", i32::MAX),
-        ("lead up to 6 px", 6),
         ("lead up to 4 px", 4),
         ("off", 0),
         ("whole lead, Balls ahead too", i32::MAX),
@@ -9812,9 +9824,12 @@ mod tests {
         // Balls that crossed the drawn body: (view, id) → (seat, tick).
         let mut crossed = std::collections::BTreeMap::new();
         // Since the last press from rest or release: (at, pressed, sim moved at, and for each
-        // view its x, first and last move and longest pause).
-        type Moves = [(i32, Option<u64>, u64, u64); VIEWS.len()];
+        // view its x, first and last move and longest pause, and its x then).
+        type Moves = [(i32, Option<u64>, u64, u64, i32); VIEWS.len()];
         let mut moves: Option<(u64, bool, Option<u64>, Moves)> = None;
+        // Since the last turn: (at, 1 or -1, each view's x until it has moved that way).
+        type Turn = (u64, i32, [Option<i32>; VIEWS.len()]);
+        let mut turning: Option<Turn> = None;
         let mut rng = seed.wrapping_mul(0x2545_F491_4F6C_DD1D) | 1;
         let end = t + secs * 1_000;
         let (mut next_change, mut last_frame) = (t + 500, t);
@@ -9835,7 +9850,8 @@ mod tests {
                     .into_iter()
                     .find(|w| w.seat == Some(seat) && w.alive && w.hp > 0)
             };
-            let drawn = |p: &Net| p.own_walk().map(|(_, w)| w.pos);
+            // Where it would be without the limit: each view limits it for itself.
+            let whole = |p: &Net| p.own_body.whole.filter(|_| p.own_walk().is_some());
             if t >= next_change {
                 rng ^= rng << 13;
                 rng ^= rng >> 7;
@@ -9852,14 +9868,17 @@ mod tests {
                 if let Some((at, pressed, sim_moved, views)) = moves.take()
                     && let Some(sim_moved) = sim_moved
                 {
-                    for (v, (_, first, last, pause)) in r.views.iter_mut().zip(views) {
+                    for (v, (x, first, last, pause, x0)) in r.views.iter_mut().zip(views) {
                         match first {
                             Some(first) if pressed => {
                                 v.moved.push(first - at);
                                 v.pause.push(pause);
                             }
                             // Never moved again: it stood still at once.
-                            _ if !pressed && sim_moved < t => v.stopped.push(last - at),
+                            _ if !pressed && sim_moved < t => {
+                                v.stopped.push(last - at);
+                                v.glide.push((x - x0).unsigned_abs().into());
+                            }
                             _ => {}
                         }
                     }
@@ -9872,17 +9891,30 @@ mod tests {
                         w.grounded && !hover && (from_rest || release)
                     })
                     .map(|w| {
-                        let at = drawn(&peers[1]).unwrap_or(w.pos);
+                        let at = whole(&peers[1]).unwrap_or(w.pos);
                         let views = VIEWS.map(|(_, most)| {
                             let x = w.pos.x + (at.x - w.pos.x).clamp(-most, most);
-                            (x, None, t, 0)
+                            (x, None, t, 0, x)
                         });
                         (t, resting, None, views)
+                    });
+                turning = me(&peers[1])
+                    .filter(|w| !resting && humans[1].buttons != 0 && w.grounded && w.vx != 0)
+                    .map(|w| {
+                        let at = whole(&peers[1]).unwrap_or(w.pos);
+                        let way = if humans[1].buttons & RIGHT != 0 {
+                            1
+                        } else {
+                            -1
+                        };
+                        let views = VIEWS
+                            .map(|(_, most)| Some(w.pos.x + (at.x - w.pos.x).clamp(-most, most)));
+                        (t, way, views)
                     });
                 press = me(&peers[1])
                     .filter(|w| resting && w.grounded && w.vx == 0)
                     .map(|w| {
-                        let at = drawn(&peers[1]).unwrap_or(w.pos);
+                        let at = whole(&peers[1]).unwrap_or(w.pos);
                         (t, Some(at.x), Some(w.pos.x))
                     });
                 presses += u32::from(press.is_some());
@@ -9929,7 +9961,7 @@ mod tests {
                 press = None;
                 continue;
             };
-            let shown = drawn(&peers[1]).unwrap_or(w.pos);
+            let shown = whole(&peers[1]).unwrap_or(w.pos);
             // A shot that would hit now: through a random point of the sim's body, at a random
             // angle. Does it touch the body on screen?
             rng ^= rng << 13;
@@ -9982,6 +10014,8 @@ mod tests {
                     y: w.pos.y + off.1.clamp(-most, most),
                 }
             });
+            let on_screen = peers[1].own_walk().map_or(w.pos, |(_, w)| w.pos);
+            assert_eq!(views[0], on_screen, "the first view is the picture");
             for (v, body) in r.views.iter_mut().zip(views) {
                 let shift = |p: sim::Px| sim::Px {
                     x: p.x + body.x - w.pos.x,
@@ -9994,6 +10028,19 @@ mod tests {
                     v.missed[i].1 += u32::from(count && missed);
                     v.ghosts[i].0 += u32::from(count);
                     v.ghosts[i].1 += u32::from(count && ghost);
+                }
+            }
+            if let Some((at, way, all)) = turning.as_mut() {
+                for (i, was) in all.iter_mut().enumerate() {
+                    let x = if i == AHEAD { shown.x } else { views[i].x };
+                    if let Some(from) = *was {
+                        if (x - from) * *way > 0 {
+                            r.views[i].turned.push(t - *at);
+                            *was = None;
+                        } else {
+                            *was = Some(x);
+                        }
+                    }
                 }
             }
             if let Some((_, pressed, sim_moved, all)) = moves.as_mut() {
@@ -10184,7 +10231,8 @@ mod tests {
                 .iter()
                 .map(|v| {
                     serde_json::json!([
-                        v.clear, v.missed, v.ghosts, v.crossed, v.moved, v.pause, v.stopped
+                        v.clear, v.missed, v.ghosts, v.crossed, v.moved, v.pause, v.stopped,
+                        v.glide, v.turned
                     ])
                 })
                 .collect();
@@ -10216,7 +10264,8 @@ mod tests {
                 .ok()?
                 .into_iter()
                 .map(|v| {
-                    let (clear, missed, ghosts, crossed, moved, pause, stopped) = get(v).ok()?;
+                    let (clear, missed, ghosts, crossed, moved, pause, stopped, glide, turned) =
+                        get(v).ok()?;
                     Some(OwnView {
                         clear,
                         missed,
@@ -10225,6 +10274,8 @@ mod tests {
                         moved,
                         pause,
                         stopped,
+                        glide,
+                        turned,
                     })
                 })
                 .collect::<Option<Vec<_>>>()?
@@ -10301,7 +10352,8 @@ mod tests {
             eprintln!(
                 "  {name}: hit but over 2 px clear: random {} (walking {}), real {} of {}, any gap \
                  {}; crossed it but missed: random {} (walking {}), Balls {} of {}; press → moves \
-                 p50 {} p95 {}, then pauses p50 {} p95 {}, release → stands p50 {} p95 {} ms ({}, {})",
+                 p50 {} p95 {}, then pauses p50 {} p95 {}, release → stands p50 {} p95 {} ms after \
+                 {:.1} px, turn → moves back p50 {} p95 {} ms ({}, {}, {})",
                 share(v.missed[0]),
                 share(v.missed[1]),
                 v.clear.iter().filter(|&&px| px > 2).count(),
@@ -10317,8 +10369,12 @@ mod tests {
                 pct(&v.pause, 0.95),
                 pct(&v.stopped, 0.5),
                 pct(&v.stopped, 0.95),
+                v.glide.iter().sum::<u64>() as f64 / v.glide.len().max(1) as f64,
+                pct(&v.turned, 0.5),
+                pct(&v.turned, 0.95),
                 v.moved.len(),
                 v.stopped.len(),
+                v.turned.len(),
             );
         }
         for (why, (all, early)) in &r.slow {
@@ -10422,6 +10478,8 @@ mod tests {
                             all.moved.extend(one.moved);
                             all.pause.extend(one.pause);
                             all.stopped.extend(one.stopped);
+                            all.glide.extend(one.glide);
+                            all.turned.extend(one.turned);
                             let counts = all.missed.iter_mut().chain(&mut all.ghosts);
                             for (a, b) in counts.chain([&mut all.crossed]).zip(
                                 one.missed
@@ -10542,7 +10600,7 @@ mod tests {
                     .and_then(|s| s.artificers().into_iter().find(|w| w.seat == Some(seat)));
                 if let Some(w) = me.filter(|w| w.alive && t > start + 1_000) {
                     let pose = peers[1].own_pose(w.id).expect("a predicted pose");
-                    let (_, drawn) = peers[1].own_walk().unwrap();
+                    let drawn = peers[1].own_body.whole.unwrap();
                     lead.push((pose.x - w.pos.x).unsigned_abs().into());
                     // The first dot keeps the place by the predicted body that it has by the
                     // room's without a pose, unless a wall cuts one of the two first steps short.
@@ -10559,7 +10617,7 @@ mod tests {
                         old_step = old_step.max(old);
                     }
                     // The slide may still be hiding a correction.
-                    slid.push(body_gap(drawn.pos, pose, pose));
+                    slid.push(body_gap(drawn, pose, pose));
                     let tick = peers[1].sim().unwrap().tick_count();
                     while probes.front().is_some_and(|p| p.tick <= tick) {
                         let p = probes.pop_front().unwrap();

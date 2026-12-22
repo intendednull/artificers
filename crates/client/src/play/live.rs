@@ -410,12 +410,12 @@ impl Net {
     }
 
     /// The pose to draw the local player's Artificer in, when it is not the sim's.
-    pub(super) fn own_walk(&self) -> Option<(sim::ArtificerId, sim::PredictedWalk)> {
+    pub(crate) fn own_walk(&self) -> Option<(sim::ArtificerId, sim::PredictedWalk)> {
         self.own_body.drawn.filter(|_| self.is_live_match())
     }
 
     /// Where `id`'s own controls have taken it, when it is drawn ahead of the room: the aim
-    /// guide starts here. Without the slide, which only softens the picture.
+    /// guide starts here. Without the slide and the limit, which only change the picture.
     pub(crate) fn own_pose(&self, id: sim::ArtificerId) -> Option<sim::Px> {
         let (own, at) = self.own_body.predicted()?;
         (own == id && self.is_live_match()).then_some(at)

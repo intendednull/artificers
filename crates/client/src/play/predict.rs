@@ -303,6 +303,12 @@ const SLIDE_MS: f32 = 35.0;
 /// A correction longer than this (a Warp, a respawn) is a jump, not a slide.
 const JUMP_PX: f32 = 64.0;
 
+/// The drawn body is at most this far from the room's on each axis. Shots are judged against the
+/// room's body, so without a limit a fast fall at 100 ms was drawn 30 to 60 px from what a shot
+/// hits. With it, no hit in the near-miss matrix was more than 8 px clear of the body on screen
+/// (`docs/handoff/tick-stamped-inputs.md` §2).
+pub(super) const LEAD_PX: i32 = 6;
+
 /// Where the local player's Artificer is drawn: the predicted walk, with every correction
 /// spread over about 100 ms. The sim never sees it.
 #[derive(Clone, Debug, Default)]
@@ -313,8 +319,11 @@ pub(super) struct OwnBody {
     last: Option<(u32, Px)>,
     /// Where the body was drawn last frame.
     shown: Option<Px>,
-    /// Still to slide, pixels: the drawn position minus the true one.
+    /// Still to slide, pixels: the drawn position minus the true one, before the limit.
     slide: (f32, f32),
+    /// Where the body would be drawn without the limit, for the near-miss matrix.
+    #[cfg(test)]
+    pub(super) whole: Option<Px>,
     pub(super) tally: Tally,
 }
 
@@ -391,6 +400,14 @@ impl OwnBody {
             x: truth.x + self.slide.0.round() as i32,
             y: truth.y + self.slide.1.round() as i32,
         };
+        #[cfg(test)]
+        {
+            self.whole = Some(pos);
+        }
+        let pos = Px {
+            x: real.x + (pos.x - real.x).clamp(-LEAD_PX, LEAD_PX),
+            y: real.y + (pos.y - real.y).clamp(-LEAD_PX, LEAD_PX),
+        };
         self.last = walked.map(|(plan, w)| (plan.end(), w.pos));
         self.shown = Some(pos);
         self.drawn = match walked {
@@ -406,7 +423,7 @@ impl OwnBody {
         };
     }
 
-    /// Where the prediction itself is, without the slide.
+    /// Where the prediction itself is, without the slide or the limit.
     pub(super) fn predicted(&self) -> Option<(ArtificerId, Px)> {
         let ((id, _), (_, at)) = self.drawn.zip(self.last)?;
         Some((id, at))
@@ -684,7 +701,14 @@ mod tests {
         for tick in 0..24 {
             own.frame(&sim, me(&sim, id), Some(&walk(&sim, &buttons)), 17);
             let ahead = sim.predict_walk(id, &buttons).unwrap();
-            assert_eq!(own.drawn, Some((id, ahead)), "tick {tick}");
+            assert_eq!(own.predicted(), Some((id, ahead.pos)), "tick {tick}");
+            let real = me(&sim, id).unwrap().1;
+            let pos = Px {
+                x: real.x + (ahead.pos.x - real.x).clamp(-LEAD_PX, LEAD_PX),
+                y: real.y + (ahead.pos.y - real.y).clamp(-LEAD_PX, LEAD_PX),
+            };
+            let drawn = PredictedWalk { pos, ..ahead };
+            assert_eq!(own.drawn, Some((id, drawn)), "tick {tick}");
             let input = TickInput {
                 buttons: buttons.remove(0),
                 ..TickInput::default()
@@ -702,7 +726,7 @@ mod tests {
         let (on, back) = ways(&sim, id);
         let mut own = OwnBody::default();
         own.frame(&sim, me(&sim, id), Some(&walk(&sim, &[on; 10])), 17);
-        let was = own.drawn.unwrap().1.pos;
+        let was = own.whole.unwrap();
         let truth = sim.predict_walk(id, &[back; 10]).unwrap().pos;
         let off = (was.x - truth.x).unsigned_abs();
         assert!(off > 4);
@@ -711,16 +735,79 @@ mod tests {
             ..walk(&sim, &[back; 10])
         };
         own.frame(&sim, me(&sim, id), Some(&turned), 17);
-        let first = own.drawn.unwrap().1.pos;
+        let first = own.whole.unwrap();
         assert!(first.x != truth.x, "no jump to the new place");
         assert!((first.x - truth.x).unsigned_abs() < off, "but on the way");
         for _ in 0..6 {
             own.frame(&sim, me(&sim, id), Some(&walk(&sim, &[back; 10])), 17);
         }
-        assert!((own.drawn.unwrap().1.pos.x - truth.x).abs() <= 1);
+        assert!((own.whole.unwrap().x - truth.x).abs() <= 1);
         assert_eq!(own.tally.own_timing.count, 1);
         assert_eq!(own.tally.own_timing.over_4px, 1);
         assert_eq!(own.tally.outside.count, 0);
+    }
+
+    /// Walks, hovers, falls, blinks and is thrown by its own blast, for 40 seconds a way.
+    #[test]
+    fn the_drawn_body_is_never_more_than_the_limit_from_the_rooms() {
+        let data = crate::scene::GameData::load().unwrap();
+        let mut init = sim::MatchInit::duel(42, &data.tables);
+        init.config.mode = sim::MatchMode::Live;
+        init.config.hp = 5_000;
+        for (slot, recipe) in ["ball warp", "ball explosive"].into_iter().enumerate() {
+            init.seats[0].spellbook.spells[slot] =
+                content::starter::recipe(&data.tables, slot, recipe).unwrap();
+        }
+        for first in [RIGHT, LEFT] {
+            let mut sim = Sim::new(data.tables.clone(), &init).unwrap();
+            let id = sim.artificers()[0].id;
+            let mut own = OwnBody::default();
+            let mut plan = vec![0u8; 12];
+            // Pixels ahead without the limit, each way, and the room's longest step in a tick.
+            let (mut ahead, mut step) = ([0; 4], 0);
+            for tick in 0..2_400u32 {
+                let real = me(&sim, id).unwrap().1;
+                own.frame(&sim, Some((id, real)), Some(&walk(&sim, &plan)), 17);
+                let (drawn, whole) = (own.drawn.unwrap().1.pos, own.whole.unwrap());
+                let off = (drawn.x - real.x).abs().max((drawn.y - real.y).abs());
+                assert!(off <= LEAD_PX, "tick {tick}: {off} px");
+                for (most, px) in ahead.iter_mut().zip([
+                    whole.x - real.x,
+                    real.x - whole.x,
+                    whole.y - real.y,
+                    real.y - whole.y,
+                ]) {
+                    *most = px.max(*most);
+                }
+                let input = TickInput {
+                    buttons: plan.remove(0),
+                    // A blink up and to a side, then a blast at the feet.
+                    aim: [8_192, 24_576, 49_152, 49_152][tick as usize / 150 % 4],
+                    act: (tick % 150 == 149).then_some(Act::Cast {
+                        slot: u8::from(tick / 150 % 4 > 1),
+                        power: 40,
+                    }),
+                };
+                sim.tick_multi(&[input, TickInput::default()], &mut Vec::new());
+                let now = me(&sim, id).unwrap().1;
+                step = step.max((now.x - real.x).abs().max((now.y - real.y).abs()));
+                let way = if tick / 200 % 2 == 0 {
+                    first
+                } else {
+                    LEFT + RIGHT - first
+                };
+                plan.push(match tick % 200 {
+                    0..60 => way,
+                    60..120 => way | HOVER,
+                    120..170 => way,
+                    _ => 0,
+                });
+            }
+            assert!(ahead.iter().all(|&px| px > LEAD_PX), "{ahead:?} without it");
+            assert!(ahead[2] >= 20, "a fast fall: {ahead:?}");
+            assert!(step > 30, "a blink: {step}");
+            assert!(own.tally.outside.over_4px > 0, "a blast: {:?}", own.tally);
+        }
     }
 
     #[test]

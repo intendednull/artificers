@@ -555,7 +555,7 @@ fn paint_input(
     paint.paint_mode = true;
     paint.spec = Some(spec);
     paint.slot = slot;
-    paint.origin = w.pos;
+    paint.origin = actors.launch(w);
     paint.map_size = actors.size;
     let artificer_id = w.id;
 
