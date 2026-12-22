@@ -64,14 +64,20 @@ const PROBE = `(() => {
   P.alive = () => P.buffers.reduce((n, [ref, bytes]) => n + (ref.deref() ? bytes : 0), 0);
 })()`;
 
+const downloads = new Map(); // music files this server had to send, since the last build opened
 async function serve(dist) {
+  downloads.clear();
   const root = resolve(dist);
   const server = createServer(async (req, res) => {
     const path = join(root, decodeURIComponent(new URL(req.url, 'http://x').pathname));
     try {
       if (path !== root && !path.startsWith(root + sep)) throw Error('outside the build');
       const file = path.endsWith(sep) ? join(path, 'index.html') : path;
-      res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' }).end(await readFile(file));
+      const body = await readFile(file), track = /\.(m4a|opus)$/.test(file);
+      if (track) downloads.set(file, (downloads.get(file) ?? 0) + 1);
+      // The relay marks music the same way, so a track the game let go of comes from the browser.
+      res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream',
+        ...(track && { 'cache-control': 'public, max-age=31536000, immutable' }) }).end(body);
     } catch { res.writeHead(404).end(); }
   });
   await new Promise(done => server.listen(0, '127.0.0.1', done));
@@ -301,7 +307,9 @@ async function memory(p) {
   await stage('battle', () => start(p), 30);
   await stage('Lab again', () => leaveMatch(p), 10);
   await stage('Practice', async () => { await p.hit('station.hub.simulator'); await p.hit('btn.title.sandbox'); await p.on('screen.match_hud'); }, 20);
-  return { stages, decodes: await p.evaluate('__music.decodes') };
+  const decodes = await p.evaluate('__music.decodes'), sent = [...downloads.values()];
+  console.log(`    ${decodes.length} decodes, ${sent.length} music files downloaded, ${sent.filter(n => n > 1).length} of them more than once`);
+  return { stages, decodes, downloads: Object.fromEntries([...downloads].map(([f, n]) => [f.split(sep).at(-1), n])) };
 }
 
 const results = [];
