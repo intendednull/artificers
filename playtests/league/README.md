@@ -177,8 +177,9 @@ scripts/league-handout.sh give "$S" 2
 ```
 
 `give` makes one folder per entrant under `$S/pilots/`, with the brief, the packet, the data and a `check.sh` that needs
-nothing from the repository. It compiles a sample book through each one before it reports success. Start each entrant in
-its own folder. When they are done, freeze the entries and play:
+nothing from the repository. It compiles a sample book through each one before it reports success.
+`./check.sh a.json b.json` checks several candidates in one report, and separate runs can go at the same time. Start each
+entrant in its own folder. When they are done, freeze the entries and play:
 
 ```sh
 scripts/league-handout.sh take "$S" 2    # submissions in, names anyone who is missing one
