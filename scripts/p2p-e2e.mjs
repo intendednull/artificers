@@ -47,7 +47,7 @@ export function peerResult(state) {
     : state.hashes+' turns, hash '+state.hash;
 }
 
-export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live = false, arena }) {
+export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live = false, arena, hiddenHost = false }) {
   const overallSecs = Number(process.env.P2P_E2E_TIMEOUT_S ?? process.env.E2E_TIMEOUT_S ?? 480);
   const peerGraceMs = Number(process.env.E2E_PEER_GRACE_MS ?? 20_000);
   const t0 = Date.now();
@@ -373,6 +373,10 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
     await host.click('btn.lobby.add_bot');
     await until(guest, 'bot seat', 10, (s) => !!s.nodes['btn.lobby.team.2']);
   } else {
+    if (hiddenHost) for (const seat of [2, 3]) {
+      await host.click('btn.lobby.add_bot');
+      await until(guest, 'bot seat', 10, (s) => !!s.nodes[`btn.lobby.team.${seat}`]);
+    }
     await host.act({ Select: { id: 'select.lobby.retreat_timer', option: '2s' } });
     await host.act({ Select: { id: 'select.lobby.sd_round', option: 'Round 6' } });
     await until(guest, 'synced lobby config', 10, (s) => val(s, 'select.lobby.sd_round') === 'Round 6');
@@ -392,6 +396,12 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
     log('both peers previewed and started on '+arena);
   }
   log('match started on both pages');
+  if (hiddenHost) {
+    const { walkHiddenHost } = await import('./hidden-host.mjs');
+    await walkHiddenHost({ host, guest, send, checkDeadline, log });
+    log(consoleErrors.length ? `page errors: ${consoleErrors.join(' | ')}` : 'hidden host PASS');
+    return consoleErrors.length ? 1 : 0;
+  }
   for (const p of [host, guest]) {
     await matchKeepsRunning({ send, evaluate, sid: p.sid, tick: async () => (await p.game('state')).tick,
       capture: () => p.shot(`05-p2p-feedback-${p.name}`) });

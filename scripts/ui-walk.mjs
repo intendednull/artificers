@@ -14,6 +14,7 @@
 //   scripts/ui-walk.mjs --live-pick [--mobile]          Live Trial: zoom in, get knocked out, drop in on the far side of a Large map;
 //                                                       no rendered frame goes black or shows the old zoom (blank-frames.mjs)
 //   scripts/ui-walk.mjs --bot-strip TURNS --query seed=N --shots DIR   film the Easy Bot's turns in a duel
+//   scripts/ui-walk.mjs --p2p --hidden-host             a P2P host in another tab still plays its bots' turns
 //   scripts/ui-walk.mjs --bot-think TURNS [--mobile] [--slow N] [--shots DIR]   longest frame while the Tactical Bot thinks
 //   scripts/ui-walk.mjs --jump [--mobile] [--shots DIR] a duel: tap, hold, second press and a jump on an empty tank
 //   scripts/ui-walk.mjs --e2e --own-body [--shots DIR] two pages at a 100 ms round trip: the guest's own body walks, falls,
@@ -72,7 +73,7 @@ const files = [];
 for (let i = 0; i < argv.length; i++) {
   if (argv[i].startsWith('--')) {
     const k = argv[i].slice(2);
-    const flag = ['hub', 'welcome', 'shared-lab', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'jump', 'final-tide', 'own-body', 'hidden-page'].includes(k);
+    const flag = ['hub', 'welcome', 'shared-lab', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'jump', 'final-tide', 'own-body', 'hidden-page', 'hidden-host'].includes(k);
     const v = !flag && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : '1';
     opt[k] = v;
   } else files.push(argv[i]);
@@ -121,6 +122,7 @@ if (finalTide) {
     throw Error('--final-tide uses --e2e, one local relay, Gallows Bridges and two fixed layouts');
 }
 const ownBody = !!opt['own-body'];
+if (opt['hidden-host'] && !p2p) throw Error('--hidden-host goes with --p2p');
 if (opt['hidden-page'] && !ownBody) throw Error('--hidden-page goes with --own-body');
 if (ownBody && (!e2e || finalTide || opt.live || mobile || files.length || new URL(RELAY).hostname !== '127.0.0.1'))
   throw Error('--own-body uses --e2e, the local relay and the desktop layout');
@@ -234,7 +236,7 @@ if (mesa && (!process.env.DISPLAY || process.env.LIBGL_ALWAYS_SOFTWARE !== '1'))
 const chromeArgs = [
   '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
   `--window-size=${W},${H}`, '--no-first-run', '--no-default-browser-check',
-  '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
+  ...(opt['hidden-host'] ? [] : ['--disable-background-timer-throttling', '--disable-renderer-backgrounding']),
   '--disable-backgrounding-occluded-windows',
   ...(mesa ? ['--ozone-platform=x11', '--use-gl=angle', '--use-angle=gl', '--enable-webgl',
     '--ignore-gpu-blocklist', '--disable-software-rasterizer', '--disable-gpu-compositing',
@@ -408,7 +410,7 @@ if (p2p) {
   const { runP2pE2e } = await import('./p2p-e2e.mjs');
   let code = 1;
   try {
-    code = await runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live: !!opt.live, arena: opt.arena });
+    code = await runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live: !!opt.live, arena: opt.arena, hiddenHost: !!opt['hidden-host'] });
   } finally {
     ws.close();
     proc.kill();
