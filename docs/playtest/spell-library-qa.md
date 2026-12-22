@@ -104,6 +104,11 @@ SIM 36 also settles three questions from the rendered pass, checked in the same 
 air drops to the first ground below, and At Peak waits at least 8 ticks. To see which casts a change alters, run
 `cargo run --release -p harness --example cast_census -- <entries.json>` on both builds and compare the lines.
 
+The Caldera starter is now `ball lob bounce bounce on_impact line volcano`, still 21 points and 32.5 seconds. The old
+recipe put its cone within 80 px on a low throw, which knocked out a caster who stood still on 18 of 44 ordinary
+casts. Two skips carry it clear. `crates/content/tests/starter_self_harm.rs` keeps every starter from knocking out a
+caster who walks away, and Caldera from knocking out one who stands still.
+
 Each `batch` line below reproduces the result on `1452ee3b`. Expected results describe the outcome, since exact
 counts depend on the fix. Measurements run for 480 ticks.
 

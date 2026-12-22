@@ -8,7 +8,7 @@
       ["Fire Drill", "line dig element:Fire range_up range_up range_up range_up range_up"],
       ["Burning Veil", "gas element:Oil explosive"],
       ["Crater Fan", "ball split split explosive size_up"],
-      ["Caldera", "ball lob on_impact line volcano duration_up"]
+      ["Caldera", "ball lob bounce bounce on_impact line volcano"]
     ]
   },
   {
