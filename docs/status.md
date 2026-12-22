@@ -485,6 +485,12 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   scripts, `cast_census` and `guide_cost`. Do not add self-hit warnings for players.
 - **Tactical Bot can stop in its own acid:** after an acid throw (seen with Vial's Mole Acid) it may wait where the spill
   flows back over it. Found while tracing `tactical_uses_cleanse_splash_when_corroding` (2026-12-21).
+  Left for a later release (2026-12-22): its own spells do only 0 to 3% of its lost health in duels. The fix belongs in how
+  `bot.rs` picks a retreat: also try `Retreat::Dodge`, which keeps looking around and walks out of a spill (`footwork.rs`).
+  It changes Tactical's plans, so it needs its own before/after round and a plan-time check.
+- **About seven in ten of the Easy Bot's shots cannot reach its rival at any aim** (2026-12-22): terrain is in the way, and it
+  casts from where it stands. The same before and after its new habits. Walking to a better spot first would make it stronger,
+  so it needs weakening elsewhere. Measured with the league runner's `--blame` log (`landed`).
 - **Scatter the last two cloud patterns (next visual batch):** Brimstone's crossed lines and Gunpowder's embers still sit in
   regular rows. Give them the scatter the other marks have: `mark_at` in `gas.wesl` and its twin in `gas_render/flavor.rs`.
 - **A rival whose outline matches the gas around it is untested:** the orange player in fire, or the pink one in Hex Ooze.
