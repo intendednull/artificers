@@ -109,9 +109,9 @@ inside batches of 13, 30, 60 and 128 ticks. It failed before the fix, on the new
 - The Carry line and sticky spells attached to you still follow the room's body, so they trail by up to 6 px.
 - Shared Lab sessions are not predicted.
 
-## Rendered walk (planned)
+## Rendered walk (written, not yet run)
 
-`scripts/ui-walk.mjs --e2e --own-body`, a new module beside `live-pick-walk.mjs`: two muted pages, a host and a guest, in
+`scripts/ui-walk.mjs --e2e --own-body --shots DIR` (`own-body-walk.mjs`, `delay-proxy.mjs`): two muted pages, a host and a guest, in
 a Live Trial on a relay on this machine. No bot, so that nothing else moves the guest.
 
 - **Delay.** A small Node TCP proxy in front of the relay holds every chunk for 50 ms each way, in order, for both
@@ -123,11 +123,12 @@ a Live Trial on a relay on this machine. No bot, so that nothing else moves the 
 | :--- | :--- | :--- |
 | Hold right, release, hold left, turn | The drawn body moves within 50 ms of each press, before the room's | Walking with the guide up |
 | Hover up for two seconds, let go, hold the mouse on a far point while falling | `launch` gets over 25 px below `drawn`; the guide's landing mark does not depend on the drawn body | **The built easing**, the frame with the widest gap |
-| The host blasts the guest | The guest's room body is thrown; the drawn one stays within 6 px and is on its limited prediction again within 250 ms | The frame after the blast |
+| The guest blasts its own feet while standing still, which is not predicted either | The room's body is thrown at least 8 px; the drawn one stays within 6 px and settles on it | A frame of the blast |
 | The guest knocks itself out and clicks a new place | `drawn` is null while down; the first frame of the new life is within 6 px of the new place | The first frame of the new life |
 | Hold the guest's page for two seconds while it walks | It catches up; still within 6 px | None |
 | Turn Instant Movement off and walk | `drawn` and the room's body are the same once the slide is over | None |
 
 - **At the end** both pages agree on the live hash, no change was lost, and the console is clean.
+- **Without a browser:** `node --test scripts/test-own-body.mjs` checks the judging functions and the proxy.
 - **Pictures** are taken from the canvas inside the frame that meets the condition, since a screenshot comes frames later.
 - **Load.** Two pages with Mesa on pinned cores, muted, started under load 9, not at the same time as another walk.
