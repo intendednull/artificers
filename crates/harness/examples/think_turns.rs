@@ -32,6 +32,8 @@ fn hp(sim: &Sim) -> [i64; 2] {
 struct Tally {
     waits: Vec<u32>,
     pieces: Vec<u64>,
+    /// Percent of them done when the turn began.
+    early: Vec<u64>,
     dealt: i64,
     own: i64,
     kos: u32,
@@ -68,15 +70,17 @@ impl Tally {
     fn show(&mut self, what: &str) {
         self.waits.sort_unstable();
         self.pieces.sort_unstable();
+        self.early.sort_unstable();
         let (n, w) = (self.waits.len(), &self.waits);
         println!(
-            "{what} turns {n} wait_p50 {} wait_p90 {} capped {} pieces_p50 {} dealt {} own {} kos {} own_kos {} casts {}",
+            "{what} turns {n} wait_p50 {} wait_p90 {} capped {} pieces_p50 {} early_p50 {} dealt {} own {} kos {} own_kos {} casts {}",
             w[n / 2],
             w[n * 9 / 10],
             w.iter()
                 .filter(|w| **w >= agent::think::PATIENCE_TICKS)
                 .count(),
             self.pieces[n / 2],
+            self.early[n / 2],
             self.dealt,
             self.own,
             self.kos,
@@ -161,15 +165,17 @@ fn compare(sim: &Sim, info: &MatchInfo, speeds: &[u64], tallies: &mut [Tally]) {
             .map(|s| Bot::new(BotKind::Tactical, SeatId(s)))
             .to_vec();
         let mut mind = Mind::new(bots, &sim, info).unwrap();
-        let (mut ev, mut waited, mut used) = (vec![], 0, 0);
+        let (mut ev, mut waited, mut used, mut early) = (vec![], 0, 0, None);
         loop {
             if let Needs::Finished(_) = sim.needs() {
                 break;
             }
             if let Needs::Input(seat) = sim.needs() {
+                let early = *early.get_or_insert(used);
                 if let Some(plan) = mind.decide(&mut sim) {
                     tally.waits.push(waited);
                     tally.pieces.push(used);
+                    tally.early.push(early * 100 / used.max(1));
                     tally.play(sim, info, seat, &plan);
                     break;
                 }

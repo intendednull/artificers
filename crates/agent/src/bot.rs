@@ -1296,18 +1296,25 @@ async fn verify_plan(
 }
 
 /// The first of `plans` that runs cleanly from here and either beats passing or costs the bot no
-/// more health than passing would.
+/// more health than passing would. `pass_as` is passing's score and cost, if known.
 pub(crate) async fn first_sound_plan(
     sim: &Sim,
     info: &MatchInfo,
     seat: SeatId,
     plans: Vec<TurnPlan>,
+    pass_as: Option<(i32, i32)>,
 ) -> Option<TurnPlan> {
     let roles = MaterialRoles::from_tables(sim.tables());
-    let pass = verify_plan(sim, info, seat, &roles, &[Step::EndTurn], None).await;
+    let (pass, hurt) = match pass_as {
+        Some(known) => known,
+        None => {
+            let out = verify_plan(sim, info, seat, &roles, &[Step::EndTurn], None).await;
+            (out.score, out.self_hurt)
+        }
+    };
     for plan in plans {
         let out = verify_plan(sim, info, seat, &roles, &plan.steps, None).await;
-        if out.clean && (out.score > pass.score || out.self_hurt <= pass.self_hurt) {
+        if out.clean && (out.score > pass || out.self_hurt <= hurt) {
             return Some(plan);
         }
     }
@@ -2215,6 +2222,7 @@ async fn escape_danger(
     }
 
     let baseline = verify_plan(sim, info, seat, roles, &[Step::EndTurn], None).await;
+    notes.passing(baseline.score, baseline.self_hurt);
     let max_chip = if hot_now { 12 } else { 0 };
     let mut best_escape_only: Option<(i32, Vec<Step>)> = None;
 
@@ -2497,6 +2505,7 @@ async fn tactical(
     let cast = |c: &Candidate| cast_step(sim, info, roles, me, c);
     notes.guess(shortlist.first().map(|c| cast(c).1));
     let baseline = verify_plan(sim, info, seat, roles, &[Step::EndTurn], None).await;
+    notes.passing(baseline.score, baseline.self_hurt);
     let mut best: Option<(Candidate, Retreat, VerifyOutcome)> = None;
     for (n, c) in shortlist.iter().enumerate() {
         let c = *c;

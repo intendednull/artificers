@@ -24,7 +24,10 @@ use crate::{Bot, BotKind, MatchInfo, Step, TurnPlan};
 
 /// A bot stands this long before it acts, in ticks: turns should not feel instant.
 pub const BEAT_TICKS: u32 = 30;
-/// It stops looking for something better after this many ticks of its turn.
+/// It stops looking for something better after this many ticks of its turn, if it has rehearsed a
+/// plan that beats doing nothing.
+pub const CONTENT_TICKS: u32 = 150;
+/// It stops looking for anything at all after this many.
 pub const PATIENCE_TICKS: u32 = 300;
 /// A late plan is replayed from this many ticks ahead, which is how long the replay may take.
 const RECHECK_TICKS: u32 = 20;
@@ -68,6 +71,8 @@ pub(crate) struct Notes {
     prefix: RefCell<Vec<Step>>,
     /// The most promising shot, not rehearsed yet.
     guess: Cell<Option<Step>>,
+    /// What doing nothing comes to: its score and the health it costs.
+    pass: Cell<Option<(i32, i32)>>,
     /// Rehearsed plans that beat doing nothing, best first.
     good: RefCell<Vec<(i32, TurnPlan)>>,
 }
@@ -79,6 +84,10 @@ impl Notes {
 
     pub(crate) fn guess(&self, step: Option<Step>) {
         self.guess.set(step);
+    }
+
+    pub(crate) fn passing(&self, score: i32, hurt: i32) {
+        self.pass.set(Some((score, hurt)));
     }
 
     pub(crate) fn rehearsed(&self, score: i32, steps: &[Step]) {
@@ -125,6 +134,8 @@ struct Appointment {
 #[derive(Default)]
 struct Shared {
     due: Cell<Option<Appointment>>,
+    /// The world it plans for.
+    scene: RefCell<Option<Sim>>,
     notes: Notes,
 }
 
@@ -264,7 +275,8 @@ impl Mind {
         let now = sim.tick_count();
         let left = sim.turn().ticks_left.unwrap_or(u32::MAX);
         let hurry = left < HURRY_TICKS;
-        let out_of_patience = hurry || self.waited >= PATIENCE_TICKS;
+        let content = self.waited >= CONTENT_TICKS && !self.shared.notes.good.borrow().is_empty();
+        let out_of_patience = hurry || content || self.waited >= PATIENCE_TICKS;
         let last_call = hurry || self.waited >= LAST_CALL_TICKS;
         self.waited += 1;
         let due = self.shared.due.get();
@@ -274,10 +286,7 @@ impl Mind {
         }
         let take = match &self.stage {
             Stage::Planning(_) if last_call => true,
-            Stage::Planning(_) if out_of_patience => {
-                self.check(sim, None);
-                false
-            }
+            Stage::Planning(_) if out_of_patience => self.check(sim, None),
             Stage::Planned(_) => match due {
                 Some(d) if now < d.tick => false,
                 Some(d) if now == d.tick => true,
@@ -287,8 +296,7 @@ impl Mind {
                     else {
                         return None;
                     };
-                    self.check(sim, Some(plan));
-                    false
+                    self.check(sim, Some(plan))
                 }
             },
             Stage::Checking { .. } => last_call,
@@ -324,8 +332,19 @@ impl Mind {
             .is_some_and(|d| d.bot.kind == BotKind::Easy)
     }
 
-    /// Replays the best plans from a little ahead of now: `plan`, then the runners-up.
-    fn check(&mut self, sim: &Sim, plan: Option<TurnPlan>) {
+    /// Whether nothing has happened since the world it planned for.
+    fn unchanged(&self, sim: &Sim) -> bool {
+        self.shared.scene.borrow().as_ref().is_some_and(|scene| {
+            sim.gas_snapshot().is_none()
+                && scene.gas_snapshot().is_none()
+                && scene.cells() == sim.cells()
+                && scene.artificers() == sim.artificers()
+        })
+    }
+
+    /// Replays the best plans from a little ahead of now: `plan`, then the runners-up. `true` if
+    /// the best needs no replay.
+    fn check(&mut self, sim: &Sim, plan: Option<TurnPlan>) -> bool {
         let mut plans: Vec<TurnPlan> = plan.into_iter().collect();
         for p in self.shared.notes.plans() {
             if !plans.contains(&p) {
@@ -334,13 +353,27 @@ impl Mind {
         }
         plans.truncate(SPARES);
         let Needs::Input(seat) = sim.needs() else {
-            return;
+            return false;
         };
+        if self.unchanged(sim)
+            && let Some(plan) = plans.first()
+        {
+            self.stage = Stage::Planned(plan.clone());
+            return true;
+        }
+        let pass_as = self.shared.notes.pass.get();
         self.stage = Stage::Checking {
             best: plans.first().cloned().unwrap_or(pass()),
-            work: Box::pin(recheck(sim.clone(), self.info.clone(), seat, plans)),
+            work: Box::pin(recheck(
+                sim.clone(),
+                self.info.clone(),
+                seat,
+                plans,
+                pass_as,
+            )),
             tick: sim.tick_count() + RECHECK_TICKS,
         };
+        false
     }
 }
 
@@ -373,6 +406,8 @@ async fn plan_ahead(
         hash: sim.state_hash(),
     }));
     breathe().await;
+    *shared.scene.borrow_mut() = Some(sim.clone());
+    breathe().await;
     if sim.needs() != Needs::Input(seat) {
         return Some(pass());
     }
@@ -398,9 +433,10 @@ async fn recheck(
     info: Rc<MatchInfo>,
     seat: SeatId,
     plans: Vec<TurnPlan>,
+    pass_as: Option<(i32, i32)>,
 ) -> TurnPlan {
     stand_still(&mut sim, seat, RECHECK_TICKS).await;
-    crate::bot::first_sound_plan(&sim, &info, seat, plans)
+    crate::bot::first_sound_plan(&sim, &info, seat, plans, pass_as)
         .await
         .unwrap_or(pass())
 }
