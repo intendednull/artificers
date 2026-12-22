@@ -1,0 +1,15 @@
+{
+  "name": "Rune drag — a card dropped on an empty slot (issue #8)",
+  "description": "Clear a spell, then build it again by dragging cards onto the open end of the rail.",
+  "steps": [
+    {"do": "click", "id": "station.hub.crafting"},
+    {"expect": {"screen": "screen.spellcraft", "modals": []}},
+    {"do": "click", "id": "btn.craft.clear_spell"},
+    {"do": "click", "id": "filter.craft.category.delivery"},
+    {"do": "drag", "from": "card.craft.rune.ball", "to": "slot.craft.rune.0"},
+    {"expect": {"node": "slot.craft.rune.0", "label_contains": "Ball"}},
+    {"do": "click", "id": "filter.craft.category.trigger"},
+    {"do": "drag", "from": "card.craft.rune.on_impact", "to": "slot.craft.rune.1"},
+    {"expect": {"node": "slot.craft.rune.1", "label_contains": "On Impact"}}
+  ]
+}
