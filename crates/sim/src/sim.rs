@@ -62,7 +62,7 @@ use crate::{
 };
 
 use gas::GasField;
-pub use gas::{GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot};
+pub use gas::{CLOUD_DAMAGE, GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot};
 pub use live::{LIVE_CELL_BUDGET, live_spell_cd_ticks, live_swift_cd as live_swift_cd_ticks};
 pub use lives::{
     DOWN_TICKS, DOWN_TOTAL_TICKS, LIVE_TRIAL_LIVES, LiveLife, RESPAWN_PICK_TICKS,
@@ -965,7 +965,7 @@ impl Sim {
         max_ticks: u16,
         out: &mut crate::ShotPreview,
     ) -> Result<(), crate::RejectReason> {
-        self.preview::<false, false>(artificer, slot, aim, power, max_ticks, None, out)
+        self.preview::<false, false, false>(artificer, slot, aim, power, max_ticks, None, out)
             .map(drop)
     }
 
@@ -981,12 +981,13 @@ impl Sim {
         max_ticks: u16,
         out: &mut crate::ShotPreview,
     ) -> Result<(), crate::RejectReason> {
-        self.preview::<true, false>(artificer, slot, aim, power, max_ticks, None, out)
+        self.preview::<true, false, false>(artificer, slot, aim, power, max_ticks, None, out)
             .map(drop)
     }
 
-    /// Fill large gaps along the actual sweeps, starting at each ray's
-    /// muzzle (including Blink). Bot previews keep per-tick timing.
+    /// The aim guide a player sees. Fills large gaps along the actual sweeps, starting at each
+    /// ray's muzzle (including Blink), and adds the fall of each Volcano to the ground. Bot
+    /// previews keep per-tick timing.
     pub fn preview_guide(
         &self,
         artificer: ArtificerId,
@@ -996,13 +997,30 @@ impl Sim {
         max_ticks: u16,
         out: &mut crate::ShotPreview,
     ) -> Result<(), crate::RejectReason> {
-        self.guide_warnings(artificer, slot, aim, power, max_ticks, out)
+        self.preview_guide_from(artificer, slot, aim, power, max_ticks, None, out)
+    }
+
+    /// [`Sim::preview_guide`] for a caster whose hitbox is centred on `from`: the shot starts
+    /// there. `None` uses the caster as the sim has it.
+    #[allow(clippy::too_many_arguments)] // one aim, a starting pose and the path to fill
+    pub fn preview_guide_from(
+        &self,
+        artificer: ArtificerId,
+        slot: u8,
+        aim: crate::Angle,
+        power: u8,
+        max_ticks: u16,
+        from: Option<crate::Px>,
+        out: &mut crate::ShotPreview,
+    ) -> Result<(), crate::RejectReason> {
+        self.preview::<true, true, false>(artificer, slot, aim, power, max_ticks, from, out)
             .map(drop)
     }
 
     /// Fill the same guide and return the positions of risky contacts in
     /// its opening volley. Includes Split companions. A warning is purely
     /// advisory and never changes the shot, its preview or its legality.
+    /// Only the league's guided scripts use it. Players see no warning.
     pub fn guide_warnings(
         &self,
         artificer: ArtificerId,
@@ -1028,7 +1046,7 @@ impl Sim {
         from: Option<crate::Px>,
         out: &mut crate::ShotPreview,
     ) -> Result<Vec<crate::Px>, crate::RejectReason> {
-        self.preview::<true, true>(artificer, slot, aim, power, max_ticks, from, out)
+        self.preview::<true, true, true>(artificer, slot, aim, power, max_ticks, from, out)
     }
 
     /// The turn machine's state.

@@ -2,6 +2,11 @@
   "version": 1,
   "decided": "2026-12-12",
   "model": "ACE-Music-V1-Flash",
+  "match_by_map": {
+    "sunken_orchard": "BAT_01_Whispering_Lake_Canopy",
+    "volcanic_forge": "BAT_02_Crucible_of_the_Ancients",
+    "belltower_foundry": "BAT_03_Bell_Tower_Foundry"
+  },
   "slots": {
     "menu": [
       {
@@ -30,6 +35,53 @@
     ],
     "match": [
       {
+        "clip_id": "BAT_01_Whispering_Lake_Canopy",
+        "label": "Whispering Lake Canopy",
+        "source": "Original Artificers score",
+        "duration_s": 102.857146,
+        "lufs": -18.00,
+        "saved": true,
+        "loop": true,
+        "layer_mode": "additive",
+        "layers": [
+          { "role": "calm", "audio": "BAT_01_Whispering_Lake_Canopy_L1_Mellow-630dd2071d.opus" },
+          { "role": "active", "audio": "BAT_01_Whispering_Lake_Canopy_L2_Active_Add-4468f491b6.opus" },
+          { "role": "critical", "audio": "BAT_01_Whispering_Lake_Canopy_L3_Desperate_Add-3ccc710a6c.opus" }
+        ]
+      }
+    ],
+    "match_reserve": [
+      {
+        "clip_id": "BAT_02_Crucible_of_the_Ancients",
+        "label": "Crucible of the Ancients",
+        "source": "Original Artificers score",
+        "duration_s": 108.67925,
+        "lufs": -18.80,
+        "saved": true,
+        "loop": true,
+        "layer_mode": "additive",
+        "layers": [
+          { "role": "calm", "audio": "BAT_02_Crucible_of_the_Ancients_L1_Mellow-aabd153f9f.opus" },
+          { "role": "active", "audio": "BAT_02_Crucible_of_the_Ancients_L2_Active_Add-7cbd21ad4a.opus" },
+          { "role": "critical", "audio": "BAT_02_Crucible_of_the_Ancients_L3_Desperate_Add-338db2eb18.opus" }
+        ]
+      },
+      {
+        "clip_id": "BAT_03_Bell_Tower_Foundry",
+        "label": "Bell Tower Foundry",
+        "source": "Original Artificers score",
+        "duration_s": 96,
+        "lufs": -17.40,
+        "saved": true,
+        "loop": true,
+        "layer_mode": "additive",
+        "layers": [
+          { "role": "calm", "audio": "BAT_03_Bell_Tower_Foundry_L1_Mellow-fcb419a3c7.opus" },
+          { "role": "active", "audio": "BAT_03_Bell_Tower_Foundry_L2_Active_Add-704b6e14f5.opus" },
+          { "role": "critical", "audio": "BAT_03_Bell_Tower_Foundry_L3_Desperate_Add-6e8743eb67.opus" }
+        ]
+      },
+      {
         "clip_id": "b04__02_moss_circuitry_duel_2m_s322",
         "label": "B04-2 · Moss & Circuitry Duel — 2 min (Combat, E Minor 114 BPM)",
         "audio": "b04__02_moss_circuitry_duel_2m_s322.m4a",
@@ -57,7 +109,7 @@
         "saved": false
       }
     ],
-    "sudden_death": [
+    "sudden_death_reserve": [
       {
         "clip_id": "b05__03_magma_conduit_overload_2m_s503",
         "label": "B05-3 · Magma Conduit Overload — 2 min (Sudden Death, G Minor 128 BPM)",
@@ -114,6 +166,18 @@
       }
     ],
     "exploration": [
+      {
+        "clip_id": "MUS_04_Sandbox_Practice_Zone_Loop",
+        "label": "Sandbox Practice Zone",
+        "audio": "MUS_04_Sandbox_Practice_Zone_Loop-82927bef58.opus",
+        "source": "Original Artificers score",
+        "duration_s": 166.956521,
+        "lufs": -18.00,
+        "saved": true,
+        "loop": true
+      }
+    ],
+    "exploration_reserve": [
       {
         "clip_id": "b09__01_mist_aqueducts_exp_2m_s901",
         "label": "B09-1 · Mist Over the Aqueducts — Exploration/Crafting (E Minor, 96 BPM)",

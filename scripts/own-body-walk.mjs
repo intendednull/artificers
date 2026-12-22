@@ -201,7 +201,8 @@ async function steps({host, guest, send, shotDir, consoleErrors, checkDeadline, 
     await sleep(900);
     const got = await frames(from);
     const moved = Math.max(...got.map((f) => far(f.room, got[0].room)));
-    if (got.some((f) => f.down)) break;
+    // Knocked out by this blast or by a bot: try again in the next life.
+    if (got.some((f) => f.down)) continue;
     if (moved < 8) continue;
     thrown = {slot, moved};
     // Once the room's body has stood still for five frames, the drawn one stands there too.

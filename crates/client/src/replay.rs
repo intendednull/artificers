@@ -71,6 +71,23 @@ fn builtin_level(hash: BlobHash) -> Option<(usize, &'static [u8])> {
         .find_map(|(i, (_, bytes))| (BlobHash::of(bytes) == hash).then_some((i, bytes.as_slice())))
 }
 
+/// What the look and the music need to know about the map of a match.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Arena {
+    pub(crate) biome: Option<crate::biome::Biome>,
+    /// Id of a built-in map (`content/levels/<id>.png`). `None` for a player's own map.
+    pub map: Option<&'static str>,
+}
+
+pub(crate) fn arena(hash: BlobHash, blobs: &[(BlobHash, Vec<u8>)]) -> Arena {
+    Arena {
+        biome: arena_biome(hash, blobs),
+        map: builtin_level(hash)
+            .and_then(|(i, _)| content::builtin::LEVELS.get(i))
+            .map(|&(id, _)| id),
+    }
+}
+
 /// Use the exact level referenced by the start, never a lobby name or
 /// an editable replay summary. Called only when opening a world.
 pub(crate) fn arena_biome(
@@ -732,7 +749,7 @@ enum ViewerBackend {
 }
 
 struct ActiveReplay {
-    biome: Option<crate::biome::Biome>,
+    arena: Arena,
     generation: u64,
     backend: ViewerBackend,
     books: Vec<Spellbook>,
@@ -793,7 +810,7 @@ impl ActiveReplay {
             })
             .collect();
         let mut log = CastLogRecorder::new(names, books.clone(), locals.to_vec());
-        let biome = arena_biome(file.replay.start.level, &file.replay.blobs);
+        let arena = arena(file.replay.start.level, &file.replay.blobs);
         let opened = open_replay(file, tables.content_hash, budget, |replay| {
             build_sim_for_replay(replay, &tables)
         })
@@ -834,7 +851,7 @@ impl ActiveReplay {
             }
         };
         Ok(Self {
-            biome,
+            arena,
             generation,
             paused: matches!(backend, ViewerBackend::Incompatible(_)),
             backend,
@@ -1457,15 +1474,7 @@ pub fn with_skins<R>(generation: u64, f: impl FnOnce(&[Option<content::Skin>]) -
 
 /// Feeds the active replay viewer's live [`Sim`] and per-tick events to `game.rs::follow_match`.
 pub fn with_active_world<R>(
-    f: impl FnOnce(
-        u64,
-        &mut Sim,
-        &[Spellbook],
-        Vec<(TickStats, Vec<SimEvent>)>,
-        bool,
-        bool,
-        Option<crate::biome::Biome>,
-    ) -> R,
+    f: impl FnOnce(u64, &mut Sim, &[Spellbook], Vec<(TickStats, Vec<SimEvent>)>, bool, bool, Arena) -> R,
 ) -> Option<R> {
     REPLAY_STORE.with(|cell| {
         let mut store = cell.borrow_mut();
@@ -1482,7 +1491,7 @@ pub fn with_active_world<R>(
             records,
             active.destination.is_some(),
             active.destination.is_none() && std::mem::take(&mut active.first_frame),
-            active.biome,
+            active.arena,
         ))
     })
 }
@@ -1496,6 +1505,23 @@ mod tests {
     fn run_recorded_real_match() -> (Arc<Tables>, ReplayFile, u64, Vec<CastLogEntry>) {
         let levels = content::builtin::levels().expect("builtin levels");
         record_on(&levels[0].1)
+    }
+
+    #[test]
+    fn arena_names_built_in_maps_and_not_a_players_own() {
+        let levels = content::builtin::levels().unwrap();
+        assert_eq!(levels.len(), content::builtin::LEVELS.len());
+        for (id, level) in &levels {
+            let hash = BlobHash::of(&level.to_blob().unwrap());
+            assert_eq!(arena(hash, &[]).map, Some(*id));
+        }
+        let mut own = levels[0].1.clone();
+        own.meta.title = "My map".into();
+        let blob = own.to_blob().unwrap();
+        let hash = BlobHash::of(&blob);
+        let found = arena(hash, &[(hash, blob)]);
+        assert_eq!(found.map, None);
+        assert!(found.biome.is_some());
     }
 
     fn record_on(level: &content::LevelData) -> (Arc<Tables>, ReplayFile, u64, Vec<CastLogEntry>) {

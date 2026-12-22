@@ -327,7 +327,7 @@ fn a_cast_and_a_brush_use_the_same_rounded_wait_as_the_preview_after_restore() {
     }
 }
 
-/// Lava burns 30 health a second for as long as you touch it, so one cast is
+/// Lava burns for as long as you touch it, so one cast is
 /// worth a 20-point spell. It waits like one, however it is poured.
 #[test]
 fn every_way_of_placing_lava_waits_at_least_thirty_seconds() {

@@ -151,7 +151,8 @@ of the state, so the client's preview and the sim agree.
 
 **Snap.** `Act::Respawn { x, y }` places the Artificer at `respawn_snap(x, y)`: the valid point
 nearest to `(x, y)` within 16 px, ties broken by smaller `y` then smaller `x`. If there is none
-the input is rejected with `InputRejected(BadRespawn)` and the phase continues. **The sim snaps,
+the input is rejected with `InputRejected(BadRespawn)` and the phase continues. The client then
+shows "Not safe there" where the player clicked, for as long as they can still pick (at most 1.5 s). **The sim snaps,
 not the client,** so a world that moved between the player's click and the tick cannot turn a good
 click into a rejection. The client calls the same function to draw its ghost.
 

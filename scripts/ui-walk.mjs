@@ -914,6 +914,13 @@ function checkLiveHud(snap) {
       timer.y >= lives.y + lives.h || timer.y + timer.h <= lives.y) {
     throw Error('Live Trial clock missing or clipped ' + JSON.stringify({banner, timer, lives}));
   }
+  // Long numbers once pushed the network readout over the clock on a phone.
+  const net = snap.nodes['hud.net.transport']?.bounds;
+  for (const box of [banner, timer, lives]) {
+    if (net && net.x < box.x + box.w - 1 && box.x < net.x + net.w - 1 &&
+        net.y < box.y + box.h - 1 && box.y < net.y + net.h - 1)
+      throw Error('The network readout covers the top banner ' + JSON.stringify({net, box}));
+  }
   if (snap.layout === 'compact_touch' &&
       /^(Knocked out|Choose respawn)/.test(snap.nodes['hud.banner.turn']?.value ?? '') &&
       !snap.nodes['hud.dock.spells']) return; // Taps go to the arena during a pick.
@@ -1040,6 +1047,8 @@ const musicObs = {
   lobby: null,
   crafting: null,
   match: null,
+  matchLayers: null,
+  intensities: new Set(),
   postMatch: null,
   titleTrack: null,
   lobbyTrack: null,
@@ -1176,6 +1185,8 @@ async function sampleAudio(snap, isReal) {
     musicObs.postMatch = a.musicSlot;
   } else if (isReal && snap.active_screen === 'screen.match_hud' && snap.open_modals.length === 0) {
     musicObs.match = a.musicSlot;
+    if (a.musicLayers) musicObs.matchLayers = a.musicLayers;
+    if (a.musicIntensity) musicObs.intensities.add(a.musicIntensity);
   }
 }
 // Wait briefly after the first gesture for immediate menu playback when running desktop walk.
@@ -1346,6 +1357,10 @@ if (checkAudioPolish) {
       errs.push(`crafting slot=${musicObs.crafting} (want crafting)`);
     }
     if (musicObs.match !== 'match') errs.push(`match slot=${musicObs.match} (want match)`);
+    if (!musicObs.matchLayers) errs.push('match track has no layers (want calm, active and critical)');
+    if (!musicObs.intensities.has('Active')) {
+      errs.push(`match intensities=${[...musicObs.intensities].join(',') || 'none'} (want Active on the local turn)`);
+    }
     if (musicObs.postMatch !== 'victory' && musicObs.postMatch !== 'defeat') {
       errs.push(`post_match slot=${musicObs.postMatch} (want victory or defeat)`);
     }
@@ -1383,7 +1398,7 @@ if (checkAudioPolish) {
     suite: 'music_soundtrack',
     pass: errs.length === 0,
     failure: errs.length ? errs.join('; ') : null,
-    musicObs: { ...musicObs, suppressedViolations: [...musicObs.suppressedViolations] },
+    musicObs: { ...musicObs, suppressedViolations: [...musicObs.suppressedViolations], intensities: [...musicObs.intensities] },
   });
 }
 if (!mobile && files.some((f) => basename(f) === 'suite_a_title_settings.json') && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
