@@ -455,6 +455,9 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Timing flake:** `harness::matchcmd::tests::match_serve_invalidates_cache_on_external_disk_change` failed once in two Fly
+  runs (SIM 37 checks, 2026-12-22) and passes alone. It rewrites `meta.json` right after creating it and relies on a new
+  modified time, which can be the same. Compare the length or contents too, or set the time in the test.
 - **Idea: show when the limit on damage over time is reached** (lead, 2026-12-22). In turn-based matches it stops at 100 until
   your own turn ends, and nothing on screen says so. Today only the Lava and Burning descriptions do.
 - **A match seemed to stall between turns with the feedback form open** (feedback #1538854a, 2026-12-22). Most likely the match
