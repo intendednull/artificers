@@ -56,8 +56,10 @@ const EASY_SHRUG: i32 = 4;
 /// Room it leaves beside a blast it does mind: its aim is off by up to 6 degrees.
 const EASY_MARGIN: i32 = 24;
 /// Turns in a hundred on which Easy overcooks its throw, and by how many pixels.
-const EASY_WILD_PCT: u32 = 70;
+const EASY_WILD_PCT: u32 = 50;
 const EASY_WILD_PX: (i32, i32) = (45, 110);
+/// Turns in a hundred that Easy wastes, by wandering off or lobbing something at nobody.
+const EASY_IDLE_PCT: u32 = 12;
 /// Easy's error, in tenths of a degree and points of power. It mostly throws long, so a miss
 /// flies past the rival instead of landing at its own feet, and now and then it is dead on.
 const EASY_AIM_LONG: u32 = 100;
@@ -163,6 +165,9 @@ impl Bot {
         };
         match self.kind {
             BotKind::Easy => {
+                if let Some(steps) = easy_idle(sim, info, &me, max_slots) {
+                    return TurnPlan { steps };
+                }
                 let cands = candidates(sim, info, &me, BotKind::Easy, max_slots);
                 match easy(sim, info, &me, &cands) {
                     Some(c) => TurnPlan {
@@ -749,6 +754,66 @@ fn easy_retreat(sim: &Sim, info: &MatchInfo, me: &ArtificerView) -> Retreat {
             cover: false,
         })
     }
+}
+
+/// Now and then Easy wastes its turn, and it shows: it lobs a spell away from everyone, or
+/// strolls off, hops and strolls some more. Never while something here burns it.
+fn easy_idle(sim: &Sim, info: &MatchInfo, me: &ArtificerView, max_slots: u8) -> Option<Vec<Step>> {
+    let hot = matches!(world::danger(sim, me), Some(Danger::Hot { .. }));
+    if hot || rand(info, sim, me, 8) % 100 >= EASY_IDLE_PCT {
+        return None;
+    }
+    let dice = rand(info, sim, me, 9);
+    let foes = enemies(sim, me);
+    let foe = foes
+        .iter()
+        .min_by_key(|w| (dist(w.pos.x - me.pos.x, w.pos.y - me.pos.y), w.id));
+    let away = foe.is_none_or(|w| w.pos.x < me.pos.x);
+    let ready: Vec<u8> = (0..max_slots.min(sim::SLOTS as u8))
+        .filter(|slot| check_cast(sim, info, me.id, *slot).is_ok())
+        .collect();
+    if dice.is_multiple_of(2) && !ready.is_empty() {
+        let slot = ready[(dice / 2) as usize % ready.len()];
+        let up = 350 + (dice / 16 % 250) as i32;
+        let step = Step::Cast {
+            slot,
+            aim: if away { up } else { 1800 - up },
+            power: 100,
+            retreat: easy_retreat(sim, info, me),
+            only_if_arrived: false,
+            allow_self_blast: true,
+        };
+        // A wasted turn, not a painful one.
+        let roles = MaterialRoles::from_tables(sim.tables());
+        let seat = me.seat.unwrap_or(SeatId(0));
+        if verify_plan(sim, info, seat, &roles, &[step], None).self_hurt <= EASY_SHRUG {
+            return Some(vec![step]);
+        }
+    }
+    let room = |right: bool| walk_room(sim, me, if right { 1 } else { -1 }, 90);
+    let right = if dice.is_multiple_of(4) {
+        room(true) >= room(false)
+    } else {
+        room(true) > 30
+    };
+    let (there, back) = if right {
+        (Dir::Right, Dir::Left)
+    } else {
+        (Dir::Left, Dir::Right)
+    };
+    Some(vec![
+        Step::Walk {
+            dir: there,
+            px: 40 + (dice / 8 % 50) as u16,
+        },
+        Step::Hover {
+            dir: None,
+            ticks: 12,
+        },
+        Step::Wait { ticks: 30 },
+        Step::Walk { dir: back, px: 20 },
+        Step::EndTurn,
+    ])
 }
 
 fn easy(sim: &Sim, info: &MatchInfo, me: &ArtificerView, cands: &[Candidate]) -> Option<Candidate> {
