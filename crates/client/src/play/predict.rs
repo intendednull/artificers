@@ -15,6 +15,8 @@ const MAX_AHEAD: u32 = 30;
 const LOST_MS: u64 = 1_000;
 /// Landings the clock is measured from. Their median ignores the few that a lost message delays.
 const LANDINGS: usize = 9;
+/// Fewer landings than this are not a measurement yet.
+const MEASURED: usize = 3;
 /// The clock follows its measurement by at most this share of real time...
 const SLEW: f64 = 0.05;
 /// ...unless it is this many ticks out, as after a change of network: then it jumps.
@@ -67,6 +69,8 @@ pub(super) struct OwnInput {
     /// A change sent at `t` ms lands on tick `t * TICKS_PER_MS + clock`.
     clock: Option<f64>,
     clock_at: u64,
+    /// The shortest round trip seen while the clock is still a guess.
+    trip: Option<u64>,
     landings: VecDeque<f64>,
     last_plan: Plan,
     /// Changes and actions sent, seen in the log, and given up on.
@@ -145,12 +149,20 @@ impl OwnInput {
             self.pending.pop_front();
             self.counts.lost += 1;
         }
-        // Until changes have landed, guess from the round trip: a change sent now meets a room
-        // that is one round trip past the newest bundle here.
-        if fresh && self.clock.is_none() {
-            let trip = rtt_ms.unwrap_or(0) as f64 * TICKS_PER_MS;
-            self.clock = Some(f64::from(self.logged_end) - 1.0 + trip - now as f64 * TICKS_PER_MS);
-            self.clock_at = now;
+        // Until enough changes have landed, guess from the round trip: a change sent now meets a
+        // room that is one round trip past the newest bundle here. The first bundles after a
+        // reconnect are old, so the guess follows the log as it catches up.
+        if fresh && self.landings.len() < MEASURED {
+            self.trip = match (self.trip, rtt_ms) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            let trip = self.trip.unwrap_or(0) as f64 * TICKS_PER_MS;
+            let guess = f64::from(self.logged_end) - 1.0 + trip - now as f64 * TICKS_PER_MS;
+            if self.clock.is_none() {
+                self.clock_at = now;
+            }
+            self.clock = Some(self.clock.map_or(guess, |c| c.max(guess)));
         }
     }
 
@@ -201,7 +213,7 @@ impl OwnInput {
         let Some(clock) = self.clock.as_mut() else {
             return;
         };
-        if self.landings.len() < 3 {
+        if self.landings.len() < MEASURED {
             return;
         }
         let mut sorted: Vec<f64> = self.landings.iter().copied().collect();

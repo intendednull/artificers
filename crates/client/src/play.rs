@@ -8670,7 +8670,11 @@ mod tests {
             None
         }
 
-        fn close(&mut self) {}
+        fn close(&mut self) {
+            // The other end hears of it, as of a closed socket.
+            let mut p = self.pipe.borrow_mut();
+            p.cut.get_or_insert([false; 2])[self.end] = true;
+        }
     }
 
     /// Per-peer results of one session.
@@ -9866,6 +9870,8 @@ mod tests {
         /// Press after standing still → the drawn body moves, and the sim's body moves, ms.
         drawn_ms: Vec<u64>,
         sim_ms: Vec<u64>,
+        /// The same press → the drawn body moves, in rendered frames (not saved).
+        drawn_frames: Vec<u64>,
         tally: predict::Tally,
         /// Hits by another seat whose shot could be measured, and those of a Ball that had been
         /// in the air at least as long as the drawn body was ahead.
@@ -9948,6 +9954,7 @@ mod tests {
         seed: u64,
         bots: usize,
         predict: bool,
+        uneven: bool,
     ) -> OwnResult {
         use sim::buttons::{HOVER, LEFT, RIGHT};
         let NetemRoom {
@@ -9991,6 +9998,9 @@ mod tests {
         let mut rng = seed.wrapping_mul(0x2545_F491_4F6C_DD1D) | 1;
         let end = t + secs * 1_000;
         let (mut next_change, mut last_frame) = (t + 500, t);
+        // `uneven`: a 150 ms frame every second, and every tenth of them 400 ms.
+        let (mut frame_ms, mut next_long, mut longs) = (17, t + 1_000, 0u32);
+        let mut press_frames = 0u32; // since the last press
         // (pressed at, drawn x, sim x) until each has moved.
         let mut press: Option<(u64, Option<i32>, Option<i32>)> = None;
         // Casts of the last two seconds: (tick, caster, from, aim).
@@ -10076,15 +10086,24 @@ mod tests {
                         (t, Some(at.x), Some(w.pos.x))
                     });
                 presses += u32::from(press.is_some());
+                press_frames = 0;
                 predicted = peers[1].own_body.predicted().map(|(_, p)| p.x);
                 still = None;
                 next_change = t + 350 + (rng >> 32) % 600;
             }
-            if t < last_frame + 17 {
+            if t < last_frame + frame_ms {
                 continue;
             }
-            let dt = (t - last_frame) as u32;
+            // The page hands over at most 100 ms a frame.
+            let dt = (t - last_frame).min(100) as u32;
+            frame_ms = 17;
+            if uneven && t >= next_long {
+                longs += 1;
+                frame_ms = if longs % 10 == 0 { 400 } else { 150 };
+                next_long = t + 1_000;
+            }
             last_frame = t;
+            press_frames += 1;
             let tick_before = peers[1].sim().map_or(0, Sim::tick_count);
             for (peer, human) in peers.iter_mut().zip(&mut humans) {
                 peer.step(dt, human);
@@ -10239,6 +10258,7 @@ mod tests {
             if let Some((at, d, s)) = press.as_mut() {
                 if d.is_some_and(|x| x != shown.x) {
                     r.drawn_ms.push(t - *at);
+                    r.drawn_frames.push(u64::from(press_frames));
                     if let Some(why) = still {
                         let slow = r.slow.entry(why.to_owned()).or_default();
                         slow.0 += 1;
@@ -10454,6 +10474,7 @@ mod tests {
                 outside,
             };
             Some(Self {
+                drawn_frames: Vec::new(),
                 drawn_ms,
                 sim_ms,
                 hits,
@@ -10549,7 +10570,8 @@ mod tests {
     ///
     /// The clock is emulated, so a busy machine only makes this slower. That is checked: the
     /// first run of every row is made twice, and the limit is no difference in any number. With `OWN_OUT`, a directory, every
-    /// finished run is kept there and not made again.
+    /// finished run is kept there and not made again. `OWN_UNEVEN=1` adds the long frames of
+    /// `live_trial_own_body_holds_through_uneven_frames` (use another `OWN_OUT`).
     #[test]
     #[ignore = "measurement: run by hand with --run-ignored only --no-capture"]
     fn netem_own_matrix() {
@@ -10564,6 +10586,7 @@ mod tests {
             env("OWN_SEEDS", 4),
             env("NETEM_JOBS", 3),
         );
+        let uneven = env("OWN_UNEVEN", 0) != 0;
         let mut runs = Vec::new();
         for bots in [0, 3] {
             for rtt_ms in [40, 100] {
@@ -10588,13 +10611,13 @@ mod tests {
                 return r;
             }
             let began = Instant::now();
-            let r = own_run(rtt, loss, secs, seed, bots, true);
+            let r = own_run(rtt, loss, secs, seed, bots, true, uneven);
             if bots > 0 {
-                let off = own_run(rtt, loss, secs, seed, bots, false);
+                let off = own_run(rtt, loss, secs, seed, bots, false, uneven);
                 assert_eq!(r.damage, off.damage, "the same hits either way");
             }
             if seed == 7 {
-                let again = own_run(rtt, loss, secs, seed, bots, true);
+                let again = own_run(rtt, loss, secs, seed, bots, true, uneven);
                 assert!(r.save() == again.save(), "{bots} {rtt} {loss}: not steady");
             }
             if let Some(f) = file {
@@ -10901,7 +10924,7 @@ mod tests {
     #[test]
     fn live_trial_own_body_answers_in_one_frame() {
         for rtt_ms in [40, 100] {
-            let r = own_run(rtt_ms, 0, 30, 7, 0, true);
+            let r = own_run(rtt_ms, 0, 30, 7, 0, true, false);
             own_report(&format!("RTT {rtt_ms} ms"), &r);
             assert!(r.drawn_ms.len() >= 10, "presses: {}", r.drawn_ms.len());
             // One 17 ms frame to sample the press and draw it, one more to cross a pixel.
@@ -10929,7 +10952,8 @@ mod tests {
         let compared: usize = std::thread::scope(|s| {
             let runs = [7, 1_007].map(|seed| {
                 s.spawn(move || {
-                    let hits = [true, false].map(|on| own_run(100, 0, 40, seed, 3, on).damage);
+                    let hits =
+                        [true, false].map(|on| own_run(100, 0, 40, seed, 3, on, false).damage);
                     assert_eq!(hits[0], hits[1], "seed {seed}");
                     hits[0].len()
                 })
@@ -10997,5 +11021,119 @@ mod tests {
                 "{frame_ms} ms frames, one of {hitch_ms} ms: {ahead:?}"
             );
         }
+    }
+
+    /// A 150 ms frame every second and a 400 ms one every ten: a press still shows within a
+    /// frame or two, the body stays within the limit, and the same hits land.
+    #[test]
+    fn live_trial_own_body_holds_through_uneven_frames() {
+        std::thread::scope(|s| {
+            for rtt_ms in [40, 100] {
+                s.spawn(move || {
+                    let r = own_run(rtt_ms, 0, 40, 7, 0, true, true);
+                    own_report(&format!("uneven, RTT {rtt_ms} ms"), &r);
+                    assert!(r.drawn_frames.len() >= 10, "{:?}", r.drawn_frames);
+                    let worst = pct(&r.drawn_frames, 0.95);
+                    assert!(worst <= 2, "RTT {rtt_ms} ms: {:?}", r.drawn_frames);
+                    assert!(pct(&r.sim_ms, 0.5) >= rtt_ms);
+                });
+            }
+            s.spawn(|| {
+                let hits = [true, false].map(|on| own_run(100, 0, 40, 7, 3, on, true).damage);
+                assert_eq!(hits[0], hits[1], "the same hits either way");
+            });
+        });
+    }
+
+    /// The page is hidden for 30 s: no frames at all, while the room plays on, and drops the
+    /// silent page after ten seconds. Back in view it reconnects. The backlog plays off quickly, and then the body is predicted as before.
+    #[test]
+    fn live_trial_a_hidden_tab_comes_back_predicted() {
+        use sim::buttons::{LEFT, RIGHT};
+        let NetemRoom {
+            link,
+            mut room,
+            mut peers,
+            dials,
+            base,
+            mut t,
+            ..
+        } = netem_room(2, 100, 0, 5, Recovery::Tcp, None, 7, Some(5_000));
+        let mut humans = [HumanFrame::default(), HumanFrame::default()];
+        let from = t;
+        let back = from + 34_000;
+        let (mut last, mut next) = ([t; 2], [t + 1; 2]);
+        let mut next_change = t + 1_000;
+        // On the hidden page after it is back: (ms since, ticks behind the other page, ticks
+        // predicted, px from the room's body, corrections so far).
+        let mut seen = Vec::new();
+        while t < back + 6_000 {
+            t += 1;
+            link.clock.set(t);
+            room.pump(base + t);
+            let hidden = t >= back - 30_000 && t < back;
+            if t == back {
+                // The room dropped the silent page after ten seconds: it dials again.
+                let (client, server, _) = NetemEnd::pair(Rc::clone(&link), 99);
+                assert!(room.accept(server).is_some());
+                dials[1]
+                    .borrow_mut()
+                    .push_back(AnyTransport(Box::new(client)));
+            }
+            if t >= next_change && !hidden {
+                humans[1].buttons = if humans[1].buttons == RIGHT {
+                    LEFT
+                } else {
+                    RIGHT
+                };
+                next_change = t + 610;
+            }
+            for i in 0..2 {
+                if t < next[i] || (i == 1 && hidden) {
+                    continue;
+                }
+                peers[i].step((t - last[i]).min(100) as u32, &mut humans[i]);
+                peers[i].records.clear();
+                last[i] = t;
+                next[i] = t + 17;
+                if i == 1 && t >= back {
+                    let tick = |p: &Net| p.sim().unwrap().tick_count();
+                    let seat = peers[1].local_human_seat();
+                    let all = peers[1].sim().unwrap().artificers();
+                    let at = all.iter().find(|w| w.seat == seat).unwrap().pos;
+                    let drawn = peers[1].own_walk().map_or(at, |(_, w)| w.pos);
+                    let body = &peers[1].own_body.tally;
+                    seen.push((
+                        t - back,
+                        tick(&peers[0]).saturating_sub(tick(&peers[1])),
+                        body.ahead,
+                        (drawn.x - at.x).abs().max((drawn.y - at.y).abs()),
+                        body.own_timing.over_4px + body.outside.over_4px,
+                    ));
+                }
+            }
+        }
+        let caught = seen.iter().position(|s| s.1 <= 12).expect("caught up");
+        let steady = seen.iter().rposition(|s| s.2 < 5).map_or(0, |i| i + 1);
+        eprintln!(
+            "hidden 30 s: reconnects {}, first frames {:?}, caught up after {} ms, predicted \
+             from {} ms on",
+            peers[1].reconnects,
+            &seen[..20],
+            seen[caught].0,
+            seen[steady].0
+        );
+        assert!(seen.iter().all(|s| s.3 <= 6), "the limit holds: {seen:?}");
+        assert!(
+            seen[caught].0 <= 1_000,
+            "caught up after {} ms",
+            seen[caught].0
+        );
+        assert!(
+            seen[steady].0 <= 600,
+            "predicted after {} ms",
+            seen[steady].0
+        );
+        same_live_hashes(&peers, 3);
     }
 }
