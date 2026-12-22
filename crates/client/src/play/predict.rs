@@ -321,6 +321,8 @@ pub(super) struct OwnBody {
     shown: Option<Px>,
     /// Still to slide, pixels: the drawn position minus the true one, before the limit.
     slide: (f32, f32),
+    /// Lives left when it was last drawn: another number is another life.
+    lives: Option<u8>,
     /// Where the body would be drawn without the limit, for the near-miss matrix.
     #[cfg(test)]
     pub(super) whole: Option<Px>,
@@ -364,6 +366,16 @@ impl OwnBody {
             };
             return;
         };
+        // A page far behind can run a knockout and the respawn in one frame and never see the
+        // body down, so the lives left tell the lives apart.
+        let lives = sim.live_life(id).map_or(0, |l| l.lives);
+        if self.lives != Some(lives) {
+            *self = OwnBody {
+                tally: self.tally,
+                lives: Some(lives),
+                ..OwnBody::default()
+            };
+        }
         let walked = plan.and_then(|p| Some((p, sim.predict_walk(id, &p.buttons)?)));
         let truth = walked.map_or(real, |(_, w)| w.pos);
         let same_tick = walked.and_then(|(plan, w)| {
@@ -808,6 +820,109 @@ mod tests {
             assert!(step > 30, "a blink: {step}");
             assert!(own.tally.outside.over_4px > 0, "a blast: {:?}", own.tally);
         }
+    }
+
+    /// A page that falls behind runs many ticks in one frame, up to 128. Whatever happened to
+    /// the body inside such a batch, the next frame draws it by the room's body.
+    #[test]
+    fn a_blink_a_blast_or_a_new_life_inside_one_frames_ticks_leaves_the_body_in_place() {
+        let data = crate::scene::GameData::load().unwrap();
+        let standing = |sim: &Sim, id| {
+            me(sim, id).filter(|_| {
+                sim.artificers()[0].alive && sim.live_life(id).is_none_or(|l| l.down == 0)
+            })
+        };
+        for (what, recipe, aim, power, hp) in [
+            ("blink", "ball warp", 8_192, 40, 5_000),
+            ("blast", "ball explosive", 49_152, 40, 5_000),
+            ("new life", "ball explosive", 49_152, 40, 1),
+        ] {
+            for batch in [13usize, 30, 60, 128] {
+                let mut init = sim::MatchInit::duel(42, &data.tables);
+                init.config.mode = sim::MatchMode::Live;
+                init.config.hp = hp;
+                init.seats[0].spellbook.spells[0] =
+                    content::starter::recipe(&data.tables, 0, recipe).unwrap();
+                let mut sim = Sim::new(data.tables.clone(), &init).unwrap();
+                let id = sim.artificers()[0].id;
+                let run = |sim: &mut Sim, buttons, act| {
+                    let input = TickInput { buttons, aim, act };
+                    sim.tick_multi(&[input, TickInput::default()], &mut Vec::new());
+                };
+                for _ in 0..180 {
+                    run(&mut sim, 0, None);
+                }
+                let (on, _) = ways(&sim, id);
+                let mut own = OwnBody::default();
+                own.frame(&sim, standing(&sim, id), Some(&walk(&sim, &[on; 10])), 17);
+                let before = me(&sim, id).unwrap().1;
+
+                // The batch: a cast on its first tick, and the pick as soon as it is allowed.
+                let (mut fell, mut far) = (false, 0);
+                for tick in 0..batch {
+                    let was = me(&sim, id).unwrap().1;
+                    let life = sim.live_life(id).unwrap();
+                    let act = if tick == 0 {
+                        Some(Act::Cast { slot: 0, power })
+                    } else if (1..=sim::RESPAWN_PICK_TICKS).contains(&life.down) {
+                        // Near enough that the old life could slide into the new one, and
+                        // above the lowest rows, where nobody may stand up.
+                        let spot = (16..60).find_map(|dx| {
+                            sim.respawn_snap(id, (before.x + dx) as u16, before.y as u16 - 20)
+                        });
+                        spot.map(|(x, y)| Act::Respawn { x, y })
+                    } else {
+                        None
+                    };
+                    run(&mut sim, on, act);
+                    fell |= standing(&sim, id).is_none();
+                    let now = me(&sim, id).unwrap().1;
+                    far = far.max((now.x - was.x).abs().max((now.y - was.y).abs()));
+                }
+                let after = standing(&sim, id);
+                if batch == 128 {
+                    let happened = match what {
+                        "blink" => far > 30,
+                        "blast" => own_blast(&sim, id, hp),
+                        _ => fell && after.is_some(),
+                    };
+                    assert!(happened, "{what}: fell {fell}, far {far}, {after:?}");
+                }
+
+                let label = format!("{what}, {batch} ticks");
+                for frame in 0..14 {
+                    let real = standing(&sim, id);
+                    own.frame(&sim, real, Some(&walk(&sim, &[on; 10])), 17);
+                    let Some((_, real)) = real else {
+                        assert_eq!(own.drawn, None, "{label}: down");
+                        run(&mut sim, on, None);
+                        continue;
+                    };
+                    let truth = own.predicted().unwrap().1;
+                    let limit = |real: i32, at: i32| real + (at - real).clamp(-LEAD_PX, LEAD_PX);
+                    let drawn = own.drawn.unwrap().1.pos;
+                    let off = (drawn.x - limit(real.x, truth.x))
+                        .abs()
+                        .max((drawn.y - limit(real.y, truth.y)).abs());
+                    assert_eq!(
+                        drawn,
+                        Px {
+                            x: limit(real.x, drawn.x),
+                            y: limit(real.y, drawn.y)
+                        }
+                    );
+                    if fell {
+                        assert_eq!(off, 0, "{label}: frame {frame} slides from the old life");
+                    }
+                    assert!(frame < 13 || off <= 1, "{label}: {off} px after 220 ms");
+                    run(&mut sim, on, None);
+                }
+            }
+        }
+    }
+
+    fn own_blast(sim: &Sim, id: ArtificerId, hp: u16) -> bool {
+        sim.artificers().iter().any(|w| w.id == id && w.hp < hp)
     }
 
     #[test]
