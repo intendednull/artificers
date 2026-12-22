@@ -9,7 +9,8 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**v0.36.0 (SIM 36, protocol 8) is live**, deployed and tagged at `0b6dae1c` on 2026-12-21.
+**v0.36.0 (SIM 36, protocol 8) is live**, deployed and tagged at `0b6dae1c` on 2026-12-21. The desktop
+builds are published.
 
 - **Spells:** the five bugs from the [spell library QA pass](playtest/spell-library-qa.md), a 30 s minimum wait on lava,
   a "may hit you" warning that follows payloads, On Impact payloads that carry into the player hit, Volcanoes that drop
@@ -27,7 +28,10 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
    a 100 ms round trip, no hit landed more than 8 px clear of the drawn body, against 30 of 201 without the limit.
    Built and reviewed; full CI and the rendered walk remain.
 2. **Thickest gas shows strongest** (`fix/spell-looks`): where clouds pile up, Oil or Flux can hide a harmful gas.
-3. **League round 2** with the same ten entrants, now on guided scripts ([records](../playtests/league/README.md)).
+3. **First-turn knockouts** (`proto/first-cast`, an experiment that will not be merged). [League round 2](../playtests/league/README.md)
+   is played: the first to act won 89 of 90 duels and one was a draw, and in 84 the loser never cast. Lava, then
+   Gunpowder, can deal a full 120 health in one cast. Five rules are being measured, with and without aim error. The
+   operator chooses which rule ships, if any.
 
 **After that:** the gas shortcut on its own with full parity checks, and relay metrics after a privacy review.
 
