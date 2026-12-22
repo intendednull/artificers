@@ -414,6 +414,16 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **"May hit you" misses most electric clouds** (SIM 36 cast census, 2026-12-21). Standing still in the cloud, Shock
+  Flask knocks out its caster on 50 of 64 sampled casts and Shock Fog on 24 of 64. 72 of those 74 show no warning.
+  `effect_reaches` in `crates/sim/src/sim/spell/guide.rs` does count electric mist, but only within half the plume's
+  width (about 11 px) of the end of the stream. The harm reaches much farther, probably because the cloud spreads and
+  discharges as one body; confirm that first. Nobody who walks away is knocked out on an ordinary aim. Widen the
+  warning in the next batch; the spells stay as they are.
+  - The other 274 harmful casts without a warning are smaller. Fire Drill, Fuse Garden and Burning Veil make up 160 and
+    Acid Trail, Geyser and Acid Drop 94.
+  - All 56 false alarms among the starters come from Eye of the Storm and Windbreak, 28 each.
+  - Measure with `cargo run --release -p harness --example cast_census`. The last field of each line is the warning.
 - **Live Trial follow-ups** (Live Trial builder, 2026-12-20; see [live-trial.md](handoff/live-trial.md)):
   - Done: pick-anywhere respawn (SIM 32, v0.32.0) and the shared cooldown curve (SIM 31).
   - **PROTO 8.** Clients send the spawn count from a validated level. The room, lobby and match builder check `MatchMode::fits_map`. When any client reports too few spawns, the room refuses Start. Changing maps clears acknowledgements.
