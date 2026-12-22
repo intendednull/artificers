@@ -1,5 +1,5 @@
-//! What a sensible player adds to a league script: the aim guide, the "may hit you" warning and
-//! their feet.
+//! What a sensible player adds to a league script: the aim guide, a check for shots that would hit
+//! them, and their feet.
 //!
 //! The entrant's script still decides. Its priority list picks the spell, its distances say when
 //! a spell may fire and where to stand, and its lift and power are the shot tried first. This
@@ -128,7 +128,7 @@ fn miss(
     }
 }
 
-/// The whole opening volley is clear of the caster: no ray is marked "may hit you", and no
+/// The whole opening volley is clear of the caster: no ray carries a self-hit warning, and no
 /// follow-up is released next to them.
 fn clean(sim: &Sim, me: &ArtificerView, shot: Shot, clear: i32, out: &mut ShotPreview) -> bool {
     let aim = angle_from_decideg(shot.aim);

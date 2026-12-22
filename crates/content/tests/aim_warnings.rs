@@ -322,6 +322,36 @@ fn aim_guide_shows_where_a_later_volcano_lands() {
     }
 }
 
+/// Players see the guide without its warnings, and it is the same guide. A full set of warnings
+/// used to cut the list of later Volcanoes short; now up to five of them always show.
+#[test]
+fn the_plain_guide_is_the_warned_guide_without_the_warnings() {
+    for recipe in [
+        "ball",
+        "ball explosive split split",
+        "ball lob on_impact line volcano duration_up",
+        "ball split split split split on_impact ball split split split split on_impact line volcano",
+        "line volcano",
+        "ball airburst gas element:Electricity",
+        "liquid:Lava",
+    ] {
+        let s = world(MatchMode::Live, recipe, 200, 0);
+        for k in 0..24 {
+            let aim = (k * 65536 / 24) as u16;
+            for from in [None, Some(Px { x: 80, y: 90 })] {
+                let (mut plain, mut warned) = (ShotPreview::default(), ShotPreview::default());
+                s.preview_guide_from(ME, 0, aim, 80, 36, from, &mut plain)
+                    .unwrap();
+                s.guide_warnings_from(ME, 0, aim, 80, 36, from, &mut warned)
+                    .unwrap();
+                let falls = plain.extra_paths.split_off(warned.extra_paths.len());
+                assert!(plain == warned, "{recipe} at {aim}");
+                assert!(falls.is_empty() || recipe.starts_with("ball split"));
+            }
+        }
+    }
+}
+
 /// Everything a guide shows for one aim: the paths, the warnings, the Warp landing, and for a
 /// Brush its stroke and that stroke's warnings.
 fn shown(s: &Sim, aim: u16, stroke: &Stroke, from: Option<Px>) -> impl PartialEq + std::fmt::Debug {

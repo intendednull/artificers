@@ -4604,7 +4604,7 @@ export function install_game(name, call) {
 pub const GAME_BRIDGE: &str = "__artificers_game";
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::ui_view::core::Core;
     use ui::QaId;
@@ -4641,7 +4641,7 @@ mod tests {
     }
 
     /// From the title: Quick Duel → map `map` → ready → start.
-    fn quick_duel(c: &mut Core, map: usize) {
+    pub(crate) fn quick_duel(c: &mut Core, map: usize) {
         click(c, "station.hub.simulator");
         click(c, "btn.title.quick_duel");
         c.tick(16);
@@ -10716,7 +10716,7 @@ mod tests {
                     .artificers()
                     .into_iter()
                     .find(|w| w.seat == Some(seat))?;
-                sim.guide_warnings_from(me.id, slot, aim, 100, 600, from, &mut shot)
+                sim.preview_guide_from(me.id, slot, aim, 100, 600, from, &mut shot)
                     .ok()?;
                 Some(shot)
             };

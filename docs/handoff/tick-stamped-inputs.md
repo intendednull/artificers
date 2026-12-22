@@ -44,13 +44,13 @@ away and rebuilt each time, never hashed and never sent.
 - **Limit.** The body is drawn at most 6 px from the room's on each axis (`predict::LEAD_PX`), whatever its speed.
 - **Aiming starts from the prediction** without that limit: a cast leaves from there, so the aim angle, the click's
   power and the Brush reach are measured from it and the shot passes through the cursor.
-- **The aim guide starts from the prediction**, without the slide or the limit: its dots, "may hit you" warnings, Warp landing and
-  Brush plan, and the caster's own body in its hit tests. `Sim::guide_warnings_from`, `warp_guide_from`,
-  `stroke_warnings_from` and `plan_stroke_from` take that starting pose, read-only; without one they are the old guide.
+- **The aim guide starts from the prediction**, without the slide or the limit: its dots, Warp landing and
+  Brush plan, and the caster's own body in its hit tests. `Sim::preview_guide_from`, `warp_guide_from`
+  and `plan_stroke_from` take that starting pose, read-only; without one they are the old guide.
   A stroke past the reach is clipped by the room, never refused.
 - **The first dots of the guide are not exact.** In a long fall at 100 ms the shot starts up to 60 px below the drawn
   body. When the two are more than 6 px apart, the dots leave the body and ease onto the true path within its first
-  quarter or six dots, whichever is shorter. The rest of the path, the landing mark and the warnings are true. The
+  quarter or six dots, whichever is shorter. The rest of the path and the landing mark are true. The
   whole path is true if it bounces in that part, or if a wall lies between an eased point and its true one
   (`juice.rs` `ease_from_body`).
 - **Never predicted:** damage, knockback, knockouts, respawns, statuses, Swift moves, spells and other players.

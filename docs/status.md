@@ -430,21 +430,14 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **No "may hit you" warning** (operator, 2026-12-22): "self damage is a core and funny part of this game". The mark and its
+  label are gone from matches and the practice cavern. `Sim::guide_warnings` stays for the league tools only: guided
+  scripts, `cast_census` and `guide_cost`. Do not add self-hit warnings for players.
 - **Say why a respawn pick was refused** (lead, 2026-12-21): a spot can turn unsafe while the click is on its way, when an
   enemy comes near or acid drifts in, and the click then seems lost. Show a short "Not safe there" beside the red ghost
   when the sim answers a sent pick with `BadRespawn`.
 - **Tactical Bot can stop in its own acid:** after an acid throw (seen with Vial's Mole Acid) it may wait where the spill
   flows back over it. Found while tracing `tactical_uses_cleanse_splash_when_corroding` (2026-12-21).
-- **"May hit you" misses most electric clouds** (SIM 36 cast census, 2026-12-21). Standing still in the cloud, Shock
-  Flask knocks out its caster on 50 of 64 sampled casts and Shock Fog on 24 of 64. 72 of those 74 show no warning.
-  `effect_reaches` in `crates/sim/src/sim/spell/guide.rs` does count electric mist, but only within half the plume's
-  width (about 11 px) of the end of the stream. The harm reaches much farther, probably because the cloud spreads and
-  discharges as one body; confirm that first. Nobody who walks away is knocked out on an ordinary aim. Widen the
-  warning in the next batch; the spells stay as they are.
-  - The other 274 harmful casts without a warning are smaller. Fire Drill, Fuse Garden and Burning Veil make up 160 and
-    Acid Trail, Geyser and Acid Drop 94.
-  - All 56 false alarms among the starters come from Eye of the Storm and Windbreak, 28 each.
-  - Measure with `cargo run --release -p harness --example cast_census`. The last field of each line is the warning.
 - **Scatter the last two cloud patterns (next visual batch):** Brimstone's crossed lines and Gunpowder's embers still sit in
   regular rows. Give them the scatter the other marks have: `mark_at` in `gas.wesl` and its twin in `gas_render/flavor.rs`.
 - **A rival whose outline matches the gas around it is untested:** the orange player in fire, or the pink one in Hex Ooze.
