@@ -49,6 +49,7 @@ builds are published.
    area behind it (#ec767e08).
 4. **A jump that always works** (`feat/jump`), from feedback #33ef8500: a press on the ground jumps without fuel,
    and a press in the air or a held press hovers. It changes the sim, so it ships as its own release after the bots.
+   The same release makes a travelling spell gain your forward speed, so you can't outrun your own shot (#988c09aa).
 
 **After that:** the gas shortcut on its own with full parity checks, and relay metrics after a privacy review.
 
@@ -440,6 +441,11 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **A limit on lingering damage** per turn, or per second in Live Trials (feedback #01dd2369, 2026-12-22): being measured only.
+  It needs the operator's decision, because they turned down first-turn protection the same day.
+- **A match seemed to stall with the feedback form open** (feedback #1538854a, 2026-12-22). A full test run and builds were
+  loading the same computer at that time, so that is the likely cause. Compare frame times with the form open and closed
+  in a bot duel on a quiet machine, across a turn change, before closing it.
 - **The `--live-pick` walk can fail by chance** (2026-12-22): the player's Ultimate may still be recharging, so they don't
   knock themselves out within 30 s, or no free respawn spot is far enough away. Make its setup deterministic.
 - **No "may hit you" warning** (operator, 2026-12-22): "self damage is a core and funny part of this game". The mark and its
