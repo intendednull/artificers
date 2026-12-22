@@ -55,14 +55,14 @@
         "label": "Crucible of the Ancients",
         "source": "Original Artificers score",
         "duration_s": 108.67925,
-        "lufs": -19.00,
+        "lufs": -18.80,
         "saved": true,
         "loop": true,
         "layer_mode": "additive",
         "layers": [
-          { "role": "calm", "audio": "BAT_02_Crucible_of_the_Ancients_L1_Mellow-709e3a15be.opus" },
-          { "role": "active", "audio": "BAT_02_Crucible_of_the_Ancients_L2_Active_Add-bb4fee0c16.opus" },
-          { "role": "critical", "audio": "BAT_02_Crucible_of_the_Ancients_L3_Desperate_Add-a2b0d747cc.opus" }
+          { "role": "calm", "audio": "BAT_02_Crucible_of_the_Ancients_L1_Mellow-aabd153f9f.opus" },
+          { "role": "active", "audio": "BAT_02_Crucible_of_the_Ancients_L2_Active_Add-7cbd21ad4a.opus" },
+          { "role": "critical", "audio": "BAT_02_Crucible_of_the_Ancients_L3_Desperate_Add-338db2eb18.opus" }
         ]
       },
       {

@@ -37,9 +37,9 @@ An Artificers co-developer composed the seven original tracks below and authoriz
 
 ### Crucible of the Ancients — Battle on Volcanic Forge
 
-- **Files:** `BAT_02_Crucible_of_the_Ancients_L1_Mellow-709e3a15be.opus`, `BAT_02_Crucible_of_the_Ancients_L2_Active_Add-bb4fee0c16.opus` and `BAT_02_Crucible_of_the_Ancients_L3_Desperate_Add-a2b0d747cc.opus` (Ogg Opus, 48 kHz stereo, 144 kb/s VBR).
-- **Sources:** `BAT_02_Crucible_of_the_Ancients_L1_Mellow.wav`, `BAT_02_Crucible_of_the_Ancients_L2_Active_Add.wav` and `BAT_02_Crucible_of_the_Ancients_L3_Desperate_Add.wav` (24-bit stereo). Encoded with libopus and +1.1 dB static gain on each layer, no time edits.
-- **Playback:** The three layers play together and loop at 5,216,604 stereo frames (108.67925 s). The first two layers together are -19 LUFS. The gain is the same as for Whispering Lake Canopy, which keeps the balance that the composer set between the two tracks.
+- **Files:** `BAT_02_Crucible_of_the_Ancients_L1_Mellow-aabd153f9f.opus`, `BAT_02_Crucible_of_the_Ancients_L2_Active_Add-7cbd21ad4a.opus` and `BAT_02_Crucible_of_the_Ancients_L3_Desperate_Add-338db2eb18.opus` (Ogg Opus, 48 kHz stereo, 144 kb/s VBR).
+- **Sources:** `BAT_02b_Crucible_of_the_Ancients_v7_L1_Mellow.wav`, `BAT_02b_Crucible_of_the_Ancients_v7_L2_Active_Add.wav` and `BAT_02b_Crucible_of_the_Ancients_v7_L3_Desperate_Add.wav` (24-bit stereo). Encoded with libopus and +1.1 dB static gain on each layer, no time edits.
+- **Playback:** The three layers play together and loop at 5,216,604 stereo frames (108.67925 s). The first two layers together are -18.8 LUFS. The gain is the same as for Whispering Lake Canopy, which keeps the balance that the composer set between the two tracks.
 
 ## ACE soundtrack
 

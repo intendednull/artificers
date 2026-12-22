@@ -51,9 +51,9 @@ not the project code license above.
 | `match` | `web/music/BAT_01_Whispering_Lake_Canopy_L1_Mellow-630dd2071d.opus` | 102.857146 | - | Original Artificers score |
 | `match` | `web/music/BAT_01_Whispering_Lake_Canopy_L2_Active_Add-4468f491b6.opus` | 102.857146 | - | Original Artificers score |
 | `match` | `web/music/BAT_01_Whispering_Lake_Canopy_L3_Desperate_Add-3ccc710a6c.opus` | 102.857146 | - | Original Artificers score |
-| `match_reserve` | `web/music/BAT_02_Crucible_of_the_Ancients_L1_Mellow-709e3a15be.opus` | 108.67925 | - | Original Artificers score |
-| `match_reserve` | `web/music/BAT_02_Crucible_of_the_Ancients_L2_Active_Add-bb4fee0c16.opus` | 108.67925 | - | Original Artificers score |
-| `match_reserve` | `web/music/BAT_02_Crucible_of_the_Ancients_L3_Desperate_Add-a2b0d747cc.opus` | 108.67925 | - | Original Artificers score |
+| `match_reserve` | `web/music/BAT_02_Crucible_of_the_Ancients_L1_Mellow-aabd153f9f.opus` | 108.67925 | - | Original Artificers score |
+| `match_reserve` | `web/music/BAT_02_Crucible_of_the_Ancients_L2_Active_Add-7cbd21ad4a.opus` | 108.67925 | - | Original Artificers score |
+| `match_reserve` | `web/music/BAT_02_Crucible_of_the_Ancients_L3_Desperate_Add-338db2eb18.opus` | 108.67925 | - | Original Artificers score |
 | `match_reserve` | `web/music/b04__02_moss_circuitry_duel_2m_s322.m4a` | 119.12 | 322 | ACE-Music-V1-Flash |
 | `match_reserve` | `web/music/b09__03_runeforge_crossfire_combat_2m_s903.m4a` | 124.96 | 903 | ACE-Music-V1-Flash |
 | `match_reserve` | `web/music/b12__04_clockwork_ravine_combat_150s_s1204.m4a` | 149.92 | 1204 | ACE-Music-V1-Flash |
