@@ -2027,9 +2027,12 @@ async function walkEmitters(part) {
     if (!Object.values(tuned).some(n => n.role === 'Slot' && n.selected && n.label === 'Range' && n.value === '+60%'))
       throw Error('Stacked range did not show its total');
     await add('cooldown_up');
-    await hit('btn.craft.rail_prev');
+    // It fits on a desktop now, and still pages on a phone.
+    const paged = !!(await ui('snapshot')).nodes['btn.craft.rail_prev'];
+    if (paged !== mobile) throw Error('Wrong number of groups on the rail');
+    if (paged) await hit('btn.craft.rail_prev');
     if ((await node('slot.craft.rune.0')).label !== 'Line') throw Error('Long rail lost its first emitter');
-    await hit('btn.craft.rail_next');
+    if (paged) await hit('btn.craft.rail_next');
     if (!recipeSlots(await ui('snapshot')).some(([,n]) => n.label === 'Cooldown −1')) throw Error('Long rail lost its final enhancement');
     await workshopShot('rail');
   }
