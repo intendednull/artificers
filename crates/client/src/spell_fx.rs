@@ -100,7 +100,10 @@ pub fn draw_tip(
     let tint = if let Some(color) = gas_color.filter(|_| b.emitter == EmitterHead::Gas) {
         color
     } else if let Some(m) = pigment {
-        let [red, green, blue] = crate::elements::material_colors(&m.name).tip;
+        let c = crate::elements::material_colors(&m.name);
+        // A powder Ball is a grey shell. Its brass is in the fuse and grains.
+        let powder = b.emitter == EmitterHead::Ball && m.name == "Gunpowder";
+        let [red, green, blue] = if powder { c.ring } else { c.tip };
         [red, green, blue, 255]
     } else if let Some(color) = gas_color {
         color

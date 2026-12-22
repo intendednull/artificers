@@ -77,9 +77,10 @@ fn c_lava() -> ElementColors {
 fn c_snow() -> ElementColors {
     ElementColors::from_hex("#E4E8FF", "#B4BCE0", "#FFFFFF")
 }
-/// Loose powder. The warm [`c_gunpowder`] belongs to lit shells and bombs.
+/// Loose powder: brass light, so a beam or muzzle ring shows on dark stone, over
+/// a grey body. The hotter [`c_gunpowder`] belongs to lit shells and bombs.
 fn c_powder() -> ElementColors {
-    ElementColors::from_hex("#8E8482", "#564F50", "#FFB04A")
+    ElementColors::from_hex("#D9A25A", "#8E8482", "#FFD08A")
 }
 fn c_brimstone() -> ElementColors {
     ElementColors::from_hex("#F5DF4D", "#E8D438", "#FFFAD1")
