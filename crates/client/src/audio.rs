@@ -14,7 +14,9 @@
 //! `content/audio.ron` patches, creates the `AudioContext` on the first user gesture, and
 //! exposes `window.__artificers_audio` for QA (live voices, recent commands, play counts).
 
-use audio::{AudioBackend, AudioCommand, AudioDirector, Cue, DirectorConfig, Settings, View};
+use audio::{
+    AudioBackend, AudioCommand, AudioDirector, Cue, DirectorConfig, ElementSounds, Settings, View,
+};
 use bevy::prelude::*;
 use sim::Phase;
 
@@ -99,11 +101,16 @@ impl Plugin for AudioPlugin {
             .unwrap_or_else(|e| panic!("built-in audio.ron is broken: {e}"));
         let mut director = AudioDirector::new(&config, &data.tables.sfx_classes)
             .unwrap_or_else(|e| panic!("built-in audio.ron is broken: {e}"));
+        let sounds = element_sounds();
+        let materials: Vec<&str> = data.tables.materials.iter().map(|m| &*m.name).collect();
+        director
+            .set_element_sounds(&sounds, &data.tables.sfx_classes, &materials)
+            .unwrap_or_else(|e| panic!("built-in element-sounds.ron is broken: {e}"));
         let tones = footstep_tones(&data.tables);
 
         #[cfg(target_arch = "wasm32")]
         let audio_backend = {
-            backend::init(&data.present.audio, &tones);
+            backend::init(&data.present.audio, &tones, &sounds.clip_names());
             backend::Backend
         };
 
@@ -134,6 +141,15 @@ impl Plugin for AudioPlugin {
             })
             .add_systems(Update, drive.after(GameSet::Camera));
     }
+}
+
+/// The shipped `content/element-sounds.ron`.
+fn element_sounds() -> ElementSounds {
+    let text = content::builtin::files()
+        .remove("element-sounds.ron")
+        .unwrap_or_default();
+    ElementSounds::from_ron(&text)
+        .unwrap_or_else(|e| panic!("built-in element-sounds.ron is broken: {e}"))
 }
 
 /// Returns `true` only when the player is actively in an unpaused match or Trial Lab
@@ -170,6 +186,8 @@ fn drive(
     let dir = &mut *dir;
     dir.director
         .set_streamed_music(backend::streamed_music_active());
+    #[cfg(target_arch = "wasm32")]
+    dir.director.set_clips_ready(backend::clips_ready());
     let frame_cues: Vec<Cue> = cues.read().map(|AudioCue(c)| c.clone()).collect();
     if !dir.started {
         dir.started = true;
@@ -320,17 +338,27 @@ mod backend {
 
     #[wasm_bindgen(module = "/src/audio.js")]
     extern "C" {
-        fn audio_init(patches: &str, tones: &str);
+        fn audio_init(patches: &str, tones: &str, clip_names: &str);
         fn audio_apply(commands: &str);
         fn audio_stat(rust_us: u32);
         fn audio_streamed_active() -> bool;
+        fn audio_clips_ready() -> bool;
         pub fn audio_practice(active: bool);
     }
 
-    pub fn init(patches: &content::present::AudioPatches, tones: &[(f32, f32)]) {
+    pub fn init(
+        patches: &content::present::AudioPatches,
+        tones: &[(f32, f32)],
+        clip_names: &[&str],
+    ) {
         let p = serde_json::to_string(&patches.patches).unwrap_or_else(|_| "[]".into());
         let t = serde_json::to_string(tones).unwrap_or_else(|_| "[]".into());
-        audio_init(&p, &t);
+        let c = serde_json::to_string(clip_names).unwrap_or_else(|_| "[]".into());
+        audio_init(&p, &t, &c);
+    }
+
+    pub fn clips_ready() -> bool {
+        audio_clips_ready()
     }
 
     pub fn streamed_music_active() -> bool {

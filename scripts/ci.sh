@@ -61,6 +61,7 @@ else
   node --test scripts/test-walk-input.mjs
   node --test scripts/test-own-body.mjs
   node scripts/test-audio-cache.mjs
+  node scripts/test-clip-playback.mjs
 
   step "clippy -D warnings (workspace, native client included)"
   cargo clippy --workspace --all-targets -- -D warnings
