@@ -36,18 +36,26 @@ builds are published.
 
 **In progress:**
 
+0. **Slower lingering damage** (`fix/lingering-damage`, SIM 37), first in line. The operator said on 2026-12-22 that damage
+   over time ticks much too fast (#01dd2369). Standing in Lava takes all 120 health in 4 seconds, Electricity in 2. Slower rates and a
+   shared limit are being measured. Blasts and direct hits stay as they are.
 1. **Better bots** (`feat/bot-self-care`). In [League round 2](../playtests/league/README.md) the first to act won 89 of 90
    duels and one was a draw, and in 84 the loser never cast. The operator decided on 2026-12-22 that **the rules stay as they
-   are** and the bots should play better: today they walk into their own spills and don't dodge. This covers the league's
-   guided scripts and the built-in bots, with no sim change. `proto/first-cast` stays an unmerged experiment. League round 3
+   are** and the bots should play better. This covers the league's guided scripts and the built-in bots, with no sim change.
+   Measured on 2026-12-22, as the share of the loser's lost health that came from their own spells: Easy Bot 63% with starter
+   books, Tactical Bot 31 to 36% in Live Trials and about 0 to 3% in duels, the round 2 scripts 6%. In 185 of 270 lava-heavy
+   duels the loser fell before their first turn, which better play can't change.
+   `proto/first-cast` stays an unmerged experiment. League round 3
    follows with the better scripts.
-2. **Known issues** (`fix/known-issues-0363`): a message when a respawn pick is refused, the phone connection readout over
-   the Live Trial clock, and why electric clouds give their caster no warning.
+2. **v0.36.3**, in release checks: "Not safe there" beside a refused respawn pick, the phone connection readout moved clear
+   of the Live Trial clock, and no "may hit you" warning (the aim guide stays). It also contains the
+   [layered battle music](music-guide.md) by CLyonsDev (PR #38), which has been live in the browser since 02:53 on 2026-12-22.
 3. **Lab door and hover gauge** (`fix/lab-door-and-hover-bar`), from feedback: a hover gauge above your own Artificer
    (#65030dcb), leaving Practice puts you by the door you came in through (#f3f2ed49), and the doorway shows the practice
    area behind it (#ec767e08).
-4. **A jump that always works** (`feat/jump`, planning), from feedback #33ef8500: a press on the ground jumps without fuel,
-   and a press in the air hovers. It changes the sim, so it ships as its own release after the bots.
+4. **A jump that always works** (`feat/jump`), from feedback #33ef8500: a press on the ground jumps without fuel,
+   and a press in the air or a held press hovers. It changes the sim, so it ships as its own release (SIM 38).
+   The same release makes a travelling spell gain your forward speed, so you can't outrun your own shot (#988c09aa).
 
 **After that:** the gas shortcut on its own with full parity checks, and relay metrics after a privacy review.
 
@@ -439,21 +447,19 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
-- **Say why a respawn pick was refused** (lead, 2026-12-21): a spot can turn unsafe while the click is on its way, when an
-  enemy comes near or acid drifts in, and the click then seems lost. Show a short "Not safe there" beside the red ghost
-  when the sim answers a sent pick with `BadRespawn`.
+- **A match seemed to stall between turns with the feedback form open** (feedback #1538854a, 2026-12-22). Two candidates: a full
+  test run was loading the same computer, and the build was the first with layered music, which changes its layers on each
+  turn. Compare frame times across turn changes with the old and new music, form open and closed, on a quiet machine.
+- **Battle music memory on phones** (review of PR #38, 2026-12-22): a layered track is 111 to 125 MB decoded, against about 55 to
+  60 MB for a single track, and the old track stays in memory during a crossfade. Measure it on an emulated phone. Mono layers
+  or a lower sample rate on touch devices would halve it.
+- **The `--live-pick` walk can fail by chance** (2026-12-22): the player's Ultimate may still be recharging, so they don't
+  knock themselves out within 30 s, or no free respawn spot is far enough away. Make its setup deterministic.
+- **No "may hit you" warning** (operator, 2026-12-22): "self damage is a core and funny part of this game". The mark and its
+  label are gone from matches and the practice cavern. `Sim::guide_warnings` stays for the league tools only: guided
+  scripts, `cast_census` and `guide_cost`. Do not add self-hit warnings for players.
 - **Tactical Bot can stop in its own acid:** after an acid throw (seen with Vial's Mole Acid) it may wait where the spill
   flows back over it. Found while tracing `tactical_uses_cleanse_splash_when_corroding` (2026-12-21).
-- **"May hit you" misses most electric clouds** (SIM 36 cast census, 2026-12-21). Standing still in the cloud, Shock
-  Flask knocks out its caster on 50 of 64 sampled casts and Shock Fog on 24 of 64. 72 of those 74 show no warning.
-  `effect_reaches` in `crates/sim/src/sim/spell/guide.rs` does count electric mist, but only within half the plume's
-  width (about 11 px) of the end of the stream. The harm reaches much farther, probably because the cloud spreads and
-  discharges as one body; confirm that first. Nobody who walks away is knocked out on an ordinary aim. Widen the
-  warning in the next batch; the spells stay as they are.
-  - The other 274 harmful casts without a warning are smaller. Fire Drill, Fuse Garden and Burning Veil make up 160 and
-    Acid Trail, Geyser and Acid Drop 94.
-  - All 56 false alarms among the starters come from Eye of the Storm and Windbreak, 28 each.
-  - Measure with `cargo run --release -p harness --example cast_census`. The last field of each line is the warning.
 - **Scatter the last two cloud patterns (next visual batch):** Brimstone's crossed lines and Gunpowder's embers still sit in
   regular rows. Give them the scatter the other marks have: `mark_at` in `gas.wesl` and its twin in `gas_render/flavor.rs`.
 - **A rival whose outline matches the gas around it is untested:** the orange player in fire, or the pink one in Hex Ooze.

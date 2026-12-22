@@ -102,6 +102,7 @@ fn shipped_director_runs_a_turn_within_caps() {
     d.cue(&Cue::MatchStarted {
         local_team: Some(TeamId(0)),
         retreat_ticks: 180,
+        map: None,
     });
     let phase = |phase| SimEvent::PhaseChanged {
         phase,
@@ -193,6 +194,7 @@ fn shipped_streamed_mode_has_zero_ambience_or_procedural_music_beds() {
     d.cue(&Cue::MatchStarted {
         local_team: Some(TeamId(0)),
         retreat_ticks: 180,
+        map: None,
     });
     d.sim_tick(
         &TickStats::default(),
@@ -290,6 +292,7 @@ fn terrain_stamp_events_play_dedicated_patches_and_respect_voice_caps() {
     d.cue(&Cue::MatchStarted {
         local_team: Some(TeamId(0)),
         retreat_ticks: 180,
+        map: None,
     });
     d.frame(view);
     d.drain(&mut b);

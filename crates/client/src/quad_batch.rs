@@ -75,6 +75,12 @@ impl QuadBatch {
         b
     }
 
+    /// The colour of every quad pushed since the last clear.
+    #[cfg(test)]
+    pub(crate) fn colors(&self) -> Vec<[f32; 4]> {
+        self.col.iter().step_by(4).copied().collect()
+    }
+
     pub fn clear(&mut self) {
         self.pos.clear();
         self.uv.clear();

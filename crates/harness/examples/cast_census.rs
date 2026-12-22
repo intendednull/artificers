@@ -7,7 +7,8 @@
 //! every spell in the given entry files, against a rival at 90 and 200 px on
 //! level ground. Each line ends with the state hash, the damage to the rival
 //! and to the caster within eight seconds, the damage to a caster who walks
-//! away from the aim from half a second on, and whether "may hit you" showed.
+//! away from the aim from half a second on, and whether the league's
+//! self-hit warning (`Sim::guide_warnings`) fired. Players see no warning.
 //! Both have 1,000 health, so damage counts past an ordinary knockout at 120.
 use sim::{
     Act, ArtificerId, Level, MatId, MatchInit, MatchMode, ShotPreview, Sim, SimEvent, Tables,

@@ -5021,7 +5021,7 @@ impl Sim {
     /// go at `aim` and `power`, in the world as it is now. Pure: runs the same launch code and
     /// the same per-tick step ([`Sim::advance`]) as the tick pipeline, but writes nothing.
     #[allow(clippy::too_many_arguments)] // one aim, a starting pose and the path to fill
-    pub(super) fn preview<const ALL_RAYS: bool, const GUIDE: bool>(
+    pub(super) fn preview<const ALL_RAYS: bool, const GUIDE: bool, const WARN: bool>(
         &self,
         artificer: ArtificerId,
         slot: u8,
@@ -5122,12 +5122,16 @@ impl Sim {
         }
         paths.truncate(used);
         out.extra_paths = paths;
-        Ok(if GUIDE {
-            let falls = &mut out.extra_paths;
-            self.volley_warnings(&w, posed, slot, &shots, aim_dir(aim), power, falls)
-        } else {
-            Vec::new()
-        })
+        // Following the later stages is the dear part. Without warnings it only has to show where
+        // a later Volcano lands.
+        Ok(
+            if GUIDE && (WARN || self.later_volcano(w.seat, slot, &shots)) {
+                let falls = &mut out.extra_paths;
+                self.volley_warnings::<WARN>(&w, posed, slot, &shots, aim_dir(aim), power, falls)
+            } else {
+                Vec::new()
+            },
+        )
     }
 
     /// Traces a single copy's trajectory for [`Sim::preview`], sharing [`Sim::advance`],
