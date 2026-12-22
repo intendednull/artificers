@@ -2238,6 +2238,7 @@ dependencies = [
  "bevy",
  "content",
  "js-sys",
+ "naga",
  "net",
  "proto",
  "serde_json",

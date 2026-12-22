@@ -44,6 +44,8 @@ mod replay;
 mod respawn_pick;
 mod scene;
 mod seat_storage;
+#[cfg(test)]
+mod shader_check;
 mod shell;
 mod spell_fx;
 mod sprite_fix;
