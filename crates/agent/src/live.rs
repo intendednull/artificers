@@ -15,7 +15,7 @@ use sim::{
 };
 
 use crate::aim::ShotParams;
-use crate::footwork::{Brake, Care, Footwork, brakes};
+use crate::footwork::{Brake, Care, Footwork, brakes, room_beside};
 use crate::terrain::{GAS_BRINE_CONDUCT, MaterialRoles, SpellProfile, gas_at_artificer};
 use crate::{BotKind, MatchInfo, world};
 
@@ -208,7 +208,7 @@ impl LiveBot {
     /// Up and back from where the cloud went, or straight up with no room behind.
     fn step_clear(&self, sim: &Sim, me: &ArtificerView) -> u8 {
         let dir = self.clear.1;
-        let back = if self.feet.trouble_ahead(dir) || world::walk_room(sim, me, dir, 12) < 12 {
+        let back = if !room_beside(sim, me, dir) {
             0
         } else if dir > 0 {
             buttons::RIGHT

@@ -331,6 +331,15 @@ fn stroll(sim: &Sim, me: &ArtificerView, dir: i32, limit: i32) -> i32 {
     limit
 }
 
+/// Room for a few steps in `dir`: on foot, or in the air with nothing solid in the way.
+pub(crate) fn room_beside(sim: &Sim, me: &ArtificerView, dir: i32) -> bool {
+    let (px, py) = top_left(me);
+    if me.grounded {
+        return stroll(sim, me, dir, 12) >= 12;
+    }
+    !world::near_edge(sim, px + 12 * dir, dir) && (1..=12).all(|n| free(sim, px + dir * n, py))
+}
+
 /// Where a shot in the air ends, as far as an eye can tell.
 fn comes_down(sim: &Sim, from: Px, vx: i32, vy: i32) -> Px {
     let (mut x, mut y, mut vy) = (from.x * 256, from.y * 256, vy);
