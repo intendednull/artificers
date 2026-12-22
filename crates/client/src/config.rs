@@ -134,6 +134,10 @@ pub struct Config {
     pub aim_deg: f32,
     pub cast_spell: u8,
     pub fx: Fx,
+    /// Live Trial: draw the player's own Artificer ahead of the room (Settings, or `?predict=`).
+    pub instant_movement: bool,
+    /// `?predict=` was given: the stored setting does not replace it at launch.
+    pub instant_movement_override: bool,
     /// Show the `?perf=1` on-screen readout (Fable mobile ruling §7.6).
     pub perf: bool,
     /// Show the `?debug=gpu` WebGL2 / render-pipeline diagnostics overlay.
@@ -230,6 +234,8 @@ impl Config {
             aim_deg: 45.0,
             cast_spell: 0,
             fx: Fx::ON,
+            instant_movement: true,
+            instant_movement_override: false,
             perf: false,
             debug_gpu: false,
             show: ShowStage::Out,
@@ -290,6 +296,10 @@ impl Config {
                     };
                 }
                 "flash" => c.fx.reduced_flash = !on(&v),
+                "predict" => {
+                    c.instant_movement = on(&v);
+                    c.instant_movement_override = true;
+                }
                 "hitstop" => c.fx.hitstop = on(&v),
                 "perf" => c.perf = on(&v),
                 "debug" => c.debug_gpu = v == "gpu",

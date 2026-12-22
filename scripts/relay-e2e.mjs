@@ -73,7 +73,7 @@ function diag(s) {
   return parts.join(' ');
 }
 
-export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live = false, arena, finalTide = false }) {
+export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live = false, arena, finalTide = false, ownBody = false, hiddenPage = false }) {
   // Live Trial (--live): no turns, a host-owned bot, one mid-match socket drop, natural end.
   const full = live || process.argv.includes('--full');
   const overallSecs = Number(process.env.E2E_TIMEOUT_S ?? (full ? 600 : 240));
@@ -114,6 +114,10 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
       }
       await send('Emulation.setDeviceMetricsOverride', { width: mobile ? 800 : W, height: mobile ? 360 : H, deviceScaleFactor: 1, mobile }, sessionId);
       await send('Page.addScriptToEvaluateOnNewDocument', { source: TRACK_WS }, sessionId);
+      if (ownBody && name === 'guest') {
+        const { recorderSource } = await import('./own-body-walk.mjs');
+        await send('Page.addScriptToEvaluateOnNewDocument', { source: recorderSource }, sessionId);
+      }
       await send('Page.navigate', { url: url.href }, sessionId);
       const p = {
         name,
@@ -221,7 +225,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     if (finalTide) {
       const {enableReducedFlash} = await import('./final-tide.mjs');
       await enableReducedFlash(guest, until);
-    } else {
+    } else if (!ownBody) {
       // For Neon: the lobby with bots and an LLM Harness Slot showing its (masked) claim token.
       for (let i = 0; i < 3; i++) {
         await host.click('btn.lobby.add_bot');
@@ -271,7 +275,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     if (live) {
       await host.act({ Select: { id: 'select.lobby.play_style', option: 'Live Trial' } });
       await until(guest, 'synced play style', 10, (s) => val(s, 'select.lobby.play_style') === 'Live Trial');
-      if (!finalTide) {
+      if (!finalTide && !ownBody) {
         await host.click('btn.lobby.add_bot');
         await until(guest, 'bot seat', 10, (s) => !!s.nodes['btn.lobby.team.2']);
       }
@@ -294,6 +298,14 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     if (finalTide) {
       const {watchFinalTide} = await import('./final-tide.mjs');
       return watchFinalTide({host, guest, checkDeadline, consoleErrors, send, shotDir, log});
+    }
+    if (ownBody) {
+      if (hiddenPage) {
+        const { walkHiddenPage } = await import('./hidden-page-walk.mjs');
+        return walkHiddenPage({ host, guest, send, shotDir, consoleErrors, checkDeadline, log });
+      }
+      const { walkOwnBody } = await import('./own-body-walk.mjs');
+      return walkOwnBody({ host, guest, send, shotDir, consoleErrors, checkDeadline, log });
     }
     // Frame rate per page over the match, to tell CPU starvation from the network path.
     const frames0 = await Promise.all([host, guest].map(async (p) => [(await p.ui('view')).frame, Date.now()]));
@@ -595,7 +607,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
       log(`${p.name}: ${fps.toFixed(1)} frames/s over the match`);
     }
     const sum = (s) =>
-      JSON.stringify({ outcome: s.outcome, hash: s.hash, hashes: s.hashes, live_hash: s.live_hash, live_hashes: s.live_hashes, lives: s.lives, input_ms: s.respawn?.input_delay_ms, stutters_10s: s.respawn?.stutters_10s, tick: s.tick, reconnects: s.reconnects });
+      JSON.stringify({ outcome: s.outcome, hash: s.hash, hashes: s.hashes, live_hash: s.live_hash, live_hashes: s.live_hashes, lives: s.lives, input_ms: s.respawn?.input_delay_ms, stutters_10s: s.respawn?.stutters_10s, predict: s.predict, tick: s.tick, reconnects: s.reconnects });
     log(`host  ${sum(hEnd)}`);
     log(`guest ${sum(gEnd)}`);
     const rejoinPick = picker.picks.find((k) => k.label === 'after rejoin');

@@ -57,7 +57,7 @@ struct Frame {
     hits: HitList,
     camera: Option<Camera>,
     size: (u16, u16),
-    /// The local Artificer, in world cells.
+    /// Where the local Artificer casts from, in world cells.
     me: Option<Vec2>,
     /// Movement bits held by touch pads and the joystick.
     touch_bits: u8,
@@ -284,7 +284,8 @@ fn publish(
         size: actors.size,
         me: actors
             .active()
-            .map(|w| cell_to_world(Vec2::new(w.pos.x as f32, w.pos.y as f32), actors.size)),
+            .map(|w| actors.launch(w))
+            .map(|at| cell_to_world(Vec2::new(at.x as f32, at.y as f32), actors.size)),
         touch_bits: input.touch_bits,
     };
     EARLY.with(|e| {

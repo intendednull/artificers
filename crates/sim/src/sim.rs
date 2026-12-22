@@ -38,6 +38,7 @@ pub mod fixture;
 mod gas;
 mod live;
 mod lives;
+mod predict;
 mod respawn;
 mod restore;
 mod spell;
@@ -67,6 +68,7 @@ pub use lives::{
     DOWN_TICKS, DOWN_TOTAL_TICKS, LIVE_TRIAL_LIVES, LiveLife, RESPAWN_PICK_TICKS,
     SPAWN_SHIELD_TICKS,
 };
+pub use predict::{MAX_PREDICT_TICKS, PredictedWalk};
 pub use respawn::RespawnSpot;
 pub(crate) use spell::enhancement_grows;
 pub use spell::{
@@ -963,7 +965,7 @@ impl Sim {
         max_ticks: u16,
         out: &mut crate::ShotPreview,
     ) -> Result<(), crate::RejectReason> {
-        self.preview::<false, false>(artificer, slot, aim, power, max_ticks, out)
+        self.preview::<false, false>(artificer, slot, aim, power, max_ticks, None, out)
             .map(drop)
     }
 
@@ -979,7 +981,7 @@ impl Sim {
         max_ticks: u16,
         out: &mut crate::ShotPreview,
     ) -> Result<(), crate::RejectReason> {
-        self.preview::<true, false>(artificer, slot, aim, power, max_ticks, out)
+        self.preview::<true, false>(artificer, slot, aim, power, max_ticks, None, out)
             .map(drop)
     }
 
@@ -1010,7 +1012,23 @@ impl Sim {
         max_ticks: u16,
         out: &mut crate::ShotPreview,
     ) -> Result<Vec<crate::Px>, crate::RejectReason> {
-        self.preview::<true, true>(artificer, slot, aim, power, max_ticks, out)
+        self.guide_warnings_from(artificer, slot, aim, power, max_ticks, None, out)
+    }
+
+    /// [`Sim::guide_warnings`] for a caster whose hitbox is centred on `from`: the shot starts
+    /// there, and that is the body it could hurt. `None` uses the caster as the sim has it.
+    #[allow(clippy::too_many_arguments)] // one aim, a starting pose and the path to fill
+    pub fn guide_warnings_from(
+        &self,
+        artificer: ArtificerId,
+        slot: u8,
+        aim: crate::Angle,
+        power: u8,
+        max_ticks: u16,
+        from: Option<crate::Px>,
+        out: &mut crate::ShotPreview,
+    ) -> Result<Vec<crate::Px>, crate::RejectReason> {
+        self.preview::<true, true>(artificer, slot, aim, power, max_ticks, from, out)
     }
 
     /// The turn machine's state.

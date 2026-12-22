@@ -87,6 +87,35 @@ pub(super) struct LiveActor {
     pub down: u16,
 }
 
+/// One tick of the live hover gauge: nothing while thrusting, then a delay, then a steady refill.
+pub(super) fn recharge_hover(w: &mut Artificer, a: &mut LiveActor) {
+    if w.hovering {
+        a.hover_off_ticks = 0;
+        a.hover_rem = 0;
+        return;
+    }
+    a.hover_off_ticks = a.hover_off_ticks.saturating_add(1);
+    if a.hover_off_ticks <= HOVER_DELAY_TICKS {
+        return;
+    }
+    if w.hover >= HOVER_FULL {
+        a.hover_rem = 0;
+        return;
+    }
+    let rate = if w.grounded {
+        HOVER_RECHARGE_GROUNDED
+    } else {
+        HOVER_RECHARGE_AIRBORNE
+    };
+    let total = u32::from(a.hover_rem) + rate;
+    let gain = (total / 60) as u16;
+    a.hover_rem = (total % 60) as u16;
+    w.hover = w.hover.saturating_add(gain).min(HOVER_FULL);
+    if w.hover >= HOVER_FULL {
+        a.hover_rem = 0;
+    }
+}
+
 /// Real-time match / open-session state (hashed & snapshotted only when `Some`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct LiveState {
@@ -1022,31 +1051,7 @@ impl Sim {
             if !w.standing() || usize::from(w.id) >= MAX_LIVE_ACTORS {
                 continue;
             }
-            let a = &mut live.actors[usize::from(w.id)];
-            if w.hovering {
-                a.hover_off_ticks = 0;
-                a.hover_rem = 0;
-            } else {
-                a.hover_off_ticks = a.hover_off_ticks.saturating_add(1);
-                if a.hover_off_ticks > HOVER_DELAY_TICKS {
-                    if w.hover >= HOVER_FULL {
-                        a.hover_rem = 0;
-                    } else {
-                        let rate = if w.grounded {
-                            HOVER_RECHARGE_GROUNDED
-                        } else {
-                            HOVER_RECHARGE_AIRBORNE
-                        };
-                        let total = u32::from(a.hover_rem) + rate;
-                        let gain = (total / 60) as u16;
-                        a.hover_rem = (total % 60) as u16;
-                        w.hover = w.hover.saturating_add(gain).min(HOVER_FULL);
-                        if w.hover >= HOVER_FULL {
-                            a.hover_rem = 0;
-                        }
-                    }
-                }
-            }
+            recharge_hover(w, &mut live.actors[usize::from(w.id)]);
         }
     }
 

@@ -3898,6 +3898,61 @@ enum AimMark {
     Exit,
 }
 
+/// A gap this small between the drawn body and the shot's start is not bridged.
+const EASE_FROM_PX: i32 = 6;
+
+/// Joins the guide to the body on screen when the shot starts elsewhere. The local player's shot
+/// leaves from its predicted place, but its body is drawn at most
+/// `play::predict::LEAD_PX` ahead of the room's: in a fast fall the shot starts 30 to 60 px below
+/// the feet, and its dots looked like somebody else's. So **the first dots are not exact**: they
+/// leave the body and ease onto the true path within its first quarter or six dots, whichever
+/// is shorter. The rest is the true path. `gap` is the drawn body minus the shot's start,
+/// `every` the points between two dots.
+///
+/// The whole path stays true where the first part of it bounces, or where a wall lies between an
+/// eased point and its true one: a dot is never in a wall, or on the side of it, that the shot
+/// never touches.
+fn ease_from_body(path: &mut [Px], gap: Px, every: usize, wall: impl Fn(i32, i32) -> bool) {
+    let size = gap.x.abs().max(gap.y.abs());
+    // Grows from nothing, so that the line does not snap over when the gap passes the limit.
+    let part = (2 * (size - EASE_FROM_PX)).clamp(0, size);
+    // Up to a stride more than 24 dots' worth is drawn (`aim_marks`).
+    let every = every.max(path.len().div_ceil(24));
+    let n = (path.len() / 4).min(6 * every);
+    if part == 0 || n == 0 {
+        return;
+    }
+    let shift = |i: usize| {
+        let left = (n - i) as i32; // ≤ n ≤ 6 strides
+        let of = |g: i32| g * part * left / (size * n as i32);
+        Px {
+            x: of(gap.x),
+            y: of(gap.y),
+        }
+    };
+    let head = &path[..n];
+    let bounces = head.windows(3).any(|p| {
+        let (a, b) = (
+            (p[1].x - p[0].x, p[1].y - p[0].y),
+            (p[2].x - p[1].x, p[2].y - p[1].y),
+        );
+        // Gravity only ever turns a shot downwards.
+        a.0 * b.0 < 0 || (a.1 > 0 && b.1 < 0)
+    });
+    let crosses = head.iter().enumerate().any(|(i, p)| {
+        let s = shift(i);
+        let steps = s.x.abs().max(s.y.abs());
+        (1..=steps).any(|k| wall(p.x + s.x * k / steps, p.y + s.y * k / steps))
+    });
+    if bounces || crosses {
+        return;
+    }
+    for (i, p) in path[..n].iter_mut().enumerate() {
+        let s = shift(i);
+        (p.x, p.y) = (p.x + s.x, p.y + s.y);
+    }
+}
+
 /// Plot the opening volley in cell coordinates. The larger lead dots remain
 /// legible even in a five-way scatter. A trigger's later payload is not drawn,
 /// except the fall of a Volcano. The short prediction window ends unmarked.
@@ -4027,7 +4082,8 @@ fn aim_arc(
     let mut landing = None;
     // Query the mode before borrowing the match for preview below.
     let click_cast = in_match && show_guide && crate::play::live_match_running();
-    let mut arc = |sim: &sim::Sim, w: &sim::ArtificerView| {
+    // `from`: where the player's own Artificer is drawn ahead of the room, if it is.
+    let mut arc = |sim: &sim::Sim, w: &sim::ArtificerView, from: Option<sim::Px>| {
         // Keep the actual landing in sight during retreat. Starting a new
         // aim always gives the next cast priority over a previous Ball.
         if track_ball {
@@ -4042,29 +4098,49 @@ fn aim_arc(
             && !pointer.touch_active()
             && let Some(cursor) = pointer.mouse.pos
         {
-            let from = cell_to_world(px(w.pos), actors.size);
+            let from = cell_to_world(px(from.unwrap_or(w.pos)), actors.size);
             crate::input::live_click_power((rig.screen_to_world(cursor) - from).length())
         } else {
             100
         };
         let stroke = paint.as_ref().and_then(|p| p.stroke.as_ref());
         if landing.is_none() && (!in_paint_mode || stroke.is_some()) {
-            landing = sim.warp_guide(w.id, input.wand, input.aim, power, stroke);
+            landing = sim.warp_guide_from(w.id, input.wand, input.aim, power, stroke, from);
         }
         if !cfg.fx.juice {
             return;
         }
         if in_paint_mode {
             if let Some(stroke) = stroke {
-                warnings = sim.stroke_warnings(w.id, input.wand, stroke);
+                warnings = sim.stroke_warnings_from(w.id, input.wand, stroke, from);
             }
             return;
         }
         let ticks = (u32::from(j.tune.arc_ms) * 60 / 1000) as u16;
-        if let Ok(risks) =
-            sim.guide_warnings(w.id, input.wand, input.aim, power, ticks, &mut j.preview)
-        {
+        if let Ok(risks) = sim.guide_warnings_from(
+            w.id,
+            input.wand,
+            input.aim,
+            power,
+            ticks,
+            from,
+            &mut j.preview,
+        ) {
             warnings = risks;
+            // The landing and the warnings are already known and stay true.
+            if let Some(from) = from {
+                let gap = sim::Px {
+                    x: w.pos.x - from.x,
+                    y: w.pos.y - from.y,
+                };
+                let every = usize::from(j.tune.arc_every.max(1));
+                let every = if j.preview.instant { every * 4 } else { every };
+                let wall = |x, y| agent::world::blocks(sim, x, y);
+                ease_from_body(&mut j.preview.path, gap, every, wall);
+                for path in &mut j.preview.extra_paths {
+                    ease_from_body(path, gap, every, wall);
+                }
+            }
             aim_marks(&j.preview, actors.size, j.tune.arc_every, &mut dots);
         }
     };
@@ -4072,9 +4148,9 @@ fn aim_arc(
         && let Some(w) = actors.active()
     {
         match &*source {
-            WorldSource::Sim { sim, .. } => arc(sim, w),
+            WorldSource::Sim { sim, .. } => arc(sim, w, None),
             WorldSource::Match(_) => {
-                crate::play::with_net(|n| n.sim().map(|sim| arc(sim, w)));
+                crate::play::with_net(|n| n.sim().map(|sim| arc(sim, w, n.own_pose(w.id))));
             }
             WorldSource::Synthetic { .. } => {}
         }
@@ -4326,6 +4402,87 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// A shot from (100, 100) to the right and a little up, one point per tick.
+    fn eased(gap: (i32, i32), len: i32, wall: impl Fn(i32, i32) -> bool) -> (Vec<Px>, Vec<Px>) {
+        let path: Vec<Px> = (0..len)
+            .map(|i| Px {
+                x: 100 + 4 * i,
+                y: 100 - i / 2,
+            })
+            .collect();
+        let mut drawn = path.clone();
+        let gap = Px { x: gap.0, y: gap.1 };
+        ease_from_body(&mut drawn, gap, 4, wall);
+        (path, drawn)
+    }
+
+    #[test]
+    fn the_guide_eases_from_the_body_onto_the_true_path_within_its_first_quarter() {
+        for (gap, len) in [
+            ((-3, -30), 80),
+            ((-3, -60), 80),
+            ((5, 40), 400),
+            ((0, -60), 21),
+        ] {
+            let (path, drawn) = eased(gap, len, |_, _| false);
+            assert_eq!(drawn[0].y - path[0].y, gap.1, "starts at the body");
+            let n = (path.len() / 4).min(6 * path.len().div_ceil(24).max(4));
+            assert_eq!(drawn[n..], path[n..], "{gap:?} {len}: the rest is true");
+            let off: Vec<i32> = (0..n).map(|i| (drawn[i].y - path[i].y).abs()).collect();
+            assert!(off.is_sorted_by(|a, b| a >= b), "{off:?}");
+        }
+    }
+
+    #[test]
+    fn a_gap_that_ordinary_walking_makes_leaves_the_guide_as_it_is() {
+        for gap in [(3, 0), (-6, 2), (0, 6), (-6, -6)] {
+            let (path, drawn) = eased(gap, 80, |_, _| false);
+            assert_eq!(drawn, path, "{gap:?}");
+        }
+        // Just past it the line bends by a little, not at once by the whole gap.
+        let (path, drawn) = eased((0, 7), 80, |_, _| false);
+        assert_eq!(drawn[0].y - path[0].y, 2);
+    }
+
+    #[test]
+    fn an_eased_dot_is_never_in_or_behind_a_wall_that_the_shot_misses() {
+        // A ledge between the falling body and its shot, near the start and at the end of the
+        // eased part, thin and thick.
+        for (x, y, h) in [(100, 80, 1), (100, 60, 30), (140, 88, 1), (150, 85, 4)] {
+            let ledge = |cx: i32, cy: i32| (x..x + 30).contains(&cx) && (y..y + h).contains(&cy);
+            let (path, drawn) = eased((-3, -60), 80, ledge);
+            assert!(path.iter().all(|p| !ledge(p.x, p.y)), "the shot misses it");
+            assert_eq!(drawn, path, "{x} {y} {h}");
+        }
+        // A wall out of the way changes nothing.
+        let (path, drawn) = eased((-3, -60), 80, |_, cy| cy > 120);
+        assert!(drawn != path);
+    }
+
+    #[test]
+    fn a_shot_that_bounces_inside_the_eased_part_is_drawn_where_it_bounces() {
+        let floor = |_: i32, y: i32| y > 120;
+        for mut path in [
+            // Down onto the floor and up; into a wall and back.
+            (0..80)
+                .map(|i| Px {
+                    x: 100 + 3 * i,
+                    y: 120 - (20 - 4 * i).abs(),
+                })
+                .collect::<Vec<_>>(),
+            (0..80)
+                .map(|i| Px {
+                    x: 120 - (20i32 - 4 * i).abs(),
+                    y: 100,
+                })
+                .collect(),
+        ] {
+            let was = path.clone();
+            ease_from_body(&mut path, Px { x: 0, y: -40 }, 4, floor);
+            assert_eq!(path, was);
         }
     }
 

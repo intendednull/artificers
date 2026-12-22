@@ -59,6 +59,7 @@ else
   node scripts/test-shell-kb.mjs
   node scripts/test-lifecycle.mjs
   node --test scripts/test-walk-input.mjs
+  node --test scripts/test-own-body.mjs
   node scripts/test-audio-cache.mjs
 
   step "clippy -D warnings (workspace, native client included)"

@@ -557,7 +557,8 @@ pub(crate) fn read_input(
             && let (Some(cursor), Some(w)) = (pointer.mouse.pos, actors.active())
         {
             let world = rig.screen_to_world(cursor);
-            let from = cell_to_world(Vec2::new(w.pos.x as f32, w.pos.y as f32), actors.size);
+            let from = actors.launch(w);
+            let from = cell_to_world(Vec2::new(from.x as f32, from.y as f32), actors.size);
             let d = world - from;
             if d.length_squared() > 1.0 {
                 input.aim_dir = d.normalize();
@@ -603,7 +604,8 @@ pub(crate) fn read_input(
                 && let (Some(cursor), Some(w)) = (pointer.mouse.pos, actors.active())
             {
                 let world = rig.screen_to_world(cursor);
-                let from = cell_to_world(Vec2::new(w.pos.x as f32, w.pos.y as f32), actors.size);
+                let from = actors.launch(w);
+                let from = cell_to_world(Vec2::new(from.x as f32, from.y as f32), actors.size);
                 let d = world - from;
                 if d.length_squared() > 1.0 {
                     input.aim_dir = d.normalize();
@@ -653,8 +655,9 @@ pub(crate) fn read_input(
                             .pos
                             .map_or(live_click_power(LIVE_FULL_POWER_PX), |cursor| {
                                 let from = actors.active().map(|w| {
+                                    let from = actors.launch(w);
                                     cell_to_world(
-                                        Vec2::new(w.pos.x as f32, w.pos.y as f32),
+                                        Vec2::new(from.x as f32, from.y as f32),
                                         actors.size,
                                     )
                                 });

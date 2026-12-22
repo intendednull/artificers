@@ -1336,9 +1336,25 @@ pub(super) struct Writes {
     pub trail: Vec<(i32, i32)>,
     pub burrow_half: Vec<(i32, i32)>,
     pub burrow_end: Option<(i32, i32)>,
+    /// Not a write: the caster as a guide's starting pose has it, for the flight's hit tests
+    /// (see [`Sim::posed`]). The tick pipeline never sets it.
+    posed: Option<Artificer>,
 }
 
 impl Writes {
+    /// Scratch for a preview of a cast by `posed`.
+    fn guide(posed: Option<&Artificer>) -> Writes {
+        Writes {
+            posed: posed.copied(),
+            ..Writes::default()
+        }
+    }
+
+    /// `w`, or the posed caster in its place.
+    fn body<'a>(&'a self, w: &'a Artificer) -> &'a Artificer {
+        self.posed.as_ref().filter(|p| p.id == w.id).unwrap_or(w)
+    }
+
     fn clear(&mut self) {
         self.dig.clear();
         self.ignite.clear();
@@ -2257,7 +2273,9 @@ impl Sim {
                     b.armed
                 };
                 let hit = self.state.artificers.iter().position(|w| {
-                    w.alive && (can_hit_owner || w.id != b.owner) && contacts_actor(n, w, cx, cy)
+                    w.alive
+                        && (can_hit_owner || w.id != b.owner)
+                        && contacts_actor(n, wr.body(w), cx, cy)
                 });
                 if let Some(wi) = hit {
                     if waits && !n.sticky {
@@ -2279,7 +2297,7 @@ impl Sim {
             if !b.armed
                 && !moving_muzzle
                 && let Some(o) = self.state.artificers.iter().find(|w| w.id == b.owner)
-                && !contacts_actor(n, o, cx, cy)
+                && !contacts_actor(n, wr.body(o), cx, cy)
             {
                 b.armed = true;
             }
@@ -2478,7 +2496,9 @@ impl Sim {
             if n.kind != DeliveryKind::Mine && !b.hit {
                 let can_hit_owner = b.armed;
                 let hit = self.state.artificers.iter().position(|w| {
-                    w.alive && (can_hit_owner || w.id != b.owner) && contacts_actor(n, w, cx, cy)
+                    w.alive
+                        && (can_hit_owner || w.id != b.owner)
+                        && contacts_actor(n, wr.body(w), cx, cy)
                 });
                 if let Some(wi) = hit {
                     b.burrowing = false;
@@ -2487,7 +2507,7 @@ impl Sim {
             }
             if !b.armed
                 && let Some(o) = self.state.artificers.iter().find(|w| w.id == b.owner)
-                && !contacts_actor(n, o, cx, cy)
+                && !contacts_actor(n, wr.body(o), cx, cy)
             {
                 b.armed = true;
             }
@@ -4980,13 +5000,27 @@ impl Sim {
                 max_ticks,
                 &mut out.path,
                 None,
+                None,
             );
         })
+    }
+
+    /// Artificer `wi`, standing with its hitbox centred on `from` where a guide gives one. A
+    /// client that draws the player ahead of the room starts the guide where it draws them.
+    pub(super) fn posed(&self, wi: usize, from: Option<Px>) -> Artificer {
+        let mut w = self.state.artificers[wi];
+        if let Some(at) = from {
+            let c = w.centre();
+            w.x += (at.x.clamp(0, i32::from(self.state.w)) - c.x) * crate::FX_ONE;
+            w.y += (at.y.clamp(0, i32::from(self.state.h)) - c.y) * crate::FX_ONE;
+        }
+        w
     }
 
     /// The aim preview (Fable's ruling; tech §2.3, §5.3): where artificer `artificer`'s `wand` would
     /// go at `aim` and `power`, in the world as it is now. Pure: runs the same launch code and
     /// the same per-tick step ([`Sim::advance`]) as the tick pipeline, but writes nothing.
+    #[allow(clippy::too_many_arguments)] // one aim, a starting pose and the path to fill
     pub(super) fn preview<const ALL_RAYS: bool, const GUIDE: bool>(
         &self,
         artificer: ArtificerId,
@@ -4994,6 +5028,7 @@ impl Sim {
         aim: Angle,
         power: u8,
         max_ticks: u16,
+        from: Option<Px>,
         out: &mut ShotPreview,
     ) -> Result<Vec<Px>, RejectReason> {
         out.path.clear();
@@ -5012,7 +5047,8 @@ impl Sim {
         if !(1..=100).contains(&power) {
             return Err(RejectReason::BadPower);
         }
-        let w = self.state.artificers[wi];
+        let w = self.posed(wi, from);
+        let posed = from.is_some().then_some(&w);
         if !w.standing() {
             return Err(RejectReason::CannotCast);
         }
@@ -5059,7 +5095,7 @@ impl Sim {
                 let mut follow = Follow::default();
                 let report = (GUIDE && node.volcano).then_some(&mut follow);
                 let (instant, impact) =
-                    self.trace_preview_copy(&o, node, dir, power, max_ticks, path, report);
+                    self.trace_preview_copy(&o, node, dir, power, max_ticks, path, report, posed);
                 follow.settle(instant, impact, path);
                 if primary {
                     (out.instant, out.impact) = (instant, impact);
@@ -5088,7 +5124,7 @@ impl Sim {
         out.extra_paths = paths;
         Ok(if GUIDE {
             let falls = &mut out.extra_paths;
-            self.volley_warnings(&w, slot, &shots, aim_dir(aim), power, falls)
+            self.volley_warnings(&w, posed, slot, &shots, aim_dir(aim), power, falls)
         } else {
             Vec::new()
         })
@@ -5107,6 +5143,7 @@ impl Sim {
         max_ticks: u16,
         path: &mut Vec<Px>,
         mut follow: Option<&mut Follow>,
+        posed: Option<&Artificer>,
     ) -> (bool, Option<PreviewImpact>) {
         let stage = follow.as_ref().map_or(0, |f| f.stage);
         let mut release = |at: (i32, i32), dir: (i32, i32)| {
@@ -5221,7 +5258,7 @@ impl Sim {
             _ => {}
         }
         let mut b = self.new_body(o, stage, node, dir, power);
-        let mut wr = Writes::default();
+        let mut wr = Writes::guide(posed);
         let mut preview_bore = Vec::new();
         for tick in 1..=max_ticks.min(BODY_LIFETIME) {
             wr.clear();
@@ -5464,7 +5501,8 @@ mod tests {
             (32, 8, 130)
         );
         let mut path = Vec::new();
-        let (_, impact) = sim.trace_preview_copy(&o, &node, (Q14, 0), 100, 90, &mut path, None);
+        let (_, impact) =
+            sim.trace_preview_copy(&o, &node, (Q14, 0), 100, 90, &mut path, None, None);
         let mut out = Vec::new();
         sim.launch(o, 0, &node, (Q14, 0), 100, &mut out);
         for _ in 0..DRILL_PAUSE {
@@ -5508,7 +5546,8 @@ mod tests {
         o.x = 135;
         o.y = 42;
         let mut path = Vec::new();
-        let (_, impact) = sim.trace_preview_copy(&o, &node, (0, -Q14), 100, 100, &mut path, None);
+        let (_, impact) =
+            sim.trace_preview_copy(&o, &node, (0, -Q14), 100, 100, &mut path, None, None);
         let impact = impact.unwrap();
         assert_eq!(impact.at, Px { x: 135, y: 62 });
         let mut out = Vec::new();
@@ -5530,7 +5569,7 @@ mod tests {
             o.y = 61;
             assert_eq!((node.bounces, node.split, node.trigger), (5, 2, None));
             let mut path = Vec::new();
-            sim.trace_preview_copy(&o, &node, (0, Q14), 100, 100, &mut path, None);
+            sim.trace_preview_copy(&o, &node, (0, Q14), 100, 100, &mut path, None, None);
             let mut out = Vec::new();
             sim.launch(o, 0, &node, (0, Q14), 100, &mut out);
             for age in 1..=BODY_LIFETIME {

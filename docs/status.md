@@ -25,8 +25,9 @@ builds are published.
 
 1. **Instant Movement** (`feat/tick-stamped-inputs`), the next release. The player's own body is drawn at once, at most
    6 px ahead of the room, and the aim guide starts from the full prediction. Hits do not change. In matches with bots at
-   a 100 ms round trip, no hit landed more than 8 px clear of the drawn body, against 30 of 201 without the limit.
-   Built and reviewed; full CI and the rendered walk remain.
+   a 100 ms round trip, no hit of 201 landed more than 8 px clear of the drawn body, against 30 without the limit. With uneven frames
+   it was one of 146, by 9 px. Reviewed, and both rendered walks pass; the release checks remain. Tick-stamped inputs
+   (PROTO 9) follow only if the measured corrections call for them.
 2. **Thickest gas shows strongest** (`fix/spell-looks`): where clouds pile up, Oil or Flux can hide a harmful gas.
 3. **First-turn knockouts** (`proto/first-cast`, an experiment that will not be merged). [League round 2](../playtests/league/README.md)
    is played: the first to act won 89 of 90 duels and one was a draw, and in 84 the loser never cast. Lava, then
@@ -423,6 +424,9 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Say why a respawn pick was refused** (lead, 2026-12-21): a spot can turn unsafe while the click is on its way, when an
+  enemy comes near or acid drifts in, and the click then seems lost. Show a short "Not safe there" beside the red ghost
+  when the sim answers a sent pick with `BadRespawn`.
 - **Tactical Bot can stop in its own acid:** after an acid throw (seen with Vial's Mole Acid) it may wait where the spill
   flows back over it. Found while tracing `tactical_uses_cleanse_splash_when_corroding` (2026-12-21).
 - **"May hit you" misses most electric clouds** (SIM 36 cast census, 2026-12-21). Standing still in the cloud, Shock
@@ -447,6 +451,9 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   - PROTO 9 is reserved for tick-stamped inputs if that work goes ahead. Additional relay counters still need a privacy review.
   - P2P host input delay (spec §2.1): the host's own inputs reach its sequencer with no delay. Measure
     the guests' median round trip and hold the host's samples by that much.
+  - Own-movement prediction draws the player's body ahead of the room, but two things beside it still use the
+    confirmed body and trail it by up to 6 px: the Carry line from a spell to its caster
+    (`BodyAdornments::carry_from`, `spell_fx.rs`) and sticky spells attached to the player. Shift both in the client only.
   - A lobby Lives control (`select.lobby.lives`). Lives are fixed at 4 in Live Trial.
   - The Live Trial builder owns scripted Android Chrome and network conditions. The client lead
     owns hardware timing, file pickers, GPU captures and iOS Safari. Track reproductions and
