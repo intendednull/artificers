@@ -440,8 +440,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   mixed gases show as drifting patches, each in one gas's own look. A gas dense enough to hurt keeps a quarter of the cloud and
   the rest is shared by density. Tested by `a_harmful_gas_is_never_hidden_under_a_thinner_one` and
   `a_gas_that_can_hurt_shows_through_any_other`.
-- **No test compiles `gas.wesl`.** A reserved word in it passed the whole client suite and would only have failed in the
-  browser. Validating the shader with `naga` in a test would catch that (a new dev-dependency, so the lead decides).
 - **Gas that is never the thickest anywhere keeps its plain channel color** (rare): it has no named cell to take its look from,
   so heavy gas shows Acid green and oily gas shows violet. Counted on `121ec934` in the practice cavern, over 196 pairs of
   clouds for 150 ticks each: 18,198 of 8.6 million visible gas cells (0.2%), on 1.2% of ticks, at most 211 cells at once.

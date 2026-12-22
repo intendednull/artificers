@@ -2651,6 +2651,31 @@ mod tests {
     }
 
     #[test]
+    fn a_gas_near_the_density_that_hurts_does_not_blink() {
+        let catalog = crate::play::real_catalog();
+        let t = &catalog.tables;
+        for (own, other, hurts) in [
+            ("HexOoze", "Oil", 900),
+            ("Fire", "Water", 900),
+            ("Water", "Fire", 1100),
+        ] {
+            // Steps of 2% of the limit, from well below it to above it.
+            let shares: Vec<u32> = (30..=55)
+                .map(|k| {
+                    let thick = sim::GAS_DENS_MAX;
+                    owned(t, (own, hurts / 50 * k), (other, thick), (3600, 3600))
+                })
+                .collect();
+            let jump = shares.windows(2).map(|s| s[1].abs_diff(s[0])).max();
+            // Switched on at the limit, it would jump by about 25.
+            assert!(jump <= Some(8), "{own} in {other} jumps: {shares:?}");
+            // Whole at the limit: more gas adds next to nothing.
+            let (limit, above) = (shares[20], shares[25]);
+            assert!(above <= limit + 2, "{own} in {other}: {shares:?}");
+        }
+    }
+
+    #[test]
     fn testbox_renders_gas_clouds_and_fuse_eruption() {
         use std::io::Write;
         let capture = std::env::var_os("GAS_TESTBOX_FRAMES").map(std::path::PathBuf::from);
