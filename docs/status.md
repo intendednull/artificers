@@ -35,6 +35,10 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - Painting fast in practice leaves no gaps (#6b3f45cf), and a cast goes ahead of queued paint. In the map editor the Feedback button stays
   on the page when a party is connected: the wider Party button used to push it off at 1280x720. The full desktop suites found that, and
   from now on they and the phone suites run for every client release.
+- A smaller download: the game file is 390 KB smaller, 5,355,321 bytes compressed, with 394,679 left under the limit. The browser build leaves
+  out engine parts no game code used, and a small printer (`console.rs`) replaces the log plugin; engine errors and warnings still reach the
+  console. Desktop keeps its feature list. The next small step is the Lab's picture and the PNG reader (about 370 and 44 KB).
+- One command for all desktop and phone suites, once more with a party connected (`scripts/full-suites.mjs`, see `tests/ui/README.md`).
 
 **v0.37.0 (SIM 37, protocol 8)** was deployed and tagged at `901662a6` on 2026-12-22. The desktop builds are published.
 
@@ -83,10 +87,9 @@ builds are published.
 
 **In progress:**
 
-1. **A smaller download** (`feat/smaller-download`). The game file has about 5 KB left under its limit. Dropping unused engine features from the
-   browser build saves about 389 KB; engine errors and warnings still reach the console.
-2. **SIM 39** (`feat/warp-and-split`, `feat/paint-line`): Warp works in open air (#bbad1d24), the 100 points are the only limit on Split
+1. **SIM 39** (`feat/warp-and-split`, `feat/paint-line`): Warp works in open air (#bbad1d24), the 100 points are the only limit on Split
    (#68ba9c50), burning oil on moving water burns out, and a painted line keeps up with the pointer.
+   Also in it: a gas step with the same results that halves the work of planning a bot's turn (`feat/gas-step`).
 
 League round 3 follows with the better guided scripts. The operator decided on 2026-12-22 that the first-turn rules stay as they are;
 `proto/first-cast` stays an unmerged experiment.
