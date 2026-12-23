@@ -129,19 +129,22 @@ async function walk(rate, live) {
   source.stop(until + 0.5);
   await sleep(1500);
   const round = Math.round(13.7 * hz);
+  const compare = (each) => {
+    for (const [at, samples] of heard) {
+      samples.forEach((x, i) => {
+        const t = at + i;
+        if (t >= source.zero && t < until * hz) each(t, Math.abs(x - whole[(t - source.zero) % round]));
+      });
+    }
+  };
   let [first, last, worst] = [Infinity, 0, 0];
-  for (const [at, samples] of heard) {
-    samples.forEach((x, i) => {
-      const t = at + i;
-      if (t < source.zero || t >= until * hz) return;
-      const e = Math.abs(x - whole[(t - source.zero) % round]);
-      if (e > 1e-5) { first = Math.min(first, t); last = Math.max(last, t); } else worst = Math.max(worst, e);
-    });
-  }
+  compare((t, e) => { if (e > 1e-5) { first = Math.min(first, t); last = Math.max(last, t); } });
+  compare((t, e) => { if (t < first || t > last) worst = Math.max(worst, e); });
   await say(`  live: ${reserve.toFixed(1)} s in reserve after a freeze of 5 s; the ${(held + 2).toFixed(1)} s freeze from ${from.toFixed(1)} s ` +
     `was silent from ${(first / hz).toFixed(1)} to ${(last / hz).toFixed(1)} s, then in step again; otherwise the largest difference is ${worst.toExponential(1)}`);
   check(first / hz > from + held - 0.1, 'something was heard before the reserve was used up');
   check(last / hz < woke + 0.5, 'the music did not come back in step');
+  check(worst < 2e-7, 'what was heard is not the file');
   check(source.dead && !source.nodes.size, 'a stopped layer goes on');
 }
 
