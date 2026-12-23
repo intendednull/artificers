@@ -15,12 +15,15 @@
 //   scripts/ui-walk.mjs --live-pick [--mobile]          Live Trial: zoom in, get knocked out, drop in on the far side of a Large map;
 //                                                       no rendered frame goes black or shows the old zoom (blank-frames.mjs)
 //   scripts/ui-walk.mjs --bot-strip TURNS --query seed=N --shots DIR   film the Easy Bot's turns in a duel
+//   scripts/ui-walk.mjs --replay-strip FILE.artreplay --shots DIR [--strip-from TICK] [--strip-to TICK]   film a replay file
 //   scripts/ui-walk.mjs --p2p --hidden-host             a P2P host in another tab still plays its bots' turns
 //   scripts/ui-walk.mjs --bot-think TURNS [--bot easy] [--mobile] [--slow N] [--shots DIR]   longest frame while the bot thinks
 //   scripts/ui-walk.mjs --jump [--mobile] [--shots DIR] a duel: tap, hold, second press and a jump on an empty tank
 //   scripts/ui-walk.mjs --e2e --own-body [--shots DIR] two pages at a 100 ms round trip: the guest's own body walks, falls,
 //                                                       is thrown, drops in again and is never drawn over 6 px from the room's
 //   scripts/ui-walk.mjs --e2e --own-body --hidden-page [--shots DIR] the guest's page is hidden for 30 s instead
+//   scripts/ui-walk.mjs --e2e --newcomer [--live] [--shots DIR] somebody new enters the code of a running match
+//   scripts/ui-walk.mjs --e2e --stall [--shots DIR]     the guest's network stands still for 7.8 s in its own turn
 //   ... --query 'blit=sprite&fx=0'                      extra page options (crates/client/src/config.rs)
 //   scripts/ui-walk.mjs --welcome [--mobile]            first visit, saved name, invitation and temporary guest
 //   scripts/ui-walk.mjs --profile [--mobile]               local save, multi-tab merge, real backup and denied storage
@@ -74,7 +77,7 @@ const files = [];
 for (let i = 0; i < argv.length; i++) {
   if (argv[i].startsWith('--')) {
     const k = argv[i].slice(2);
-    const flag = ['in-party', 'hub', 'welcome', 'shared-lab', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'jump', 'final-tide', 'own-body', 'hidden-page', 'hidden-host'].includes(k);
+    const flag = ['in-party', 'hub', 'welcome', 'shared-lab', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'jump', 'final-tide', 'own-body', 'hidden-page', 'hidden-host', 'newcomer', 'stall'].includes(k);
     const v = !flag && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : '1';
     opt[k] = v;
   } else files.push(argv[i]);
@@ -125,6 +128,8 @@ if (finalTide) {
 const ownBody = !!opt['own-body'];
 if (opt['hidden-host'] && !p2p) throw Error('--hidden-host goes with --p2p');
 if (opt['hidden-page'] && !ownBody) throw Error('--hidden-page goes with --own-body');
+if ((opt.newcomer || opt.stall) && (!e2e || ownBody || finalTide || mobile || (opt.newcomer && opt.stall))) throw Error('--newcomer and --stall go with --e2e');
+if (opt.stall && (opt.live || new URL(RELAY).hostname !== '127.0.0.1')) throw Error('--stall is a turn match on the local relay');
 if (ownBody && (!e2e || finalTide || opt.live || mobile || files.length || new URL(RELAY).hostname !== '127.0.0.1'))
   throw Error('--own-body uses --e2e, the local relay and the desktop layout');
 if (sharedLab) {
@@ -141,7 +146,7 @@ const testingMaps = !!opt['map-slots'];
 const trialCasts = !!opt['trial-casts'];
 if (trialCasts && mobile) throw Error('--trial-casts uses desktop input');
 const livePick = !!opt['live-pick'];
-const localChecks = [opt['element-map'],opt.arenas, livePick, opt.jump, opt['bot-strip'], opt['bot-think'], mobileInput, trialCasts, opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
+const localChecks = [opt['element-map'],opt.arenas, livePick, opt.jump, opt['bot-strip'], opt['replay-strip'], opt['bot-think'], mobileInput, trialCasts, opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
 const checkWelcome = !!opt.welcome || (!files.length && !relay && !p2p && !localChecks.length && !opt.probe);
 if (testingMaps && mobile) throw Error('Map slots currently require desktop');
 if (localChecks.length) {
@@ -219,6 +224,8 @@ const stopRelay = () => { if (relayProc) try { process.kill(-relayProc.pid, 'SIG
 process.on('exit', stopRelay);
 const delay = ownBody
   ? await (await import('./delay-proxy.mjs')).startDelayProxy({port: Number(new URL(RELAY).port || 80), ms: 50}) : null;
+const stallProxy = opt.stall
+  ? await (await import('./delay-proxy.mjs')).startDelayProxy({port: Number(new URL(RELAY).port || 80), ms: 20}) : null;
 const baseUrl = relay ? `${delay ? `http://127.0.0.1:${delay.port}` : RELAY}/index.html` : `http://127.0.0.1:${port}/index.html`;
 // Bots bring a random starter book to a match; a walk meets the same rival every time.
 const query = [mobile && 'layout=compact_touch', !opt.query?.includes('bot_books=') && 'bot_books=fixed', opt.query].filter(Boolean).join('&');
@@ -384,7 +391,8 @@ if (e2e) {
   let code = 1;
   try {
     code = await runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H,
-      live: !!opt.live || finalTide || ownBody, arena: finalTide ? 'Gallows Bridges' : opt.arena, finalTide, ownBody, hiddenPage: !!opt['hidden-page'] });
+      live: !!opt.live || finalTide || ownBody, arena: finalTide ? 'Gallows Bridges' : opt.arena, finalTide, ownBody, hiddenPage: !!opt['hidden-page'],
+      newcomer: !!opt.newcomer, stallProxy });
   } finally {
     ws.close();
     proc.kill();
@@ -1407,6 +1415,21 @@ if (opt['bot-strip']) {
     failed++;
     console.log('FAIL Bot strips: ' + error.stack);
     results.push({suite: 'bot-strip', pass: false, failure: error.message});
+  }
+  await finishWalk();
+}
+if (opt['replay-strip']) {
+  try {
+    if (!shotDir) throw Error('--replay-strip needs --shots DIR');
+    const {filmReplay} = await import('./replay-strip.mjs');
+    const n = await filmReplay({file: opt['replay-strip'], from: Number(opt['strip-from'] ?? 0), to: Number(opt['strip-to'] ?? Infinity),
+      every: Number(opt['strip-every'] ?? 6), ui, send, runStep, synced, sleep, shotDir, log: (m) => console.log('  replay: ' + m)});
+    console.log(`pass Replay strip (${n} pictures)`);
+    results.push({suite: 'replay-strip', pass: true});
+  } catch (error) {
+    failed++;
+    console.log('FAIL Replay strip: ' + error.stack);
+    results.push({suite: 'replay-strip', pass: false, failure: error.message});
   }
   await finishWalk();
 }

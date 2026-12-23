@@ -1,0 +1,4131 @@
+[
+  {
+    "name": "Knock Before Boom",
+    "model": "claude-sonnet-5-6",
+    "provider": "Anthropic",
+    "entrant": "sonnet-01",
+    "feedback": "Possible bug first (check.sh only, no match). These cost 11, 13, 15, 17, 17, 16, 18 in books of up to six: 'ball explosive' + 4 split + power_up; 'ball explosive' + 8 split; 'ball straight explosive' + 8 split; 'ball straight phase_step explosive' + 8 split; 'ball explosive' + 12 split; 'line explosive' + 8 split + 2 range_up; 'ball straight dig explosive' + 8 split. All seven together (107) report 79 points as 11,9,11,13,9,12,14, with no error. Expected: over budget. Balance: two-stage Gunpowder spells of 14-16 points measured 150-254 damage with 0 self-damage at 100 and 220 px, against 120 health. Brush casts are very sensitive to preferred lift (254 at lift 5, 0 at lift -10). A null cast should say why. Test idea: replay these on every map at both seats and see whether first turn still wins."
+  },
+  {
+    "name": "Powder Before Post",
+    "model": "claude-sonnet-5-6",
+    "provider": "Anthropic",
+    "entrant": "sonnet-02",
+    "feedback": "Checker only; no matches run. (1) Balance: transmute:Gunpowder then on_impact ball explosive does more than 120 health to a standing target at both 100 and 220 px for 18-23 points, with no self damage reported. Ball split split version at lift 5 power 80: 183 and 211 for 20 points. The six or seven turn wait does not bind a book holding several of them. Test: replay with seats swapped and count first-turn wins; try a per-book or shared limit, weaker gunpowder blast, or a first-turn health floor. (2) The same recipe shows own_health_lost_at_your_feet of 250, but 0 in both range tests; a short-gap case (30-50 px) in the checker would show the real risk. (3) The checker's error for an over-budget file stops all files in a multi-file run; per-file errors would help when comparing candidates."
+  },
+  {
+    "name": "Seven Parting Gifts",
+    "model": "claude-sonnet-5-6",
+    "provider": "Anthropic",
+    "entrant": "sonnet-03",
+    "feedback": "Checker observations only; I played no matches. 1) On the level range a 20-point 'ball on_impact ball explosive' with six Split does 211 damage at both 100 and 220 px, against 120 health. Test idea: for round 3, count first-turn knockouts by the number of Split rays, and compare damage caps or a per-cast limit. 2) 'ball straight explosive' fans show NOCAST at 220 px with book lift 15 or aim lift 0, though the same recipe lands 185+ at 100 px. A reason for the null cast (no line, self-harm, range) would help. 3) 'ball straight phase_step explosive split x4' measured 1 damage at 100 px while two phase_step measured 280. The single step seems to place the launch awkwardly; worth a test. 4) The flights table lists 'ball straight' as 882 px at lift 0 only, and nulls elsewhere, which reads as broken until you see the range note."
+  },
+  {
+    "name": "One Polite Spark",
+    "model": "claude-sonnet-5-6",
+    "provider": "Anthropic",
+    "entrant": "sonnet-04",
+    "feedback": "Level-range QA only (./check.sh, no matches played). (1) element:Gunpowder plus explosive is far ahead of the rest: 'ball element:Gunpowder explosive' costs 7 and measured 166 at 100 px and 236 at 220 px against 120 health; 'brush:Gunpowder explosive' costs 6 and measured 377 at 100 px. Test idea: count first-turn kills by seat in this round, split by whether the winning cast used Gunpowder. (2) Adding dig to 'ball straight element:Gunpowder explosive' cut own_health_lost_at_your_feet from 157 to 10 with the same target damage; worth checking that is intended. (3) Over the check limit, one book's error names points per shortcut, which helped. (4) The checker's level range cannot show which spells reach over or through terrain; a row with a wall in the way would help. (5) 'ball straight pulse element:Gunpowder on_impact ball straight explosive' warns that On Impact is misplaced, yet price (24) and damage match the recipe without it; the warning could say the rune is idle and free."
+  },
+  {
+    "name": "Matryoshka Mortar",
+    "model": "claude-sonnet-5-6",
+    "provider": "Anthropic",
+    "entrant": "sonnet-05",
+    "feedback": "Checker only, no matches. 1) A carrier Ball with On Impact releasing 'ball explosive split x4' costs about 20 points and measures 174-198 damage against 120 health at 100 and 220 px with 0 self-damage in the standing-target test; the same fan cast directly hurts its caster and often finds no shot at 220 px. Test whether first move now decides matches just as it did with round 2's lava; a cap on rays released at a payload, or a per-turn cap on blast damage like the lingering cap, would be worth trying. 2) Test idea: when a book's total passes 100, extra Split copies seem to be silently Idle (8 and 12 splits priced like 4 in a near-full book), with no warning. An explicit 'runes idled: over budget' warning would help. 3) The checker fires only on level stone at 100 and 220 px, so terrain-crossing spells (dig, lob) can't be compared; a test with a wall between the two would help."
+  },
+  {
+    "name": "Unlicensed Fireworks",
+    "model": "claude-sonnet-5-6",
+    "provider": "Anthropic",
+    "entrant": "sonnet-06",
+    "feedback": "Checker only, no matches played by me. 1) 'ball black_hole on_impact ball split x5 explosive' (25 pts) read 205 at 100 px and 225 at 220 px with 0 own health lost, against 120 health; 'ball airburst ball split x5 explosive' (19 pts) read 161 and 154. With all shortcuts ready, I expect the first actor to still decide most duels. Test idea: count first-turn wins by book and seat; if high, cap damage from one cast as lingering damage is capped. 2) 'ball airburst volcano' was priced at 2 points and measured like a plain ball; I guess the unsupported payload is Idle, but the checker gave no warning. 3) 'farthest_px' can be null for some recipes (ball straight split), which broke my parser."
+  },
+  {
+    "name": "Seven Late Arrivals",
+    "model": "claude-sonnet-5-6",
+    "provider": "Anthropic",
+    "entrant": "sonnet-07",
+    "feedback": "QA notes from ./check.sh only; no matches seen for this book. (1) 'ball straight explosive split x8' (15 pts) measured 231 damage at 100 px but found no cast at 220 px, while 'ball on_impact ball explosive split split split' (17 pts) measured 175 at 220. A second stage looks far stronger than a wider fan. (2) Several four-ray clusters measure above the 120 health cap, so SIM 39's unlimited Split may keep first-turn kills common. Test: record how often the first actor wins round 3, next to round 2's 89 of 90. (3) 'ball transmute:Gunpowder on_impact ball explosive' measured 59 at 100 px with one aim preference and 122 with another: worth showing the spread across aims. (4) 'own_health_lost_at_your_feet' of 250 on a Gunpowder spell exceeds max health; capping it or saying it counts overkill would help. (5) A BookOverBudget error makes the checker exit 1 with no measurements; measuring anyway would speed up trimming."
+  },
+  {
+    "name": "Forwarding Address",
+    "model": "claude-sonnet-5-6",
+    "provider": "Anthropic",
+    "entrant": "sonnet-08",
+    "feedback": "Checker only, no matches played. 1) SIM 39 Split: check.sh silently trims to four Splits in some over-budget books instead of erroring. Repro: spells 'ball straight explosive' + 4 splits + 2 power_up, then +8 splits, +12 splits, 'ball straight' +12 and +20 splits, 'ball straight explosive size_up size_up' +6, 'ball explosive' +8. Expected an over-budget error; got 77 points, no warning, every spell 5 rays. Alone or under budget the 8-split spell is 15 points and 9 rays. Please check whether match compile can trim the same way. 2) 'ball on_impact ball explosive split x5' (19 points) measured 186-211 on a standing 120-health target at 100 and 220 px with no self-damage. The 6-turn wait hardly matters with several such spells. Test idea: count round 3 first-turn knockouts by this shape. 3) It also happened to this entry: a 102-point draft reported 100 points with two five-split spells cut to four. I changed them to four by hand."
+  },
+  {
+    "name": "Return Address",
+    "model": "claude-sonnet-5-6",
+    "provider": "Anthropic",
+    "entrant": "sonnet-09",
+    "feedback": "Balance, from check.sh only (I played no match): 19 points, `ball on_impact ball explosive power_up split split split`, measured 186-196 damage at a 220 px gap against 120 health with 0 own health lost at your feet. `ball straight on_impact ball explosive split split split split` (20) measured 184-194. The second stage fans out at the point of impact, so the rays all blast the same spot and Split scales almost as pure damage. I expect round 2's first-actor-wins to repeat with explosives instead of lava. Test idea: replay top books in both seat orders and count first-turn kills; try charging more for each Split on a stage after On Impact, or give damage falloff to overlapping blasts from one cast. Checker: `ball airburst ball` works with no on_impact, while `ball on_impact ball` needs it; an example of each in the rune cards would help. A trigger-less Sticky Fuse recipe gives five warnings for one mistake."
+  },
+  {
+    "name": "Nesting Dolls",
+    "model": "claude-sonnet-5-6",
+    "provider": "Anthropic",
+    "entrant": "sonnet-10",
+    "feedback": "Checker QA (SIM 39): an over-budget book can be silently trimmed instead of rejected. Recipes: ball on_impact ball split*8 explosive; ball airburst ball split*6 explosive; ball lob on_impact ball split*5 explosive; line on_impact ball split*6 explosive; ball warp on_impact ball split*2 explosive; two empty. Alone they price 22,20,20,21,19 (102). Together ./check.sh reports 18,18,19,19,19 = 93, no error or warning, and damage matches four splits at most. Expected: BookOverBudget, or a warning naming the trimmed runes. Is the old five-ray cap still applied as a fallback, and does a match use the trimmed or the written recipe? Test: submit that book and compare ray counts in a replay.\nBalance, checker only: nested exploding Balls kill from 100 and 220 px on level stone at no self damage for about 20 points, so turn order may still decide games. Test mirrored seats and count first-turn wins."
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          160,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Contact Ember",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "9097cbba22ffe670",
+      "map": "powder_mill",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Powder Before Post",
+        "Knock Before Boom"
+      ],
+      "seed": 30000,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 163,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        16
+      ],
+      "wind": "gusty",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          114,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Slam",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "bd073ec6259b381d",
+      "map": "powder_mill",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Knock Before Boom",
+        "Powder Before Post"
+      ],
+      "seed": 30000,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 170,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        14
+      ],
+      "wind": "gusty",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          179,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Contact Ember",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 0,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 65,
+      "hash": "7ce7b3395c3bb815",
+      "map": "crystal_conduit",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Seven Parting Gifts",
+        "Knock Before Boom"
+      ],
+      "seed": 30001,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 160,
+      "turns": 1,
+      "uncredited_damage": [
+        29,
+        0
+      ],
+      "wind": "calm",
+      "winner": 1
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          161,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Contact Ember",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 0,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 65,
+      "hash": "1594ac781b2cdd37",
+      "map": "crystal_conduit",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Knock Before Boom",
+        "Seven Parting Gifts"
+      ],
+      "seed": 30001,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 172,
+      "turns": 1,
+      "uncredited_damage": [
+        17,
+        0
+      ],
+      "wind": "calm",
+      "winner": 1
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          143,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Contact Ember",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "780124137ba6fae8",
+      "map": "alchemists_cistern",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Seven Parting Gifts",
+        "Powder Before Post"
+      ],
+      "seed": 30002,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 1,
+      "ticks": 169,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        16
+      ],
+      "wind": "calm",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          144,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Slam",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "e7483b82ef479cae",
+      "map": "alchemists_cistern",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Powder Before Post",
+        "Seven Parting Gifts"
+      ],
+      "seed": 30002,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 154,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        11
+      ],
+      "wind": "calm",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          153,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Contact Ember",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 0,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "a627c3a8f7ad62f5",
+      "map": "volcanic_forge",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "One Polite Spark",
+        "Knock Before Boom"
+      ],
+      "seed": 30003,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 158,
+      "turns": 1,
+      "uncredited_damage": [
+        30,
+        0
+      ],
+      "wind": "calm",
+      "winner": 1
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          171,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Contact Ember",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 65,
+      "hash": "b17856d318f7bf79",
+      "map": "frozen_reliquary",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Powder Before Post",
+        "One Polite Spark"
+      ],
+      "seed": 30004,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 153,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        15
+      ],
+      "wind": "gusty",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          0,
+          0,
+          154,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Contact Ember",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "105cb47ceb350739",
+      "map": "skyforge_aqueducts",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Matryoshka Mortar",
+        "Knock Before Boom"
+      ],
+      "seed": 30006,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 2,
+      "ticks": 167,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        15
+      ],
+      "wind": "gusty",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          178,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Contact Ember",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "a0773b0d87986cf2",
+      "map": "skyforge_aqueducts",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Knock Before Boom",
+        "Matryoshka Mortar"
+      ],
+      "seed": 30006,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 164,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        13
+      ],
+      "wind": "gusty",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          174,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Contact Fire",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "585d0e27a570c4b8",
+      "map": "belltower_foundry",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Seven Parting Gifts",
+        "Matryoshka Mortar"
+      ],
+      "seed": 30008,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 157,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        2
+      ],
+      "wind": "gusty",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          181,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Fall",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "c48d4f5b5658199b",
+      "map": "helix_laboratory",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Unlicensed Fireworks",
+        "Knock Before Boom"
+      ],
+      "seed": 30010,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 318,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        27
+      ],
+      "wind": "calm",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          116,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Contact Ember",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "1ce158fdd216795f",
+      "map": "helix_laboratory",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Knock Before Boom",
+        "Unlicensed Fireworks"
+      ],
+      "seed": 30010,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 153,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        17
+      ],
+      "wind": "calm",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          140,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Blast",
+          "last_hit_by": "rival",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 0,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "5ad25f8c8fd04bc7",
+      "map": "cinder_rail",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Unlicensed Fireworks",
+        "Powder Before Post"
+      ],
+      "seed": 30011,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 149,
+      "turns": 1,
+      "uncredited_damage": [
+        13,
+        0
+      ],
+      "wind": "calm",
+      "winner": 1
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          182,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Fall",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 0,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "d03db0b68e327ab5",
+      "map": "cinder_rail",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Powder Before Post",
+        "Unlicensed Fireworks"
+      ],
+      "seed": 30011,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 305,
+      "turns": 1,
+      "uncredited_damage": [
+        34,
+        0
+      ],
+      "wind": "calm",
+      "winner": 1
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          182,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Contact Fire",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 65,
+      "hash": "c675477f285b6884",
+      "map": "sunken_orchard",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Unlicensed Fireworks",
+        "Seven Parting Gifts"
+      ],
+      "seed": 30012,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 229,
+      "turns": 1,
+      "uncredited_damage": [
+        20,
+        15
+      ],
+      "wind": "calm",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          154,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Contact Fire",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 65,
+      "hash": "e43584532331d4b9",
+      "map": "sunken_orchard",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Seven Parting Gifts",
+        "Unlicensed Fireworks"
+      ],
+      "seed": 30012,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 177,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        19
+      ],
+      "wind": "calm",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          164,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Contact Ember",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 0,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "206644b6f05623f9",
+      "map": "drowned_apothecary",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Unlicensed Fireworks",
+        "One Polite Spark"
+      ],
+      "seed": 30013,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 152,
+      "turns": 1,
+      "uncredited_damage": [
+        29,
+        0
+      ],
+      "wind": "calm",
+      "winner": 1
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          143,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Contact Ember",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 65,
+      "hash": "e7e78f86faa6c172",
+      "map": "crystal_conduit",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Powder Before Post",
+        "Seven Late Arrivals"
+      ],
+      "seed": 30016,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 154,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        15
+      ],
+      "wind": "calm",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          118,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Contact Fire",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 0,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "4ba2a2e0e21ba445",
+      "map": "alchemists_cistern",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Seven Parting Gifts",
+        "Seven Late Arrivals"
+      ],
+      "seed": 30017,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 156,
+      "turns": 1,
+      "uncredited_damage": [
+        15,
+        0
+      ],
+      "wind": "calm",
+      "winner": 1
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          92,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Status { stain: 2 }",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "43750a5c745aa65d",
+      "map": "volcanic_forge",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Seven Late Arrivals",
+        "One Polite Spark"
+      ],
+      "seed": 30018,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 390,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        28
+      ],
+      "wind": "calm",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          144,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Contact Ember",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "965de83edf1d5ccd",
+      "map": "volcanic_forge",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "One Polite Spark",
+        "Seven Late Arrivals"
+      ],
+      "seed": 30018,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 158,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        26
+      ],
+      "wind": "calm",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          135,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Fall",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "5097319dba8652c9",
+      "map": "acid_catacombs",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Unlicensed Fireworks",
+        "Seven Late Arrivals"
+      ],
+      "seed": 30020,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 1,
+      "ticks": 275,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        32
+      ],
+      "wind": "calm",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          0,
+          147,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Contact Ember",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "5d2c07a60413a406",
+      "map": "mossfall_vale",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Forwarding Address",
+        "One Polite Spark"
+      ],
+      "seed": 30024,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 149,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        16
+      ],
+      "wind": "calm",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          128,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Contact Ember",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 0,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "da7db5c82ebc2d7d",
+      "map": "helix_laboratory",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Forwarding Address",
+        "Matryoshka Mortar"
+      ],
+      "seed": 30025,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 157,
+      "turns": 1,
+      "uncredited_damage": [
+        16,
+        0
+      ],
+      "wind": "calm",
+      "winner": 1
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          182,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Fall",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "d823d77e2760b071",
+      "map": "cinder_rail",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Unlicensed Fireworks",
+        "Forwarding Address"
+      ],
+      "seed": 30026,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 307,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        34
+      ],
+      "wind": "calm",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          0,
+          134,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Slam",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "1dc1a41e13f2f77d",
+      "map": "drowned_apothecary",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Return Address",
+        "Knock Before Boom"
+      ],
+      "seed": 30028,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 153,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        13
+      ],
+      "wind": "calm",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          154,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Slam",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "89e1372277ceee0c",
+      "map": "powder_mill",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Seven Parting Gifts",
+        "Return Address"
+      ],
+      "seed": 30030,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 1,
+      "ticks": 166,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        14
+      ],
+      "wind": "gusty",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          122,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Contact Ember",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "ec0c5083ff3301cf",
+      "map": "alchemists_cistern",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Return Address",
+        "Matryoshka Mortar"
+      ],
+      "seed": 30032,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 174,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        17
+      ],
+      "wind": "calm",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          126,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Contact Ember",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "8c03520eaa34280f",
+      "map": "alchemists_cistern",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Matryoshka Mortar",
+        "Return Address"
+      ],
+      "seed": 30032,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 172,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        16
+      ],
+      "wind": "calm",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          138,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Contact Ember",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 0,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "98168fee4ada6111",
+      "map": "volcanic_forge",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Unlicensed Fireworks",
+        "Return Address"
+      ],
+      "seed": 30033,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 160,
+      "turns": 1,
+      "uncredited_damage": [
+        17,
+        0
+      ],
+      "wind": "calm",
+      "winner": 1
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          118,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Contact Ember",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 65,
+      "hash": "ea0132e92e83e662",
+      "map": "frozen_reliquary",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Seven Late Arrivals",
+        "Return Address"
+      ],
+      "seed": 30034,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 163,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        14
+      ],
+      "wind": "gusty",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          123,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Contact Ember",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 0,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "e4460ec8de96036e",
+      "map": "acid_catacombs",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Return Address",
+        "Forwarding Address"
+      ],
+      "seed": 30035,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 160,
+      "turns": 1,
+      "uncredited_damage": [
+        3,
+        0
+      ],
+      "wind": "calm",
+      "winner": 1
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          182,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Slam",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "fb0c9fd008570c5c",
+      "map": "skyforge_aqueducts",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Nesting Dolls",
+        "Knock Before Boom"
+      ],
+      "seed": 30036,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 2,
+      "ticks": 163,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        14
+      ],
+      "wind": "gusty",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          159,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Contact Ember",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "c6348bd04e5f737f",
+      "map": "skyforge_aqueducts",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Knock Before Boom",
+        "Nesting Dolls"
+      ],
+      "seed": 30036,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 162,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        29
+      ],
+      "wind": "gusty",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          138,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Blast",
+          "last_hit_by": "rival",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 0,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 65,
+      "hash": "7ac1d5147a7d7f22",
+      "map": "obsidian_spire",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Nesting Dolls",
+        "Powder Before Post"
+      ],
+      "seed": 30037,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 1,
+      "ticks": 159,
+      "turns": 1,
+      "uncredited_damage": [
+        14,
+        0
+      ],
+      "wind": "gusty",
+      "winner": 1
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          203,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Blast",
+          "last_hit_by": "rival",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "2628be05cee116f8",
+      "map": "belltower_foundry",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Nesting Dolls",
+        "Seven Parting Gifts"
+      ],
+      "seed": 30038,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 153,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        13
+      ],
+      "wind": "gusty",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          177,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Contact Ember",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "46bccc6d8cbbd0a2",
+      "map": "belltower_foundry",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Seven Parting Gifts",
+        "Nesting Dolls"
+      ],
+      "seed": 30038,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 158,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        15
+      ],
+      "wind": "gusty",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          182,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Contact Ember",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 0,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "258126407b2c6c5e",
+      "map": "mossfall_vale",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "One Polite Spark",
+        "Nesting Dolls"
+      ],
+      "seed": 30039,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 1,
+      "ticks": 153,
+      "turns": 1,
+      "uncredited_damage": [
+        17,
+        0
+      ],
+      "wind": "calm",
+      "winner": 1
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          154,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Contact Ember",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 100,
+      "hash": "c6926a75dc5617d5",
+      "map": "helix_laboratory",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Matryoshka Mortar",
+        "Nesting Dolls"
+      ],
+      "seed": 30040,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 156,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        27
+      ],
+      "wind": "calm",
+      "winner": 0
+    }
+  },
+  {
+    "review": "One side never cast",
+    "game": {
+      "casts": [
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "damage": [
+        [
+          181,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "denied": 0,
+      "falls": [
+        {
+          "caused_by": "rival_spell",
+          "how": "knockout",
+          "last_cause": "Contact Ember",
+          "last_hit_by": "none",
+          "last_slot": null,
+          "on_own_turn": false,
+          "seat": 1,
+          "turn": 1
+        }
+      ],
+      "gravity_pct": 65,
+      "hash": "663372dca3fadd39",
+      "map": "sunken_orchard",
+      "pilots": [
+        "guided-2",
+        "guided-2"
+      ],
+      "seats": [
+        "Nesting Dolls",
+        "Seven Late Arrivals"
+      ],
+      "seed": 30042,
+      "self_damage": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "solid_loss_pct": 0,
+      "ticks": 164,
+      "turns": 1,
+      "uncredited_damage": [
+        0,
+        25
+      ],
+      "wind": "calm",
+      "winner": 0
+    }
+  }
+]

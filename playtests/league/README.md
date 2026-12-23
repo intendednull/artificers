@@ -79,6 +79,35 @@ entrant's tool calls found that the other nine named no path outside their own f
 
 The entrants' reasons are in [`sonnet-s1/notes/`](sonnet-s1/notes/) as `round-2-sonnet-NN.md`.
 
+## Sonnet 5.6, season 1, round 3 (SIM 39)
+
+The same ten entrants with the records of both rounds and the [round 3 packet](sonnet-s1/round-3-packet.md). All ten scripts are
+`guided-2`, and all ten kept the normal risk. Scored casts miss a little for the first time (`--aim-error=3,3`). 90 duels on all 15 maps, in
+[`sonnet-s1/`](sonnet-s1/) as `round-3*`.
+
+**Lava is gone, and one new shape took its place:** a Ball that lands and opens into a fan of exploding Balls. It was more than half of the
+casts, and Gunpowder most of the rest. The side that acted first won 62 of 89 duels, and in 41 the loser never cast. What the
+round says about each rune, Warp and big Splits is in the [organizer notes](organizer/sonnet-s1-after-round-3.md).
+
+| Book | Entrant | Points | Won | Lost | Drawn | With two more schedules |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: |
+| Return Address | sonnet-09 | 100 | 11 | 7 | 0 | 30 / 22 / 2 |
+| Matryoshka Mortar | sonnet-05 | 100 | 10 | 7 | 1 | 25 / 28 / 1 |
+| Knock Before Boom | sonnet-01 | 100 | 10 | 8 | 0 | 28 / 25 / 1 |
+| Powder Before Post | sonnet-02 | 100 | 9 | 8 | 1 | 27 / 26 / 1 |
+| One Polite Spark | sonnet-04 | 99 | 9 | 9 | 0 | 25 / 28 / 1 |
+| Unlicensed Fireworks | sonnet-06 | 100 | 9 | 9 | 0 | 31 / 23 / 0 |
+| Nesting Dolls | sonnet-10 | 100 | 8 | 10 | 0 | 30 / 23 / 1 |
+| Seven Late Arrivals | sonnet-07 | 100 | 8 | 10 | 0 | 26 / 27 / 1 |
+| Seven Parting Gifts | sonnet-03 | 99 | 8 | 10 | 0 | 24 / 29 / 1 |
+| Forwarding Address | sonnet-08 | 100 | 7 | 11 | 0 | 19 / 34 / 1 |
+
+The last column adds 180 unscored duels with the same frozen books. The order changes a lot between the two, so read neither as spell strength.
+
+The opponent's spell decided 85 duels, the loser's own spell 3, the arena 1, and 1 was a draw. No input was rejected. A check of every entrant's tool calls
+found that none opened a path outside its own folder. sonnet-06 also wrote a scratch file to the system's temporary folder. The
+entrants' reasons are in [`sonnet-s1/notes/`](sonnet-s1/notes/) as `round-3-sonnet-NN.md`.
+
 ## SIM 26 archive
 
 These exploratory records are from an intermediate SIM 26 build before the gas edge fix. They do not establish a
@@ -192,6 +221,16 @@ entrant in its own folder. When they are done, freeze the entries and play:
 scripts/league-handout.sh take "$S" 2    # submissions in, names anyone who is missing one
 node scripts/league-pilots.mjs collect "$S" 2
 node scripts/spell-league.mjs "$S" "$S/build-2/entries.json" 2 1
+```
+
+From round 3 on, add an aim error for the scored run and tell the entrants about it: `... 3 1 3,3` misses by a typical 3 degrees and
+3 points of power, the same for both seat orders.
+
+To watch one duel in the game, save it with the options it was played with, then open the file under Runic Simulator, Replays.
+The number is its line in the log, and the first duel is 0. `ui-walk.mjs --replay-strip` films it.
+
+```sh
+$LEAGUE_RUNNER "$S/round-3-entries.json" 3 1 --aim-error=3,3 --replay=15,duel.artreplay
 ```
 
 Use `scripts/spell-league.mjs` for a scored run. Pass the season directory, frozen entries file, round number and paired repeats. Five entrants with five paired repeats yield 100 games. Ten entrants with one repeat yield 90. Each pairing uses both seat orders on the same map and seed. Each fall records `caused_by`, and the runner prints how many duels each cause decided. The serverless runner reports outcomes, errors, change in solid terrain, casts, attributed damage and a podium. Review the no-cast, input rejection and terrain-loss flags. A huge knockout on its own is allowed. Feed each later build the preceding round and its feedback. Review three or four rounds before considering a new set of starter books. The runner never publishes or deploys a winner automatically.

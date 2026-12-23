@@ -80,7 +80,7 @@ function diag(s) {
   return parts.join(' ');
 }
 
-export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live = false, arena, finalTide = false, ownBody = false, hiddenPage = false }) {
+export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live = false, arena, finalTide = false, ownBody = false, hiddenPage = false, newcomer = false, stallProxy = null }) {
   // Live Trial (--live): no turns, a host-owned bot, one mid-match socket drop, natural end.
   const full = live || process.argv.includes('--full');
   const overallSecs = Number(process.env.E2E_TIMEOUT_S ?? (full ? 600 : 240));
@@ -117,6 +117,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
       await send('Page.enable', {}, sessionId);
       const mobile = finalTide && name === 'guest';
       const url = new URL(pageUrl);
+      if (stallProxy && name === 'guest') url.port = stallProxy.port;
       if (mobile) {
         url.searchParams.set('layout','compact_touch');
         await send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5},sessionId);
@@ -234,7 +235,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     if (finalTide) {
       const {enableReducedFlash} = await import('./final-tide.mjs');
       await enableReducedFlash(guest, until);
-    } else if (!ownBody) {
+    } else if (!ownBody && !newcomer && !stallProxy) {
       // For Neon: the lobby with bots and an LLM Harness Slot showing its (masked) claim token.
       for (let i = 0; i < 3; i++) {
         await host.click('btn.lobby.add_bot');
@@ -315,6 +316,14 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
       }
       const { walkOwnBody } = await import('./own-body-walk.mjs');
       return walkOwnBody({ host, guest, send, shotDir, consoleErrors, checkDeadline, log });
+    }
+    if (newcomer) {
+      const { walkNewcomer } = await import('./newcomer-walk.mjs');
+      return walkNewcomer({ host, guest, openPage, until, play, code, live, consoleErrors, log });
+    }
+    if (stallProxy) {
+      const { walkStall } = await import('./stall-walk.mjs');
+      return walkStall({ host, guest, proxy: stallProxy, checkDeadline, consoleErrors, log });
     }
     // Frame rate per page over the match, to tell CPU starvation from the network path.
     const frames0 = await Promise.all([host, guest].map(async (p) => [(await p.ui('view')).frame, Date.now()]));
