@@ -9,7 +9,8 @@
 //!
 //! Everything that feeds the sim (controllers, bots, the aim preview) is integer-only and a pure
 //! function of the sim state, the match info, the plan and the seed, so two peers running the same
-//! bot produce the same input stream. Floats appear only at the JSON boundary (degrees and power
+//! bot produce the same input stream. The exception is a [`think::Mind`], which runs out of
+//! patience sooner on a slow computer: only the owner of a bot's seat may use one. Floats appear only at the JSON boundary (degrees and power
 //! fractions in, wind and gravity out); they are quantised to integers on entry (0.1°, 1 %).
 //!
 //! # Map
@@ -18,7 +19,7 @@
 //! - [`action`]: the turn plan schema (`steps`) and its validation.
 //! - [`control`]: the [`Controller`] that runs a plan tick by tick, including the retreat policy.
 //! - [`aim`]: the projectile preview (the HUD's 0.6 s arc) and the shot parameters of a spell.
-//! - [`bot`]: the Easy and Tactical heuristic bots.
+//! - [`bot`]: the Easy and Tactical heuristic bots; [`think`] runs their planning in pieces.
 //! - [`world`]: grid queries shared by all of the above.
 
 pub mod action;
@@ -31,6 +32,7 @@ mod league;
 pub mod live;
 pub mod obs;
 pub(crate) mod terrain;
+pub mod think;
 pub mod world;
 
 pub use action::{ActionError, Retreat, Step, TurnPlan};
@@ -41,6 +43,7 @@ pub use events::EventLog;
 pub use league::{LeaguePilot, LeagueStrategy, league_entries};
 pub use live::LiveBot;
 pub use obs::{Detail, Observation};
+pub use think::Mind;
 
 use sim::{Angle, MatchConfig, MatchInit, SeatId, Spellbook, TeamId};
 

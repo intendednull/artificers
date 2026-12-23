@@ -421,7 +421,9 @@ pub(crate) fn rendered_facing_left(player: ArtificerId) -> Option<bool> {
 }
 
 /// Called by the P2P host's 50 ms `setInterval` timer so a hidden host tab keeps pumping both
-/// `P2pHost` and its own `Session` even when `requestAnimationFrame` is paused (handoff i2b).
+/// `P2pHost` and its own `Session` even when `requestAnimationFrame` is paused (handoff i2b), and
+/// its bots keep playing: nobody else can take them over. (The relay gives a silent host's bots to
+/// the next player after ten seconds.)
 #[cfg(target_arch = "wasm32")]
 fn pump_p2p_host_from_timer() {
     let _ = NET.try_with(|cell| {
@@ -430,6 +432,12 @@ fn pump_p2p_host_from_timer() {
             && matches!(net.link, Link::P2pHost(_))
         {
             net.pump();
+            let hidden = web_sys::window()
+                .and_then(|w| w.document())
+                .is_some_and(|d| d.hidden());
+            if hidden {
+                net.step_hidden(wall_ms().saturating_sub(net.stepped_at));
+            }
         }
     });
 }
@@ -916,6 +924,34 @@ pub struct Net {
     max_tick_ns: u64,
     /// Custom levels registered by the UI model: `(LevelDoc hash, canonical LevelBlob)`.
     custom_levels: Vec<CustomLevel>,
+    /// Wall clock of the last step.
+    stepped_at: u64,
+    /// Pieces of thought the bots get in a frame.
+    #[cfg(test)]
+    think_pieces: u32,
+}
+
+/// How long the bots may think in a frame that took `dt_ms`. Nobody can act meanwhile, so a match
+/// that waits costs more than frames do: half of a frame on a page that keeps up, two fifths on
+/// one that does not. No frame grows by more than 45 ms.
+#[cfg_attr(test, allow(dead_code))]
+fn think_slice(dt_ms: u32) -> std::time::Duration {
+    std::time::Duration::from_micros(if dt_ms <= 20 {
+        8_000
+    } else {
+        (u64::from(dt_ms) * 400).min(45_000)
+    })
+}
+
+/// Replaces a mind whose turn has passed or changed hands.
+fn refresh_mind(mind: &mut Option<agent::Mind>, bots: &[Option<Bot>], sim: &Sim, info: &MatchInfo) {
+    let bots: Vec<Bot> = bots.iter().flatten().copied().collect();
+    if mind.as_ref().is_some_and(|m| m.is_stale(sim, &bots)) {
+        *mind = None;
+    }
+    if mind.is_none() {
+        *mind = agent::Mind::new(bots, sim, info);
+    }
 }
 
 /// Drivers of a running (or just finished) match.
@@ -926,6 +962,8 @@ pub struct Match {
     local: Vec<SeatId>,
     ctls: Vec<Controller>,
     bots: Vec<Option<Bot>>,
+    /// Works out the next bot turn a few milliseconds a frame.
+    mind: Option<agent::Mind>,
     /// The seat follows an LLM's plan this turn (game bridge `act`).
     llm: Vec<Option<u32>>,
     pending: Option<Act>,
@@ -1398,6 +1436,9 @@ impl Net {
             callout_ms: 0,
             max_tick_ns: 0,
             custom_levels: Vec::new(),
+            stepped_at: 0,
+            #[cfg(test)]
+            think_pieces: u32::MAX,
         }
     }
 
@@ -1449,6 +1490,7 @@ impl Net {
             local: vec![SeatId(0)],
             ctls: vec![Controller::new(SeatId(0))],
             bots: vec![None],
+            mind: None,
             llm: vec![None],
             pending: None,
             log: EventLog::for_match(&tables, &init),
@@ -2183,6 +2225,7 @@ impl Net {
             local,
             ctls: seats.iter().map(|&s| Controller::new(s)).collect(),
             bots,
+            mind: None,
             llm: vec![None; n],
             pending: None,
             log: EventLog::for_match(&self.tables, &init),
@@ -2357,13 +2400,42 @@ impl Net {
         self.callout_ms = ms;
     }
 
+    /// Runs a turn match on behind a hidden page after `elapsed_ms` without a frame, for the sake
+    /// of the bots it drives. The player's own turn waits for them to come back, as it always
+    /// did. Browsers call a hidden page about once a second, thus each call catches up.
+    #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+    fn step_hidden(&mut self, elapsed_ms: u64) {
+        const CHUNK_MS: u32 = 100;
+        let ours = |n: &Net| {
+            !n.is_live_match()
+                && n.m
+                    .as_ref()
+                    .is_some_and(|m| !m.over_sent && m.bots.iter().any(Option::is_some))
+                && n.session
+                    .lockstep()
+                    .is_some_and(|l| l.local_turn().is_none_or(|seat| !n.human_seat(seat)))
+        };
+        for _ in 0..(elapsed_ms / u64::from(CHUNK_MS)).min(20) {
+            if !ours(self) {
+                break;
+            }
+            self.step(CHUNK_MS, &mut HumanFrame::default());
+            // Nobody saw it.
+            self.records.clear();
+        }
+    }
+
     fn step(&mut self, dt_ms: u32, human: &mut HumanFrame) {
+        self.stepped_at = wall_ms();
         self.now += u64::from(dt_ms);
         self.callout_ms = self.callout_ms.saturating_sub(dt_ms);
         if self.callout_ms == 0 {
             self.callout = None;
         }
         if self.m.is_none() || self.m.as_ref().is_some_and(|m| m.over_sent) {
+            if let Some(m) = &mut self.m {
+                m.mind = None;
+            }
             self.pump();
             return;
         }
@@ -2450,6 +2522,7 @@ impl Net {
             }
         }
         self.pump();
+        self.think(dt_ms);
     }
 
     fn step_sandbox(&mut self, dt_ms: u32, human: &mut HumanFrame) {
@@ -2588,7 +2661,7 @@ impl Net {
         // Borrow the sim (`session` and `m` are separate fields). This used to clone the whole
         // sim, cells and all (2.4 MB on a Large map), on every bot-seat tick: up to 8 clones a
         // frame in bot matches.
-        let Some(sim) = self.session.lockstep().map(|l| l.sim()) else {
+        let Some(sim) = self.session.lockstep_mut().map(|l| &mut l.sim_mut().world) else {
             return TickInput::default();
         };
         let m = self.m.as_mut().expect("checked");
@@ -2604,18 +2677,50 @@ impl Net {
         }
         let ctl = &mut m.ctls[i];
         if ctl.wants_plan(sim) {
-            let plan = match (m.bots[i], m.llm[i]) {
-                (_, Some(_)) => TurnPlan {
+            let plan = if m.bots[i].is_some() && m.llm[i].is_none() {
+                refresh_mind(&mut m.mind, &m.bots, sim, &m.info);
+                // The bot stands still until it knows, and everyone else sees it do so.
+                let Some(plan) = m.mind.as_mut().and_then(|mind| mind.decide(sim)) else {
+                    return TickInput::default();
+                };
+                plan
+            } else {
+                TurnPlan {
                     steps: vec![agent::Step::EndTurn],
-                },
-                (Some(b), None) => b.plan(sim, &m.info),
-                (None, None) => TurnPlan {
-                    steps: vec![agent::Step::EndTurn],
-                },
+                }
             };
             ctl.set_plan(sim, &plan);
         }
         ctl.input(sim, &m.info)
+    }
+
+    /// Lets the bots of this client think about their next turn, for a small part of a frame.
+    fn think(&mut self, dt_ms: u32) {
+        if agent::league_bots_enabled() || self.catching_up() {
+            return;
+        }
+        let (Some(ls), Some(m)) = (self.session.lockstep(), self.m.as_mut()) else {
+            return;
+        };
+        refresh_mind(&mut m.mind, &m.bots, &ls.sim().world, &m.info);
+        let Some(mind) = &mut m.mind else {
+            return;
+        };
+        #[cfg(test)]
+        {
+            // Tests must not depend on the speed of the machine.
+            let _ = dt_ms;
+            let mut left = self.think_pieces;
+            mind.work(|| {
+                left = left.saturating_sub(1);
+                left > 0
+            });
+        }
+        #[cfg(not(test))]
+        {
+            let (start, slice) = (Instant::now(), think_slice(dt_ms));
+            mind.work(|| start.elapsed() < slice);
+        }
     }
 
     fn record(&mut self, turn_before: u32, ev: Vec<SimEvent>, catching_up: bool) {
@@ -6144,6 +6249,216 @@ pub(crate) mod tests {
                 .count();
             assert_eq!(count, 1, "one click must produce one logged action");
         }
+    }
+
+    /// The same tokens and the same match every time.
+    fn fixed_entropy(seed: u64) -> Box<dyn FnMut() -> [u8; 16]> {
+        let mut drawn = seed * 1_000;
+        Box::new(move || {
+            drawn += 1;
+            let mut out = [0; 16];
+            out[..8].copy_from_slice(&splitmix(drawn).to_le_bytes());
+            out[8..].copy_from_slice(&splitmix(!drawn).to_le_bytes());
+            out
+        })
+    }
+
+    /// Two bots in a row think a little every frame: the match goes on for everybody meanwhile,
+    /// and when their client leaves in the middle of a thought, the next owner's bot acts.
+    #[test]
+    fn thinking_bots_hold_nobody_up_and_survive_a_change_of_owner() {
+        let clock = Rc::new(std::cell::Cell::new(0u64));
+        EMULATED_CLOCK.set(Some((1_000_000, Rc::clone(&clock))));
+        let mut room_host = RoomHost::new(
+            RoomConfig::new(RoomCode("THINKS".into()), RoomKind::Relay),
+            fixed_entropy(5),
+        );
+        let mut host = connect_relay_peer(&mut room_host, "THINKS", "Morgana");
+        let mut guest = connect_relay_peer(&mut room_host, "THINKS", "Hecate");
+        pump_relay(&mut room_host, &mut [&mut host, &mut guest], 8);
+        let (_, blob) = level_table().first().expect("starter level").clone();
+        host.session.set_level(blob).unwrap();
+        let mut cfg = host.session.lobby().unwrap().config.clone();
+        cfg.mode = MatchMode::FreeForAll;
+        host.session.lobby_op(LobbyOp::SetConfig(cfg)).unwrap();
+        for _ in 0..2 {
+            host.session
+                .lobby_op(LobbyOp::AddBot(BotKind::Tactical))
+                .unwrap();
+        }
+        pump_relay(&mut room_host, &mut [&mut host, &mut guest], 16);
+        host.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        guest.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        pump_relay(&mut room_host, &mut [&mut host, &mut guest], 8);
+        host.session.lobby_op(LobbyOp::Start).unwrap();
+        pump_relay(&mut room_host, &mut [&mut host, &mut guest], 16);
+        host.begin_match();
+        guest.begin_match();
+        // Slow enough that no plan is ready on time.
+        host.think_pieces = 8;
+        guest.think_pieces = 200;
+
+        let mut humans = [HumanFrame::default(), HumanFrame::default()];
+        let mut casts = [0; 4];
+        let (mut stood, mut longest_gap, mut gap) = (0, 0, 0);
+        let mut left_in_thought = false;
+        let mut acted_after = false;
+        for _ in 0..12_000 {
+            clock.set(clock.get() + 16);
+            room_host.pump(wall_ms());
+            let before = guest.sim().map(Sim::tick_count);
+            let mut peers = vec![(&mut guest, 1)];
+            if !left_in_thought {
+                peers.insert(0, (&mut host, 0));
+            }
+            for (net, i) in peers {
+                humans[i].end_turn = net.human_turn()
+                    && net
+                        .sim()
+                        .is_some_and(|s| s.turn().phase == TurnPhase::Action);
+                net.step(16, &mut humans[i]);
+            }
+            let turn = guest.sim().unwrap().turn();
+            let bots_turn =
+                turn.phase == TurnPhase::Action && matches!(turn.active_seat, Some(SeatId(2 | 3)));
+            if bots_turn && !left_in_thought {
+                stood += 1;
+                gap = if guest.sim().map(Sim::tick_count) == before {
+                    gap + 1
+                } else {
+                    0
+                };
+                longest_gap = longest_gap.max(gap);
+            }
+            let seats: Vec<_> = guest
+                .sim()
+                .unwrap()
+                .artificers()
+                .iter()
+                .map(|w| (w.id, w.seat))
+                .collect();
+            for (_, evs) in guest.records.drain(..) {
+                for ev in evs {
+                    if let SimEvent::Cast { artificer, .. } = ev
+                        && let Some((_, Some(seat))) = seats.iter().find(|(id, _)| *id == artificer)
+                    {
+                        casts[usize::from(seat.0)] += 1;
+                        acted_after |= left_in_thought && seat.0 >= 2;
+                    }
+                }
+            }
+            host.records.clear();
+            let thinking = host.m.as_ref().and_then(|m| m.mind.as_ref());
+            if !left_in_thought
+                && casts[2] > 0
+                && casts[3] > 0
+                && bots_turn
+                && thinking.is_some_and(|m| m.stage_name() == "planning")
+            {
+                host.session.concede(SeatId(0)).unwrap();
+                pump_relay(&mut room_host, &mut [&mut host, &mut guest], 8);
+                assert!(
+                    host.m.as_ref().unwrap().bots.iter().all(Option::is_none),
+                    "the room gave the bots away"
+                );
+                host.session.leave();
+                host.pump();
+                left_in_thought = true;
+            }
+            if acted_after || guest.finished() {
+                break;
+            }
+        }
+        println!("casts {casts:?}, stood {stood} frames, longest gap {longest_gap}");
+        assert!(
+            left_in_thought,
+            "both bots cast, then the host left: {casts:?}"
+        );
+        assert!(
+            acted_after,
+            "the new owner's bot acts: {}",
+            guest.state_json()
+        );
+        // Inputs travel in batches of four ticks.
+        assert!(
+            longest_gap <= 8,
+            "the other player's match stood still for {longest_gap} frames"
+        );
+    }
+
+    /// The page is hidden, and the browser wakes it once a second.
+    #[test]
+    fn a_hidden_host_still_plays_its_bots_turn() {
+        // The room allows so many messages a second, and a hidden page sends in bursts.
+        let clock = Rc::new(std::cell::Cell::new(0u64));
+        EMULATED_CLOCK.set(Some((1_000_000, Rc::clone(&clock))));
+        let mut room_host = RoomHost::new(
+            RoomConfig::new(RoomCode("HIDDEN".into()), RoomKind::Relay),
+            fixed_entropy(5),
+        );
+        let mut host = connect_relay_peer(&mut room_host, "HIDDEN", "Morgana");
+        let mut guest = connect_relay_peer(&mut room_host, "HIDDEN", "Hecate");
+        pump_relay(&mut room_host, &mut [&mut host, &mut guest], 8);
+        let (_, blob) = level_table().first().expect("starter level").clone();
+        host.session.set_level(blob).unwrap();
+        let mut cfg = host.session.lobby().unwrap().config.clone();
+        cfg.mode = MatchMode::FreeForAll;
+        host.session.lobby_op(LobbyOp::SetConfig(cfg)).unwrap();
+        host.session
+            .lobby_op(LobbyOp::AddBot(BotKind::Tactical))
+            .unwrap();
+        pump_relay(&mut room_host, &mut [&mut host, &mut guest], 16);
+        host.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        guest.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        pump_relay(&mut room_host, &mut [&mut host, &mut guest], 8);
+        host.session.lobby_op(LobbyOp::Start).unwrap();
+        pump_relay(&mut room_host, &mut [&mut host, &mut guest], 16);
+        host.begin_match();
+        guest.begin_match();
+        // About what ten slices of 8 ms do in a second.
+        host.think_pieces = 100;
+
+        // Both players pass. The host's page is hidden as soon as its own turn is over.
+        let mut humans = [HumanFrame::default(), HumanFrame::default()];
+        let (mut hidden, mut hosts_turn_over) = (false, false);
+        let (mut seen, mut bot_ms) = (Vec::new(), 0);
+        for frame in 0..6_000 {
+            clock.set(clock.get() + 16);
+            room_host.pump(wall_ms());
+            for (net, human) in [&mut host, &mut guest].into_iter().zip(&mut humans) {
+                human.end_turn = net.human_turn()
+                    && net
+                        .sim()
+                        .is_some_and(|s| s.turn().phase == TurnPhase::Action);
+            }
+            let turn = guest.sim().unwrap().turn();
+            hosts_turn_over |= turn.active_seat == Some(SeatId(0));
+            hidden |= hosts_turn_over && turn.active_seat != Some(SeatId(0));
+            if !hidden {
+                host.step(16, &mut humans[0]);
+            } else if frame % 60 == 0 {
+                host.step_hidden(1_000);
+                assert!(host.records.is_empty());
+            } else {
+                host.pump();
+            }
+            guest.step(16, &mut humans[1]);
+            if hidden && turn.active_seat == Some(SeatId(2)) && turn.phase == TurnPhase::Action {
+                bot_ms += 16;
+            }
+            for (_, ev) in guest.records.drain(..) {
+                seen.extend(ev);
+            }
+            if hidden && turn.turn >= 5 {
+                break;
+            }
+        }
+        assert!(
+            seen.iter().any(|e| matches!(e, SimEvent::Cast { .. })),
+            "the bot cast"
+        );
+        println!("the bot took {bot_ms} ms");
+        assert!((1..15_000).contains(&bot_ms), "it took {bot_ms} ms");
     }
 
     #[test]

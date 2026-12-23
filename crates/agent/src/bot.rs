@@ -39,6 +39,7 @@ use crate::terrain::{
     dense_gas_hazard_at, gas_at_artificer, lava_tide_y, nearby_liquid_hazard, nearest_igniter_near,
     path_passes_near, self_in_urgent_danger, volatile_cells_near,
 };
+use crate::think::{Notes, breathe, finish};
 use crate::world::{self, Danger, blocks, dist, line_of_sight, walk_room};
 use crate::{Controller, MatchInfo, angle_from_decideg, decideg_from_angle};
 
@@ -160,6 +161,21 @@ impl Bot {
     }
 
     fn plan_slots(&self, sim: &Sim, info: &MatchInfo, max_slots: u8) -> TurnPlan {
+        finish(self.think_slots(sim, info, max_slots, &Notes::default()))
+    }
+
+    /// [`Bot::plan`] in pieces. `notes` holds the best plans so far, for a caller that cannot wait.
+    pub(crate) async fn think(&self, sim: &Sim, info: &MatchInfo, notes: &Notes) -> TurnPlan {
+        self.think_slots(sim, info, sim::SLOTS as u8, notes).await
+    }
+
+    async fn think_slots(
+        &self,
+        sim: &Sim,
+        info: &MatchInfo,
+        max_slots: u8,
+        notes: &Notes,
+    ) -> TurnPlan {
         let pass = TurnPlan {
             steps: vec![Step::EndTurn],
         };
@@ -172,11 +188,11 @@ impl Bot {
         };
         match self.kind {
             BotKind::Easy => {
-                if let Some(steps) = easy_idle(sim, info, &me, max_slots) {
+                if let Some(steps) = easy_idle(sim, info, &me, max_slots).await {
                     return TurnPlan { steps };
                 }
-                let cands = candidates(sim, info, &me, BotKind::Easy, max_slots);
-                match easy(sim, info, &me, &cands) {
+                let cands = candidates(sim, info, &me, BotKind::Easy, max_slots, notes).await;
+                match easy(sim, info, &me, &cands).await {
                     Some(c) => TurnPlan {
                         steps: vec![Step::Cast {
                             slot: c.slot,
@@ -190,16 +206,17 @@ impl Bot {
                     None => pass,
                 }
             }
-            BotKind::Tactical => self.plan_tactical(sim, info, &me, max_slots),
+            BotKind::Tactical => self.plan_tactical(sim, info, &me, max_slots, notes).await,
         }
     }
 
-    fn plan_tactical(
+    async fn plan_tactical(
         &self,
         sim: &Sim,
         info: &MatchInfo,
         me: &ArtificerView,
         max_slots: u8,
+        notes: &Notes,
     ) -> TurnPlan {
         let roles = MaterialRoles::from_tables(sim.tables());
         let mut prefix: Vec<Step> = Vec::new();
@@ -208,7 +225,8 @@ impl Bot {
 
         // 1. Immediate self-cleanse when coated in Burning, Corroding, Slimed, or endangered Oiled.
         if let Some(cleanse) = maybe_cleanse(&cur_sim, info, &roles, &cur_me)
-            && let Some(r) = crate::control::rehearse(&cur_sim, info, self.seat, &[cleanse])
+            && let Some(r) =
+                crate::control::rehearse_slowly(&cur_sim, info, self.seat, &[cleanse]).await
             && r.reports.len() == 1
             && r.reports[0].ok
             && let Some(after_me) = active_view(&r.sim)
@@ -219,6 +237,7 @@ impl Bot {
             cur_me = after_me;
         }
 
+        notes.start_with(&prefix);
         let with_prefix = |tail: Vec<Step>| -> TurnPlan {
             let mut steps = prefix.clone();
             steps.extend(tail);
@@ -236,23 +255,26 @@ impl Bot {
                 &cur_me,
                 prefix.is_empty(),
                 max_slots,
+                notes,
             )
+            .await
         {
             return with_prefix(escaped);
         }
 
         // 3. Evaluate all non-Paint shots AND freehand offensive/reactive Paint strokes (`CastStroke`)
         //    from the current position on the same verified end-of-turn score scale.
-        let cands = candidates(&cur_sim, info, &cur_me, BotKind::Tactical, max_slots);
+        let cands = candidates(&cur_sim, info, &cur_me, BotKind::Tactical, max_slots, notes).await;
         let (best_cast, baseline) = if cands.first().is_some_and(|c| c.score > 0) {
-            tactical(&cur_sim, info, self.seat, &roles, &cur_me, &cands)
+            tactical(&cur_sim, info, self.seat, &roles, &cur_me, &cands, notes).await
         } else {
-            let base = verify_plan(&cur_sim, info, self.seat, &roles, &[Step::EndTurn], None);
+            let base = verify_plan(&cur_sim, info, self.seat, &roles, &[Step::EndTurn], None).await;
             (None, base)
         };
         let best_paint = tactical_offensive_paint(
-            &cur_sim, info, self.seat, &roles, &cur_me, baseline, max_slots,
-        );
+            &cur_sim, info, self.seat, &roles, &cur_me, baseline, max_slots, notes,
+        )
+        .await;
         let best_step_and_out: Option<(Step, VerifyOutcome)> = match (best_cast, best_paint) {
             (Some((c, retreat, co)), Some((pstep, po))) => {
                 if po.score > co.score {
@@ -298,6 +320,7 @@ impl Bot {
                 best_cast.as_ref(),
                 baseline,
             )
+            .await
         {
             return gust_plan;
         }
@@ -311,7 +334,9 @@ impl Bot {
         });
         if let Some(def_steps) = tactical_paint_or_defense(
             &cur_sim, info, self.seat, &roles, &cur_me, best_out, best_slot, baseline, max_slots,
-        ) {
+        )
+        .await
+        {
             return with_prefix(def_steps);
         }
 
@@ -330,20 +355,26 @@ impl Bot {
                 prefix.is_empty(),
                 here_score,
                 max_slots,
-            ) {
+            )
+            .await
+            {
                 if !matches!(moved.last(), Some(Step::EndTurn)) {
                     return with_prefix(moved);
                 }
                 if let Some(escape) = tactical_drill_escape(
                     &cur_sim, info, self.seat, &roles, &cur_me, baseline, max_slots,
-                ) {
+                )
+                .await
+                {
                     return with_prefix(escape);
                 }
                 return with_prefix(moved);
             }
             if let Some(escape) = tactical_drill_escape(
                 &cur_sim, info, self.seat, &roles, &cur_me, baseline, max_slots,
-            ) {
+            )
+            .await
+            {
                 return with_prefix(escape);
             }
         }
@@ -351,19 +382,6 @@ impl Bot {
         // 7. Emit the best verified shot or stroke, or pass if passing scores better.
         if let Some((step, _)) = best_step_and_out {
             return with_prefix(vec![step]);
-        }
-        if !cands.is_empty()
-            && let Some((c, retreat, _)) =
-                tactical(&cur_sim, info, self.seat, &roles, &cur_me, &cands).0
-        {
-            return with_prefix(vec![Step::Cast {
-                slot: c.slot,
-                aim: c.aim,
-                power: c.power,
-                retreat,
-                only_if_arrived: false,
-                allow_self_blast: true,
-            }]);
         }
         with_prefix(vec![Step::EndTurn])
     }
@@ -498,12 +516,13 @@ fn tactical_angles(ready_slots: usize) -> Vec<i32> {
 }
 
 /// Every ready spell × a grid of angles and powers, scored by the heuristic.
-fn candidates(
+async fn candidates(
     sim: &Sim,
     info: &MatchInfo,
     me: &ArtificerView,
     kind: BotKind,
     max_slots: u8,
+    notes: &Notes,
 ) -> Vec<Candidate> {
     let foes = enemies(sim, me);
     let Some(target) = foes
@@ -521,6 +540,7 @@ fn candidates(
         .unwrap_or(&sim.tables().default_spellbook);
     let intel: Option<TacticalIntel> =
         (kind == BotKind::Tactical).then(|| build_intel(sim, info, me, &foes));
+    breathe().await;
 
     let mut ready_easy: Vec<(u8, ShotParams)> = Vec::new();
     let mut ready_tactical: Vec<SpellProfile> = Vec::new();
@@ -594,6 +614,7 @@ fn candidates(
                     for &power in slot_powers {
                         let aim_a = angle_from_decideg(aim);
                         preview(aim_a, power, &mut pv);
+                        breathe().await;
                         let end = pv.impact;
                         let at = match shot.kind {
                             DeliveryKind::Drill
@@ -651,6 +672,7 @@ fn candidates(
                 .map(|p| usize::from(p.shot.copies.max(1)) + usize::from(p.shot.has_trigger))
                 .sum();
             let base_grid = tactical_angles(work);
+            let mut lead: Option<Candidate> = None;
             for prof in ready_tactical {
                 let Some(preview) = sim.lead_previewer(me.id, prof.slot, HORIZON) else {
                     continue;
@@ -665,6 +687,7 @@ fn candidates(
                     for &power in powers {
                         let aim_a = angle_from_decideg(aim);
                         preview(aim_a, power, &mut pv);
+                        breathe().await;
                         let end = pv.impact;
                         let close_wall = matches!(
                             end,
@@ -721,18 +744,24 @@ fn candidates(
                         } else {
                             i32::MIN / 2
                         };
-                        out.push(Candidate {
+                        let c = Candidate {
                             slot: prof.slot,
                             aim,
                             power,
                             score,
-                        });
+                        };
+                        if c.score > lead.map_or(0, |l| l.score) {
+                            lead = Some(c);
+                        }
+                        out.push(c);
                     }
                 }
+                notes.guess(lead.map(|c| cast_step(sim, info, &intel.roles, me, &c).1));
             }
         }
     }
 
+    breathe().await;
     // Best first; ties by spell, angle, power for determinism.
     out.sort_by(|a, b| {
         b.score
@@ -765,7 +794,7 @@ fn easy_retreat(sim: &Sim, info: &MatchInfo, me: &ArtificerView) -> Retreat {
 
 /// Health `step` would cost Easy in the first [`EASY_FORESIGHT`] ticks after now, or as far as its
 /// `patience` lasts. It stops looking once that is more than `enough`.
-fn easy_harm(
+async fn easy_harm(
     sim: &Sim,
     info: &MatchInfo,
     me: &ArtificerView,
@@ -775,6 +804,7 @@ fn easy_harm(
 ) -> i32 {
     let seat = me.seat.unwrap_or(SeatId(0));
     let mut s = sim.clone();
+    breathe().await;
     let mut ctl = Controller::new(seat);
     ctl.set_plan(&s, &TurnPlan { steps: vec![step] });
     let (turn, mut lost, mut ev) = (s.turn().turn, 0, Vec::new());
@@ -786,6 +816,7 @@ fn easy_harm(
             _ => TickInput::default(),
         };
         s.tick(input, &mut ev);
+        breathe().await;
         ctl.observe(&ev);
         for e in ev.drain(..) {
             if let sim::SimEvent::Damage {
@@ -805,7 +836,12 @@ fn easy_harm(
 
 /// Now and then Easy wastes its turn, and it shows: it lobs a spell away from everyone, or
 /// strolls off, hops and strolls some more. Never while something here burns it.
-fn easy_idle(sim: &Sim, info: &MatchInfo, me: &ArtificerView, max_slots: u8) -> Option<Vec<Step>> {
+async fn easy_idle(
+    sim: &Sim,
+    info: &MatchInfo,
+    me: &ArtificerView,
+    max_slots: u8,
+) -> Option<Vec<Step>> {
     let hot = matches!(world::danger(sim, me), Some(Danger::Hot { .. }));
     if hot || rand(info, sim, me, 8) % 100 >= EASY_IDLE_PCT {
         return None;
@@ -831,7 +867,7 @@ fn easy_idle(sim: &Sim, info: &MatchInfo, me: &ArtificerView, max_slots: u8) -> 
             allow_self_blast: true,
         };
         // A wasted turn, not a painful one.
-        if easy_harm(sim, info, me, step, EASY_SHRUG, &mut { EASY_FORESIGHT }) <= EASY_SHRUG {
+        if easy_harm(sim, info, me, step, EASY_SHRUG, &mut { EASY_FORESIGHT }).await <= EASY_SHRUG {
             return Some(vec![step]);
         }
     }
@@ -861,7 +897,12 @@ fn easy_idle(sim: &Sim, info: &MatchInfo, me: &ArtificerView, max_slots: u8) -> 
     ])
 }
 
-fn easy(sim: &Sim, info: &MatchInfo, me: &ArtificerView, cands: &[Candidate]) -> Option<Candidate> {
+async fn easy(
+    sim: &Sim,
+    info: &MatchInfo,
+    me: &ArtificerView,
+    cands: &[Candidate],
+) -> Option<Candidate> {
     let mut slots: Vec<u8> = cands
         .iter()
         .filter(|c| c.score > i32::MIN / 4)
@@ -881,7 +922,7 @@ fn easy(sim: &Sim, info: &MatchInfo, me: &ArtificerView, cands: &[Candidate]) ->
         first
     } else {
         let mut patience = EASY_PATIENCE;
-        let mut harm = |c: &Candidate, enough: i32| {
+        let mut harm = async |c: &Candidate, enough: i32| {
             let step = Step::Cast {
                 slot: c.slot,
                 aim: c.aim,
@@ -890,7 +931,7 @@ fn easy(sim: &Sim, info: &MatchInfo, me: &ArtificerView, cands: &[Candidate]) ->
                 only_if_arrived: false,
                 allow_self_blast: true,
             };
-            easy_harm(sim, info, me, step, enough, &mut patience)
+            easy_harm(sim, info, me, step, enough, &mut patience).await
         };
         let mut calm: Option<(i32, &Candidate)> = None;
         for k in 0..slots.len().min(EASY_SECOND_THOUGHTS) {
@@ -898,7 +939,7 @@ fn easy(sim: &Sim, info: &MatchInfo, me: &ArtificerView, cands: &[Candidate]) ->
             let Some(c) = cands.iter().find(|c| c.slot == slot) else {
                 continue;
             };
-            let h = harm(c, calm.map_or(i32::MAX, |(least, _)| least));
+            let h = harm(c, calm.map_or(i32::MAX, |(least, _)| least)).await;
             if calm.is_none_or(|(least, _)| h < least) {
                 calm = Some((h, c));
             }
@@ -1026,7 +1067,7 @@ pub(crate) fn choose_retreat(
 ///   `Slimed`, `Polymorphed`, `Choking`, `Chilled`), and newly placed volatile hazards near enemy.
 /// - Self-preservation penalty: ending in hot terrain, burning/corroding, thin overhang, or near
 ///   rising Lava Tide.
-fn verify_plan_with_sim(
+async fn verify_plan_with_sim(
     sim: &Sim,
     info: &MatchInfo,
     seat: SeatId,
@@ -1035,6 +1076,7 @@ fn verify_plan_with_sim(
     cast_slot: Option<u8>,
 ) -> (VerifyOutcome, Sim) {
     let mut s = sim.clone();
+    breathe().await;
     let before = s.artificers();
     let me_id = s.turn().active_artificer;
     let turn = s.turn().turn;
@@ -1045,6 +1087,8 @@ fn verify_plan_with_sim(
         .and_then(|seat_id| info.book(seat_id))
         .unwrap_or(&sim.tables().default_spellbook);
     let book_caps = BookCapabilities::of_book(sim.tables(), roles, book);
+
+    breathe().await;
 
     // Pre-turn enemy terrain baseline (only for living enemies).
     let before_enemy_meta: Vec<(ArtificerId, bool, i32, i32, bool, i32)> = before
@@ -1084,6 +1128,7 @@ fn verify_plan_with_sim(
             _ => TickInput::default(),
         };
         s.tick(input, &mut ev);
+        breathe().await;
         ctl.observe(&ev);
         if ev.iter().any(|e| {
             matches!(
@@ -1095,6 +1140,7 @@ fn verify_plan_with_sim(
         }
         ev.clear();
     }
+    breathe().await;
     let clean = !rejected && ctl.reports().iter().all(|r| r.ok);
 
     let after = s.artificers();
@@ -1107,6 +1153,7 @@ fn verify_plan_with_sim(
         if !b.alive || b.hp == 0 {
             continue;
         }
+        breathe().await;
         let lost = i32::from(b.hp) - i32::from(if a.alive { a.hp } else { 0 });
         let ko = !a.alive || a.hp == 0;
         if Some(b.id) == me_id {
@@ -1235,7 +1282,7 @@ fn verify_plan_with_sim(
     )
 }
 
-fn verify_plan(
+async fn verify_plan(
     sim: &Sim,
     info: &MatchInfo,
     seat: SeatId,
@@ -1243,7 +1290,35 @@ fn verify_plan(
     steps: &[Step],
     cast_slot: Option<u8>,
 ) -> VerifyOutcome {
-    verify_plan_with_sim(sim, info, seat, roles, steps, cast_slot).0
+    verify_plan_with_sim(sim, info, seat, roles, steps, cast_slot)
+        .await
+        .0
+}
+
+/// The first of `plans` that runs cleanly from here and either beats passing or costs the bot no
+/// more health than passing would. `pass_as` is passing's score and cost, if known.
+pub(crate) async fn first_sound_plan(
+    sim: &Sim,
+    info: &MatchInfo,
+    seat: SeatId,
+    plans: Vec<TurnPlan>,
+    pass_as: Option<(i32, i32)>,
+) -> Option<TurnPlan> {
+    let roles = MaterialRoles::from_tables(sim.tables());
+    let (pass, hurt) = match pass_as {
+        Some(known) => known,
+        None => {
+            let out = verify_plan(sim, info, seat, &roles, &[Step::EndTurn], None).await;
+            (out.score, out.self_hurt)
+        }
+    };
+    for plan in plans {
+        let out = verify_plan(sim, info, seat, &roles, &plan.steps, None).await;
+        if out.clean && (out.score > pass || out.self_hurt <= hurt) {
+            return Some(plan);
+        }
+    }
+    None
 }
 
 /// Clamps waypoints to map bounds, validates with `check_cast_stroke`, and verifies via
@@ -1278,7 +1353,7 @@ fn build_stroke(
 /// - Gunpowder / Oil / Brimstone / Slime paint trails right beneath/beside an enemy — and instant
 ///   fuse-bridging from any nearby active `Fire`/`Ember`/`Lava` cell right onto the enemy!
 #[allow(clippy::too_many_arguments)]
-fn tactical_offensive_paint(
+async fn tactical_offensive_paint(
     sim: &Sim,
     info: &MatchInfo,
     seat: SeatId,
@@ -1286,6 +1361,7 @@ fn tactical_offensive_paint(
     me: &ArtificerView,
     baseline: VerifyOutcome,
     max_slots: u8,
+    notes: &Notes,
 ) -> Option<(Step, VerifyOutcome)> {
     let foe = enemies(sim, me)
         .into_iter()
@@ -1412,7 +1488,7 @@ fn tactical_offensive_paint(
                 retreat,
                 only_if_arrived: false,
             };
-            let out = verify_plan(sim, info, seat, roles, &[step], Some(slot));
+            let out = verify_plan(sim, info, seat, roles, &[step], Some(slot)).await;
             if !out.clean || out.score <= baseline.score {
                 continue;
             }
@@ -1423,9 +1499,11 @@ fn tactical_offensive_paint(
                 tactical_gain: out.tactical_gain - baseline.tactical_gain,
                 clean: out.clean,
             };
-            if (delta.dealt > 0 || delta.tactical_gain >= MIN_SETUP_GAIN)
-                && best.is_none_or(|(_, bo)| delta.score > bo.score)
-            {
+            let helps = delta.dealt > 0 || delta.tactical_gain >= MIN_SETUP_GAIN;
+            if helps {
+                notes.rehearsed(out.score, &[step]);
+            }
+            if helps && best.is_none_or(|(_, bo)| delta.score > bo.score) {
                 best = Some((step, delta));
             }
         }
@@ -1441,7 +1519,7 @@ fn tactical_offensive_paint(
 ///    `world_brush`) or **`Bastion Dome`** when exposed in direct LOS (especially when low HP or
 ///    without a strong offensive punish), verified to actually block LOS!
 #[allow(clippy::too_many_arguments)]
-fn tactical_paint_or_defense(
+async fn tactical_paint_or_defense(
     sim: &Sim,
     info: &MatchInfo,
     seat: SeatId,
@@ -1523,7 +1601,7 @@ fn tactical_paint_or_defense(
                         only_if_arrived: false,
                     };
                     let (out, after_sim) =
-                        verify_plan_with_sim(sim, info, seat, roles, &[step], Some(slot));
+                        verify_plan_with_sim(sim, info, seat, roles, &[step], Some(slot)).await;
                     let bridged =
                         (-4..=4).any(|dy| blocks(&after_sim, me.pos.x + toward * 24, foot_y + dy));
                     if out.clean && out.self_hurt == 0 && out.score >= baseline.score && bridged {
@@ -1542,7 +1620,7 @@ fn tactical_paint_or_defense(
                     allow_self_blast: true,
                 };
                 let (out, after_sim) =
-                    verify_plan_with_sim(sim, info, seat, roles, &[step], Some(slot));
+                    verify_plan_with_sim(sim, info, seat, roles, &[step], Some(slot)).await;
                 let bridged =
                     (-5..=5).any(|dy| blocks(&after_sim, me.pos.x + toward * 24, foot_y + dy));
                 if out.clean && out.self_hurt == 0 && out.score >= baseline.score && bridged {
@@ -1588,7 +1666,7 @@ fn tactical_paint_or_defense(
                     only_if_arrived: false,
                 };
                 let (out, after_sim) =
-                    verify_plan_with_sim(sim, info, seat, roles, &[step], Some(slot));
+                    verify_plan_with_sim(sim, info, seat, roles, &[step], Some(slot)).await;
                 let mid_x = (raw_pts[0].0 + raw_pts[1].0) / 2;
                 let mid_y = (raw_pts[0].1 + raw_pts[1].1) / 2;
                 let plugged = (-4..=4).any(|dy| blocks(&after_sim, mid_x, mid_y + dy));
@@ -1630,7 +1708,7 @@ fn tactical_paint_or_defense(
     };
 
     let elev_extra = (me.pos.y - foe.pos.y).clamp(0, 14);
-    let try_wall = |slot: u8, wall_off: i32, tall: i32| -> Option<Vec<Step>> {
+    let try_wall = async |slot: u8, wall_off: i32, tall: i32| -> Option<Vec<Step>> {
         let wall_x = me.pos.x + toward * wall_off;
         let top_y = me.pos.y - (tall + elev_extra);
         // L-shaped bastion shield (front wall + overhead roof extending over `me.pos.x`), with
@@ -1655,7 +1733,7 @@ fn tactical_paint_or_defense(
                 only_if_arrived: false,
             };
             let (out, after_sim) =
-                verify_plan_with_sim(sim, info, seat, roles, &[step], Some(slot));
+                verify_plan_with_sim(sim, info, seat, roles, &[step], Some(slot)).await;
             if out.clean
                 && out.self_hurt == 0
                 && out.score >= baseline.score
@@ -1667,7 +1745,7 @@ fn tactical_paint_or_defense(
         None
     };
 
-    let try_dome = |slot: u8| -> Option<Vec<Step>> {
+    let try_dome = async |slot: u8| -> Option<Vec<Step>> {
         // Aim straight down at our own feet first so the 38-px hollow dome centers right around us
         // even on narrow bridges/ledges, with a forward lob fallback for tight roofs.
         let candidates = if toward > 0 {
@@ -1685,7 +1763,7 @@ fn tactical_paint_or_defense(
                 allow_self_blast: true,
             };
             let (out, after_sim) =
-                verify_plan_with_sim(sim, info, seat, roles, &[step], Some(slot));
+                verify_plan_with_sim(sim, info, seat, roles, &[step], Some(slot)).await;
             if out.clean
                 && out.self_hurt == 0
                 && out.score >= baseline.score
@@ -1706,7 +1784,7 @@ fn tactical_paint_or_defense(
         && !can_ko
         && !(best_is_ult && best_effective)
         && (low_hp_defense || (open_los && best_dealt < 24 && best_gain < 140))
-        && let Some(steps) = try_wall(slot, 26, 26)
+        && let Some(steps) = try_wall(slot, 26, 26).await
     {
         return Some(steps);
     }
@@ -1724,23 +1802,23 @@ fn tactical_paint_or_defense(
         };
         if prefer_dome {
             if let Some(slot) = dome_slot
-                && let Some(steps) = try_dome(slot)
+                && let Some(steps) = try_dome(slot).await
             {
                 return Some(steps);
             }
             if let Some((slot, _)) = paint_slot
-                && let Some(steps) = try_wall(slot, 22, 24)
+                && let Some(steps) = try_wall(slot, 22, 24).await
             {
                 return Some(steps);
             }
         } else {
             if let Some((slot, _)) = paint_slot
-                && let Some(steps) = try_wall(slot, 22, 24)
+                && let Some(steps) = try_wall(slot, 22, 24).await
             {
                 return Some(steps);
             }
             if let Some(slot) = dome_slot
-                && let Some(steps) = try_dome(slot)
+                && let Some(steps) = try_dome(slot).await
             {
                 return Some(steps);
             }
@@ -1753,7 +1831,7 @@ fn tactical_paint_or_defense(
 /// with no effective shot, carve a walkable exit toward the nearest enemy with a ready `Drill`
 /// spell (`tunnel_drill`, `carving_lance`, `abyssal_drill`, `obliteration_beam`).
 #[allow(clippy::too_many_arguments)]
-fn tactical_drill_escape(
+async fn tactical_drill_escape(
     sim: &Sim,
     info: &MatchInfo,
     seat: SeatId,
@@ -1821,7 +1899,7 @@ fn tactical_drill_escape(
             only_if_arrived: false,
             allow_self_blast: true,
         };
-        let out = verify_plan(sim, info, seat, roles, &[step], Some(slot));
+        let out = verify_plan(sim, info, seat, roles, &[step], Some(slot)).await;
         if out.clean && out.self_hurt == 0 && out.score >= baseline.score - 60 {
             return Some(vec![step]);
         }
@@ -1858,7 +1936,7 @@ fn maybe_cleanse(
 /// Offensive / gas-clearing `Gust Wave` swift utility: when an enemy stands within cone reach
 /// (especially near a ledge/hazard) or the caster is choking in gas, check whether `[Swift, Cast]`
 /// beats the best cast alone.
-fn maybe_gust(
+async fn maybe_gust(
     sim: &Sim,
     info: &MatchInfo,
     seat: SeatId,
@@ -1915,7 +1993,7 @@ fn maybe_gust(
     };
     let steps = vec![gust, tail];
     let slot = best.map(|(c, _, _)| c.slot);
-    let out = verify_plan(sim, info, seat, roles, &steps, slot);
+    let out = verify_plan(sim, info, seat, roles, &steps, slot).await;
     let ref_score = best.map_or(baseline.score, |(_, _, o)| o.score.max(baseline.score));
     if out.clean && out.score > ref_score + 15 {
         Some(TurnPlan { steps })
@@ -2067,7 +2145,8 @@ fn is_safe_spot(
 
 /// Proactive self-preservation escape when `me` starts the turn in hot terrain, on burning wood,
 /// on a razor-thin overhang over lava/abyss, or threatened by rising Lava Tide.
-fn escape_danger(
+#[allow(clippy::too_many_arguments)]
+async fn escape_danger(
     sim: &Sim,
     info: &MatchInfo,
     seat: SeatId,
@@ -2075,6 +2154,7 @@ fn escape_danger(
     me: &ArtificerView,
     allow_swift: bool,
     max_slots: u8,
+    notes: &Notes,
 ) -> Option<Vec<Step>> {
     let foes = enemies(sim, me);
     let toward = foes
@@ -2141,12 +2221,13 @@ fn escape_danger(
         }
     }
 
-    let baseline = verify_plan(sim, info, seat, roles, &[Step::EndTurn], None);
+    let baseline = verify_plan(sim, info, seat, roles, &[Step::EndTurn], None).await;
+    notes.passing(baseline.score, baseline.self_hurt);
     let max_chip = if hot_now { 12 } else { 0 };
     let mut best_escape_only: Option<(i32, Vec<Step>)> = None;
 
     for mv in plans.into_iter().take(6) {
-        let Some(r) = crate::control::rehearse(sim, info, seat, &mv) else {
+        let Some(r) = crate::control::rehearse_slowly(sim, info, seat, &mv).await else {
             continue;
         };
         if r.reports.len() != mv.len() || r.reports.iter().any(|x| !x.ok) {
@@ -2166,9 +2247,18 @@ fn escape_danger(
         }
 
         // We found a genuinely safe spot! Try to cast from here.
-        let cands = candidates(&r.sim, info, &there, BotKind::Tactical, max_slots);
+        let cands = candidates(
+            &r.sim,
+            info,
+            &there,
+            BotKind::Tactical,
+            max_slots,
+            &Notes::default(),
+        )
+        .await;
         if cands.first().is_some_and(|c| c.score > 0) {
-            let (best, _) = tactical(&r.sim, info, seat, roles, &there, &cands);
+            let (best, _) =
+                tactical(&r.sim, info, seat, roles, &there, &cands, &Notes::default()).await;
             if let Some((c, retreat, out)) = best
                 && (out.dealt > 0
                     || out.tactical_gain >= MIN_SETUP_GAIN
@@ -2189,13 +2279,14 @@ fn escape_danger(
         // Even without a cast, escaping danger and passing beats burning alive.
         let mut esc = mv;
         esc.push(Step::EndTurn);
-        let esc_out = verify_plan(sim, info, seat, roles, &esc, None);
+        let esc_out = verify_plan(sim, info, seat, roles, &esc, None).await;
         if esc_out.clean
             && esc_out.score > baseline.score
             && best_escape_only
                 .as_ref()
                 .is_none_or(|b| esc_out.score > b.0)
         {
+            notes.rehearsed(esc_out.score, &esc);
             best_escape_only = Some((esc_out.score, esc));
         }
     }
@@ -2207,7 +2298,7 @@ fn escape_danger(
 /// `move_to`, plus `Blink`/`Grapple`/`Bridge` if ready), towards the nearest enemy first, and cast
 /// from the first one whose best shot deals damage or achieves a real terrain/status setup.
 #[allow(clippy::too_many_arguments)]
-fn reposition(
+async fn reposition(
     sim: &Sim,
     info: &MatchInfo,
     seat: SeatId,
@@ -2253,7 +2344,7 @@ fn reposition(
     let gap = dist(foe.pos.x - me.pos.x, foe.pos.y - me.pos.y);
 
     for mv in moves.into_iter().take(MAX_SPOTS) {
-        let Some(r) = crate::control::rehearse(sim, info, seat, &mv) else {
+        let Some(r) = crate::control::rehearse_slowly(sim, info, seat, &mv).await else {
             continue;
         };
         if r.reports.len() != mv.len() || r.reports.iter().any(|x| !x.ok) {
@@ -2268,7 +2359,15 @@ fn reposition(
         if dist(there.pos.x - me.pos.x, there.pos.y - me.pos.y) < 8 {
             continue;
         }
-        let cands = candidates(&r.sim, info, &there, BotKind::Tactical, max_slots);
+        let cands = candidates(
+            &r.sim,
+            info,
+            &there,
+            BotKind::Tactical,
+            max_slots,
+            &Notes::default(),
+        )
+        .await;
         let d = dist(foe.pos.x - there.pos.x, foe.pos.y - there.pos.y);
         let Some(top) = cands.first().filter(|c| c.score > 0) else {
             if d + 12 < gap && nearer.as_ref().is_none_or(|n| d < n.0) {
@@ -2278,7 +2377,8 @@ fn reposition(
             }
             continue;
         };
-        let (best, _) = tactical(&r.sim, info, seat, roles, &there, &cands);
+        let (best, _) =
+            tactical(&r.sim, info, seat, roles, &there, &cands, &Notes::default()).await;
         if let Some((c, retreat, out)) = best
             && (out.dealt > 0 || out.tactical_gain >= MIN_SETUP_GAIN)
         {
@@ -2369,33 +2469,56 @@ fn shortlist_candidates(cands: &[Candidate], earned: impl Fn(u8) -> bool) -> Vec
     shortlist
 }
 
+/// `c` as a step, with the way to get clear afterwards.
+fn cast_step(
+    sim: &Sim,
+    info: &MatchInfo,
+    roles: &MaterialRoles,
+    me: &ArtificerView,
+    c: &Candidate,
+) -> (Retreat, Step) {
+    let retreat = choose_retreat(sim, info, roles, me, c.aim, c.power);
+    let step = Step::Cast {
+        slot: c.slot,
+        aim: c.aim,
+        power: c.power,
+        retreat,
+        only_if_arrived: false,
+        allow_self_blast: true,
+    };
+    (retreat, step)
+}
+
 /// The best shortlisted shot by its real outcome (plus the pass baseline); `None` when every
 /// shortlisted shot leaves the caster worse off than passing.
-fn tactical(
+async fn tactical(
     sim: &Sim,
     info: &MatchInfo,
     seat: SeatId,
     roles: &MaterialRoles,
     me: &ArtificerView,
     cands: &[Candidate],
+    notes: &Notes,
 ) -> (Option<(Candidate, Retreat, VerifyOutcome)>, VerifyOutcome) {
     let book = info.book(seat).unwrap_or(&sim.tables().default_spellbook);
     let shortlist = shortlist_candidates(cands, |slot| is_ultimate(sim.tables(), book, slot));
-    let baseline = verify_plan(sim, info, seat, roles, &[Step::EndTurn], None);
+    let cast = |c: &Candidate| cast_step(sim, info, roles, me, c);
+    notes.guess(shortlist.first().map(|c| cast(c).1));
+    let baseline = verify_plan(sim, info, seat, roles, &[Step::EndTurn], None).await;
+    notes.passing(baseline.score, baseline.self_hurt);
     let mut best: Option<(Candidate, Retreat, VerifyOutcome)> = None;
-    for c in shortlist {
-        let retreat = choose_retreat(sim, info, roles, me, c.aim, c.power);
-        let step = Step::Cast {
-            slot: c.slot,
-            aim: c.aim,
-            power: c.power,
-            retreat,
-            only_if_arrived: false,
-            allow_self_blast: true,
-        };
-        let out = verify_plan(sim, info, seat, roles, &[step], Some(c.slot));
+    for (n, c) in shortlist.iter().enumerate() {
+        let c = *c;
+        let (retreat, step) = cast(&c);
+        let out = verify_plan(sim, info, seat, roles, &[step], Some(c.slot)).await;
+        notes.guess(shortlist.get(n + 1).map(|c| cast(c).1));
         if !out.clean {
             continue;
+        }
+        if out.score > baseline.score {
+            notes.rehearsed(out.score, &[step]);
+        } else if out.self_hurt <= baseline.self_hurt {
+            notes.no_use(out.score, step);
         }
         if best.is_none_or(|(_, _, bo)| out.score > bo.score) {
             best = Some((c, retreat, out));
@@ -2631,10 +2754,24 @@ mod tests {
                     let (mut c4, mut c7) = (Vec::new(), Vec::new());
                     for _ in 0..5 {
                         let tc4 = Instant::now();
-                        c4 = candidates(&sim, &info, &me_view, BotKind::Tactical, 4);
+                        c4 = finish(candidates(
+                            &sim,
+                            &info,
+                            &me_view,
+                            BotKind::Tactical,
+                            4,
+                            &Notes::default(),
+                        ));
                         best4 = best4.min(tc4.elapsed().as_micros());
                         let tc7 = Instant::now();
-                        c7 = candidates(&sim, &info, &me_view, BotKind::Tactical, sim::SLOTS as u8);
+                        c7 = finish(candidates(
+                            &sim,
+                            &info,
+                            &me_view,
+                            BotKind::Tactical,
+                            sim::SLOTS as u8,
+                            &Notes::default(),
+                        ));
                         best7 = best7.min(tc7.elapsed().as_micros());
                     }
                     cand_4_us += best4;

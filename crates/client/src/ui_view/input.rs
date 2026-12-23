@@ -19,6 +19,7 @@ use crate::pointer::{
 };
 
 use super::core;
+use super::rail_drag;
 use super::view::Hit;
 
 /// What a pointer can land on this frame, in window logical px, topmost last.
@@ -350,6 +351,16 @@ impl EditorCanvasGuard {
     }
 }
 
+/// The slot a dragged rune would land on, if the pointer is at the rail.
+fn rail_target(c: &core::Core, snap: &ui::UiSnapshot, from: Option<&Hit>, p: Vec2) -> Option<QaId> {
+    let Some(Hit::Node(from)) = from else {
+        return None;
+    };
+    rail_drag::carries(snap, from)
+        .then(|| rail_drag::landing(&c.bounds, snap, from, p))?
+        .map(|l| l.to)
+}
+
 fn is_sandbox_screen(model: &ui::UiModel) -> bool {
     matches!(model.screen(), ui::model::Screen::Match { sandbox: true })
         || model.hud_facts().phase == Some(sim::TurnPhase::Sandbox)
@@ -617,6 +628,7 @@ pub struct InputLocals {
     editor_guard: EditorCanvasGuard,
     map_wheel: f32,
     mods: ModifierState,
+    rail_paging: rail_drag::Paging,
 }
 
 /// Optional world/time/scroll context bundled for [`pointer_and_keys`] to stay well under Bevy's
@@ -664,6 +676,7 @@ pub fn pointer_and_keys(
         editor_guard,
         map_wheel,
         mods,
+        rail_paging,
     } = &mut *locals;
     pointer.begin_frame();
     gate.feedback_captured = false;
@@ -993,8 +1006,14 @@ pub fn pointer_and_keys(
                                     });
                                 }
                             } else if let Some(st) = tp.scroll {
+                                let carried = matches!(&tp.hit, Some(Hit::Node(id))
+                                    if id.as_str().starts_with("slot.craft.rune.") && rail_drag::carries(&snap, id));
                                 if !tp.scrolling {
                                     let d = pos - tp.start;
+                                    if carried && d.x.abs() > 8.0 && d.x.abs() > d.y.abs() {
+                                        tp.scroll = None;
+                                        continue;
+                                    }
                                     if d.y.abs() > 8.0 && d.y.abs() >= d.x.abs() {
                                         tp.scrolling = true;
                                         apply_scroll_delta(
@@ -1107,6 +1126,11 @@ pub fn pointer_and_keys(
                                     push_canvas_px(&mut p.path, px, true);
                                 }
                                 let mut release = hits.at(pos).map(|(_, h)| h.clone());
+                                if p.dragged
+                                    && let Some(to) = rail_target(c, &snap, p.hit.as_ref(), pos)
+                                {
+                                    release = Some(Hit::Node(to));
+                                }
                                 // Mobile touch-release slop (10 px) for buttons/toggles/tabs so
                                 // slight thumb drift near an edge (e.g. bottom-right `Pass`) never
                                 // drops a tap.
@@ -1285,6 +1309,9 @@ pub fn pointer_and_keys(
                 && c.open_select.is_none()
                 && snap.nodes.contains_key(&ui::ids::BTN_CRAFT_RAIL_NEXT.id())
                 && matches!(&under,Some((_,Hit::Node(id))) if id.as_str().starts_with("slot.craft.rune.") || id.as_str().starts_with("btn.craft.rail_"));
+            // With a rune in hand the wheel turns the rail one group at a time, wherever it is.
+            let carrying = pointer.mouse.left_pressed && press.dragged && c.rail_drag.is_some();
+            let rail = rail || carrying;
             if map_anchor.is_none() && !rail && c.arena_grid.is_none() {
                 *map_wheel = 0.;
             }
@@ -1299,6 +1326,14 @@ pub fn pointer_and_keys(
                     if map_wheel.abs() >= 1. {
                         if let Some(grid) = c.arena_grid {
                             c.open_select_idx = Some(grid.next_page(*map_wheel < 0.));
+                            c.synced = false;
+                            *map_wheel = 0.;
+                            continue;
+                        }
+                        if carrying {
+                            c.shell
+                                .model
+                                .scroll_rail(if *map_wheel > 0. { -1 } else { 1 });
                             c.synced = false;
                             *map_wheel = 0.;
                             continue;
@@ -1529,9 +1564,15 @@ pub fn pointer_and_keys(
                     }
                     press.last_slider_opt = None;
                 } else {
-                    let release = under.as_ref().map(|u| u.1.clone());
+                    let mut release = under.as_ref().map(|u| u.1.clone());
                     let moved = cursor.is_some_and(|p| p.distance(press.start) > 4.0);
                     press.dragged |= moved;
+                    if moved
+                        && let Some(p) = cursor
+                        && let Some(to) = rail_target(c, &snap, pressed.as_ref(), p)
+                    {
+                        release = Some(Hit::Node(to));
+                    }
                     if matches!(
                         (&pressed, &release),
                         (Some(Hit::Node(a)), Some(Hit::Node(b)))
@@ -1565,6 +1606,36 @@ pub fn pointer_and_keys(
         } else if press.live_stroke {
             finish_dangling_live_stroke(c, press);
         }
+
+        // A rune in hand: page the rail near its ends and show where the rune would land.
+        let carried = |p: &Press| match &p.hit {
+            Some(Hit::Node(id)) if p.dragged && rail_drag::carries(&snap, id) => Some(id.clone()),
+            _ => None,
+        };
+        let by_mouse = (pointer.mouse.left_pressed && !pointer.mouse.left_just_released)
+            .then(|| Some((carried(press)?, cursor?, false)))
+            .flatten();
+        let drag = by_mouse.or_else(|| {
+            touches.iter().find_map(|t| {
+                let p = touch_presses.get(&t.id())?;
+                let id = carried(p)?;
+                let slot = id.as_str().starts_with("slot.craft.rune.");
+                (!slot || !p.scrolling)
+                    .then(|| (id, touch_logical_pos(t.position(), &window), true))
+            })
+        });
+        let dt_ms = if c.manual_clock {
+            16.
+        } else {
+            (time.as_deref()).map_or(0., |t| t.delta_secs() * 1_000.)
+        };
+        rail_drag::follow(
+            c,
+            &snap,
+            rail_paging,
+            drag.as_ref().map(|(id, at, touch)| (id, *at, *touch)),
+            dt_ms,
+        );
 
         // --- Keyboard.
         for ev in kb.read() {
@@ -2059,7 +2130,10 @@ fn release_action(
         Hit::Segment { slider, option } => Some(UiAction::Select { id: slider, option }),
         Hit::Scrim | Hit::Blocker => None,
         Hit::Node(id) => {
-            let role = role_of(&id)?;
+            // A dragged rune's own slot may have scrolled out of view by now.
+            let role = role_of(&id).or_else(|| {
+                (press.dragged && rail_drag::carries(snap, &id)).then_some(Role::Slot)
+            })?;
             if role == Role::Hold {
                 // `Role::Hold` nodes are driven by `UiAction::Hold` on press/release, never clicked.
                 return None;
@@ -2152,6 +2226,31 @@ mod tests {
         assert!(!tap(920, true));
         assert!(taps.begin(None, true).is_none());
         assert!(taps.begin(Some(&hit), true).is_none());
+    }
+
+    /// The browser suite `suite_long_rail.json` drags for real; this names the rule.
+    #[test]
+    fn a_dragged_rune_drops_after_its_own_slot_has_scrolled_away() {
+        let mut c = core::Core::new();
+        let mut snap = c.shell.snapshot();
+        let slot = |i| ui::ids::SLOT_CRAFT_RUNE.at(i).unwrap();
+        (snap.nodes).insert(slot(9), ui::UiNode::new(Role::Slot, "Ball"));
+        let mut drop = |dragged| {
+            let press = Press {
+                dragged,
+                ..default()
+            };
+            let (from, to) = (Hit::Node(slot(0)), Hit::Node(slot(9)));
+            release_action(&mut c, Some(from), Some(to), true, &press, &snap)
+        };
+        assert_eq!(
+            drop(true),
+            Some(UiAction::Drag {
+                from: slot(0),
+                to: slot(9)
+            })
+        );
+        assert_eq!(drop(false), None);
     }
 
     #[test]
