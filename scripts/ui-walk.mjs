@@ -2601,12 +2601,19 @@ if (trialCasts || (!mobile && files.some((f) => basename(f) === 'suite_f_real_ma
 
     const waitGame = async (pred, msg, timeoutMs = 15000) => {
       const start = Date.now();
+      let down = 0, polls = 0, st;
       while (Date.now() - start < timeoutMs) {
-        const st = await evaluate(`window.__artificers_game.state()`);
+        st = await evaluate(`window.__artificers_game.state()`);
         if (pred(st)) return st;
+        polls++;
+        if (!st.player_alive) down++;
         await sleep(32);
       }
-      throw new Error(`timed out waiting for ${msg}`);
+      const {tick, phase, cast_seq, recent_casts} = st;
+      const {nodes} = await ui('snapshot');
+      throw new Error(`timed out waiting for ${msg} ` + JSON.stringify({player_down: `${down} of ${polls} looks`, tick, phase,
+        cast_seq, last_casts: recent_casts.slice(-2), swift: nodes['btn.hud.utility']?.value,
+        swift_armed: nodes['btn.hud.utility']?.selected, selected: nodes['hud.selected_spell']?.value}));
     };
     const arenaPt = { x: Math.round(W * 0.72), y: Math.round(H * 0.26) };
     // This desktop-only pass has no subsequent touch input. Clear the
