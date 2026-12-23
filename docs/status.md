@@ -27,6 +27,8 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
   wanders; over 600 duels its share of the damage it does to itself is 37%, down from 61%, and it beats a beginner stand-in in 61.5%, up
   from 54%. In Live Trials the Tactical Bot steps back from its own electric and burning clouds. Every bot match picks a starter book at
   random. Hurting yourself stays part of the game.
+- Long spells are easier to build (#5fc21df6). The rail shows eight runes at once on a computer and six on a phone, up from five. It scrolls
+  while a rune is dragged near its end, a gold line marks the drop, and the arrow keys or the Move buttons shift the selected rune.
 
 **v0.37.0 (SIM 37, protocol 8)** was deployed and tagged at `901662a6` on 2026-12-22. The desktop builds are published.
 
