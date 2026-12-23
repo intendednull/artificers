@@ -3175,6 +3175,14 @@ impl Net {
         });
         // Beside the macro, which is at its size limit.
         state["map"] = json!([sim.size().0, sim.size().1]);
+        // Bot seats this page drives, which `your_seats` lists too.
+        state["bot_seats"] = json!(
+            self.session
+                .owned_bots()
+                .iter()
+                .map(|(s, _)| s.0)
+                .collect::<Vec<_>>()
+        );
         state["view"] = crate::respawn_pick::pick_view().map_or(
             Value::Null,
             |(c, ppc, v)| json!({"center": [c.x, c.y], "ppc": ppc, "size": [v.x, v.y]}),

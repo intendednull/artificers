@@ -9,8 +9,8 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**v0.39.0 (SIM 39, protocol 8)** ships on 2026-12-23, in the browser and for desktop. Its desktop builds also bring everything listed under
-"in the browser on top of v0.38.0" below.
+**v0.39.0 (SIM 39, protocol 8) is live**, deployed and tagged at `f70d12ae` on 2026-12-23. The desktop builds are published. They also bring
+everything listed under "in the browser on top of v0.38.0" below.
 
 - **Split is limited only by the 100 points** (#68ba9c50), with a technical ceiling of 100 rays. Each cast has its own launch limit, so no
   spell fizzles in a crowd, and at most 100 streams pour a tick, in turns. On a simulated slow phone two players with 20 to 40 rays each
@@ -23,6 +23,13 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
   about 30% sooner than before it.
 - Old books whose extra Split levels never did anything lose those levels only if counting them would pass 100 points.
 
+**In the browser since 2026-12-23, on top of v0.39.0** (same `sim_id`, so no tag):
+
+- The Lab's picture is a lossless WebP that the page decodes itself, 422 KB smaller, and the game file loses its picture reader. It's asked for
+  as soon as the game file is in. Browsers that can't read WebP get the PNG.
+- The relay can stop itself after a set time without rooms, parties or sockets (`RELAY_IDLE_EXIT_SECS`, unset means never). It isn't switched on
+  yet. Creating a room or party is tried once more if the server doesn't answer.
+
 **v0.38.0 (SIM 38, protocol 8)** was deployed and tagged at `26ed5e98` on 2026-12-22. The desktop builds are published.
 
 - **A jump that always works** (#33ef8500). A new press on the ground jumps 35 px without fuel; a press in the air, or a held first press near
@@ -32,7 +39,7 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
   Live Trials falls are 8.5% of damage, up from 7.1%. Only the Tactical Bot brakes.
 - **Balls take on the caster's speed** along each ray, forwards only (#988c09aa), so nobody runs into the back of their own shot.
 
-**In the browser since 2026-12-22, on top of v0.38.0** (same `sim_id`, so no tag; the next desktop build has it):
+**In the browser since 2026-12-22, on top of v0.38.0** (same `sim_id`, so no tag; the v0.39.0 desktop builds have it):
 
 - [Recorded element sounds](superpowers/specs/2026-12-22-element-sound-composition-design.md) by CLyonsDev (PR #40). Each tick reports
   which materials touched and which liquids fell or landed (`TickStats::contacts`, `TickStats::liquids`; not part of the state hash).
@@ -101,13 +108,13 @@ builds are published.
 
 **In progress:**
 
-1. **Matches no longer cut off by Fly** (`feat/relay-sleeps`). With two machines awake, Fly's proxy sets one aside about every six minutes, even
-   with a match on it, and everyone there reconnects at once. The relay will stop itself when it's idle instead. The setting waits for
-   the operator.
-2. **The Lab's picture** (`feat/lab-picture`): lossless WebP, 422 KB smaller, decoded by the page itself.
+1. **Matches no longer cut off by Fly** (`feat/relay-sleeps-setting`). With two machines awake, Fly's proxy sets one aside about every six
+   minutes, even with a match on it, and everyone there reconnects at once. The code is live; the setting waits for the operator.
+2. **A turn that survives an eight-second network stall** (`feat/no-lost-turns`). The room refuses part of what arrives at once, and the turn then
+   sits still for up to half a minute.
+3. **League round 3** on v0.39.0's rules with the `guided-2` scripts, ten Claude Sonnet 5.6 entrants.
 
-League round 3 follows with the better guided scripts. The operator decided on 2026-12-22 that the first-turn rules stay as they are;
-`proto/first-cast` stays an unmerged experiment.
+The operator decided on 2026-12-22 that the first-turn rules stay as they are; `proto/first-cast` stays an unmerged experiment.
 
 **After that:** relay metrics after a privacy review.
 

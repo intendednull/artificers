@@ -21,8 +21,10 @@ for (const e of entries) {
     !Number.isInteger(e.power)||e.power<1||e.power>100) throw Error('Invalid script for '+e.name);
 }
 const played=pilots(entries);
-if(played==='mixed') throw Error('One table cannot mix guided and blind scripts. Blind: '+
-  entries.filter(e=>e.pilot!=='guided').map(e=>e.name).join(', ')+'. Add "pilot":"guided" to those entries.');
+const best=['guided-2','guided'].find(p=>entries.some(e=>e.pilot===p));
+const blind=entries.every(e=>e.pilot===best||!e.pilot);
+if(played==='mixed') throw Error('One table cannot mix '+(blind?'guided and blind scripts. Blind: ':'the two guided pilots. The others: ')+
+  entries.filter(e=>e.pilot!==best).map(e=>e.name).join(', ')+'. Add "pilot":"'+best+'" to those entries.');
 const identities = list=>list.map(e=>JSON.stringify([e.provider,e.model,e.entrant])).sort();
 if(new Set(identities(entries)).size!==entries.length) throw Error('Each entrant needs a unique identity');
 if(round>1 && JSON.stringify(identities(entries))!==JSON.stringify(identities(read(join(directory,'round-'+(round-1)+'-entries.json')))))

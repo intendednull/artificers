@@ -11,10 +11,14 @@ use axum::response::{IntoResponse, Response};
 use futures_core::Stream;
 use tokio::io::{AsyncRead, ReadBuf};
 
+use crate::idle::Open;
+
 const STREAM_CHUNK_BYTES: usize = 64 * 1024;
 
 struct FileStream {
     file: tokio::fs::File,
+    /// Counts the download until its last byte is handed over or the client is gone.
+    _answer: Option<Open>,
 }
 
 impl Stream for FileStream {
@@ -65,6 +69,7 @@ fn content_type(p: &Path) -> &'static str {
         "css" => "text/css; charset=utf-8",
         "json" | "map" => "application/json",
         "png" => "image/png",
+        "webp" => "image/webp",
         "svg" => "image/svg+xml",
         "ico" => "image/x-icon",
         "m4a" => "audio/mp4",
@@ -129,7 +134,13 @@ fn cache_control(root: &Path, path: &Path) -> &'static str {
     }
 }
 
-pub async fn serve(root: &Path, method: &Method, uri: &Uri, headers: &HeaderMap) -> Response {
+pub async fn serve(
+    root: &Path,
+    method: &Method,
+    uri: &Uri,
+    headers: &HeaderMap,
+    answer: Option<Open>,
+) -> Response {
     if method != Method::GET && method != Method::HEAD {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
     }
@@ -164,7 +175,13 @@ pub async fn serve(root: &Path, method: &Method, uri: &Uri, headers: &HeaderMap)
     } else {
         match tokio::fs::File::open(&file_path).await {
             Ok(file) => match file.metadata().await {
-                Ok(meta) if meta.is_file() => (meta.len(), Body::from_stream(FileStream { file })),
+                Ok(meta) if meta.is_file() => (
+                    meta.len(),
+                    Body::from_stream(FileStream {
+                        file,
+                        _answer: answer,
+                    }),
+                ),
                 _ => return StatusCode::NOT_FOUND.into_response(),
             },
             Err(_) => return StatusCode::NOT_FOUND.into_response(),
@@ -269,7 +286,7 @@ mod tests {
             .unwrap();
 
         let track_uri: Uri = "/music/track.m4a".parse().unwrap();
-        let track_res = serve(&dir, &Method::GET, &track_uri, &HeaderMap::new()).await;
+        let track_res = serve(&dir, &Method::GET, &track_uri, &HeaderMap::new(), None).await;
         assert_eq!(track_res.status(), StatusCode::OK);
         assert_eq!(
             track_res.headers().get(header::CONTENT_TYPE).unwrap(),
@@ -281,7 +298,7 @@ mod tests {
         );
 
         let manifest_uri: Uri = "/music/manifest.json".parse().unwrap();
-        let manifest_res = serve(&dir, &Method::GET, &manifest_uri, &HeaderMap::new()).await;
+        let manifest_res = serve(&dir, &Method::GET, &manifest_uri, &HeaderMap::new(), None).await;
         assert_eq!(manifest_res.status(), StatusCode::OK);
         assert_eq!(
             manifest_res.headers().get(header::CONTENT_TYPE).unwrap(),
@@ -392,7 +409,7 @@ mod tests {
 
         for (path, want_ct, want_cc) in cases {
             let uri: Uri = path.parse().unwrap();
-            let res = serve(&dir, &Method::GET, &uri, &HeaderMap::new()).await;
+            let res = serve(&dir, &Method::GET, &uri, &HeaderMap::new(), None).await;
             assert_eq!(res.status(), StatusCode::OK, "path={path}");
             assert_eq!(
                 res.headers().get(header::CONTENT_TYPE).unwrap(),
@@ -413,7 +430,7 @@ mod tests {
             HeaderValue::from_static("gzip, br"),
         );
         let br_uri: Uri = "/client-77b8c06c70e3f4e_bg.wasm".parse().unwrap();
-        let br_res = serve(&dir, &Method::GET, &br_uri, &br_headers).await;
+        let br_res = serve(&dir, &Method::GET, &br_uri, &br_headers, None).await;
         assert_eq!(br_res.status(), StatusCode::OK);
         assert_eq!(
             br_res.headers().get(header::CONTENT_ENCODING).unwrap(),
@@ -445,7 +462,7 @@ mod tests {
             .unwrap();
 
         let wasm_uri: Uri = "/app.wasm".parse().unwrap();
-        let res = serve(&dir, &Method::HEAD, &wasm_uri, &HeaderMap::new()).await;
+        let res = serve(&dir, &Method::HEAD, &wasm_uri, &HeaderMap::new(), None).await;
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(res.headers().get(header::CONTENT_LENGTH).unwrap(), "10");
         assert_eq!(res.headers().get(header::VARY).unwrap(), "accept-encoding");
@@ -456,7 +473,7 @@ mod tests {
 
         let mut br_headers = HeaderMap::new();
         br_headers.insert(header::ACCEPT_ENCODING, HeaderValue::from_static("br"));
-        let br_res = serve(&dir, &Method::HEAD, &wasm_uri, &br_headers).await;
+        let br_res = serve(&dir, &Method::HEAD, &wasm_uri, &br_headers, None).await;
         assert_eq!(br_res.status(), StatusCode::OK);
         assert_eq!(br_res.headers().get(header::CONTENT_LENGTH).unwrap(), "5");
         assert_eq!(
@@ -469,7 +486,7 @@ mod tests {
         assert!(br_body.is_empty());
 
         let fb_uri: Uri = "/feedback".parse().unwrap();
-        let fb_res = serve(&dir, &Method::HEAD, &fb_uri, &HeaderMap::new()).await;
+        let fb_res = serve(&dir, &Method::HEAD, &fb_uri, &HeaderMap::new(), None).await;
         assert_eq!(fb_res.status(), StatusCode::OK);
         assert_eq!(fb_res.headers().get(header::CONTENT_LENGTH).unwrap(), "9");
         assert_eq!(

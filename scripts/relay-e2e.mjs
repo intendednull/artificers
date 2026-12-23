@@ -16,6 +16,9 @@
 // A non-fallback placement must beat the original deadline on the same seat and life even if the
 // match otherwise finishes in sync. Keeping the guest offline beyond that deadline should fail.
 //
+// E2E_DROP_BOTH=1 closes the host's connection in the same moment as the guest's, as Fly's proxy did
+// on 2026-12-22, and keeps both offline for a second to show what the players see.
+//
 // Enter the Simulator with real clicks. Lobby and gameplay commands use the test bridge.
 import { knockOutSelf, livePicker, respawnWindow, verifyRejoinPick } from './live-pick.mjs';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -87,6 +90,8 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
   const liveAway = live ? Number(process.env.E2E_LIVE_AWAY_MS ?? 0) : 0;
   if (!Number.isSafeInteger(liveAway) || liveAway<0 || liveAway>60_000)
     throw Error('E2E_LIVE_AWAY_MS must be an integer from 0 to 60000');
+  const dropBoth = process.env.E2E_DROP_BOTH === '1';
+  if (dropBoth && liveAway) throw Error('E2E_DROP_BOTH keeps its own second offline: leave E2E_LIVE_AWAY_MS unset');
   const peerGraceMs = Number(process.env.E2E_PEER_GRACE_MS ?? 20_000);
   const t0 = Date.now();
   const deadline = t0 + overallSecs * 1000;
@@ -404,14 +409,39 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
           if (live && !st.respawn?.down) await knockOutSelf(guest, send, log);
           // Read the actual clock in the same browser task as the drop.
           // Several CDP round trips can consume the whole knockout beat.
+          const offline = liveAway || dropBoth;
+          const hostDrop = dropBoth && host.eval(`(() => {
+            window.__blockWs = true;
+            const sockets = window.__sockets.filter(w => w.readyState === 1);
+            sockets.forEach(w => w.close());
+            return sockets.length;
+          })()`);
           const {n, before} = await p.eval(`(() => {
             const before = ${live} ? window.__artificers_game.state() : null;
-            if (${liveAway}) window.__blockWs = true;
+            if (${offline}) window.__blockWs = true;
             const sockets = window.__sockets.filter(w => w.readyState === 1);
             sockets.forEach(w => w.close());
             return {n:sockets.length, before};
           })()`);
-          if (!n) throw Error('No live socket to close');
+          if (!n || (dropBoth && !(await hostDrop))) throw Error('No live socket to close');
+          if (dropBoth) {
+            const both = [host, guest];
+            const from = Date.now();
+            await sleep(500);
+            for (const q of both) {
+              const qs = await q.snap();
+              log(`${q.name}: while offline the HUD says "${val(qs, 'hud.net.transport')}", banner "${val(qs, 'hud.banner.turn')}", ${diag(qs)}`);
+              await q.shot(`03-both-offline-${q.name}`);
+            }
+            await sleep(Math.max(0, 1_000 - (Date.now() - from)));
+            await Promise.all(both.map((q) => q.eval('window.__blockWs = false')));
+            const up = Date.now();
+            for (const q of both) await until(q, 'the reconnect after both dropped', 10, async () => (await q.game('state')).reconnects >= 1);
+            const seats = await Promise.all(both.map((q) => q.game('state')));
+            log(`both back ${Date.now() - up} ms after the network, ${seats.map((x, i) => `${both[i].name} seats ${JSON.stringify(x.your_seats)} bots ${JSON.stringify(x.bot_seats)}`).join(', ')}`);
+            await sleep(500);
+            for (const q of both) await q.shot(`03-both-back-${q.name}`);
+          }
           if (live) {
             rejoinWindow = respawnWindow(before);
             droppedAt = rejoinWindow.start;

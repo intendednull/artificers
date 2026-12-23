@@ -58,7 +58,7 @@ C
   chmod +x "$dir/check.sh"
   # Prove this folder works before anyone starts in it.
   sample=$dir/.sample.json
-  echo '{"name":"Sample","spells":["ball explosive","","","","","",""],"pilot":"guided","near":90,"close":[1,2,3,4,5,6,7],"far":[1,2,3,4,5,6,7],"lift":10,"power":90}' > "$sample"
+  echo '{"name":"Sample","spells":["ball explosive","","","","","",""],"pilot":"guided-2","risk":"bold","near":90,"close":[1,2,3,4,5,6,7],"far":[1,2,3,4,5,6,7],"lift":10,"power":90}' > "$sample"
   "$dir/check.sh" "$sample" > /dev/null || { echo "The checker fails in $dir" >&2; exit 1; }
   rm "$sample"
 done

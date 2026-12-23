@@ -79,7 +79,7 @@ fi
 # Start every Machine of this app first, so a draining Machine can hand its rooms to a running
 # sibling during the rolling deploy (tech §4.5 handoff; stopped Machines are not on 6PN). Approved
 # by the Concierge 2026-12-12: this app only, deploy window only; min_machines_running stays 0, so
-# they autostop again afterwards. A failed start is a warning: the deploy still works, only without
+# they stop again when idle afterwards. A failed start is a warning: the deploy still works, only without
 # a handoff target (rooms then run to kill_timeout as before).
 ids=$(FLY_API_TOKEN="$(cat "$token_path")" flyctl machines list --app "$app" --json | jq -r '.[].id')
 for id in $ids; do

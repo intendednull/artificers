@@ -71,7 +71,7 @@ layer 4   harness        client
 | `ui` | `sim`, `content`, `proto` (lobby types), `agent`, `serde` | Bevy, sockets, storage, clocks |
 | `harness` | `sim`, `content`, `proto`, `agent`, `ui`, `audio`, `serde_json` (UI suite files, JSON-RPC); `net` behind the `online` feature; `tokio`, `reqwest` behind the `llm` feature | Bevy |
 | `relay` | `proto`, `net` without `wss`, `tokio`, `axum`. Private feedback only uses `serde`, `serde_json`, `reqwest`, `rustls`, `webpki-roots` and `aws-lc-rs` for outbound storage writes. | `sim` logic, `content`, Bevy, inbound TLS |
-| `client` | everything except `harness`, `relay`; `bevy` with a minimal 2D feature set; `serde_json` (`window.__artificers_ui` bridge JSON, §5.6) | — |
+| `client` | everything except `harness`, `relay`; `bevy` with a minimal 2D feature set; `serde_json` (`window.__artificers_ui` bridge JSON, §5.6); wasm: `wgpu-types` at exactly the version Bevy uses, for one type Bevy does not pass on (a picture the page decoded, `hub/picture.rs`) | — |
 
 Why this shape:
 
@@ -455,7 +455,7 @@ One static Rust binary, **one Fly app** (relay and static client together), N id
 | Room codes | Six characters, Crockford base32, random (UA §3.4: `?room=XXXXXX`). On create, the Machine asks its siblings whether the code exists and redraws on a hit. |
 | Room affinity | Rooms live in one Machine's memory. A Machine that receives a WebSocket request for a code it does not own asks the running siblings (`<app>.internal` lists them) who does, caches the answer, and replies **without upgrading** with `fly-replay: instance=<machine id>`. If nobody owns it the client gets `err.join.not_found`. No shared store. |
 | Horizontal scaling | `POST /api/rooms` lands wherever Fly Proxy balances it. Concurrency is `type = "connections"` with a soft limit, so the proxy starts another stopped Machine when running ones fill. A Machine that is draining or over its room cap answers creation with `fly-replay: elsewhere=true`. Capacity is added with `fly scale count`; the proxy starts Machines but never creates them. |
-| Scale to zero | `auto_stop_machines = "stop"`, `auto_start_machines = true`, `min_machines_running = 0`. The proxy stops a Machine with no connections; open WebSockets keep it up. Idle footprint: zero running Machines, billed for stopped root filesystems only. |
+| Scale to zero | `auto_stop_machines = "stop"`, `auto_start_machines = true`, `min_machines_running = 0`. **Open WebSockets don't keep a Machine up** (found live on 2026-12-22): with more than one awake, the proxy sets one aside every few minutes to save capacity, whatever is connected to it, and its players see close code 1012. The relay can stop itself instead (below). Idle footprint: zero running Machines, billed for stopped root filesystems only. |
 | Deploys | `SIGTERM` puts the Machine in draining: no new rooms, existing rooms get `Draining`. Built today: rooms run to completion within `kill_timeout = 300`, which is the Fly maximum and shorter than a match, and Fly Proxy routes no new connection to a stopping Machine, so a socket that drops during a drain cannot come back. Ruled, not yet built: **room handoff** (below). Because the relay does not care about `sim_id`, old and new client builds coexist during a rollout. |
 | Footprint | `shared-cpu-1x`, 256 MB. Soft cap 300 rooms / 1500 connections per Machine as a starting point, to be measured. |
 
@@ -485,9 +485,18 @@ Deploy mechanics:
 - **`deploy/deploy.sh`** takes `FLY_ORG`, `FLY_APP` and `TOKEN_PATH` from the environment or arguments, runs `FLY_API_TOKEN="$(cat "$TOKEN_PATH")" flyctl deploy --app "$FLY_APP" …`, and refuses to run if any is missing. No org or app name is hardcoded anywhere. The user-wide `flyctl` login is never used and no other app is touched.
 - **Gate:** no `fly apps create`, `fly launch` or `fly deploy` until the Concierge has the app layout (one app), `fly.toml`, `Dockerfile`, local verification evidence and the idle footprint above, and the operator has approved the first deploy. Until then the relay is verified locally: two relay processes on different ports with a stub that emulates the replay header.
 
-**To confirm with a half-day spike once the gate opens** (Fly's docs imply but do not state these): a WebSocket upgrade request is replayed to `instance=` and upgrades on the target; an open WebSocket counts as load so the proxy never stops a Machine with live rooms; sibling discovery over `<app>.internal`; cold start from stopped to first byte (expect about 1–2 s).
+**To confirm with a half-day spike once the gate opens** (Fly's docs imply but do not state these): a WebSocket upgrade request is replayed to `instance=` and upgrades on the target; an open WebSocket counts as load so the proxy never stops a Machine with live rooms (**wrong**, see below); sibling discovery over `<app>.internal`; cold start from stopped to first byte (expect about 1–2 s).
 
-Known edge: a room whose players are all disconnected at the same moment has no connections, so the proxy may stop its Machine during the reconnect grace. Accepted for the prototype. If it bites, the fallback is `auto_stop_machines = "off"` with the relay exiting itself when it has no rooms, which Fly's docs describe as supported; that would need the Concierge's agreement because it departs from the convention.
+**The relay stops itself when nobody plays** (`crates/relay/src/idle.rs`). `RELAY_IDLE_EXIT_SECS` sets the wait; unset means never, so tests and local relays stay up.
+
+- A room, a party or an open WebSocket counts as use. A room lives 150 s after its last connection and a party likewise, so players who all dropped at once still find theirs, and the wait starts only after that.
+- Page loads don't count: they would let one request a minute hold a Machine as cheaply as one every few minutes does. A download under way delays the exit by at most 2 minutes.
+- The last look and the refusal of new rooms and parties happen under both registries' locks, so nobody can be given a room on a relay that stops. It then stops accepting connections, finishes open answers (5 s at most) and exits 0.
+- Fly's docs recommend `auto_stop_machines = "off"` with `auto_start_machines = true` for an app that does this. The default restart policy, `on-failure`, leaves a Machine stopped after exit 0 until the proxy starts it for the next request.
+- Fly doesn't document what its proxy does with a request that reaches a Machine as it exits. The page therefore asks once more, a second later, when creating a room or party gets no answer or a 502, 503 or 504. Rooms and parties already reconnect by themselves.
+- `/healthz` shows `rooms`, `playing`, `parties`, `sockets` and `idle_s`. A Machine that stays up with `idle_s=0` and no rooms has a counter that is stuck.
+- One log line at the start gives the setting, and one at the end says `relay: idle for N s, exiting`. A deploy logs `draining` instead.
+- Known edge: a Machine that was already awake and nearly out of time when a deploy starts can stop just before the other one drains. The rooms then find no sibling and run on as far as `kill_timeout` allows. In three deploys on 2026-12-23 the second Machine was replaced 38 to 46 s after the step that starts them all.
 
 **Room handoff on drain** (ruled, not yet built). A draining Machine moves each room to a running sibling, relay to relay, with no protocol change:
 

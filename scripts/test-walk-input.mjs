@@ -23,6 +23,14 @@ test('a relay rejoin must place the guest by choice inside the original knockout
   assert.throws(()=>verifyRejoinPick(window,{...state(1580,accepted), lives:[4,2,3]},click),/different guest/);
   assert.throws(()=>verifyRejoinPick(window,{...state(1580,accepted), your_seats:[2]},click),/different guest/);
   assert.throws(()=>respawnWindow({...opening, lives:[]}),/Missing guest/);
+  // The host's connection dropped too, so the guest's page drives the bot as well.
+  for (const seats of [{your_seats:[1,2], bot_seats:[2]}, {your_seats:[0,1], bot_seats:[0]}]) {
+    assert.deepEqual(respawnWindow({...opening, ...seats}), window);
+    assert.equal(verifyRejoinPick(window,{...state(1580,accepted), ...seats},click),accepted);
+  }
+  assert.throws(()=>respawnWindow({...opening, your_seats:[1,2], bot_seats:[]}),/Missing guest/);
+  assert.throws(()=>respawnWindow({...opening, your_seats:[2], bot_seats:[2]}),/Missing guest/);
+  assert.throws(()=>verifyRejoinPick(window,{...state(1580,accepted), your_seats:[1,2], bot_seats:[1]},click),/different guest/);
   assert.throws(()=>respawnWindow(state(1608,null)),/must be down/);
 });
 

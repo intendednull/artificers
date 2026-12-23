@@ -212,13 +212,21 @@ export function cancel_create(id) {
     current.ctl.abort();
   }
 }
+// A relay that stops because nobody plays can miss a request that arrives in that moment, and the
+// proxy then answers for it or drops it. The next request starts a relay, so ask once more.
+async function post_twice(url, init) {
+  const first = await fetch(url, init).catch((e) => { if (init.signal.aborted) throw e; });
+  if (first && ![502, 503, 504].includes(first.status)) return first;
+  await new Promise((r) => setTimeout(r, 1000));
+  return fetch(url, init);
+}
 export function create(url) {
   do { serial = (serial + 1) >>> 0; } while (!serial || allocations.has(serial));
   const id = serial;
   const entry = { ctl: new AbortController(), result: '' };
   allocations.set(id, entry);
   const timer = setTimeout(() => entry.ctl.abort(), 8000);
-  fetch(url, { method: 'POST', signal: entry.ctl.signal })
+  post_twice(url, { method: 'POST', signal: entry.ctl.signal })
     .then(async (r) => { entry.result = r.status === 201 ? 'ok:' + await r.text() : 'http ' + r.status; })
     .catch(() => { entry.result = 'fetch failed'; })
     .finally(() => clearTimeout(timer));
