@@ -428,9 +428,6 @@ impl Context<'_> {
             "cooldown_up" => {
                 "Free at the 1.2s minimum. This level can cost points again if the wait grows."
             }
-            "split" | "split_ring" => {
-                "Split has reached five rays. Additional levels cost nothing."
-            }
             "duration_up" => "This timer is at its maximum duration.",
             "range_up" => "Range has reached this emission’s limit.",
             "size_up" => "Size has reached this emission’s limit.",
@@ -465,16 +462,14 @@ impl Context<'_> {
                 "Increase the strength of Carry by 20%. This also affects hits, blasts and wells."
             }
             ("ball", "warp") => {
-                "Warp to footing near the first impact. A hit on a player blocks the jump."
+                "Warp to the first impact, even in mid-air. A hit on a player blocks the jump."
             }
             ("line", "warp") => {
-                "Warp near the Line tip. A crossed rune means there is nowhere to stand."
+                "Warp to the Line tip, even in mid-air. A crossed rune means you do not fit there."
             }
-            ("gas", "warp") => "Warp near the front of the first plume when the stream ends.",
-            ("liquid", "warp") => {
-                "Warp to clear footing at the stopped jet tip when it finishes pouring."
-            }
-            ("brush", "warp") => "Warp near the last painted pixel. Draw toward open ground.",
+            ("gas", "warp") => "Warp to the front of the first plume when the stream ends.",
+            ("liquid", "warp") => "Warp to the stopped jet tip when it finishes pouring.",
+            ("brush", "warp") => "Warp to the last painted pixel, even in mid-air.",
             ("ball", "dig") => {
                 "The Ball spins up on contact, bores through rock, then drops. Range extends the bore. Size widens it."
             }

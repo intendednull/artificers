@@ -85,7 +85,7 @@ pub const GLOSSARY: &[KeywordEntry] = &[
     },
     KeywordEntry {
         key: "Split",
-        summary: "Each level adds one ray at full Power. Choose Fan or Ring and adjust up to five rays.",
+        summary: "Each level adds one ray at full Power. Choose Fan or Ring. Your points are the only limit.",
     },
     KeywordEntry {
         key: "Trigger",
@@ -423,7 +423,7 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             &["Enhancement"],
         ),
         "split" | "split_ring" => (
-            "Add one ray per level, up to five, each at full Power. Choose a Fan or Ring. Try Split after On Bounce.",
+            "Add one full-power ray per level, as many as your points allow. Choose a Fan or Ring. Try Split after On Bounce.",
             &["Modifier", "Split"],
         ),
         "carry" => (
@@ -431,7 +431,7 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             &["Modifier"],
         ),
         "warp" => (
-            "Jump to nearby footing when the spell arrives. Aim for the landing silhouette. A cross means the jump is blocked.",
+            "Jump to where the spell ends, even in mid-air. The silhouette shows where. A cross means the jump is blocked.",
             &["Modifier"],
         ),
         "sticky" => (

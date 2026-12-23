@@ -10,7 +10,7 @@ pub(super) struct Group {
 
 const SPLIT: Group = Group {
     name: "Split",
-    summary: "Choose Fan or Ring. Use + for one more full-power ray, up to five. Put Split after On Bounce to split on each rebound.",
+    summary: "Choose Fan or Ring. Use + for one more full-power ray, as many as your points allow. Put Split after On Bounce to split on each rebound.",
     options: &[
         ("split", "Fan", "Spread across your aim"),
         ("split_ring", "Ring", "Spread in all directions"),
@@ -361,7 +361,7 @@ mod tests {
         m.update(UiAction::Click(slot.clone()));
         assert_eq!(m.rune_menu().unwrap().options.len(), 2);
         assert_eq!(m.view().nodes[&slot].value.as_deref(), Some("Fan · 2 rays"));
-        for rays in 2..5 {
+        for rays in 2..13 {
             let s = m.view();
             assert_eq!(
                 s.nodes[&up].value,
@@ -371,22 +371,21 @@ mod tests {
             m.update(UiAction::Click(up.clone()));
             assert_eq!(price(&m), base + 2 * (rays - 1));
         }
-        let capped = m.view();
-        assert!(!capped.nodes[&up].enabled);
-        assert_eq!(capped.nodes[&up].value.as_deref(), Some("max"));
+        // Only the points of the book end it.
+        assert!(m.view().nodes[&up].enabled);
         choose(&mut m, "split_ring");
         assert_eq!(
             m.view().nodes[&slot].value.as_deref(),
-            Some("Ring · 5 rays")
+            Some("Ring · 13 rays")
         );
-        assert_eq!(price(&m), base + 6);
-        assert_eq!(m.rune_menu().unwrap().refund, 8);
-        assert_eq!(m.forge_preview().0.spells[0].0.len(), 7);
+        assert_eq!(price(&m), base + 22);
+        assert_eq!(m.rune_menu().unwrap().refund, 24);
+        assert_eq!(m.forge_preview().0.spells[0].0.len(), 15);
         m.update(UiAction::Click(down.clone()));
-        assert_eq!(price(&m), base + 4);
+        assert_eq!(price(&m), base + 20);
         assert_eq!(
             m.view().nodes[&slot].value.as_deref(),
-            Some("Ring · 4 rays")
+            Some("Ring · 12 rays")
         );
         m.update(UiAction::Click(slot));
         assert_eq!(price(&m), base - 2);
@@ -595,12 +594,12 @@ mod tests {
             &["brush", "power_up"],
             &["gas", "straight"],
             &["brush", "on_bounce", "ball"],
-            &["line", "split", "split", "split", "split", "split"],
         ] {
             assert!(!warn(keys).is_empty(), "missing warning for {keys:?}");
         }
         for keys in [
             &["line", "pulse", "ball"][..],
+            &["line", "split", "split", "split", "split", "split"],
             &["ball", "black_hole", "duration_up", "force_up"],
             &["gas", "explosive", "power_up"],
             &["liquid", "carry", "force_up"],
